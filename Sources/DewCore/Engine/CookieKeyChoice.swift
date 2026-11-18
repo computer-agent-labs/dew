@@ -174,10 +174,11 @@ public enum CookieKeyChoice {
       let name = key.drop(while: { $0 == "-" }).lowercased()
       guard name == "disable-features" || name == "enable-features", case let .some(.some(list)) = switches[key] else { continue }
       let kept = list.split(separator: ",").map(String.init).filter { item in
-        var feature = item.trimmingCharacters(in: .whitespaces)
+        // As the engine's MergeFeatureList reads an entry: spaces and newlines trimmed.
+        var feature = item.trimmingCharacters(in: .whitespacesAndNewlines)
         if feature.hasPrefix("*") { feature.removeFirst() }
         feature = feature.split(whereSeparator: { $0 == ":" || $0 == "<" }).first.map(String.init) ?? feature
-        return feature.trimmingCharacters(in: .whitespaces) != protectionFeature
+        return feature.trimmingCharacters(in: .whitespacesAndNewlines) != protectionFeature
       }
       if kept.isEmpty { switches.removeValue(forKey: key) } else { switches[key] = .some(kept.joined(separator: ",")) }
     }

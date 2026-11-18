@@ -256,5 +256,8 @@ final class CookieKeyChoiceTests: XCTestCase {
     // Any spelling of the switch Chromium reads (it strips the leading dashes).
     let dashed = CookieKeyChoice.applying(on, to: ["-disable-features": "KeychainKeyProviderUserDataDirProtection:x/1,A"])
     XCTAssertEqual(dashed["-disable-features"], .some("A"))
+    // Spaces and newlines around an entry, as the engine's merge trims them.
+    let wrapped = CookieKeyChoice.applying(on, to: ["disable-features": "A,\n KeychainKeyProviderUserDataDirProtection \n"])
+    XCTAssertEqual(wrapped["disable-features"], .some("A"))
   }
 }
