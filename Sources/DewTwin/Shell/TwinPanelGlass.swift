@@ -109,6 +109,10 @@ final class TwinPanelGlass: NSView {
     if #available(macOS 26.0, *), let glass = glass as? TwinGlassView {
       glass.frame = bounds
       glass.cornerRadius = cornerRadius
+      #if DEW_MAX_GLASS
+      // Our glass's Increase Contrast edge on the edge the clip leaves (today's `.maxGlassEdgeInset(rimInset)`, 6f65a1c88).
+      glass.edgeInset = rimInset
+      #endif
       fill.frame = glass.bounds
       fill.layer?.cornerRadius = cornerRadius
       fill.layer?.cornerCurve = .continuous

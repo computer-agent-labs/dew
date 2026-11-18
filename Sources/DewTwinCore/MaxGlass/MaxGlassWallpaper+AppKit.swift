@@ -3,7 +3,9 @@
 // main 9224fc620, with its `MaxGlassFrameUnderlay`):
 // that file imports SwiftUI, so the twin leaves it out (scripts/twin-sources.py). Word for word but its SwiftUI side
 // (`MaxGlassWallpaperBackground`, the environment keys, `MaxGlassHostState`'s modifier, `MaxGlassModifier`); `onBacked`, `frameFill`
-// (with `FrameFill`'s init) and `followsMac` are public, for the twin's root (`TwinRootView`).
+// (with `FrameFill`'s init) and `followsMac` are public, for the twin's root (`TwinRootView`). `MaxGlassModifier`'s
+// Increase Contrast veil and edge are `TwinMaxGlassView`'s (TwinGlass.swift), from `MaxGlassDisplay` and
+// `MaxGlassContrastLook` here; `maxGlassEdgeInset` is its `edgeInset`.
 // A change there is ported here by hand.
 import AppKit
 import AVFoundation
@@ -2041,6 +2043,54 @@ public final class MaxGlassFrameUnderlay: NSView {
     guard showing != isShowing else { return }
     isShowing = showing
     onShowingChange?(showing)
+  }
+}
+
+/// Increase Contrast and Reduce Transparency for SwiftUI's glass (`MaxGlassModifier`), live: read again on every change
+/// of the display options, so a glass on screen takes the setting at once, with no relaunch.
+/// The twin: word for word (623f5dd35), public for the twin's glass (`TwinMaxGlassView`, in the app's module),
+/// which observes it as SwiftUI's modifier does.
+@MainActor @Observable
+public final class MaxGlassDisplay {
+  public static let shared = MaxGlassDisplay()
+  public private(set) var increaseContrast = false
+  public private(set) var reduceTransparency = false
+  private let read: () -> (increaseContrast: Bool, reduceTransparency: Bool)
+
+  /// `center` and `read` for the tests; the app's is NSWorkspace's. The observer lives as long as the app (`shared`).
+  init(center: NotificationCenter = NSWorkspace.shared.notificationCenter,
+       read: @escaping () -> (increaseContrast: Bool, reduceTransparency: Bool) = {
+         (NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast, NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+       }) {
+    self.read = read
+    refresh()
+    _ = center.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.refresh() }
+    }
+  }
+
+  private func refresh() {
+    let now = read()
+    if increaseContrast != now.increaseContrast { increaseContrast = now.increaseContrast }
+    if reduceTransparency != now.reduceTransparency { reduceTransparency = now.reduceTransparency }
+  }
+}
+
+/// The twin's face on `MaxGlassRecipe.contrast` (internal to DewCore) for its AppKit glass (`TwinMaxGlassView`, in the
+/// app's module): what `MaxGlassModifier` draws with Increase Contrast, from the shared recipe's numbers. `veil` goes
+/// over the glass and under the surface's fill (nil with Reduce Transparency: the glass is that flat colour already);
+/// `edge` is the `edgeWidth` line just inside the glass's shape, over the fill. Nil without Increase Contrast.
+public struct MaxGlassContrastLook: Equatable {
+  public let veil: CGColor?
+  public let edge: CGColor
+  public let edgeWidth: CGFloat
+
+  public static func make(increase: Bool, dark: Bool, reduceTransparency: Bool) -> MaxGlassContrastLook? {
+    guard let c = MaxGlassRecipe.contrast(increase: increase, dark: dark, reduceTransparency: reduceTransparency) else {
+      return nil
+    }
+    // SwiftUI's `Color(white:opacity:)` in the modifier: a grey.
+    return MaxGlassContrastLook(veil: c.veil, edge: CGColor(gray: c.edgeWhite, alpha: c.edgeAlpha), edgeWidth: c.edgeWidth)
   }
 }
 
