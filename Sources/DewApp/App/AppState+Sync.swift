@@ -30,6 +30,10 @@ extension AppState {
       self.undoStack.removeAll { _ in true }
     }
     live.didApply = { [weak self] summary in self?.finishLiveSync(summary) }
+    // Another Mac's Clear history: suggestions forget what they saw too (c1).
+    live.onHistoryCleared = { [weak self] in self?.services.suggestions.clearLog() }
+    // The account has another Mac: suggestions about other Macs may be offered (c2).
+    live.onAnotherMac = { [weak self] in self?.services.suggestions.noteAnotherMac() }
     // A join where this Mac and the account both have a session asks how to join.
     live.asksJoin = { [weak sync] question in sync?.showJoinQuestion(question) }
     liveSync = live

@@ -50,6 +50,9 @@ public final class CommandEnvironment {
   public private(set) var context: any CommandContext
   public let settings: CommandSettingsStore
   public let shortcuts: ShortcutStore
+  /// Rows run from this window's Lazy Search: a Help guide's `page.opened` counts a page opened from it, not one the page
+  /// went to by itself or one opened in another window (`GuideState.commandBarChoices`).
+  public var lazySearchChoices = 0
   public let modals: ModalCenter
   public let recentPages = RecentPagesSwitcher()
   public let keyboard: KeyboardModeState
@@ -73,8 +76,13 @@ public final class CommandEnvironment {
   /// Called right after a modal is presented, with its `modalID` (the app builds the Lazy Search model here, outside
   /// view updates: its snapshot reads the whole app state and must not become a view's dependency).
   public var modalPresented: ((Modal, UUID) -> Void)?
+  /// A modal is going away with nothing in its place (before the modal is cleared, so before its views are invalidated).
+  public var modalDismissing: ((Modal) -> Void)?
   /// Esc closes a small panel over the modal or page first (the import options); returns true when it closed one.
   public var escapeClosesTransientPanel: (() -> Bool)?
+  /// Command-bar openings reuse the rows that never change (`CommandRegistry.row(of:in:)`); off with
+  /// `DEW_PALETTE_CACHE_OFF=1` (tests turn it off to compare).
+  public var paletteCachesFixedRows = !CommandRegistry.fixedRowCacheOff
 
 
   public init(context: any CommandContext, settingsPersistence: any CommandSettingsPersistence, keyboardLayoutID: String? = nil) {
@@ -114,10 +122,50 @@ public final class CommandEnvironment {
   /// Keeps the shortcut store's user command ids (`ShortcutStore.extraRemappableOrder`) to those that are commands here
   /// now (`userCommands`): one for another workspace, or an AI one with Ask Dew off, holds no key, which goes to the
   /// page. Cheap when nothing changed (no rebuild).
+  ///
+  /// Runs on every key (`KeyEventPipeline`), so the ids are kept (`userCommandIDs`) for as long as everything they are
+  /// worked out from stays the same: the library (`tweakLibrary`, and its `tweaksRevision`, bumped by every change to
+  /// the tweaks, whether added, edited, removed, restored or synced in, all through `tweaks`' didSet, and by their
+  /// switches, "Turn off all tweaks", the ⌥ start, pauses and the workspaces), the workspace in front and Ask Dew.
+  /// Those are read fresh on each call, so the result is the one a fresh build gives.
+  /// `DEW_KEY_PATH_FULL=1`: builds them every time, as before.
   public func followUserCommands() {
-    let ids = userCommands().map(\.id)
+    let ids = userCommandIDs()
     if shortcuts.extraRemappableOrder != ids { shortcuts.extraRemappableOrder = ids }
   }
+
+  /// The ids of `userCommands()`, kept while what they come from is unchanged (`followUserCommands`).
+  func userCommandIDs() -> [CommandID] {
+    guard cachesUserCommandIDs else { return userCommands().map(\.id) }
+    let library = context.tweakLibrary
+    let key = UserCommandIDsKey(revision: library?.tweaksRevision ?? 0, workspaceID: context.currentWorkspaceID, askDewOn: askDewOn)
+    if let kept = keptUserCommandIDs, kept.key == key, kept.library === library, (kept.library == nil) == kept.hadNoLibrary {
+      return kept.ids
+    }
+    let ids = UserCommands.definitions(library, workspaceID: key.workspaceID, askDewOn: key.askDewOn).map(\.id)
+    keptUserCommandIDs = KeptUserCommandIDs(library: library, hadNoLibrary: library == nil, key: key, ids: ids)
+    return ids
+  }
+
+  /// Off with `DEW_KEY_PATH_FULL=1` (and in tests comparing the two): `userCommandIDs` builds every time.
+  var cachesUserCommandIDs = !KeyPathSwitch.full
+
+  struct UserCommandIDsKey: Equatable {
+    var revision: Int
+    var workspaceID: UUID?
+    var askDewOn: Bool
+  }
+
+  /// The library is held weakly and compared by identity: another library (a new profile) is a fresh build even with
+  /// the same revision. `hadNoLibrary` tells "there was none" from "it went away".
+  private struct KeptUserCommandIDs {
+    weak var library: BrowserLibrary?
+    var hadNoLibrary: Bool
+    var key: UserCommandIDsKey
+    var ids: [CommandID]
+  }
+
+  private var keptUserCommandIDs: KeptUserCommandIDs?
 
   /// Last command run through `run(_:)` (shortcut pipeline, command bar, menus) — E2E / diagnostics.
   public private(set) var lastExecutedCommandID: CommandID?
@@ -129,6 +177,11 @@ public final class CommandEnvironment {
   public var lazySearchStopAgent: (@MainActor (String, Bool) -> Void)?
   /// An agent's scope: answers its open question, Done (with the reply, when it takes one) or Can't.
   public var lazySearchAnswerAgent: (@MainActor (_ id: String, _ done: Bool, _ reply: String?) -> Void)?
+  /// Suggestions (`Suggestions`): the one the bar offers on its empty list; nil: none.
+  public var suggestions: Suggestions?
+  /// Records something the person did on a page (`tabID`) for suggestions (c2); the app leaves out an agent's and
+  /// incognito's.
+  public var recordSuggestionSignal: (@MainActor (SuggestionSignal, _ tabID: UUID?) -> Void)?
   /// Paste and Go: the clipboard copy last seen (its change count), when it was first seen, and whether its row was used
   /// or the copy came from Dew itself (Copy link): then it isn't offered again.
   public var copySeen: (count: Int, at: Date, done: Bool)?
@@ -141,6 +194,20 @@ public final class CommandEnvironment {
     } else if let classic = DefaultShortcuts.classic.first(where: { $0.trapID == id }) {
       runClassicTrap(classic)
     }
+  }
+
+  /// Runs `id` on a named page or workspace (`CommandInvocationTarget`), in `window`'s context when that isn't the active
+  /// one (the window that shows the target), then acts on the active window again. The same `perform` the command bar
+  /// runs. False when the command doesn't exist or browser commands are held.
+  @discardableResult
+  public func run(_ id: CommandID, target: CommandInvocationTarget, in window: (any CommandContext)? = nil) -> Bool {
+    guard allowsBrowserCommands(), let definition = definition(id) else { return false }
+    lastExecutedCommandID = id
+    let active = context
+    if let window, window !== active { context = window }
+    defer { if context !== active { context = active } }
+    definition.perform(CommandInvocation(env: self, keyboardShortcut: false, target: target))
+    return true
   }
 
   /// `global` commands run even when Dew shortcuts are blocked. Focus mode is global iff "Enter and Leave Focus
@@ -159,7 +226,9 @@ public final class CommandEnvironment {
   }
 
   /// Row for a command (nil when it has none or is inactive).
-  public func row(_ id: CommandID) -> CommandRow? { definition(id)?.row?(self) }
+  public func row(_ id: CommandID) -> CommandRow? {
+    definition(id).flatMap { registry.row(of: $0, in: self, cached: paletteCachesFixedRows) }
+  }
 
   /// The keycaps a row shows: its fixed shortcut or the command's current shortcut.
   public func rowShortcutStrings(_ id: CommandID, row: CommandRow) -> [String] {
@@ -208,13 +277,14 @@ public final class CommandEnvironment {
     return .app
   }
 
-  /// Old `Preference.getMode(overrideMode:focusMode:ignoreTextField:includePanelOverride:)`.
-  public func shortcutMode(ignoreTextField: Bool = false, includePanelOverride: Bool = false, snapshot: KeyboardFocusSnapshot? = nil) -> ShortcutMode {
+  /// `ignoringOverride`: as if the override key were up.
+  public func shortcutMode(ignoreTextField: Bool = false, includePanelOverride: Bool = false, snapshot: KeyboardFocusSnapshot? = nil,
+                           ignoringOverride: Bool = false) -> ShortcutMode {
     let snapshot = snapshot ?? focusSnapshot
     let chrome = context.chrome
     return ShortcutModePreference.mode(ShortcutModeInputs(
       preference: settings.settings.shortcutPreference,
-      overrideMode: keyboard.overrideMode,
+      overrideMode: keyboard.overrideMode && !ignoringOverride,
       focusMode: chrome.focusMode,
       ignoreTextField: ignoreTextField,
       includePanelOverride: includePanelOverride,
@@ -231,8 +301,15 @@ public final class CommandEnvironment {
 
   // MARK: Override key
 
-  /// Override key held: inverts the shortcut preference. The app mirrors it into its focus state (sidebar peek after
-  /// 0.08 s when Dew shortcuts become preferred, restored on release).
+  /// The override key is held where the website has the keys without it (a page's field being typed in, Focus mode,
+  /// "Always the website"): holding it is what gives them to Dew, so the sidebar peeks and the page dims. Where Dew has
+  /// them anyway it changes nothing, and nothing shows.
+  public var overrideGivesDewTheKeys: Bool {
+    keyboard.overrideMode && shortcutMode(ignoringOverride: true) == .preferWebsite
+  }
+
+  /// Override key held: Dew has the keys everywhere (`ShortcutModePreference.mode`). The app mirrors it into its focus
+  /// state (sidebar peek after 0.08 s where that gives Dew the keys, restored on release).
   public func setOverrideMode(_ on: Bool) {
     guard keyboard.overrideMode != on else { return }
     keyboard.overrideMode = on
@@ -259,6 +336,15 @@ public final class CommandEnvironment {
   }
 
   // MARK: Lazy Search
+
+  /// `command` opens the command bar, so keys typed right after its shortcut are meant for its field: the commands that
+  /// always do (`CommandID.opensCommandBar`), and the ⌘ number that is Quick's (it is Q, `goToWorkspace(_:)`).
+  public func opensCommandBar(_ command: CommandID) -> Bool {
+    if CommandID.opensCommandBar.contains(command) { return true }
+    let numbered = context.numberedWorkspaceIDs.prefix(9)
+    guard let index = numbered.firstIndex(of: Workspace.quickWorkspaceId) else { return false }
+    return command == .goToWorkspace(index)
+  }
 
   public func presentLazySearch(inSide: Bool = false, createLastTab: Bool = false, keyboardShortcut: Bool = false) {
     modals.present(.lazySearch(LazySearchRequest(modifiers: inSide ? .side : nil, createLastTab: createLastTab)), keyboardShortcut: keyboardShortcut)
@@ -357,10 +443,14 @@ extension CommandEnvironment: ModalCenterDelegate {
     // empty incognito workspace that closes or an empty Shared with me.
     for tabID in [context.primaryTabID, context.secondaryTabID].compactMap({ $0 }) {
       guard let tab = context.tab(tabID), tab.isFreshNewPage else { continue }
-      context.closeTab(tabID, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
+      context.discardNewPage(tabID)
     }
     if let workspace = context.currentWorkspace, workspace.closesWhenEmpty, context.tabs(inWorkspace: workspace.id).isEmpty {
       context.goToLastAccessedWorkspace()
+    } else if let workspace = context.currentWorkspace, workspace.isQuick, context.tabs(inWorkspace: workspace.id).isEmpty {
+      // Lazy Search cancelled over an empty Quick with no New Page of its own (⌘L there): Quick closes as with its last
+      // page.
+      context.leaveEmptyQuick()
     }
   }
 
@@ -373,6 +463,10 @@ extension CommandEnvironment: ModalCenterDelegate {
 
   public func modalCenterShouldBlur(for request: LazySearchRequest) -> Bool {
     request.modifiers?.contains(.here) != true && context.primaryTab?.isNewPage == false
+  }
+
+  public func modalCenterWillChange(from oldValue: Modal?, to newValue: Modal?) {
+    if let oldValue, newValue == nil { modalDismissing?(oldValue) }
   }
 
   public func modalCenterDidChange(from oldValue: Modal?, to newValue: Modal?) {

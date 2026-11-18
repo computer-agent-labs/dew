@@ -281,6 +281,7 @@ struct ExtensionPopoverEventMonitor: NSViewRepresentable {
       super.viewDidMoveToWindow()
       stop()
       guard window != nil else { return }
+      // Pointer action: none — a click outside closes the popup
       monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
         guard let self else { return event }
         return self.handle(event)
@@ -293,6 +294,8 @@ struct ExtensionPopoverEventMonitor: NSViewRepresentable {
     }
 
     private func handle(_ event: NSEvent) -> NSEvent? {
+      // Esc is its only key: any other goes on before the window and modal checks (`DEW_KEY_PATH_FULL=1`: after them).
+      if !KeyPathSwitch.full, event.type == .keyDown, event.keyCode != 53 { return event }
       guard let window, event.window === window, !blocked() else { return event }
       if event.type == .keyDown {
         guard event.keyCode == 53 else { return event }  // Esc

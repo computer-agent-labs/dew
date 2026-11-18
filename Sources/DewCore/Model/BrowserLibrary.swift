@@ -96,7 +96,13 @@ public final class BrowserLibrary {
   /// Called, at once, after the tweaks, a switch, "Turn off all tweaks", the ⌥ start or a pause changed: what follows
   /// which tweaks run outside the views (`UserCommands.follow`, the shortcut store) without depending on observation.
   @ObservationIgnored public var tweaksDidChange: [@MainActor () -> Void] = []
-  private func tweaksChanged() { for call in tweaksDidChange { call() } }
+  /// Bumped with every `tweaksDidChange` call: what is worked out from which tweaks run (the person's commands' ids,
+  /// `CommandEnvironment.followUserCommands`, read on every key) is kept until it moves.
+  @ObservationIgnored public private(set) var tweaksRevision = 0
+  private func tweaksChanged() {
+    tweaksRevision &+= 1
+    for call in tweaksDidChange { call() }
+  }
 
   /// Applets: up to `maxApplets` pages pinned above a workspace's pages, one set per
   /// `AppletScope` (Personal's, the shared set, and each other profile's). Ordered; each applet belongs to no workspace
@@ -684,6 +690,12 @@ public final class BrowserLibrary {
   /// one window): where it goes by itself (next / previous, last accessed, after its workspace goes away).
   public var visibleWorkspacesInThisWindow: [Workspace] {
     otherWindowsWorkspaces.isEmpty ? visibleWorkspaces : visibleWorkspaces.filter { !isShownInOtherWindow($0) }
+  }
+
+  /// Where ⌘↑ / ⌘↓ and trackpad swipes step: this window's workspaces without an empty (grayed) Quick, which counts as
+  /// closed (2026-11-17). Its tile and ⌘ number stay, and a window already on it can still step away from it.
+  public var steppableWorkspacesInThisWindow: [Workspace] {
+    visibleWorkspacesInThisWindow.filter { !$0.isGrayedOut || $0 === currentWorkspace }
   }
 
   /// The first regular workspace no window shows (a new window opens on it), else nil.

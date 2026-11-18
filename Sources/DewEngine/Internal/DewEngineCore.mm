@@ -1,11 +1,14 @@
 // DewEngineCore: Chromium lifecycle, command line, profiles (request contexts), downloads, shutdown.
 #import "DewInternal.h"
 #import "DewClient.h"
+#include "DewQuitMarks.h"
 
 #import <objc/runtime.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <atomic>
 #include <algorithm>
+#include <mutex>
+#include <string>
 #include <vector>
 #include <fcntl.h>
 #include <libproc.h>
@@ -19,6 +22,7 @@
 #include "include/cef_parser.h"
 #include "include/cef_task.h"
 #include "include/cef_version.h"
+#include "include/cef_version_info.h"
 #include "include/wrapper/cef_helpers.h"
 #include "include/wrapper/cef_library_loader.h"
 
@@ -34,6 +38,43 @@ class DownloadCancelBarrier final : public CefTask {
   void (^done_)(void);
   IMPLEMENT_REFCOUNTING(DownloadCancelBarrier);
 };
+
+// Quit: runs a block on the thread it is posted to.
+class QuitBarrierTask final : public CefTask {
+ public:
+  explicit QuitBarrierTask(void (^run)(void)) : run_([run copy]) {}
+  void Execute() override { run_(); }
+ private:
+  void (^run_)(void);
+  IMPLEMENT_REFCOUNTING(QuitBarrierTask);
+};
+
+// Quit: |done| runs on the UI thread once a task posted now has gone to the IO thread and back, so after every IO-thread
+// task posted before it and every UI-thread task posted before its return (each thread runs its default queue in order).
+static void PostIORoundTrip(void (^done)(void)) {
+  void (^back)(void) = [done copy];
+  CefPostTask(TID_IO, new QuitBarrierTask(^{
+    CefPostTask(TID_UI, new QuitBarrierTask(back));
+  }));
+}
+
+// DEW_QUIT_FIXED_WAITS=1: the quit's two waits are fixed times again (250 ms once every browser and window is gone,
+// 50 ms before CefShutdown), exactly as before they waited for Chromium to be done. Read once.
+static bool QuitFixedWaits() {
+  static const bool fixed = [] {
+    const char* v = getenv("DEW_QUIT_FIXED_WAITS");
+    return v && strcmp(v, "1") == 0;
+  }();
+  return fixed;
+}
+
+// The quit's settle wait: once every browser and window is gone, at most this long.
+constexpr double kQuitSettleMs = 250;
+// Round trips through the IO thread the settle wait needs: the first runs what was posted before the last browser and
+// window went (the Browser deletions), the second what those posted in turn.
+constexpr int kQuitSettleRoundTrips = 2;
+// The drain before CefShutdown: at most this long (its fixed time).
+constexpr double kQuitDrainSeconds = 0.05;
 
 static bool g_verbose = getenv("DEW_ENGINE_VERBOSE") != nullptr;
 
@@ -153,9 +194,78 @@ double NowMs() {
   return CFAbsoluteTimeGetCurrent() * 1000.0;
 }
 
+bool LaunchMarksOn() {
+  static const bool on = [] {
+    const char* v = getenv("DEW_LAUNCH_MARKS");
+    return v && strcmp(v, "1") == 0;
+  }();
+  return on;
+}
+
+namespace {
+// The process's start (the kernel's), in the wall clock: the app's LaunchMarks counts from the same point.
+double ProcessStartMs() {
+  static const double start = [] {
+    struct kinfo_proc info = {};
+    size_t size = sizeof(info);
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+    if (sysctl(mib, 4, &info, &size, nullptr, 0) != 0) {
+      return NSDate.date.timeIntervalSince1970 * 1000.0;
+    }
+    return info.kp_proc.p_un.__p_starttime.tv_sec * 1000.0 + info.kp_proc.p_un.__p_starttime.tv_usec / 1000.0;
+  }();
+  return start;
+}
+std::mutex g_launch_lock;
+std::vector<std::string> g_launch_taken;
+double g_contexts_ms = 0;
+uint64_t g_contexts_n = 0;
+}  // namespace
+
+void LaunchMark(const char* name) {
+  if (!LaunchMarksOn()) {
+    return;
+  }
+  const double ms = NSDate.date.timeIntervalSince1970 * 1000.0 - ProcessStartMs();
+  {
+    std::lock_guard<std::mutex> hold(g_launch_lock);
+    if (std::find(g_launch_taken.begin(), g_launch_taken.end(), name) != g_launch_taken.end()) {
+      return;
+    }
+    g_launch_taken.emplace_back(name);
+  }
+  fprintf(stderr, "dew launch: %s %.1f ms\n", name, ms);
+}
+
+void LaunchNoteContextMade(double ms) {
+  std::lock_guard<std::mutex> hold(g_launch_lock);
+  g_contexts_ms += ms;
+  g_contexts_n += 1;
+}
+
+NSDictionary* LaunchEngineStats() {
+  double pump_ms = 0, pump_max = 0;
+  uint64_t pump_n = 0;
+  PumpLaunchTotals(&pump_ms, &pump_n, &pump_max);
+  std::lock_guard<std::mutex> hold(g_launch_lock);
+  return @{@"pumpMs" : @(pump_ms), @"pumpTurns" : @(pump_n), @"pumpMaxMs" : @(pump_max),
+           @"contextsMs" : @(g_contexts_ms), @"contexts" : @(g_contexts_n)};
+}
+
 namespace {
 
 CefScopedLibraryLoader* g_library_loader = nullptr;
+bool g_library_loaded = false;
+
+// Loads the CEF framework once (main thread): before the engine starts when its version is asked first
+// (`chromiumMajorVersion`), otherwise in `startWithSettings:`. Loading isn't starting: no Chromium code runs.
+bool LoadLibraryOnce() {
+  if (!g_library_loader) {
+    g_library_loader = new CefScopedLibraryLoader();
+    g_library_loaded = g_library_loader->LoadInMain();
+  }
+  return g_library_loaded;
+}
 
 // Uninstalling any extension makes Chromium's AppShortcutManager delete the extension's (nonexistent)
 // app shims, which creates ~/Applications/Chromium Apps.localized and sets its folder icon through IconServices (a
@@ -342,6 +452,21 @@ class App : public CefApp, public CefBrowserProcessHandler {
 
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
 
+  // Launch marks (DEW_LAUNCH_MARKS=1): when Chromium first launches each kind of child process (the default does nothing).
+  void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> command_line) override {
+    if (!LaunchMarksOn()) {
+      return;
+    }
+    const std::string type = command_line->GetSwitchValue("type").ToString();
+    if (type == "renderer") {
+      LaunchMark("engine.firstRendererLaunch");
+    } else if (type == "gpu-process") {
+      LaunchMark("engine.firstGpuLaunch");
+    } else if (type == "utility") {
+      LaunchMark("engine.firstUtilityLaunch");
+    }
+  }
+
   void OnBeforeCommandLineProcessing(const CefString& process_type,
                                      CefRefPtr<CefCommandLine> command_line) override {
     if (!process_type.empty()) {
@@ -519,6 +644,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
   }
 
   void OnContextInitialized() override {
+    LaunchMark("engine.contextInitialized");
     Log("OnContextInitialized");
     context_initialized_ = true;
     [[DewEngineCore current] globalContextDidInitialize];
@@ -563,6 +689,7 @@ class RequestContextHandler : public CefRequestContextHandler {
   explicit RequestContextHandler(NSString* key) : key_([key copy]) {}
   void OnRequestContextInitialized(CefRefPtr<CefRequestContext> request_context) override {
     Log("request context initialized: %s", request_context->GetCachePath().ToString().c_str());
+    LaunchMark("engine.firstProfileInitialized");
     [[DewEngineCore current] profileContextDidInitialize:key_];
   }
 
@@ -743,6 +870,8 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   BOOL _forcedWindowClose;
   BOOL _forcedWidgetClose;
   double _widgetsSeenSinceMs;
+  NSUInteger _settleGeneration;  // quit: one per start of the quiet stretch; a round trip from an older one doesn't count
+  int _settleRoundTrips;         // quit: IO round trips back in the current quiet stretch
   double _suppressPostInstallTabsUntilMs;
   // An import's installs (extension id -> until, ms): its own pages from queueing to 10 s after it's in; websites and
   // blank pages only from the store's answer to 10 s after it's in.
@@ -821,6 +950,21 @@ void DewActivateApp(void) {
   return dew::kEngineLogFullAddresses;
 }
 
+// Asked of the framework this process loads (`cef_version_info`), not the headers Dew was compiled against.
++ (NSInteger)chromiumMajorVersion {
+  NSAssert(NSThread.isMainThread, @"the CEF framework loads on the main thread");
+  return dew::LoadLibraryOnce() ? cef_version_info(4) : 0;
+}
+
++ (NSString*)chromiumVersion {
+  NSAssert(NSThread.isMainThread, @"the CEF framework loads on the main thread");
+  if (!dew::LoadLibraryOnce()) {
+    return @"";
+  }
+  return [NSString stringWithFormat:@"%d.%d.%d.%d", cef_version_info(4), cef_version_info(5), cef_version_info(6),
+                                    cef_version_info(7)];
+}
+
 + (DewEngineCore*)startWithSettings:(DewEngineSettings*)settings exitCode:(int*)exitCode {
   NSAssert(NSThread.isMainThread, @"DewEngineCore must start on the main thread");
   if (g_engine) {
@@ -851,8 +995,10 @@ void DewActivateApp(void) {
   DewEngineCore* engine = [[DewEngineCore alloc] initWithSettings:settings];
   g_engine = engine;
 
-  dew::g_library_loader = new CefScopedLibraryLoader();
-  if (!dew::g_library_loader->LoadInMain()) {
+  dew::LaunchMark("engine.frameworkLoadStart");
+  const bool frameworkLoaded = dew::LoadLibraryOnce();
+  dew::LaunchMark("engine.frameworkLoaded");
+  if (!frameworkLoaded) {
     dew::Log("failed to load the CEF framework");
     g_engine = nil;
     return nil;
@@ -917,11 +1063,13 @@ void DewActivateApp(void) {
     dew::Log("file descriptor limit %llu -> %llu", (unsigned long long)before, (unsigned long long)rl.rlim_cur);
   }
 
+  dew::LaunchMark("engine.settingsMade");
   dew::InstallAppsFolderIconGuard();
   dew::InstallPictureInPictureCorners();
   dew::InstallOneTimeCodeAnchorFix();
   dew::RemoveDeletedProfileFolders([engine accountFilesPath], root, settings.accountProfile);
   dew::DropChromiumSessions(root, nil);
+  dew::LaunchMark("engine.foldersTidied");
   // Chromium deletes chromium.log when it starts (chrome_main_delegate.cc InitLogging, DELETE_OLD_LOG_FILE): the last
   // run's is kept as chromium.previous.log, so the log of a run that crashed is still there after the relaunch. (A second
   // copy on the profile never gets here: main.swift, ProfileLock.)
@@ -942,7 +1090,10 @@ void DewActivateApp(void) {
   dew::PumpInstall();
   engine->_app = new dew::App(settings);
   const double t0 = dew::NowMs();
-  if (!CefInitialize(main_args, cs, engine->_app.get(), nullptr)) {
+  dew::LaunchMark("engine.cefInitializeStart");
+  const bool initialized = CefInitialize(main_args, cs, engine->_app.get(), nullptr);
+  dew::LaunchMark("engine.cefInitializeDone");
+  if (!initialized) {
     int code = CefGetExitCode();
     dew::Log("CefInitialize failed (exit code %d)", code);
     if (exitCode) {
@@ -956,6 +1107,7 @@ void DewActivateApp(void) {
   dew::InstallSiteQuestionHandlers();
   dew::Log("CefInitialize ok in %.1f ms (sandbox=%d pipe=%d)", dew::NowMs() - t0, settings.sandboxed,
           dew::BrowserPipe::Get()->IsReady());
+  dew::LaunchMark("engine.coreStarted");
   return engine;
 }
 
@@ -1022,7 +1174,14 @@ void DewActivateApp(void) {
     CefRequestContextSettings rs;
     CefString(&rs.cache_path) = dew::ToStd([self sharedProfilePath]);
     rs.persist_session_cookies = 1;
+    const bool marks = dew::LaunchMarksOn();
+    dew::LaunchMark("engine.accountContextStart");
+    const double made0 = marks ? dew::NowMs() : 0;
     _accountContext = CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(_accountContextKey));
+    if (marks) {
+      dew::LaunchNoteContextMade(dew::NowMs() - made0);
+    }
+    dew::LaunchMark("engine.accountContextMade");
     dew::Log("account profile opened: %s", _accountProfile.UTF8String);
   }
   return _accountContext;
@@ -1128,8 +1287,15 @@ void DewActivateApp(void) {
       CefRequestContextSettings rs;
       CefString(&rs.cache_path) = dew::ToStd(dir);
       rs.persist_session_cookies = 1;
+      const bool marks = dew::LaunchMarksOn();
+      dew::LaunchMark("engine.firstIsolatedContextStart");
+      const double made0 = marks ? dew::NowMs() : 0;
       CefRefPtr<CefRequestContext> ctx =
           CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(DewProfileContextKey(kind, profileID)));
+      if (marks) {
+        dew::LaunchNoteContextMade(dew::NowMs() - made0);
+      }
+      dew::LaunchMark("engine.firstIsolatedContextMade");
       _contexts[key] = ctx;
       return ctx;
     }
@@ -1410,10 +1576,48 @@ class ChromiumUIObserver : public CefPreferenceObserver {
   IMPLEMENT_REFCOUNTING(ChromiumUIObserver);
 };
 
+// Every Chromium page fails like a page that doesn't exist, but the few Dew keeps (`DewBlockedPages.h`): the profile's
+// URL blocklist and allow-list, plain preferences (no policy: chrome://management still says the browser isn't
+// managed). Saved with the profile, so they're there before the next launch's first page; written again only when a
+// list changes. The allow-list first: for the moment between the two, the old blocklist with the new allow-list.
+static void ApplyURLList(CefRefPtr<CefRequestContext> context, const char* pref, NSArray<NSString*>* filters,
+                         BOOL incognito) {
+  if (!context->HasPreference(pref)) {
+    dew::Log("blocked pages: %s not registered in this Chromium", pref);
+    return;
+  }
+  CefRefPtr<CefListValue> list = CefListValue::Create();
+  for (NSUInteger i = 0; i < filters.count; ++i) {
+    list->SetString(i, filters[i].UTF8String);
+  }
+  CefRefPtr<CefValue> value = CefValue::Create();
+  value->SetList(list);
+  CefRefPtr<CefValue> current = context->GetPreference(pref);
+  if (current && current->IsEqual(value)) {
+    return;
+  }
+  if (!context->CanSetPreference(pref)) {
+    dew::Log("blocked pages: %s is managed (policy); left as it is", pref);
+    return;
+  }
+  CefString error;
+  if (!context->SetPreference(pref, value, error)) {
+    dew::Log("blocked pages: %s not set (%s)", pref, error.ToString().c_str());
+    return;
+  }
+  dew::Log("blocked pages: %s, %lu filters set%s", pref, (unsigned long)filters.count, incognito ? " (incognito)" : "");
+}
+
+static void ApplyBlockedPages(CefRefPtr<CefRequestContext> context, BOOL incognito) {
+  ApplyURLList(context, "policy.url_allowlist", DewEngineURLAllowlist(), incognito);
+  ApplyURLList(context, "policy.url_blocklist", DewEngineURLBlocklist(), incognito);
+}
+
 static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL incognito) {
   if (!context) {
     return;
   }
+  ApplyBlockedPages(context, incognito);
   ApplyChromiumUIOff(context);
   context->SetChromeColorScheme(g_colorScheme, 0);
   if (g_thirdPartyCookiesAllowed) {
@@ -1667,13 +1871,40 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   return DewProfileKindShared;
 }
 
+// `block` in the turn after the first Core Animation commit (its observer is 2000000) made while `view` is in a window:
+// the frame that shows it is out before the block runs (SwiftUI can put a view in its window a pass after the change that
+// asked for it). Queued from an observer after the commit, so what the block makes (a browser's ghost window) is committed
+// in its own turn. At the latest 0.25 s after the ask, in a window or not (a page that never shows still loads).
+static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
+  __weak NSView* weakView = view;
+  const CFAbsoluteTime asked = CFAbsoluteTimeGetCurrent();
+  CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 2000001, ^(CFRunLoopObserverRef o, CFRunLoopActivity) {
+        if (weakView.window == nil && CFAbsoluteTimeGetCurrent() - asked < 0.25) {
+          return;
+        }
+        void (^run)(void) = block;  // held here: invalidating the observer lets go of this handler and what it holds
+        CFRunLoopObserverInvalidate(o);
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, run);
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+      });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+  CFRelease(observer);
+  CFRunLoopWakeUp(CFRunLoopGetMain());  // asked from inside a before-waiting observer: still another turn
+  // The fallback needs a pass to run in.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.26 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+  });
+}
+
 // MARK: Browsers
 
 - (DewBrowser*)createBrowserWithURL:(NSURL*)url
                        profileKind:(DewProfileKind)kind
                          profileID:(NSString*)profileID
                    backgroundColor:(NSColor*)backgroundColor
-                            hidden:(BOOL)hidden {
+                            hidden:(BOOL)hidden
+                       afterCommit:(BOOL)afterCommit {
   // Quitting or switching: closed, never made, and no profile is looked up for it (a switch's would be the last
   // account's, made again).
   const BOOL refused = _quitting || _shutDown || _switching;
@@ -1693,19 +1924,30 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   }
   [self registerBrowser:browser];
   __weak DewEngineCore* weakSelf = self;
-  [self whenProfileReady:kind
-               profileID:profileID
-                     run:^{
-                       DewEngineCore* s = weakSelf;
-                       if (!s || browser.isClosed || s->_quitting || s->_shutDown) {
-                         return;
-                       }
-                       CefRefPtr<CefDictionaryValue> info = [s makeExtraInfo];
-                       if (info) {
-                         info->SetBool("shown", browser.isVisible);  // F65: the renderer's print hold, from the first document
-                       }
-                       [browser createWithURL:url extraInfo:info];
-                     }];
+  void (^create)(void) = ^{
+    DewEngineCore* engine = weakSelf;
+    if (!engine || browser.isClosed) {
+      return;
+    }
+    [engine whenProfileReady:kind
+                   profileID:profileID
+                         run:^{
+                           DewEngineCore* s = weakSelf;
+                           if (!s || browser.isClosed || s->_quitting || s->_shutDown) {
+                             return;
+                           }
+                           CefRefPtr<CefDictionaryValue> info = [s makeExtraInfo];
+                           if (info) {
+                             info->SetBool("shown", browser.isVisible);  // F65: the renderer's print hold, from the first document
+                           }
+                           [browser createWithURL:url extraInfo:info];
+                         }];
+  };
+  if (afterCommit) {
+    DewRunAfterShownCommit(browser.hostView, create);
+  } else {
+    create();
+  }
   return browser;
 }
 
@@ -1835,8 +2077,9 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
         if (!s2 || browser.isClosed) {
           return;
         }
+        // A New Tab page opens about:blank as soon as it starts (`openedForChromeNewTabPage`): dropped all the same.
         if (url.length == 0 || [url hasPrefix:@"chrome://new-tab-page"] || [url hasPrefix:@"chrome://newtab"] ||
-            [url hasPrefix:@"chrome-search://"]) {
+            [url hasPrefix:@"chrome-search://"] || browser.openedForChromeNewTabPage) {
           dew::Log("closing Chrome's post-install tab (%s)", logged.c_str());
           [browser close:YES];
           return;
@@ -1895,6 +2138,7 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
 // The app decides where it shows by what it is (an extension's popup window or a tab), so it waits for Chrome's window:
 // usually tens of milliseconds, the time Chrome takes to show it.
 - (void)deliverUnparentedBrowser:(DewBrowser*)browser {
+  [browser replaceChromeMadePage];
   __weak DewEngineCore* weakSelf = self;
   __weak DewBrowser* weakBrowser = browser;
   [browser whenForeignWindowKnown:^{
@@ -2696,13 +2940,18 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
 // tab-drag service, …) touch already-freed views (SIGSEGV in ~MemorySaverOptInIPHController / ~TabDragServiceImpl).
 // A ghost's Browser lives until its CefWindow widget is destroyed, which happens after OnBeforeClose, so we wait
 // for: no DewBrowser, no live CefBrowser of any kind, no ghost CefWindow — then keep pumping a little longer so the
-// posted Browser deletions run.
+// posted Browser deletions run. That last part (the settle wait) ends once what it waits for has run: two round trips
+// through the IO thread (the tasks posted before the quiet began, then what those posted) and the UI thread's queue
+// empty. 250 ms is its limit; DEW_QUIT_FIXED_WAITS=1 makes it a fixed 250 ms.
 - (BOOL)shutdownStepQuiescent {
   const double now = dew::NowMs();
   if (!_quitting) {
     _quitting = YES;
     _quitStartedMs = now;
     _quiescentSinceMs = 0;
+    if (!dew::QuitFixedWaits()) {
+      dew::PumpWatchQuit();
+    }
     _downloadCancellationDrained = _webStoreDownloads.empty();
     if (!_downloadCancellationDrained) {
       dew::Log("shutdown: cancelling %zu pending Web Store downloads before closing browser tabs", _webStoreDownloads.size());
@@ -2724,6 +2973,7 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
       [b close:YES];
     }
     dew::CloseAllLiveBrowsers();
+    dew::QuitMark("engine.browsersCloseSent");
   }
   const BOOL browsersGone = _browsers.count == 0 && dew::LiveBrowserCount() == 0;
   if (browsersGone && dew::LiveGhostWindowCount() > 0 && !_forcedWindowClose && now - _quitStartedMs > 1500) {
@@ -2755,8 +3005,42 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   }
   if (_quiescentSinceMs == 0) {
     _quiescentSinceMs = now;
+    dew::QuitMark("engine.quiescentStart");
+    if (!dew::QuitFixedWaits()) {
+      _settleRoundTrips = 0;
+      [self postSettleRoundTrip:++_settleGeneration];
+    }
   }
-  return now - _quiescentSinceMs >= 250;
+  const double waited = now - _quiescentSinceMs;
+  if (dew::QuitFixedWaits()) {
+    return waited >= dew::kQuitSettleMs;
+  }
+  if (_settleRoundTrips >= dew::kQuitSettleRoundTrips && dew::PumpQueueLooksEmpty()) {
+    dew::Log("shutdown: settled %.0f ms after the last browser and window went", waited);
+    dew::QuitMark("engine.settled");
+    return YES;
+  }
+  if (waited >= dew::kQuitSettleMs) {
+    dew::Log("shutdown: settle wait reached its %.0f ms limit (%d of %d IO round trips back, UI queue %s)", dew::kQuitSettleMs,
+            _settleRoundTrips, dew::kQuitSettleRoundTrips, dew::PumpQueueLooksEmpty() ? "empty" : "busy");
+    dew::QuitMark("engine.settleLimit");
+    return YES;
+  }
+  return NO;
+}
+
+// The settle wait's round trips, one after the other: each counts only for the quiet stretch it was posted in.
+- (void)postSettleRoundTrip:(NSUInteger)generation {
+  __weak DewEngineCore* weakSelf = self;
+  dew::PostIORoundTrip(^{
+    DewEngineCore* engine = weakSelf;
+    if (!engine || engine->_shutDown || generation != engine->_settleGeneration) {
+      return;
+    }
+    if (++engine->_settleRoundTrips < dew::kQuitSettleRoundTrips) {
+      [engine postSettleRoundTrip:generation];
+    }
+  });
 }
 
 // MARK: Switching accounts
@@ -3039,10 +3323,28 @@ class DewNetworkServiceExitWatch {
   [self forgetChromiumUIWatch:nil];
   g_chromiumUIExempt.clear();
   const double t0 = dew::NowMs();
+  dew::QuitMark("engine.finishStart");
   const size_t liveBrowsers = dew::LiveBrowserCount();
   const size_t liveGhosts = dew::LiveGhostWindowCount();
   dew::BrowserPipe::Get()->Shutdown();
-  dew::PumpDrain(0.05);
+  if (dew::QuitFixedWaits()) {
+    dew::PumpDrain(dew::kQuitDrainSeconds);
+  } else {
+    // What the pipe's failed callbacks and the last closes posted: done once a round trip through the IO thread posted
+    // now is back, the UI thread's queue is empty and no Chromium window is left; at most kQuitDrainSeconds.
+    __block BOOL roundTripBack = NO;
+    dew::PostIORoundTrip(^{
+      roundTripBack = YES;
+    });
+    const BOOL drained = dew::PumpDrainUntil(dew::kQuitDrainSeconds, ^bool {
+      return roundTripBack && dew::PumpQueueLooksEmpty() && DewChromiumWidgetWindows().count == 0;
+    });
+    dew::QuitMark(drained ? "engine.drained" : "engine.drainLimit");
+    if (!drained) {
+      dew::Log("shutdown: drain before CefShutdown reached its %.0f ms limit (IO round trip %s, UI queue %s)",
+              dew::kQuitDrainSeconds * 1000, roundTripBack ? "back" : "not back", dew::PumpQueueLooksEmpty() ? "empty" : "busy");
+    }
+  }
   const NSUInteger widgets = DewChromiumWidgetWindows().count;
   if (liveBrowsers || liveGhosts || _browsers.count || widgets) {
     // CefShutdown with live Chrome browsers crashes in profile teardown; exiting without it is the lesser evil
@@ -3059,6 +3361,7 @@ class DewNetworkServiceExitWatch {
     }
     dew::PumpDrain(0.2);
     dew::PumpSetRunning(false);
+    dew::QuitMark("engine.cefShutdownSkipped");
     return;
   }
   dew::PumpSetRunning(false);
@@ -3069,7 +3372,9 @@ class DewNetworkServiceExitWatch {
   [_browsers removeAllObjects];
   DewNetworkServiceExitWatch networkService;
   const double shutdownStart = dew::NowMs();
+  dew::QuitMark("engine.cefShutdownStart");
   CefShutdown();
+  dew::QuitMark("engine.cefShutdownEnd");
   dew::Log("shutdown complete: %.0f ms closing, %.0f ms CefShutdown (%s)", t0 - _quitStartedMs, dew::NowMs() - t0,
           networkService.Describe(shutdownStart).c_str());
 }
@@ -3184,6 +3489,10 @@ static NSInteger DewFileDescriptorLimit() {
 
 - (NSDictionary<NSString*, id>*)pumpStats {
   return dew::PumpStats();
+}
+
++ (NSDictionary<NSString*, id>*)launchStats {
+  return dew::LaunchEngineStats();
 }
 
 - (NSDictionary<NSString*, id>*)pumpFreezes {

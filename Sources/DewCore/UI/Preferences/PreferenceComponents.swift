@@ -174,14 +174,41 @@ public struct PrefSearchField: View {
   public let placeholder: String
   @Binding public var text: String
   public var cornerRadius: CGFloat = 5
+  /// The sheets' field: 24 pt, in the filled box Waypoints' and Site Search's fields use.
+  public var compact = false
 
-  public init(placeholder: String, text: Binding<String>, cornerRadius: CGFloat = 5) {
+  public init(placeholder: String, text: Binding<String>, cornerRadius: CGFloat = 5, compact: Bool = false) {
     self.placeholder = placeholder
     _text = text
     self.cornerRadius = cornerRadius
+    self.compact = compact
   }
 
   public var body: some View {
+    if compact { compactBody } else { regularBody }
+  }
+
+  private var compactBody: some View {
+    HStack(spacing: 6) {
+      Image(systemName: "magnifyingglass")
+        .font(.system(size: 12))
+        .foregroundColor(.secondary)
+        .accessibilityHidden(true)
+      TextField(placeholder, text: $text)
+        .textFieldStyle(.plain)
+        .font(.system(size: 13))
+      if !text.isEmpty {
+        Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }
+          .buttonStyle(.dewPlain)
+          .accessibilityLabel("Clear")
+      }
+    }
+    .padding(.horizontal, 8)
+    .frame(height: 24)
+    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+  }
+
+  private var regularBody: some View {
     HStack(spacing: 5) {
       Image(systemName: "magnifyingglass").foregroundColor(.primary).accessibilityHidden(true)
       TextField(placeholder, text: $text)
@@ -298,7 +325,7 @@ public struct PrefCloseButton: View {
     .cmdHover { hovered = $0 }
     .accessibilityLabel("Close")
     .accessibilityIdentifier("preferences.close")
-    .e2eFrame("preferences.close")
+    .uiAnchor("preferences.close")
   }
 }
 

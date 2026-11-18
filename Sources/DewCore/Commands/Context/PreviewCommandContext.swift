@@ -42,6 +42,14 @@ public final class PreviewCommandContext: CommandContext {
   public var preferredLanguage = "English (US)"
   public var languagesWithTranslationDisabled: [String] = []
   public var appsOpenedWithoutAsking: [String] = []
+  /// "Always open in" rules (Settings › Pages & Links renders and tests), kept in the order they're added.
+  public var linkRules: [LinkRule] = []
+  public func saveLinkRule(_ rule: LinkRule) { linkRules.append(rule); record("saveLinkRule(\(rule.text))") }
+  public func updateLinkRule(_ rule: LinkRule) {
+    if let i = linkRules.firstIndex(where: { $0.id == rule.id }) { linkRules[i] = rule }
+    record("updateLinkRule(\(rule.text))")
+  }
+  public func removeLinkRule(id: UUID) { linkRules.removeAll { $0.id == id }; record("removeLinkRule(\(id))") }
   public func makeDefaultBrowser() async -> Bool { defaultBrowserStatus = .dew; record("makeDefaultBrowser"); return true }
   public var boolPreferences: [AppPreference: Bool] = [.enableAutoHideTopbar: true, .enableAnimations: true, .enableNudges: true]
   public var websiteData: [WebsiteDataRecord] = []
@@ -155,7 +163,12 @@ public final class PreviewCommandContext: CommandContext {
     }
     if primaryTabID == tabID { primaryTabID = nil }
     if secondaryTabID == tabID { secondaryTabID = nil }
+    if canUndo { undoChangeCount += 1; stackFlags.append(stackUndo) }
     record("closeTab(\(tabID))")
+  }
+
+  public func discardNewPage(_ tabID: UUID) {
+    closeTab(tabID, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
   }
 
   public func renameTab(_ tabID: UUID, title: String) {
@@ -170,6 +183,7 @@ public final class PreviewCommandContext: CommandContext {
   public func goBackToLockedURL(_ tabIDs: [UUID]) { record("goBackToLockedURL(\(tabIDs.count))") }
   public func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].workspaceID = workspaceID }
+    undoChangeCount += 1; stackFlags.append(stackUndo)
     record("moveTab(\(tabID),\(workspaceID))")
   }
   public func moveTabUp(_ tabID: UUID) { record("moveTabUp(\(tabID))") }
@@ -213,6 +227,7 @@ public final class PreviewCommandContext: CommandContext {
     record("createWorkspace(\(title),private:\(isPrivate))")
     return workspace.id
   }
+  public func leaveEmptyQuick() { record("leaveEmptyQuick") }
   @discardableResult public func openQuick() -> UUID? {
     let quick = workspaces.first(where: \.isQuick) ?? {
       let ws = WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon, isSpecial: true,
@@ -246,7 +261,13 @@ public final class PreviewCommandContext: CommandContext {
     return acceptsDewAgentQuestions
   }
   public func changeSettingFromSearch(key: String, to value: String) { record("changeSettingFromSearch(\(key),\(value))") }
-  public func isApplet(_ tabID: UUID) -> Bool { applets.contains { $0.id == tabID } }
+  public func isApplet(_ tabID: UUID) -> Bool { applets.contains { $0.id == tabID } || pinnedApplets.contains(tabID) }
+  /// Pages that can be pinned as applets (tests), and those pinned since.
+  public var pinnable: Set<UUID> = []
+  public private(set) var pinnedApplets: [UUID] = []
+  public func canPinAsApplet(_ tabID: UUID) -> Bool { pinnable.contains(tabID) && !isApplet(tabID) }
+  public func pinAsApplet(_ tabID: UUID) { pinnedApplets.append(tabID); record("pinAsApplet(\(tabID))") }
+  public func unpinApplet(_ tabID: UUID) { pinnedApplets.removeAll { $0 == tabID }; record("unpinApplet(\(tabID))") }
   public func goToApplet(_ tabID: UUID) { activeAppletID = tabID; record("goToApplet(\(tabID))") }
   public func goToNextWorkspace() { record("goToNextWorkspace") }
   public func goToPreviousWorkspace() { record("goToPreviousWorkspace") }
@@ -323,7 +344,21 @@ public final class PreviewCommandContext: CommandContext {
   public func openInMiniWindow(_ url: URL) { record("openInMiniWindow(\(url.absoluteString))") }
   public func openInMiniWindow(tabID: UUID) { record("openInMiniWindow(tab: \(tabID))") }
   public func showQuickSearch() { record("showQuickSearch") }
-  public func undo() { record("undo") }
+  public func undo() { undoChangeCount += 1; record("undo") }
+  /// Counts the closes and moves that would register an Undo; `stackFlags` is what each was passed.
+  public private(set) var undoChangeCount = 0
+  public private(set) var stackFlags: [Bool] = []
+  public func reopenClosedPage() { record("reopenClosedPage") }
+  /// Closed pages that can't come back where they were (closed without an Undo): `reopenClosedTab` answers false.
+  public var unrestorableTabIDs: Set<UUID> = []
+  public func reopenClosedTab(_ tabID: UUID) -> Bool {
+    guard !unrestorableTabIDs.contains(tabID), let i = recentlyClosedTabs.firstIndex(where: { $0.id == tabID }) else { return false }
+    var tab = recentlyClosedTabs.remove(at: i)
+    tab.isPendingDeletion = false
+    tabs.append(tab)
+    record("reopenClosedTab(\(tabID))")
+    return true
+  }
   public func showToast(_ toast: ToastRequest) { toasts.append(toast); record("toast:\(toast.title)") }
   public func terminateApp() { terminated = true; record("terminateApp") }
 

@@ -66,7 +66,8 @@ extension DewCommands {
     // lost its task-locals) isn't let through on that account.
     guard let caller = Self.caller else { throw Failure("Dew doesn't know who is asking, so it can't let this \(kind == .tools ? "use tools from" : "read or control") \(site)") }
     let notice = Self.notice ?? { _ in }
-    switch await permissions.access(for: caller, site: site, kind: kind, notice: { notice($0) }) {
+    // Waiting for the person's answer: their clicks meanwhile are theirs (`AgentInput.outside`).
+    switch await AgentInput.outside({ await permissions.access(for: caller, site: site, kind: kind, notice: { notice($0) }) }) {
     case .allowed: return
     case .denied:
       throw Failure("""
@@ -153,7 +154,8 @@ extension DewCommands {
 
   /// `dew ui` input at a window point: the page under it, when it lands on one.
   func requireAgentAccess(at point: NSPoint, in window: NSWindow) async throws {
-    guard let hit = window.contentView?.hitTest(point) else { return }
+    // From the frame view, as a click goes: the toast layer sits beside the content view there (`ToastLayer`).
+    guard let hit = (window.contentView?.superview ?? window.contentView)?.hitTest(point) else { return }
     try await requireAgentAccess(toPageHolding: hit, in: window)
   }
 

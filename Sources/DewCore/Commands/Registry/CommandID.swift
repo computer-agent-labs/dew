@@ -140,6 +140,8 @@ public extension CommandID {
   static let moveSidePageUp: CommandID = "moveSidePageUp"
   static let moveSidePageDown: CommandID = "moveSidePageDown"
   static let undoLastAction: CommandID = "undoLastAction"
+  /// ⇧⌘T as the browsers have it: the page marked as done last comes back, whatever was done since.
+  static let reopenClosedPage: CommandID = "reopenClosedPage"
   static let selectMainPage: CommandID = "selectMainPage"
   static let selectSidePage: CommandID = "selectSidePage"
   static let selectAllPages: CommandID = "selectAllPages"
@@ -268,6 +270,7 @@ public extension CommandID {
   static let manageWebsiteData: CommandID = "settings.manageWebsiteData"
   static let toggleThirdPartyCookies: CommandID = "settings.toggleThirdPartyCookies"
   static let openPrivacyPolicy: CommandID = "openPrivacyPolicy"
+  static let openAcknowledgements: CommandID = "openAcknowledgements"
   static let logOut: CommandID = "logOut"
   static let signIn: CommandID = "signIn"
   static let toggleNudges: CommandID = "toggleNudges"
