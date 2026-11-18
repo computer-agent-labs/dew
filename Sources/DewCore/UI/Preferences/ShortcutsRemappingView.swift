@@ -272,7 +272,7 @@ struct ShortcutRemapRow: View {
     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(isConflicting ? Color.alert.opacity(0.7) : .clear))
     .smoothCornerRadius(6)
     .onTapGesture { env.keyboard.recording = (command.id, shortcut) }
-    .popover(isPresented: Binding(get: { isRecording(shortcut) }, set: { if !$0, isRecording(shortcut) { env.keyboard.recording = nil } }),
+    .dewPopover(isPresented: Binding(get: { isRecording(shortcut) }, set: { if !$0, isRecording(shortcut) { env.keyboard.recording = nil } }),
              arrowEdge: .top) {
       RecordingShortcutPopover(env: env)
     }
