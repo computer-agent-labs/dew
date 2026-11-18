@@ -115,8 +115,9 @@ final class TabListNSTableView: NSTableView {
   /// in view once). A pointer area on the table (`.inVisibleRect`) would go empty too: the list's is on its container
   /// (`TabListController.trackPointer`).
   var holdsContent = false
-  /// Through a switch's own row changes and height notes only (`TabListController.giveRowsInPlace`), the rows of the
-  /// views it keeps are in view, so those updates leave the views in view; before and after them nothing is, as above.
+  /// Through a switch's own row changes and height notes only (`TabListController.giveRowsInPlace`, and the Side drop
+  /// area's height while held, `placeSideSection`), the rows of the views it keeps are in view, so those updates leave
+  /// the views in view; before and after them nothing is, as above.
   /// Views an update puts out of view AppKit takes off on a timer, into the reuse queue, and when that timer came before
   /// the list's layout pass (`finishSwitchScroll`), every kept view left the window and joined it again (2 to 4 switches
   /// in 6 in the sidebar E2E). `DEW_SIDEBAR_SWITCH_OFF=keptrect`: nothing in view through them either, as before.
@@ -1033,6 +1034,19 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// Tables whose views a switch kept, to be placed and given their rows in the list's layout pass.
   private var keptRowViews: Set<ObjectIdentifier> = []
 
+  /// A held table's kept views before the layout pass places them (`keptRowViews`; they sit on rows 0..<n): the shorter
+  /// of their rows' spans at the heights they have and at the ones they get, for a height note while held
+  /// (`TabListNSTableView.keptRowsRect`). Nil when the table isn't held with kept views.
+  private func keptViewsRect(of part: NSTableView) -> NSRect? {
+    guard SidebarSwitchFixes.keepsViewsInView, (part as? TabListNSTableView)?.holdsContent == true,
+          keptRowViews.contains(ObjectIdentifier(part)) else { return nil }
+    var n = 0
+    part.enumerateAvailableRowViews { _, i in if i >= 0 { n = max(n, i + 1) } }
+    guard n > 0, n <= part.numberOfRows else { return nil }
+    let next = (0..<n).reduce(CGFloat(0)) { $0 + tableView(part, heightOfRow: $1) + part.intercellSpacing.height }
+    return Self.topRect(of: part, height: min(part.rect(ofRow: n - 1).maxY, next))
+  }
+
   /// A held table's kept views (`giveRowsInPlace`) move to the rows in view where the list has scrolled to, and are
   /// given them there; the rest of the rows in view are made or reused as the table prepares them.
   private func placeKeptRowViews(in part: NSTableView, visible: NSRect) {
@@ -1338,11 +1352,16 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       : natural
     guard height != sideDropAreaHeight else { return }
     sideDropAreaHeight = height
+    // A switch during a drag holds the Side table with its kept views: they stay in view through this height note too.
+    let kept = keptViewsRect(of: sideTable)
+    let keeper = kept == nil ? nil : sideTable as? TabListNSTableView
+    keeper?.keptRowsRect = kept
     NSAnimationContext.runAnimationGroup { ctx in
       ctx.duration = 0
       ctx.allowsImplicitAnimation = false
       sideTable.noteHeightOfRows(withIndexesChanged: [drop])
     }
+    keeper?.keptRowsRect = nil
   }
 
   /// The height of `table`'s rows, laid out in full.
