@@ -47,6 +47,9 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     set { lock.withLock { _refusesCookieWipes = newValue } }
   }
   private var _refusesCookieWipes = true
+  /// Every cookie set pushed, in order: its id, and whether it was marked `cleared`.
+  var cookieSetsPushed: [(id: String, cleared: Bool)] { lock.withLock { _cookieSetsPushed } }
+  private var _cookieSetsPushed: [(id: String, cleared: Bool)] = []
   private var cookieWipes: [String: Date] = [:]
 
   func row(_ collection: String, _ id: String) -> Row? { lock.withLock { rows["\(collection)/\(id)"] } }
@@ -146,6 +149,9 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
         let device = body["deviceId"] as? String ?? ""
         var rejected: [[String: Any]] = []
         let changes = body["changes"] as? [[String: Any]] ?? []
+        for c in changes where c["collection"] as? String == "cookies" && c["set"] != nil {
+          _cookieSetsPushed.append((c["id"] as? String ?? "", c["cleared"] as? Bool == true))
+        }
         let wiped = _refusesCookieWipes ? wipe(changes, device: device) : []
         for (i, change) in changes.enumerated() {
           let reason = wiped.contains(i) ? "stale" : merge(change, device: device)
@@ -181,11 +187,12 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
 
   /// The changes of a cookie wipe, as `live.ts`'s `cookieWipe` finds them: 5 or more empty sets over sites that have
   /// cookies, with the push's other sets over such sites; or, while the device's last wipe is held, its empty sets over
-  /// them. A set marked `cleared` never counts.
+  /// them. An empty set marked `cleared` never counts.
   private func wipe(_ changes: [[String: Any]], device: String) -> Set<Int> {
     let over = changes.indices.filter { i in
       let c = changes[i]
-      guard c["collection"] as? String == "cookies", c["cleared"] as? Bool != true, c["delete"] == nil,
+      let empty = ((c["set"] as? [String: [Any]])?["cookies"]?.first as? [Any])?.isEmpty == true
+      guard c["collection"] as? String == "cookies", !(c["cleared"] as? Bool == true && empty), c["delete"] == nil,
             let row = rows["cookies/\(c["id"] as? String ?? "")"], row.deletedAt == nil else { return false }
       return (row.fields["cookies"] as? [Any])?.isEmpty == false
     }
