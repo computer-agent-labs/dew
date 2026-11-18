@@ -44,33 +44,6 @@ public struct MaxGlassRimOverlay<S: Shape>: View {
   }
 }
 
-/// Apple's lift round a glass on the frame: its soft drop shadow (`MaxGlassRim.liftAlpha`) and its dark contact line
-/// (`MaxGlassRim.contactAlpha`: the outer half of a stroke two device pixels wide, so one device pixel just outside the
-/// shape at any scale), both masked to the outside, so nothing of either lies on the glass (a shadow under a translucent
-/// fill shows through it). None over Apple's glass, which draws its own, nor in the other arms.
-public struct MaxGlassContactRimOverlay<S: Shape>: View {
-  let shape: S
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.displayScale) private var displayScale
-
-  public init(_ shape: S) { self.shape = shape }
-
-  public var body: some View {
-    if MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop) {
-      let dark = colorScheme == .dark
-      ZStack {
-        shape.fill(Color.black.opacity(MaxGlassRim.liftAlpha(dark: dark)))
-          .blur(radius: MaxGlassRim.liftBlur)
-          .offset(y: MaxGlassRim.liftOffset)
-        shape.stroke(Color.black.opacity(MaxGlassRim.contactAlpha(dark: dark)), lineWidth: MaxGlassRim.lineWidth(displayScale: displayScale))
-      }
-        .maskedOutside(reach: MaxGlassRim.liftReach) { shape.fill(Color.black) }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-  }
-}
-
 /// How a glass is cut: a corner radius on the layer for the shapes Dew's glass uses (no extra pass), a mask for any other.
 public enum MaxGlassOutline {
   case rect(radius: CGFloat, continuous: Bool)
@@ -105,6 +78,31 @@ public enum MaxGlassOutline {
     case .circle: (min(size.width, size.height) / 2, .circular)
     case .path: (0, .circular)
     }
+  }
+
+  /// A free path's cut for the hosted layer `layer` of a flipped view (`MaxGlassView`, `MaxGlassMaterialView`): `shape`
+  /// laid out top-left based, as SwiftUI gives it, then turned the way `layer`'s sublayers really lie. Whether they lie
+  /// top-down isn't the layer's own `isGeometryFlipped` but the count of flips from it up to the window (`liesTopDown`):
+  /// AppKit flips the layers of the views above it as it pleases. Both views cut the same way here (one flipped
+  /// the path and the other didn't, so a shape that differs top to bottom came out upside down in one of them). Laid out
+  /// again when the view moves to another superview.
+  @MainActor static func mask(_ shape: AnyShape, in bounds: CGRect, for layer: CALayer) -> CGPath {
+    let path = shape.path(in: bounds).cgPath
+    guard !liesTopDown(layer) else { return path }
+    var flip = CGAffineTransform(translationX: 0, y: bounds.minY + bounds.maxY).scaledBy(x: 1, y: -1)
+    return path.copy(using: &flip) ?? path
+  }
+
+  /// Whether `layer`'s sublayers (and its mask) lie top-down on screen: an odd number of flipped layers from it up to
+  /// the top of its tree, which the window draws bottom-up (Core Animation's own way on the Mac).
+  static func liesTopDown(_ layer: CALayer) -> Bool {
+    var flipped = false
+    var next: CALayer? = layer
+    while let current = next {
+      if current.isGeometryFlipped { flipped.toggle() }
+      next = current.superlayer
+    }
+    return flipped
   }
 }
 
@@ -199,7 +197,7 @@ final class MaxGlassView: NSView {
     // A layer-hosting view: its layer is set before wantsLayer, and AppKit never draws into it.
     layer = root
     wantsLayer = true
-    root.isGeometryFlipped = true   // the view is flipped; a hosted layer isn't by itself (the mask's path is top-left)
+    root.isGeometryFlipped = true   // the view is flipped; a hosted layer isn't by itself (a free path's cut: `MaxGlassOutline.mask`)
     root.addSublayer(backdrop)
     if let tail {
       tail.setValue(backdrop.value(forKey: "groupName"), forKey: "groupName")
@@ -262,8 +260,16 @@ final class MaxGlassView: NSView {
     }
   }
 
+  /// Under another superview or in another window the layers above may flip otherwise (a host laid out before it went
+  /// in its window counted a shorter chain): a free path's cut is laid out again (`MaxGlassOutline.mask`).
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    if case .path = outline { cutChanged = true; needsLayout = true }
+  }
+
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    if case .path = outline { cutChanged = true; needsLayout = true }
     matchWindowOpacity()
     if let window {
       for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
@@ -306,7 +312,7 @@ final class MaxGlassView: NSView {
       root.masksToBounds = false
       let mask = shapeMask ?? CAShapeLayer()
       mask.frame = bounds
-      mask.path = shape.path(in: bounds).cgPath
+      mask.path = MaxGlassOutline.mask(shape, in: bounds, for: root)
       if shapeMask == nil { shapeMask = mask; root.mask = mask }
     }
     updateEnabled(transaction: false)

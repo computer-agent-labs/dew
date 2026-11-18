@@ -25,8 +25,8 @@ final class WorkspaceRowView: NSView {
   private let materialHost = WorkspaceRowLayerHost()
   /// The tiles' mask: the same path, set only once they show.
   private let maskLayer = CAShapeLayer()
-  /// The row at rest: the page rows' SwiftUI emboss on the row's colour (8 pt bleed for its shadow; 56 pt with our glass,
-  /// for its lift), shown only when still.
+  /// The row at rest: the page rows' SwiftUI emboss on the row's colour (8 pt bleed for its shadow), shown only when
+  /// still.
   private let restBackground = NSHostingView(rootView: AnyView(EmptyView()))
   /// Shadow offsets are in the layers' own geometry: down is +y when flipped (the material's host is). Our glass's shadow
   /// sublayer is offset by its path instead (`setShadowPath`): there the offset went up.
@@ -72,14 +72,9 @@ final class WorkspaceRowView: NSView {
 
   /// A page row's corners.
   static let cornerRadius: CGFloat = Metrics.tabRowCornerRadius
-  /// The rest background's room for the emboss shadow (`EmbossedEdges.shadowReach`).
-  #if DEW_MAX_GLASS
-  /// Room for our glass's lift round the row as well (`MaxGlassContactRimOverlay`: its soft drop shadow reaches 56 pt);
-  /// clicks still land only on the row itself (`hitTest`).
-  private static let bleed: CGFloat = 56
-  #else
+  /// The rest background's room for the emboss shadow (`EmbossedEdges.shadowReach`). With our glass too: the row's only
+  /// shadow is the page rows' own, down and right.
   private static let bleed: CGFloat = 8
-  #endif
 
   override var isFlipped: Bool { true }
 
@@ -844,7 +839,6 @@ private struct WorkspaceRowRestBackground: View {
           // frame, and the page rows under the row hidden. Where the frame shows no picture (live glass, a see-through
           // window, the picture view hidden), live: glass on glass.
           .environment(\.maxGlassOverDesktop, overFramePicture)
-          .maxGlassContactRim(shape)
           #endif
       } else {
         shape.fill(fill)

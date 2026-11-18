@@ -415,7 +415,9 @@ struct CommandModalContent: View {
                              AnyView(ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,
                                                      buttons: operation.presentedButtons(dismiss: close),
                                                      style: operation.large ? .wide : .skinny))
-                           })
+                           },
+                           // Sign in over Settings, which stays on Account (2026-11-18).
+                           signIn: { close in AnyView(SignInModalView(close: close)) })
 
     case .preferencesList:
       if let sites = system.sitePreferences {

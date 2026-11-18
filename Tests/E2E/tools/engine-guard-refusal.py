@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Judge `engine-guard-refuse`, launch 2 of `scripts/run-e2e.sh engine-guard`, from outside the app.
+"""Judge `engine-guard-refuse`, launch 3 of `scripts/run-e2e.sh engine-guard`, from outside the app.
 
-The app was opened with `--engine-data-guard` on the data root launch 1 (`engine-guard-write`) started, after the
-script set `Engine.json` to a newer Chromium major. The guard runs in `main` before the E2E runner, so the app never
-writes its pid or results: this tool finds the app by its executable and `--user-data-dir`, then checks
+The app was opened with `--engine-data-guard` on the data root launch 2 (`engine-guard-kill`) was killed on, after
+the script set `Engine.json` to a newer Chromium major (one above what launch 2 left: this build's, as launch 1 wrote
+it). The guard runs in `main` before the E2E runner, so the app never writes its pid or results: this tool finds the
+app by its executable and `--user-data-dir`, then checks
 - no engine: no process of the app's helpers for this profile, nothing the app started, no engine log,
 - the decision and the alert: the app writes them to `<out>/engine-guard-refused.json` just before the alert (the
   data's major, the major it read from the loaded framework, the alert's text and buttons),
@@ -26,7 +27,7 @@ import subprocess
 import sys
 import time
 
-MESSAGE = "Your data was last opened by a newer version of Dew"
+MESSAGE = "Your data needs a newer version of Dew"
 INFORMATIVE = "This version can't open it safely"
 
 
@@ -129,7 +130,8 @@ def main():
     ap.add_argument('profile', type=Path)
     ap.add_argument('out', type=Path)
     ap.add_argument('--newer', type=int, required=True, help='the major the script wrote into Engine.json')
-    ap.add_argument('--launch-1', type=Path, help="launch 1's Engine.json, as it was before the script changed it")
+    ap.add_argument('--launch-1', type=Path,
+                    help="the Engine.json the launches before left (this build's major), before the script changed it")
     ap.add_argument('--expect-front', action='store_true',
                     help='run in front with --no-activate: the alert must make the app the front app')
     args = ap.parse_args()
@@ -148,9 +150,9 @@ def main():
             before = json.loads(args.launch_1.read_text())
         except ValueError:
             before = None
-    r.check('launch 1 left Engine.json in the data root (the marker this launch finds, set newer)',
+    r.check('the killed launch left Engine.json in the data root (the marker this launch finds, set newer)',
             isinstance(before, dict) and isinstance(before.get('chromiumMajor'), int) and before['chromiumMajor'] > 0
-            and before['chromiumMajor'] < args.newer, 'launch 1 marker: %r' % (before,))
+            and before['chromiumMajor'] < args.newer, 'marker before: %r' % (before,))
 
     # The app's process (it never writes the E2E pid file).
     t0 = time.monotonic()
@@ -225,10 +227,10 @@ def main():
         shown = None
     note('the app wrote: %r' % (shown,))
     shown = shown if isinstance(shown, dict) else {}
-    r.check('the app refused: the data\'s %d is newer than the major it read from the loaded framework (launch 1\'s)'
+    r.check('the app refused: the data\'s %d is newer than the major it read from the loaded framework (the marker\'s before)'
             % args.newer, shown and (shown.get('dataMajor'), shown.get('engineMajor')) == (args.newer, expected_major),
             'refusal file: %r, expected (%r, %r)' % (shown or None, args.newer, expected_major))
-    r.check('the alert says the data was last opened by a newer Dew', shown.get('messageText') == MESSAGE,
+    r.check('the alert says the data needs a newer Dew', shown.get('messageText') == MESSAGE,
             'messageText: %r' % shown.get('messageText'))
     r.check('the alert says this version can\'t open it safely', INFORMATIVE in str(shown.get('informativeText')),
             'informativeText: %r' % shown.get('informativeText'))
