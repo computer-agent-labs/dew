@@ -57,8 +57,9 @@ enum UnseenRowFadeE2E {
   /// (`iconLooks`).
   struct IconLook { var page: UUID; var grey: Bool; var fadeSeconds: Double? }
 
-  /// `TabRowIcon`'s fade: `.easeInOut(duration: 0.5)`.
-  static let fadeSeconds = 0.5
+  /// `TabRowIcon`'s fade, `.easeInOut(duration: 0.5)`, as it plays: at the app's motion length (`Motion.duration`, 0.75 of
+  /// it by default; the policy's animations run at `Motion.speed`).
+  static var fadeSeconds: Double { Motion.duration(0.5) }
 
   /// The fade played on `page`'s row among `looks`: it greyed, and each greying was the half-second fade.
   static func faded(_ page: UUID, _ looks: ArraySlice<IconLook>) -> Bool {
@@ -217,7 +218,7 @@ enum UnseenRowFadeE2E {
       let pages = hidden.filter { expected.contains($0.id) }
       let detail = pages.map { describe($0.id, looks) }.joined(separator: "; ")
       if old {
-        ctx.expect(pages.allSatisfy { faded($0.id, looks) }, "old arm: each freed page's icon faded over half a second", detail)
+        ctx.expect(pages.allSatisfy { faded($0.id, looks) }, "old arm: each freed page's icon faded on the half-second fade", detail)
       } else {
         ctx.expect(pages.allSatisfy { greyedAtOnce($0.id, looks) }, "the rows took their new look without the fade", detail)
       }
