@@ -1,0 +1,154 @@
+"""Tests for scripts/lint.py, on small made-up Sources folders.
+
+Run: python3 -m unittest discover -s scripts/tests
+"""
+import importlib.util
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parent.parent / "lint.py"
+spec = importlib.util.spec_from_file_location("dew_lint", SCRIPT)
+lint = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lint)
+
+
+class LintTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = self.temp.name
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write(self, rel, text):
+        path = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def findings(self, rel, text):
+        """The findings for one file, as (line, code), floors off."""
+        self.write("Sources/" + rel, text)
+        new, _, _, problems, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
+        self.assertEqual(problems, [])
+        return [(line, code) for _, line, code, _ in new]
+
+    # 1. Tooltips.
+
+    def test_a_system_tooltip_fails(self):
+        for code in ('Button("x") {}.help("Close")', "view.toolTip = name", "view.toolTip=name", "addToolTip(rect, owner: self)"):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewApp/A.swift", f"struct A {{\n  {code}\n}}\n"), [(2, code)])
+
+    def test_a_tooltip_in_a_comment_or_the_menu_bar_item_is_fine(self):
+        self.assertEqual(self.findings("DewApp/A.swift", '  // no .help("x") here\n'), [])
+        self.assertEqual(self.findings("DewApp/Agents/AgentStatusItem.swift", "button.toolTip = title\n"), [])
+        self.assertEqual(self.findings("DewApp/A.swift", "x.dewToolTip(\"Close\")\n"), [])
+
+    # 2. Pointer actions.
+
+    def test_a_handler_without_a_mark_fails(self):
+        for code in (".contextMenu {", "DragGesture(minimumDistance: 0)", "override func mouseDown(with event: NSEvent) {",
+                     ".onHover { inside in", "NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { e in",
+                     "(NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.option)"):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewApp/A.swift", f"func f() {{\n  {code}\n}}\n"), [(2, code)])
+
+    def test_a9b934530s_monitor_fails(self):
+        code = ("monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel, .leftMouseDown, "
+                ".rightMouseDown, .otherMouseDown]) { [weak self] event in")
+        self.assertEqual(self.findings("DewApp/Suggestions/SiteSuggestionToaster.swift", f"  {code}\n"), [(1, code)])
+
+    def test_a_key_only_monitor_is_no_handler(self):
+        for matching in (".keyDown", ".keyUp", ".flagsChanged", "[.flagsChanged]"):
+            with self.subTest(matching=matching):
+                self.assertEqual(self.findings("DewApp/A.swift", f"NSEvent.addLocalMonitorForEvents(matching: {matching}) {{ e in\n"), [])
+
+    def test_the_mark_on_the_line_or_in_the_comments_right_above(self):
+        self.assertEqual(self.findings("DewApp/A.swift", ".contextMenu { // Pointer action: sidebar.menu\n"), [])
+        self.assertEqual(self.findings("DewApp/A.swift", (
+            "  // Pointer action: sidebar.menu, page.menu\n  // what it shows\n  .contextMenu {\n")), [])
+        self.assertEqual(self.findings("DewApp/A.swift", "  // Pointer action: none — the press look\n  .onHover { _ in\n"), [])
+
+    def test_a_mark_past_code_or_a_blank_line_does_not_count(self):
+        self.assertEqual(self.findings("DewApp/A.swift", "// Pointer action: x\nlet a = 1\n.contextMenu {\n"), [(3, ".contextMenu {")])
+        self.assertEqual(self.findings("DewApp/A.swift", "// Pointer action: x\n\n.contextMenu {\n"), [(3, ".contextMenu {")])
+
+    def test_a_handler_in_a_comment_is_none(self):
+        self.assertEqual(self.findings("DewApp/A.swift", "  // .contextMenu { would go here\n"), [])
+
+    def test_none_says_why(self):
+        for mark in ("// Pointer action: none", "// Pointer action: none —", "// Pointer action: none: "):
+            with self.subTest(mark=mark):
+                self.assertEqual(self.findings("DewApp/A.swift", f"{mark}\n.contextMenu {{\n"), [(1, mark.strip())])
+
+    def test_where_the_person_isnt_is_skipped(self):
+        for rel in ("DewApp/Testing/Driver.swift", "DewApp/DevTools/X.swift", "DewApp/E2E/Y.swift",
+                    "DewApp/Control/WindowInput.swift", "DewCore/Engine/MockBrowserEngine.swift", "DewApp/E2EVirtualPointer.swift"):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.findings(rel, ".contextMenu {\n"), [])
+        # Tooltips have no skips.
+        self.assertEqual(self.findings("DewApp/Testing/Driver.swift", 'x.help("y")\n'), [(1, 'x.help("y")')])
+
+    # Floors and the known list.
+
+    def test_reading_too_little_fails(self):
+        for i in range(3):
+            self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n")
+        new, _, _, problems, files, marks = lint.lint(self.root)
+        self.assertEqual((new, files, marks), ([], 3, 3))
+        self.assertEqual(len(problems), 2)
+        self.assertIn("read 3 .swift files", problems[0])
+        self.assertIn("found 3", problems[1])
+        self.assertEqual(lint.main(["--root", self.root]), 1)
+        # Just over both floors: 101 files, 51 marks.
+        for i in range(3, 101):
+            self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n" if i < 51 else "let x = 1\n")
+        self.assertEqual(lint.lint(self.root)[3], [])
+        self.assertEqual(lint.main(["--root", self.root]), 0)
+        os.remove(os.path.join(self.root, "Sources/DewApp/F100.swift"))
+        self.assertEqual(lint.main(["--root", self.root]), 1)
+
+    def test_no_sources_folder_fails(self):
+        self.assertEqual(lint.main(["--root", self.root]), 1)
+
+    def test_a_known_finding_is_shown_not_counted(self):
+        self.write("scripts/lint-known.txt", "# why\nDewApp/A.swift: .contextMenu {\nDewApp/Gone.swift: .onHover {\n")
+        self.write("Sources/DewApp/A.swift", "struct A {\n  .contextMenu {\n}\n")
+        new, old, unused, _, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
+        self.assertEqual(new, [])
+        self.assertEqual([(rel, line) for rel, line, _, _ in old], [("DewApp/A.swift", 2)])
+        self.assertEqual(unused, [("DewApp/Gone.swift", ".onHover {")])
+        # Another unmarked handler in the same file still fails.
+        self.write("Sources/DewApp/A.swift", "struct A {\n  .contextMenu {\n  .onDrop(of: types) {\n}\n")
+        self.assertEqual([line for _, line, _, _ in lint.lint(self.root, min_files=0, min_marks=-1)[0]], [3])
+
+    def test_this_checkout_is_over_the_floors(self):
+        _, _, _, problems, files, marks = lint.lint(lint.REPO)
+        self.assertEqual(problems, [], (files, marks))
+
+
+    # 17. Files outside Private/ name nothing only Private/ declares.
+
+    def private_names(self):
+        spec = importlib.util.spec_from_file_location("dew_public_private", SCRIPT.parent / "check-public-private.py")
+        check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(check)
+        self.assertEqual(len(lint.private_names(self.root)), len(check.findings(self.root)), "lint runs the check")
+        return [(rel, line, name) for rel, line, name, _ in check.findings(self.root)]
+
+    def test_a_public_file_naming_a_private_type_fails(self):
+        self.write("Private/Sources/DewApp/Chat.swift", "final class ChatPanel {}\nfunc askModel() {}\n")
+        self.write("Sources/DewApp/Home.swift", "// ChatPanel draws here\nlet a = ChatPanel()\nlet b = \"askModel\"\naskModel()\n")
+        self.assertEqual(self.private_names(), [("Sources/DewApp/Home.swift", 2, "ChatPanel"), ("Sources/DewApp/Home.swift", 4, "askModel")])
+
+    def test_a_name_public_code_declares_too_or_a_tree_without_private_passes(self):
+        self.write("Sources/DewApp/Home.swift", "enum Kind {\n  case wrapped\n}\nlet k = Kind.wrapped\n")
+        self.assertEqual(self.private_names(), [], "no Private/")
+        self.write("Private/Tests/Helpers.swift", "func wrapped() {}\n")
+        self.assertEqual(self.private_names(), [], "an enum case of the same name")
+
+if __name__ == "__main__":
+    unittest.main()
