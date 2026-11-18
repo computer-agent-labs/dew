@@ -120,7 +120,7 @@ struct DewToolTipAnchor: NSViewRepresentable {
         window.alphaValue = animates ? 0 : 1
         // The one before is still fading: gone at once, so two bubbles never show together.
         DewToolTipCenter.shared.flushFading()
-        parent.addChildWindow(window, ordered: .above)
+        parent.addChildPanel(window, ordered: .above)
         self.window = window
         self.hosting = hosting
         session.closeNow = { [weak self] in self?.close(animated: false) }
