@@ -44,9 +44,10 @@ public struct MaxGlassRimOverlay<S: Shape>: View {
   }
 }
 
-/// Apple's dark contact line just outside a glass on the frame (`MaxGlassRim.contactAlpha`): the outer half of a stroke
-/// two device pixels wide, so one device pixel just outside the shape at any scale; masked to the outside, so nothing of
-/// it lies on the glass. None over Apple's glass, which draws its own, nor in the other arms.
+/// Apple's lift round a glass on the frame: its soft drop shadow (`MaxGlassRim.liftAlpha`) and its dark contact line
+/// (`MaxGlassRim.contactAlpha`: the outer half of a stroke two device pixels wide, so one device pixel just outside the
+/// shape at any scale), both masked to the outside, so nothing of either lies on the glass (a shadow under a translucent
+/// fill shows through it). None over Apple's glass, which draws its own, nor in the other arms.
 public struct MaxGlassContactRimOverlay<S: Shape>: View {
   let shape: S
   @Environment(\.colorScheme) private var colorScheme
@@ -56,9 +57,14 @@ public struct MaxGlassContactRimOverlay<S: Shape>: View {
 
   public var body: some View {
     if MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop) {
-      shape.stroke(Color.black.opacity(MaxGlassRim.contactAlpha(dark: colorScheme == .dark)),
-                   lineWidth: MaxGlassRim.lineWidth(displayScale: displayScale))
-        .maskedOutside(reach: 2) { shape.fill(Color.black) }
+      let dark = colorScheme == .dark
+      ZStack {
+        shape.fill(Color.black.opacity(MaxGlassRim.liftAlpha(dark: dark)))
+          .blur(radius: MaxGlassRim.liftBlur)
+          .offset(y: MaxGlassRim.liftOffset)
+        shape.stroke(Color.black.opacity(MaxGlassRim.contactAlpha(dark: dark)), lineWidth: MaxGlassRim.lineWidth(displayScale: displayScale))
+      }
+        .maskedOutside(reach: MaxGlassRim.liftReach) { shape.fill(Color.black) }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
