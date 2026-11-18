@@ -690,7 +690,8 @@ const char kPasskeyGate[] = R"JS((function (flows, state) {
       let r;
       try { r = read(args[0]); } catch (e) { return apply(rejected, P, [e]); }
       if (r.kind === 'digital') return request(r, 'digital', original, self, args);
-      if (r.kind === 'webauthn') return request(r, 'create', original, self, args);
+      // A conditional create (a password manager's passkey upgrade) is a conditional flow, not a dialog.
+      if (r.kind === 'webauthn') return request(r, r.mediation === 'conditional' ? 'conditional' : 'create', original, self, args);
       return apply(original, self, view(args, r));
     });
     // Something in the page answers conditional requests itself: navigator.credentials.get isn't this stand-in any more.
@@ -703,9 +704,11 @@ const char kPasskeyGate[] = R"JS((function (flows, state) {
       flows.create ? apply(original, self, args) : apply(resolved, P, [false]));
     replace(PKC, 'getClientCapabilities', (original, self, args) => apply(then, apply(original, self, args), [caps => {
       if (caps !== null && typeof caps === 'object') {
-        if (!flows.conditional) caps.conditionalGet = takenOver();
-        if (!flows.create) {
+        if (!flows.conditional) {
+          caps.conditionalGet = takenOver();
           caps.conditionalCreate = false;
+        }
+        if (!flows.create) {
           caps.passkeyPlatformAuthenticator = false;
           caps.userVerifyingPlatformAuthenticator = false;
         }
@@ -720,12 +723,16 @@ const char kPasskeyGate[] = R"JS((function (flows, state) {
   return install();
 }))JS";
 
-// Which WebAuthn flows go to Chromium as before (kPasskeyGate), none in the app. DEW_ENGINE_CHROMIUM_PASSKEYS
-// (renderers get the app's environment) lets some through, for tests' positive controls and measurements:
-// `conditional` (passkey autofill: Chromium's dropdown entries), `get` (modal sign-in: its security key, phone and
-// account dialogs), `create` (its create dialogs; also says platform passkeys are there when they are), `digital`
-// (Digital Credentials: its phone dialog), `immediate` (an immediate sign-in, `uiMode: 'immediate'` with a passkey or
-// passwords only: its immediate sheet; also says immediateGet), or `all`.
+// Which WebAuthn flows go to Chromium (kPasskeyGate). DEW_ENGINE_PASSKEY_DIALOG (the app sets it before Chromium
+// starts when the engine has Chromium patch 0029, whose passkey dialog the app shows as its own card) lets modal
+// sign-ins (`get`) and creates through: their security key, phone and account steps are Dew's then. Passkey autofill,
+// immediate sign-ins and Digital Credentials stay off (Chromium's dropdown, its immediate sign-in sheet, which offers
+// only what Chromium itself holds, and its phone dialog). DEW_ENGINE_CHROMIUM_PASSKEYS (renderers get the app's
+// environment) lets flows through for tests' positive controls and measurements: `conditional` (passkey autofill:
+// Chromium's dropdown entries), `get` (modal sign-in: its security key, phone and account dialogs), `create` (its
+// create dialogs; also says platform passkeys are there when they are), `digital` (Digital Credentials: its phone
+// dialog), `immediate` (an immediate sign-in, `uiMode: 'immediate'` with a passkey or passwords only: its immediate
+// sheet; also says immediateGet), or `all`.
 struct PasskeyFlows {
   bool conditional = false;
   bool get = false;
@@ -741,9 +748,10 @@ const PasskeyFlows kChromiumPasskeyFlows = [] {
   auto listed = [&](const char* name) {
     return list.find(",all,") != std::string::npos || list.find("," + std::string(name) + ",") != std::string::npos;
   };
+  const bool dialog = getenv("DEW_ENGINE_PASSKEY_DIALOG") != nullptr;
   flows.conditional = listed("conditional");
-  flows.get = listed("get");
-  flows.create = listed("create");
+  flows.get = dialog || listed("get");
+  flows.create = dialog || listed("create");
   flows.digital = listed("digital");
   flows.immediate = listed("immediate");
   return flows;

@@ -1,0 +1,712 @@
+diff --git a/cef/BUILD.gn b/cef/BUILD.gn
+index dd0a558..c172c2b 100644
+--- a/cef/BUILD.gn
++++ b/cef/BUILD.gn
+@@ -565,6 +565,8 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/chrome_browser_host_impl.h",
+     "libcef/browser/chrome/chrome_browser_main_extra_parts_cef.cc",
+     "libcef/browser/chrome/chrome_browser_main_extra_parts_cef.h",
++    "libcef/browser/chrome/dew_webauthn_dialog.cc",
++    "libcef/browser/chrome/dew_webauthn_dialog.h",
+     "libcef/browser/chrome/chrome_browser_web_contents_delegate.cc",
+     "libcef/browser/chrome/chrome_browser_web_contents_delegate.h",
+     "libcef/browser/chrome/chrome_content_browser_client_cef.cc",
+diff --git a/cef/libcef/browser/chrome/dew_webauthn_dialog.cc b/cef/libcef/browser/chrome/dew_webauthn_dialog.cc
+new file mode 100644
+index 0000000..acfbce2
+--- /dev/null
++++ b/cef/libcef/browser/chrome/dew_webauthn_dialog.cc
+@@ -0,0 +1,589 @@
++// Portions copyright The Chromium Embedded Framework Authors. Use of this
++// source code is governed by a BSD-style license.
++
++#include "cef/libcef/browser/chrome/dew_webauthn_dialog.h"
++
++#include <string.h>
++
++#include <map>
++#include <optional>
++#include <string>
++#include <utility>
++#include <variant>
++
++#include "base/auto_reset.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/functional/callback_helpers.h"
++#include "base/json/json_writer.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/no_destructor.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/values.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/ui/webauthn/authenticator_request_dialog_view_controller.h"
++#include "chrome/browser/webauthn/authenticator_request_dialog_model.h"
++#include "content/public/browser/web_contents.h"
++#include "device/fido/pin.h"
++#include "device/fido/public/fido_transport_protocol.h"
++#include "ui/display/types/display_constants.h"
++
++// Dew: Chrome's passkey dialog (security keys, a phone over QR / caBLE,
++// account choice, PIN entry and their errors) shown by the app as its own UI.
++// Chrome's WebAuthn state machine (AuthenticatorRequestDialogController), its
++// USB / caBLE discovery and CTAP are untouched: only the views are replaced.
++// The app looks the exports up with dlsym; everything runs on the UI thread.
++namespace dew_webauthn {
++namespace {
++
++using Model = AuthenticatorRequestDialogModel;
++using Step = AuthenticatorRequestDialogModel::Step;
++
++// The app's dialog handler: |open| (the dialog's id and the CefBrowser id of
++// its page; false = can't show it, the request is cancelled), |changed| (its
++// state changed: read it again) and |closed| (Chrome closed it; |succeeded|:
++// the request completed with a credential).
++struct Handler {
++  bool (*open)(int dialog_id, int browser_id) = nullptr;
++  void (*changed)(int dialog_id) = nullptr;
++  void (*closed)(int dialog_id, bool succeeded) = nullptr;
++};
++
++Handler g_handler;
++int g_next_dialog_id = 0;
++// True while |open| runs. Create runs inside the model's SetStep, so an event
++// the app gives then (a Cancel from a page that can't ask) must wait for a
++// later task: run now, it can end the request, and destroy the controller and
++// the model, with SetStep still on the stack.
++bool g_in_open = false;
++
++class DewWebAuthnDialog;
++
++std::map<int, DewWebAuthnDialog*>& Dialogs() {
++  static base::NoDestructor<std::map<int, DewWebAuthnDialog*>> dialogs;
++  return *dialogs;
++}
++
++const char* StepName(Step step) {
++  switch (step) {
++    case Step::kNotStarted:
++      return "notStarted";
++    case Step::kMechanismSelection:
++      return "mechanismSelection";
++    case Step::kSelectPriorityMechanism:
++      return "selectPriorityMechanism";
++    case Step::kErrorNoAvailableTransports:
++      return "errorNoAvailableTransports";
++    case Step::kErrorNoPasskeys:
++      return "errorNoPasskeys";
++    case Step::kErrorInternalUnrecognized:
++      return "errorInternalUnrecognized";
++    case Step::kTimedOut:
++      return "timedOut";
++    case Step::kKeyNotRegistered:
++      return "keyNotRegistered";
++    case Step::kKeyAlreadyRegistered:
++      return "keyAlreadyRegistered";
++    case Step::kMissingCapability:
++      return "missingCapability";
++    case Step::kStorageFull:
++      return "storageFull";
++    case Step::kClosed:
++      return "closed";
++    case Step::kUsbInsertAndActivate:
++      return "usbInsertAndActivate";
++    case Step::kBlePowerOnAutomatic:
++      return "blePowerOnAutomatic";
++    case Step::kBlePowerOnManual:
++      return "blePowerOnManual";
++    case Step::kBlePermissionMac:
++      return "blePermissionMac";
++    case Step::kOffTheRecordInterstitial:
++      return "offTheRecordInterstitial";
++    case Step::kCableV2QRCode:
++      return "cableV2QRCode";
++    case Step::kCableV2Connecting:
++      return "cableV2Connecting";
++    case Step::kCableV2Connected:
++      return "cableV2Connected";
++    case Step::kCableV2Error:
++      return "cableV2Error";
++    case Step::kClientPinChange:
++      return "clientPinChange";
++    case Step::kClientPinEntry:
++      return "clientPinEntry";
++    case Step::kClientPinSetup:
++      return "clientPinSetup";
++    case Step::kClientPinTapAgain:
++      return "clientPinTapAgain";
++    case Step::kClientPinErrorSoftBlock:
++      return "clientPinErrorSoftBlock";
++    case Step::kClientPinErrorHardBlock:
++      return "clientPinErrorHardBlock";
++    case Step::kClientPinErrorAuthenticatorRemoved:
++      return "clientPinErrorAuthenticatorRemoved";
++    case Step::kInlineBioEnrollment:
++      return "inlineBioEnrollment";
++    case Step::kRetryInternalUserVerification:
++      return "retryInternalUserVerification";
++    case Step::kResidentCredentialConfirmation:
++      return "residentCredentialConfirmation";
++    case Step::kSelectAccount:
++      return "selectAccount";
++    case Step::kPreSelectAccount:
++      return "preSelectAccount";
++    default:
++      // Steps Dew has no card for (Google Password Manager's, Windows', and
++      // any Chrome adds later): the app shows a generic card with Cancel.
++      return "other";
++  }
++}
++
++const char* MechanismType(const Model::Mechanism::Type& type) {
++  using Mechanism = Model::Mechanism;
++  if (std::holds_alternative<Mechanism::Hybrid>(type)) {
++    return "hybrid";
++  }
++  if (std::holds_alternative<Mechanism::ICloudKeychain>(type)) {
++    return "icloud";
++  }
++  if (const auto* transport = std::get_if<Mechanism::Transport>(&type)) {
++    switch (transport->value()) {
++      case device::FidoTransportProtocol::kUsbHumanInterfaceDevice:
++        return "usb";
++      case device::FidoTransportProtocol::kHybrid:
++        return "hybrid";
++      case device::FidoTransportProtocol::kInternal:
++        return "internal";
++      default:
++        return "transport";
++    }
++  }
++  if (std::holds_alternative<Mechanism::Credential>(type)) {
++    return "credential";
++  }
++  if (std::holds_alternative<Mechanism::Password>(type)) {
++    return "password";
++  }
++  if (std::holds_alternative<Mechanism::Enclave>(type)) {
++    return "enclave";
++  }
++  return "other";
++}
++
++const char* PinErrorName(device::pin::PINEntryError error) {
++  switch (error) {
++    case device::pin::PINEntryError::kNoError:
++      return "none";
++    case device::pin::PINEntryError::kInternalUvLocked:
++      return "uvLocked";
++    case device::pin::PINEntryError::kWrongPIN:
++      return "wrong";
++    case device::pin::PINEntryError::kTooShort:
++      return "tooShort";
++    case device::pin::PINEntryError::kInvalidCharacters:
++      return "invalidCharacters";
++    case device::pin::PINEntryError::kSameAsCurrentPIN:
++      return "sameAsCurrent";
++  }
++  return "other";
++}
++
++class DewWebAuthnDialog : public AuthenticatorRequestDialogViewController,
++                              public Model::Observer {
++ public:
++  DewWebAuthnDialog(int id,
++                        Model* model,
++                        base::ScopedClosureRunner fullscreen_blocker)
++      : id_(id),
++        model_(model),
++        fullscreen_blocker_(std::move(fullscreen_blocker)) {
++    Dialogs()[id_] = this;
++    model_->AddObserver(this);
++  }
++  DewWebAuthnDialog(const DewWebAuthnDialog&) = delete;
++  DewWebAuthnDialog& operator=(const DewWebAuthnDialog&) = delete;
++
++  // The model takes the dialog down when its steps leave dialog UI (the
++  // request completed, failed past an error, or moved to the system sheet) or
++  // when it is destroyed itself.
++  ~DewWebAuthnDialog() override {
++    Dialogs().erase(id_);
++    const bool succeeded =
++        model_ ? model_->dew_transaction_succeeded : succeeded_;
++    if (model_) {
++      model_->RemoveObserver(this);
++    }
++    if (opened_ && g_handler.closed) {
++      g_handler.closed(id_, succeeded);
++    }
++  }
++
++  int id() const { return id_; }
++  Model* model() const { return model_; }
++  void set_opened() { opened_ = true; }
++  base::WeakPtr<DewWebAuthnDialog> GetWeakPtr() {
++    return weak_factory_.GetWeakPtr();
++  }
++
++  // The dialog as JSON: the step, what the request is, and what that step's
++  // UI shows. Never a PIN.
++  std::string State() const {
++    base::DictValue state;
++    if (!model_) {
++      state.Set("step", "closed");
++    } else {
++      state.Set("step", StepName(model_->step()));
++      state.Set("stepNumber", static_cast<int>(model_->step()));
++      state.Set("create", model_->request_type ==
++                              device::FidoRequestType::kMakeCredential);
++      state.Set("rpId", model_->relying_party_id);
++      if (model_->cable_qr_string) {
++        state.Set("qr", *model_->cable_qr_string);
++      }
++      state.Set("securityKeyOnQR", model_->show_security_key_on_qr_sheet);
++      state.Set("bluetoothOn", model_->ble_adapter_is_powered);
++      state.Set("offTheRecord", model_->is_off_the_record);
++      state.Set("uiDisabled", model_->ui_disabled_);
++      state.Set("canTryAgain", model_->offer_try_again_in_ui);
++      base::ListValue mechanisms;
++      for (const auto& mechanism : model_->mechanisms) {
++        base::DictValue item;
++        item.Set("type", MechanismType(mechanism.type));
++        item.Set("name", base::UTF16ToUTF8(mechanism.name));
++        if (!mechanism.display_name.empty()) {
++          item.Set("displayName", base::UTF16ToUTF8(mechanism.display_name));
++        }
++        mechanisms.Append(std::move(item));
++      }
++      state.Set("mechanisms", std::move(mechanisms));
++      if (model_->priority_mechanism_index) {
++        state.Set("priorityMechanism",
++                  static_cast<int>(*model_->priority_mechanism_index));
++      }
++      base::ListValue accounts;
++      for (const auto& cred : model_->creds) {
++        base::DictValue item;
++        item.Set("name", cred.user.name.value_or(""));
++        item.Set("displayName", cred.user.display_name.value_or(""));
++        accounts.Append(std::move(item));
++      }
++      state.Set("accounts", std::move(accounts));
++      base::DictValue pin;
++      pin.Set("minLength", static_cast<int>(model_->min_pin_length));
++      if (model_->pin_attempts) {
++        pin.Set("attempts", *model_->pin_attempts);
++      }
++      pin.Set("error", PinErrorName(model_->pin_error));
++      state.Set("pin", std::move(pin));
++      if (model_->uv_attempts) {
++        state.Set("uvAttempts", *model_->uv_attempts);
++      }
++      if (model_->bio_samples_remaining) {
++        state.Set("bioSamplesRemaining", *model_->bio_samples_remaining);
++      }
++      if (model_->max_bio_samples) {
++        state.Set("bioSamples", *model_->max_bio_samples);
++      }
++    }
++    std::string json;
++    base::JSONWriter::Write(state, &json);
++    return json;
++  }
++
++  // Model::Observer:
++  void OnStepTransition() override { Changed(); }
++  void OnSheetModelChanged() override { Changed(); }
++  void OnButtonsStateChanged() override { Changed(); }
++  void OnBluetoothPoweredStateChanged() override { Changed(); }
++  void OnModelDestroyed(Model* model) override {
++    succeeded_ = model_->dew_transaction_succeeded;
++    model_->RemoveObserver(this);
++    model_ = nullptr;
++  }
++
++ private:
++  void Changed() {
++    if (opened_ && g_handler.changed) {
++      g_handler.changed(id_);
++    }
++  }
++
++  const int id_;
++  raw_ptr<Model> model_;
++  base::ScopedClosureRunner fullscreen_blocker_;
++  bool opened_ = false;
++  // The model's |dew_transaction_succeeded| when it went first.
++  bool succeeded_ = false;
++  base::WeakPtrFactory<DewWebAuthnDialog> weak_factory_{this};
++};
++
++DewWebAuthnDialog* FindDialog(int dialog_id) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return nullptr;
++  }
++  auto it = Dialogs().find(dialog_id);
++  return it == Dialogs().end() ? nullptr : it->second;
++}
++
++// The request can't be shown (no handler, not a CefBrowser's page, or the app
++// refused): cancel it, later (Create runs inside the model's SetStep).
++void CancelLater(base::WeakPtr<DewWebAuthnDialog> dialog) {
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(
++                     [](base::WeakPtr<DewWebAuthnDialog> dialog) {
++                       if (dialog && dialog->model()) {
++                         scoped_refptr<Model> model(dialog->model());
++                         model->CancelAuthenticatorRequest();
++                       }
++                     },
++                     dialog));
++}
++
++}  // namespace
++
++bool HasHandler() {
++  return g_handler.open != nullptr;
++}
++
++std::unique_ptr<AuthenticatorRequestDialogViewController> CreateDialog(
++    content::WebContents* web_contents,
++    AuthenticatorRequestDialogModel* model) {
++  CEF_REQUIRE_UIT();
++  auto browser = web_contents
++                     ? CefBrowserHostBase::GetBrowserForContents(web_contents)
++                     : nullptr;
++  // As Chrome's tab-modal dialog: a page in fullscreen leaves it first.
++  std::optional<base::ScopedClosureRunner> fullscreen_blocker =
++      browser
++          ? web_contents->ForSecurityDropFullscreen(display::kInvalidDisplayId)
++          : std::nullopt;
++  const int dialog_id = ++g_next_dialog_id;
++  auto dialog = std::make_unique<DewWebAuthnDialog>(
++      dialog_id, model,
++      fullscreen_blocker.has_value() ? std::move(*fullscreen_blocker)
++                                     : base::ScopedClosureRunner());
++  bool shown = false;
++  if (browser && fullscreen_blocker.has_value() && g_handler.open) {
++    base::AutoReset<bool> in_open(&g_in_open, true);
++    shown = g_handler.open(dialog_id, browser->GetIdentifier());
++  }
++  if (!shown) {
++    CancelLater(dialog->GetWeakPtr());
++    return dialog;
++  }
++  dialog->set_opened();
++  return dialog;
++}
++
++}  // namespace dew_webauthn
++
++// What the app can do with a dialog (dew_webauthn_action).
++enum DewWebAuthnAction {
++  kDewWebAuthnCancel = 0,                 // Cancel / Esc / Close
++  kDewWebAuthnStartOver = 1,              // Try again / other ways
++  kDewWebAuthnMechanism = 2,              // index into "mechanisms"
++  kDewWebAuthnAccount = 3,                // index into "accounts"
++  kDewWebAuthnPowerOnBluetooth = 4,       // blePowerOnAutomatic
++  kDewWebAuthnOpenBluetoothSettings = 5,  // blePermissionMac
++  kDewWebAuthnBluetoothContinue = 6,      // blePowerOnManual, once on
++  kDewWebAuthnOffTheRecordContinue = 7,   // offTheRecordInterstitial
++  kDewWebAuthnPriorityConfirm = 8,        // selectPriorityMechanism
++  kDewWebAuthnBioDone = 9,                // inlineBioEnrollment
++  kDewWebAuthnPreselectAccount = 10,      // index, preSelectAccount
++};
++
++// Registers the app's dialog handler; null |open| goes back to Chrome's views.
++extern "C" __attribute__((visibility("default"))) void
++dew_webauthn_set_handler(bool (*open)(int dialog_id, int browser_id),
++                             void (*changed)(int dialog_id),
++                             void (*closed)(int dialog_id, bool succeeded)) {
++  dew_webauthn::g_handler = {open, changed, closed};
++}
++
++// Copies the dialog's state (JSON, DewWebAuthnDialog::State) into |out|
++// when it fits; returns its length, or -1 for an unknown dialog.
++extern "C" __attribute__((visibility("default"))) int dew_webauthn_state(
++    int dialog_id,
++    char* out,
++    size_t out_size) {
++  dew_webauthn::DewWebAuthnDialog* dialog =
++      dew_webauthn::FindDialog(dialog_id);
++  if (!dialog) {
++    return -1;
++  }
++  const std::string state = dialog->State();
++  if (out && state.size() < out_size) {
++    strlcpy(out, state.c_str(), out_size);
++  }
++  return static_cast<int>(state.size());
++}
++
++namespace dew_webauthn {
++namespace {
++
++// Does |action| on the dialog's model, now.
++bool DoAction(DewWebAuthnDialog* dialog, int action, int index) {
++  if (!dialog->model()) {
++    return false;
++  }
++  // Keeps the model alive while its event runs: the event can close the
++  // dialog (and end the request) synchronously.
++  scoped_refptr<AuthenticatorRequestDialogModel> model(dialog->model());
++  const Step step = model->step();
++  switch (action) {
++    case kDewWebAuthnCancel:
++      model->CancelAuthenticatorRequest();
++      return true;
++    case kDewWebAuthnStartOver:
++      if (model->ui_disabled_) {
++        return false;
++      }
++      model->StartOver();
++      return true;
++    case kDewWebAuthnMechanism: {
++      if (model->ui_disabled_ || index < 0 ||
++          static_cast<size_t>(index) >= model->mechanisms.size()) {
++        return false;
++      }
++      // A copy: picking one can rebuild the list.
++      base::RepeatingClosure callback =
++          model->mechanisms[static_cast<size_t>(index)].callback;
++      callback.Run();
++      return true;
++    }
++    case kDewWebAuthnAccount:
++      if (step != Step::kSelectAccount || index < 0 ||
++          static_cast<size_t>(index) >= model->creds.size()) {
++        return false;
++      }
++      model->OnAccountSelected(static_cast<size_t>(index));
++      return true;
++    case kDewWebAuthnPreselectAccount:
++      if (step != Step::kPreSelectAccount || index < 0 ||
++          static_cast<size_t>(index) >= model->creds.size()) {
++        return false;
++      }
++      model->OnAccountPreselectedIndex(static_cast<size_t>(index));
++      return true;
++    case kDewWebAuthnPowerOnBluetooth:
++      if (step != Step::kBlePowerOnAutomatic || model->ui_disabled_) {
++        return false;
++      }
++      model->PowerOnBleAdapter();
++      return true;
++    case kDewWebAuthnOpenBluetoothSettings:
++      if (step != Step::kBlePermissionMac) {
++        return false;
++      }
++      model->OpenBlePreferences();
++      return true;
++    case kDewWebAuthnBluetoothContinue:
++      if ((step != Step::kBlePowerOnManual &&
++           step != Step::kBlePowerOnAutomatic) ||
++          !model->ble_adapter_is_powered) {
++        return false;
++      }
++      model->ContinueWithFlowAfterBleAdapterPowered();
++      return true;
++    case kDewWebAuthnOffTheRecordContinue:
++      if (step != Step::kOffTheRecordInterstitial) {
++        return false;
++      }
++      model->OnOffTheRecordInterstitialAccepted();
++      return true;
++    case kDewWebAuthnPriorityConfirm:
++      if (step != Step::kSelectPriorityMechanism) {
++        return false;
++      }
++      model->OnUserConfirmedPriorityMechanism();
++      return true;
++    case kDewWebAuthnBioDone:
++      if (step != Step::kInlineBioEnrollment) {
++        return false;
++      }
++      model->OnBioEnrollmentDone();
++      return true;
++  }
++  return false;
++}
++
++// Gives the model the PIN, now.
++bool DoPIN(DewWebAuthnDialog* dialog, const std::u16string& pin) {
++  if (!dialog->model()) {
++    return false;
++  }
++  scoped_refptr<AuthenticatorRequestDialogModel> model(dialog->model());
++  const Step step = model->step();
++  if ((step != Step::kClientPinEntry && step != Step::kClientPinSetup &&
++       step != Step::kClientPinChange) ||
++      model->ui_disabled_) {
++    return false;
++  }
++  model->OnHavePIN(pin);
++  return true;
++}
++
++}  // namespace
++}  // namespace dew_webauthn
++
++// Does |action| (DewWebAuthnAction; |index| for the ones that pick from a
++// list). False for an unknown dialog, or an action its step doesn't offer.
++// The dialog may be closed (|closed| called) before this returns. Given while
++// the app's |open| runs, it is done in a later task (true: taken).
++extern "C" __attribute__((visibility("default"))) bool dew_webauthn_action(
++    int dialog_id,
++    int action,
++    int index) {
++  dew_webauthn::DewWebAuthnDialog* dialog =
++      dew_webauthn::FindDialog(dialog_id);
++  if (!dialog || !dialog->model()) {
++    return false;
++  }
++  if (dew_webauthn::g_in_open) {
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(
++            [](base::WeakPtr<dew_webauthn::DewWebAuthnDialog> dialog,
++               int action, int index) {
++              if (dialog) {
++                dew_webauthn::DoAction(dialog.get(), action, index);
++              }
++            },
++            dialog->GetWeakPtr(), action, index));
++    return true;
++  }
++  return dew_webauthn::DoAction(dialog, action, index);
++}
++
++// The PIN the person typed (UTF-8): the key's PIN at clientPinEntry, the new
++// one at clientPinSetup / clientPinChange (the app checks the confirmation).
++// False for an unknown dialog or another step. Given while the app's |open|
++// runs, it is given in a later task (true: taken).
++extern "C" __attribute__((visibility("default"))) bool dew_webauthn_pin(
++    int dialog_id,
++    const char* pin) {
++  dew_webauthn::DewWebAuthnDialog* dialog =
++      dew_webauthn::FindDialog(dialog_id);
++  if (!dialog || !dialog->model() || !pin) {
++    return false;
++  }
++  if (dew_webauthn::g_in_open) {
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(
++            [](base::WeakPtr<dew_webauthn::DewWebAuthnDialog> dialog,
++               std::u16string pin) {
++              if (dialog) {
++                dew_webauthn::DoPIN(dialog.get(), pin);
++              }
++            },
++            dialog->GetWeakPtr(), base::UTF8ToUTF16(pin)));
++    return true;
++  }
++  return dew_webauthn::DoPIN(dialog, base::UTF8ToUTF16(pin));
++}
+diff --git b/cef/libcef/browser/chrome/dew_webauthn_dialog.h b/cef/libcef/browser/chrome/dew_webauthn_dialog.h
+new file mode 100644
+index 0000000..6b5ae68
+--- /dev/null
++++ b/cef/libcef/browser/chrome/dew_webauthn_dialog.h
+@@ -0,0 +1,35 @@
++// Portions copyright The Chromium Embedded Framework Authors. Use of this
++// source code is governed by a BSD-style license.
++
++#ifndef CEF_LIBCEF_BROWSER_CHROME_DEW_WEBAUTHN_DIALOG_H_
++#define CEF_LIBCEF_BROWSER_CHROME_DEW_WEBAUTHN_DIALOG_H_
++#pragma once
++
++#include <memory>
++
++struct AuthenticatorRequestDialogModel;
++class AuthenticatorRequestDialogViewController;
++
++namespace content {
++class WebContents;
++}  // namespace content
++
++namespace dew_webauthn {
++
++// Dew (patch 0029): true when the app registered a WebAuthn dialog handler
++// (dew_webauthn_set_handler). Chrome's own passkey dialog views are then
++// never created.
++bool HasHandler();
++
++// Dew: the app's stand-in for AuthenticatorRequestDialogViewController
++// (Chrome's tab-modal passkey dialog). It observes |model| for |web_contents|'s
++// page and hands every step to the app, which shows its own UI and answers
++// through the model's events. |model| owns the returned controller, as it owns
++// Chrome's.
++std::unique_ptr<AuthenticatorRequestDialogViewController> CreateDialog(
++    content::WebContents* web_contents,
++    AuthenticatorRequestDialogModel* model);
++
++}  // namespace dew_webauthn
++
++#endif  // CEF_LIBCEF_BROWSER_CHROME_DEW_WEBAUTHN_DIALOG_H_
+diff --git a/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc b/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc
+index d90e0f6..7a23bb3 100644
+--- a/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc
++++ b/chrome/browser/ui/views/webauthn/authenticator_request_dialog_view_controller_views.cc
+@@ -8,6 +8,7 @@
+ #include <utility>
+ 
+ #include "base/scoped_observation.h"
++#include "cef/libcef/features/features.h"
+ #include "chrome/browser/ui/views/extensions/security_dialog_tracker.h"
+ #include "chrome/browser/ui/views/webauthn/authenticator_request_dialog_view.h"
+ #include "chrome/browser/ui/views/webauthn/authenticator_request_sheet_view.h"
+@@ -17,11 +18,22 @@
+ #include "components/web_modal/web_contents_modal_dialog_manager.h"
+ #include "ui/views/widget/widget.h"
+ 
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/dew_webauthn_dialog.h"
++#endif
++
+ // static
+ std::unique_ptr<AuthenticatorRequestDialogViewController>
+ AuthenticatorRequestDialogViewController::Create(
+     content::WebContents* web_contents,
+     AuthenticatorRequestDialogModel* model) {
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew: the app shows the passkey dialog as its own (patch 0029).
++  if (dew_webauthn::HasHandler()) {
++    return dew_webauthn::CreateDialog(web_contents, model);
++  }
++#endif
++
+   // The authenticator request dialog will only be shown for common user-facing
+   // WebContents, which have a |manager|. Most other sources without managers,
+   // like service workers and extension background pages, do not allow WebAuthn
+diff --git a/chrome/browser/webauthn/authenticator_request_dialog_model.h b/chrome/browser/webauthn/authenticator_request_dialog_model.h
+index 23b40bc..1427bd9 100644
+--- a/chrome/browser/webauthn/authenticator_request_dialog_model.h
++++ b/chrome/browser/webauthn/authenticator_request_dialog_model.h
+@@ -503,6 +503,10 @@ struct AuthenticatorRequestDialogModel
+   // except for the cancel button.
+   bool ui_disabled_ = false;
+ 
++  // Dew (patch 0029): set when the request completed with a credential,
++  // before the model closes, so the embedder's dialog can say so.
++  bool dew_transaction_succeeded = false;
++
+   // local_auth_token contains an authentication token after a successful local
+   // authentication. In MacOS this is a wrapped LAContext and it is after a
+   // successful Touch ID prompt.
+diff --git a/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc b/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
+index 64cc583..1cd4b63 100644
+--- a/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
++++ b/chrome/browser/webauthn/chrome_authenticator_request_delegate.cc
+@@ -419,6 +419,8 @@ void ChromeAuthenticatorRequestDelegate::OnTransactionSuccessful(
+     RequestSource request_source,
+     device::FidoRequestType request_type,
+     device::AuthenticatorType authenticator_type) {
++  // Dew (patch 0029): for the embedder's dialog.
++  dialog_model_->dew_transaction_succeeded = true;
+   if (request_source != RequestSource::kWebAuthentication) {
+     return;
+   }

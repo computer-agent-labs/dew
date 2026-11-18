@@ -766,6 +766,8 @@ public enum ActivationReason: Sendable, Equatable {
   func browser(_ browser: any BrowserHandle, requestsDeviceChooser request: any DeviceChooserRequest)
   /// A question about files on the Mac (File System Access). Default: dismissed.
   func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion)
+  /// A passkey request that needs the person: a phone or a security key (Chromium patch 0029). Default: cancelled.
+  func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest)
   /// Chromium wants this browser brought to front (the app decides: switch tab/workspace, activate app, or ignore).
   func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason)
   /// Hovered link URL (nil when hover ends) — "Preview URL when hovering".

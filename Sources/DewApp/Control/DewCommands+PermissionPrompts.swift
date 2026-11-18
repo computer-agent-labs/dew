@@ -58,6 +58,13 @@ extension DewCommands {
       data["site"] = orNull(r.origin?.host)
       data["wants"] = question.modal.promptWants
       data["permissions"] = ["files"]
+    case .passkey(let r):
+      let s = r.state
+      data["kind"] = "permission"
+      data["site"] = s.rpID.isEmpty ? NSNull() : s.rpID
+      data["wants"] = question.modal.promptWants
+      data["permissions"] = ["passkey"]
+      data["step"] = s.step.rawValue
     case .jsDialog: data["kind"] = "dialog"
     case .confirmation: data["kind"] = "confirmation"
     default: data["kind"] = question.modal.isAgentQuestion ? "agent" : "other"

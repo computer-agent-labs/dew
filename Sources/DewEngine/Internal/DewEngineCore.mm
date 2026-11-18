@@ -1162,6 +1162,7 @@ void DewActivateApp(void) {
   if (!dew::PageDiscard().discard) {
     dew::Log("page discard: no patch 0009 exports; hidden pages are freed by closing their browser (they reopen at their URL)");
   }
+  dew::PreparePasskeyDialog();
   dew::PumpInstall();
   engine->_app = new dew::App(settings);
   const double t0 = dew::NowMs();
@@ -1180,6 +1181,7 @@ void DewActivateApp(void) {
   dew::PumpSetRunning(true);
   dew::InstallExtensionPopupHandler();
   dew::InstallSiteQuestionHandlers();
+  dew::InstallPasskeyDialogHandler();
   dew::Log("CefInitialize ok in %.1f ms (sandbox=%d pipe=%d)", dew::NowMs() - t0, settings.sandboxed,
           dew::BrowserPipe::Get()->IsReady());
   dew::LaunchMark("engine.coreStarted");
@@ -3670,6 +3672,7 @@ static NSInteger DewFileDescriptorLimit() {
     // read by the renderers, which get the app's environment).
     @"nativeFormSignal" : @(dew::NativeFormSignalExported()),
     @"nativeFormSignalOff" : @(getenv("DEW_ENGINE_NO_NATIVE_FORM_SIGNAL") != nullptr),
+    @"passkeyDialog" : @(dew::PasskeyDialogSupported()),
   };
 }
 

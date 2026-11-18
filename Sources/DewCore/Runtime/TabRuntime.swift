@@ -36,6 +36,8 @@ public protocol TabRuntimeHost: AnyObject {
   /// A site's device chooser (WebUSB, WebHID, Web Serial, Web Bluetooth) and its questions about files on the Mac.
   func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?)
   func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?)
+  /// A site's passkey request that needs the person (a phone or a security key).
+  func present(passkey: any PasskeyRequest, for tab: BrowserTab?)
   /// Keyboard pipeline. Return true if the app handled the key.
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool
   /// "Ask me first" downloads: ask for a folder (nil cancels the download).
@@ -66,6 +68,7 @@ public extension TabRuntimeHost {
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) { externalProtocol.respond(open: false, remember: false) }
   func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?) { deviceChooser.dismiss() }
   func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?) { fileAccess.respond(.dismiss) }
+  func present(passkey: any PasskeyRequest, for tab: BrowserTab?) { passkey.perform(.cancel) }
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool { false }
   func chooseDownloadFolder(for suggestedFilename: String, completion: @escaping @MainActor (URL?) -> Void) { completion(nil) }
   func downloadStarted(_ item: any DownloadItem) {}
@@ -2613,6 +2616,9 @@ public final class TabRuntime {
     }
     func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion) {
       if let host = runtime?.host { host.present(fileAccess: question, for: runtime?.askingTab(for: browser)) } else { question.respond(.dismiss) }
+    }
+    func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest) {
+      if let host = runtime?.host { host.present(passkey: request, for: runtime?.askingTab(for: browser)) } else { request.perform(.cancel) }
     }
     func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) { runtime?.activationRequested(browser, reason) }
     func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {

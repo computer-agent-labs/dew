@@ -1,4 +1,5 @@
 import AppKit
+import CoreBluetooth
 import DewCore
 import DewEngine
 
@@ -896,9 +897,13 @@ extension SelfTestRunner {
   /// key, a passkey or phone choice, a phone's QR code), an immediate sign-in (158) and a create reject at once with
   /// NotAllowedError and no dialog; a fresh frame has the same; a password manager's page script (as Bitwarden's) still
   /// answers conditional requests itself; the stand-ins look like the originals. The profile kinds are checked in
-  /// `profiles`, Chrome-created tabs in `chrometabs`.
+  /// `profiles`, Chrome-created tabs in `chrometabs`. With Chromium patch 0029 modal sign-ins and creates
+  /// reach Chromium, whose dialog goes to the app (the harness cancels it, as an app without a card would): still
+  /// NotAllowedError and no Chromium window, and the app was asked; a phone is offered (`hybridTransport`), passkey
+  /// autofill and immediate sign-ins still aren't.
   func passkeyChecks() async {
     let control = !chromiumPasskeyFlows.isEmpty
+    let appDialog = DewEngineBootstrap.diagnostics(engine)["passkeyDialog"] as? Bool == true
     let page = altFixtures.appendingPathComponent("passkey.html")
     let t = await openTab(page)
     func result(_ key: String) async -> String { await evalValue(t.handle, "window.__passkey[\(jsString(key))] || 'none'") as? String ?? "nil" }
@@ -922,10 +927,14 @@ extension SelfTestRunner {
 
     let caps = await evalValue(t.handle, "Promise.all([PublicKeyCredential.isConditionalMediationAvailable(), PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(), PublicKeyCredential.getClientCapabilities()]).then(([cma, uvpaa, caps]) => ({cma, uvpaa, caps}))") as? [String: Any] ?? [:]
     let capabilities = caps["caps"] as? [String: Any] ?? [:]
-    let offKeys = ["conditionalGet", "conditionalCreate", "hybridTransport", "immediateGet", "passkeyPlatformAuthenticator", "userVerifyingPlatformAuthenticator"]
+    // With the app's dialog (patch 0029) platform passkeys are Chromium's answer (none without system passkeys) and a
+    // phone is offered; passkey autofill and immediate sign-ins stay off either way.
+    let offKeys = appDialog ? ["conditionalGet", "conditionalCreate", "immediateGet"]
+      : ["conditionalGet", "conditionalCreate", "hybridTransport", "immediateGet", "passkeyPlatformAuthenticator", "userVerifyingPlatformAuthenticator"]
     let on = offKeys.filter { capabilities[$0] as? Bool != false }
-    outcome("passkey-conditional-unavailable", caps["cma"] as? Bool == false && caps["uvpaa"] as? Bool == false && on.isEmpty,
-            "isConditionalMediationAvailable=\(caps["cma"] ?? "nil") isUVPAA=\(caps["uvpaa"] ?? "nil") capabilities not false: \(on) (all: \(capabilities.keys.sorted().map { "\($0)=\(capabilities[$0]!)" }.joined(separator: " ")))")
+    let platformOK = appDialog ? capabilities["hybridTransport"] as? Bool == true : caps["uvpaa"] as? Bool == false
+    outcome("passkey-conditional-unavailable", caps["cma"] as? Bool == false && platformOK && on.isEmpty,
+            "\(appDialog ? "app dialog (patch 0029): " : "")isConditionalMediationAvailable=\(caps["cma"] ?? "nil") isUVPAA=\(caps["uvpaa"] ?? "nil") capabilities not false: \(on) (all: \(capabilities.keys.sorted().map { "\($0)=\(capabilities[$0]!)" }.joined(separator: " ")))")
 
     // Passkey autofill started anyway (some sites don't ask first): a click into the email field and typing, as a person.
     // Chromium opens its dropdown only in a key window: without one, its absence proves nothing (ENV).
@@ -953,13 +962,23 @@ extension SelfTestRunner {
 
     // Modal sign-ins and a create: rejected at once, no dialog.
     for kind in ["usb", "discoverable", "hybrid", "create"] {
+      // A phone needs Bluetooth: before Chromium shows a step, macOS asks whether Dew may use it (its own alert, not
+      // Chromium's), and a quit while that alert is up hangs. A copy macOS hasn't asked yet (each test run's newly signed
+      // copy) isn't sent there, unless SELFTEST_PASSKEY_HYBRID=1 asks for it (to look at that quit).
+      if appDialog && kind == "hybrid" && CBManager.authorization == .notDetermined
+          && ProcessInfo.processInfo.environment["SELFTEST_PASSKEY_HYBRID"] != "1" {
+        envBlocked("passkey-modal-get-rejects-hybrid", "macOS would ask whether Dew may use Bluetooth before a phone's step (not decided for this copy); not started")
+        continue
+      }
       await reload("flow=\(kind)")
       let call = kind == "create" ? "createPasskey()" : "modalGet('\(kind)')"
       let key = kind == "create" ? "create" : "get-\(kind)"
       var settled = ""
+      let asked = harness.passkeyRequests
       let dialogs = await widgetsShown(linger: 2) {
         _ = await self.eval(t.handle, "setTimeout(() => \(call), 0); true", gesture: true)
-        settled = await self.evalWait(t.handle, "window.__passkey[\(self.jsString(key))] || 'none'", equals: "\"rejected:NotAllowedError\"", timeout: 2) ?? "nil"
+        settled = await self.evalWait(t.handle, "window.__passkey[\(self.jsString(key))] || 'none'", equals: "\"rejected:NotAllowedError\"",
+                                      timeout: appDialog ? 8 : 2) ?? "nil"
         await sleepSeconds(1.0)
         if kind == "usb" || kind == "hybrid" {
           self.captureWithChildren(control ? "passkey-\(kind)-chromium" : "passkey-\(kind)")
@@ -967,8 +986,11 @@ extension SelfTestRunner {
       }
       let took = await ms(key)
       let name = kind == "create" ? "passkey-create-rejects" : "passkey-modal-get-rejects-\(kind)"
-      outcome(name, settled == "\"rejected:NotAllowedError\"" && took >= 0 && took < 1000 && dialogs.isEmpty,
-              "\(key): \(settled) after \(took) ms; Chromium windows: \(dialogs.isEmpty ? "none" : describe(dialogs))")
+      // The app's dialog: Chromium first looks for keys and phones, then hands the dialog over (the harness cancels it).
+      let appAsked = harness.passkeyRequests - asked
+      outcome(name, settled == "\"rejected:NotAllowedError\"" && took >= 0 && took < (appDialog ? 8000 : 1000) && dialogs.isEmpty
+                && (!appDialog || appAsked == 1),
+              "\(key): \(settled) after \(took) ms; Chromium windows: \(dialogs.isEmpty ? "none" : describe(dialogs))\(appDialog ? "; the app was asked \(appAsked)×" : "")")
     }
     // Immediate sign-ins (Chromium 158's uiMode 'immediate', after a click: passwords only, a passkey, a uiMode that
     // turns into 'immediate'): rejected at once, no sign-in sheet.
@@ -1035,7 +1057,8 @@ extension SelfTestRunner {
         return {cma, got, ms: Math.round(performance.now() - t0)};
       })()
       """, gesture: true) as? [String: Any] ?? [:]
-    check("passkey-fresh-frame", frame["cma"] as? Bool == false && frame["got"] as? String == "rejected:NotAllowedError" && (frame["ms"] as? Int ?? 9999) < 1000,
+    check("passkey-fresh-frame", frame["cma"] as? Bool == false && frame["got"] as? String == "rejected:NotAllowedError"
+            && (frame["ms"] as? Int ?? 99999) < (appDialog ? 8000 : 1000),
           "about:blank frame: \(frame)")
 
     // Windows whose document hasn't committed yet: an iframe on its way to a slow src, a popup with no URL. Reached in a
@@ -1065,6 +1088,8 @@ extension SelfTestRunner {
       progress("NOTE \(sameNote)")
     }
 
+    // With the app's dialog (patch 0029) a call with `this` not a container reaches Blink, which throws its own TypeError
+    // (as in Chrome); the others still end NotAllowedError (the harness cancels the dialog).
     // A page trying to slip past: a publicKey getter that answers undefined the first time (the stand-in reads it once,
     // Blink sees that answer), the container's toStringTag changed, options given as a function, `this` not a container.
     await reload("flow=tamper")
@@ -1083,7 +1108,8 @@ extension SelfTestRunner {
       """, gesture: true) as? [String: Any] ?? [:]
     check("passkey-gate-tamper",
           tamper["reads"] as? Int == 1 && (tamper["secondRead"] as? String ?? "").hasPrefix("rejected:") && tamper["secondRead"] as? String != "rejected:NotAllowedError" &&
-            tamper["functionOptions"] as? String == "rejected:NotAllowedError" && tamper["otherThis"] as? String == "rejected:NotAllowedError" &&
+            tamper["functionOptions"] as? String == "rejected:NotAllowedError" &&
+            tamper["otherThis"] as? String == (appDialog ? "rejected:TypeError" : "rejected:NotAllowedError") &&
             tamper["tag"] as? String == "rejected:NotAllowedError",
           "\(tamper) (second read: Blink sees no publicKey, its own error)")
 
@@ -3485,12 +3511,19 @@ extension SelfTestRunner {
       let dialogsBefore = Set(chromeWidgetChildren().map { ObjectIdentifier($0) })
       _ = await eval(bu, "setTimeout(() => print(), 0); 'ok'", gesture: true)
       var dialog: NSWindow?
-      _ = await waitUntil(8) {
+      // Chromium patch 0029: the app shows the passkey dialog as its own (this harness's page cancels it), so Chromium
+      // opens no window for it and the page's call fails at once.
+      let appShowsPasskeys = DewEngineBootstrap.diagnostics(bu)["passkeyDialog"] as? Bool == true
+      _ = await waitUntil(appShowsPasskeys ? 3 : 8) {
         dialog = self.chromeWidgetChildren().first { !dialogsBefore.contains(ObjectIdentifier($0)) && $0.frame.width > 200 && $0.frame.height > 100 }
         return dialog.map { $0.alphaValue > 0.5 } ?? false
       }
       await sleepSeconds(0.5)
-      if let dlg = dialog {
+      if appShowsPasskeys {
+        let result = await eval(bu, "Promise.race([window.__webauthn || Promise.resolve('no call'), new Promise(r => setTimeout(() => r('pending'), 300))])")
+        check("chrometab-tab-modal-dialog-shown", dialog == nil && result == "\"ERR NotAllowedError\"",
+              "patch 0029: Chromium window \(dialog.map { "\($0.className) \(NSStringFromRect($0.frame))" } ?? "none"), call \(result ?? "nil")")
+      } else if let dlg = dialog {
         check("chrometab-tab-modal-dialog-shown", dlg.alphaValue > 0.5 && !dlg.ignoresMouseEvents && dlg.canBecomeKey,
               "print preview \(dlg.className) \(NSStringFromRect(dlg.frame)) alpha=\(dlg.alphaValue) ignoresMouse=\(dlg.ignoresMouseEvents) canBecomeKey=\(dlg.canBecomeKey) \(chromeUIWindowCounts(bu))")
       } else {

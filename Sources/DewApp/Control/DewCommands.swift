@@ -772,6 +772,9 @@ extension DewCommands {
     case .deviceChooser(let r):
       let s = r.state
       return "\(s.title) [\(s.options.isEmpty ? (s.isScanning ? s.scanningLabel : s.noOptionsText) : s.options.map(\.name).joined(separator: " | "))]"
+    case .passkey(let r):
+      let s = r.state
+      return "\(s.rpID.isEmpty ? "a page" : s.rpID) asks \(s.isCreate ? "to create a passkey" : "for a passkey") (\(s.step.rawValue)); only the person can go on, dew dialog dismiss cancels it"
     case .fileAccess(let r): return "\(r.origin?.host ?? "a page") asks about files (\(r.kind.rawValue)): \(r.files.map(\.name).joined(separator: ", "))"
     case .popup(let b, _): return "popup \(b.state.url?.host ?? "")"
     case .whatsNew: return "What's new"
@@ -1382,6 +1385,10 @@ extension DewCommands {
     if let wants = top.promptWants {
       switch DewPermissionPrompts.ruling(for: verb, button: args.rest(from: 1)) {
       case .personOnly:
+        if case .passkey = top {
+          throw Failure("a passkey is the person's: they go on in Dew with their phone or security key (dew dialog dismiss cancels it)",
+                        code: DewPermissionPrompts.personOnlyCode)
+        }
         throw Failure(DewPermissionPrompts.personOnlyMessage(wants: wants, tab: asker), code: DewPermissionPrompts.personOnlyCode)
       case .ask: return try await askAboutPrompt(asked, wants: wants, args)
       case .deny where verb == "button":
@@ -1420,7 +1427,7 @@ extension DewCommands {
         guard let main = request.buttons.first(where: { $0.style == .main }) ?? request.buttons.first else { break }
         main.action()
       // A permission (a device chooser and a file question included) never gets here (`personOnly`).
-      case .permission, .mediaCapture, .deviceChooser, .fileAccess, .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch, .agentFiles,
+      case .permission, .mediaCapture, .deviceChooser, .fileAccess, .passkey, .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch, .agentFiles,
            .setupPreview:
         modals.present(top, for: asked.tabID)
         throw Failure("answer this one in the app (or dew dialog dismiss)")

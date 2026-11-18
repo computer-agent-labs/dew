@@ -137,6 +137,12 @@ void* FrameworkImage();
 void InstallSiteQuestionHandlers();
 // Patch 0018's exports are in the loaded CEF framework.
 bool SiteQuestionsSupported();
+// Passkeys from a phone or a security key in the app's own UI (Chromium patch 0029, DewPasskeys.mm).
+// Before CefInitialize: with the exports, tells renderers (DEW_ENGINE_PASSKEY_DIALOG) to let modal WebAuthn requests
+// through to Chromium, whose dialog the app shows. DEW_ENGINE_NO_PASSKEY_DIALOG=1 leaves both off.
+void PreparePasskeyDialog();
+void InstallPasskeyDialogHandler();
+bool PasskeyDialogSupported();
 // Chromium patch 0016's exports: extension priority leases instead of ExtensionServiceWorkerVoter (all null without the
 // patch; the engine then keeps that voter). UI thread only.
 struct ExtensionLeaseExports {

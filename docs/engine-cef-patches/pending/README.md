@@ -43,6 +43,26 @@ scripts (its loaded documents keep their native watch after Dew Keychain is swit
 scripts get a no-op script run per batch of form changes. The `passwords (0026 native signal)` E2Es in the `cmd` suite
 are its gate; they are ENV-blocked on an engine without 0026.
 
+`0029-webauthn-dialog-in-embedder.patch` (passkeys from a phone or a security key in Dew's own card):
+Chromium's passkey dialog becomes the app's. Written against the 156 sources and carried to
+158 (CEF `8c29be2`, Chromium 158.0.8127.18) unchanged: it applies on top of every top-level patch there. It doesn't need
+0006, and the two work together: both edit `chrome_authenticator_request_delegate.cc`, in different places, and on the
+158 tree with every top-level patch they apply in name order (0006, then 0029), in the other order, and 0029 comes off
+again with 0006 still on (checked 2026-11-18). The 158 dev engine its tests ran on,
+`e20261118-120220-passkey-158-10832`, had 0029 (under its earlier name, 0028) without 0006, so the two haven't been
+compiled together yet; two duplicate `using Step` lines that build warned about (`-Wshadow`) were dropped after it.
+Without its exports the gate keeps every WebAuthn flow in the page, as on today's release engine.
+
+Before 0029 moves to the release engine:
+
+- 0006 and 0029 compiled together on 158 (a dev engine with both), and its checks run.
+- No quit hang while macOS's "Dew would like to use Bluetooth" alert is up. Quitting with it unanswered hung in
+  `CefShutdown` (a synchronous `mach_msg` in the framework, sampled 2026-11-18 with `SELFTEST_PASSKEY_HYBRID=1`).
+  Before choosing a fix or a quit-time timeout: symbolize that sample with `atos` against
+  a dev engine's unstripped framework (`out/Release_GN_arm64` of the same build), and check whether Chrome itself
+  hangs the same way.
+- Checks with a real phone and a real security key on a 158 engine with 0029 (Tests).
+
 Before that: 0011, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0021 waited here (from 2026-11-04 on) and moved
 to the top level together on 2026-11-11, with the official 156 engine that holds them (see `../8078/README.md`). 0015
 (top-strip copy) never landed here. `0009-page-discard-in-place.patch` waited here from 2026-10-30

@@ -1072,6 +1072,9 @@ final class UISuites: E2ESuiteProvider {
       addSiteDeviceTests(s)
       addSiteDeviceMoveTests(s)
 
+      // MARK: A site's passkey with a phone or a security key is Dew's own card (UIPasskeyTests.swift, patch 0029)
+      addPasskeyTests(s)
+
       // MARK: Mini-window: closed with a header tooltip up, nothing is left behind (UIMiniWindowLeftoverTests.swift)
       addMiniWindowLeftoverTests(s)
 

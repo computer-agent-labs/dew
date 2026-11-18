@@ -224,6 +224,25 @@ NS_SWIFT_UI_ACTOR
 - (void)answer:(NSInteger)answer;
 @end
 
+/// A site's passkey request (WebAuthn) that needs the person, a phone (QR code) or a security key, which the app shows
+/// instead of Chromium's dialog (Chromium patch 0029). `state` is patch 0029's JSON (`step`, `create`, `rpId`, `qr`,
+/// `securityKeyOnQR`, `bluetoothOn`, `offTheRecord`, `uiDisabled`, `canTryAgain`, `mechanisms` [{`type`, `name`,
+/// `displayName`}], `priorityMechanism`, `accounts` [{`name`, `displayName`}], `pin` {`minLength`, `attempts`, `error`},
+/// `uvAttempts`, `bioSamples`, `bioSamplesRemaining`); it changes as the request moves on (`onChange`). `onClose`:
+/// Chromium closed it (`succeeded`: the page got its passkey). A request dropped open is cancelled.
+NS_SWIFT_UI_ACTOR
+@interface DewPasskeyRequest : NSObject
+@property(nonatomic, readonly, copy) NSDictionary<NSString*, id>* state;
+@property(nonatomic, readonly) BOOL isClosed;
+@property(nonatomic, readonly) BOOL didSucceed;
+@property(nonatomic, copy, nullable) void (^onChange)(void);
+@property(nonatomic, copy, nullable) void (^onClose)(BOOL succeeded);
+/// Patch 0029's `DewWebAuthnAction` and its list index; NO when the step doesn't offer it.
+- (BOOL)performAction:(NSInteger)action index:(NSInteger)index;
+/// The PIN the person typed (never logged); NO at another step.
+- (BOOL)enterPIN:(NSString*)pin;
+@end
+
 /// A pending permission prompt. `respond` must be called exactly once; if the object is
 /// deallocated without a response the request is dismissed.
 NS_SWIFT_UI_ACTOR
