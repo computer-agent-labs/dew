@@ -6,7 +6,8 @@ import SwiftUI
 /// three 12 pt circles, spacing 7 — raspberry (close), mandarin (minimize), fig (the system's zoom button underneath:
 /// hover opens macOS's window menu, click = full screen, ⌥-click zooms; `nativeZoomButton`).
 /// Fill = colour with a 1 pt `colour@50%` multiply stroke; hovering a button reveals its heavy rounded glyph
-/// (colour@50%, multiply). Window not key → fill `gray@50%`, stroke `secondary@50%`. `easeInOut(0.1)` hover.
+/// (colour@50%, multiply). Window not key → fill `gray@50%`, stroke `secondary@50%`, on easeInOut 0.2 s
+/// (`keyWindowFade`). `easeInOut(0.1)` hover.
 /// The container hides it in full screen (native stoplights are shown there).
 struct TrafficLightsView: View {
   @Environment(AppState.self) private var app
@@ -25,6 +26,8 @@ struct TrafficLightsView: View {
     }
     .contentShape(RoundedRectangle(cornerRadius: (Metrics.stoplightSize + 10) / 2))
     .frame(alignment: .leading)
+    // Grey while the window isn't key, fading on the dim's 0.2 s curve (the root no longer carries a key change).
+    .keyWindowFade()
     // A modal's backdrop and onboarding cover the whole window, stoplights included (a mini-window's modal covers only
     // its page). Behind a modal the button stays, hidden: modals come and go all the time (⌘T, ⌘K, Esc).
     .nativeZoomButtonActive(app.onboarding == nil)

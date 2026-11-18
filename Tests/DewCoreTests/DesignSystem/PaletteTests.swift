@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 import XCTest
 @testable import DewCore
@@ -187,6 +188,54 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(palette.background, background)
     XCTAssertEqual(palette.accent, accent)
     XCTAssertEqual(palette.accentAlt, alt)
+  }
+
+  /// A light ↔ dark change that gives Magic the same outputs (a page colour of its own) writes none of them, and the
+  /// same appearance again doesn't write `systemIsDark`: an observed write re-renders its readers even when equal.
+  func testEqualPaletteUpdatesWriteNothing() {
+    func outputsChange(_ palette: Palette, _ change: () -> Void) -> Bool {
+      let changed = ShellChangeFlag()
+      withObservationTracking {
+        _ = (palette.background, palette.titleBar, palette.accent, palette.accentAlt, palette.accentComplement,
+             palette.accentHereModifier, palette.frameGradient, palette.frameGrain, palette.frameGlassBoost,
+             palette.preferredColorScheme, palette.titleBarColorScheme)
+      } onChange: { changed.fired = true }
+      change()
+      return changed.fired
+    }
+    func systemChanges(_ palette: Palette, _ change: () -> Void) -> Bool {
+      let changed = ShellChangeFlag()
+      withObservationTracking { _ = palette.systemIsDark } onChange: { changed.fired = true }
+      change()
+      return changed.fired
+    }
+    let palette = Palette(setting: .magic, systemIsDark: false)
+    palette.apply(page: colourful)
+    let (background, accent, scheme) = (palette.background, palette.accent, palette.preferredColorScheme)
+    XCTAssertFalse(outputsChange(palette) { palette.systemIsDark = true }, "the page's own colour: dark gives the same outputs")
+    XCTAssertFalse(outputsChange(palette) { palette.updateSystemAppearance(Appearances.light) }, "and light again")
+    XCTAssertEqual(palette.background, background)
+    XCTAssertEqual(palette.accent, accent)
+    XCTAssertEqual(palette.preferredColorScheme, scheme)
+    XCTAssertFalse(systemChanges(palette) { palette.updateSystemAppearance(Appearances.light) }, "the same appearance writes nothing")
+    XCTAssertTrue(systemChanges(palette) { palette.updateSystemAppearance(Appearances.dark) }, "a new appearance is written")
+
+    // A page light enough to give way on a dark Mac still changes the outputs. (Its lightness has to survive
+    // `roundedToHPLuv`: a saturated light colour such as F4C9A8 is snapped dark there and keeps its own colour.)
+    let lightPage = PageColors(themeColor: RGBA(hex: "E8F0FE"))
+    XCTAssertEqual(lightPage.pageColor(systemIsDark: true), .staticBackground)
+    let light = Palette(setting: .magic, systemIsDark: false)
+    light.apply(page: lightPage)
+    XCTAssertEqual(light.preferredColorScheme, .light)
+    XCTAssertTrue(outputsChange(light) { light.systemIsDark = true }, "a light page on a dark Mac: the static background")
+    XCTAssertNil(light.preferredColorScheme, "the static background follows the Mac")
+
+    // A wallpaper's neutral title colour with no page colour follows the Mac: a flip still writes it.
+    let wallpaper = Palette(setting: .magic, systemIsDark: false, showsWallpaper: true)
+    wallpaper.apply(wallpaper: WallpaperColors(neutral: RGBA(hex: "F2F4F8"), neutralDark: RGBA(hex: "1F2536")))
+    XCTAssertEqual(wallpaper.titleBarColorScheme, .light)
+    XCTAssertTrue(outputsChange(wallpaper) { wallpaper.systemIsDark = true }, "a wallpaper's neutral title on a dark Mac")
+    XCTAssertEqual(wallpaper.titleBarColorScheme, .dark)
   }
 
   func testEngineStateAndSystemAppearanceInputs() {
