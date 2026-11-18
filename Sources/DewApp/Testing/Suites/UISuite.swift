@@ -1081,7 +1081,7 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Mini-window: the ⌄ list starts fresh each time and ⌄ again closes it (UIMiniWindowWorkspaceListTests.swift)
       addMiniWindowWorkspaceListTests(s)
 
-      // MARK: Main window: two quick clicks on a top-bar or sidebar-header popover button never zoom it (UITitleBarDoubleClickTests.swift)
+      // MARK: Popover buttons: two quick clicks never zoom the window; a second click closes the popover, a third opens it (UITitleBarDoubleClickTests.swift)
       addTitleBarDoubleClickTests(s)
 
       // MARK: Leftover pages: an app link's or a sign-in's subpage closes, back to its opener (UILeftoverPagesTests.swift)

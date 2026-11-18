@@ -77,6 +77,143 @@ extension UISuites {
       await probe.control()
     }
 
+    // A second click on a popover's button closes it, as Apple's popover did up to Dew 0.0.102 (from 0.0.103 Dew's own
+    // closed on the press and the button's action opened it again: the translator stayed open); a third opens it again;
+    // and a click while it fades in leaves it whole, open or closed, with the next click toggling from there.
+    s.test("title bar double-click: a second click on a popover's button closes it, a third opens it, one while it opens leaves it whole (workspace title, its ⋯, the corner +)",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let tree = try await ctx.workspace(d, "Toggle", tree: [("a", [])])
+      let ws = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
+      ctx.onCleanup { ws.liveState.editingAttribute = nil }
+      try workspaceRowOn(ctx, app)
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.4)
+
+      @MainActor func settingsWindow() -> NSWindow? {
+        NSApp.windows.first { $0 !== w && $0.isVisible && E2EViewFrames.frame("workspaceSettings.name", in: $0) != nil }
+      }
+      @MainActor func closeSettings() async {
+        ws.liveState.editingAttribute = nil
+        _ = await ctx.poll(timeout: 2) { settingsWindow() == nil }
+      }
+      @MainActor func title() throws -> NSPoint {
+        let title = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceTitle", in: w), "the workspace title")
+        return NSPoint(x: title.midX, y: title.midY)
+      }
+      await PopoverToggleProbe(ctx: ctx, w: w, name: "workspace title", at: {
+        let at = try title()
+        await E2EInput.hover(to: at, in: w)
+        return at
+      }, window: settingsWindow, asked: { ws.liveState.editingAttribute != nil }, reset: closeSettings).run()
+
+      // Its ⋯ (shown while the title is hovered or the settings are open).
+      await PopoverToggleProbe(ctx: ctx, w: w, name: "workspace title ⋯", at: {
+        await E2EInput.hover(to: try title(), in: w)
+        _ = await ctx.poll(timeout: 2) { E2EViewFrames.frame("workspaceTitle.more", in: w) != nil }
+        await ctx.sleep(0.25)
+        let more = try ctx.unwrap(E2EViewFrames.frame("workspaceTitle.more", in: w), "the ⋯")
+        let at = NSPoint(x: more.midX, y: more.midY)
+        await E2EInput.hover(to: at, in: w)
+        return at
+      }, window: settingsWindow, asked: { ws.liveState.editingAttribute != nil }, reset: closeSettings).run()
+
+      // The sidebar's corner + (its create menu).
+      @MainActor func menuWindow() -> NSWindow? { windowShowing("sidebar.createMenu")?.0 }
+      await PopoverToggleProbe(ctx: ctx, w: w, name: "corner +", at: {
+        let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
+        let at = NSPoint(x: plus.midX, y: plus.midY)
+        await E2EInput.hover(to: at, in: w)
+        return at
+      }, window: menuWindow, asked: { app.layout.showingSidebarCreateMenu }, reset: {
+        if let menu = menuWindow() { await E2EInput.press(.escape, in: menu) }
+        _ = await ctx.poll(timeout: 2) { menuWindow() == nil && !app.layout.showingSidebarCreateMenu }
+      }).run()
+    }
+
+    // The top bar's translator (Dew Agent's translation): its tests.
+    s.addTests(at: "titleBar.translator")
+
+    s.test("title bar double-click: a second click on the mini-window's ⌄ closes its list, a third opens it, one while it opens leaves it whole",
+           requires: shell) { ctx in
+      let (d, _) = try await ctx.shell()
+      let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html")
+      let id = tab.id.uuidString
+      let controller = mini.windowController as? MiniWindowController
+      let list = try ctx.unwrap(controller?.workspaceList, "the link's ⌄ list")
+      let state = try ctx.unwrap(controller?.state, "mini-window state")
+      try await ctx.waitUntil("the list is built after the window opens", timeout: 5) { list.isPrepared }
+      try await ctx.waitUntil("⌄ in the header", timeout: 3) { E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini) != nil }
+      await PopoverToggleProbe(ctx: ctx, w: mini, name: "mini-window ⌄", at: {
+        let chevron = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini), "⌄")
+        let at = NSPoint(x: chevron.midX, y: chevron.midY)
+        await E2EInput.hover(to: at, in: mini)
+        return at
+      }, window: { list.window.flatMap { $0.isVisible ? $0 : nil } }, asked: { state.showWorkspaceList }, reset: {
+        list.close()
+        _ = await ctx.poll(timeout: 3) { list.phase == .hidden }
+      }).run()
+    }
+  }
+}
+
+/// One popover button clicked as a person toggles its popover: open, closed again, open again; then twice in a row, the
+/// second while it fades in.
+@MainActor
+struct PopoverToggleProbe {
+  let ctx: E2EContext
+  let w: NSWindow
+  let name: String
+  /// Where to click, the pointer moved there first (read each time: the ⋯ shows only while hovered).
+  let at: @MainActor () async throws -> NSPoint
+  /// The popover's window while it's up.
+  let window: @MainActor () -> NSWindow?
+  /// Whether the app asks for it (its binding or state).
+  let asked: @MainActor () -> Bool
+  /// Closes it from the app's side and waits until it's gone.
+  let reset: @MainActor () async -> Void
+
+  private func opened() -> Bool { asked() && window().map { $0.isVisible && $0.alphaValue > 0.99 } == true }
+  private func closed() -> Bool { !asked() && window() == nil }
+  private func state() -> String {
+    "asked \(asked()), window \(window().map { "visible \($0.isVisible), alpha \($0.alphaValue)" } ?? "none")"
+  }
+
+  func run() async {
+    do {
+      await reset()
+      // Past the buttons' own "just closed" guards (0.3 s).
+      await ctx.sleep(0.5)
+      await E2EInput.click(at: try await at(), in: w)
+      ctx.expect(await ctx.poll(timeout: 3) { opened() }, "\(name): the first click opens it", state())
+      await ctx.sleep(0.5)
+      await E2EInput.click(at: try await at(), in: w)
+      await ctx.sleep(0.6)
+      ctx.expect(closed(), "\(name): a second click on it closes it", state())
+      await ctx.sleep(0.2)
+      await E2EInput.click(at: try await at(), in: w)
+      ctx.expect(await ctx.poll(timeout: 3) { opened() }, "\(name): a third click opens it again", state())
+
+      // A click while it opens: the first click's release opens it, the second press lands within its fade (0.12 s).
+      await reset()
+      await ctx.sleep(0.5)
+      let p = try await at()
+      await E2EInput.click(at: p, in: w, holdFor: 0.01)
+      let during = state()
+      await E2EInput.click(at: p, in: w, holdFor: 0.01)
+      await ctx.sleep(1.0)
+      let isOpen = opened(), isClosed = closed()
+      ctx.log("\(name): second click while it opened (then: \(during)); a second on: \(state())")
+      ctx.expect(isOpen || isClosed, "\(name): a click while it opens leaves it open or closed, never half", state())
+      await ctx.sleep(0.4)
+      await E2EInput.click(at: try await at(), in: w)
+      let toggled = await ctx.poll(timeout: 3) { isOpen ? closed() : opened() }
+      ctx.expect(toggled, "\(name): and the next click \(isOpen ? "closes" : "opens") it", state())
+    } catch {
+      ctx.expect(false, "\(name): its button", "\(error)")
+    }
+    await reset()
   }
 }
 
