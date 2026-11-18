@@ -26,7 +26,36 @@ import Foundation
 ///                                     //   element's form (its <form>, or all form-less fields of the document)
 /// __dewFields.classify(root)          // the same for every form under `root` (a Document or Element; default
 ///                                     //   `document`), in document order
+/// __dewFields.watch({tick, eager})    // the page's one shared field watch (below); returns { wake() }
+/// __dewFields.engineWake()            // patch 0026: the engine's form signal (a no-op without the native path)
+/// __dewFields.native                  // true when the engine's signal is on for this page (`dew.nativeFormSignal`)
+/// __dewFields.ENGINE                  // the tick argument of an engine wake
+/// __dewFields.stats()                 // {native, engineWakes, built, observing}, for tests and diagnostics
 /// ```
+///
+/// `watch` is how the login and the address / card scripts learn that the page changed, so a frame running both
+/// pays for one watch, not two (each script's own page-wide MutationObserver cost Speedometer about half a point on the
+/// M4, measured 2026-11-14). The watch starts at DOMContentLoaded with its first subscriber. On a
+/// change it calls every subscriber's `tick(records)` at once, then lets go of the page for 100 ms (a disconnected
+/// observer makes the engine record nothing) and calls `tick(null)` when it looks again, so a page that keeps changing
+/// costs at most about ten ticks a second and a still page none. While a subscriber's `eager()` is true, every change is delivered at once with its records,
+/// as before; a subscriber whose `eager()` may have turned true calls `wake()`. A page coming back into view gets the
+/// look it was waiting for straight away. Without the native path below, the login script is always eager (a sign-in
+/// that shows for a moment, or a form the page fills in and takes away, must be seen as it happens), so in a frame
+/// running it the watch never rests
+/// and both scripts get every change at once, as with their own observers: the saving is the one observer instead of
+/// two. The rest only applies to a frame running the address / card script alone, which Dew doesn't ship today
+/// (`PasswordsSystem.userScripts` adds it only beside the login script; `DEW_ENGINE_SKIP_SCRIPTS=dew-passwords` does).
+///
+/// The native path (Chromium patch 0026, `docs/engine-cef-patches/pending/0026-COVERAGE.md`): when the
+/// renderer sets `window.dew.nativeFormSignal = 1` before the scripts, Blink's form signal makes the engine call
+/// `engineWake()` once per frame per batch of changes, from a posted task. The page-wide observer is then attached only
+/// while a subscriber is eager (there is no rest timer), and `engineWake()` ticks every subscriber with
+/// `ENGINE`, meaning a form, input or select was added, moved, re-associated or taken away. One wake also runs after
+/// the page's own DOMContentLoaded handlers. The login script is eager only while it watches a field, or while the
+/// frame has a password box it doesn't watch (a sign-in shown later), and keeps its own narrow `type` observer for a
+/// box that turns into a password box. Two cases design B sees are missed there, and both are accepted: a sign-in
+/// the page fills and takes away before the engine's wake runs (0026-COVERAGE.md). Without the flag nothing here changes.
 ///
 /// `type` is a `FieldType` raw value, `group` a `FieldGroup` raw value. `section` tells apart two addresses in one form
 /// (`"shipping"`, `"billing"`, an `autocomplete` `section-*` name, or `"1"`, `"2"`… when a type repeats); `format` is
@@ -39,6 +68,11 @@ public enum FieldDetector {
   /// The detector script. Prepend it to a page script that uses `window.__dewFields` (it is a no-op when already
   /// defined in that world).
   public static let source: String = scriptHead + chromiumPatterns + scriptBody
+
+  /// The detector as the shared prelude of Dew's login and address / card scripts (`UserScript.prelude`): a frame
+  /// running both evaluates it once (with a copy in each script, every frame would parse this ~60 KB twice, the second
+  /// copy only returning at its guard).
+  public static let prelude = UserScript.Prelude(name: "dew-fields", source: source)
 }
 
 /// What a field is for. Raw values are the HTML `autocomplete` tokens where one exists; the rest follow the same style.
@@ -768,8 +802,114 @@ extension FieldDetector {
     return out;
   }
 
+  // --- The shared field watch (see FieldDetector.swift's comment) ---------------------------------------------------
+  // The natives are taken now, before any page script runs, and bound so a page replacing `Function.prototype.call`
+  // later changes nothing: observeNative(observer, target, options), setTimer(window, fn, ms)…
+  var NativeObserver = window.MutationObserver, uncall = Function.prototype.bind.bind(Function.prototype.call);
+  var setTimer = uncall(window.setTimeout), clearTimer = uncall(window.clearTimeout);
+  var observeNative = NativeObserver && uncall(NativeObserver.prototype.observe);
+  var disconnectNative = NativeObserver && uncall(NativeObserver.prototype.disconnect);
+  var COOL_MS = 100, WATCH_OPTIONS = { childList: true, subtree: true };
+  var subscribers = [], observer = null, attached = false, cooling = null, starting = false;
+  // Patch 0026 (the native form signal): the engine says so before any page script runs. Then the engine calls
+  // engineWake() when a form, input or select is added, moved, re-associated or taken away, and the page-wide observer
+  // is attached only while a subscriber is eager. Without it, everything below runs as design B.
+  var NATIVE = false;
+  try { NATIVE = !!(window.dew && window.dew.nativeFormSignal === 1); } catch (e) {}
+  var ENGINE = 'engine', engineWakes = 0, nativeStarted = false;
+  function anyEager() {
+    for (var i = 0; i < subscribers.length; i++) {
+      try { if (subscribers[i].eager && subscribers[i].eager()) return true; } catch (e) {}
+    }
+    return false;
+  }
+  function tickAll(records) {
+    for (var i = 0; i < subscribers.length; i++) { try { subscribers[i].tick(records); } catch (e) {} }
+  }
+  function attach() {
+    if (NATIVE && !observer && nativeStarted && NativeObserver) {
+      try { observer = new NativeObserver(changed); } catch (e) {} // built when first needed: an idle frame has none
+    }
+    if (attached || !observer || !document.documentElement) return;
+    try { observeNative(observer, document.documentElement, WATCH_OPTIONS); attached = true; } catch (e) {}
+  }
+  function lookAgain() {
+    if (cooling !== null) { clearTimer(window, cooling); cooling = null; }
+    tickAll(null);
+    attach();
+  }
+  function detach() {
+    if (!attached) return;
+    try { disconnectNative(observer); } catch (e) {}
+    attached = false;
+  }
+  // Native path: the observer is attached while a subscriber is eager, and not otherwise (no rest timer: the engine's
+  // wakes stand in for the look after it).
+  function settle() {
+    if (anyEager()) attach(); else detach();
+  }
+  // A tick with the engine's marker, standing for "a form, input or select changed" (not a record list, not the
+  // rest's null). Also while the observer is attached: it may have been attached after the change the wake is for (a
+  // field focused in the same task as card fields added), and then has no record of it.
+  function wakeAll() {
+    tickAll(ENGINE);
+    settle();
+  }
+  function engineWake() {
+    if (!NATIVE) return;
+    engineWakes++;
+    wakeAll();
+  }
+  function changed(records) {
+    tickAll(records);
+    if (NATIVE) { settle(); return; }
+    if (anyEager()) return;
+    try { disconnectNative(observer); } catch (e) {}
+    attached = false;
+    cooling = setTimer(window, lookAgain, COOL_MS);
+  }
+  function startWatch() {
+    if (NATIVE) {
+      if (nativeStarted) return;
+      nativeStarted = true;
+      settle();
+      // What the page's own DOMContentLoaded handlers draw: they run after this one, and Blink says nothing until
+      // they're done (the coverage map's gap 3). The engine posts a wake for it too; this one doesn't depend on it.
+      setTimer(window, wakeAll, 0);
+      return;
+    }
+    if (observer || !NativeObserver) return;
+    try { observer = new NativeObserver(changed); } catch (e) { return; }
+    attach();
+  }
+  function watch(subscriber) {
+    if (subscriber && typeof subscriber.tick === 'function') subscribers.push(subscriber);
+    if (!starting) {
+      starting = true;
+      // Added now, at document start, before a page script could replace addEventListener.
+      document.addEventListener('visibilitychange', function () {
+        if (cooling !== null && document.visibilityState === 'visible') lookAgain();
+      });
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startWatch, { once: true });
+      else startWatch();
+    }
+    return Object.freeze({
+      // Called by a subscriber that may now need every change (its eager() may have turned true): while the watch is
+      // letting go of the page, it looks again at once and holds on.
+      // Native path: the observer is attached now if the subscriber turned eager (or let go if nothing is).
+      wake: function () {
+        if (NATIVE) { if (nativeStarted) settle(); return; }
+        if (cooling !== null && anyEager()) lookAgain();
+      }
+    });
+  }
+  // For tests and diagnostics: whether the native path is on, the engine's wakes so far, whether the page-wide observer
+  // was ever built and whether it is attached now.
+  function stats() { return { native: NATIVE, engineWakes: engineWakes, built: !!observer, observing: attached }; }
+
   Object.defineProperty(window, '__dewFields', {
-    value: Object.freeze({ version: 1, field: field, formFields: formFields, classify: classify }),
+    value: Object.freeze({ version: 1, field: field, formFields: formFields, classify: classify, watch: watch,
+                           engineWake: engineWake, native: NATIVE, ENGINE: ENGINE, stats: stats }),
     writable: false, enumerable: false, configurable: false
   });
 })();

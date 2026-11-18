@@ -4,9 +4,8 @@ import QuartzCore
 import SwiftUI
 
 /// The workspace row on screen (`WorkspaceRowController`): an AppKit view laid over the sidebar under the title, its
-/// tiles drawn by SwiftUI in two hosting views (the workspaces, which scroll past three rows; the anchored block: the
-/// special ones), placed by `WorkspaceGridPlan` (one line, or balanced rows beside the block's column), everything
-/// that moves moved by Core Animation (the team's rule: AppKit owns where things are and how they move, SwiftUI draws
+/// tiles drawn by SwiftUI in a hosting view (the workspaces, which scroll past three rows), placed by
+/// `WorkspaceGridPlan` (one line, or balanced rows), everything that moves moved by Core Animation (the team's rule: AppKit owns where things are and how they move, SwiftUI draws
 /// what's inside). Nothing is laid out again while it moves: the hosting views sit at their final frames under a mask.
 ///
 /// Opening (a merge of three references, `WorkspaceDripGeometry`): the row is one liquid shape that pours
@@ -20,30 +19,52 @@ final class WorkspaceRowView: NSView {
   weak var controller: WorkspaceRowController?
   /// The row's material while it moves: its fill and its emboss shadow, from the one path.
   private let material = CAShapeLayer()
+  /// The material's own view (layer-hosting), so it lies where its view does among the row's subviews. A layer added by
+  /// hand to the row's layer went under every subview's (AppKit orders those first): under the frame underlay, whose
+  /// bare picture then covered the tint for the whole pour (a bright blue block mid-pour).
+  private let materialHost = WorkspaceRowLayerHost()
   /// The tiles' mask: the same path, set only once they show.
   private let maskLayer = CAShapeLayer()
   /// The row at rest: the page rows' SwiftUI emboss on the row's colour (8 pt bleed for its shadow), shown only when
   /// still.
   private let restBackground = NSHostingView(rootView: AnyView(EmptyView()))
-  /// Shadow offsets are in the layers' own geometry: down is +y when AppKit flipped it.
-  private var isFlippedLayerGeometry: Bool { layer?.isGeometryFlipped ?? false }
+  /// Shadow offsets are in the layers' own geometry: down is +y when flipped (the material's host is). Our glass's shadow
+  /// sublayer is offset by its path instead (`setShadowPath`): there the offset went up.
+  private var isFlippedLayerGeometry: Bool { materialHost.layer?.isGeometryFlipped ?? false }
+  #if DEW_MAX_GLASS
+  /// Under the material and the still background: the frame's own picture, cut to the row's shape as it moves and at
+  /// rest (`MaxGlassFrameUnderlay`). The row lies over the page rows, and our clear glass over them let their titles
+  /// read through; the frame's picture under it hides them and reads as the frame, one sheet of glass. Where the window
+  /// has no picture (live glass), the moving material is the frame colour, opaque, and the still background live glass.
+  private let frameUnderlay = MaxGlassFrameUnderlay()
+  /// The material's emboss shadow, outside its shape only (as `EmbossedEdges` clips the still background's): drawn by the
+  /// material itself it lay under the translucent fill too, darkening the moving row against the still one (
+  /// dark: (20,30,45) mid-pour against (22,38,61) at rest).
+  private let materialShadow = CAShapeLayer()
+  private let materialShadowMask = CAShapeLayer()
+  #endif
+  /// The underlay's layer (nil without our glass): with Reduce Motion it fades with the tint, so neither shows the
+  /// bare picture before the other (opening) or after it (closing).
+  private var underlayLayer: CALayer? {
+    #if DEW_MAX_GLASS
+    return frameUnderlay.layer
+    #else
+    return nil
+    #endif
+  }
   /// The tiles (masked to the row's shape).
   private let shelf = FlippedView()
   /// The tiles (faded in after the material).
   private let content = FlippedView()
   private let scroll = WorkspaceRowScrollView()
   private var regularHost: NSHostingView<AnyView>?
-  private var pinnedHost: NSHostingView<AnyView>?
   private var colors = Colors()
   private var edgeScrollTimer: Timer?
-  /// The hairline between the workspaces and the anchored block (Shared with me).
-  private let divider = CALayer()
   private var edgeScrollStep: CGFloat = 0
 
   struct Colors: Equatable {
     var surface: NSColor = .windowBackgroundColor
     var highlight: NSColor = .white
-    var divider: NSColor = .separatorColor
     var dark = false
     /// On a glass frame: how much of `surface` fills the frame's glass (`Palette.frameGlassFillOpacity`); nil on a solid one.
     var glassOpacity: Double?
@@ -51,7 +72,8 @@ final class WorkspaceRowView: NSView {
 
   /// A page row's corners.
   static let cornerRadius: CGFloat = Metrics.tabRowCornerRadius
-  /// The rest background's room for the emboss shadow (`EmbossedEdges.shadowReach`).
+  /// The rest background's room for the emboss shadow (`EmbossedEdges.shadowReach`). With our glass too: the row's only
+  /// shadow is the page rows' own, down and right.
   private static let bleed: CGFloat = 8
 
   override var isFlipped: Bool { true }
@@ -64,9 +86,24 @@ final class WorkspaceRowView: NSView {
     restBackground.sizingOptions = []
     restBackground.wantsLayer = true
     restBackground.layer?.opacity = 0
+    #if DEW_MAX_GLASS
+    restBackground.isHidden = true
+    addSubview(frameUnderlay)
+    frameUnderlay.onShowingChange = { [weak self] _ in self?.applyColors() }
+    #endif
+    // Over the underlay, under the still background, as the hand-added layer was over a plain sidebar (the still
+    // background's light then comes in over the moving one).
+    addSubview(materialHost)
     addSubview(restBackground)
     material.opacity = 0
-    layer?.addSublayer(material)
+    materialHost.layer?.addSublayer(material)
+    #if DEW_MAX_GLASS
+    // A sublayer: it takes the material's opacity and its mask (the drop's circle) as the material's own shadow did. No
+    // fill: the shadow is drawn from its shadowPath alone.
+    materialShadow.fillColor = nil
+    materialShadow.mask = materialShadowMask
+    material.addSublayer(materialShadow)
+    #endif
     shelf.wantsLayer = true
     shelf.layer?.mask = maskLayer
     shelf.layer?.opacity = 0
@@ -83,7 +120,6 @@ final class WorkspaceRowView: NSView {
     scroll.verticalScrollElasticity = .none
     scroll.contentView.postsBoundsChangedNotifications = true
     content.addSubview(scroll)
-    content.layer?.addSublayer(divider)
     shelf.isHidden = true
     NotificationCenter.default.addObserver(self, selector: #selector(clipScrolled), name: NSView.boundsDidChangeNotification,
                                            object: scroll.contentView)
@@ -97,20 +133,30 @@ final class WorkspaceRowView: NSView {
 
   // MARK: Content
 
+  #if DEW_MAX_GLASS
+  /// The window's wallpaper state for the row's own hosting views (they don't inherit the window root's environment):
+  /// their glass over the frame is clear over the desktop picture, as everywhere else on the frame.
+  let maxGlassHost = MaxGlassHostState()
+  #endif
+
   func install(app: AppState, controller: WorkspaceRowController) {
     self.controller = controller
     guard regularHost == nil else { return }
+    #if DEW_MAX_GLASS
+    let host = maxGlassHost
+    #endif
     let env: (AnyView) -> AnyView = { view in
+      #if DEW_MAX_GLASS
+      AnyView(view.environment(app).environment(app.palette).environment(app.library).sidebarAnimationPolicy(app)
+        .maxGlassHostState(host))
+      #else
       AnyView(view.environment(app).environment(app.palette).environment(app.library).sidebarAnimationPolicy(app))
+      #endif
     }
     let regular = NSHostingView(rootView: env(AnyView(WorkspaceRowStrip(controller: controller))))
     regular.sizingOptions = []
     scroll.documentView = regular
     regularHost = regular
-    let pinned = NSHostingView(rootView: env(AnyView(WorkspaceRowPinned(controller: controller))))
-    pinned.sizingOptions = []
-    content.addSubview(pinned)
-    pinnedHost = pinned
     restEnvironment = env
     needsLayout = true
   }
@@ -129,17 +175,40 @@ final class WorkspaceRowView: NSView {
       // colour, and on a glass frame the frame's glass (`WorkspaceRowRestBackground`). The moving shape can't be glass:
       // it's the colour at the glass's fill, which over the sidebar reads the same.
       let solid = colors.surface.cgColor
+      #if DEW_MAX_GLASS
+      // Over the frame's picture, the glass's fill (the frame's look); without it, the frame colour, opaque: never the
+      // page rows through it.
+      material.fillColor = frameUnderlay.isShowing ? colors.glassOpacity.flatMap { solid.copy(alpha: CGFloat($0)) } ?? solid : solid
+      #else
       material.fillColor = colors.glassOpacity.flatMap { solid.copy(alpha: CGFloat($0)) } ?? solid
+      #endif
       // `EmbossedEdges`'s shadow, exactly: black 11.5 % (45 % dark), 1.5 pt blur, 0.75 pt right and 1.25 pt down.
-      material.shadowColor = NSColor.black.cgColor
-      material.shadowOpacity = colors.dark ? 0.45 : 0.115
-      material.shadowRadius = 1.5
-      material.shadowOffset = CGSize(width: 0.75, height: 1.25 * (isFlippedLayerGeometry ? 1 : -1))
-      divider.backgroundColor = colors.divider.cgColor
+      #if DEW_MAX_GLASS
+      let shadowed: CALayer = materialShadow
+      #else
+      let shadowed: CALayer = material
+      #endif
+      shadowed.shadowColor = NSColor.black.cgColor
+      shadowed.shadowOpacity = colors.dark ? 0.45 : 0.115
+      shadowed.shadowRadius = 1.5
+      shadowed.shadowOffset = CGSize(width: 0.75, height: 1.25 * (isFlippedLayerGeometry ? 1 : -1))
+      #if DEW_MAX_GLASS
+      // Offset by its path instead (`setShadowPath`), in the shape's own y-down coordinates: on this sublayer the offset
+      // went up (a test Mac: mid-pour the band above the shape was darker, the one below not).
+      materialShadow.shadowOffset = .zero
+      #endif
     }
     if let env = restEnvironment {
+      #if DEW_MAX_GLASS
+      // Its glass clear only where the frame's picture lies under it (the very question the underlay asks); in a see-through
+      // window (live glass, the live fallback) or with the picture view hidden, our live glass: never the page rows through
+      // clear glass.
+      let overFramePicture = MaxGlassFrameUnderlay.canShow(in: window)
+      #else
+      let overFramePicture = false
+      #endif
       restBackground.rootView = env(AnyView(WorkspaceRowRestBackground(fill: Color(nsColor: colors.surface), glassOpacity: colors.glassOpacity,
-                                                                       bleed: Self.bleed)))
+                                                                       bleed: Self.bleed, overFramePicture: overFramePicture)))
     }
   }
 
@@ -175,10 +244,10 @@ final class WorkspaceRowView: NSView {
 
   // MARK: Layout (the plan's slots)
 
-  /// Where the tiles go for the panel's width now (`WorkspaceGridPlan`): one line, or the workspaces' rows beside the
-  /// block's column. The SwiftUI tiles are drawn from the same plan, so their slots are worked out here, natively.
+  /// Where the tiles go for the panel's width now (`WorkspaceGridPlan`): one line, or the workspaces' rows. The SwiftUI
+  /// tiles are drawn from the same plan, so their slots are worked out here, natively.
   private var plan: WorkspaceGridPlan {
-    guard let app = controller?.app else { return WorkspaceGridPlan(regular: [], special: [], create: false, across: 6) }
+    guard let app = controller?.app else { return WorkspaceGridPlan([], across: 6) }
     return WorkspaceRowSlots.plan(app, width: bounds.width)
   }
 
@@ -191,22 +260,20 @@ final class WorkspaceRowView: NSView {
     CATransaction.setDisableActions(true)
     shelf.frame = b
     content.frame = b
-    // The scrolling part: all the workspaces' rows, the plan's rows of them in view.
-    let flowWidth = max(1, plan.flowWidth(width: b.width))
-    scroll.frame = CGRect(x: 0, y: 0, width: flowWidth, height: min(b.height, plan.viewportHeight))
-    regularHost?.frame = CGRect(x: 0, y: 0, width: flowWidth, height: max(plan.flowHeight, scroll.frame.height))
-    // The block, and the hairline before it: short in one line, the block's height beside the rows.
-    let block = plan.blockFrame(width: b.width)
-    pinnedHost?.frame = block ?? .zero
-    pinnedHost?.isHidden = block == nil
-    divider.isHidden = block == nil
-    if let block {
-      let hairline = 1 / (window?.backingScaleFactor ?? 2)
-      let inset: CGFloat = plan.isLine ? (WorkspaceGridPlan.slotHeight - 18) / 2 : 7
-      divider.frame = CGRect(x: block.minX - hairline / 2, y: inset, width: hairline, height: max(0, b.height - 2 * inset))
-    }
+    // All the workspaces' rows, the plan's rows of them in view.
+    let width = max(1, b.width)
+    scroll.frame = CGRect(x: 0, y: 0, width: width, height: min(b.height, plan.height))
+    regularHost?.frame = CGRect(x: 0, y: 0, width: width, height: max(plan.contentHeight, scroll.frame.height))
+    materialHost.frame = b
     material.frame = b
+    #if DEW_MAX_GLASS
+    materialShadow.frame = material.bounds
+    materialShadowMask.frame = materialShadow.bounds
+    #endif
     maskLayer.frame = b
+    #if DEW_MAX_GLASS
+    frameUnderlay.frame = b
+    #endif
     restBackground.frame = b.insetBy(dx: -Self.bleed, dy: -Self.bleed)
     // Open (not mid-drip): the row's shape follows its size.
     if controller?.state.phase == .open, drip == nil { setShape(restingPath, mask: true) }
@@ -279,16 +346,17 @@ final class WorkspaceRowView: NSView {
     CATransaction.commit()
   }
 
-  /// The scrolling tiles whose rows are wholly in view (their numbers show; a cut one's would be cut too).
+  /// The tiles whose rows are wholly in view (their numbers show; a cut one's would be cut too).
   private func updateVisibleSlots() {
     updateEdgeFades()
     let plan = plan
     let clip = scroll.contentView.bounds
-    let across = max(1, plan.isLine ? plan.flow.count : plan.flowColumns)
-    // A row under an edge's fade doesn't count (its cell sits 4 pt inside its slot).
-    let above: CGFloat = clip.minY > 0.5 ? 8 : 0, below: CGFloat = clip.minY < maxScroll - 0.5 ? 12 : 0
-    let first = Int(((clip.minY + above) / WorkspaceGridPlan.rowPitch).rounded(.up))
-    let last = Int(((clip.maxY - below - WorkspaceGridPlan.slotHeight) / WorkspaceGridPlan.rowPitch).rounded(.down))
+    let across = max(1, plan.columns)
+    // A row's cell under an edge's fade (12 pt above, 16 pt below, `updateEdgeFades`) doesn't count.
+    let above: CGFloat = clip.minY > 0.5 ? 12 : 0, below: CGFloat = clip.minY < maxScroll - 0.5 ? 16 : 0
+    let pitch = WorkspaceGridPlan.rowPitch, edge = WorkspaceGridPlan.edge
+    let first = max(0, Int(((clip.minY + above - edge) / pitch).rounded(.up)))
+    let last = Int(((clip.maxY - below - edge - WorkspaceGridPlan.cell) / pitch).rounded(.down))
     let range = first * across..<max(first, last + 1) * across
     if controller?.fullyVisibleSlots != range { controller?.fullyVisibleSlots = range }
   }
@@ -299,20 +367,20 @@ final class WorkspaceRowView: NSView {
     reveal(current)
   }
 
-  /// `workspace`'s tile wholly in view and clear of the edges' fades, a peek of the row before or after it showing,
-  /// without animating (one in the block always is).
+  /// `workspace`'s tile wholly in view and clear of the edges' fades, a peek of the row before or after it showing
+  /// (the row's own edge at the first and last rows), without animating.
   func reveal(_ workspace: Workspace) {
     layoutSubtreeIfNeeded()
     let plan = plan
-    guard let cell = plan.flow.first(where: { $0.item == .workspace(workspace.id) }) else { return }
+    guard let cell = plan.cells.first(where: { $0.id == workspace.id }) else { return }
     let clip = scroll.contentView.bounds
-    let top = CGFloat(cell.row) * WorkspaceGridPlan.rowPitch, bottom = top + WorkspaceGridPlan.slotHeight
-    let before: CGFloat = cell.row > 0 ? WorkspaceGridPlan.peek : 0
-    let after: CGFloat = cell.row < plan.flowRows - 1 ? WorkspaceGridPlan.peek : 0
-    if top - before < clip.minY {
-      scroll(to: top - before)
-    } else if bottom + after > clip.maxY {
-      scroll(to: bottom + after - clip.height)
+    let slot = plan.slot(cell, width: bounds.width)
+    let top = cell.row > 0 ? slot.minY - WorkspaceGridPlan.peek : 0
+    let bottom = cell.row < plan.allRows - 1 ? slot.maxY + WorkspaceGridPlan.peek : plan.contentHeight
+    if top < clip.minY {
+      scroll(to: top)
+    } else if bottom > clip.maxY {
+      scroll(to: bottom - clip.height)
     }
   }
 
@@ -358,7 +426,7 @@ final class WorkspaceRowView: NSView {
   /// The tiles' frames for drags (`SidebarDropFrames`): from the plan's slots, only once the row is open.
   func registerDropFrames() {
     guard controller?.isInteractive == true, let app = controller?.app, let window, let contentView = window.contentView,
-          let regularHost, let pinnedHost else { return }
+          let regularHost else { return }
     let height = contentView.bounds.height
     func toWindow(_ r: CGRect, from view: NSView) -> CGRect {
       let w = view.convert(r, to: nil)
@@ -368,15 +436,11 @@ final class WorkspaceRowView: NSView {
     var frames = app.sidebar.dropFrames
     frames.workspaces = [:]
     frames.scrollingWorkspaceIDs = []
-    // The "+" isn't the row's (it's the sidebar's bottom-right corner's, `SidebarCreateButton`): its frame is left alone.
-    for placed in plan.flow {
-      guard case .workspace(let id) = placed.item else { continue }
-      frames.workspaces[id] = toWindow(cell(plan.flowSlot(placed, width: bounds.width)), from: regularHost)
-      frames.scrollingWorkspaceIDs.insert(id)
-    }
-    for placed in plan.block {
-      guard case .workspace(let id) = placed.item else { continue }
-      frames.workspaces[id] = toWindow(cell(plan.blockSlot(placed, width: bounds.width)), from: pinnedHost)
+    // The "+" and Shared with me aren't the row's (the sidebar's bottom bar's, `SidebarCreateButton` and
+    // `SidebarBottomWorkspaceButton`): their frames are left alone.
+    for placed in plan.cells {
+      frames.workspaces[placed.id] = toWindow(cell(plan.slot(placed, width: bounds.width)), from: regularHost)
+      frames.scrollingWorkspaceIDs.insert(placed.id)
     }
     frames.workspaceListViewport = toWindow(scroll.contentView.bounds, from: scroll.contentView)
     app.sidebar.dropFrames = frames
@@ -400,17 +464,9 @@ final class WorkspaceRowView: NSView {
   func tile(at point: CGPoint) -> UUID? {
     guard bounds.contains(point) else { return nil }
     let plan = plan
-    func id(_ item: WorkspaceGridPlan.Item) -> UUID? {
-      guard case .workspace(let id) = item else { return nil }
-      return id
-    }
-    if let block = plan.blockFrame(width: bounds.width), block.contains(point) {
-      let local = CGPoint(x: point.x - block.minX, y: point.y - block.minY)
-      return plan.block.first { cell(plan.blockSlot($0, width: bounds.width)).contains(local) }.flatMap { id($0.item) }
-    }
     guard scroll.frame.contains(point) else { return nil }
     let local = CGPoint(x: point.x - scroll.frame.minX, y: point.y - scroll.frame.minY + scroll.contentView.bounds.minY)
-    return plan.flow.first { cell(plan.flowSlot($0, width: bounds.width)).contains(local) }.flatMap { id($0.item) }
+    return plan.cells.first { cell(plan.slot($0, width: bounds.width)).contains(local) }?.id
   }
 
   // MARK: Hit testing
@@ -426,6 +482,7 @@ final class WorkspaceRowView: NSView {
   }
 
   /// Nothing reaches the pages under the row (the controller sends the row's gestures to `scrollRow` anyway).
+  // Pointer action: none — scrolls over the row stay off the page
   override func scrollWheel(with event: NSEvent) {}
 
   /// A scroll gesture that began over the row, wherever the pointer is now: its workspaces' rows move up and down.
@@ -440,7 +497,14 @@ final class WorkspaceRowView: NSView {
 
   // MARK: Animations
 
-  private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+  private var reduceMotion: Bool { reduceMotionForTests || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+  /// E2E: Reduce Motion's fades without the Mac's setting.
+  var reduceMotionForTests = false
+  /// E2E: what's on screen now (presentation) of the underlay's and the still tint's opacity; nil without our glass.
+  var fadeOpacitiesForTests: (underlay: Float, tint: Float)? {
+    guard let u = underlayLayer, let t = restBackground.layer else { return nil }
+    return ((u.presentation() ?? u).opacity, (t.presentation() ?? t).opacity)
+  }
   private var animated: Bool { AnimationPolicy.app.enabled }
   /// The drip being drawn (`WorkspaceDripGeometry`), forward (opening) or backward (closing), frame by frame.
   private struct Drip {
@@ -450,6 +514,8 @@ final class WorkspaceRowView: NSView {
     var t0: Double
     var reverse: Bool
     var completion: () -> Void
+    /// Its timeline's speeds, taken when it starts (`timelineSpeeds`).
+    var speeds = WorkspaceRowView.timelineSpeeds
   }
   private var drip: Drip?
   /// E2E: where the drop is coming from or going back into now (row coordinates), while the drip runs.
@@ -457,8 +523,21 @@ final class WorkspaceRowView: NSView {
   private var displayLink: CADisplayLink?
   /// UI scenarios: the drip's clock runs this much slower (the clip captures).
   var dripTimeScale: Double = 1
-  /// Closing runs the opening backwards (an exact inverse), a little quicker, as a dismissal is.
-  private static let closingSpeed = 1.4
+  /// E2E (`glass legibility:`): the drip held at this time (s), so a capture sees the moving shape over the rows.
+  var dripHeldAt: Double?
+  /// Closing runs the opening backwards (an exact inverse), a little quicker, as a dismissal is: as designed, 0.73 s open, 0.52 s closed.
+  nonisolated private static let closingSpeed = 1.4
+  /// The lengths (replacing the app's 25 % here): the whole opening settles in 400 ms and the whole
+  /// closing in 300 ms. The drip's one timeline (pour, drip, bounce, spread, the tiles' fade-in and the light: 0.73 s)
+  /// plays forward at 0.73 / 0.4 = 1.825× and backward at 0.73 / 0.3 = 2.433× (its designed 1.4× close, × 1.74), so
+  /// every part keeps its curve and its place in the timeline. With Reduce Motion or "Allow Animations" off (or
+  /// `Motion.factor` 1 in tests) it plays as designed, as before (`Motion.effectiveFactor`).
+  nonisolated static let openLength: Double = 0.4, closeLength: Double = 0.3
+  /// The timeline's speeds now: (opening, closing), in timeline seconds per second.
+  nonisolated static var timelineSpeeds: (open: Double, close: Double) {
+    guard Motion.effectiveFactor != 1 else { return (1, closingSpeed) }
+    return (WorkspaceDripGeometry.duration / openLength, WorkspaceDripGeometry.duration / closeLength)
+  }
   /// The material never covers the title's glyph: a hole the size of the icon's bubble (which is the same colour) where
   /// the drop is born and goes back.
   private let materialMask = CAShapeLayer()
@@ -483,13 +562,19 @@ final class WorkspaceRowView: NSView {
   /// Where the drip's timeline is now (a reversal continues from there).
   private func currentT() -> Double? {
     guard let drip else { return nil }
+    if let held = dripHeldAt { return held }
     let elapsed = (CACurrentMediaTime() - drip.start) / max(0.01, dripTimeScale)
-    return drip.reverse ? drip.t0 - elapsed * Self.closingSpeed : drip.t0 + elapsed
+    return drip.reverse ? drip.t0 - elapsed * drip.speeds.close : drip.t0 + elapsed * drip.speeds.open
   }
 
   func animateOpen(generation: UInt64) {
     layoutSubtreeIfNeeded()
     shelf.isHidden = false
+    #if DEW_MAX_GLASS
+    restBackground.isHidden = false   // its glass draws only while the row is out (`hideAll`)
+    frameUnderlay.active = true
+    applyColors()   // the material's fill: over the picture, or opaque without one
+    #endif
     revealCurrent()
     let done: () -> Void = { [weak self] in self?.controller?.animationFinished(generation: generation) }
     let resumeAt = currentT()
@@ -508,7 +593,9 @@ final class WorkspaceRowView: NSView {
       material.opacity = 0
       setShape(restingPath, mask: true)
       restBackground.layer?.opacity = 0
-      for l in [restBackground.layer, shelf.layer, content.layer].compactMap({ $0 }) { animate(l, "opacity", to: 1, duration: 0.12) }
+      underlayLayer?.removeAllAnimations()
+      underlayLayer?.opacity = 0
+      for l in [underlayLayer, restBackground.layer, shelf.layer, content.layer].compactMap({ $0 }) { animate(l, "opacity", to: 1, duration: 0.12) }
       CATransaction.commit()
       return
     }
@@ -535,7 +622,7 @@ final class WorkspaceRowView: NSView {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       CATransaction.setCompletionBlock(done)
-      for l in [restBackground.layer, shelf.layer, content.layer, material].compactMap({ $0 }) { animate(l, "opacity", to: 0, duration: 0.12) }
+      for l in [underlayLayer, restBackground.layer, shelf.layer, content.layer, material].compactMap({ $0 }) { animate(l, "opacity", to: 0, duration: 0.12) }
       CATransaction.commit()
       return
     }
@@ -558,6 +645,8 @@ final class WorkspaceRowView: NSView {
     material.removeAllAnimations()
     shelf.layer?.removeAllAnimations()
     shelf.layer?.opacity = 1
+    underlayLayer?.removeAllAnimations()
+    underlayLayer?.opacity = 1
     CATransaction.commit()
     drip = d
     drawDrip()
@@ -574,6 +663,10 @@ final class WorkspaceRowView: NSView {
     let rh = geometry.sourceRadius - 0.5
     hole.addEllipse(in: CGRect(x: geometry.source.x - rh, y: geometry.source.y - rh, width: 2 * rh, height: 2 * rh))
     materialMask.path = hole
+    #if DEW_MAX_GLASS
+    frameUnderlay.setHole(CGPath(ellipseIn: CGRect(x: geometry.source.x - rh, y: geometry.source.y - rh, width: 2 * rh, height: 2 * rh),
+                                 transform: nil))
+    #endif
   }
 
   fileprivate func drawDrip() {
@@ -593,7 +686,10 @@ final class WorkspaceRowView: NSView {
       showResting()
     } else if ended {
       material.path = nil
-      material.shadowPath = nil
+      setShadowPath(nil)
+      #if DEW_MAX_GLASS
+      frameUnderlay.setShape(nil)
+      #endif
     } else {
       // The tiles' mask only once they show (it costs a pass of the tiles every frame), set before they do.
       setShape(frame.path, mask: frame.contentAlpha > 0)
@@ -604,6 +700,23 @@ final class WorkspaceRowView: NSView {
       // them.
       restBackground.layer?.opacity = frame.lightAlpha > 0 ? 1 : 0
       material.opacity = Float(1 - frame.lightAlpha)
+      #if DEW_MAX_GLASS
+      // Over the frame's picture nothing can show through, so the still background fades in over the moving one with
+      // its light, and the moving one fades under it just so the two together stay the still tint: still at `l` over
+      // moving at `(1 − l) / (1 − l·a)` (a = the glass's fill) is the still look alone at every `l`. Stacked, the still
+      // glass's fill went over the moving one's: lighter in light by up to 16/255 at 0.70 s (a test Mac).
+      if frameUnderlay.isShowing, let a = colors.glassOpacity, frame.lightAlpha > 0 {
+        let l = Float(frame.lightAlpha)
+        restBackground.layer?.opacity = l
+        let m = (1 - l) / max(0.001, 1 - l * Float(a))
+        material.opacity = m
+        // Its shadow fades as the tint does, not as the material: 1 − l·a, so it shows at m·(1 − l·a) = 1 − l while the
+        // still one's comes in at l.
+        materialShadow.opacity = 1 - l * Float(a)
+      } else {
+        materialShadow.opacity = 1
+      }
+      #endif
     }
     CATransaction.commit()
     if ended {
@@ -625,6 +738,8 @@ final class WorkspaceRowView: NSView {
     CATransaction.setDisableActions(true)
     setShape(restingPath, mask: true)
     material.opacity = 0
+    underlayLayer?.removeAllAnimations()
+    underlayLayer?.opacity = 1
     restBackground.layer?.opacity = 1
     shelf.layer?.opacity = 1
     content.layer?.opacity = 1
@@ -640,13 +755,23 @@ final class WorkspaceRowView: NSView {
   private func hideAll() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for l in [restBackground.layer, shelf.layer, content.layer, material].compactMap({ $0 }) {
+    for l in [underlayLayer, restBackground.layer, shelf.layer, content.layer, material].compactMap({ $0 }) {
       l.removeAllAnimations()
       l.opacity = 0
     }
     material.path = nil
+    #if DEW_MAX_GLASS
+    setShadowPath(nil)
+    frameUnderlay.setShape(nil)
+    #endif
     CATransaction.commit()
     shelf.isHidden = true
+    #if DEW_MAX_GLASS
+    // Off the render tree while the row is in: a closed row's glass (live where the window has no picture) samples
+    // nothing, and its underlay follows no picture.
+    restBackground.isHidden = true
+    frameUnderlay.active = false
+    #endif
   }
 
   /// Gone at once (the window stopped being active, the setting went off).
@@ -662,7 +787,7 @@ final class WorkspaceRowView: NSView {
     let a = CAKeyframeAnimation(keyPath: "transform.translation.x")
     a.values = [0, CGFloat(-step) * 4, 0]
     a.keyTimes = [0, 0.35, 1]
-    a.duration = 0.28
+    a.duration = Motion.duration(0.28)
     a.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
     l.add(a, forKey: "row.nudge")
   }
@@ -672,8 +797,23 @@ final class WorkspaceRowView: NSView {
   /// The row's one shape: its material and its shadow, and (`mask`) the tiles' mask.
   private func setShape(_ path: CGPath, mask: Bool) {
     material.path = path
-    material.shadowPath = path
+    setShadowPath(path)
+    #if DEW_MAX_GLASS
+    frameUnderlay.setShape(path)
+    #endif
     if mask { maskLayer.path = path }
+  }
+
+  /// The material's shadow follows its shape: on the material itself, or (our glass) on its outside-only layer.
+  private func setShadowPath(_ path: CGPath?) {
+    #if DEW_MAX_GLASS
+    var down = CGAffineTransform(translationX: 0.75, y: 1.25)
+    materialShadow.shadowPath = path.flatMap { $0.copy(using: &down) }
+    // Outside the shape as the material fills it (the drop and its neck overlap on purpose).
+    materialShadowMask.path = path.map { WorkspaceDripGeometry.outside(of: $0, in: bounds) }
+    #else
+    material.shadowPath = path
+    #endif
   }
 
   /// `layer.keyPath` to `value`, from where it is on screen now (so a reversal never jumps).
@@ -682,7 +822,7 @@ final class WorkspaceRowView: NSView {
     let a = CABasicAnimation(keyPath: keyPath)
     a.fromValue = from
     a.toValue = value
-    a.duration = duration
+    a.duration = Motion.duration(duration)
     a.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -699,12 +839,20 @@ private struct WorkspaceRowRestBackground: View {
   /// On a glass frame: the frame's glass, as the update card and the floating sidebar's panel (`FrameGlass`).
   let glassOpacity: Double?
   let bleed: CGFloat
+  /// Max glass: the row lays the frame's picture under itself now (`MaxGlassFrameUnderlay.canShow`).
+  var overFramePicture = false
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
     Group {
       if let glassOpacity {
         FrameGlass(fill: fill, shape: shape, fillOpacity: glassOpacity)
+          #if DEW_MAX_GLASS
+          // Clear over the frame's own picture, which the row lays under itself (`frameUnderlay`): one sheet with the
+          // frame, and the page rows under the row hidden. Where the frame shows no picture (live glass, a see-through
+          // window, the picture view hidden), live: glass on glass.
+          .environment(\.maxGlassOverDesktop, overFramePicture)
+          #endif
       } else {
         shape.fill(fill)
       }
@@ -723,6 +871,25 @@ private final class DisplayLinkProxy: NSObject {
   @objc func tick(_ link: CADisplayLink) { view?.drawDrip() }
 }
 
+/// A view that only hosts its layers (AppKit never draws into it or reorders them), flipped like the row, hit-testing
+/// nothing.
+final class WorkspaceRowLayerHost: NSView {
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    let root = CALayer()
+    root.isGeometryFlipped = true   // top-left, like the row's paths
+    root.masksToBounds = false
+    layer = root
+    wantsLayer = true
+    clipsToBounds = false   // the material's shadow
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 /// A plain flipped container.
 final class FlippedView: NSView {
   override var isFlipped: Bool { true }
@@ -730,6 +897,7 @@ final class FlippedView: NSView {
 
 /// The workspaces' rows: they scroll up and down only (a sideways swipe over the row moves nothing).
 final class WorkspaceRowScrollView: NSScrollView {
+  // Pointer action: none — the row scrolls up and down only
   override func scrollWheel(with event: NSEvent) {
     guard abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) || event.phase == [] && event.momentumPhase != [] else { return }
     super.scrollWheel(with: event)
@@ -743,6 +911,9 @@ struct WorkspaceRowHost: NSViewRepresentable {
 
   func makeNSView(context: Context) -> WorkspaceRowView {
     let view = WorkspaceRowView(frame: .zero)
+    #if DEW_MAX_GLASS
+    view.maxGlassHost.wallpaperWindow = context.environment.maxGlassWallpaperWindow
+    #endif
     view.install(app: controller.app, controller: controller)
     view.setColors(colors)
     controller.view = view
@@ -750,6 +921,10 @@ struct WorkspaceRowHost: NSViewRepresentable {
   }
 
   func updateNSView(_ view: WorkspaceRowView, context: Context) {
+    #if DEW_MAX_GLASS
+    let wallpaperWindow = context.environment.maxGlassWallpaperWindow
+    if view.maxGlassHost.wallpaperWindow != wallpaperWindow { view.maxGlassHost.wallpaperWindow = wallpaperWindow }
+    #endif
     view.setColors(colors)
     if controller.view !== view { controller.view = view }
   }

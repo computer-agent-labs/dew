@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// `BrowserEngine` backed by Chromium (CEF 156, Chrome style, ghost-window reparenting).
+/// `BrowserEngine` backed by Chromium (CEF 158, Chrome style, ghost-window reparenting).
 @MainActor
 final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   let core: DewEngineCore
@@ -25,7 +25,8 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle {
     let (kind, profileID) = Self.coreProfile(config.profile)
     let native = core.createBrowser(with: config.initialURL.map(EnginePages.engineURL), profileKind: kind, profileID: profileID,
-                                backgroundColor: config.backgroundColor.nsColor, hidden: config.startsHidden)
+                                backgroundColor: config.backgroundColor.nsColor, hidden: config.startsHidden,
+                                afterCommit: config.createsAfterCommit)
     return handle(for: native)
   }
 
@@ -53,6 +54,8 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
       u.atDocumentStart = s.injectionTime == .documentStart
       u.allFrames = s.allFrames
       u.matches = s.matches
+      u.preludeName = s.prelude?.name
+      u.preludeSource = s.prelude?.source
       return u
     })
   }

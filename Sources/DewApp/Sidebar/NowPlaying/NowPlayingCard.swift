@@ -83,6 +83,7 @@ struct NowPlayingCard: View {
         .accessibilityHidden(true)
     }
     // With the list above it, which gives the card its room: one animation for both.
+    // Pointer action: none — the hover look
     .onHover { inside in withAppAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { hovering = inside } }
     // No exit comes when the sidebar slides away from under a still pointer: it would come back grown.
     .onChange(of: sidebarShown) { _, shown in if !shown { hovering = false } }
@@ -285,6 +286,7 @@ private struct MarqueeRun: View {
       .lineLimit(1)
       .fixedSize()
       .offset(x: atEnd ? -overflow : 0)
+      // motion: as designed — the title scrolls at a reading speed (30 pt/s), not a move's length
       .animation(.linear(duration: Double(overflow) / 30).delay(0.35), value: atEnd)
       .onAppear { atEnd = true }
   }

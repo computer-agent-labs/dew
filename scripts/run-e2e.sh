@@ -6,15 +6,31 @@
 #                   (default: all)
 #                   relaunch = three launches on one profile: persist-write, persist-verify, quit-clean (real ⌘Q;
 #                   the script asserts exit ≤ 10 s and no crash report for the pid)
+#                   quit-marks = the quit timing pass: seven launches on one profile with DEW_QUIT_MARKS=1, a seed with
+#                   ten live pages, then six that find them back and quit via ⌘Q (Tests/E2E/tools/quit-split.mjs reads them)
+#                   quit-stress = fifty launches, a fresh profile each, quit via ⌘Q with two DevTools windows,
+#                   Picture in Picture, a page loading, a download and an extension's service worker under way; odd
+#                   ones with quit-clean's windows, even ones with quit-two-windows' (each checked as those are)
 #                   account-migration = two launches on one profile: account-migration-seed (data as a build from
 #                   before accounts keeps it, --account-data=off), then account-migration-verify (this build's update
 #                   with --account-data: everything is in the account's folder and profiles)
+#                   engine-guard = three launches on one profile, all with --engine-data-guard: engine-guard-write
+#                   (a fresh root starts and Engine.json holds this build's Chromium, written before Chromium's first
+#                   file), engine-guard-kill (a fresh root again, SIGKILLed the moment Engine.json appears; judged by
+#                   Tests/E2E/tools/engine-guard-kill.py: the file is whole and holds this major), then engine-guard-refuse
+#                   (the script sets Engine.json to a newer major; judged from outside by
+#                   Tests/E2E/tools/engine-guard-refusal.py: no engine, the alert on screen (and in front, run in front
+#                   with --no-activate), a SIGTERM ends the app; pressing Quit is a hand check)
 # Options:
 #   --no-build      use the existing build
 #   --app APP       test this exact packaged app (implies --no-build)
 #   --release       Release configuration (default Debug)
 #   --mock          force the MockBrowserEngine (--mock-engine)
 #   --no-capture    do not pass --in-process-gpu (production GPU mode; pixel checks are skipped)
+#   --screen-capture  pass --e2e-screen-capture: tests may also capture the screen (a region, other apps' windows), not
+#                   only Dew's own windows. Off by default: on macOS 27 that raises the Screen Recording request or the
+#                   "bypass the system private window picker" prompt, which takes the keyboard. DEW_E2E_SCREEN_CAPTURE=1
+#                   in this script's environment does the same.
 #   --timeout SEC   whole-run timeout (default 900)
 #   --extra "ARGS"  extra app arguments (space separated)
 #   --keep-profile  keep the throwaway --user-data-dir
@@ -49,6 +65,7 @@ while (( $# )); do
     --release) CONFIG=Release ;;
     --mock) MOCK=1 ;;
     --no-capture) CAPTURE=0 ;;
+    --screen-capture) export DEW_E2E_SCREEN_CAPTURE=1 ;;
     --timeout) TIMEOUT="$2"; shift ;;
     --extra) EXTRA="$2"; shift ;;
     --keep-profile) KEEP=1 ;;
@@ -91,6 +108,7 @@ run_app() {
   [[ -n "$DEW_E2E_REAL_PROFILE" ]] && args+=(--e2e-private)
   (( DEW_E2E_STRICT_FG )) || args+=(--e2e-allow-inactive)
   (( DEW_E2E_CAPTURE )) && args+=(--in-process-gpu)
+  [[ "${DEW_E2E_SCREEN_CAPTURE:-}" == 1 ]] && args+=(--e2e-screen-capture)
   (( DEW_E2E_MOCK )) && args+=(--mock-engine)
   [[ -n "$DEW_E2E_EXTRA" ]] && args+=(${(z)DEW_E2E_EXTRA})
   [[ -n "${DEW_E2E_PHASE_EXTRA:-}" ]] && args+=(${(z)DEW_E2E_PHASE_EXTRA})
@@ -103,7 +121,45 @@ run_app() {
   local -a app_env=()
   for kv in ${=DEW_E2E_APP_ENV:-}; do app_env+=(--env "$kv"); done
   [[ -n "${DEW_E2E_APP_ENV:-}" ]] && log "app environment: $DEW_E2E_APP_ENV"
-  open -n "${app_env[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
+  # Launch or quit marks on: the app's stderr (their `dew launch:` / `dew quit:` lines) is kept with the launch's output.
+  local -a app_out=() helpers=()
+  local quit_marks=0 quit_seen=0
+  [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] && quit_marks=1
+  if [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_"(QUIT|LAUNCH)"_MARKS=1 "* ]]; then
+    : > "$out/app-stderr.txt"; app_out=(--stderr "$out/app-stderr.txt")
+  fi
+  # The newer-engine marker, written just before the engine starts: this launch (--reset-state, a fresh root) is
+  # SIGKILLed the moment Engine.json appears, and judged from outside. Launch 1's file is moved out first, so the one
+  # that appears is this launch's, and the watcher is armed (it says so in kill-armed) before the app is opened.
+  if [[ "$spec" == engine-guard-kill ]]; then
+    local launch1="$out/engine-json-launch-1.json"
+    [[ -f "$PROFILE/Engine.json" ]] && mv "$PROFILE/Engine.json" "$launch1"
+    python3 "$ROOT/Tests/E2E/tools/engine-guard-kill.py" "$APP" "$PROFILE" "$out" --launch-1 "$launch1" &
+    local watcher=$!
+    for i in {1..200}; do [[ -f "$out/kill-armed" ]] && break; kill -0 $watcher 2>/dev/null || break; sleep 0.05; done
+    # Not armed: its checks failed (a marker already in the root: see its results.json) or it didn't start. The later
+    # launches would mean nothing, so this stops them.
+    [[ -f "$out/kill-armed" ]] || { kill $watcher 2>/dev/null; wait $watcher; log "the kill watcher didn't arm (exit $?): see $out/results.json"; return 4; }
+    open -n "${app_env[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; kill $watcher; return 4; }
+    wait $watcher
+    return $?
+  fi
+  # The newer-engine refusal stops the app in main, before its E2E runner: this launch is judged from outside.
+  if [[ "$spec" == engine-guard-refuse ]]; then
+    local launch1="$out/engine-json-launch-1.json"
+    [[ -f "$PROFILE/Engine.json" ]] && cp "$PROFILE/Engine.json" "$launch1"
+    # One above what the killed launch left (the engine this build runs), so the test holds on any engine version.
+    local newer=$(( $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["chromiumMajor"])' "$launch1" 2>/dev/null || echo 999) + 1 ))
+    print -r -- "{\"chromiumMajor\": $newer}" > "$PROFILE/Engine.json"
+    # Run in front, the app is started behind the front app (open -g) with --no-activate, so only the guard's own
+    # activation can bring its alert forward: the alert must be the front app.
+    local -a front=() front_open=()
+    (( ${#BG_ARGS} )) || { front=(--expect-front); front_open=(-g); args+=(--no-activate); }
+    open -n "${app_env[@]}" "${BG_OPEN[@]}" "${front_open[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
+    python3 "$ROOT/Tests/E2E/tools/engine-guard-refusal.py" "$APP" "$PROFILE" "$out" --newer "$newer" --launch-1 "$launch1" "${front[@]}"
+    return $?
+  fi
+  open -n "${app_env[@]}" "${app_out[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
   # Wait for the runner to write its pid.
   local pid=""
   for i in {1..600}; do [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }; sleep 0.1; done
@@ -118,6 +174,13 @@ run_app() {
       echo timeout > "$out/killed"
       break
     fi
+    # Quit marks: once the real quit is requested, the exit is watched closely (nothing else runs meanwhile); before,
+    # the app's helpers are noted each turn, so the quit's are known.
+    if (( quit_marks )) && [[ -s "$out/quit-requested" ]]; then
+      (( quit_seen )) || { quit_seen=1; print -r -- "${#helpers}" > "$out/quit-helpers"; }
+      sleep 0.02; continue
+    fi
+    (( quit_marks )) && helpers=($(pgrep -P "$pid"))
     if [[ -s "$out/progress.json" ]]; then
       local cur="$(node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log(`${p.index}/${p.total} ${p.current}`)' "$out/progress.json" 2>/dev/null)"
       [[ "$cur" != "$last" ]] && { log "  $cur"; last="$cur"; }
@@ -125,6 +188,25 @@ run_app() {
     sleep 0.5
   done
   local exit_ms=$(( int(EPOCHREALTIME * 1000) ))
+  if (( quit_marks )); then
+    print -r -- "$exit_ms" > "$out/quit-exit-epoch-ms"
+    # The process tree: the helpers seen last before the quit, until every one has gone (at most 10 s more).
+    if (( quit_seen && ${#helpers} )); then
+      local alive h
+      for i in {1..500}; do
+        alive=0; for h in $helpers; do kill -0 "$h" 2>/dev/null && { alive=1; break; }; done
+        (( alive )) || break
+        sleep 0.02
+      done
+      (( alive )) && print -r -- "still running" > "$out/quit-tree-gone-epoch-ms" \
+        || print -r -- "$(( int(EPOCHREALTIME * 1000) ))" > "$out/quit-tree-gone-epoch-ms"
+    fi
+  fi
+  # A real profile's run keeps only the marks' lines: the rest of the app's stderr is the engine's private log.
+  if (( ${#app_out} )) && [[ -n "$DEW_E2E_REAL_PROFILE" && -f "$out/app-stderr.txt" ]]; then
+    grep -E '^dew (launch|quit)' "$out/app-stderr.txt" > "$out/app-stderr.marks"
+    mv -f "$out/app-stderr.marks" "$out/app-stderr.txt"
+  fi
   # Helpers exit with the browser process; ReportCrash writes .ips files a few seconds after a crash.
   local crash_wait=10; [[ -s "$out/quit-requested" ]] && crash_wait=12   # ReportCrash can take several seconds
   mkdir -p "$out/crash-external"
@@ -334,10 +416,18 @@ typeset -a PHASES
 typeset -A PHASE_EXTRA   # spec → app arguments for that launch alone
 case "$SPEC" in
   relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
+  quit-marks)
+    PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")
+    [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] || export DEW_E2E_APP_ENV="${DEW_E2E_APP_ENV:+$DEW_E2E_APP_ENV }DEW_QUIT_MARKS=1" ;;
+  quit-stress) PHASES=(); for n in {1..50}; do PHASES+=("quit-stress-$n:1"); done ;;   # QuitSuites.quitStressLaunches
   all) PHASES=("all:1" "covered-windows:1") ;;   # A launch of its own: see keep_showing.
   account-migration)
     PHASES=("account-migration-seed:1" "account-migration-verify:0")
     PHASE_EXTRA=(account-migration-seed "--account-data=off" account-migration-verify "--account-data") ;;
+  engine-guard)
+    PHASES=("engine-guard-write:1" "engine-guard-kill:1" "engine-guard-refuse:0")
+    PHASE_EXTRA=(engine-guard-write "--engine-data-guard" engine-guard-kill "--engine-data-guard"
+                 engine-guard-refuse "--engine-data-guard") ;;
   *) PHASES=("$SPEC:1") ;;
 esac
 
@@ -353,7 +443,8 @@ for phase in "${PHASES[@]}"; do
   DEW_E2E_PHASE_EXTRA="${PHASE_EXTRA[$spec]:-}" \
     "$ROOT/scripts/with-gui-lock.sh" $queue_mode "$0" --launch-phase "$spec" "$out" "$reset" ${${CONFIG:#Debug}:+--release}; prc=$?
   RESULTS+=("$out/results.json")
-  (( prc > RC )) && RC=$prc
+  # A failed launch outranks a later one that was only ENV-blocked (3).
+  (( prc > RC && !(RC == 1 && prc == 3) || (RC == 3 && prc == 1) )) && RC=$prc
   [[ $prc == 4 || $prc == 75 ]] && break
 done
 
@@ -373,6 +464,10 @@ if [[ -n "$SOURCE_PROFILE" ]]; then
     exit 4
   fi
 fi
+# Input a test left held (a modifier key, a drag's button), let go by the runner after that test (E2EHeldModifiers).
+for f in "$DEST"/*/held-input.txt(N); do
+  while IFS= read -r line; do log "⚠︎ ${line#* }"; done < "$f"
+done
 REPORTS=()
 for r in "${RESULTS[@]}"; do
   rel="${r#$WORK/out-}"; f="$DEST/${rel%%/*}/results.json"; [[ -f "$f" ]] && REPORTS+=("$f")

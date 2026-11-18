@@ -26,6 +26,7 @@
 
 #import <DewEngine/DewBrowser.h>
 #import <DewEngine/DewEngineCore.h>
+#import <DewEngine/DewBlockedPages.h>
 #import <DewEngine/DewTypes.h>
 
 // Process-message names shared with the renderer (Sources/Helper/helper_app.mm).
@@ -40,7 +41,9 @@
 #define DEW_MSG_PROCESS "dew.pid"           // browser → frame [query]; frame → browser [query, renderer pid]
 #define DEW_MSG_CONTENT "dew.content"       // browser → main frame [generation] at its commit; frame → browser [generation, renderer pid] once that document reached DOMContentLoaded
 #define DEW_MSG_PING "dew.ping"             // browser → main frame [id] after a person's input; frame → browser [id, renderer pid] (its main thread is free)
+#define DEW_MSG_MAIN_FRAME_RATE "dew.hz"  // browser → frame [fullRate(bool)]: High refresh rate changed (patch 0027)
 #define DEW_MSG_SHOWN "dew.shown"           // browser → frame [shown(bool)]: Dew shows the page (`setVisible`); also at frame attach
+#define DEW_MSG_NATIVE_FORM_SIGNAL "dew.nfs"  // main frame → browser [state]: patch 0026's native path in its renderer, at each document of a page running the field scripts (diagnostics)
 
 /// Measures a decoded top strip (8-bit RGBA, `width` × `height`, rows top to bottom, in sRGB) for the toolbar band,
 /// leaving out `gutterLeft` / `gutterRight` device pixels (a classic scrollbar); `scale` = device pixels per point. Nil
@@ -56,7 +59,20 @@ void SetLogLimitForTesting(off_t bytes);
 std::string ToStd(NSString* s);
 NSString* ToNS(const CefString& s);
 NSURL* _Nullable ToURL(const CefString& s);
+// The stand-in `url` opens instead of itself (`DewBlockedPages.h`), read as Chromium reads the address (any case,
+// escapes, view-source:), or nil to open it as it is.
+NSURL* _Nullable BlockedPageStandIn(NSURL* _Nullable url);
+// A New Tab page (`DewIsEngineNewTabPage`), read the same way.
+bool IsEngineNewTabPage(NSURL* _Nullable url);
 double NowMs();
+// Launch marks (DEW_LAUNCH_MARKS=1): `dew launch: <name> <ms since process start> ms` on stderr, once per name, the same
+// line as the app's LaunchMarks. Any thread. Off: one cached getenv check, nothing printed.
+void LaunchMark(const char* name);
+bool LaunchMarksOn();
+// Launch marks, on only: Chromium request contexts made (the account's and the profiles' CreateContext calls; not the
+// private-workspace one) and the ms they took on the main thread.
+void LaunchNoteContextMade(double ms);
+NSDictionary* LaunchEngineStats();
 // Chromium patch 0007's download exports (Safe Browsing verdicts) are in the loaded CEF framework.
 bool DownloadDangerSupported();
 // Chromium patch 0009's exports: a hidden page freed in place, keeping its history (all null without the patch;
@@ -136,6 +152,14 @@ void SetExtensionPriorityMode(NSString* mode);
 // (<root>/<profile>/<name>) is a new off-the-record profile of that profile, not of the root's initial one, and nothing
 // is written at that path. Without it CEF makes an off-the-record profile of the initial profile and creates the folder.
 bool OffTheRecordOfProfileSupported();
+// Chromium patch 0027 is in the loaded CEF framework: it exports dew_main_frame_full_rate_v1, which the renderer-side
+// app calls to lift ThrottleMainFrameTo60Hz in its renderer ("High refresh rate", live). Never called in the browser
+// process: looked up to decide whether the switch is live (`DewEngineSettings.liveMainFrameRate`).
+bool MainFrameFullRateExported();
+// Chromium patch 0026 (docs/engine-cef-patches/pending/0026-COVERAGE.md) is in the loaded CEF framework: it exports
+// dew_native_form_signal_v1, which the renderer-side app (Sources/Helper) calls to have Blink's form signal wake the
+// field detector's watch. Looked up here only to report it (`debugInfo`); never called in the browser process.
+bool NativeFormSignalExported();
 // The name of a private page's context's cache_path, in its profile's folder (`kOffTheRecordFolderPrefix` + serial).
 extern NSString* const kOffTheRecordFolderPrefix;
 // A context's cache_path is an off-the-record profile's: empty (a child of the initial profile), or a private page's
@@ -174,7 +198,17 @@ void PumpInstall();                   // before CefInitialize
 void PumpSetRunning(bool running);    // true after CefInitialize, false before CefShutdown
 void PumpScheduleWork(int64_t delay_ms);  // any thread
 void PumpDrain(double seconds);       // run CEF work for up to |seconds| (shutdown)
+// PumpDrain that stops as soon as |done| (checked after each turn and run-loop pass) is true; returns whether it was.
+bool PumpDrainUntil(double seconds, bool (^_Nullable done)(void));
+// Main thread, once the quit starts: from then on each pump turn notes whether it ended inside its slice (before, turns
+// note nothing, so browsing does no extra work).
+void PumpWatchQuit();
+// Main thread (quit): the last turn since PumpWatchQuit ended inside its slice, so Chromium's UI thread had no immediate
+// task left, and none has been posted since (a post asks the pump for work). Delayed tasks don't count.
+bool PumpQueueLooksEmpty();
 uint64_t PumpWorkCount();
+// Launch marks: every pump turn's total ms (0 when off), count and longest since the process started.
+void PumpLaunchTotals(double* ms, uint64_t* count, double* max_ms);
 uint64_t PumpScheduleCount();
 NSDictionary* PumpStats();            // main thread: turn durations, wake reasons, waits after full slices (perf suites)
 bool PumpInWork();                    // any thread: a CefDoMessageLoopWork is running
@@ -301,6 +335,8 @@ void DewForgetProfileExtensionStates(void);
 - (nullable NSString*)accountFilesPath;
 - (CefRefPtr<CefDictionaryValue>)makeExtraInfo;
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame;
+// "High refresh rate" (patch 0027): the rate of now to a frame's renderer, while the switch is live.
+- (void)sendMainFrameRateToFrame:(CefRefPtr<CefFrame>)frame;
 /// Chrome's post-install New Tab (bubble anchor) opened within `seconds` is closed instead of adopted.
 - (void)registerBrowser:(DewBrowser*)browser;
 - (void)unregisterBrowser:(DewBrowser*)browser;
@@ -416,6 +452,16 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)adoptPopupBrowserView:(CefRefPtr<CefBrowserView>)browserView;
 /// Adopts a browser that Chromium created in its own window (e.g. chrome.tabs.create).
 - (void)adoptForeignBrowser:(CefRefPtr<CefBrowser>)browser;
+/// A tab Chrome made, before the app gets it: on a New Tab page it opens about:blank, on an address that opens a stand-in
+/// (`DewBlockedPages.h`) it opens that.
+- (void)replaceChromeMadePage;
+/// A tab Chrome made whose first page isn't decided yet (its first navigation, or before the app gets it).
+- (BOOL)isChromeMadeFirstPage;
+/// A tab Chrome made on a New Tab page opens about:blank in its place (`replaceChromeMadePage`, or its first navigation).
+- (void)openBlankForChromeNewTabPage;
+/// It did, and no main-frame navigation elsewhere has started since (an extension's `tabs.update`): a Web Store
+/// install's anchor tab, dropped by that though it's about:blank by then.
+- (BOOL)openedForChromeNewTabPage;
 /// Turns the Chrome window that holds this browser into a ghost as soon as Chrome shows it (polling fallback).
 - (void)beginForeignWindowAdoption;
 /// Runs `block` once this browser's Chrome window is known, or Chrome never made one (≤ 5 s); not if it closes first.

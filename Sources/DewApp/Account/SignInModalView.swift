@@ -15,6 +15,9 @@ struct SignInModalView: View {
   var welcomeWindow = false
   /// The window's corners, for the card (the card is the window).
   var windowCornerRadius: CGFloat = 16
+  /// Shown as a sheet over Settings: what ends it (Done, Cancel, signed in), Settings staying open. Nil: the card is the
+  /// modal (or the welcome window), and those end it with `modals.dismiss()` as before.
+  var close: (@MainActor () -> Void)?
 
   @Environment(\.commandEnvironment) private var env
   /// The window's: its first-launch intro (`SignInIntro`), if one plays.
@@ -42,6 +45,7 @@ struct SignInModalView: View {
         modalBody
       }
     }
+    // Pointer action: sign-in-drop
     .onDrop(of: [.url, .plainText], isTargeted: nil) { items in handleDrop(items) }
     .onAppear {
       if case .failed = account?.signInStep { account?.resetSignIn() }
@@ -520,7 +524,7 @@ struct SignInModalView: View {
       .e2eFrame("signin.confirmLink")
       Button("Cancel") {
         account.resetSignIn()
-        if !account.isSignedIn || env?.modals.modal == .signIn { env?.modals.dismiss() }
+        if let close { close() } else if !account.isSignedIn || env?.modals.modal == .signIn { env?.modals.dismiss() }
       }
       .buttonStyle(ActionButtonStyle(.cancelAction))
       .keyboardShortcut(.cancelAction)
@@ -576,7 +580,7 @@ struct SignInModalView: View {
       Image(systemName: "checkmark.circle.fill").font(.system(size: 40)).foregroundColor(.success)
       Text("You're signed in").font(.title3).fontWeight(.semibold)
       Text(profile.email).foregroundColor(.secondary)
-      Button { env?.modals.dismiss() } label: { Text("Done").frame(maxWidth: .infinity) }
+      Button { if let close { close() } else { env?.modals.dismiss() } } label: { Text("Done").frame(maxWidth: .infinity) }
         .buttonStyle(ActionButtonStyle(.mainAction))
         .keyboardShortcut(.defaultAction)
     }
@@ -621,9 +625,10 @@ struct SignInModalView: View {
   }
 
   private static func complete(_ link: DewMagicLink, account: DewAccount, backend: DewBackend?, env: CommandEnvironment?,
-                               app: AppState?) async {
+                               app: AppState?, close: (@MainActor () -> Void)?) async {
     guard await account.completeMagicLink(link), account.signInStep != .askForName else { return }
     finish(backend: backend, env: env, app: app)
+    close?()  // over Settings: the card ends, Settings stays
   }
 
   /// Signed in: done, unless a new account is asked for its name first.
@@ -637,10 +642,11 @@ struct SignInModalView: View {
     let apiBase = backend.config.apiBase
     let env = self.env
     let app = appState
+    let close = self.close
     let accept: @Sendable (String) -> Void = { text in
       Task { @MainActor in
         guard let link = DewMagicLink.parse(text: text, apiBase: apiBase) else { return }
-        await Self.complete(link, account: account, backend: backend, env: env, app: app)
+        await Self.complete(link, account: account, backend: backend, env: env, app: app, close: close)
       }
     }
     if item.canLoadObject(ofClass: NSURL.self) {
@@ -685,7 +691,10 @@ struct SignInModalView: View {
     }
   }
 
-  private func finishSignIn() { Self.finish(backend: backend, env: env, app: appState) }
+  private func finishSignIn() {
+    Self.finish(backend: backend, env: env, app: appState)
+    close?()  // over Settings: Account shows the signed-in account
+  }
 
   /// Signed in: a toast says so, unless setup follows in the card (on a Mac that hasn't been set up: an account the
   /// server routes through setup, whole or short, or a new one where it doesn't say): its first page says it, and the

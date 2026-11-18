@@ -258,6 +258,7 @@ struct FolderRowView: View {
 
   var body: some View {
     Button { app.actions.toggleCollapse(folder) } label: {
+      // Pointer action: folder-drag
       label.gesture(DragGesture(minimumDistance: 10).onChanged { _ in
         if !isRenaming { app.dragController.beginFolderDrag(folder) }
       })
@@ -293,10 +294,12 @@ struct FolderRowView: View {
       .onDisappear { if app.sidebar.folderButtonHoverID == folder.id { app.sidebar.folderButtonHoverID = nil } }
       // A reused cell handed another folder with the pointer on the ✓.
       .onChange(of: folder.id) { old, _ in if app.sidebar.folderButtonHoverID == old { app.sidebar.folderButtonHoverID = nil } }
+      // Pointer action: folder-double-click
       .simultaneousGesture(TapGesture(count: 2).onEnded { app.sidebar.renamingFolderItemID = folder.id })
+      // Pointer action: folder-menu
       .contextMenu { FolderMenuContent(folder: folder) }
       .dewPointerStyle(.link)
-      .popover(isPresented: iconPicker, arrowEdge: .trailing) {
+      .dewPopover(isPresented: iconPicker, arrowEdge: .trailing) {
         FolderIconPicker(selected: folder.icon) { app.actions.setIcon($0, for: folder) }
       }
       .background {
@@ -304,6 +307,8 @@ struct FolderRowView: View {
                          palette: palette)
       }
       .onChange(of: isRenaming, initial: true) { _, renaming in if renaming { renameText = folder.name } }
+      // A click opens or closes it: VoiceOver says which it is, as the create menu's "+" does.
+      .accessibilityValue(folder.isCollapsed ? "Collapsed" : "Expanded")
       .accessibilityIdentifier("folderRow.\(folder.id.uuidString)")
       .e2eFrame("folderRow.\(folder.id.uuidString)")
   }
@@ -438,6 +443,7 @@ struct DividerRowView: View {
 
   var body: some View {
     Button { app.actions.toggleCollapse(divider) } label: {
+      // Pointer action: folder-drag
       label.gesture(DragGesture(minimumDistance: 10).onChanged { _ in
         if !isRenaming { app.dragController.beginDividerDrag(divider) }
       })
@@ -451,7 +457,9 @@ struct DividerRowView: View {
             .allowsHitTesting(false)
         }
       }
+      // Pointer action: folder-double-click
       .simultaneousGesture(TapGesture(count: 2).onEnded { app.sidebar.renamingFolderItemID = divider.id })
+      // Pointer action: folder-menu
       .contextMenu { DividerMenuContent(divider: divider, folder: folder) }
       .dewPointerStyle(.link)
       .padding(.leading, card != nil ? FolderMetrics.indent : 0)
@@ -464,7 +472,7 @@ struct DividerRowView: View {
       .dewToolTipRowHovered(hovered)
       // As a closed folder's row: its peek comes out where its tooltips would.
       .dewToolTipsHidden(divider.isCollapsed && !FolderLayout.pages(under: divider).isEmpty)
-      .popover(isPresented: iconPicker, arrowEdge: .trailing) {
+      .dewPopover(isPresented: iconPicker, arrowEdge: .trailing) {
         FolderIconPicker(selected: divider.icon) { app.actions.setIcon($0, for: divider) }
       }
       .background {
@@ -472,6 +480,7 @@ struct DividerRowView: View {
                          palette: palette)
       }
       .onChange(of: isRenaming, initial: true) { _, renaming in if renaming { renameText = divider.name } }
+      .accessibilityValue(divider.isCollapsed ? "Collapsed" : "Expanded")
       .accessibilityIdentifier("dividerRow.\(divider.id.uuidString)")
       .e2eFrame("dividerRow.\(divider.id.uuidString)")
   }
@@ -544,7 +553,7 @@ struct DividerRowView: View {
       }
     }
     // The dashes draw back for the ⋯ instead of jumping.
-    .animation(.easeOut(duration: 0.15), value: hovered)
+    .animation(Motion.scaled(.easeOut(duration: 0.15)), value: hovered)
     .padding(.horizontal, Metrics.tabPadding)
     // A page pill's room around its icons (`TabRowView.label`): the caret's box is a page caret's 25 × 26 pt.
     .padding(.vertical, (FolderMetrics.dividerRowHeight - (Metrics.tabPillHeight - 2 * Metrics.tabPadding)) / 2)
@@ -599,6 +608,7 @@ struct FolderDropAreaRowView: View {
       .padding(.top, card.paddingTop)
       .padding(.bottom, card.paddingBottom)
       .background { FolderCardSlice(edges: card) }
+      // Pointer action: folder-menu
       .contextMenu { FolderMenuContent(folder: folder) }
       .accessibilityIdentifier("folderDropArea.\(folder.id.uuidString)")
       .e2eFrame("folderDropArea.\(folder.id.uuidString)")
@@ -656,9 +666,10 @@ struct FolderMenuContent: View {
     }
     // Up into the Locked section with its pages locked, or back down under the hairline with them unlocked
     // (`LockedSection`).
-    // (Not with Classic sidebar on: no Locked section.)
+    // (Not with Classic sidebar on: no Locked section.) Read from the preferences, which the menu observes: a flip keeps
+    // the folder's row (`RowUpdate.keep`), and `LockedSection.isEnabled`, a plain static, wouldn't draw it again.
     // (Nor in Quick: nothing is locked there.)
-    if LockedSection.isEnabled, folder.workspace?.isQuick != true {
+    if app.preferences.lockedSectionEnabled, folder.workspace?.isQuick != true {
       Button { app.actions.setLocked(!folder.isLocked, for: folder) } label: {
         Label(folder.isLocked ? "Unlock Folder" : "Lock Folder", systemImage: folder.isLocked ? "lock.open" : "lock")
       }

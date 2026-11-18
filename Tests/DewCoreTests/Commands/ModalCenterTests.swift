@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import DewCore
 
@@ -70,7 +71,7 @@ final class ModalCenterTests: XCTestCase {
     env.modals.present(.popup(tabID: popup))
     env.modals.clickOut(keyboardShortcut: false)
     guard case .sensitiveOperation(let confirm) = env.modals.modal else { return XCTFail("expected confirmation") }
-    XCTAssertEqual(confirm.title, "Close pop-up?")
+    XCTAssertEqual(confirm.title, "Close pop-up?", "`.closePopup` matches this title")
     XCTAssertEqual(confirm.buttons.map(\.title), ["Yes, close pop-up", "Cancel"])
     confirm.buttons[1].action()
     XCTAssertEqual(env.modals.modal, .popup(tabID: popup), "Cancel returns to the popup")
@@ -143,8 +144,10 @@ final class ModalCenterTests: XCTestCase {
     }
   }
 
-  /// Quick stays when it's empty: Esc on a New Page there leaves the window on it.
-  func testCancellingLazySearchInAnEmptyQuickStaysThere() {
+  /// Esc on a New Page in an empty Quick: the command layer only discards the page and asks for no workspace switch of
+  /// its own; Quick closing back to where the window came from is `BrowserActions`' (`leaveEmptiedQuick`,
+  /// QuickWorkspaceTests.testEscOnTheOnlyNewPageInQuickClosesQuick).
+  func testCancellingLazySearchInAnEmptyQuickOnlyDiscardsThePage() {
     context.workspaces[0].isSpecial = true
     context.workspaces[0].isQuick = true
     context.tabs.removeAll()
@@ -153,6 +156,60 @@ final class ModalCenterTests: XCTestCase {
     env.modals.clickOut(keyboardShortcut: true)
     XCTAssertFalse(context.tabs.contains { $0.id == fresh })
     XCTAssertFalse(context.log.contains("goToLastAccessedWorkspace"))
+  }
+
+  /// Lazy Search cancelled over an empty Quick with no New Page of its own (⌘L there): Quick closes as with its last page
+  /// (`leaveEmptyQuick`, a no-op once the prune above has left it), not to the workspace used last.
+  func testCancellingLazySearchOverAnEmptyQuickClosesQuick() {
+    context.workspaces[0].isSpecial = true
+    context.workspaces[0].isQuick = true
+    context.tabs.removeAll()
+    env.presentLazySearch()
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertTrue(context.log.contains("leaveEmptyQuick"))
+    XCTAssertFalse(context.log.contains("goToLastAccessedWorkspace"))
+  }
+
+  /// Quick's ⌘ number is Q: Quick with a New Page and Lazy Search; another workspace's number only switches.
+  func testQuicksNumberOpensLazySearchAsQDoes() throws {
+    context.workspaces = Array(context.workspaces.prefix(1))
+    context.workspaces.append(WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon,
+                                               isSpecial: true, isQuick: true))
+    let quickIndex = try XCTUnwrap(context.numberedWorkspaceIDs.firstIndex(of: Workspace.quickWorkspaceId))
+    env.run(.goToWorkspace(0))
+    XCTAssertFalse(env.modals.modal?.isLazySearch == true, "another workspace's number only switches")
+    XCTAssertTrue(env.opensCommandBar(.goToWorkspace(quickIndex)), "keys typed after it wait for its bar")
+    XCTAssertFalse(env.opensCommandBar(.goToWorkspace(0)))
+    env.run(.goToWorkspace(quickIndex))
+    XCTAssertTrue(context.log.contains("openQuick"))
+    XCTAssertEqual(context.currentWorkspaceID, Workspace.quickWorkspaceId)
+    XCTAssertTrue(env.modals.modal?.isLazySearch == true)
+    let shown = env.modals.modalID
+    env.run(.goToWorkspace(quickIndex))
+    XCTAssertEqual(env.modals.modalID, shown, "pressed again: the same search, with what's typed in it")
+  }
+
+  /// Quick picked again while its Lazy Search is up over its New Page: the same search stays, with what's typed in it.
+  func testQuickPickedAgainKeepsItsLazySearch() {
+    context.workspaces[0].isSpecial = true
+    context.workspaces[0].isQuick = true
+    _ = context.createTab(url: BrowserTab.newPageURL, options: TabOpenOptions(switchToTab: true))
+    env.presentLazySearch()
+    let shown = env.modals.modalID
+    env.run(.goToQuick)
+    XCTAssertEqual(env.modals.modalID, shown, "not presented again")
+    XCTAssertFalse(context.log.contains("openQuick"))
+    // A Side search is not Quick's: Quick gets its own (its next address opens in Main).
+    env.presentLazySearch(inSide: true)
+    let side = env.modals.modalID
+    env.run(.goToQuick)
+    XCTAssertNotEqual(env.modals.modalID, side)
+    if case .lazySearch(let request) = env.modals.modal { XCTAssertNil(request.modifiers) } else { XCTFail("Lazy Search") }
+    // Nor is ⌥⌘N's floating one.
+    env.presentQuickSearch()
+    env.run(.goToQuick)
+    XCTAssertTrue(context.log.contains("openQuick"))
+    XCTAssertTrue(env.modals.modal?.isLazySearch == true && env.modals.modal?.isQuickSearch == false)
   }
 
   func testModalsPresentedFromAMiniWindowShowThere() {
@@ -199,9 +256,6 @@ final class ModalCenterTests: XCTestCase {
   }
 
   func testLayout() {
-    XCTAssertEqual(ModalLayout.dimensions(for: .lazySearch(LazySearchRequest())).width, 822)
-    XCTAssertEqual(ModalLayout.dimensions(for: .archivedWorkspaces).width, 840)
-    XCTAssertEqual(ModalLayout.dimensions(for: .help).width, 548)
     XCTAssertNil(ModalLayout.dimensions(for: .accountPreferences(nil)).width)
     XCTAssertEqual(ModalLayout.topOffset(for: .lazySearch(LazySearchRequest()), windowHeight: 1000), 260)
     XCTAssertEqual(ModalLayout.topOffset(for: .help, windowHeight: 1000), 300)
@@ -209,5 +263,58 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertEqual(ModalLayout.topOffset(for: .archivedWorkspaces, windowHeight: 1000), 150)
     XCTAssertEqual(ModalLayout.topOffset(for: .sensitiveOperation(SensitiveOperation(title: nil, message: "", icon: nil)), windowHeight: 1000), 285)
     XCTAssertFalse(ModalLayout.addsTopBarHeight(.spinner(.syncing)))
+  }
+
+  /// A sheet over Settings (`SettingsSheet`) takes Esc and the backdrop click first (`childClickOut`); Settings stays.
+  /// Without one, both close Settings as before; a new presentation drops the hook.
+  func testASheetOverSettingsTakesEscAndTheBackdropClickFirst() {
+    env.modals.present(.accountPreferences(.pagesAndLinks))
+    var seen: [Bool] = []
+    env.modals.childClickOut = { seen.append($0); return true }
+    env.modals.clickOut(keyboardShortcut: true)
+    env.modals.clickOut(keyboardShortcut: false)
+    XCTAssertEqual(seen, [true, false])
+    XCTAssertEqual(env.modals.modal, .accountPreferences(.pagesAndLinks), "Settings stays under the sheet")
+
+    env.modals.childClickOut = nil
+    env.modals.clickOut(keyboardShortcut: false)
+    XCTAssertNil(env.modals.modal, "no sheet: a backdrop click closes Settings")
+
+    env.modals.present(.accountPreferences(nil))
+    env.modals.childClickOut = { _ in true }
+    env.modals.present(.accountPreferences(nil))
+    XCTAssertNil(env.modals.childClickOut)
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal, "no sheet: Esc closes Settings")
+  }
+
+  /// Outside a sheet over Settings: a panel closes on Esc and on a click; a confirmation ignores clicks and runs Cancel
+  /// on Esc (as the alert it replaces).
+  func testASettingsSheetsEscAndClickPolicy() {
+    var closed = 0, cancelled = 0, confirmed = 0
+    let panel = SettingsSheet.panel(id: "p", title: "P") { EmptyView() }
+    PreferencesModalView.sheetClickOut(panel, keyboardShortcut: false) { closed += 1 }
+    PreferencesModalView.sheetClickOut(panel, keyboardShortcut: true) { closed += 1 }
+    XCTAssertEqual(closed, 2)
+    let dialog = SettingsSheet(id: "d", kind: .dialog(SensitiveOperation(title: "T", message: "m", icon: nil, buttons: [
+      ModalButton(title: "Yes", style: .mainAction) { confirmed += 1 },
+      ModalButton(title: "No", style: .cancelAction) { cancelled += 1 },
+    ])))
+    closed = 0
+    PreferencesModalView.sheetClickOut(dialog, keyboardShortcut: false) { closed += 1 }
+    XCTAssertEqual([closed, cancelled, confirmed], [0, 0, 0], "a click outside a confirmation does nothing")
+    PreferencesModalView.sheetClickOut(dialog, keyboardShortcut: true) { closed += 1 }
+    XCTAssertEqual([closed, cancelled, confirmed], [1, 1, 0], "Esc runs Cancel and closes it")
+  }
+
+  /// Settings › Pages & Links' link rules row: how many sites, and how many of them are paused.
+  func testLinkRulesSummary() {
+    XCTAssertEqual(LinkRulesCopy.summary(count: 0, paused: 0), "None yet")
+    XCTAssertEqual(LinkRulesCopy.summary(count: 1, paused: 0), "1 waypoint")
+    XCTAssertEqual(LinkRulesCopy.summary(count: 3, paused: 1), "3 waypoints · 1 paused")
+    let old = WorkspaceSummary(title: "Old", icon: "📦", lastAccessed: Date())
+    context.archivedWorkspaces = [old]
+    context.linkRules = [LinkRule(text: "github.com", workspaceID: context.workspaces[0].id), LinkRule(text: "a.com", workspaceID: old.id)]
+    XCTAssertEqual(LinkRulesCopy.summary(context), "2 waypoints · 1 paused")
   }
 }

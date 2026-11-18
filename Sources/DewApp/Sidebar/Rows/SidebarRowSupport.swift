@@ -80,7 +80,7 @@ struct PulsingModifier: ViewModifier {
         .scaleEffect(isActive ? intensity.rawValue : 1)
         .onAppear { isActive = true }
         .onDisappear { isActive = false }
-        .animationWrapper(.spring(response: intensity == .mega ? 2 : 1, dampingFraction: 0), value: isActive)
+        .loopAnimationWrapper(.spring(response: intensity == .mega ? 2 : 1, dampingFraction: 0), value: isActive)
     } else {
       content
     }
@@ -110,7 +110,8 @@ extension AnyTransition {
     let insertion = AnyTransition.modifier(active: PivotYEffect(angle: reversed ? angle : -angle), identity: PivotYEffect(angle: 0))
     let removal = AnyTransition.modifier(active: PivotYEffect(angle: reversed ? -angle : angle), identity: PivotYEffect(angle: 0))
     guard policy.enabled else { return .identity }
-    return .asymmetric(insertion: insertion.animation(.easeIn(duration: time).delay(time)), removal: removal.animation(.easeOut(duration: time)))
+    return .asymmetric(insertion: insertion.animation(Motion.scaled(.easeIn(duration: time).delay(time))),
+                       removal: removal.animation(Motion.scaled(.easeOut(duration: time))))
   }
 }
 
@@ -119,6 +120,8 @@ extension AnyTransition {
 private struct Shimmer: ViewModifier {
   let active: Bool
   let animation: Animation
+  /// A repeating sweep keeps its period (`loopAnimationWrapper`); a single sweep plays at the app's length.
+  var loop = false
   @State private var moved = false
   private let band: CGFloat = 0.3
 
@@ -129,7 +132,7 @@ private struct Shimmer: ViewModifier {
           LinearGradient(colors: [.black.opacity(0.3), .black, .black.opacity(0.3)],
                          startPoint: UnitPoint(x: moved ? 1 : -band, y: moved ? 1 : -band),
                          endPoint: UnitPoint(x: moved ? 1 + band : 0, y: moved ? 1 + band : 0))
-            .animationWrapper(animation, value: moved)
+            .modifier(ShimmerAnimation(animation: animation, loop: loop, moved: moved))
         )
         .onAppear { moved = true }
     } else {
@@ -138,9 +141,24 @@ private struct Shimmer: ViewModifier {
   }
 }
 
+private struct ShimmerAnimation: ViewModifier {
+  let animation: Animation
+  let loop: Bool
+  let moved: Bool
+
+  func body(content: Content) -> some View {
+    if loop {
+      content.loopAnimationWrapper(animation, value: moved)
+    } else {
+      content.animationWrapper(animation, value: moved)
+    }
+  }
+}
+
 extension View {
-  func shimmering(active: Bool, animation: Animation) -> some View {
-    modifier(Shimmer(active: active, animation: animation))
+  /// `loop`: the sweep repeats (its period isn't a move's length: as designed).
+  func shimmering(active: Bool, animation: Animation, loop: Bool = false) -> some View {
+    modifier(Shimmer(active: active, animation: animation, loop: loop))
   }
 }
 
@@ -184,6 +202,40 @@ struct SaveFromTextFieldButton: View {
   }
 }
 
+// MARK: - Full Keyboard Access
+
+/// Whether keyboard navigation is on (System Settings › Keyboard › Keyboard navigation, `AppleKeyboardUIMode`: AppKit's
+/// `isFullKeyboardAccessEnabled`, what makes buttons Tab stops), followed live: read again when the system says the
+/// keyboard mode changed (and once more on the next turn, after AppKit's own observer of it), and when the app becomes
+/// active. A page row's pill is then a keyboard stop, as it always was (`TabRowView.pillButton`). Not the separate
+/// Accessibility › Full Keyboard Access, which moves through accessibility elements: the pill stays a `Button` for those.
+@MainActor @Observable
+final class FullKeyboardAccess {
+  static let shared = FullKeyboardAccess()
+  private(set) var isOn: Bool
+  /// Tests: on or off whatever the system says; nil follows the system.
+  @ObservationIgnored var override: Bool? { didSet { refresh() } }
+  @ObservationIgnored private var observers: [NSObjectProtocol] = []
+
+  private init() {
+    isOn = NSApplication.shared.isFullKeyboardAccessEnabled
+    let refresh: @Sendable (Notification) -> Void = { _ in MainActor.assumeIsolated { FullKeyboardAccess.shared.refresh() } }
+    let modeChanged: @Sendable (Notification) -> Void = { _ in
+      MainActor.assumeIsolated { FullKeyboardAccess.shared.refresh() }
+      DispatchQueue.main.async { MainActor.assumeIsolated { FullKeyboardAccess.shared.refresh() } }
+    }
+    observers.append(DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.KeyboardUIModeDidChange"), object: nil,
+                                                                         queue: .main, using: modeChanged))
+    observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main,
+                                                            using: refresh))
+  }
+
+  func refresh() {
+    let now = override ?? NSApplication.shared.isFullKeyboardAccessEnabled
+    if now != isOn { isOn = now }
+  }
+}
+
 // MARK: - Middle click (`Utils/MiddleClickView.swift`)
 
 /// Transparent overlay that only claims middle clicks (hit-testing returns nil for every other event), so it never
@@ -213,6 +265,7 @@ struct MiddleClickView: NSViewRepresentable {
 
   func makeNSView(context: Context) -> PassthroughView {
     let view = PassthroughView(frame: .zero)
+    // Pointer action: page-middle-click
     let recognizer = NSClickGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.click(_:)))
     recognizer.buttonMask = 0x4
     view.addGestureRecognizer(recognizer)
@@ -375,6 +428,7 @@ final class SidebarNSTextField: NSTextField {
   /// first; the click itself goes on as usual.
   private func watchClicksAway() {
     guard clickAwayMonitor == nil else { return }
+    // Pointer action: none — a click outside ends a rename
     clickAwayMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
       nonisolated(unsafe) let e = event
       MainActor.assumeIsolated {
@@ -508,7 +562,9 @@ final class RowMenuAreaView: NSView {
     return hit
   }
 
+  // Pointer action: page-menu, folder-menu
   override func mouseDown(with event: NSEvent) { open() }
+  // Pointer action: page-menu, folder-menu
   override func rightMouseDown(with event: NSEvent) { open() }
 
   private func open() {

@@ -101,14 +101,62 @@ public enum Metrics {
 
 // MARK: - Animations
 
+/// How long the app's animations are, wherever there is one: every move plays in `factor` of its designed length, on
+/// the same curve with the same bounce. A spring keeps its damping and plays `1 / factor` as fast (its response ×
+/// `factor`); a timed curve's duration, and a delay inside an animation, × `factor`.
+///
+/// Where it applies:
+/// - every SwiftUI animation through `AnimationPolicy` (`animationWrapper`, `withAppAnimation`, `AnimationPolicy.app(_:)`,
+///   `animationPolicy(_:)`), so an animation written the house way gets it with nothing more;
+/// - Core Animation and AppKit motions take `Motion.duration(_:)` / `Motion.response(_:)`;
+/// - the few SwiftUI animations that skip the policy on purpose take `Motion.scaled(_:)`.
+/// This part is Foundation only (the AppKit twin compiles it too); `Motion.scaled` and the presets rebuilt for AppKit
+/// are in `Animation.swift`, the system's Reduce Motion in `Motion+ReduceMotion.swift`.
+/// Loops (pulses, shimmers, spinners, glows) keep their period, and waits before a motion (hover rests, dismiss times)
+/// keep theirs: neither is a move. The first-launch intro (`FirstLaunchIntro`, `GlassIntro`, `SignInIntro`) takes none of
+/// it, deliberately: the intro always plays as designed. With "Allow Animations" off, or Reduce Motion
+/// on, every animation keeps its designed length (`effectiveFactor`), so what animates then, and how, is as before: the
+/// policy's animations are instant with animations off, and the few that animate anyway (`Motion.scaled`, AppKit's)
+/// play as designed.
+public enum Motion {
+  /// The share of each animation's designed length it plays in, Reduce Motion aside (`effectiveFactor`). Only tests
+  /// change it (to compare with 1).
+  public nonisolated(unsafe) static var factor: Double = 0.75
+
+  /// Tests only: stands in for the system's Reduce Motion (nil: the system's).
+  public nonisolated(unsafe) static var reduceMotionOverride: Bool?
+
+  /// Whether Reduce Motion is on: then every animation plays as designed, so what it reduces or keeps is unchanged.
+  public static var reduceMotion: Bool { reduceMotionOverride ?? SystemReduceMotion.value }
+
+  /// Whether "Allow Animations" is on (`AnimationPolicy.app` keeps it).
+  public nonisolated(unsafe) static var animationsAllowed = true
+
+  /// The factor in effect now: `factor`, or 1 with Reduce Motion on or "Allow Animations" off (as designed: as before).
+  public static var effectiveFactor: Double { reduceMotion || !animationsAllowed ? 1 : factor }
+
+  /// How much faster than designed an animation plays.
+  public static var speed: Double { 1 / effectiveFactor }
+
+  /// A timed motion's length (or a delay inside it), in seconds.
+  public static func duration(_ seconds: Double) -> Double { seconds * effectiveFactor }
+
+  /// A spring's response (SwiftUI's `response`, Core Animation's stiffness (2π / response)²), in seconds.
+  public static func response(_ seconds: Double) -> Double { seconds * effectiveFactor }
+}
+
 public extension Animation {
   /// Critically damped ~120 ms spring. Same maths as
   /// `interpolatingSpring(duration:bounce:)`: stiffness (2π/d)², damping 4π(1−bounce)/d.
-  static let fastSnap = Animation.interpolatingSpring(stiffness: pow(2 * .pi / 0.12, 2), damping: 4 * .pi / 0.12)
+  static let fastSnap = Animation.interpolatingSpring(stiffness: pow(2 * .pi / fastSnapResponse, 2), damping: 4 * .pi / fastSnapResponse)
   /// Critically damped ~400 ms spring.
-  static let slowSmooth = Animation.interpolatingSpring(stiffness: pow(2 * .pi / 0.4, 2), damping: 4 * .pi / 0.4)
+  static let slowSmooth = Animation.interpolatingSpring(stiffness: pow(2 * .pi / slowSmoothResponse, 2), damping: 4 * .pi / slowSmoothResponse)
   /// `.instant`: no animation.
   static let instant: Animation? = nil
+
+  /// `fastSnap`'s and `slowSmooth`'s responses as designed (their Core Animation twins take `Motion.response(_:)`).
+  static let fastSnapResponse: Double = 0.12
+  static let slowSmoothResponse: Double = 0.4
 }
 
 /// The "Enable animations" preference (`Preferences.enableAnimations`, default on).
@@ -122,8 +170,13 @@ public struct AnimationPolicy: Equatable, Sendable {
   public static let enabled = AnimationPolicy(enabled: true)
   public static let disabled = AnimationPolicy(enabled: false)
 
-  /// The animation to use: `animation` when enabled, nil (instant) otherwise.
+  /// The animation to use: `animation` at the app's length (`Motion`) when enabled, nil (instant) otherwise.
   public func callAsFunction(_ animation: Animation?) -> Animation? {
+    enabled ? Motion.scaled(animation) : nil
+  }
+
+  /// `animation` as designed when enabled, nil otherwise: for a loop, whose period isn't a move's length (`Motion`).
+  public func loop(_ animation: Animation?) -> Animation? {
     enabled ? animation : nil
   }
 }
@@ -137,23 +190,32 @@ private struct PolicyAnimationModifier<Value: Equatable>: ViewModifier {
   @Environment(\.animationPolicy) private var policy
   let animation: Animation?
   let value: Value
+  var loop = false
 
   func body(content: Content) -> some View {
-    content.animation(policy(animation), value: value)
+    content.animation(loop ? policy.loop(animation) : policy(animation), value: value)
   }
 }
 
 public extension View {
-  /// `.animation(_:value:)` gated by the environment's `AnimationPolicy`.
+  /// `.animation(_:value:)` gated by the environment's `AnimationPolicy`, at the app's length
+  /// (`Motion`).
   func animationWrapper<Value: Equatable>(_ animation: Animation?, value: Value) -> some View {
     modifier(PolicyAnimationModifier(animation: animation, value: value))
+  }
+
+  /// `animationWrapper` for a loop: gated the same, its period as designed (`AnimationPolicy.loop`).
+  func loopAnimationWrapper<Value: Equatable>(_ animation: Animation?, value: Value) -> some View {
+    modifier(PolicyAnimationModifier(animation: animation, value: value, loop: true))
   }
 }
 
 public extension AnimationPolicy {
   /// The app's policy from the "Allow Animations" preference, for code outside view bodies (`withAppAnimation`). The
   /// app keeps it in sync with the preference.
-  @MainActor static var app = AnimationPolicy()
+  @MainActor static var app = AnimationPolicy() {
+    didSet { Motion.animationsAllowed = app.enabled }
+  }
 }
 
 /// `withAnimation` gated by the app's "Allow Animations" preference.

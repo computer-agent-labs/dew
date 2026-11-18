@@ -275,7 +275,7 @@ struct CredentialDetailView: View {
             }
             .buttonStyle(.basic)
             .dewToolTip("Generate secure password")
-            .popover(isPresented: $showGenerator, arrowEdge: .trailing) {
+            .dewPopover(isPresented: $showGenerator, arrowEdge: .trailing) {
               PasswordGeneratorView(showing: $showGenerator, password: $password)
             }
           }

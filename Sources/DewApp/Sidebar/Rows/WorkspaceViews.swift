@@ -110,8 +110,8 @@ struct WorkspaceTileView: View {
           .allowsHitTesting(false)
       }
     }
+    // Pointer action: none — the hover look
     .onHover { isHovered = $0 }
-    .accessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
   }
 }
 
@@ -158,6 +158,7 @@ struct WorkspaceCreateButtonView: View {
         .padding(12)
     }
     .smoothCornerRadius(10)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .pulsing(pulse && sidebarShown)
     .accessibilityIdentifier("workspace.create")
@@ -259,6 +260,7 @@ struct WorkspaceTitleView: View {
       }
       .buttonStyle(PillPressButtonStyle(pressed: $pressed))
       .dewPointerStyle(.link)
+      // Pointer action: workspace-menu
       .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
       .accessibilityIdentifier("workspaceTitle.settings")
       // It toggles the settings, as the ⋯ does: a click on either that cancels a new workspace goes through.
@@ -273,6 +275,7 @@ struct WorkspaceTitleView: View {
           .buttonStyle(.tabIcon)
           .frame(width: Metrics.leftIconWidth)
           .padding(.vertical, Metrics.tabPadding)
+          // Pointer action: none — the hover look
           .onHover { moreHovered = $0 }
           .onDisappear { moreHovered = false }
           // Beside it, not below it over Tidy and Clear.
@@ -288,6 +291,7 @@ struct WorkspaceTitleView: View {
     .frame(height: Metrics.tabPillHeight)
     .background(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).fill(fill))
     .dewToolTipLane()
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .animationWrapper(.interactiveSpring(), value: hovering)
     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
@@ -295,7 +299,7 @@ struct WorkspaceTitleView: View {
     // (`.top`): beside the window's bottom edge AppKit pushed it up and the arrow slid into its rounded corner.
     // Only on screen: asked for while the sidebar is hidden (a workspace created from the command bar), it opens once the
     // sidebar shows rather than beside a title past the window's edge.
-    .popover(isPresented: Binding(get: { editing != nil && sidebarShown }, set: { shown in
+    .dewPopover(isPresented: Binding(get: { editing != nil && sidebarShown }, set: { shown in
       // Still editing: closed by a click outside, maybe on this title (Return / Esc / Delete clear the attribute first).
       guard !shown, editing != nil else { return }
       closedAt = Date()
@@ -618,6 +622,7 @@ struct WorkspaceIconEditor: View {
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.accent.opacity(0.1)))
       }
       .buttonStyle(.dewPlain)
+      // Pointer action: workspace-icon-drop
       .onDrop(of: [.image, .fileURL], isTargeted: nil) { providers in
         for p in providers {
           _ = p.loadObject(ofClass: URL.self) { url, _ in
@@ -681,6 +686,7 @@ struct IconCell: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .e2eFrame("workspaceSettings.iconCell.\(value)")
   }

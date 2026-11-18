@@ -99,6 +99,20 @@ public final class KeyEventPipeline {
     keyboard.lastNonEmptyModifiers = nil
     if !keyboard.currentModifiers.isEmpty { modifiersMadeAChord = true }
 
+    // 0. Shortcut recording (remap UI): any key but Esc becomes the new shortcut, whichever window has the keyboard (its
+    // "Recording shortcut…" popover may: Dew's own popover takes it, and isn't a browser window).
+    if let recording = keyboard.recording {
+      if event.keyCode != KeyCode.escape {
+        // What the key matches first (AZERTY's ⌘ + the "&" key is ⌘1, ⌥ + it ⌥1).
+        let digit = flags == .command ? keys.numberRowDigit ?? keys.digit : keys.digit
+        let key = ShortcutKey.fromTranslated(digit ?? keyCharacter ?? "_")
+        let modifiers = flags.subtracting(env.overrideFlag)
+        env.shortcuts.update(Shortcut(key, modifiers), replacing: recording.shortcut, for: recording.id)
+      }
+      keyboard.recording = nil
+      return consumed(event)
+    }
+
     // 1. Non-app windows: ⌘W closes them; the HTML-fullscreen video window keeps the PiP shortcut.
     if case .other(let fullscreenTabID) = snapshot.window {
       if flags.contains(.command) && keyCharacter == "w" { return consumed(event, .consumeAndCloseKeyWindow) }
@@ -120,19 +134,6 @@ public final class KeyEventPipeline {
     }
     // 3.
     lastKeyDownTimestamp = event.timestamp
-
-    // 4. Shortcut recording (remap UI): any key but Esc becomes the new shortcut.
-    if let recording = keyboard.recording {
-      if event.keyCode != KeyCode.escape {
-        // What the key matches first (AZERTY's ⌘ + the "&" key is ⌘1, ⌥ + it ⌥1).
-        let digit = flags == .command ? keys.numberRowDigit ?? keys.digit : keys.digit
-        let key = ShortcutKey.fromTranslated(digit ?? keyCharacter ?? "_")
-        let modifiers = flags.subtracting(env.overrideFlag)
-        env.shortcuts.update(Shortcut(key, modifiers), replacing: recording.shortcut, for: recording.id)
-      }
-      keyboard.recording = nil
-      return consumed(event)
-    }
 
     // 4b. Dew Agent's shortcut card: the keys go back to it, unwritten.
     if let capture = keyboard.capture {
@@ -682,6 +683,7 @@ public final class KeyEventPipeline {
     // AppKit can omit a key-up during a full-screen transition. A fresh, non-repeated key-down is still
     // a second press; stale hold state must not swallow the user's confirmation.
     guard !event.isARepeat else { return .consume }
+    QuitMarks.mark("quit.keyDown")
     if env.modals.modal == .quitting || env.settings.settings.blockAccidentalQuitProtection {
       quit()
       return consumed(event)
@@ -697,6 +699,7 @@ public final class KeyEventPipeline {
   }
 
   private func quit() {
+    QuitMarks.mark("quit.confirmed")
     quitTimer.cancel()
     (env.terminate ?? { [context] in context.terminateApp() })()
   }

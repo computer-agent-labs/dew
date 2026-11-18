@@ -481,8 +481,12 @@ extension UISuites {
     }
 
     s.test("mini-window: ⌥⌘N's bar takes the keyboard over another app without bringing Dew forward; a click away closes it",
-           requires: [.shellDriver, .foreground]) { ctx in
-      let (_, w) = try await ctx.shell()
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      // Its own page in the main window, for the title pill (the one an earlier test showed is gone with its workspace).
+      let ids = try await ctx.workspace(d, "Bar over", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
+      try await ctx.clickRow(d, w, try ctx.unwrap(ids["t"], "tab"))
+      try await ctx.waitUntil("the title pill shows", timeout: 3) { E2EViewFrames.frame("topbar.titleBar", in: w) != nil }
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let finder = try ctx.unwrap(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first, "Finder")
@@ -521,10 +525,15 @@ extension UISuites {
         others.forEach { $0.alphaValue = 0 }
         ctx.onCleanup { others.forEach { $0.alphaValue = 1 } }
         await ctx.sleep(0.4)
-        ctx.captureScreen(screen, "quick-search-on-desktop")
+        // The bar's own window, drawn in-process (`E2ECapture.drawnWindowImage`): a whole-screen capture raised macOS 27's
+        // Screen Recording prompt and sealed the run INVALID. The desktop and the bar's glass backdrop aren't in it; the
+        // shot is kept for a look, nothing reads it. A whole-screen shot: `--e2e-screen-capture` (`captureScreen`).
+        ctx.capture(panel, "quick-search-on-desktop", drawn: true)
+        ctx.captureScreen(screen, "quick-search-on-desktop-screen")
         await E2EInput.type("github", in: panel)
         await ctx.sleep(0.8)
-        ctx.captureScreen(screen, "quick-search-on-desktop-typed")
+        ctx.capture(panel, "quick-search-on-desktop-typed", drawn: true)
+        ctx.captureScreen(screen, "quick-search-on-desktop-typed-screen")
         others.forEach { $0.alphaValue = 1 }
       }
       w.makeKeyAndOrderFront(nil)
@@ -767,6 +776,11 @@ extension UISuites {
       // of what's drawn: the look is checked by hand.
       if E2EBackground.enabled { try ctx.skip("the pointer can't be read in a background run") }
       let (d, w) = try await ctx.shell()
+      // Its own page in the main window, for the main window's pill (the one an earlier test showed is gone with its
+      // workspace).
+      let ids = try await ctx.workspace(d, "Hand", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
+      try await ctx.clickRow(d, w, try ctx.unwrap(ids["t"], "tab"))
+      try await ctx.waitUntil("the main title pill shows", timeout: 3) { E2EViewFrames.frame("topbar.titleBar", in: w) != nil }
       let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/theme/blue.html")
       let id = tab.id.uuidString
       // A second page, so back shows.

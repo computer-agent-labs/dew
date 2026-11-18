@@ -44,7 +44,7 @@ struct PermissionGuideView: View {
       .offset(y: docked || reduceMotion ? 0 : 22)
       .opacity(docked ? 1 : 0)
       .onAppear {
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.72)) { docked = true }
+        withAnimation(Motion.scaled(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.72))) { docked = true }
       }
       .task(id: request.permission) {
         waitedLong = false
@@ -214,6 +214,7 @@ private struct QuietButtonStyle: ButtonStyle {
         .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : hovering ? 0.1 : 0.07)))
       .scaleEffect(configuration.isPressed ? 0.98 : 1)
       .contentShape(Rectangle())
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 }
       .dewButtonPointer()
   }
@@ -248,10 +249,11 @@ struct NudgingArrow: View {
       .task {
         guard !reduceMotion else { return }
         while !Task.isCancelled {
+          // motion: as designed — the 1.4 s between nudges is the loop's rest; the nudge itself is at the app's length
           try? await Task.sleep(nanoseconds: 1_400_000_000)
-          withAnimation(.easeOut(duration: 0.22)) { up = true }
-          try? await Task.sleep(nanoseconds: 220_000_000)
-          withAnimation(.spring(response: 0.32, dampingFraction: 0.5)) { up = false }
+          withAnimation(Motion.scaled(.easeOut(duration: 0.22))) { up = true }
+          try? await Task.sleep(for: .seconds(Motion.duration(0.22)))
+          withAnimation(Motion.scaled(.spring(response: 0.32, dampingFraction: 0.5))) { up = false }
         }
       }
   }
@@ -289,9 +291,9 @@ struct SuccessBadge: View {
     }
     .frame(width: size, height: size)
     .onAppear {
-      withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.55)) { shown = true }
+      withAnimation(Motion.scaled(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.55))) { shown = true }
       guard !reduceMotion else { return }
-      withAnimation(.easeOut(duration: 0.65).delay(0.06)) { burst = true }
+      withAnimation(Motion.scaled(.easeOut(duration: 0.65).delay(0.06))) { burst = true }
     }
     .accessibilityIdentifier("permissionGuide.check")
   }
@@ -369,14 +371,15 @@ private struct DewRow: View {
     .scaleEffect(lifted && !reduceMotion ? 1.012 : 1)
     .offset(y: lifted && !reduceMotion ? -1.5 : 0)
     .opacity(dragging ? 0.45 : 1)
-    .animation(.spring(response: 0.3, dampingFraction: 0.7), value: lifted)
-    .animation(.easeOut(duration: 0.15), value: dragging)
+    .animation(Motion.scaled(.spring(response: 0.3, dampingFraction: 0.7)), value: lifted)
+    .animation(Motion.scaled(.easeOut(duration: 0.15)), value: dragging)
     .overlay {
       if state == .draggable {
         AppDragSource(dragging: $dragging)
           .accessibilityIdentifier("permissionGuide.dragIcon")
       }
     }
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .task(id: state == .draggable) {
       guard state == .draggable, !reduceMotion else { return }
@@ -408,8 +411,10 @@ final class AppDragView: NSView, NSDraggingSource {
   override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+  // Pointer action: permission-drag
   override func mouseDown(with event: NSEvent) {}
 
+  // Pointer action: permission-drag
   override func mouseDragged(with event: NSEvent) {
     // As Finder writes an app it drags: the file URL, the old filenames list and the path (System Settings' lists take
     // a Finder-like drag most reliably — PermissionFlow, MIT).
@@ -424,6 +429,7 @@ final class AppDragView: NSView, NSDraggingSource {
     item.setDraggingFrame(NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side),
                           contents: NSWorkspace.shared.icon(forFile: url.path))
     onDragging?(true)
+    // Pointer action: permission-drag
     beginDraggingSession(with: [item], event: event, source: self)
   }
 

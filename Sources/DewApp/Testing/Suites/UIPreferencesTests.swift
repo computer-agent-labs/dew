@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 import SwiftUI
 
 /// Preferences: the Preferences modal's rows change what they say. Clicks
@@ -131,15 +132,148 @@ extension UISuites {
       env.modals.present(.accountPreferences(.websiteSettings(.settings)))
       try await ctx.clickSettingsSwitch("Third-party cookies", on: "websites", in: w)
       try await ctx.waitUntil("the preference flipped", timeout: 2) { app.preferences.allowThirdPartyCookies != saved }
-      try await ctx.waitUntil("\"Preferences changed\" shows", timeout: 2) {
-        if case .modalAlert(let content, _) = env.modals.modal { return content.title == "Preferences changed" }
-        return false
+      // Asked over Settings (sub-views are sheets): Later closes the question, Settings stays.
+      try await ctx.waitUntil("\"Preferences changed\" shows over Settings", timeout: 2) {
+        E2EViewFrames.frame("modal.button.Later", in: w) != nil && env.modals.modal == .accountPreferences(.websiteSettings(.settings))
       }
       ctx.capture(w, "preferences-restart-alert")
-      if case .modalAlert(let content, _) = env.modals.modal, let later = content.buttons.first(where: { $0.title == "Later" }) { later.action() }
-      try await ctx.waitUntil("Later returns to Settings › Websites", timeout: 2) {
-        if case .accountPreferences(.websiteSettings(.settings)) = env.modals.modal { return true }
-        return false
+      let later = try await ctx.visibleControl("modal.button.Later", in: w, "Later")
+      await E2EInput.click(at: NSPoint(x: later.midX, y: later.midY), in: w)
+      try await ctx.waitUntil("Later leaves Settings › Websites", timeout: 2) {
+        E2EViewFrames.frame("modal.button.Later", in: w) == nil && env.modals.modal == .accountPreferences(.websiteSettings(.settings))
+      }
+    }
+
+    // The locked-pages confirmation is a sheet over Settings, not in its place (Settings never came back after it): a
+    // click outside leaves it up, Esc cancels it, its main button turns the switch on; Settings stays on Pages & Links
+    // throughout.
+    s.test("settings: Keep locked pages on top asks over Settings; outside clicks leave the question, Esc cancels, Organize turns it on",
+           requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let (classic, ordered) = (app.boolPreference(.classicSidebar), app.boolPreference(.orderedLockedTabList))
+      defer {
+        env.modals.dismiss()
+        app.setBoolPreference(.classicSidebar, classic)
+        app.setBoolPreference(.orderedLockedTabList, ordered)
+      }
+      app.setBoolPreference(.classicSidebar, true)   // the switch shows only with Classic sidebar on
+      app.setBoolPreference(.orderedLockedTabList, false)
+      env.modals.present(.accountPreferences(.pagesAndLinks))
+      let onPagesAndLinks = { env.modals.modal == .accountPreferences(.pagesAndLinks) }
+      let asking = { E2EViewFrames.frame("modal.button.Organize my locked pages", in: w) != nil }
+
+      try await ctx.clickSettingsSwitch("Auto-order locked pages", on: "pagesAndLinks", in: w)
+      try await ctx.waitUntil("the question shows over Settings", timeout: 3) { asking() && onPagesAndLinks() }
+      ctx.capture(w, "preferences-sheet-locked-pages")
+      let dim = try ctx.unwrap(E2EViewFrames.frame("preferences.sheet.dim", in: w), "Settings' dim")
+      await E2EInput.click(at: NSPoint(x: dim.minX + 30, y: dim.minY + 30), in: w)
+      env.modals.clickOut(keyboardShortcut: false)   // the window's backdrop, outside Settings
+      await ctx.sleep(0.3)
+      ctx.expect(asking() && onPagesAndLinks() && !app.boolPreference(.orderedLockedTabList), "clicks outside leave the question up")
+
+      if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { env.modals.clickOut(keyboardShortcut: true) }
+      try await ctx.waitUntil("Esc cancelled it; Settings stays", timeout: 2) { !asking() && onPagesAndLinks() }
+      ctx.expect(!app.boolPreference(.orderedLockedTabList), "Esc left the switch off")
+
+      try await ctx.clickSettingsSwitch("Auto-order locked pages", on: "pagesAndLinks", in: w)
+      let organize = try await ctx.visibleControl("modal.button.Organize my locked pages", in: w, "Organize my locked pages")
+      await E2EInput.click(at: NSPoint(x: organize.midX, y: organize.midY), in: w)
+      try await ctx.waitUntil("Organize turned it on; Settings stays", timeout: 2) {
+        app.boolPreference(.orderedLockedTabList) && !asking() && onPagesAndLinks()
+      }
+    }
+
+    // Waypoints open as a sheet over Settings. While links don't reach Dew (another default browser),
+    // the rules are greyed and a line at the sheet's top says why; it closes the sheet for General. As the default
+    // browser there's no line, and Esc closes the sheet, not Settings.
+    s.test("settings: Waypoints open over Settings; while Dew isn't the default browser the sheet says why, and its line opens General",
+           requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      defer {
+        DefaultBrowser.statusOverride = nil
+        env.modals.dismiss()
+      }
+      @MainActor func openWaypoints() async throws {
+        let button = try await ctx.visibleControl("preferences.button.linkRules.manage", in: w, "Set waypoints…",
+                                                  scrollingIn: "preferences.pagesAndLinks.list")
+        await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+        try await ctx.waitUntil("the Waypoints sheet is up", timeout: 3) { E2EViewFrames.frame("preferences.sheet.waypoints", in: w) != nil }
+      }
+      let line = "preferences.link.waypoints.setDefault"
+
+      DefaultBrowser.statusOverride = .other
+      env.modals.present(.accountPreferences(.pagesAndLinks))
+      try await openWaypoints()
+      try await ctx.waitUntil("the sheet says why its rules are greyed", timeout: 2) { E2EViewFrames.frame(line, in: w) != nil }
+      ctx.capture(w, "preferences-waypoints-not-default")
+      let row = try await ctx.visibleControl(line, in: w, "the default-browser line")
+      await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
+      try await ctx.waitUntil("the line closed the sheet and opened General", timeout: 3) {
+        E2EViewFrames.frame("preferences.sheet.waypoints", in: w) == nil && env.modals.shownPreferencesCategory == .general
+          && env.modals.modal == .accountPreferences(.pagesAndLinks)
+      }
+
+      // A fresh Settings, laid out before its button is looked for (the old one's frames linger a moment).
+      DefaultBrowser.statusOverride = .dew
+      env.modals.dismiss()
+      try await ctx.waitUntil("Settings closed", timeout: 2) { E2EViewFrames.frame("preferences.pagesAndLinks.list", in: w) == nil }
+      env.modals.present(.accountPreferences(.pagesAndLinks))
+      try await ctx.waitUntil("Pages & Links is up again", timeout: 3) { E2EViewFrames.frame("preferences.pagesAndLinks.list", in: w) != nil }
+      await ctx.sleep(0.3)
+      try await openWaypoints()
+      ctx.expect(E2EViewFrames.frame(line, in: w) == nil, "as the default browser, no line")
+      ctx.capture(w, "preferences-waypoints")
+      if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { env.modals.clickOut(keyboardShortcut: true) }
+      try await ctx.waitUntil("Esc closed the sheet, not Settings", timeout: 2) {
+        E2EViewFrames.frame("preferences.sheet.waypoints", in: w) == nil && env.modals.modal == .accountPreferences(.pagesAndLinks)
+      }
+    }
+
+    // Settings › Advanced "High refresh rate" (`HighRefreshRate`): a menu of Off, Always and When plugged in, When plugged
+    // in on a Mac that never chose. A pick that changes the rate switches open pages at once on an
+    // engine with Chromium patch 0027 and asks for a restart without it, as the switch did.
+    s.test("settings: High refresh rate offers Off, Always and When plugged in, When plugged in by default", requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.highRefreshRate
+      defer {
+        env.modals.dismiss()
+        app.setHighRefreshRate(saved)
+      }
+      ctx.expectEqual(saved, .pluggedIn, "a Mac that never chose: When plugged in")
+      ctx.expectEqual(HighRefreshRateWatch.shared?.mode, .pluggedIn, "…and the launch went by it")
+      env.modals.present(.accountPreferences(.advanced))
+      let row = try await ctx.visibleControl("settings.high-refresh-rate", in: w, "High refresh rate", scrollingIn: "preferences.advanced.list")
+      ctx.capture(w, "preferences-high-refresh-rate")
+      // The menu as a click on it lists it (`dew ui click`), read from the row's control without opening it.
+      var listed: [DewMenuEntry]?
+      for x in stride(from: row.maxX - 4, to: row.midX, by: -8) where listed == nil {
+        listed = DewBackgroundMenus.items(at: NSPoint(x: x, y: row.midY), in: w)
+      }
+      let menu = try ctx.unwrap(listed, "the High refresh rate menu in its row")
+      ctx.expectEqual(menu.map(\.title), ["Off", "Always", "When plugged in"], "its choices")
+      ctx.expectEqual(menu.map(\.checked), [false, false, true], "When plugged in is the one chosen")
+      // The choice that changes the rate pages started with (Always and When plugged in agree while plugged in).
+      let startedFull = HighRefreshRateWatch.shared?.pagesAtFullRate ?? true
+      let pick: HighRefreshRate = startedFull ? .off : .on
+      try ctx.unwrap(menu.first { $0.title == pick.title }, pick.title).pick()
+      try await ctx.waitUntil("\(pick.title) chosen", timeout: 2) { app.preferences.highRefreshRate == pick }
+      ctx.expectEqual(app.preferences.prefer60FPS, pick != .on, "the switch's key follows (what older builds read)")
+      // "Preferences changed" is asked over Settings (a sheet with Later), as for Third-party cookies.
+      if DewEngineBootstrap.mainFrameRateIsLive {
+        await ctx.sleep(0.5)
+        ctx.expect(E2EViewFrames.frame("modal.button.Later", in: w) == nil && env.modals.modal == .accountPreferences(.advanced),
+                   "patch 0027: no restart question, Settings stays")
+      } else {
+        try await ctx.waitUntil("no patch 0027: \"Preferences changed\" shows over Settings", timeout: 2) {
+          E2EViewFrames.frame("modal.button.Later", in: w) != nil && env.modals.modal == .accountPreferences(.advanced)
+        }
+        ctx.capture(w, "preferences-high-refresh-rate-restart")
       }
     }
 

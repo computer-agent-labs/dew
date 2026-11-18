@@ -818,6 +818,25 @@ extension SelfTestRunner {
     check("chromium-ui-switches",
           silentDebugger != nil && disabled.split(separator: ",").contains("FedCm") && blinkDisabled.split(separator: ",").contains("FedCm"),
           "silent-debugger-extension-api=\(silentDebugger != nil) disable-features=\(disabled) disable-blink-features=\(blinkDisabled)")
+    // CEF's own --disable-features stay: Dew adds its list after CEF's instead of replacing it (156 and 158 both turn off
+    // LensOverlay and AutofillActorMode; on 158 a replaced list turned AperitifHelpers back on and no page loaded).
+    // KillOnInvalidNavigationHeaders, which CEF also turns off, stays on in Dew (DewEngineCore.mm).
+    // Each of CEF's own entries (whatever this engine's CEF turns off) must still be on the final list.
+    func names(_ list: String) -> Set<String> {
+      Set(list.split(separator: ",").map { entry -> String in
+        var name = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.hasPrefix("*") { name.removeFirst() }
+        // Trimmed again after the cut, as dew::FeatureListEntryName does ("Name :p" names "Name").
+        return String(name.prefix { $0 != ":" && $0 != "<" }).trimmingCharacters(in: .whitespacesAndNewlines)
+      }.filter { !$0.isEmpty })
+    }
+    let features = names(disabled)
+    let cefOwn = names(DewEngineBootstrap.cefOwnDisabledFeatures).subtracting(["KillOnInvalidNavigationHeaders"])
+    // An empty CEF list fails on purpose: CEF 156 and 158 both write theirs before Dew's hook, so empty means the capture
+    // in OnBeforeCommandLineProcessing stopped working. An engine whose CEF writes none would need this check changed.
+    check("cef-disabled-features-kept",
+          !cefOwn.isEmpty && features.isSuperset(of: cefOwn) && !features.contains("KillOnInvalidNavigationHeaders"),
+          "cef=\(DewEngineBootstrap.cefOwnDisabledFeatures) disable-features=\(disabled)")
     // Chromium never asks accounts.google.com/ListAccounts which Google accounts the cookie jar holds: the switch
     // is on its command line, and the framework has patch 0020, without which the switch does nothing.
     if !noListAccountsPatchApplied {

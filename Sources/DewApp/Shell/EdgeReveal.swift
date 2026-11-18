@@ -68,6 +68,7 @@ final class EdgeRevealController {
   func install(on window: NSWindow) {
     self.window = window
     window.acceptsMouseMovedEvents = true
+    // Pointer action: sidebar-edge, top-bar-edge
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseExited]) { [weak self] event in
       nonisolated(unsafe) let e = event
       MainActor.assumeIsolated { self?.handle(e) }
@@ -95,6 +96,7 @@ final class EdgeRevealController {
 
   // MARK: Sidebar
 
+  // Pointer action: sidebar-edge
   private func handleSidebar(x: CGFloat, yFromTop: CGFloat, size: CGSize) {
     guard layout.leftPanelFloatingEnabled else { cancelSidebarTimers(); return }
     let inside = yFromTop >= 0 && yFromTop <= size.height
@@ -177,7 +179,7 @@ final class EdgeRevealController {
     settleGeneration += 1
     let generation = settleGeneration
     if AnimationPolicy.app.enabled {
-      withAnimation(.fastSnap, completionCriteria: .logicallyComplete) { layout.showLeftPanel = true } completion: { [weak self] in
+      withAnimation(Motion.scaled(.fastSnap), completionCriteria: .logicallyComplete) { layout.showLeftPanel = true } completion: { [weak self] in
         MainActor.assumeIsolated { self?.settled(generation) }
       }
     } else {
@@ -261,6 +263,7 @@ final class EdgeRevealController {
     }
   }
 
+  // Pointer action: top-bar-edge
   private func handleTopBar(yFromTop: CGFloat, size: CGSize) {
     let hasNotch = (window?.screen?.safeAreaInsets.top ?? 0) > 0
     handleMenuBarShift(yFromTop: yFromTop, hasNotch: hasNotch)

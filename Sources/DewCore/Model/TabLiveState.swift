@@ -35,13 +35,21 @@ public final class TabLiveState {
   /// Bumped whenever the tab gets a new browser (`TabRuntime.attach`): a page recreated in the same run-loop turn (crash
   /// reload, profile change) makes its host views embed the new browser's view.
   public var browserGeneration = 0
-  public var loadState: LoadState = .notLoaded
+  public var loadState: LoadState = .notLoaded { didSet { if oldValue != loadState { updateLoadDisplay() } } }
   /// When the page's main content came in (`BrowserState.mainContentLoadedAt`: its document reached DOMContentLoaded);
   /// nil until then. Dew Agent reads a page once it's in (`DewAgentPageReadiness`); `loadState` is unchanged by it.
-  public var mainContentLoadedAt: Date?
+  public var mainContentLoadedAt: Date? { didSet { if oldValue != mainContentLoadedAt { updateLoadDisplay() } } }
   /// A main-frame navigation started and nothing has committed yet, since then (`BrowserState.navigationPendingSince`).
   /// After `SlowPage.threshold` the page says it's still waiting (`slowPage`).
-  public var navigationPendingSince: Date?
+  public var navigationPendingSince: Date? { didSet { if oldValue != navigationPendingSince { updateLoadDisplay() } } }
+  /// The page's pill fill, 0…1 (`PageLoadDisplay.progress`): the load's progress until the page looks loaded, then full.
+  /// Stored, and written only when it changes (`updateLoadDisplay`): a page's iframes flip its load loading <-> loaded
+  /// many times a second (about 20 on Speedometer) with the pill full both ways, and each flip told every reader of a value
+  /// made from `loadState` again (the row's fill, the top bar's Stop / Reload and its tooltip), for nothing.
+  public private(set) var displayedLoadProgress: Double = 0
+  /// The top bar's reload button shows Stop (`PageLoadDisplay.showsStop`): it doesn't change at each progress step.
+  /// Stored and written only when it changes, as `displayedLoadProgress`.
+  public private(set) var displaysLoading = false
   /// The "Still waiting for <host>…" / "Stopped loading <host>" the page shows (`SlowPage`, `slowPagePhase`); stale once
   /// a document commits.
   public var slowPage: SlowPage.Record?
@@ -108,6 +116,8 @@ public final class TabLiveState {
   /// A link from another app shown in a mini-window, until its first page finishes loading: a redirect
   /// to another host in that time re-applies the final host's "open in" rule.
   public var openingFromExternalLink = false
+  /// It opened as a link from another app, and stays so (suggestions count where the person moves such pages, c2).
+  public var cameFromOtherApp = false
   /// The URL changed while `openingFromExternalLink`; acted on at the load's next progress.
   public var externalLinkRedirected = false
   /// The address a click on the page in a mini-window went to: once the page gets there, that address's rule can move the
@@ -186,6 +196,17 @@ public final class TabLiveState {
   public var savedReportJSON: String? { pageReport?.persistenceJSON() ?? keptReportJSON }
 
   public init() {}
+
+  /// `displayedLoadProgress` and `displaysLoading` from the load and the page's main content, each written only when it
+  /// changes. Runs at each change of what they're made of (`loadState`, `mainContentLoadedAt`, `navigationPendingSince`).
+  private func updateLoadDisplay() {
+    let progress = PageLoadDisplay.progress(loadState: loadState, mainContentLoadedAt: mainContentLoadedAt,
+                                            navigationPendingSince: navigationPendingSince)
+    if progress != displayedLoadProgress { displayedLoadProgress = progress }
+    let loading = PageLoadDisplay.showsStop(loadState: loadState, mainContentLoadedAt: mainContentLoadedAt,
+                                            navigationPendingSince: navigationPendingSince)
+    if loading != displaysLoading { displaysLoading = loading }
+  }
 
   public var isLoading: Bool { loadState.isLoading }
   public var isPlayingAudio: Bool { isAudible && !isMuted }

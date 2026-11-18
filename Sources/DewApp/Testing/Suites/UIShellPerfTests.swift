@@ -39,6 +39,11 @@ final class ShellPerfSuites: E2ESuiteProvider {
       s.test("profile: Time Profiler over 4 pairs each of the costly actions", timeout: 600, requires: needs) { ctx in
         try await ShellPerf.profile(ctx)
       }
+      // Run once as is and once with DEW_PAGE_RESIZE_IN_LAYOUT=1 (ShellPerfPageResize.swift).
+      s.test("page resize: ⌘←, F and C both ways, main thread to the first moved commit, page resizes per frame", timeout: 600,
+             requires: needs) { ctx in
+        try await ShellPerf.pageResize(ctx)
+      }
     }]
   }
 }
@@ -150,7 +155,9 @@ enum ShellPerf {
     if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
     let restore = LagLayout.dock(app)
     let animations = app.preferences.enableAnimations
-    app.preferences.enableAnimations = true
+    app.setBoolPreference(.enableAnimations, true)
+    // Put back however the setup below ends (the policy follows the setting).
+    ctx.onCleanup { app.setBoolPreference(.enableAnimations, animations) }
     let startWorkspace = app.currentWorkspace
     let startPage = app.currentWorkspace?.primaryTab
     // In the profile's largest workspace: the sidebar that moves holds its real rows (a fresh workspace has one or two).
@@ -185,7 +192,6 @@ enum ShellPerf {
     ctx.onCleanup {
       ShellPerfCounters.enabled = false
       ShellPerfCounters.reset()
-      app.preferences.enableAnimations = animations
       app.effects.setSplitScreen(open: false)
       restore()
     }

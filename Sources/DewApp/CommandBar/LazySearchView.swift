@@ -15,6 +15,11 @@ struct LazySearchView: View {
   /// Off-screen warm-up layout (`CommandSystem.warmUpLazySearchViews`): the field neither registers as the command
   /// bar's nor takes focus.
   var isWarmUp = false
+  /// False while a kept card waits, hidden, for the next opening (`CommandModalLayer` keeps the browser window's bar
+  /// between openings): its field gives up the keyboard and is hidden, and it follows nothing. Each opening brings a
+  /// new `model` and `sessionID`; then everything else that belongs to one opening starts over (`startOver()`), so
+  /// it opens as a new card would.
+  var isShown = true
   @State private var highlight = HighlightState()
   /// The answer row's height as laid out (its credit open or not), for `snappedMaxHeight`: one answer at a time.
   @State private var answerHeights: [String: CGFloat] = [:]
@@ -26,6 +31,9 @@ struct LazySearchView: View {
   @State private var ripple: (tint: Color, id: Int)?
   @State private var rippleProgress: CGFloat = 0
   @Environment(\.colorScheme) private var colorScheme
+  /// The modal layer leaves the card's shadow to the card (`CommandModalLayer`, `lazySearchDrawsOwnShadow`).
+  @Environment(\.lazySearchDrawsOwnShadow) private var ownShadowWanted
+  private var drawsOwnShadow: Bool { ownShadowWanted && LiquidGlass.isAvailable }
 
   static let maxContentHeight: CGFloat = 450
 
@@ -54,12 +62,17 @@ struct LazySearchView: View {
 
   var body: some View {
     let options = model.flatOptions
-    let selectedColor = highlightColor(for: model.selectedOption)
+    // A closed kept card reads nothing that changes outside its model (the keyboard's modifiers, a Magic accent): no
+    // list, chips or footer (each opening makes them again) and no highlight colour.
+    let selectedColor = isShown ? highlightColor(for: model.selectedOption) : .primary
     VStack(alignment: .leading, spacing: 0) {
-      if model.isPrivate { IncognitoSearchBanner() }
+      // (Closed, the card's parts left in it are hidden from VoiceOver one by one, never the card as a whole: a
+      // `.accessibilityHidden(false)` round it would show what's hidden inside it, such as a chip that doesn't apply.)
+      if model.isPrivate { IncognitoSearchBanner().accessibilityHidden(!isShown) }
       header(selectedColor: selectedColor, optionCount: options.count)
-      list
-      if model.filter == .history {
+      // Made again at each opening: its rows' own state (hover, a shake) and its scroll position start over.
+      if isShown { list.id(sessionID) }
+      if isShown, model.filter == .history {
         let results = model.historyResultCount
         if !model.allMatchingHistoryFound || results > 0 {
           HStack(spacing: 12) {
@@ -75,6 +88,7 @@ struct LazySearchView: View {
           // At the titles' inset, under the fade rather than on it.
           .padding(.leading, 24)
           .padding(.bottom, 12)
+          .id(sessionID)
         }
       }
     }
@@ -82,13 +96,14 @@ struct LazySearchView: View {
     .environment(\.commandImagesOffline, model.isPrivate)
     // The whole panel, field and results as tall as they are: a guide's card keeps clear of it.
     .uiAnchor("commandBar.panel")
-    .background(PanelGlass(rimInset: 1))
+    .background(PanelGlass(rimInset: 1, reportsFrame: !drawsOwnShadow))
     // Light mode: a near-opaque fill under the glass, so the page behind doesn't show through as a seam.
     .background(colorScheme == .light ? Color(white: 0.957).opacity(0.94) : Color.clear)
     // Rows scrolled past the bottom drew under the rounded border: the keycaps of the row after the last visible one
     // showed below the panel (dogfood, 2026-11-06).
     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     .panelOverlay(showOverlay: true, cornerRadius: 14)
+    .e2eFrame("lazySearch.card")
     // Behind the bar, outside it only: nothing shimmers in the bar itself.
     .background {
       if let ripple {
@@ -99,25 +114,84 @@ struct LazySearchView: View {
     }
     // Arc presses its bar in about 1.5 % and lets it spring back (its Site Search clip, a development Mac 2026-11).
     .scaleEffect(modePressed ? 0.985 : 1)
+    // The glass's shadow round the card's own frame, where `glassPanelShadow` put it: the glass less its 1 pt rim inset,
+    // r 13, behind the halo as it was. Its size comes from this frame, not from the glass's anchor read back through a
+    // preference and a GeometryReader on every update (`CommandModalLayer` leaves `glassPanelShadow` off for this card).
+    // Outside the press, as that shadow was: its rect follows the pressed card, its blur, radius and inset don't.
+    .background {
+      if drawsOwnShadow {
+        GlassPanelShadow(shape: PressedCardShadowShape(scale: modePressed ? 0.985 : 1))
+          .e2eFrame("lazySearch.shadow")
+          .padding(1)
+      }
+    }
     // Every Tab into a mode bounces the bar; a site's search also gets its colour's halo.
-    .onChange(of: model.modeEntryCount) { _, _ in
+    .onChange(of: followed(model.modeEntryCount)) { old, new in
+      guard Followed.changed(old, new) else { return }
       // (Not in ⌥⌘N's floating bar: its panel has only a little room round the bar, and would cut the halo off.)
       bounceIntoMode(haloTint: model.opensInMiniWindow ? nil : model.siteSearch.map { iconTint(siteIcon($0)) })
     }
     // Out of a site's search (⌫, its chip's ✕): its halo goes with it.
-    .onChange(of: model.siteSearch == nil) { _, left in
-      if left { ripple = nil }
+    .onChange(of: followed(model.siteSearch == nil)) { old, new in
+      if Followed.changed(old, new), new.value == true { ripple = nil }
     }
-    .onChange(of: model.env.keyboard.modifierLockGestureCount) { _, _ in
+    .onChange(of: followed(model.env.keyboard.modifierLockGestureCount)) { old, new in
+      guard Followed.changed(old, new) else { return }
       model.applyLockGesture(model.env.keyboard.lastLockGestureModifiers)
     }
-    .onChange(of: model.openInSide) { _, _ in model.recompute() }
+    .onChange(of: followed(model.openInSide)) { old, new in
+      if Followed.changed(old, new) { model.recompute() }
+    }
     // Rows follow the app while the bar is open: switching workspace re-reads what's open (it stayed as it was when the
     // bar opened).
-    .onChange(of: model.env.context.currentWorkspaceID) { _, _ in model.refreshSnapshot() }
-    .onChange(of: model.openHere) { _, openHere in
+    .onChange(of: followed(model.env.context.currentWorkspaceID)) { old, new in
+      if Followed.changed(old, new) { model.refreshSnapshot() }
+    }
+    .onChange(of: followed(model.openHere)) { old, new in
+      guard Followed.changed(old, new), let openHere = new.value else { return }
       model.env.modals.blurBackground = !openHere && model.env.context.primaryTab?.isNewPage == false
     }
+    // A kept card opened again (or closed): what the last opening left in it goes.
+    .onChange(of: isShown ? sessionID : nil) { _, _ in startOver() }
+  }
+
+  // MARK: Kept between openings
+
+  /// A value the bar follows while it's shown, with the model it was read from. A kept card's next opening brings a new
+  /// model (`CommandModalLayer`), whose values differ from the last one's without anything having changed: only a
+  /// change within one model, while shown, counts. (Not read at all while hidden: a closed bar follows nothing.)
+  private struct Followed<Value: Equatable>: Equatable {
+    let model: ObjectIdentifier
+    let value: Value?
+
+    static func changed(_ old: Followed, _ new: Followed) -> Bool {
+      old.model == new.model && old.value != nil && new.value != nil
+    }
+  }
+
+  private func followed<Value: Equatable>(_ value: @autoclosure () -> Value) -> Followed<Value> {
+    Followed(model: ObjectIdentifier(model), value: isShown ? value() : nil)
+  }
+
+  /// What one opening leaves in the card that its model doesn't hold: the Tab bounce and the site's halo, and the
+  /// highlight's mouse state. (The model is new for each opening: the query, the highlighted row, the mode, filters
+  /// and tags, the ghost completion and the modifier locks start over with it. The list and the header's chips are
+  /// made again at each opening (none while closed, then `.id(sessionID)`): scroll position and rows' hover. The field
+  /// resets itself: `NavigableTextField.isShown`.)
+  private func startOver() {
+    modeBounce?.cancel()
+    modeBounce = nil
+    var instant = Transaction()
+    instant.disablesAnimations = true
+    withTransaction(instant) {
+      if modePressed { modePressed = false }
+      if ripple != nil { ripple = nil }
+      if rippleProgress != 0 { rippleProgress = 0 }
+    }
+    if highlight.index != 0 { highlight.index = 0 }
+    highlight.byMouse = false
+    // As the list's appearing does for a new card: the rows under a resting pointer don't take the highlight at once.
+    highlight.blockHoverBriefly()
   }
 
   // MARK: Header
@@ -128,7 +202,7 @@ struct LazySearchView: View {
       // A mode's chip carries its icon: the field keeps the plain magnifier then.
       if showsModeChip {
         Image(systemName: "magnifyingglass").foregroundColor(.primary).font(.system(size: 20).weight(.medium))
-      } else if let icon = model.headerIcon {
+      } else if isShown, let icon = model.headerIcon {
         // Rounded corners (r3 on the 20 pt box) for images only: clipping every header icon would cut wide symbols
         // (`folder.badge.minus` at 18 pt medium is about 25 pt wide).
         IconGlyph(icon: icon, font: .system(size: 18).weight(.medium), size: 20, imageCornerRadius: 3)
@@ -139,6 +213,7 @@ struct LazySearchView: View {
     }
     .frame(width: 25, alignment: .leading)
     .padding(.leading, 4)
+    .accessibilityHidden(!isShown)
   }
 
   private var showsModeChip: Bool {
@@ -159,7 +234,7 @@ struct LazySearchView: View {
   /// Tab into a mode (the bar pressed in and back up; a site's search also gets its colour's halo, outside the bar).
   /// The press is the button's own: in quickly, out on its bouncy spring.
   private func bounceIntoMode(haloTint: Color?) {
-    guard !reduceMotion, !isWarmUp else { return }
+    guard !reduceMotion, !isWarmUp, isShown else { return }
     modeBounce?.cancel()
     modeBounce = Task { @MainActor in
       // Once the list has its new length on screen: "yt" lists many rows (your searches on YouTube) and Tab leaves
@@ -179,15 +254,16 @@ struct LazySearchView: View {
           rippleProgress = 0
           ripple = (haloTint, id)
         }
-        withAnimation(.timingCurve(0.2, 0.55, 0.35, 1, duration: 1.1)) { rippleProgress = 1 }
+        withAnimation(Motion.scaled(.timingCurve(0.2, 0.55, 0.35, 1, duration: 1.1))) { rippleProgress = 1 }
       }
       // In over a tenth of a second, as a key goes down (Arc's bar is in for about one frame of its clip), then out.
-      withAnimation(.easeOut(duration: 0.1)) { modePressed = true }
-      try? await Task.sleep(for: .milliseconds(100))
+      withAnimation(Motion.scaled(.easeOut(duration: 0.1))) { modePressed = true }
+      try? await Task.sleep(for: .seconds(Motion.duration(0.1)))
       // A newer entry took over: it presses and lets go itself, and its halo (or none) replaces this one's.
       guard !Task.isCancelled else { return }
-      withAnimation(.spring(response: 0.2, dampingFraction: 0.3)) { modePressed = false }
-      try? await Task.sleep(for: .milliseconds(1100))
+      withAnimation(Motion.scaled(.spring(response: 0.2, dampingFraction: 0.3))) { modePressed = false }
+      // The ripple's 1.1 s, at the app's length.
+      try? await Task.sleep(for: .seconds(Motion.duration(1.1)))
       guard !Task.isCancelled else { return }
       if let haloID, ripple?.id == haloID { ripple = nil }
     }
@@ -231,12 +307,13 @@ struct LazySearchView: View {
 
   private func header(selectedColor: Color, optionCount: Int) -> some View {
     let ghost = model.ghostText
-    let hint = model.ghostHint(fullText: ghost.typed + ghost.completion)
+    // (It reads the held ⌘: not while closed.)
+    let hint = isShown ? model.ghostHint(fullText: ghost.typed + ghost.completion) : nil
     // What Tab does from the one row it acts on ("Search Bookface"), shown at the end of the field.
-    let tabHint = model.tabTarget.map { model.tabHint(for: $0.mode) }
+    let tabHint = isShown ? model.tabTarget.map { model.tabHint(for: $0.mode) } : nil
     return HStack(spacing: 12) {
       headerIcon
-      prefixChips
+      if isShown { prefixChips.id(sessionID) }
       HStack(spacing: 10) {
         NavigableTextField(
           isCommandBar: !isWarmUp,
@@ -261,22 +338,25 @@ struct LazySearchView: View {
           textRevision: model.textRevision,
           disabled: model.disabled,
           selectTextOnSubmit: true,
-          autoFocus: !isWarmUp)
+          autoFocus: !isWarmUp,
+          isShown: isShown)
         .background(alignment: .leading) {
           Text("\(Text(verbatim: ghost.typed).foregroundColor(.clear))\(Text(verbatim: ghost.completion + (hint ?? "")).foregroundColor(Color.secondary.opacity(0.5)))")
             .font(.system(size: 18))
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .allowsHitTesting(false)
+            .accessibilityHidden(!isShown)
         }
         .clipped()
         .uiAnchor("commandBar.field")
 
-        if model.isPickingHistory {
+        if isShown, model.isPickingHistory {
           HistoryPickBar(count: model.historyPicks.count, tint: theme.accent, remove: { model.removeHistoryPicks() },
                          cancel: { model.cancelHistoryPicks() })
             .padding(.trailing, 20)
-        } else if !model.modifierChips.isEmpty || tabHint != nil {
+            .id(sessionID)
+        } else if isShown, !model.modifierChips.isEmpty || tabHint != nil {
           // ⌥ Replace / ⇧ Side Page in the field, as the bar always had them (the climb's footer of
           // key hints was one strip too many).
           // A chip that doesn't apply here (Replace in ⌘K and History) keeps its place, hidden: Split Screen stays put
@@ -291,20 +371,28 @@ struct LazySearchView: View {
             if !model.modifierChips.isEmpty {
               ForEach(LazySearchModifiers.allCases, id: \.rawValue) { modifier in
                 let applies = model.modifierChips.contains(modifier)
-                ModifierChip(modifier: modifier, locked: model.lockedModifiers.contains(modifier),
-                             pressed: model.pressedModifiers.contains(modifier)) { model.toggleLock(modifier) }
-                  .opacity(applies ? 1 : 0)
-                  .allowsHitTesting(applies)
-                  .accessibilityHidden(!applies)
+                if !applies, CommandBarKeys.drawn {
+                  // Its room only (`ModifierChipRoom`).
+                  ModifierChipRoom(modifier: modifier)
+                } else {
+                  ModifierChip(modifier: modifier, locked: model.lockedModifiers.contains(modifier),
+                               pressed: model.pressedModifiers.contains(modifier)) { model.toggleLock(modifier) }
+                    .opacity(applies ? 1 : 0)
+                    .allowsHitTesting(applies)
+                    .accessibilityHidden(!applies)
+                }
               }
             }
           }
           .padding(.trailing, 20)
+          // The chips' own state (hover, a press) starts over at each opening.
+          .id(sessionID)
         }
         if model.opensInMiniWindow {
           // ⌥⌘N's bar floats alone over another app: an × to close it, as Arc's search has (2026-10-29).
           CloseBarButton { model.env.modals.clickOut(keyboardShortcut: true) }
             .padding(.trailing, 16)
+            .id(sessionID)
         }
       }
       .padding(.vertical, 3)
@@ -341,13 +429,41 @@ struct LazySearchView: View {
     return (maxContentHeight, false)
   }
 
+  /// `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`: the list measures its rows for its height on every result update, and the
+  /// card's shadow finds the glass through a preference (today's path). Off (the default), the list's height is worked
+  /// out from its rows (`rowsHeight`), so it changes only when the rows that show change, and the card draws its own
+  /// shadow round its own frame (`drawsOwnShadow`).
+  static let layoutEveryKey = ProcessInfo.processInfo.environment["DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY"] == "1"
+
+  /// The list's content height without measuring it: each row's fixed height (`LazySearchRow` 45, `LazySearchPassageRow`
+  /// 56, `LazySearchAnswerRow` 52 or as measured, its credit open or not (`heights`, by option id), `LazySearchHistoryRow`
+  /// 45) and the 8 pt spacer under the last. Nil where a group's name shows (its text sets its height; there the list is
+  /// measured as before).
+  static func rowsHeight(_ sections: [LazySearchSection], headers: Bool,
+                         heights: [String: CGFloat] = [:]) -> CGFloat? {
+    if headers, sections.contains(where: { !$0.title.isEmpty }) { return nil }
+    var height: CGFloat = 0
+    for section in sections {
+      for option in section.options {
+        switch option.style {
+        case .passage: height += 56
+        case .answer: height += heights[option.id] ?? answerRowHeight
+        case .standard, .command, .history: height += rowHeight
+        }
+      }
+    }
+    return sections.isEmpty ? 0 : height + 8
+  }
+
   private var list: some View {
     let sections = model.sections
     let lazy = model.flatOptions.count > 20
     let snapped = Self.snappedMaxHeight(sections, headers: headers, heights: answerHeights)
+    let rowsHeight = Self.layoutEveryKey ? nil : Self.rowsHeight(sections, headers: headers, heights: answerHeights)
     return ScrollViewReader { proxy in
-      // As tall as the rows, up to `maxContentHeight`, sized in the same layout pass as the rows.
-      ContentHeightCappedLayout(maxHeight: snapped.height) {
+      // As tall as the rows, up to `maxContentHeight`: worked out from the rows (`rowsHeight`), else sized in the same
+      // layout pass as the rows.
+      ContentHeightCappedLayout(maxHeight: snapped.height, contentHeight: rowsHeight) {
         ScrollView(.vertical, showsIndicators: false) {
           if lazy {
             LazyVStack(alignment: .leading, spacing: 0) { sectionViews(sections) }
@@ -475,9 +591,11 @@ struct LazySearchView: View {
           // History: ⌘-click picks; once something is picked, a click picks and ⇧-click picks the range.
           // An answer row takes its click on its line (`LazySearchAnswerRow.choose`): a click in its open credit, on the
           // licence's link, isn't the row's.
+          // Pointer action: lazy-search-click
           .modifier(LazySearchRowTap(enabled: option.style != .answer) {
             if !option.disabled && !model.pickOnClick(option) { model.choose(at: index) }
           })
+          // Pointer action: none — highlights the row
           .onHover { hovering in
             guard hovering, !highlight.blockHover, model.highlightedIndex != index else { return }
             highlight.byMouse = true
@@ -491,12 +609,17 @@ struct LazySearchView: View {
 
 /// Sizes its single child (a vertical `ScrollView`) to the child's content height, capped at `maxHeight`: a scroll view
 /// proposed no height reports its content's height. One layout pass, unlike measuring the content and feeding the
-/// height back through state.
+/// height back through state. Given the content's height (`contentHeight`, worked out from the rows), it doesn't
+/// measure the content at all: its size then changes only when that height does, not on each result update.
 struct ContentHeightCappedLayout: Layout {
   var maxHeight: CGFloat
+  var contentHeight: CGFloat?
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     guard let child = subviews.first else { return .zero }
+    if let contentHeight, let width = proposal.width {
+      return CGSize(width: width, height: min(contentHeight, maxHeight))
+    }
     let content = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
     return CGSize(width: proposal.width ?? content.width, height: min(content.height, maxHeight))
   }
@@ -546,6 +669,7 @@ private struct CloseBarButton: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     // No tooltip: this is ⌥⌘N's bar, where none shows (`ToolTipGate`).
     .accessibilityLabel("Close")
@@ -609,6 +733,31 @@ nonisolated private struct SiteSearchHaloSpread: ViewModifier, Animatable {
       // In quickly as it leaves the edge, then out.
       .opacity(peak * min(1, p * 5) * (1 - p))
   }
+}
+
+/// Lazy Search's own glass shadow's shape (`LazySearchView.drawsOwnShadow`): r 13 on the glass less its rim inset, shrunk
+/// round its centre as `scaleEffect(scale)` shrinks the card, so a Tab's press moves the shadow's edge with the card's
+/// without scaling its corner, its 1 pt inset or its blur (as `glassPanelShadow` drew it, from the pressed card's rect).
+/// Its frame is the card's less 1 pt each side.
+private struct PressedCardShadowShape: Shape {
+  var scale: CGFloat
+  var animatableData: CGFloat {
+    get { scale }
+    set { scale = newValue }
+  }
+
+  func path(in rect: CGRect) -> Path {
+    // The card is 1 pt wider each side than `rect`; it shrinks by (1 - scale) of its own size.
+    let dx = (rect.width + 2) * (1 - scale) / 2, dy = (rect.height + 2) * (1 - scale) / 2
+    return RoundedRectangle(cornerRadius: 13, style: .continuous).path(in: rect.insetBy(dx: dx, dy: dy))
+  }
+}
+
+extension EnvironmentValues {
+  /// Set by the window's modal layer (`CommandModalLayer`) for Lazy Search's card: the card draws its glass's shadow
+  /// itself, round its own frame (`LazySearchView.drawsOwnShadow`). Elsewhere (⌥⌘N's panel, the warm-up) the host's
+  /// `glassPanelShadow` draws it as before.
+  @Entry var lazySearchDrawsOwnShadow = false
 }
 
 /// The list's click on a row, off for a row that takes its own (an answer's, on its line only).

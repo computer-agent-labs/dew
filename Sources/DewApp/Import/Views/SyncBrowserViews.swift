@@ -161,7 +161,7 @@ struct MigrateBrowserView: View {
         .cmdHover { hoveredOptions = $0 }
         .padding(.trailing, 13)
         .animationWrapper(.easeInOut(duration: 0.1), value: hoveredOptions || flow.showOptions)
-        .popover(isPresented: $flow.showOptions, arrowEdge: .trailing) {
+        .dewPopover(isPresented: $flow.showOptions, arrowEdge: .trailing) {
           ImportOptionsView(importer: importer, flow: flow)
         }
         .disabled(busy)
@@ -288,6 +288,7 @@ struct MigrateBrowserView: View {
         Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
           .resizable()
           .frame(width: 36, height: 36)
+          // Pointer action: permission-drag
           .onDrag { NSItemProvider(contentsOf: Bundle.main.bundleURL) ?? NSItemProvider() }
           .dewToolTip("Drag into the Full Disk Access list")
         Text("Not in the list? Drag this icon into it.")

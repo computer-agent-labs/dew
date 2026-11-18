@@ -33,13 +33,14 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.classicSidebar, "Classic sidebar is on by default")
     XCTAssertFalse(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
     XCTAssertFalse(prefs.allowThirdPartyCookies, "third-party cookies are off by default")
-    XCTAssertTrue(prefs.prefer60FPS, "`prefer60FPS = true` by default: High refresh rate off")
+    XCTAssertTrue(prefs.prefer60FPS, "the switch (Always) off; the choice is When plugged in (HighRefreshRateTests)")
     XCTAssertEqual(prefs.notificationSetting, .all)
     XCTAssertFalse(prefs.glassBackground)
     XCTAssertTrue(prefs.preferHardwareVideoOnYouTube, "on by default")
     XCTAssertTrue(prefs.peekAppletLinks, "Peek is on by default")
     XCTAssertTrue(prefs.peekLockedPageLinks)
     XCTAssertFalse(prefs.allowCommandLineControl, "the dew command line tool is off until turned on")
+    XCTAssertTrue(prefs.suggestions, "suggestions are on until turned off")
     XCTAssertEqual(prefs.downloadsFolder, Preferences.defaultDownloadsFolder, "earlier default: the Downloads folder")
     XCTAssertEqual(prefs.preferredLanguage, TranslationLanguage.defaultPreferred())
   }
@@ -57,7 +58,7 @@ final class PreferencesParityTests: XCTestCase {
       .enableNudges: K.enableNudges, .onlyColorLoadedTabIcons: K.onlyColorLoadedTabIcons,
       .glassBackground: K.glassBackground, .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
       .peekAppletLinks: K.peekAppletLinks, .peekLockedPageLinks: K.peekLockedPageLinks,
-      .allowCommandLineControl: K.allowCommandLineControl,
+      .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions,
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")
     // camelCase, one key each, none of the system's, and none the name a moved value comes from.
@@ -208,17 +209,22 @@ final class PreferencesParityTests: XCTestCase {
 
   func testHighRefreshRateOffThrottlesPagesTo60HzAtLaunch() {
     let prefs = Preferences(defaults: defaults)
-    XCTAssertEqual(EnginePreferences.launchFeatures(prefs), ["ThrottleMainFrameTo60Hz"], "earlier default: prefer 60 FPS")
+    XCTAssertEqual(EnginePreferences.launchFeatures(prefs, onBattery: true), ["ThrottleMainFrameTo60Hz"],
+                   "the default (When plugged in) on battery: 60 FPS")
+    prefs.setBool(.prefer60FPS, true)    // the switch off: Off
+    XCTAssertEqual(EnginePreferences.launchFeatures(Preferences(defaults: defaults), onBattery: false), ["ThrottleMainFrameTo60Hz"],
+                   "Off (the older prefer 60 FPS), read at the next launch")
     prefs.setBool(.prefer60FPS, false)   // "High refresh rate (120 FPS)" on
-    XCTAssertEqual(EnginePreferences.launchFeatures(Preferences(defaults: defaults)), [], "read at the next launch")
+    XCTAssertEqual(EnginePreferences.launchFeatures(Preferences(defaults: defaults), onBattery: true), [], "read at the next launch")
   }
 
   func testPagesToolsForAgentsComeWithTheCommandLineAtLaunch() {
     let prefs = Preferences(defaults: defaults)
     prefs.setBool(.prefer60FPS, false)
-    XCTAssertEqual(EnginePreferences.launchFeatures(prefs), [], "off with the command line off")
+    XCTAssertEqual(EnginePreferences.launchFeatures(prefs, onBattery: nil), [], "off with the command line off")
     prefs.setBool(.allowCommandLineControl, true)
-    XCTAssertEqual(EnginePreferences.launchFeatures(Preferences(defaults: defaults)), ["WebMCP"], "on with it, at the next launch")
+    XCTAssertEqual(EnginePreferences.launchFeatures(Preferences(defaults: defaults), onBattery: nil), ["WebMCP"],
+                   "on with it, at the next launch")
   }
 
   func testDefaultRowBecomesEveryProfilesDefaultAndNeverBlocksNotifications() {

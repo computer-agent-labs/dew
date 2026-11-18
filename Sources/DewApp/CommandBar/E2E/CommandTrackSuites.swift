@@ -213,6 +213,129 @@ final class CommandTrackSuites: E2ESuiteProvider {
         await d.e2eCloseTab(id: tabID)
       }
 
+      s.test("passwords: a sign-in drawn late on a busy page lights the key button, also in a background page once shown",
+             timeout: 60, requires: web) { ctx in
+        // The login and address scripts share one field watch (page speed): a page that keeps
+        // changing must still have its late sign-in found, in the engine.
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory password store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          ctx.log("the profile's default password manager is an extension: Dew Keychain for this test")
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+
+        let url = try ctx.fixture("/passwords/late-login.html")
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("busy page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true && !!window.__draw", timeout: 15)
+        await ctx.sleep(0.5)
+        ctx.expect(!passwords.controller.tabsWithLoginFields.contains(tab), "no sign-in yet: no key button")
+        _ = try await ctx.js(browser, "(window.__draw(), true)")
+        try await ctx.waitUntil("the late sign-in lights the key button", timeout: 5) { passwords.controller.tabsWithLoginFields.contains(tab) }
+        ctx.expect(passwords.showsKeyButton(tabID: tab), "title-bar key button shown")
+
+        // A page opened behind. Dew loads it once it's shown; the page then draws its sign-in by itself, 1.5 s after load,
+        // with no interaction.
+        let backURL = try ctx.fixture("/passwords/late-login.html", ["auto": "1500"])
+        let backID = await d.e2eCreateTab(url: backURL, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: false)
+        let back = try ctx.unwrap(UUID(uuidString: backID), "background tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: backID) }
+        await d.e2eSelectTab(id: backID)
+        try await ctx.waitUntil("the sign-in the page draws by itself lights the key button", timeout: 10) {
+          passwords.controller.tabsWithLoginFields.contains(back)
+        }
+        ctx.expect(passwords.showsKeyButton(tabID: back), "title-bar key button shown for the page brought forward")
+      }
+
+      // Patch 0026, the native form signal (docs/engine-cef-patches/pending/0026-COVERAGE.md). Each
+      // test first asserts the native path is on in the page (`nativeFormSignalPage`); on an engine without 0026, or
+      // with DEW_ENGINE_NO_NATIVE_FORM_SIGNAL=1, they're ENV-blocked, never passed.
+      s.test("passwords (0026 native signal): a sign-in drawn after load on a busy page, no interaction, with no page-wide observer",
+             timeout: 60, requires: web) { ctx in
+        let page = try await ctx.nativeFormSignalPage(["case": "late"])
+        let idle = try await ctx.js(page.browser, "window.__dewFields.stats()")
+        ctx.expect(idle["built"].bool == false, "no page-wide observer on a page without a password box", idle.brief())
+        await ctx.sleep(0.5)
+        ctx.expect(!page.saw("fields"), "no sign-in yet: no fields message")
+        _ = try await ctx.js(page.browser, "(window.__draw(), true)")
+        try await ctx.waitUntil("the late sign-in lights the key button", timeout: 5) { page.passwords.controller.tabsWithLoginFields.contains(page.tab) }
+        ctx.expect(page.passwords.showsKeyButton(tabID: page.tab), "title-bar key button shown")
+        ctx.expect(!page.saw("focus"), "found with no interaction")
+      }
+
+      s.test("passwords (0026 native signal): a password box added into an existing form after load", timeout: 60, requires: web) { ctx in
+        let page = try await ctx.nativeFormSignalPage(["case": "add"])
+        await ctx.sleep(0.5)
+        ctx.expect(!page.saw("fields"), "a username alone lights nothing")
+        _ = try await ctx.js(page.browser, "(window.__addPassword(), true)")
+        try await ctx.waitUntil("the added password box lights the key button", timeout: 5) { page.passwords.controller.tabsWithLoginFields.contains(page.tab) }
+      }
+
+      s.test("passwords (0026 native signal): a box made a password box, and a sign-in shown later after unrelated churn",
+             timeout: 90, requires: web) { ctx in
+        // The flip on a quiet page: no other change follows, so only the narrow `type` observer (K1) can find it.
+        let flip = try await ctx.nativeFormSignalPage(["case": "flip", "quiet": "1"])
+        await ctx.sleep(0.5)
+        ctx.expect(!flip.saw("fields"), "a text box isn't a sign-in")
+        _ = try await ctx.js(flip.browser, "(window.__flip(), true)")
+        try await ctx.waitUntil("the flipped box lights the key button", timeout: 5) { flip.passwords.controller.tabsWithLoginFields.contains(flip.tab) }
+
+        // Shown by style, then only the feed changes: the hidden password box keeps the page-wide observer (K2).
+        let shown = try await ctx.nativeFormSignalPage(["case": "shown"])
+        await ctx.sleep(0.5)
+        ctx.expect(!shown.saw("fields"), "a hidden sign-in isn't one yet")
+        let hidden = try await ctx.js(shown.browser, "window.__dewFields.stats()")
+        ctx.expect(hidden["observing"].bool == true, "a password box not watched keeps the page-wide observer", hidden.brief())
+        _ = try await ctx.js(shown.browser, "(window.__show(), true)")
+        try await ctx.waitUntil("the sign-in shown later lights the key button", timeout: 5) { shown.passwords.controller.tabsWithLoginFields.contains(shown.tab) }
+      }
+
+      s.test("passwords (0026 native signal): a sign-in taken away after typing asks to save at once", timeout: 60, requires: web) { ctx in
+        let page = try await ctx.nativeFormSignalPage(["case": "away"])
+        try await ctx.waitUntil("the sign-in is found", timeout: 5) { page.passwords.controller.tabsWithLoginFields.contains(page.tab) }
+        let watching = try await ctx.js(page.browser, "window.__dewFields.stats()")
+        ctx.expect(watching["observing"].bool == true, "eager while a field is watched", watching.brief())
+        _ = try await ctx.js(page.browser, """
+          (function () { var u = document.getElementById('u'), p = document.getElementById('p'); p.focus();
+            u.value = 'e2e-native-user'; p.value = 'e2e-native-pass'; window.__takeAway(); return true; })()
+          """)
+        try await ctx.waitUntil("the page's script reports the sent sign-in", timeout: 5) { page.saw("submit") }
+        try await ctx.waitUntil("Save password modal", timeout: 10) { E2EDrivers.commands?.e2ePresentedModalID == "savePassword" }
+        if case let .savePassword(_, username, password, _)? = page.system.env.modals.modal {
+          ctx.expectEqual(username, "e2e-native-user", "the typed username")
+          ctx.expectEqual(password, "e2e-native-pass", "the typed password")
+        } else {
+          ctx.expect(false, "the modal asks to save a password")
+        }
+        page.system.env.modals.dismiss()
+        try await ctx.waitUntil("modal closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
+      }
+
+      s.test("passwords (0026 native signal): a sign-in drawn late in a sub-frame, and one drawn by the page's DOMContentLoaded handler",
+             timeout: 90, requires: web) { ctx in
+        let frame = try await ctx.nativeFormSignalPage(["case": "frame"])
+        try await ctx.waitForJS(frame.browser, """
+          (function () { var w = document.getElementById('fr').contentWindow;
+            return !!(w && w.__ready === true && w.__dewFields && w.__dewFields.stats().native); })()
+          """, timeout: 10)
+        await ctx.sleep(0.5)
+        ctx.expect(!frame.saw("fields"), "no sign-in yet")
+        _ = try await ctx.js(frame.browser, "(window.__drawInFrame(), true)")
+        try await ctx.waitUntil("the sub-frame's sign-in is reported from the sub-frame", timeout: 5) { frame.saw("fields", mainFrame: false) }
+        try await ctx.waitUntil("and lights the key button", timeout: 5) { frame.passwords.controller.tabsWithLoginFields.contains(frame.tab) }
+
+        let dcl = try await ctx.nativeFormSignalPage(["case": "dcl", "quiet": "1"])
+        try await ctx.waitUntil("the sign-in the page drew at DOMContentLoaded lights the key button", timeout: 5) {
+          dcl.passwords.controller.tabsWithLoginFields.contains(dcl.tab)
+        }
+      }
+
       s.test("passwords: a login in a mini-window asks \"Save password?\" there, not in the main window", timeout: 60,
              requires: web) { ctx in
         let (d, _, _) = try await ctx.commandTrackShell()
@@ -1696,7 +1819,12 @@ final class CommandTrackSuites: E2ESuiteProvider {
       Self.keyboardLayoutTests(s)
       Self.inlineMenuTests(s)
       Self.commandBarFieldTests(s)
+      Self.commandBarKeptCardTests(s)
       Self.commandBarDogfoodTests(s)
+      Self.commandBarKeysTests(s)
+      Self.lazySearchLayoutTests(s)
+      Self.commandBarOpenIndexesTests(s)
+      Self.commandBarCloseTests(s)
 
       // Visual evidence for the command bar itself: backdrop over a live page, rows, favicons, the Magic accent of the
       // highlighted row.
@@ -1807,6 +1935,87 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
     }]
+  }
+}
+
+/// A fixture page on patch 0026's native path (`E2EContext.nativeFormSignalPage`): its browser, tab and the password
+/// script messages it sent.
+@MainActor
+final class NativeFormSignalPage {
+  let browser: any BrowserHandle
+  let tab: UUID
+  let system: CommandSystem
+  let passwords: PasswordsSystem
+  var messages: [(type: String, mainFrame: Bool)] = []
+
+  init(browser: any BrowserHandle, tab: UUID, system: CommandSystem, passwords: PasswordsSystem) {
+    self.browser = browser
+    self.tab = tab
+    self.system = system
+    self.passwords = passwords
+  }
+
+  func saw(_ type: String, mainFrame: Bool? = nil) -> Bool {
+    messages.contains { $0.type == type && (mainFrame == nil || $0.mainFrame == mainFrame) }
+  }
+
+}
+
+extension E2EContext {
+  /// Opens `passwords/native-signal.html` with `query` in a new page, Dew Keychain the password manager, and checks
+  /// that patch 0026's native path is on there: the engine exports the signal (`debugInfo`), the renderer told the page
+  /// (`window.dew.nativeFormSignal`), the field detector runs on it, and the engine's own wake (the one after
+  /// DOMContentLoaded) reached it. An engine without 0026, or a run with DEW_ENGINE_NO_NATIVE_FORM_SIGNAL=1, is
+  /// ENV-blocked; an engine with it whose page isn't on the native path fails.
+  func nativeFormSignalPage(_ query: [String: String]) async throws -> NativeFormSignalPage {
+    let (d, w, _) = try await commandTrackShell()
+    let info = DewEngineBootstrap.diagnostics(engine)
+    guard info["nativeFormSignal"] as? Bool == true else {
+      try envBlocked("engine without Chromium patch 0026 (no dew_native_form_signal_v1 export): the native form signal can't be tested here")
+    }
+    if info["nativeFormSignalOff"] as? Bool == true {
+      try envBlocked("DEW_ENGINE_NO_NATIVE_FORM_SIGNAL=1: this run keeps design B's observers on a 0026 engine")
+    }
+    let system = try unwrap(E2ECommandDriver.system, "command system")
+    let passwords = try unwrap(system.passwords, "PasswordsSystem wired")
+    try require(PasswordsSystem.usesTestStore, "E2E uses the in-memory password store (never the Keychain)")
+    if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+      log("the profile's default password manager is an extension: Dew Keychain for this test")
+      extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+    }
+    try await waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+
+    let url = try fixture("/passwords/native-signal.html", query)
+    let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+    let tab = try unwrap(UUID(uuidString: tabID), "tab id")
+    onCleanup { await d.e2eCloseTab(id: tabID) }
+    try await waitUntil("native-signal fixture displayed", timeout: 10) { isDisplayed(d, w, tabID) }
+    let browser = try unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+    let page = NativeFormSignalPage(browser: browser, tab: tab, system: system, passwords: passwords)
+
+    let app = try unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let forward = app.runtime.onScriptMessage
+    app.runtime.onScriptMessage = { [weak page] name, body, origin, isMainFrame, id in
+      if name == PasswordsPageScript.messageName, id == tab,
+         let object = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] {
+        page?.messages.append((object["type"] as? String ?? "?", isMainFrame))
+      }
+      forward?(name, body, origin, isMainFrame, id)
+    }
+    onCleanup { app.runtime.onScriptMessage = forward }
+
+    try await waitForJS(browser, "window.__ready === true", timeout: 15)
+    let probe = "JSON.stringify({flag: window.dew ? String(window.dew.nativeFormSignal) : 'no window.dew', stats: window.__dewFields ? window.__dewFields.stats() : null})"
+    let active = await poll(timeout: 5) {
+      (try? await self.js(browser, "!!(window.dew && window.dew.nativeFormSignal === 1 && window.__dewFields && window.__dewFields.stats().native && window.__dewFields.stats().engineWakes > 0)"))?.truthy == true
+    }
+    let inPage = (try? await js(browser, probe))?.string ?? "?"
+    // The renderer's own report says which link broke: the export's lookup, the engine's answer, or the switch.
+    let renderer = DewEngineBootstrap.diagnostics(browser)["nativeFormSignalRenderer"] as? String ?? "?"
+    let state = "page \(inPage); renderer: \(renderer.isEmpty ? "no report" : renderer)"
+    log("native form signal in the page: \(state)")
+    try require(active, "the native path is on in the page (renderer flag, detector on it, an engine wake received)", state)
+    return page
   }
 }
 

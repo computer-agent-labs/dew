@@ -5,39 +5,29 @@ import XCTest
 final class StringMatchesTests: XCTestCase {
   private func terms(_ query: String) -> [Substring] { query.split(separator: " ") }
 
-  private func assertMatches(_ subject: String, _ query: String, _ expected: Bool, line: UInt = #line) {
-    XCTAssertEqual(subject.matches(searchTerms: terms(query)), expected, "String.matches", line: line)
-    XCTAssertEqual(SearchTokens(subject).matches(terms(query)), expected, "SearchTokens parity", line: line)
-  }
-
-  func testEmptySearchTermsAlwaysMatch() {
-    assertMatches("anything", "", true)
-    assertMatches("", "", true)
-  }
-
-  func testSingleTermIsAPrefixMatch() {
-    assertMatches("github.com", "github", true)
-    assertMatches("github.com", "git", true)
-    assertMatches("github.com", "lab", false)
-  }
-
-  func testWwwIsDroppedFromTheSubject() {
-    assertMatches("www.github.com", "github", true)
-    assertMatches("www.github.com", "www", false)
-  }
-
-  func testAllButLastTermMustMatchExactly() {
-    assertMatches("google.com", "google com", true)
-    assertMatches("google.com", "google co", true)
-    assertMatches("google.com", "goo com", false)
-    assertMatches("github.com", "github issues", false)
-  }
-
-  func testSubjectSplitsOnDelimiters() {
-    assertMatches("docs.google.com", "docs", true)
-    assertMatches("github.com/user/repo", "repo", true)
-    assertMatches("https://example.com", "https", true)
-    assertMatches("pull-request", "request", true)
+  func testMatchesTable() {
+    let rows: [(rule: String, subject: String, query: String, matches: Bool)] = [
+      ("empty search terms always match", "anything", "", true),
+      ("empty search terms always match", "", "", true),
+      ("a single term is a prefix match", "github.com", "github", true),
+      ("a single term is a prefix match", "github.com", "git", true),
+      ("a single term is a prefix match", "github.com", "lab", false),
+      ("www is dropped from the subject", "www.github.com", "github", true),
+      ("www is dropped from the subject", "www.github.com", "www", false),
+      ("all but the last term must match exactly", "google.com", "google com", true),
+      ("all but the last term must match exactly", "google.com", "google co", true),
+      ("all but the last term must match exactly", "google.com", "goo com", false),
+      ("all but the last term must match exactly", "github.com", "github issues", false),
+      ("the subject splits on delimiters", "docs.google.com", "docs", true),
+      ("the subject splits on delimiters", "github.com/user/repo", "repo", true),
+      ("the subject splits on delimiters", "https://example.com", "https", true),
+      ("the subject splits on delimiters", "pull-request", "request", true),
+    ]
+    for row in rows {
+      let label = "\(row.rule): \"\(row.subject)\" ~ \"\(row.query)\""
+      XCTAssertEqual(row.subject.matches(searchTerms: terms(row.query)), row.matches, "String.matches, \(label)")
+      XCTAssertEqual(SearchTokens(row.subject).matches(terms(row.query)), row.matches, "SearchTokens parity, \(label)")
+    }
   }
 
   func testStripPrefixTrimsWhitespace() {

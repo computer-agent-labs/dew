@@ -33,6 +33,122 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.metric("boot.rss_mb", Double(snap.residentBytes) / 1_048_576, unit: "MB")
       }
 
+      // "High refresh rate" (Chromium patch 0027): a page's own frames (rAF) at the display's rate while plugged in and at
+      // 60 on battery with "When plugged in", switched on the open page without a reload. The power source is the
+      // measurement override (`HighRefreshRateWatch.setForcedOnBattery`): a test Mac can't be unplugged. Needs a display
+      // faster than 60 Hz (ProMotion, or a virtual 120 Hz one) and an engine with the patch; ENV otherwise.
+      s.test("frame rate: High refresh rate When plugged in: 120 plugged in, 60 on battery, live (patch 0027)", requires: web) { ctx in
+        guard DewEngineBootstrap.mainFrameRateIsLive else {
+          try ctx.envBlocked("engine without Chromium patch 0027 (no dew_main_frame_full_rate_v1): the rate is chosen at launch")
+        }
+        let watch = try ctx.unwrap(HighRefreshRateWatch.shared, "the High refresh rate watch")
+        let br = try await ctx.openBrowser(try ctx.fixture("/engine/basic.html", ["via": "hz"]))
+        ctx.onCleanup { br.handle.close(force: true); br.host.close() }
+        let hz = (br.window.screen ?? NSScreen.main)?.maximumFramesPerSecond ?? 60
+        guard hz >= 100 else { try ctx.envBlocked("the display runs at \(hz) Hz: 60 and full rate look the same") }
+        let saved = (watch.mode, watch.forcedOnBattery)
+        ctx.onCleanup { watch.setMode(saved.0); watch.setForcedOnBattery(saved.1) }
+        _ = try await ctx.js(br.handle, "(window.__hzMark = 'same document', true)")
+        @MainActor func rate() async throws -> Double {
+          await ctx.sleep(0.3)  // the change reaches the renderer, and its next frame
+          return try await ctx.js(br.handle, """
+            (async () => await new Promise(done => {
+              let frames = 0; const t0 = performance.now();
+              function frame(t) { frames++; if (t - t0 < 1500) requestAnimationFrame(frame); else done(frames * 1000 / (t - t0)); }
+              requestAnimationFrame(frame);
+            }))()
+            """, timeout: 10).double ?? 0
+        }
+        ctx.expect(watch.setMode(.pluggedIn), "the choice applies now")
+        ctx.expect(watch.setForcedOnBattery(false), "plugged in applies now")
+        let pluggedIn = try await rate()
+        watch.setForcedOnBattery(true)
+        let onBattery = try await rate()
+        watch.setForcedOnBattery(false)
+        let back = try await rate()
+        watch.setMode(.off)
+        let off = try await rate()
+        ctx.metric("hz.display", Double(hz), unit: "Hz")
+        ctx.metric("hz.raf_plugged_in", pluggedIn, unit: "fps")
+        ctx.metric("hz.raf_on_battery", onBattery, unit: "fps")
+        ctx.metric("hz.raf_plugged_in_again", back, unit: "fps")
+        ctx.metric("hz.raf_off", off, unit: "fps")
+        ctx.expect(pluggedIn > 90, "plugged in: rAF at the display's rate", "\(pluggedIn) fps")
+        ctx.expect(onBattery > 50 && onBattery < 70, "on battery: rAF at 60", "\(onBattery) fps")
+        ctx.expect(back > 90, "plugged in again: back to the display's rate", "\(back) fps")
+        ctx.expect(off > 50 && off < 70, "Off: rAF at 60", "\(off) fps")
+        let mark = try await ctx.js(br.handle, "window.__hzMark || ''").string
+        ctx.expectEqual(mark, "same document", "switched without a reload")
+        // On battery, the page goes to another site: a new renderer, which takes the rate of now (60) at its frame's
+        // attach, not the one the page was made with (extra_info, plugged in at launch).
+        watch.setMode(.pluggedIn)
+        watch.setForcedOnBattery(true)
+        var other = try ctx.unwrap(URLComponents(url: try ctx.fixture("/engine/basic.html", ["via": "hz-site"]), resolvingAgainstBaseURL: false),
+                                   "the fixture's address")
+        other.host = "localhost"  // a site of its own (the fixtures are on 127.0.0.1)
+        br.handle.load(try ctx.unwrap(other.url, "the other site's address"))
+        var host = ""
+        for _ in 0..<50 where host != "localhost" {
+          await ctx.sleep(0.2)
+          host = (try? await ctx.js(br.handle, "location.hostname").string) ?? ""
+        }
+        ctx.expectEqual(host, "localhost", "the other site loaded")
+        let otherSite = try await rate()
+        ctx.metric("hz.raf_other_site_on_battery", otherSite, unit: "fps")
+        ctx.expect(otherSite > 50 && otherSite < 70, "another site on battery: rAF at 60", "\(otherSite) fps")
+      }
+
+      // "High refresh rate" on any engine: the launch's choice (`EnginePreferences.launchFeatures`, from the power source
+      // of that moment; `--power-source` stands in for it here) is on the browser's command line. With patch 0027 the
+      // engine always adds the throttle and each renderer lifts it while pages are at full rate. Without it (the 156
+      // release engine) the throttle is there exactly when pages started at 60, and a change (the choice or the power
+      // source) waits for a restart: the rate stays as launched, nothing is sent and nothing breaks.
+      s.test("frame rate: High refresh rate is chosen at launch from the power source; without patch 0027 it holds until a restart", requires: web) { ctx in
+        let watch = try ctx.unwrap(HighRefreshRateWatch.shared, "the High refresh rate watch")
+        let features = (DewEngineBootstrap.chromiumSwitch("enable-features") ?? "").split(separator: ",").map(String.init)
+        let throttled = features.contains(EnginePreferences.throttleTo60HzFeature)
+        let live = DewEngineBootstrap.mainFrameRateIsLive
+        let started = watch.pagesAtFullRate
+        ctx.metric("hz.live", live ? 1 : 0, unit: "bool")
+        ctx.metric("hz.started_full_rate", started ? 1 : 0, unit: "bool")
+        ctx.metric("hz.launch_on_battery", watch.onBattery.map { $0 ? 1 : 0 } ?? -1, unit: "bool")
+        ctx.expectEqual(started, watch.mode.pagesAtFullRate(onBattery: watch.onBattery), "the launch follows the choice and the power source")
+        if live {
+          ctx.expect(throttled, "patch 0027: the throttle is always on (each renderer lifts it)", features.joined(separator: ","))
+          return
+        }
+        ctx.expectEqual(throttled, !started, "no patch 0027: the throttle is on exactly when pages start at 60")
+        let br = try await ctx.openBrowser(try ctx.fixture("/engine/basic.html", ["via": "hz-launch"]))
+        ctx.onCleanup { br.handle.close(force: true); br.host.close() }
+        @MainActor func rate() async throws -> Double {
+          await ctx.sleep(0.3)
+          return try await ctx.js(br.handle, """
+            (async () => await new Promise(done => {
+              let frames = 0; const t0 = performance.now();
+              function frame(t) { frames++; if (t - t0 < 1500) requestAnimationFrame(frame); else done(frames * 1000 / (t - t0)); }
+              requestAnimationFrame(frame);
+            }))()
+            """, timeout: 10).double ?? 0
+        }
+        let before = try await rate()
+        let saved = (watch.mode, watch.forcedOnBattery)
+        ctx.onCleanup { watch.setMode(saved.0); watch.setForcedOnBattery(saved.1) }
+        // The other rate, both ways a person can ask for it: the choice, then the power source.
+        ctx.expect(!watch.setMode(started ? .off : .on), "the choice waits for a restart")
+        watch.setMode(.pluggedIn)
+        ctx.expect(!watch.setForcedOnBattery(started), "When plugged in: the power source waits for a restart too")
+        ctx.expectEqual(watch.pagesAtFullRate, started, "the engine was told nothing")
+        let after = try await rate()
+        ctx.metric("hz.raf_launch", before, unit: "fps")
+        ctx.metric("hz.raf_after_change", after, unit: "fps")
+        let hz = (br.window.screen ?? NSScreen.main)?.maximumFramesPerSecond ?? 60
+        ctx.metric("hz.display", Double(hz), unit: "Hz")
+        if hz >= 100 {
+          ctx.expect(started ? before > 90 : (before > 50 && before < 70), "rAF as launched", "\(before) fps")
+          ctx.expect(started ? after > 90 : (after > 50 && after < 70), "rAF still as launched after the change", "\(after) fps")
+        }
+      }
+
       s.test("input: 12 consecutive real clicks all reach the page (hit-test diagnostics)", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/focus/editable.html"))
         let targets = ["#button", "#plain", "#checkbox", "#button", "#plain", "#text", "#button", "#plain", "#ce", "#button", "#plain", "#textarea"]
@@ -1302,6 +1418,47 @@ final class EngineSuites: E2ESuiteProvider {
         }
       }
 
+      // Scripts sharing a prelude (`UserScript.Prelude`), the way dew-passwords and dew-autofill share the field
+      // detector: the renderer evaluates it once per document, on its own, right before the first of them, and one
+      // script's error (a throw, a syntax error) stops neither the prelude nor the scripts after it. Probes count the
+      // prelude's runs on each Document object and note the order things ran in.
+      s.test("user scripts: a prelude shared by scripts runs once per document, before them; a failing script stops neither",
+             requires: web) { ctx in
+        let f = ctx.fixtures!
+        let prelude = UserScript.Prelude(name: "e2e-prelude", source: """
+          (function () { var d = document; d.__dewPrelude = (d.__dewPrelude || 0) + 1; d.__dewOrder = (d.__dewOrder || '') + 'p'; })();
+          """)
+        let throwing = UserScript(name: "e2e-prelude-throws", source: "document.__dewOrder += 'a'; throw new Error('e2e: a script failing');",
+                                  injectionTime: .documentStart, allFrames: true, prelude: prelude)
+        let broken = UserScript(name: "e2e-prelude-syntax", source: "document.__dewOrder += 'x'; (",
+                                injectionTime: .documentStart, allFrames: true, prelude: prelude)
+        let after = UserScript(name: "e2e-prelude-after", source: "document.__dewOrder += 'b' + (document.__dewPrelude || 0);",
+                               injectionTime: .documentStart, allFrames: true, prelude: prelude)
+        ctx.engine.setUserScripts(PageScripts.all + [throwing, broken, after, PasswordsPageScript.userScript, AutofillPageScript.userScript])
+        ctx.onCleanup {
+          let app = (NSApp.delegate as? AppDelegate)?.appState
+          if let passwords = app?.passwords { passwords.onUserScriptsChanged() } else { ctx.engine.setUserScripts(PageScripts.all) }
+        }
+        let br = try await ctx.openBrowser(nil)
+        let url = f.url("/cacheable/engine/same-site-frame.html")
+        br.handle.load(url)
+        try await ctx.waitForLoad(br, url: url)
+        let frame = "document.getElementById('login')"
+        try await ctx.waitForJS(br.handle, "(() => { const d = \(frame).contentDocument;"
+          + " return !!d && d.URL.endsWith('/frame-login.html') && d.readyState === 'complete'; })()", timeout: 10)
+        let state = """
+          (() => { const w = \(frame).contentWindow, d = w.document;
+            return [document.__dewPrelude || 0, document.__dewOrder || '-', d.__dewPrelude || 0, d.__dewOrder || '-',
+              typeof window.__dewFields, typeof window.__dewPasswords, typeof window.__dewAutofill,
+              typeof w.__dewFields, typeof w.__dewPasswords, typeof w.__dewAutofill].join(' '); })()
+          """
+        // p: the prelude, once; a: the throwing script; the syntax error runs nothing; b1: the script after them saw
+        // one prelude run. Then the login and the address / card scripts, both on their one shared detector.
+        ctx.expectEqual(try await ctx.js(br.handle, state).string ?? "?",
+                        "1 pab1 1 pab1 object object object object object object",
+                        "prelude runs and order (page, frame), then the detector and both hooks (page, frame)")
+      }
+
       s.test("extensions: probe installed, content script + messaging; extension tab maps to our browser", requires: web) { ctx in
         let ext = try? await ctx.probeExtension()   // management API optional here: --load-extension loads the probe
         let br = try await ctx.openBrowser(try ctx.fixture("/extension/page.html"))
@@ -1653,7 +1810,10 @@ final class EngineSuites: E2ESuiteProvider {
       // MARK: Crash recovery & lifecycle
       s.test("crash: renderer crash → isCrashed/renderProcessTerminated → recovers on load", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
-        br.handle.load(URL(string: "chrome://crash")!)
+        // DevTools' Page.crash: chrome://crash fails like any Chromium page (`DewBlockedPages.h`). Not awaited: the
+        // renderer never answers.
+        let handle = br.handle
+        Task { @MainActor in _ = await DewEngineBootstrap.devTools(handle, method: "Page.crash", params: nil) }
         let crashStart = Date().addingTimeInterval(-1)
         defer {
           // The renderer crash is intended: acknowledge renderer reports of this window (written up to ~20 s later)
@@ -1661,7 +1821,8 @@ final class EngineSuites: E2ESuiteProvider {
           ctx.runner.acknowledgeRendererCrashes(from: crashStart, to: Date().addingTimeInterval(25))
         }
         let crashed = await ctx.poll(timeout: 8) { br.state.isCrashed || !br.probe.renderTerminations.isEmpty }
-        if !crashed { try ctx.skip("chrome://crash not honoured by this engine build") }
+        ctx.expect(crashed, "the renderer crashed")
+        guard crashed else { return }
         _ = await ctx.poll(timeout: 2) { br.state.isCrashed && !br.probe.renderTerminations.isEmpty }   // two callbacks, one after the other
         ctx.expect(br.state.isCrashed, "state.isCrashed")
         ctx.expect(!br.probe.renderTerminations.isEmpty, "renderProcessTerminated delivered", "\(br.probe.renderTerminations)")

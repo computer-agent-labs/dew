@@ -80,6 +80,12 @@ NS_SWIFT_UI_ACTOR
 /// Create a Chrome toolbar (location bar only) in every ghost window so native extension action
 /// popups can anchor. Default NO (no toolbar: native popups are disabled).
 @property(nonatomic) BOOL chromeToolbar;
+/// "High refresh rate" switches live (Chromium patch 0027): on an engine that exports `dew_main_frame_full_rate_v1`,
+/// every renderer starts with `ThrottleMainFrameTo60Hz` (the engine adds it) and `mainFrameFullRate` lifts it for the
+/// renderer (`-setMainFrameFullRate:` later). Without the export it does nothing: `extraSwitches` decide, at launch.
+@property(nonatomic) BOOL liveMainFrameRate;
+/// Pages draw at the display's rate from the start (with `liveMainFrameRate` on an engine with patch 0027).
+@property(nonatomic) BOOL mainFrameFullRate;
 @end
 
 NS_SWIFT_UI_ACTOR
@@ -89,6 +95,13 @@ NS_SWIFT_UI_ACTOR
 /// Returns nil on failure; `*exitCode` receives CefGetExitCode() (e.g. another instance owns the profile).
 + (nullable DewEngineCore*)startWithSettings:(DewEngineSettings*)settings exitCode:(int*)exitCode;
 + (nullable DewEngineCore*)sharedIfStarted;
+/// "High refresh rate" (Chromium patch 0027, `DewEngineSettings.liveMainFrameRate`): pages' main frames at the display's
+/// rate (YES) or held to 60 Hz (NO) in every renderer, open pages included, from their next frame; renderers started
+/// later start that way. NO when the switch isn't live (no `liveMainFrameRate`, or an engine without the export): the
+/// rate chosen at launch holds until a restart.
+- (BOOL)setMainFrameFullRate:(BOOL)fullRate;
+/// The switch above is live (it was asked for, and the engine has patch 0027).
+@property(nonatomic, readonly) BOOL mainFrameRateIsLive;
 /// Times a ghost window became key outside -[DewBrowser activate] (must stay 0).
 + (NSInteger)unintendedGhostKeyCount;
 /// YES for the engine's hidden ghost windows (never meant to be key or visible).
@@ -113,6 +126,12 @@ NS_SWIFT_UI_ACTOR
 + (NSString*)logFileForTesting:(NSString*)path offTheRecord:(BOOL)offTheRecord fullPath:(BOOL)fullPath;
 /// This build's log keeps whole page addresses (a development build).
 + (BOOL)logKeepsFullAddresses;
+/// The Chromium version of the CEF framework this app loads (`cef_version_info`, read from the framework itself, not
+/// from the headers Dew was compiled against): its major (156) and the whole of it ("156.0.8078.80"). Known before the
+/// engine starts: asking loads the framework early (main thread), which starting would do anyway. 0 and "" when the
+/// framework can't be loaded. For the newer-engine data guard (`EngineDataMarker`).
+@property(class, nonatomic, readonly) NSInteger chromiumMajorVersion;
+@property(class, nonatomic, readonly, copy) NSString* chromiumVersion;
 
 - (instancetype)init NS_UNAVAILABLE;
 
@@ -134,11 +153,14 @@ NS_SWIFT_UI_ACTOR
 /// The second half: `name`'s profiles are the shared and isolated ones from now on.
 - (void)openAccountProfile:(NSString*)name;
 
+/// `afterCommit`: the Chromium browser is made in the turn after the first commit with the returned browser's view in a
+/// window (at the latest 0.25 s after the ask), not at once; its view, background and `loadURL:` work at once (a load waits).
 - (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
                        profileKind:(DewProfileKind)kind
                          profileID:(nullable NSString*)profileID
                    backgroundColor:(NSColor*)backgroundColor
-                            hidden:(BOOL)hidden;
+                            hidden:(BOOL)hidden
+                       afterCommit:(BOOL)afterCommit;
 
 - (void)setUserScripts:(NSArray<DewUserScript*>*)scripts;
 
@@ -336,11 +358,17 @@ NS_SWIFT_UI_ACTOR
                                  exempt:(BOOL)exempt;
 /// Tests: a switch on the browser process's Chromium command line; nil if absent, "" if it has no value.
 + (nullable NSString*)chromiumSwitchValue:(NSString*)name;
+/// Tests: CEF's own --disable-features before Dew merged its list in ("" if CEF set none).
++ (NSString*)cefOwnDisabledFeatures;
 /// Message pump statistics (cumulative): turn durations, what woke each turn, the wait after a turn that used its whole
 /// slice, main-thread time between Core Animation commit points. Read by the perf suites; the first read installs the
 /// commit-point observer. Each histogram's `recentMaxMs` covers the time since the previous read (every read resets it),
 /// so it expects a single reader.
 - (NSDictionary<NSString*, id>*)pumpStats;
+/// Launch marks (DEW_LAUNCH_MARKS=1): pump turns since the process started (`pumpMs`, `pumpTurns`, `pumpMaxMs`) and the
+/// request contexts made (`contexts`, `contextsMs`, main-thread time of the CreateContext calls). Off, the ms and contexts
+/// stay 0. Main thread (the pump totals are main-thread state); resets nothing.
++ (NSDictionary<NSString*, id>*)launchStats;
 /// Freeze heartbeat: `longTurns` (pump turns that ran 2 s or more), `longestTurnMs`, `longPipeWrites` (browser-pipe writes
 /// that took 2 s or more), `reports` (freeze reports written to dew-engine.log), `lastReport` {number, turn, pipeWrite,
 /// at, log} once there is one, `watchdogTicks`. Any thread; resets nothing.

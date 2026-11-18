@@ -212,7 +212,7 @@ private struct ShelfCardView: View {
       .buttonStyle(.dewPlain)
       .disabled(isUnsorted)
       .accessibilityLabel(isUnsorted ? "Unsorted" : "Change icon")
-      .popover(isPresented: $pickingIcon, arrowEdge: .bottom) {
+      .dewPopover(isPresented: $pickingIcon, arrowEdge: .bottom) {
         FolderIconPicker(selected: shelf?.icon) { icon in
           env.context.shelfLibrary?.setShelfIcon(shelfID, to: icon ?? ShelfItem.defaultShelfIcon)
           pickingIcon = false

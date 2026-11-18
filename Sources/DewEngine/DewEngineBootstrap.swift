@@ -21,6 +21,10 @@ public struct EngineOptions: Sendable {
   public var extraSwitches: [String: String?]
   /// Run helper processes in Chromium's seatbelt sandbox.
   public var sandboxed: Bool
+  /// "High refresh rate" switches without a restart where the engine can (Chromium patch 0027; `DewEngineSettings`):
+  /// pages start at the display's rate when `mainFrameFullRate`, and `DewEngineBootstrap.setMainFrameFullRate` changes it.
+  public var liveMainFrameRate = false
+  public var mainFrameFullRate = false
   public init(userDataDirectory: URL, accountProfile: String? = nil, useMockKeychain: Bool = false, inProcessGPU: Bool = false, remoteDebuggingPort: Int? = nil,
               unpackedExtensions: [URL] = [], extraSwitches: [String: String?] = [:], sandboxed: Bool = true) {
     self.userDataDirectory = userDataDirectory
@@ -39,6 +43,15 @@ public enum DewEngineBootstrap {
   @MainActor public private(set) static var lastStartFailure: String?
   /// CefGetExitCode() of a failed start (e.g. another instance already owns the profile directory).
   @MainActor public private(set) static var lastExitCode: Int32 = 0
+  /// CefInitialize succeeded in the last `start`: Chromium has opened (and may have upgraded) the data in
+  /// `userDataDirectory`, even when the start then failed its self-check and returned nil.
+  @MainActor public private(set) static var engineInitialized = false
+
+  /// The Chromium major version of the framework this app loads (156), read from the framework before the engine
+  /// starts; 0 when it can't be loaded.
+  @MainActor public static var chromiumMajorVersion: Int { DewEngineCore.chromiumMajorVersion }
+  /// The framework's whole Chromium version ("156.0.8078.80"), "" when it can't be loaded.
+  @MainActor public static var chromiumVersion: String { DewEngineCore.chromiumVersion }
 
   /// Initializes Chromium. Call from `main` after `DewApplication.shared` exists and before `NSApp.run()`.
   /// Returns nil if the engine could not start (the app should fall back / exit).
@@ -52,12 +65,15 @@ public enum DewEngineBootstrap {
     settings.unpackedExtensions = options.unpackedExtensions
     settings.extraSwitches = options.extraSwitches.mapValues { $0 ?? "" }
     settings.sandboxed = options.sandboxed
+    settings.liveMainFrameRate = options.liveMainFrameRate
+    settings.mainFrameFullRate = options.mainFrameFullRate
     var exitCode: Int32 = 0
     guard let core = DewEngineCore.start(with: settings, exitCode: &exitCode) else {
       lastExitCode = exitCode
       lastStartFailure = "CefInitialize failed (exit code \(exitCode))"
       return nil
     }
+    engineInitialized = true
     let failures = core.selfCheckFailures
     if !failures.isEmpty {
       // Loud failure: the ghost-window embedding depends on private Chromium classes.
@@ -186,6 +202,22 @@ public enum DewEngineBootstrap {
   /// Tests: a switch on the browser process's Chromium command line (nil: absent, "": no value).
   @MainActor public static func chromiumSwitch(_ name: String) -> String? { DewEngineCore.chromiumSwitchValue(name) }
 
+  /// "High refresh rate" (Chromium patch 0027): pages' own frames at the display's rate, or at 60 Hz, from their next
+  /// frame. False when it can't switch live (an engine without the patch, or not started with `liveMainFrameRate`).
+  @MainActor @discardableResult
+  public static func setMainFrameFullRate(_ fullRate: Bool) -> Bool {
+    DewEngineCore.sharedIfStarted()?.setMainFrameFullRate(fullRate) ?? false
+  }
+
+  /// Whether "High refresh rate" switches live in this engine (`setMainFrameFullRate`).
+  @MainActor public static var mainFrameRateIsLive: Bool { DewEngineCore.sharedIfStarted()?.mainFrameRateIsLive ?? false }
+
+  /// Launch marks (DEW_LAUNCH_MARKS=1): pump turns since the process started and the request contexts made (`+[DewEngineCore launchStats]`).
+  @MainActor public static func launchStats() -> [String: Any] { DewEngineCore.launchStats() }
+
+  /// Tests: CEF's own --disable-features as CEF wrote it, before Dew merged its list in.
+  @MainActor public static var cefOwnDisabledFeatures: String { DewEngineCore.cefOwnDisabledFeatures() }
+
   /// Message pump statistics (cumulative; see `-[DewEngineCore pumpStats]`) for perf runs. `recentMaxMs` covers the time since
   /// the previous read, so one reader at a time.
   @MainActor public static func pumpStats(_ engine: any BrowserEngine) -> [String: Any] {
@@ -259,6 +291,13 @@ public enum DewEngineBootstrap {
       if !devtools, b.url?.scheme == "file" { b.showDevTools(); devtools = true }
     }
     return out
+  }
+
+  /// Tests: the engine's pages still open (not its own internal ones, not closed): a close leaves none behind. Nil when
+  /// the engine isn't CEF.
+  @MainActor public static func openPageCount(_ engine: any BrowserEngine) -> Int? {
+    guard let e = engine.underlying as? CEFBrowserEngine else { return nil }
+    return e.core.allBrowsers().filter { !$0.isInternal && !$0.isClosed }.count
   }
 
   /// Test helper: runs `script` with a user gesture in the first page whose host is `host`; returns its result.

@@ -9,6 +9,7 @@ struct AccountPreferencesView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let env: CommandEnvironment
+  @Environment(\.settingsSheets) private var sheets
 
   var body: some View {
     if let backend = env.backend {
@@ -104,6 +105,11 @@ struct AccountPreferencesView: View {
 
   private func confirmLogOut(_ account: DewAccount) {
     let modals = env.modals
+    // Over Settings: Settings stays, on Account, signed out or not (it closed, and Cancel opened it again).
+    if let sheets {
+      sheets.ask("logOut", AlertCatalogue.logOut(activeDownloads: env.context.activeDownloadCount, logOut: { account.logOut() }, cancel: {}))
+      return
+    }
     modals.present(.sensitiveOperation(AlertCatalogue.logOut(activeDownloads: env.context.activeDownloadCount, logOut: {
       account.logOut()
       modals.dismiss()
@@ -116,7 +122,10 @@ struct AccountPreferencesView: View {
   private func signedOut(_ account: DewAccount) -> some View {
     SettingsGroup(footer: account.signedOutReason) {
       SettingsRow("Sign in to Dew", subtitle: "Sync your workspaces and pages across your Macs, and use Dew Agent. Your pages on this Mac stay as they are.") {
-        SettingsButton("Sign in", prominent: true, id: "account.signIn") { env.modals.present(.signIn) }
+        // Over Settings, which stays on Account (2026-11-18); without the sheet layer, the card replaces it.
+        SettingsButton("Sign in", prominent: true, id: "account.signIn") {
+          if let sheets { sheets.signIn() } else { env.modals.present(.signIn) }
+        }
           .e2eFrame("account.signIn")
       }
     }
@@ -255,6 +264,7 @@ public struct AccountInfoRow: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — the hover look
     .onHover { hovered = $0 }
     .dewPointerStyle(.link)
     .dewToolTip("Copy")

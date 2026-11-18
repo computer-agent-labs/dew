@@ -30,6 +30,7 @@ struct WebsitePreferencesView: View {
   /// brings the settings back).
   let navigate: (PreferencesCategory) -> Void
   @State private var revision = 0
+  @Environment(\.settingsSheets) private var sheets
 
   private var defaultsProvider: (any ExtensionDefaultsProviding)? { env.extensions as? any ExtensionDefaultsProviding }
 
@@ -71,8 +72,12 @@ struct WebsitePreferencesView: View {
                        isOn: Binding(get: { _ = revision; return ctx.boolPreference(.allowThirdPartyCookies) }, set: { value in
                          ctx.setBoolPreference(.allowThirdPartyCookies, value)
                          revision += 1
-                         env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .websiteSettings(.settings)),
-                                                        large: false))
+                         if let sheets {
+                           sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
+                         } else {
+                           env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .websiteSettings(.settings)),
+                                                          large: false))
+                         }
                        }))
           .uiAnchor("settings.third-party-cookies")
       }
@@ -115,6 +120,7 @@ public struct SitePreferencesView: View {
   @State private var resetHovered = false
   @State private var clearedWebsiteData = false
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.dewPopoverClose) private var closePopover
 
   /// A page's Chromium profile as the Settings profile `clearWebsiteData` takes: `.some(nil)` for Personal's (shared),
   /// nil for none it can clear.
@@ -148,6 +154,10 @@ public struct SitePreferencesView: View {
           .disabled(!editor.canReset)
       }
       .frame(maxWidth: .infinity)
+
+      if !editor.isPrivate, let host = editor.host, let suggestions = env?.suggestions {
+        SiteSuggestionCard(suggestions: suggestions, site: SiteMatching.site(of: host)) { dismiss() }
+      }
 
       sectionTitle("Preferences")
       VStack(spacing: 10) {
@@ -260,7 +270,8 @@ public struct SitePreferencesView: View {
         }
         Spacer(minLength: 0)
         Button {
-          dismiss()
+          // In Dew's own popover `dismiss` is the presenting view's (`dewPopoverClose`).
+          if let closePopover { closePopover() } else { dismiss() }
           env?.context.startHidePick(tabID)
         } label: {
           Text("Hide something…").font(.callout).padding(.horizontal, 3)
@@ -448,5 +459,92 @@ public struct SitePreferencesModalView: View {
       .background(CommandTheme(palette).background)
       .smoothCornerRadius(SettingsMetrics.sheetRadius)
       .panelOverlay(showOverlay: true, cornerRadius: SettingsMetrics.sheetRadius)
+  }
+}
+
+/// The site menu's suggestion (`Suggestions`): the one Dew offers for this site, on top, with
+/// its button, Not now and Never suggest this. Nothing when there's none.
+struct SiteSuggestionCard: View {
+  let suggestions: Suggestions
+  let site: String
+  /// Closes the menu once it's taken.
+  let close: () -> Void
+  @Environment(Palette.self) private var palette: Palette?
+  /// Worked out as the menu opens (an empty view never appears, so `onAppear` can't be where it's found).
+  @State private var suggestion: Suggestion?
+
+  init(suggestions: Suggestions, site: String, close: @escaping () -> Void) {
+    self.suggestions = suggestions
+    self.site = site
+    self.close = close
+    _suggestion = State(initialValue: suggestions.offer(at: .site(site)))
+  }
+
+  private func takeButton(_ suggestion: Suggestion) -> some View {
+    Button(suggestion.actionTitle) {
+      suggestions.take(suggestion)
+      close()
+    }
+    .buttonStyle(.simple(CommandTheme(palette).accent, slim: true))
+    .accessibilityIdentifier("sitePreferences.suggestion.take")
+    .e2eFrame("sitePreferences.suggestion.take")
+  }
+
+  private func notNowButton(_ suggestion: Suggestion) -> some View {
+    Button("Not now") {
+      suggestions.dismiss(suggestion)
+      self.suggestion = nil
+    }
+    .buttonStyle(.simple(.secondary, slim: true))
+    .accessibilityIdentifier("sitePreferences.suggestion.notNow")
+    .e2eFrame("sitePreferences.suggestion.notNow")
+  }
+
+  var body: some View {
+    Group {
+      if let suggestion {
+        VStack(alignment: .leading, spacing: 8) {
+          HStack(alignment: .top, spacing: 8) {
+            Image(systemName: suggestion.icon).foregroundColor(CommandTheme(palette).accent).frame(width: 16)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(verbatim: suggestion.title).font(SettingsMetrics.titleFont).fixedSize(horizontal: false, vertical: true)
+              if let detail = suggestion.detail {
+                Text(verbatim: detail).font(SettingsMetrics.subtitleFont).foregroundColor(SettingsMetrics.secondaryText)
+                  .fixedSize(horizontal: false, vertical: true)
+              }
+            }
+            Spacer(minLength: 0)
+          }
+          // Its action and Not now on one row when they fit the menu's 350 pt, else one above the other (a long
+          // workspace name in "Always open in …"), Never suggest this under them.
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+              takeButton(suggestion).fixedSize()
+              notNowButton(suggestion).fixedSize()
+              Spacer(minLength: 0)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+              takeButton(suggestion).lineLimit(1).truncationMode(.middle)
+              notNowButton(suggestion).fixedSize()
+            }
+          }
+          .padding(.leading, 24)
+          Button("Never suggest this") {
+            suggestions.never(suggestion)
+            self.suggestion = nil
+          }
+          .buttonStyle(.link)
+          .font(.caption)
+          .padding(.leading, 24)
+          .accessibilityIdentifier("sitePreferences.suggestion.never")
+          .e2eFrame("sitePreferences.suggestion.never")
+        }
+        .padding(10)
+        .background(Color.primary.opacity(0.05))
+        .smoothCornerRadius(8)
+        .e2eFrame("sitePreferences.suggestion")
+        .onAppear { suggestions.shownInSiteMenu(suggestion) }
+      }
+    }
   }
 }

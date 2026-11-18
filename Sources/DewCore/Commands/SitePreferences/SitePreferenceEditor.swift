@@ -159,7 +159,7 @@ public enum SiteUserAgent {
   public static let titles = ["Safari", "Edge", "Chrome", "Mobile"]
 
   /// Chrome / Edge presets' major version when the engine doesn't say (the mock engine).
-  public static let fallbackChromeMajorVersion = 156
+  public static let fallbackChromeMajorVersion = 158
 
   /// The Chromium major version in the engine's `versionDescription` ("Chromium 156.0.8078.80 (CEF 156.0.15)" → 156).
   public static func chromeMajorVersion(in engineVersion: String) -> Int? {
@@ -377,6 +377,13 @@ public final class SitePreferenceEditor {
   public func setAdBlock(_ on: Bool) { mutate(setting: [.ads]) { $0.adBlockSetting = on ? .on : .off } }
   public func setPopOut(_ on: Bool) { mutate { $0.popOutSetting = on ? .on : .off } }
   public func setZoomPercent(_ percent: Int) { mutate { $0.zoomFactor = Double(percent) / 100 } }
+  /// The site's own zoom, nil for none (the default row's then): what a suggestion's Undo puts back.
+  public var zoomFactorSetting: Double? {
+    _ = revision
+    guard let host = PagePreference.normalizedHost(host), PagePreference.normalizedHost(preference.host) == host else { return nil }
+    return preference.zoomFactor
+  }
+  public func setZoomFactor(_ factor: Double?) { mutate { $0.zoomFactor = factor } }
   public func setUserAgent(_ title: String?) { mutate { $0.userAgent = title } }
   public func setOpenIn(_ value: PagePreference.OpenInWorkspace) { mutate { $0.openInWorkspace = value } }
 

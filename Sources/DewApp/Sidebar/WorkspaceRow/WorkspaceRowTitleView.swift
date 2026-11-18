@@ -76,12 +76,13 @@ struct WorkspaceRowTitleView: View {
     .frame(height: Metrics.tabPillHeight)
     // One hover for the whole title (two hovers, name and icon, didn't look polished).
     .background(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).fill(titleFill))
+    // Pointer action: none — the hover look
     .onHover { titleHovered = $0 }
     // A row, as the column's title is: its pinned extensions' tooltips go out past the whole title.
     .dewToolTipLane()
     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: WorkspaceRowSpace.space) }) { titleFrame = $0; report() }
-    .popover(isPresented: Binding(get: { editing != nil && sidebarShown }, set: { shown in
+    .dewPopover(isPresented: Binding(get: { editing != nil && sidebarShown }, set: { shown in
       guard !shown, editing != nil else { return }
       workspaceRowLog.info("settings popover closed by AppKit")
       closedAt = Date()
@@ -143,6 +144,7 @@ struct WorkspaceRowTitleView: View {
     }
     .buttonStyle(.dewPlain)
     .dewPointerStyle(.link)
+    // Pointer action: workspace-menu
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: WorkspaceRowSpace.space) }) { switcherFrame = $0; report() }
     .layoutPriority(1)
@@ -195,6 +197,7 @@ struct WorkspaceRowTitleView: View {
     .padding(.vertical, Metrics.tabPadding)
     // It toggles the settings: a click on it that cancels a new workspace goes through.
     .background(NewWorkspaceClickCancel.SettingsToggleArea())
+    // Pointer action: none — the hover look
     .onHover { settingsHovered = $0 }
     // Gone from under the pointer (the settings closed with the title unhovered): no exit comes.
     .onDisappear { settingsHovered = false }
@@ -267,6 +270,9 @@ private final class WorkspaceTitleBubbleView: NSView {
     let circle = Group {
       if let glassOpacity {
         FrameGlass(fill: fill, shape: Circle(), fillOpacity: glassOpacity)
+          #if DEW_MAX_GLASS
+          .environment(\.maxGlassOverDesktop, true)   // on the frame: clear over wallpaper glass (MaxGlassWallpaper)
+          #endif
       } else {
         Circle().fill(fill)
       }
@@ -290,13 +296,13 @@ private final class WorkspaceTitleBubbleView: NSView {
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.fromValue = oldOpacity
       fade.toValue = opacity
-      fade.duration = 0.09
+      fade.duration = Motion.duration(0.09)
       layer.add(fade, forKey: "bubble.opacity")
       if !reduceMotion {
         let zoom = CABasicAnimation(keyPath: "transform.scale")
         zoom.fromValue = oldScale
         zoom.toValue = scale
-        zoom.duration = 0.09
+        zoom.duration = Motion.duration(0.09)
         zoom.timingFunction = CAMediaTimingFunction(name: .easeOut)
         layer.add(zoom, forKey: "bubble.scale")
       }

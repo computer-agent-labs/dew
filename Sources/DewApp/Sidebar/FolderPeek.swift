@@ -81,6 +81,7 @@ enum FolderPeek {
 
   /// The pointer moved onto or off a folder or divider row (`TabListController.reconcileHover`), or onto or off a
   /// folder row's ✓.
+  // Pointer action: folder-peek
   static func hoverChanged(_ app: AppState) {
     let sidebar = app.sidebar
     sidebar.peekTask?.cancel()
@@ -146,6 +147,7 @@ enum FolderPeek {
   }
 
   /// Shows the page: it opens under the folder, which stays closed.
+  // Pointer action: folder-peek
   static func open(_ page: BrowserTab, app: AppState) {
     close(app)
     app.actions.goToTab(page)
@@ -196,6 +198,7 @@ struct FolderPeekView: View {
       list
     }
     .frame(width: Self.width)
+    // Pointer action: folder-peek
     .onHover { FolderPeek.pointerInPeek($0, app: app) }
     // On the next turn: the bubble's window takes the keyboard as it's shown.
     .onAppear { DispatchQueue.main.async { fieldFocused = true } }
@@ -316,6 +319,7 @@ struct FolderPeekView: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — highlights the row
     .onHover { hoveredID = $0 ? page.id : (hoveredID == page.id ? nil : hoveredID) }
     .id(page.id)
     .accessibilityIdentifier("folderPeek.page.\(page.id.uuidString)")
@@ -415,11 +419,11 @@ struct FolderPeekAnchor: NSViewRepresentable {
       place()
       let animates = app.preferences.enableAnimations
       window.alphaValue = animates ? 0 : 1
-      parent.addChildWindow(window, ordered: .above)
+      parent.addChildPanel(window, ordered: .above)
       window.makeKey()
       if animates {
         NSAnimationContext.runAnimationGroup { context in
-          context.duration = 0.12
+          context.duration = Motion.duration(0.12)
           window.animator().alphaValue = 1
         }
       }
@@ -474,11 +478,11 @@ struct FolderPeekAnchor: NSViewRepresentable {
         return
       }
       NSAnimationContext.runAnimationGroup { context in
-        context.duration = 0.1
+        context.duration = Motion.duration(0.1)
         window.animator().alphaValue = 0
       }
       Task { @MainActor in
-        try? await Task.sleep(for: .milliseconds(120))
+        try? await Task.sleep(for: .seconds(Motion.duration(0.1) + 0.02))
         window.orderOut(nil)
       }
     }
@@ -541,6 +545,7 @@ struct FolderPeekBubble: View {
           GlassPanelShadow(shape: shape)
           if palette.glassFrame {
             FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
+              .maxGlassRim(shape)
             // The emboss on the bubble's body, the tip left out.
             Color.clear.embossed(cornerRadius: radius).padding(Edge.Set(side), tipRoom)
           } else {

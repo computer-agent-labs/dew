@@ -71,11 +71,17 @@ public struct BrowserConfig: Sendable {
   public var backgroundColor: RGBA
   /// Create the underlying browser hidden (background tab restore).
   public var startsHidden: Bool
-  public init(initialURL: URL?, profile: ProfileKind = .shared, backgroundColor: RGBA = RGBA(r: 1, g: 1, b: 1), startsHidden: Bool = false) {
+  /// Make the engine's browser in the turn after the first commit that shows its view (at the latest 0.25 s after the ask), not
+  /// at once: the handle (its view, the background colour, `load`) is there at once, the page from then. For a page whose
+  /// first frame should not wait on making a browser (Peek: its card opens a turn sooner).
+  public var createsAfterCommit: Bool
+  public init(initialURL: URL?, profile: ProfileKind = .shared, backgroundColor: RGBA = RGBA(r: 1, g: 1, b: 1), startsHidden: Bool = false,
+              createsAfterCommit: Bool = false) {
     self.initialURL = initialURL
     self.profile = profile
     self.backgroundColor = backgroundColor
     self.startsHidden = startsHidden
+    self.createsAfterCommit = createsAfterCommit
   }
 }
 
@@ -1016,8 +1022,32 @@ public struct UserScript: Sendable, Hashable {
   public var allFrames: Bool
   /// Chrome-style match patterns ("<all_urls>", "https://*.google.com/*"); empty = all http(s) pages.
   public var matches: [String]
-  public init(name: String, source: String, injectionTime: InjectionTime = .documentEnd, allFrames: Bool = false, matches: [String] = []) {
+  /// Code this script needs before its own, shared by `name` with other scripts that need it (the field detector
+  /// under the login and the address / card scripts). `source` is then the script's own code alone; `fullSource` is
+  /// both, as one script.
+  public var prelude: Prelude?
+  public init(name: String, source: String, injectionTime: InjectionTime = .documentEnd, allFrames: Bool = false, matches: [String] = [],
+              prelude: Prelude? = nil) {
     self.name = name; self.source = source; self.injectionTime = injectionTime; self.allFrames = allFrames; self.matches = matches
+    self.prelude = prelude
+  }
+
+  /// The prelude, then the script: what a frame runs for this script when no other script brought the prelude.
+  public var fullSource: String { prelude.map { $0.source + ";\n" + source } ?? source }
+
+  /// A prelude shared by several scripts. The CEF engine sends its source once per script list and, in each frame
+  /// (main world), evaluates it once, on its own, right before the first document-start script that names it, applies
+  /// to the frame and isn't skipped (`DEW_ENGINE_SKIP_SCRIPTS`): a frame running two such scripts parses it once, not
+  /// twice, and one script's error (a syntax error included) stops neither the prelude nor the other script. With no
+  /// such script in a frame it isn't evaluated there. A document-end script brings its prelude into its own
+  /// DOMContentLoaded run unless an earlier script brought it already; there the two share one evaluation, so the
+  /// error rule above covers document-start scripts only (no Dew script that names a prelude runs at document end).
+  /// Scripts naming one prelude give the same source (a different one is logged, and the first sent is kept),
+  /// and a prelude stays harmless when run twice (another engine may run `fullSource` per script).
+  public struct Prelude: Sendable, Hashable {
+    public var name: String
+    public var source: String
+    public init(name: String, source: String) { self.name = name; self.source = source }
   }
 }
 
@@ -1057,7 +1087,7 @@ public enum BrowserColorScheme: Sendable {
   /// Pages give Chromium's Annotated Page Content (`BrowserHandle.pageContent`); without it `dew snapshot` can't see into
   /// another site's frames.
   var canReadPageContent: Bool { get }
-  /// e.g. "Chromium 156.0.8078.80 (CEF 156.0.15+gcf671c0+chromium-156.0.8078.80)".
+  /// e.g. "Chromium 158.0.8127.18 (CEF 158.0.3+g8c29be2+chromium-158.0.8127.18)".
   var versionDescription: String { get }
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle
   /// Scripts injected into every browser created after the call (and into new documents of existing ones).

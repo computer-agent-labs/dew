@@ -52,9 +52,9 @@ extension View {
       content.scaleEffect(scale)
     } keyframes: { _ in
       KeyframeTrack {
-        CubicKeyframe(1.22, duration: 0.11)
-        CubicKeyframe(0.94, duration: 0.11)
-        CubicKeyframe(1.0, duration: 0.10)
+        CubicKeyframe(1.22, duration: Motion.duration(0.11))
+        CubicKeyframe(0.94, duration: Motion.duration(0.11))
+        CubicKeyframe(1.0, duration: Motion.duration(0.10))
       }
     }
     .id(item)
@@ -71,8 +71,8 @@ extension View {
         }
       } keyframes: { _ in
         KeyframeTrack {
-          CubicKeyframe(1.0, duration: 0.13)
-          CubicKeyframe(0.0, duration: 0.42)
+          CubicKeyframe(1.0, duration: Motion.duration(0.13))
+          CubicKeyframe(0.0, duration: Motion.duration(0.42))
         }
       }
       .id(item)

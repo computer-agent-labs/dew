@@ -7,11 +7,47 @@ typealias E2ECapture = WindowServerCapture
 extension WindowServerCapture {
   static var isAvailable: Bool { createImage != nil }
 
+  /// Captures of the screen (not of one of our windows) are off unless a run asks for them with the launch argument
+  /// `--e2e-screen-capture` (`scripts/run-e2e.sh --screen-capture`, or `DEW_E2E_SCREEN_CAPTURE=1` in run-e2e.sh's
+  /// environment), and need the Screen Recording grant even then. `DEW_E2E_SCREEN_CAPTURE=1` in the app's own environment
+  /// (`DEW_E2E_APP_ENV`) turns them on too. Every caller treats them as an optional picture.
+  /// Why (a test Mac, 2026-11-16): without the grant macOS puts up its Screen Recording request; with it,
+  /// macOS 27 asks a person to let the app "bypass the system private window picker" for a whole-screen capture through
+  /// this API, and nothing but a click answers that. Either window stays up and takes the keyboard from the tests that
+  /// follow. A capture of our own window (`windowImage`) is unchanged. The same holds for every capture that can take
+  /// in more than our own windows: a screen region without a window id (`E2EFrameBurst`, the folder drop-in's clip: it
+  /// raised the prompt in ui/folders, 2026-11-16) and other apps' windows (`windowsImage`).
+  static var screenCaptureAllowed: Bool { screenCaptureSkipReason == nil }
+
+  /// The run asked for screen captures: `--e2e-screen-capture`, or `DEW_E2E_SCREEN_CAPTURE=1` in the app's environment.
+  static var screenCaptureRequested: Bool {
+    ProcessInfo.processInfo.arguments.contains("--e2e-screen-capture")
+      || ProcessInfo.processInfo.environment["DEW_E2E_SCREEN_CAPTURE"] == "1"
+  }
+
+  /// How a run turns screen captures on, for messages.
+  static let screenCaptureOptIn = "--e2e-screen-capture (run-e2e.sh --screen-capture)"
+
+  /// Why a screen capture is skipped (for the log), or nil when it runs.
+  static var screenCaptureSkipReason: String? {
+    guard screenCaptureRequested else { return "screen captures are off (\(screenCaptureOptIn) turns them on)" }
+    return CGPreflightScreenCaptureAccess() ? nil : "no Screen Recording grant"
+  }
+
+  /// Our own window as AppKit draws it, in-process (`cacheDisplay` of its frame view): the whole window at its backing
+  /// scale, top-left origin, like `windowImage`. No window server, so no grant and no macOS prompt, ever. It holds the
+  /// native views; it misses what the GPU composites: web pages, glass, hosted layers.
+  static func drawnWindowImage(_ window: NSWindow) -> CGImage? {
+    guard let frameView = window.contentView?.superview ?? window.contentView else { return nil }
+    frameView.layoutSubtreeIfNeeded()
+    return viewImage(frameView)
+  }
+
   /// Captures what's on `screen` (kCGWindowListOptionOnScreenOnly, best resolution). Without Screen Recording permission
   /// the window server leaves other apps' windows out: the desktop picture, the menu bar and our own windows show. None in
   /// background mode: the screen shows the user's desktop there, not the test's.
   static func screenImage(_ screen: NSScreen) -> CGImage? {
-    guard !E2EBackground.enabled, let fn = createImage, let primary = NSScreen.screens.first else { return nil }
+    guard !E2EBackground.enabled, screenCaptureAllowed, let fn = createImage, let primary = NSScreen.screens.first else { return nil }
     let frame = screen.frame
     // Window-server coordinates: top-left origin on the primary screen.
     let rect = CGRect(x: frame.minX, y: primary.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
@@ -23,7 +59,7 @@ extension WindowServerCapture {
   /// Captures what's on screen in `rect` (screen points, AppKit's bottom-left origin): every window, child windows
   /// (tooltips) included. None in background mode (the user's desktop is on screen there).
   static func screenImage(in rect: NSRect) -> CGImage? {
-    guard !E2EBackground.enabled, let fn = createImage, let primary = NSScreen.screens.first else { return nil }
+    guard !E2EBackground.enabled, screenCaptureAllowed, let fn = createImage, let primary = NSScreen.screens.first else { return nil }
     let onScreenOnly: UInt32 = 1 << 0
     let bestResolution: UInt32 = 1 << 3
     let flipped = CGRect(x: rect.minX, y: primary.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
@@ -67,9 +103,9 @@ extension WindowServerCapture {
 
   /// The windows `ids` (front to back) alone, composed as they are on screen (`CGWindowListCreateImageFromArray`, best resolution, their
   /// frames' union). Another app's window needs Screen Recording, and on macOS 26 its "bypass the system private window
-  /// picker" allowed. None in background mode.
+  /// picker" allowed. None in background mode, or unless the run asks for screen captures (`screenCaptureAllowed`).
   static func windowsImage(_ ids: [CGWindowID]) -> CGImage? {
-    guard !E2EBackground.enabled, !ids.isEmpty,
+    guard !E2EBackground.enabled, !ids.isEmpty, screenCaptureAllowed,
           let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray") else { return nil }  // RTLD_DEFAULT
     let fn = unsafeBitCast(sym, to: CreateImageFromArrayFn.self)
     // A CFArray of the ids themselves (not objects), as the window server takes them.

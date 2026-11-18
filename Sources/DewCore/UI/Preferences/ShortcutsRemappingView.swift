@@ -7,7 +7,6 @@ struct ShortcutsRemappingView: View {
   private var theme: CommandTheme { CommandTheme(palette) }
   let env: CommandEnvironment
 
-  @State private var activeCommand: CommandID?
   @State private var searchText = ""
   @State private var filterConflicts = false
   @State private var confirmReset = false
@@ -64,8 +63,7 @@ struct ShortcutsRemappingView: View {
                 VStack(spacing: 0) {
                   ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
                     if index > 0 { SettingsHairline() }
-                    ShortcutRemapRow(env: env, command: command, conflicting: conflictingSet,
-                                     active: Binding(get: { activeCommand == command.id }, set: { activeCommand = $0 ? command.id : nil }))
+                    ShortcutRemapRow(env: env, command: command, conflicting: conflictingSet)
                       .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
                       .uiAnchor("preferences.shortcuts.row.\(command.id.rawValue)")
                   }
@@ -111,6 +109,7 @@ struct ShortcutsRemappingView: View {
       }
       .padding(.trailing, -14)
       .settingsBottomFade()
+      .e2eFrame("preferences.shortcuts.list")
 
       if !conflicting.isEmpty {
         HStack(spacing: 0) {
@@ -173,14 +172,25 @@ struct ShortcutsRemappingView: View {
 }
 
 /// One command: 40 pt rows, one keycap box per shortcut (plus an empty one while
-/// recording a duplicate), revert/remove buttons on hover, the "Recording shortcut…" popover.
+/// recording a duplicate), revert/remove buttons on hover and while it records, the "Recording shortcut…" popover.
+///
+/// Hover can't feed the lazy list's layout back into itself (the app froze recording a key, 2026-11-17):
+/// - its hover is its own (`hovered`): a row the lazy list takes down, or one the pointer leaves, changes no other row,
+///   and a hover change redraws this row only (one `activeCommand` for the list redrew every row, and any row going
+///   cleared it);
+/// - while it records it stays active whatever the pointer does, so its buttons don't come and go and move the keys the
+///   popover hangs from;
+/// - its title keeps to one line, so the buttons that come with hover never change the row's height (a title cut off
+///   shows whole in a tooltip, `dewToolTipReveal`, which measures off to the side and changes no layout).
 struct ShortcutRemapRow: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let env: CommandEnvironment
   let command: PaletteCommand
   let conflicting: Set<Shortcut>
-  @Binding var active: Bool
+  @State private var hovered = false
+
+  private var active: Bool { hovered || recording?.id == command.id }
 
   private var store: ShortcutStore { env.shortcuts }
   private var recording: (id: CommandID, shortcut: Shortcut?)? { env.keyboard.recording }
@@ -202,16 +212,19 @@ struct ShortcutRemapRow: View {
       if conflicted {
         Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.alert)
       }
+      let titleFont = SettingsMetrics.titleFont.weight(conflicted || !isDefault ? .medium : .regular)
+      // One line; cut off (a crowded row), the whole title shows in a tooltip on hover.
       Text(command.row.title)
-        .font(SettingsMetrics.titleFont)
-        .fontWeight(conflicted || !isDefault ? .medium : .regular)
+        .font(titleFont)
+        .lineLimit(1)
+        .dewToolTipReveal(command.row.title, font: titleFont)
       Spacer(minLength: 8)
       if active, !isDefault {
         Button("Revert to Default") { store.resetToDefault(command.id) }
           .buttonStyle(.basic)
           .font(SettingsMetrics.subtitleFont)
       }
-      ForEach(Array(slots.enumerated()), id: \.offset) { _, shortcut in
+      ForEach(Array(slots.enumerated()), id: \.offset) { index, shortcut in
         HStack(spacing: 3) {
           if active, let shortcut {
             Button { store.clear(shortcut, for: command.id) } label: { Image(systemName: "multiply.circle.fill") }
@@ -221,12 +234,14 @@ struct ShortcutRemapRow: View {
               .accessibilityLabel("Remove shortcut")
           }
           keys(shortcut)
+            .e2eFrame("preferences.shortcuts.keys.\(command.id.rawValue).\(index)")
         }
       }
     }
     .frame(minHeight: SettingsMetrics.rowMinHeight + 4, alignment: .center)
     .contentShape(Rectangle())
-    .cmdHover { active = $0 }
+    .cmdHover { if hovered != $0 { hovered = $0 } }
+    // Pointer action: shortcut-row-menu
     .contextMenu {
       Button("Duplicate") { env.keyboard.recording = (command.id, nil) }
     }
@@ -256,11 +271,8 @@ struct ShortcutRemapRow: View {
     .background(isRecording(shortcut) ? theme.accent.opacity(0.3) : active ? theme.accent.opacity(0.15) : Color.primary.opacity(0.07))
     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(isConflicting ? Color.alert.opacity(0.7) : .clear))
     .smoothCornerRadius(6)
-    .onTapGesture {
-      env.keyboard.recording = (command.id, shortcut)
-      if !active { active = true }
-    }
-    .popover(isPresented: Binding(get: { isRecording(shortcut) }, set: { if !$0, isRecording(shortcut) { env.keyboard.recording = nil } }),
+    .onTapGesture { env.keyboard.recording = (command.id, shortcut) }
+    .dewPopover(isPresented: Binding(get: { isRecording(shortcut) }, set: { if !$0, isRecording(shortcut) { env.keyboard.recording = nil } }),
              arrowEdge: .top) {
       RecordingShortcutPopover(env: env)
     }

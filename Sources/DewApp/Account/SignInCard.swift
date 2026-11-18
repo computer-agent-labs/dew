@@ -216,7 +216,12 @@ struct SignInCard<Middle: View, Slot: View>: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .coordinateSpace(.named(SignInCardMetrics.space))
-    .background { SignInIntroGlass(cornerRadius: cornerRadius) }
+    .background {
+      SignInIntroGlass(cornerRadius: cornerRadius)
+        #if DEW_MAX_GLASS
+        .environment(\.maxGlassOverDesktop, true)   // the card is the window, right on the desktop
+        #endif
+    }
     // In the window's corners (in the intro, dark showed a square hairline and lighter corner wedges otherwise).
     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     // In the intro only its Get started takes a click (the rest is still out of sight).
@@ -247,6 +252,7 @@ struct SignInWelcomeButton: View {
         }
       }
       .buttonStyle(Style(hovering: hovering))
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 }
       .opacity(shown)
       .offset(y: 8 * (1 - shown))
@@ -273,6 +279,7 @@ struct SignInWelcomeButton: View {
         .contentShape(shape)
         .opacity(configuration.isPressed ? 0.85 : 1)
         .scaleEffect(configuration.isPressed ? 0.985 : 1)
+        // motion: as designed — the sign-in card belongs to the first-launch intro
         .animation(.easeOut(duration: 0.15), value: hovering)
         .dewButtonPointer()
     }

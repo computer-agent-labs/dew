@@ -26,6 +26,7 @@ struct SidebarResizeDivider: View {
     .frame(width: 8, height: height)
     .contentShape(Rectangle())
     .dewPointerStyle(.frameResize(position: .trailing))
+    // Pointer action: sidebar-resize
     .onHover { inside in
       hoverTask?.cancel()
       if inside {
@@ -38,6 +39,7 @@ struct SidebarResizeDivider: View {
       }
     }
     .gesture(
+      // Pointer action: sidebar-resize
       DragGesture(minimumDistance: 0, coordinateSpace: .global)
         .onChanged { value in
           let start = dragStartWidth ?? app.layout.savedLeftPanelWidth
@@ -53,6 +55,7 @@ struct SidebarResizeDivider: View {
           }
         }
     )
+    // Pointer action: sidebar-resize
     .simultaneousGesture(TapGesture(count: 2).onEnded {
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel.toggle() }
     })
@@ -78,9 +81,11 @@ struct SplitHandleView: View {
       .opacity(dragStart != nil ? 0.7 : 1)
       .frame(width: gutterWidth, height: 80)
       .contentShape(Rectangle())
+      // Pointer action: split-resize
       .onHover { hovering = $0 }
       .dewPointerStyle(.frameResize(position: .leading))
       .gesture(
+        // Pointer action: split-resize
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
           .onChanged { value in
             let start = dragStart ?? (app.rightPanel.showing ? app.rightPanel.width : 0)
@@ -103,6 +108,7 @@ struct SplitHandleView: View {
             app.refreshDisplayedTabs()
           }
       )
+      // Pointer action: split-resize
       .simultaneousGesture(TapGesture(count: 2).onEnded {
         withAppAnimation(.fastSnap) { app.rightPanel.toggleShowing() }
         app.refreshDisplayedTabs()
@@ -234,11 +240,12 @@ final class FadingDropTargetView: NSView {
   private static func fade(_ layer: CALayer?, from: Float, to: Float) {
     guard let layer else { return }
     fadeCount += 1
+    let duration = Motion.duration(duration)
     lastFade = (from, to, duration)
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = from
     fade.toValue = to
-    fade.duration = duration
+    fade.duration = duration  // motion: Motion.duration above
     fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     layer.opacity = to
     layer.add(fade, forKey: "dew.fade")
@@ -250,7 +257,22 @@ struct VisualEffectBackground: NSViewRepresentable {
   var blending: NSVisualEffectView.BlendingMode = .withinWindow
   /// Rounded corners (a mask image: SwiftUI's clip shapes don't clip a native view).
   var cornerRadius: CGFloat = 0
-  func makeNSView(context: Context) -> NSVisualEffectView {
+  #if DEW_MAX_GLASS
+  // The max glass twin (MaxGlass.swift): our material for the two Dew uses, unless the arm keeps Apple's.
+  func makeNSView(context: Context) -> NSView {
+    let own: MaxGlassMaterial? = switch material { case .fullScreenUI: .fullScreenUI; case .popover: .popover; default: nil }
+    guard MaxGlass.drawsOwnMaterials, let own else { return makeSystemView() }
+    let view = MaxGlassMaterialView(material: own, behindWindow: blending == .behindWindow)
+    view.outline = .rect(radius: cornerRadius, continuous: false)
+    return view
+  }
+  func updateNSView(_ nsView: NSView, context: Context) {}
+  #else
+  func makeNSView(context: Context) -> NSVisualEffectView { makeSystemView() }
+  func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+  #endif
+
+  private func makeSystemView() -> NSVisualEffectView {
     let v = NSVisualEffectView()
     v.material = material
     v.blendingMode = blending
@@ -258,7 +280,6 @@ struct VisualEffectBackground: NSViewRepresentable {
     if cornerRadius > 0 { v.maskImage = Self.roundedMask(cornerRadius) }
     return v
   }
-  func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 
   /// A stretchable rounded rectangle: only its corners keep their size.
   static func roundedMask(_ radius: CGFloat) -> NSImage {
@@ -286,13 +307,13 @@ struct ModalLayer: View {
         // next click on a workspace tile or page row (it only answered the question). A hidden sidebar is still laid out
         // past the window's edge or over the page: no hole there.
         let size = geometry.input.windowSize
-        let sidebar = geometry.sidebarPanelShown ? geometry.sidebarPanel ?? geometry.sidebar : geometry.sidebar
-        let open = app.modals.isPageQuestion(modal) && geometry.input.sidebarVisible ? sidebar : .zero
+        let open = Self.clickThrough(modal, geometry: geometry, app: app)
         if Self.isPeek(modal, app: app) {
           // Peek: the page behind it blurred and dimmed, only the page cards, not the sidebar. A click anywhere beside
           // it closes it.
           Color.clear
             .contentShape(Rectangle())
+            // Pointer action: backdrop-click
             .onTapGesture { Self.backdropTapped(modal, in: app.modals, app: app) }
           ForEach(Array(geometry.peekBlurred.enumerated()), id: \.offset) { _, page in
             PeekBlurView(cornerRadius: geometry.cornerRadius, size: page.size)
@@ -303,6 +324,7 @@ struct ModalLayer: View {
         } else {
           Color(white: 0.6).opacity(0.3).blendMode(.luminosity)
             .contentShape(Path { p in p.addRect(CGRect(origin: .zero, size: size)); p.addRect(open) }, eoFill: true)
+            // Pointer action: backdrop-click
             .onTapGesture { Self.backdropTapped(modal, in: app.modals, app: app) }
         }
         if case .popup(let handle, let sourceID) = modal, app.runtime.isPeek(handle) {
@@ -316,12 +338,25 @@ struct ModalLayer: View {
                              popupLimit: PresentedModalView.popupLimit(in: CGSize(
                                width: geometry.input.windowSize.width,
                                height: geometry.input.windowSize.height - Metrics.topBarHeight)))
+            // In its own layer the card still takes clicks over the sidebar a page's question leaves open (`ModalCardArea`).
+            .background {
+              GeometryReader { proxy in
+                Color.clear.preference(key: ModalCardArea.Key.self, value: [proxy.frame(in: .named(ModalCardArea.coordinateSpace))])
+              }
+            }
             .offset(y: modal.isPopup ? Metrics.topBarHeight / 2 : 0)
         }
       }
       .frame(width: geometry.input.windowSize.width, height: geometry.input.windowSize.height)
       .transition(.opacity)
     }
+  }
+
+  /// The part of the window a click goes through `modal`'s backdrop to what's under it: the shown sidebar under a page's
+  /// question, else none (`.zero`). Top-left coordinates, the window's.
+  static func clickThrough(_ modal: ModalPresenter.Modal, geometry: ShellGeometry, app: AppState) -> CGRect {
+    let sidebar = geometry.sidebarPanelShown ? geometry.sidebarPanel ?? geometry.sidebar : geometry.sidebar
+    return app.modals.isPageQuestion(modal) && geometry.input.sidebarVisible ? sidebar : .zero
   }
 
   private static func isPeek(_ modal: ModalPresenter.Modal, app: AppState) -> Bool {
@@ -544,7 +579,8 @@ struct PeekModalContainer: View {
       .offset(x: card.minX, y: card.minY)
       // The buttons slide in after the card, run by Core Animation (`PeekButtonColumn`): a SwiftUI slide and fade
       // re-rendered them every frame on the main thread while the Peek's page loads.
-      PeekButtonColumn(entrance: handle.id, environment: buttonEnvironment, count: buttonCount) {
+      // The handle, not its id (it changes once a Peek made after its card shows gets its browser): one entrance a Peek.
+      PeekButtonColumn(entrance: ObjectIdentifier(handle), environment: buttonEnvironment, count: buttonCount) {
         buttons
       }
       .frame(width: frames.buttons.width + 2 * PeekButtonColumnView.overflow, height: frames.buttons.height + 2 * PeekButtonColumnView.overflow)
@@ -754,16 +790,17 @@ final class PeekButtonColumnView: NSView {
     layer.opacity = 1
     CATransaction.commit()
     guard AnimationPolicy.app.enabled else { return }
-    let begin = layer.convertTime(CACurrentMediaTime(), from: nil) + Self.delay
+    let begin = layer.convertTime(CACurrentMediaTime(), from: nil) + Motion.duration(Self.delay)
+    let response = Motion.response(Self.response)
     for (keyPath, from, to) in [("opacity", 0.0, 1.0), ("transform.translation.x", Double(Self.slide), 0)] {
       let spring = CASpringAnimation(keyPath: keyPath)
       spring.mass = 1
-      spring.stiffness = pow(2 * .pi / Self.response, 2)
-      spring.damping = 4 * .pi * Self.damping / Self.response
+      spring.stiffness = pow(2 * .pi / response, 2)
+      spring.damping = 4 * .pi * Self.damping / response
       spring.fromValue = from
       spring.toValue = to
-      spring.duration = spring.settlingDuration
-      spring.beginTime = begin
+      spring.duration = spring.settlingDuration  // motion: the spring is built at the app's response
+      spring.beginTime = begin  // motion: Motion.duration(Self.delay)
       spring.fillMode = .backwards
       layer.add(spring, forKey: "dew.peek.buttons.\(keyPath)")
     }
@@ -825,16 +862,16 @@ struct PeekBrowserView: NSViewRepresentable {
 /// opening, the blur shrinking with the page.
 enum PeekSpring {
   /// SwiftUI's `spring(response:dampingFraction:)` as Core Animation's: stiffness (2π / response)², damping
-  /// 4π · fraction / response, mass 1.
+  /// 4π · fraction / response, mass 1; at the app's length (`Motion`), as `openSpring` comes through `AnimationPolicy`.
   static func animation(_ keyPath: String, from: Any?, to: Any) -> CASpringAnimation {
-    let response = PeekModalContainer.openResponse
+    let response = Motion.response(PeekModalContainer.openResponse)
     let animation = CASpringAnimation(keyPath: keyPath)
     animation.mass = 1
     animation.stiffness = pow(2 * .pi / response, 2)
     animation.damping = 4 * .pi * PeekModalContainer.openDamping / response
     animation.fromValue = from
     animation.toValue = to
-    animation.duration = animation.settlingDuration
+    animation.duration = animation.settlingDuration  // motion: the spring is built at the app's response
     return animation
   }
 
@@ -862,11 +899,28 @@ struct PeekBlurView: NSViewRepresentable {
   func makeNSView(context: Context) -> NSView {
     let view = NSView()
     view.wantsLayer = true
+    #if DEW_MAX_GLASS
+    // The max glass twin (MaxGlass.swift): our material, rounded by its layer, unless the arm keeps Apple's.
+    let blur: NSView
+    if MaxGlass.drawsOwnMaterials {
+      let own = MaxGlassMaterialView(material: .fullScreenUI)
+      own.outline = .rect(radius: cornerRadius, continuous: false)
+      blur = own
+    } else {
+      let system = NSVisualEffectView()
+      system.material = .fullScreenUI
+      system.blendingMode = .withinWindow
+      system.state = .followsWindowActiveState
+      system.maskImage = VisualEffectBackground.roundedMask(cornerRadius)
+      blur = system
+    }
+    #else
     let blur = NSVisualEffectView()
     blur.material = .fullScreenUI
     blur.blendingMode = .withinWindow
     blur.state = .followsWindowActiveState
     blur.maskImage = VisualEffectBackground.roundedMask(cornerRadius)
+    #endif
     blur.alphaValue = Self.blurStrength
     blur.autoresizingMask = [.width, .height]
     let dim = NSView()
@@ -931,6 +985,7 @@ private struct PeekButtonStyle: ButtonStyle {
           else if hovering { shape.fill(Color.primary.opacity(0.06)).allowsHitTesting(false) }
         }
         .contentShape(shape)
+        // Pointer action: none — the hover look
         .onHover { hovering = $0 }
     }
   }

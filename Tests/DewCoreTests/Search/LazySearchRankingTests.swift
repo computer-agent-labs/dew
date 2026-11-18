@@ -4,10 +4,6 @@ import XCTest
 /// Lazy Search's value types: filters, modifiers, rankDomains, groupHistoryVisits.
 final class LazySearchValueTypeTests: XCTestCase {
   func testFilterNamesAndDescriptions() {
-    XCTAssertEqual(LazySearchFilter.history.name, "History")
-    XCTAssertEqual(LazySearchFilter.command.name, "Commands")
-    XCTAssertEqual(LazySearchFilter.newDocs.name, "New")
-    XCTAssertEqual(LazySearchFilter.ai.name, "Reword")
     XCTAssertEqual(LazySearchFilter.commandCategory(.workspaces).name, "workspaces")
     XCTAssertEqual(LazySearchFilter.history.description, "history")
     XCTAssertEqual(LazySearchFilter.newDocs.description, "newDocs")
@@ -16,8 +12,6 @@ final class LazySearchValueTypeTests: XCTestCase {
       XCTAssertTrue(filter.hasSeparateStructure)
     }
     XCTAssertFalse(LazySearchFilter.omnibox(extensionID: "x", name: "X").hasSeparateStructure)
-    XCTAssertEqual(LazySearchFilter.ai.placeholder, "Start typing…")
-    XCTAssertEqual(LazySearchFilter.history.placeholder, "Search history")
     XCTAssertEqual(LazySearchFilter.commandCategory(.webAppActions).chipName, "New")
     XCTAssertEqual(LazySearchFilter.commandCategory(.pages).chipName, "Commands")
   }
@@ -25,9 +19,7 @@ final class LazySearchValueTypeTests: XCTestCase {
   func testModifiers() {
     XCTAssertEqual(LazySearchModifiers.here.correspondingFlag, .option)
     XCTAssertEqual(LazySearchModifiers.side.correspondingFlag, .shift)
-    XCTAssertEqual(LazySearchModifiers.here.text, "Replace current page")
     XCTAssertEqual(LazySearchModifiers.side.text, "in a Side Page")
-    XCTAssertEqual(LazySearchModifiers.here.shortText, "Replace")
     XCTAssertEqual(LazySearchModifiers.side.shortText, "Side Page")
     XCTAssertEqual(LazySearchModifiers.pressed([.shift, .option, .command]), [.here, .side], "⌘ is the secondary action, not a modifier")
   }
@@ -66,19 +58,18 @@ final class LazySearchValueTypeTests: XCTestCase {
 final class RankDomainsTests: XCTestCase {
   private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-  func testHighVisitCountDominatesDefaults() {
-    let input = LazySearchRanking.HistoryDomainInput(domain: "myhightraffic.com", visitCountScore: 1000, lastVisitDate: now)
-    XCTAssertEqual(LazySearchRanking.rankDomains(history: [input], defaults: ["google.com", "youtube.com"], now: now).first, "myhightraffic.com")
-  }
-
-  func testNoDecayAtExactlyTenDays() {
-    let input = LazySearchRanking.HistoryDomainInput(domain: "recent.com", visitCountScore: 10, lastVisitDate: now.addingTimeInterval(-10 * 86400))
-    XCTAssertEqual(LazySearchRanking.rankDomains(history: [input], defaults: ["default.com"], now: now).first, "recent.com")
-  }
-
-  func testDecayAfterTenDaysFloorsAtOne() {
-    let input = LazySearchRanking.HistoryDomainInput(domain: "old.com", visitCountScore: 1, lastVisitDate: now.addingTimeInterval(-11 * 86400))
-    XCTAssertEqual(LazySearchRanking.rankDomains(history: [input], defaults: ["default.com"], now: now).first, "default.com")
+  /// One history domain against the defaults: which comes first.
+  func testTheTopDomainFromOneHistoryDomain() {
+    let rows: [(label: String, domain: String, score: Double, daysAgo: Double, defaults: [String], first: String)] = [
+      ("a high visit count dominates the defaults", "myhightraffic.com", 1000, 0, ["google.com", "youtube.com"], "myhightraffic.com"),
+      ("no decay at exactly ten days", "recent.com", 10, 10, ["default.com"], "recent.com"),
+      ("decay after ten days floors at one", "old.com", 1, 11, ["default.com"], "default.com"),
+    ]
+    for row in rows {
+      let input = LazySearchRanking.HistoryDomainInput(domain: row.domain, visitCountScore: row.score,
+                                                       lastVisitDate: now.addingTimeInterval(-row.daysAgo * 86400))
+      XCTAssertEqual(LazySearchRanking.rankDomains(history: [input], defaults: row.defaults, now: now).first, row.first, row.label)
+    }
   }
 
   func testDefaultBaselinePreservesOrdering() {

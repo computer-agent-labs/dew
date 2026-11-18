@@ -1,0 +1,657 @@
+#!/usr/bin/env python3
+"""Which unit test classes a change can break: the selective unit run (README.md, "Unit tests for a change").
+
+    scripts/unit-tests-for-change.py BASE [HEAD]        what to run, and why, file by file
+    scripts/unit-tests-for-change.py --xcodebuild BASE [HEAD]
+                                                        one line for `make test UNIT_BASE=…`: ALL, NONE or the
+                                                        -only-testing: flags (the reasons go to stderr)
+    scripts/unit-tests-for-change.py --default-base     the base a plain `make test` uses: the merge-base of HEAD
+                                                        with origin/main (main without an origin), or ALL (HEAD on
+                                                        main, the main branch out, no such ref, or an origin
+                                                        that is a folder); the mode line goes to stderr
+    scripts/unit-tests-for-change.py --check-run DERIVED_DATA FLAGS…
+                                                        after the run: fails when it ran no test, or when a selected
+                                                        class didn't run every one of its tests (passed, failed and
+                                                        XCTSkip-skipped count as run; "Not Run" doesn't)
+
+The change is every file that differs between BASE and HEAD, plus the checkout's uncommitted edits and untracked files
+when HEAD is what the checkout has out (or no HEAD is given), since the build compiles the working tree. A rename counts
+as a delete plus an add. Every file a commit in BASE..HEAD touched counts too (a merge's own resolutions as well), even
+when the net diff has it unchanged: a stale origin/main can put the base before a newer main's change that the branch
+then reverts, and that revert must still run the file's tests.
+
+What the tests build and read (project.yml, and the #filePath lookups in Tests/DewCoreTests):
+- DewCoreTests compiles Tests/DewCoreTests and links only DewCore (Sources/DewCore, Sources/DewShared and the iOS app's
+  PublicSuffixList), with no test host. DewEngineTests compiles Tests/DewEngineTests against Sources/DewEngine's headers
+  (and, through its module map, DewEngine's). Nothing compiles Sources/DewApp, DewCLI or Helper into a test.
+- READERS: tests that read files outside the unit targets at run time. The source scans read every .swift under
+  Sources/; every class in Tests/DewCoreTests/Help reads Sources/DewApp/Resources/Help.
+  Fixtures the tests read inside Tests/ are test support (ALL). A test file that reads a
+  repository path (#filePath as a path, a path built from `file:`, repositoryRoot) and holds no READERS or
+  FIXTURE_READERS class makes every change outside the test files ALL (scripts/tests checks the repository has none).
+
+How it decides, file by file (the run is the union; one ALL makes it ALL):
+- a DewCore source file: the test files named after it (Foo.swift -> FooTests*.swift), the test files that name a
+  top-level type, function or constant it declares (in BASE or HEAD) or a DewCore type it extends, one step out the
+  same two for each DewCore file that uses what it declares (Bar.swift uses Foo: BarTests*, and the tests that name
+  what Bar declares), the tests in its folder (Sources/DewCore/Search -> Tests/DewCoreTests/Search), and the source
+  scans;
+- a test file: the classes it declares (not its file name), plus the test files that name what it declares;
+- Sources/DewEngine: all of DewEngineTests (and the source scans for .swift);
+- a file a test reads: its readers; the app, docs, E2E, the server, the iOS app and scripts: nothing more.
+
+It runs everything (ALL) when it can't tell:
+- the base (or head) can't be resolved, the diff or the class discovery fails, or --xcodebuild is asked for a HEAD
+  the checkout doesn't have out;
+- a file inside a unit target's sources (DewCore, DewShared, the iOS app's PublicSuffixList,
+  Tests/DewCoreTests, Tests/DewEngineTests) is new, deleted or renamed, or no test maps to it;
+- test support: Fixtures*, *TestSupport*, Fake*, *Fixture* (other than a FooTests.swift), a test file with no test
+  class, a base test class others subclass (ShellTestCase), a file that extends a type for other tests, any file in a
+  test target that isn't code (Tests/DewCoreTests/*/Fixtures/…), and the Tests/Fixtures folders unit tests read;
+- a test that reads repository files and isn't in READERS (for every change but a test file's);
+- the build: this script, lint, Makefile, project.yml, Config/, xcconfigs, test plans, the build scripts;
+- shared code: SHARED_DEWCORE, Sources/DewShared, the iOS app's PublicSuffixList, DewCore.swift, and any DewCore file
+  whose top-level names HUB_USERS or more other DewCore files use; a DewCore resource no source names;
+- a selected class no test declares (a reader renamed);
+- any path no rule knows.
+Files outside the unit targets (Sources/DewApp, DewCLI, Helper, docs, E2E, scripts, the server, the iOS app) select
+only their readers, or nothing, whether changed, new or deleted: no unit test compiles them.
+
+Selective is the default for `make test` wherever a base is known (--default-base); it never counts as unit-green.
+The full run is `make test UNIT_ALL=1`: the run of every new main, and by hand before a merge when the change is
+shared or risky.
+"""
+
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+
+# DewCore code most of DewCore builds on. Confirmed by usage (other DewCore files naming its top-level names / other
+# folders / test files, on 2026-11-17): Model 139/25/92, Persistence 18/9/38, Runtime 21/11/17, Engine 57/16/42,
+# UseCases 8/5/9, Services 38/12/51, Shell 14/7/23, DesignSystem 51/11/28, Commands/Registry 43/9/31,
+# Commands/Settings 6/4/35, Commands/Context 41/10/39 (per-file median 16), CommandEnvironment.swift 40/9/33.
+# Left out on the same count: Control (per-file median 1, max 12) and the rest of Commands (their hubs, e.g.
+# Shortcuts/Shortcut.swift and Modals/ModalCenter.swift, pass HUB_USERS below).
+SHARED_DEWCORE = (
+    "Model/", "Persistence/", "Runtime/", "Engine/", "UseCases/", "Services/", "Shell/", "DesignSystem/",
+    "Commands/Registry/", "Commands/Settings/", "Commands/Context/", "Commands/CommandEnvironment.swift",
+)
+
+# Any other DewCore file whose top-level names this many other DewCore files use is shared too (e.g. Palette,
+# BrowserActions, DewAgentTurn, CommandContextTypes). One pass over DewCore's text, not a graph walk.
+HUB_USERS = 20
+
+# What changes the build or how the tests run.
+BUILD_FILES = (
+    "project.yml", "Makefile",
+    "scripts/embed-cef.sh", "scripts/bootstrap-cef.sh", "scripts/dev-name.sh", "scripts/unit-tests-for-change.py",
+)
+BUILD_PREFIXES = ("Config/", "Dew.xcodeproj/", "scripts/lint")
+BUILD_SUFFIXES = (".xcconfig", ".xctestplan", ".xcscheme")
+
+# Test support by name (Fixtures.swift, SyncTestSupport.swift, FakeDewTransport.swift, LegacyStoreFixture.swift, …).
+# A FooTests.swift is a test file whatever its name says.
+TEST_SUPPORT_NAME = re.compile(r"^(Fixtures.*|.*TestSupport.*|Fake.*|.*Fixture.*)\.swift$")
+
+# Tests that read files outside the unit targets at run time: (path prefix, extension or None, the classes that read
+# it). HELP_TESTS stands for every class in Tests/DewCoreTests/Help, read from the folder.
+SOURCE_SCANS = ["UIAnchorCatalogueTests", "DewPointerActionsTests", "IconClipAuditTests", "MaxGlassClearGlassListTests",
+                "MotionCoverageTests"]
+DEW_AGENT_CONTRACT = ["DewAgentEngineTests", "DewAgentUITests"]
+HELP_TESTS = "Tests/DewCoreTests/Help/"
+READERS = [
+    ("Sources/", ".swift", SOURCE_SCANS),
+    ("Sources/DewApp/Resources/Help/", None, HELP_TESTS),
+    ("Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv", None, ["IconClipAuditTests"]),
+    ("server/", None, DEW_AGENT_CONTRACT),
+]
+
+# Fixtures unit tests read are test support: a change to one runs everything. That is every file in a test
+# target that isn't test code, and these folders outside them.
+UNIT_TEST_FIXTURES = ("Tests/Fixtures/autofill/",)
+# The classes that read those fixtures (their own, next to them, or UNIT_TEST_FIXTURES), for the check below.
+FIXTURE_READERS = ["FieldDetectorTests", "BinaryCookiesTests", "CrashReportsTests"]
+
+# A DewCoreTests file that reads a repository path at run time: #filePath used as a path (not a `file:` default), a
+# path built from a `file:` argument, or repositoryRoot. Each one must hold a class from READERS or FIXTURE_READERS (a
+# file with no class: the test files that name what it declares); while one doesn't, every change outside the unit
+# targets runs everything, since nobody knows what that test reads.
+ASSERT_FILE_DEFAULT = re.compile(r"\bfile:\s*StaticString\s*=\s*#filePath")
+READS_REPO = re.compile(r"#filePath|\brepositoryRoot\b|fileURLWithPath:\s*\"\\\(file\)\"")
+
+
+def reads_repo(text):
+    return bool(READS_REPO.search(ASSERT_FILE_DEFAULT.sub("", text)))
+
+# No unit test compiles these; only READERS above read some of them. A change runs those readers, or nothing. A
+# repository-level doc (a top-level *.md, such as the instructions for coding agents) needs no entry: any .md no reader
+# reads runs nothing (decide()).
+NOTHING_COMPILES = (
+    "docs/", "artifacts/", "experiments/", "Tests/E2E/", "Tests/Fixtures/", "server/", "scripts/",
+    "Sources/DewApp/", "Sources/DewCLI/", "Sources/Helper/", "Private/ios/",
+)
+NOTHING_COMPILES_FILES = ("README.md", ".gitignore")
+
+# The iOS app is not built by the Mac tests, except these two files compiled into DewCore (project.yml).
+IOS_IN_DEWCORE = ("Sources/DewCore/Passwords/PublicSuffixList.swift",
+                   "Sources/DewCore/Passwords/Resources/public_suffix_list.dat")
+
+CORE_TESTS = "Tests/DewCoreTests/"
+ENGINE_TESTS = "Tests/DewEngineTests/"
+
+# Swift top-level declarations (column 0) and test classes; ObjC test classes.
+_ATTRS = r"(?:@\w+(?:\([^)\n]*\))?\s+)*"
+_MODS = _ATTRS + r"(?:(?:public|internal|package|open|final|nonisolated|indirect|static)\s+)*"
+DECL = re.compile(r"^" + _MODS + r"(?:class|struct|enum|protocol|actor|typealias|func|let|var)\s+([A-Za-z_]\w*)", re.M)
+PRIVATE_DECL = re.compile(r"^" + _ATTRS + r"(?:private|fileprivate)\s", re.M)
+EXTENSION = re.compile(r"^" + _ATTRS + r"((?:public |internal |private |fileprivate )?)extension\s+([A-Z]\w*)", re.M)
+CLASS = re.compile(r"^" + _MODS + r"class\s+([A-Z]\w*)\s*:\s*([A-Z]\w*)", re.M)
+OBJC_TEST_CLASS = re.compile(r"^@interface\s+(\w+)\s*:\s*XCTestCase\b", re.M)
+WORD = re.compile(r"\b[A-Za-z_]\w*\b")
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+
+class Tree:
+    """The files of one side of the change: a commit, or the working tree (rev None)."""
+
+    def __init__(self, rev):
+        self.rev = rev
+        if rev is None:
+            out = git("ls-files", "--cached", "--others", "--exclude-standard")
+            self.paths = sorted(p for p in set(out.splitlines()) if os.path.isfile(p))
+        else:
+            self.paths = git("ls-tree", "-r", "--name-only", rev).splitlines()
+        self.has = set(self.paths)
+        self._text = {}
+
+    def read_many(self, paths):
+        todo = [p for p in paths if p in self.has and p not in self._text]
+        if not todo:
+            return
+        if self.rev is None:
+            for p in todo:
+                with open(p, "rb") as f:
+                    self._text[p] = f.read().decode("utf-8", "replace")
+            return
+        spec = "".join(f"{self.rev}:{p}\n" for p in todo).encode()
+        raw = subprocess.run(["git", "cat-file", "--batch"], input=spec, capture_output=True, check=True).stdout
+        i = 0
+        for p in todo:
+            header_end = raw.index(b"\n", i)
+            size = int(raw[i:header_end].split()[2])
+            start = header_end + 1
+            self._text[p] = raw[start:start + size].decode("utf-8", "replace")
+            i = start + size + 1
+
+    def text(self, path):
+        if path not in self.has:
+            return ""
+        self.read_many([path])
+        return self._text[path]
+
+
+def name_status(*args):
+    out = git("diff", "--name-status", "--no-renames", *args)
+    return [(row.split("\t", 1)[0][0], row.split("\t", 1)[1]) for row in out.splitlines() if row]
+
+
+def changed_files(base, head, with_worktree):
+    """[(status, path)], status A, M or D. With the working tree: uncommitted edits and untracked files too."""
+    rows = name_status(base) if with_worktree else name_status(base, head)
+    if with_worktree:
+        seen = {p for _, p in rows}
+        rows += [("A", p) for p in git("ls-files", "--others", "--exclude-standard").splitlines() if p and p not in seen]
+    return rows
+
+
+def committed_files(base, head):
+    """Every path a commit in base..head touched: both names of a rename, a deleted file, a merge's own resolutions."""
+    out = git("log", "--format=", "--name-only", "--no-renames", "--cc", f"{base}..{head}", "--")
+    return {p for p in out.splitlines() if p}
+
+
+class Repo:
+    """The tests at HEAD and DewCore's sources, read once."""
+
+    def __init__(self, base_tree, head_tree):
+        self.base, self.head = base_tree, head_tree
+        self.test_files = [p for p in head_tree.paths if p.startswith(CORE_TESTS) and p.endswith(".swift")]
+        self.engine_test_files = [p for p in head_tree.paths if p.startswith(ENGINE_TESTS) and p.endswith((".m", ".mm"))]
+        self.core_sources = [p for p in head_tree.paths if is_dewcore_source(p) and p.endswith(".swift")]
+        head_tree.read_many(self.test_files + self.engine_test_files + self.core_sources)
+        self.test_words = {p: set(WORD.findall(head_tree.text(p))) for p in self.test_files}
+        self._source_words = None
+        self._core_declared = None
+
+        # Test classes: XCTestCase subclasses, directly or through another test class.
+        parents, where = {}, {}
+        for p in self.test_files:
+            for name, parent in CLASS.findall(head_tree.text(p)):
+                parents[name], where[name] = parent, p
+        def is_test(name, depth=0):
+            parent = parents.get(name)
+            return parent == "XCTestCase" or (parent in parents and depth < 10 and is_test(parent, depth + 1))
+        self.test_classes = {n for n in parents if is_test(n)}
+        # Base classes others subclass (ShellTestCase): support, and not selected themselves when they hold no tests.
+        self.base_classes = {parents[n] for n in self.test_classes if parents[n] in self.test_classes}
+        self.classes_in = {}
+        for name in self.test_classes:
+            if name in self.base_classes and "func test" not in head_tree.text(where[name]):
+                continue
+            self.classes_in.setdefault(where[name], set()).add(name)
+        self.base_class_files = {where[n] for n in self.base_classes}
+        for p in self.test_files:   # `extension FooTests { func test… }` in another file
+            for _, name in EXTENSION.findall(head_tree.text(p)):
+                if name in self.test_classes and name not in self.base_classes:
+                    self.classes_in.setdefault(p, set()).add(name)
+        self.all_engine_tests = {f"DewEngineTests/{c}" for p in self.engine_test_files
+                                 for c in OBJC_TEST_CLASS.findall(head_tree.text(p))}
+        self.help_classes = self.classes_of_files(p for p in self.test_files if p.startswith(HELP_TESTS))
+        # Test files that read a repository path no READERS entry accounts for.
+        listed = {c for _, _, cs in READERS if cs != HELP_TESTS for c in cs} | set(FIXTURE_READERS)
+        listed_files = {p for p, cs in self.classes_in.items() if cs & listed} | {
+            p for p in self.test_files if p.startswith(HELP_TESTS)}
+        readers = [p for p in self.test_files if reads_repo(head_tree.text(p))]
+        # A helper with no class (GlyphClipAudit.swift) counts when a listed reader uses it (IconClipAuditTests).
+        self.unlisted_readers = sorted(
+            p for p in readers if p not in listed_files and not (
+                p not in self.classes_in
+                and self.test_files_naming(top_level_names(head_tree.text(p)), skip={p}) & listed_files))
+
+    def source_words(self):
+        if self._source_words is None:
+            self._source_words = {p: set(WORD.findall(self.head.text(p))) for p in self.core_sources}
+        return self._source_words
+
+    def core_declared(self):
+        if self._core_declared is None:
+            self._core_declared = set()
+            for p in self.core_sources:
+                self._core_declared |= top_level_names(self.head.text(p))
+        return self._core_declared
+
+    def declaring_files(self, name):
+        """The DewCore sources whose top-level declarations include `name`."""
+        return [p for p in self.core_sources if name in top_level_names(self.head.text(p))]
+
+    def classes_of_files(self, files):
+        return {f"DewCoreTests/{c}" for p in files for c in self.classes_in.get(p, ())}
+
+    def test_files_named_after(self, source):
+        stem = os.path.splitext(os.path.basename(source))[0]
+        return {p for p in self.test_files if os.path.basename(p).startswith(stem + "Tests")}
+
+    def test_files_naming(self, names, skip=()):
+        return {p for p, words in self.test_words.items() if p not in skip and names & words}
+
+
+def in_unit_target(p):
+    """Compiled by a unit test target (project.yml: DewCore's sources, DewCoreTests, DewEngineTests)."""
+    return is_dewcore_source(p) or p.startswith((CORE_TESTS, ENGINE_TESTS))
+
+
+def is_dewcore_source(p):
+    return p.startswith(("Sources/DewCore/", "Sources/DewShared/")) or p in IOS_IN_DEWCORE
+
+
+def top_level_names(text):
+    """Names a file declares at the top level that other files could use (private ones left out)."""
+    names = set()
+    for line in text.splitlines():
+        m = DECL.match(line)
+        if m and not PRIVATE_DECL.match(line):
+            names.add(m.group(1))
+    return names
+
+
+def readers_of(repo, path):
+    out = set()
+    for prefix, ext, classes in READERS:
+        if (path == prefix or path.startswith(prefix)) and (ext is None or path.endswith(ext)):
+            out |= repo.help_classes if classes == HELP_TESTS else {f"DewCoreTests/{c}" for c in classes}
+    return out
+
+
+def read_by(classes):
+    names = {c.split("/")[-1] for c in classes}
+    if names == set(SOURCE_SCANS):
+        return "only the source scans read it"
+    return "read at run time by " + ", ".join(sorted(names))
+
+
+def decide(repo, status, path, seen=frozenset()):
+    """(ALL | SOME, classes, reason) for one changed file."""
+    readers = readers_of(repo, path)
+
+    if repo.unlisted_readers and not path.startswith((CORE_TESTS, ENGINE_TESTS)):
+        return "ALL", set(), ("a test reads repository files and isn't in READERS: "
+                              + ", ".join(os.path.basename(p) for p in repo.unlisted_readers[:3]))
+
+    if path.startswith(UNIT_TEST_FIXTURES):
+        return "ALL", set(), "test support (a fixture unit tests read)"
+
+    if path in BUILD_FILES or path.startswith(BUILD_PREFIXES) or path.endswith(BUILD_SUFFIXES):
+        return "ALL", set(), "build or test setup"
+
+    if in_unit_target(path) and status in "AD":
+        return "ALL", set(), ("deleted or renamed" if status == "D" else "new") + " inside a unit target"
+
+    if path.startswith(CORE_TESTS):
+        if not path.endswith(".swift"):
+            return "ALL", set(), "test support (a fixture inside a unit target)"
+        if TEST_SUPPORT_NAME.match(os.path.basename(path)) and not path.endswith("Tests.swift"):
+            return "ALL", set(), "test support (by name)"
+        if path in repo.base_class_files:
+            return "ALL", set(), "test support (a base class other tests subclass)"
+        own = repo.classes_of_files([path])
+        if not own:
+            return "ALL", set(), "test support (no test class of its own)"
+        text = repo.head.text(path)
+        shared_ext = [n for vis, n in EXTENSION.findall(text) if "private" not in vis and n not in repo.test_classes]
+        if shared_ext:
+            return "ALL", set(), f"test support (extends {', '.join(sorted(shared_ext))} for other tests)"
+        names = top_level_names(text) | top_level_names(repo.base.text(path))
+        users = repo.test_files_naming(names, skip={path})
+        return "SOME", own | repo.classes_of_files(users) | readers, "its own classes" + (
+            f" and {len(users)} test file(s) that name what it declares" if users else "")
+
+    if path.startswith(ENGINE_TESTS):
+        classes = {f"DewEngineTests/{c}" for c in OBJC_TEST_CLASS.findall(repo.head.text(path))}
+        return ("SOME", classes, "its own classes") if classes else ("ALL", set(), "DewEngineTests support")
+
+    if path.startswith("Sources/DewEngine/"):
+        return "SOME", repo.all_engine_tests | readers, "DewEngineTests" + (" and the source scans" if readers else "")
+
+    if is_dewcore_source(path):
+        if path.startswith("Sources/DewShared/"):
+            return "ALL", set(), "shared: DewShared (compiled into DewCore and the dew tool)"
+        rel = path[len("Sources/DewCore/"):] if path.startswith("Sources/DewCore/") else ""
+        if "/" not in rel:
+            return "ALL", set(), "shared: DewCore's top level, or the iOS app's code compiled into DewCore"
+        if rel.startswith(SHARED_DEWCORE):
+            return "ALL", set(), f"shared: DewCore/{next(s for s in SHARED_DEWCORE if rel.startswith(s))}"
+        folder = rel.split("/")[0]
+        if not path.endswith(".swift"):
+            # A resource: what the DewCore sources that name it run.
+            stem = os.path.splitext(os.path.basename(path))[0]
+            users = sorted(p for p in repo.core_sources if stem in repo.head.text(p))
+            if not users:
+                return "ALL", set(), "a DewCore resource no source names"
+            out = set()
+            for u in users:
+                verdict, classes, why = decide(repo, "M", u)
+                if verdict == "ALL":
+                    return "ALL", set(), f"a resource of {u} ({why})"
+                out |= classes
+            return "SOME", out, f"a resource of {', '.join(users)}"
+        names = top_level_names(repo.head.text(path)) | top_level_names(repo.base.text(path))
+        users = {p for p, w in repo.source_words().items() if p != path and names & w}
+        if len(users) >= HUB_USERS:
+            return "ALL", set(), f"shared: what it declares is used by {len(users)} other DewCore files"
+        # What it extends counts for the tests (they reach the new members through the type), not for the hub count.
+        extended = {n for _, n in EXTENSION.findall(repo.head.text(path)) if n in repo.core_declared()}
+        named = repo.test_files_named_after(path)
+        naming = repo.test_files_naming(names | extended)
+        # A file that extends a type changes what the type's own file offers: it runs what that file runs
+        # (FieldDetectorPatterns extends FieldDetector, whose source the passwords page script carries).
+        through_type = set()
+        for t in sorted(extended - names):
+            for decl in repo.declaring_files(t):
+                if decl == path or decl in seen:
+                    continue
+                verdict, cls, why = decide(repo, "M", decl, seen | {path})
+                if verdict == "ALL":
+                    return "ALL", set(), f"extends {t}, declared in {decl} ({why})"
+                through_type |= cls
+        if not (named | naming | through_type):
+            return "ALL", set(), "no test maps to it (none is named after it or names what it declares)"
+        # One step out: the tests of the DewCore files that use it (LeftoverPages uses SiteMatching: LeftoverPagesTests;
+        # PasswordsPageScript.source is FieldDetector.source + …, and PasswordsPageScriptDOMTests names
+        # PasswordsPageScript).
+        # Not further: a file used through two others reaches tests only through the hub rule above or the folder.
+        via = set()
+        for u in users:
+            via |= repo.test_files_named_after(u) | repo.test_files_naming(top_level_names(repo.head.text(u)))
+        in_folder = {p for p in repo.test_files if p.startswith(f"{CORE_TESTS}{folder}/")}
+        classes = repo.classes_of_files(named | naming | via | in_folder) | readers | through_type
+        return "SOME", classes, (f"{len(named | naming)} test file(s) that map to it, {len(via - named - naming)} "
+                                 f"more through the {len(users)} DewCore file(s) that use it, the {folder}/ tests, "
+                                 "the source scans")
+
+    if path.startswith(NOTHING_COMPILES) or path in NOTHING_COMPILES_FILES or (path.endswith(".md") and not readers):
+        return "SOME", readers, read_by(readers) if readers else "no unit test compiles or reads it"
+
+    return "ALL", set(), "no rule knows this path"
+
+
+def select(base, head=None):
+    """(verdict, classes, per-file reasons, ALL reasons). SOME with no classes means nothing to run."""
+    checkout = git("rev-parse", "HEAD").strip()
+    with_worktree = head is None or head == checkout
+    changes = changed_files(base, head, with_worktree)
+    repo = Repo(Tree(base), Tree(None) if with_worktree else Tree(head))
+    # Changed and changed back in base..head: no net diff, but a commit touched it (a revert on a stale base).
+    listed = {p for _, p in changes}
+    for p in sorted(committed_files(base, head or checkout) - listed):
+        both = p in repo.base.has and p in repo.head.has
+        changes.append(("M" if both else "A" if p in repo.head.has else "D", p))
+    known = {f"DewCoreTests/{c}" for c in repo.test_classes} | repo.all_engine_tests
+    if not repo.test_classes or not repo.all_engine_tests:
+        return "ALL", set(), [], ["class discovery found no test classes"]
+    reasons, classes, all_reasons = [], set(), []
+    for status, path in changes:
+        verdict, got, why = decide(repo, status, path)
+        reasons.append((status, path, verdict, len(got), why))
+        if verdict == "ALL":
+            all_reasons.append(f"{path}: {why}")
+        classes |= got
+    unknown = sorted(classes - known)
+    if unknown:
+        all_reasons.append(f"no test declares {', '.join(unknown[:5])}")
+    if all_reasons:
+        return "ALL", set(), reasons, all_reasons
+    return "SOME", classes, reasons, []
+
+
+# After the run.
+
+# Results that mean the test ran: XCTSkip (an opt-in test switched off) is "Skipped", and ran. "Not Run", "unknown" or
+# no result means it never did, and a selected class with such a case did not fully run.
+EXECUTED = {"passed", "failed", "skipped", "expected failure"}
+
+
+def ran_classes(results):
+    """{suite: [cases that ran, cases that didn't]} from `xcresulttool get test-results tests` JSON, per 'Bundle/Suite'
+    and 'Suite'."""
+    ran = {}
+    def walk(node, bundle, suite):
+        kind, name = node.get("nodeType", ""), node.get("name", "")
+        if kind == "Unit test bundle":
+            bundle = name.removesuffix(".xctest")
+        elif kind == "Test Suite":
+            suite = name.split(".")[-1]
+        elif kind == "Test Case" and suite:
+            executed = node.get("result", "").lower() in EXECUTED
+            for key in (f"{bundle}/{suite}" if bundle else None, suite):
+                if key:
+                    ran.setdefault(key, [0, 0])[0 if executed else 1] += 1
+            return
+        for child in node.get("children", []):
+            walk(child, bundle, suite)
+    for node in results.get("testNodes", []):
+        walk(node, None, None)
+    return ran
+
+
+def failed_tests(results):
+    """'Suite/test' for every failed test case, for the green check (the FAIL lines, not the exit code)."""
+    failed = []
+    def walk(node, suite):
+        kind, name = node.get("nodeType", ""), node.get("name", "")
+        if kind == "Test Suite":
+            suite = name.split(".")[-1]
+        elif kind == "Test Case" and node.get("result", "").lower().startswith("fail"):
+            failed.append(f"{suite}/{name}")
+        for child in node.get("children", []):
+            walk(child, suite)
+    for node in results.get("testNodes", []):
+        walk(node, None)
+    return failed
+
+
+def run_problems(results, flags):
+    """What's wrong with a selective run: no tests at all, or selected classes it never ran."""
+    ran = ran_classes(results)
+    selected = [f.split(":", 1)[1] for f in flags if f.startswith("-only-testing:")]
+    problems = []
+    if not any(done for done, _ in ran.values()):
+        problems.append("the run ran no test")
+    def counts(c):
+        return ran.get(c) or ran.get(c.split("/")[-1]) or [0, 0]
+    for what, bad in (("missing from the run (no test of theirs ran)", [c for c in selected if not counts(c)[0]]),
+                      ("only partly run (a test 'Not Run' or with no result)",
+                       [c for c in selected if counts(c)[0] and counts(c)[1]])):
+        if bad:
+            problems.append(f"{len(bad)} selected class(es) {what}: {', '.join(bad[:10])}"
+                            + (" …" if len(bad) > 10 else ""))
+    return problems
+
+
+def check_run(derived, flags):
+    mark = os.path.join(derived, ".unit-changed-start")
+    bundles = [p for p in glob.glob(os.path.join(derived, "Logs", "Test", "*.xcresult"))
+               if os.path.exists(mark) and os.path.getmtime(p) >= os.path.getmtime(mark)]
+    if not bundles:
+        print("unit-tests-for-change: the run left no result bundle: no test ran", file=sys.stderr)
+        return 1
+    newest = max(bundles, key=os.path.getmtime)
+    out = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", newest, "--compact"],
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        print(f"unit-tests-for-change: could not read {newest}: {out.stderr.strip()[:300]}", file=sys.stderr)
+        return 1
+    results = json.loads(out.stdout)
+    for name in failed_tests(results):
+        print(f"FAIL {name}")
+    problems = run_problems(results, flags)
+    for p in problems:
+        print(f"unit-tests-for-change: {p}", file=sys.stderr)
+    if not problems:
+        print(f"unit-tests-for-change: every selected class ran ({sum(1 for f in flags if f.startswith('-only'))})")
+    return 1 if problems else 0
+
+
+# The default base for a plain `make test`.
+
+# A remote's address on another machine (https://host/…, ssh://…, git@host:path), not a folder on this one.
+NETWORK_REMOTE = re.compile(r"^(?!file:)(?:[A-Za-z][A-Za-z0-9+.-]*://|[^/:]+:)")
+
+
+def default_base():
+    """("BASE", sha, why) or ("ALL", None, why): what a plain `make test` runs against.
+
+    The base is the merge-base of HEAD with origin/main, or with main when the checkout has no origin. A checkout whose
+    origin is a folder (a clone of a local checkout, or a copy of a bare base.git) can't tell how old its main is, so it
+    runs everything unless UNIT_BASE is given. HEAD on main (the merge-base is HEAD itself) runs everything: an empty
+    change must never run nothing, and main gets the full suite. So does a checkout with the main (or master) branch out,
+    even one ahead of origin/main: its commits are main's."""
+    try:
+        head = git("rev-parse", "--verify", "HEAD^{commit}").strip()
+    except (subprocess.CalledProcessError, OSError):
+        return "ALL", None, "no commit checked out"
+    try:
+        origin = git("config", "--get", "remote.origin.url").strip()
+    except subprocess.CalledProcessError:
+        origin = None
+    if origin is not None and not NETWORK_REMOTE.match(origin):
+        return "ALL", None, (f"origin is {origin}, a copy whose main can be old; "
+                             "pass UNIT_BASE=<merge-base with main> for a selective run")
+    refs = ["origin/main", "main"] if origin is not None else ["main"]
+    for ref in refs:
+        try:
+            tip = git("rev-parse", "--verify", "--quiet", ref + "^{commit}").strip()
+        except subprocess.CalledProcessError:
+            continue
+        try:
+            base = git("merge-base", head, tip).strip()
+        except subprocess.CalledProcessError:
+            return "ALL", None, f"HEAD and {ref} share no commit"
+        if base == head:
+            return "ALL", None, f"HEAD {head[:9]} is on {ref}, no change to select for"
+        try:
+            branch = git("symbolic-ref", "--quiet", "--short", "HEAD").strip()
+        except subprocess.CalledProcessError:
+            branch = None   # detached
+        if branch in ("main", "master"):
+            return "ALL", None, f"the checkout has {branch} out, {head[:9]}, ahead of {ref}: its commits are main's"
+        return "BASE", base, f"the merge-base of HEAD and {ref}"
+    return "ALL", None, f"no {' or '.join(refs)} in this checkout"
+
+
+def main(argv):
+    if argv[:1] == ["--check-run"] and len(argv) >= 2:
+        return check_run(argv[1], argv[2:])
+    if argv == ["--default-base"]:
+        verdict, base, why = default_base()
+        if verdict == "BASE":
+            print(f"unit tests: selective, base {base[:9]} ({why}); UNIT_ALL=1 runs everything", file=sys.stderr)
+            print(base)
+        else:
+            print(f"unit tests: full run ({why})", file=sys.stderr)
+            print("ALL")
+        return 0
+    flags = [a for a in argv if a.startswith("--")]
+    args = [a for a in argv if not a.startswith("--")]
+    if not 1 <= len(args) <= 2 or set(flags) - {"--xcodebuild"}:
+        print("usage: unit-tests-for-change.py [--xcodebuild] BASE [HEAD]\n"
+              "       unit-tests-for-change.py --default-base\n"
+              "       unit-tests-for-change.py --check-run DERIVED_DATA FLAGS…", file=sys.stderr)
+        return 2
+    machine = "--xcodebuild" in flags
+    out = sys.stderr if machine else sys.stdout
+
+    def everything(why):
+        print(f"ALL: {why}", file=out)
+        if machine:
+            print("ALL")
+        return 0
+
+    try:
+        base = git("rev-parse", "--verify", "--quiet", args[0] + "^{commit}").strip()
+        head = git("rev-parse", "--verify", "--quiet", args[1] + "^{commit}").strip() if len(args) == 2 else None
+    except subprocess.CalledProcessError:
+        return everything(f"can't resolve {' '.join(args)} in this checkout")
+    if machine and head and head != git("rev-parse", "HEAD").strip():
+        return everything(f"the checkout has {git('rev-parse', '--short=9', 'HEAD').strip()} out, not {head[:9]}: "
+                          "the build would not be the change")
+    try:
+        verdict, classes, reasons, all_reasons = select(base, head)
+    except (subprocess.CalledProcessError, OSError, ValueError) as error:
+        return everything(f"the diff or the class discovery failed ({error})")
+    print(f"unit tests for {base[:9]}..{head[:9] if head else 'the working tree'}: {len(reasons)} changed file(s)",
+          file=out)
+    for status, path, v, n, why in reasons:
+        print(f"  {status} {path}: {'ALL' if v == 'ALL' else n}: {why}", file=out)
+    if verdict == "ALL":
+        return everything("; ".join(all_reasons[:5]) + (f"; +{len(all_reasons) - 5} more" if len(all_reasons) > 5 else ""))
+    if not classes:
+        print("NONE: no unit tests apply (no unit test compiles or reads these files)", file=out)
+        if machine:
+            print("NONE")
+        return 0
+    print(f"{len(classes)} test class(es):", file=out)
+    for c in sorted(classes):
+        print(f"  -only-testing:{c}", file=out)
+    if machine:
+        print(" ".join(f"-only-testing:{c}" for c in sorted(classes)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

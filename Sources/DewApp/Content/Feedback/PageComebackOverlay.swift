@@ -146,6 +146,7 @@ final class ComebackPictureNSView: NSView {
     let move = CABasicAnimation(keyPath: "transform.translation.x")
     move.fromValue = 0
     move.toValue = 2 * size.width
+    // motion: as designed — the light sweeps on (repeatCount ∞) until the page is back: a loop, not a move
     move.duration = Self.duration
     move.repeatCount = .infinity
     move.timingFunction = CAMediaTimingFunction(name: .linear)
@@ -172,6 +173,7 @@ final class ComebackPictureNSView: NSView {
 
   private func watchInput() {
     guard monitor == nil else { return }
+    // Pointer action: none — a click or scroll ends the page's picture
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
       if let self, event.window === self.window, self.window != nil,
          self.bounds.contains(self.convert(event.locationInWindow, from: nil)) {

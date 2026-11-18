@@ -39,6 +39,8 @@ final class E2EContext {
   var guardWindow: NSWindow?
   /// Things to clean up when the test ends (browsers, windows, observers).
   private var cleanups: [@MainActor () async -> Void] = []
+  /// Run after every `onCleanup` body, in the order they were added (`onLateCleanup`).
+  private var lateCleanups: [@MainActor () async -> Void] = []
   /// The step running now (a step cut short by the test timeout never gets a record).
   private(set) var openStep: (name: String, startMs: Double)?
   /// Set when the test body returns or throws (the timeout doesn't cancel it).
@@ -94,14 +96,15 @@ final class E2EContext {
     }
   }
 
-  /// Captures `window` (including web content when Chromium runs with --in-process-gpu) to a PNG artifact.
+  /// Captures `window` (including web content when Chromium runs with --in-process-gpu) to a PNG artifact. `drawn`: the
+  /// window as AppKit draws it in-process instead (`E2ECapture.drawnWindowImage`: native views only, no window server).
   @discardableResult
-  func capture(_ window: NSWindow, _ name: String) -> CGImage? {
+  func capture(_ window: NSWindow, _ name: String, drawn: Bool = false) -> CGImage? {
     if E2EPrivacy.enabled && !E2EPrivacy.keepsCaptures {
       log("capture \(name) suppressed (private run)")
       return nil
     }
-    guard let image = E2ECapture.windowImage(window) else { log("capture \(name): no image"); return nil }
+    guard let image = drawn ? E2ECapture.drawnWindowImage(window) : E2ECapture.windowImage(window) else { log("capture \(name): no image"); return nil }
     if let png = E2ECapture.pngData(image) { attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures) }
     return image
   }
@@ -113,16 +116,24 @@ final class E2EContext {
       log("capture \(name) suppressed (private run)")
       return nil
     }
+    if let why = E2ECapture.screenCaptureSkipReason { log("capture \(name) skipped: \(why)"); return nil }
     guard let image = E2ECapture.screenImage(screen) else { log("capture \(name): no image"); return nil }
     if let png = E2ECapture.pngData(image) { attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures) }
     return image
   }
 
+  /// Runs when the test ends, whatever its outcome; the last added runs first.
   func onCleanup(_ body: @escaping @MainActor () async -> Void) { cleanups.append(body) }
+
+  /// Runs when the test ends, after every `onCleanup` body (those undo what the test did in what it made: a workspace's
+  /// deletion goes here, so they still find it), in the order added.
+  func onLateCleanup(_ body: @escaping @MainActor () async -> Void) { lateCleanups.append(body) }
 
   func runCleanups() async {
     for c in cleanups.reversed() { await c() }
     cleanups.removeAll()
+    for c in lateCleanups { await c() }
+    lateCleanups.removeAll()
   }
 
   // MARK: Assertions
