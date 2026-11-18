@@ -14,9 +14,14 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   public var done: String?
   /// It can't finish in an incognito workspace (its profile can't change there): Dew Agent answers in words instead.
   public var notInIncognito: Bool?
-  /// What Dew Agent would do if the person chose Do it for me ("Lock the page in front"), with its own tools and cards; nil
+  /// What Dew Agent would do if the person chose Do it for me ("Lock this page"), with its own tools and cards; nil
   /// when a guide is for finding something, not doing it. The card offers Do it for me only with it.
   public var doItForMe: String?
+  /// The one Dew command Do it for me runs itself, straight away, with no turn of Dew Agent's in between ("lockMainPage"):
+  /// through Dew Agent's own `run`, so the chat's refusal, `DewAgentAppTiers` and `DewAgentPolicy` check it, and the step gets
+  /// its line with Undo in the chat. Only bundled guides have one, of tier 1 or Show (`problems`). Nil: Do it for me
+  /// hands the guide back to Dew Agent, which does it with its tools (a workspace needs a name, a side page a page).
+  public var run: String?
 
   public struct Step: Codable, Sendable, Equatable {
     /// The anchor it points at: an id from `UIAnchors.catalogue`, where `{front}` is the page in front's id
@@ -39,13 +44,15 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     }
   }
 
-  public init(id: String, title: String, keywords: String = "", steps: [Step], done: String? = nil, doItForMe: String? = nil) {
+  public init(id: String, title: String, keywords: String = "", steps: [Step], done: String? = nil, doItForMe: String? = nil,
+              run: String? = nil) {
     self.id = id; self.title = title; self.keywords = keywords; self.steps = steps; self.done = done; self.doItForMe = doItForMe
+    self.run = run
   }
 
   /// A guide Dew Agent wrote: its JSON, decoded with Dew's own names checked. The id is Dew's.
-  /// It never carries `doItForMe` (whatever Dew Agent sent): Do it for me is only on reviewed, bundled guides, so Dew Agent's own
-  /// words never come back to it as the person's request.
+  /// It never carries `doItForMe` or `run` (whatever Dew Agent sent): Do it for me is only on reviewed, bundled guides, so
+  /// Dew Agent's own words never come back to it as the person's request, nor run as their press.
   public static func written(_ json: Data, id: String) throws -> Guide {
     struct Written: Decodable {
       var title: String
@@ -123,6 +130,22 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     }
   }
 
+  /// Words a title can add to a control's name and still be only its name ("The Lazy Search field").
+  static let nameFiller: Set<String> = ["the", "a", "an", "your", "its", "button", "field", "text", "switch", "toggle",
+                                        "row", "control", "option", "setting", "settings", "menu", "icon"]
+
+  /// Whether `title` is only `name`: the same words once case, punctuation, "'s" and `nameFiller` are gone. "Find Tidy"
+  /// isn't Tidy: it says what the guide does.
+  static func namesControl(_ title: String, _ name: String) -> Bool {
+    func words(_ text: String) -> [String] {
+      text.lowercased().replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "'s", with: "")
+        .components(separatedBy: CharacterSet.alphanumerics.inverted)
+        .filter { !$0.isEmpty && !nameFiller.contains($0) }
+    }
+    let named = words(name)
+    return !named.isEmpty && words(title) == named
+  }
+
   /// The anchor `point` names, with `{front}` as `front` (the page in front's id).
   public static func anchor(_ point: String, front: String?) -> String? {
     guard point.contains("{front}") else { return point }
@@ -134,22 +157,27 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   /// command and condition exists, every note fits and has no link. Dew checks a guide before it plays (the bundled ones
   /// in a unit test, so a rename breaks the build, not a guide).
   /// `writtenByDewAgent`: a guide Dew Agent wrote, whose `open`s must only show something (`showingCommands`).
+  /// `commandTitle` and `workspaceName` name the row a step points at in Settings › Shortcuts or All workspaces, given
+  /// the command's or workspace's id (`UIAnchors.names`).
   @MainActor
-  public func problems(commands: Set<String>, settings: Set<String> = Set(DewSettings.all.map(\.key)), writtenByDewAgent: Bool = false) -> [String] {
+  public func problems(commands: Set<String>, settings: Set<String> = Set(DewSettings.all.map(\.key)), writtenByDewAgent: Bool = false,
+                       commandTitle: (String) -> String? = { _ in nil },
+                       workspaceName: (String) -> String? = { _ in nil }) -> [String] {
     var problems: [String] = []
     if steps.isEmpty { problems.append("\(id) has no steps") }
     if writtenByDewAgent {
       // Dew Agent's own words on Dew's card and overlay: held to a note's rules, the title a few words.
       if title.count > 60 { problems.append("\(id)'s title is \(title.count) characters (60 at most)") }
       // The card shows the title on every step: one that's a step's control's name reads as pointing at that control
-      // while a later step's box is on another (2026-11-17).
-      func plain(_ text: String) -> String {
-        text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-      }
-      for (i, step) in steps.enumerated() where step.point.hasPrefix("settings.") {
-        guard let setting = DewSettings.setting(String(step.point.dropFirst("settings.".count))),
-              let label = UIAnchors.place(for: setting)?.label, plain(label) == plain(title) else { continue }
-        problems.append("\(id)'s title is the name of the control step \(i + 1) points at (\(label)): the card shows the title on every step, so name what the guide shows them")
+      // while a later step's box is on another. Any control a step points at, and its name with a
+      // word like "the" or "button" more or less ("The Lazy Search field"), or another name it goes by: "Lock" for a
+      // page's lock, a command's title for its row in Settings › Shortcuts. A guide whose every step boxes the same
+      // control may have its name: no box is ever on another ("Find on page" over Find).
+      let anchors = steps.map { Self.anchor($0.point, front: "00000000-0000-0000-0000-000000000000") ?? $0.point }
+      for (i, anchor) in anchors.enumerated() where Set(anchors).count > 1 {
+        let names = UIAnchors.names(anchor, commandTitle: commandTitle, workspaceName: workspaceName)
+        guard let name = names.first(where: { Self.namesControl(title, $0) }) else { continue }
+        problems.append("\(id)'s title is the name of the control step \(i + 1) points at (\(name)): the card shows the title on every step, so name what the guide shows them")
       }
       for (what, text) in [("title", title), ("done", done)].compactMap({ pair in pair.1.map { (pair.0, $0) } }) {
         if text.count > Self.noteLimit { problems.append("\(id)'s \(what) is \(text.count) characters (\(Self.noteLimit) at most)") }
@@ -157,6 +185,17 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
       }
     }
     if steps.count > 6 { problems.append("\(id) has \(steps.count) steps: a guide is 1–6") }
+    if let run {
+      // The press runs it with no card of its own: only a command Dew Agent runs without one (tier 1, or Show), that isn't
+      // the person's, on a reviewed guide whose button says what it does.
+      let tier = DewAgentAppTiers.command(CommandID(run))?.tier
+      if writtenByDewAgent { problems.append("\(id) runs \(run): only Dew's own guides run a command") }
+      if !commands.contains(run) { problems.append("\(id) runs \(run), which isn't a command") }
+      if DewAgentPolicy.isPersonOnly(CommandID(run)) || !(tier == .one || tier == .show) {
+        problems.append("\(id) runs \(run): Do it for me runs only a command Dew Agent runs without a card (tier 1 or Show)")
+      }
+      if doItForMe == nil { problems.append("\(id) runs \(run) with no doItForMe: the button says what it does") }
+    }
     for (i, step) in steps.enumerated() {
       let n = "\(id) step \(i + 1)"
       let anchor = Self.anchor(step.point, front: "00000000-0000-0000-0000-000000000000") ?? step.point
