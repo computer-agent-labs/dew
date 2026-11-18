@@ -25,11 +25,13 @@
   XCTAssertEqualObjects(DewEngineURLBlocklist(), (@[ @"chrome://*", @"chrome-untrusted://*" ]));
 }
 
-- (void)testTheAllowListIsExtensionsPrintAndTheNotices {
-  NSArray* expected = @[
-    @"chrome://extensions", @"chrome://print", @"chrome-untrusted://print", @"chrome://credits", @"chrome://license",
-  ];
+- (void)testTheAllowListIsExtensionsAndPrint {
+  NSArray* expected = @[ @"chrome://extensions", @"chrome://print", @"chrome-untrusted://print" ];
   XCTAssertEqualObjects(DewEngineURLAllowlist(), expected);
+  // Chromium's open-source notices fail like the rest: Dew shows them at dew://acknowledgements.
+  for (NSString* notices in @[ @"chrome://credits", @"chrome://license" ]) {
+    XCTAssertFalse([DewEngineURLAllowlist() containsObject:notices], @"%@", notices);
+  }
   for (NSString* filter in DewEngineURLAllowlist()) {
     XCTAssertEqual([filter rangeOfString:@"*"].location, NSNotFound, @"%@: a host, never a wildcard", filter);
     XCTAssertFalse([DewBlockedEnginePageAddresses() containsObject:filter], @"%@: a page that quit Dew", filter);

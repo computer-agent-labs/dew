@@ -557,7 +557,16 @@ public final class TabRuntime {
   }
 
   /// Declares which tabs are on screen. Visible browsers render; the rest are hidden (throttled).
-  public func setVisibleTabs(_ tabs: [BrowserTab]) {
+  ///
+  /// `hidingOthers: false` only shows `tabs` (a workspace switch's own turn): the pages on screen
+  /// before stay shown and counted on screen, and hidden ones aren't touched, until the full call (after the window's
+  /// commit, `AppState.syncEngineVisibility`) hides what's left behind. The full call sets every hidden page hidden again
+  /// each time; this one costs only the pages it shows.
+  public func setVisibleTabs(_ tabs: [BrowserTab], hidingOthers: Bool = true) {
+    guard hidingOthers else {
+      showTabs(tabs)
+      return
+    }
     let ids = Set(tabs.map(\.id))
     let now = Date()
     for (id, handle) in browsers {
@@ -566,15 +575,32 @@ public final class TabRuntime {
       if visible { hiddenSince[id] = nil } else if hiddenSince[id] == nil { hiddenSince[id] = now }
     }
     visibleTabIDs = ids
-    // A page whose renderer crashed while it was hidden reloads as it's shown (`renderProcessTerminated`), in place.
+    reloadCrashedWhileHidden(tabs)
+    comebacks.visibleTabsChanged(tabs)
+    errorRetry.refreshAll()  // a failed page's retries run only while it's on screen
+  }
+
+  /// `setVisibleTabs(_:hidingOthers: false)`: `tabs` go on screen besides those already there.
+  private func showTabs(_ tabs: [BrowserTab]) {
+    let kept = visibleTabIDs.subtracting(tabs.map(\.id)).compactMap(findTab)
+    for tab in tabs where !visibleTabIDs.contains(tab.id) {
+      browsers[tab.id]?.setVisible(true)
+      hiddenSince[tab.id] = nil
+      visibleTabIDs.insert(tab.id)
+    }
+    reloadCrashedWhileHidden(tabs)
+    comebacks.visibleTabsChanged(tabs + kept)
+    errorRetry.refreshAll()
+  }
+
+  /// A page whose renderer crashed while it was hidden reloads as it's shown (`renderProcessTerminated`), in place.
+  private func reloadCrashedWhileHidden(_ tabs: [BrowserTab]) {
     for tab in tabs where crashedWhileHidden.contains(tab.id) {
       reloadCrashed(tab, followed: endedWhileHidden.remove(tab.id) == nil)
       guard let handle = browsers[tab.id] else { continue }
       handle.setVisible(true)
       visibleTabIDs.insert(tab.id)
     }
-    comebacks.visibleTabsChanged(tabs)
-    errorRetry.refreshAll()  // a failed page's retries run only while it's on screen
   }
 
   /// When each loaded page was last hidden (memory pressure frees pages hidden for a while first).
