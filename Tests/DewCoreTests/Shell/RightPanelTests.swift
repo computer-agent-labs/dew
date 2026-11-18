@@ -126,10 +126,13 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertEqual(scheduler.pendingCount, 0, "no delay scheduled")
     XCTAssertEqual(steps.count, 1)
 
+    var opened = 0
+    panel.didOpenStep = { opened += 1 }
     steps[0].action()
     XCTAssertEqual(panel.width, RightPanelState.initialWidth)
     XCTAssertTrue(panel.showing)
     XCTAssertNotNil(panel.openStepRanAt)
+    XCTAssertEqual(opened, 1, "the open step's hook runs on the runner's step too")
   }
 
   func testOpenStepRunnerCancelledByAClose() {

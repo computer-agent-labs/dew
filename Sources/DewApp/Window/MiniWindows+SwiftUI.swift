@@ -149,7 +149,8 @@ struct MiniWindowRootView: View {
           PeekModalContainer(handle: peek.handle, sourceTabID: peek.sourceID, presenter: modals,
                              frames: ShellGeometry.peek(over: cardFrame, buttons: 2), inMiniWindow: true)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-            .id(peek.handle.id)
+            // The handle, not its id: a Peek made after its card shows changes id once Chromium makes its browser.
+            .id(ObjectIdentifier(peek.handle))
             .transition(.opacity)
         }
         // Command modals presented while this was the key mini-window (Save password?, credentials, …).

@@ -7,13 +7,13 @@ import SwiftUI
 struct RootView: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  /// The cheat sheet has been shown in this window: from then on it stays in the window while closed (`sidePlace`).
+  @State private var keptSide = KeptSidePanel()
   #if DEW_MAX_GLASS
   /// This window is opaque under the max glass twin's own glass (the desktop picture or the plain frame); false while it's
   /// see-through with live glass (`MaxGlassWallpaperView` decides, per window, as the backdrop and the desktop change).
   @State private var wallpaperBacked = false
   #endif
-  /// The cheat sheet has been shown in this window: from then on it stays in the window while closed (`sidePlace`).
-  @State private var keptSide = KeptSidePanel()
 
   var body: some View {
     let _ = ShellPerfCounters.noteRootBody()
@@ -33,7 +33,7 @@ struct RootView: View {
         #if DEW_MAX_GLASS
         // The max glass twin's wallpaper glass: the desktop picture under everything (MaxGlassWallpaper).
         if MaxGlass.mode == .own {
-          MaxGlassWallpaperBackground { wallpaperBacked = $0 }.frame(width: proxy.size.width, height: proxy.size.height)
+          MaxGlassWallpaperBackground { wallpaperBacked = $0; app.maxGlassHost.wallpaperWindow = $0 }.frame(width: proxy.size.width, height: proxy.size.height)
             .allowsHitTesting(false).accessibilityHidden(true)
         }
         #endif

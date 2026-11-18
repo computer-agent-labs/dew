@@ -41,14 +41,7 @@ struct CommandModalLayer: View {
         let dimensions = ModalLayout.dimensions(for: bar.modal)
         let ownShadow = !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
         LazySearchView(model: bar.model, sessionID: bar.id, isShown: shown)
-          // A link in the bar (a rates credit's licence) opens as a Dew page and the bar closes, as on the modal path
-          // (`CommandModalContent`): the kept bar isn't on main yet.
-          .barLinks { [env = system.env] url in
-            guard let app = env.context as? AppState, let web = DewAgentLinkPolicy.webURL(url) else { return .discarded }
-            env.modals.dismiss()
-            _ = app.actions.createTab(in: app.currentWorkspace, url: web, switchToTab: true, displayInSideView: false)
-            return .handled
-          }
+          .barLinks(CommandModalContent.barLink(system.env))
           .environment(\.lazySearchDrawsOwnShadow, ownShadow)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
           .compositingGroup()
@@ -193,8 +186,7 @@ private struct ModalPanelShadow: ViewModifier {
 final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   var receivesEvents: () -> Bool = { false }
   /// Where a scroll's first event went, and when and where its last one came (weak: the view may go with its modal).
-  private weak var scrollTarget: NSView?
-  private var scrollLast: (time: TimeInterval, at: NSPoint)?
+  private var scroll = ScrollHitMemory()
 
   #if DEW_MAX_GLASS
   /// The max glass twin: in a window lying opaque over its desktop picture, the bar's host reports itself opaque, so a
@@ -221,21 +213,29 @@ final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard receivesEvents() else { return nil }
-    // A scroll's later events go where its first went: SwiftUI's hit test of the Workspaces sheet (every page row a
-    // button with a drag, on every card) took most of a frame, and the window asked it again on every event of a scroll
-    //.
-    if let event = NSApp.currentEvent, event.type == .scrollWheel {
-      let continues = event.phase == .changed || event.phase == .ended || event.phase == .cancelled || !event.momentumPhase.isEmpty
-        // A wheel's ticks (no phases) close together, the pointer still, are one scroll too.
-        || (event.phase.isEmpty
-          && (scrollLast.map { event.timestamp - $0.time < 0.25 && $0.at == event.locationInWindow } ?? false))
-      scrollLast = (event.timestamp, event.locationInWindow)
-      if continues, let view = scrollTarget, view.window === window { return view }
-      let view = super.hitTest(point)
-      scrollTarget = view
-      return view
-    }
-    return super.hitTest(point)
+    return scroll.hitTest(point, in: self) { super.hitTest($0) }
+  }
+}
+
+/// A scroll's later events go where its first went: SwiftUI's hit test of the Workspaces sheet (every page row a button
+/// with a drag, on every card) took most of a frame, and the window asked it again on every event of a scroll. For the command modals' hosting view,
+/// in the root (`CommandModalHostingView`) or in its own layer (`CommandLayerHostingView`).
+@MainActor
+struct ScrollHitMemory {
+  private weak var target: NSView?
+  private var last: (time: TimeInterval, at: NSPoint)?
+
+  /// `view`'s hit test at `point`: for a scroll's later events, the view its first event found (`fresh` otherwise).
+  mutating func hitTest(_ point: NSPoint, in view: NSView, fresh: (NSPoint) -> NSView?) -> NSView? {
+    guard let event = NSApp.currentEvent, event.type == .scrollWheel else { return fresh(point) }
+    let continues = event.phase == .changed || event.phase == .ended || event.phase == .cancelled || !event.momentumPhase.isEmpty
+      // A wheel's ticks (no phases) close together, the pointer still, are one scroll too.
+      || (event.phase.isEmpty && (last.map { event.timestamp - $0.time < 0.25 && $0.at == event.locationInWindow } ?? false))
+    last = (event.timestamp, event.locationInWindow)
+    if continues, let target, target.window === view.window { return target }
+    let hit = fresh(point)
+    target = hit
+    return hit
   }
 }
 
@@ -379,18 +379,21 @@ struct CommandModalContent: View {
 
   private var env: CommandEnvironment { system.env }
 
+  /// A link in the bar (a rates credit's licence) opens as a Dew page, as Dew Agent's links do, and the bar closes (not the default browser). The kept card's too (`CommandModalLayer`).
+  static func barLink(_ env: CommandEnvironment) -> @MainActor (URL) -> OpenURLAction.Result {
+    { [env] url in
+      guard let app = env.context as? AppState, let web = DewAgentLinkPolicy.webURL(url) else { return .discarded }
+      env.modals.dismiss()
+      _ = app.actions.createTab(in: app.currentWorkspace, url: web, switchToTab: true, displayInSideView: false)
+      return .handled
+    }
+  }
+
   var body: some View {
     switch modal {
     case .lazySearch(let request):
       LazySearchView(model: system.lazySearchModel(modalID: modalID, request: request), sessionID: modalID)
-        // A link in the bar (a rates credit's licence) opens as a Dew page, as Dew Agent's links do, and the bar closes
-        // (not the default browser).
-        .barLinks { [env] url in
-          guard let app = env.context as? AppState, let web = DewAgentLinkPolicy.webURL(url) else { return .discarded }
-          env.modals.dismiss()
-          _ = app.actions.createTab(in: app.currentWorkspace, url: web, switchToTab: true, displayInSideView: false)
-          return .handled
-        }
+        .barLinks(Self.barLink(env))
 
     case .sensitiveOperation(let operation):
       ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,

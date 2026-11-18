@@ -194,7 +194,14 @@ final class DragController {
       trackTabDrag(session, at: point, outside: outside, otherTargets: !session.movesGroup)
     } else if let session = app.sidebar.workspaceDrag {
       if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
-      if let (id, frame) = app.sidebar.dropFrames.workspace(at: point), let ws = app.library.workspace(withID: id) {
+      // Outside a drag the frames aren't followed: a tile that appeared after a scroll has a fresh frame among stale
+      // ones, and they can overlap. The tile picked up wins where it's under the pointer, so the drag's first event
+      // (tracked before the frames are written again) never moves it under another tile's stale frame
+      // (`realignScrolling`).
+      let frames = app.sidebar.dropFrames, own = session.draggingWorkspace.id
+      let ownHit = frames.visibleWorkspaceFrame(own).flatMap { $0.contains(point) ? frames.workspaces[own] : nil }
+      if let (id, frame) = ownHit.map({ (id: own, frame: $0) }) ?? frames.workspace(at: point),
+         let ws = app.library.workspace(withID: id) {
         // In the row the tiles are side by side: before / after is left / right of the middle.
         let fraction = row != nil ? (point.x - frame.minX) / max(1, frame.width) : (point.y - frame.minY) / max(1, frame.height)
         if session.updateVertical(over: ws, fractionY: fraction) { performHaptic() }
@@ -991,9 +998,9 @@ class DragPreviewPanelBase: NSPanel {
   /// cuts it short.
   ///
   /// Core Animation runs it (the panel grown to hold the whole way, the preview's views animated), so no step of it
-  /// waits for the main thread and the preview's SwiftUI isn't updated each frame; the main thread only checks, once a
-  /// frame, whether the icon moved. `DEW_GULP_SWIFTUI=1` (`SidebarDragFixes.gulpSwiftUI`) moves the panel and rescales
-  /// the preview from the main thread at each step, as before.
+  /// waits for the main thread and the preview isn't redrawn each frame; the main thread only checks, once a frame,
+  /// whether the icon moved. `DEW_GULP_SWIFTUI=1` (`SidebarDragFixes.gulpSwiftUI`) moves the panel and rescales the
+  /// preview from the main thread at each step, as before.
   final func gulp(into target: @escaping @MainActor @Sendable () -> CGPoint?, duration: TimeInterval, landsAt: Double,
                   landed: @escaping @MainActor @Sendable () -> Void) {
     FolderGulpCounters.gulps += 1
@@ -1153,9 +1160,9 @@ class DragPreviewPanelBase: NSPanel {
     }
   }
 
-  /// The SwiftUI arm (`DEW_GULP_SWIFTUI=1`), as before: a main-thread loop moves the panel, rescales the preview's
-  /// SwiftUI and sets the window's alpha at each step (about every 8 ms), on its own clock: the drop's own work (the list
-  /// rebuilt) can hold the main thread for a few frames, and the gulp waits instead of jumping ahead.
+  /// The stepped arm (`DEW_GULP_SWIFTUI=1`), as before: a main-thread loop moves the panel, rescales the preview and
+  /// sets the window's alpha at each step (about every 8 ms), on its own clock: the drop's own work (the list rebuilt)
+  /// can hold the main thread for a few frames, and the gulp waits instead of jumping ahead.
   private final func stepGulp(into target: @escaping @MainActor @Sendable () -> CGPoint?, duration: TimeInterval, landsAt: Double,
                               landed: @escaping @MainActor @Sendable () -> Void) {
     generation += 1
@@ -1216,7 +1223,7 @@ class DragPreviewPanelBase: NSPanel {
 
   /// E2E: where the running gulp shows the preview now (its cursor point on screen, carried through the shrink's and
   /// the move's presentation layers, its scale and opacity), how far through it is, where its cursor point started and
-  /// the icon's latest place and the one before; nil when none runs. In the SwiftUI arm, from the panel and its
+  /// the icon's latest place and the one before; nil when none runs. In the stepped arm, from the panel and its
   /// preview (no time, start or icon there: `t` is nan).
   struct E2EGulpSample {
     var pivot: CGPoint
@@ -1280,7 +1287,7 @@ class DragPreviewPanelBase: NSPanel {
   }
 }
 
-/// What the drop-in's gulps did (perf harness and E2E; never a score): gulps started, the SwiftUI arm's steps, the Core
+/// What the drop-in's gulps did (perf harness and E2E; never a score): gulps started, the stepped arm's steps, the Core
 /// Animation arm's frame checks of the icon, moves of the icon followed, panel growths and gulps cut short; and when
 /// the last one began, landed and ended (`CACurrentMediaTime`).
 @MainActor enum FolderGulpCounters {

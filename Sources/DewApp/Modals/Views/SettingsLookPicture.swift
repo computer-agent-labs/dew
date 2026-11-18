@@ -7,8 +7,8 @@ import SwiftUI
 /// Each card's picture is the setup's small live copy of the app (`SetupLookThumbnail`): a whole `PreviewWindow` (title
 /// bar, workspaces, applets, title, page) laid out at full size and scaled down, two of them for System. Five cards drew
 /// six of those on every opening of Settings, and laid them out again on each pass of the page. Here each window of a
-/// picture is drawn once into an image (per look, appearance, width, screen scale, the Custom theme and the Locked
-/// section, which changes the example's list) and shown as that image; a change of any of those draws it again. Nothing
+/// picture is drawn once into an image (per look, appearance, width, screen scale and the Custom theme) and shown as
+/// that image; a change of any of those draws it again. Nothing
 /// in the picture moves or follows the pointer (the card's hover is its background, outside the picture), so the still
 /// looks the same. The window's shadow stays live, round the image, as the live copy draws it: drawn into the image, it
 /// fell on every part inside the window (each tile, icon and word), 8–34 % of the picture's pixels off.

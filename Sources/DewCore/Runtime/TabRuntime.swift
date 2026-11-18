@@ -737,7 +737,12 @@ public final class TabRuntime {
   /// Dew Agent is off for it (a private page or popup). Nil when no page has that browser.
   public func downloadSource(_ browser: BrowserID) -> (tab: BrowserTab, dewAgentIsOff: Bool)? {
     if let tab = tabIDByBrowser[browser].flatMap(findTab) { return (tab, dewAgentIsOff(on: tab)) }
-    if let tab = popups[browser].flatMap(findTab) { return (tab, dewAgentIsOff(on: tab) || popupHandles[browser]?.profile.isIncognito == true) }
+    // A Peek kept as a page before Chromium made its browser is a page's under its earlier id.
+    if let tab = browsers.first(where: { $0.value.id == browser }).flatMap({ findTab($0.key) }) { return (tab, dewAgentIsOff(on: tab)) }
+    // A Peek made after its card showed is registered under its handle's id from before Chromium made the browser; the
+    // download reports the browser's own (`registeredID(of:)`, by the handle).
+    let id = popups[browser] != nil ? browser : popupHandles.first(where: { $0.value.id == browser })?.key ?? browser
+    if let tab = popups[id].flatMap(findTab) { return (tab, dewAgentIsOff(on: tab) || popupHandles[id]?.profile.isIncognito == true) }
     return nil
   }
 
@@ -2466,7 +2471,8 @@ public final class TabRuntime {
     let wasVisible = visibleTabIDs.contains(source.id)
     unload(source)
     attach(browser, to: source)
-    signedInPages[id] = before
+    // Under the id it's registered by now (`attach`: its current one): a Peek made after its card showed had another.
+    signedInPages[registeredID(of: browser)] = before
     if wasVisible {
       browser.setVisible(true)
       visibleTabIDs.insert(source.id)

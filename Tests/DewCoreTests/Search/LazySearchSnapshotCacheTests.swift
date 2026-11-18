@@ -200,6 +200,22 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     XCTAssertNil(LazySearchSnapshot(tabs: [a], primaryTabID: UUID()).frontTab(UUID()))
   }
 
+  /// An open page on Shelves keeps the small lift a tagged page had (`SearchCandidate.isSaved`, `setShelves`), the same
+  /// whether the tab indexes are worked out at once or later (`tabIndexesLater`).
+  func testAnOpenPageOnShelvesIsSavedWithIndexesWorkedOutLater() throws {
+    makeLargeState()
+    let url = try XCTUnwrap(LazySearchSnapshot.capture(env).tabCandidates.first?.url)
+    let library = BrowserLibrary()
+    context.shelfLibrary = library
+    library.saveToUnsorted(url: url, title: "Saved", at: Date())
+    let atOnce = LazySearchSnapshot.capture(env)
+    let later = LazySearchSnapshot.capture(env, tabIndexesLater: true)
+    XCTAssertFalse(later.tabIndexesMade, "nothing worked out yet")
+    XCTAssertTrue(atOnce.tabCandidates.contains { $0.url == url && $0.isSaved }, "the open page on Shelves has the lift")
+    XCTAssertEqual(describe(later.tabCandidates), describe(atOnce.tabCandidates), "the same, worked out later")
+    XCTAssertTrue(later.tabCandidates.filter { $0.url != url }.allSatisfy { !$0.isSaved }, "only that page")
+  }
+
   /// An opening's model: the empty bar (Lazy Search, the command list) doesn't work the indexes out; typing does; and
   /// every list is the one worked out at once (`DEW_COMMAND_OPEN_OLD=1`).
   func testOpeningListsAreTheSameWithIndexesWorkedOutLater() {

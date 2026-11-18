@@ -55,7 +55,7 @@ struct ModalLayerRoot: View {
 
   var body: some View {
     GeometryReader { proxy in
-      let geometry = ShellGeometry(.shell(of: app, windowSize: proxy.size))
+      let geometry = ShellGeometry(ShellGeometry.Input(app: app, size: proxy.size))
       let motion = ShellMotionValues(geo: geometry, app: app)
       // Not on the sign-in card, as in the root.
       if !app.requiresSignIn {
@@ -77,6 +77,9 @@ struct ModalLayerRoot: View {
     .environment(app)
     .environment(app.palette)
     .environment(app.library)
+    #if DEW_MAX_GLASS
+    .maxGlassHostState(app.maxGlassHost)   // the window's wallpaper state, which the root's environment gives its glass
+    #endif
     .ignoresSafeArea()
   }
 }
@@ -119,7 +122,7 @@ final class ModalLayerHostingView: NSHostingView<ModalLayerRoot> {
     view.clickThrough = { [weak app, weak view] in
       guard let app, !app.requiresSignIn, let modal = app.modals.current else { return nil }
       guard let view else { return .zero }
-      let geometry = ShellGeometry(.shell(of: app, windowSize: view.bounds.size))
+      let geometry = ShellGeometry(ShellGeometry.Input(app: app, size: view.bounds.size))
       return ModalLayer.clickThrough(modal, geometry: geometry, app: app)
     }
     return view

@@ -424,14 +424,13 @@ public struct LazySearchSnapshot: Sendable {
       }
       return openTabs
     }
-    // The open pages on Shelves (main's loop over `tabCandidates`), worked out with the pages' indexes: on first use, or
-    // here when they're made now.
     guard !index.pathByKey.isEmpty else { return }
-    let (indexes, saved) = (tabIndexes, index.pathByKey)
+    // On the tab candidates as they're worked out (`tabIndexes`: maybe later, `tabIndexesLater`).
+    let (indexes, paths) = (tabIndexes, index.pathByKey)
     tabIndexes = Later(now: !later) {
       var out = indexes.value
       for i in out.candidates.indices {
-        if let url = out.candidates[i].url { out.candidates[i].isSaved = saved[ShelfItem.addressKey(url)] != nil }
+        if let url = out.candidates[i].url { out.candidates[i].isSaved = paths[ShelfItem.addressKey(url)] != nil }
       }
       return out
     }

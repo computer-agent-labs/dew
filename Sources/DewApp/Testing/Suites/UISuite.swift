@@ -1182,8 +1182,8 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The shell's animations on the parts they move, not the whole root (UIRootAnimationScopeTests.swift)
       addRootAnimationScopeTests(s)
 
-      // MARK: The sidebar's divider writes its live width at most once a frame (UISidebarResizePerFrameTests.swift)
-      addSidebarResizePerFrameTests(s)
+      // MARK: The workspace column's drop frames follow layout and scroll during a drag only (UISidebarDropFramesTests.swift)
+      addSidebarDropFramesTests(s)
 
       // MARK: Peek, the pages' questions and pop-ups drawn in their own layer (UIModalLayerHostTests.swift)
       addModalLayerHostTests(s)
@@ -1191,11 +1191,8 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A palette update with the same outputs writes nothing (UIPaletteEqualUpdatesTests.swift)
       addPaletteEqualUpdatesTests(s)
 
-      // MARK: The workspace column's drop frames follow layout and scroll during a drag only (UISidebarDropFramesTests.swift)
-      addSidebarDropFramesTests(s)
-
-      // MARK: A page dropped into a closed folder is swallowed by a Core Animation move (UISidebarGulpTests.swift)
-      addSidebarGulpTests(s)
+      // MARK: The sidebar's divider writes its live width at most once a frame (UISidebarResizePerFrameTests.swift)
+      addSidebarResizePerFrameTests(s)
 
       // MARK: The twin's labels keep their size, and showing a page wakes only two rows (UIRowWakeTests+Twin.swift; none
       // in today's app, UIRowWakeTests+SwiftUI.swift)
@@ -1203,6 +1200,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: ⌘K, Lazy Search and the ⌘T card drawn in a layer beside the root (UICommandLayerTests.swift)
       addCommandLayerTests(s)
+
+      // MARK: A page dropped into a closed folder is swallowed by a Core Animation move (UISidebarGulpTests.swift)
+      addSidebarGulpTests(s)
 
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)
