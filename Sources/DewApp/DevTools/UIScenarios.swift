@@ -54,6 +54,8 @@ enum UIScenarios {
   static var pinnedByScenario: [String] = []
   /// The incognito workspace the `wsoverview…` scenarios add.
   static var overviewIncognito: Workspace?
+  /// The workspaces `wsoverviewlong…` adds, so the strip runs past the sheet (their reset deletes them).
+  static var overviewExtra: [Workspace] = []
   /// Expert Mode before `keycapscheatsheet*` turned it on (their reset puts it back).
   static var expertModeBefore: Bool?
   /// The sidebar's width before `appletsfournarrow` narrowed it (its reset puts it back).
@@ -225,7 +227,7 @@ enum UIScenarios {
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
-      wsextensions, whatsnew, whatsnewlong, whatsnewlongend, whatsnewcode, whatsnewcodedark, updateready, updatereadyanim, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, updaterestarting, updatedownloading, updatedownloadingdark, updatecouldntdownload, updatecouldntdownloaddark, updatechecking, updatecheckingdark, updateuptodate, updateuptodatedark, updatecouldntcheck, updatecouldntcheckdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
+      wsextensions, whatsnew, whatsnewearlier, whatsnewlong, whatsnewlongend, whatsnewcode, whatsnewcodedark, updateready, updatereadyanim, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, updaterestarting, updatedownloading, updatedownloadingdark, updatecouldntdownload, updatecouldntdownloaddark, updatechecking, updatecheckingdark, updateuptodate, updateuptodatedark, updatecouldntcheck, updatecouldntcheckdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
@@ -242,8 +244,8 @@ enum UIScenarios {
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
-      wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag,
-      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported
+      wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
+      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -460,19 +462,25 @@ enum UIScenarios {
         app.updatePalette()
       case .confirm:
         if let ws { app.actions.confirmClearWorkspace(ws) }
-      case .whatsnew:
-        // After an update that skipped one release (the modal groups the lines by version).
-        app.modals.present(.whatsNew([
+      case .whatsnew, .whatsnewearlier:
+        // After an update from 0.0.3: the card is about 0.0.4, and 0.0.3 is under Earlier updates
+        // (`whatsnewearlier` opens there).
+        WhatsNewModalView.opensOnEarlier = self == .whatsnewearlier
+        let history = WhatsNewHistory(releases: [
           .init(build: 5, version: "0.0.4", notes: ["Sign-in prompts now show in the mini-window you're using",
                                                     "Extension popups open right under their icon"]),
           .init(build: 4, version: "0.0.3", notes: ["The side panel always stays inside the window"]),
-        ]))
+        ])
+        app.modals.present(.whatsNew(history.card(afterUpdateFrom: 4, currentBuild: 5, currentVersion: "0.0.4")))
+        try? await Task.sleep(for: .milliseconds(300))
+        WhatsNewModalView.opensOnEarlier = false
       case .whatsnewlong, .whatsnewlongend:
-        // More lines than fit under the 320 pt cap: the list scrolls and fades at the bottom until its end
-        // (`whatsnewlongend` scrolls there first).
+        // More lines than fit in the card's notes area: the list scrolls and fades at the bottom until its end, and at
+        // the top once scrolled (`whatsnewlongend` scrolls to the end first). Updated from 0.0.46, which is under Earlier
+        // updates.
         app.preferences.colorScheme = .light
         app.updatePalette()
-        app.modals.present(.whatsNew([
+        let history = WhatsNewHistory(releases: [
           .init(build: 48, version: "0.0.47", notes: [
             "Dew asks before an agent reads or controls a site, lets you allow it on just that site or every site",
             "Agents using dew get their own workspace, a visible marker with Stop, and can ask you to step in",
@@ -483,23 +491,28 @@ enum UIScenarios {
             "Sign-in prompts now show in the mini-window you're using",
             "Extension popups open right under their icon",
           ]),
-        ]))
+          .init(build: 47, version: "0.0.46", notes: ["The side panel always stays inside the window"]),
+        ])
+        app.modals.present(.whatsNew(history.card(afterUpdateFrom: 47, currentBuild: 48, currentVersion: "0.0.47")))
         if self == .whatsnewlongend {
           try? await Task.sleep(for: .milliseconds(500))
-          UIScenarios.scrollToBottom(in: window.contentView, height: 320)
+          UIScenarios.scrollToBottom(in: window.contentView, height: WhatsNewModalView.notesHeight)
           try? await Task.sleep(for: .milliseconds(500))
         }
       case .whatsnewcode, .whatsnewcodedark:
-        // Inline markdown in the notes: `code` on its highlight, **bold** and *italic*, a link as plain text.
+        // Inline markdown in the notes: `code` on its highlight, **bold** and *italic*, a link as plain text; the card
+        // follows the theme (white, or dark in `whatsnewcodedark`).
         app.preferences.colorScheme = self == .whatsnewcodedark ? .dark : .light
         app.updatePalette()
-        app.modals.present(.whatsNew([
+        let history = WhatsNewHistory(releases: [
           .init(build: 48, version: "0.0.47", notes: [
             "`dew select` picks from drop-down lists, and `dew tools` uses the tools a site offers agents",
             "Agents **always** ask before reading a site, *once* per site; see [the guide](https://example.com)",
             "Pages load faster",
           ]),
-        ]))
+          .init(build: 47, version: "0.0.46", notes: ["The side panel always stays inside the window"]),
+        ])
+        app.modals.present(.whatsNew(history.card(afterUpdateFrom: 47, currentBuild: 48, currentVersion: "0.0.47")))
       case .updateready:
         // On a Mac set to light, whatever this one is set to (the mockup is light). The card's icon animation
         // (about 2 s, `UpdateReadyIcon`) ends before the capture.
@@ -860,7 +873,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(900))
       case .listmodal:
         app.commandSystem?.env.modals.present(.changePreferredColorScheme)
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead:
         // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page;
         // Open on a shelf of 64 pages asking first.
         guard let env = app.commandSystem?.env else { return }
@@ -871,6 +884,9 @@ enum UIScenarios {
         }
         if self == .shelvesimported {
           DemoContent.seedImportedShelves(app: app)
+        } else if self == .tagshelves {
+          // Tags become shelves: a person's tags and an older import's "chrome" tag, moved.
+          DemoContent.seedTagShelves(app: app)
         } else if self != .shelvesempty {
           DemoContent.seedShelves(app: app)
         }
@@ -878,6 +894,9 @@ enum UIScenarios {
         case .shelvesstarlead:
           // `*` typed: the Bookmarks row first, with the tab key.
           env.modals.present(.lazySearch(LazySearchRequest(text: "*")))
+        case .shelveshashlead:
+          // `#`, where tags were: the same Bookmarks row.
+          env.modals.present(.lazySearch(LazySearchRequest(text: "#")))
         case .shelvesstarlist:
           // ★ Bookmarks (Tab on `*`): the shelves, then their pages under their path.
           env.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil))))
@@ -894,6 +913,16 @@ enum UIScenarios {
           let title = tab.overriddenTitle ?? tab.title ?? ""
           app.library.saveToUnsorted(url: url, title: title)
           env.modals.present(.shelfPicker(ShelfPickerRequest(url: url, title: title)))
+        case .shelfpickeralso:
+          // A page on Recipes and Baking, the picker up, ⌥ held: "Also here" on the highlighted Unsorted, "Here" on both.
+          guard let tab = ws?.primaryTab, let url = tab.url else { return }
+          let title = tab.overriddenTitle ?? tab.title ?? ""
+          for path in ["Recipes", "Recipes › Baking"] {
+            if let place = app.library.shelfPlaces.first(where: { $0.path == path }) { app.library.alsoPlacePage(url: url, title: title, in: place.id) }
+          }
+          env.modals.present(.shelfPicker(ShelfPickerRequest(url: url, title: title)))
+          try? await Task.sleep(for: .milliseconds(500))
+          DemoContent.postOption(true, in: app)
         case .shelfopenedfolder:
           // Open on Recipes: its pages as a folder at the end of this workspace's Main (Baking and Bread as dividers),
           // its first page shown.
@@ -1233,6 +1262,15 @@ enum UIScenarios {
                                       windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
           app.dragController.handleDragged(e)
         }
+      case .wsoverviewend:
+        // The Workspaces sheet opened on the last of the demo's four workspaces (light): the strip a little wider than
+        // the sheet, centred on that card and so scrolled to its end, the first card cut at the sheet's left edge.
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        if let last = app.library.workspaces.last(where: { !$0.isPrivate }) { app.actions.goToWorkspace(last) }
+        try? await Task.sleep(for: .milliseconds(300))
+        app.commandSystem?.env.modals.present(.workspaceOverview)
+        try? await Task.sleep(for: .milliseconds(1000))
       case .wsoverview, .wsoverviewdark, .wsoverviewsearch, .wsoverviewdrag:
         // The Workspaces sheet over the demo's workspaces (folders and dividers in the first), an incognito one among
         // them (its pages kept back); `…search` with a search typed, `…drag` with a page held over another card.
@@ -1249,6 +1287,29 @@ enum UIScenarios {
         if self == .wsoverviewdrag, let state = WorkspaceOverviewState.shown, let page = ws?.primaryTabs.first,
            let target = app.library.workspaces.first(where: { $0 !== ws && !$0.isPrivate }), let frame = state.cardFrames[target.id] {
           state.beginDrag(page, at: CGPoint(x: frame.midX, y: frame.midY))
+        }
+        try? await Task.sleep(for: .milliseconds(600))
+      case .wsoverviewlong, .wsoverviewlongkeys:
+        // The Workspaces sheet with long lists and more cards than fit (light): `…long` as it opens (the lists fade at
+        // their bottoms, the strip at its right); `…longkeys` after → walked five cards on from this one, past the
+        // sheet's right edge (the strip scrolled, fading at both sides, the raised card clear of the fade).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        guard let ws else { return }
+        DemoContent.seedLongList(app: app, in: ws, sidePages: 0)
+        for (index, (title, icon)) in [("Books", "📖"), ("Travel", "✈️"), ("Music", "🎧"), ("Errands", "🛒")].enumerated() {
+          let extra = app.actions.createWorkspace(title: title, icon: icon, goTo: false)
+          for i in 0..<(index.isMultiple(of: 2) ? 28 : 6) {
+            let tab = BrowserTab(url: URL(string: "https://example\(i % 23).com/\(title.lowercased())\(i)")!, title: "\(title) page \(i + 1)")
+            extra.addToTabs(tab)
+          }
+          UIScenarios.overviewExtra.append(extra)
+        }
+        app.refreshDisplayedTabs(immediately: true)
+        app.commandSystem?.env.modals.present(.workspaceOverview)
+        try? await Task.sleep(for: .milliseconds(700))
+        if self == .wsoverviewlongkeys, let state = WorkspaceOverviewState.shown {
+          for _ in 0..<6 { _ = state.moveCard(right: true); try? await Task.sleep(for: .milliseconds(300)) }
         }
         try? await Task.sleep(for: .milliseconds(600))
       case .appletpicker, .appletpickertyped:
@@ -1392,7 +1453,7 @@ enum UIScenarios {
         app.onboarding = nil
         SetupSnapshots.undo()
         NSApp.appearance = nil
-      case .whatsnew:
+      case .whatsnew, .whatsnewearlier:
         app.modals.remove(id: "whatsNew")
       case .whatsnewlong, .whatsnewlongend, .whatsnewcode, .whatsnewcodedark:
         app.modals.remove(id: "whatsNew")
@@ -1614,7 +1675,8 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead:
+        if self == .shelfpickeralso { DemoContent.postOption(false, in: app) }
         while app.modals.current != nil { app.modals.dismiss() }
         if self == .shelfopenedfolder, let ws = app.currentWorkspace, let folder = ws.folders.first(where: { $0.name == "Recipes" }) {
           for page in FolderLayout.pages(in: folder) { ws.removeFromTabs(page) }
@@ -1643,12 +1705,24 @@ enum UIScenarios {
         }
         UIScenarios.pinnedByScenario = []
         DemoContent.clearApplets(app: app)
+      case .wsoverviewend:
+        app.commandSystem?.env.modals.dismiss()
+        if let home = app.library.workspaces.first { app.actions.goToWorkspace(home) }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .wsoverview, .wsoverviewdark, .wsoverviewsearch, .wsoverviewdrag:
         WorkspaceOverviewState.shown?.cancelDrag()
         app.commandSystem?.env.modals.dismiss()
         if let incognito = UIScenarios.overviewIncognito { app.actions.deleteWorkspace(incognito, undoable: false, userInitiated: false) }
         UIScenarios.overviewIncognito = nil
         if let ws = app.currentWorkspace { DemoContent.clearFolderScene(app: app, in: ws) }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .wsoverviewlong, .wsoverviewlongkeys:
+        app.commandSystem?.env.modals.dismiss()
+        for extra in UIScenarios.overviewExtra { app.actions.deleteWorkspace(extra, undoable: false, userInitiated: false) }
+        UIScenarios.overviewExtra = []
+        DemoContent.clearLongList(app: app)
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .appletpicker, .appletpickertyped:
@@ -1814,6 +1888,36 @@ enum DemoContent {
 
   private static func folder(_ title: String, in parent: String, library: BrowserLibrary, at date: Date) -> ShelfItem {
     library.addShelfFolder(title: title, in: parent, at: date)!
+  }
+
+  /// Shelves made from tags (`TagShelves`): Reading (teal) and Work (red) with a page on both, Recipes (green), and an
+  /// older import's "chrome" tag whose loose bookmark lands on a Chrome shelf.
+  static func seedTagShelves(app: AppState) {
+    let now = Date()
+    let day: TimeInterval = 86_400
+    let reading = TagShelves.Tag(id: UUID().uuidString, name: "Reading", color: "teal", sortKey: 0)
+    let work = TagShelves.Tag(id: UUID().uuidString, name: "Work", color: "red", sortKey: 1)
+    let recipes = TagShelves.Tag(id: UUID().uuidString, name: "Recipes", color: "green", sortKey: 2)
+    let chrome = TagShelves.Tag(id: UUID().uuidString, name: "chrome", color: "orange", sortKey: 3)
+    let pages: [TagShelves.Page] = [
+      .init(url: "https://www.swift.org/documentation/", title: "Swift.org – Documentation", lastVisit: now - 2 * day, tagIDs: [work.id, reading.id]),
+      .init(url: "https://www.quantamagazine.org/", title: "Quanta Magazine", lastVisit: now - 9 * day, tagIDs: [reading.id]),
+      .init(url: "https://www.theatlantic.com/technology/", title: "The Atlantic – Technology", lastVisit: now - 40 * day, tagIDs: [reading.id]),
+      .init(url: "https://linear.app/team/issues", title: "Linear – Issues", lastVisit: now - day, tagIDs: [work.id, chrome.id]),
+      .init(url: "https://www.figma.com/files", title: "Figma", lastVisit: now - 3 * day, tagIDs: [work.id]),
+      .init(url: "https://www.seriouseats.com/", title: "Serious Eats", lastVisit: now - 60 * day, tagIDs: [recipes.id, chrome.id]),
+      .init(url: "https://www.kingarthurbaking.com/recipes", title: "King Arthur Baking recipes", lastVisit: now - 20 * day, tagIDs: [recipes.id]),
+      .init(url: "https://news.ycombinator.com/", title: "Hacker News", lastVisit: now - 5 * day, tagIDs: [chrome.id]),
+    ]
+    app.library.shelveTags(TagShelves.Source(tags: [reading, work, recipes, chrome], pages: pages), now: now)
+  }
+
+  /// ⌥ pressed or let go, as the key would (a list watching ⌥ hears it: `ModalSearchList`).
+  static func postOption(_ down: Bool, in app: AppState) {
+    guard let event = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: down ? .option : [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: NSApp.keyWindow?.windowNumber ?? 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                       isARepeat: false, keyCode: 58) else { return }
+    NSApp.postEvent(event, atStart: false)
   }
 
   static func clearShelves(app: AppState) {

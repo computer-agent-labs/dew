@@ -46,6 +46,7 @@ struct ModalActionButtonView: View {
     .frame(minWidth: skinny ? 200 : nil, maxWidth: skinny ? .infinity : nil)
     .buttonStyle(ActionButtonStyle(self.button.style))
     .cmdHover { hovering = $0 }
+    .e2eFrame("modal.button.\(self.button.title)")
 
     // Only the keys the hint shows press it: before, every button but Cancel took ⏎, so ⏎ deleted archived workspaces
     // for good (no hint on the red button), picked between two buttons, and pressed "Mark subpages as done" (⌥D).

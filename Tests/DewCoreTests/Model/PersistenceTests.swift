@@ -59,6 +59,32 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(restored.workspace(withID: home.id)?.persistentProfile, .isolated(id: home.id.uuidString))
   }
 
+  /// A launch reads the library's rows on another thread while the engine starts (`readLibraryRows`), then makes the
+  /// library from them on the main thread: the same library as reading in place.
+  func testRowsReadOnAnotherThreadMakeTheSameLibrary() async throws {
+    let (store, library, db) = try makeStore()
+    let work = Fixture.workspace("Work", in: library)
+    let home = Fixture.workspace("Home", in: library)
+    let a = Fixture.tab("https://a.com", in: work)
+    let a1 = Fixture.tab("https://a.com/1", in: work, parent: a)
+    let b = Fixture.tab("https://b.com", in: home)
+    work.primaryTab = a1
+    library.currentWorkspace = home
+    await store.waitForWrites()
+
+    let rows = try await Task.detached { try SessionStore.readLibraryRows(from: db) }.value
+    let early = try SessionStore.loadLibrary(from: db, rows: rows)
+    let inPlace = try SessionStore.loadLibrary(from: db)
+    XCTAssertEqual(early.workspaces.map(\.id), inPlace.workspaces.map(\.id))
+    XCTAssertEqual(early.workspaces.map { $0.tabs.map(\.id) }, inPlace.workspaces.map { $0.tabs.map(\.id) })
+    XCTAssertEqual(early.currentWorkspace?.id, home.id)
+    let rw = try XCTUnwrap(early.workspace(withID: work.id))
+    XCTAssertEqual(rw.tabs.map(\.id), [a.id, a1.id])
+    XCTAssertEqual(rw.tabs[1].parent?.id, a.id)
+    XCTAssertEqual(rw.primaryTab?.id, a1.id)
+    XCTAssertEqual(early.workspace(withID: home.id)?.tabs.map(\.id), [b.id])
+  }
+
   func testMoveWritesOneRowPlusChildren() async throws {
     let (store, library, _) = try makeStore()
     let ws = Fixture.workspace("W", in: library)

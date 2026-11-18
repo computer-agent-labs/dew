@@ -266,6 +266,7 @@ private struct DewToolTipModifier: ViewModifier {
   func body(content: Content) -> some View {
     let shows = shouldShow
     content
+      // Pointer action: none — shows a control's tooltip
       .onHover { inside in
         guard externalHover == nil else { return }
         droppedByRow = false
@@ -347,6 +348,7 @@ private struct DewToolTipLaneModifier: ViewModifier {
       .background {
         if hovering { DewToolTipLaneMarker().allowsHitTesting(false) }
       }
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 }
   }
 }
@@ -384,6 +386,7 @@ private struct DewToolTipRevealModifier: ViewModifier {
           .accessibilityHidden(true)
         }
       }
+      // Pointer action: none — shows a control's tooltip
       .onHover { inside in
         droppedByRow = false
         hovering = inside

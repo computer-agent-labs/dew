@@ -15,12 +15,22 @@ struct ModalOption: Identifiable {
   var shortcutLabels: [String]?
   var disabled = false
   var action: @MainActor () -> Void
+  /// What ⌥⏎ or an ⌥-click does instead (the shelf picker's "Also here"), and what the highlighted row says while ⌥ is
+  /// held. Nil: ⌥ chooses as a plain pick does.
+  var optionAction: (@MainActor () -> Void)?
+  var optionRightText: String?
 
   init(id: UUID = UUID(), title: String, subtitle: String? = nil, rightText: String? = nil, icon: IconSpec, iconColor: Color? = nil,
        iconSize: CGFloat? = nil, applyCircleMask: Bool = true, shortcutLabels: [String]? = nil, disabled: Bool = false,
-       action: @escaping @MainActor () -> Void) {
+       optionRightText: String? = nil, optionAction: (@MainActor () -> Void)? = nil, action: @escaping @MainActor () -> Void) {
     self.id = id; self.title = title; self.subtitle = subtitle; self.rightText = rightText; self.icon = icon; self.iconColor = iconColor
     self.iconSize = iconSize; self.applyCircleMask = applyCircleMask; self.shortcutLabels = shortcutLabels; self.disabled = disabled; self.action = action
+    self.optionRightText = optionRightText; self.optionAction = optionAction
+  }
+
+  /// ⌥ held for the event choosing it (⌥⏎, an ⌥-click), or now.
+  @MainActor static var optionHeld: Bool {
+    (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.option)
   }
 }
 
@@ -30,6 +40,8 @@ struct ModalOption: Identifiable {
 @Observable
 final class HighlightState {
   var index = 0
+  /// ⌥ is held: rows with an `optionAction` say what it does (`optionRightText`).
+  var optionHeld = false
   @ObservationIgnored var byMouse = false
   @ObservationIgnored private(set) var blockHover = false
   @ObservationIgnored private let unblock = DelayedAction()
@@ -94,6 +106,7 @@ struct ModalSearchList<SettingsView: View>: View {
   @State private var taskComplete: ModalOption?
   @State private var contentHeight: CGFloat = 0
   @State private var showSettings = false
+  @State private var flagsMonitor: Any?
 
   init(fixedPlaceholder: String? = nil, placeholder: String = "", initialText: String? = nil, style: ModalSearchStyle = .standard,
        iconName: String? = nil, iconColorOverride: ((ModalOption?) -> Color?)? = nil, celebratingCompletion: Bool = false, primary: Bool = true,
@@ -137,6 +150,7 @@ struct ModalSearchList<SettingsView: View>: View {
     guard !searched.isEmpty, taskComplete == nil else { return }
     let option = searched[min(index, searched.count - 1)]
     guard !option.disabled else { return }
+    let action = ModalOption.optionHeld ? (option.optionAction ?? option.action) : option.action
     taskComplete = option
     text = option.title
     let delay = celebratingCompletion ? (env?.timing.modalCelebrateDelay ?? 0.5) : (env?.timing.modalChooseDelay ?? 0.3)
@@ -148,7 +162,7 @@ struct ModalSearchList<SettingsView: View>: View {
         guard env.modals.modalID == modalID else { return }
         env.modals.dismiss()
       }
-      option.action()
+      action()
     }
   }
 
@@ -214,6 +228,17 @@ struct ModalSearchList<SettingsView: View>: View {
     }
     .onAppear {
       if let forced = showSettingsOverride?(searched.first) { showSettings = forced }
+      // Only lists with an ⌥ choice watch the key.
+      if flagsMonitor == nil, options.contains(where: { $0.optionAction != nil }) {
+        flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [highlight] event in
+          highlight.optionHeld = event.modifierFlags.contains(.option)
+          return event
+        }
+      }
+    }
+    .onDisappear {
+      if let flagsMonitor { NSEvent.removeMonitor(flagsMonitor) }
+      flagsMonitor = nil
     }
   }
 }
@@ -310,9 +335,11 @@ struct ModalOptionList: View {
       ScrollView(.vertical, showsIndicators: false) {
         VStack(alignment: .leading, spacing: 0) {
           ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
-            ModalOptionRow(option: option, highlighted: highlight.index == index, primary: primary)
+            ModalOptionRow(option: option, highlighted: highlight.index == index, primary: primary,
+                           optionHeld: highlight.optionHeld && highlight.index == index)
               .id(option.id)
               .onTapGesture { choose(index) }
+              // Pointer action: none — highlights the row
               .onHover { hovering in if hovering { highlight.hover(index) } }
           }
         }
@@ -342,6 +369,8 @@ struct ModalOptionRow: View {
   let highlighted: Bool
   var primary = true
   var skinny = false
+  /// ⌥ held on this row: it shows `optionRightText`.
+  var optionHeld = false
   @State private var pulsed = false
 
   private var iconSize: CGFloat {
@@ -377,7 +406,7 @@ struct ModalOptionRow: View {
       }
       .opacity(highlighted ? 1 : 0.7)
       Spacer()
-      if let rightText = option.rightText {
+      if let rightText = optionHeld ? (option.optionRightText ?? option.rightText) : option.rightText {
         Spacer()
         Text(rightText)
           .font(.system(size: 14, weight: .regular))

@@ -164,8 +164,8 @@ enum ShellPerf {
       let t = try await ctx.workspace(d, "Shell perf", tree: [("seed", [])])
       ws = try ctx.unwrap(UUID(uuidString: t.ws).flatMap { id in app.library.workspaces.first { $0.id == id } }, "workspace")
     }
-    // ⌘T reuses a fresh New Page or adds one at the end, and Esc closing it goes to the page before it: the fixture is
-    // last, with no other fresh New Page, so every ⌘T trial comes back to it (not to one of the profile's own pages).
+    // ⌘T reuses a fresh New Page or adds one, and Esc closing it goes back to the page it was opened from: the fixture,
+    // with no other fresh New Page, so every ⌘T trial comes back to it (not to one of the profile's own pages).
     for fresh in ws.tabs where fresh.isFreshNewPage { app.actions.removeTab(fresh, userInitiated: false, canUndo: false) }
     let main = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture(page), switchToTab: true, placement: .end),
                               "main page")
@@ -198,8 +198,8 @@ enum ShellPerf {
     ctx.metric("rig.window_width", Double(w.frame.width), unit: "pt")
     ctx.metric("rig.window_height", Double(w.frame.height), unit: "pt")
     ctx.metric("rig.load_1min", loadAverage(), unit: "count")
-    // A/B runs must match on this (`--e2e-frames=off`: no probe views in the window).
-    ctx.metric("rig.e2e_frames_off", E2EViewFrames.enabled ? 0 : 1, unit: "count")
+    // A/B runs must match on this (`--e2e-frames=off` or `--ui-anchors=off`: no probe views in the window).
+    ctx.metric("rig.e2e_frames_off", UIAnchors.enabled ? 0 : 1, unit: "count")
     return rig
   }
 

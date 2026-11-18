@@ -114,9 +114,39 @@ struct CommandModalLayerRoot: View {
 /// Passes clicks / hover through to the window's content while no command modal shows.
 final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   var receivesEvents: () -> Bool = { false }
+  /// Where a scroll's first event went, and when and where its last one came (weak: the view may go with its modal).
+  private weak var scrollTarget: NSView?
+  private var scrollLast: (time: TimeInterval, at: NSPoint)?
+
+  #if DEW_MAX_GLASS
+  /// The max glass twin: in a window lying opaque over its desktop picture, the bar's host reports itself opaque, so a
+  /// close's redraw stops at it instead of reaching the window frame; `nomodalopaque` turns it off,
+  /// the `modalopaque` measuring switch on everywhere. Asked of this host's own window (`liesOpaque`), never of another
+  /// window's. Its layer stays non-opaque, so nothing turns black.
+  override var isOpaque: Bool {
+    MaxGlass.tests.contains("modalopaque")
+      || (MaxGlassWallpaperView.liesOpaque(window) && !MaxGlass.tests.contains("nomodalopaque"))
+      || super.isOpaque
+  }
+  #endif
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    receivesEvents() ? super.hitTest(point) : nil
+    guard receivesEvents() else { return nil }
+    // A scroll's later events go where its first went: SwiftUI's hit test of the Workspaces sheet (every page row a
+    // button with a drag, on every card) took most of a frame, and the window asked it again on every event of a scroll
+    //.
+    if let event = NSApp.currentEvent, event.type == .scrollWheel {
+      let continues = event.phase == .changed || event.phase == .ended || event.phase == .cancelled || !event.momentumPhase.isEmpty
+        // A wheel's ticks (no phases) close together, the pointer still, are one scroll too.
+        || (event.phase.isEmpty
+          && (scrollLast.map { event.timestamp - $0.time < 0.25 && $0.at == event.locationInWindow } ?? false))
+      scrollLast = (event.timestamp, event.locationInWindow)
+      if continues, let view = scrollTarget, view.window === window { return view }
+      let view = super.hitTest(point)
+      scrollTarget = view
+      return view
+    }
+    return super.hitTest(point)
   }
 }
 
@@ -228,6 +258,7 @@ struct ModalBackdrop: View {
     }
     .contentShape(Rectangle())
     .onTapGesture(perform: tap)
+    // Pointer action: dialog-blur
     .onHover { hovering in
       hoverTask?.cancel()
       guard blur, peekEnabled else { return }
@@ -263,6 +294,14 @@ struct CommandModalContent: View {
     switch modal {
     case .lazySearch(let request):
       LazySearchView(model: system.lazySearchModel(modalID: modalID, request: request), sessionID: modalID)
+        // A link in the bar (a rates credit's licence) opens as a Dew page, as Dew Agent's links do, and the bar closes
+        // (not the default browser).
+        .barLinks { [env] url in
+          guard let app = env.context as? AppState, let web = DewAgentLinkPolicy.webURL(url) else { return .discarded }
+          env.modals.dismiss()
+          _ = app.actions.createTab(in: app.currentWorkspace, url: web, switchToTab: true, displayInSideView: false)
+          return .handled
+        }
 
     case .sensitiveOperation(let operation):
       ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,
@@ -279,7 +318,13 @@ struct CommandModalContent: View {
                            lookThumbnail: { look, width in
                              AnyView(SetupLookThumbnail(look: look, spec: .example, magicTint: SetupLookThumbnail.defaultMagicTint, width: width))
                            },
-                           appIcons: AppIconController.shared.choices)
+                           appIcons: AppIconController.shared.choices,
+                           // A confirmation over Settings (`SettingsSheet`): the alert look, Settings left open under it.
+                           dialog: { operation, close in
+                             AnyView(ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,
+                                                     buttons: operation.presentedButtons(dismiss: close),
+                                                     style: operation.large ? .wide : .skinny))
+                           })
 
     case .preferencesList:
       if let sites = system.sitePreferences {
@@ -517,5 +562,12 @@ struct ModalStubView: View {
   var body: some View {
     ModalDialogView(title: title, icon: .symbol("hammer.fill"), text: "This screen isn't in this build.",
                     buttons: [ModalButton(title: "Got it!", style: .mainAction) { [env] in env?.modals.dismiss() }])
+  }
+}
+
+private extension View {
+  /// A link in the bar (a rates credit's licence) goes through `open` instead of the system URL handler.
+  func barLinks(_ open: @escaping @MainActor (URL) -> OpenURLAction.Result) -> some View {
+    environment(\.openURL, OpenURLAction { url in open(url) })
   }
 }

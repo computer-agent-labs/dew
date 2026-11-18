@@ -241,17 +241,65 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(modifiers: .side)))
   }
 
-  func testNewPageReusesFreshNewPage() {
+  func testNewPageAgainGivesTheNewPageUp() {
     env.run(.newPage, keyboardShortcut: true)
     XCTAssertTrue(context.log.contains("newPage(side:false)"))
     XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)))
-    // ⌘T again closes Lazy Search; a third ⌘T reuses the fresh page instead of creating another.
+    // ⌘T again closes Lazy Search and gives the unused New Page up, as Esc does; a third ⌘T makes a new one.
+    let fresh = context.primaryTabID!
     env.run(.newPage)
     XCTAssertNil(env.modals.modal)
+    XCTAssertTrue(context.log.contains("closeTab(\(fresh))"))
+    XCTAssertFalse(context.tabs.contains { $0.id == fresh })
+    context.clearLog()
+    env.run(.newPage)
+    XCTAssertTrue(context.log.contains("newPage(side:false)"))
+    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)))
+  }
+
+  /// A fresh New Page that is there but not shown (one the person locked) is shown again, not made twice.
+  func testNewPageReusesAFreshNewPageThatIsNotShown() {
+    let page = context.primaryTabID
+    env.run(.newPage)
+    env.modals.dismiss()
+    context.primaryTabID = page
     context.clearLog()
     env.run(.newPage)
     XCTAssertFalse(context.log.contains("newPage(side:false)"))
+    XCTAssertTrue(context.log.contains { $0.hasPrefix("goToTab(") })
     XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)))
+  }
+
+  /// ⌘T on another Lazy Search (⌘L on a page) closes it and touches no page.
+  func testNewPageShortcutClosesAnotherLazySearchWithoutClosingAPage() {
+    env.presentLazySearch()
+    context.clearLog()
+    env.run(.newPage)
+    XCTAssertNil(env.modals.modal)
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab(") })
+  }
+
+  /// One Undo for a selection marked as done brings back the pages it closed, and nothing from before: the batch starts
+  /// at the first page that closes, not at the first page picked (a locked page picked first is spared).
+  func testASelectionsUndoBatchStartsAtTheFirstPageItCloses() {
+    let ids = context.tabs.prefix(3).map(\.id)
+    context.tabs[0].isLocked = true
+    env.markDone(.selection(Array(ids)), source: .app)
+    XCTAssertEqual(context.stackFlags, [false, true], "the locked page is spared; the next one starts the batch")
+    XCTAssertFalse(context.tabs.contains { $0.id == ids[1] || $0.id == ids[2] })
+
+    context = PreviewCommandContext.sample()
+    env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    env.markDone(.selection(context.tabs.prefix(3).map(\.id)), source: .app)
+    XCTAssertEqual(context.stackFlags, [false, true, true])
+  }
+
+  func testClosingSubpagesIsOneUndoBatch() {
+    let parent = context.tabs[0].id
+    context.tabs[1].parentID = parent; context.tabs[2].parentID = parent
+    context.tabs[0].childIDs = [context.tabs[1].id, context.tabs[2].id]
+    env.closeSubpages(of: parent, source: .app)
+    XCTAssertEqual(context.stackFlags, [false, true])
   }
 
   func testEscapeOnLazySearchRemovesFreshNewPage() {
@@ -385,7 +433,8 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(content.buttons.map(\.title), ["Stick to Dew shortcuts", "Allow Traditional Shortcuts"])
     content.buttons[1].action()
     XCTAssertEqual(env.shortcuts.mappingMode, .traditional)
-    XCTAssertEqual(env.shortcuts.shortcuts(for: .undoLastAction).count, 3)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .undoLastAction).count, 2)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .reopenClosedPage), [Shortcut("t", [.command, .shift])])
   }
 
   /// More windows on one session (2026-10-23): ⌥⌘N / ⇧⌘W, rows in the command bar; ⌘N stays New Workspace.

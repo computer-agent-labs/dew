@@ -55,7 +55,7 @@ struct WorkspaceActionsRow: View {
     .frame(height: Self.height)
     .dewToolTipLane()
     // (The hairline's own 22 pt, without the row's room above and below.)
-    .e2eFrame("sidebar.workspaceActions")
+    .uiAnchor("sidebar.workspaceActions")
     .padding(.top, atTop ? 0 : Self.roomBelow)
     .padding(.bottom, Self.roomBelow)
     .accessibilityElement(children: .contain)
@@ -280,7 +280,10 @@ struct TidyBroomButton: View {
       .disabled(!enabled)
       .allowsHitTesting(!busy)
       .opacity(enabled ? 1 : 0.45)
-      .dewToolTip(underRow ? [] : [DewToolTip(busy ? "Tidying…" : "Tidy: put related pages together")], side: .trailing)
+      .dewToolTip(underRow ? [] : [DewToolTip(busy ? (workspace.isQuick ? "Organizing…" : "Tidying…")
+                                                   : workspace.isQuick ? "Organize: find these pages a home" : "Tidy: put related pages together")],
+                  side: .trailing)
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 && enabled && !app.sidebar.isDragging && !underRow }
       .onChange(of: underRow) { _, covered in if covered { hovering = false } }
       // Pressed, it takes no more pointer events while Tidy runs: the exit may never come.
@@ -291,7 +294,7 @@ struct TidyBroomButton: View {
         ? "Proposes which pages are done, which go in a folder or another workspace, and which start a new one. You pick, and can undo it."
         : "Puts this workspace's related pages together, and a big group in a folder. You can undo it.")
       .accessibilityIdentifier("sidebar.tidy")
-      .e2eFrame("sidebar.tidy")
+      .uiAnchor("sidebar.tidy")
     }
   }
 
@@ -347,6 +350,7 @@ struct ClearWorkspaceButton: View {
     .disabled(!enabled)
     .opacity(enabled ? 1 : 0.45)
     .dewToolTip(underRow ? [] : [DewToolTip("Close the unlocked pages under this line")], side: .trailing)
+    // Pointer action: clear-hover
     .onHover { inside in setHovering(inside && enabled && !app.sidebar.isDragging && !underRow) }
     .onChange(of: underRow) { _, covered in if covered { setHovering(false) } }
     .animationWrapper(.easeInOut(duration: 0.15), value: hovering)
@@ -360,7 +364,7 @@ struct ClearWorkspaceButton: View {
     .accessibilityHint(app.preferences.lockedSectionEnabled ? "Closes this workspace's unlocked pages. Locked pages, above the line, stay."
                                                             : "Closes this workspace's unlocked pages.")
     .accessibilityIdentifier("sidebar.cleanUp")
-    .e2eFrame("sidebar.cleanUp")
+    .uiAnchor("sidebar.cleanUp")
   }
 
   private var underRow: Bool { app.workspaceRow.coversActionsRow }

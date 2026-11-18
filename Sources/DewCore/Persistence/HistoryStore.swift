@@ -2,8 +2,8 @@ import Foundation
 import GRDB
 
 /// Records a visit: find-or-create the item for the URL (unique index),
-/// add a visit (score 100) and accumulate `visitCountScore`. Tagged items push their overridden title back
-/// to the tab. Stored with GRDB.
+/// add a visit (score 100) and accumulate `visitCountScore`. (A tagged item's overridden title went back to the tab; a
+/// page's own title now comes from its shelf row, `ShelfItem.keepsTitle`.)
 public struct AddToHistoryUseCase: Sendable {
   public static let visitScore: Double = 100
 
@@ -23,8 +23,6 @@ public struct AddToHistoryUseCase: Sendable {
   public struct Result: Sendable, Equatable {
     public var item: HistoryItemRecord
     public var visit: HistoryVisitRecord
-    /// Non-nil when the item is tagged and carries an overridden title: the caller sets it on the tab.
-    public var titleForTab: String?
   }
 
   public init() {}
@@ -34,13 +32,6 @@ public struct AddToHistoryUseCase: Sendable {
     let urlString = request.url.absoluteString
     var item = try HistoryItemRecord.filter(Column("url") == urlString).fetchOne(db)
       ?? HistoryItemRecord(id: nil, url: urlString, title: nil, overriddenTitle: nil, faviconURL: nil, visitCountScore: 0, visitCount: 0, lastVisitAt: nil)
-
-    let isTagged: Bool
-    if let id = item.id {
-      isTagged = try HistoryItemTagRecord.filter(Column("itemId") == id).fetchCount(db) > 0
-    } else {
-      isTagged = false
-    }
 
     item.faviconURL = request.favicon?.absoluteString ?? item.faviconURL
     if !request.title.isEmpty { item.title = request.title }
@@ -52,7 +43,7 @@ public struct AddToHistoryUseCase: Sendable {
     var visit = HistoryVisitRecord(id: nil, itemId: item.id!, visitedAt: request.visitTime, title: request.title,
                                    score: Self.visitScore, workspaceId: request.workspaceId?.uuidString, tabId: request.tabId?.uuidString)
     try visit.insert(db)
-    return Result(item: item, visit: visit, titleForTab: isTagged ? item.overriddenTitle : nil)
+    return Result(item: item, visit: visit)
   }
 }
 
@@ -156,16 +147,16 @@ public actor HistoryStore {
     }
   }
 
-  /// Until this Mac's tags have moved to Shelves (the `didShelveTags` app state, written once they're saved:
+  /// Until this Mac's tags have moved to Shelves (`AppStateKey.didShelveTags`, written once they're saved:
   /// `TagShelves.settle`), a page a tag points at stays through a clear, with its tags (a clear before the move would
   /// take the tags it moves; `historyItemTag` goes with its item). The SQL condition on `historyItem`.
   static let keepsUnmovedTags = """
-    (id NOT IN (SELECT itemId FROM historyItemTag) OR EXISTS (SELECT 1 FROM appState WHERE key = 'didShelveTags'))
+    (id NOT IN (SELECT itemId FROM historyItemTag) OR EXISTS (SELECT 1 FROM appState WHERE key = '\(AppStateKey.didShelveTags)'))
     """
 
   /// Whether this Mac's tags have moved to Shelves (`keepsUnmovedTags`).
   static func tagsMoved(_ db: Database) throws -> Bool {
-    try AppStateRecord.fetchOne(db, key: "didShelveTags") != nil
+    try AppStateRecord.fetchOne(db, key: AppStateKey.didShelveTags) != nil
   }
 
   /// What `remove(urls:)` took away, for `restore(_:)` (History's Undo).
@@ -199,6 +190,26 @@ public actor HistoryStore {
     }
     removed.captures = captures
     return removed
+  }
+
+  /// Of these sites (exact hosts, as `SuggestionSignal.host(of:)` gives them), the ones no page with a visit in history is
+  /// at anymore: what suggestions saw of them goes (`Suggestions.pagesLeftHistory`). A tagged page with no visit left
+  /// doesn't count, as Clear history keeps it and still clears suggestions.
+  public func sitesWithoutHistory(_ sites: Set<String>) async throws -> Set<String> {
+    try await database.writer.read { db in
+      try sites.filter { site in
+        // A rough cut by text, then each address's own host decides (docs.google.com isn't google.com).
+        let escaped = site.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
+          .replacingOccurrences(of: "_", with: "\\_")
+        let urls = try String.fetchCursor(db, sql: """
+          SELECT url FROM historyItem WHERE url LIKE ? ESCAPE '\\' AND id IN (SELECT itemId FROM historyVisit)
+          """, arguments: ["%\(escaped)%"])
+        while let url = try urls.next() {
+          if SuggestionSignal.host(of: URL(string: url)) == site { return false }
+        }
+        return true
+      }
+    }
   }
 
   /// Undo of `remove(urls:)`: puts the items and visits back with their ids. A page visited again meanwhile has a new

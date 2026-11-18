@@ -47,7 +47,17 @@ public final class ShortcutStore {
 
   public var mappingMode: ShortcutMappingMode { settings.settings.shortcutMappingMode }
 
-  public var defaultStandardMapping: ShortcutMapping { DefaultShortcuts.defaults(for: mappingMode) }
+  /// The mapping mode's defaults (`DefaultShortcuts.defaults(for:)`). Kept per mode: every row of Preferences › Shortcuts
+  /// asks for them (`isDefault`) each time it's drawn, and building them (`yieldingLast`) on each ask held the main thread
+  /// while a recording redrew the rows.
+  public var defaultStandardMapping: ShortcutMapping {
+    let mode = mappingMode
+    if let cached = cachedDefaults, cached.mode == mode { return cached.mapping }
+    let mapping = DefaultShortcuts.defaults(for: mode)
+    cachedDefaults = (mode, mapping)
+    return mapping
+  }
+  @ObservationIgnored private var cachedDefaults: (mode: ShortcutMappingMode, mapping: ShortcutMapping)?
 
   // MARK: Queries
 
@@ -285,8 +295,16 @@ public final class ShortcutStore {
       // shortcut the remap keeps gets this mapping's flags (Chrome's order in Traditional, Modern's layer-behind
       // aliases), any other shortcut none.
       let defaults = mapping[id] ?? []
+      // ⇧⌘T was Undo's in Traditional until Reopen closed page took it (2026-11-16): a remap of Undo saved before then
+      // lists it. The key is Reopen closed page's now (it runs first), so Undo no longer holds it or shows it as its
+      // hint; in Modern, where that command has no key, the saved ⇧⌘T stays Undo's. A person who gives Reopen closed
+      // page other keys keeps their Undo list as they saved it.
+      var kept = shortcuts
+      if id == .undoLastAction, remaps[CommandID.reopenClosedPage.rawValue] == nil, let taken = mapping[.reopenClosedPage] {
+        kept.removeAll { saved in taken.contains { $0 == saved } }
+      }
       mapping.remove(id)
-      mapping.set(shortcuts.map { shortcut in defaults.first { $0 == shortcut } ?? Shortcut(shortcut.key, shortcut.modifiers) }, for: id)
+      mapping.set(kept.map { shortcut in defaults.first { $0 == shortcut } ?? Shortcut(shortcut.key, shortcut.modifiers) }, for: id)
     }
     // Defaults added after people had remapped (`DefaultShortcuts.givingWayToRemaps`: `b` and ⌘S for Save page) give way
     // to a key the person added to another command: a new Dew never takes a key they already use. Only keys they added,
