@@ -87,6 +87,14 @@ extension UISuites {
       let tree = try await ctx.workspace(d, "Toggle", tree: [("a", [])])
       let ws = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
       ctx.onCleanup { ws.liveState.editingAttribute = nil }
+      // The column's title first: the workspace row off, whatever this Mac had (put back after).
+      let rowWasOn = app.preferences.enableWorkspaceRow
+      app.preferences.enableWorkspaceRow = false
+      app.workspaceRowSettingChanged()
+      ctx.onCleanup {
+        app.preferences.enableWorkspaceRow = rowWasOn
+        app.workspaceRowSettingChanged()
+      }
       try await ctx.env.ensureForeground(w)
       await ctx.sleep(0.4)
 
