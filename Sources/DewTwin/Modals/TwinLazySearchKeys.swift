@@ -49,7 +49,7 @@ final class TwinBarKeycap {
   private static var texts: [TextKey: (image: CGImage, size: CGSize)] = [:]
 
   /// A word or character key (`KeyGlyph.Face.text`, already upper-cased): 11 pt rounded medium.
-  private static func text(_ string: String, ink: NSColor, appearance: NSAppearance, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
+  static func text(_ string: String, ink: NSColor, appearance: NSAppearance, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
     guard !string.isEmpty else { return nil }
     let rgba = ink.rgba(for: appearance)
     let key = TextKey(text: string, ink: "\(rgba)", scale: scale)
@@ -120,14 +120,29 @@ final class TwinBarKeycap {
 }
 
 /// A row of the bar's keycaps (`BarKeys`): 4 pt apart, each its own size (`fixedSize`). A key in `pressed` is down and
-/// takes `tint`.
+/// takes `tint`. Drawn in one pass (`TwinKeyStripLayer`, today's `DrawnBarKeys`), unless `DEW_COMMAND_ROWS_OLD=1`
+/// (`CommandBarKeys.drawn`): then a `TwinBarKeycap` a key, as before. Both look, size and press the same.
 @MainActor
 final class TwinBarKeys {
   let layer = TwinStillLayer()
   private var keys: [TwinBarKeycap] = []
+  private var strip: TwinKeyStripLayer?
+  /// What the drawn strip shows (its state at rest) and the press it showed last, per key.
+  private var stripKey: StripKey?
+  private var stripPressed: [Bool]?
   private(set) var size = CGSize.zero
 
   func update(_ tokens: [String], emphasized: Bool, pressed: Set<String> = [], tint: NSColor? = nil, appearance: NSAppearance, scale: CGFloat) {
+    if CommandBarKeys.drawn {
+      for key in keys { key.layer.removeFromSuperlayer() }
+      keys.removeAll()
+      updateDrawn(tokens, emphasized: emphasized, pressed: pressed, tint: tint, appearance: appearance, scale: scale)
+      return
+    }
+    strip?.removeFromSuperlayer()
+    strip = nil
+    stripKey = nil
+    stripPressed = nil
     while keys.count < tokens.count {
       let key = TwinBarKeycap()
       layer.addSublayer(key.layer)
@@ -152,6 +167,152 @@ final class TwinBarKeys {
   /// Places the row with its top left at `origin`, in its superlayer's (top-down) coordinates.
   func place(at origin: CGPoint) {
     layer.position = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+  }
+
+  /// Room for `tokens` with nothing drawn (`ModifierChipRoom`): the strip's size only, its keys gone.
+  func reserve(_ tokens: [String], appearance: NSAppearance, scale: CGFloat) {
+    for key in keys { key.layer.removeFromSuperlayer() }
+    keys.removeAll()
+    strip?.removeFromSuperlayer()
+    strip = nil
+    stripKey = nil
+    stripPressed = nil
+    size = Self.spec(tokens, appearance: appearance, scale: scale).size
+    layer.bounds = CGRect(origin: .zero, size: size)
+  }
+
+  // MARK: Drawn in one pass
+
+  private struct StripKey: Hashable {
+    var tokens: [String]
+    var emphasized: Bool
+    var pressed: [Bool]
+    var tint: String
+    var appearance: String
+    var scale: CGFloat
+  }
+
+  /// Pictures of strips at rest, by what they show (a row's keys look the same at every opening).
+  private static var rests: [StripKey: CGImage] = [:]
+  /// The strips' specs, by tokens, appearance and scale (the pictures they draw from).
+  private struct SpecKey: Hashable {
+    var tokens: [String]
+    var appearance: String
+    var scale: CGFloat
+  }
+
+  private static var specs: [SpecKey: TwinKeyStripSpec] = [:]
+
+  /// A key's glyph as `TwinBarKeycap` draws it (`KeyGlyph.face`): an SF Symbol at 10 pt semibold, else its word or
+  /// character at 11 pt rounded medium; its picture and size.
+  private static func glyph(_ token: String, ink: NSColor, appearance: NSAppearance, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
+    switch KeyGlyph.face(for: token) {
+    case .symbol(let name):
+      return TwinSymbols.image(name, pointSize: 10, weight: .semibold, color: ink, appearance: appearance, scale: scale).map { (image: $0.image, size: $0.size) }
+    case .text(let string):
+      return TwinBarKeycap.text(string, ink: ink, appearance: appearance, scale: scale)
+    }
+  }
+
+  private static func spec(_ tokens: [String], appearance: NSAppearance, scale: CGFloat) -> TwinKeyStripSpec {
+    let key = SpecKey(tokens: tokens, appearance: appearance.name.rawValue, scale: scale)
+    if let cached = specs[key] { return cached }
+    let dark = ColorMath.isDark(appearance)
+    let quietInk = NSColor.secondaryLabelColor
+    let loudInk = NSColor.labelColor.opacity(0.85)
+    var keys: [TwinKeyStripSpec.Key] = []
+    var shadows: [TwinKeyStripShadow?] = []
+    var lights: [CGImage?] = []
+    for token in tokens {
+      let quiet = glyph(token, ink: quietInk, appearance: appearance, scale: scale)
+      let loud = glyph(token, ink: loudInk, appearance: appearance, scale: scale)
+      let content = quiet?.size ?? loud?.size ?? .zero
+      let top = CommandBarKeys.capSize(content)
+      keys.append(.init(frame: CGRect(x: 0, y: 0, width: top.width, height: top.height + CommandBarKeys.travel), top: top,
+                        quietGlyph: quiet?.image, emphasizedGlyph: loud?.image, glyphSize: content))
+      if let slice = TwinEmboss.shadowSlice(for: top, cornerRadius: 5, dark: dark, scale: scale) {
+        let reach = TwinKeyStripLayer.reach
+        shadows.append(TwinKeyStripShadow(
+          image: slice.image, center: slice.center,
+          size: CGSize(width: slice.stretchesAcross ? top.width + 2 * reach : CGFloat(slice.image.width) / scale,
+                       height: slice.stretchesDown ? top.height + 2 * reach : CGFloat(slice.image.height) / scale)))
+      } else {
+        shadows.append(nil)
+      }
+      lights.append(TwinEmboss.lightImage(size: top, cornerRadius: 5, dark: dark, scale: scale))
+    }
+    // As the layers place them: 4 pt apart, each centred on the strip's height.
+    let height = keys.map { $0.frame.height }.max() ?? 0
+    var x: CGFloat = 0
+    for i in keys.indices {
+      keys[i].frame.origin = CGPoint(x: x, y: (height - keys[i].frame.height) / 2)
+      x += keys[i].frame.width + CommandBarKeys.spacing
+    }
+    let spec = TwinKeyStripSpec(
+      keys: keys, size: CGSize(width: max(0, x - CommandBarKeys.spacing), height: height), scale: scale, bleed: TwinKeyStripLayer.reach,
+      side: NSColor.black.withAlphaComponent(dark ? 0.4 : 0.14).cgColor,
+      glassTop: NSColor.white.withAlphaComponent(dark ? 0.17 : 0.95).cgColor,
+      glassBottom: NSColor.white.withAlphaComponent(dark ? 0.06 : 0.55).cgColor,
+      rim: NSColor.labelColor.opacity(dark ? 0.1 : 0.08).cgColor(in: appearance),
+      shadows: shadows, lights: lights)
+    if specs.count >= 128 { specs.removeAll() }
+    specs[key] = spec
+    return spec
+  }
+
+  private func updateDrawn(_ tokens: [String], emphasized: Bool, pressed: Set<String>, tint: NSColor?, appearance: NSAppearance, scale: CGFloat) {
+    let dark = ColorMath.isDark(appearance)
+    let spec = Self.spec(tokens, appearance: appearance, scale: scale)
+    let downs = tokens.map { pressed.contains($0) }
+    // Tinted: the colour through the glass of the pressed keys (kept while it fades out).
+    let tintColor = tint.map { $0.opacity(dark ? 0.55 : 0.45).cgColor(in: appearance) }
+    let key = StripKey(tokens: tokens, emphasized: emphasized, pressed: downs,
+                       tint: tintColor.map { "\($0.components ?? [])" } ?? "", appearance: appearance.name.rawValue, scale: scale)
+    let layer = strip ?? {
+      let made = TwinKeyStripLayer()
+      self.layer.addSublayer(made)
+      strip = made
+      return made
+    }()
+    size = spec.size
+    self.layer.bounds = CGRect(origin: .zero, size: size)
+    let reach = TwinKeyStripLayer.reach
+    layer.frame = CGRect(x: -reach, y: -reach, width: size.width + 2 * reach, height: size.height + 2 * reach)
+    layer.contentsScale = scale
+    guard key != stripKey else { return }
+    let shownBefore = layer.presentation().map { p in layer.from.mixed(to: layer.to, p.progress) } ?? layer.to
+    let target = TwinKeyStripState(presses: downs.map { $0 ? 1 : 0 }, tinted: downs.map { $0 && tintColor != nil ? 1 : 0 },
+                                   emphasis: emphasized ? 1 : 0,
+                                   tints: downs.indices.map { i in (downs[i] ? tintColor : nil) ?? (i < layer.to.tints.count ? layer.to.tints[i] : nil) })
+    let rest = Self.rests[key] ?? {
+      let drawn = TwinKeyStripDrawing.render(spec, target)
+      if Self.rests.count >= 256 { Self.rests.removeAll() }
+      if let drawn { Self.rests[key] = drawn }
+      return drawn
+    }()
+    // As `BarKeycap` and `DrawnBarKeys`: a press goes down and comes back up on its spring; a change of emphasis alone
+    // (the highlight moving to another row) is instant.
+    let animation: Animation? = stripPressed.map { $0 != downs } == true && stripKey?.tokens == tokens
+      ? AnimationPolicy.app(.spring(response: 0.22, dampingFraction: 0.82)) : nil
+    stripKey = key
+    stripPressed = downs
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.spec = spec
+    layer.from = animation == nil ? target : shownBefore
+    layer.to = target
+    layer.rest = rest
+    layer.removeAnimation(forKey: "twin.press")
+    layer.progress = 1
+    layer.contents = rest
+    CATransaction.commit()
+    guard let animation else { return }
+    let motion = animation.caAnimation(keyPath: "progress")
+    guard let basic = motion as? CABasicAnimation else { return }
+    basic.fromValue = 0 as CGFloat
+    basic.toValue = 1 as CGFloat
+    layer.add(basic, forKey: "twin.press")
+    ShellPerfCounters.motion(basic.duration / Double(basic.speed == 0 ? 1 : basic.speed))
   }
 }
 
@@ -215,6 +376,17 @@ extension TwinLazySearch {
       // `onChange(of: locked)`: only a change to locked, never the first showing.
       if let shown = shownLocked, !shown, locked { lockFeedback() }
       shownLocked = locked
+      needsLayout = true
+    }
+
+    /// A modifier chip that doesn't apply here (Replace in ⌘K), keys drawn in one pass: its room only, nothing drawn, read
+    /// or clicked (`ModifierChipRoom`; the caller hides it). Its state starts over, as today's chip made anew.
+    func showRoom(token: String, word text: String, appearance: NSAppearance, scale: CGFloat) {
+      keys.reserve([token], appearance: appearance, scale: scale)
+      word.attributedStringValue = NSAttributedString(string: text, attributes: [
+        .font: NSFont.systemFont(ofSize: 13, weight: .medium), .kern: 0.3, .foregroundColor: NSColor.secondaryLabelColor,
+      ])
+      shownLocked = nil
       needsLayout = true
     }
 
