@@ -78,7 +78,8 @@ enum SetupSnapshots {
       await shot("S5-personalize", window)
       await system.model.next()
       await shot("S6-default", window)
-      system.model.advance()
+      // Straight to Welcome: the steps before it have grown (Browse in peace), so one more step no longer reaches it.
+      system.model.go(to: .welcome)
       await shot("S7-welcome", window)
       #if DEBUG
       // The card as the pointer leaves it at the top-right corner of its side.
