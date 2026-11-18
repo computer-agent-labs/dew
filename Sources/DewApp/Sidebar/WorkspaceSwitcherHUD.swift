@@ -38,6 +38,7 @@ final class CommandHoldMonitor {
   }
 
   func install() {
+    // Pointer action: none — a ⌘-click cancels holding ⌘
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
       nonisolated(unsafe) let e = event
       MainActor.assumeIsolated { self?.handle(e) }
@@ -160,7 +161,7 @@ struct WorkspaceSwitcherHUD: View {
         ScrollView(.vertical, showsIndicators: false) {
           VStack(spacing: 5) {
             ForEach(Array(app.drawnWorkspaces.enumerated()), id: \.element.id) { index, ws in
-              Button { app.actions.goToWorkspace(ws) } label: {
+              Button { app.pickWorkspace(ws) } label: {
                 WorkspaceTileView(workspace: ws, isSelected: ws === app.currentWorkspace, isDropTarget: false,
                                   isDragPlaceholder: false, number: app.sidebar.showWorkspaceNumbers && index < 9 ? index + 1 : nil)
                   .frame(width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)

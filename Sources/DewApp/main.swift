@@ -40,7 +40,26 @@ final class DewApplication: DewEngineApplication {
 
   private static let pointerInput: Set<NSEvent.EventType> = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown]
 
+  /// Input that's someone's: the person's, or an agent's that a `dew` command sent (`AgentInput`).
+  private static let personOrAgentInput: Set<NSEvent.EventType> = [
+    .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseDown,
+    .otherMouseUp, .otherMouseDragged, .mouseMoved, .scrollWheel, .keyDown, .keyUp, .flagsChanged,
+  ]
+
+  // Pointer action: new-workspace-click-outside
   override func sendEvent(_ event: NSEvent) {
+    // The message pump's bound (DewPumpBound.h): the paths below that return before `super.sendEvent` count too.
+    Self.notePumpActivity(for: event)
+    guard Self.personOrAgentInput.contains(event.type) else { return dispatchEvent(event) }
+    // Whose it is decides what it may press (`AgentInput`): an agent's when a command is sending it now, or sent or
+    // posted it earlier (`WindowInput.isAgents`: a key Chromium hands back); the person's otherwise, even while a command
+    // runs or waits for them.
+    MainActor.assumeIsolated {
+      AgentInput.handling(byAgent: AgentInput.inCommand || WindowInput.isAgents(event)) { dispatchEvent(event) }
+    }
+  }
+
+  private func dispatchEvent(_ event: NSEvent) {
     if [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type),
        MainActor.assumeIsolated({ takesPress?(event) }) == true { return }
     if event.type == .keyDown || event.type == .keyUp, MainActor.assumeIsolated({ dropsKeyEvent?(event) }) == true { return }
@@ -48,6 +67,8 @@ final class DewApplication: DewEngineApplication {
        event.commandKeyCharacter == "q",
        MainActor.assumeIsolated({ quitKeyDownFallback?(event) }) == true { return }
     if MainActor.assumeIsolated({ interceptsEvent?(event) }) == true { return }
+    // The click that cancelled a new workspace from outside its settings does nothing else.
+    if MainActor.assumeIsolated({ NewWorkspaceClickCancel.drops(event) }) { return }
     // The person scrolling, typing, clicking or dragging: no page picture until a second after (`PageComebacks`).
     if let input = Self.pictureInput[event.type] {
       MainActor.assumeIsolated {
@@ -101,6 +122,7 @@ let app = DewApplication.shared
 
 MainActor.assumeIsolated {
   E2EBackground.install()  // background test runs: keep every window on the test desktop (before any window exists)
+  LaunchMarks.mark("main.start")
   let profile = launchOptions.resolvedUserDataDirectory
   try? FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
   // One Dew per profile (`ProfileLock`), before anything else touches it. A second copy (`open -n`, another copy of the
@@ -119,14 +141,22 @@ MainActor.assumeIsolated {
       try? FileManager.default.removeItem(at: item)
     }
   }
+  // Data a newer Dew's engine upgraded (`EngineDataMarker`): an older build says so and quits before it touches anything
+  // in the folder (its run record, the accounts' folders, the engine).
+  NewerEngineGuard.checkBeforeStart(launchOptions)
+  // In someone's own Dew the check loads the CEF framework (to read its version), so its time shows apart from the lock's.
+  LaunchMarks.mark("main.engineGuardChecked")
   // Recorded before the engine starts: a crash while it starts is this run's too (AppDelegate.lookForPreviousRunCrashes).
+  LaunchMarks.mark("main.lockTaken")
   if !launchOptions.engineHarness { AppDelegate.recordRun(options: launchOptions) }
+  LaunchMarks.mark("main.runRecorded")
   // Whose data this launch opens (each account has its own): before the engine, whose
   // profile is in that folder.
   var accountData: AccountData?
   if !launchOptions.engineHarness {
     do { accountData = try AccountDataWiring.open(options: &launchOptions) } catch { AccountDataWiring.failed(error) }
   }
+  LaunchMarks.mark("main.accountDataOpened")
   // A launch the intro will play in (as `SignInIntro.start` decides it): its glass starts compiling now, while the engine
   // loads (`GlassIntro.compileEarly`). Signed out (as a first launch is), the sign-in card's look plays.
   let arguments = CommandLine.arguments
@@ -138,7 +168,12 @@ MainActor.assumeIsolated {
        setupCompleted: OnboardingStateStore(userDataDirectory: launchOptions.dataDirectory).load().completed) {
     GlassIntro.compileEarly(.signIn)
   }
+  // While the engine starts (its framework's load and CefInitialize, on this thread): the database's open, the library's
+  // rows, the fonts and the default browser's lookup, on another thread (`LaunchPrefetch`; only with DEW_LAUNCH_PREFETCH=1).
+  if !launchOptions.engineHarness { LaunchPrefetch.start(dataDirectory: launchOptions.dataDirectory) }
+  LaunchMarks.mark("engine.makeStart")
   let engine = EngineWiring.makeEngine(launchOptions)
+  LaunchMarks.mark("engine.made")
   if launchOptions.engineHarness {
     EngineHarness.run(engine: engine, options: launchOptions)
   } else {

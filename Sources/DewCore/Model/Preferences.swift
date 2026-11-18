@@ -96,6 +96,8 @@ public final class Preferences {
   public var allowCommandLineControl: Bool {
     didSet { defaults.set(allowCommandLineControl, forKey: Keys.allowCommandLineControl) }
   }
+  /// Settings › General "Suggestions" (default on): Dew offers a change when the person repeats something (`Suggestions`).
+  public var suggestions: Bool { didSet { defaults.set(suggestions, forKey: Keys.suggestions) } }
   /// "Preferred Language — Default language for translation" (default: the system language, English → English (US)).
   public var preferredLanguage: String { didSet { defaults.set(preferredLanguage, forKey: Keys.preferredLanguage) } }
   /// The translator popover's "Don't show for <Language>" switches: page languages (ISO 639 codes) it no longer opens
@@ -133,6 +135,7 @@ public final class Preferences {
     peekAppletLinks = defaults.object(forKey: Keys.peekAppletLinks) as? Bool ?? true
     peekLockedPageLinks = defaults.object(forKey: Keys.peekLockedPageLinks) as? Bool ?? true
     allowCommandLineControl = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool ?? false
+    suggestions = defaults.object(forKey: Keys.suggestions) as? Bool ?? true
     preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
     languagesWithTranslationDisabled = defaults.stringArray(forKey: Keys.languagesWithTranslationDisabled) ?? []
     appsOpenedWithoutAsking = defaults.stringArray(forKey: Keys.appsOpenedWithoutAsking) ?? []
@@ -173,6 +176,7 @@ public final class Preferences {
     case .peekAppletLinks: return peekAppletLinks
     case .peekLockedPageLinks: return peekLockedPageLinks
     case .allowCommandLineControl: return allowCommandLineControl
+    case .suggestions: return suggestions
     }
   }
 
@@ -196,6 +200,7 @@ public final class Preferences {
     case .peekAppletLinks: peekAppletLinks = value
     case .peekLockedPageLinks: peekLockedPageLinks = value
     case .allowCommandLineControl: allowCommandLineControl = value
+    case .suggestions: suggestions = value
     }
   }
 
@@ -252,6 +257,7 @@ public final class Preferences {
     public static let peekAppletLinks = "peekAppletLinks"
     public static let peekLockedPageLinks = "peekLockedPageLinks"
     public static let allowCommandLineControl = DewWire.commandLineControlKey
+    public static let suggestions = "suggestions"
     public static let preferredLanguage = "preferredLanguage"
     public static let languagesWithTranslationDisabled = "languagesWithTranslationDisabled"
     public static let appsOpenedWithoutAsking = "appsOpenedWithoutAsking"

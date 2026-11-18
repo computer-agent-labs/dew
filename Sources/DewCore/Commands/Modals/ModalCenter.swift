@@ -12,6 +12,8 @@ public protocol ModalCenterDelegate: AnyObject {
   func modalCenterToggleExtensionPopup(_ extensionID: String)
   /// Blur behind Lazy Search: only when not in Replace mode and the main page isn't a new page.
   func modalCenterShouldBlur(for request: LazySearchRequest) -> Bool
+  /// Before the modal changes: nothing has been invalidated for it yet, so what's committed here goes out on its own.
+  func modalCenterWillChange(from oldValue: Modal?, to newValue: Modal?)
   func modalCenterDidChange(from oldValue: Modal?, to newValue: Modal?)
 }
 
@@ -37,6 +39,9 @@ public final class ModalCenter {
   /// Esc does this first while it returns true (History's picked rows: Esc lets them go before it closes the bar).
   /// Cleared with every presentation.
   @ObservationIgnored public var escapeOverride: (() -> Bool)?
+  /// A sheet over Settings (`SettingsSheet`) takes Esc (`keyboardShortcut: true`) and a backdrop click first: true, it
+  /// handled it (closed, or a confirmation ignoring the click) and Settings stays. Cleared with every presentation.
+  @ObservationIgnored public var childClickOut: ((_ keyboardShortcut: Bool) -> Bool)?
   /// The tab Settings shows now (its own state, which `dew ui state` can't otherwise see). Cleared with every presentation.
   @ObservationIgnored public var shownPreferencesCategory: PreferencesCategory?
 
@@ -47,15 +52,21 @@ public final class ModalCenter {
   /// Present (replacing any current modal) or dismiss with `nil`.
   public func present(_ newValue: Modal?, keyboardShortcut: Bool? = nil) {
     let oldValue = modal
+    delegate?.modalCenterWillChange(from: oldValue, to: newValue)
     modalID = UUID()
     modal = newValue
     escapeOverride = nil
+    childClickOut = nil
     shownPreferencesCategory = nil
     blurBackground = false
     if case .lazySearch(let request) = newValue { blurBackground = delegate?.modalCenterShouldBlur(for: request) ?? false }
     let miniWindowTab = miniWindowTabID()
     showingInMiniWindowTabID = newValue?.canShowInMiniWindow(miniWindowTabID: miniWindowTab) == true ? miniWindowTab : nil
     keyboardShortcutModal = nil
+    #if DEW_MAX_GLASS
+    // Max glass's `closetrace` switch: a command-bar close's line starts here.
+    if oldValue != nil, newValue == nil { MaxGlassCloseTrace.closing() }
+    #endif
     delegate?.modalCenterDidChange(from: oldValue, to: newValue)
   }
 
@@ -118,6 +129,10 @@ public final class ModalCenter {
       dismiss()
     case .none:
       break
+    case .accountPreferences:
+      // A sheet over Settings (`SettingsSheet`) takes Esc and the click first; Settings stays under it.
+      if childClickOut?(keyboardShortcut) == true { return }
+      dismiss()
     case .workspaceOverview:
       // Esc clears its search before it closes the sheet.
       if keyboardShortcut, escapeOverride?() == true { return }

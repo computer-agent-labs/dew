@@ -12,6 +12,8 @@ struct WorkspaceOverviewCardView: View {
   let card: WorkspaceOverview.Card
   /// The workspaces its pages' menus offer (its own kind's; its own is left out there).
   let moveTargets: [Workspace]
+  /// Its pages are drawn; a card the strip doesn't show yet keeps only its frame (`WorkspaceOverviewCardSlot`).
+  var drawsRows = true
   @Environment(Palette.self) private var palette: Palette?
   @Environment(\.colorScheme) private var colorScheme
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -19,7 +21,19 @@ struct WorkspaceOverviewCardView: View {
   @State private var listHeight: CGFloat = 0
   private var workspace: Workspace { card.workspace }
 
+  /// The list's fades: about two thirds of a row at the top, a row at the bottom (the sidebar's 12 and 16 pt, at the
+  /// cards' size).
+  static let fadeTop: CGFloat = 20
+  static let fadeBottom: CGFloat = 32
+
+  /// How many times a card's body has been evaluated (the speed test counts them while the strip moves).
+  static var bodies = 0
+
+  /// The rows kept built: more than the tallest sheet's card shows (760 pt less its name and header, rows 34 pt apart).
+  static let keptRows = 20
+
   var body: some View {
+    let _ = Self.bodies += 1
     let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: state.app.layout.windowCornerRadius)
     let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
     let verdict = state.verdict(for: workspace)
@@ -29,7 +43,7 @@ struct WorkspaceOverviewCardView: View {
     // One card is raised: the one under the pointer (hovered, it looks embossed), else the keys'
     // card, so they show where they are even on this workspace's card, else the window's own. The last one pointed at
     // or keyed to wins (`WorkspaceOverviewState.hover`).
-    let raised = (state.pointedCard ?? state.highlight).map { $0 == workspace.id } ?? card.isCurrent
+    let raised = state.drawFlag(workspace.id).raised
     // The whole card is a button (its name and its rows are buttons of their own, which take their clicks first): a
     // button takes the click that also brings the window forward, which a bare tap gesture doesn't get.
     Button { state.open(workspace) } label: {
@@ -42,6 +56,7 @@ struct WorkspaceOverviewCardView: View {
       .contentShape(shape)
     }
     .buttonStyle(WorkspaceOverviewCardButtonStyle())
+    .onChange(of: drawsRows, initial: true) { _, draws in if draws { state.rowsShown.insert(workspace.id) } }
     // The window's own workspace is the raised card, as the page a workspace shows is the raised row in the sidebar
     // (no ring; "embossed or raised similar to page rows"): its fill whole and the rows' emboss
     // around it, the other cards a step back.
@@ -81,6 +96,7 @@ struct WorkspaceOverviewCardView: View {
     .contentShape(shape)
     .dewPointerStyle(state.dragging == nil ? .link : nil)
     // Every move, not only its entry: a hover held back while the pointer rested counts once it moves on the card.
+    // Pointer action: none — raises the card under the pointer
     .onContinuousHover { phase in
       if case .active = phase { state.hover(workspace.id, true) } else { state.hover(workspace.id, false) }
     }
@@ -92,7 +108,7 @@ struct WorkspaceOverviewCardView: View {
     .animationWrapper(.easeOut(duration: 0.15), value: raised)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(accessibilityTitle)
-    .e2eFrame("workspaceOverview.card.\(workspace.id.uuidString)")
+    .uiAnchor("workspaceOverview.card.\(workspace.id.uuidString)")
   }
 
   private var accessibilityTitle: String {
@@ -122,7 +138,7 @@ struct WorkspaceOverviewCardView: View {
         Text(workspace.displayTitle)
           .font(.system(size: 15, weight: .semibold))
           .kerning(0.1)
-          .foregroundColor(Color.primary.opacity(state.pointedCard == workspace.id ? 1 : 0.9))
+          .foregroundColor(Color.primary.opacity(state.drawFlag(workspace.id).pointed ? 1 : 0.9))
           .lineLimit(1)
           .truncationMode(.tail)
         if !(workspace.isPrivate && workspace.icon == Workspace.incognitoIcon) {
@@ -173,16 +189,28 @@ struct WorkspaceOverviewCardView: View {
   // MARK: Pages
 
   @ViewBuilder private var list: some View {
-    if card.hidesPages {
+    if !drawsRows {
+      Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else if card.hidesPages {
       placeholder(title: "\(card.pageCount) incognito \("page".pluralize(count: card.pageCount))",
                   text: "Open this workspace to see its pages", custom: .incognito)
     } else if card.rows.isEmpty {
       placeholder(title: "No pages yet", text: nil, custom: nil)
     } else {
-      ScrollView(.vertical, showsIndicators: false) {
-        LazyVStack(alignment: .leading, spacing: 2) {
-          ForEach(card.rows) { row in
+      WorkspaceOverviewFadingScroll(axis: .vertical, leading: Self.fadeTop, trailing: Self.fadeBottom) {
+        // The rows a card shows at rest are kept built; only those further down are lazy. A lazy list let go of its rows
+        // while the strip had the card out of view and built them again as it came back: each card came in empty for a
+        // frame or two, and the strip's frame waited for it (wso-speed, 2026-11-16).
+        VStack(alignment: .leading, spacing: 2) {
+          ForEach(card.rows.prefix(Self.keptRows)) { row in
             rowView(row)
+          }
+          if card.rows.count > Self.keptRows {
+            LazyVStack(alignment: .leading, spacing: 2) {
+              ForEach(card.rows.dropFirst(Self.keptRows)) { row in
+                rowView(row)
+              }
+            }
           }
         }
         .padding(.horizontal, 8)
@@ -280,12 +308,7 @@ struct WorkspaceOverviewPageRow: View {
     Button { if let workspace = tab.workspace { state.open(workspace) } } label: {
      HStack(spacing: 8) {
       WorkspaceOverviewFavicon(tab: tab)
-      Text(WorkspaceOverview.title(of: tab))
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .foregroundColor(row.isContext ? .secondary : Color.primary.opacity(0.82))
-        // The page's whole title while the row cuts it off or shows another name, as in the sidebar's rows.
-        .dewToolTipReveal(tab.title ?? tab.urlString, shown: WorkspaceOverview.title(of: tab), font: .system(size: 13))
+      WorkspaceOverviewRowTitle(state: state, tab: tab, isContext: row.isContext)
       Spacer(minLength: 0)
       if poppedOut {
         Image(systemName: "pip").font(.system(size: 11)).foregroundColor(.secondary)
@@ -303,11 +326,14 @@ struct WorkspaceOverviewPageRow: View {
      // No fill of its own, hovered or shown: the card is what rises.
      .contentShape(shape)
      // Only starts the drag: the state follows the pointer from there (`WorkspaceOverviewState.beginDrag`).
+     // Pointer action: page-drag-to-workspace
      .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global).onChanged { state.beginDrag(tab, at: $0.location) },
               isEnabled: canMove)
     }
-    .buttonStyle(WorkspaceOverviewLabelButtonStyle(dims: false))
+    // No pointer of its own: the card's covers its rows (and gives none while a page is dragged).
+    .buttonStyle(WorkspaceOverviewLabelButtonStyle(dims: false, pointer: false))
     .opacity(dragged ? 0.35 : 1)
+    // Pointer action: page-drag-to-workspace
     .contextMenu {
       if canMove {
         let targets = moveTargets.filter { $0 !== tab.workspace }
@@ -320,8 +346,12 @@ struct WorkspaceOverviewPageRow: View {
       }
     }
     .accessibilityLabel(accessibilityTitle)
-    .e2eFrame("workspaceOverview.page.\(tab.id.uuidString)")
+    .modifier(WorkspaceOverviewRowProbe(tab: tab))
   }
+
+  /// The pages whose rows carry an E2E probe view (nil: every row's). The speed test keeps each card's first row's only:
+  /// the probe is a view of its own per row, which the shipped app doesn't have.
+  static var probedPages: Set<UUID>?
 
   private var host: String? {
     guard let host = tab.url?.host(), !host.isEmpty else { return nil }
@@ -341,9 +371,48 @@ struct WorkspaceOverviewPageRow: View {
 /// it is, as a pressed row would read as that page picked).
 private struct WorkspaceOverviewLabelButtonStyle: ButtonStyle {
   var dims = true
+  /// Its own pointing hand (a card's name; a row has the card's).
+  var pointer = true
 
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label.opacity(dims && configuration.isPressed ? 0.75 : 1).dewButtonPointer()
+  @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+    let label = configuration.label.opacity(dims && configuration.isPressed ? 0.75 : 1)
+    if pointer { label.dewButtonPointer() } else { label }
+  }
+}
+
+/// A row's E2E probe (`e2eFrame`), unless the speed test left this page out (`WorkspaceOverviewPageRow.probedPages`).
+private struct WorkspaceOverviewRowProbe: ViewModifier {
+  let tab: BrowserTab
+
+  @ViewBuilder func body(content: Content) -> some View {
+    if WorkspaceOverviewPageRow.probedPages?.contains(tab.id) == false {
+      content
+    } else {
+      content.e2eFrame("workspaceOverview.page.\(tab.id.uuidString)")
+    }
+  }
+}
+
+/// A page's title on its row. Its whole title shows in a tooltip while the row cuts it off or shows another name, as in
+/// the sidebar's rows, on the card under the pointer: a reveal on every row gave each card's fill a hover, three states
+/// and a tooltip of its own per row. Only this view reads the
+/// card's pointer, so the pointer coming onto a card makes its titles again, not its rows.
+private struct WorkspaceOverviewRowTitle: View {
+  let state: WorkspaceOverviewState
+  let tab: BrowserTab
+  let isContext: Bool
+
+  var body: some View {
+    let shown = WorkspaceOverview.title(of: tab)
+    let title = Text(shown)
+      .lineLimit(1)
+      .truncationMode(.tail)
+      .foregroundColor(isContext ? .secondary : Color.primary.opacity(0.82))
+    if let id = tab.workspace?.id, state.drawFlag(id).pointed {
+      title.dewToolTipReveal(tab.title ?? tab.urlString, shown: shown, font: .system(size: 13))
+    } else {
+      title
+    }
   }
 }
 

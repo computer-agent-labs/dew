@@ -41,7 +41,21 @@ struct GlassEffect: NSViewRepresentable {
   var toned = true
   var blurRadius: CGFloat = 30
 
-  func makeNSView(context: Context) -> NSVisualEffectView {
+  #if DEW_MAX_GLASS
+  // The max glass twin (MaxGlass.swift): our backdrop with the same blur and tone, unless the arm keeps Apple's.
+  func makeNSView(context: Context) -> NSView {
+    guard MaxGlass.drawsOwnMaterials else { return makeSystemView() }
+    return MaxGlassMaterialView(material: .blurOnly(radius: blurRadius, toned: toned), behindWindow: blendingMode == .behindWindow)
+  }
+
+  func updateNSView(_ nsView: NSView, context: Context) {}
+  #else
+  func makeNSView(context: Context) -> NSVisualEffectView { makeSystemView() }
+
+  func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+  #endif
+
+  private func makeSystemView() -> NSVisualEffectView {
     let view = GlassEffectNSView()
     view.toned = toned
     view.blurRadius = blurRadius
@@ -51,8 +65,6 @@ struct GlassEffect: NSViewRepresentable {
     view.isEmphasized = false
     return view
   }
-
-  func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
 /// Old `GlassPanel`: glass blur + 3 % noise + background tint (luminosity for near-white/black backgrounds, else
