@@ -453,10 +453,6 @@ final class TwinRootView: NSView {
   }
 
   #if DEW_MAX_GLASS
-  /// The max glass twin's `opaquecontent` measuring switch: the root says it covers the window, so AppKit paints no window
-  /// background behind it (`MaxGlassWallpaperView.contentOpaque`; today's `RootHostingView`).
-  override var isOpaque: Bool { MaxGlassWallpaperView.contentOpaque || super.isOpaque }
-
   /// Today's RootView under `--dew-glass=own`: the desktop picture under everything (`MaxGlassWallpaperView`, which makes
   /// the window opaque over it, or see-through with live glass when the desktop can't be drawn); the window's glass views
   /// hear when that changes (`TwinMaxGlass.backingDidChange`, today's `maxGlassWallpaperWindow`); and the plain backdrop
