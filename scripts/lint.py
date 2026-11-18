@@ -168,7 +168,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
             old.append(f)
         else:
             new.append(f)
-    unused = sorted(k for k, n in left.items() for _ in range(n))
+    unused = sorted((k[0], k[1], n, known[k]) for k, n in left.items() if n > 0)
     return new, old, unused, problems, len(files), marks
 
 
@@ -181,11 +181,10 @@ def main(argv=None):
         print(f"Sources/{rel}:{line}: {why}\n    {code[:120]}")
     for rel, line, code, _ in old:
         print(f"known (in {KNOWN}, not counted): Sources/{rel}:{line}: {code[:120]}")
-    known = load_known(args.root)
-    for (rel, code), spare in sorted(collections.Counter(unused).items()):
-        if spare < known[(rel, code)]:
-            print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]} {known[(rel, code)]} times and it matches "
-                  f"{known[(rel, code)] - spare}: take {spare} off")
+    for rel, code, spare, listed in unused:
+        if spare < listed:
+            print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]} {listed} times and it matches "
+                  f"{listed - spare}: take {spare} off")
         else:
             print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
     for problem in problems:

@@ -2,8 +2,8 @@
 
 Run: python3 -m unittest discover -s scripts/tests
 """
-import importlib.util
 import contextlib
+import importlib.util
 import io
 import os
 from pathlib import Path
@@ -122,7 +122,7 @@ class LintTests(unittest.TestCase):
         new, old, unused, _, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
         self.assertEqual(new, [])
         self.assertEqual([(rel, line) for rel, line, _, _ in old], [("DewApp/A.swift", 2)])
-        self.assertEqual(unused, [("DewApp/Gone.swift", ".onHover {")])
+        self.assertEqual(unused, [("DewApp/Gone.swift", ".onHover {", 1, 1)])
         # Another unmarked handler in the same file still fails.
         self.write("Sources/DewApp/A.swift", "struct A {\n  .contextMenu {\n  .onDrop(of: types) {\n}\n")
         self.assertEqual([line for _, line, _, _ in lint.lint(self.root, min_files=0, min_marks=-1)[0]], [3])
