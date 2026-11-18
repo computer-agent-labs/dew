@@ -202,9 +202,10 @@ extension UISuites {
         let kinds = try await ctx.visibleControl("preferences.menu.tweaks.kind", in: w, "the tweaks' kind menu")
         await E2EInput.click(at: NSPoint(x: kinds.midX, y: kinds.midY), in: w)
         await PopoverGlassProbe.shoot(ctx, w, try await shown("\(look): the tweaks' kind menu"), "settings-menu-\(look)")
-        await E2EInput.press(.escape, in: try ctx.unwrap(popover(), "the menu's window"))
+        // A click on the page below (AppKit's menu popover there doesn't take Esc); it may close Settings too.
+        await E2EInput.click(at: NSPoint(x: w.frame.width / 2, y: 20), in: w)
         try await gone("\(look): the tweaks' kind menu")
-        commands.env.modals.dismiss()
+        if commands.env.modals.modal != nil { commands.env.modals.dismiss() }
         try await ctx.waitUntil("\(look): Settings closed again", timeout: 5) { commands.env.modals.modal == nil }
       }
     }

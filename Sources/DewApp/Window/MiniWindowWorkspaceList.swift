@@ -70,7 +70,7 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
   private weak var tab: BrowserTab?
   private let state: MiniWindowState
   private let app: AppState
-  private let popover = DewPopover()
+  private let popover = NSPopover()
   private var hosting: NSView?
   /// The ⌄ (`WorkspaceListChevronNSView`): the popover points at it.
   private weak var anchor: NSView?
