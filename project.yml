@@ -42,7 +42,8 @@ settings:
     CLANG_CXX_LANGUAGE_STANDARD: c++20
     CLANG_CXX_LIBRARY: libc++
     CEF_ROOT: $(SRCROOT)/ThirdParty/cef/current
-    # The "max glass" twin (`make build GLASS=max`, MaxGlass.swift) sets this to DEW_MAX_GLASS; empty for today's app.
+    # The "max glass" twin (`make build GLASS=max`, MaxGlass.swift) sets this to "DEW_MAX_GLASS DEW_MAX_GLASS_LAB" (the
+    # lab), the product build of our glass (`GLASS=own`) to DEW_MAX_GLASS alone; empty for today's app.
     DEW_GLASS_CONDITION: ""
     ENABLE_USER_SCRIPT_SANDBOXING: NO
   configs:
@@ -288,6 +289,15 @@ aggregateTargets:
   Dew Package:
     targets: [Dew]
     buildScripts:
+      # Dew's Acknowledgements page (dew://acknowledgements): the licences of what ships, read at every build from the
+      # CEF it links, the resolved Swift packages and Licenses (scripts/generate-acknowledgements.py). Before
+      # the embed, which signs the app. A missing notice fails the build.
+      - name: Acknowledgements
+        basedOnDependencyAnalysis: false
+        script: |
+          python3 "$SRCROOT/scripts/generate-acknowledgements.py" \
+            --packages "${DEW_SOURCE_PACKAGES:-${BUILD_DIR%/Build/Products}/SourcePackages}" \
+            --out "$BUILT_PRODUCTS_DIR/${DEW_APP_NAME:-Dew}.app/Contents/Resources/Acknowledgements.deflate"
       - name: Embed CEF framework and helpers
         basedOnDependencyAnalysis: false
         script: |
