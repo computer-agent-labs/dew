@@ -42,7 +42,7 @@ enum MotionLengthChecks {
   static func moves(_ rig: ShellPerf.Rig, _ ctx: E2EContext) throws -> [Move] {
     let w = rig.w, app = rig.app, env = rig.env
     let list = try ctx.unwrap(MotionMeasure.find(TabListNSTableView.self, in: w.contentView)?.enclosingScrollView, "the sidebar's list")
-    let sidebarX: @MainActor () -> Double? = { Double(list.convert(list.bounds, to: nil).minX) }
+    let sidebarX: @MainActor () -> Double? = { MotionMeasure.onScreenMinX(of: list) }
     let backdropAlpha: @MainActor () -> Double? = { MotionMeasure.backdropOpacity(in: w) }
     return [
       Move(name: "sidebar.hide", token: MotionMeasure.fastSnapResponse, sample: sidebarX, act: { rig.press(.toggleLeftPanel) },

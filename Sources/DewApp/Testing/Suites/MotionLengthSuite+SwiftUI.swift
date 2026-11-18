@@ -14,6 +14,9 @@ extension MotionMeasure {
     (find(ModalBackdropNSView.self, in: w.contentView?.superview)?.e2eHostOpacity).map { Double($0) }
   }
 
+  /// `view`'s left edge in its window as drawn now: SwiftUI moves the views' frames on each frame of a motion.
+  static func onScreenMinX(of view: NSView) -> Double { Double(view.convert(view.bounds, to: nil).minX) }
+
   /// The toast stack's slide-in, a value per frame (0 → 1, past 1 with its bounce) while armed.
   static var toastSlide: MotionProbeLog { ToastSlideProbe.log }
 }

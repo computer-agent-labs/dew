@@ -14,6 +14,22 @@ extension MotionMeasure {
     find(TwinModalLayer.self, in: w.contentView?.superview).map { Double($0.e2eBackdropOpacity) }
   }
 
+  /// `view`'s left edge in its window as drawn now. The twin sets a view's frame to its end at once and moves its layer on
+  /// the render server (`TwinLayerMotion`, additive), so the frame alone never moves: add each layer's offset on screen
+  /// (presentation against model: position, and a transform's or sublayer transform's translation) up to the window.
+  static func onScreenMinX(of view: NSView) -> Double {
+    var x = Double(view.convert(view.bounds, to: nil).minX)
+    var layer = view.layer
+    while let l = layer {
+      if let shown = l.presentation() {
+        x += Double(shown.position.x - l.position.x) + Double(shown.transform.m41 - l.transform.m41)
+        if let parent = l.superlayer, let up = parent.presentation() { x += Double(up.sublayerTransform.m41 - parent.sublayerTransform.m41) }
+      }
+      layer = l.superlayer
+    }
+    return x
+  }
+
   /// The toast stack's slide-in, a value per frame (0 → 1, past 1 with its bounce) while armed.
   static var toastSlide: MotionProbeLog { TwinToastSlideProbe.log }
 }
