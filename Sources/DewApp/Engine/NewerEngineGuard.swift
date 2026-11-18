@@ -44,8 +44,8 @@ enum NewerEngineGuard {
 
   /// Just before `DewEngineBootstrap.start` (`EngineWiring`), so the marker means "CefInitialize was called on this
   /// data": raises it to this build's Chromium (never lowers it; major 0, a framework that didn't load, writes nothing).
-  /// When that write fails the engine doesn't start, or it could upgrade the data with no marker saying so: Dew says
-  /// so and quits (never returns then).
+  /// When that write fails, or the file is there but can't be read, the engine doesn't start, or it could upgrade the
+  /// data with no marker saying so: Dew says so and quits (never returns then).
   static func markBeforeStart(_ options: LaunchOptions) {
     guard applies(options) else { return }
     let root = options.resolvedUserDataDirectory
@@ -55,8 +55,8 @@ enum NewerEngineGuard {
                                   chromiumVersion: version.isEmpty ? nil : version,
                                   appBuild: AppVersion.isPublished() ? AppVersion.build() : nil)
     guard case let .failed(reason) = marker.markBeforeStart(in: root) else { return }
-    NSLog("Dew: couldn't write %@ in %@ for Chromium %ld (%@): not starting the engine. The way out: free space or "
-            + "make the folder writable, then open Dew again",
+    NSLog("Dew: couldn't raise %@ in %@ to Chromium %ld (%@): not starting the engine. The way out: free space or "
+            + "make the folder and the file readable and writable, then open Dew again",
           EngineDataMarker.fileName, root.path, major, reason)
     let automated = options.e2eSuite != nil || options.engineHarness || options.e2eOutput != nil
     if !automated {
@@ -65,12 +65,12 @@ enum NewerEngineGuard {
       let alert = NSAlert()
       alert.alertStyle = .critical
       alert.messageText = "Dew couldn't open your data safely"
-      alert.informativeText = "It couldn't save a small file in its data folder before starting (\(reason)). Make sure "
-        + "your Mac has free space, then open Dew again."
+      alert.informativeText = "It couldn't read or save a small file in its data folder before starting (\(reason)). "
+        + "Make sure your Mac has free space and the folder can be written, then open Dew again."
       alert.addButton(withTitle: "Quit")
       alert.runModal()
     } else {
-      FileHandle.standardError.write(Data("Dew: couldn't write \(EngineDataMarker.fileName): \(reason); not starting the engine\n".utf8))
+      FileHandle.standardError.write(Data("Dew: couldn't raise \(EngineDataMarker.fileName): \(reason); not starting the engine\n".utf8))
     }
     exit(70)  // EX_SOFTWARE, as a failed engine start
   }

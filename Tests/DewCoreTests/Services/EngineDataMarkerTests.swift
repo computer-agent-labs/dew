@@ -148,4 +148,21 @@ final class EngineDataMarkerTests: XCTestCase {
     // The same folder, nothing to raise: no write, so nothing fails.
     XCTAssertEqual(EngineDataMarker(chromiumMajor: 156).markBeforeStart(in: root), .unchanged)
   }
+
+  /// A marker that is there but can't be read might hold a newer major: it is never written over, and the start stops.
+  func testAMarkerThatCantBeReadIsNeverWrittenOver() throws {
+    let root = tempRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = EngineDataMarker.url(in: root)
+    let newer = Data(#"{"chromiumMajor": 160}"#.utf8)
+    try newer.write(to: file)
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
+    guard case .failed = EngineDataMarker(chromiumMajor: 158).markBeforeStart(in: root) else {
+      return XCTFail("a marker that can't be read must stop the start")
+    }
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    XCTAssertEqual(EngineDataMarker.read(in: root), newer)
+  }
 }

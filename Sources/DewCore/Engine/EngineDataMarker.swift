@@ -85,21 +85,30 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
 
   /// What `markBeforeStart` did.
   public enum BeforeStart: Equatable, Sendable {
-    /// The file had no marker, an unreadable one or an older major: it now holds this one.
+    /// The file was missing, not a marker (bad JSON) or an older major: it now holds this one.
     case raised
     /// The file already holds this major or a newer one (left alone), or this marker's major is unknown (0: the
     /// framework didn't load), which writes nothing.
     case unchanged
-    /// The write that would have raised the major failed (`reason`): the engine must not start, or it could upgrade
-    /// the data with no marker saying so.
+    /// The write that would have raised the major failed (`reason`), or the file is there but can't be read, so
+    /// whether this start raises it is unknown: the engine must not start, or it could upgrade the data with no marker
+    /// saying so (and writing over a file it can't read could lower a newer major).
     case failed(reason: String)
   }
 
   /// Just before the engine starts: raises the marker in `root` to `self` in one step (a temporary file renamed over the
-  /// old one). It only ever raises the major; an equal or newer marker is left as it is.
+  /// old one). It only ever raises the major; an equal or newer marker is left as it is, and a file that is there but
+  /// can't be read is never written over.
   public func markBeforeStart(in root: URL) -> BeforeStart {
     guard chromiumMajor > 0 else { return .unchanged }
-    if let existing = Self.read(in: root).flatMap(Self.parse), existing.chromiumMajor >= chromiumMajor { return .unchanged }
+    let file = Self.url(in: root)
+    if FileManager.default.fileExists(atPath: file.path) {
+      let data: Data
+      do { data = try Data(contentsOf: file) } catch {
+        return .failed(reason: "\(Self.fileName) is there but can't be read: \(error.localizedDescription)")
+      }
+      if let existing = Self.parse(data), existing.chromiumMajor >= chromiumMajor { return .unchanged }
+    }
     do {
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
       try encoded().write(to: Self.url(in: root), options: .atomic)
