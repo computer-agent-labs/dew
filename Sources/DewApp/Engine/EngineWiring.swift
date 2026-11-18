@@ -13,6 +13,8 @@ enum EngineWiring {
   private static var liveEngine: (any BrowserEngine)?
   /// Pages' tools for agents (WebMCP) were turned on at this launch (`dew tools`).
   private(set) static var webMCPAtLaunch = false
+  /// This launch's cookie key (`CookieKeyChoice`), nil where it wasn't chosen (Chromium's default: the protection on).
+  private(set) static var cookieKeyAtLaunch: CookieKeyChoice.Decision?
   private static let introspection = EngineIntrospection()
   /// Other browsers' native messaging hosts (1Password, Bitwarden, …) mirrored into the engine's user-data directory.
   private(set) static var nativeMessagingHosts: NativeMessagingHostSync?
@@ -91,8 +93,17 @@ enum EngineWiring {
       let passed = switches["enable-features"].flatMap { $0 }.map { [$0] } ?? []
       switches["enable-features"] = .some((passed + features).joined(separator: ","))
     }
+    // Chromium 158's cookie key protection, per data root (`CookieKeyChoice`): off where it would delete v10 cookies a
+    // Dew before 158 wrote, and only where no profile holds a v11 one. Read before the marker is raised (below).
+    let chromiumRoot = engineRoot(options)
+    let cookieKey = NewerEngineGuard.cookieKey(options, engineRoot: chromiumRoot)
+    if let cookieKey {
+      switches = CookieKeyChoice.applying(cookieKey, to: switches)
+      NSLog("Dew: cookie key %@ (%@)", cookieKey.key, cookieKey.reason)
+    }
+    cookieKeyAtLaunch = cookieKey
     var engineOptions = EngineOptions(
-      userDataDirectory: engineRoot(options),
+      userDataDirectory: chromiumRoot,
       accountProfile: accountProfile(options),
       useMockKeychain: options.useMockKeychain,
       inProcessGPU: options.inProcessGPU,
@@ -109,7 +120,7 @@ enum EngineWiring {
     // Before Chromium can open (and upgrade) the data: Engine.json says this build's engine from here on, kept even if
     // the start crashes, hangs or fails; a failed write stops here. (The check, `NewerEngineGuard.checkBeforeStart`, ran
     // in main before anything touched the folder.)
-    NewerEngineGuard.markBeforeStart(options)
+    NewerEngineGuard.markBeforeStart(options, cookieKey: cookieKey?.record)
     if let engine = DewEngineBootstrap.start(options: engineOptions, afterFrameworkLoad: afterFrameworkLoad) {
       LaunchMarks.mark("engine.bootstrapped")
       refreshRate.watchPowerSource()

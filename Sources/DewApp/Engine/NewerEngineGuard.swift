@@ -42,18 +42,32 @@ enum NewerEngineGuard {
     refuse(dataMajor: dataMajor, engineMajor: engineMajor, e2eOutput: options.e2eOutput)
   }
 
+  /// Which key this launch's cookies use (`CookieKeyChoice`), from the marker as the last Dew left it and the cookie
+  /// databases in `engineRoot`: before `markBeforeStart` raises the marker, and before Chromium opens any of them. Nil
+  /// where the guard doesn't apply (dev copies, test and automated runs): they keep Chromium's default and record nothing.
+  /// The framework is already loaded here (`checkBeforeStart` read its version), so the scan's SQLite work never runs
+  /// across its load (`LaunchPrefetch`).
+  static func cookieKey(_ options: LaunchOptions, engineRoot: URL) -> CookieKeyChoice.Decision? {
+    guard applies(options) else { return nil }
+    return CookieKeyChoice.decide(markerData: EngineDataMarker.read(in: options.resolvedUserDataDirectory)) {
+      CookieKeyChoice.scan(engineRoot: engineRoot)
+    }
+  }
+
   /// Just before `DewEngineBootstrap.start` (`EngineWiring`), so the marker means "CefInitialize was called on this
-  /// data": raises it to this build's Chromium (never lowers it; major 0, a framework that didn't load, writes nothing).
+  /// data": raises it to this build's Chromium (never lowers it; major 0, a framework that didn't load, writes nothing),
+  /// with this launch's cookie key (`cookieKey`'s `record`; nil keeps the file's).
   /// When that write fails, or the file is there but can't be read, the engine doesn't start, or it could upgrade the
   /// data with no marker saying so: Dew says so and quits (never returns then).
-  static func markBeforeStart(_ options: LaunchOptions) {
+  static func markBeforeStart(_ options: LaunchOptions, cookieKey: String?) {
     guard applies(options) else { return }
     let root = options.resolvedUserDataDirectory
     let major = DewEngineBootstrap.chromiumMajorVersion
     let version = DewEngineBootstrap.chromiumVersion
     let marker = EngineDataMarker(chromiumMajor: major,
                                   chromiumVersion: version.isEmpty ? nil : version,
-                                  appBuild: AppVersion.isPublished() ? AppVersion.build() : nil)
+                                  appBuild: AppVersion.isPublished() ? AppVersion.build() : nil,
+                                  cookieKey: cookieKey)
     guard case let .failed(reason) = marker.markBeforeStart(in: root) else { return }
     NSLog("Dew: couldn't raise %@ in %@ to Chromium %ld (%@): not starting the engine. The way out: free space, or "
             + "make the folder and the file readable and writable, then open Dew again",

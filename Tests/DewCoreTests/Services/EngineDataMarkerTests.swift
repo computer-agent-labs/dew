@@ -78,6 +78,43 @@ final class EngineDataMarkerTests: XCTestCase {
     XCTAssertEqual(EngineDataMarker.decide(markerData: data(json), engineMajor: 158), .refuse(dataMajor: 160, engineMajor: 158))
   }
 
+  /// The cookie key (`CookieKeyChoice`) is one more field: builds before it read the file as they always did, and a
+  /// value this build doesn't know never makes the marker unreadable (the guard would then pass anything).
+  func testTheCookieKeyFieldReadsBothWays() throws {
+    struct BeforeTheCookieKey: Decodable { var chromiumMajor: Int; var chromiumVersion: String?; var appBuild: Int? }
+    let written = EngineDataMarker(chromiumMajor: 158, chromiumVersion: "158.0.8127.18", appBuild: 130, cookieKey: "v10")
+    let old = try JSONDecoder().decode(BeforeTheCookieKey.self, from: written.encoded())
+    XCTAssertEqual(old.chromiumMajor, 158)
+    XCTAssertEqual(old.chromiumVersion, "158.0.8127.18")
+    XCTAssertEqual(EngineDataMarker.parse(written.encoded()), written)
+    XCTAssertEqual(EngineDataMarker.parse(data(#"{"chromiumMajor": 159, "cookieKey": "v12", "later": true}"#)),
+                   EngineDataMarker(chromiumMajor: 159, cookieKey: "v12"))
+    XCTAssertEqual(EngineDataMarker.decide(markerData: data(#"{"chromiumMajor": 159, "cookieKey": "v12"}"#), engineMajor: 158),
+                   .refuse(dataMajor: 159, engineMajor: 158))
+  }
+
+  /// The write before the start records this launch's cookie key next to the major: on a marker of the same major
+  /// without it, and kept when a later Dew that chooses none raises the major.
+  func testTheWriteBeforeStartRecordsAndKeepsTheCookieKey() throws {
+    let root = tempRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let marked = { EngineDataMarker.read(in: root).flatMap(EngineDataMarker.parse) }
+    try data(#"{"chromiumMajor": 158, "chromiumVersion": "158.0.8127.18"}"#).write(to: EngineDataMarker.url(in: root))
+    XCTAssertEqual(EngineDataMarker(chromiumMajor: 158, cookieKey: "v11").markBeforeStart(in: root), .raised)
+    XCTAssertEqual(marked()?.cookieKey, "v11")
+    XCTAssertEqual(EngineDataMarker(chromiumMajor: 158, cookieKey: "v11").markBeforeStart(in: root), .unchanged)
+    XCTAssertEqual(EngineDataMarker(chromiumMajor: 158).markBeforeStart(in: root), .unchanged)  // none chosen: kept
+    XCTAssertEqual(marked()?.cookieKey, "v11")
+
+    try data(#"{"chromiumMajor": 156, "cookieKey": "v10"}"#).write(to: EngineDataMarker.url(in: root))
+    XCTAssertEqual(EngineDataMarker(chromiumMajor: 159).markBeforeStart(in: root), .raised)
+    XCTAssertEqual(marked(), EngineDataMarker(chromiumMajor: 159, cookieKey: "v10"))
+    // A newer major is still never written over, whatever the key.
+    XCTAssertEqual(EngineDataMarker(chromiumMajor: 158, cookieKey: "v11").markBeforeStart(in: root), .unchanged)
+    XCTAssertEqual(marked(), EngineDataMarker(chromiumMajor: 159, cookieKey: "v10"))
+  }
+
   private func tempRoot() -> URL {
     FileManager.default.temporaryDirectory.appendingPathComponent("EngineDataMarkerTests-\(UUID().uuidString)")
   }

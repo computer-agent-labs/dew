@@ -20,11 +20,16 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
   public var chromiumVersion: String?
   /// The app's build (`CFBundleVersion`), nil for a local build.
   public var appBuild: Int?
+  /// Which key encrypts this data's cookies, once a Dew has chosen (`CookieKeyChoice`): "v10" (Chromium 158's
+  /// KeychainKeyProviderUserDataDirProtection off, the key every Dew before 158 used) or "v11" (on). Nil until then.
+  /// A String, not an enum, so a value a later Dew adds never makes an older one read the whole file as no marker.
+  public var cookieKey: String?
 
-  public init(chromiumMajor: Int, chromiumVersion: String? = nil, appBuild: Int? = nil) {
+  public init(chromiumMajor: Int, chromiumVersion: String? = nil, appBuild: Int? = nil, cookieKey: String? = nil) {
     self.chromiumMajor = chromiumMajor
     self.chromiumVersion = chromiumVersion
     self.appBuild = appBuild
+    self.cookieKey = cookieKey
   }
 
   public enum Decision: Equatable, Sendable {
@@ -86,7 +91,8 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
 
   /// What `markBeforeStart` did.
   public enum BeforeStart: Equatable, Sendable {
-    /// The file was missing, not a marker (bad JSON) or an older major: it now holds this one.
+    /// The file was missing, not a marker (bad JSON), an older major or this major without this cookie key: it now
+    /// holds this one.
     case raised
     /// The file already holds this major or a newer one (left alone), or this marker's major is unknown (0: the
     /// framework didn't load), which writes nothing.
@@ -98,21 +104,27 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
   }
 
   /// Just before the engine starts: raises the marker in `root` to `self` in one step (a temporary file renamed over the
-  /// old one). It only ever raises the major; an equal or newer marker is left as it is, and a file that is there but
-  /// can't be read is never written over.
+  /// old one). It only ever raises the major; a newer marker is left as it is, an equal one too unless `self` records a
+  /// cookie key it doesn't (`cookieKey`), and a file that is there but can't be read is never written over. A raise
+  /// keeps the file's cookie key when `self` has none, so a Dew that doesn't choose one never drops it.
   public func markBeforeStart(in root: URL) -> BeforeStart {
     guard chromiumMajor > 0 else { return .unchanged }
     let file = Self.url(in: root)
+    var next = self
     if FileManager.default.fileExists(atPath: file.path) {
       let data: Data
       do { data = try Data(contentsOf: file) } catch {
         return .failed(reason: "\(Self.fileName) is there but can't be read: \(error.localizedDescription)")
       }
-      if let existing = Self.parse(data), existing.chromiumMajor >= chromiumMajor { return .unchanged }
+      if let existing = Self.parse(data) {
+        if existing.chromiumMajor > chromiumMajor { return .unchanged }
+        if next.cookieKey == nil { next.cookieKey = existing.cookieKey }
+        if existing.chromiumMajor == chromiumMajor, existing.cookieKey == next.cookieKey { return .unchanged }
+      }
     }
     do {
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-      try encoded().write(to: file, options: .atomic)
+      try next.encoded().write(to: file, options: .atomic)
       return .raised
     } catch {
       return .failed(reason: error.localizedDescription)
