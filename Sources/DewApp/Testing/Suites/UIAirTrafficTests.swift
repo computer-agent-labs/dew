@@ -29,7 +29,17 @@ extension UISuites {
       ctx.onCleanup { DefaultBrowser.statusOverride = nil }
       env.modals.present(.accountPreferences(.pagesAndLinks))
       ctx.onCleanup { env.modals.dismiss() }
-      let field = try await ctx.visibleControl("preferences.linkRules.new.text", in: w, "the new rule's field")
+      try await site.openWaypoints(w)
+      // Esc with the new rule's field focused closes Waypoints' sheet only: Settings stays, on Pages & Links.
+      var field = try await ctx.visibleControl("preferences.linkRules.new.text", in: w, "the new rule's field")
+      await E2EInput.click(at: NSPoint(x: field.midX, y: field.midY), in: w)
+      try await ctx.waitUntil("typing goes to the field", timeout: 2) { w.firstResponder is NSTextView }
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("Esc closed the sheet, not Settings", timeout: 3) {
+        E2EViewFrames.frame("preferences.sheet", in: w) == nil && env.modals.modal == .accountPreferences(.pagesAndLinks)
+      }
+      try await site.openWaypoints(w)
+      field = try await ctx.visibleControl("preferences.linkRules.new.text", in: w, "the new rule's field")
       await E2EInput.click(at: NSPoint(x: field.midX, y: field.midY), in: w)
       try await ctx.waitUntil("typing goes to the field", timeout: 2) { w.firstResponder is NSTextView }
       await E2EInput.type(AirTraffic.site, in: w)
@@ -39,6 +49,29 @@ extension UISuites {
           && E2EViewFrames.frame("preferences.linkRules.row.\(AirTraffic.site)", in: w) != nil
       }
       _ = ctx.capture(w, "preferences-external-links-rules")
+      // An edit typed in a rule's field is kept when Esc closes Waypoints' sheet, then put back for the rest of the test.
+      let ruleField = try await ctx.visibleControl("preferences.linkRules.text.\(AirTraffic.site)", in: w, "the rule's field")
+      await E2EInput.click(at: NSPoint(x: ruleField.midX, y: ruleField.midY), in: w)
+      await E2EInput.press("a", modifiers: .command, in: w)
+      await E2EInput.type("\(AirTraffic.site)/kept", in: w)
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("the typed edit was kept", timeout: 3) { app.library.linkRules.contains { $0.text == "\(AirTraffic.site)/kept" } }
+      if var edited = app.library.linkRules.first(where: { $0.text == "\(AirTraffic.site)/kept" }) {
+        edited.text = AirTraffic.site
+        app.library.updateLinkRule(edited)
+      }
+      // A click on Settings' dim, then one on the window's backdrop, each close only the sheet; Settings stays.
+      try await site.openWaypoints(w)
+      let dim = try ctx.unwrap(E2EViewFrames.frame("preferences.sheet.dim", in: w), "Settings' dim")
+      await E2EInput.click(at: NSPoint(x: dim.minX + 30, y: dim.minY + 30), in: w)
+      try await ctx.waitUntil("the dim click closed the sheet, not Settings", timeout: 3) {
+        E2EViewFrames.frame("preferences.sheet", in: w) == nil && env.modals.modal == .accountPreferences(.pagesAndLinks)
+      }
+      try await site.openWaypoints(w)
+      env.modals.clickOut(keyboardShortcut: false)
+      try await ctx.waitUntil("the backdrop click closed the sheet, not Settings", timeout: 3) {
+        E2EViewFrames.frame("preferences.sheet", in: w) == nil && env.modals.modal == .accountPreferences(.pagesAndLinks)
+      }
       env.modals.dismiss()
       // Its workspace changed (as its row's menu does) to the one on a profile of its own.
       var rule = try ctx.unwrap(app.library.linkRules.first { $0.text == AirTraffic.site }, "the rule")
@@ -232,6 +265,7 @@ extension UISuites {
       app.actions.archiveWorkspace(rulesWS)
       env.modals.present(.accountPreferences(.pagesAndLinks))
       ctx.onCleanup { env.modals.dismiss() }
+      try await site.openWaypoints(w)
       _ = try await ctx.visibleControl("preferences.linkRules.paused.\(AirTraffic.site)", in: w, "the paused rule")
       _ = ctx.capture(w, "preferences-external-links-paused")
       env.modals.dismiss()
@@ -254,6 +288,13 @@ private struct AirTraffic {
   let ctx: E2EContext
   let app: AppState
   let tag = Int.random(in: 1000...9999)
+
+  /// Settings › Pages & Links: Waypoints' button, which opens the rules in a sheet over Settings.
+  func openWaypoints(_ w: NSWindow) async throws {
+    let button = try await ctx.visibleControl("preferences.button.linkRules.manage", in: w, "Waypoints' Set waypoints button")
+    await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+    try await ctx.waitUntil("Waypoints' sheet is up", timeout: 3) { E2EViewFrames.frame("preferences.sheet", in: w) != nil }
+  }
 
   init(ctx: E2EContext, app: AppState) {
     self.ctx = ctx

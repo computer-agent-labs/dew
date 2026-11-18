@@ -1,6 +1,10 @@
-.PHONY: all app deps bootstrap gen build run try test e2e perf clean
-DERIVED := build/DerivedData
+.PHONY: all app deps bootstrap gen build run try test test-changed e2e perf clean
 CONFIG ?= Debug
+# `GLASS=max`: the "max glass" twin (our own glass in place of Liquid Glass; MaxGlass.swift), built beside today's app
+# in build/DerivedData-maxglass. Same commit, same engine; scripts/dev-app.sh --max-glass opens it.
+GLASS ?=
+DERIVED := build/DerivedData$(if $(filter max,$(GLASS)),-maxglass)
+GLASS_FLAGS := $(if $(filter max,$(GLASS)),DEW_GLASS_CONDITION=DEW_MAX_GLASS)
 # Extra xcodebuild options for build and test, for example a cap on parallel compile jobs on a shared Mac:
 # `make build XCODEBUILD_FLAGS='-jobs 3'`. Empty by default.
 XCODEBUILD_FLAGS ?=
@@ -27,7 +31,7 @@ else
 endif
 
 build: gen
-	xcodebuild -project Dew.xcodeproj -scheme Dew -configuration $(CONFIG) -derivedDataPath $(DERIVED) -quiet $(XCODEBUILD_FLAGS) build
+	xcodebuild -project Dew.xcodeproj -scheme Dew -configuration $(CONFIG) -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) build
 
 # The build's default profile, on the real backend: ~/Library/Application Support/Dew (com.dewbrowser.macos.dev) for a
 # Debug build, or "Dew (<bundle id>)" for the id Config/identity.local.xcconfig gives it; a Release build opens the
@@ -37,10 +41,40 @@ run: build
 
 # This checkout's own instance: its profile in /tmp, a mock backend, signed in to a demo account (scripts/dev-app.sh).
 try: build
-	scripts/dev-app.sh $(if $(filter Release,$(CONFIG)),--release)
+	scripts/dev-app.sh $(if $(filter Release,$(CONFIG)),--release) $(if $(filter max,$(GLASS)),--max-glass)
+
+# `make test` runs every unit test. With UNIT_BASE=<commit> it runs only the classes the change since that commit can
+# break (scripts/unit-tests-for-change.py; README.md, "Unit tests for a change"): the selective run for the loops
+# between merges.
+# The change is UNIT_BASE to the working tree. UNIT_HEAD=<commit> is a guard: it must be the commit the checkout has
+# out, or the run is ALL. Both count only from the command line, never from the environment.
+UNIT_BASE := $(if $(filter command line,$(origin UNIT_BASE)),$(UNIT_BASE))
+UNIT_HEAD := $(if $(filter command line,$(origin UNIT_HEAD)),$(UNIT_HEAD))
+UNIT_TEST = xcodebuild -project Dew.xcodeproj -scheme Dew -configuration Debug -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) test
+UNIT_BUILD = xcodebuild -project Dew.xcodeproj -scheme Dew -configuration Debug -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) build-for-testing
 
 test: gen
-	xcodebuild -project Dew.xcodeproj -scheme Dew -configuration Debug -derivedDataPath $(DERIVED) -quiet $(XCODEBUILD_FLAGS) test
+ifeq ($(strip $(UNIT_BASE)),)
+	$(UNIT_TEST)
+else
+	@sel="$$(python3 scripts/unit-tests-for-change.py --xcodebuild $(UNIT_BASE) $(UNIT_HEAD))" || exit 1; \
+	case "$$sel" in \
+	  NONE) echo "$(UNIT_BUILD)"; $(UNIT_BUILD) || exit $$?; \
+	        echo "unit tests: no unit tests apply to this change (the scheme built; selective, not the full run)"; exit 0 ;; \
+	  ALL) echo "$(UNIT_TEST)"; exec $(UNIT_TEST) ;; \
+	esac; \
+	mkdir -p $(DERIVED) && touch $(DERIVED)/.unit-changed-start; \
+	echo "$(UNIT_TEST) $$sel"; $(UNIT_TEST) $$sel; rc=$$?; \
+	python3 scripts/unit-tests-for-change.py --check-run $(DERIVED) $$sel || { [ $$rc -ne 0 ] || rc=1; }; \
+	echo "unit tests: selective run, exit $$rc (green = the FAIL lines; the full run is make test, on the merge gate)"; exit $$rc
+endif
+
+# The selective run by hand: `make test-changed BASE=origin/main` (HEAD=<commit> optional, as UNIT_HEAD above).
+BASE := $(if $(filter command line,$(origin BASE)),$(BASE))
+HEAD := $(if $(filter command line,$(origin HEAD)),$(HEAD))
+test-changed:
+	@test -n "$(BASE)" || { echo "usage: make test-changed BASE=<commit> [HEAD=<commit>]"; exit 2; }
+	@$(MAKE) --no-print-directory test UNIT_BASE=$(BASE) UNIT_HEAD=$(HEAD)
 
 e2e: build
 	scripts/run-e2e.sh

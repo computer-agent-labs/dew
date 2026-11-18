@@ -89,6 +89,10 @@ struct EmbossedCardBackground: View {
     Group {
       if palette.glassFrame {
         FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
+          #if DEW_MAX_GLASS
+          .environment(\.maxGlassOverDesktop, true)   // on the frame: clear over wallpaper glass (MaxGlassWallpaper)
+          .maxGlassContactRim(shape)
+          #endif
       } else {
         shape.fill(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.42))
       }

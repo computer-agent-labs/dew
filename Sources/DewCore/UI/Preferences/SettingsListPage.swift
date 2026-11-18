@@ -22,15 +22,23 @@ struct SettingsListPage<Menu: View, Rows: View>: View {
   /// The rows, with `SettingsHairline`s between them.
   @ViewBuilder let rows: () -> Rows
 
+  @Environment(\.settingsInSheet) private var inSheet
+
   var body: some View {
     VStack(alignment: .leading, spacing: 5) {
-      Text(intro)
-        .font(SettingsMetrics.subtitleFont)
-        .foregroundColor(SettingsMetrics.secondaryText)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 6)
-        .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+      // In a sheet, the intro is the sheet's subtitle, on the title's edge.
+      if !inSheet {
+        Text(intro)
+          .font(SettingsMetrics.subtitleFont)
+          .foregroundColor(SettingsMetrics.secondaryText)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.vertical, 6)
+          .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+      }
 
+      if inSheet {
+        sheetList
+      } else {
       VStack(spacing: 10) {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
           PrefSearchField(placeholder: searchPlaceholder, text: $searchText)
@@ -38,10 +46,12 @@ struct SettingsListPage<Menu: View, Rows: View>: View {
         }
         switch state {
         case .empty(let text):
+          // In the same card the rows sit in.
           Text(text)
             .font(SettingsMetrics.titleFont)
             .foregroundColor(SettingsMetrics.secondaryText)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .settingsCard()
         case .rows:
           ScrollView {
             LazyVStack(spacing: 0) { rows() }
@@ -53,13 +63,57 @@ struct SettingsListPage<Menu: View, Rows: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       }
+      }
 
       // Neutral, like "Log out" and "Reset".
-      SettingsButton(actionTitle, id: actionID, action: action)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.bottom, 10)
-        .animationWrapper(.interactiveSpring(), value: actionTitle)
+      // Nothing to act on: no button, the card taking its room.
+      if !isEmpty {
+        SettingsButton(actionTitle, id: actionID, action: action)
+          .frame(maxWidth: .infinity, alignment: .trailing)
+          // In a sheet: 12 pt under the card, and the sheet's own 20 pt below.
+          .padding(.top, inSheet ? 7 : 0)
+          .padding(.bottom, inSheet ? 0 : 10)
+          .animationWrapper(.interactiveSpring(), value: actionTitle)
+      }
     }
+  }
+}
+
+extension SettingsListPage {
+  /// In a sheet: one card, the search field and menu as its top row over a hairline, the list (or why there's
+  /// nothing) under them, as Site Search's built-in list.
+  private var sheetList: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        PrefSearchField(placeholder: searchPlaceholder, text: $searchText, compact: true)
+        menu()
+      }
+      .settingsRowPadding()
+      SettingsHairline()
+      switch state {
+      case .empty(let text):
+        Text(text)
+          .font(SettingsMetrics.titleFont)
+          .foregroundColor(SettingsMetrics.secondaryText)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      case .rows:
+        ScrollView {
+          LazyVStack(spacing: 0) { rows() }
+            .padding(1)
+        }
+        .frame(maxHeight: .infinity)
+      case .loading:
+        LoadingEllipsisText(text: "loading")
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }
+    .frame(maxHeight: .infinity, alignment: .top)
+    .settingsCard()
+  }
+
+  private var isEmpty: Bool {
+    if case .empty = state { return true }
+    return false
   }
 }
 
@@ -115,19 +169,24 @@ struct SettingsMenuButton<Cells: View>: View {
   let id: String
   @ViewBuilder let cells: () -> Cells
   @State private var hovered = false
+  @Environment(\.settingsInSheet) private var inSheet
 
   var body: some View {
     Button {
       guard hasChoices else { return }
       isPresented.toggle()
     } label: {
-      HStack(spacing: 5) {
+      // The up-down arrows every other menu in Settings has.
+      HStack(spacing: 6) {
         Text(title)
-        Image(systemName: "chevron.down")
+          .font(.system(size: 13))
+          .foregroundColor(.primary)
+        Image(systemName: "chevron.up.chevron.down")
+          .font(.system(size: 9, weight: .semibold))
+          .foregroundColor(.secondary)
       }
-      .foregroundColor(.secondary)
       .padding(.horizontal, 10)
-      .frame(height: 32)
+      .frame(height: inSheet ? 24 : 32)
       .background(theme.accent.opacity(hovered ? 0.1 : 0))
       // The whole box takes the click, not only the words (its hover fill is clear at rest).
       .contentShape(Rectangle())
@@ -137,8 +196,9 @@ struct SettingsMenuButton<Cells: View>: View {
     .popover(isPresented: Binding(get: { isPresented && hasChoices }, set: { isPresented = $0 }), arrowEdge: .bottom) {
       VStack(spacing: 0) { cells() }
     }
-    .background(theme.background.highlighted(.low))
-    .smoothCornerRadius(5)
+    // In a sheet, the filled pill every other menu there has.
+    .background(inSheet ? AnyShapeStyle(Color.primary.opacity(0.07)) : AnyShapeStyle(theme.background.highlighted(.low)))
+    .smoothCornerRadius(inSheet ? 6 : 5)
     .accessibilityIdentifier("preferences.menu.\(id)")
     .e2eFrame("preferences.menu.\(id)")
   }

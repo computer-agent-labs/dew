@@ -56,6 +56,10 @@ enum WindowInput {
     } else {
       noteSentByAgent(event)
     }
+    if event.type == .flagsChanged {
+      modifiersDown = event.modifierFlags.intersection(modifierMask)
+      modifiersWindow = event.windowNumber
+    }
     onDispatch?(event)
     E2EVirtualPointer.track(event)
     switch via ?? delivery {
@@ -73,6 +77,32 @@ enum WindowInput {
   private static var sending = 0
 
   static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+  static let modifierMask: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
+  /// The modifiers the last flagsChanged this sent left down: a test that failed between a ⌘ down and its ⌘ up leaves
+  /// them here, and the app's own monitors (Magic Preview, the ⌘-hold badges) think ⌘ is still held. The E2E runner
+  /// lets them go after every test (`E2EHeldModifiers`).
+  static private(set) var modifiersDown: NSEvent.ModifierFlags = []
+  private static var modifiersWindow = 0
+
+  /// Lets go of `modifiersDown` (one flagsChanged per key, as hardware), in the window they went down in or `fallback`.
+  /// Returns what was down.
+  @discardableResult
+  static func releaseModifiersDown(fallback: NSWindow? = nil) -> NSEvent.ModifierFlags {
+    let down = modifiersDown
+    guard !down.isEmpty else { return [] }
+    var current = down
+    let number = NSApp.window(withWindowNumber: modifiersWindow)?.windowNumber ?? fallback?.windowNumber ?? 0
+    for (flag, code) in modifierKeyCodes.reversed() where down.contains(flag) {
+      current.remove(flag)
+      if let e = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: current, timestamp: now, windowNumber: number,
+                                  context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) {
+        dispatch(e)
+      }
+    }
+    modifiersDown = []
+    return down
+  }
 
   /// Hardware mouse events carry increasing event numbers; code de-duplicating on `eventNumber` (e.g. a drag engine
   /// ignoring a repeated mouse-up) would otherwise see every synthetic event as the same one.
@@ -247,13 +277,24 @@ enum WindowInput {
                     via: Delivery? = nil) async {
     let mods = modifiers.intersection([.command, .shift, .option, .control])
     var current: NSEvent.ModifierFlags = []
+    var keyIsDown = false
+    // Any way out lets go of what went down: the key, then the modifiers. Today nothing here throws and a cancelled
+    // `settle` returns at once, so the normal path does it; this keeps it so if a step here ever throws or returns early.
+    defer {
+      if keyIsDown, let e = keyEvent(.keyUp, key: key, modifiers: modifiers, in: window) { dispatch(e, via: via) }
+      for (flag, code) in modifierKeyCodes.reversed() where current.contains(flag) {
+        current.remove(flag)
+        if let e = flagsChanged(current, keyCode: code, in: window) { dispatch(e, via: via) }
+      }
+    }
     for (flag, code) in modifierKeyCodes where mods.contains(flag) {
       current.insert(flag)
       if let e = flagsChanged(current, keyCode: code, in: window) { dispatch(e, via: via) }
     }
-    if let e = keyEvent(.keyDown, key: key, modifiers: modifiers, in: window) { dispatch(e, via: via) }
+    if let e = keyEvent(.keyDown, key: key, modifiers: modifiers, in: window) { dispatch(e, via: via); keyIsDown = true }
     await settle(hold)
     if let e = keyEvent(.keyUp, key: key, modifiers: modifiers, in: window) { dispatch(e, via: via) }
+    keyIsDown = false
     for (flag, code) in modifierKeyCodes.reversed() where mods.contains(flag) {
       current.remove(flag)
       if let e = flagsChanged(current, keyCode: code, in: window) { dispatch(e, via: via) }

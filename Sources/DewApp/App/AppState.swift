@@ -113,6 +113,8 @@ final class AppState {
   @ObservationIgnored private(set) var workspaceRow: WorkspaceRowController!
   /// The player card at the bottom of the sidebar: the page playing that this window isn't showing.
   @ObservationIgnored private(set) var nowPlaying: NowPlayingController!
+  /// A site's suggestion as a toast, when that's the style (c1, for the pick).
+  @ObservationIgnored private(set) var siteSuggestionToaster: SiteSuggestionToaster!
   @ObservationIgnored private var lastActiveTabID: UUID?
   /// Web area focus requested by `setKeyboardFocus` that the engine hasn't delivered yet (see `focusedArea`).
   @ObservationIgnored var pendingKeyboardFocus: (area: FocusArea, until: Date)?
@@ -148,6 +150,11 @@ final class AppState {
   /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus
   /// mode and the mini-windows use the old material instead of glass, which this doesn't imitate).
   var forcesSolidFrame = false
+  #if DEW_MAX_GLASS
+  /// The window's wallpaper state (`maxGlassWallpaperWindow`, which the root sets) for the layers hosted beside the root
+  /// (the toast layer), which don't inherit the root's environment.
+  let maxGlassHost = MaxGlassHostState()
+  #endif
   /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): colour dots on Magic's HSLuv
   /// rails, for the Custom theme.
   var showsThemePicker = false
@@ -157,8 +164,9 @@ final class AppState {
   private(set) var displayedPrimaryTab: BrowserTab?
   private(set) var displayedSecondaryTab: BrowserTab?
   @ObservationIgnored private var displayDebounce: Task<Void, Never>?
-  /// `displayDebounce` is a next-turn refresh (`refreshDisplayedTabs(nextTurn:)`).
-  @ObservationIgnored private var nextTurnRefreshPending = false
+  /// `displayDebounce` is a next-turn refresh (`refreshDisplayedTabs(nextTurn:)`). The sidebar's list runs it sooner
+  /// when the shown page closed (`TabListController.showNextIfShownClosed`).
+  @ObservationIgnored private(set) var nextTurnRefreshPending = false
   /// When a next-turn refresh was last asked for: switches closer together than the debounce are a burst (a held j).
   @ObservationIgnored private var lastNextTurnRequest: TimeInterval = 0
   @ObservationIgnored private var focusTask: Task<Void, Never>?
@@ -186,12 +194,14 @@ final class AppState {
     self.activeApplet = activeApplet
 
     rightPanel.windowWidthProvider = { [weak self] in self?.windowWidth }
+    rightPanel.didOpenStep = { [weak self] in self?.showSidePageAtOpenStep() }
     effects = AppEffects(app: self)
     dragController = DragController(app: self)
     edgeReveal = EdgeRevealController(app: self)
     commandHold = CommandHoldMonitor(app: self)
     workspaceRow = WorkspaceRowController(app: self)
     nowPlaying = NowPlayingController(app: self)
+    siteSuggestionToaster = SiteSuggestionToaster(app: self)
     // Observe the app, not a Magic-tinted window: its appearance must not feed back into the system input.
     appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
       Task { @MainActor [weak self] in
@@ -242,6 +252,7 @@ final class AppState {
     // dropped against the closed window's targets). First, while the window still counts as open.
     if sidebar.isDragging { dragController.finish() }
     isClosed = true
+    siteSuggestionToaster?.stop()
     isActiveWindow = false
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
@@ -473,7 +484,35 @@ final class AppState {
       sideHoverEndedAt = now
     }
     let nearHover = rightPanel.showHover || now - sideHoverEndedAt < 0.1
+    // The open's own `showing` change, its side page already shown at the width step (`showSidePageAtOpenStep`):
+    // nothing left to show.
+    if sidePageShownAtOpenStep {
+      sidePageShownAtOpenStep = false
+      if !nearHover, rightPanel.showing, displayedSecondaryTab != nil, displayedSecondaryTab === currentWorkspace?.secondaryTab,
+         splitScreenShowsSideTab { return }
+    }
     refreshDisplayedTabs(nextTurn: !Self.sidePaneDebounces && !nearHover && rightPanel.showing)
+  }
+
+  /// `DEW_SPLIT_OLD=1` (read at each open): the side page comes with the refresh after the open, as before (perf
+  /// comparison).
+  static var splitOpensOld: Bool { ProcessInfo.processInfo.environment["DEW_SPLIT_OLD"] == "1" }
+  /// The last open step showed the side page; its `showing` change has nothing left to refresh (`refreshSidePane`).
+  @ObservationIgnored private var sidePageShownAtOpenStep = false
+
+  /// The right panel's open has just set its width (`RightPanelState.didOpenStep`), before the side card is drawn:
+  /// opening on the split screen's side page, the page goes into the card in this same pass. The card is made once, as
+  /// the page's card (its band, its row in the top bar), instead of first as the side views' Home on glass, taken out a
+  /// turn later (100 ms before it) for the page's. Nothing else changes: the same pages are shown, the engine's
+  /// visibility, activation and focus come right after this pass's commit, as a ⌘T's do (`engineAfterCommit`). Not
+  /// during a swipe chain (it holds the panes) or drag "hover mode" (no side page shown), and only when the panel
+  /// opens: a side view, or a side page already shown, is left as it is.
+  func showSidePageAtOpenStep() {
+    sidePageShownAtOpenStep = false
+    guard !Self.splitOpensOld, !isClosed, presentationHold == nil, splitScreenShowsSideTab,
+          let side = currentWorkspace?.secondaryTab, displayedSecondaryTab !== side else { return }
+    refreshDisplayedTabs(immediately: true, engineAfterCommit: true)
+    sidePageShownAtOpenStep = displayedSecondaryTab === side
   }
 
   /// Tab-change notifications follow the model at once (not the 100 ms display debounce): a key pressed right after
@@ -522,6 +561,17 @@ final class AppState {
   /// comparison). Also on with `DEW_TOASTS_IN_ROOT=1` and the switches that turn it on: the toasts' layer must stay
   /// above this one.
   static let commandLayerInRoot = ProcessInfo.processInfo.environment["DEW_COMMAND_LAYER_IN_ROOT"] == "1" || toastsInRoot
+
+  /// `DEW_ROOT_ANIMATIONS_WHOLE=1` (read once): the shell's animations sit on the whole root view as before
+  /// (`ShellAnimations`): a key-window change animates the whole root on its 0.2 s curve, not only the dim layer, the
+  /// custom stoplights and the toast layer (perf comparison). Also on with `DEW_TOASTS_IN_ROOT=1` and the switches below
+  /// it.
+  static let rootAnimationsWhole = ProcessInfo.processInfo.environment["DEW_ROOT_ANIMATIONS_WHOLE"] == "1" || toastsInRoot
+
+  /// `DEW_DROP_FRAMES_ALWAYS=1` (read once): the workspace column's drop targets (its tiles, its "+", its visible part)
+  /// follow every layout and scroll as before, not only during a drag that can use them (`SidebarUIState.dropFramesLive`;
+  /// perf comparison). Also on with `DEW_ROOT_ANIMATIONS_WHOLE=1` and the switches below it.
+  static let dropFramesAlways = ProcessInfo.processInfo.environment["DEW_DROP_FRAMES_ALWAYS"] == "1" || rootAnimationsWhole
 
   /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
   /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
@@ -749,7 +799,7 @@ final class AppState {
       if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints, .pagePreviews,
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
-         .peekLockedPageLinks:
+         .peekLockedPageLinks, .suggestions:
       break
     case .allowCommandLineControl:
       services.commandLine?.update()
@@ -870,6 +920,11 @@ final class SidebarUIState {
   var isDragging: Bool { tabDrag != nil || workspaceDrag != nil || appletDrag != nil }
   /// Frames (window top-left coordinates) of non-list drop targets, registered by their views.
   @ObservationIgnored var dropFrames = SidebarDropFrames()
+  /// The workspace column's drop targets (tiles, "+", its visible part) follow layout and scroll: only during a drag,
+  /// and once as it starts. Outside one they keep the frames they had (registered as
+  /// they appear, removed as they go), so scrolling the column runs none of their closures. Every drag, not only the
+  /// ones that can drop on a tile.
+  var dropFramesLive: Bool { AppState.dropFramesAlways || isDragging }
   /// The page row under the pointer (`TabListController.reconcileHover` writes it; rows read their page's live state).
   @ObservationIgnored let hover = SidebarHoverTracker()
 }
@@ -910,6 +965,18 @@ struct SidebarDropFrames {
     guard !newWorkspaceButtonPinned, let viewport = workspaceListViewport else { return frame }
     let visible = frame.intersection(viewport)
     return visible.isNull || visible.isEmpty ? nil : visible
+  }
+
+  /// A tile picked up at `actualMinY` (window top-left) where the column scrolled since the frames were last written
+  /// (no drag on: `SidebarUIState.dropFramesLive`): the scrolling tiles and the column's "+" move by the same scroll, so
+  /// the drag's first event finds the tile under the pointer. Less than `slack` is left alone: the pointer gives the
+  /// tile's place to within a press's bounce. The column only scrolls up and down.
+  mutating func realignScrolling(pickedUp id: UUID, actualMinY: CGFloat, slack: CGFloat = 4) {
+    guard scrollingWorkspaceIDs.contains(id), let registered = workspaces[id] else { return }
+    let dy = actualMinY - registered.minY
+    guard abs(dy) > slack else { return }
+    for tile in scrollingWorkspaceIDs { workspaces[tile] = workspaces[tile]?.offsetBy(dx: 0, dy: dy) }
+    if !newWorkspaceButtonPinned, let plus = newWorkspaceButton { newWorkspaceButton = plus.offsetBy(dx: 0, dy: dy) }
   }
 
   /// Tiles under `point`, only where they are visible.

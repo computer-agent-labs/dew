@@ -58,6 +58,9 @@ extension UISuites {
         return nil
       }
       @MainActor func nextTurnAsks() -> Int { SwitchCost.stats["refresh.ask.nextTurn"]?.count ?? 0 }
+      /// The open shows the side page at its width step (`AppState.showSidePageAtOpenStep`), an immediate refresh, unless
+      /// `DEW_SPLIT_OLD=1`; then on the next turn.
+      @MainActor func immediateAsks() -> Int { SwitchCost.stats["refresh.ask.immediate"]?.count ?? 0 }
       /// A click on an empty part of the side page (its bottom-left corner, below the page's text and links) leaves its
       /// field, as a person does, so ⌘ keys go to Dew, not to the field. Esc doesn't: the field kept the focus on Esc
       /// (on a test Mac). The page keeps the keyboard.
@@ -93,7 +96,7 @@ extension UISuites {
         // The close focused the main page (its focus pass, 50 ms after the refresh, made it the focused pane): pick the
         // side pane again, as a click on it would, so the reopened side page is the one that takes the keys.
         workspace.liveState.focusedOn = .secondary
-        let asks = nextTurnAsks()
+        let asks = nextTurnAsks(), immediate = immediateAsks()
         let before = try await ctx.js(browser, "document.getElementById('sidekey').value").string ?? ""
         t0 = CACurrentMediaTime()
         E2EInput.pressNow(.rightArrow, modifiers: .command, in: w)
@@ -104,7 +107,11 @@ extension UISuites {
           // Front runs on a test Mac (M2, bare): 57-64 ms with the next turn, 154-179 ms with the 100 ms debounce
           // (DEW_SIDE_PAGE_DEBOUNCE=1). Under 100 ms holds only without the debounce.
           ctx.expect((openSeconds ?? 1) < 0.1, "round \(round): attached without the 100 ms debounce (\(Int((openSeconds ?? 1) * 1000)) ms from the press; with the debounce it was 154-179)")
-          ctx.expect(nextTurnAsks() > asks, "round \(round): the open asked for a next-turn refresh")
+          if AppState.splitOpensOld {
+            ctx.expect(nextTurnAsks() > asks, "round \(round): the open asked for a next-turn refresh")
+          } else {
+            ctx.expect(immediateAsks() > immediate, "round \(round): the open showed the side page at its width step")
+          }
         }
         ctx.expect(app.focusedTab === side, "round \(round): the side page is the focused pane")
         // The keyboard follows in the focus pass (50 ms after the attach): type once the side page has it.
