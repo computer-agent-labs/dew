@@ -11,12 +11,6 @@ final class TwinEmbossedCard: NSView {
   private var glass: NSView?
   private let chip = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
-  #if DEW_MAX_GLASS
-  /// Our glass's lift round the card or circle (`maxGlassContactRim`): its soft drop shadow and contact line, outside it.
-  private var rim: MaxGlassContactRimView?
-  /// The cut `rim` was given: the corner radius, or -1 for a circle or capsule.
-  private var rimCut: CGFloat?
-  #endif
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   /// A circle's (the restart button's): its accent wash and hover light over the glass.
   private let wash = TwinStillShapeLayer()
@@ -61,10 +55,6 @@ final class TwinEmbossedCard: NSView {
         let view = TwinGlassView()
         #if DEW_MAX_GLASS
         view.overDesktop = true   // on the frame: clear over wallpaper glass
-        let rim = MaxGlassContactRimView()
-        addSubview(rim, positioned: .below, relativeTo: nil)
-        self.rim = rim
-        rimCut = nil
         #endif
         view.contentView = fill
         addSubview(view, positioned: .below, relativeTo: nil)
@@ -73,10 +63,6 @@ final class TwinEmbossedCard: NSView {
     } else {
       glass?.removeFromSuperview()
       glass = nil
-      #if DEW_MAX_GLASS
-      rim?.removeFromSuperview()
-      rim = nil
-      #endif
     }
     needsLayout = true
   }
@@ -96,18 +82,6 @@ final class TwinEmbossedCard: NSView {
     if #available(macOS 26, *), let view = glass as? TwinGlassView {
       view.frame = bounds
       view.cornerRadius = min(cornerRadius, bounds.height / 2)
-      #if DEW_MAX_GLASS
-      // Today's shapes: the card's continuous rounded rect (`EmbossedCardBackground`), the restart button's circle
-      // (`EmbossedGlassCircle`); set only when the cut changes.
-      let round = cornerRadius >= bounds.height / 2
-      if let rim, rimCut != (round ? -1 : cornerRadius) {
-        rimCut = round ? -1 : cornerRadius
-        let radius = cornerRadius
-        rim.shape = round ? { r in CGPath(roundedRect: r, cornerWidth: r.height / 2, cornerHeight: r.height / 2, transform: nil) }
-                          : { r in TwinShapes.continuous(r, radius: radius) }
-      }
-      rim?.frame = MaxGlassContactRimView.frame(around: bounds)
-      #endif
       fill.frame = view.bounds
       fill.layer?.backgroundColor = look.background.cgColor(in: appearance)
       fill.alphaValue = look.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)

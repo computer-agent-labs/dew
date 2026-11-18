@@ -571,10 +571,6 @@ final class TwinWorkspaceRowTitle: NSView {
     private let glassFill = TwinGlassFillView()
     private var raised: Bool?
     private var dark = false
-    #if DEW_MAX_GLASS
-    /// Our glass's lift round the circle (`maxGlassContactRim(Circle())`): its soft drop shadow and contact line, outside.
-    private var rim: MaxGlassContactRimView?
-    #endif
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -609,9 +605,6 @@ final class TwinWorkspaceRowTitle: NSView {
       circle.path = CGPath(ellipseIn: motion.bounds, transform: nil)
       glass?.frame = motion.bounds
       glassFill.frame = glass?.bounds ?? .zero
-      #if DEW_MAX_GLASS
-      rim?.frame = MaxGlassContactRimView.frame(around: motion.bounds)
-      #endif
       emboss.update(rect: motion.bounds, cornerRadius: bounds.width / 2, dark: dark, isOn: true)
       CATransaction.commit()
     }
@@ -624,10 +617,6 @@ final class TwinWorkspaceRowTitle: NSView {
           let view = TwinGlassView()
           #if DEW_MAX_GLASS
           view.overDesktop = true   // on the frame: clear over wallpaper glass
-          let rim = MaxGlassContactRimView()
-          rim.shape = { CGPath(ellipseIn: $0, transform: nil) }
-          motion.addSubview(rim)
-          self.rim = rim
           #endif
           view.contentView = glassFill
           motion.addSubview(view)
@@ -642,10 +631,6 @@ final class TwinWorkspaceRowTitle: NSView {
       } else {
         glass?.removeFromSuperview()
         glass = nil
-        #if DEW_MAX_GLASS
-        rim?.removeFromSuperview()
-        rim = nil
-        #endif
         circle.isHidden = false
         circle.fillColor = fill.cgColor(in: appearance)
       }

@@ -29,8 +29,7 @@ final class TwinWorkspaceRowView: NSView {
   private let materialHost = RowLayerHost()
   /// The tiles' mask: the same path, set only once they show.
   private let maskLayer = TwinStillShapeLayer()
-  /// The row at rest: the page rows' emboss on the row's colour (8 pt bleed for its shadow; 56 pt with our glass, for its
-  /// lift), shown only when still.
+  /// The row at rest: the page rows' emboss on the row's colour (8 pt bleed for its shadow), shown only when still.
   private let restBackground = RestBackground()
   #if DEW_MAX_GLASS
   /// Under the material and the still background: the frame's own picture, cut to the row's shape as it moves and at
@@ -97,14 +96,9 @@ final class TwinWorkspaceRowView: NSView {
 
   /// A page row's corners.
   static let cornerRadius: CGFloat = Metrics.tabRowCornerRadius
-  /// The rest background's room for the emboss shadow (`EmbossedEdges.shadowReach`).
-  #if DEW_MAX_GLASS
-  /// Room for our glass's lift round the row as well (`MaxGlassContactRimView`: its soft drop shadow reaches 56 pt);
-  /// clicks still land only on the row itself (`hitTest`).
-  private static let bleed: CGFloat = 56
-  #else
+  /// The rest background's room for the emboss shadow (`EmbossedEdges.shadowReach`). With our glass too: the row's only
+  /// shadow is the page rows' own, down and right.
   private static let bleed: CGFloat = 8
-  #endif
 
   override var isFlipped: Bool { true }
 
@@ -910,10 +904,6 @@ final class TwinWorkspaceRowView: NSView {
     private var glass: NSView?
     private let glassFill = TwinGlassFillView()
     private var dark = false
-    #if DEW_MAX_GLASS
-    /// Our glass's lift round the row (`maxGlassContactRim`): its soft drop shadow and dark contact line, outside it.
-    private var rim: MaxGlassContactRimView?
-    #endif
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -950,12 +940,6 @@ final class TwinWorkspaceRowView: NSView {
         // and the page rows under the row hidden. Where the frame shows no picture (live glass, a see-through window, the
         // picture view hidden), live: glass on glass. Changes only when the window's backing does, never per frame.
         view.overDesktop = overFramePicture
-        if rim == nil {
-          let rim = MaxGlassContactRimView()
-          rim.shape = { TwinShapes.continuous($0, radius: TwinWorkspaceRowView.cornerRadius) }
-          addSubview(rim)
-          self.rim = rim
-        }
         #endif
         view.cornerRadius = TwinWorkspaceRowView.cornerRadius
         glassFill.layer?.backgroundColor = color.cgColor(in: appearance)
@@ -964,10 +948,6 @@ final class TwinWorkspaceRowView: NSView {
       } else {
         glass?.removeFromSuperview()
         glass = nil
-        #if DEW_MAX_GLASS
-        rim?.removeFromSuperview()
-        rim = nil
-        #endif
         fill.isHidden = false
         fill.fillColor = color.cgColor(in: appearance)
       }
@@ -983,9 +963,6 @@ final class TwinWorkspaceRowView: NSView {
       fill.path = TwinShapes.continuous(shape, radius: TwinWorkspaceRowView.cornerRadius)
       glass?.frame = shape
       glassFill.frame = glass?.bounds ?? .zero
-      #if DEW_MAX_GLASS
-      rim?.frame = MaxGlassContactRimView.frame(around: shape)
-      #endif
       emboss.update(rect: shape, cornerRadius: TwinWorkspaceRowView.cornerRadius, dark: dark, isOn: true)
       CATransaction.commit()
     }
