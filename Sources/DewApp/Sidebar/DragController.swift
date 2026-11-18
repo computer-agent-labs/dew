@@ -116,6 +116,7 @@ final class DragController {
     // events, so a key press can't reach any monitor until mouse-up anyway.
     // A mouse-down too: with the button held none comes, so one means the mouse-up went elsewhere (a hot corner's Mission
     // Control, a system sheet). The drag ends there with no drop; it stayed on, and the next click anywhere was its drop.
+    // Pointer action: none — ends a drag whose mouse-up was lost
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown]) { [weak self] event in
       nonisolated(unsafe) let event = event
       let consumed = MainActor.assumeIsolated { self?.process(event) ?? false }
@@ -470,12 +471,26 @@ final class DragController {
   private var edgeScrollLink: CADisplayLink?
   private var edgeScrollTicker: EdgeScrollTicker?
   private var lastEdgeScrollTick: CFTimeInterval = 0
+  /// What the last tracking saw of the list's edge (`edgeScrollTick`): the pointer, and the list's parts there (nil
+  /// off the list's rows).
+  private var lastEdgeTrack: (point: CGPoint, parts: [DragEdgeScroll.Part]?)?
+
+  /// The list scrolled (a wheel or trackpad scroll under a still pointer, as well as the edge scroll's own): the next
+  /// edge-scroll frame tracks the pointer again, as the parts it compares don't carry the scroll offset.
+  func listScrolledUnderDrag() {
+    lastEdgeTrack = nil
+  }
 
   /// The page at `point` over the list (`overList`, when the list takes it) or elsewhere: the list scrolls while it's
   /// held in a zone on its edge, and stops when it leaves the zone.
   private func updateEdgeScroll(at point: CGPoint, overList: Bool) {
     let parts = overList && tabList?.isInRowsColumn(point) == true ? tabList?.dragScrollParts() : nil
-    edgeScrollVelocity = edgeScroll.update(pointerY: point.y, parts: parts, now: CACurrentMediaTime())
+    lastEdgeTrack = (point, parts)
+    updateEdgeScroll(pointerY: point.y, parts: parts)
+  }
+
+  private func updateEdgeScroll(pointerY y: CGFloat, parts: [DragEdgeScroll.Part]?) {
+    edgeScrollVelocity = edgeScroll.update(pointerY: y, parts: parts, now: CACurrentMediaTime())
     // Ticking while the pointer is in a zone: its wait runs out under a still pointer too.
     if !edgeScroll.isInZone {
       stopEdgeScroll()
@@ -496,7 +511,10 @@ final class DragController {
   }
 
   /// One frame with the page in a zone: the list scrolls under it once the zone's wait is over, and the pointer is
-  /// tracked again, so the slot follows the rows going by and a still pointer's wait runs out.
+  /// tracked again when the list scrolled or its parts moved under it (or the pointer moved), so the slot follows the
+  /// rows going by. Otherwise only the zone's wait goes on, on the same clock, so a still pointer's wait runs out when it
+  /// did. Rows remade in place under a still pointer are tracked at the next move or the release, as outside a zone
+  /// (the release tracks again, `handleMouseUp`; a pointer move is tracked by its own event).
   private func edgeScrollTick() {
     let now = CACurrentMediaTime()
     let dt = min(1.0 / 30, max(0, now - lastEdgeScrollTick))
@@ -505,11 +523,22 @@ final class DragController {
       stopEdgeScroll()
       return
     }
+    var scrolled = false
     if let scroll = edgeScrollVelocity, tabList.scrollDragPart(scroll.part, by: scroll.velocity * dt) {
       edgeScrolledDistance += abs(scroll.velocity * dt)
+      scrolled = true
+    }
+    if !SidebarDragFixes.edgeScrollTracksEveryFrame, !scrolled, let seen = lastEdgeTrack, seen.point == last.point,
+       let parts = seen.parts, tabList.isInRowsColumn(last.point), tabList.dragScrollParts() == parts {
+      edgeScrollUntrackedTicks += 1
+      updateEdgeScroll(pointerY: last.point.y, parts: parts)
+      return
     }
     track(at: last.point, outside: last.outside)
   }
+
+  /// Edge-scroll frames with nothing moved, so not tracked again (perf, E2E).
+  private(set) var edgeScrollUntrackedTicks = 0
 
   /// Points the list has scrolled under dragged pages so far (E2E).
   private(set) var edgeScrolledDistance: CGFloat = 0
@@ -627,8 +656,12 @@ final class DragController {
 
   // MARK: Drop
 
+  /// When the last drag was released (E2E: the drop's rows come in the release's turn, `TabListController.dragEnded`).
+  private(set) var releaseTime: CFTimeInterval = 0
+
   func handleMouseUp(_ event: NSEvent) {
     FolderDropIn.mark("mouse up")
+    releaseTime = CACurrentMediaTime()
     if event.window != nil { handleDragged(event) }
     let state = signposter.beginInterval("dropCommit")
     defer { signposter.endInterval("dropCommit", state) }
@@ -678,7 +711,7 @@ final class DragController {
     } else if let session = app.sidebar.workspaceDrag {
       if let point = topLeftPoint(event), let (id, _) = app.sidebar.dropFrames.workspace(at: point) {
         if app.workspaceRow.isOn {
-          // The row: only on a regular tile (Shared with me, the "+", the hairline and the row's padding leave the order
+          // The row: only on a regular tile (Shared with me and the "+" in the bottom bar, and the row's padding leave the order
           // as it was). The dragged tile's own placeholder counts: the row draws it at its projected place,
           // so it is what's under the pointer once the tile has moved, and the session's place is what the drop commits
           // (its own place until it has moved: no change).
@@ -767,6 +800,8 @@ final class DragController {
     if app.sidebar.appletDrag != nil { app.sidebar.appletDrag = nil }
     if app.layout.isDraggingSidebarItem { app.layout.isDraggingSidebarItem = false }
     app.refreshDisplayedTabs()
+    // The list's rows for the drop (or the cancel) don't wait for a frame: they come before the run loop goes on.
+    tabList?.dragEnded()
   }
 
   // MARK: Preview panel
@@ -1007,6 +1042,7 @@ struct TabDragSourceModifier: ViewModifier {
   let tab: BrowserTab
   @Environment(AppState.self) private var app
   func body(content: Content) -> some View {
+    // Pointer action: page-drag, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-applets, page-drag-new-workspace, page-drag-out
     content.gesture(DragGesture(minimumDistance: 10).onChanged { _ in
       app.dragController.beginTabDrag(tab)
     })

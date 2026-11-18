@@ -1,5 +1,6 @@
 // DewEngineCore: activation tracking, content settings, profile data, async shutdown, startup self-check.
 #import "DewInternal.h"
+#include "DewQuitMarks.h"
 
 #include "include/cef_cookie.h"
 #include "include/cef_parser.h"
@@ -566,6 +567,7 @@ static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
     completion();
     return;
   }
+  dew::QuitMark("engine.shutdownStart");
   // Same steps as -shutdown, but Chromium is pumped by the normal run loop (terminateLater / async callers).
   const double deadline = NowMs() + 6000;
   __weak DewEngineCore* weakSelf = self;
@@ -581,6 +583,7 @@ static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
     // -performSelector:afterDelay: (default mode), so pump the default mode too or ghosts never close.
     PumpDrain(0.015);
     if ([s shutdownStepQuiescent] || NowMs() > deadline) {
+      dew::QuitMark("engine.closingDone");
       [s shutdownFinish];
       completion();
       poll = nil;

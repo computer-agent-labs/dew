@@ -79,7 +79,7 @@ struct TopBarView: View {
           .padding(.trailing, sideWidth == nil ? Self.buttonsSpacing : Self.cardInset)
           .padding(.top, rowTop)
           .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
-          .background(chrome)
+          .background(chrome("topbar.dragStrip"))
           // A main card narrower than the row (a small window with a wide sidebar and split screen) cuts the row off rather
           // than pushing the whole bar past the window's edges, stoplights and right-hand buttons with it.
           .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -115,7 +115,7 @@ struct TopBarView: View {
         .padding(.top, rowTop)
         .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
         .frame(width: sideWidth)
-        .background(chrome)
+        .background(chrome("topbar.dragStrip.right"))
         .opacity(peek ? 0 : 1)
         .allowsHitTesting(!peek)
         .transition(TopBarWipe.transition(fullScreen: app.isFullScreen, edgeToEdge: geometry.input.edgeToEdge))
@@ -161,12 +161,13 @@ struct TopBarView: View {
     return max(0, geometry.input.windowSize.width - geometry.mainCard.maxX)
   }
 
-  private var chrome: some View {
+  /// The URL row's (`topbar.dragStrip`) and the right-hand buttons' (`topbar.dragStrip.right`) window chrome.
+  private func chrome(_ identifier: String) -> some View {
     TopBarWindowChrome(onHover: { _ in }, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar,
                        setAlwaysShowTopBar: { on in
                          app.preferences.enableAutoHideTopBar = !on
                          app.layout.autoHideTopBar = !on
-                       })
+                       }, identifier: identifier)
   }
 }
 
@@ -236,7 +237,7 @@ struct TopBarLeftSegment: View {
     }, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar, setAlwaysShowTopBar: { on in
       app.preferences.enableAutoHideTopBar = !on
       app.layout.autoHideTopBar = !on
-    }))
+    }, identifier: "topbar.dragStrip.left"))
   }
 
   /// The buttons after the stoplights: the sidebar toggle, then Lazy Search at the segment's end, over a sidebar only.
@@ -610,6 +611,7 @@ struct TitleBarPill: View {
       HStack(alignment: .top, spacing: 0) {
         BackForwardButtons(tab: tab, side: side, miniWindow: miniWindow)
           .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { navigationWidth = $0 }
+        // Pointer action: none — the hover look
         Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoverZone(.left, $0) }
         if showFocusIndicator {
           Image(systemName: showsTyping ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill"))
@@ -627,12 +629,14 @@ struct TitleBarPill: View {
         ForEach(rightButtons, id: \.self) { button in
           iconButton(button)
         }
+        // Pointer action: none — the hover look
         Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoverZone(.right, $0) }
       }
       .layoutPriority(-1)
     }
     .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { edges.pillMinX = $0; publishTitleGap() }
     .modifier(MiniWindowPillHover(on: miniWindow, hovering: hoveringTitle == .center, pressing: pressingTitle))
+    // Pointer action: none — the hover look
     .onHover { hoveringButtons = $0 }
     .dewToolTip([DewToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
                             shortcut: app.keycaps(side ? .editSidePageLink : .editMainPageLink))],
@@ -640,6 +644,7 @@ struct TitleBarPill: View {
                 // (crossing one on the way to a button flashed it).
                 showWhen: hoveringTitle == .center)
     .animationWrapper(app.preferences.showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringTitle)
+    // Pointer action: top-bar-menu
     .contextMenu {
       Button("Copy link" + (side ? " (side)" : "")) { copyLink() }
       Button("Edit link" + (side ? " (side)" : "")) { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) }
@@ -706,13 +711,17 @@ struct TitleBarPill: View {
   /// both windows); a mini-window's pill, its address bar, also fills while hovered (the main window's stays bare,
   /// 2026-09-29).
   private var titleClickArea: some View {
-    Button { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) } label: {
+    Button {
+      app.commandSystem?.env.recordSuggestionSignal?(.addressChecked, tab.id)
+      app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
+    } label: {
       Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
     }
     .buttonStyle(PressReportingButtonStyle { pressingTitle = $0 })
     // Gone while held: no let-go comes.
     .onDisappear { pressingTitle = false }
     .accessibilityLabel("Edit address")
+    // Pointer action: none — the hover look
     .onHover { hoverZone(.center, $0) }
     .dewPointerStyle(.link)
   }
@@ -763,6 +772,7 @@ struct TitleBarPill: View {
     guard let url = tab.url else { return }
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(url.absoluteString, forType: .string)
+    app.commandSystem?.env.recordSuggestionSignal?(.addressChecked, tab.id)
     app.toasts.post(Toast(title: "Copied link", text: url.host() ?? url.absoluteString, icon: "link", iconColorRole: side ? .accentAlt : .accent))
   }
 }
@@ -787,6 +797,7 @@ private struct TitleBarIconButton: View {
     }
     .buttonStyle(PressShrinkButtonStyle())
     .dewPointerStyle(.link)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
   }
 }
@@ -898,23 +909,27 @@ private struct URLTitle: View {
 }
 
 /// Downloads glyph (`DownloadProgressBar.swift`): arrow.down.circle with a 25×2 progress bar (track gray, fill accent)
-/// while downloads run; toggles the Downloads side view.
+/// while downloads run; toggles the Downloads side view. Its bar reads `DownloadsModel.glyphProgress`, written at most 4
+/// times a second, not each download's bytes: it isn't laid out again on every engine tick (with
+/// `DEW_DOWNLOADS_GLYPH_EVERY_TICK=1` it reads them live, as before).
 struct DownloadsGlyph: View {
   @Environment(\.toolbarInk) private var ink
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
   var body: some View {
+    let _ = DownloadsModel.glyphBodies += 1
     let showingDownloads = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
     Button {
       app.toggleSideView(.downloadManager)
     } label: {
       VStack(spacing: 2) {
         Image(systemName: showingDownloads && app.currentWorkspace?.secondaryTabs.isEmpty == false ? "globe" : "arrow.down.circle")
-        if let progress = app.downloads.aggregateProgress {
+        if let progress = DownloadsModel.glyphEveryTick ? app.downloads.aggregateProgress : app.downloads.glyphProgress {
           ZStack(alignment: .leading) {
             Capsule().fill(Color.gray.opacity(0.4)).frame(width: 25, height: 2)
             Capsule().fill(ink?.accent(palette.accent) ?? palette.accent).frame(width: 25 * progress, height: 2)
+              .e2eFrame("topbar.downloads.progress")
           }
         }
       }
@@ -922,6 +937,7 @@ struct DownloadsGlyph: View {
     .buttonStyle(TopBarButtonStyle())
     .dewToolTip([DewToolTip(showingDownloads ? "Hide downloads" : "Show downloads")])
     .accessibilityIdentifier("topbar.downloads")
+    .e2eFrame("topbar.downloads")
   }
 }
 

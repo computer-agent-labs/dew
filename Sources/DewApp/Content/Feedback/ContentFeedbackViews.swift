@@ -103,6 +103,7 @@ struct PoppedOutPlaceholderView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .contentShape(Rectangle())
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .onTapGesture {
       if fullscreen { app.runtime.browser(for: tab)?.exitFullscreen() } else { app.effects.returnFromMiniWindow(tab) }

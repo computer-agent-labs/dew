@@ -103,6 +103,7 @@ private struct CrashNoteButton: View {
     }
     .buttonStyle(.dewPlain)
     .fixedSize()
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .accessibilityIdentifier(id)
     .e2eFrame(id)
@@ -125,6 +126,7 @@ private struct CrashNoteCloseButton: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .accessibilityLabel("Close")
     .accessibilityIdentifier("sidebar.crashNote.close")

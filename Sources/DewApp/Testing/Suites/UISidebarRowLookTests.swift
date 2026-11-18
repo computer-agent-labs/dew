@@ -1,0 +1,303 @@
+import AppKit
+import DewCore
+
+/// A page row's pill is a button that triggers on a tap (`TabRowView.pillButton`), not a `ButtonStyle` button with
+/// SwiftUI's press tracking, which the row never showed (it draws its own press) and which was about a quarter of each
+/// row's layout in a workspace switch's frame. Same look, same clicks: the rows are drawn with each button in turn
+/// (`TabRowView.pillPressTracking`, what `DEW_ROW_LAYOUT_OLD=1` sets) and compared, plain, selected, hovered and
+/// loading; and a click, a ⌘-click and a double-click do what they did.
+extension UISuites {
+  func addSidebarRowLookTests(_ s: E2ESuite) {
+    s.test("sidebar: a page row looks the same with its tap button as with the old button: plain, selected, hovered and loading",
+           requires: [.shellDriver, .fixtures, .captures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let shipped = TabRowView.pillPressTracking
+      ctx.onCleanup {
+        TabRowView.pillPressTracking = shipped
+        TabRowView.pillStylesDrawn = nil
+        FullKeyboardAccess.shared.override = nil
+      }
+      // Full Keyboard Access off, where the two buttons differ (on, both are the old one).
+      FullKeyboardAccess.shared.override = false
+      let t = try await ctx.workspace(d, "Row look", tree: [("a", []), ("b", []), ("c", [])])
+      let other = try await ctx.workspace(d, "Row look other", tree: [("x", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let pageA = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t["a"] }, "page a")
+      try await ctx.env.ensureForeground(w)
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let away = NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY)
+      @MainActor func hoveredID() -> String? { app.currentWorkspace?.liveState.hoveringTab?.id.uuidString }
+
+      /// The row's pixels (its pill, the emboss's shadow beside it) in a capture of the window, as RGBA.
+      @MainActor func row(_ id: String, _ name: String) async throws -> (pixels: [UInt8], width: Int, height: Int) {
+        let f = try ctx.unwrap(await ctx.rowFrame(d, id), "row \(name)")
+        let image = try ctx.unwrap(ctx.capture(w, name), "a capture of the window")
+        let scale = CGFloat(image.width) / w.frame.width
+        let bleed = TabListContainerView.bleed - 1
+        let area = CGRect(x: (f.minX - bleed) * scale, y: (w.frame.height - f.maxY) * scale,
+                          width: (f.width + 2 * bleed) * scale, height: f.height * scale).integral
+        let crop = try ctx.unwrap(image.cropping(to: area), "row \(name) in the capture")
+        let space = try ctx.unwrap(CGColorSpace(name: CGColorSpace.sRGB), "sRGB")
+        var buf = [UInt8](repeating: 0, count: crop.width * crop.height * 4)
+        let cg = try ctx.unwrap(CGContext(data: &buf, width: crop.width, height: crop.height, bitsPerComponent: 8, bytesPerRow: crop.width * 4,
+                                          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), "bitmap")
+        cg.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        return (buf, crop.width, crop.height)
+      }
+
+      /// The four states, drawn with the old button (`old`) or the tap one.
+      @MainActor func draw(old: Bool) async throws -> [String: (pixels: [UInt8], width: Int, height: Int)] {
+        let arm = old ? "old" : "new"
+        TabRowView.pillPressTracking = old
+        TabRowView.pillStylesDrawn = [:]
+        // The rows take it when they're given a cell: away to another workspace and back.
+        await d.e2eSelectWorkspace(id: other.ws)
+        try await ctx.waitUntil("the other workspace in front (\(arm))", timeout: 5) { app.currentWorkspace?.id.uuidString == other.ws }
+        await d.e2eSelectWorkspace(id: t.ws)
+        try await ctx.waitUntil("the workspace in front (\(arm))", timeout: 5) { app.currentWorkspace === workspace }
+        await d.e2eSelectTab(id: t["a"])
+        _ = try await ctx.readyBrowser(d, w, t["a"])
+        await E2EInput.hover(to: away, in: w)
+        try await ctx.waitUntil("no row hovered (\(arm))", timeout: 2) { hoveredID() == nil }
+        await ctx.sleep(0.6)
+        // The rows really drew with this arm's button (a row that didn't draw again would compare one button with itself).
+        let drawn = TabRowView.pillStylesDrawn ?? [:]
+        ctx.expect(drawn[old, default: 0] >= 3 && drawn[!old] == nil, "the rows drew the \(arm) button only", "\(drawn)")
+        var out: [String: (pixels: [UInt8], width: Int, height: Int)] = [:]
+        out["plain"] = try await row(t["b"], "row-plain-\(arm)")
+        out["selected"] = try await row(t["a"], "row-selected-\(arm)")
+
+        let c = try ctx.unwrap(await ctx.rowFrame(d, t["c"]), "row c")
+        await E2EInput.hover(to: NSPoint(x: c.midX, y: c.midY), in: w)
+        try await ctx.waitUntil("row c hovered (\(arm))", timeout: 2) { hoveredID() == t["c"] }
+        await ctx.sleep(0.7)   // its tint, then ⋯, lock and ✓ after 0.3 s
+        out["hovered"] = try await row(t["c"], "row-hovered-\(arm)")
+        await E2EInput.hover(to: away, in: w)
+        try await ctx.waitUntil("row c no longer hovered (\(arm))", timeout: 2) { hoveredID() == nil }
+
+        // Loading: the selected row's pill is its progress (40 %).
+        let (state, content, pending) = (pageA.liveState.loadState, pageA.liveState.mainContentLoadedAt, pageA.liveState.navigationPendingSince)
+        pageA.liveState.loadState = .loading(0.4)
+        pageA.liveState.mainContentLoadedAt = nil
+        pageA.liveState.navigationPendingSince = nil
+        await ctx.sleep(0.7)   // the fill's spring
+        out["loading"] = try await row(t["a"], "row-loading-\(arm)")
+        pageA.liveState.loadState = state
+        pageA.liveState.mainContentLoadedAt = content
+        pageA.liveState.navigationPendingSince = pending
+        await ctx.sleep(0.5)
+        return out
+      }
+
+      let old = try await draw(old: true)
+      let new = try await draw(old: false)
+      for state in ["plain", "selected", "hovered", "loading"] {
+        let a = try ctx.unwrap(old[state], "old \(state)"), b = try ctx.unwrap(new[state], "new \(state)")
+        guard ctx.expect(a.width == b.width && a.height == b.height, "the \(state) row is the same size with both buttons",
+                         "\(a.width)×\(a.height) vs \(b.width)×\(b.height)") else { continue }
+        var differ = 0
+        for i in stride(from: 0, to: a.pixels.count, by: 4) {
+          let delta = max(abs(Int(a.pixels[i]) - Int(b.pixels[i])), abs(Int(a.pixels[i + 1]) - Int(b.pixels[i + 1])),
+                          abs(Int(a.pixels[i + 2]) - Int(b.pixels[i + 2])))
+          if delta > 8 { differ += 1 }
+        }
+        let share = Double(differ) / Double(max(1, a.width * a.height))
+        ctx.log(String(format: "row look %@: %d of %d pixels differ (%.3f %%)", state, differ, a.width * a.height, share * 100))
+        ctx.metric("rowLook.\(state).differPercent", share * 100)
+        ctx.expect(share < 0.01, "the \(state) row looks the same with the tap button (under 1 % of its pixels differ)",
+                   String(format: "%.2f %%", share * 100))
+      }
+    }
+
+    s.test("sidebar: a page row's button, old and new: a click shows the page at once, also a click that moves a little or comes into an inactive window; a drag doesn't; ⌘-click and ⇧-click pick; a double-click renames",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let shipped = TabRowView.pillPressTracking
+      ctx.onCleanup {
+        TabRowView.pillPressTracking = shipped
+        TabRowView.pillStylesDrawn = nil
+        FullKeyboardAccess.shared.override = nil
+      }
+      // The clicks with Full Keyboard Access off (where the arms differ); with it on, below.
+      FullKeyboardAccess.shared.override = false
+      let t = try await ctx.workspace(d, "Row clicks", tree: [("a", []), ("b", []), ("c", [])])
+      let other = try await ctx.workspace(d, "Row clicks other", tree: [("x", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      try await ctx.env.ensureForeground(w)
+      @MainActor func shown() -> String? { workspace.primaryTab?.id.uuidString }
+      @MainActor func point(_ id: String) async throws -> NSPoint {
+        let f = try ctx.unwrap(await ctx.rowFrame(d, id), "row \(ctx.name(d, id))")
+        return NSPoint(x: f.minX + min(70, f.width / 3), y: f.midY)
+      }
+      @MainActor func clearSelection() async {
+        workspace.liveState.selection = []
+        await ctx.sleep(0.6)   // past a double-click's time
+      }
+      /// Mouse down at `from`, moved to `to` in `steps`, mouse up there.
+      @MainActor func press(from: NSPoint, to: NSPoint, steps: Int) async {
+        if let e = E2EInput.mouseEvent(.leftMouseDown, at: from, in: w) { E2EInput.dispatch(e) }
+        await E2EInput.settle(0.03)
+        for i in 1...steps {
+          let k = CGFloat(i) / CGFloat(steps)
+          let p = NSPoint(x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k)
+          if let e = E2EInput.mouseEvent(.leftMouseDragged, at: p, in: w) { E2EInput.dispatch(e) }
+          await E2EInput.settle(0.02)
+        }
+        if let e = E2EInput.mouseEvent(.leftMouseUp, at: to, in: w, pressure: 0) { E2EInput.dispatch(e) }
+      }
+
+      for old in [true, false] {
+        let arm = old ? "old" : "new"
+        TabRowView.pillPressTracking = old
+        TabRowView.pillStylesDrawn = [:]
+        await d.e2eSelectWorkspace(id: other.ws)
+        try await ctx.waitUntil("the other workspace in front (\(arm))", timeout: 5) { app.currentWorkspace?.id.uuidString == other.ws }
+        await d.e2eSelectWorkspace(id: t.ws)
+        try await ctx.waitUntil("the workspace in front (\(arm))", timeout: 5) { app.currentWorkspace === workspace }
+        await d.e2eSelectTab(id: t["a"])
+        try await ctx.waitUntil("a shown (\(arm))", timeout: 3) { shown() == t["a"] }
+        let drawn = TabRowView.pillStylesDrawn ?? [:]
+        ctx.expect(drawn[old, default: 0] >= 3 && drawn[!old] == nil, "the rows drew the \(arm) button only", "\(drawn)")
+        await ctx.sleep(0.6)
+
+        // A click: at once, not after a double-click's time.
+        let pb = try await point(t["b"])
+        let clicked = CACurrentMediaTime()
+        await E2EInput.click(at: pb, in: w)
+        try await ctx.waitUntil("b shown (\(arm))", timeout: 3) { shown() == t["b"] }
+        let took = CACurrentMediaTime() - clicked
+        ctx.expect(took < NSEvent.doubleClickInterval * 0.7, "a click on b's row shows b without a double-click's wait (\(arm))",
+                   String(format: "%.0f ms (double-click time %.0f ms)", took * 1000, NSEvent.doubleClickInterval * 1000))
+        await ctx.sleep(0.6)
+
+        // A click that moves 5 pt between its down and up is still a click.
+        let pc = try await point(t["c"])
+        await press(from: pc, to: NSPoint(x: pc.x + 4, y: pc.y + 3), steps: 3)
+        try await ctx.waitUntil("a click on c's row that moved 5 pt shows c (\(arm))", timeout: 2) { shown() == t["c"] }
+        await ctx.sleep(0.6)
+
+        // A drag past 10 pt is the page's drag, not a click; nor one that goes out past it and comes back.
+        let pa = try await point(t["a"])
+        await press(from: pa, to: NSPoint(x: pa.x + 13, y: pa.y), steps: 6)
+        await ctx.sleep(0.5)
+        if app.dragController.isDragging { app.dragController.finish() }
+        ctx.expect(shown() == t["c"], "a 13 pt drag of a's row doesn't show a (\(arm))", shown() ?? "nil")
+        await ctx.sleep(0.6)
+        let pa1 = try await point(t["a"])
+        if let e = E2EInput.mouseEvent(.leftMouseDown, at: pa1, in: w) { E2EInput.dispatch(e) }
+        await E2EInput.settle(0.03)
+        for x in [4.0, 8, 12, 15, 10, 6, 0, 2] {
+          if let e = E2EInput.mouseEvent(.leftMouseDragged, at: NSPoint(x: pa1.x + x, y: pa1.y), in: w) { E2EInput.dispatch(e) }
+          await E2EInput.settle(0.02)
+        }
+        if let e = E2EInput.mouseEvent(.leftMouseUp, at: NSPoint(x: pa1.x + 2, y: pa1.y), in: w, pressure: 0) { E2EInput.dispatch(e) }
+        await ctx.sleep(0.5)
+        if app.dragController.isDragging { app.dragController.finish() }
+        ctx.expect(shown() == t["c"], "a drag of a's row out 15 pt, back to its start and on to 2 pt doesn't show a (\(arm))", shown() ?? "nil")
+        await ctx.sleep(0.6)
+        // The next click on a's row, where both drags started, is a click.
+        let pa3 = try await point(t["a"])
+        await E2EInput.click(at: pa3, in: w)
+        try await ctx.waitUntil("a click on a's row after the drags shows a (\(arm))", timeout: 2) { shown() == t["a"] }
+        await d.e2eSelectTab(id: t["c"])
+        try await ctx.waitUntil("c shown again (\(arm))", timeout: 3) { shown() == t["c"] }
+        await ctx.sleep(0.6)
+
+        // ⌘-click picks without showing; ⇧-click picks a range (the rows top to bottom: locking b in the old arm's turn may
+        // have moved it).
+        var rows: [(id: String, y: CGFloat)] = []
+        for id in [t["a"], t["b"], t["c"]] { rows.append((id, try ctx.unwrap(await ctx.rowFrame(d, id), "row").midY)) }
+        let top = rows.max { $0.y < $1.y }!.id, bottom = rows.min { $0.y < $1.y }!.id
+        let pTop = try await point(top)
+        await E2EInput.click(at: pTop, in: w, modifiers: .command)
+        try await ctx.waitUntil("⌘-click on the top row picks it (\(arm))", timeout: 3) { workspace.liveState.selection.contains { $0.id.uuidString == top } }
+        ctx.expect(shown() == t["c"], "⌘-click doesn't show the page (\(arm))", shown() ?? "nil")
+        let pBottom = try await point(bottom)
+        await E2EInput.click(at: pBottom, in: w, modifiers: .shift)
+        try await ctx.waitUntil("⇧-click on the bottom row picks all three (\(arm))", timeout: 3) { workspace.liveState.selection.count == 3 }
+        await clearSelection()
+
+        // A press on a control inside the row (its lock, on the hovered row) is that control's only: b isn't shown.
+        let fb = try ctx.unwrap(await ctx.rowFrame(d, t["b"]), "row b")
+        await E2EInput.hover(to: NSPoint(x: fb.midX, y: fb.midY), in: w)
+        try await ctx.waitUntil("b's lock shows on the hovered row (\(arm))", timeout: 3) { E2EViewFrames.frame("tabRow.lock.\(t["b"])", in: w) != nil }
+        await ctx.sleep(0.3)
+        let pageB = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t["b"] }, "page b")
+        let lock = try ctx.unwrap(E2EViewFrames.frame("tabRow.lock.\(t["b"])", in: w), "b's lock")
+        await E2EInput.click(at: NSPoint(x: lock.midX, y: lock.midY), in: w)
+        try await ctx.waitUntil("clicking b's lock locks b (\(arm))", timeout: 3) { pageB.locked }
+        await ctx.sleep(0.4)
+        ctx.expect(shown() == t["c"], "clicking b's lock doesn't show b (\(arm))", shown() ?? "nil")
+        app.actions.toggleLock(pageB)
+        try await ctx.waitUntil("b unlocked (\(arm))", timeout: 2) { !pageB.locked }
+        await ctx.sleep(0.6)
+
+        // A click into the window while another window has the keys.
+        let front = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 200, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+        front.isReleasedWhenClosed = false
+        ctx.onCleanup { front.close() }
+        front.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("another window has the keys (\(arm))", timeout: 2) { !w.isKeyWindow }
+        let pb2 = try await point(t["b"])
+        await E2EInput.click(at: pb2, in: w)
+        let through = await ctx.poll(timeout: 2) { shown() == t["b"] }
+        front.close()
+        w.makeKeyAndOrderFront(nil)
+        ctx.expect(through, "a click on b's row while another window has the keys shows b (\(arm))", shown() ?? "nil")
+        await ctx.sleep(0.6)
+
+        // A double-click: its first click shows the page, the second renames it.
+        let pr = try await point(t["c"])
+        await E2EInput.click(at: pr, in: w, clickCount: 2)
+        try await ctx.waitUntil("a double-click on c's row renames it (\(arm))", timeout: 3) { app.sidebar.renamingTabID?.uuidString == t["c"] }
+        ctx.expect(shown() == t["c"], "its first click showed c (\(arm))", shown() ?? "nil")
+        // A click on the renamed row's icon ends the rename and is a click (it shows c again after b was put in front).
+        await d.e2eSelectTab(id: t["b"])
+        try await ctx.waitUntil("b shown during c's rename (\(arm))", timeout: 3) { shown() == t["b"] }
+        ctx.expect(app.sidebar.renamingTabID?.uuidString == t["c"], "c is still being renamed after b was shown (\(arm))",
+                   app.sidebar.renamingTabID?.uuidString ?? "nil")
+        let fc = try ctx.unwrap(await ctx.rowFrame(d, t["c"]), "row c")
+        await E2EInput.click(at: NSPoint(x: fc.minX + 22, y: fc.midY), in: w)
+        try await ctx.waitUntil("a click on c's icon ends the rename and shows c (\(arm))", timeout: 3) {
+          app.sidebar.renamingTabID == nil && shown() == t["c"]
+        }
+        app.sidebar.renamingTabID = nil
+        await ctx.sleep(0.6)
+      }
+
+      // With Full Keyboard Access on, the pill is a keyboard stop in both arms: the `ButtonStyle` button, as before (Tab
+      // stops on it with its focus ring, Space presses it).
+      FullKeyboardAccess.shared.override = true
+      for old in [true, false] {
+        let arm = old ? "old" : "new"
+        TabRowView.pillPressTracking = old
+        TabRowView.pillStylesDrawn = [:]
+        await d.e2eSelectWorkspace(id: other.ws)
+        try await ctx.waitUntil("the other workspace in front (\(arm), keyboard access)", timeout: 5) { app.currentWorkspace?.id.uuidString == other.ws }
+        await d.e2eSelectWorkspace(id: t.ws)
+        try await ctx.waitUntil("the workspace in front (\(arm), keyboard access)", timeout: 5) { app.currentWorkspace === workspace }
+        await ctx.sleep(0.3)
+        let drawn = TabRowView.pillStylesDrawn ?? [:]
+        // No row drew the tap button (with keyboard navigation on, the arm changes nothing, so the rows may not draw their
+        // pills again at all; that they take it is checked live below).
+        ctx.expect(drawn[false] == nil,
+                   "with Full Keyboard Access on, the rows' pills are the keyboard-stop ButtonStyle button (\(arm))", "\(drawn)")
+      }
+      // Turned off and on again while the rows are shown: they follow it at once.
+      TabRowView.pillStylesDrawn = [:]
+      FullKeyboardAccess.shared.override = false
+      try await ctx.waitUntil("the rows in view take Full Keyboard Access going off", timeout: 2) {
+        (TabRowView.pillStylesDrawn ?? [:])[false, default: 0] >= 3
+      }
+      TabRowView.pillStylesDrawn = [:]
+      FullKeyboardAccess.shared.override = true
+      try await ctx.waitUntil("the rows in view take Full Keyboard Access coming on", timeout: 2) {
+        (TabRowView.pillStylesDrawn ?? [:])[true, default: 0] >= 3
+      }
+    }
+  }
+}
