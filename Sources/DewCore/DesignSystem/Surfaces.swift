@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // Corner clipping, the content-card overlay, shadows and elevation.
@@ -17,10 +18,56 @@ public extension View {
   @ViewBuilder
   func liquidGlass(in shape: some Shape) -> some View {
     if #available(macOS 26, *) {
+      #if DEW_MAX_GLASS
+      // The twin's glass (MaxGlass.swift): the arm is fixed at launch, so this never switches on a live view.
+      switch MaxGlass.mode {
+      case .system: glassEffect(.regular, in: shape)
+      case .own: modifier(MaxGlassModifier(shape: shape))
+      case .off, .offAll: self
+      }
+      #else
       glassEffect(.regular, in: shape)
+      #endif
     } else {
       self
     }
+  }
+}
+
+public extension View {
+  /// The max glass twin's lift round a glass that sits on the frame (`MaxGlassContactRimOverlay`: the open workspace row,
+  /// the title's circle, the embossed cards): the soft drop shadow and the dark contact line just outside it, as Apple's
+  /// glass draws round them in today's app; nothing in today's app.
+  @ViewBuilder
+  func maxGlassContactRim(_ shape: some Shape) -> some View {
+    #if DEW_MAX_GLASS
+    overlay { MaxGlassContactRimOverlay(shape) }
+    #else
+    self
+    #endif
+  }
+
+  /// The max glass twin's thin edge line round a small glass (`MaxGlassRimOverlay`: tooltips, a page's hover card, a
+  /// folder peek), as Apple's Liquid Glass has; nothing in today's app.
+  @ViewBuilder
+  func maxGlassRim(_ shape: some Shape) -> some View {
+    #if DEW_MAX_GLASS
+    overlay { MaxGlassRimOverlay(shape) }
+    #else
+    self
+    #endif
+  }
+}
+
+public extension NSWindow {
+  /// `addChildWindow`, then, in the max glass twin, tells the child's glass at once that it has an owner
+  /// (`MaxGlassKeyLook.ownerDidChange`), so its first frame already has its owner's key look. Today's app: just
+  /// `addChildWindow`.
+  func addChildPanel(_ child: NSWindow, ordered place: NSWindow.OrderingMode) {
+    addChildWindow(child, ordered: place)
+    #if DEW_MAX_GLASS
+    NotificationCenter.default.post(name: MaxGlassKeyLook.ownerDidChange, object: child)
+    #endif
   }
 }
 

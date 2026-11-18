@@ -38,8 +38,8 @@ public struct ErrorPageContent: Equatable, Sendable {
     public static let fileNotFound = -6
     public static let timedOut = -7
     public static let networkChanged = -21
-    /// ERR_BLOCKED_BY_ADMINISTRATOR: a Chromium page that would abort Dew, turned away by the profile's URL blocklist
-    /// (`DewBlockedPages.h`); Dew sets no other block.
+    /// ERR_BLOCKED_BY_ADMINISTRATOR: a Chromium page (all but the few Dew keeps), turned away by the profile's URL
+    /// blocklist (`DewBlockedPages.h`); Dew sets no other block.
     public static let blockedPage = -22
     public static let connectionClosed = -100
     public static let connectionReset = -101

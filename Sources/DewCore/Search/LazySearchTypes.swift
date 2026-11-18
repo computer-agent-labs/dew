@@ -178,6 +178,8 @@ public enum LazySearchSecondaryAction: String, Sendable, Hashable {
   case duplicate
   /// Agents mode: ⌘⏎ stops an agent (its commands are refused) or resumes a stopped one.
   case stopAgent, resumeAgent
+  /// A suggestion's row: ⌘⏎ never suggests its kind again.
+  case neverSuggest
 }
 
 /// A mode the bar can switch into, by its keyword and Tab or from its row ("Search YouTube ⇥", "Agents ⇥"): a site's
@@ -186,6 +188,20 @@ public enum LazySearchSecondaryAction: String, Sendable, Hashable {
 public enum LazySearchMode: Equatable, Hashable, Sendable {
   case site(SiteSearch)
   case filter(LazySearchFilter)
+}
+
+/// The suggestion Dew offers (`Suggestions`), as the bar's quiet row shows it.
+public struct LazySearchSuggestion: Sendable, Equatable {
+  public var id: String
+  public var title: String
+  public var detail: String?
+  /// What ⏎ does ("Show address").
+  public var actionTitle: String
+  public var icon: String
+
+  public init(id: String, title: String, detail: String? = nil, actionTitle: String, icon: String) {
+    self.id = id; self.title = title; self.detail = detail; self.actionTitle = actionTitle; self.icon = icon
+  }
 }
 
 /// An agent driving Dew (`dew` from Claude Code, Codex…), as Lazy Search lists it: its question, or what it's on.

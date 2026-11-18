@@ -113,7 +113,7 @@ final class E2ERunner {
       for test in tests {
         index += 1
         writeProgress(current: "\(suite.name)/\(test.name)", index: index, total: total)
-        let r: E2ETestResult
+        var r: E2ETestResult
         if suiteBlock == nil, let reason = E2EBackground.skipReason(testName: test.name) {
           r = E2ETestResult(suite: suite.name, name: test.name, status: .envBlocked, reason: reason, startedAt: Date(), durationMs: 0,
                             assertions: [], steps: [], metrics: [], artifacts: [], log: [], tags: test.tags)
@@ -123,6 +123,9 @@ final class E2ERunner {
         } else {
           r = await runTest(test, suite: suite, suiteCtx: suiteCtx)
         }
+        // Whatever the test's end (passed, failed, timed out, cancelled), no key or button it or its cleanups left down
+        // reaches the next.
+        r.log += await E2EHeldModifiers.releaseLeftovers(after: "\(suite.name)/\(test.name)", outputDirectory: outputDirectory).map { "⚠︎ \($0)" }
         results.append(r)
         if E2EPrivacy.enabled {
           e2eLog.notice("\(r.status.rawValue, privacy: .public) \(suite.name, privacy: .public)/\(test.name, privacy: .public) \(Int(r.durationMs))ms \(r.reason ?? "", privacy: .private)")
@@ -187,6 +190,8 @@ final class E2ERunner {
     })
     let outcomeAtMs = ctx.bodyEndedMs ?? ctx.elapsedMs
     e2eSignposter.endInterval("test", signpost)
+    // Before the cleanups too: they click and press keys, which a key the body left held would turn into ⌘-clicks.
+    for line in await E2EHeldModifiers.releaseLeftovers(after: "\(suite.name)/\(test.name)", outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
     let cleanupOutcome = await withTimeout(30, { await ctx.runCleanups() })
     if lostClicks > lostBefore { ctx.metric("input.lost_clicks", Double(lostClicks - lostBefore), unit: "count") }
     let ghostKeys = environment.ghostKeyEvents.count - ghostBefore
@@ -207,6 +212,14 @@ final class E2ERunner {
     case .threw(let e): status = .error; reason = "\(type(of: e)): \(e)"
     }
     if status == .failed && reason == nil { reason = ctx.assertions.first { !$0.passed }.map { $0.description + ($0.detail.map { " — \($0)" } ?? "") } }
+    // A test that fails on purpose (the runner's own checks): its failure is the pass.
+    if test.expectsFailure {
+      switch status {
+      case .failed, .error: status = .passed; reason = "failed on purpose: \(reason ?? "")"
+      case .passed: status = .failed; reason = "meant to fail, but passed"
+      default: break
+      }
+    }
     // Results under a focus steal are unreliable (clicks activate instead of clicking, keys go elsewhere) — but only
     // for the input that was actually in flight: a failure becomes ENV only when the failing step sent real input (or
     // ran under the inactive-app guard) and the app was inactive around it. The evidence goes into the result.
