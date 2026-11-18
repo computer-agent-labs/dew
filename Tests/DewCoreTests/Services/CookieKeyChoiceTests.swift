@@ -94,8 +94,10 @@ final class CookieKeyChoiceTests: XCTestCase {
       scanned = true
       return CookieKeyChoice.scan(engineRoot: self.root)
     }
-    XCTAssertEqual(decision.key, "v10")
+    XCTAssertEqual(decision.key, "v10", "pinned off even with a v11 database there")
+    XCTAssertTrue(decision.protectionOff)
     XCTAssertNil(decision.record)
+    XCTAssertEqual(decision.reason, "pinned")  // the launch log: "Dew: cookie key v10 (pinned)"
     XCTAssertFalse(scanned)
     // Not pinned (false, or a key this build doesn't know): the usual rule.
     XCTAssertEqual(choice(marker: #"{"chromiumMajor": 158, "cookieKey": "v10", "cookieKeyPinned": false}"#).key, "v11")

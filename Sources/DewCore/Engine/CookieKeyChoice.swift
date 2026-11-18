@@ -56,7 +56,7 @@ public enum CookieKeyChoice {
   public static func decide(markerData: Data?, scan: () -> Scan) -> Decision {
     let marker = markerData.flatMap(EngineDataMarker.parse)
     if marker?.cookieKeyPinned == true, let pinned = marker?.cookieKey, pinned == legacyKey || pinned == protectedKey {
-      return Decision(key: pinned, record: nil, reason: "pinned \(pinned)")
+      return Decision(key: pinned, record: nil, reason: "pinned")
     }
     if let recorded = marker?.cookieKey {
       if recorded == protectedKey { return Decision(key: protectedKey, record: nil, reason: "recorded v11") }
