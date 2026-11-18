@@ -40,9 +40,12 @@ final class DewPopoverTests: XCTestCase {
     XCTAssertEqual(beside.placement, .leading)
     XCTAssertEqual(beside.side, .trailing)
     XCTAssertEqual(beside.frame.maxX, right.minX)
-    // No room either way: the side asked for.
-    let tall = CGSize(width: 200, height: 790)
-    XCTAssertEqual(DewPopoverLayout.place(body: tall, anchor: low, screen: screen, preferred: .bottom, cornerRadius: radius).placement, .bottom)
+    // No room either way: the roomier side, kept on the screen.
+    let tall = CGSize(width: 200, height: 760)   // fits neither above (740 pt) nor below (40 pt), but the screen
+    let squeezed = DewPopoverLayout.place(body: tall, anchor: low, screen: screen, preferred: .bottom, cornerRadius: radius)
+    XCTAssertEqual(squeezed.placement, .top)
+    XCTAssertGreaterThanOrEqual(squeezed.frame.minY, screen.minY)
+    XCTAssertLessThanOrEqual(squeezed.frame.maxY, screen.maxY)
   }
 
   func testSlidAlongToStayOnScreenTheTipTurningIntoTheCorner() {
@@ -126,12 +129,16 @@ final class DewPopoverTests: XCTestCase {
     let (parent, anchor) = makeParent()
     let screen = try XCTUnwrap(parent.screen ?? NSScreen.main)
     parent.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.minX + 40, y: screen.visibleFrame.maxY))
+    // On screen, so its child windows are too (macOS only moves a window it shows).
+    parent.orderFront(nil)
+    defer { parent.orderOut(nil) }
     anchor.frame = NSRect(x: 100, y: parent.contentLayoutRect.maxY - 30, width: 60, height: 24)
     let popover = makePopover(.transient, delegate: Delegate())
     popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
     defer { popover.close() }
     let window = try XCTUnwrap(popover.window)
     let shadow = try XCTUnwrap(parent.childWindows?.first { $0 is DewBubbleShadowWindow })
+    XCTAssertTrue(shadow.isVisible)
     XCTAssertGreaterThan(shadow.frame.maxY, screen.visibleFrame.maxY)   // reaches past the top line, as placed
     XCTAssertEqual(shadow.frame, window.frame.insetBy(dx: -DewPopover.margin, dy: -DewPopover.margin))
   }

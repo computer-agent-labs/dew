@@ -41,13 +41,26 @@ public struct DewPopoverLayout: Equatable, Sendable {
       case .trailing: a.maxX + t + body.width <= s.maxX - margin
       }
     }
+    func room(_ e: Edge) -> CGFloat {
+      switch e {
+      case .bottom: a.minY - s.minY
+      case .top: s.maxY - a.maxY
+      case .leading: a.minX - s.minX
+      case .trailing: s.maxX - a.maxX
+      }
+    }
     func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo, min(v, hi)) }
-    let placement = fits(preferred) || !fits(opposite(preferred)) ? preferred : opposite(preferred)
+    // The side asked for if it has room, else the other if that has; with room on neither, the roomier one, kept on screen
+    // (macOS used to push such a window off the menu bar; ours keep their place exactly).
+    let flipped = opposite(preferred)
+    let placement = fits(preferred) ? preferred : fits(flipped) ? flipped : room(flipped) > room(preferred) ? flipped : preferred
     let frame: CGRect, side: Edge, offset: CGFloat, along: CGFloat
     switch placement {
     case .bottom, .top:
       let x = clamp(a.midX - body.width / 2, s.minX + margin, s.maxX - margin - body.width)
-      frame = CGRect(x: x, y: placement == .bottom ? a.minY - t - body.height : a.maxY, width: body.width, height: body.height + t)
+      let natural = placement == .bottom ? a.minY - t - body.height : a.maxY
+      let y = fits(placement) ? natural : clamp(natural, s.minY + margin, s.maxY - margin - body.height - t)
+      frame = CGRect(x: x, y: y, width: body.width, height: body.height + t)
       side = placement == .bottom ? .top : .bottom
       offset = a.midX - x
       along = body.width
@@ -193,7 +206,7 @@ public final class DewPopover: NSObject {
     }
     let count = closeCount
     NSAnimationContext.runAnimationGroup({ context in
-      context.duration = 0.12
+      context.duration = Motion.duration(0.12)
       panel.animator().alphaValue = 1
       shadow.animator().alphaValue = 1
     }, completionHandler: { [weak self] in
@@ -226,7 +239,7 @@ public final class DewPopover: NSObject {
     let count = closeCount, shadow = self.shadow
     // Holds itself until it's out, even if its owner lets it go now.
     NSAnimationContext.runAnimationGroup({ context in
-      context.duration = 0.1
+      context.duration = Motion.duration(0.1)
       panel.animator().alphaValue = 0
       shadow?.animator().alphaValue = 0
     }, completionHandler: {
@@ -499,7 +512,7 @@ struct DewPopoverChrome: View {
     let dark = colorScheme == .dark
     Group {
       switch part {
-      case .glass: Color.clear.liquidGlass(in: shape)
+      case .glass: Color.clear.liquidGlass(in: shape).environment(\.maxGlassContrastEdgeOver, true)
       case .rim:
         Color.clear.maxGlassRim(shape)
           .overlay {
@@ -518,9 +531,10 @@ struct DewPopoverChrome: View {
               }
           }
           .overlay {
-            // Increase Contrast's edge (`MaxGlassRecipe.contrast`) over the content: the glass's own edge lies under the
-            // content's fill here (the fill is the content's `popoverFill`, not the glass's), which all but hid it.
-            if MaxGlassBackdrop.shared.backdrop != .apple,
+            // Increase Contrast's edge (`MaxGlassRecipe.contrast`) over the content, on our own glass only: the glass's own
+            // edge would lie under the content's fill here (the fill is the content's `popoverFill`, not the glass's) and
+            // all but vanish, so the glass layer leaves it to this one (`maxGlassContrastEdgeOver`).
+            if MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop),
                let contrast = MaxGlassRecipe.contrast(increase: MaxGlassDisplay.shared.increaseContrast, dark: dark,
                                                       reduceTransparency: MaxGlassDisplay.shared.reduceTransparency) {
               shape.stroke(Color(white: contrast.edgeWhite, opacity: contrast.edgeAlpha), lineWidth: contrast.edgeWidth * 2)
