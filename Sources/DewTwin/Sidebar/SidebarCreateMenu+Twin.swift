@@ -26,7 +26,15 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
   /// The menu is out (`SidebarCreateMenuModel.isOpen`). Opening or closing under the pointer puts the hand back
   /// (`HeldPointingHand`'s `trigger`).
-  private(set) var isOpen = false { didSet { if isOpen != oldValue { reassertHand() } } }
+  private(set) var isOpen = false {
+    didSet {
+      guard isOpen != oldValue else { return }
+      reassertHand()
+      holdArrow()
+    }
+  }
+  /// The window whose other pointers show the arrow while the menu is open (`TwinPointer.holdArrow`).
+  private weak var arrowWindow: NSWindow?
   /// Any window taking the keyboard (the popover's as it shows, this one's back as it goes) resets the pointer: the hand
   /// goes back on. Added while the view is in a window, removed as it leaves it.
   private var keyObserver: NSObjectProtocol?
@@ -232,6 +240,18 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     NSCursor.pointingHand.set()
   }
 
+  /// Open, the window's other buttons show the arrow under the pointer, as today's do behind its popover; closed (or gone
+  /// from the window), they have their hands back.
+  private func holdArrow() {
+    if let held = arrowWindow {
+      TwinPointer.releaseArrow(by: self, in: held)
+      arrowWindow = nil
+    }
+    guard isOpen, let window else { return }
+    TwinPointer.holdArrow(by: self, in: window)
+    arrowWindow = window
+  }
+
   /// Not hovered any more (its sidebar hid under the pointer: a hidden view's area gets no exit).
   func resetHover() { hovering = false }
 
@@ -297,9 +317,8 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     // The keyboard: the popover's window takes it as it shows (on the next turn, as Folder Peek's does).
     DispatchQueue.main.async { [weak menu] in
       guard let menu, let window = menu.window else { return }
-      // The menu first: it's what lets the popover's window be key (`needsPanelToBecomeKey`).
-      window.makeFirstResponder(menu)
       window.makeKey()
+      window.makeFirstResponder(menu)
     }
   }
 
@@ -564,14 +583,6 @@ final class SidebarCreateMenu: NSView {
   // MARK: Keys
 
   override var acceptsFirstResponder: Bool { true }
-
-  /// The popover's window really becomes the key one, as today's (its `.focusable()` content makes SwiftUI's popover
-  /// key). Without it AppKit's popover window takes the keys only through the main window (`_makeParentWindowHave
-  /// FirstResponder`), and the main window stays key: its cursor updates go on under the open menu, so the pointer off
-  /// the "×" onto Shared with me's bottom-bar button got its hand (ui/sidebar create menu "the arrow once the
-  /// pointer leaves it", only once a test before it had made Shared with me; the twin's input log showed no popover
-  /// window ever key).
-  override var needsPanelToBecomeKey: Bool { true }
 
   override func keyDown(with event: NSEvent) {
     switch event.keyCode {
