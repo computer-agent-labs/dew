@@ -2,13 +2,14 @@
 // The AppKit twin's port of DewCore's MaxGlass/MaxGlassWallpaper.swift (as it landed in
 // main 9224fc620, with its `MaxGlassFrameUnderlay`):
 // that file imports SwiftUI, so the twin leaves it out (scripts/twin-sources.py). Word for word but its SwiftUI side
-// (`MaxGlassWallpaperBackground`, the environment keys, `MaxGlassHostState`, `MaxGlassModifier`); `onBacked`, `frameFill`
+// (`MaxGlassWallpaperBackground`, the environment keys, `MaxGlassHostState`'s modifier, `MaxGlassModifier`); `onBacked`, `frameFill`
 // (with `FrameFill`'s init) and `followsMac` are public, for the twin's root (`TwinRootView`).
 // A change there is ported here by hand.
 import AppKit
 import AVFoundation
 import CoreImage
 import ImageIO
+import Observation
 import QuartzCore
 import simd
 
@@ -2041,6 +2042,19 @@ public final class MaxGlassFrameUnderlay: NSView {
     isShowing = showing
     onShowingChange?(showing)
   }
+}
+
+/// A window's wallpaper state for SwiftUI hosted in a view of its own (an `NSHostingView` inside an AppKit view, such as
+/// the workspace row's), which doesn't inherit the window root's environment: its owner sets `wallpaperWindow` from the
+/// environment it's given (`maxGlassWallpaperWindow`) and the hosted content reads it (`maxGlassHostState`), updating
+/// when the window falls back to live glass or the style changes. Without it, glass over the desktop there drew a live
+/// backdrop over the already glazed picture: coloured and blurred twice, and sampling live again.
+/// The twin: word for word, for the shared `AppState.maxGlassHost` (04cfa69da); nothing in the twin reads
+/// it, as its glass asks its own window (`TwinMaxGlass.isBacked`), and it hosts no SwiftUI.
+@MainActor @Observable
+public final class MaxGlassHostState {
+  public var wallpaperWindow = false
+  public init() {}
 }
 
 private extension NSScreen {
