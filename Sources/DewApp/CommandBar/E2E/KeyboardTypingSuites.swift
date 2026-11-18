@@ -550,15 +550,28 @@ extension CommandTrackSuites {
         await E2EInput.type("abc", in: w)
         await ctx.sleep(0.4)
         ctx.expectEqual(TypingHaloView.pulsesStarted - pulsesBefore, reduceMotion ? 0 : 1, "typing on pulses no more")
+        // Reduce Motion (Motion's test stand-in for the system's setting): the person's click plays no pulse.
+        let savedOverride = Motion.reduceMotionOverride
+        ctx.onCleanup { Motion.reduceMotionOverride = savedOverride }
+        _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
+        try await ctx.waitUntil("the field lost the focus", timeout: 4) { !b.state.isEditableFocused }
+        Motion.reduceMotionOverride = true
+        let reducedBefore = TypingHaloView.pulsesStarted
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#custom", handle: b), in: w)
+        try await ctx.waitUntil("the clicked field has the focus again", timeout: 4) { b.state.isEditableFocused }
+        await ctx.sleep(0.3)
+        ctx.expectEqual(TypingHaloView.pulsesStarted - reducedBefore, 0, "with Reduce Motion the click plays no pulse")
+        ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 1, "and no ring in its place")
+        Motion.reduceMotionOverride = savedOverride
       case .none:
         ctx.expectEqual(TypingHaloView.pulsesStarted - pulsesBefore, 0, "no pulse with DEW_TYPING_LOOK=none")
         ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 1, "no ring with DEW_TYPING_LOOK=none")
       }
     }
 
-    // The typing look in pictures, light and dark: the page at rest, a burst over the first 0.5 s after the person's click
-    // into a field (the halo's pulse, or the ring easing in with `DEW_TYPING_LOOK=ring`), and the look held while typing.
-    s.test("typing look: captures of the person starting to type, light and dark", timeout: 90,
+    // The typing look in pictures, light and dark: the page at rest, a 0.9 s clip from the person's click into a field as
+    // they type (the halo's pulse, or the ring easing in with `DEW_TYPING_LOOK=ring`), and the look held while typing.
+    s.test("typing look: captures of the person starting to type, light and dark", timeout: 240,
            requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -577,33 +590,38 @@ extension CommandTrackSuites {
         await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.5)
         ctx.capture(w, "typing-\(look)-\(name)-0-rest")
         let pulses = TypingHaloView.pulsesStarted
+        let springs = PeekCardEdgesView.lookSpringsStarted
+        // A clip at real speed, frame by frame: the window's animation clock (its root layer's time) is held still and
+        // moved on 15 ms per frame, so every ring spring or halo pulse plays at its real timing however long a capture
+        // takes. The page itself draws as it does; "hello" is typed one letter every 8 frames (120 ms).
+        let root = try ctx.unwrap(w.contentView?.layer, "the window's root layer")
+        let held = root.convertTime(CACurrentMediaTime(), from: nil)
+        root.speed = 0
+        root.timeOffset = held
+        ctx.onCleanup { root.speed = 1; root.timeOffset = 0; root.beginTime = 0 }
         await E2EInput.click(at: try await ctx.windowPoint(for: "#custom", handle: b), in: w)
-        let start = ProcessInfo.processInfo.systemUptime
-        var frame = 0
-        while ProcessInfo.processInfo.systemUptime - start < 0.5 {
-          frame += 1
-          ctx.capture(w, String(format: "typing-%@-%@-1-burst-%02d-%03dms", look, name, frame,
-                                Int((ProcessInfo.processInfo.systemUptime - start) * 1000)))
-          await ctx.sleep(0.016)
-        }
         try await ctx.waitUntil("the clicked field has the focus (\(name))", timeout: 4) { b.state.isEditableFocused }
-        await E2EInput.type("hello", in: w)
+        let letters = Array("hello")
+        var typed = 0
+        for frame in 0..<60 {
+          if frame % 8 == 6, typed < letters.count {
+            await E2EInput.type(String(letters[typed]), in: w)
+            typed += 1
+          }
+          root.timeOffset = held + Double(frame) * 0.015
+          CATransaction.flush()
+          await ctx.sleep(0.05)
+          ctx.capture(w, String(format: "typing-%@-%@-1-clip-%02d-%03dms", look, name, frame, frame * 15))
+        }
+        // Let the clock go on from where it was held.
+        let reached = root.timeOffset
+        root.speed = 1
+        root.timeOffset = 0
+        root.beginTime = 0
+        root.beginTime = root.convertTime(CACurrentMediaTime(), from: nil) - reached
         await ctx.sleep(0.8)
         ctx.capture(w, "typing-\(look)-\(name)-2-typing")
-        ctx.log("\(look) \(name): \(frame) burst frames, \(TypingHaloView.pulsesStarted - pulses) halo pulse(s)")
-        // The halo's pulse frame by frame (a capture takes longer than a frame): held still every 15 ms of its length.
-        if TypingLook.current == .halo, let halo = TypingHaloView.lastPulsed {
-          var t = 0.0
-          var held = 0
-          while t <= TypingHaloView.pulseLength + 0.001 {
-            halo.holdPulse(at: t)
-            await ctx.sleep(0.05)
-            held += 1
-            ctx.capture(w, String(format: "typing-halo-%@-3-pulse-%02d-%03dms", name, held, Int(t * 1000)))
-            t += 0.015
-          }
-          halo.holdPulse(at: nil)
-        }
+        ctx.log("\(look) \(name): \(TypingHaloView.pulsesStarted - pulses) halo pulse(s), \(PeekCardEdgesView.lookSpringsStarted - springs) ring spring(s)")
       }
     }
 
