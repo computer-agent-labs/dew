@@ -382,7 +382,7 @@ final class TwinMacOSAskingOverlay: NSView {
     let turn = CABasicAnimation(keyPath: "transform.rotation.z")
     turn.fromValue = 0
     turn.toValue = 2 * CGFloat.pi
-    turn.duration = 1
+    turn.duration = 1  // motion: as designed — a loop, one turn a second on the clock
     turn.repeatCount = .infinity
     turn.timingFunction = CAMediaTimingFunction(name: .linear)
     turn.timeOffset = Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)

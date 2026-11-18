@@ -466,7 +466,7 @@ final class TwinWorkspaceOverview: NSView {
   }
 
   /// The highlight's card (easeOut 0.15), a held page's next card (easeInOut 0.22, to that side): raw `withAnimation`s, not
-  /// gated by Enable animations.
+  /// gated by Enable animations, at the app's length (`Motion`), as today's `Motion.scaled(…)`.
   private func followScroll() {
     if state.highlight != lastHighlight {
       lastHighlight = state.highlight
@@ -476,7 +476,7 @@ final class TwinWorkspaceOverview: NSView {
       lastScrollStep = state.scrollStep
       if let step = lastScrollStep {
         let anchor = cardAnchor(toEnd: step.towardEnd).map(Anchor.fraction) ?? (step.towardEnd ? .trailing : .leading)
-        scrollStrip(to: step.card, anchor: anchor, duration: 0.22, curve: Scroller.easeInOut)
+        scrollStrip(to: step.card, anchor: anchor, duration: Motion.duration(0.22), curve: Scroller.easeInOut)
       }
     }
   }
@@ -494,14 +494,14 @@ final class TwinWorkspaceOverview: NSView {
     layoutSubtreeIfNeeded()
     let visible = strip.contentView.bounds
     guard let card = cardViews[id], card.superview === stripContent, visible.width > 0 else {
-      scrollStrip(to: id, anchor: nil, duration: 0.15, curve: Scroller.easeOut)
+      scrollStrip(to: id, anchor: nil, duration: Motion.duration(0.15), curve: Scroller.easeOut)
       return
     }
     let frame = card.frame
     let left = visible.minX + Self.stripFadeLength, right = visible.maxX - Self.stripFadeLength
     if frame.minX >= left - 0.5 && frame.maxX <= right + 0.5 { return }
     let anchor = cardAnchor(toEnd: frame.maxX > right).map(Anchor.fraction)
-    scrollStrip(to: id, anchor: anchor, duration: 0.15, curve: Scroller.easeOut)
+    scrollStrip(to: id, anchor: anchor, duration: Motion.duration(0.15), curve: Scroller.easeOut)
   }
 
   // MARK: Layout
@@ -1359,7 +1359,7 @@ extension TwinWorkspaceOverview {
       let allowed = verdict == .allowed
       // A page is being dragged that this card can't take (and isn't from here): it steps back.
       let refuses = verdict != nil && verdict != .allowed && verdict != .sameWorkspace
-      let motion: Animation? = verdictMotion || raiseMotion ? .easeOut(duration: 0.15) : nil
+      let motion: Animation? = verdictMotion || raiseMotion ? AnimationPolicy.app(.easeOut(duration: 0.15)) : nil
       verdictMotion = false
       raiseMotion = false
       // Its frame alone, never more yet: nothing drawn, only its opacity kept as a drawn card's.
@@ -1562,6 +1562,7 @@ extension TwinWorkspaceOverview {
         return
       }
       let now = CACurrentMediaTime()
+      WorkspaceOverviewFan.lastScheduled = []
       CATransaction.begin()
       CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { self?.finish() } }
       for slide in slides {
@@ -1578,11 +1579,12 @@ extension TwinWorkspaceOverview {
         let move = CABasicAnimation(keyPath: "position")
         move.fromValue = NSValue(point: CGPoint(x: slide.from.midX, y: slide.from.midY))
         move.toValue = NSValue(point: CGPoint(x: slide.to.midX, y: slide.to.midY))
-        move.duration = WorkspaceOverviewFan.duration
-        move.beginTime = now + slide.delay
+        move.duration = WorkspaceOverviewFan.duration  // motion: scaled where it's defined
+        move.beginTime = now + slide.delay  // motion: scaled where it's defined (ringDelay)
         move.fillMode = .backwards
         move.timingFunction = CAMediaTimingFunction(name: .easeOut)
         shape.add(move, forKey: "fan")
+        WorkspaceOverviewFan.lastScheduled.append((move.duration, move.beginTime - now))
       }
       CATransaction.commit()
     }
