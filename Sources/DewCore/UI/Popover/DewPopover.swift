@@ -204,6 +204,7 @@ public final class DewPopover: NSObject {
       parent.addChildPanel(window, ordered: .above)
     }
     panel.order(.above, relativeTo: shadow.windowNumber)
+    panel.ignoresMouseEvents = false
     panel.makeKeyAndOrderFront(nil)
     watch()
     parentObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: parent,
@@ -243,6 +244,11 @@ public final class DewPopover: NSObject {
     unwatch()
     delegate?.popoverWillClose?(note(NSPopover.willCloseNotification))
     guard closing else { return }   // the delegate showed it again
+    // Gone for the person from here, through its fade: a click goes to what's under it, the keyboard to its window.
+    if let panel {
+      panel.ignoresMouseEvents = true
+      if panel.isKeyWindow, let parent = panel.parent, parent.isVisible { parent.makeKey() }
+    }
     guard let panel, animates, panel.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
       finishClose()
       return
@@ -441,6 +447,17 @@ final class DewPopoverWindow: NSPanel {
   override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
   override func cancelOperation(_ sender: Any?) { onCancel?() }
+
+  // Pointer action: none — closing (its fade), it takes no click, one sent to it by number included
+  override func sendEvent(_ event: NSEvent) {
+    if ignoresMouseEvents, Self.mouseTypes.contains(event.type) { return }
+    super.sendEvent(event)
+  }
+
+  private static let mouseTypes: Set<NSEvent.EventType> = [
+    .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseDown,
+    .otherMouseUp, .otherMouseDragged, .scrollWheel, .mouseMoved,
+  ]
 
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 53, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {

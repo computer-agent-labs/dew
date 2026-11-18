@@ -248,6 +248,21 @@ final class DewPopoverTests: XCTestCase {
     XCTAssertFalse(popover.isShown)
   }
 
+  func testFromTheStartOfItsCloseItTakesNoClickAndShownAgainItDoes() throws {
+    let (_, anchor) = makeParent()
+    let popover = makePopover(.transient, delegate: Delegate())
+    popover.animates = true
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    let window = try XCTUnwrap(popover.window)
+    XCTAssertFalse(window.ignoresMouseEvents)
+    popover.close()
+    XCTAssertTrue(window.ignoresMouseEvents)   // through its fade, not only once it's gone
+    popover.closeNow()
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    XCTAssertFalse(window.ignoresMouseEvents)
+    popover.closeNow()
+  }
+
   func testItsParentClosingClosesIt() throws {
     let (parent, anchor) = makeParent()
     let popover = makePopover(.transient, delegate: Delegate())
