@@ -2309,7 +2309,7 @@ static NSString* const kWebStoreLabelScript =
     list->SetDictionary(i++, d);
   }
   // A shared prelude's source goes once per list, with the first script naming it; the helper finds it by name.
-  NSMutableSet<NSString*>* preludesSent = [NSMutableSet set];
+  NSMutableDictionary<NSString*, NSString*>* preludesSent = [NSMutableDictionary dictionary];
   for (DewUserScript* s in _userScripts) {
     CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
     d->SetString("name", dew::ToStd(s.name));
@@ -2318,9 +2318,14 @@ static NSString* const kWebStoreLabelScript =
     d->SetBool("allFrames", s.allFrames);
     if (s.preludeName.length > 0 && s.preludeSource) {
       d->SetString("prelude", dew::ToStd(s.preludeName));
-      if (![preludesSent containsObject:s.preludeName]) {
-        [preludesSent addObject:s.preludeName];
+      NSString* sent = preludesSent[s.preludeName];
+      if (!sent) {
+        preludesSent[s.preludeName] = s.preludeSource;
         d->SetString("preludeSource", dew::ToStd(s.preludeSource));
+      } else if (![sent isEqualToString:s.preludeSource]) {
+        // The contract: scripts naming one prelude give the same source. The first one sent is the one frames run.
+        dew::Log("user script %s names prelude %s with another source than an earlier script: the first is kept",
+                s.name.UTF8String, s.preludeName.UTF8String);
       }
     }
     CefRefPtr<CefListValue> matches = CefListValue::Create();
