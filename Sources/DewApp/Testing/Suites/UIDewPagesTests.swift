@@ -371,13 +371,18 @@ extension UISuites {
 
       // The longest licences (ScreenAI's 721,000 characters as one Text would freeze Dew for minutes): each
       // opens at once and the page scrolls through it without a stall: 0.8 of a screen per wheel step, so every line
-      // passes through sight.
-      @MainActor func scrollDown(to id: String, steps: Int) async -> (reached: Bool, slowest: TimeInterval) {
+      // passes through sight. On a loaded Mac rows can be laid out only after the next step, so the target can go by
+      // unseen: once a row after it (`later`) shows and it doesn't, back up a quarter of a screen at a time instead.
+      @MainActor func scrollDown(to id: String, later: ArraySlice<Acknowledgements.Entry>,
+                                 steps: Int) async -> (reached: Bool, slowest: TimeInterval) {
+        let laterRows = later.map { "acknowledgements.row.\($0.id)" }
         var slowest: TimeInterval = 0
+        var back = false
         for _ in 0..<steps where E2EViewFrames.visibleFrame(id, in: w) == nil {
           guard let page = E2EViewFrames.frame("acknowledgements.page", in: w) else { break }
+          back = back || laterRows.contains { E2EViewFrames.visibleFrame($0, in: w) != nil }
           let start = Date()
-          E2EInput.scroll(dy: -page.height * 0.8, at: NSPoint(x: page.midX, y: page.midY), in: w)
+          E2EInput.scroll(dy: back ? page.height * 0.25 : -page.height * 0.8, at: NSPoint(x: page.midX, y: page.midY), in: w)
           await ctx.sleep(0.05)
           slowest = max(slowest, Date().timeIntervalSince(start))
         }
@@ -393,12 +398,13 @@ extension UISuites {
           // The first time, from the top: past Convex's crates and into Chromium's section.
           if name == "Android NDK" {
             let first = try ctx.unwrap(chromium.first, "Chromium's first")
-            let reached = await scrollDown(to: "acknowledgements.row.\(first.id)", steps: 200)
+            let reached = await scrollDown(to: "acknowledgements.row.\(first.id)", later: chromium.dropFirst(), steps: 200)
             ctx.expect(reached.reached, "Chromium's section reached, after Convex's crates")
             await ctx.sleep(0.4)
             ctx.capture(w, "acknowledgements-chromium")
           }
-          let found = await scrollDown(to: "acknowledgements.row.\(entry.id)", steps: 200)
+          let later = chromium.drop { $0.id != entry.id }.dropFirst()
+          let found = await scrollDown(to: "acknowledgements.row.\(entry.id)", later: later, steps: 200)
           ctx.expect(found.reached, "\(name)'s row reached")
           let row = try await ctx.visibleControl("acknowledgements.row.\(entry.id)", in: w, "\(name)'s row")
           let clicked = Date()
@@ -411,7 +417,7 @@ extension UISuites {
           ctx.expect(opened < 2, "\(name): open in under 2 s", "\(Int(opened * 1000)) ms")
           await ctx.sleep(0.3)
           ctx.capture(w, "acknowledgements-long-\(name == "ScreenAI Library" ? "screenai" : "ndk")")
-          let through = await scrollDown(to: "acknowledgements.piece.\(entry.id).\(pieces - 1)", steps: 600)
+          let through = await scrollDown(to: "acknowledgements.piece.\(entry.id).\(pieces - 1)", later: later, steps: 600)
           ctx.log("\(name): slowest wheel step \(Int(through.slowest * 1000)) ms")
           ctx.expect(through.reached, "\(name): scrolled to its licence's last piece")
           ctx.expect(through.slowest < 1, "\(name): no wheel step stalls", "\(Int(through.slowest * 1000)) ms")
