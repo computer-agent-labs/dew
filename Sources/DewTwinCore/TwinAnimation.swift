@@ -83,6 +83,9 @@ public struct Animation: Equatable, Sendable {
   public static let instant: Animation? = nil
 
   /// `fastSnap`'s and `slowSmooth`'s responses as designed (Core Animation built from them takes `Motion.response(_:)`).
+  /// The twin's own copies of today's `Animation.fastSnapResponse` / `.slowSmoothResponse` (Tokens+SwiftUI.swift, on
+  /// SwiftUI's `Animation`, which the twin can't read): same numbers. If they move to a plain type (e.g.
+  /// `Motion.fastSnapResponse`), read that instead and drop these.
   public static let fastSnapResponse: Double = 0.12
   public static let slowSmoothResponse: Double = 0.4
 
