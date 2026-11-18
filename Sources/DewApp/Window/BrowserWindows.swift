@@ -454,7 +454,9 @@ final class BrowserWindows {
   }
 
   /// Every window's pages and the mini-windows' are on screen (rendering); the rest are hidden (throttled).
-  func syncVisibility() {
+  /// `hidingOthers: false` (a workspace switch's turn): only shows them; the pages left behind stay shown until a full
+  /// sync after the window's commit (`TabRuntime.setVisibleTabs(_:hidingOthers:)`).
+  func syncVisibility(hidingOthers: Bool = true) {
     let runtime = services.runtime
     guard !services.requiresSignIn, services.onboarding == nil else {
       runtime.setVisibleTabs([])
@@ -467,7 +469,7 @@ final class BrowserWindows {
       SwitchCost.measure("browser.create") { _ = runtime.ensureBrowser(for: tab) }
     }
     for tab in visible { runtime.ensureBrowser(for: tab) }
-    SwitchCost.measure("engine.setVisible") { runtime.setVisibleTabs(visible) }
+    SwitchCost.measure("engine.setVisible") { runtime.setVisibleTabs(visible, hidingOthers: hidingOthers) }
   }
 
   // MARK: Saved windows
@@ -560,6 +562,8 @@ extension BrowserWindows: ActionEffects {
   func offerLinkRuleMove(to workspace: Workspace) { activeEffects.offerLinkRuleMove(to: workspace) }
   func setSplitScreen(open: Bool) { (closing?.effects ?? activeEffects).setSplitScreen(open: open) }
   func showSideHome() { (closing?.effects ?? activeEffects).showSideHome() }
+  var rightPanelShown: RightPanelShown? { (closing?.effects ?? activeEffects).rightPanelShown }
+  func restoreRightPanel(_ shown: RightPanelShown) { (closing?.effects ?? activeEffects).restoreRightPanel(shown) }
   func didActivate(_ tab: BrowserTab) { effects(for: tab).didActivate(tab) }
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { activeEffects.didSwitchWorkspace(from: from, to: to) }
   func openMiniWindows(for tabs: [BrowserTab]) { activeEffects.openMiniWindows(for: tabs) }

@@ -49,11 +49,14 @@ extension UISuites {
 
       // The shadow, shifted down and right: darker than the same spot unselected (by a share of it: 11.5 % black in a light
       // sidebar, 45 % in a dark one). 1 pt right of the pill is past the rows' right edge, where the scroll view cut it
-      // off; 2.5 pt below it is past the row's own 2 pt, where the row view cut it off.
+      // off; 2.5 pt below it is past the row's own 2 pt, where the row view cut it off. There the shadow is its faint tail:
+      // on a 1x screen (a test Mac's) the point's pixel is the one 2 to 3 pt below, 3 levels darker in a light sidebar
+      // (luminance from 0.5 pt down in 0.5 pt steps: 196, 202, 202, 208, 208, 210, over 211): 1 % of the spot, where a
+      // cut-off shadow is 0.
       func darker(_ s: Double, than u: Double, by share: Double) -> Bool { u - s >= max(1.5, u * share) }
       ctx.expect(darker(selected.below1, than: unselected.below1, by: 0.03), "a shadow 1 pt below the pill", "\(selected) vs \(unselected)")
       ctx.expect(darker(selected.right1, than: unselected.right1, by: 0.03), "a shadow 1 pt right of the pill", "\(selected) vs \(unselected)")
-      ctx.expect(darker(selected.below25, than: unselected.below25, by: 0.015), "…and 2.5 pt below it, in the next row",
+      ctx.expect(darker(selected.below25, than: unselected.below25, by: 0.01), "…and 2.5 pt below it, in the next row",
                  "\(selected) vs \(unselected)")
       ctx.expect(abs(unselected.above - selected.above) < 4, "no shadow above the pill", "\(selected) vs \(unselected)")
     }
@@ -132,6 +135,85 @@ extension UISuites {
       ctx.expect(deepest - hovered.below >= 3, "the tap pressed the pill in for a moment",
                  String(format: "hovered %.1f, at most %.1f", hovered.below, deepest))
       try await ctx.waitUntil("the tap selects the page", timeout: 2) { app.currentWorkspace?.primaryTab === page }
+    }
+
+    // Speed: a progress step of a loading page reaches only the highlighted row's fill
+    // (`TabRowLoadFill`), which glides to it with the same spring; the row itself and its pill closure don't redraw, and a
+    // page loading in a row that isn't highlighted redraws only its (full) fill. Steps are written straight into the pages'
+    // load state (the engine quiet: fixture pages already loaded), 20 of them, 50 ms apart, on the selected page and on
+    // another. With `DEW_LOADING_SPRING_EVERY_TICK=1` (the old path) the counts are logged, not checked.
+    s.test("sidebar: a loading page's progress steps redraw only its pill fill, not its row", requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Loading fill", tree: [("page", []), ("middle", []), ("other", [])])
+      let page = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap(app.library.tab(withID:)), "page")
+      let other = try ctx.unwrap(UUID(uuidString: t["other"]).flatMap(app.library.tab(withID:)), "other page")
+      app.actions.goToTab(page)
+      // The selected page's own load done first (its browser is made once it's shown, so right after the pick it can
+      // still be "not loaded"): an engine load or content update that comes after the steps below are written puts the
+      // page's real state back (seen: the pill full, 1.0, as the fixture's load finished 0.5 s after the test's write).
+      _ = try await ctx.readyBrowser(d, w, page.id.uuidString)
+      try await ctx.waitUntil("the page selected and both loaded", timeout: 10) {
+        app.currentWorkspace?.primaryTab === page && page.liveState.loadState == .loaded(nil) && page.liveState.mainContentLoadedAt != nil
+          && !other.liveState.loadState.isLoading
+      }
+      try await embossPointerOffSidebar(ctx, app, w)
+      await ctx.sleep(0.5)
+      let tabs = [page, other]
+      let saved = tabs.map { ($0.liveState.loadState, $0.liveState.mainContentLoadedAt) }
+      ctx.onCleanup {
+        for (tab, s) in zip(tabs, saved) { tab.liveState.loadState = s.0; tab.liveState.mainContentLoadedAt = s.1 }
+        TabRowCounters.rows = nil
+        TabRowCounters.backgrounds = nil
+        TabRowCounters.fills = nil
+        SidebarCellCounters.distinct = nil
+      }
+      // Loading, main content not in yet: the pill shows the progress.
+      for tab in tabs {
+        tab.liveState.mainContentLoadedAt = nil
+        tab.liveState.loadState = .loading(0.05)
+      }
+      await ctx.sleep(0.5)
+      try ctx.require(page.liveState.displayedLoadProgress < 1, "the selected pill shows the load",
+                      "\(page.liveState.displayedLoadProgress): loading \(page.liveState.loadState.isLoading) at \(page.liveState.loadState.progress), "
+                      + "main content in \(page.liveState.mainContentLoadedAt != nil)")
+
+      TabRowCounters.rows = [:]
+      TabRowCounters.backgrounds = [:]
+      TabRowCounters.fills = [:]
+      SidebarCellCounters.distinct = []
+      let layouts0 = SidebarCellCounters.layouts, roots0 = SidebarCellCounters.rootLayouts
+      let steps = 20
+      for i in 1...steps {
+        let p = 0.05 + 0.9 * Double(i) / Double(steps + 1)
+        for tab in tabs { tab.liveState.loadState = .loading(p) }
+        await ctx.sleep(0.05)
+        if i == steps / 2 { ctx.capture(w, "loading-fill-halfway") }
+      }
+      await ctx.sleep(0.3)   // the last spring settles
+      @MainActor func n(_ counts: [UUID: Int]?, _ tab: BrowserTab) -> Int { counts?[tab.id] ?? 0 }
+      let rows = (n(TabRowCounters.rows, page), n(TabRowCounters.rows, other))
+      let pills = (n(TabRowCounters.backgrounds, page), n(TabRowCounters.backgrounds, other))
+      let fills = (n(TabRowCounters.fills, page), n(TabRowCounters.fills, other))
+      let rowViews = SidebarCellCounters.distinct?.count ?? 0
+      let layouts = SidebarCellCounters.layouts - layouts0, roots = SidebarCellCounters.rootLayouts - roots0
+      ctx.log("\(steps) steps: row bodies selected \(rows.0) other \(rows.1); pill closures \(pills.0) / \(pills.1); "
+              + "fills \(fills.0) / \(fills.1); row views laid out \(rowViews) (\(layouts) layouts); root layouts \(roots)")
+      ctx.metric("ui.sidebar.loading_step.row_bodies", Double(rows.0 + rows.1) / Double(steps), unit: "per step")
+      ctx.metric("ui.sidebar.loading_step.pill_closures", Double(pills.0 + pills.1) / Double(steps), unit: "per step")
+      ctx.metric("ui.sidebar.loading_step.root_layouts", Double(roots) / Double(steps), unit: "per step")
+      if !TabRowView.loadingSpringEveryTick {
+        // A step or two of slack for anything else that came by (the window's own updates).
+        ctx.expect(rows.0 <= 2 && rows.1 <= 2, "no row redrew for the steps", "selected \(rows.0), other \(rows.1)")
+        ctx.expect(pills.0 <= 2 && pills.1 <= 2, "no pill closure redrew for the steps", "selected \(pills.0), other \(pills.1)")
+        // The look: the selected fill followed the steps (two steps may fold into one frame).
+        ctx.expect(fills.0 >= steps / 2, "the selected page's fill followed the steps", "\(fills.0) of \(steps)")
+      }
+      // Done: the fill is full.
+      for tab in tabs { tab.liveState.loadState = .loaded(nil) }
+      try await ctx.waitUntil("loaded: the pill is full", timeout: 2) { page.liveState.displayedLoadProgress == 1 }
+      await ctx.sleep(0.3)
+      ctx.capture(w, "loading-fill-done")
     }
   }
 }

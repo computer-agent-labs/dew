@@ -113,6 +113,8 @@ final class AppState {
   @ObservationIgnored private(set) var workspaceRow: WorkspaceRowController!
   /// The player card at the bottom of the sidebar: the page playing that this window isn't showing.
   @ObservationIgnored private(set) var nowPlaying: NowPlayingController!
+  /// A site's suggestion as a toast, when that's the style (c1, for the pick).
+  @ObservationIgnored private(set) var siteSuggestionToaster: SiteSuggestionToaster!
   @ObservationIgnored private var lastActiveTabID: UUID?
   /// Web area focus requested by `setKeyboardFocus` that the engine hasn't delivered yet (see `focusedArea`).
   @ObservationIgnored var pendingKeyboardFocus: (area: FocusArea, until: Date)?
@@ -155,8 +157,9 @@ final class AppState {
   private(set) var displayedPrimaryTab: BrowserTab?
   private(set) var displayedSecondaryTab: BrowserTab?
   @ObservationIgnored private var displayDebounce: Task<Void, Never>?
-  /// `displayDebounce` is a next-turn refresh (`refreshDisplayedTabs(nextTurn:)`).
-  @ObservationIgnored private var nextTurnRefreshPending = false
+  /// `displayDebounce` is a next-turn refresh (`refreshDisplayedTabs(nextTurn:)`). The sidebar's list runs it sooner
+  /// when the shown page closed (`TabListController.showNextIfShownClosed`).
+  @ObservationIgnored private(set) var nextTurnRefreshPending = false
   /// When a next-turn refresh was last asked for: switches closer together than the debounce are a burst (a held j).
   @ObservationIgnored private var lastNextTurnRequest: TimeInterval = 0
   @ObservationIgnored private var focusTask: Task<Void, Never>?
@@ -190,6 +193,7 @@ final class AppState {
     commandHold = CommandHoldMonitor(app: self)
     workspaceRow = WorkspaceRowController(app: self)
     nowPlaying = NowPlayingController(app: self)
+    siteSuggestionToaster = SiteSuggestionToaster(app: self)
     // Observe the app, not a Magic-tinted window: its appearance must not feed back into the system input.
     appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
       Task { @MainActor [weak self] in
@@ -240,6 +244,7 @@ final class AppState {
     // dropped against the closed window's targets). First, while the window still counts as open.
     if sidebar.isDragging { dragController.finish() }
     isClosed = true
+    siteSuggestionToaster?.stop()
     isActiveWindow = false
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
@@ -266,6 +271,9 @@ final class AppState {
     frames.newWorkspaceButton = sidebar.dropFrames.newWorkspaceButton
     frames.newWorkspaceButtonPinned = sidebar.dropFrames.newWorkspaceButtonPinned
     frames.newWorkspaceButtonOwner = sidebar.dropFrames.newWorkspaceButtonOwner
+    // So does Shared with me in the bottom bar (`SidebarBottomWorkspaceButton`), for the same reason; it clears its own
+    // when it goes.
+    frames.bottomBarWorkspaces = sidebar.dropFrames.bottomBarWorkspaces
     sidebar.dropFrames = frames
   }
 
@@ -444,6 +452,33 @@ final class AppState {
     }
   }
 
+  /// `DEW_SIDE_PAGE_DEBOUNCE=1` (read once): the side pane's refreshes wait the 100 ms debounce as before (perf
+  /// comparison).
+  static let sidePaneDebounces = ProcessInfo.processInfo.environment["DEW_SIDE_PAGE_DEBOUNCE"] == "1"
+  /// A side-pane refresh was asked for in drag "hover mode" and none since it ended.
+  @ObservationIgnored private var sideHoverSeen = false
+  /// When the first side-pane refresh after a hover mode was asked for (system uptime).
+  @ObservationIgnored private var sideHoverEndedAt: TimeInterval = -1
+
+  /// The split screen's side page or side view opened or changed (`DisplayedTabsTriggers`): shown on the next main-loop
+  /// turn, with the focus and the engine (the first key typed reaches the side page), not 100 ms later.
+  /// Requests under 0.1 s apart are still debounced (`refreshDisplayedTabs(nextTurn:)`), and drag "hover mode" keeps the
+  /// debounce: the drop target opening and closing during a drag, and the requests of its end (0.1 s), as before.
+  /// Only while the panel is showing: a close keeps the debounce (the page stays in the card as it slides shut, as
+  /// before), and so does a request during the open's 10 ms step (`toggleSplitScreen` setting the side view type first),
+  /// so the `showing` change that follows gets the next turn rather than the burst rule.
+  func refreshSidePane() {
+    let now = ProcessInfo.processInfo.systemUptime
+    if rightPanel.showHover {
+      sideHoverSeen = true
+    } else if sideHoverSeen {
+      sideHoverSeen = false
+      sideHoverEndedAt = now
+    }
+    let nearHover = rightPanel.showHover || now - sideHoverEndedAt < 0.1
+    refreshDisplayedTabs(nextTurn: !Self.sidePaneDebounces && !nearHover && rightPanel.showing)
+  }
+
   /// Tab-change notifications follow the model at once (not the 100 ms display debounce): a key pressed right after
   /// switching (e.g. one opening an extension's popup) must not be undone by a late "active tab changed". The active
   /// window's only: the extensions are about its page.
@@ -474,25 +509,92 @@ final class AppState {
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
 
+  /// `DEW_SWITCH_SYNC_SAME_TURN=1` (read once): a workspace switch hides the pages left behind in its own turn, as
+  /// before (perf comparison). Also on with `DEW_SIDE_PAGE_DEBOUNCE=1`: a switch turned off turns off the later ones of
+  /// its lane.
+  static let switchSyncSameTurn = ProcessInfo.processInfo.environment["DEW_SWITCH_SYNC_SAME_TURN"] == "1" || sidePaneDebounces
+
+  /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
+  /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
+  @ObservationIgnored private var switchFinishPending = false
+
   func syncEngineVisibility() {
     // Held by a swipe chain: an engine sync already on its way (after a commit, a fullscreen change) waits for the
     // release, which syncs again (no page activated, notified or focused meanwhile).
     guard presentationHold == nil else { return }
+    // A workspace switch keeps what's drawn in its turn: the new pages are shown, activated and
+    // coloured, the extensions told, and the focus pass starts, as before; hiding the pages left behind
+    // (`setVisible(false)` on every hidden page) waits for the window's commit. The root's own refresh of the same switch
+    // (`DisplayedTabsTriggers`) comes before that commit: it only shows too.
+    let showOnly = !Self.switchSyncSameTurn && !requiresSignIn && onboarding == nil && !isClosed
+      && (switchFinishPending || (isActiveWindow && lastWorkspaceID != nil && currentWorkspace?.id != lastWorkspaceID))
     // Every window's pages and the mini-windows' are on screen (`BrowserWindows.syncVisibility`).
-    SwitchCost.measure("engine.syncVisibility") { services.windows.syncVisibility() }
+    SwitchCost.measure("engine.syncVisibility") { services.windows.syncVisibility(hidingOthers: !showOnly) }
     guard !requiresSignIn, onboarding == nil, !isClosed else {
       focusTask?.cancel()
       return
     }
-    SwitchCost.measure("engine.activate") { activateFocusedPage() }
-    if isActiveWindow, currentWorkspace?.id != lastWorkspaceID {
-      let first = lastWorkspaceID == nil
-      lastWorkspaceID = currentWorkspace?.id
-      if !first { SwitchCost.measure("extensions.workspaceDidChange") { extensions?.workspaceDidChange() } }
+    if showOnly {
+      releaseKeysFromPagesLeftBehind()
+      finishSwitchAfterCommit()
     }
+    SwitchCost.measure("engine.activate") { activateFocusedPage() }
+    // In the turn: a key queued behind the switch (one opening an extension's popup) isn't undone by a late notice.
+    noteWorkspaceChange()
     SwitchCost.measure("palette.update") { updatePalette() }
     updateMouseShield()
     focusDisplayedPage()
+  }
+
+  /// The active window shows another workspace: the extensions are told (not for the first one it shows).
+  private func noteWorkspaceChange() {
+    guard isActiveWindow, currentWorkspace?.id != lastWorkspaceID else { return }
+    let first = lastWorkspaceID == nil
+    lastWorkspaceID = currentWorkspace?.id
+    if !first { SwitchCost.measure("extensions.workspaceDidChange") { extensions?.workspaceDidChange() } }
+  }
+
+  /// A switch's show-only turn leaves the page left behind on screen until the commit, and with it the keyboard: a key
+  /// already queued behind the switch would reach it. The window takes the keyboard now, as that page's hide does
+  /// (`DewBrowser -setVisible:`); the new page gets it in the focus pass, 50 ms later, as always.
+  private func releaseKeysFromPagesLeftBehind() {
+    guard let window, let responder = window.firstResponder as? NSView else { return }
+    let shown = Set(windowVisibleTabs.map(\.id))
+    for id in runtime.visibleTabIDs where !shown.contains(id) {
+      guard let page = runtime.browser(forTabID: id)?.view, responder.isDescendant(of: page) else { continue }
+      window.makeFirstResponder(nil)
+      return
+    }
+  }
+
+  /// A switch's turn showed its pages: after the window's commit, with the observer ⌘T's engine sync uses
+  /// (`syncEngineVisibilityAfterCommit`, order 2,000,001 at `beforeWaiting`/`exit`, in the same run-loop pass, before
+  /// the main thread waits for the next event), the pages left behind are hidden. The activation, the extensions'
+  /// notice and the focus pass stay the turn's, and the page left behind lost the keyboard in it
+  /// (`releaseKeysFromPagesLeftBehind`). The sidebar's hover reconcile of the switch (`TabListController`'s rebuild,
+  /// queued with `DispatchQueue.main.async`) runs in a later pass, still after it.
+  private func finishSwitchAfterCommit() {
+    guard !switchFinishPending else { return }
+    switchFinishPending = true
+    SwitchCost.count("switch.hideAfterCommit")
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_001) { [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self, self.switchFinishPending else { return }
+        self.switchFinishPending = false
+        // Closed meanwhile: its pages are no one's (`windowVisibleTabs` is empty), hidden by the full sync.
+        guard !self.isClosed else {
+          self.services.windows.syncVisibility()
+          return
+        }
+        // Held by a swipe chain since: the release syncs in full, as it does today.
+        guard self.presentationHold == nil else { return }
+        SwitchCost.measure("engine.syncVisibility.afterCommit") { self.services.windows.syncVisibility() }
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    // Added inside a `beforeWaiting` callout, it would miss this pass and wait for the next event: wake the loop.
+    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 
   /// The pages this window has on screen: its panes' (not those popped out or in their fullscreen window), and those
@@ -638,7 +740,7 @@ final class AppState {
       if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints, .pagePreviews,
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
-         .peekLockedPageLinks:
+         .peekLockedPageLinks, .suggestions:
       break
     case .allowCommandLineControl:
       services.commandLine?.update()
@@ -687,8 +789,14 @@ final class AppState {
   }
 
   func reopenClosedPage() {
-    if let title = undoStack.undoLast(where: { BrowserActions.closedPageTitles.contains($0.title) }) {
+    // A step whose page is back already (picked from Recent Pages) undoes nothing: it's passed over, and the closed
+    // page before it comes back.
+    // (Only such a step: one that brought something back, or refused to, an incognito workspace in between, ends it.)
+    while true {
+      let passedOver = actions.closeUndosPassedOver, run = actions.closeUndosRun
+      guard let title = undoStack.undoLast(where: { BrowserActions.closedPageTitles.contains($0.title) }) else { return }
       for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
+      if actions.closeUndosPassedOver == passedOver || actions.closeUndosRun != run { return }
     }
   }
 
@@ -763,6 +871,9 @@ struct SidebarDropFrames {
   var workspaces: [UUID: CGRect] = [:]
   /// Tiles in the scrolling column (the others are pinned below it).
   var scrollingWorkspaceIDs: Set<UUID> = []
+  /// The special workspaces' buttons in the sidebar's bottom bar with the workspace row on (Shared with me,
+  /// `SidebarBottomWorkspaceButton`): their own, as the row resets `workspaces` whenever its tiles move or it closes.
+  var bottomBarWorkspaces: [UUID: CGRect] = [:]
   /// Visible part of the scrolling workspace column.
   var workspaceListViewport: CGRect?
   var newWorkspaceButton: CGRect?
@@ -776,7 +887,7 @@ struct SidebarDropFrames {
 
   /// The part of a tile that is on screen (nil when scrolled out of the column).
   func visibleWorkspaceFrame(_ id: UUID) -> CGRect? {
-    guard let frame = workspaces[id] else { return nil }
+    guard let frame = workspaces[id] else { return bottomBarWorkspaces[id] }
     guard scrollingWorkspaceIDs.contains(id), let viewport = workspaceListViewport else { return frame }
     let visible = frame.intersection(viewport)
     return visible.isNull || visible.isEmpty ? nil : visible
@@ -797,6 +908,7 @@ struct SidebarDropFrames {
     for id in workspaces.keys {
       if let f = visibleWorkspaceFrame(id), f.contains(point), let full = workspaces[id] { return (id, full) }
     }
+    for (id, frame) in bottomBarWorkspaces where workspaces[id] == nil && frame.contains(point) { return (id, frame) }
     return nil
   }
 }

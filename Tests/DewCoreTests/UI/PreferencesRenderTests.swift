@@ -139,6 +139,71 @@ final class PreferencesRenderTests: XCTestCase {
     env.backend = DewBackend(config: config, tokenStore: MemoryDewTokenStore(token: profile == nil ? nil : "dew_t"), defaults: defaults)
   }
 
+  // MARK: Pages & Links › link rules
+
+  /// Three "always open in" rules, the last one's workspace archived (paused).
+  private func addLinkRules() {
+    let work = context.workspaces[0], personal = context.workspaces[1]
+    let old = WorkspaceSummary(title: "Old projects", icon: "📦", lastAccessed: Date())
+    context.archivedWorkspaces = [old]
+    context.linkRules = [
+      LinkRule(match: .contains, text: "github.com", workspaceID: work.id),
+      LinkRule(match: .contains, text: "meet.google.com", workspaceID: personal.id),
+      LinkRule(match: .exactly, text: "linear.app/acme", workspaceID: old.id),
+    ]
+  }
+
+  /// Pages & Links' whole column (no scroll view), 744 pt wide as in the sheet.
+  private func pagesAndLinksFull() -> some View {
+    PagesAndLinksPreferencesView(env: env, sites: sites) { _ in }
+      .environment(\.settingsPageFullLength, true)
+      .frame(width: 744)
+  }
+
+  /// Renders for review: the tab as it opens, and its whole column, with rules and without.
+  func testPagesAndLinksRules() throws {
+    let dark = Palette(setting: .dark)
+    addLinkRules()
+    _ = try render(modal(.pagesAndLinks), name: "links-closed")
+    _ = try render(modal(.pagesAndLinks), name: "links-closed-dark", palette: dark, dark: true)
+    _ = try render(pagesAndLinksFull(), name: "links-full")
+    _ = try render(pagesAndLinksFull(), name: "links-full-dark", palette: dark, dark: true)
+    context.linkRules = []
+    _ = try render(pagesAndLinksFull(), name: "links-full-empty-dark", palette: dark, dark: true)
+  }
+
+  /// Variant B (a sheet over Settings): Settings › Pages & Links with Waypoints' sheet over it.
+  func testPagesAndLinksRulesOpen() throws {
+    let dark = Palette(setting: .dark)
+    addLinkRules()
+    func withSheet() -> some View {
+      PreferencesModalView(PreferencesModalView(env: env, selected: .pagesAndLinks, sites: sites, passwords: { AnyView(Color.clear) },
+                                                profiles: { AnyView(Color.clear) }),
+                           sheet: PagesAndLinksPreferencesView.waypointsSheet(env: env, editor: nil))
+    }
+    let closed = try render(modal(.pagesAndLinks), name: "links-closed-for-size")
+    let open = try render(withSheet(), name: "links-open")
+    XCTAssertEqual(open.size, closed.size, "the sheet never resizes Settings")
+    _ = try render(withSheet(), name: "links-open-dark", palette: dark, dark: true)
+    context.linkRules.append(LinkRule(match: .contains, text: "docs.google.com/document/d/1x9Fq-quarterly-planning-2027", workspaceID: context.workspaces[0].id))
+    for i in 0..<5 { context.linkRules.append(LinkRule(text: "site\(i).example.com", workspaceID: context.workspaces[1].id)) }
+    _ = try render(withSheet(), name: "links-open-long-dark", palette: dark, dark: true)
+    // Dew isn't the default browser: the rules greyed, and a line at the sheet's top says why (2026-11-17).
+    let notDefault = try render(PreferencesModalView(PreferencesModalView(env: env, selected: .pagesAndLinks, sites: sites,
+                                                                          passwords: { AnyView(Color.clear) }, profiles: { AnyView(Color.clear) }),
+                                                     sheet: PagesAndLinksPreferencesView.waypointsSheet(env: env, editor: nil, routes: false)),
+                                name: "links-open-not-default", palette: dark, dark: true)
+    XCTAssertEqual(notDefault.size, closed.size, "the line doesn't resize the sheet")
+    // 100 rules (2026-11-17): the sheet keeps its size; the rules scroll, the add row stays under them.
+    let many = context.linkRules
+    for i in 0..<92 { context.linkRules.append(LinkRule(text: "page\(i).example.com", workspaceID: context.workspaces[i % 2].id)) }
+    let hundred = try render(withSheet(), name: "links-open-100-dark", palette: dark, dark: true)
+    XCTAssertEqual(hundred.size, closed.size, "100 rules don't resize the sheet or Settings")
+    context.linkRules = many
+    context.linkRules = []
+    _ = try render(withSheet(), name: "links-open-empty-dark", palette: dark, dark: true)
+  }
+
   // MARK: Rendering
 
   /// The longest horizontal run of pixels close to `color` in any row.
@@ -227,6 +292,14 @@ final class PreferencesRenderTests: XCTestCase {
     host.layoutSubtreeIfNeeded()
     let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds), name)
     host.cacheDisplay(in: host.bounds, to: rep)
+    // Attached to the result bundle when asked (`TEST_RUNNER_DEW_PREFS_ATTACH=1`), for runs on a Mac whose files
+    // can't be reached otherwise.
+    if ProcessInfo.processInfo.environment["DEW_PREFS_ATTACH"] != nil, let png = rep.representation(using: .png, properties: [:]) {
+      let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+      attachment.name = name
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
     if let dir = Self.renderDirectory {
       let url = dir.appendingPathComponent("\(name).png")
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

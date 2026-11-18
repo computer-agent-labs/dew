@@ -30,19 +30,32 @@ extension UISuites {
       /// beside it (above the split-screen handle, which sits in that gutter at mid-height), and the left margin beside the
       /// workspace tiles (the sidebar's column, or the frame without it). The bottom and right ones are the margin's outer
       /// 2 pt, 5 to 7 pt from the card, where its levitation shadow has all but faded (at most 2.5 % / 0.6 % black).
+      @MainActor func stripRects() -> [(String, NSRect)] {
+        let width = w.frame.width, height = w.frame.height
+        return [("bottom margin", NSRect(x: width * 0.4, y: 1, width: width * 0.55, height: 2)),
+                ("right margin", NSRect(x: width - 3, y: height * 0.6, width: 2, height: height * 0.3)),
+                ("left margin", NSRect(x: 2, y: height * 0.3, width: 4, height: height * 0.4))]
+      }
       @MainActor func strips(_ name: String) throws -> [(String, E2ERegion)] {
         let image = try ctx.unwrap(ctx.capture(w, "liquid-glass-\(name)"), "\(name): window capture")
         let width = w.frame.width, height = w.frame.height, scale = CGFloat(image.width) / width
-        let rects = [("bottom margin", NSRect(x: width * 0.4, y: 1, width: width * 0.55, height: 2)),
-                     ("right margin", NSRect(x: width - 3, y: height * 0.6, width: 2, height: height * 0.3)),
-                     ("left margin", NSRect(x: 2, y: height * 0.3, width: 4, height: height * 0.4))]
-        return try rects.map { label, rect in
+        return try stripRects().map { label, rect in
           (label, try ctx.unwrap(E2ERegion(image, rect, windowHeight: height, scale: scale), "\(name): \(label) region"))
         }
       }
 
       await ctx.sleep(0.8)
       ctx.expect(app.palette.glassFrame, "the frame is glass on macOS 26, with no setting")
+      // Max glass's desktop-picture glass (F, `--dew-glass-backdrop=wallpaper`, its default) never shows what's
+      // behind the window: its frame glass is clear over the desktop picture, blurred and coloured once, in a layer under
+      // everything in the window (`MaxGlassWallpaperView`). An in-window stand-in would sit on that picture and show sharp
+      // through the clear glass, so F's arm takes the stand-in away and checks what F promises instead: the frame shows the
+      // glazed desktop picture laid under it (`desktopPicture` below). Apple's glass and live glass keep the stand-in check.
+      let desktopPicture = UISuites.desktopPictureLayer(in: w)
+      if desktopPicture != nil {
+        app.showsStandInDesktop = false
+        await ctx.sleep(0.8)
+      }
       let glass = try strips("glass")
 
       app.forcesSolidFrame = true
@@ -58,16 +71,24 @@ extension UISuites {
         let changed = on.fractionDiffering(from: off, by: 6)
         ctx.log("\(label): glass \(on.dominant) (\(String(format: "%.0f", onVaries * 100))% off it), solid \(off.dominant), expected \(expected); \(String(format: "%.0f", changed * 100))% changed")
         // The stand-in desktop's vertical stripes show through the glass, blurred, across the bottom margin.
-        if label == "bottom margin" {
+        if label == "bottom margin", desktopPicture == nil {
           ctx.expect(onVaries > 0.2, "\(label): on glass, the stripes behind the window show through", String(format: "%.1f%% off the dominant colour", onVaries * 100))
         }
-        ctx.expect(changed > 0.5, "\(label): the glass frame isn't the solid frame", String(format: "%.1f%% of pixels changed", changed * 100))
+        // F: checked against the desktop picture under the strip (`expectDesktopPictureFrame`): a picture of about the frame's
+        // colour there would leave the glass frame looking solid, rightly.
+        if desktopPicture == nil {
+          ctx.expect(changed > 0.5, "\(label): the glass frame isn't the solid frame", String(format: "%.1f%% of pixels changed", changed * 100))
+        }
         ctx.expect(offVaries < 0.02, "\(label): solid, the frame is one flat colour", String(format: "%.1f%% off", offVaries * 100))
         // The inactive-window dim (a background-mode run) darkens the whole window a little; under the card, the
         // levitation shadow is still about 2 % there (up to 6 levels).
         let shadow = label == "bottom margin" ? 6 : 0
         ctx.expect(off.dominant.close(to: expected, tolerance: (app.isKeyWindow ? 10 : 32) + shadow), "\(label): solid, the frame is the frame colour",
                    "frame \(off.dominant), palette \(expected)")
+      }
+      if let desktopPicture {
+        try UISuites.expectDesktopPictureFrame(ctx, w, desktopPicture, strips: stripRects(), glass: glass, solid: solid)
+        return
       }
       // The stand-in is blue on the left and warm on the right: the glass follows it, the solid frame doesn't.
       let left = glass[2].1.dominant, right = glass[1].1.dominant
@@ -210,6 +231,97 @@ extension UISuites {
     }
   }
 }
+
+#if DEW_MAX_GLASS
+extension UISuites {
+  /// The desktop picture laid under `window` by max glass's wallpaper glass (F), when the window shows it now
+  /// (`MaxGlassWallpaperView.shown`: `backdrop=wallpaper`, the same words as its proof line); nil for Apple's glass, live
+  /// glass (asked for, or F's fallback) and the plain frame.
+  @MainActor static func desktopPictureLayer(in window: NSWindow) -> (view: MaxGlassWallpaperView, layer: CALayer)? {
+    guard MaxGlass.mode == .own, MaxGlassBackdrop.shared.backdrop == .wallpaper,
+          MaxGlassWallpaperView.shown[window.windowNumber]?.shows == "wallpaper",
+          let root = window.contentView?.superview ?? window.contentView else { return nil }
+    func find(_ view: NSView) -> MaxGlassWallpaperView? {
+      if let found = view as? MaxGlassWallpaperView { return found }
+      for sub in view.subviews { if let found = find(sub) { return found } }
+      return nil
+    }
+    // Its one sublayer is the picture, fixed to the screen (`MaxGlassWallpaperView.place`).
+    guard let view = find(root), let layer = view.layer?.sublayers?.first else { return nil }
+    return (view, layer)
+  }
+
+  /// F's promise for the frame: it shows the glazed desktop picture laid under it, not what's behind the window. Checked
+  /// in-process, with no capture of the screen: the window's own proof line says `backdrop=wallpaper` (and the proof file
+  /// has it when the run keeps one), the window is opaque, and each frame strip of the window capture moves away from the
+  /// solid frame colour towards the laid picture's colour under that strip (glass − solid ≈ k × (picture − solid), k the
+  /// share of the picture the theme's fill lets through). With the left and right margins over different colours of the
+  /// picture, the glass shows them different too.
+  @MainActor static func expectDesktopPictureFrame(_ ctx: E2EContext, _ w: NSWindow, _ desktop: (view: MaxGlassWallpaperView, layer: CALayer),
+                                                  strips: [(String, NSRect)], glass: [(String, E2ERegion)], solid: [(String, E2ERegion)]) throws {
+    let shown = try ctx.unwrap(MaxGlassWallpaperView.shown[w.windowNumber], "F: what the window shows")
+    ctx.log("F: window \(w.windowNumber) backdrop=\(shown.shows) (\(shown.brief))")
+    ctx.expect(shown.shows == "wallpaper", "F: the frame shows the desktop picture (backdrop=wallpaper)", shown.shows)
+    if let proof = MaxGlass.proofFile {
+      let text = (try? String(contentsOfFile: proof, encoding: .utf8)) ?? ""
+      ctx.expect(text.contains("window \(w.windowNumber) backdrop=wallpaper"), "F: the proof file has the window's backdrop=wallpaper line",
+                 text.isEmpty ? "no proof file" : "\(text.split(separator: "\n").count) lines, none for window \(w.windowNumber)")
+    }
+    ctx.expect(w.isOpaque, "F: the window is opaque over its desktop picture (nothing behind it shows)")
+    let image = try ctx.unwrap(desktop.layer.contents.map { $0 as! CGImage }, "F: the desktop picture is laid under the window")
+    // The strips in the picture's own space: the layer is the screen, placed relative to the wallpaper view.
+    let origin = desktop.view.convert(desktop.view.bounds, to: nil).origin, frame = desktop.layer.frame
+    ctx.expect(abs(frame.width - (w.screen?.frame.width ?? 0)) < 1, "F: the picture is the screen's size, fixed to the screen", "\(frame)")
+    let scale = CGFloat(image.width) / max(frame.width, 1)
+    var picture: [[Double]] = []
+    for (label, rect) in strips {
+      let inPicture = rect.offsetBy(dx: -origin.x - frame.minX, dy: -origin.y - frame.minY)
+      picture.append(try ctx.unwrap(E2ERegion(image, inPicture, windowHeight: frame.height, scale: scale), "F: \(label) of the picture").meanRGB)
+    }
+    // Least squares over every strip and channel: glass − solid ≈ k × (picture − solid).
+    var gp = 0.0, pp = 0.0, gg = 0.0, n = 0.0
+    for (i, (label, on)) in glass.enumerated() {
+      let g = on.meanRGB, f = solid[i].1.meanRGB, p = picture[i]
+      ctx.log(String(format: "F: %@: glass %.0f/%.0f/%.0f, solid %.0f/%.0f/%.0f, picture under it %.0f/%.0f/%.0f",
+                     label, g[0], g[1], g[2], f[0], f[1], f[2], p[0], p[1], p[2]))
+      for c in 0..<3 { let dg = g[c] - f[c], dp = p[c] - f[c]; gp += dg * dp; pp += dp * dp; gg += dg * dg; n += 1 }
+    }
+    let contrast = (pp / n).squareRoot()
+    guard contrast >= 12 else {
+      // The picture is the frame's colour there: glass and solid look alike, rightly; nothing to tell them by.
+      ctx.log(String(format: "F: the desktop picture is within %.0f levels of the frame colour under the strips: not compared", contrast))
+      return
+    }
+    let k = gp / pp, cosine = gp / max((gg * pp).squareRoot(), 1e-9)
+    var residual = 0.0
+    for (i, (_, on)) in glass.enumerated() {
+      let g = on.meanRGB, f = solid[i].1.meanRGB, p = picture[i]
+      for c in 0..<3 { let r = (g[c] - f[c]) - k * (p[c] - f[c]); residual += r * r }
+    }
+    residual = (residual / n).squareRoot()
+    let fit = String(format: "k %.2f, cos %.2f, residual %.1f levels, picture %.0f levels off the frame colour", k, cosine, residual, contrast)
+    ctx.log("F: \(fit)")
+    ctx.expect(cosine > 0.8 && k > 0.15 && k < 1.1, "F: the glass frame takes its colour from the desktop picture laid under it", fit)
+    // Different parts of the picture under the left and right margins: the glass shows them different too.
+    let leftPicture = picture[2], rightPicture = picture[1]
+    let apart = zip(leftPicture, rightPicture).map { abs($0 - $1) }.max() ?? 0
+    if apart >= 24 {
+      let left = glass[2].1.dominant, right = glass[1].1.dominant
+      ctx.expect(!left.close(to: right, tolerance: 4), "F: on glass, the left and right margins show different parts of the desktop picture",
+                 "left \(left), right \(right), picture \(Int(apart)) levels apart")
+    } else {
+      ctx.log("F: the desktop picture is \(Int(apart)) levels apart under the left and right margins: not compared")
+    }
+  }
+}
+#else
+extension UISuites {
+  /// No desktop-picture glass outside the max glass twin: the stand-in check always runs.
+  @MainActor static func desktopPictureLayer(in window: NSWindow) -> Never? { nil }
+  @MainActor static func expectDesktopPictureFrame(_ ctx: E2EContext, _ w: NSWindow, _ desktop: Never, strips: [(String, NSRect)],
+                                                  glass: [(String, E2ERegion)], solid: [(String, E2ERegion)]) throws {}
+}
+#endif
 
 extension E2ERegion {
   /// Mean red, green and blue (0–255).

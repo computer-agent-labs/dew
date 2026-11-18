@@ -76,6 +76,7 @@ struct WorkspaceRowTitleView: View {
     .frame(height: Metrics.tabPillHeight)
     // One hover for the whole title (two hovers, name and icon, didn't look polished).
     .background(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).fill(titleFill))
+    // Pointer action: none — the hover look
     .onHover { titleHovered = $0 }
     // A row, as the column's title is: its pinned extensions' tooltips go out past the whole title.
     .dewToolTipLane()
@@ -143,6 +144,7 @@ struct WorkspaceRowTitleView: View {
     }
     .buttonStyle(.dewPlain)
     .dewPointerStyle(.link)
+    // Pointer action: workspace-menu
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: WorkspaceRowSpace.space) }) { switcherFrame = $0; report() }
     .layoutPriority(1)
@@ -195,6 +197,7 @@ struct WorkspaceRowTitleView: View {
     .padding(.vertical, Metrics.tabPadding)
     // It toggles the settings: a click on it that cancels a new workspace goes through.
     .background(NewWorkspaceClickCancel.SettingsToggleArea())
+    // Pointer action: none — the hover look
     .onHover { settingsHovered = $0 }
     // Gone from under the pointer (the settings closed with the title unhovered): no exit comes.
     .onDisappear { settingsHovered = false }
@@ -267,6 +270,10 @@ private final class WorkspaceTitleBubbleView: NSView {
     let circle = Group {
       if let glassOpacity {
         FrameGlass(fill: fill, shape: Circle(), fillOpacity: glassOpacity)
+          #if DEW_MAX_GLASS
+          .environment(\.maxGlassOverDesktop, true)   // on the frame: clear over wallpaper glass (MaxGlassWallpaper)
+          .maxGlassContactRim(Circle())
+          #endif
       } else {
         Circle().fill(fill)
       }

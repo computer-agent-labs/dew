@@ -133,6 +133,9 @@ public protocol CommandContext: AnyObject {
   /// Q: Quick (the one inbox) with a New Page that remembers where Q was pressed (`BrowserActions.openQuick`); the
   /// caller opens the command bar. The New Page's id.
   @discardableResult func openQuick() -> UUID?
+  /// The window shows Quick and it's empty: Quick closes back where the window came from, as with its last page
+  /// (`BrowserActions.leaveEmptiedQuick`).
+  func leaveEmptyQuick()
   /// New incognito workspace (private, closing when emptied) with a random name/icon no workspace has, switched to.
   @discardableResult func createPrivateWorkspace() -> UUID?
   func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute)
@@ -212,6 +215,9 @@ public protocol CommandContext: AnyObject {
   /// The page marked as done last comes back (its step of the undo stack, wherever it is, with its batch); what was
   /// done since stays done. Nothing when no closed page is left to undo.
   func reopenClosedPage()
+  /// A closed page picked from Recent Pages comes back where it was and is shown (`BrowserActions.restoreClosedPage`).
+  /// False when it can't: the caller opens its address instead, as before.
+  func reopenClosedTab(_ tabID: UUID) -> Bool
   func showToast(_ toast: ToastRequest)
   /// `showToast` once the current event is handled: for a toast that comes with a shell motion (focus mode), so its
   /// post doesn't lay out the window a second time inside the motion's first frame (shell-perf).
@@ -259,6 +265,10 @@ public protocol CommandContext: AnyObject {
   /// Takes these off Shelves (`BrowserLibrary.removeShelfItems`), with an Undo toast (`toastTitle`, `subtitle`) that puts
   /// them back; ⌘Z too.
   func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?)
+  /// The shelf picker's pick (`BrowserLibrary.movePages`): the pages to `folderID` and only there. When that took copies
+  /// off other places, a "Moved to <placeName>" toast with Undo (which also takes `folderID` away when the pick made it,
+  /// `madeShelf`, and it's left empty).
+  func moveOnShelves(_ pages: [ShelfPickerRequest.Page], to folderID: String, placeName: String, madeShelf: Bool)
   /// Shelves' Open: the shelf's pages as a folder in the current workspace (`BrowserActions.openShelf`). False when
   /// there's nothing to open.
   @discardableResult func openShelf(_ shelfID: String) -> Bool
@@ -407,6 +417,9 @@ public extension CommandContext {
   var tweakLibrary: BrowserLibrary? { nil }
   var shelfLibrary: BrowserLibrary? { nil }
   func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?) { shelfLibrary?.removeShelfItems(ids) }
+  func moveOnShelves(_ pages: [ShelfPickerRequest.Page], to folderID: String, placeName: String, madeShelf: Bool) {
+    shelfLibrary?.movePages(pages.map { ($0.url, $0.title) }, to: folderID, madeShelf: madeShelf)
+  }
   @discardableResult func openShelf(_ shelfID: String) -> Bool { false }
   func startHidePick(_ tabID: UUID) {}
   func runAICommand(_ prompt: String, tabID: UUID?) {}

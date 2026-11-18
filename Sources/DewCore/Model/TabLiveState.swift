@@ -108,6 +108,8 @@ public final class TabLiveState {
   /// A link from another app shown in a mini-window, until its first page finishes loading: a redirect
   /// to another host in that time re-applies the final host's "open in" rule.
   public var openingFromExternalLink = false
+  /// It opened as a link from another app, and stays so (suggestions count where the person moves such pages, c2).
+  public var cameFromOtherApp = false
   /// The URL changed while `openingFromExternalLink`; acted on at the load's next progress.
   public var externalLinkRedirected = false
   /// The address a click on the page in a mini-window went to: once the page gets there, that address's rule can move the
@@ -137,6 +139,8 @@ public final class TabLiveState {
   @ObservationIgnored public var quickSource: QuickSource?
   public weak var appletBeforeNewPage: BrowserTab?
   public var focusBeforeNewPage: FocusedPane?
+  /// A Side New Page: what the window's right panel showed when it took it (Dew Agent, Downloads, hidden…).
+  public var panelBeforeNewPage: RightPanelShown?
   /// The page closed itself after opening another app and Undo brought it back: it stays this time (it opens the app
   /// again as it reloads), `LeftoverPages`.
   public var keptAfterAppHandoff = false
