@@ -2,7 +2,6 @@ import AppKit
 import Carbon.HIToolbox
 import DewCore
 import Observation
-import SwiftUI
 
 /// ⌥⌘N from any other app: Lazy Search alone, floating over that app
 /// (`QuickSearchPanel`). A system hot key, registered only while Dew isn't the active app: inside Dew
@@ -160,8 +159,6 @@ final class QuickSearchPanel {
   static let cornerInset: CGFloat = 12
   /// The bar's field row: the least it is.
   static let fieldHeight: CGFloat = 60
-  /// Room for the bar's shadow on its left and below it (above and right, it's at the screen's corner).
-  static var shadowRoom: CGFloat { GlassPanelShadow<Rectangle>.reach }
 
   private var panel: QuickSearchNSPanel?
   private var hosting: NSView?
@@ -196,23 +193,17 @@ final class QuickSearchPanel {
     let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
     shownOn = screen
     let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-    let root = QuickSearchPanelView(system: system, maxHeight: visible.height - 2 * Self.cornerInset,
-                                    resized: { [weak self] size in
-                                      // Also before the panel shows: the bar's first size can come in its first layout.
-                                      guard let self, self.session == current else { return }
-                                      self.barSize = size
-                                      self.fit(size, in: visible)
-                                    },
-                                    closed: { [weak self] in
-                                      guard let self, self.session == current else { return }
-                                      self.hide()
-                                    })
-      .environment(app)
-      .environment(app.palette)
-      .modifier(QuickSearchColorScheme(palette: app.palette))
-      .sidebarAnimationPolicy(app)
-    let hosting = NSHostingView(rootView: root)
-    hosting.sizingOptions = []
+    let hosting = makePanelView(system: system, app: app, maxHeight: visible.height - 2 * Self.cornerInset,
+                                resized: { [weak self] size in
+                                  // Also before the panel shows: the bar's first size can come in its first layout.
+                                  guard let self, self.session == current else { return }
+                                  self.barSize = size
+                                  self.fit(size, in: visible)
+                                },
+                                closed: { [weak self] in
+                                  guard let self, self.session == current else { return }
+                                  self.hide()
+                                })
     self.hosting = hosting
     panel.contentView = hosting
     // Laid out before it shows, the bar reports its size (`resized`): the panel opens at it, at the corner. Not reported
@@ -302,56 +293,3 @@ final class QuickSearchNSPanel: NSPanel {
   }
 }
 
-/// The panel's appearance, read in a body so it follows the palette while the bar stays open (a page's colours arriving,
-/// the Mac's appearance flipping): read once in `show`, it stayed what it was then while the bar's glass took the new
-/// frame colour.
-private struct QuickSearchColorScheme: ViewModifier {
-  let palette: Palette
-
-  func body(content: Content) -> some View {
-    content.preferredColorScheme(palette.resolvedColorScheme)
-  }
-}
-
-/// The bar alone, filling the panel; the panel closes once the bar goes (Esc, a pick). Laid out at its own height
-/// whatever the panel's (so the size it reports doesn't follow the panel's), which the panel then takes.
-private struct QuickSearchPanelView: View {
-  let system: CommandSystem
-  /// The screen's room: on a short screen the bar is cut at the bottom rather than taller than the screen.
-  let maxHeight: CGFloat
-  let resized: @MainActor (CGSize) -> Void
-  let closed: @MainActor () -> Void
-
-  var body: some View {
-    let modals = system.env.modals
-    ZStack(alignment: .topTrailing) {
-      if let modal = modals.modal, modal.isQuickSearch {
-        let dimensions = ModalLayout.dimensions(for: modal)
-        CommandModalContent(system: system, modal: modal, modalID: modals.modalID,
-                            windowSize: CGSize(width: QuickSearchPanel.barWidth, height: maxHeight))
-          .id(modals.modalID)
-          .frame(width: dimensions.width.map { min($0, QuickSearchPanel.barWidth) }, height: dimensions.height)
-          .fixedSize(horizontal: false, vertical: true)
-          // Its size from its first layout on (`onGeometryChange` reported none for the glass bar).
-          .background {
-            GeometryReader { proxy in
-              Color.clear
-                .onAppear { resized(proxy.size) }
-                .onChange(of: proxy.size) { _, size in resized(size) }
-            }
-          }
-          .compositingGroup()
-          .glassPanelShadow()
-          .padding(.top, QuickSearchPanel.cornerInset)
-          .padding(.trailing, QuickSearchPanel.cornerInset)
-          .padding(.leading, QuickSearchPanel.shadowRoom)
-          .padding(.bottom, QuickSearchPanel.shadowRoom)
-      }
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-    .environment(\.commandEnvironment, system.env)
-    .environment(\.commandImageCache, system.imageCache)
-    .ignoresSafeArea()
-    .onChange(of: modals.modal?.isQuickSearch == true) { _, shown in if !shown { Task { @MainActor in closed() } } }
-  }
-}

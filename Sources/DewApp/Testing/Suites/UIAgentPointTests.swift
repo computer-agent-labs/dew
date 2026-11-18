@@ -174,7 +174,7 @@ extension UISuites {
       // On the box's top-left bracket, along its top arm (past the corner's curve, short of the arm's end).
       let drawn = AgentPointingLayout.box(topNow).insetBy(dx: 1.25, dy: 1.25)
       let curve = min(8, (drawn.height + 2.5) / 2, drawn.width / 4, drawn.height / 4)
-      let along = (curve + AgentCornerBrackets.arm(side: drawn.width, radius: curve)) / 2
+      let along = (curve + AgentBrackets.arm(side: drawn.width, radius: curve)) / 2
       let line = CGPoint(x: (drawn.minX + along) * scale, y: drawn.minY * scale)
       let corner = CGPoint(x: Double(plainImage.width) - 20, y: 20)
       ctx.expect(Self.pixel(plainImage, at: line) != Self.pixel(withImage, at: line), "the box is drawn in with --cursor",

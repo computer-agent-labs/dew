@@ -201,43 +201,6 @@ struct AgentEdgeLabels: View {
   }
 }
 
-enum AgentEdgeLabel {
-  /// The dense label's height: half of it over the frame's margin above the card (less where the margin is narrower).
-  static let height: CGFloat = 18
-  /// The least frame above the card for the label to sit on its edge.
-  static let leastMargin: CGFloat = 4
-
-  /// The label's top (window y): centred on the card's top edge, or as high as the window lets it, still across the edge.
-  static func top(of card: CGRect) -> CGFloat { max(1, card.minY - height / 2) }
-  /// The dot and Stop alone.
-  static let compactWidth: CGFloat = 62
-  /// Paused: the sign, Resume agent and Stop.
-  static let pausedCompactWidth: CGFloat = 150
-  /// E2E diagnostics: what `room` was last given, per page.
-  @MainActor static var lastCheck: [UUID: String] = [:]
-
-  /// The part of the card's top edge (window x) the label may use, or nil: no title row (`band` 0) or no frame above the
-  /// card. The title row's empty part when it has room for the dot and Stop, else the edge's left end.
-  @MainActor static func room(for tabID: UUID, card: CGRect, band: CGFloat) -> ClosedRange<CGFloat>? {
-    if UIAnchors.underE2E { lastCheck[tabID] = "card \(card) band \(band) gap \(String(describing: AgentPresence.shared.titleGaps[tabID]))" }
-    guard band > 0, card.minY >= leastMargin else { return nil }
-    let least = AgentPresence.shared.pauses[tabID] == nil ? compactWidth : pausedCompactWidth
-    if let gap = AgentPresence.shared.titleGaps[tabID] {
-      let lower = max(gap.lowerBound, card.minX + 8) + 4
-      let upper = min(gap.upperBound, card.maxX) - 10
-      if upper - lower >= least { return lower...upper }
-    }
-    // Up to where the title starts, clear of it.
-    let lower = card.minX + 12
-    let upper = min(card.maxX - 12, (AgentPresence.shared.titleGaps[tabID]?.upperBound).map { $0 - 6 } ?? lower + leftEndWidth)
-    guard upper - lower >= compactWidth else { return nil }
-    return lower...upper
-  }
-
-  /// How much of the edge's left end the label may take when the title row has no room and its title isn't measured.
-  static let leftEndWidth: CGFloat = 220
-}
-
 /// "● fix login · Claude Code | Stop": on the card's edge (`dense`, `AgentEdgeLabels`), or at the page's top left.
 /// Without `showsName`, the dot and Stop. While the person has the page (paused): a pause sign for the dot, and
 /// "Paused" and Resume agent after Stop, so Stop stays where it was (without `showsPaused`, Resume agent alone after it).
@@ -503,27 +466,6 @@ private struct KeepsAgentDrawingClear: ViewModifier {
         presence.keepClear[tabID]?[name] = nil
         presence.keepClearOwners[tabID]?[name] = nil
       }
-  }
-}
-
-/// Where a question's banner goes when it marks a place on the page (`ask-human --point`; pick, 2026-11-09): off
-/// a corner of the box like an arrow's note (`AgentPointingLayout.note`, `far`), `width` wide, so the question and the
-/// place are one look apart, the arrow between (`AgentPointOverlay`). `nil` (the page's top) while it marks nothing, its
-/// size isn't known yet, or the place is out of view.
-@MainActor
-enum AgentQuestionPlace {
-  static let width: CGFloat = 320
-
-  static func frame(_ question: AgentPresence.Question, tab: UUID, banner: CGSize, contentFrame: CGRect) -> CGRect? {
-    guard banner.width > 0, contentFrame.width > 0,
-          let entry = AgentPresence.shared.pointings(on: tab).first(where: { $0.item.fromQuestion && !$0.item.pending }),
-          let rect = entry.item.rect else { return nil }
-    let view = contentFrame.size
-    let box = AgentPointingLayout.box(AgentCursorGeometry.viewRect(rect, facts: entry.item.facts, viewWidth: view.width))
-    guard AgentPointingLayout.offView(box, view: view) == nil else { return nil }
-    let size = CGSize(width: width, height: banner.height)
-    return AgentPointingLayout.note(size: size, box: box, view: view, far: true)
-      .offsetBy(dx: contentFrame.minX, dy: contentFrame.minY)
   }
 }
 

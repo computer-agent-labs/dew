@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 /// The window's corners, so the page cards can be concentric with them (Apple: a nested rounded shape uses the outer
 /// radius minus the inset, and the same curve). macOS 26+ windows have larger, continuous corners (16 pt for the main
@@ -15,12 +14,6 @@ enum WindowCorners {
     }
     if #available(macOS 26, *) { return 16 }
     return 10
-  }
-
-  /// The curve of the window's corners: continuous from macOS 26, circular before.
-  static var style: RoundedCornerStyle {
-    if #available(macOS 26, *) { return .continuous }
-    return .circular
   }
 
   static var layerCurve: CALayerCornerCurve {
