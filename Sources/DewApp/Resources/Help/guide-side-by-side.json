@@ -10,5 +10,6 @@
       "until": "sidePage.filled"
     }
   ],
-  "done": "The Side page button in the top bar shows or hides it."
+  "done": "The Side page button in the top bar shows or hides it.",
+  "doItForMe": "Open a page beside this one"
 }

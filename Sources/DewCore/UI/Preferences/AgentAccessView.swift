@@ -8,7 +8,11 @@ import SwiftUI
 /// Nothing here adds an answer: only the question does, so `dew` can't give itself permission.
 struct AgentAccessView: View {
   let store: AgentGrantStore?
-  let back: () -> Void
+  /// The link back to AI; nil in a sheet over Settings (its ✕ closes it).
+  let back: (() -> Void)?
+  /// The page's intro line (a sheet's subtitle).
+  static let intro = "Dew asks the first time an agent uses a site. Remove an answer to be asked again."
+
   @State private var searchText = ""
   /// The agent the list is narrowed to (`AgentIdentity.key`); nil: all of them.
   @State private var agentKey: String?
@@ -111,10 +115,10 @@ struct AgentAccessView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      SettingsBackLink("AI", id: "preferences.agentAccess.back", action: back)
+      if let back { SettingsBackLink("AI", id: "preferences.agentAccess.back", action: back) }
       page
     }
-    .frame(height: SettingsMetrics.pageHeight, alignment: .top)
+    .frame(height: back == nil ? nil : SettingsMetrics.pageHeight, alignment: .top)
     .onAppear { store?.prune() }
     // The chosen agent with nothing left (removed here or elsewhere): back to all agents for good, not narrowed again
     // by a later answer of its.
@@ -128,9 +132,9 @@ struct AgentAccessView: View {
     let agent = store.flatMap(chosen)
     let rows = store.map(shown) ?? []
     let picked = Self.picked(toRemove, in: store)
-    SettingsListPage(intro: "Dew asks the first time an agent uses a site. Remove an answer to be asked again.", searchPlaceholder: "Search sites",
+    SettingsListPage(intro: Self.intro, searchPlaceholder: "Search sites",
                      searchText: $searchText,
-                     state: rows.isEmpty ? .empty(groups.isEmpty ? "No agent has asked yet" : "No sites match “\(searchText)”") : .rows,
+                     state: rows.isEmpty ? .empty(groups.isEmpty ? "No agent has asked yet. Sites show here after you answer." : "No sites match “\(searchText)”") : .rows,
                      actionTitle: Self.actionTitle(picked: picked.count, agentName: agent?.agentName), actionID: "agentAccess.remove",
                      action: { remove(picked: picked, agent: agent?.agentKey) }) {
       SettingsMenuButton(title: agent?.agentName ?? "All agents", hasChoices: groups.count > 1, isPresented: $showDropDown, id: "agentAccess.agent") {

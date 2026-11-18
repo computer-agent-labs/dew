@@ -58,6 +58,11 @@
       chrome.runtime.sendMessage({type: 'native-request', host: e.data.host}, function (resp) { publish('native', resp || null); });
       return;
     }
+    if (e.data.what === 'busy') {
+      // The service worker kept at work (quit-stress): storage writes and a fetch that never answers, until the quit.
+      chrome.runtime.sendMessage({type: 'busy', ms: e.data.ms}, function (resp) { publish('busy', resp || null); });
+      return;
+    }
     if (e.data.what === 'discard-tab') {
       chrome.runtime.sendMessage({type: 'discard-tab'}, function (resp) { publish('discard', resp || null); });
       return;
