@@ -37,7 +37,9 @@ import DewCore
 /// 0b0d25426, `WorkspaceOverviewCardSlot`). While the strip moves under a still pointer the cards take no hover or click
 /// (`pointerHeld`: the state's own hover guard does that here; the cards' hit test isn't held, as a click gives the
 /// pointer back before it goes on and a scroll's events must keep reaching the view it began on). The other cards in
-/// view come out from under this window's card as it opens (`Fan`, main 8bcebc568).
+/// view slide out from under this window's card once the sheet's first frame is on screen, both ways from a card in the
+/// middle, one way from the strip's first or last (`WorkspaceOverviewFan`, `CardView.applyFan`, main 055a7a78b); each
+/// other card's pages then glide in from the top down the first time it draws them (`CardView.glide`).
 /// Closing hides the modal layer in the closing key's frame (`CommandSystem.hideModalLayerUntilCommitted`, main
 /// bbdf94007); it shows again once the frame without the sheet is committed (`viewDidMoveToWindow`).
 ///
@@ -127,34 +129,28 @@ final class TwinWorkspaceOverview: NSView {
   private var drawingWidth: CGFloat = 0
   /// From the sheet's first frame until it goes (`beginDrawing` … `endDrawing`).
   private var drawing = false
-  /// The opening fan's shapes, behind the strip, while it runs.
-  private var fan: Fan?
-  private var fanObservation: TwinObservation?
 
   init(app: AppState, env: CommandEnvironment) {
     self.app = app
     self.env = env
-    // `WorkspaceOverviewModalView.init`: the fan's slides from the sheet's size (`WorkspaceOverviewLayout.size` in the
-    // modal layer's room), the cards in view at the opening, from under this window's card.
+    // `WorkspaceOverviewModalView.init`: the opening's fan (`WorkspaceOverviewFan`) from the sheet's size
+    // (`WorkspaceOverviewLayout.size` in the modal layer's room): the other cards in view, by card, each starting under
+    // this window's card.
     let modalLayer = app.commandSystem?.modalHostingView as? TwinModalLayer
     sheetSize = modalLayer.map { WorkspaceOverviewLayout.size(in: $0.bounds.size, topBarHeight: $0.topBarHeight) } ?? .zero
-    var slides: [UUID: WorkspaceOverviewFan.Slide] = [:]
+    var slides: [UUID: WorkspaceOverview.FanSlide] = [:]
     if WorkspaceOverviewFan.isOn, sheetSize.width > 0, let current = app.currentWorkspace {
       let workspaces = WorkspaceOverview.workspaces(in: app.library)
       let index = workspaces.firstIndex { $0.id == current.id } ?? 0
       let opening = WorkspaceOverview.stripOpening(count: workspaces.count, current: index, stripWidth: sheetSize.width,
                                                    inset: Self.horizontalInset, cardWidth: WorkspaceOverviewLayout.cardWidth,
                                                    spacing: WorkspaceOverviewLayout.cardSpacing)
-      // The strip's cards start 6 pt down and leave 24 pt under them; its height is the sheet's less its header.
-      let height = sheetSize.height - Self.headerHeight - 6 - 24
-      for (i, slide) in WorkspaceOverviewFan.slides(opening: opening, current: index, inset: Self.horizontalInset,
-                                                     cardWidth: WorkspaceOverviewLayout.cardWidth,
-                                                     spacing: WorkspaceOverviewLayout.cardSpacing, top: 6, height: height) {
-        slides[workspaces[i].id] = slide
+      for slide in WorkspaceOverview.fan(opening: opening, current: index, cardWidth: WorkspaceOverviewLayout.cardWidth,
+                                         spacing: WorkspaceOverviewLayout.cardSpacing) {
+        slides[workspaces[slide.index].id] = slide
       }
     }
-    state = WorkspaceOverviewState(app: app, modals: env.modals, fan: Set(slides.keys))
-    if !slides.isEmpty { fan = Fan(slides: Array(slides.values)) }
+    state = WorkspaceOverviewState(app: app, modals: env.modals, fan: slides)
     glass = TwinPanelGlass(app: app)
     preview = DragPreview(app: app)
     super.init(frame: .zero)
@@ -211,11 +207,6 @@ final class TwinWorkspaceOverview: NSView {
       guard let self, self.drawing else { return }
       self.state.stripScrolled(to: self.strip.contentView.bounds.minX)
     }
-    // The opening's fan: flat shapes behind the cards (`.background` of the strip), until it ends.
-    if let fan {
-      fan.finished = { [weak state] in state?.endFan() }
-      addSubview(fan)
-    }
     addSubview(strip)
     stripScroller = Scroller(strip)
     E2EViewFramesTwin.tag(strip, "workspaceOverview.strip")
@@ -244,32 +235,14 @@ final class TwinWorkspaceOverview: NSView {
     }, changed: { [weak self] _ in self?.followScroll() })
     theme = Theme(app)
     preview.colors = theme.colors
-    fan?.theme = theme
     themeObservation = TwinObservation(value: { [weak app] in Theme(app) }, changed: { [weak self] _ in self?.takeTheme() })
-    // `WorkspaceOverviewFanLayer` reads `fanning` alone: its end takes the shapes away, in the commit the cards show in.
-    if fan != nil {
-      fanObservation = TwinObservation(value: { [weak state] in state?.fanning ?? false }, changed: { [weak self] _ in
-        guard let self, !self.state.fanning else { return }
-        self.endFanShapes()
-      })
-    }
     applySheet()
-  }
-
-  /// The fan's shapes go (it ended, or the sheet did).
-  private func endFanShapes() {
-    fanObservation?.cancel()
-    fanObservation = nil
-    fan?.stop()
-    fan?.removeFromSuperview()
-    fan = nil
   }
 
   /// A new theme or window corners: the sheet, every card (and its rows) and the preview draw it.
   private func takeTheme() {
     theme = Theme(app)
     preview.colors = theme.colors
-    fan?.theme = theme
     for view in cardViews.values { view.theme = theme }
     needsLayout = true
   }
@@ -298,8 +271,7 @@ final class TwinWorkspaceOverview: NSView {
       // cards in view draw their pages, a card a frame (`beginDrawing`).
       beginDrawing()
     } else {
-      // `.onDisappear`: the strip's (nothing more drawn for it) and the sheet's.
-      endFanShapes()
+      // `.onDisappear`: the strip's (nothing more drawn for it, the fan over) and the sheet's.
       if drawing {
         drawing = false
         state.endDrawing()
@@ -585,7 +557,6 @@ final class TwinWorkspaceOverview: NSView {
       let ns = noMatch.intrinsicContentSize
       noMatch.frame = CGRect(x: stripRect.midX - ns.width / 2, y: stripRect.midY - ns.height / 2, width: ns.width, height: ns.height)
     }
-    fan?.frame = stripRect
     if pendingOpening, stripRect.width > 0, !shownCards.isEmpty {
       // `.defaultScrollAnchor(…, for: .initialOffset)`: the strip's first offset is on this window's card, centred, in its
       // first layout (no frame shows the strip's start first).
@@ -980,7 +951,8 @@ extension TwinWorkspaceOverview {
   /// What it draws depends on where it is (`WorkspaceOverviewCardSlot`, main 0b0d25426): far from the view, only its frame
   /// (a page can still be dropped on it, the keys and VoiceOver still find it), with no rows built; wanted (in view at the
   /// opening, or about to be: the state's `near`), its name and page count; once its turn comes (`on`), its pages too,
-  /// kept until the sheet closes. Hidden under its shape while the opening's fan runs (`fanned`).
+  /// kept until the sheet closes. Off its place while the opening's fan slides it out (`applyFan`), and its pages glide
+  /// in the first time it draws them (`glide`).
   final class CardView: Base {
     let workspace: Workspace
     private let app: AppState
@@ -991,7 +963,8 @@ extension TwinWorkspaceOverview {
     var inViewAtOpening: Bool {
       didSet { if inViewAtOpening != oldValue { lookMayHaveChanged() } }
     }
-    /// The card's flags in the state (`WorkspaceOverviewState.DrawFlag`): `near`, `on`, `raised`, `pointed`, `fanned`.
+    /// The card's flags in the state (`WorkspaceOverviewState.DrawFlag`): `near`, `on`, `raised`, `pointed`, and its
+    /// place and depth in the opening's fan (`fanOffset`, `fanDepth`).
     private let flag: WorkspaceOverviewState.DrawFlag
     /// What the slot shows (`WorkspaceOverviewCardSlot.content`).
     enum Look: Equatable {
@@ -1005,8 +978,13 @@ extension TwinWorkspaceOverview {
     private(set) var look: Look = .frame
     private var lookObservation: TwinObservation?
     private var fanObservation: TwinObservation?
-    /// Hidden under the opening fan's shape (`WorkspaceOverviewFanHidden`), as `fanObservation` last read it.
-    private var fanned = false
+    /// Its pages' glide (`WorkspaceOverviewCardView.glides` / `glided`): decided the first time its own card shows its
+    /// list (rows first drawn without it stay shown later), and when it began, while rows made since may still join it.
+    private var glided = false
+    private var glideStart: CFTimeInterval?
+    /// The rows that glide: the first `WorkspaceOverviewCardView.keptRows`, the ones a card keeps built at rest (the
+    /// rest are lazy and come in as they are).
+    private static let glidedRows = 20
     /// Its pages are drawn (`WorkspaceOverviewCardView.drawsRows`).
     private var drawsRows: Bool { look == .pages }
     // What a card shows past its frame, made the first time it shows more than its frame (`buildBody`), and its page list
@@ -1084,12 +1062,12 @@ extension TwinWorkspaceOverview {
         RaiseRead(raised: flag?.raised ?? false, pointed: flag?.pointed ?? false)
       }, changed: { [weak self] _ in self?.applyRaise() })
       applyRaise()
-      fanned = flag.fanned
-      fanObservation = TwinObservation(value: { [weak flag] in flag?.fanned ?? false }, changed: { [weak self] _ in
-        guard let self else { return }
-        self.fanned = self.flag.fanned
-        self.needsLayout = true
-      })
+      // Its place and depth in the opening's fan (`WorkspaceOverviewFanPlace`, `WorkspaceOverviewFanDepth`): only this
+      // observation reads them, so the slide moves the card's layer and makes nothing of the card again.
+      fanObservation = TwinObservation(value: { [weak flag] in
+        FanRead(offset: flag?.fanOffset ?? 0, depth: flag?.fanDepth ?? 0)
+      }, changed: { [weak self] motion in self?.applyFan(motion) })
+      applyFan(nil)
       look = currentLook()
       lookObservation = TwinObservation(value: { [weak self] in self?.currentLook() ?? .frame }, changed: { [weak self] _ in
         self?.lookMayHaveChanged()
@@ -1100,6 +1078,23 @@ extension TwinWorkspaceOverview {
     private struct RaiseRead: Equatable {
       var raised: Bool
       var pointed: Bool
+    }
+
+    private struct FanRead: Equatable {
+      var offset: CGFloat
+      var depth: Double
+    }
+
+    /// Today's `.offset(x: fanOffset)` and `.zIndex(fanDepth)`: the card's layer is moved along the strip by its fan
+    /// offset, on the transaction it changed in (the fan's curve, `WorkspaceOverviewState.slideOut`; none as the fan is
+    /// cut short, which stops it where it lands), and drawn over or under the other cards by its depth (this window's
+    /// card over the rest, a nearer card over a farther one). Its frame stays on its place, so clicks and `cardFrames`
+    /// are where the card lands, as today's probe outside the offset.
+    private func applyFan(_ motion: Animation?) {
+      guard let layer else { return }
+      // Not gated: the slide is at the app's length already, and the fan runs only with animations on (`isOn`).
+      TwinLayerMotion.set(layer, "transform.translation.x", to: flag.fanOffset, animation: motion, gated: false)
+      layer.zPosition = CGFloat(flag.fanDepth)
     }
 
     /// Its fill, the emboss and lift, the header, the placeholder, the edge and the drop look: made as the card first shows
@@ -1337,6 +1332,16 @@ extension TwinWorkspaceOverview {
       let showsList = draws && !showsPlaceholder
       if showsList { buildList() }
       if listBuilt { list.isHidden = !showsList }
+      // The rows' `.onAppear`: the first time its own card shows them, they glide in from the top down when
+      // `glidesRows` says so (not this window's card, not while the strip moves under a still pointer, only with motion
+      // on); else they're simply there, and stay so. A search's card never glides.
+      if showsList, !searching, !glided {
+        glided = true
+        if state.glidesRows(workspace.id) {
+          state.rowGlides += 1
+          glideStart = CACurrentMediaTime()
+        }
+      }
       // `.onChange(of: drawsRows, initial: true)`: its pages (or its placeholder) are drawn this showing.
       if draws { state.rowsShown.insert(workspace.id) }
       needsLayout = true
@@ -1423,11 +1428,11 @@ extension TwinWorkspaceOverview {
       finishLayout(refuses: refuses, motion: motion)
     }
 
-    /// Under the opening fan's shape it's clear (still there for the click, key or scroll that ends the fan); a card that
-    /// can't take the page dragged steps back.
+    /// A card that can't take the page dragged steps back (no fade in the fan: a card coming out half see-through would
+    /// show the names of the cards under it).
     private func finishLayout(refuses: Bool, motion: Animation?) {
-      let opacity: CGFloat = fanned ? 0 : refuses ? 0.45 : 1
-      if let l = layer { TwinLayerMotion.set(l, "opacity", to: opacity, animation: fanned ? nil : motion) }
+      let opacity: CGFloat = refuses ? 0.45 : 1
+      if let l = layer { TwinLayerMotion.set(l, "opacity", to: opacity, animation: motion) }
       alphaValue = opacity
     }
 
@@ -1489,14 +1494,47 @@ extension TwinWorkspaceOverview {
         let view = rowViews[row.id] ?? makeRow(row)
         view.colors = theme.colors
         rowViews[row.id] = view
-        if view.superview !== listContent { listContent.addSubview(view) }
+        let added = view.superview !== listContent
+        if added { listContent.addSubview(view) }
         view.show(row, workspace: workspace)
         if view.frame != frame { view.frame = frame }
+        if added { glide(view, index: i) }
       }
       for (id, view) in Array(rowViews) where !keep.contains(id) {
         view.removeFromSuperview()
         rowViews[id] = nil
       }
+    }
+
+    /// A row's part in its card's glide (`WorkspaceOverviewRowGlide`): hidden and `glideRise` up until its turn,
+    /// `glideRowDelay` after the row above it, then in place over `glideRowDuration` on easeOut, all at the app's length
+    /// (`Motion`). A row made after the glide began (scrolled into sight) joins it where it is; one made after its turn
+    /// is simply there.
+    private func glide(_ view: NSView, index: Int) {
+      guard let start = glideStart, index < Self.glidedRows else { return }
+      // Its own layer (it's in the card's layer-backed list already; this makes sure it has one now).
+      view.wantsLayer = true
+      guard let layer = view.layer else { return }
+      let delay = Motion.duration(WorkspaceOverviewFan.glideRowDelay) * Double(index)
+      let duration = Motion.duration(WorkspaceOverviewFan.glideRowDuration)
+      guard CACurrentMediaTime() < start + delay + duration else { return }
+      let curve = Animation.easeOut(duration: duration)
+      // From `glideRise` up (top-down here; a layer that isn't flipped counts up the other way).
+      var rise = -WorkspaceOverviewFan.glideRise
+      if let superlayer = layer.superlayer, !superlayer.contentsAreFlipped() { rise = -rise }
+      guard let fade = curve.caAnimation(keyPath: "opacity") as? CABasicAnimation,
+            let move = curve.caAnimation(keyPath: "position") as? CABasicAnimation else { return }
+      fade.fromValue = -layer.opacity
+      fade.toValue = Float(0)
+      move.fromValue = NSValue(point: CGPoint(x: 0, y: rise))
+      move.toValue = NSValue(point: .zero)
+      for motion in [fade, move] {
+        motion.isAdditive = true
+        motion.beginTime = start + delay  // motion: delay is at Motion.duration (above)
+        motion.fillMode = .backwards
+      }
+      layer.add(fade, forKey: "twin.glide.opacity")
+      layer.add(move, forKey: "twin.glide.position")
     }
 
     private func makeRow(_ row: WorkspaceOverview.Row) -> RowBase {
@@ -1508,97 +1546,6 @@ extension TwinWorkspaceOverview {
       case .folder: return FolderRow(app: app)
       case .divider, .label: return LabelRow(app: app)
       }
-    }
-  }
-
-  /// The opening fan's shapes (`WorkspaceOverviewFanLayer`, main 8bcebc568): behind the strip's cards, the other cards in
-  /// view as flat card shapes (the fill and edge of a card that isn't raised), sliding out from under this window's card
-  /// to their places on the render server (`WorkspaceOverviewFan`: 150 ms ease-out, the next ring out 20 ms later), the
-  /// real cards hidden over them. When the slide ends (or any key, click or scroll ends it, `WorkspaceOverviewState.armFan`)
-  /// the state's `endFan` shows the cards, and the shapes go in the same commit. Takes no clicks.
-  final class Fan: Base {
-    private let slides: [WorkspaceOverviewFan.Slide]
-    var finished: (@MainActor () -> Void)?
-    var theme = Theme() {
-      didSet { if theme != oldValue { needsLayout = true } }
-    }
-    private var shapes: [CALayer] = []
-    private var started = false
-
-    init(slides: [WorkspaceOverviewFan.Slide]) {
-      self.slides = slides
-      super.init(frame: .zero)
-      wantsLayer = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    /// The shapes, made and set sliding once the view has its size (`FanNSView.layout`); their colours follow the theme.
-    override func layout() {
-      super.layout()
-      guard bounds.width > 0, let layer else { return }
-      let appearance = effectiveAppearance
-      let dark = ColorMath.isDark(appearance)
-      let fill = theme.colors.background.opacity(dark ? 0.55 : 0.6).cgColor(in: appearance)
-      let edge = NSColor.secondaryLabelColor.opacity(0.14).cgColor(in: appearance)
-      let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: theme.windowCornerRadius)
-      guard !started else {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for shape in shapes {
-          shape.backgroundColor = fill
-          shape.borderColor = edge
-          shape.cornerRadius = radius
-        }
-        CATransaction.commit()
-        return
-      }
-      started = true
-      guard !slides.isEmpty else {
-        finish()
-        return
-      }
-      let now = CACurrentMediaTime()
-      WorkspaceOverviewFan.lastScheduled = []
-      CATransaction.begin()
-      CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { self?.finish() } }
-      for slide in slides {
-        let shape = CALayer()
-        shape.bounds = CGRect(origin: .zero, size: slide.to.size)
-        shape.position = CGPoint(x: slide.to.midX, y: slide.to.midY)
-        shape.backgroundColor = fill
-        shape.borderColor = edge
-        shape.borderWidth = 0.5
-        shape.cornerRadius = radius
-        shape.cornerCurve = .continuous
-        layer.addSublayer(shape)
-        shapes.append(shape)
-        let move = CABasicAnimation(keyPath: "position")
-        move.fromValue = NSValue(point: CGPoint(x: slide.from.midX, y: slide.from.midY))
-        move.toValue = NSValue(point: CGPoint(x: slide.to.midX, y: slide.to.midY))
-        move.duration = WorkspaceOverviewFan.duration  // motion: scaled where it's defined
-        move.beginTime = now + slide.delay  // motion: scaled where it's defined (ringDelay)
-        move.fillMode = .backwards
-        move.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        shape.add(move, forKey: "fan")
-        WorkspaceOverviewFan.lastScheduled.append((move.duration, move.beginTime - now))
-      }
-      CATransaction.commit()
-    }
-
-    private func finish() {
-      guard let finished else { return }
-      self.finished = nil
-      finished()
-    }
-
-    /// `dismantleNSView`: nothing more is told, the shapes stop.
-    func stop() {
-      finished = nil
-      shapes.forEach { $0.removeAllAnimations() }
     }
   }
 

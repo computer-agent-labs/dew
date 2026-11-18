@@ -1,6 +1,9 @@
 import AppKit
 import DewCore
-import SwiftUI
+
+// The fan's views (each card's place and depth while it slides) are in WorkspaceOverviewFan+SwiftUI.swift, so the
+// AppKit twin compiles its timing without SwiftUI; the twin moves its cards itself
+// (TwinWorkspaceOverview's CardView).
 
 /// The Workspaces sheet's opening fan: the sheet's first frame shows this window's card, the other cards in view right
 /// under it; once that frame is on screen they slide out to their places (`WorkspaceOverview.fan`,
@@ -37,26 +40,5 @@ enum WorkspaceOverviewFan {
   @MainActor static var isOn: Bool {
     (UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? true)
       && AnimationPolicy.app.enabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-  }
-}
-
-/// A card's place in the fan: off its place along the strip. Only this modifier reads it, so the fan moving or ending
-/// re-evaluates it, not the card. The card's probe goes outside it, on the card's place, so `cardFrames` is always where the card
-/// lands.
-struct WorkspaceOverviewFanPlace: ViewModifier {
-  let flag: WorkspaceOverviewState.DrawFlag
-
-  func body(content: Content) -> some View {
-    content.offset(x: flag.fanOffset)
-  }
-}
-
-/// A card's depth in the fan, outermost on its slot (the strip's row orders its cards by it): this window's card over
-/// the others, a nearer card over a farther one.
-struct WorkspaceOverviewFanDepth: ViewModifier {
-  let flag: WorkspaceOverviewState.DrawFlag
-
-  func body(content: Content) -> some View {
-    content.zIndex(flag.fanDepth)
   }
 }

@@ -2,7 +2,10 @@ import AppKit
 import DewCore
 import Observation
 import QuartzCore
-import SwiftUI
+
+// SwiftUI's side (the search field's Binding, the fan's slide and stop as SwiftUI animations) is in
+// WorkspaceOverviewState+SwiftUI.swift, so the AppKit twin compiles the sheet's state without
+// SwiftUI; the twin's side of the fan is Sources/DewTwin/Modals/WorkspaceOverviewState+Twin.swift.
 
 /// The Workspaces sheet's own state (`WorkspaceOverviewModalView`): its search, the card the keys are on, and the page
 /// being dragged. None of it is the sidebar's, and nothing in the model changes
@@ -175,7 +178,8 @@ final class WorkspaceOverviewState {
   private static let fanCutShort: CGFloat = 0.001
 
   /// Each card slides out from under this window's card to its place, a ring of cards after the one inside it, the
-  /// further ones over longer (`WorkspaceOverview.fan`); SwiftUI moves them, on a main thread with nothing else to do.
+  /// further ones over longer (`WorkspaceOverview.fan`); SwiftUI moves them (the AppKit twin, Core Animation), on a
+  /// main thread with nothing else to do.
   private func startFan() {
     guard fanning, !fanStarted else { return }
     fanStarted = true
@@ -187,12 +191,8 @@ final class WorkspaceOverviewState {
       guard let flag = drawFlags[id] else { continue }
       let duration = Motion.duration(slide.duration), delay = Motion.duration(slide.delay)
       WorkspaceOverviewFan.lastScheduled.append((duration, delay))
-      let slideOut = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: duration).delay(delay)
-      if delay + duration >= length - 1e-9 {
-        withAnimation(slideOut, completionCriteria: .removed) { flag.fanOffset = 0 } completion: { [weak self] in self?.endFan(finished: true) } // motion: slideOut is at Motion.duration (above)
-      } else {
-        withAnimation(slideOut) { flag.fanOffset = 0 } // motion: slideOut is at Motion.duration (above)
-      }
+      // To its place on the slide's curve (`slideOut`): the last to land ends the fan.
+      slideOut(flag, duration: duration, delay: delay, endsFan: delay + duration >= length - 1e-9)
     }
     // However the slide goes (a window not drawn: off screen, a hidden desktop), it ends by then.
     DispatchQueue.main.asyncAfter(deadline: .now() + length + 0.1) { [weak self] in self?.endFan(finished: true) }
@@ -211,9 +211,7 @@ final class WorkspaceOverviewState {
     guard fanning else { return }
     fanning = false
     fanEnded = ProcessInfo.processInfo.systemUptime
-    var still = Transaction()
-    still.disablesAnimations = true
-    withTransaction(still) {
+    withoutFanAnimation {
       for id in fanSlides.keys {
         guard let flag = drawFlags[id] else { continue }
         if !fanStarted {
@@ -263,7 +261,7 @@ final class WorkspaceOverviewState {
     return frames
   }
   /// The highlighted card's place among the cards shown, for the search field's keys.
-  @ObservationIgnored private var highlightIndex = 0
+  @ObservationIgnored private(set) var highlightIndex = 0
   /// The field's ↑ / ↓ just moved the highlight (its ⇥ / ⇧⇥ come through the same binding and jump a card).
   @ObservationIgnored private var movedByArrow = false
   @ObservationIgnored private var edgeScroll: Task<Void, Never>?
@@ -699,16 +697,14 @@ final class WorkspaceOverviewState {
     return true
   }
 
-  /// The search field's highlighted option: ↑ / ↓ set it through `moveHighlight`; anything else it writes is ⇥ (one
-  /// more) or ⇧⇥ (one less, or its wrap to the end).
-  var fieldHighlight: Binding<Int> {
-    Binding(get: { self.highlightIndex }, set: { index in
-      if self.movedByArrow {
-        self.movedByArrow = false
-      } else {
-        self.step(forward: index == self.highlightIndex + 1)
-      }
-    })
+  /// The search field writes its highlighted option (`fieldHighlight`): ↑ / ↓ set it through `moveHighlight`; anything
+  /// else it writes is ⇥ (one more) or ⇧⇥ (one less, or its wrap to the end).
+  func fieldSetHighlight(_ index: Int) {
+    if movedByArrow {
+      movedByArrow = false
+    } else {
+      step(forward: index == highlightIndex + 1)
+    }
   }
 
   /// ↩: the workspace of the card pointed at, else of the highlighted one: the raised one.
