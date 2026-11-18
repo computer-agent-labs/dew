@@ -155,5 +155,43 @@ extension UISuites {
       ctx.expectEqual(model.siteSearch?.name, "YouTube", "yt, Tab: YouTube's search")
       ctx.capture(w, "lazy-search-tab-youtube")
     }
+
+    // A closed page picked from Recent pages comes back where it was: its place in
+    // its workspace, shown, and no copy of it opened in the workspace in front. Picks the row as Return does.
+    s.test("lazy search: a closed page picked from Recent pages comes back where it was",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      ctx.onCleanup { system.env.modals.dismiss() }
+      let one = try await ctx.workspace(d, "Back one", tree: [("a", []), ("b", []), ("c", [])])
+      let two = try await ctx.workspace(d, "Back two", tree: [("d", [])])
+      let b = try ctx.unwrap(UUID(uuidString: one["b"]), "b's id")
+      await d.e2eSelectWorkspace(id: one.ws)
+      await d.e2eSelectTab(id: one["b"])
+      try await ctx.waitUntil("b shown", timeout: 3) { d.e2eCurrentWorkspaceID() == one.ws && d.e2eActiveTabID() == one["b"] }
+      await d.e2eCloseTab(id: one["b"])   // marked as done, with its Undo
+      try await ctx.waitUntil("b closed", timeout: 3) { !ctx.order(d, one.ws).contains(one["b"]) }
+      await d.e2eSelectWorkspace(id: two.ws)
+      await d.e2eSelectTab(id: two["d"])
+      try await ctx.waitUntil("d shown, in the other workspace", timeout: 3) {
+        d.e2eCurrentWorkspaceID() == two.ws && d.e2eActiveTabID() == two["d"]
+      }
+
+      system.env.modals.dismiss()
+      system.env.presentLazySearch()
+      try await ctx.waitUntil("Lazy Search open", timeout: 3) { system.currentLazySearchModel != nil }
+      let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+      @MainActor func row() -> LazySearchOption? {
+        model.flatOptions.first { if case .tab(let id, _) = $0.action { return id == b } else { return false } }
+      }
+      try await ctx.waitUntil("b's row under Recent pages", timeout: 5) { row() != nil }
+      model.perform(try ctx.unwrap(row(), "its row"))
+      try await ctx.waitUntil("b shown again, in its workspace", timeout: 3) {
+        d.e2eCurrentWorkspaceID() == one.ws && d.e2eActiveTabID() == one["b"]
+      }
+      ctx.expectEqual(ctx.order(d, one.ws), one.order, "where it was, between a and c")
+      ctx.expectEqual(ctx.order(d, two.ws), [two["d"]], "no copy of it opened in the workspace that was in front")
+      try await ctx.waitUntil("the bar closed", timeout: 3) { system.currentLazySearchModel == nil }
+    }
   }
 }

@@ -29,11 +29,15 @@ public struct ShelfItem: Identifiable, Hashable, Sendable {
   /// That browser's own lasting id for it (`ImportedBookmarkNode`): a re-import finds it by this first, wherever it was
   /// moved and whatever it's called now. Nil for one saved in Dew.
   public var sourceID: String?
+  /// Pages: `title` is one the person gave the page (SigmaOS's custom title, or an older import's short bookmark name,
+  /// moved from a tag: `TagShelves`), so a visit puts it back on the tab (`TabRuntime.recordHistory`). A page saved with
+  /// ⌘S keeps the page's own title and doesn't.
+  public var keepsTitle: Bool
 
   public init(id: String = UUID().uuidString, parentID: String?, sortKey: Double, kind: Kind, title: String, url: URL? = nil,
-              icon: String? = nil, addedAt: Date = Date(), source: String? = nil, sourceID: String? = nil) {
+              icon: String? = nil, addedAt: Date = Date(), source: String? = nil, sourceID: String? = nil, keepsTitle: Bool = false) {
     self.id = id; self.parentID = parentID; self.sortKey = sortKey; self.kind = kind; self.title = title; self.url = url
-    self.icon = icon; self.addedAt = addedAt; self.source = source; self.sourceID = sourceID
+    self.icon = icon; self.addedAt = addedAt; self.source = source; self.sourceID = sourceID; self.keepsTitle = keepsTitle
   }
 
   /// How deep rows go: a shelf is 0, its folders and pages 1. Deeper rows load elsewhere (`restoreShelves`: a page to

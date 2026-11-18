@@ -15,7 +15,7 @@ struct ShelfImportPlan {
   private(set) var shelves = 0
 
   private let library: BrowserLibrary
-  private let source: String
+  private let source: String?
   private let now: Date
   private static let topLevel = ""
   /// For each folder seen (`topLevel` for the shelves): its folders by lowercased name, its pages' address keys, and its
@@ -27,17 +27,17 @@ struct ShelfImportPlan {
   private var bySourceID: [String: (id: String, isFolder: Bool)]?
   private var plannedDepth: [String: Int] = [:]
 
-  init(library: BrowserLibrary, source: String, now: Date) {
+  init(library: BrowserLibrary, source: String?, now: Date) {
     self.library = library
     self.source = source
     self.now = now
   }
 
   /// A shelf named `title` (the one there already, else a new one at the end) with `children` added in order; none when
-  /// they hold no page Dew can open.
-  mutating func shelf(named title: String, icon: String?, children: [ImportedBookmarkNode], sourceID: String? = nil) {
+  /// they hold no page Dew can open, unless `keepEmpty` (a tag the person made, `TagShelves`).
+  mutating func shelf(named title: String, icon: String?, children: [ImportedBookmarkNode], sourceID: String? = nil, keepEmpty: Bool = false) {
     let children = Self.openable(children)
-    guard !children.isEmpty else { return }
+    guard !children.isEmpty || keepEmpty else { return }
     if let known = knownFolder(sourceID) {
       fill(known.id, with: children, depth: known.depth)
       return
