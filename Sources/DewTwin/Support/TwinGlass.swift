@@ -45,6 +45,12 @@ enum TwinMaxGlass {
 ///   the desktop picture (unless `--dew-glass-test=liveframe`), else our live backdrop (`MaxGlassView`) under the content.
 /// It arranges again when the backdrop switches or its window's backing changes, as SwiftUI's update does. As Apple's,
 /// the content is cut to the glass's shape (`clip`: its corners, continuous); callers rely on it.
+///
+/// With Increase Contrast, our glass (`own`, and the `clear` one over the desktop picture; never Apple's, nor with
+/// `--dew-glass=off|offall`) takes `MaxGlassModifier`'s veil and edge (`MaxGlassContrastLook`): the veil is the
+/// clip's own background, so over the backdrop and under the content (the surface's fill); the edge a 1 pt border layer
+/// over the content, `edgeInset` in from the shape. Both follow `MaxGlassDisplay` live, through an observation, and the
+/// appearance; the content is never made again.
 @available(macOS 26, *)
 @MainActor
 final class TwinMaxGlassView: NSView {
@@ -68,11 +74,21 @@ final class TwinMaxGlassView: NSView {
   /// frame's glass (the sidebar's cards, workspace row, update card): today's `maxGlassOverDesktop`.
   var overDesktop = false { didSet { if overDesktop != oldValue { arrange() } } }
 
+  /// How far in from the glass's shape its Increase Contrast edge is drawn: today's `maxGlassEdgeInset`, 1 under a clip
+  /// that cuts the panel 1 pt in (`TwinPanelGlass.rimInset`), where an edge on the shape itself would be cut away.
+  var edgeInset: CGFloat = 0 { didSet { if edgeInset != oldValue { needsLayout = true } } }
+
   private(set) var kind: Kind?
   private var apple: NSGlassEffectView?
   private var own: MaxGlassView?
   /// Our glass's content holder: the content cut to the glass's corners, as `NSGlassEffectView` cuts it.
   private let clip = NSView()
+  /// Increase Contrast's edge (`MaxGlassContrastLook.edge`): made the first time it's wanted, hidden when not.
+  private var edge: CALayer?
+  /// `MaxGlassDisplay`'s two flags, read in `displayFlags` (port rule 1); `applyContrast` reads only these.
+  private var increaseContrast = false
+  private var reduceTransparency = false
+  private var displayFlags: TwinObservation?
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -88,6 +104,15 @@ final class TwinMaxGlassView: NSView {
     center.addObserver(self, selector: #selector(backdropChanged), name: MaxGlassBackdrop.didChange, object: nil)
     center.addObserver(self, selector: #selector(backingChanged(_:)), name: TwinMaxGlass.backingDidChange, object: nil)
     center.addObserver(self, selector: #selector(parkingChanged), name: TwinMaxGlass.parkingDidChange, object: nil)
+    let flags = MaxGlassDisplay.shared
+    increaseContrast = flags.increaseContrast
+    reduceTransparency = flags.reduceTransparency
+    displayFlags = TwinObservation(value: { [flags.increaseContrast, flags.reduceTransparency] }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.increaseContrast = flags.increaseContrast
+      self.reduceTransparency = flags.reduceTransparency
+      self.applyContrast()
+    })
     // No glass until it's in a window (`arrange`): the callers set `overDesktop` after init, and which glass it is
     // depends on the window.
   }
@@ -119,6 +144,46 @@ final class TwinMaxGlassView: NSView {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     own?.dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    applyContrast()
+  }
+
+  /// `MaxGlassModifier`'s Increase Contrast look for the glass that draws now: on our glass only (the modifier is only
+  /// `liquidGlass(in:)`'s `own` arm, and Apple's backdrop takes the setting by itself).
+  private var contrast: MaxGlassContrastLook? {
+    guard MaxGlass.mode == .own, let kind, kind != .apple else { return nil }
+    return MaxGlassContrastLook.make(increase: increaseContrast,
+                                     dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
+                                     reduceTransparency: reduceTransparency)
+  }
+
+  /// Puts the veil and edge on or off, or in the appearance's colours: at once, as SwiftUI's modifier redraws them.
+  private func applyContrast() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    let look = contrast
+    // Over the backdrop, under the content: the clip is above `own` and holds the content (`MaxGlassModifier`'s
+    // `content.background`, inside `MaxGlassBackground`).
+    clip.layer?.backgroundColor = look?.veil
+    guard let look else {
+      edge?.isHidden = true
+      return
+    }
+    let line = edge ?? {
+      let line = CALayer()
+      line.actions = ["bounds": NSNull(), "position": NSNull(), "borderColor": NSNull(), "borderWidth": NSNull(),
+                      "cornerRadius": NSNull(), "hidden": NSNull()]
+      line.cornerCurve = .continuous
+      // Over the content: a layer added by hand sits under the subviews' layers otherwise (as `TwinPanelGlass`'s rim).
+      line.zPosition = 1
+      layer?.addSublayer(line)
+      edge = line
+      needsLayout = true
+      return line
+    }()
+    if line.isHidden { line.isHidden = false; needsLayout = true }
+    line.borderColor = look.edge
+    line.borderWidth = look.edgeWidth
   }
 
   /// Which glass draws now (`MaxGlassModifier`'s choice), read once the view is in a window (`arrange`).
@@ -171,6 +236,7 @@ final class TwinMaxGlassView: NSView {
       addSubview(clip)
       if let content { clip.addSubview(content) }
     }
+    applyContrast()
     needsLayout = true
   }
 
@@ -187,6 +253,12 @@ final class TwinMaxGlassView: NSView {
       clip.frame = bounds
       if clip.layer?.cornerRadius != cornerRadius { clip.layer?.cornerRadius = cornerRadius }
       contentView?.frame = clip.bounds
+    }
+    if let edge, !edge.isHidden {
+      // A border is drawn inside its layer's bounds: the edge's whole width inside the shape, `edgeInset` in, in the
+      // shape's own corner radius (SwiftUI's stroke of the same shape, padded).
+      edge.frame = bounds.insetBy(dx: edgeInset, dy: edgeInset)
+      edge.cornerRadius = cornerRadius
     }
   }
 }
