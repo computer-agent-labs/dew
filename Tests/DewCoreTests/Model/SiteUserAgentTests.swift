@@ -45,6 +45,7 @@ final class SiteUserAgentTests: XCTestCase {
   }
 
   func testChromePresetsFollowTheEnginesChromiumVersion() {
+    XCTAssertEqual(SiteUserAgent.chromeMajorVersion(in: "Chromium 158.0.8127.18 (CEF 158.0.3+g8c29be2+chromium-158.0.8127.18)"), 158)
     XCTAssertEqual(SiteUserAgent.chromeMajorVersion(in: "Chromium 156.0.8078.80 (CEF 156.0.15+gcf671c0+chromium-156.0.8078.80)"), 156)
     XCTAssertEqual(SiteUserAgent.chromeMajorVersion(in: "Chromium 154.0.8037.58 (CEF 154.0.28)"), 154)
     XCTAssertNil(SiteUserAgent.chromeMajorVersion(in: "Mock engine"))

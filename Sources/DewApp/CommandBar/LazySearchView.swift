@@ -254,15 +254,16 @@ struct LazySearchView: View {
           rippleProgress = 0
           ripple = (haloTint, id)
         }
-        withAnimation(.timingCurve(0.2, 0.55, 0.35, 1, duration: 1.1)) { rippleProgress = 1 }
+        withAnimation(Motion.scaled(.timingCurve(0.2, 0.55, 0.35, 1, duration: 1.1))) { rippleProgress = 1 }
       }
       // In over a tenth of a second, as a key goes down (Arc's bar is in for about one frame of its clip), then out.
-      withAnimation(.easeOut(duration: 0.1)) { modePressed = true }
-      try? await Task.sleep(for: .milliseconds(100))
+      withAnimation(Motion.scaled(.easeOut(duration: 0.1))) { modePressed = true }
+      try? await Task.sleep(for: .seconds(Motion.duration(0.1)))
       // A newer entry took over: it presses and lets go itself, and its halo (or none) replaces this one's.
       guard !Task.isCancelled else { return }
-      withAnimation(.spring(response: 0.2, dampingFraction: 0.3)) { modePressed = false }
-      try? await Task.sleep(for: .milliseconds(1100))
+      withAnimation(Motion.scaled(.spring(response: 0.2, dampingFraction: 0.3))) { modePressed = false }
+      // The ripple's 1.1 s, at the app's length.
+      try? await Task.sleep(for: .seconds(Motion.duration(1.1)))
       guard !Task.isCancelled else { return }
       if let haloID, ripple?.id == haloID { ripple = nil }
     }

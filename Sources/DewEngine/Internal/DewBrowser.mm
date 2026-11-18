@@ -1193,6 +1193,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSSize _autoSize;
   BOOL _closed;
   NSString* _lastInstallDialogResult;
+  // Patch 0026: the renderer's last report of its native form signal (DEW_MSG_NATIVE_FORM_SIGNAL), for diagnostics.
+  NSString* _nativeFormSignalRenderer;
   BOOL _ghostShownForInstallDialog;  // ordered in by -showGhostForInstallDialogIfNeeded, until its dialog is gone
   BOOL _lastInstallDialogClickThrough;  // the dialog still ignored the mouse at every press
   void (^_endInstallDialogSearch)(void);  // set while an acceptor searches: no dialog is coming (the page's call ended)
@@ -1355,6 +1357,10 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   BOOL _discarded;
   BOOL _chromeMadeFirstPage;  // a tab Chrome made, before its first page is decided (`isChromeMadeFirstPage`)
   BOOL _openedForChromeNewTabPage;  // a tab Chrome made on a New Tab page, about:blank since and going nowhere else
+  // Freed because its renderer was evicted for memory (CEF 158's TS_EVICTED_FOR_MEMORY) while hidden: shown again, it
+  // reloads its entry (the contents' renderer is gone, so a load-if-needed alone wouldn't).
+  BOOL _evictedForMemory;
+  BOOL _evictReloadAsked;  // that reload was asked since the page was last hidden: asked once per show
   int _popupsInPageHold;  // patch 0011's hold while popups are drawn in the page, 0 when none
   // Freed in place and no document committed since (its reload commits at the next main-frame load start, or fails):
   // what's on screen is the empty document content left there, so nothing is measured or taken from it.
@@ -2749,6 +2755,7 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   _container.hidden = !visible;
   if (!visible) {
     _wantsFocus = NO;
+    _evictReloadAsked = NO;  // an evicted page's reload is asked again when it shows next
     ++_pingDeadline;  // a hidden page isn't reported; its question stays out (the answer still means it recovered)
   }
   [self updateGhostVisibility];
@@ -3698,6 +3705,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     // ended), then it's loading.
     [self clearError];  // an error the page had before it was freed isn't this load's
     _discarded = NO;
+    _evictedForMemory = NO;
     f |= DewStateFieldDiscard;
   }
   if (_isLoading != loading) {
@@ -3949,8 +3957,23 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     Log("browser %ld: renderer gone while freed in place (status %d): not a crash", (long)_handleIdentifier, status);
     return;
   }
-  static NSString* const names[] = {@"abnormal", @"killed", @"crashed", @"oom", @"launch-failed", @"integrity-failure"};
-  NSString* reason = (status >= 0 && status < 6) ? names[status] : [NSString stringWithFormat:@"status-%d", status];
+  // 6 is CEF 158's TS_EVICTED_FOR_MEMORY (named by number so CEF 156's headers, which lack it, still build).
+  static const int kEvictedForMemory = 6;
+  if (status == kEvictedForMemory && !_active && !_isCrashed) {
+    // Ended for memory while hidden: freed, as Chrome discards such a tab instead of showing a sad tab; it loads again
+    // when shown.
+    Log("browser %ld: renderer evicted for memory while hidden: freed, reloads when shown", (long)_handleIdentifier);
+    [self callOffPing];  // a page reported stuck before it was hidden isn't any more (the app's card goes)
+    _mainRendererPID = 0;
+    _mainRendererFrame.clear();
+    _evictedForMemory = YES;
+    _evictReloadAsked = NO;
+    [self markDiscarded];
+    return;
+  }
+  static NSString* const names[] = {@"abnormal",      @"killed",           @"crashed",           @"oom",
+                                    @"launch-failed", @"integrity-failure", @"evicted-for-memory"};
+  NSString* reason = (status >= 0 && status < 7) ? names[status] : [NSString stringWithFormat:@"status-%d", status];
   const int rendererPID = [self currentMainRendererPID];
   // Its renderer is one Dew ended; or, not knowing its pid, killed moments after Dew ended one (a page sharing it
   // whose answer hadn't come yet).
@@ -4128,6 +4151,29 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
 
 - (void)reloadIfDiscarded {
   const dew::PageDiscardExports& e = dew::PageDiscard();
+  if (_discarded && _evictedForMemory && _cefBrowser && !_closed) {
+    // The flag stays until the load starts (-endDiscard): a reload that doesn't start (a form resubmission declined)
+    // is asked again the next time the page shows, not on every visibility sync meanwhile.
+    if (_evictReloadAsked) {
+      return;
+    }
+    _evictReloadAsked = YES;
+    if (!_active) {
+      // Asked while hidden: it counts for the show that follows in this turn (a switch asks just before it shows the
+      // page), not for a later one (a `dew` command asked for a hidden page: if its reload didn't start, showing it
+      // asks again).
+      __weak DewBrowser* weakSelf = self;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        DewBrowser* s = weakSelf;
+        if (s && !s->_active) {
+          s->_evictReloadAsked = NO;
+        }
+      });
+    }
+    [self clearError];  // an error the page had before it was freed isn't this load's
+    _cefBrowser->Reload();
+    return;
+  }
   if (_discarded && _cefBrowser && !_closed && e.loadIfNecessary) {
     [self clearError];  // an error the page had before it was freed isn't this load's
     e.loadIfNecessary(_cefBrowser->GetIdentifier());
@@ -4136,6 +4182,7 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
 
 // A navigation or a load started: the page has (or is getting) a document again.
 - (void)endDiscard {
+  _evictedForMemory = NO;
   if (_discarded) {
     _discarded = NO;
     [self notify:DewStateFieldDiscard];
@@ -4290,6 +4337,14 @@ static NSColor* ParseCSSColor(NSString* s) {
     }
   } else if (name == DEW_MSG_EDITED) {
     [self.delegate browserUserDidEdit:self];
+  } else if (name == DEW_MSG_NATIVE_FORM_SIGNAL) {
+    if (args && args->GetSize() >= 1) {
+      NSString* state = ToNS(args->GetString(0));
+      if (![state isEqualToString:_nativeFormSignalRenderer]) {
+        Log("engine: native form signal in the renderer: %s", state.UTF8String);
+      }
+      _nativeFormSignalRenderer = state;
+    }
   } else if (name == DEW_MSG_PING) {
     CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
     if (args && args->GetSize() >= 2 && frame && main && frame->GetIdentifier().ToString() == main->GetIdentifier().ToString()) {
@@ -6661,6 +6716,7 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"discarded"] = @(_discarded);
   d[@"awaitingDocument"] = @(_awaitingDocument);
   d[@"lastInstallDialogResult"] = _lastInstallDialogResult ?: @"";
+  d[@"nativeFormSignalRenderer"] = _nativeFormSignalRenderer ?: @"";
   d[@"lastInstallDialogClickThrough"] = @(_lastInstallDialogClickThrough);
   d[@"cefId"] = @(self.cefIdentifier);
   d[@"reparented"] = @(_compositorView.superview == _container && _webContentsView.superview == _container);

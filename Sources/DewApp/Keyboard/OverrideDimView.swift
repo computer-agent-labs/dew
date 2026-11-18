@@ -13,7 +13,7 @@ struct OverrideDimView: View {
   var body: some View {
     if dimmed {
       Color.black.opacity(0.4)
-        .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.fastSnap)))
+        .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(Motion.scaled(.fastSnap))))
     }
   }
 }

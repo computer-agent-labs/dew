@@ -3,27 +3,40 @@
 # Usage: scripts/bootstrap-cef.sh                # download pinned Spotify CDN build
 #        scripts/bootstrap-cef.sh --dist DIR     # use a custom CEF distribution (e.g. proprietary-codec build)
 #        scripts/bootstrap-cef.sh --stock VER    # download a CEF version's stock build (e.g.
-#          154.0.28+g564dd6c+chromium-154.0.8037.58) into ThirdParty/cef and build its wrapper; ThirdParty/cef/current is
+#          156.0.15+gcf671c0+chromium-156.0.8078.80) into ThirdParty/cef and build its wrapper; ThirdParty/cef/current is
 #          left alone (scripts/build-codec-cef.sh takes its headers and wrapper)
 # Release tooling reads the CEF_VERSION line below to pick the release engine: keep its form.
 set -euo pipefail
 ROOT="${0:A:h:h}"
-CEF_VERSION="156.0.15+gcf671c0+chromium-156.0.8078.80"
+CEF_VERSION="158.0.3+g8c29be2+chromium-158.0.8127.18"
 CEF_DIST_NAME="cef_binary_${CEF_VERSION}_macosarm64"
 CEF_DIR="$ROOT/ThirdParty/cef"
 mkdir -p "$CEF_DIR" "$ROOT/ThirdParty/downloads"
 
 # Downloads and unpacks the stock dist $1 (a dist name) into $CEF_DIR unless it's there.
+# A version CEF hasn't marked stable yet is on the CDN only as <name>_beta.tar.bz2, which unpacks to <name>_beta/
+# (158.0.3 on 2026-11-17; 156.0.15 is stable). The stable name is tried first and the beta one only when the CDN has
+# no stable file (404). The folder always gets the plain name, which build-codec-cef.sh and the publisher's release
+# engine (<name>_codecs_patched_official) build on.
 download_stock() {
   local name="$1"
   [[ -d "$CEF_DIR/$name" ]] && return 0
   local archive="$ROOT/ThirdParty/downloads/${name}.tar.bz2"
   if [[ ! -f "$archive" ]]; then
-    local url="https://cef-builds.spotifycdn.com/${name//+/%2B}.tar.bz2"
-    echo "Downloading $url"
-    curl -fL --retry 3 -o "$archive.part" "$url" && mv "$archive.part" "$archive"
+    local channel url code
+    for channel in "" _beta; do
+      url="https://cef-builds.spotifycdn.com/${name//+/%2B}${channel}.tar.bz2"
+      echo "Downloading $url"
+      if code="$(curl -fL --retry 3 -o "$archive.part" -w '%{http_code}' "$url")"; then
+        mv "$archive.part" "$archive"
+        break
+      fi
+      rm -f "$archive.part"
+      [[ "$code" == 404 && -z "$channel" ]] || { echo "couldn't download $url (HTTP ${code:-none})" >&2; exit 1; }
+    done
   fi
   tar -xjf "$archive" -C "$CEF_DIR"
+  [[ -d "$CEF_DIR/$name" ]] || mv "$CEF_DIR/${name}_beta" "$CEF_DIR/$name"
 }
 
 # Builds the dist $1's libcef_dll_wrapper.a unless it's there (FORCE_WRAPPER=1 rebuilds it).

@@ -553,7 +553,7 @@ struct DividerRowView: View {
       }
     }
     // The dashes draw back for the ⋯ instead of jumping.
-    .animation(.easeOut(duration: 0.15), value: hovered)
+    .animation(Motion.scaled(.easeOut(duration: 0.15)), value: hovered)
     .padding(.horizontal, Metrics.tabPadding)
     // A page pill's room around its icons (`TabRowView.label`): the caret's box is a page caret's 25 × 26 pt.
     .padding(.vertical, (FolderMetrics.dividerRowHeight - (Metrics.tabPillHeight - 2 * Metrics.tabPadding)) / 2)

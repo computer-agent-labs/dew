@@ -1,0 +1,113 @@
+diff --git a/cef/libcef/browser/browser_message_loop.cc b/cef/libcef/browser/browser_message_loop.cc
+index 0fdd1e8..bfd2f39 100644
+--- a/cef/libcef/browser/browser_message_loop.cc
++++ b/cef/libcef/browser/browser_message_loop.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "cef/libcef/browser/browser_message_loop.h"
+ 
++#include "base/auto_reset.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/message_loop/message_pump.h"
+ #include "base/message_loop/message_pump_for_ui.h"
+@@ -27,28 +28,52 @@ class MessagePumpExternal : public base::MessagePumpForUI {
+       : max_time_slice_(max_time_slice), handler_(handler) {}
+ 
+   void Run(Delegate* delegate) override {
+-    base::TimeTicks start = base::TimeTicks::Now();
+-    while (true) {
++    // Dew: return as soon as no immediate work is left, instead of calling
++    // DoWork() (and reading the clock) until the time slice is over. Without
++    // immediate work the idle work runs once, also with delayed work pending
++    // (as in CEF's own pump since #4332: next-idle callbacks wait for it), and
++    // the loop ends; Quit() ends it too (the RunUntilIdle() that
++    // CefDoMessageLoopWork() runs quits from the idle work). With delayed work
++    // left, the client is then asked to call again when the first delayed task
++    // is due: DoWork() doesn't report it through ScheduleDelayedWork().
++    // Immediate work the idle work posts comes through ScheduleWork().
++    // Immediate work back to back still runs for up to the time slice, and
++    // when the slice ends with immediate work left nothing is scheduled, as
++    // before: the client's next call runs it.
++    base::AutoReset<bool> auto_reset_keep_running(&keep_running_, true);
++    const base::TimeTicks start = base::TimeTicks::Now();
++    while (keep_running_) {
+ #if BUILDFLAG(IS_MAC)
+       base::apple::ScopedNSAutoreleasePool autorelease_pool;
+ #endif
+ 
+-      base::TimeTicks next_run_time;  // is_null()
+-      DirectRunWork(delegate, &next_run_time);
++      const Delegate::NextWorkInfo next_work_info = delegate->DoWork();
++      if (!keep_running_) {
++        break;
++      }
+ 
+-      if (next_run_time.is_null()) {
+-        // We have more work that should run immediately.
+-        next_run_time = base::TimeTicks::Now();
++      if (next_work_info.is_immediate()) {
++        // More work should run right away.
++        const base::TimeDelta delta = base::TimeTicks::Now() - start;
++        if (delta.InSecondsF() > max_time_slice_) {
++          break;
++        }
++        continue;
+       }
+ 
+-      const base::TimeDelta& delta = next_run_time - start;
+-      if (delta.InSecondsF() > max_time_slice_) {
+-        break;
++      // Future delayed tasks do not prevent the thread from being idle.
++      delegate->DoIdleWork();
++
++      // is_max() means there is no delayed work either.
++      if (!next_work_info.delayed_run_time.is_max()) {
++        handler_->OnScheduleMessagePumpWork(
++            next_work_info.remaining_delay().InMillisecondsRoundedUp());
+       }
++      break;
+     }
+   }
+ 
+-  void Quit() override {}
++  void Quit() override { keep_running_ = false; }
+ 
+   void ScheduleWork() override { handler_->OnScheduleMessagePumpWork(0); }
+ 
+@@ -60,34 +85,10 @@ class MessagePumpExternal : public base::MessagePumpForUI {
+   }
+ 
+  private:
+-  static void DirectRunWork(Delegate* delegate,
+-                            base::TimeTicks* next_run_time) {
+-    bool more_immediate_work = false;
+-    bool more_delayed_work = false;
+-
+-    Delegate::NextWorkInfo next_work_info = delegate->DoWork();
+-
+-    // is_immediate() returns true if the next task is ready right away.
+-    more_immediate_work = next_work_info.is_immediate();
+-    if (!more_immediate_work) {
+-      // Check the next PendingTask's |delayed_run_time|.
+-      // is_max() returns true if there are no more immediate nor delayed tasks.
+-      more_delayed_work = !next_work_info.delayed_run_time.is_max();
+-      if (more_delayed_work) {
+-        // The only remaining work that we know about is the PendingTask.
+-        // Consider the run time for that task in the time slice calculation.
+-        *next_run_time = next_work_info.delayed_run_time;
+-      }
+-    }
+-
+-    // Future delayed tasks do not prevent the thread from being idle.
+-    if (!more_immediate_work) {
+-      delegate->DoIdleWork();
+-    }
+-  }
+-
+   const float max_time_slice_;
+   CefRefPtr<CefBrowserProcessHandler> handler_;
++  // Whether the innermost Run() keeps going (false once Quit() is called).
++  bool keep_running_ = false;
+ };
+ 
+ CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() {

@@ -1,8 +1,8 @@
 diff --git a/cef/BUILD.gn b/cef/BUILD.gn
-index 96797ac..0f4362f 100644
+index 0aa995c..3fff9f5 100644
 --- a/cef/BUILD.gn
 +++ b/cef/BUILD.gn
-@@ -574,6 +574,7 @@ source_set("libcef_static") {
+@@ -607,6 +607,7 @@ source_set("libcef_static") {
      "libcef/browser/chrome/chrome_startup_browser_creator.cc",
      "libcef/browser/chrome/chrome_startup_browser_creator.h",
      "libcef/browser/chrome/chrome_web_contents_view_delegate_cef.h",
@@ -69,71 +69,77 @@ index 0000000..6fbd885
 +  return true;
 +}
 diff --git a/chrome/browser/performance_manager/BUILD.gn b/chrome/browser/performance_manager/BUILD.gn
-index fd3ab78..752db0b 100644
+index 022d8b5..6cdae69 100644
 --- a/chrome/browser/performance_manager/BUILD.gn
 +++ b/chrome/browser/performance_manager/BUILD.gn
-@@ -122,6 +122,7 @@ source_set("performance_manager") {
+@@ -122,7 +122,10 @@ source_set("performance_manager") {
+   }
+ 
    if (enable_extensions_core && !is_android) {
-     public += [
-       "execution_context_priority/extension_service_worker_priority_voter.h",
-+      "execution_context_priority/dew_extension_lease_voter.h",
-     ]
+-    public += [ "priority/extension_service_worker_priority_voter.h" ]
++    public += [
++      "priority/extension_service_worker_priority_voter.h",
++      "priority/dew_extension_lease_voter.h",
++    ]
    }
  }
-@@ -290,6 +291,7 @@ source_set("impl") {
+ 
+@@ -287,7 +290,10 @@ source_set("impl") {
+   }
+ 
    if (enable_extensions_core && !is_android) {
-     sources += [
-       "execution_context_priority/extension_service_worker_priority_voter.cc",
-+      "execution_context_priority/dew_extension_lease_voter.cc",
-     ]
+-    sources += [ "priority/extension_service_worker_priority_voter.cc" ]
++    sources += [
++      "priority/extension_service_worker_priority_voter.cc",
++      "priority/dew_extension_lease_voter.cc",
++    ]
    }
  }
+ 
 diff --git a/chrome/browser/performance_manager/chrome_browser_main_extra_parts_performance_manager.cc b/chrome/browser/performance_manager/chrome_browser_main_extra_parts_performance_manager.cc
-index 9ad05c1..655b457 100644
+index 550aa28..c8d5afc 100644
 --- a/chrome/browser/performance_manager/chrome_browser_main_extra_parts_performance_manager.cc
 +++ b/chrome/browser/performance_manager/chrome_browser_main_extra_parts_performance_manager.cc
 @@ -77,6 +77,8 @@
  
  #if BUILDFLAG(ENABLE_EXTENSIONS_CORE) && !BUILDFLAG(IS_ANDROID)
- #include "chrome/browser/performance_manager/execution_context_priority/extension_service_worker_priority_voter.h"
-+#include "chrome/browser/performance_manager/execution_context_priority/dew_extension_lease_voter.h"
+ #include "chrome/browser/performance_manager/priority/extension_service_worker_priority_voter.h"
++#include "chrome/browser/performance_manager/priority/dew_extension_lease_voter.h"
 +#include "extensions/browser/dew_extension_lease.h"
  #endif
  
  #if BUILDFLAG(IS_ANDROID)
-@@ -319,6 +321,13 @@ void ChromeBrowserMainExtraPartsPerformanceManager::CreatePoliciesAndDecorators(
-           ->AddPriorityVoter<performance_manager::execution_context_priority::
-                                  ExtensionServiceWorkerPriorityVoter>();
+@@ -325,6 +327,12 @@ void ChromeBrowserMainExtraPartsPerformanceManager::CreatePoliciesAndDecorators(
+       voting_system->AddPriorityVoter<
+           performance_manager::priority::ExtensionServiceWorkerPriorityVoter>();
      }
 +    // Dew: an extension's worker at user-blocking priority for a short
 +    // lease after someone uses the extension.
 +    if (base::FeatureList::IsEnabled(extensions::kDewExtensionLease)) {
-+      voting_system
-+          ->AddPriorityVoter<performance_manager::execution_context_priority::
-+                                 DewExtensionLeaseVoter>();
++      voting_system->AddPriorityVoter<
++          performance_manager::priority::DewExtensionLeaseVoter>();
 +    }
  #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
    }
  #endif  // !BUILDFLAG(IS_ANDROID)
-diff --git a/chrome/browser/performance_manager/execution_context_priority/dew_extension_lease_voter.cc b/chrome/browser/performance_manager/execution_context_priority/dew_extension_lease_voter.cc
+diff --git a/chrome/browser/performance_manager/priority/dew_extension_lease_voter.cc b/chrome/browser/performance_manager/priority/dew_extension_lease_voter.cc
 new file mode 100644
-index 0000000..2b06965
+index 0000000..e58a068
 --- /dev/null
-+++ b/chrome/browser/performance_manager/execution_context_priority/dew_extension_lease_voter.cc
-@@ -0,0 +1,111 @@
++++ b/chrome/browser/performance_manager/priority/dew_extension_lease_voter.cc
+@@ -0,0 +1,108 @@
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#include "chrome/browser/performance_manager/execution_context_priority/dew_extension_lease_voter.h"
++#include "chrome/browser/performance_manager/priority/dew_extension_lease_voter.h"
 +
 +#include "base/functional/bind.h"
-+#include "components/performance_manager/public/execution_context/execution_context.h"
 +#include "components/performance_manager/public/graph/graph.h"
 +#include "extensions/browser/dew_extension_lease.h"
 +#include "extensions/common/constants.h"
 +#include "url/origin.h"
 +
-+namespace performance_manager::execution_context_priority {
++namespace performance_manager::priority {
 +
 +namespace {
 +
@@ -221,38 +227,36 @@ index 0000000..2b06965
 +    boosted_.erase(worker_node);
 +  }
 +  voting_channel_.SetVote(
-+      worker_node,
-+      execution_context_priority::Vote(
-+          leased ? base::Process::Priority::kUserBlocking
-+                 : base::Process::Priority::kMinValue,
-+          kPriorityReason));
++      worker_node, Vote(leased ? base::Process::Priority::kUserBlocking
++                               : base::Process::Priority::kMinValue,
++                        kPriorityReason));
 +  if (leases) {
 +    leases->set_boosted_workers(boosted_.size());
 +  }
 +}
 +
-+}  // namespace performance_manager::execution_context_priority
-diff --git a/chrome/browser/performance_manager/execution_context_priority/dew_extension_lease_voter.h b/chrome/browser/performance_manager/execution_context_priority/dew_extension_lease_voter.h
++}  // namespace performance_manager::priority
+diff --git a/chrome/browser/performance_manager/priority/dew_extension_lease_voter.h b/chrome/browser/performance_manager/priority/dew_extension_lease_voter.h
 new file mode 100644
-index 0000000..a98dec9
+index 0000000..9ab0ee2
 --- /dev/null
-+++ b/chrome/browser/performance_manager/execution_context_priority/dew_extension_lease_voter.h
++++ b/chrome/browser/performance_manager/priority/dew_extension_lease_voter.h
 @@ -0,0 +1,57 @@
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#ifndef CHROME_BROWSER_PERFORMANCE_MANAGER_EXECUTION_CONTEXT_PRIORITY_DEW_EXTENSION_LEASE_VOTER_H_
-+#define CHROME_BROWSER_PERFORMANCE_MANAGER_EXECUTION_CONTEXT_PRIORITY_DEW_EXTENSION_LEASE_VOTER_H_
++#ifndef CHROME_BROWSER_PERFORMANCE_MANAGER_PRIORITY_DEW_EXTENSION_LEASE_VOTER_H_
++#define CHROME_BROWSER_PERFORMANCE_MANAGER_PRIORITY_DEW_EXTENSION_LEASE_VOTER_H_
 +
 +#include <set>
 +#include <string>
 +
 +#include "base/memory/raw_ptr.h"
 +#include "base/unguessable_token.h"
-+#include "components/performance_manager/public/execution_context_priority/priority_voting_system.h"
 +#include "components/performance_manager/public/graph/worker_node.h"
++#include "components/performance_manager/public/priority/priority_voting_system.h"
 +
-+namespace performance_manager::execution_context_priority {
++namespace performance_manager::priority {
 +
 +// Dew: votes an extension's service worker user-blocking while the
 +// extension holds a lease (extensions/browser/dew_extension_lease.h), and
@@ -292,11 +296,11 @@ index 0000000..a98dec9
 +  std::set<const WorkerNode*> boosted_;
 +};
 +
-+}  // namespace performance_manager::execution_context_priority
++}  // namespace performance_manager::priority
 +
-+#endif  // CHROME_BROWSER_PERFORMANCE_MANAGER_EXECUTION_CONTEXT_PRIORITY_DEW_EXTENSION_LEASE_VOTER_H_
++#endif  // CHROME_BROWSER_PERFORMANCE_MANAGER_PRIORITY_DEW_EXTENSION_LEASE_VOTER_H_
 diff --git a/extensions/browser/BUILD.gn b/extensions/browser/BUILD.gn
-index 4bc6dc0..bc924a1 100644
+index 25d977d..ababd37 100644
 --- a/extensions/browser/BUILD.gn
 +++ b/extensions/browser/BUILD.gn
 @@ -545,6 +545,8 @@ source_set("browser_sources") {
@@ -362,10 +366,10 @@ index 4f58d6e..2a5ab46 100644
    if (iter == channels_.end()) {
      // If this channel is pending, queue up the PostMessage to run once
 diff --git a/extensions/browser/event_router.cc b/extensions/browser/event_router.cc
-index 4e614de..b0f689e 100644
+index 212d2ab..4813f83 100644
 --- a/extensions/browser/event_router.cc
 +++ b/extensions/browser/event_router.cc
-@@ -47,6 +47,7 @@
+@@ -48,6 +48,7 @@
  #include "extensions/browser/process_manager.h"
  #include "extensions/browser/process_map.h"
  #include "extensions/browser/script_injection_tracker.h"
@@ -373,7 +377,7 @@ index 4e614de..b0f689e 100644
  #include "extensions/common/api/web_request/web_request_constants.h"
  #include "extensions/common/constants.h"
  #include "extensions/common/extension.h"
-@@ -1395,6 +1396,16 @@ void EventRouter::DispatchEventImpl(const std::string& restrict_to_extension_id,
+@@ -1435,6 +1436,16 @@ void EventRouter::DispatchEventImpl(const std::string& restrict_to_extension_id,
      return;
    }
  

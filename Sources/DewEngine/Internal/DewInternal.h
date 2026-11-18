@@ -43,6 +43,7 @@
 #define DEW_MSG_PING "dew.ping"             // browser → main frame [id] after a person's input; frame → browser [id, renderer pid] (its main thread is free)
 #define DEW_MSG_MAIN_FRAME_RATE "dew.hz"  // browser → frame [fullRate(bool)]: High refresh rate changed (patch 0027)
 #define DEW_MSG_SHOWN "dew.shown"           // browser → frame [shown(bool)]: Dew shows the page (`setVisible`); also at frame attach
+#define DEW_MSG_NATIVE_FORM_SIGNAL "dew.nfs"  // main frame → browser [state]: patch 0026's native path in its renderer, at each document of a page running the field scripts (diagnostics)
 
 /// Measures a decoded top strip (8-bit RGBA, `width` × `height`, rows top to bottom, in sRGB) for the toolbar band,
 /// leaving out `gutterLeft` / `gutterRight` device pixels (a classic scrollbar); `scale` = device pixels per point. Nil
@@ -155,6 +156,10 @@ bool OffTheRecordOfProfileSupported();
 // app calls to lift ThrottleMainFrameTo60Hz in its renderer ("High refresh rate", live). Never called in the browser
 // process: looked up to decide whether the switch is live (`DewEngineSettings.liveMainFrameRate`).
 bool MainFrameFullRateExported();
+// Chromium patch 0026 (docs/engine-cef-patches/pending/0026-COVERAGE.md) is in the loaded CEF framework: it exports
+// dew_native_form_signal_v1, which the renderer-side app (Sources/Helper) calls to have Blink's form signal wake the
+// field detector's watch. Looked up here only to report it (`debugInfo`); never called in the browser process.
+bool NativeFormSignalExported();
 // The name of a private page's context's cache_path, in its profile's folder (`kOffTheRecordFolderPrefix` + serial).
 extern NSString* const kOffTheRecordFolderPrefix;
 // A context's cache_path is an off-the-record profile's: empty (a child of the initial profile), or a private page's
