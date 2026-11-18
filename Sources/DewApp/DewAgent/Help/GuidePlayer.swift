@@ -3,8 +3,8 @@ import DewCore
 import SwiftUI
 
 /// Plays a Help guide (`Guide`): for each step, a box on the
-/// control it names (in `dew point`'s style, in Dew Agent's colour) with an arrow from a card that says what to do, and Dew
-/// moves on by itself once the step's condition holds. Only Dew Agent starts one (its Show me).
+/// control it names (in `dew point`'s style, in Dew Agent's colour) and a card beside it that says what to do, its notch
+/// towards the box, and Dew moves on by itself once the step's condition holds. Only Dew Agent starts one (its Show me).
 ///
 /// - The box is drawn by a click-through window over the window the control is in: the guide's window or one of its own
 ///   (a popover, a panel), never another browser window. The person clicks the real control: pointing never clicks.
@@ -37,16 +37,34 @@ final class GuidePlayer {
   private var doneAt: Date?
   /// Lazy Search was open at some point during this step (`page.opened` counts only a page opened from it).
   private var sawCommandBar = false
+  /// When the conditions were last read.
+  private var lastConditions: Date?
+  private struct Drawn: Equatable { var screen: NSRect?; var panel: NSRect?; var done: Bool; var index: Int; var missing: Bool }
+  private var appActivity: [NSObjectProtocol] = []
+  /// What was last drawn, to skip laying out again when nothing changed.
+  private var lastDrawn: Drawn?
   private var windowClosing: NSObjectProtocol?
   /// Where the player drew last (read by the E2E tests): the control's frame on screen, and the card's.
   private(set) var pointedAt: (id: String, screen: NSRect)?
   var cardFrame: NSRect? { cardPanel?.isVisible == true ? cardPanel?.frame : nil }
+  /// The edge of the card its notch is on (towards the box), nil without one.
+  var cardNotchEdge: GuideCardPlacement.Edge? { cardFrame == nil ? nil : card.notch?.edge }
   var isPlaying: Bool { guide != nil }
   /// The last card says Done.
   var isFinishing: Bool { isPlaying && card.finished }
+  /// What the card says now (read by the E2E tests).
+  var cardNote: String { card.note }
+  /// The step is being passed because it was already so ("This page is already locked"): if that stops being so before
+  /// it moves on (a click on the lock unlocked the page), the step is back on.
+  private var passingAsAlready = false
+  /// The note the card shows, as written (with `{overrideKey}`): a step's, or its `already`.
+  private var shownNote = ""
 
   /// The person's keys for a command, as notes show them ("⌥⌘S"); nil when it has none.
   static func keys(_ id: CommandID, env: CommandEnvironment?) -> String? { env?.shortcuts.glyphs(for: id) }
+
+  /// A step's note as the card shows it: the person's keys, and the one override key set now (as the chat's card).
+  private func noteText(_ note: String) -> String { Guide.shown(note, env: env) }
 
   // MARK: Playing
 
@@ -67,10 +85,53 @@ final class GuidePlayer {
     windowClosing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: app.window, queue: .main) {
       [weak self] _ in MainActor.assumeIsolated { self?.end() }
     }
+    // Nothing runs while Dew is in the back: the timer stops, and starts again when it's in front.
+    appActivity = [
+      NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.pause() }
+      },
+      NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.resume() }
+      },
+    ]
     begin(0)
-    timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+    if NSApp.isActive { resume() } else { pause() }
+  }
+
+  /// 6 times a second: the conditions, finding the control, drawing. While a mouse button is down it runs 30 times a
+  /// second, so the box follows a dragged control (it trailed a dragged row at 6), then slows down again.
+  private func resume() {
+    guard isPlaying, timer == nil else { return }
+    schedule(fast: NSEvent.pressedMouseButtons != 0)
+    tickNow()
+  }
+
+  /// Whether the timer runs 30 times a second (a mouse button was down at the last tick), and how many ticks ran: the
+  /// cost test reads both.
+  private(set) var fast = false
+  private(set) var ticks = 0
+
+  private func schedule(fast: Bool) {
+    timer?.invalidate()
+    self.fast = fast
+    timer = Timer.scheduledTimer(withTimeInterval: fast ? 1.0 / 30 : 0.15, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.tick() }
     }
+  }
+
+  /// A tick that does the full work now (a step starting, Dew back in front), not waiting for its turn.
+  private func tickNow() {
+    lastConditions = nil
+    tick()
+  }
+
+  private func pause() {
+    timer?.invalidate()
+    timer = nil
+    markWindow?.orderOut(nil)
+    cardPanel?.orderOut(nil)
+    pointedAt = nil
+    lastDrawn = nil
   }
 
   /// Next: the step is left as it is and the next one starts (its `open` runs); after the last, the guide is done.
@@ -82,6 +143,8 @@ final class GuidePlayer {
   func end() {
     timer?.invalidate()
     timer = nil
+    appActivity.forEach { NotificationCenter.default.removeObserver($0) }
+    appActivity = []
     if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     keyMonitor = nil
     if let windowClosing { NotificationCenter.default.removeObserver(windowClosing) }
@@ -89,6 +152,7 @@ final class GuidePlayer {
     release()
     markWindow?.orderOut(nil)
     cardPanel?.orderOut(nil)
+    lastDrawn = nil
     guide = nil
     pointedAt = nil
     doneAt = nil
@@ -116,11 +180,13 @@ final class GuidePlayer {
     doneAt = nil
     missingSince = nil
     sawCommandBar = false
+    passingAsAlready = false
     let step = guide.steps[index]
     card.index = index
     card.finished = false
     card.missing = false
-    card.note = Guide.note(step.note) { Self.keys(CommandID($0), env: env) }
+    shownNote = step.note
+    card.note = noteText(step.note)
     card.done = false
     // Already true as it starts (Lazy Search is open, the side page shows a page): passed, with its ✓, and its `open`
     // isn't run (it would leave Lazy Search open for nothing).
@@ -130,16 +196,17 @@ final class GuidePlayer {
     let alreadyLocked = condition == .pageLocked && before.frontPageLocked
     if let condition, alreadyLocked || before.alreadyDone(condition, isShown: { self.locate($0) != nil }) {
       start = before
-      if let already = step.already { card.note = Guide.note(already) { Self.keys(CommandID($0), env: env) } }
+      passingAsAlready = alreadyLocked
+      if let already = step.already { shownNote = already; card.note = noteText(already) }
       card.done = true
       // Long enough to read a note that says it's already so.
       doneAt = Date().addingTimeInterval(step.already == nil ? 0 : 2.2)
-      tick()
+      tickNow()
       return
     }
     if let open = step.open { env.run(CommandID(open)) }
     start = state()
-    tick()
+    tickNow()
   }
 
   private func finish() {
@@ -147,7 +214,7 @@ final class GuidePlayer {
     release()
     card.finished = true
     card.done = true
-    card.note = guide.done ?? ""
+    card.note = noteText(guide.done ?? "")
     pointedAt = nil
     markWindow?.orderOut(nil)
     layoutCard(near: nil)
@@ -161,6 +228,7 @@ final class GuidePlayer {
   // MARK: Each moment
 
   private func tick() {
+    ticks += 1
     guard let guide, let app, let window = app.window else {
       // The window (or its app) is gone: so is the guide.
       if isPlaying { end() }
@@ -172,15 +240,37 @@ final class GuidePlayer {
       markWindow?.orderOut(nil)
       cardPanel?.orderOut(nil)
       pointedAt = nil
+      lastDrawn = nil
       return
     }
     let step = guide.steps[stepIndex]
+    // The page was unlocked while the card said it was already locked: the lock step is back, waiting for a lock.
+    if passingAsAlready, let env, !(app.mainPaneTab?.locked ?? false) {
+      passingAsAlready = false
+      doneAt = nil
+      card.done = false
+      shownNote = step.note
+      card.note = noteText(step.note)
+      start = state()
+    }
+    // The override key switched while its note shows (the step's, or its `already`): the note names the one set now.
+    if shownNote.contains(Guide.overrideKeyToken) {
+      let note = noteText(shownNote)
+      if card.note != note { card.note = note; lastDrawn = nil }
+    }
+    // Faster while a mouse button is down (a drag), back to 6 times a second after.
+    let held = NSEvent.pressedMouseButtons != 0
+    if held != fast, timer != nil { schedule(fast: held) }
+    // The conditions 6 times a second whatever the rate.
+    let now = Date()
+    let readConditions = lastConditions.map { now.timeIntervalSince($0) >= 0.14 } ?? true
+    if readConditions { lastConditions = now }
     if let doneAt {
       if Date().timeIntervalSince(doneAt) > 0.6 { next() }
       else { draw(step) }
       return
     }
-    if case .success(let condition) = GuideCondition.parse(step.until),
+    if readConditions, case .success(let condition) = GuideCondition.parse(step.until),
        state().holds(condition, since: start, isShown: { self.locate($0) != nil }) {
       card.done = true
       doneAt = Date()
@@ -200,9 +290,19 @@ final class GuidePlayer {
       if inSidebar, !app.layout.sidebarVisible { app.layout.guideHoldsSidebar = true }
     }
     let found = id.flatMap(locate)
+    // Lazy Search's panel, while it's open, is part of where the card may go.
+    let panel = app.commandSystem?.currentLazySearchModel != nil ? locate("commandBar.panel")?.screen : nil
     if let found {
       missingSince = nil
-      card.missing = false
+      // The card is observed: write only a change, or its view runs again on every timer tick.
+      if card.missing { card.missing = false }
+      // Nothing moved and the card says the same: nothing to lay out again.
+      let drawn = Drawn(screen: found.screen, panel: panel, done: card.done, index: stepIndex, missing: false)
+      if drawn == lastDrawn, cardPanel?.isVisible == true, markWindow?.isVisible == true {
+        pointedAt = (found.id, found.screen)
+        return
+      }
+      lastDrawn = drawn
       pointedAt = (found.id, found.screen)
       // The card first: the arrow starts from where it is now.
       layoutCard(near: found.screen)
@@ -211,7 +311,12 @@ final class GuidePlayer {
       pointedAt = nil
       markWindow?.orderOut(nil)
       if missingSince == nil { missingSince = Date() }
-      card.missing = Date().timeIntervalSince(missingSince ?? Date()) > 1.2
+      let missing = Date().timeIntervalSince(missingSince ?? Date()) > 1.2
+      if card.missing != missing { card.missing = missing }
+      // The card where it was and saying the same: not measured again.
+      let drawn = Drawn(screen: nil, panel: panel, done: card.done, index: stepIndex, missing: card.missing)
+      guard drawn != lastDrawn || cardPanel?.isVisible != true else { return }
+      lastDrawn = drawn
       layoutCard(near: nil)
     }
   }
@@ -229,6 +334,8 @@ final class GuidePlayer {
   /// the same ids.
   private func locate(_ anchor: String) -> (id: String, window: NSWindow, screen: NSRect)? {
     guard let app, let main = app.window, let id = Guide.anchor(anchor, front: app.mainPaneTab?.id.uuidString) else { return nil }
+    // A window with no parent counts too: SwiftUI's popovers (the workspace's settings) and Dew's panels have none. Other
+    // browser windows, mini-windows and full-screen pages are left out by their class below.
     func ownedByMain(_ window: NSWindow) -> Bool {
       var parent = window.parent
       while let p = parent { if p === main { return true }; parent = p.parent }
@@ -252,6 +359,7 @@ final class GuidePlayer {
     state.commandBarOpen = app.commandSystem?.currentLazySearchModel != nil
     if state.commandBarOpen { sawCommandBar = true }
     state.commandBarSeenOpen = sawCommandBar
+    state.commandBarChoices = env.lazySearchChoices
     let front = app.mainPaneTab
     state.frontPage = front?.id.uuidString
     state.frontPageAddress = front?.url?.absoluteString
@@ -279,8 +387,7 @@ final class GuidePlayer {
     markWindow = mark
     mark.level = NSWindow.Level(rawValue: max(window.level.rawValue, NSWindow.Level.normal.rawValue) + 1)
     if mark.frame != window.frame { mark.setFrame(window.frame, display: false) }
-    let cardRect = cardPanel?.isVisible == true ? cardPanel?.frame : nil
-    mark.show(box: box, card: cardRect, done: card.done)
+    mark.show(box: box, done: card.done)
     if !mark.isVisible { mark.orderFront(nil) }
   }
 
@@ -293,10 +400,17 @@ final class GuidePlayer {
     let size = panel.fittingSize
     let bounds = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
     var avoid: [NSRect] = []
-    if let target { avoid.append(target.insetBy(dx: -10, dy: -10)) }
+    // Close to the box, the card's notch a few points off it.
+    if let target { avoid.append(target.insetBy(dx: -GuideMarkWindow.outset, dy: -GuideMarkWindow.outset)) }
     // Lazy Search's panel, its field and the results under it, as tall as they are now.
     if let panel = locate("commandBar.panel")?.screen { avoid.append(panel.insetBy(dx: -8, dy: -8)) }
-    let frame = GuideCardPlacement.place(size: size, near: target, in: window.frame, screen: bounds, avoid: avoid)
+    let frame = GuideCardPlacement.place(size: size, near: target, in: window.frame, screen: bounds, avoid: avoid, gap: 1)
+    let glass = frame.insetBy(dx: GuideCardPanel.inset, dy: GuideCardPanel.inset)
+    let notch = target.flatMap {
+      GuideCardPlacement.notch(card: glass, control: $0.insetBy(dx: -GuideMarkWindow.outset, dy: -GuideMarkWindow.outset),
+                               margin: GuideCardShape.halfBase + Metrics.tabRowCornerRadius)
+    }
+    if card.notch?.edge != notch?.edge || card.notch?.offset != notch?.offset { card.notch = notch }
     panel.level = NSWindow.Level(rawValue: (markWindow?.level.rawValue ?? NSWindow.Level.normal.rawValue + 1) + 1)
     if panel.frame != frame { panel.setFrame(frame, display: true) }
     if !panel.isVisible { panel.orderFront(nil) }
@@ -305,8 +419,10 @@ final class GuidePlayer {
 
 // MARK: - Windows
 
-/// The box and arrow: a see-through window over the window the control is in, clicks going through.
+/// The box: a see-through window over the window the control is in, clicks going through.
 final class GuideMarkWindow: NSPanel {
+  /// How far the box sits out from the control.
+  static let outset: CGFloat = 4
   private let model = GuideMarkModel()
 
   init() {
@@ -325,21 +441,20 @@ final class GuideMarkWindow: NSPanel {
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
 
-  /// `box` and `card` in screen coordinates.
-  func show(box: NSRect, card: NSRect?, done: Bool) {
-    func local(_ r: NSRect) -> CGRect {
-      CGRect(x: r.minX - frame.minX, y: frame.maxY - r.maxY, width: r.width, height: r.height)
-    }
-    let newBox = local(box.insetBy(dx: -4, dy: -4))
-    let newCard = card.map(local)
+  /// `box` in screen coordinates.
+  func show(box: NSRect, done: Bool) {
+    let r = box.insetBy(dx: -GuideMarkWindow.outset, dy: -GuideMarkWindow.outset)
+    let newBox = CGRect(x: r.minX - frame.minX, y: frame.maxY - r.maxY, width: r.width, height: r.height)
     if model.box != newBox { model.box = newBox }
-    if model.card != newCard { model.card = newCard }
     if model.done != done { model.done = done }
   }
 }
 
 /// The card: a panel that never becomes key (typing stays in Lazy Search or the page), its buttons clickable at once.
 final class GuideCardPanel: NSPanel {
+  /// Room around the card's glass for its notch and shadow.
+  static let inset: CGFloat = GuideCardShape.depth + 5
+
   init(model: GuideCardModel, palette: Palette) {
     super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     isOpaque = false
@@ -368,7 +483,6 @@ private final class FirstClickHostingView: NSHostingView<AnyView> {
 @MainActor @Observable
 final class GuideMarkModel {
   var box: CGRect = .zero
-  var card: CGRect?
   var done = false
 }
 
@@ -384,6 +498,9 @@ final class GuideCardModel {
   var missing = false
   /// The last step is done: the card says Done (and the guide's closing line).
   var finished = false
+  /// The notch on the edge towards the control, and how far along it (`GuideCardPlacement.notch`); nil with nothing
+  /// to point at.
+  var notch: (edge: GuideCardPlacement.Edge, offset: CGFloat)?
   @ObservationIgnored var next: () -> Void = {}
   @ObservationIgnored var end: () -> Void = {}
 }
@@ -402,38 +519,9 @@ private struct GuideMarkView: View {
         .shadow(color: colour.opacity(0.35), radius: 4)
         .frame(width: box.width, height: box.height)
         .position(x: box.midX, y: box.midY)
-      if let card = model.card, !card.intersects(box) {
-        GuideArrow(from: card, to: box)
-          .stroke(colour, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-          .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
-      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .allowsHitTesting(false)
-  }
-}
-
-/// A soft curve from the card's nearest edge to the box's, with an open head on the box.
-private struct GuideArrow: Shape {
-  let from: CGRect
-  let to: CGRect
-
-  func path(in rect: CGRect) -> Path {
-    let start = CGPoint(x: min(max(to.midX, from.minX + 12), from.maxX - 12),
-                        y: to.midY < from.minY ? from.minY : (to.midY > from.maxY ? from.maxY : from.midY))
-    let end = CGPoint(x: min(max(start.x, to.minX + 6), to.maxX - 6), y: start.y < to.minY ? to.minY - 3 : to.maxY + 3)
-    var path = Path()
-    path.move(to: start)
-    let control = CGPoint(x: (start.x + end.x) / 2 + (end.y - start.y) * 0.25, y: (start.y + end.y) / 2)
-    path.addQuadCurve(to: end, control: control)
-    // The head, along the curve's last direction.
-    let angle = atan2(end.y - control.y, end.x - control.x)
-    for side in [-1.0, 1.0] {
-      let a = angle + .pi - side * 0.45
-      path.move(to: end)
-      path.addLine(to: CGPoint(x: end.x + cos(a) * 10, y: end.y + sin(a) * 10))
-    }
-    return path
   }
 }
 
@@ -475,8 +563,72 @@ private struct GuideCardView: View {
     }
     .padding(12)
     .frame(width: 300, alignment: .leading)
-    .background(AgentPointGlass(colour: colour))
-    .padding(6)
+    // The glass laid out with room for the notch: drawn outside its frame, the glass and tint were clipped off it.
+    .background(GuideCardGlass(colour: colour, notch: model.notch).padding(-GuideCardShape.depth))
+    .padding(GuideCardPanel.inset)
     .e2eFrame("guide.card")
+  }
+}
+
+/// The card's outline: a rounded rectangle with a notch on the edge towards the control, its tip slightly rounded, one
+/// shape so the glass, outline and shadow follow it without a seam (in place of the drawn arrow, 2026-11-17).
+struct GuideCardShape: Shape {
+  static let depth: CGFloat = 9
+  static let halfBase: CGFloat = 10
+  var radius: CGFloat = Metrics.tabRowCornerRadius
+  var notch: (edge: GuideCardPlacement.Edge, offset: CGFloat)?
+
+  /// `rect` has `depth` of room all round: the card is inside it, the notch in that room.
+  func path(in rect: CGRect) -> Path {
+    let r = rect.insetBy(dx: Self.depth, dy: Self.depth)
+    let body = RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: r)
+    guard let notch else { return body }
+    let (d, w, o) = (Self.depth, Self.halfBase, notch.offset)
+    // The base a point inside the edge, so the union has no hairline where they meet.
+    let (a, tip, b): (CGPoint, CGPoint, CGPoint)
+    switch notch.edge {
+    case .top: (a, tip, b) = (CGPoint(x: r.minX + o - w, y: r.minY + 1), CGPoint(x: r.minX + o, y: r.minY - d), CGPoint(x: r.minX + o + w, y: r.minY + 1))
+    case .bottom: (a, tip, b) = (CGPoint(x: r.minX + o + w, y: r.maxY - 1), CGPoint(x: r.minX + o, y: r.maxY + d), CGPoint(x: r.minX + o - w, y: r.maxY - 1))
+    case .leading: (a, tip, b) = (CGPoint(x: r.minX + 1, y: r.minY + o + w), CGPoint(x: r.minX - d, y: r.minY + o), CGPoint(x: r.minX + 1, y: r.minY + o - w))
+    case .trailing: (a, tip, b) = (CGPoint(x: r.maxX - 1, y: r.minY + o - w), CGPoint(x: r.maxX + d, y: r.minY + o), CGPoint(x: r.maxX - 1, y: r.minY + o + w))
+    }
+    var triangle = Path()
+    triangle.move(to: a)
+    triangle.addArc(tangent1End: tip, tangent2End: b, radius: 2.5)
+    triangle.addLine(to: b)
+    triangle.closeSubpath()
+    return body.union(triangle)
+  }
+}
+
+/// `AgentPointGlass` in the card's notched shape: the glass, the window's fill over it, Dew Agent's tint, a hairline in
+/// Dew Agent's colour so the notch reads as the card's, and a soft shadow outside the shape only.
+private struct GuideCardGlass: View {
+  let colour: Color
+  let notch: (edge: GuideCardPlacement.Edge, offset: CGFloat)?
+  @Environment(Palette.self) private var palette
+  @Environment(\.agentPointStill) private var still
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let shape = GuideCardShape(notch: notch)
+    let dark = colorScheme == .dark
+    ZStack {
+      if LiquidGlass.isAvailable && !still {
+        shape.fill(Color.clear).liquidGlass(in: shape)
+        shape.fill(palette.background.opacity(Palette.glassFillOpacity(dark: dark)))
+      } else {
+        shape.fill(palette.background)
+      }
+      shape.fill(colour.opacity(AgentPointGlass.tint))
+      shape.stroke(colour.opacity(dark ? 0.5 : 0.35), lineWidth: 0.75)
+    }
+    .background {
+      shape.fill(Color.black.opacity(dark ? 0.45 : 0.14))
+        .blur(radius: 3)
+        .offset(y: 1.5)
+        .maskedOutside(reach: 4) { shape.fill(Color.black) }
+        .allowsHitTesting(false)
+    }
   }
 }

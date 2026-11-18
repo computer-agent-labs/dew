@@ -24,7 +24,7 @@ public struct CurrencyRates: Codable, Equatable, Sendable {
   public var sources: [String: Source]?
   public var sourceTables: [String: Table]?
 
-  /// Where a currency's rate is from, cited as "Rates from <name>" with its day. `cadence`: "daily", "monthly" (good 40
+  /// Where a currency's rate is from, cited as "Converted with rates from <name>" with its day. `cadence`: "daily", "monthly" (good 40
   /// days) or "fixed" (a peg, its day the ECB's); `viaEcb`: its euro rate goes through the ECB's.
   public struct Source: Codable, Equatable, Sendable {
     public var name: String

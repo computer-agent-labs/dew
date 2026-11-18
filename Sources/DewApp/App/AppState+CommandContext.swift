@@ -332,6 +332,8 @@ extension AppState: CommandContext {
     case .reset: newFactor = 1
     }
     browser.setZoomLevel(log(newFactor) / log(1.2))
+    // ⌘+ / ⌘− on this Mac: suggestions may offer it for the person's other Macs (c2).
+    if action != .reset, let signal = SuggestionSignal.zoomed(url: tab.url) { services.record(signal, page: tab) }
   }
 
   func setAudioMuted(_ tabID: UUID, muted: Bool) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.setAudioMuted(muted) }
@@ -365,6 +367,11 @@ extension AppState: CommandContext {
     return id
   }
 
+  func leaveEmptyQuick() {
+    guard let quick = currentWorkspace, quick.isQuick else { return }
+    actions.leaveEmptiedQuick(quick)
+  }
+
   @discardableResult
   func createPrivateWorkspace() -> UUID? { actions.createPrivateWorkspace().id }
 
@@ -376,6 +383,16 @@ extension AppState: CommandContext {
   }
 
   func goToWorkspace(_ workspaceID: UUID) { library.workspace(withID: workspaceID).map { actions.goToWorkspace($0) } }
+
+  /// A workspace picked by hand (its tile in the sidebar, the bottom bar or the workspace row): Quick opens as Q does, a
+  /// New Page with Lazy Search over it, as its keyboard shortcut does; any other workspace is gone to.
+  func pickWorkspace(_ workspace: Workspace) {
+    if workspace.isQuick, let env = commandSystem?.env {
+      env.run(.goToQuick)
+    } else {
+      actions.goToWorkspace(workspace)
+    }
+  }
   func goToNextWorkspace() { actions.goToNextWorkspace() }
   func goToPreviousWorkspace() { actions.goToPreviousWorkspace() }
   func goToLastAccessedWorkspace() { actions.goToLastAccessedWorkspace() }
@@ -632,6 +649,14 @@ extension AppState: CommandContext {
     }, cleanup: nil)
     effects.present(toast: ActionToast(title: toastTitle, subtitle: subtitle, icon: "books.vertical", showsUndo: true))
   }
+  func moveOnShelves(_ pages: [ShelfPickerRequest.Page], to folderID: String, placeName: String, madeShelf: Bool) {
+    let move = library.movePages(pages.map { ($0.url, $0.title) }, to: folderID, madeShelf: madeShelf)
+    guard move.removedCopies > 0 else { return }
+    let title = "Moved to \(placeName)"
+    effects.registerUndo(title: title, stack: false, undo: { [weak self] in self?.library.undoMove(move) }, cleanup: nil)
+    effects.present(toast: ActionToast(title: title, subtitle: pages.count == 1 ? pages[0].title : "\(pages.count) pages",
+                                       icon: "books.vertical", showsUndo: true))
+  }
   func startHidePick(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     AppExtras.appChat?.startPick(tab, hiding: true, in: self)
@@ -703,6 +728,8 @@ extension AppState: CommandContext {
     Task { @MainActor in
       try? await history.clear()
       liveSync?.historyCleared(since: nil)
+      // What suggestions saw goes with history.
+      services.suggestions.clearLog()
       await historyIndex.reload(from: history)
     }
   }
@@ -723,6 +750,8 @@ extension AppState: CommandContext {
         }
       }, cleanup: nil)
       effects.present(toast: ActionToast(title: toastTitle, subtitle: title.flatMap { $0.isEmpty ? nil : $0 }, icon: "clock", showsUndo: true))
+      // A site whose last pages these were: what suggestions saw of it goes too, as with Clear history (c1).
+      await services.suggestions.pagesLeftHistory(urls, history: history)
       await reloadHistoryIndexAfterHistoryAnimates()
     }
   }

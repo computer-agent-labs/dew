@@ -85,6 +85,30 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertTrue(panel.showing)
   }
 
+  /// `didOpenStep` runs once per open, right after the width step (the panel already showing), and never for a close,
+  /// a cancelled open or a width set directly (a drag).
+  func testDidOpenStepRunsOnceAfterTheWidthStepOnly() {
+    let panel = makePanel(windowWidth: 1440)
+    var steps: [Bool] = []
+    panel.didOpenStep = { [unowned panel] in steps.append(panel.showing) }
+
+    panel.showing = true
+    XCTAssertEqual(steps, [], "not before the step")
+    scheduler.advance(by: .milliseconds(10))
+    XCTAssertEqual(steps, [true], "once, with the width set")
+
+    panel.showing = false
+    scheduler.advance(by: .milliseconds(100))
+    panel.width = 300
+    XCTAssertEqual(steps, [true], "not for a close or a width set directly")
+
+    panel.width = 0
+    panel.showing = true
+    panel.showing = false
+    scheduler.advance(by: .milliseconds(100))
+    XCTAssertEqual(steps, [true], "not for an open called off within its step")
+  }
+
   func testCloseZeroesWidthAndCollapsesContentAfterAnimation() {
     let panel = makePanel(windowWidth: 1440)
     panel.width = 420

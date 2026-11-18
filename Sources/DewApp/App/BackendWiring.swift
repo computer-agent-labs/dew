@@ -77,7 +77,10 @@ extension AppDelegate {
     return env?.isEmpty == false ? env : nil
   }
 
-  func installBackend(app: AppState, commands: CommandSystem) {
+  /// `later`: at a launch, sync's build and the backend's start (check-in, timers, reports, models; all network) wait for
+  /// the window's first frame (`LaunchAfterShow.service`); everything the window reads (the backend itself, the sign-in
+  /// state, setup's routing) is set here.
+  func installBackend(app: AppState, commands: CommandSystem, later: LaunchAfterShow) {
     guard let backend = Self.makeDewBackend(options: options, defaults: app.machineDefaults, accountDefaults: app.defaults) else {
       // No server: no account to ask for, and no sign-in card, sync or cloud sessions.
       app.backend = nil
@@ -146,8 +149,12 @@ extension AppDelegate {
       app?.offerSigmaOSDataIfNeeded()
     }
     app.reconcileAccountOnboarding()
-    app.installCloudSync(backend: backend, modals: env.modals, shortcuts: env.shortcuts, userDataDirectory: options.dataDirectory)
-    backend.start()
+    let dataDirectory = options.dataDirectory
+    later.service("services.sync") { [weak app, weak backend, weak env] in
+      guard let app, let backend, let env else { return }
+      app.installCloudSync(backend: backend, modals: env.modals, shortcuts: env.shortcuts, userDataDirectory: dataDirectory)
+    }
+    later.service("services.backend") { [weak backend] in backend?.start() }
   }
 
   /// A Dew sign-in link (clicked in a page, opened by another app): checked with the backend, then the sign-in

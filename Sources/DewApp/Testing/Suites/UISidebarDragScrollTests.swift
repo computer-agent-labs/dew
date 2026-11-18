@@ -145,8 +145,15 @@ extension UISuites {
       ctx.expectEqual(offset() - beforePass, 0, "passing through the zone, the list stays")
       await g.move(to: bottomZone(22), duration: 0.1)
       let beforeWait = offset()
+      let untrackedBefore = app.dragController.edgeScrollUntrackedTicks
       await g.hover(DragEdgeScroll.startDelay - 0.15)
       ctx.expectEqual(offset() - beforeWait, 0, "less than the wait, the list stays")
+      // (A still pointer in a zone with the list still isn't hit-tested again each frame; only the wait goes on.)
+      let untracked = app.dragController.edgeScrollUntrackedTicks - untrackedBefore
+      ctx.log("waiting in the zone: \(untracked) frames not tracked again")
+      if !SidebarDragFixes.edgeScrollTracksEveryFrame {
+        ctx.expect(untracked > 0, "waiting in the zone, the still pointer isn't tracked again every frame", "\(untracked)")
+      }
       ctx.expect(adapter.dragHoveredTarget() == nil, "on the Side label, the drop area isn't the target")
       ctx.expect(d.e2eDragProjection()?.anchorTabID.map { ctx.tab(d, $0)?.area == .main } == true, "the slot on Main's last rows")
       await g.hover(0.5)
