@@ -253,13 +253,13 @@ final class DewPopoverTests: XCTestCase {
     let popover = makePopover(.transient, delegate: Delegate())
     popover.animates = true
     popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-    let window = try XCTUnwrap(popover.window)
-    XCTAssertFalse(window.ignoresMouseEvents)
+    let window = try XCTUnwrap(popover.window as? DewPopoverWindow)
+    XCTAssertFalse(window.fading)
     popover.close()
-    XCTAssertTrue(window.ignoresMouseEvents)   // through its fade, not only once it's gone
+    XCTAssertTrue(window.fading)   // through its fade, not only once it's gone
     popover.closeNow()
     popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-    XCTAssertFalse(window.ignoresMouseEvents)
+    XCTAssertFalse(window.fading)
     popover.closeNow()
   }
 
