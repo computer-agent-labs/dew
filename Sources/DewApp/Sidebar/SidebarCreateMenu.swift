@@ -324,6 +324,8 @@ struct SidebarCreateMenu: View {
     .onKeyPress(.upArrow) { move(-1, in: enabled); return .handled }
     .onKeyPress(.return) { runSelected(enabled); return .handled }
     .onKeyPress(.space) { runSelected(enabled); return .handled }
+    // The keypad's Enter runs it too (its character isn't Return's).
+    .onKeyPress(KeyEquivalent("\u{3}")) { runSelected(enabled); return .handled }
     .onExitCommand { dismiss() }
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Create")
@@ -361,6 +363,8 @@ struct SidebarCreateMenu: View {
       .frame(height: item.subtitle == nil ? Self.rowHeight : Self.rowHeight + 8)
       .background(RoundedRectangle(cornerRadius: Self.rowRadius, style: .continuous)
         .fill(Color.primary.opacity(isSelected ? 0.08 : 0)))
+      // Which row is lit, for tests (nothing outside E2E runs).
+      .background { if isSelected { Color.clear.e2eFrame("sidebar.createMenu.lit") } }
       .contentShape(Rectangle())
       .opacity(enabled ? 1 : 0.4)
     }
