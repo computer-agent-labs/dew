@@ -572,6 +572,17 @@ enum TwinGeneralPreferences {
     own == 0 ? nil : "\(own) of your own"
   }
 
+  /// Basics' "Nightly updates" (`GeneralPreferencesView`, 4ee9d53c4): only in builds that carry a beta feed
+  /// (`NightlyUpdates.isAvailable`), the switch read from and written to `NightlyUpdates` (app-wide, standard defaults).
+  static func nightlyUpdatesRows() -> [TwinSettings.Row] {
+    guard NightlyUpdates.isAvailable() else { return [] }
+    return [
+      TwinSettings.Row(title: "Nightly updates", subtitle: "Get new versions every 3 hours, before everyone else. They may have more bugs.",
+                       control: .toggle(id: nil, disabled: false, disabledValue: false, get: { NightlyUpdates.isOn() },
+                                        set: { NightlyUpdates.set($0) })),
+    ]
+  }
+
   static func page(env: CommandEnvironment, app: AppState, navigate: @escaping (PreferencesCategory) -> Void) -> NSView {
     let ctx = env.context
     let settings = env.settings
@@ -627,7 +638,7 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Suggestions", subtitle: "Dew suggests a change when you repeat something.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.suggestions) },
                                             set: { ctx.setBoolPreference(.suggestions, $0) })),
-        ]),
+        ] + nightlyUpdatesRows()),
         TwinSettings.Group(title: "Search", footer: nil, rows: [
           TwinSettings.Row(title: "Search engine", subtitle: "Where Lazy Search sends a search.", control: .picker(id: nil, titles: engines.map(\.displayTitle),
             selected: { engines.firstIndex(of: settings.settings.preferredSearchEngine) ?? 0 },
