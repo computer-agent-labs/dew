@@ -626,6 +626,86 @@ extension CommandTrackSuites {
       }
     }
 
+    // Whether it pulses on every key stroke, answered by a clip at real speed: the person clicks into
+    // a field and types a whole sentence, clicks out, clicks back in and types again. The window's animation clock is held
+    // and moved on 30 ms per frame (the ring's spring and the pulse at their real timing); a key every 150 ms. Frames are
+    // kept at 1x (the clip, not stills). The halo pulses exactly twice: once per click in, never per key.
+    s.test("typing look: a real-speed clip of typing a sentence, clicking out and back in", timeout: 900,
+           requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let appearance = NSApp.appearance
+      ctx.onCleanup { NSApp.appearance = appearance }
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      guard app.showsTypingIndicator else { try ctx.skip("the typing look is off in this mapping") }
+      let look = TypingLook.current.rawValue
+      let root = try ctx.unwrap(w.contentView?.layer, "the window's root layer")
+      @MainActor func frame1x(_ name: String) {
+        guard let image = E2ECapture.windowImage(w) else { return }
+        let width = image.width / 2, height = image.height / 2
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        if let small = context.makeImage(), let png = E2ECapture.pngData(small) {
+          ctx.attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+        }
+      }
+      enum Step { case click(NSPoint), type(String) }
+      for (name, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        NSApp.appearance = NSAppearance(named: appearanceName)
+        _ = try await ctx.js(b, "(document.querySelectorAll('input').forEach(e => e.value = ''), document.activeElement && document.activeElement.blur(), true)")
+        try await ctx.waitUntil("no field focused (\(name))", timeout: 4) { !b.state.isEditableFocused }
+        await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.5)
+        let field = try await ctx.windowPoint(for: "#custom", handle: b)
+        let outside = try await ctx.windowPoint(for: "h3", handle: b)
+        var script: [Int: Step] = [10: .click(field)]
+        var at = 16
+        for letter in "Typing a whole sentence at a normal pace." { script[at] = .type(String(letter)); at += 5 }
+        at += 20
+        script[at] = .click(outside)
+        at += 30
+        script[at] = .click(field)
+        at += 6
+        for letter in " And again." { script[at] = .type(String(letter)); at += 5 }
+        let frames = at + 30
+        let pulses = TypingHaloView.pulsesStarted
+        let springs = PeekCardEdgesView.lookSpringsStarted
+        let held = root.convertTime(CACurrentMediaTime(), from: nil)
+        root.speed = 0
+        root.timeOffset = held
+        ctx.onCleanup { root.speed = 1; root.timeOffset = 0; root.beginTime = 0 }
+        for frame in 0..<frames {
+          switch script[frame] {
+          case .click(let point)?: await E2EInput.click(at: point, in: w)
+          case .type(let text)?: await E2EInput.type(text, in: w)
+          case nil: break
+          }
+          root.timeOffset = held + Double(frame) * 0.03
+          CATransaction.flush()
+          await ctx.sleep(0.03)
+          frame1x(String(format: "sentence-%@-%@-%03d-%05dms", look, name, frame, frame * 30))
+        }
+        let reached = root.timeOffset
+        root.speed = 1
+        root.timeOffset = 0
+        root.beginTime = 0
+        // motion: resumes the window's held clock where the clip left it; not an animation's length
+        root.beginTime = root.convertTime(CACurrentMediaTime(), from: nil) - reached
+        let pulsed = TypingHaloView.pulsesStarted - pulses
+        ctx.log("\(look) \(name): \(frames) frames, \(pulsed) halo pulse(s), \(PeekCardEdgesView.lookSpringsStarted - springs) ring spring(s)")
+        if TypingLook.current == .halo {
+          ctx.expectEqual(pulsed, Motion.reduceMotion ? 0 : 2, "\(name): one pulse per click into the field, none per key")
+        }
+        let typedText = try await ctx.js(b, "document.querySelector('#custom').value").string
+        ctx.expect(typedText?.hasSuffix("And again.") == true, "\(name): the typed text reached the field (\(typedText ?? "nil"))")
+      }
+    }
+
     // Found (2026-10-24): typed right after ⌘T, the command bar could drop the first letter ("ttp://…").
     // ⌘T runs before the page in both mappings (Chrome's reserved new tab; Modern too since 2026-10-24), and its handler
     // lays the bar out and focuses its field: typed keys go straight in, none waits. ⌘L goes to the page first.
