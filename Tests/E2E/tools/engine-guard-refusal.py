@@ -16,7 +16,8 @@ app by its executable and `--user-data-dir`, then checks
   Dew keeps its database open for the life of the app once opened), and
 - nothing wrote the data: every database file under the data root (Dew's *.sqlite/-wal/-shm, everything under
   Chromium/ and Accounts/) has the size and modification time the script listed just before this launch started
-  (`--data-before`, `stat` lines: size, mtime, path), and no such file appeared or went away.
+  (`--data-before`, `stat` lines: size, mtime, path), and no such file appeared or went away. The list can be empty
+  (the killed launch before this one can stop before any database exists): then no database file may appear.
 Writes `<out>/results.json` in the runner's format. Exit 0 pass, 1 a check failed, 3 only ENV (no window list here).
 Python 3.9 (the Macs' /usr/bin/python3); never prints other processes' arguments.
 """
@@ -277,12 +278,13 @@ def main():
     r.check('the refusal left Engine.json as it was (still the newer major)',
             isinstance(now, dict) and now.get('chromiumMajor') == args.newer, 'Engine.json now: %r' % (now,))
     if args.data_before:
-        before = read_data_list(args.data_before) if args.data_before.exists() else {}
+        listed = args.data_before.exists()
+        before = read_data_list(args.data_before) if listed else {}
         changed, appeared, gone = data_changes(before, data_files(args.profile))
         shown = lambda paths: ', '.join(os.path.relpath(p, str(args.profile)) for p in paths[:5])
         r.check('nothing wrote the data: its %d database file(s) kept their size and time, none appeared or went away'
-                % len(before), bool(before) and not (changed or appeared or gone),
-                'no list from before the launch' if not before else
+                % len(before), listed and not (changed or appeared or gone),
+                'no list from before the launch' if not listed else
                 'changed: %s; appeared: %s; gone: %s' % (shown(changed) or '-', shown(appeared) or '-', shown(gone) or '-'),
                 metrics=[{'name': 'engine_guard.data_files', 'unit': 'count', 'value': len(before)}])
     return finish(r, args, note)

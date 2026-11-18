@@ -158,7 +158,8 @@ run_app() {
     local -a front=() front_open=()
     (( ${#BG_ARGS} )) || { front=(--expect-front); front_open=(-g); args+=(--no-activate); }
     # Every database file under the data root just before this launch starts (Dew's *.sqlite/-wal/-shm, Chromium/,
-    # Accounts/; launch 1 opened them): the checker compares them after it, since a refusal must write none of them.
+    # Accounts/; none yet when the killed launch stopped before them): the checker compares them after it, since a
+    # refusal must write none of them, nor make one.
     find "$PROFILE" -type f \( -name '*.sqlite' -o -name '*.sqlite-wal' -o -name '*.sqlite-shm' -o -name '*.sqlite-journal' \
       -o -path "$PROFILE/Chromium/*" -o -path "$PROFILE/Accounts/*" \) -exec stat -f '%z%t%Fm%t%N' {} + > "$out/data-before.tsv" 2>/dev/null
     open -n "${app_env[@]}" "${BG_OPEN[@]}" "${front_open[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
