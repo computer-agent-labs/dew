@@ -3,7 +3,8 @@ import XCTest
 @testable import DewCore
 
 /// macOS 27's title-bar double-click counts only the clicks a window says count (`TitleBarDoubleClickFilter`): a
-/// stand-in for the frame's own gesture (same action name), on a view in the window's frame beside the title bar's.
+/// stand-in for the frame's own gesture (same action name) on a view in the window's frame. The window is borderless, so
+/// macOS 27's real one isn't there too.
 @MainActor
 final class TitleBarDoubleClickFilterTests: XCTestCase {
   private final class Strip: NSView {}
@@ -21,16 +22,16 @@ final class TitleBarDoubleClickFilterTests: XCTestCase {
   private let target = Frame()
   private let strip = Strip(frame: NSRect(x: 0, y: 260, width: 150, height: 40))
   private let button = Button(frame: NSRect(x: 150, y: 260, width: 150, height: 40))
+  private let titleBar = NSView(frame: NSRect(x: 0, y: 260, width: 300, height: 40))
   private var doubleClick: NSClickGestureRecognizer!
   private var contentClick: NSClickGestureRecognizer!
   private var filter: TitleBarDoubleClickFilter!
 
   override func setUp() async throws {
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 300),
-                      styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: true)
+                      styleMask: [.borderless], backing: .buffered, defer: true)
     window.isReleasedWhenClosed = false
     let frame = try XCTUnwrap(window.contentView?.superview)
-    let titleBar = NSView(frame: NSRect(x: 0, y: 260, width: 300, height: 40))
     doubleClick = NSClickGestureRecognizer(target: target, action: #selector(Frame._handlePossibleDoubleClickWithModifiers(_:)))
     doubleClick.numberOfClicksRequired = 2
     doubleClick.delegate = target
@@ -71,5 +72,27 @@ final class TitleBarDoubleClickFilterTests: XCTestCase {
   func testTheGesturesOwnDelegateStillDecidesOnTheStrip() throws {
     target.allows = false
     XCTAssertFalse(filter.gestureRecognizer(doubleClick, shouldAttemptToRecognizeWith: try down(at: strip)))
+  }
+
+  func testAGestureGivenAnotherDelegateIsTakenAgainKeepingThatOne() throws {
+    let other = Frame()
+    other.allows = false
+    doubleClick.delegate = other
+    filter.prepare()
+    XCTAssertTrue(doubleClick.delegate === filter)
+    XCTAssertFalse(filter.gestureRecognizer(doubleClick, shouldAttemptToRecognizeWith: try down(at: strip)), "its new delegate decides")
+  }
+
+  func testAGestureGoneGetsItsDelegateBackAndOneAddedLaterIsFound() throws {
+    titleBar.removeGestureRecognizer(doubleClick)
+    filter.prepare()
+    XCTAssertTrue(doubleClick.delegate === target, "a gesture no longer in the window has its own delegate back")
+    XCTAssertFalse(filter.isGuarding)
+    // The frame rebuilt a click later: still looked for.
+    let again = NSClickGestureRecognizer(target: target, action: #selector(Frame._handlePossibleDoubleClickWithModifiers(_:)))
+    titleBar.addGestureRecognizer(again)
+    filter.prepare()
+    XCTAssertTrue(again.delegate === filter)
+    XCTAssertFalse(filter.gestureRecognizer(again, shouldAttemptToRecognizeWith: try down(at: button)))
   }
 }

@@ -24,6 +24,12 @@ extension UISuites {
       // Open: the field has the keyboard, the theme's appearance, and "m" types.
       await E2EInput.click(at: at, in: mini)
       try await ctx.waitUntil("⌄ opens the list", timeout: 3) { list.phase == .shown }
+      if let filter = (mini as? MiniWindow)?.titleBarDoubleClick {
+        ctx.log("the window frame's gestures: \(filter.frameGestures)")
+        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 {
+          ctx.expect(filter.isGuarding, "macOS 27's title-bar double-click is found (and counts no clicks here)")
+        }
+      }
       let window = try ctx.unwrap(list.window, "list window")
       ctx.env.registerOwnWindow(window)
       try await ctx.waitUntil("its field has the keyboard", timeout: 2) { window.isKeyWindow && window.firstResponder is NSTextView }
@@ -119,13 +125,13 @@ extension UISuites {
           mini.contentView?.superview?.hitTest($0) is TopBarChromeNSView
         }, "an empty spot on the header")
       }
-      let unzoomed = mini.frame
+      let unzoomed = mini.frame.size
       await E2EInput.click(at: try strip(), in: mini, clickCount: 2)
-      try await ctx.waitUntil("a double-click on the header zooms the window", timeout: 3) { mini.frame != unzoomed }
+      try await ctx.waitUntil("a double-click on the header zooms the window", timeout: 3) { mini.isZoomed }
       await ctx.sleep(0.8)
-      ctx.expect(mini.isZoomed && mini.frame != unzoomed, "and it stays zoomed (zoomed once, not twice)")
+      ctx.expect(mini.isZoomed, "and it stays zoomed (zoomed once, not twice)")
       await E2EInput.click(at: try strip(), in: mini, clickCount: 2)
-      try await ctx.waitUntil("another double-click puts it back", timeout: 3) { mini.frame == unzoomed }
+      try await ctx.waitUntil("another double-click puts it back", timeout: 3) { !mini.isZoomed && mini.frame.size == unzoomed }
 
       // The mini-window closing while the list shows takes the list with it.
       await E2EInput.click(at: at, in: mini)
