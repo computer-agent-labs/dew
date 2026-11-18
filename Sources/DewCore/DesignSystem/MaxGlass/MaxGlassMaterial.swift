@@ -55,11 +55,17 @@ public enum MaxGlassMaterial: Sendable, Equatable {
 }
 
 /// An AppKit view drawing a `MaxGlassMaterial`. `behindWindow` samples what's behind the window (WindowServer), else
-/// only Dew's own layers under it. With `--dew-glass=offall` it draws the fill and tone without a backdrop.
+/// only Dew's own layers under it; fixed when it's made. With `--dew-glass=offall` it draws the fill and tone without a
+/// backdrop.
+///
+/// Unlike `MaxGlassView`, a `behindWindow` material doesn't follow its window turning opaque over the desktop picture
+/// (`MaxGlassView.matchWindowOpacity`): it keeps sampling behind the window. Dormant: the ones made
+/// `behindWindow` (`ShellChrome`'s and `GlassEffect`'s, by blending mode) sit in see-through windows today; one put in a
+/// main window with wallpaper glass would need it.
 public final class MaxGlassMaterialView: NSView {
   public var material: MaxGlassMaterial { didSet { if material != oldValue { apply() } } }
-  public var behindWindow: Bool
-  /// Its shape (the system views took a mask image for rounded corners).
+  public let behindWindow: Bool
+  /// Its shape (the system views took a mask image for rounded corners; a free path takes a mask layer).
   public var outline: MaxGlassOutline = .rect(radius: 0, continuous: true) { didSet { needsLayout = true } }
   /// Takes no clicks (the Dew Agent report's glass).
   public var passesClicks = false
@@ -68,6 +74,8 @@ public final class MaxGlassMaterialView: NSView {
   private let backdrop: CALayer
   private let fill = CALayer()
   private let tone = CALayer()
+  /// A free path's cut (`MaxGlassOutline.path`); nil for the corner-radius shapes.
+  private var shapeMask: CAShapeLayer?
 
   public init(material: MaxGlassMaterial, behindWindow: Bool = false) {
     self.material = material
@@ -102,10 +110,23 @@ public final class MaxGlassMaterialView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     for layer in [backdrop, fill, tone] { layer.frame = bounds }
-    let (radius, curve) = outline.corner(in: bounds.size)
-    root.cornerRadius = radius
-    root.cornerCurve = curve
-    root.masksToBounds = radius > 0
+    if case let .path(shape) = outline {
+      // A free path: cut by a mask (its corner radius alone would draw it as a plain rectangle). The path is top-left
+      // based; the hosted layer isn't flipped.
+      root.cornerRadius = 0
+      root.masksToBounds = false
+      let mask = shapeMask ?? CAShapeLayer()
+      mask.frame = bounds
+      var flip = CGAffineTransform(translationX: 0, y: bounds.height).scaledBy(x: 1, y: -1)
+      mask.path = shape.path(in: bounds).cgPath.copy(using: &flip)
+      if shapeMask == nil { shapeMask = mask; root.mask = mask }
+    } else {
+      if shapeMask != nil { root.mask = nil; shapeMask = nil }
+      let (radius, curve) = outline.corner(in: bounds.size)
+      root.cornerRadius = radius
+      root.cornerCurve = curve
+      root.masksToBounds = radius > 0
+    }
     CATransaction.commit()
   }
 
@@ -146,13 +167,10 @@ public final class MaxGlassMaterialView: NSView {
 /// SwiftUI's side of `MaxGlassMaterialView`.
 public struct MaxGlassMaterialBackground: NSViewRepresentable {
   public let material: MaxGlassMaterial
-  public var behindWindow = false
+  /// Fixed when the view is made (`MaxGlassMaterialView.behindWindow`).
+  public let behindWindow: Bool
   public var outline: MaxGlassOutline
   public var passesClicks = false
-
-  public init(_ material: MaxGlassMaterial, behindWindow: Bool = false, cornerRadius: CGFloat = 0, passesClicks: Bool = false) {
-    self.init(material, behindWindow: behindWindow, outline: .rect(radius: cornerRadius, continuous: true), passesClicks: passesClicks)
-  }
 
   public init(_ material: MaxGlassMaterial, behindWindow: Bool = false, outline: MaxGlassOutline, passesClicks: Bool = false) {
     self.material = material

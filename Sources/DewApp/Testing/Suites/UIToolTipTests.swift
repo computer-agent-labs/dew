@@ -56,9 +56,10 @@ extension UISuites {
         let onScreen = w.convertToScreen(control)
         ctx.expect(!layout.bubble.intersects(onScreen), "\(label): the bubble is off its control", "\(layout.bubble) control \(onScreen)")
         ctx.log("\(label): control \(onScreen), bubble \(layout.bubble), side \(layout.side)")
-        if let image = E2ECapture.screenImage(in: onScreen.union(tip.frame).insetBy(dx: -24, dy: -24)), let png = E2ECapture.pngData(image) {
-          ctx.attach(png, name: "tooltip-\(E2EContext.slug(label)).png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
-        }
+        // The tooltip's own window as AppKit draws it, in-process (`E2ECapture.drawnWindowImage`): no window server, so no
+        // macOS 27 Screen Recording prompt (a screen-region capture raised it and sealed the run INVALID). It misses the
+        // bubble's live glass backdrop; nothing below reads its pixels.
+        ctx.capture(tip, "tooltip-\(label)", drawn: true)
         return (layout, onScreen)
       }
       /// Hovers `control` afresh and returns its tooltip.
@@ -307,9 +308,8 @@ extension UISuites {
       let onScreen = w.convertToScreen(row)
       ctx.expect(tip.layout?.side == .trailing && bubble.minX >= onScreen.maxX + DewToolTipMetrics.gap - 1, "out past the row", "\(bubble) row \(onScreen)")
       ctx.expect(bubble.height > 35, "wrapped: it is wider than a tooltip's text gets", "\(bubble)")
-      if let image = E2ECapture.screenImage(in: onScreen.union(tip.frame).insetBy(dx: -24, dy: -24)), let png = E2ECapture.pngData(image) {
-        ctx.attach(png, name: "tooltip-cut-off-title.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
-      }
+      // The tooltip's own window, drawn in-process: no Screen Recording prompt (see `tooltip(_:_:)` in the spec above).
+      ctx.capture(tip, "tooltip-cut-off-title", drawn: true)
 
       // The list takes the hover off the row with no exit event (what a missed exit looks like: the pointer went down
       // from the last page onto the Update card and the page's title tooltip stayed up beside the card's): the title's
@@ -373,10 +373,9 @@ extension UISuites {
         }
         await ctx.sleep(0.3)
         let tip = try ctx.unwrap(shown(), "\(label) tooltip")
-        if let image = E2ECapture.screenImage(in: w.convertToScreen(control).union(tip.frame).insetBy(dx: -40, dy: -40)),
-           let png = E2ECapture.pngData(image) {
-          ctx.attach(png, name: "tooltip-look-\(E2EContext.slug(label)).png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
-        }
+        // The tooltip's own window, drawn in-process: no Screen Recording prompt; the bubble's look is read from the
+        // window's appearance and layout below, not from these pixels.
+        ctx.capture(tip, "tooltip-look-\(label)", drawn: true)
         return tip
       }
 

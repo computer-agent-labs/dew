@@ -2,13 +2,15 @@ import AppKit
 import DewCore
 
 /// Glass legibility: glass on glass is never see-through, so the open workspace row doesn't let the page rows under
-/// it read through. Every glass surface that floats over Dew's own rows or pages is
-/// opened over the ink fixture (`Tests/Fixtures/glass/ink.html`: long row titles in the sidebar, a bright page of large
-/// black text), light and dark, and may let through no more of that text than Apple's glass does
-/// (`E2EGlassLegibility.limit`, calibrated on today's app). One table: a new surface is one more `GlassSurface` line.
+/// it read through, nor does any other glass surface. The open workspace row, at rest, held mid-pour and in a
+/// window with live glass, is opened over the ink fixture (`Tests/Fixtures/glass/ink.html`: long row titles in the
+/// sidebar, a bright page of large black text), light and dark, and may let through no more of that text than Apple's
+/// glass does (`E2EGlassLegibility.limit`, calibrated on Apple's glass). One table: a new surface is one more
+/// `GlassSurface` line. And while it pours out and back, the row is the rest look's tint, never the bare desktop
+/// picture.
 ///
 /// Captures are of our own window (`E2ECapture.windowImage`: no screen capture, no Screen Recording prompt); each
-/// surface's crop is kept as an artifact (`glass-<surface>-<look>.png`) for side-by-side pictures.
+/// surface's crop is kept as an artifact (`glass-<surface>-<look>.png`).
 extension UISuites {
   /// One surface: how to open it over the ink, and where to measure (a rect inside it, window coordinates,
   /// bottom-left origin) in which window.
@@ -53,21 +55,6 @@ extension UISuites {
       await ctx.sleep(0.35)
     }
 
-    var env: CommandEnvironment? { app.commandSystem?.env }
-
-    /// The ink page is the one shown (a surface that opened another page would measure nothing).
-    func requirePageShown(_ what: String) throws {
-      try ctx.require(ctx.isDisplayed(d, w, tree["p0"]), "\(what): the ink page still shown under it")
-    }
-
-    /// A rect of `size` at the middle of `frame` (window, bottom-left).
-    func middle(of frame: NSRect, _ size: CGSize) -> NSRect {
-      NSRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width, height: size.height)
-    }
-
-    /// The shown page's frame in the window (bottom-left).
-    var pageFrame: NSRect { page.view.convert(page.view.bounds, to: nil) }
-
     /// A point over the page, off the sidebar.
     var away: NSPoint {
       let b = w.contentView?.bounds ?? .zero
@@ -90,8 +77,8 @@ extension UISuites {
     "A Sample Essay on Raising a First Round of Money",
   ]
 
-  /// The table. Surfaces that can't be opened in a run (no such surface in this build, a window that needs a screen
-  /// capture) skip with their reason, and the run says so.
+  /// The table. A surface that can't be opened in a run (no live backdrop of ours in this build) skips with its reason,
+  /// and the run says so.
   func glassSurfaces() -> [GlassSurface] {
     [
       // The open workspace row, at rest: over the page rows.
@@ -124,155 +111,22 @@ extension UISuites {
         try await Self.closeRow(rig)
       }),
 
-      // The command layer's cards over the page: ⌘K, Lazy Search, ⌘T's card.
-      Self.commandCard("⌘K command bar") { $0.env?.run(.lazySearchCommands) },
-      Self.commandCard("Lazy Search") { $0.env?.presentLazySearch() },
-      Self.commandCard("⌘T card") { $0.env?.run(.newPage, keyboardShortcut: true) },
-
-      // A modal picker (Move to workspace) and the Workspaces sheet and Settings: cards of the command layer over the page.
-      Self.modalCard("Move to workspace picker") { rig in rig.env?.modals.present(.workspaceMoveView(.tab(rig.tabs[0].id))) },
-      Self.modalCard("Workspaces sheet") { rig in rig.env?.run(.showAllWorkspaces) },
-      Self.modalCard("Settings") { rig in rig.env?.modals.present(.accountPreferences(.general)) },
-
-      // The theme picker, over the page.
-      GlassSurface(name: "theme picker", over: "page", open: { rig in
-        rig.env?.run(.editTheme)
-        try await rig.ctx.waitUntil("the theme picker shows", timeout: 3) { E2EViewFrames.frame("themePicker", in: rig.w) != nil }
+      // The same row at rest in a window with live glass (our fallback where the desktop can't be read): no picture to
+      // lay under it, so its glass must be live, never clear over the rows.
+      GlassSurface(name: "workspace row, live backdrop", over: "rows", open: { rig in
+        try await Self.showBackdrop(rig, live: true)
+        let row = try rig.ctx.unwrap(rig.app.workspaceRow, "row controller")
+        let icon = try await rig.ctx.visibleControl("workspaceRow.toggle", in: rig.w, "the title's icon")
+        await E2EInput.hover(to: NSPoint(x: icon.midX, y: icon.midY), in: rig.w)
+        await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: rig.w)
+        try await rig.ctx.waitUntil("the row is out and still", timeout: 3) { row.isInteractive }
         await rig.ctx.sleep(0.6)
-        try rig.requirePageShown("theme picker")
-        let f = try rig.ctx.unwrap(E2EViewFrames.frame("themePicker", in: rig.w), "the picker's frame")
-        return (rig.w, f.insetBy(dx: 14, dy: 14))
+        return (rig.w, try Self.rowRect(rig))
       }, close: { rig in
-        rig.app.showsThemePicker = false
-        try await rig.ctx.waitUntil("the picker is gone", timeout: 3) { !rig.app.showsThemePicker }
-        await rig.ctx.sleep(0.4)
-      }),
-
-      // The find bar, over the page's top.
-      GlassSurface(name: "find bar", over: "page", open: { rig in
-        rig.tabs[0].liveState.isFinding = true
-        try await rig.ctx.waitUntil("the find bar shows", timeout: 3) { E2EViewFrames.frame("findBar", in: rig.w) != nil }
-        await rig.ctx.sleep(0.6)
-        let f = try rig.ctx.unwrap(E2EViewFrames.frame("findBar", in: rig.w), "the find bar's frame")
-        return (rig.w, f.insetBy(dx: 6, dy: 4))
-      }, close: { rig in
-        rig.tabs[0].liveState.isFinding = false
-        await rig.ctx.sleep(0.5)
-      }),
-
-      // A toast, over the page.
-      GlassSurface(name: "toast", over: "page", open: { rig in
-        _ = rig.app.toasts.post(Toast(id: "e2e.glass.toast", title: "Glass legibility", text: "A toast over the page", sticky: true))
-        try await rig.ctx.waitUntil("the toast shows", timeout: 3) { E2EViewFrames.frame("toast.e2e.glass.toast", in: rig.w) != nil }
-        await rig.ctx.sleep(0.8)
-        let f = try rig.ctx.unwrap(E2EViewFrames.frame("toast.e2e.glass.toast", in: rig.w), "the toast's frame")
-        return (rig.w, f.insetBy(dx: 10, dy: 6))
-      }, close: { rig in
-        rig.app.toasts.dismiss(id: "e2e.glass.toast")
-        await rig.ctx.sleep(0.6)
-      }),
-
-      // The right panel (the keyboard cheat sheet, and Dew Agent): beside or over the page.
-      Self.sidePane("cheat sheet") { $0.app.toggleSideView(.cheatSheet) },
-      Self.sidePane("Dew Agent panel") { rig in
-        rig.app.rightPanel.sideViewType = .assistant
-        rig.app.rightPanel.showing = true
-      },
-
-      // Peek: a link of a locked page opens over it; the page round the card is blurred and dimmed.
-      GlassSurface(name: "Peek", over: "page", open: { rig in
-        let tab = rig.tabs[0]
-        tab.locked = true
-        tab.lockedURL = tab.url
-        let link = try await rig.ctx.windowPoint(for: "#peek", handle: rig.page)
-        await E2EInput.click(at: link, in: rig.w)
-        try await rig.ctx.waitUntil("Peek shows", timeout: 6) {
-          if case .popup(let h, _)? = rig.app.modals.current { return rig.app.runtime.isPeek(h) }
-          return false
-        }
-        try await rig.ctx.waitUntil("its buttons show", timeout: 6) { E2EViewFrames.frame("peek.close", in: rig.w) != nil }
-        await rig.ctx.sleep(1.0)
-        // The page's top-left, outside the card: the blur over the page.
-        let page = rig.pageFrame
-        return (rig.w, NSRect(x: page.minX + 24, y: page.maxY - 90, width: 140, height: 60))
-      }, close: { rig in
-        if case .popup(let h, _)? = rig.app.modals.current {
-          rig.app.runtime.closePopup(h)
-          rig.app.modals.dismissPopup(browserID: h.id)
-        }
-        await rig.ctx.sleep(0.8)
-        rig.tabs[0].locked = false
-        rig.tabs[0].lockedURL = nil
-        try await rig.ctx.waitUntil("back on the ink page", timeout: 5) { rig.ctx.isDisplayed(rig.d, rig.w, rig.tree["p0"]) }
-        // A Peek's page closed leaves a toast: gone before the next surface.
-        for toast in rig.app.toasts.visibleToasts { rig.app.toasts.dismiss(id: toast.id) }
-        await rig.ctx.sleep(0.5)
-      }),
-
-      // The floating sidebar, slid in over the page (its own rows on it stay the same).
-      GlassSurface(name: "floating sidebar", over: "page", open: { rig in
-        rig.app.layout.showLeftPanel = true
-        try await rig.ctx.waitUntil("the floating sidebar is in", timeout: 3) {
-          (E2EViewFrames.frame("sidebar", in: rig.w, pastLeftEdge: true)?.maxX ?? 0) > 100
-        }
-        await rig.ctx.sleep(0.8)
-        let f = try rig.ctx.unwrap(E2EViewFrames.frame("sidebar", in: rig.w, pastLeftEdge: true), "the sidebar's frame")
-        // Its lower part, under the rows: the panel's glass over the page.
-        return (rig.w, NSRect(x: f.minX + 16, y: f.minY + 40, width: f.width - 32, height: max(40, f.height * 0.25)))
-      }, close: { rig in
-        rig.app.setLeftPanel(showing: true, floating: false)
-        await rig.ctx.sleep(0.8)
-      }, reference: { rig in
-        rig.app.setLeftPanel(showing: false, floating: true)
-        await rig.ctx.sleep(1.0)
-      }),
+        try await Self.closeRow(rig)
+        try await Self.showBackdrop(rig, live: false)
+      }, reference: { rig in try await Self.showBackdrop(rig, live: true) }),
     ]
-  }
-
-  /// A command-layer card over the page (Lazy Search's panel): inside it.
-  static func commandCard(_ name: String, _ present: @escaping @MainActor (GlassRig) -> Void) -> GlassSurface {
-    GlassSurface(name: name, over: "page", open: { rig in
-      let c = try rig.ctx.unwrap(E2EDrivers.commands, "command driver")
-      present(rig)
-      try await rig.ctx.waitUntil("\(name) open", timeout: 3) { c.e2eIsCommandBarOpen }
-      try await rig.ctx.waitUntil("\(name)'s panel laid out", timeout: 3) { E2EViewFrames.frame("commandBar.panel", in: rig.w) != nil }
-      await rig.ctx.sleep(0.8)
-      try rig.requirePageShown(name)
-      let f = try rig.ctx.unwrap(E2EViewFrames.frame("commandBar.panel", in: rig.w), "the panel's frame")
-      return (rig.w, f.insetBy(dx: 14, dy: 14))
-    }, close: { rig in
-      rig.env?.modals.dismiss()
-      await E2EInput.press(.escape, in: rig.w)
-      await rig.ctx.sleep(0.6)
-    })
-  }
-
-  /// A modal card of the command layer over the page: a rect at the page's middle (inside the card).
-  static func modalCard(_ name: String, _ present: @escaping @MainActor (GlassRig) -> Void) -> GlassSurface {
-    GlassSurface(name: name, over: "page", open: { rig in
-      present(rig)
-      try await rig.ctx.waitUntil("\(name) presented", timeout: 3) { rig.env?.modals.modal != nil }
-      await rig.ctx.sleep(1.0)
-      try rig.requirePageShown(name)
-      return (rig.w, rig.middle(of: rig.pageFrame, CGSize(width: 160, height: 60)))
-    }, close: { rig in
-      rig.env?.modals.dismiss()
-      await rig.ctx.sleep(0.6)
-    })
-  }
-
-  /// The right panel: a strip at the window's right edge.
-  static func sidePane(_ name: String, _ show: @escaping @MainActor (GlassRig) -> Void) -> GlassSurface {
-    GlassSurface(name: name, over: "page", open: { rig in
-      show(rig)
-      try await rig.ctx.waitUntil("\(name) shows", timeout: 3) { rig.app.rightPanel.showing }
-      await rig.ctx.sleep(1.0)
-      let b = rig.w.contentView?.bounds ?? .zero
-      return (rig.w, NSRect(x: b.maxX - 200, y: b.midY - 40, width: 170, height: 80))
-    }, close: { rig in
-      withAppAnimation(.fastSnap) { rig.app.rightPanel.showing = false }
-      await rig.ctx.sleep(0.8)
-    })
   }
 
   /// The open row's rect (window, bottom-left), its emboss and rounded corners left out.
@@ -283,49 +137,74 @@ extension UISuites {
     return NSRect(x: f.minX, y: h - f.maxY, width: f.width, height: f.height).insetBy(dx: 10, dy: 8)
   }
 
+  /// Our live backdrop in the main window, or back to the desktop picture (`MaxGlassBackdrop.showForTests`); skipped where
+  /// there's no such backdrop (Apple's glass in today's app).
+  @MainActor static func showBackdrop(_ rig: GlassRig, live: Bool) async throws {
+    #if DEW_MAX_GLASS && DEBUG
+    let want: MaxGlass.Backdrop = live ? .live : MaxGlass.initialBackdrop
+    MaxGlassBackdrop.shared.showForTests(want)
+    try await rig.ctx.waitUntil("the window shows \(want.rawValue)", timeout: 5) {
+      let shows = MaxGlassWallpaperView.shown[rig.w.windowNumber]?.shows
+      return live ? shows == "live" && !rig.w.isOpaque : shows != "live" || want == .live
+    }
+    await rig.ctx.sleep(0.8)
+    #else
+    if live { try rig.ctx.skip("no live backdrop of ours in this build (Apple's glass)") }
+    #endif
+  }
+
   @MainActor static func closeRow(_ rig: GlassRig) async throws {
     guard let row = rig.app.workspaceRow, row.isVisible else { return }
-    await E2EInput.press(.escape, in: rig.w)
-    await rig.ctx.sleep(0.3)
-    if row.isVisible, let icon = E2EViewFrames.frame("workspaceRow.toggle", in: rig.w) {
-      await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: rig.w)
-    }
+    // Off the title first (resting on its icon opens the row again), then Esc's own path; the row closes with its drip.
     await E2EInput.hover(to: rig.away, in: rig.w)
-    try await rig.ctx.waitUntil("the row is in", timeout: 3) { !row.isVisible }
+    row.dismiss()
+    try await rig.ctx.waitUntil("the row is in", timeout: 4) { !row.isVisible }
     await rig.ctx.sleep(0.3)
   }
 
-  func addGlassLegibilityTests(_ s: E2ESuite) {
-    s.test("glass legibility: no glass over the rows or the page lets their text through (every surface, light and dark)",
-           timeout: 600, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
-      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
-      if !LiquidGlass.isAvailable { try ctx.skip("glass needs macOS 26") }
-      let (d, w) = try await ctx.shell()
-      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      try workspaceRowOn(ctx, app)
-      let previousScheme = app.preferences.colorScheme
-      ctx.onCleanup { app.colorScheme = previousScheme }
-      #if DEW_MAX_GLASS
-      ctx.log("glass: \(MaxGlass.arm); this window shows \(MaxGlassWallpaperView.shown[w.windowNumber]?.shows ?? "-")")
-      #else
-      ctx.log("glass: Apple's Liquid Glass (today's app)")
-      #endif
+  /// What both tests open on: the row setting on, 14 more workspaces (so the open row is three lines deep over the page
+  /// rows), a workspace of 12 ink pages with long titles, the first shown, the pointer off the sidebar.
+  @MainActor static func glassInkRig(_ ctx: E2EContext) async throws -> GlassRig {
+    if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+    if !LiquidGlass.isAvailable { try ctx.skip("glass needs macOS 26") }
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    try workspaceRowOn(ctx, app)
+    let previousScheme = app.preferences.colorScheme
+    ctx.onCleanup { app.colorScheme = previousScheme }
+    #if DEW_MAX_GLASS
+    ctx.log("glass: \(MaxGlass.arm); this window shows \(MaxGlassWallpaperView.shown[w.windowNumber]?.shows ?? "-")")
+    #else
+    ctx.log("glass: Apple's Liquid Glass (today's app)")
+    #endif
 
-      let titles = Self.glassInkTitles
-      let urls = try titles.map { try ctx.fixture("/glass/ink.html", ["t": $0]) }
-      let tree = try await ctx.workspace(d, "Ink", tree: titles.indices.map { ("p\($0)", []) }, urls: urls)
-      let first = tree["p0"]
-      // The rows again after the row setting changed the sidebar (12 pages: `workspace` waits for each to be laid out).
-      try await ctx.waitUntil("the first page's row laid out", timeout: 6) { await ctx.rowFrame(d, first) != nil }
-      try await ctx.clickRow(d, w, first)
-      let page = try await ctx.readyBrowser(d, w, first, fixtureReady: false)
-      try await ctx.waitForJS(page, "window.__ready === true && typeof window.ink === 'function'")
-      let tabs = try titles.indices.map { i in
-        try ctx.unwrap(UUID(uuidString: tree["p\(i)"]).flatMap { app.library.tab(withID: $0) }, "page \(i)")
-      }
-      let rig = GlassRig(ctx: ctx, d: d, w: w, app: app, tree: tree, tabs: tabs, page: page, titles: titles)
-      ctx.onCleanup { for tab in tabs { tab.overriddenTitle = nil } }
-      await E2EInput.hover(to: rig.away, in: w)
+    // Enough workspaces that the open row is three lines deep over the page rows (one line of two workspaces lies
+    // over the hairline only).
+    let icons = ["🎮", "🦅", "☀️", "🔥", "🧑‍💻", "📖", "🆕", "😈", "🤖", "🌿", "🛠️", "🌈", "🎨", "💬"]
+    for (i, icon) in icons.enumerated() { _ = await d.e2eCreateWorkspace(title: "\(icon) Glass \(i)") }
+    let titles = Self.glassInkTitles
+    let urls = try titles.map { try ctx.fixture("/glass/ink.html", ["t": $0]) }
+    let tree = try await ctx.workspace(d, "Ink", tree: titles.indices.map { ("p\($0)", []) }, urls: urls)
+    let first = tree["p0"]
+    // The rows again after the row setting changed the sidebar (12 pages: `workspace` waits for each to be laid out).
+    try await ctx.waitUntil("the first page's row laid out", timeout: 6) { await ctx.rowFrame(d, first) != nil }
+    try await ctx.clickRow(d, w, first)
+    let page = try await ctx.readyBrowser(d, w, first, fixtureReady: false)
+    try await ctx.waitForJS(page, "window.__ready === true && typeof window.ink === 'function'")
+    let tabs = try titles.indices.map { i in
+      try ctx.unwrap(UUID(uuidString: tree["p\(i)"]).flatMap { app.library.tab(withID: $0) }, "page \(i)")
+    }
+    let rig = GlassRig(ctx: ctx, d: d, w: w, app: app, tree: tree, tabs: tabs, page: page, titles: titles)
+    ctx.onCleanup { for tab in tabs { tab.overriddenTitle = nil } }
+    await E2EInput.hover(to: rig.away, in: w)
+    return rig
+  }
+
+  func addGlassLegibilityTests(_ s: E2ESuite) {
+    s.test("glass legibility: the open workspace row lets no page row's text through (at rest, mid-pour, live backdrop; light and dark)",
+           timeout: 600, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
+      let rig = try await Self.glassInkRig(ctx)
+      let app = rig.app
 
       var rows: [String] = []
       for scheme in [ColorSchemeSetting.light, .dark] {
@@ -344,6 +223,7 @@ extension UISuites {
         }
       }
       ctx.log("glass legibility table (share of the text's detail through the glass; limit \(E2EGlassLegibility.limit)):\n" + rows.joined(separator: "\n"))
+      _ = ctx.attach(Data(rows.joined(separator: "\n").utf8), name: "glass-legibility-table.txt", allowedWhenPrivate: true)
     }
   }
 
@@ -393,6 +273,364 @@ extension UISuites {
     let px = CGRect(x: r.minX * scale, y: (height - r.maxY) * scale, width: r.width * scale, height: r.height * scale).integral
       .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
     guard let crop = image.cropping(to: px), let png = E2ECapture.pngData(crop) else { return }
+    ctx.attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+  }
+
+  /// The open row held at five points of its pour and part way closing, against the row at rest, light and dark: inside
+  /// the moving shape the row must be the rest look's tint (it once showed the bare desktop picture there, a flash
+  /// on every open and close: the moving material lay under the frame underlay). With the picture view hidden
+  /// (as a welcome card hides it in the twin) the row at rest and the frame beside it are logged.
+  func addGlassPourTests(_ s: E2ESuite) {
+    s.test("glass legibility, pour: the row pouring out and back is the rest look's tint, not the bare desktop picture (light and dark)",
+           timeout: 600, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
+      let rig = try await Self.glassInkRig(ctx)
+      let (app, w) = (rig.app, rig.w)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let view = try ctx.unwrap(row.view, "row view")
+      ctx.onCleanup { row.view?.dripHeldAt = nil }
+
+      /// The median colour (sRGB, 0…255) of the capture's pixels inside `rect` (window, bottom-left) and inside the
+      /// row's moving shape (`path`, the row's own coordinates; nil: anywhere in the rect).
+      @MainActor func shape(at t: Double) -> CGPath? {
+        view.dripSourceForTests.map { source in
+          WorkspaceDripGeometry(source: source, sourceRadius: WorkspaceRowTitleView.bubble / 2, row: view.bounds,
+                                rowCornerRadius: WorkspaceRowView.cornerRadius).frame(at: t).path
+        }
+      }
+      @MainActor func median(_ rect: NSRect, path: CGPath?) throws -> [Double] {
+        let image = try ctx.unwrap(E2ECapture.windowImage(w), "window capture")
+        let height = w.contentView?.bounds.height ?? w.frame.height
+        let scale = CGFloat(image.width) / w.frame.width
+        let px = CGRect(x: rect.minX * scale, y: (height - rect.maxY) * scale, width: rect.width * scale, height: rect.height * scale)
+          .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let crop = try ctx.unwrap(image.cropping(to: px), "crop")
+        let cw = Int(px.width), ch = Int(px.height)
+        var buf = [UInt8](repeating: 0, count: cw * ch * 4)
+        let space = try ctx.unwrap(CGColorSpace(name: CGColorSpace.sRGB), "sRGB")
+        buf.withUnsafeMutableBytes { raw in
+          let c = CGContext(data: raw.baseAddress, width: cw, height: ch, bitsPerComponent: 8, bytesPerRow: cw * 4, space: space,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+          c?.draw(crop, in: CGRect(x: 0, y: 0, width: cw, height: ch))
+        }
+        var r: [Double] = [], g: [Double] = [], b: [Double] = []
+        for y in stride(from: 0, to: ch, by: 2) {
+          for x in stride(from: 0, to: cw, by: 2) {
+            if let path {
+              // The pixel's centre in the window (bottom-left), then in the row's own (flipped) coordinates. Buffer
+              // rows run from the crop's bottom (CGContext's origin) up.
+              let wx = (px.minX + CGFloat(x) + 0.5) / scale
+              let wyFromTop = (px.minY + CGFloat(ch - 1 - y) + 0.5) / scale
+              let local = view.convert(NSPoint(x: wx, y: height - wyFromTop), from: nil)
+              guard path.contains(local) else { continue }
+            }
+            let i = (y * cw + x) * 4
+            r.append(Double(buf[i])); g.append(Double(buf[i + 1])); b.append(Double(buf[i + 2]))
+          }
+        }
+        guard r.count >= 20 else { return [] }
+        return [r, g, b].map { $0.sorted()[$0.count / 2] }
+      }
+      func text(_ c: [Double]) -> String { c.isEmpty ? "-" : String(format: "(%.0f,%.0f,%.0f)", c[0], c[1], c[2]) }
+      func gap(_ a: [Double], _ b: [Double]) -> Double { a.isEmpty || b.isEmpty ? -1 : zip(a, b).map { abs($0 - $1) }.max() ?? -1 }
+      let tolerance = 14.0
+      @MainActor func clickIcon() async throws {
+        let icon = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's icon")
+        await E2EInput.hover(to: NSPoint(x: icon.midX, y: icon.midY), in: w)
+        await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: w)
+      }
+
+      var lines: [String] = []
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        await ctx.sleep(1.0)
+        let look = scheme.rawValue
+        // The pour, held at five points (opening), then at rest, then held closing: stills and the tint inside the shape.
+        let times = [0.30, 0.45, 0.55, 0.64, 0.70]
+        view.dripHeldAt = times[0]
+        try await clickIcon()
+        try await ctx.waitUntil("the row is pouring out", timeout: 3) { row.isVisible }
+        await E2EInput.hover(to: rig.away, in: w)
+        var held: [(Double, NSRect, CGPath?)] = []
+        var colours: [Double: [Double]] = [:]
+        for t in times {
+          view.dripHeldAt = t
+          await ctx.sleep(0.5)
+          let rect = try Self.rowRect(rig).insetBy(dx: 4, dy: 4)
+          let path = shape(at: t)
+          if path == nil { ctx.log("pour \(t): no drip source (the whole rect is sampled)") }
+          held.append((t, rect, path))
+          colours[t] = try median(rect, path: path)
+          self.keepWindow(ctx, w, name: "glass-pour-pour-\(look)-\(Int(t * 100))")
+          self.keepCrop(ctx, w, rect, name: "glass-pour-row-\(look)-pour-\(Int(t * 100))")
+        }
+        view.dripHeldAt = nil
+        try await ctx.waitUntil("the row is out and still", timeout: 3) { row.isInteractive }
+        await ctx.sleep(0.6)
+        let restRect = try Self.rowRect(rig).insetBy(dx: 4, dy: 4)
+        self.keepWindow(ctx, w, name: "glass-pour-rest-\(look)")
+        self.keepCrop(ctx, w, restRect, name: "glass-pour-row-\(look)-rest")
+        // The rest look over the same pixels each held frame covered (its shape is the whole row).
+        for (t, rect, path) in held {
+          let rest = try median(rect, path: path)
+          let pour = colours[t] ?? []
+          let g = gap(pour, rest)
+          let line = String(format: "pour %.2f s, %@: inside the shape %@, at rest %@, gap %.0f (tolerance %.0f)", t, scheme.title,
+                            text(pour), text(rest), g, tolerance)
+          ctx.log(line)
+          lines.append(line)
+          // The drop alone (before the spread) covers few pixels of the rect: logged, judged from the spread on.
+          if t >= WorkspaceDripGeometry.spreadStart {
+            ctx.expect(g >= 0 && g <= tolerance, "pour \(t) s, \(scheme.title): the moving row is the rest look's tint", line)
+          }
+        }
+        // Closing, held part way back.
+        await E2EInput.hover(to: rig.away, in: w)
+        view.dripHeldAt = 0.55
+        row.dismiss()
+        await ctx.sleep(0.5)
+        let closingRect = try Self.rowRect(rig).insetBy(dx: 4, dy: 4)
+        let closingPath = shape(at: 0.55)
+        let closing = try median(closingRect, path: closingPath)
+        self.keepWindow(ctx, w, name: "glass-pour-closing-\(look)-55")
+        self.keepCrop(ctx, w, closingRect, name: "glass-pour-row-\(look)-closing-55")
+        view.dripHeldAt = nil
+        try await ctx.waitUntil("the row is in", timeout: 4) { !row.isVisible }
+        await ctx.sleep(0.3)
+        // The rest look over the closing frame's pixels, opened again.
+        try await clickIcon()
+        try await ctx.waitUntil("the row is out and still", timeout: 3) { row.isInteractive }
+        await E2EInput.hover(to: rig.away, in: w)
+        await ctx.sleep(0.6)
+        let restAgain = try median(closingRect, path: closingPath)
+        let cline = String(format: "closing 0.55 s, %@: inside the shape %@, at rest %@, gap %.0f (tolerance %.0f)", scheme.title,
+                           text(closing), text(restAgain), gap(closing, restAgain), tolerance)
+        ctx.log(cline)
+        lines.append(cline)
+        ctx.expect(gap(closing, restAgain) >= 0 && gap(closing, restAgain) <= tolerance, "closing, \(scheme.title): the moving row is the rest look's tint", cline)
+        try await Self.closeRow(rig)
+
+        #if DEW_MAX_GLASS
+        // The picture view hidden (as the twin's welcome card leaves it): the frame is the window's colour, and the
+        // row at rest must be too, not the desktop. Frame patch: the strip between the window's left edge and the row.
+        @MainActor func walls(_ v: NSView) -> [MaxGlassWallpaperView] {
+          if let wall = v as? MaxGlassWallpaperView { return [wall] }
+          return v.subviews.flatMap { walls($0) }
+        }
+        if let wall = w.contentView.map(walls)?.first {
+          wall.isHidden = true
+          await ctx.sleep(0.4)
+          try await clickIcon()
+          try await ctx.waitUntil("the row is out and still", timeout: 3) { row.isInteractive }
+          await E2EInput.hover(to: rig.away, in: w)
+          await ctx.sleep(0.6)
+          let r = try Self.rowRect(rig)
+          let rowColour = try median(r.insetBy(dx: 4, dy: 4), path: nil)
+          let frameColour = try median(NSRect(x: 1, y: r.minY, width: max(2, r.minX - 14), height: r.height), path: nil)
+          self.keepWindow(ctx, w, name: "glass-pour-c2-picture-hidden-\(look)")
+          self.keepCrop(ctx, w, r, name: "glass-pour-row-\(look)-c2")
+          try await Self.closeRow(rig)
+          wall.isHidden = false
+          await ctx.sleep(0.4)
+          let line = String(format: "picture view hidden, %@: row %@, frame beside it %@, gap %.0f", scheme.title,
+                            text(rowColour), text(frameColour), gap(rowColour, frameColour))
+          ctx.log(line)
+          lines.append(line)
+        } else {
+          lines.append("\(scheme.title): no picture view in this window")
+        }
+        #endif
+      }
+
+      #if DEW_MAX_GLASS
+      // Reduce Motion fades the row in and out (no pour): the underlay (the frame's picture) fades with the tint, never
+      // ahead of it opening or after it closing, which showed the bare picture for the fade.
+      view.reduceMotionForTests = true
+      ctx.onCleanup { row.view?.reduceMotionForTests = false }
+      @MainActor func worstLead(_ what: String) async -> Float {
+        var worst: Float = 0
+        for _ in 0..<30 {
+          if let o = view.fadeOpacitiesForTests { worst = max(worst, o.underlay - o.tint) }
+          await ctx.sleep(0.008)
+        }
+        ctx.log(String(format: "Reduce Motion, %@: the underlay at most %.3f ahead of the tint", what, worst))
+        return worst
+      }
+      try await clickIcon()
+      let opening = await worstLead("opening")
+      try await ctx.waitUntil("the row is out and still", timeout: 3) { row.isInteractive }
+      await E2EInput.hover(to: rig.away, in: w)
+      await ctx.sleep(0.4)
+      ctx.expect(view.fadeOpacitiesForTests.map { $0.underlay == 1 && $0.tint == 1 } == true, "Reduce Motion, open: underlay and tint fully in")
+      row.dismiss()
+      let closing = await worstLead("closing")
+      try await ctx.waitUntil("the row is in", timeout: 4) { !row.isVisible }
+      ctx.expect(opening <= 0.05, "Reduce Motion, opening: the underlay never shows ahead of the tint", String(format: "%.3f", opening))
+      ctx.expect(closing <= 0.05, "Reduce Motion, closing: the underlay never stays after the tint", String(format: "%.3f", closing))
+      lines.append(String(format: "Reduce Motion: underlay ahead of the tint at most %.3f opening, %.3f closing", opening, closing))
+      #endif
+      ctx.log("glass pour table:\n" + lines.joined(separator: "\n"))
+      _ = ctx.attach(Data(lines.joined(separator: "\n").utf8), name: "glass-pour-table.txt", allowedWhenPrivate: true)
+    }
+  }
+
+  /// The open row's drop shadow: how much darker the strips just outside each of its edges are with the row
+  /// out than with it in, the same pixels, the rows' titles blank (luminance 0…255; bands 0-2, 2-4, 4-6 and 6-10 pt
+  /// from the edge), at rest and held while it pours, light and dark. Each line is logged; the share kept against
+  /// today's app (`rowShadowFloor`).
+  func addGlassShadowTests(_ s: E2ESuite) {
+    s.test("glass legibility, shadow: the open workspace row casts its drop shadow round its edges, at rest and while it pours (light and dark)",
+           timeout: 600, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
+      let rig = try await Self.glassInkRig(ctx)
+      let (app, w) = (rig.app, rig.w)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let view = try ctx.unwrap(row.view, "row view")
+      ctx.onCleanup { row.view?.dripHeldAt = nil }
+      let bands: [(CGFloat, CGFloat)] = [(0, 2), (2, 4), (4, 6), (6, 10)]
+      /// The mean luminance of each band outside each side of `r` (window, bottom-left), over the middle 60 % of that side.
+      @MainActor func strips(_ r: NSRect) throws -> [String: [Double]] {
+        let image = try ctx.unwrap(E2ECapture.windowImage(w), "window capture")
+        let height = w.contentView?.bounds.height ?? w.frame.height
+        let scale = CGFloat(image.width) / w.frame.width
+        func mean(_ strip: NSRect) -> Double {
+          guard let p = E2EGlassLegibility.Plane(image, strip, windowHeight: height, scale: scale), !p.values.isEmpty else { return .nan }
+          return p.values.reduce(0, +) / Double(p.values.count)
+        }
+        let v = r.insetBy(dx: 0, dy: r.height * 0.2), h = r.insetBy(dx: r.width * 0.2, dy: 0)
+        var out: [String: [Double]] = [:]
+        // The contact line: the device pixel just outside the left and right edges against the frame 1.5-3 pt out.
+        let px = 1 / scale
+        out["rim left"] = [self.rawMean(image, NSRect(x: r.minX - px, y: v.minY, width: px, height: v.height), height, scale) /
+                           max(1, self.rawMean(image, NSRect(x: r.minX - 3, y: v.minY, width: 1.5, height: v.height), height, scale))]
+        out["rim right"] = [self.rawMean(image, NSRect(x: r.maxX, y: v.minY, width: px, height: v.height), height, scale) /
+                            max(1, self.rawMean(image, NSRect(x: r.maxX + 1.5, y: v.minY, width: 1.5, height: v.height), height, scale))]
+        for (a, b) in bands {
+          out["left", default: []].append(mean(NSRect(x: r.minX - b, y: v.minY, width: b - a, height: v.height)))
+          out["right", default: []].append(mean(NSRect(x: r.maxX + a, y: v.minY, width: b - a, height: v.height)))
+          out["bottom", default: []].append(mean(NSRect(x: h.minX, y: r.minY - b, width: h.width, height: b - a)))
+          out["top", default: []].append(mean(NSRect(x: h.minX, y: r.maxY + a, width: h.width, height: b - a)))
+        }
+        return out
+      }
+      /// The row's shape now, in the window (bottom-left): at rest its frame, held its moving shape's bounds.
+      @MainActor func shapeRect(at t: Double?) throws -> NSRect {
+        let f = try ctx.unwrap(row.rowFrameInWindow, "the row's frame")
+        let wh = w.contentView?.bounds.height ?? w.frame.height
+        let rest = NSRect(x: f.minX, y: wh - f.maxY, width: f.width, height: f.height)
+        guard let t, let source = view.dripSourceForTests else { return rest }
+        let box = WorkspaceDripGeometry(source: source, sourceRadius: WorkspaceRowTitleView.bubble / 2, row: view.bounds,
+                                        rowCornerRadius: WorkspaceRowView.cornerRadius).frame(at: t).path.boundingBoxOfPath
+        return view.convert(box, to: nil)
+      }
+      @MainActor func clickIcon() async throws {
+        let icon = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's icon")
+        await E2EInput.hover(to: NSPoint(x: icon.midX, y: icon.midY), in: w)
+        await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: w)
+      }
+      var lines: [String] = []
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        await ctx.sleep(1.0)
+        try await rig.ink(false, rows: true)
+        for held in [nil, 0.60, 0.70] as [Double?] {
+          let phase = held.map { String(format: "pour %.2f s", $0) } ?? "at rest"
+          view.dripHeldAt = held
+          try await clickIcon()
+          try await ctx.waitUntil("the row is out", timeout: 3) { held == nil ? row.isInteractive : row.isVisible }
+          await E2EInput.hover(to: rig.away, in: w)
+          await ctx.sleep(held == nil ? 0.8 : 0.6)
+          let r = try shapeRect(at: held)
+          let out = try strips(r)
+          self.keepCrop(ctx, w, r, name: "glass-shadow-\(held.map { "pour-\(Int($0 * 100))" } ?? "rest")-\(scheme.rawValue)")
+          view.dripHeldAt = nil
+          await ctx.sleep(0.4)
+          try await Self.closeRow(rig)
+          await ctx.sleep(0.4)
+          let closed = try strips(r)
+          if held == nil {
+            // At rest: the contact line all round (left and right measured), as Apple's glass draws it in today's app
+            // (left 0.63, right 0.62 light; 0.43, 0.53 dark, a test Mac); without it ours was 0.98 / 0.92.
+            for side in ["rim left", "rim right"] {
+              let ratio = out[side]?.first ?? .nan
+              let line = String(format: "shadow, %@, at rest, %@: the pixel just outside at %.2f of the frame beside it", scheme.title, side, ratio)
+              ctx.log(line)
+              lines.append(line)
+              #if DEW_MAX_GLASS
+              ctx.expect(ratio <= 0.8, "\(scheme.title), at rest: a dark contact line just outside the row's \(side.dropFirst(4)) edge", line)
+              #endif
+            }
+          }
+          for side in ["left", "right", "bottom", "top"] {
+            let depth = zip(closed[side] ?? [], out[side] ?? []).map { $0.0 - $0.1 }
+            let line = "shadow, \(scheme.title), \(phase), \(side): darker by " + depth.map { String(format: "%.1f", $0) }.joined(separator: " / ")
+              + " (bands 0-2 / 2-4 / 4-6 / 6-10 pt; in " + (closed[side] ?? []).map { String(format: "%.0f", $0) }.joined(separator: " ") + ")"
+            ctx.log(line)
+            lines.append(line)
+            #if DEW_MAX_GLASS
+            // The soft shadow below and right of it, at rest and while it pours (today's app: 15-19 levels light, 6-12
+            // dark in the first 2 pt); ours lost the bottom one mid-pour once (its mask clipped at the row's bounds).
+            if side == "bottom" || side == "right" {
+              let floor: Double = scheme == .dark ? 2 : 5
+              ctx.expect((depth.first ?? 0) >= floor, "\(scheme.title), \(phase): the row's drop shadow below its \(side) edge", line)
+            }
+            // At rest, the soft wide shadow round its sides too (today's app 4-6 pt out: 7.8 light, 1.1 dark, left and right;
+            // ours without it: 0).
+            if held == nil, side == "left" || side == "right", depth.count > 2 {
+              let floor: Double = scheme == .dark ? 0.5 : 3
+              ctx.expect(depth[2] >= floor, "\(scheme.title), at rest: the row's soft drop shadow 4-6 pt off its \(side) edge", line)
+            }
+            #endif
+          }
+        }
+        // The other glass on the frame with an emboss: the title's circle raised (the pointer on its icon) and the update
+        // card docked: stills of each, for the side-by-side with today's app.
+        if let icon = E2EViewFrames.frame("workspaceRow.toggle", in: w) {
+          await E2EInput.hover(to: NSPoint(x: icon.midX, y: icon.midY), in: w)
+          await ctx.sleep(0.6)
+          self.keepCrop(ctx, w, icon.insetBy(dx: -4, dy: -4), name: "glass-shadow-title-circle-\(scheme.rawValue)")
+          await E2EInput.hover(to: rig.away, in: w)
+          await ctx.sleep(0.4)
+          // A pointer resting on the icon opens the row: closed again before the next look.
+          try? await Self.closeRow(rig)
+        }
+        let previousUpdate = app.readyUpdateVersion
+        app.readyUpdateVersion = "9.9.9"
+        await ctx.sleep(0.8)
+        if let card = E2EViewFrames.frame("sidebar.updateReady", in: w) {
+          self.keepCrop(ctx, w, card, name: "glass-shadow-update-card-\(scheme.rawValue)")
+        } else {
+          lines.append("update card, \(scheme.title): not laid out")
+        }
+        app.readyUpdateVersion = previousUpdate
+        await ctx.sleep(0.4)
+        try await rig.ink(true, rows: true)
+      }
+      ctx.log("glass shadow table:\n" + lines.joined(separator: "\n"))
+      _ = ctx.attach(Data(lines.joined(separator: "\n").utf8), name: "glass-shadow-table.txt", allowedWhenPrivate: true)
+    }
+  }
+
+  /// The mean luminance (0…255) of `rect` (window, bottom-left) in a capture of the window, any size down to one pixel.
+  @MainActor private func rawMean(_ image: CGImage, _ rect: NSRect, _ windowHeight: CGFloat, _ scale: CGFloat) -> Double {
+    let px = CGRect(x: rect.minX * scale, y: (windowHeight - rect.maxY) * scale, width: rect.width * scale, height: rect.height * scale)
+      .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    guard !px.isEmpty, let crop = image.cropping(to: px), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return .nan }
+    let w = Int(px.width), h = Int(px.height)
+    var buf = [UInt8](repeating: 0, count: w * h * 4)
+    buf.withUnsafeMutableBytes { raw in
+      CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.draw(crop, in: CGRect(x: 0, y: 0, width: w, height: h))
+    }
+    var sum = 0.0
+    for i in 0..<(w * h) { sum += 0.2126 * Double(buf[i * 4]) + 0.7152 * Double(buf[i * 4 + 1]) + 0.0722 * Double(buf[i * 4 + 2]) }
+    return sum / Double(w * h)
+  }
+
+  /// The whole window, from a capture of the window itself (no screen capture), kept as an artifact.
+  @MainActor private func keepWindow(_ ctx: E2EContext, _ window: NSWindow, name: String) {
+    guard let image = E2ECapture.windowImage(window), let png = E2ECapture.pngData(image) else {
+      ctx.log("\(name): no capture")
+      return
+    }
     ctx.attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
   }
 }

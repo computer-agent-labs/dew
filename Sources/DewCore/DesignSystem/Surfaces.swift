@@ -35,6 +35,18 @@ public extension View {
 }
 
 public extension View {
+  /// The max glass twin's lift round a glass that sits on the frame (`MaxGlassContactRimOverlay`: the open workspace row,
+  /// the title's circle, the embossed cards): the soft drop shadow and the dark contact line just outside it, as Apple's
+  /// glass draws round them in today's app; nothing in today's app.
+  @ViewBuilder
+  func maxGlassContactRim(_ shape: some Shape) -> some View {
+    #if DEW_MAX_GLASS
+    overlay { MaxGlassContactRimOverlay(shape) }
+    #else
+    self
+    #endif
+  }
+
   /// The max glass twin's thin edge line round a small glass (`MaxGlassRimOverlay`: tooltips, a page's hover card, a
   /// folder peek), as Apple's Liquid Glass has; nothing in today's app.
   @ViewBuilder

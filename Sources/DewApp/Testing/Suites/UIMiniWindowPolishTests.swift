@@ -525,10 +525,15 @@ extension UISuites {
         others.forEach { $0.alphaValue = 0 }
         ctx.onCleanup { others.forEach { $0.alphaValue = 1 } }
         await ctx.sleep(0.4)
-        ctx.captureScreen(screen, "quick-search-on-desktop")
+        // The bar's own window, drawn in-process (`E2ECapture.drawnWindowImage`): a whole-screen capture raised macOS 27's
+        // Screen Recording prompt and sealed the run INVALID. The desktop and the bar's glass backdrop aren't in it; the
+        // shot is kept for a look, nothing reads it. A whole-screen shot: `DEW_E2E_SCREEN_CAPTURE=1` (`captureScreen`).
+        ctx.capture(panel, "quick-search-on-desktop", drawn: true)
+        ctx.captureScreen(screen, "quick-search-on-desktop-screen")
         await E2EInput.type("github", in: panel)
         await ctx.sleep(0.8)
-        ctx.captureScreen(screen, "quick-search-on-desktop-typed")
+        ctx.capture(panel, "quick-search-on-desktop-typed", drawn: true)
+        ctx.captureScreen(screen, "quick-search-on-desktop-typed-screen")
         others.forEach { $0.alphaValue = 1 }
       }
       w.makeKeyAndOrderFront(nil)

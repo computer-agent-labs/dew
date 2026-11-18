@@ -197,10 +197,13 @@ final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   private var scrollLast: (time: TimeInterval, at: NSPoint)?
 
   #if DEW_MAX_GLASS
-  /// The max glass twin's `modalopaque` measuring switch: the bar's host reports itself opaque, so a close's redraw stops
-  /// at it instead of reaching the window frame. Its layer stays non-opaque, so nothing turns black.
+  /// The max glass twin: in a window lying opaque over its desktop picture, the bar's host reports itself opaque, so a
+  /// close's redraw stops at it instead of reaching the window frame; `nomodalopaque` turns it off,
+  /// the `modalopaque` measuring switch on everywhere. Asked of this host's own window (`liesOpaque`), never of another
+  /// window's. Its layer stays non-opaque, so nothing turns black.
   override var isOpaque: Bool {
-    MaxGlass.tests.contains("modalopaque") || (MaxGlassWallpaperView.windowOpaque && !MaxGlass.tests.contains("nomodalopaque"))
+    MaxGlass.tests.contains("modalopaque")
+      || (MaxGlassWallpaperView.liesOpaque(window) && !MaxGlass.tests.contains("nomodalopaque"))
       || super.isOpaque
   }
   #endif
@@ -403,7 +406,13 @@ struct CommandModalContent: View {
                            // Theme's cards show the setup's pictures of each look, on its example app (2026-10-30).
                            // Drawn once each and shown as stills (`SettingsLookPicture`).
                            lookThumbnail: { look, width in AnyView(SettingsLookPicture(look: look, width: width)) },
-                           appIcons: AppIconController.shared.choices)
+                           appIcons: AppIconController.shared.choices,
+                           // A confirmation over Settings (`SettingsSheet`): the alert look, Settings left open under it.
+                           dialog: { operation, close in
+                             AnyView(ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,
+                                                     buttons: operation.presentedButtons(dismiss: close),
+                                                     style: operation.large ? .wide : .skinny))
+                           })
 
     case .preferencesList:
       if let sites = system.sitePreferences {
