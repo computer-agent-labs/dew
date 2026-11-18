@@ -92,6 +92,8 @@ enum MotionLengthRawChecks {
     var spans: [String: [Double]] = [:], peaks: [String: [Double]] = [:], ends: [Double] = []
     // A run of each first, not counted: the probe's view is new, and its first animation was seen to start late.
     Motion.factor = 1
+    app.setBoolPreference(.enableAnimations, true)
+    try await ctx.waitUntil("animations on", timeout: 2) { AnimationPolicy.app.enabled }
     _ = await run(ease)
     _ = await run(bouncy)
     for way in ways {
