@@ -62,6 +62,10 @@ extension UISuites {
         let spot = DewPassthroughView(frame: NSRect(x: content.bounds.maxX - 360, y: content.bounds.maxY - 60, width: 24, height: 20))
         content.addSubview(spot)
         let agents = makeAgents()
+        ctx.onCleanup {
+          agents.close()
+          spot.removeFromSuperview()
+        }
         agents.show(relativeTo: spot.bounds, of: spot, preferredEdge: .minY)
         try await ctx.waitUntil("\(look): the agents panel opens", timeout: 3) { popoverWindow("agents.panel") != nil }
         let panel = try ctx.unwrap(popoverWindow("agents.panel"), "the agents panel's window")
@@ -146,6 +150,10 @@ extension UISuites {
           .environment(app).environment(app.palette))
         spot.frame = NSRect(x: content.bounds.midX + 40, y: content.bounds.midY + 140, width: 24, height: 24)
         content.addSubview(spot)
+        ctx.onCleanup {
+          stand.kind = nil
+          spot.removeFromSuperview()
+        }
         for kind in PopoverGlassStandIn.Kind.allCases {
           stand.kind = kind
           await PopoverGlassProbe.shoot(ctx, w, try await shown("\(look): \(kind.rawValue)"), "\(kind.rawValue)-\(look)")
