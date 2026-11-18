@@ -59,14 +59,7 @@ extension ExtensionsSystem {
   }
 
   /// Opens the page (the one open in this workspace, if there is one).
-  func openUnpackedExtensionsPage() {
-    let url = DewPage.unpackedExtensions.url
-    if let open = context.tabs.first(where: { DewPage.page($0.url) == .unpackedExtensions && $0.workspaceID == currentWorkspaceID }) {
-      context.goToTab(open.id)
-    } else {
-      context.createTab(url: url, options: TabOpenOptions(createLast: true))
-    }
-  }
+  func openUnpackedExtensionsPage() { context.openDewPage(.unpackedExtensions) }
 
   /// Right after setup: the page opens once by itself, when an import found some not in Dew yet ("Open the page
   /// once").
@@ -109,7 +102,7 @@ final class EngineFolderExtensionLoader: FolderExtensionLoading {
   }
 }
 
-/// Dew's own page in a pane (`PaneCards`): today, only `dew://unpacked-extensions`.
+/// Dew's own page in a pane (`PaneCards`): `dew://unpacked-extensions`, `dew://acknowledgements`.
 struct DewPageView: View {
   let page: DewPage
   @Environment(AppState.self) private var app
@@ -120,6 +113,8 @@ struct DewPageView: View {
       if let extensions = app.commandSystem?.extensions {
         UnpackedExtensionsPageView(system: extensions)
       }
+    case .acknowledgements:
+      AcknowledgementsPageView()
     }
   }
 }

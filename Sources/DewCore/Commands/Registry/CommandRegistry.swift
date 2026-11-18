@@ -21,6 +21,30 @@ public final class CommandRegistry {
 
   public subscript(id: CommandID) -> CommandDefinition? { byID[id] }
 
+  // MARK: Fixed rows
+
+  /// `DEW_PALETTE_CACHE_OFF=1`: every opening builds every row again, as before the cache.
+  public nonisolated static let fixedRowCacheOff = ProcessInfo.processInfo.environment["DEW_PALETTE_CACHE_OFF"] == "1"
+
+  /// The fixed rows (`CommandDefinition.rowIsFixed`) of this registry's commands, each built the first time it's asked
+  /// for. They depend on nothing but the registry, so nothing else empties this: a page, selection, workspace,
+  /// setting, extension, own command or shortcut change leaves them as they are (titles, subtitles, eligibility,
+  /// keycaps and actions that do depend on those are read on each opening).
+  private var fixedRows: [CommandID: CommandRow] = [:]
+  /// How many fixed rows were built (tests: the cache is filled once per registry, never again).
+  public private(set) var fixedRowBuilds = 0
+
+  /// `definition`'s row now: a fixed one of this registry's from the cache (`cached`), any other built for `env`.
+  public func row(of definition: CommandDefinition, in env: CommandEnvironment, cached: Bool = !CommandRegistry.fixedRowCacheOff)
+    -> CommandRow? {
+    guard cached, definition.rowIsFixed, byID[definition.id] != nil else { return definition.row?(env) }
+    if let row = fixedRows[definition.id] { return row }
+    guard let row = definition.row?(env) else { return nil }
+    fixedRows[definition.id] = row
+    fixedRowBuilds += 1
+    return row
+  }
+
   public var ids: [CommandID] { definitions.map(\.id) }
 
   /// Commands the remap UI lists: persisted id + a row (rows with a fixed shortcut are filtered by the UI).
@@ -48,7 +72,7 @@ public extension CommandEnvironment {
   /// Every active command row, in registry order.
   func paletteCommands() -> [PaletteCommand] {
     let own = registry.rowOrder.compactMap { id -> PaletteCommand? in
-      guard let row = registry[id]?.row?(self) else { return nil }
+      guard let definition = registry[id], let row = registry.row(of: definition, in: self, cached: paletteCachesFixedRows) else { return nil }
       return PaletteCommand(id: id, row: row, shortcutStrings: rowShortcutStrings(id, row: row))
     }
     // The person's own commands, under "Yours".

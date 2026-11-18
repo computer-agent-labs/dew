@@ -492,7 +492,13 @@ final class WorkspaceRowController {
 
   // MARK: Pointer
 
+  /// The keys the row acts on while no presentation is held (`keyPressed`): Esc, ← →, Return, keypad Enter, Space.
+  private static let rowKeyCodes: Set<UInt16> = [53, 123, 124, 36, 76, 49]
+
   private func handle(_ event: NSEvent) -> Bool {
+    // Any other key, with no presentation held, is never the row's: it returns before the window checks.
+    // `DEW_KEY_PATH_FULL=1`: every check, as before.
+    if !KeyPathSwitch.full, event.type == .keyDown, app.presentationHold == nil, !Self.rowKeyCodes.contains(event.keyCode) { return false }
     guard isOn, let window = view?.window, window.isKeyWindow else { return false }
     switch event.type {
     case .mouseMoved:
@@ -509,8 +515,9 @@ final class WorkspaceRowController {
       if swipeSession != nil || swipe.isActive { supersedeSwipe() }
       // A click needs the real page under it now (a swipe chain held the panes); one on the cover itself only shows it.
       if app.presentationHold != nil {
+        // From the frame view, as the click goes: the command and toast layers sit beside the content view there.
         let onCover = view?.window?.contentView.flatMap { content in
-          content.hitTest(content.convert(event.locationInWindow, from: nil)) is PresentationCoverView
+          (content.superview ?? content).hitTest(event.locationInWindow) is PresentationCoverView
         } ?? false
         app.releasePresentation(fade: false)
         if onCover { return true }
