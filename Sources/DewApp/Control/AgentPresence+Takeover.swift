@@ -268,7 +268,7 @@ final class AgentTakeoverWatch {
   func page(at point: NSPoint, in window: NSWindow) -> UUID? {
     let pages = presence.watchedPageViews.filter { $0.1.window === window && !$0.1.isHiddenOrHasHiddenAncestor }
     guard !pages.isEmpty, let content = window.contentView else { return nil }
-    let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+    let hit = (content.superview ?? content).hitTest(point)   // from the frame view, as a click goes (the toast layer)
     return pages.first { page in
       page.1.bounds.contains(page.1.convert(point, from: nil)) && hit.map { $0.isDescendant(of: page.1) } == true
     }?.0

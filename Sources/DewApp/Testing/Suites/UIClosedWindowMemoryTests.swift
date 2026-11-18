@@ -523,14 +523,15 @@ final class ClosedWindowWalkthroughSuites: E2ESuiteProvider {
       return NSRect(x: f.minX, y: content.bounds.height - f.maxY, width: f.width, height: f.height)
     }
     for _ in 0..<30 {
-      guard let target = rect(state.sidebar.dropFrames.workspaces[workspace.id]) else { break }
-      guard let viewport = rect(state.sidebar.dropFrames.workspaceListViewport) else { return target }
+      let frames = state.e2eDropFrames(in: window)
+      guard let target = rect(frames.workspaces[workspace.id]) else { break }
+      guard let viewport = rect(frames.workspaceListViewport) else { return target }
       if viewport.insetBy(dx: 0, dy: -1).contains(target) { return target }
       let dy = target.minY < viewport.minY ? -(viewport.minY - target.minY + 12) : (target.maxY - viewport.maxY + 12)
       E2EInput.scroll(dy: dy, at: NSPoint(x: viewport.midX, y: viewport.midY), in: window)
       await ctx.sleep(0.12)
     }
-    return try ctx.unwrap(rect(state.sidebar.dropFrames.workspaces[workspace.id]), "workspace tile")
+    return try ctx.unwrap(rect(state.e2eDropFrames(in: window).workspaces[workspace.id]), "workspace tile")
   }
 
   /// A real click on `workspace`'s tile in `state`'s window.
