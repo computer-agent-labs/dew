@@ -1,0 +1,40 @@
+<!doctype html>
+<html data-fixture="passwords.late-login">
+<head>
+<meta charset="utf-8">
+<title>Late sign-in — Passwords fixture</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  form { display: flex; flex-direction: column; gap: 10px; width: 320px; margin-top: 20px; }
+  input { font: 15px system-ui; padding: 8px; border: 1px solid #bbb; border-radius: 6px; }
+  #feed { height: 80px; overflow: hidden; color: #777; font: 12px system-ui; }
+</style>
+</head>
+<body>
+<h1>Late sign-in</h1>
+<p>A busy page (a feed that changes every 30 ms) that draws its sign-in form late, as single-page apps do: on
+<code>window.__draw()</code>, or by itself after <code>?auto=&lt;ms&gt;</code>. For the shared field watch E2E.</p>
+<div id="feed"></div>
+<div id="app"></div>
+<script>
+var feed = document.getElementById('feed'), n = 0;
+setInterval(function () {
+  var line = document.createElement('div'); line.textContent = 'update ' + (++n); feed.prepend(line);
+  if (feed.childNodes.length > 8) feed.lastChild.remove();
+}, 30);
+window.__draw = function () {
+  document.getElementById('app').innerHTML =
+    '<form id="login" action="javascript:void(0)">' +
+    '<input id="u" name="username" autocomplete="username" placeholder="Username">' +
+    '<input id="p" name="password" type="password" autocomplete="current-password" placeholder="Password">' +
+    '<button id="go" type="submit">Sign in</button></form>';
+  F.report('drawn', true);
+};
+var auto = +new URLSearchParams(location.search).get('auto');
+if (auto > 0) setTimeout(window.__draw, auto);
+F.ready();
+</script>
+</body>
+</html>

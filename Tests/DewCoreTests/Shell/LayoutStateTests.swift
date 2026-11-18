@@ -393,7 +393,7 @@ final class LayoutStateTests: ShellTestCase {
   func testFreshDefaultsStartDockedAtDefaultWidth() {
     let layout = makeLayout()
     XCTAssertEqual(layout.leftPanelWidth, LayoutState.defaultLeftPanelWidth)
-    XCTAssertEqual(layout.leftPanelWidth, 315)
+    XCTAssertEqual(LayoutState.defaultLeftPanelWidth, Metrics.sidebarDefaultWidth)
     XCTAssertFalse(layout.leftPanelFloatingEnabled)
     XCTAssertFalse(layout.isSmallWindow)
     XCTAssertTrue(layout.currentShowTopBar)

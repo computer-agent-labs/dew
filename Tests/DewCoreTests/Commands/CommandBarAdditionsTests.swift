@@ -40,7 +40,7 @@ final class CommandBarAdditionsTests: XCTestCase {
 
   func testSiteSearchSettingsOpensItsPage() {
     XCTAssertNotNil(CommandRegistry.standard[.showSiteSearchSettings])
-    XCTAssertEqual(env.row(.showSiteSearchSettings)?.title, "Site Search settings")
+    XCTAssertEqual(env.row(.showSiteSearchSettings)?.title, "Site Search settings", "shown in `dew commands`; `dew run` finds it by this title")
     XCTAssertEqual(env.row(.showSiteSearchSettings)?.category, .settingsPrivacy)
     for typed in ["site search", "site search settings", "keyword", "keywords", "shortcuts"] {
       XCTAssertTrue(commandLine(typed).contains(.showSiteSearchSettings), "⌘K: \(typed)")

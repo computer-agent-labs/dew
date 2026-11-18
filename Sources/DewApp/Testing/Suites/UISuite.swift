@@ -12,6 +12,9 @@ final class UISuites: E2ESuiteProvider {
     [ui(), E2ESuite("covered-windows", explicitOnly: true) { s in
       s.summary = "Pages of a hidden app, in a launch without the flags that keep them running (scripts/run-e2e.sh)."
       addDewCoveredWindowTests(s)
+    }, E2ESuite("mission-control", explicitOnly: true) { s in
+      s.summary = "Real Mission Control with grouping off: \"Dew is here\" on Dew's windows, screen captures (takes the whole screen: run it exclusive, on the Mac host)."
+      addMissionControlTests(s)
     }, persistWrite(), persistVerify()]
   }
 
@@ -1262,6 +1265,8 @@ final class UISuites: E2ESuiteProvider {
       addLaunchServicesTests(s)
       // MARK: A Dock click keeps the window that was in front (UIDockReopenTests.swift)
       addDockReopenTests(s)
+      // MARK: "Dew is here" in Mission Control, forced on (UIMissionControlOverlayTests.swift)
+      addMissionControlOverlayTests(s)
       // MARK: A closed window's pages are freed, with their processes (UIClosedWindowMemoryTests.swift)
       addClosedWindowMemoryTests(s)
       // MARK: Memory pressure frees hidden pages, iframe-heavy ones first (UIMemoryPressureTests.swift)
