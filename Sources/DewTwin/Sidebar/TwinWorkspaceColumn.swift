@@ -558,7 +558,7 @@ final class TwinWorkspaceColumn: NSView {
         // Always there and empty (Quick): grayed out (`.saturation(0)`, baked into the picture).
         drawn = TwinWorkspaceIcon.draw(iconShown, loaded: loaded, color: nil, fontSize: 18, weight: .medium,
                                        box: 24, imageCornerRadius: 5, maxGlyphWidth: 38, appearance: appearance, scale: scale)
-          .map { grayed ? TwinWorkspaceIcon.grayed($0) : $0 }
+          .map { grayed ? TwinWorkspaceIcon.grayed($0, light: !ColorMath.isDark(appearance)) : $0 }
         if let drawn {
           drawnIcon = (key, drawn)
           icon.contents = drawn.image
@@ -595,8 +595,9 @@ final class TwinWorkspaceColumn: NSView {
       let lit = hovered || selected
       let motion = wasLit == nil || wasLit == lit ? nil : AnimationPolicy.app(.slowSmooth)
       wasLit = lit
-      // Grayed out (Quick, empty): 45 %, a little less (70 %) while shown or hovered, on the same slowSmooth.
-      TwinLayerMotion.set(icon, "opacity", to: CGFloat(shown.grayedOut ? (lit ? 0.7 : 0.45) : 1), animation: motion)
+      // Grayed out (Quick, empty): 45 %, a little less (70 %) while shown or hovered (60 / 80 % light), on the same slowSmooth.
+      let grayedOpacity = TwinWorkspaceIcon.grayedOpacity(emphasized: lit, light: !ColorMath.isDark(appearance))
+      TwinLayerMotion.set(icon, "opacity", to: shown.grayedOut ? grayedOpacity : 1, animation: motion)
       // The icon: shrunk toward its bottom-left while the badge grows, sunk while another window shows the workspace.
       let iconScale: CGFloat = (badge != nil && hovered ? 0.8 : 1) * (elsewhere ? 0.92 : 1)
       let pivot = CGPoint(x: badge != nil && hovered ? 0 : bounds.midX, y: badge != nil && hovered ? bounds.height : bounds.midY)

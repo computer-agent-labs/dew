@@ -14,10 +14,11 @@ enum TwinWorkspaceIcon {
     let frame: CGRect
   }
 
-  /// Today's `.saturation(0)` on an always-there workspace's icon while it's empty (Quick, `Workspace.isGrayedOut`), baked
-  /// once into the picture: its colours' saturation blended to none, its shape (alpha) kept. No filter on the layer;
-  /// the caller's layer opacity does the rest.
-  static func grayed(_ drawn: Drawn) -> Drawn {
+  /// Today's `grayedOutWorkspaceIcon` on an always-there workspace's icon while it's empty (Quick, `Workspace.isGrayedOut`),
+  /// baked once into the picture: `.saturation(0)` (its colours' saturation blended to none, its shape (alpha) kept) and,
+  /// on a light theme (`light`), `.brightness(-0.45)`, darkened toward the "+" beside it (a pale gray vanished there;
+  /// 2026-11-18). No filter on the layer; the caller's layer opacity (`grayedOpacity`) does the rest.
+  static func grayed(_ drawn: Drawn, light: Bool = false) -> Drawn {
     let image = drawn.image
     let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
     guard let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -30,8 +31,43 @@ enum TwinWorkspaceIcon {
     // Back to the icon's own shape: the grey fill covered its transparent parts too.
     ctx.setBlendMode(.destinationIn)
     ctx.draw(image, in: rect)
+    if light { darken(ctx, by: 0.45) }
     guard let out = ctx.makeImage() else { return drawn }
     return Drawn(image: out, frame: drawn.frame)
+  }
+
+  /// `.brightness(-amount)` on the context's pixels, as `TwinShelfPlaceholder.dimmed` reads it (Core Image's
+  /// `CIColorControls` brightness in its linear working space: each channel less `amount`, clamped at 0), alpha kept.
+  private static func darken(_ ctx: CGContext, by amount: CGFloat) {
+    guard let data = ctx.data else { return }
+    let p = data.bindMemory(to: UInt8.self, capacity: ctx.bytesPerRow * ctx.height)
+    var table = [UInt8](repeating: 0, count: 256)
+    for i in 0..<256 {
+      let c = CGFloat(i) / 255
+      let lin = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+      let shifted = max(0, lin - amount)
+      let enc = shifted <= 0.0031308 ? shifted * 12.92 : 1.055 * pow(shifted, 1 / 2.4) - 0.055
+      table[i] = UInt8(max(0, min(255, (enc * 255).rounded())))
+    }
+    for y in 0..<ctx.height {
+      let row = p + y * ctx.bytesPerRow
+      for x in 0..<ctx.width {
+        let px = row + x * 4
+        let a = Int(px[3])
+        guard a > 0 else { continue }
+        // Premultiplied: the colour itself shifts, then is multiplied by its alpha again.
+        for c in 0..<3 {
+          let straight = min(255, Int(px[c]) * 255 / a)
+          px[c] = UInt8(Int(table[straight]) * a / 255)
+        }
+      }
+    }
+  }
+
+  /// The grayed icon's opacity (`grayedOutWorkspaceIcon`): 45 % (60 % on a light theme), a little more (70 %, 80 % light)
+  /// while it's the one shown or under the pointer.
+  static func grayedOpacity(emphasized: Bool, light: Bool) -> CGFloat {
+    emphasized ? (light ? 0.8 : 0.7) : (light ? 0.6 : 0.45)
   }
 
   /// The image the icon shows, if loaded (`SidebarIconView.imageURL`); reading it follows the loader.

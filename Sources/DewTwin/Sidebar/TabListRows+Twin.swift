@@ -21,7 +21,8 @@ struct RowContent {
     /// The Locked section's end: its Tidy and Clear line (`WorkspaceActionsRow` in the list).
     case actions(Workspace, atTop: Bool)
     case sideLockLine
-    case lockDropArea
+    /// "Drop here to lock"; `taken`: only its room past a page's row, drawn empty (the page's row took its place).
+    case lockDropArea(taken: Bool)
     case notBuilt(String)
   }
 
@@ -121,7 +122,9 @@ struct RowContent {
       return TwinActionsListRow(app: app, workspace: workspace, atTop: atTop)
     case .sideLockLine:
       return (current as? TwinSideLockLine) ?? TwinSideLockLine(app: app)
-    case .lockDropArea:
+    case .lockDropArea(let taken):
+      // Taken: the room left by the page's row, which took its place (`if !taken { LockDropAreaCell() }`).
+      if taken { return current.flatMap { type(of: $0) == NSView.self ? $0 : nil } ?? NSView() }
       return (current as? TwinLockDropArea) ?? TwinLockDropArea(app: app)
     case .notBuilt(let what):
       TwinStub.notBuilt(what)
@@ -280,7 +283,7 @@ extension TabListController {
       guard let workspace else { return RowContent(app: app, kind: .notBuilt("the Tidy and Clear line without a workspace")) }
       return RowContent(app: app, kind: .actions(workspace, atTop: atTop))
     case .sideLockLine: return RowContent(app: app, kind: .sideLockLine)
-    case .lockDropArea: return RowContent(app: app, kind: .lockDropArea)
+    case .lockDropArea(let taken): return RowContent(app: app, kind: .lockDropArea(taken: taken))
     case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
     case .emptyDropArea(let section): return RowContent(app: app, kind: .emptyDropArea(section))
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))

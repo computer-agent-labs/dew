@@ -515,7 +515,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
        let drawn = TwinWorkspaceIcon.draw(iconShown, loaded: key.loaded, color: nil, fontSize: 15 * Self.iconScale, weight: .medium,
                                           box: WorkspaceRowSlots.iconSize, imageCornerRadius: 4 * Self.iconScale,
                                           maxGlyphWidth: 20 * Self.iconScale, appearance: appearance, scale: scale)
-        .map({ key.grayed ? TwinWorkspaceIcon.grayed($0) : $0 }) {
+        .map({ key.grayed ? TwinWorkspaceIcon.grayed($0, light: !ColorMath.isDark(appearance)) : $0 }) {
       drawnIcon = (key, drawn, Self.emojiOverflow(iconShown, loaded: shown.loaded))
       icon.contents = drawn.image
       icon.contentsScale = scale
@@ -529,8 +529,9 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       iconFrame = drawn.frame.offsetBy(dx: cell.midX - half + overflow, dy: cell.midY - half)
       resnap()
     }
-    // Grayed out (Quick, empty): 45 %, a little less (70 %) while it's the one shown or under the pointer.
-    icon.opacity = shown.grayedOut ? (isSelected || shown.hovered ? 0.7 : 0.45) : 1
+    // Grayed out (Quick, empty): 45 %, a little less (70 %) while it's the one shown or under the pointer (60 / 80 % light).
+    icon.opacity = shown.grayedOut
+      ? Float(TwinWorkspaceIcon.grayedOpacity(emphasized: isSelected || shown.hovered, light: !ColorMath.isDark(appearance))) : 1
     // `.scaleEffect(0.92)` about its centre, as today's: off the pixel grid again, as SwiftUI's is.
     let s: CGFloat = shownElsewhere ? 0.92 : 1
     icon.setAffineTransform(CGAffineTransform(scaleX: s, y: s))
