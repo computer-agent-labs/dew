@@ -583,7 +583,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
 @MainActor
 final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
   private let app: AppState
-  private var popover: NSPopover?
+  private var popover: DewPopover?
   private var settings: TwinWorkspaceSettings?
   /// Closed by a click outside it while still editing (the binding's `set(false)`): the title keeps when, so that click,
   /// on the title itself, doesn't open it again (`closedAt`). Told before the close cancels a new workspace.
@@ -612,7 +612,7 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
       let controller = NSViewController()
       controller.view = view
       view.frame = CGRect(origin: .zero, size: view.fittingSize)
-      let popover = NSPopover()
+      let popover = DewPopover()
       popover.contentViewController = controller
       popover.contentSize = view.fittingSize
       popover.behavior = .transient

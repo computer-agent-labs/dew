@@ -836,7 +836,7 @@ extension TwinShortcutsPage {
 /// below, in a popover under the box being recorded; closing it stops the recording.
 @MainActor
 final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
-  private var popover: NSPopover?
+  private var popover: DewPopover?
   private weak var env: CommandEnvironment?
   private var key: String?
 
@@ -852,7 +852,7 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
     let controller = NSViewController()
     controller.view = content
     content.frame = CGRect(origin: .zero, size: content.fittingSize)
-    let popover = NSPopover()
+    let popover = DewPopover()
     popover.contentViewController = controller
     popover.contentSize = content.frame.size
     popover.behavior = .transient

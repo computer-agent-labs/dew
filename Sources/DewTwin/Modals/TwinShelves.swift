@@ -342,7 +342,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private let more = MoreButton()
   private var hovering = false
   private var tracking: NSTrackingArea?
-  private var picker: NSPopover?
+  private var picker: DewPopover?
   // What the card shows, as of the last update.
   private var shelf: ShelfItem?
   private var sections: [ShelfSection] = []
@@ -814,7 +814,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     let controller = NSViewController()
     controller.view = view
     view.frame = CGRect(x: 0, y: 0, width: 270, height: 12 + 28 + 8 + 30 + 8 + 260 + 12)
-    let popover = NSPopover()
+    let popover = DewPopover()
     popover.contentViewController = controller
     popover.contentSize = view.frame.size
     popover.behavior = .transient

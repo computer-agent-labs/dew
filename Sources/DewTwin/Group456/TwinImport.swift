@@ -524,7 +524,7 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
   private var middle: NSView & TwinGuidePiece = TwinImportColumn([], spacing: 0)
   private var middleKey = "-"
   private var bottom: TwinImportButtonRow?
-  private var popover: NSPopover?
+  private var popover: DewPopover?
   private var optionsView: TwinImportOptionsView?
   /// The change's animation while `update` lays its parts out (the stage's 0.2 s ease with a change of stage).
   private var layoutMotion: Animation?
@@ -832,7 +832,7 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
       let controller = NSViewController()
       controller.view = view
       view.frame = CGRect(origin: .zero, size: view.fittingSize)
-      let popover = NSPopover()
+      let popover = DewPopover()
       popover.contentViewController = controller
       popover.contentSize = view.fittingSize
       popover.behavior = .transient
