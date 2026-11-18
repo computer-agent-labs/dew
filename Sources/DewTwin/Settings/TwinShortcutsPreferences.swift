@@ -463,7 +463,17 @@ final class TwinBasicButton: NSView {
     layer?.opacity = 0.7
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
-    TwinPointer.button(self)
+    TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
+  }
+
+  /// `.disabled(_:)`: deaf to clicks, no pointing hand, disabled to VoiceOver; it looks the same (today's basic style
+  /// keeps its words' colour).
+  var isEnabled = true {
+    didSet {
+      guard isEnabled != oldValue else { return }
+      setAccessibilityEnabled(isEnabled)
+      TwinPointer.refresh(self)
+    }
   }
 
   @available(*, unavailable)
@@ -538,7 +548,7 @@ final class TwinBasicButton: NSView {
   override func mouseUp(with event: NSEvent) {
     pressed = false
     refresh()
-    if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
 }
 
