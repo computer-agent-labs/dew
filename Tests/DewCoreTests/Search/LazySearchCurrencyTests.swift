@@ -30,8 +30,8 @@ final class LazySearchCurrencyTests: XCTestCase {
     XCTAssertEqual(usd.question, "5 USD", "only what was asked: the day's rates need no date")
     XCTAssertEqual(usd.copyText, "4.63", "the number, without the symbol")
     XCTAssertEqual(usd.symbol, "dollarsign.arrow.circlepath")
-    XCTAssertEqual(usd.note, "Rates from the European Central Bank, November 12, 2026", "the source cited, by the row's ⓘ")
-    XCTAssertEqual(usd.spoken, "€4.63, 5 USD. Rates from the European Central Bank, November 12, 2026.")
+    XCTAssertEqual(usd.note, "Converted with rates from the European Central Bank, November 12, 2026", "the source cited, by the row's ⓘ")
+    XCTAssertEqual(usd.spoken, "€4.63, 5 USD. Converted with rates from the European Central Bank, November 12, 2026.")
     XCTAssertEqual(answer("€20 to yen")?.value, "¥3,300", "no fraction digits for yen")
     XCTAssertEqual(answer("€20 to yen")?.copyText, "3300")
     XCTAssertEqual(answer("how much is 20 pounds in usd?")?.value, "$25.71", "through the euro: 20 / 0.84 × 1.08")
@@ -96,7 +96,7 @@ final class LazySearchCurrencyTests: XCTestCase {
     let odd = CurrencyRates(source: "ecb", sourceName: name, date: "2026-11-12",
                             base: "EUR", rates: ["USD": 1.0832], fetchedAt: 0)
     let shown = try XCTUnwrap(answer("20 usd in eur", rates: odd))
-    XCTAssertEqual(shown.credit, "Rates from the \(name), November 12, 2026", "the words as they are: no escapes")
+    XCTAssertEqual(shown.credit, "Converted with rates from the \(name), November 12, 2026", "the words as they are: no escapes")
     XCTAssertEqual(shown.creditLinks, [])
     let text = LazySearchLocalAnswer.creditText(shown.credit ?? "", links: shown.creditLinks)
     XCTAssertEqual(String(text.characters), shown.credit)
@@ -127,7 +127,7 @@ final class LazySearchCurrencyTests: XCTestCase {
                    "3 days on (Friday's rates on Monday): no date")
     XCTAssertEqual(answer("5 usd in eur", now: now.addingTimeInterval(4 * day))?.question, "5 USD · rates from Nov 12")
     XCTAssertEqual(answer("5 usd in eur", now: now.addingTimeInterval(4 * day))?.spoken,
-                   "€4.63, 5 USD · rates from Nov 12. Rates from the European Central Bank, November 12, 2026.")
+                   "€4.63, 5 USD · rates from Nov 12. Converted with rates from the European Central Bank, November 12, 2026.")
   }
 
   func testRatesFromAnotherYearSayTheYearAndAMonthOldOnesAnswerNothing() {
@@ -152,7 +152,7 @@ final class LazySearchCurrencyTests: XCTestCase {
     let row = model.flatOptions.first
     XCTAssertEqual(row?.style, .answer)
     XCTAssertEqual(row?.subtitle, "5 USD", "the row keeps to the question")
-    XCTAssertEqual(row?.credit, "Rates from the European Central Bank, November 12, 2026", "cited by the ⓘ: no link, none asked for")
+    XCTAssertEqual(row?.credit, "Converted with rates from the European Central Bank, November 12, 2026", "cited by the ⓘ: no link, none asked for")
     // The ⓘ opens it, and closes it; a new text closes it. Nothing is chosen.
     let opened = try XCTUnwrap(row)
     model.toggleCredit(opened)

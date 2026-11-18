@@ -21,11 +21,13 @@ settings:
     DEW_APP_NAME: "Dew"
     # Local builds: "Development", no update feed. The update publisher builds published
     # versions with MARKETING_VERSION=X.Y.Z, CURRENT_PROJECT_VERSION=<build counter>,
-    # DEW_UPDATE_FEED_URL, DEW_UPDATE_PUBLIC_KEY and DEW_BUILD_COMMIT.
+    # DEW_UPDATE_FEED_URL, DEW_UPDATE_PUBLIC_KEY and DEW_BUILD_COMMIT, and the new publisher DEW_UPDATE_BETA_FEED_URL (the
+    # nightly feed behind Settings › General "Nightly updates"; empty: no switch).
     MARKETING_VERSION: "0.0.0"
     CURRENT_PROJECT_VERSION: "0"
     DEW_UPDATE_FEED_URL: ""
     DEW_UPDATE_PUBLIC_KEY: ""
+    DEW_UPDATE_BETA_FEED_URL: ""
     DEW_BUILD_COMMIT: ""
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
@@ -286,6 +288,15 @@ aggregateTargets:
   Dew Package:
     targets: [Dew]
     buildScripts:
+      # Dew's Acknowledgements page (dew://acknowledgements): the licences of what ships, read at every build from the
+      # CEF it links, the resolved Swift packages and Licenses (scripts/generate-acknowledgements.py). Before
+      # the embed, which signs the app. A missing notice fails the build.
+      - name: Acknowledgements
+        basedOnDependencyAnalysis: false
+        script: |
+          python3 "$SRCROOT/scripts/generate-acknowledgements.py" \
+            --packages "${DEW_SOURCE_PACKAGES:-${BUILD_DIR%/Build/Products}/SourcePackages}" \
+            --out "$BUILT_PRODUCTS_DIR/${DEW_APP_NAME:-Dew}.app/Contents/Resources/Acknowledgements.deflate"
       - name: Embed CEF framework and helpers
         basedOnDependencyAnalysis: false
         script: |
