@@ -131,9 +131,7 @@ extension UISuites {
       let backend = try E2EDew.backend(ctx)
       try await E2EDew.resetMock(ctx)
       try await E2EDew.signIn(ctx, email: "fixed@example.com", name: "Fixed")
-      let build = WhatsNewModalView.currentBuild
       ctx.onCleanup {
-        WhatsNewModalView.currentBuild = build
         env.modals.dismiss()
         app.modals.dismiss()
       }
@@ -149,7 +147,6 @@ extension UISuites {
       let fixed = try ctx.unwrap(backend.reports.reports.first, "the report")
       ctx.expectEqual(fixed.statusTitle(currentBuild: 43), "Fixed in 0.0.41", "the version it's fixed in")
       ctx.expectEqual(fixed.statusDetail(currentBuild: 43), "It arrives with your next update.", "not yet in this app")
-      WhatsNewModalView.currentBuild = { 43 }
       env.modals.present(.reports(code: sent.code))
       await ctx.sleep(0.8)
       ctx.capture(w, "reports-fixed-in-next-update")
@@ -157,8 +154,9 @@ extension UISuites {
 
       // The update to 44 (a relaunch: the toast from build 43 isn't there any more): What's new opens with it.
       for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
-      WhatsNewModalView.currentBuild = { 44 }
-      app.modals.present(.whatsNew([WhatsNewHistory.Release(build: 44, version: "0.0.41", notes: ["Split view keeps both pages' zoom"])], since: 43))
+      app.modals.present(.whatsNew(WhatsNewCard(version: "0.0.41", build: 44,
+                                                releases: [.init(build: 44, version: "0.0.41", notes: ["Split view keeps both pages' zoom"])],
+                                                fromVersion: "0.0.40", fixesAfter: 43, fixesThrough: 44, afterUpdate: true)))
       try await ctx.waitUntil("Fixed what you reported", timeout: 5) { E2EViewFrames.frame("whatsNew.fixed", in: w) != nil }
       await ctx.sleep(0.4)
       ctx.capture(w, "whats-new-fixed-what-you-reported")

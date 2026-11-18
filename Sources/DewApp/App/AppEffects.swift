@@ -24,9 +24,9 @@ final class ModalPresenter {
     /// A site's question about files on the Mac (File System Access).
     case fileAccess(any FileAccessQuestion)
     case popup(any BrowserHandle, sourceTabID: UUID)
-    /// After an update, or What's New… in the app menu (`WhatsNewModalView`). `since`: the build the person came from
-    /// (after an update), for "Fixed what you reported"; nil from the menu.
-    case whatsNew([WhatsNewHistory.Release], since: Int? = nil)
+    /// After an update, or What's New… in the app menu (`WhatsNewModalView`): what the update card shows
+    /// (`WhatsNewHistory.card(afterUpdateFrom:…)`, `menuCard`).
+    case whatsNew(WhatsNewCard)
     /// "Claude Code wants to control github.com" (`AgentPermissions`): only the person answers it, never `dew`.
     case agentPermission(AgentQuestion)
     /// "Let Claude Code use Dew?" while AI agents are off (`AgentPermissions.askToTurnOn`): only the person answers it.
