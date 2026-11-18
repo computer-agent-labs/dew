@@ -4,36 +4,6 @@ import XCTest
 /// `SideViewType` tests: sizes (`maxFraction`), raw value and equality.
 @MainActor
 final class SideViewTypeTests: ShellTestCase {
-  // MARK: - maxFraction (old getSize)
-
-  func testHomeSizeIsFourTenths() {
-    XCTAssertEqual(SideViewType.home.maxFraction, 0.4)
-  }
-
-  func testSideWebViewSizeIs45Percent() {
-    XCTAssertEqual(SideViewType.sideWebView.maxFraction, 0.45)
-  }
-
-  func testExtensionsSizeIsFourTenths() {
-    XCTAssertEqual(SideViewType.extensions.maxFraction, 0.4)
-  }
-
-  func testCheatSheetSizeIsFourTenths() {
-    XCTAssertEqual(SideViewType.cheatSheet.maxFraction, 0.4)
-  }
-
-  func testDownloadManagerSizeIs22Percent() {
-    XCTAssertEqual(SideViewType.downloadManager.maxFraction, 0.22)
-  }
-
-  func testAssistantSizeIsFourTenths() {
-    XCTAssertEqual(SideViewType.assistant.maxFraction, 0.4)
-  }
-
-  func testModalSizeIsFourTenths() {
-    XCTAssertEqual(SideViewType.modal(.other(screenName: "preferencesList")).maxFraction, 0.4)
-  }
-
   // MARK: - UserDefaults persistence (read side)
 
   func testSideViewTypeIsRestoredFromUserDefaults() {

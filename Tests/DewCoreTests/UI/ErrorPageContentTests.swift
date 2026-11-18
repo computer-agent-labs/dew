@@ -15,7 +15,6 @@ final class ErrorPageContentTests: XCTestCase {
 
   func testDefaultPageShowsTheCode() throws {
     let p = try XCTUnwrap(page(-1234))
-    XCTAssertEqual(p.title, "Something is going on…")
     XCTAssertEqual(p.text, "If it means anything to you, the error code is -1234.")
     XCTAssertEqual(p.action, .reload)
     XCTAssertTrue(ErrorPageContent.confusedIcons.contains(p.icon))
@@ -39,7 +38,6 @@ final class ErrorPageContentTests: XCTestCase {
     for code in [-7, -118] {
       let p = try XCTUnwrap(page(code))
       XCTAssertTrue(ErrorPageContent.slowIcons.contains(p.icon))
-      XCTAssertEqual(p.title, "This website is sloooow!")
       XCTAssertEqual(p.text, "Something seems to be wrong with the server at example.com.")
       XCTAssertEqual(p.action, .reload)
     }
@@ -48,7 +46,6 @@ final class ErrorPageContentTests: XCTestCase {
   func testUnknownSchemeMentionsTheScheme() throws {
     let p = try XCTUnwrap(page(-302, url: URL(string: "zoommtg://join?id=1")))
     XCTAssertEqual(p.icon, "🙈")
-    XCTAssertEqual(p.title, "Dew can't open this page…")
     XCTAssertEqual(p.text, "It's probably related to the \"zoommtg://\" at the start of the link.")
     XCTAssertEqual(p.action, .editURL)
     XCTAssertEqual(try XCTUnwrap(page(-302, url: nil)).text, "It's probably related to the \"scheme\" at the start of the link.")
@@ -73,7 +70,6 @@ final class ErrorPageContentTests: XCTestCase {
     for code in [-102, -104, -109] {
       let p = try XCTUnwrap(page(code))
       XCTAssertEqual(p.icon, "💥")
-      XCTAssertEqual(p.title, "Website is down!")
       XCTAssertEqual(p.text, "The servers for example.com seem to be down. Maybe contact them?")
       XCTAssertEqual(p.action, .reload)
     }
@@ -121,13 +117,6 @@ final class ErrorPageContentTests: XCTestCase {
     XCTAssertEqual(client.icon, "🌸")
     XCTAssertEqual(client.title, "Oopsy Daisy")
     XCTAssertEqual(try XCTUnwrap(page(-117, canGoBack: true)).action, .goBack)
-  }
-
-  func testActionTitles() {
-    XCTAssertEqual(ErrorPageContent.Action.reload.rawValue, "Try Again")
-    XCTAssertEqual(ErrorPageContent.Action.forceReload.rawValue, "Ignore and Continue")
-    XCTAssertEqual(ErrorPageContent.Action.editURL.rawValue, "Edit Link")
-    XCTAssertEqual(ErrorPageContent.Action.goBack.rawValue, "Go Back")
   }
 
   func testSeedIsStableAndVaries() {

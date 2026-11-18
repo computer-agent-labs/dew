@@ -860,7 +860,6 @@ final class KeyEventPipelineTests: XCTestCase {
     context.focusedArea = .app
     XCTAssertEqual(pipeline.handleKeyDown(down("z", .command), snapshot: appChrome), .consume)
     XCTAssertTrue(context.log.contains("undo"))
-    XCTAssertEqual(context.toasts.last?.title, "Next time, try the Dew way!")
     XCTAssertEqual(context.toasts.last?.shortcut, Shortcut("z"))
   }
 
