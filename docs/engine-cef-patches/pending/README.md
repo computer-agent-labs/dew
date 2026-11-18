@@ -5,7 +5,12 @@ release build): `scripts/build-codec-cef.sh` and the publisher's check only read
 so releases go out without it. The app must fall back when the patch's exports are missing.
 
 Waiting now: `0006-webauthn-embedder-window.patch` (system passkeys): the passkey sheet gets the window that holds
-the page. It is here so system passkeys land on 156; it was ported and compiled with the switch to 156.
+the page. It is here for the 158 copy: the 156 copy applies to CEF 158 unchanged (`git apply` on the refit's
+mirror tree; not compiled on 158). The 156 copy, ported and compiled with the switch to 156, is in `../8078/pending/`.
+
+0022 (external message pump), 0026 (native form signal) and 0027
+(main frames at 60 Hz switched live, for High refresh rate; written for 158) went straight to the top level with the
+move to CEF 158 (see `../REFIT.md`).
 
 Drafted, not on main, built only into the measurement engine E26 (release engine + 0026): `0026-native-form-signal.patch`,
 for a measurement engine only. When Dew's renderer-side app turns it on, Chrome's
@@ -31,7 +36,7 @@ scripts get a no-op script run per batch of form changes. The `passwords (0026 n
 are its gate; they are ENV-blocked on an engine without 0026.
 
 Before that: 0011, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0021 waited here (from 2026-11-04 on) and moved
-to the top level together on 2026-11-11, with the official 156 engine that holds them (see `../README.md`). 0015
+to the top level together on 2026-11-11, with the official 156 engine that holds them (see `../8078/README.md`). 0015
 (top-strip copy) never landed here. `0009-page-discard-in-place.patch` waited here from 2026-10-30
 until the release engine switched to the official build.
 

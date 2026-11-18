@@ -38,19 +38,17 @@ enum OnboardingGlass {
 }
 
 private struct OnboardingVisualEffect: NSViewRepresentable {
-  #if DEW_MAX_GLASS
-  // The max glass twin (MaxGlass.swift): our material, unless the arm keeps Apple's.
+  // Our material (MaxGlass.swift); the lab's Apple's arm keeps the system's.
   func makeNSView(context: Context) -> NSView {
-    MaxGlass.drawsOwnMaterials ? MaxGlassMaterialView(material: .fullScreenUI) : makeSystemView()
+    #if DEW_MAX_GLASS_LAB   // APPLE-ARM
+    guard MaxGlass.drawsOwnMaterials else { return makeSystemView() }
+    #endif
+    return MaxGlassMaterialView(material: .fullScreenUI)
   }
 
   func updateNSView(_ nsView: NSView, context: Context) {}
-  #else
-  func makeNSView(context: Context) -> NSVisualEffectView { makeSystemView() }
 
-  func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
-  #endif
-
+  #if DEW_MAX_GLASS_LAB   // APPLE-ARM
   private func makeSystemView() -> NSVisualEffectView {
     let view = NSVisualEffectView()
     view.material = .fullScreenUI
@@ -58,4 +56,5 @@ private struct OnboardingVisualEffect: NSViewRepresentable {
     view.state = .active
     return view
   }
+  #endif
 }

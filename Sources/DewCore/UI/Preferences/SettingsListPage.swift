@@ -193,7 +193,7 @@ struct SettingsMenuButton<Cells: View>: View {
     }
     .buttonStyle(.dewPlain)
     .cmdHover { hovered = $0 }
-    .popover(isPresented: Binding(get: { isPresented && hasChoices }, set: { isPresented = $0 }), arrowEdge: .bottom) {
+    .dewPopover(isPresented: Binding(get: { isPresented && hasChoices }, set: { isPresented = $0 }), arrowEdge: .bottom) {
       VStack(spacing: 0) { cells() }
     }
     // In a sheet, the filled pill every other menu there has.

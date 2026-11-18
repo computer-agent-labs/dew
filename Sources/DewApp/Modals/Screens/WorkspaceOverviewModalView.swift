@@ -21,30 +21,24 @@ struct WorkspaceOverviewModalView: View {
   private var theme: CommandTheme { CommandTheme(palette) }
   @State private var state: WorkspaceOverviewState
 
-  /// The opening fan's slides (`WorkspaceOverviewFan`), by card; empty when it's off.
-  private let fanSlides: [UUID: WorkspaceOverviewFan.Slide]
-
   init(app: AppState, env: CommandEnvironment, size: CGSize) {
     self.env = env
     self.size = size
-    var slides: [UUID: WorkspaceOverviewFan.Slide] = [:]
+    // The opening's fan (`WorkspaceOverviewFan`): the other cards in view, by card. Worked out each time the view is
+    // made (SwiftUI keeps the first state), as cheap as the strip's own opening below.
+    var slides: [UUID: WorkspaceOverview.FanSlide] = [:]
     if WorkspaceOverviewFan.isOn, let current = app.currentWorkspace {
       let workspaces = WorkspaceOverview.workspaces(in: app.library)
       let index = workspaces.firstIndex { $0.id == current.id } ?? 0
       let opening = WorkspaceOverview.stripOpening(count: workspaces.count, current: index, stripWidth: size.width,
                                                    inset: Self.horizontalInset, cardWidth: WorkspaceOverviewLayout.cardWidth,
                                                    spacing: WorkspaceOverviewLayout.cardSpacing)
-      // The strip's cards start 6 pt down and leave 24 pt under them (the raised card's shadow); its height is the
-      // sheet's less its header (18 + 38 + 8).
-      let height = size.height - 64 - 6 - 24
-      for (i, slide) in WorkspaceOverviewFan.slides(opening: opening, current: index, inset: Self.horizontalInset,
-                                                     cardWidth: WorkspaceOverviewLayout.cardWidth,
-                                                     spacing: WorkspaceOverviewLayout.cardSpacing, top: 6, height: height) {
-        slides[workspaces[i].id] = slide
+      for slide in WorkspaceOverview.fan(opening: opening, current: index, cardWidth: WorkspaceOverviewLayout.cardWidth,
+                                         spacing: WorkspaceOverviewLayout.cardSpacing) {
+        slides[workspaces[slide.index].id] = slide
       }
     }
-    fanSlides = slides
-    _state = State(initialValue: WorkspaceOverviewState(app: app, modals: env.modals, fan: Set(slides.keys)))
+    _state = State(initialValue: WorkspaceOverviewState(app: app, modals: env.modals, fan: slides))
   }
 
   static let cornerRadius: CGFloat = 18
@@ -204,11 +198,6 @@ struct WorkspaceOverviewModalView: View {
         .modifier(WorkspaceOverviewPointerHold(state: state))
       }
       .defaultScrollAnchor(UnitPoint(x: opening.anchorX, y: 0), for: .initialOffset)
-      // The opening's fan: flat shapes behind the cards, coming out from under this window's card.
-      .background(alignment: .topLeading) {
-        WorkspaceOverviewFanLayer(state: state, slides: Array(fanSlides.values),
-                                  cornerRadius: ShellGeometry.cardCornerRadius(windowCornerRadius: state.app.layout.windowCornerRadius))
-      }
       // One reading of where the strip is (not one per card): which cards are wanted follows it.
       .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.x }) { _, offset in state.stripScrolled(to: offset) }
       .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { state.stripFrame = $0 }
@@ -283,10 +272,12 @@ struct WorkspaceOverviewCardSlot: View {
 
   var body: some View {
     if !searching || found != nil {
-      // Hidden while the fan runs; the click, key or scroll that ends it lands on the real card (`armFan`).
+      let flag = state.drawFlag(workspace.id)
+      // Off its place while the opening's fan slides it out (`WorkspaceOverviewFan`); its probe on its place.
       content
-        .modifier(WorkspaceOverviewFanHidden(flag: state.drawFlag(workspace.id)))
+        .modifier(WorkspaceOverviewFanPlace(flag: flag))
         .background(WorkspaceOverviewCardProbe(state: state, id: workspace.id))
+        .modifier(WorkspaceOverviewFanDepth(flag: flag))
     }
   }
 
@@ -295,7 +286,8 @@ struct WorkspaceOverviewCardSlot: View {
     if searching, let found {
       WorkspaceOverviewCardView(state: state, card: found, moveTargets: moveTargets, drawsRows: flag.on)
     } else if flag.on, let card = WorkspaceOverview.card(for: workspace, current: state.current) {
-      WorkspaceOverviewCardView(state: state, card: card, moveTargets: moveTargets, drawsRows: true)
+      WorkspaceOverviewCardView(state: state, card: card, moveTargets: moveTargets, drawsRows: true,
+                                glides: state.glidesRows(workspace.id))
     } else if flag.near || inViewAtOpening {
       WorkspaceOverviewCardView(state: state, card: WorkspaceOverview.header(for: workspace, current: state.current),
                                 moveTargets: moveTargets, drawsRows: false)
@@ -309,16 +301,6 @@ struct WorkspaceOverviewCardSlot: View {
         .accessibilityLabel("\(workspace.displayTitle), \(count) \("page".pluralize(count: count))")
         .uiAnchor("workspaceOverview.card.\(workspace.id.uuidString)")
     }
-  }
-}
-
-/// A card hidden under the opening fan's shape (`WorkspaceOverviewFan`). Only this modifier reads `fanned`: read in the
-/// slot's body, the fan's end made every fanned card again.
-private struct WorkspaceOverviewFanHidden: ViewModifier {
-  let flag: WorkspaceOverviewState.DrawFlag
-
-  func body(content: Content) -> some View {
-    content.opacity(flag.fanned ? 0 : 1)
   }
 }
 

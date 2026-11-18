@@ -154,11 +154,9 @@ final class AppState {
   /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus
   /// mode and the mini-windows use the old material instead of glass, which this doesn't imitate).
   var forcesSolidFrame = false
-  #if DEW_MAX_GLASS
   /// The window's wallpaper state (`maxGlassWallpaperWindow`, which the root sets) for the layers hosted beside the root
   /// (the toast layer), which don't inherit the root's environment.
   let maxGlassHost = MaxGlassHostState()
-  #endif
   /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): colour dots on Magic's HSLuv
   /// rails, for the Custom theme.
   var showsThemePicker = false
@@ -862,9 +860,12 @@ final class AppState {
       // Turned on (with Classic sidebar on): every workspace's locked pages first, as before.
       if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints, .pagePreviews,
-         .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
+         .showUrlInTitleBar, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
          .peekLockedPageLinks, .suggestions:
       break
+    case .prefer60FPS:
+      // The switch (`dew settings high-refresh-rate`) moved "High refresh rate" to Always or Off.
+      HighRefreshRateWatch.shared?.setMode(preferences.highRefreshRate)
     case .allowCommandLineControl:
       services.commandLine?.update()
       if preferences.allowCommandLineControl { (NSApp.delegate as? AppDelegate)?.agentPermissions?.switchTurnedOn() }

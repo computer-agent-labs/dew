@@ -106,6 +106,7 @@ public struct SitePreferencesView: View {
   @State private var resetHovered = false
   @State private var clearedWebsiteData = false
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.dewPopoverClose) private var closePopover
 
   /// A page's Chromium profile as the Settings profile `clearWebsiteData` takes: `.some(nil)` for Personal's (shared),
   /// nil for none it can clear.
@@ -255,7 +256,8 @@ public struct SitePreferencesView: View {
         }
         Spacer(minLength: 0)
         Button {
-          dismiss()
+          // In Dew's own popover `dismiss` is the presenting view's (`dewPopoverClose`).
+          if let closePopover { closePopover() } else { dismiss() }
           env?.context.startHidePick(tabID)
         } label: {
           Text("Hide something…").font(.callout).padding(.horizontal, 3)

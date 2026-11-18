@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 import Foundation
 import simd
 
@@ -284,4 +283,3 @@ enum MaxGlassColour {
     return values.withUnsafeBufferPointer { Data(buffer: $0) }
   }
 }
-#endif

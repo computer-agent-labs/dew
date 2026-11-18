@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 import AppKit
 import QuartzCore
 import SwiftUI
@@ -55,9 +54,10 @@ public enum MaxGlassMaterial: Sendable, Equatable {
 }
 
 /// An AppKit view drawing a `MaxGlassMaterial`. `behindWindow` samples what's behind the window (WindowServer), else
-/// only Dew's own layers under it; fixed when it's made. With `--dew-glass=offall` it draws the fill and tone without a
-/// backdrop. With Increase Contrast its fill is denser (`MaxGlassRecipe.contrastFill`), as the system's materials go;
-/// `blurOnly` has no fill and stays as it is (Dew's blur covers behind a modal, with no text on them).
+/// only Dew's own layers under it; fixed when it's made. With Reduce Transparency or on a macOS without the private
+/// classes (`MaxGlassRecipe.drawsFlat`) it draws its fill opaque, no backdrop; in the lab's `--dew-glass=offall`, the
+/// fill and tone without a backdrop. With Increase Contrast its fill is denser (`MaxGlassRecipe.contrastFill`), as the
+/// system's materials go; `blurOnly` has no fill and stays as it is (Dew's blur covers behind a modal, with no text on them).
 ///
 /// Unlike `MaxGlassView`, a `behindWindow` material doesn't follow its window turning opaque over the desktop picture
 /// (`MaxGlassView.matchWindowOpacity`): it keeps sampling behind the window. Dormant: the ones made
@@ -148,15 +148,22 @@ public final class MaxGlassMaterialView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    fill.backgroundColor = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    fill.backgroundColor = MaxGlass.increasesContrast
       ? MaxGlassRecipe.contrastFill(recipe.fill) : recipe.fill
     tone.backgroundColor = recipe.tone
     tone.compositingFilter = recipe.toneBlend
-    let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-    guard MaxGlassRecipe.isSupported, MaxGlass.mode != .offAll, !reduce else {
+    // Our flat colour (Reduce Transparency, or a macOS without the private classes): the fill, opaque, no backdrop.
+    let flat = MaxGlassRecipe.drawsFlat
+    #if DEW_MAX_GLASS_LAB
+    let floor = MaxGlass.mode == .offAll   // the lab's all-backdrop floor: the fill and tone, no backdrop
+    #else
+    let floor = false
+    #endif
+    guard !flat, !floor else {
       backdrop.filters = nil
       MaxGlassRecipe.setEnabled(backdrop, false)
-      if reduce { fill.backgroundColor = recipe.fill?.copy(alpha: 1) }
+      // Opaque, so nothing under it reads through; a material without a fill of its own (`blurOnly`) takes the grey.
+      if flat { fill.backgroundColor = recipe.fill?.copy(alpha: 1) ?? MaxGlassRecipe.reducedFill(dark: dark) }
       return
     }
     MaxGlassRecipe.setEnabled(backdrop, true)
@@ -207,14 +214,16 @@ public struct MaxGlassMaterialBackground: NSViewRepresentable {
 }
 
 public extension View {
-  /// The twin's `.fill(.regularMaterial)` in `shape`: our material in its place when our glass is on, the system's
-  /// otherwise.
+  /// Our `.fill(.regularMaterial)` in `shape`; the lab's Apple's arm keeps the system's.
   @ViewBuilder func maxGlassRegularMaterial(in shape: some Shape) -> some View {
+    #if DEW_MAX_GLASS_LAB   // APPLE-ARM
     if MaxGlass.drawsOwnMaterials {
       background { MaxGlassMaterialBackground(.regular, outline: MaxGlassOutline(shape)).allowsHitTesting(false) }
     } else {
       background(shape.fill(.regularMaterial))
     }
+    #else
+    background { MaxGlassMaterialBackground(.regular, outline: MaxGlassOutline(shape)).allowsHitTesting(false) }
+    #endif
   }
 }
-#endif

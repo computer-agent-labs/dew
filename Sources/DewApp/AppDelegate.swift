@@ -68,11 +68,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     LaunchMarks.stepTotals("atDidFinish")
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
     LaunchMarks.mark("app.powerOffInstalled")
-    #if DEW_MAX_GLASS
     MaxGlass.log(MaxGlass.arm)   // the "max glass" twin's arm, for every perf result (MaxGlass.swift)
-    #if DEW_MAX_GLASS_LAB   // the lab's keys and strict exit; the product build (GLASS=own) has neither
-    if MaxGlass.strict, MaxGlass.fellBack {
-      MaxGlass.log("VOID: our glass was asked for, and this macOS draws Apple's (unsupported)")
+    #if DEW_MAX_GLASS_LAB   // the lab's keys and strict exit; the product has neither
+    if MaxGlass.strict, MaxGlass.mode == .own, !MaxGlass.isSupported {
+      MaxGlass.log("VOID: our glass was asked for, and this macOS draws our flat colour (unsupported)")
       fflush(stderr)
       _exit(78)
     }
@@ -96,8 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     #endif
-    #endif
-    #if !DEW_MAX_GLASS || DEW_MAX_GLASS_LAB   // today's app and the lab; never the product glass build
+    #if DEW_MAX_GLASS_LAB
     MaxGlassCensus.startIfAsked()
     #endif
     _ = DewFont.registerBundledFonts()
@@ -137,6 +135,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // The first window's state, active from the start: the systems below and the first side effects act on it.
       let app = AppState(services: services, workspace: services.library.currentWorkspace)
       LaunchMarks.mark("appState.made")
+      // "High refresh rate" is this account's (another account's data opens in this process, `switchAccountData`): live
+      // on an engine with patch 0027; at the launch's own account it's the mode the engine started with (no change).
+      HighRefreshRateWatch.shared?.setMode(app.preferences.highRefreshRate)
       firstApp = app
       services.windows.add(app)
       services.windows.configureWindow = { [weak self] app, controller in self?.configure(app, controller) }

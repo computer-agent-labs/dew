@@ -449,6 +449,16 @@ NSArray<NSString*>* ChromiumPatches() {
   return [v isKindOfClass:NSArray.class] ? v : @[];
 }
 
+// "High refresh rate", live (Chromium patch 0027, `DewEngineSettings.liveMainFrameRate`): every renderer starts with
+// ThrottleMainFrameTo60Hz, and the renderer-side app lifts it while `g_mainFrameFullRate` (dew_main_frame_full_rate_v1).
+// A renderer learns the rate from its command line when it starts (kMainFrameFullRateSwitch), and from
+// DEW_MSG_MAIN_FRAME_RATE at each frame attach (a spare renderer started before a change, a cross-site navigation's new
+// renderer; never from extra_info, which CEF hands every renderer of a page as it was at the page's creation) and on
+// each change. Set on the UI (main) thread; read there, the atomics only so a stray read elsewhere is defined.
+std::atomic<bool> g_mainFrameRateLive{false};
+std::atomic<bool> g_mainFrameFullRate{false};
+constexpr char kMainFrameFullRateSwitch[] = "dew-main-frame-full-rate";
+
 // Browser-process CefApp.
 class App : public CefApp, public CefBrowserProcessHandler {
  public:
@@ -457,11 +467,17 @@ class App : public CefApp, public CefBrowserProcessHandler {
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
 
   // Launch marks (DEW_LAUNCH_MARKS=1): when Chromium first launches each kind of child process (the default does nothing).
+  // Also "High refresh rate" (patch 0027): each renderer's rate at its start, while the switch is live
+  // (g_mainFrameRateLive), "1" or "0". CEF calls this on the UI thread for each child process.
   void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> command_line) override {
+    const std::string type = command_line->GetSwitchValue("type").ToString();
+    if (type == "renderer" && g_mainFrameRateLive.load(std::memory_order_relaxed)) {
+      command_line->AppendSwitchWithValue(kMainFrameFullRateSwitch,
+                                          g_mainFrameFullRate.load(std::memory_order_relaxed) ? "1" : "0");
+    }
     if (!LaunchMarksOn()) {
       return;
     }
-    const std::string type = command_line->GetSwitchValue("type").ToString();
     if (type == "renderer") {
       LaunchMark("engine.firstRendererLaunch");
     } else if (type == "gpu-process") {
@@ -703,6 +719,24 @@ class App : public CefApp, public CefBrowserProcessHandler {
         }
         enabled += std::string(enabled.empty() ? "" : ",") + feature;
       }
+    }
+    // Chromium patch 0027 ("High refresh rate", live): the throttle is always on, so its 60 Hz interval exists in every
+    // renderer (Chromium works it out only when the display's rate changes), and each renderer lifts it while pages are at
+    // full rate (g_mainFrameFullRate). Without the export, the app's launch-time choice stands (extraSwitches).
+    if (settings_.liveMainFrameRate && MainFrameFullRateExported()) {
+      g_mainFrameRateLive.store(true, std::memory_order_relaxed);
+      g_mainFrameFullRate.store(settings_.mainFrameFullRate, std::memory_order_relaxed);
+      bool listed = false;
+      for (NSString* item in [ToNS(enabled) componentsSeparatedByString:@","]) {
+        listed = listed || [item isEqualToString:@"ThrottleMainFrameTo60Hz"];
+      }
+      if (!listed) {
+        enabled += std::string(enabled.empty() ? "" : ",") + "ThrottleMainFrameTo60Hz";
+      }
+      Log("engine: high refresh rate switches live (patch 0027): pages at %s from the start",
+          settings_.mainFrameFullRate ? "the display's rate" : "60 Hz");
+    } else if (settings_.liveMainFrameRate) {
+      Log("engine: no dew_main_frame_full_rate_v1 (patch 0027): high refresh rate as chosen at launch");
     }
     // CEF has already written --disable-features: Chromium features it turns off because they crash or break in an
     // embedder (on the 156 release engine GlicActorUi, AutofillActorMode, LensOverlay and KillOnInvalidNavigationHeaders;
@@ -2558,6 +2592,45 @@ static NSString* const kWebStoreLabelScript =
   info->SetInt("scriptsVersion", _scriptsVersion);
   info->SetList("scripts", [self userScriptList]);
   return info;
+}
+
+// MARK: High refresh rate (patch 0027)
+
+- (BOOL)mainFrameRateIsLive {
+  return dew::g_mainFrameRateLive.load(std::memory_order_relaxed);
+}
+
+- (BOOL)setMainFrameFullRate:(BOOL)fullRate {
+  if (!dew::g_mainFrameRateLive.load(std::memory_order_relaxed)) {
+    return NO;
+  }
+  if (dew::g_mainFrameFullRate.exchange(fullRate, std::memory_order_relaxed) == (bool)fullRate) {
+    return YES;
+  }
+  dew::Log("engine: high refresh rate: pages at %s", fullRate ? "the display's rate" : "60 Hz");
+  // Every frame of every Dew page: a renderer that holds only a page's cross-site frame gets it too (repeats are
+  // harmless). Browsers Dew doesn't list here (extension popups and side panels) get it with their next frame attach.
+  for (DewBrowser* b in _browsers.allValues) {
+    CefRefPtr<CefBrowser> cb = b.cefBrowser;
+    if (!cb) {
+      continue;
+    }
+    std::vector<CefString> ids;
+    cb->GetFrameIdentifiers(ids);
+    for (const auto& fid : ids) {
+      [self sendMainFrameRateToFrame:cb->GetFrameByIdentifier(fid)];
+    }
+  }
+  return YES;
+}
+
+- (void)sendMainFrameRateToFrame:(CefRefPtr<CefFrame>)frame {
+  if (!dew::g_mainFrameRateLive.load(std::memory_order_relaxed) || !frame || !frame->IsValid()) {
+    return;
+  }
+  CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_MAIN_FRAME_RATE);
+  msg->GetArgumentList()->SetBool(0, dew::g_mainFrameFullRate.load(std::memory_order_relaxed));
+  frame->SendProcessMessage(PID_RENDERER, msg);
 }
 
 // MARK: Cookies & data

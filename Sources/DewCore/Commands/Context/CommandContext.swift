@@ -236,6 +236,12 @@ public protocol CommandContext: AnyObject {
   /// Shows the theme picker over the window, switching to the Custom theme (default: nothing).
   func showThemePicker()
   var notificationSetting: WebNotificationSetting { get set }
+  /// Settings › Advanced "High refresh rate" (`HighRefreshRate`).
+  var highRefreshRate: HighRefreshRate { get }
+  /// Changes "High refresh rate". True when pages follow it now; false when it takes a restart (an engine without
+  /// Chromium patch 0027).
+  @discardableResult
+  func setHighRefreshRate(_ mode: HighRefreshRate) -> Bool
   /// "File download location": the folder downloads go to, or `nil` for "Ask me first".
   var downloadsFolder: URL? { get set }
   /// "Preferred Language": the language pages are translated to.

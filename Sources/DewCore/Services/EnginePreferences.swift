@@ -60,16 +60,22 @@ public final class EnginePreferences {
 
 public extension EnginePreferences {
   /// Chromium features chosen by preferences at launch (they need a restart):
-  /// Advanced "High refresh rate (120 FPS)" off = `ThrottleMainFrameTo60Hz`, Chromium's
-  /// equivalent of WebKit's `PreferPageRenderingUpdatesNear60FPSEnabled`: pages render (rAF, main-thread frames) at
-  /// 60 Hz on a ProMotion display while scrolling stays at the display's rate.
+  /// Advanced "High refresh rate" not drawing pages at full rate at launch (`HighRefreshRate.pagesAtFullRate`; Off
+  /// stores `prefer60FPS`) = `ThrottleMainFrameTo60Hz`, Chromium's equivalent of WebKit's
+  /// `PreferPageRenderingUpdatesNear60FPSEnabled`: pages render (rAF, main-thread frames) at 60 Hz on a ProMotion display
+  /// while scrolling stays at the display's rate. An engine with Chromium patch 0027 always gets the feature (the engine
+  /// adds it, `DewEngineSettings.liveMainFrameRate`) and lifts it per renderer while pages are at full rate, so the
+  /// choice and the power source switch it without a restart.
   nonisolated static let throttleTo60HzFeature = "ThrottleMainFrameTo60Hz"
 
   /// Pages' own tools for agents (WebMCP, `document.modelContext`; `dew tools`): off in Chromium 154 (experimental), and
   /// it shows every site the API, so only with Settings › AI "Allow agents" on at launch.
   nonisolated static let webMCPFeature = "WebMCP"
 
-  static func launchFeatures(_ preferences: Preferences) -> [String] {
-    (preferences.prefer60FPS ? [throttleTo60HzFeature] : []) + (preferences.allowCommandLineControl ? [webMCPFeature] : [])
+  /// `onBattery` is the power source at launch (`MacHealth.onBattery()`, nil: a Mac without a battery), for "When plugged
+  /// in". On an engine without patch 0027 this choice holds until the next launch.
+  static func launchFeatures(_ preferences: Preferences, onBattery: Bool?) -> [String] {
+    (preferences.highRefreshRate.pagesAtFullRate(onBattery: onBattery) ? [] : [throttleTo60HzFeature])
+      + (preferences.allowCommandLineControl ? [webMCPFeature] : [])
   }
 }

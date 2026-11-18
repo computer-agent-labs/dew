@@ -593,6 +593,14 @@ extension AppState: CommandContext {
 
   func showWhatsNew() { (NSApp.delegate as? AppDelegate)?.showWhatsNew(nil) }
 
+  var highRefreshRate: HighRefreshRate { preferences.highRefreshRate }
+
+  @discardableResult
+  func setHighRefreshRate(_ mode: HighRefreshRate) -> Bool {
+    preferences.highRefreshRate = mode
+    return HighRefreshRateWatch.shared?.setMode(mode) ?? false
+  }
+
   var notificationSetting: WebNotificationSetting {
     get { preferences.notificationSetting }
     set {

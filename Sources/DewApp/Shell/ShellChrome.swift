@@ -257,21 +257,19 @@ struct VisualEffectBackground: NSViewRepresentable {
   var blending: NSVisualEffectView.BlendingMode = .withinWindow
   /// Rounded corners (a mask image: SwiftUI's clip shapes don't clip a native view).
   var cornerRadius: CGFloat = 0
-  #if DEW_MAX_GLASS
-  // The max glass twin (MaxGlass.swift): our material for the two Dew uses, unless the arm keeps Apple's.
+  // Our material (MaxGlass.swift) for the two Dew uses, `.popover` and `.fullScreenUI` (any other: the latter); the
+  // lab's Apple's arm keeps the system's.
   func makeNSView(context: Context) -> NSView {
-    let own: MaxGlassMaterial? = switch material { case .fullScreenUI: .fullScreenUI; case .popover: .popover; default: nil }
-    guard MaxGlass.drawsOwnMaterials, let own else { return makeSystemView() }
-    let view = MaxGlassMaterialView(material: own, behindWindow: blending == .behindWindow)
+    #if DEW_MAX_GLASS_LAB   // APPLE-ARM
+    guard MaxGlass.drawsOwnMaterials else { return makeSystemView() }
+    #endif
+    let view = MaxGlassMaterialView(material: material == .popover ? .popover : .fullScreenUI, behindWindow: blending == .behindWindow)
     view.outline = .rect(radius: cornerRadius, continuous: false)
     return view
   }
   func updateNSView(_ nsView: NSView, context: Context) {}
-  #else
-  func makeNSView(context: Context) -> NSVisualEffectView { makeSystemView() }
-  func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
-  #endif
 
+  #if DEW_MAX_GLASS_LAB   // APPLE-ARM
   private func makeSystemView() -> NSVisualEffectView {
     let v = NSVisualEffectView()
     v.material = material
@@ -280,6 +278,7 @@ struct VisualEffectBackground: NSViewRepresentable {
     if cornerRadius > 0 { v.maskImage = Self.roundedMask(cornerRadius) }
     return v
   }
+  #endif
 
   /// A stretchable rounded rectangle: only its corners keep their size.
   static func roundedMask(_ radius: CGFloat) -> NSImage {
@@ -871,9 +870,9 @@ struct PeekBlurView: NSViewRepresentable {
   func makeNSView(context: Context) -> NSView {
     let view = NSView()
     view.wantsLayer = true
-    #if DEW_MAX_GLASS
-    // The max glass twin (MaxGlass.swift): our material, rounded by its layer, unless the arm keeps Apple's.
+    // Our material (MaxGlass.swift), rounded by its layer; the lab's Apple's arm keeps the system's.
     let blur: NSView
+    #if DEW_MAX_GLASS_LAB   // APPLE-ARM
     if MaxGlass.drawsOwnMaterials {
       let own = MaxGlassMaterialView(material: .fullScreenUI)
       own.outline = .rect(radius: cornerRadius, continuous: false)
@@ -887,13 +886,11 @@ struct PeekBlurView: NSViewRepresentable {
       blur = system
     }
     #else
-    let blur = NSVisualEffectView()
-    blur.material = .fullScreenUI
-    blur.blendingMode = .withinWindow
-    blur.state = .followsWindowActiveState
-    blur.maskImage = VisualEffectBackground.roundedMask(cornerRadius)
+    let own = MaxGlassMaterialView(material: .fullScreenUI)
+    own.outline = .rect(radius: cornerRadius, continuous: false)
+    blur = own
     #endif
-    blur.alphaValue = Self.blurStrength
+    blur.alphaValue = Self.blurStrength(flat: MaxGlass.drawsFlat)
     blur.autoresizingMask = [.width, .height]
     let dim = NSView()
     dim.wantsLayer = true
@@ -906,8 +903,15 @@ struct PeekBlurView: NSViewRepresentable {
     return view
   }
 
+  /// The blur's strength: light, so the page still shows (`blurStrength`), but full over our flat colour (Reduce
+  /// Transparency, unsupported glass), where a 45 % blur would leave the page sharp and legible under it.
+  static func blurStrength(flat: Bool) -> CGFloat { flat ? 1 : blurStrength }
+
   func updateNSView(_ view: NSView, context: Context) {
     for sub in view.subviews { sub.frame = view.bounds }
+    // Again on each update: a Reduce Transparency change made while a Peek is open takes at its next one (a Peek is
+    // made anew each time it opens).
+    if let blur = view.subviews.first { blur.alphaValue = Self.blurStrength(flat: MaxGlass.drawsFlat) }
     guard !context.coordinator.shrunk, AnimationPolicy.app.enabled, let layer = view.layer, size.width > 0 else { return }
     context.coordinator.shrunk = true
     // From the full card: a gutter more on every side.

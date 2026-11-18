@@ -124,7 +124,7 @@ private struct TweakRow: View {
         .buttonStyle(.dewPlain)
         .dewToolTip("Versions")
         .accessibilityLabel("Versions")
-        .popover(isPresented: $showVersions, arrowEdge: .bottom) {
+        .dewPopover(isPresented: $showVersions, arrowEdge: .bottom) {
           VStack(spacing: 0) {
             SettingsMenuCell(title: TweaksPreferencesView.versionTitle(tweak.version, savedAt: tweak.updatedAt, by: tweak.source.by, current: true),
                              selected: true, id: "\(id).version.\(tweak.version)") { showVersions = false }

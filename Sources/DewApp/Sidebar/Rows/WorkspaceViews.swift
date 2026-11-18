@@ -299,7 +299,7 @@ struct WorkspaceTitleView: View {
     // (`.top`): beside the window's bottom edge AppKit pushed it up and the arrow slid into its rounded corner.
     // Only on screen: asked for while the sidebar is hidden (a workspace created from the command bar), it opens once the
     // sidebar shows rather than beside a title past the window's edge.
-    .popover(isPresented: Binding(get: { editing != nil && sidebarShown }, set: { shown in
+    .dewPopover(isPresented: Binding(get: { editing != nil && sidebarShown }, set: { shown in
       // Still editing: closed by a click outside, maybe on this title (Return / Esc / Delete clear the attribute first).
       guard !shown, editing != nil else { return }
       closedAt = Date()

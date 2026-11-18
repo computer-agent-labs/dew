@@ -73,9 +73,7 @@ public final class Palette {
   /// as much as System Settings › Appearance › Liquid Glass says (`NSGlassTintAmount`, which AppKit reads at launch).
   /// With max glass, `--dew-glass-fill=` (`MaxGlass.fill`) replaces both, for every glass style alike.
   public static func glassFillOpacity(dark: Bool) -> Double {
-    #if DEW_MAX_GLASS
     if let fill = MaxGlass.fill { return fill.opacity(dark: dark) }
-    #endif
     return dark ? 0.85 : 0.65
   }
 
@@ -84,9 +82,7 @@ public final class Palette {
   /// With max glass, `--dew-glass-fill=` is exact here (no Custom boost), so glass is compared at one fill;
   /// incognito keeps its own.
   public func frameGlassFillOpacity(dark: Bool) -> Double {
-    #if DEW_MAX_GLASS
     if !incognito, let fill = MaxGlass.fill { return fill.opacity(dark: dark) }
-    #endif
     return incognito ? InkGlass.glassFillOpacity : min(1, Self.glassFillOpacity(dark: dark) + frameGlassBoost)
   }
 

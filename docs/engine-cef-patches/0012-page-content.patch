@@ -79,7 +79,7 @@ diff --git a/cef/libcef/browser/browser_guest_util.cc b/cef/libcef/browser/brows
 +            if (!result.has_value()) {
 +              done(ctx, nullptr, 0,
 +                   (base::TimeTicks::Now() - start).InMillisecondsF(),
-+                   result.error().c_str());
++                   result.error().message.c_str());
 +              return;
 +            }
 +            const std::string bytes = result->proto.SerializeAsString();

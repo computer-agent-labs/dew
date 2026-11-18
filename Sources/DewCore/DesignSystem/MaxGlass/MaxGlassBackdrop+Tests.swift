@@ -1,4 +1,4 @@
-#if DEW_MAX_GLASS && DEBUG
+#if DEBUG
 import Foundation
 
 extension MaxGlassBackdrop {
