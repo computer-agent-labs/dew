@@ -72,6 +72,17 @@ enum FolderPeek {
     return nil
   }
 
+  /// Whether the folder or divider whose row `id` is, in the current workspace, is closed (cheap: asked on every
+  /// pointer move over a folder's row, `TabListController.reconcileHover`).
+  static func isClosed(_ id: UUID, in app: AppState) -> Bool {
+    guard let ws = app.currentWorkspace else { return false }
+    if let folder = ws.folder(withID: id) { return folder.isCollapsed }
+    for folder in ws.folders where !folder.isCollapsed {
+      if let divider = folder.dividers.first(where: { $0.id == id }) { return divider.isCollapsed }
+    }
+    return false
+  }
+
   /// The row the pointer rests on, as the peek sees it: none while the pointer is on that row's ✓. The ✓'s tooltip
   /// comes out where the peek would, so the peek doesn't open
   /// there, and one that is open closes as if the pointer had left the row.

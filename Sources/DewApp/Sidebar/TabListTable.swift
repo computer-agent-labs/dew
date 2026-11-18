@@ -1731,6 +1731,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// The same for a folder's or divider's row (`folderItemHover`): one answer for the row, not one per pointer move
   /// (`SidebarDragFixes.hoverQueriesEachMove` asks on every move, as before).
   private var uncoveredFolderItem: UUID?
+  /// Whether the hovered folder's or divider's row was closed at the last sample (`reconcileHover`).
+  private var hoveredFolderItemClosed = false
   private var coverRecheckScheduled = false
 
   /// Pointer moves over the list (in its visible part, whatever window is key) sample the hover. The area is the
@@ -1769,8 +1771,17 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let folderItem = target == nil
       ? window.flatMap { folderItemHover(at: $0.mouseLocationOutsideOfEventStream, in: $0, uncovered: reusedItem) } : nil
     if let folderItem, folderItem == reusedItem { scheduleCoverRecheck() } else { uncoveredFolderItem = folderItem }
-    if app.sidebar.hoveredFolderItemID != folderItem {
-      app.sidebar.hoveredFolderItemID = folderItem
+    // The row closed or opened under a still pointer (a click on it) counts too: the peek starts or ends then, not only
+    // when the pointer comes onto the row (otherwise a folder closed by a click would never peek).
+    let closed = folderItem.map { FolderPeek.isClosed($0, in: app) } ?? false
+    if app.sidebar.hoveredFolderItemID != folderItem || closed != hoveredFolderItemClosed {
+      if app.sidebar.hoveredFolderItemID != folderItem {
+        app.sidebar.hoveredFolderItemID = folderItem
+      } else if let folderItem, app.sidebar.peekSuppressedID == folderItem {
+        // Closed or opened under the pointer is a fresh ask: the peek its opening closed doesn't hold it back.
+        app.sidebar.peekSuppressedID = nil
+      }
+      hoveredFolderItemClosed = closed
       FolderPeek.hoverChanged(app)
     }
   }
