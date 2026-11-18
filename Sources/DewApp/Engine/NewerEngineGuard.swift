@@ -55,7 +55,7 @@ enum NewerEngineGuard {
                                   chromiumVersion: version.isEmpty ? nil : version,
                                   appBuild: AppVersion.isPublished() ? AppVersion.build() : nil)
     guard case let .failed(reason) = marker.markBeforeStart(in: root) else { return }
-    NSLog("Dew: couldn't raise %@ in %@ to Chromium %ld (%@): not starting the engine. The way out: free space or "
+    NSLog("Dew: couldn't raise %@ in %@ to Chromium %ld (%@): not starting the engine. The way out: free space, or "
             + "make the folder and the file readable and writable, then open Dew again",
           EngineDataMarker.fileName, root.path, major, reason)
     let automated = options.e2eSuite != nil || options.engineHarness || options.e2eOutput != nil
