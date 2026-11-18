@@ -100,6 +100,10 @@ private struct EmbossedGlassCircle: View {
     ZStack {
       if palette.glassFrame {
         FrameGlass(fill: palette.background, shape: Circle(), fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
+          #if DEW_MAX_GLASS
+          .environment(\.maxGlassOverDesktop, true)   // on the frame: clear over wallpaper glass (MaxGlassWallpaper)
+          .maxGlassContactRim(Circle())
+          #endif
       } else {
         Circle().fill(Color.white.opacity(dark ? 0.06 : 0.42))
       }

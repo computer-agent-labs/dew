@@ -154,6 +154,8 @@ public enum DefaultShortcuts {
       // Shelves: ⌘D stays Done; ⌘S goes to the page first (a site that saves on ⌘S keeps it).
       (.savePage, Shortcut("b")),
       (.saveSidePage, Shortcut("b", .shift)),
+      // Beside them, as ⌥E shows its panel.
+      (.showShelves, Shortcut("b", .option)),
       (.savePage, Shortcut("s", .command, layerBehind: true)),
       (.saveSidePage, Shortcut("s", [.command, .shift], layerBehind: true)),
       (.toggleAssistant, Shortcut("a")),
@@ -396,7 +398,7 @@ public enum DefaultShortcuts {
   public static let systemWide: Set<CommandID> = [.searchFromAnyApp]
   /// Commands whose default keys came after people had remapped theirs: a key the person added to
   /// another command takes the place of theirs (`ShortcutStore.rebuild`) instead of a conflict.
-  public static let givingWayToRemaps: [CommandID] = [.savePage, .saveSidePage]
+  public static let givingWayToRemaps: [CommandID] = [.savePage, .saveSidePage, .showShelves]
 
   /// Mini-window (pop-out) subset of the standard mapping, plus the browser-classic aliases of its page commands
   /// (⌘W done, ⌘[ / ⌘] back / forward act on the active page, the mini-window's).

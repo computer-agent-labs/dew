@@ -2,12 +2,29 @@ import AppKit
 import DewCore
 import os
 
+/// The app that opens https links, as Settings and setup show it: its bundle id and its name (made on any thread).
+struct DefaultBrowserApp: Sendable {
+  var url: URL?
+  var bundleIdentifier: String?
+  var name: String?
+
+  init(url: URL?) {
+    self.url = url
+    bundleIdentifier = url.flatMap { Bundle(url: $0)?.bundleIdentifier }
+    name = url.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
+  }
+
+  /// macOS's default browser now (LaunchServices).
+  static func current() -> DefaultBrowserApp { DefaultBrowserApp(url: DefaultBrowser.systemDefaultBrowser()) }
+}
+
 /// Whether Dew handles http(s) links, and asking macOS to make it so.
 @MainActor
 enum DefaultBrowser {
   nonisolated private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "onboarding")
 
-  static func systemDefaultBrowser() -> URL? {
+  /// LaunchServices' answer (any thread: `LaunchPrefetch` asks while the engine starts).
+  nonisolated static func systemDefaultBrowser() -> URL? {
     NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!)
   }
 

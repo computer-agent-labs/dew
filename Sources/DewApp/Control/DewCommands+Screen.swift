@@ -50,8 +50,9 @@ extension DewCommands {
   /// History (⌘Y) itself, which `dew history` is kept from, Settings › AI, where Hindsight lists the sites it skips, and
   /// a passage of a page the person read quoted open under a Dew Agent answer ("From what you read"). nil: none.
   static func personsReading(in state: AppState) -> String? {
+    // Agent access opens as a sheet over AI, which stays drawn under it (blurred): still AI's sites.
     if let modals = state.commandSystem?.env.modals, case .accountPreferences(let category)? = modals.modal,
-       (modals.shownPreferencesCategory ?? category) == .dewAgent {
+       let shown = modals.shownPreferencesCategory ?? category, (PreferencesModalView.sheetHost(shown) ?? shown) == .dewAgent {
       return "Settings › AI, with the sites Hindsight skips"
     }
     if AppExtras.commandLine?.quotesReading(in: state) == true {
@@ -491,9 +492,12 @@ extension DewCommands {
   }
 
   private func uiKeys(_ shortcuts: [Shortcut], in window: NSWindow) async throws {
-    for shortcut in shortcuts {
+    for (index, shortcut) in shortcuts.enumerated() {
       // What Return opens is the bar's text now: earlier keys of this run may have made it a script.
       if shortcut.key == .return {
+        // Earlier keys' effects come a beat after them: settled while still the agent's, before the access question
+        // may wait for the person (`AgentInput.outside`).
+        if index > 0, isAsking { await WindowInput.settle(0.05) }
         try await requireAgentAccessForCommandBarScript()
         try requireNoAgentQuestion()
         try requireNoPermissionQuestion(in: window)
@@ -517,7 +521,10 @@ extension DewCommands {
       } else {
         // Not the key window: straight to the window (the app's key monitors don't see it; dew press runs Dew's shortcuts).
         for type in [NSEvent.EventType.keyDown, .keyUp] {
-          if let event = WindowInput.keyEvent(type, key: key, modifiers: flags, in: window) { window.sendEvent(event) }
+          if let event = WindowInput.keyEvent(type, key: key, modifiers: flags, in: window) {
+            WindowInput.noteSentByAgent(event)
+            window.sendEvent(event)
+          }
         }
         try? await Task.sleep(for: .milliseconds(30))
       }

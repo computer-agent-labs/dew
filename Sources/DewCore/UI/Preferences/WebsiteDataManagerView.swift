@@ -5,6 +5,8 @@ import SwiftUI
 /// "Clear data (N websites)".
 struct WebsiteDataManagerView: View {
   let env: CommandEnvironment
+  /// The page's intro line (a sheet's subtitle).
+  static let intro = "Websites store data that can track you. Clearing it can sign you out."
 
   @State private var loaded = false
   /// (profile id or nil = Personal, records sorted by domain).
@@ -26,7 +28,7 @@ struct WebsiteDataManagerView: View {
   }
 
   var body: some View {
-    SettingsListPage(intro: "Websites store data that can track you. Clearing it can sign you out.", searchPlaceholder: "Search websites",
+    SettingsListPage(intro: Self.intro, searchPlaceholder: "Search websites",
                      searchText: $searchText,
                      state: !loaded ? .loading : visibleRecords.isEmpty
                        ? .empty(searchText.isEmpty ? "No website data yet" : "No websites match “\(searchText)”") : .rows,

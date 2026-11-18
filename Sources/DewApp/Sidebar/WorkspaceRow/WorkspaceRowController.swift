@@ -92,9 +92,9 @@ final class WorkspaceRowController {
   @ObservationIgnored weak var sidebarAnchor: NSView?
   @ObservationIgnored private var deferredTitle: (CGRect, CGRect, CGRect, CGRect)?
 
-  /// One line of tiles: a page row's pill (the row is sized and spaced as a page row). More rows
-  /// make it taller (`rowFrame`).
-  static let rowHeight: CGFloat = WorkspaceGridPlan.slotHeight
+  /// One line of tiles, 12 pt above and below them as at their sides. More rows make it taller
+  /// (`rowFrame`).
+  static let rowHeight: CGFloat = WorkspaceGridPlan.lineHeight
   /// E2E posts its own events (the hardware's modifier state knows nothing of them).
   static let postedInput = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") }
   static let gap: CGFloat = 4
@@ -200,6 +200,14 @@ final class WorkspaceRowController {
         MainActor.assumeIsolated { self?.menuEnded() }
       },
     ]
+    // Any window covered or uncovered, minimised, closing or made key (the windows' order changed): the window under the
+    // pointer is asked for again on the next sample (`uncovered`).
+    for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification,
+                 NSWindow.didBecomeKeyNotification] {
+      menuObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.forgetCover() }
+      })
+    }
     observing = true
     observeLiveState()
     startStallLog()
@@ -271,6 +279,7 @@ final class WorkspaceRowController {
     pendingOpen = nil
     keyboardFocus = nil
     if hoveredTile != nil { hoveredTile = nil }
+    uncovered = nil
     let wasVisible = state.isVisible
     state.reset()
     sampleSuppressions()
@@ -364,7 +373,7 @@ final class WorkspaceRowController {
     startPendingOpen()
   }
 
-  /// Under the title's pill, as tall as its tiles' rows (`WorkspaceGridPlan`: one line is a page row's pill).
+  /// Under the title's pill, as tall as its tiles' rows (`WorkspaceGridPlan`).
   private func refreshRowFrame() {
     let title = titleFrame
     let height = WorkspaceRowSlots.plan(app, width: title.width).height
@@ -395,14 +404,49 @@ final class WorkspaceRowController {
   /// (no tooltips over another app's work), with this window the one under the pointer (not one lying over the row),
   /// key or not.
   private func updateHoveredTile(at p: CGPoint?) {
+    Self.tileSamples += 1
     var tile: UUID?
     if let p, isSettledIdle, !swipe.isActive, swipeSession == nil, CACurrentMediaTime() - tilesMovedAt >= Self.hoverSettle,
        NSApp.isActive, let view, let window = view.window,
        let under = view.tile(at: CGPoint(x: p.x - rowFrame.minX, y: p.y - rowFrame.minY)),
-       NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber {
+       isUnderPointer(window, over: under) {
       tile = under
     }
     if hoveredTile != tile { hoveredTile = tile }
+  }
+
+  // MARK: The window under the pointer, once per 0.1 s
+
+  /// The tile the window server last found this window uncovered over (the one under the pointer), and when it asked.
+  /// Samples over the same tile within 0.1 s reuse that answer instead of asking again on every move and every tick of
+  /// the row's poll (the window server can take milliseconds to answer, and the pointer moves at 120 Hz), as the page
+  /// list's rows do (`TabListController.uncoveredTab`). A window coming over the row ends the tile's hover by the next
+  /// ask, about 0.1 s later plus one tick of the row's poll (a hovered tile means the row is out, so the poll runs and
+  /// asks again once the answer is 0.1 s old); a window covered, minimised, closed or made key forgets the answer at once
+  /// (`forgetCover`).
+  @ObservationIgnored private var uncovered: (tile: UUID, at: CFTimeInterval)?
+  private static let coverReuse: CFTimeInterval = 0.1
+  /// `DEW_ROW_POINTER_QUERY_EACH=1`: every sample asks the window server again, as before (a kill switch).
+  static let queriesEachSample = ProcessInfo.processInfo.environment["DEW_ROW_POINTER_QUERY_EACH"] == "1"
+  /// Samples of the tile under the pointer (moves and the row's poll), and the window server's answers they asked for
+  /// (perf harness; a provisional diagnostic, never a score).
+  static var tileSamples = 0
+  static var windowQueries = 0
+
+  /// This window is the one under the pointer over `tile`: the window server's answer, or the last one for this tile if
+  /// it's under 0.1 s old.
+  private func isUnderPointer(_ window: NSWindow, over tile: UUID) -> Bool {
+    let now = CACurrentMediaTime()
+    if !Self.queriesEachSample, let last = uncovered, last.tile == tile, now - last.at < Self.coverReuse { return true }
+    Self.windowQueries += 1
+    let front = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber
+    uncovered = front ? (tile, now) : nil
+    return front
+  }
+
+  /// The windows' order or cover changed: the next sample asks the window server again.
+  private func forgetCover() {
+    uncovered = nil
   }
 
   /// The title, and the gap under it and the row while it's out: where the pointer keeps the hover.
@@ -471,8 +515,9 @@ final class WorkspaceRowController {
       if swipeSession != nil || swipe.isActive { supersedeSwipe() }
       // A click needs the real page under it now (a swipe chain held the panes); one on the cover itself only shows it.
       if app.presentationHold != nil {
+        // From the frame view, as the click goes: the command and toast layers sit beside the content view there.
         let onCover = view?.window?.contentView.flatMap { content in
-          content.hitTest(content.convert(event.locationInWindow, from: nil)) is PresentationCoverView
+          (content.superview ?? content).hitTest(event.locationInWindow) is PresentationCoverView
         } ?? false
         app.releasePresentation(fade: false)
         if onCover { return true }
@@ -646,13 +691,8 @@ final class WorkspaceRowController {
   /// The icon was pressed from the keyboard (Full Keyboard Access, VoiceOver): ← → Return work on the row.
   @ObservationIgnored private var keyboardMode = false
 
-  /// The ring's order, as the tiles read: the workspaces, then the block (the special ones).
-  private var keyboardOrder: [UUID] {
-    WorkspaceRowSlots.plan(app, width: rowFrame.width).order.compactMap { item in
-      guard case .workspace(let id) = item else { return nil }
-      return id
-    }
-  }
+  /// The ring's order, as the tiles read.
+  private var keyboardOrder: [UUID] { WorkspaceRowSlots.plan(app, width: rowFrame.width).order }
 
   private func moveKeyboardFocus(_ step: Int) {
     let order = keyboardOrder
@@ -684,7 +724,7 @@ final class WorkspaceRowController {
 
   /// A workspace picked in the row. With ⌘ held the row stays out, for ⌘2, ⌘3… or another click.
   func picked(_ workspace: Workspace) {
-    app.actions.goToWorkspace(workspace)
+    app.pickWorkspace(workspace)
     state.dismiss(keepCommand: true)
     endFeedback()
     keyboardFocus = nil
@@ -908,7 +948,7 @@ final class WorkspaceRowController {
   /// The fluid swipe: AppKit tracks the rest of the gesture (`trackSwipeEvent`), with its resistance past the ends and its
   /// own spring when the fingers lift; the column follows its amount. Only a finished swipe switches, once.
   private func trackSwipe(from event: NSEvent) {
-    let list = app.library.visibleWorkspacesInThisWindow
+    let list = app.library.steppableWorkspacesInThisWindow
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return }
     let previous = index > 0 ? list[index - 1] : nil
     let next = index + 1 < list.count ? list[index + 1] : nil
@@ -982,7 +1022,7 @@ final class WorkspaceRowController {
 
   /// Test the exact callback path without pretending posted Quartz scrolls are a real trackpad stream.
   func debugBeginSwipe() -> UUID? {
-    let list = app.library.visibleWorkspacesInThisWindow
+    let list = app.library.steppableWorkspacesInThisWindow
     if swipe.isActive { supersedeSwipe() }
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return nil }
     cancelDwells()
@@ -1159,7 +1199,7 @@ final class WorkspaceRowController {
   }
 
   private func swipeSwitch(_ step: Int) {
-    let list = app.library.visibleWorkspacesInThisWindow
+    let list = app.library.steppableWorkspacesInThisWindow
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return }
     // No wrapping round: the row has two ends.
     let target = index + step
