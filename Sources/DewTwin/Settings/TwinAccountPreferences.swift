@@ -3,7 +3,8 @@ import DewCore
 
 /// Settings › Account (`AccountPreferencesView`, in AppKit): signed in, who you are with "Log out" on the same row, "Bring
 /// over your SigmaOS data" while there is some, the check-in's last error with "Retry"; signed out, "Sign in to Dew".
-/// Then Sync (`SyncSettingsGroups`): the auto-sync tiles and, signed in, when this Mac last synced with "Sync now".
+/// Then Sync (`SyncSettingsGroups`): the auto-sync tiles and, signed in, when this Mac last synced with "Sync now"; last,
+/// signed in, "Delete account" (`DELETE /v1/me`, after a confirmation).
 @MainActor
 enum TwinAccountPreferences {
   /// The hand-made views a build hands back, kept while what they show is the same: the page builds again on an accent
@@ -26,6 +27,7 @@ enum TwinAccountPreferences {
       if account.isSignedIn, let profile = account.profile {
         groups += signedIn(profile, account: account, backend: backend, env: env, app: app, kept: kept)
         if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: true, app: app, kept: kept)) }
+        groups.append(deleteAccountGroup(profile, account: account, env: env))
       } else {
         groups.append(TwinSettings.Group(title: nil, footer: account.signedOutReason, rows: [
           TwinSettings.Row(title: "Sign in to Dew",
@@ -90,6 +92,50 @@ enum TwinAccountPreferences {
       account.logOut()
       modals.dismiss()
     }, cancel: { modals.present(.accountPreferences(.account)) })))
+  }
+
+  // MARK: Delete account
+
+  /// Last on the page, under Sync: deletes the account from Dew's servers after a confirmation (`DELETE /v1/me`); a spinner
+  /// while it does.
+  private static func deleteAccountGroup(_ profile: DewAccount.Profile, account: DewAccount, env: CommandEnvironment) -> TwinSettings.Group {
+    let subtitle = "Delete your Dew account and everything synced with it from Dew's servers. Your workspaces and pages on this Mac stay."
+    let row = account.isDeletingAccount
+      ? TwinSettings.Row(title: "Delete account", subtitle: subtitle, control: .spinner)
+      : TwinSettings.Row(title: "Delete account", subtitle: subtitle,
+                         control: .button(title: "Delete account", prominent: false, id: "account.delete") {
+                           confirmDelete(profile, account: account, env: env)
+                         }, controlFrameID: "account.delete")
+    return TwinSettings.Group(title: nil, footer: nil, rows: [row])
+  }
+
+  private static func confirmDelete(_ profile: DewAccount.Profile, account: DewAccount, env: CommandEnvironment) {
+    let modals = env.modals
+    let downloads = env.context.activeDownloadCount
+    // Over Settings, as Log out: Settings stays on Account, signed out once it's done.
+    if let sheets = TwinPreferences.sheets(for: env) {
+      sheets.ask("deleteAccount", AlertCatalogue.deleteAccount(email: profile.email, activeDownloads: downloads,
+                                                               delete: { deleteAccount(account, env: env) }, cancel: {}))
+      return
+    }
+    modals.present(.sensitiveOperation(AlertCatalogue.deleteAccount(email: profile.email, activeDownloads: downloads, delete: {
+      modals.present(.accountPreferences(.account))
+      deleteAccount(account, env: env)
+    }, cancel: { modals.present(.accountPreferences(.account)) })))
+  }
+
+  private static func deleteAccount(_ account: DewAccount, env: CommandEnvironment) {
+    let context = env.context
+    Task { @MainActor in
+      do {
+        try await account.deleteAccount()
+        context.showToast(ToastRequest(title: "Your Dew account was deleted", subtitle: "Your workspaces and pages stay on this Mac.",
+                                       icon: "person.crop.circle.badge.xmark", sentiment: .positive))
+      } catch {
+        context.showToast(ToastRequest(title: "Couldn't delete your account", subtitle: DewAccount.message(error),
+                                       icon: "exclamationmark.triangle.fill", sentiment: .negative))
+      }
+    }
   }
 
   // MARK: Sync

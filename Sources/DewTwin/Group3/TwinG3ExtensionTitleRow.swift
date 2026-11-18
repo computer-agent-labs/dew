@@ -367,8 +367,9 @@ final class TwinExtensionIconButton: NSView {
       }
       badge?.show(text: action.badgeText, background: action.badgeBackground, foreground: action.badgeTextColor)
       let s = badge!.fittingSize
-      // `.overlay(alignment: .bottomTrailing)` with the guides 5 pt right and 4 pt down of the icon's corner.
-      badge?.frame = CGRect(x: icon.frame.maxX + 5 - s.width, y: icon.frame.maxY + 4 - s.height, width: s.width, height: s.height)
+      // Over the icon's corner as Chrome's: its middle on the icon's bottom edge, its right end 5 pt past the icon's,
+      // longer badges growing leftward (`.overlay(alignment: .bottomTrailing)`'s guides).
+      badge?.frame = CGRect(x: icon.frame.maxX + 5 - s.width, y: icon.frame.maxY - s.height / 2, width: s.width, height: s.height)
     } else {
       badge?.removeFromSuperview()
       badge = nil
@@ -516,8 +517,9 @@ extension TwinExtensionIconButton: AXCustomContentProvider {
 }
 
 /// An extension's badge (`ExtensionActionBadge`, chrome.action.setBadgeText) drawn like Chrome's: at most four characters,
-/// 8.5 pt semibold, monospaced digits, 2.5 pt in, at least 12 × 11 pt, r3.5, in the extension's colours (drawn opaque),
-/// else a neutral one with the most contrasting text.
+/// 8.5 pt semibold, monospaced digits, 2.5 pt in, at least 12 × 11 pt and at most the button's width (29 pt: wider text
+/// shrinks, to 60 %, rather than covering the next icon or losing characters), r3.5, in the extension's colours (drawn
+/// opaque), else a neutral one with the most contrasting text.
 @MainActor
 final class TwinExtensionBadge: NSView {
   private let label = NSTextField(labelWithString: "")
@@ -540,8 +542,22 @@ final class TwinExtensionBadge: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  /// The pinned button's width (`ExtensionActionBadge.maxWidth`).
+  static let maxWidth: CGFloat = 29
+  private static let fontSize: CGFloat = 8.5
+
   func show(text: String, background: RGBA?, foreground: RGBA?) {
-    label.stringValue = String(text.prefix(4))
+    let shown = String(text.prefix(4))
+    if label.stringValue != shown {
+      label.stringValue = shown
+      // `.minimumScaleFactor(0.6)`: the text's room is the badge's most less its 2.5 pt either side.
+      label.font = .monospacedDigitSystemFont(ofSize: Self.fontSize, weight: .semibold)
+      let natural = label.intrinsicContentSize.width - 4
+      let room = Self.maxWidth - 5
+      if natural > room {
+        label.font = .monospacedDigitSystemFont(ofSize: Self.fontSize * max(0.6, room / natural), weight: .semibold)
+      }
+    }
     self.background = background
     self.foreground = foreground
     needsLayout = true
@@ -560,7 +576,7 @@ final class TwinExtensionBadge: NSView {
 
   override var fittingSize: NSSize {
     let s = label.intrinsicContentSize
-    return NSSize(width: max(12, s.width - 4 + 5), height: max(11, s.height))
+    return NSSize(width: min(Self.maxWidth, max(12, s.width - 4 + 5)), height: max(11, s.height))
   }
 
   override func layout() {
