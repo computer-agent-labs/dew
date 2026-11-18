@@ -204,24 +204,36 @@ extension UISuites {
     // that closed the list went on to open it again; the press on its "…" now only closes it.
     s.test("title bar double-click: a second click on a \"…\" of folded buttons closes its list, a third opens it, one while it opens leaves it whole",
            requires: shell) { ctx in
-      let (_, w) = try await ctx.shell()
+      let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let saved = app.preferences.buttonLayout, frame = w.frame
       ctx.onCleanup {
         app.preferences.buttonLayout = saved
         w.setFrame(frame, display: true)
       }
-      // A narrow window with four of the person's own buttons in each bar: some fold into a "…" (as `your buttons`' spec).
+      // A loaded page (its title bar's buttons show) and four of the person's own buttons in each bar, in a window
+      // narrowed until some fold into a "…" (where depends on the bars' controls, as `your buttons`' width sweep finds).
+      let ids = try await ctx.workspace(d, "Folded", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      try await ctx.clickSettledRow(d, w, ids["a"])
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")), "tab")
+      try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
       app.preferences.buttonLayout = .standard
       for id in [CommandID.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage] {
         app.preferences.buttonLayout.add(id, to: .topBar)
         app.preferences.buttonLayout.add(id, to: .titleBar)
       }
-      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 760, height: frame.height), display: true)
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(0.6)
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
-      try await ctx.waitUntil("a \"…\" shows", timeout: 3) { shown("topbar.overflow.topBar") || shown("topbar.overflow.titleBar") }
+      @MainActor func folded() -> Bool { shown("topbar.overflow.topBar") || shown("topbar.overflow.titleBar") }
+      var width = min(frame.width, 1000)
+      while !folded(), width >= max(w.minSize.width, 560) {
+        w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
+        _ = await ctx.poll(timeout: 0.6) { folded() }
+        width -= 20
+      }
+      ctx.log("a \"…\" at \(Int(w.frame.width)) pt: top bar \(shown("topbar.overflow.topBar")), title bar \(shown("topbar.overflow.titleBar"))")
+      try await ctx.waitUntil("a \"…\" shows", timeout: 2) { folded() }
+      await ctx.sleep(0.4)
       let id = shown("topbar.overflow.topBar") ? "topbar.overflow.topBar" : "topbar.overflow.titleBar"
       @MainActor func list() -> NSWindow? {
         NSApp.windows.first { $0 !== w && $0.isVisible && E2EViewFrames.frame("buttonOverflow.editButtons", in: $0) != nil }
