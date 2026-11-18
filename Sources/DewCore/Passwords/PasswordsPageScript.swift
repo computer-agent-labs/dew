@@ -100,6 +100,9 @@ public enum PasswordsPageScript {
   var TypeObserver = window.MutationObserver, uncall = Function.prototype.bind.bind(Function.prototype.call);
   var observeType = TypeObserver && uncall(TypeObserver.prototype.observe);
   var disconnectType = TypeObserver && uncall(TypeObserver.prototype.disconnect);
+  // K1's record of which boxes it observes, this script's own (a box moved in from another frame keeps no mark from it).
+  var TypeSeen = window.WeakMap, typeSeen = TypeSeen && new TypeSeen();
+  var seenRound = TypeSeen && uncall(TypeSeen.prototype.get), markSeen = TypeSeen && uncall(TypeSeen.prototype.set);
 
   function visible(el) {
     return !!el && el.isConnected !== false && (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0);
@@ -371,15 +374,15 @@ public enum PasswordsPageScript {
   var inputsOf = document.getElementsByTagName ? document.getElementsByTagName('input') : null;
   function settleTypeWatch(lookAgain) {
     var want = !watchedPass && !watchedNew && document.readyState !== 'loading';
-    if (!TypeObserver || !inputsOf) return;
+    if (!TypeObserver || !inputsOf || !typeSeen) return;
     if (want === typeObserving && (!want || lookAgain === false)) return;
     try {
       if (!typeObserver) typeObserver = new TypeObserver(function () { changed(); if (watchHandle) watchHandle.wake(); });
       if (!want) { disconnectType(typeObserver); typeObserving = false; typeRound++; return; }
       for (var i = 0; i < inputsOf.length; i++) {
         var el = inputsOf[i];
-        if (el.__dewPwTypeRound === typeRound) continue;
-        el.__dewPwTypeRound = typeRound;
+        if (seenRound(typeSeen, el) === typeRound) continue;
+        markSeen(typeSeen, el, typeRound);
         observeType(typeObserver, el, TYPE_OPTIONS);
       }
       typeObserving = true;

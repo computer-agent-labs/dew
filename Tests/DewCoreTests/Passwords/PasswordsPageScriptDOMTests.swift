@@ -795,6 +795,24 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(after, 0, "still none")
   }
 
+  /// A form moved into a same-origin sub-frame is that frame's to watch: K1's record of the boxes it observes is the
+  /// frame's own, so a box the top frame already observed, moved in and then made a password box, is still found at the
+  /// flip (no later form change needed), as design B's page-wide observer finds it at the next change.
+  func testTheNativePathsTypeWatchCoversABoxMovedInFromAnotherFrame() async throws {
+    let form = "<form id='f' action='javascript:void(0)'><input id='u' name='username' \(Self.field)><input id='p' type='text' name='secret' \(Self.field)></form>"
+    try await load("\(form)<iframe id='fr' style='width:400px;height:200px;border:0' srcdoc=\"<div id='m'></div>\"></iframe>", native: true)
+    for _ in 0..<100 {
+      if (try? await js("document.getElementById('fr').contentDocument && document.getElementById('fr').contentDocument.getElementById('m') ? 1 : 0") as? Int) == 1 { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try await Task.sleep(for: .milliseconds(150))
+    try await js("document.getElementById('fr').contentDocument.getElementById('m').appendChild(document.getElementById('f')); 0")
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertNil(recorder.last("fields"), "no password box yet")
+    try await js("document.getElementById('fr').contentDocument.getElementById('p').type = 'password'; 0")
+    try await until(timeout: 1) { self.recorder.all("fields").contains { !$0.isMainFrame } }
+  }
+
   /// A watched sign-in keeps the page-wide observer, so taking the form away after typing is saved in the same turn; then
   /// nothing is watched and the observer lets go of the page.
   func testTheNativePathSavesAFormTakenAwayAfterTypingAtOnce() async throws {
