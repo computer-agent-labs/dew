@@ -15,6 +15,7 @@ extension UISuites {
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
       if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
+      if MaxGlass.increasesContrast { try ctx.skip("Increase Contrast veils the glass (B's look): the Increase Contrast test checks it") }
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previousScheme = app.preferences.colorScheme
@@ -107,6 +108,7 @@ extension UISuites {
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
       if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
+      if MaxGlass.increasesContrast { try ctx.skip("Increase Contrast veils the glass (B's look): the Increase Contrast test checks it") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let (previousScheme, systemIsDark) = (app.preferences.colorScheme, app.palette.systemIsDark)
@@ -165,6 +167,7 @@ extension UISuites {
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
       if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
+      if MaxGlass.increasesContrast { try ctx.skip("Increase Contrast veils the glass (B's look): the Increase Contrast test checks it") }
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previousScheme = app.preferences.colorScheme
@@ -197,6 +200,7 @@ extension UISuites {
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
       if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
+      if MaxGlass.increasesContrast { try ctx.skip("Increase Contrast veils the glass (B's look): the Increase Contrast test checks it") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previousScheme = app.preferences.colorScheme
@@ -259,6 +263,66 @@ extension UISuites {
     // Mission Control's blur over the pages (`MissionControlBlurLayer`): a glass surface of its own, over
     // the page card. It must be ours (no Apple's glass filter, no system material), and it must blur: a busy page under
     // it loses most of its fine contrast, so it never lies clear over the content. Over our flat colour it's the grey.
+    // Increase Contrast on A's glass: what shows through the frame's glass is mostly veiled (Dew's fill over the
+    // veil leaves about 10 % of the desktop picture in light, 4.5 % in dark, against 35 % / 15 % without it), never
+    // Apple's glass. Runs only with Increase Contrast on: the real setting on a test Mac, or the lab's
+    // `DEW_GLASS_TEST=increasecontrast`.
+    s.test("liquid glass: with Increase Contrast our glass is veiled and edged, never Apple's",
+           requires: [.shellDriver, .captures]) { ctx in
+      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
+      if !MaxGlass.increasesContrast { try ctx.skip("Increase Contrast is off on this Mac") }
+      if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here: no glass to veil (the flat test covers it)") }
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let previousScheme = app.preferences.colorScheme
+      defer { app.forcesSolidFrame = false; app.colorScheme = previousScheme }
+      ctx.log("arm: \(MaxGlass.arm); Increase Contrast \(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? "on (the Mac's setting)" : "on (lab switch)")")
+      for (scheme, limit) in [(ColorSchemeSetting.light, 0.2), (.dark, 0.1)] {
+        app.forcesSolidFrame = false
+        app.colorScheme = scheme
+        await ctx.sleep(0.8)
+        let name = "\(scheme.title), Increase Contrast"
+        let apple = UISuites.appleGlassLayers(in: w)
+        ctx.expect(apple.isEmpty, "\(name): no layer runs Apple's glass, no system material", apple.prefix(3).joined(separator: "; "))
+        _ = ctx.capture(w, "liquid-glass-increase-contrast-\(scheme.rawValue)")
+        guard let desktop = UISuites.desktopPictureLayer(in: w) else {
+          ctx.log("\(name): this window shows live glass, not the desktop picture: the veil's share isn't measured here")
+          continue
+        }
+        let width = w.frame.width, height = w.frame.height
+        let strips: [(String, NSRect)] = [("bottom margin", NSRect(x: width * 0.4, y: 1, width: width * 0.55, height: 2)),
+                                          ("right margin", NSRect(x: width - 3, y: height * 0.6, width: 2, height: height * 0.3)),
+                                          ("left margin", NSRect(x: 2, y: height * 0.3, width: 4, height: height * 0.4))]
+        @MainActor func regions(_ tag: String) throws -> [[Double]] {
+          let image = try ctx.unwrap(ctx.capture(w, "liquid-glass-ic-\(tag)-\(scheme.rawValue)"), "\(name): \(tag) capture")
+          let scale = CGFloat(image.width) / width
+          return try strips.map { label, rect in
+            try ctx.unwrap(E2ERegion(image, rect, windowHeight: height, scale: scale), "\(name): \(label)").meanRGB
+          }
+        }
+        let glass = try regions("glass")
+        app.forcesSolidFrame = true
+        await ctx.sleep(0.8)
+        let solid = try regions("solid")
+        app.forcesSolidFrame = false
+        let image = try ctx.unwrap(desktop.layer.contents.map { $0 as! CGImage }, "\(name): the desktop picture")
+        let origin = desktop.view.convert(desktop.view.bounds, to: nil).origin, frame = desktop.layer.frame
+        let scale = CGFloat(image.width) / max(frame.width, 1)
+        let picture = try strips.map { label, rect in
+          try ctx.unwrap(E2ERegion(image, rect.offsetBy(dx: -origin.x - frame.minX, dy: -origin.y - frame.minY),
+                                   windowHeight: frame.height, scale: scale), "\(name): \(label) of the picture").meanRGB
+        }
+        var gp = 0.0, pp = 0.0, n = 0.0
+        for i in strips.indices { for c in 0..<3 { let dg = glass[i][c] - solid[i][c], dp = picture[i][c] - solid[i][c]; gp += dg * dp; pp += dp * dp; n += 1 } }
+        let contrast = (pp / max(n, 1)).squareRoot()
+        guard contrast >= 12 else { ctx.log("\(name): the picture is the frame's colour under the strips: not compared"); continue }
+        let k = gp / pp
+        ctx.log(String(format: "%@: the desktop picture's share through the frame's glass k %.3f (limit %.2f; about 0.35 / 0.15 without the veil)", name, k, limit))
+        ctx.expect(k < limit, "\(name): the frame's glass is veiled (little of the desktop picture shows through)", String(format: "k %.3f", k))
+      }
+    }
+
     s.test("liquid glass: Mission Control's blur over the page is our glass, and blurs the page (never Apple's, never clear)",
            requires: [.shellDriver, .captures, .fixtures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
