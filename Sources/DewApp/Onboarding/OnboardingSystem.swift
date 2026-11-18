@@ -665,10 +665,9 @@ final class OnboardingSystem {
       let picks = pickedApps.compactMap { id in Self.appChoices.first { $0.id == id } }
       spec = spec.withApplets(adding: picks.map { .asset($0.icon) })
       spec.dashedEmpty = true
-      spec.highlights = [.applets]
-      // The page quieter, so the applets' ring reads first.
+      // The page quieter, so the applets read first.
       spec.pageVeil = 0.2
-      // Zoomed in on the applets: the frame stays, the sidebar's top fills it.
+      // Zoomed in on the applets, no ring round them (2026-11-18): the frame stays, the sidebar's top fills it.
       spec.focus = SetupPreviewSpec.appletsFocus
     case .look, .basics, .defaultBrowser, .welcome:
       break

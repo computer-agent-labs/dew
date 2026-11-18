@@ -25,7 +25,6 @@ struct SetupAppPreview: View {
       let focus = spec.focus ?? CGRect(origin: .zero, size: size)
       let zoom = min(size.width / focus.width, size.height / focus.height)
       PreviewWindow(spec: spec)
-        .environment(\.previewZoom, zoom)
         .scaleEffect(scale * zoom, anchor: .topLeading)
         .offset(x: -focus.minX * scale * zoom, y: -focus.minY * scale * zoom)
         .frame(width: size.width * scale, height: size.height * scale, alignment: .topLeading)
@@ -43,12 +42,6 @@ struct SetupAppPreview: View {
     .allowsHitTesting(false)
     .accessibilityHidden(true)
   }
-}
-
-extension EnvironmentValues {
-  /// How much larger than its real size the preview draws the window (`SetupPreviewSpec.focus`): the step's ring keeps
-  /// its thin line at any zoom.
-  @Entry var previewZoom: CGFloat = 1
 }
 
 /// The preview's colours, by appearance.
@@ -485,14 +478,13 @@ private struct PreviewHighlightRing: View {
   var cornerRadius: CGFloat = 14
   var done = false
   @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.previewZoom) private var zoom
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     let dark = colorScheme == .dark
     let color = done ? Color(red: 0.2, green: 0.78, blue: 0.35) : SetupColors.accent
-    shape.strokeBorder(color.opacity(dark ? 1 : 0.65), lineWidth: 1.5 / zoom)
-      .shadow(color: color.opacity(0.3), radius: 6 / zoom)
+    shape.strokeBorder(color.opacity(dark ? 1 : 0.65), lineWidth: 1.5)
+      .shadow(color: color.opacity(0.3), radius: 6)
       .allowsHitTesting(false)
   }
 }
