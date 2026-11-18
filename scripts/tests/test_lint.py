@@ -3,6 +3,8 @@
 Run: python3 -m unittest discover -s scripts/tests
 """
 import importlib.util
+import contextlib
+import io
 import os
 from pathlib import Path
 import tempfile
@@ -132,6 +134,12 @@ class LintTests(unittest.TestCase):
         new, old, _, _, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
         self.assertEqual([line for _, line, _, _ in old], [2])
         self.assertEqual([line for _, line, _, _ in new], [3])
+        # Listing it three times with two copies: the note says to take one off.
+        self.write("scripts/lint-known.txt", "DewApp/A.swift: .contextMenu {\n" * 3)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            lint.main(["--root", self.root])
+        self.assertIn("3 times and it matches 2: take 1 off", out.getvalue())
         # Listing it twice covers both.
         self.write("scripts/lint-known.txt", "DewApp/A.swift: .contextMenu {\nDewApp/A.swift: .contextMenu {\n")
         self.assertEqual(lint.lint(self.root, min_files=0, min_marks=-1)[0], [])

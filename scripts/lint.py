@@ -16,6 +16,7 @@ tests' floors), so a wrong root can't pass by reading nothing.
 
 scripts/lint-known.txt lists findings main has on purpose until their own fix lands: they print as "known" and don't
 fail the run. An entry is the finding's path and its code line, so it follows the line if the file moves around it.
+One entry per finding: list a repeated line once per copy.
 
 Run: python3 scripts/lint.py [--root <checkout>]   (exit 0 clean, 1 findings, 2 usage)
 Tests: python3 -m unittest discover -s scripts/tests
@@ -167,7 +168,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
             old.append(f)
         else:
             new.append(f)
-    unused = sorted(k for k, n in left.items() if n > 0)
+    unused = sorted(k for k, n in left.items() for _ in range(n))
     return new, old, unused, problems, len(files), marks
 
 
@@ -180,8 +181,13 @@ def main(argv=None):
         print(f"Sources/{rel}:{line}: {why}\n    {code[:120]}")
     for rel, line, code, _ in old:
         print(f"known (in {KNOWN}, not counted): Sources/{rel}:{line}: {code[:120]}")
-    for rel, code in unused:
-        print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
+    known = load_known(args.root)
+    for (rel, code), spare in sorted(collections.Counter(unused).items()):
+        if spare < known[(rel, code)]:
+            print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]} {known[(rel, code)]} times and it matches "
+                  f"{known[(rel, code)] - spare}: take {spare} off")
+        else:
+            print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
     for problem in problems:
         print(f"lint: {problem}")
     ok = not new and not problems
