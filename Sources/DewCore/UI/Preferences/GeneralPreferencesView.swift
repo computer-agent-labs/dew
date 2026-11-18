@@ -59,6 +59,12 @@ struct GeneralPreferencesView: View {
           .uiAnchor("settings.page-previews")
         SettingsToggle("Suggestions", subtitle: "Dew suggests a change when you repeat something.", isOn: pref(.suggestions))
           .uiAnchor("settings.suggestions")
+        // Published builds with a nightly feed only (`NightlyUpdates`).
+        if NightlyUpdates.isAvailable() {
+          SettingsToggle("Nightly updates", subtitle: "Get new versions every 3 hours, before everyone else. They may have more bugs.",
+                         isOn: Binding(get: { _ = revision; return NightlyUpdates.isOn() },
+                                       set: { NightlyUpdates.set($0); revision += 1 }))
+        }
       }
 
       SettingsGroup("Search") {

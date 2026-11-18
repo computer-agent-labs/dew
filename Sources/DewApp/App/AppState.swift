@@ -197,6 +197,7 @@ final class AppState {
     self.activeApplet = activeApplet
 
     rightPanel.windowWidthProvider = { [weak self] in self?.windowWidth }
+    rightPanel.didOpenStep = { [weak self] in self?.showSidePageAtOpenStep() }
     effects = AppEffects(app: self)
     dragController = DragController(app: self)
     edgeReveal = EdgeRevealController(app: self)
@@ -526,7 +527,35 @@ final class AppState {
       sideHoverEndedAt = now
     }
     let nearHover = rightPanel.showHover || now - sideHoverEndedAt < 0.1
+    // The open's own `showing` change, its side page already shown at the width step (`showSidePageAtOpenStep`):
+    // nothing left to show.
+    if sidePageShownAtOpenStep {
+      sidePageShownAtOpenStep = false
+      if !nearHover, rightPanel.showing, displayedSecondaryTab != nil, displayedSecondaryTab === currentWorkspace?.secondaryTab,
+         splitScreenShowsSideTab { return }
+    }
     refreshDisplayedTabs(nextTurn: !Self.sidePaneDebounces && !nearHover && rightPanel.showing)
+  }
+
+  /// `DEW_SPLIT_OLD=1` (read at each open): the side page comes with the refresh after the open, as before (perf
+  /// comparison).
+  static var splitOpensOld: Bool { ProcessInfo.processInfo.environment["DEW_SPLIT_OLD"] == "1" }
+  /// The last open step showed the side page; its `showing` change has nothing left to refresh (`refreshSidePane`).
+  @ObservationIgnored private var sidePageShownAtOpenStep = false
+
+  /// The right panel's open has just set its width (`RightPanelState.didOpenStep`), before the side card is drawn:
+  /// opening on the split screen's side page, the page goes into the card in this same pass. The card is made once, as
+  /// the page's card (its band, its row in the top bar), instead of first as the side views' Home on glass, taken out a
+  /// turn later (100 ms before it) for the page's. Nothing else changes: the same pages are shown, the engine's
+  /// visibility, activation and focus come right after this pass's commit, as a ⌘T's do (`engineAfterCommit`). Not
+  /// during a swipe chain (it holds the panes) or drag "hover mode" (no side page shown), and only when the panel
+  /// opens: a side view, or a side page already shown, is left as it is.
+  func showSidePageAtOpenStep() {
+    sidePageShownAtOpenStep = false
+    guard !Self.splitOpensOld, !isClosed, presentationHold == nil, splitScreenShowsSideTab,
+          let side = currentWorkspace?.secondaryTab, displayedSecondaryTab !== side else { return }
+    refreshDisplayedTabs(immediately: true, engineAfterCommit: true)
+    sidePageShownAtOpenStep = displayedSecondaryTab === side
   }
 
   /// Tab-change notifications follow the model at once (not the 100 ms display debounce): a key pressed right after
