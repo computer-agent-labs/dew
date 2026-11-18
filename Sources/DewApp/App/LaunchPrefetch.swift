@@ -11,8 +11,8 @@ import Foundation
 /// framework's load makes PartitionAlloc's malloc zone the process's default (its static initializer). SQLite allocates
 /// through the default zone and asks that zone for a block's size: a block allocated before the switch and grown after it
 /// stays in the system's zone, and PartitionAlloc's zone answers 0 for its size. SQLite's statement compiler then grows
-/// its op array forever (`growOp3`, 99% CPU) and the launch waits for this work in `takeLibrary` for good (17 Nov,
-/// 1 launch in 21 of a fresh-profile quit stress). `defaultZoneAtStart` records the zone the work started under: the
+/// its op array forever (`growOp3`, 99% CPU) and the launch waits for this work in `takeLibrary` for good (17 Nov:
+/// 4 hangs in 100 fresh-profile launches). `defaultZoneAtStart` records the zone the work started under: the
 /// launch stress checks it is the zone the app ends with.
 ///
 /// Nothing changes order. Each result is taken where the main thread did that work before (the database and the rows

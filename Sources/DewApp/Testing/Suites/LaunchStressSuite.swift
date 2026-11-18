@@ -6,7 +6,9 @@ import DewCore
 /// `--timeout` ends it, and the script samples it first) is the failure this looks for: the database's open on the
 /// prefetch thread racing the engine framework's load (`LaunchPrefetch`). Each launch also checks what rules that race
 /// out whatever the timing: the prefetch started under the malloc zone the app ends with (the framework's load switches
-/// it). If the prefetch starts before the load again, that check fails on every launch, not one in twenty.
+/// it). If the prefetch starts before the load again, that check fails on every launch, not only on the few that hang.
+/// The script turns the prefetch on for these launches (`DEW_LAUNCH_PREFETCH=1`, off by default); `DEW_LAUNCH_SERIAL=1`
+/// passed to the app still wins, for a serial run (then each launch checks that nothing started early).
 final class LaunchStressSuites: E2ESuiteProvider {
   /// Launches in `scripts/run-e2e.sh launch-stress-b1` … `-b4`.
   static let launches = 100
