@@ -263,6 +263,35 @@ final class DewPopoverTests: XCTestCase {
     popover.closeNow()
   }
 
+  func testFadingItTakesNoNewPressButAPressBegunBeforeGetsItsRelease() throws {
+    let (_, anchor) = makeParent()
+    let counter = PressCounter(frame: NSRect(x: 0, y: 0, width: 180, height: 60))
+    let controller = NSViewController()
+    controller.view = counter
+    let popover = DewPopover()
+    popover.animates = true
+    popover.contentViewController = controller
+    popover.contentSize = counter.frame.size
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    let window = try XCTUnwrap(popover.window)
+    let middle = NSPoint(x: window.frame.width / 2, y: window.frame.height / 2)
+    func send(_ type: NSEvent.EventType) throws {
+      window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: middle, modifierFlags: [], timestamp: 0,
+                                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                        clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+    }
+    // Pressed, then closed: its release still comes.
+    try send(.leftMouseDown)
+    popover.close()
+    try send(.leftMouseUp)
+    XCTAssertEqual([counter.downs, counter.ups], [1, 1])
+    // Pressed while it fades: nothing of it.
+    try send(.leftMouseDown)
+    try send(.leftMouseUp)
+    XCTAssertEqual([counter.downs, counter.ups], [1, 1])
+    popover.closeNow()
+  }
+
   func testItsParentClosingClosesIt() throws {
     let (parent, anchor) = makeParent()
     let popover = makePopover(.transient, delegate: Delegate())
@@ -272,4 +301,12 @@ final class DewPopoverTests: XCTestCase {
     XCTAssertFalse(popover.isShown)
     XCTAssertTrue(popover.animates)
   }
+}
+
+/// Counts the presses and releases that reach it.
+private final class PressCounter: NSView {
+  var downs = 0, ups = 0
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func mouseDown(with event: NSEvent) { downs += 1 }
+  override func mouseUp(with event: NSEvent) { ups += 1 }
 }
