@@ -376,6 +376,9 @@ final class DewPopoverWindow: NSPanel {
 
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }
+  /// Where it's placed, exactly: macOS keeps a window below the menu bar, and a bubble near the screen's top (Workspace
+  /// Settings beside the sidebar's title) moved off its tip.
+  override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
   override func cancelOperation(_ sender: Any?) { onCancel?() }
 
@@ -566,6 +569,9 @@ final class DewBubbleShadowWindow: NSPanel {
 
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
+  /// Exactly round the bubble: macOS kept it below the menu bar, 20 pt off the bubble near the screen's top, and its cut
+  /// no longer met the bubble (a shadow under the glass's top, a ghost of its outline below).
+  override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
   /// Round `bubble` (screen points), `margin` out on every side.
   func show(_ shape: PopoverBubbleShape, bubble: CGRect, margin: CGFloat) {

@@ -120,6 +120,22 @@ final class DewPopoverTests: XCTestCase {
     XCTAssertTrue(content.window === window)
   }
 
+  /// Near the screen's top (Workspace Settings beside the sidebar's title): the bubble and its shadow's window stay where
+  /// they're placed, the shadow exactly round the bubble (macOS kept the shadow's window below the menu bar, 20 pt off).
+  func testNearTheScreensTopItsShadowStaysRoundTheBubble() throws {
+    let (parent, anchor) = makeParent()
+    let screen = try XCTUnwrap(parent.screen ?? NSScreen.main)
+    parent.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.minX + 40, y: screen.visibleFrame.maxY))
+    anchor.frame = NSRect(x: 100, y: parent.contentLayoutRect.maxY - 30, width: 60, height: 24)
+    let popover = makePopover(.transient, delegate: Delegate())
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
+    defer { popover.close() }
+    let window = try XCTUnwrap(popover.window)
+    let shadow = try XCTUnwrap(parent.childWindows?.first { $0 is DewBubbleShadowWindow })
+    XCTAssertGreaterThan(shadow.frame.maxY, screen.visibleFrame.maxY)   // reaches past the top line, as placed
+    XCTAssertEqual(shadow.frame, window.frame.insetBy(dx: -DewPopover.margin, dy: -DewPopover.margin))
+  }
+
   func testEscClosesATransientOneAndTellsTheDelegateThenItsContentLeavesTheWindow() throws {
     let (parent, anchor) = makeParent()
     let delegate = Delegate()
