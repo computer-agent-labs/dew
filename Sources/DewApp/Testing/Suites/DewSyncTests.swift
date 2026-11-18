@@ -443,7 +443,109 @@ final class DewSyncSuites: E2ESuiteProvider {
         let reapplied = await record(otherKey)
         ctx.expectEqual(reapplied, read, "applied again, the same (\(differences(read, reapplied)))")
       }
+    },
+    E2ESuite("sync-cookie-wipe", explicitOnly: true) { s in
+      s.summary = "Engine 158 drops every saved cookie at first launch: a Mac whose cookies are gone sends empty sets, and they delete the cookies on the account's other Macs (mock server)"
+      s.test("a cookie wipe spreads: another Mac's empty set deletes this Mac's cookies, and this Mac's own wipe goes up as empty sets at launch",
+             timeout: 180, requires: [.fixtures, .realEngine]) { ctx in try await Self.cookieWipe(ctx) }
     }]
+  }
+
+  /// `sync-cookie-wipe`: this app is two Macs of one account in turn. As Mac B: test cookies of a fixture site go up,
+  /// then another Mac (a 0.0.102 Mac whose cookies the engine dropped) sends that site's set empty, as its first cookie
+  /// check after launch does, and this Mac's cookies go. As Mac A: the cookies go up again, live sync stops (a quit),
+  /// the engine's cookies are deleted (what 158's load leaves), live sync starts again (a launch: the first sync, then a
+  /// cookie check at once), and the server's set becomes empty. Test cookies only; times from the run's clock.
+  @MainActor
+  static func cookieWipe(_ ctx: E2EContext) async throws {
+    try refusePrivateRun(ctx)
+    try await E2EDew.resetMock(ctx)
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    let backend = try E2EDew.backend(ctx)
+    let sync = try ctx.unwrap(backend.sync, "cloud sync")
+    let live = try ctx.unwrap(app.liveSync, "live sync")
+    let email = "cookie-wipe@example.com"
+    try await E2EDew.signIn(ctx, email: email)
+    let savedAutoSync = sync.autoSync, savedPoll = live.pollInterval, savedAmbient = live.ambientDelay
+    // The mock has no WebSocket: live sync polls it every second here, and a lazy push goes a second later.
+    live.pollInterval = .seconds(1)
+    live.ambientDelay = .seconds(1)
+    let personal = app.library.profiles.filter(\.isPersonal)
+    let jar = LiveCookies(store: EngineCookieStore(engine: ctx.engine))
+    let names = ["t5_wipe_a", "t5_wipe_b", "t5_wipe_c"]
+    let page = try ctx.fixture("/cookie/set", ["name": names[0], "value": "1", "maxAge": "604800"])
+    let site = try ctx.unwrap(page.host.flatMap(WebsiteDataCatalog.site(ofCookieDomain:)), "the fixture host's site")
+    let key = LiveCookies.key(profileKey: "personal", site: site)
+    ctx.onCleanup {
+      _ = await jar.apply(LiveApplyPlan(upserts: [key: LiveCookies.emptySet]), profiles: personal)
+      sync.setAutoSync(savedAutoSync, showNotification: false)
+      live.pollInterval = savedPoll
+      live.ambientDelay = savedAmbient
+    }
+    func local() async -> Int {
+      (await jar.records(profiles: personal)[key]?[LiveCookies.field]?.array ?? []).compactMap(\.object)
+        .filter { names.contains($0["name"]?.string ?? "") }.count
+    }
+    var rows: [JSONValue] = []
+    func readRows() async throws { rows = (try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []).filter { $0["collection"].string == "cookies" } }
+    func row() -> JSONValue? { rows.first { $0["id"].string == key.id } }
+    func count() -> Int { row()?["fields"]["cookies"].array?.count ?? -1 }
+    func time() -> Double { row()?["times"]["cookies"].double ?? 0 }
+    func tally() -> String { "\(rows.count) cookie rows: \(rows.filter { ($0["fields"]["cookies"].array?.count ?? 0) > 0 }.count) non-empty, \(rows.filter { $0["fields"]["cookies"].array?.isEmpty == true }.count) empty" }
+    func seed() async throws {
+      let b = try await ctx.openBrowser(page, foreground: false)
+      for n in names.dropFirst() {
+        _ = try await ctx.waitForJS(b.handle, "(document.cookie = '\(n)=1; path=/; max-age=604800; samesite=lax', true)", timeout: 5)
+      }
+      try await ctx.waitUntil("the 3 test cookies are stored", timeout: 10) { await local() == 3 }
+    }
+
+    sync.setAutoSync([.session, .cookies], showNotification: false)
+    try await ctx.waitUntil("live sync's first sync", timeout: 30) { live.isActive && live.lastSynced != nil && !live.isSyncing }
+
+    // Mac B: the cookies go up.
+    try await seed()
+    var started = Date()
+    await live.checkCookies()
+    try await ctx.waitUntil("the site's set is on the server", timeout: 15) { try await readRows(); return count() >= 3 }
+    ctx.metric("wipe.b_seed_up_ms", Date().timeIntervalSince(started) * 1000)
+    ctx.log("B seeded: \(tally()); the site's set: \(count()) cookies")
+    let seeded = time()
+
+    // A 0.0.102 Mac's first cookie check: the site's set empty, based on the server's set, a millisecond later.
+    let pushed = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "mac-158", "changes": [
+      ["collection": "cookies", "id": key.id, "set": ["cookies": [[Any](), seeded + 1] as [Any]], "base": seeded],
+    ]])
+    let rejected = pushed["rejected"].array ?? []
+    try await readRows()
+    ctx.log("the 158 Mac's empty set: \(rejected.isEmpty ? "taken" : "refused (\(rejected.compactMap { $0["reason"].string }))"); \(tally())")
+    ctx.expect(rejected.isEmpty, "the server takes the empty set")
+    ctx.expectEqual(count(), 0, "the server's set is empty")
+    ctx.expect(time() > seeded, "with a newer time")
+    started = Date()
+    try await ctx.waitUntil("B's cookies of the site are gone", timeout: 20) { await local() == 0 }
+    ctx.metric("wipe.b_lost_ms", Date().timeIntervalSince(started) * 1000)
+
+    // Mac A: the cookies go up again (a later set), then A quits.
+    try await seed()
+    await live.checkCookies()
+    try await ctx.waitUntil("the site's set is on the server again", timeout: 15) { try await readRows(); return count() >= 3 }
+    let before = time()
+    ctx.log("A seeded: \(tally()); the site's set: \(count()) cookies")
+    sync.setAutoSync([], showNotification: false)
+    try await ctx.waitUntil("live sync stopped", timeout: 10) { !live.isActive }
+    // 158's load: the engine's cookies are gone (written expired, which deletes them).
+    _ = await jar.apply(LiveApplyPlan(upserts: [key: LiveCookies.emptySet]), profiles: personal)
+    let left = await local()
+    ctx.expectEqual(left, 0, "the engine has none of the site's cookies")
+    // The launch: the first sync, then the first cookie check at once.
+    started = Date()
+    sync.setAutoSync([.session, .cookies], showNotification: false)
+    try await ctx.waitUntil("A's empty set is on the server", timeout: 30) { try await readRows(); return count() == 0 }
+    ctx.metric("wipe.a_empty_up_ms", Date().timeIntervalSince(started) * 1000)
+    ctx.log("after A's launch: \(tally()); the site's set: \(count()) cookies, \(time() > before ? "newer" : "not newer") than A's last")
+    ctx.expect(time() > before, "a newer time than the set it replaced")
+    ctx.expectEqual(row()?["device"].string, backend.config.deviceID, "from this Mac")
   }
 
   /// A real profile's session is never uploaded or replaced by a test, even against the local mock.

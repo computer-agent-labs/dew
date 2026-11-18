@@ -40,6 +40,12 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     set { lock.withLock { _refusesRecords = newValue } }
   }
   private var _refusesRecords = false
+  /// Takes a site's empty cookie set over a non-empty one, as the server did before the refusal.
+  var acceptsEmptyCookieSets: Bool {
+    get { lock.withLock { _acceptsEmptyCookieSets } }
+    set { lock.withLock { _acceptsEmptyCookieSets = newValue } }
+  }
+  private var _acceptsEmptyCookieSets = true
 
   func row(_ collection: String, _ id: String) -> Row? { lock.withLock { rows["\(collection)/\(id)"] } }
 
