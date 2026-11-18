@@ -34,14 +34,40 @@ struct CommandModalLayer: View {
           .glassPanelShadow()
           .padding(.top, max(16, (windowSize.height - min(CGFloat(system.env.recentPages.pages.count * 45 + 44), windowSize.height - 32)) / 2))
       }
-      if let modal = modals.modal, shows {
+      // The command bar: one card, kept between openings (hidden while it's closed), with a fresh model each time.
+      let shownBar = shownCommandBar(modals, shows: shows)
+      if let bar = shownBar ?? keptBar.bar {
+        let shown = shownBar != nil
+        let dimensions = ModalLayout.dimensions(for: bar.modal)
+        let ownShadow = !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
+        LazySearchView(model: bar.model, sessionID: bar.id, isShown: shown)
+          .barLinks(CommandModalContent.barLink(system.env))
+          .environment(\.lazySearchDrawsOwnShadow, ownShadow)
+          .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
+          .compositingGroup()
+          .modifier(ModalPanelShadow(drawnByCard: ownShadow))
+          .padding(.top, ModalLayout.topOffset(for: bar.modal, windowHeight: windowSize.height))
+          .padding(.top, ModalLayout.addsTopBarHeight(bar.modal) ? topBarHeight : 0)
+          .opacity(shown ? 1 : 0)
+          .allowsHitTesting(shown)
+          // Not `.accessibilityHidden(!shown)` here: on the open card, `false` overrode what's hidden inside it (⌘K's
+          // Replace chip, which doesn't apply there, was read by VoiceOver). The closed card hides its own parts
+          // (`LazySearchView.isShown`).
+          .environment(\.e2eFramesHidden, !shown)
+      }
+      if let modal = modals.modal, shows, shownBar == nil {
 
         let dimensions = ModalLayout.dimensions(for: modal)
+        // Lazy Search's card draws its shadow round its own frame (`LazySearchView.drawsOwnShadow`), not through
+        // `glassPanelShadow`'s preference and GeometryReader, which ran again on every result update.
+        let ownShadow = modal.isLazySearch && !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
         CommandModalContent(system: system, modal: modal, modalID: modals.modalID, windowSize: windowSize, topBarHeight: topBarHeight)
+          .environment(\.lazySearchDrawsOwnShadow, ownShadow)
+          // Each presentation starts afresh: every modal's own state (`@State`, a field's text and focus) goes with it.
           .id(modals.modalID)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
           .compositingGroup()
-          .glassPanelShadow()
+          .modifier(ModalPanelShadow(drawnByCard: ownShadow))
           .padding(.top, ModalLayout.topOffset(for: modal, windowHeight: windowSize.height))
           .padding(.top, ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
       }
@@ -50,6 +76,42 @@ struct CommandModalLayer: View {
     .environment(\.commandEnvironment, system.env)
     .environment(\.commandImageCache, system.imageCache)
   }
+
+  // MARK: The kept command bar
+
+  /// `DEW_COMMAND_CARD_FRESH=1`, or the palette cache's own switch (`DEW_PALETTE_CACHE_OFF=1`, which this builds on):
+  /// the command bar's card is made afresh at every opening, as every other modal is (`.id(modalID)`).
+  static let rebuildsCommandBar = ProcessInfo.processInfo.environment["DEW_COMMAND_CARD_FRESH"] == "1"
+    || CommandRegistry.fixedRowCacheOff
+
+  /// The last command bar this layer showed: its card stays in the layer, hidden, and the next opening shows it again
+  /// with that opening's model (`LazySearchView.isShown`). Not observed: only the layer's own body sets it, as it shows
+  /// a bar, so the card's place in the tree is the same from its first frame on.
+  @State private var keptBar = KeptCommandBar()
+
+  /// The command bar being shown here: Lazy Search, ⌘K's command list, ⌘T's and Space's bars (all `.lazySearch`), in a
+  /// browser window. A mini-window's layer makes its bar afresh each time (it has its own layer, and a kept card there
+  /// would stay in every mini-window).
+  private func shownCommandBar(_ modals: ModalCenter, shows: Bool) -> KeptCommandBar.Bar? {
+    guard !Self.rebuildsCommandBar, miniWindowTabID == nil, shows, let modal = modals.modal,
+          case .lazySearch(let request) = modal else { return nil }
+    let bar = KeptCommandBar.Bar(id: modals.modalID, model: system.lazySearchModel(modalID: modals.modalID, request: request), modal: modal)
+    keptBar.bar = bar
+    return bar
+  }
+}
+
+/// `CommandModalLayer`'s last command bar (a box, so setting it doesn't redraw the layer).
+@MainActor
+final class KeptCommandBar {
+  struct Bar {
+    /// Its presentation (`ModalCenter.modalID`).
+    let id: UUID
+    let model: LazySearchModel
+    let modal: Modal
+  }
+
+  var bar: Bar?
 }
 
 /// Hosts `CommandModalLayer` in its own `NSHostingView`, placed where the layer sits in the window's root view.
@@ -80,7 +142,7 @@ struct CommandModalLayerHost: NSViewRepresentable {
     view.receivesEvents = { [weak modals, weak recentPages] in
       recentPages?.isVisible == true || (modals.map { CommandModalLayer.showsContent($0) } ?? false)
     }
-    system.modalHostingView = view
+    system.modalHostingViewInRoot = view
     return view
   }
 
@@ -111,12 +173,20 @@ struct CommandModalLayerRoot: View {
   }
 }
 
+/// A modal card's `glassPanelShadow`, unless the card draws its own (Lazy Search's, `lazySearchDrawsOwnShadow`).
+private struct ModalPanelShadow: ViewModifier {
+  let drawnByCard: Bool
+
+  func body(content: Content) -> some View {
+    if drawnByCard { content } else { content.glassPanelShadow() }
+  }
+}
+
 /// Passes clicks / hover through to the window's content while no command modal shows.
 final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   var receivesEvents: () -> Bool = { false }
   /// Where a scroll's first event went, and when and where its last one came (weak: the view may go with its modal).
-  private weak var scrollTarget: NSView?
-  private var scrollLast: (time: TimeInterval, at: NSPoint)?
+  private var scroll = ScrollHitMemory()
 
   #if DEW_MAX_GLASS
   /// The max glass twin: in a window lying opaque over its desktop picture, the bar's host reports itself opaque, so a
@@ -130,23 +200,42 @@ final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   }
   #endif
 
+  /// Layout passes of the modal layer's host and their main-thread time (perf harness, E2E counters).
+  static var layouts = 0
+  static var layoutMs = 0.0
+
+  override func layout() {
+    let t0 = CACurrentMediaTime()
+    super.layout()
+    Self.layouts += 1
+    Self.layoutMs += (CACurrentMediaTime() - t0) * 1000
+  }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard receivesEvents() else { return nil }
-    // A scroll's later events go where its first went: SwiftUI's hit test of the Workspaces sheet (every page row a
-    // button with a drag, on every card) took most of a frame, and the window asked it again on every event of a scroll
-    //.
-    if let event = NSApp.currentEvent, event.type == .scrollWheel {
-      let continues = event.phase == .changed || event.phase == .ended || event.phase == .cancelled || !event.momentumPhase.isEmpty
-        // A wheel's ticks (no phases) close together, the pointer still, are one scroll too.
-        || (event.phase.isEmpty
-          && (scrollLast.map { event.timestamp - $0.time < 0.25 && $0.at == event.locationInWindow } ?? false))
-      scrollLast = (event.timestamp, event.locationInWindow)
-      if continues, let view = scrollTarget, view.window === window { return view }
-      let view = super.hitTest(point)
-      scrollTarget = view
-      return view
-    }
-    return super.hitTest(point)
+    return scroll.hitTest(point, in: self) { super.hitTest($0) }
+  }
+}
+
+/// A scroll's later events go where its first went: SwiftUI's hit test of the Workspaces sheet (every page row a button
+/// with a drag, on every card) took most of a frame, and the window asked it again on every event of a scroll. For the command modals' hosting view,
+/// in the root (`CommandModalHostingView`) or in its own layer (`CommandLayerHostingView`).
+@MainActor
+struct ScrollHitMemory {
+  private weak var target: NSView?
+  private var last: (time: TimeInterval, at: NSPoint)?
+
+  /// `view`'s hit test at `point`: for a scroll's later events, the view its first event found (`fresh` otherwise).
+  mutating func hitTest(_ point: NSPoint, in view: NSView, fresh: (NSPoint) -> NSView?) -> NSView? {
+    guard let event = NSApp.currentEvent, event.type == .scrollWheel else { return fresh(point) }
+    let continues = event.phase == .changed || event.phase == .ended || event.phase == .cancelled || !event.momentumPhase.isEmpty
+      // A wheel's ticks (no phases) close together, the pointer still, are one scroll too.
+      || (event.phase.isEmpty && (last.map { event.timestamp - $0.time < 0.25 && $0.at == event.locationInWindow } ?? false))
+    last = (event.timestamp, event.locationInWindow)
+    if continues, let target, target.window === view.window { return target }
+    let hit = fresh(point)
+    target = hit
+    return hit
   }
 }
 
@@ -290,18 +379,21 @@ struct CommandModalContent: View {
 
   private var env: CommandEnvironment { system.env }
 
+  /// A link in the bar (a rates credit's licence) opens as a Dew page, as Dew Agent's links do, and the bar closes (not the default browser). The kept card's too (`CommandModalLayer`).
+  static func barLink(_ env: CommandEnvironment) -> @MainActor (URL) -> OpenURLAction.Result {
+    { [env] url in
+      guard let app = env.context as? AppState, let web = DewAgentLinkPolicy.webURL(url) else { return .discarded }
+      env.modals.dismiss()
+      _ = app.actions.createTab(in: app.currentWorkspace, url: web, switchToTab: true, displayInSideView: false)
+      return .handled
+    }
+  }
+
   var body: some View {
     switch modal {
     case .lazySearch(let request):
       LazySearchView(model: system.lazySearchModel(modalID: modalID, request: request), sessionID: modalID)
-        // A link in the bar (a rates credit's licence) opens as a Dew page, as Dew Agent's links do, and the bar closes
-        // (not the default browser).
-        .barLinks { [env] url in
-          guard let app = env.context as? AppState, let web = DewAgentLinkPolicy.webURL(url) else { return .discarded }
-          env.modals.dismiss()
-          _ = app.actions.createTab(in: app.currentWorkspace, url: web, switchToTab: true, displayInSideView: false)
-          return .handled
-        }
+        .barLinks(Self.barLink(env))
 
     case .sensitiveOperation(let operation):
       ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,
@@ -315,16 +407,17 @@ struct CommandModalContent: View {
                            // The Lazy Search glass from macOS 26 (2026-10-29).
                            surface: LiquidGlass.isAvailable ? AnyView(PanelGlass(cornerRadius: SettingsMetrics.sheetRadius, rimInset: 1)) : nil,
                            // Theme's cards show the setup's pictures of each look, on its example app (2026-10-30).
-                           lookThumbnail: { look, width in
-                             AnyView(SetupLookThumbnail(look: look, spec: .example, magicTint: SetupLookThumbnail.defaultMagicTint, width: width))
-                           },
+                           // Drawn once each and shown as stills (`SettingsLookPicture`).
+                           lookThumbnail: { look, width in AnyView(SettingsLookPicture(look: look, width: width)) },
                            appIcons: AppIconController.shared.choices,
                            // A confirmation over Settings (`SettingsSheet`): the alert look, Settings left open under it.
                            dialog: { operation, close in
                              AnyView(ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,
                                                      buttons: operation.presentedButtons(dismiss: close),
                                                      style: operation.large ? .wide : .skinny))
-                           })
+                           },
+                           // Sign in over Settings, which stays on Account (2026-11-18).
+                           signIn: { close in AnyView(SignInModalView(close: close)) })
 
     case .preferencesList:
       if let sites = system.sitePreferences {

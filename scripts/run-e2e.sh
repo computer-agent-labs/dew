@@ -14,11 +14,13 @@
 #                   account-migration = two launches on one profile: account-migration-seed (data as a build from
 #                   before accounts keeps it, --account-data=off), then account-migration-verify (this build's update
 #                   with --account-data: everything is in the account's folder and profiles)
-#                   engine-guard = two launches on one profile, both with --engine-data-guard: engine-guard-write
-#                   (a fresh root starts and Engine.json holds this build's Chromium), then engine-guard-refuse (the
-#                   script sets Engine.json to a newer major; judged from outside by Tests/E2E/tools/engine-guard-refusal.py:
-#                   no engine, the alert on screen (and in front, run in front with --no-activate), a SIGTERM ends the
-#                   app; pressing Quit is a hand check)
+#                   engine-guard = three launches on one profile, all with --engine-data-guard: engine-guard-write
+#                   (a fresh root starts and Engine.json holds this build's Chromium, written before Chromium's first
+#                   file), engine-guard-kill (a fresh root again, SIGKILLed the moment Engine.json appears; judged by
+#                   Tests/E2E/tools/engine-guard-kill.py: the file is whole and holds this major), then engine-guard-refuse
+#                   (the script sets Engine.json to a newer major; judged from outside by
+#                   Tests/E2E/tools/engine-guard-refusal.py: no engine, the alert on screen (and in front, run in front
+#                   with --no-activate), a SIGTERM ends the app; pressing Quit is a hand check)
 # Options:
 #   --no-build      use the existing build
 #   --app APP       test this exact packaged app (implies --no-build)
@@ -120,11 +122,27 @@ run_app() {
   if [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_"(QUIT|LAUNCH)"_MARKS=1 "* ]]; then
     : > "$out/app-stderr.txt"; app_out=(--stderr "$out/app-stderr.txt")
   fi
+  # The newer-engine marker, written just before the engine starts: this launch (--reset-state, a fresh root) is
+  # SIGKILLed the moment Engine.json appears, and judged from outside. Launch 1's file is moved out first, so the one
+  # that appears is this launch's, and the watcher is armed (it says so in kill-armed) before the app is opened.
+  if [[ "$spec" == engine-guard-kill ]]; then
+    local launch1="$out/engine-json-launch-1.json"
+    [[ -f "$PROFILE/Engine.json" ]] && mv "$PROFILE/Engine.json" "$launch1"
+    python3 "$ROOT/Tests/E2E/tools/engine-guard-kill.py" "$APP" "$PROFILE" "$out" --launch-1 "$launch1" &
+    local watcher=$!
+    for i in {1..200}; do [[ -f "$out/kill-armed" ]] && break; kill -0 $watcher 2>/dev/null || break; sleep 0.05; done
+    # Not armed: its checks failed (a marker already in the root: see its results.json) or it didn't start. The later
+    # launches would mean nothing, so this stops them.
+    [[ -f "$out/kill-armed" ]] || { kill $watcher 2>/dev/null; wait $watcher; log "the kill watcher didn't arm (exit $?): see $out/results.json"; return 4; }
+    open -n "${app_env[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; kill $watcher; return 4; }
+    wait $watcher
+    return $?
+  fi
   # The newer-engine refusal stops the app in main, before its E2E runner: this launch is judged from outside.
   if [[ "$spec" == engine-guard-refuse ]]; then
     local launch1="$out/engine-json-launch-1.json"
     [[ -f "$PROFILE/Engine.json" ]] && cp "$PROFILE/Engine.json" "$launch1"
-    # One above what launch 1 wrote (the engine this build runs), so the test holds on any engine version.
+    # One above what the killed launch left (the engine this build runs), so the test holds on any engine version.
     local newer=$(( $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["chromiumMajor"])' "$launch1" 2>/dev/null || echo 999) + 1 ))
     print -r -- "{\"chromiumMajor\": $newer}" > "$PROFILE/Engine.json"
     # Run in front, the app is started behind the front app (open -g) with --no-activate, so only the guard's own
@@ -401,8 +419,9 @@ case "$SPEC" in
     PHASES=("account-migration-seed:1" "account-migration-verify:0")
     PHASE_EXTRA=(account-migration-seed "--account-data=off" account-migration-verify "--account-data") ;;
   engine-guard)
-    PHASES=("engine-guard-write:1" "engine-guard-refuse:0")
-    PHASE_EXTRA=(engine-guard-write "--engine-data-guard" engine-guard-refuse "--engine-data-guard") ;;
+    PHASES=("engine-guard-write:1" "engine-guard-kill:1" "engine-guard-refuse:0")
+    PHASE_EXTRA=(engine-guard-write "--engine-data-guard" engine-guard-kill "--engine-data-guard"
+                 engine-guard-refuse "--engine-data-guard") ;;
   *) PHASES=("$SPEC:1") ;;
 esac
 

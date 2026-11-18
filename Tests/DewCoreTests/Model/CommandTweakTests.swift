@@ -202,6 +202,81 @@ final class CommandTweakTests: XCTestCase {
     XCTAssertEqual(env.shortcuts.shortcuts(for: id), [key], "in Work it has it")
   }
 
+  /// The ids kept between keys (`CommandEnvironment.userCommandIDs`) are those a fresh build gives, through every change
+  /// they come from: tweaks added, changed, switched off or paused, "Turn off all tweaks", the ⌥ start, a workspace gone,
+  /// the workspace in front, Ask Dew, another library and none.
+  func testTheKeptUserCommandIDsAreAFreshBuild() throws {
+    let library = BrowserLibrary()
+    let work = Fixture.workspace("Work", in: library), home = Fixture.workspace("Home", in: library)
+    let (env, context) = environment(library, workspaces: [WorkspaceSummary(id: home.id, title: "Home"), WorkspaceSummary(id: work.id, title: "Work")])
+    env.cachesUserCommandIDs = true  // whatever DEW_KEY_PATH_FULL says
+    func same(_ why: String, file: StaticString = #filePath, line: UInt = #line) {
+      let fresh = env.userCommands().map(\.id)
+      XCTAssertEqual(env.userCommandIDs(), fresh, why, file: file, line: line)
+      XCTAssertEqual(env.userCommandIDs(), fresh, "\(why), asked again", file: file, line: line)
+      env.followUserCommands()
+      XCTAssertEqual(env.shortcuts.extraRemappableOrder, fresh, "\(why): the shortcut store", file: file, line: line)
+    }
+    same("none yet")
+    let plain = try library.addTweak(morning()).get()
+    same("one added")
+    let ask = try library.addTweak(TweakRecipe(name: "Bullets", kind: .command, steps: [step("ask", .string("Summarize {page}"))])).get()
+    same("an AI one added")
+    let standup = try library.addTweak(TweakRecipe(name: "Standup", kind: .command, scope: TweakWhere(workspaceID: work.id),
+                                                   steps: [step("open", .string("https://standup.example"))])).get()
+    same("one for Work, from Home")
+    XCTAssertFalse(env.userCommandIDs().contains(UserCommands.id(standup.id)))
+    context.goToWorkspace(work.id)
+    same("in Work")
+    XCTAssertTrue(env.userCommandIDs().contains(UserCommands.id(standup.id)))
+    library.setTweak(plain.id, on: false)
+    same("one switched off")
+    library.setTweak(plain.id, on: true)
+    same("and back on")
+    _ = library.changeTweak(ask.id, to: morning(workspace: "Home"))
+    same("the AI one changed to steps")
+    _ = library.changeTweak(ask.id, to: TweakRecipe(name: "Bullets", kind: .command, steps: [step("ask", .string("Bullets {page}"))]))
+    same("and back to asking")
+    library.tweaksPausedHere = [plain.id]
+    same("one paused here")
+    library.tweaksPausedHere = []
+    library.setAllTweaksOff(true)
+    same("all off")
+    library.setAllTweaksOff(false)
+    library.tweaksHeldThisLaunch = true
+    same("the ⌥ start")
+    library.tweaksHeldThisLaunch = false
+    same("turned back on")
+
+    let suite = "command-tweak-kept-ids"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defaults.removePersistentDomain(forName: suite)
+    addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    env.backend = DewBackend(config: DewBackendConfig.mock(api: URL(string: "https://api.test")!), tokenStore: MemoryDewTokenStore(),
+                             defaults: defaults)
+    same("a backend, Ask Dew on")
+    env.backend?.ai.set(.chat, on: false)
+    same("Ask Dew off")
+    XCTAssertFalse(env.userCommandIDs().contains(UserCommands.id(ask.id)))
+    env.backend?.ai.set(.chat, on: true)
+    same("Ask Dew back on")
+
+    library.removeFromWorkspaces(work)
+    same("Work gone")
+    library.removeTweak(id: standup.id)
+    same("one removed")
+
+    let other = BrowserLibrary()
+    context.tweakLibrary = other
+    same("another library, empty, at its first revision")
+    _ = try other.addTweak(morning()).get()
+    same("one added there")
+    context.tweakLibrary = nil
+    same("no library")
+    context.tweakLibrary = library
+    same("the first again")
+  }
+
   func testAShortcutForAUserCommand() async throws {
     let library = BrowserLibrary()
     let (env, _) = environment(library, workspaces: [WorkspaceSummary(title: "Home")])

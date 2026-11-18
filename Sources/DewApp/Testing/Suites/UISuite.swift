@@ -1166,6 +1166,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Side views' toggles pressed again while the right panel opens (UISideViewToggleTests.swift)
       addSideViewToggleTests(s)
+      addCheatSheetKeptTests(s)
 
       // MARK: ⌥[ / ⌥] walk the recently used pages (UILastAccessedTests.swift)
       addLastAccessedTests(s)
@@ -1175,6 +1176,27 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The Undo pill takes a click anywhere (UIToastUndoTests.swift)
       addToastUndoTests(s)
+
+      // MARK: Toasts drawn in their own layer; a download's toast at most 4 updates a second (UIToastLayerTests.swift)
+      addToastLayerTests(s)
+
+      // MARK: The shell's animations on the parts they move, not the whole root (UIRootAnimationScopeTests.swift)
+      addRootAnimationScopeTests(s)
+
+      // MARK: The workspace column's drop frames follow layout and scroll during a drag only (UISidebarDropFramesTests.swift)
+      addSidebarDropFramesTests(s)
+
+      // MARK: Peek, the pages' questions and pop-ups drawn in their own layer (UIModalLayerHostTests.swift)
+      addModalLayerHostTests(s)
+
+      // MARK: A palette update with the same outputs writes nothing (UIPaletteEqualUpdatesTests.swift)
+      addPaletteEqualUpdatesTests(s)
+
+      // MARK: ⌘K, Lazy Search and the ⌘T card drawn in a layer beside the root (UICommandLayerTests.swift)
+      addCommandLayerTests(s)
+
+      // MARK: A page dropped into a closed folder is swallowed by a Core Animation move (UISidebarGulpTests.swift)
+      addSidebarGulpTests(s)
 
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)
@@ -1199,6 +1221,8 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Preferences rows take effect (UIPreferencesTests.swift)
       addPreferencesTests(s)
 
+      // MARK: Settings › General › Theme's pictures as stills (UISettingsLookPictureTests.swift)
+      addSettingsLookPictureTests(s)
       // MARK: Settings › Shortcuts: recording keys keeps the app answering (UIShortcutsRecordingTests.swift)
       addShortcutsRecordingTests(s)
 

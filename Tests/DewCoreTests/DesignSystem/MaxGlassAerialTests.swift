@@ -607,8 +607,9 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertEqual(writer.status, .completed, writer.error.map { "\($0)" } ?? "")
   }
 
-  // MARK: The toast
+  // MARK: The toast (the lab's: GLASS=max)
 
+  #if DEW_MAX_GLASS_LAB
   func testTheToastSaysWhatItShowsInPlainWords() {
     let picture = MaxGlassToast.text(shows: "wallpaper", asked: .wallpaper, brief: "Mac Purple")
     XCTAssertEqual(picture.title, "Glass: desktop picture (fastest)")
@@ -650,5 +651,6 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertEqual(fallback("com.apple.wallpaper.choice.sequoia").detail, "Because your desktop is one macOS draws itself")
     XCTAssertEqual(fallback("unreadable file: picture /x.heic").detail, "Because Dew couldn't read your desktop picture")
   }
+  #endif
 }
 #endif
