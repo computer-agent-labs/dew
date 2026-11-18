@@ -231,12 +231,14 @@ final class TwinSidebar: NSView {
 
   /// SidebarView's `titleToList(of:)`: the room under the title's pill to the list. 2 pt to the line or to Main's
   /// label (next to a Side section); 12 pt less the row's own 2 pt above its pill to a first locked page, or to the New
-  /// Page button of a workspace without pages. From the model, so it doesn't change when a drag brings Main's label.
+  /// Page button of a workspace without pages, or to its unused New Page in the button's place. From the model, so it
+  /// doesn't change when a drag brings Main's label.
   static func titleToList(of workspace: Workspace) -> CGFloat {
     let toRow = 12 - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     let hasMain = !workspace.primaryTabs.isEmpty || !workspace.folders.isEmpty
     let hasSide = !workspace.secondaryTabs.isEmpty
-    if !hasMain && !hasSide { return toRow }
+    // An empty workspace's unused New Page is in its button's place, as far from the title (`loneFreshNewPage`).
+    if !hasMain && !hasSide || SidebarRowsBuilder.showsLoneFreshNewPage(workspace) { return toRow }
     if hasMain && hasSide { return titleToActions }
     return LockedSection.isShown(in: workspace) ? toRow : titleToActions
   }
