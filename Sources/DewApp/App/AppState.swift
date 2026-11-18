@@ -102,6 +102,8 @@ final class AppState {
   let layout: LayoutState
   let focus: AppFocusState
   let rightPanel: RightPanelState
+  /// This window's shortcuts cheat sheet, kept built after its first showing (`KeptCheatSheet`).
+  @ObservationIgnored var keptCheatSheet: KeptCheatSheet?
   let toasts: ToastCenter
   let modals: ModalPresenter
   let sidebar: SidebarUIState
@@ -133,6 +135,8 @@ final class AppState {
   @ObservationIgnored private(set) var isClosed = false
   /// The window (set by `MainWindowController`).
   @ObservationIgnored weak var window: NSWindow?
+  /// The window's command modal layer beside its root (`CommandLayer`); nil with `DEW_COMMAND_LAYER_IN_ROOT=1`.
+  @ObservationIgnored weak var commandLayerView: NSView?
 
   // Window state
   var isFullScreen = false
@@ -148,6 +152,11 @@ final class AppState {
   /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus
   /// mode and the mini-windows use the old material instead of glass, which this doesn't imitate).
   var forcesSolidFrame = false
+  #if DEW_MAX_GLASS
+  /// The window's wallpaper state (`maxGlassWallpaperWindow`, which the root sets) for the layers hosted beside the root
+  /// (the toast layer), which don't inherit the root's environment.
+  let maxGlassHost = MaxGlassHostState()
+  #endif
   /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): colour dots on Magic's HSLuv
   /// rails, for the Custom theme.
   var showsThemePicker = false
@@ -176,10 +185,14 @@ final class AppState {
   init(services: AppServices, workspace: Workspace?, activeApplet: BrowserTab? = nil) {
     self.services = services
     let preferences = services.preferences
+    Palette.writesEqualUpdates = Self.paletteWritesAlways
     palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark)
     layout = LayoutState(defaults: services.defaults, autoHideTopBar: preferences.enableAutoHideTopBar)
     focus = AppFocusState(layout: layout, scheduler: services.scheduler)
-    rightPanel = RightPanelState(defaults: services.defaults, scheduler: services.scheduler)
+    let rightPanel = RightPanelState(defaults: services.defaults, scheduler: services.scheduler)
+    // The open's width step right after the commit that carries its first step, not 10 ms later on a timer (`RightPanelOpen`).
+    rightPanel.openStepRunner = { action in RightPanelOpen.old ? nil : ScheduledWork.afterCommit(action) }
+    self.rightPanel = rightPanel
     toasts = ToastCenter(scheduler: services.scheduler)
     modals = ModalPresenter()
     sidebar = SidebarUIState()
@@ -247,6 +260,7 @@ final class AppState {
     isClosed = true
     siteSuggestionToaster?.stop()
     isActiveWindow = false
+    keptCheatSheet = nil
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
     focusTask?.cancel()
@@ -543,6 +557,39 @@ final class AppState {
   /// its lane.
   static let switchSyncSameTurn = ProcessInfo.processInfo.environment["DEW_SWITCH_SYNC_SAME_TURN"] == "1" || sidePaneDebounces
 
+  /// `DEW_TOASTS_IN_ROOT=1` (read once): the main window's toast stack is drawn in the root view as before, not in its
+  /// own layer (`ToastLayer`), and a download's toast takes every progress tick, not at most 4 a second (perf
+  /// comparison). Also on with `DEW_SWITCH_SYNC_SAME_TURN=1` or `DEW_SIDE_PAGE_DEBOUNCE=1`.
+  static let toastsInRoot = ProcessInfo.processInfo.environment["DEW_TOASTS_IN_ROOT"] == "1" || switchSyncSameTurn
+
+  /// `DEW_COMMAND_LAYER_IN_ROOT=1` (read once): the main window's command modals (⌘K, Lazy Search, the ⌘T card) and the
+  /// inactive window's dim are drawn in the root view as before, the modals in a hosting view a representable makes
+  /// (`CommandModalLayerHost`), not in the layer the window's controller puts beside the root (`CommandLayer`) (perf
+  /// comparison). Also on with `DEW_TOASTS_IN_ROOT=1` and the switches that turn it on: the toasts' layer must stay
+  /// above this one.
+  static let commandLayerInRoot = ProcessInfo.processInfo.environment["DEW_COMMAND_LAYER_IN_ROOT"] == "1" || toastsInRoot
+
+  /// `DEW_ROOT_ANIMATIONS_WHOLE=1` (read once): the shell's animations sit on the whole root view as before
+  /// (`ShellAnimations`): a key-window change animates the whole root on its 0.2 s curve, not only the dim layer, the
+  /// custom stoplights and the toast layer (perf comparison). Also on with `DEW_TOASTS_IN_ROOT=1` and the switches below
+  /// it.
+  static let rootAnimationsWhole = ProcessInfo.processInfo.environment["DEW_ROOT_ANIMATIONS_WHOLE"] == "1" || toastsInRoot
+
+  /// `DEW_DROP_FRAMES_ALWAYS=1` (read once): the workspace column's drop targets (its tiles, its "+", its visible part)
+  /// follow every layout and scroll as before, not only during a drag that can use them (`SidebarUIState.dropFramesLive`;
+  /// perf comparison). Also on with `DEW_ROOT_ANIMATIONS_WHOLE=1` and the switches below it.
+  static let dropFramesAlways = ProcessInfo.processInfo.environment["DEW_DROP_FRAMES_ALWAYS"] == "1" || rootAnimationsWhole
+
+  /// `DEW_PEEK_IN_ROOT=1` (read once): Peek, the pages' questions and pop-ups (`ModalLayer`) are drawn in the root view as
+  /// before, not in their own layer (`ModalLayer.install`; perf comparison). Also on with `DEW_DROP_FRAMES_ALWAYS=1` and
+  /// the switches below it, and with `DEW_COMMAND_LAYER_IN_ROOT=1`: the command layer must stay above this one.
+  static let peekInRoot = ProcessInfo.processInfo.environment["DEW_PEEK_IN_ROOT"] == "1" || dropFramesAlways || commandLayerInRoot
+
+  /// `DEW_PALETTE_WRITE_ALWAYS=1` (read once): every palette update writes its inputs and outputs as before, even when
+  /// they come out the same as the current ones (`Palette.writesEqualUpdates`; perf comparison). Also on with
+  /// `DEW_PEEK_IN_ROOT=1` and the switches below it.
+  static let paletteWritesAlways = ProcessInfo.processInfo.environment["DEW_PALETTE_WRITE_ALWAYS"] == "1" || peekInRoot
+
   /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
   /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
   @ObservationIgnored private var switchFinishPending = false
@@ -722,9 +769,12 @@ final class AppState {
 
   func updatePalette() {
     enginePreferences.applyColorScheme()
-    palette.setting = preferences.colorScheme
-    palette.customTheme = preferences.customTheme
-    palette.includeFaviconColor = paletteIncludesFaviconColor
+    // Only on a change: an observed write re-renders its readers even when the value is the same, and this runs at
+    // every page switch and colour change (`DEW_PALETTE_WRITE_ALWAYS=1`: every input written, as before).
+    let always = Self.paletteWritesAlways
+    if always || palette.setting != preferences.colorScheme { palette.setting = preferences.colorScheme }
+    if always || palette.customTheme != preferences.customTheme { palette.customTheme = preferences.customTheme }
+    if always || palette.includeFaviconColor != paletteIncludesFaviconColor { palette.includeFaviconColor = paletteIncludesFaviconColor }
     // Only on a change: every sidebar row reads it, and this runs at every page switch.
     if palette.glassFrame != frameIsGlass { palette.glassFrame = frameIsGlass }
     if palette.incognito != showsIncognito { palette.incognito = showsIncognito }
@@ -893,6 +943,11 @@ final class SidebarUIState {
   var isDragging: Bool { tabDrag != nil || workspaceDrag != nil || appletDrag != nil }
   /// Frames (window top-left coordinates) of non-list drop targets, registered by their views.
   @ObservationIgnored var dropFrames = SidebarDropFrames()
+  /// The workspace column's drop targets (tiles, "+", its visible part) follow layout and scroll: only during a drag,
+  /// and once as it starts. Outside one they keep the frames they had (registered as
+  /// they appear, removed as they go), so scrolling the column runs none of their closures. Every drag, not only the
+  /// ones that can drop on a tile.
+  var dropFramesLive: Bool { AppState.dropFramesAlways || isDragging }
   /// The page row under the pointer (`TabListController.reconcileHover` writes it; rows read their page's live state).
   @ObservationIgnored let hover = SidebarHoverTracker()
 }
@@ -933,6 +988,18 @@ struct SidebarDropFrames {
     guard !newWorkspaceButtonPinned, let viewport = workspaceListViewport else { return frame }
     let visible = frame.intersection(viewport)
     return visible.isNull || visible.isEmpty ? nil : visible
+  }
+
+  /// A tile picked up at `actualMinY` (window top-left) where the column scrolled since the frames were last written
+  /// (no drag on: `SidebarUIState.dropFramesLive`): the scrolling tiles and the column's "+" move by the same scroll, so
+  /// the drag's first event finds the tile under the pointer. Less than `slack` is left alone: the pointer gives the
+  /// tile's place to within a press's bounce. The column only scrolls up and down.
+  mutating func realignScrolling(pickedUp id: UUID, actualMinY: CGFloat, slack: CGFloat = 4) {
+    guard scrollingWorkspaceIDs.contains(id), let registered = workspaces[id] else { return }
+    let dy = actualMinY - registered.minY
+    guard abs(dy) > slack else { return }
+    for tile in scrollingWorkspaceIDs { workspaces[tile] = workspaces[tile]?.offsetBy(dx: 0, dy: dy) }
+    if !newWorkspaceButtonPinned, let plus = newWorkspaceButton { newWorkspaceButton = plus.offsetBy(dx: 0, dy: dy) }
   }
 
   /// Tiles under `point`, only where they are visible.

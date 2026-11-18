@@ -7,7 +7,7 @@ public enum DewURLs {
 extension Commands {
   static var workspaces: [CommandDefinition] {
     [
-      CommandDefinition(.createWorkspace, row: { _ in
+      CommandDefinition(.createWorkspace, fixedRow: {
         CommandRow(title: "Create workspace", subtitle: "group your pages by project", icon: .symbol("plus.rectangle.on.folder"),
                    category: .workspaces, keywords: "new workspace group", priority: .high)
       }) { inv in
@@ -18,7 +18,7 @@ extension Commands {
       // Q opens Quick, the one shared workspace for pages that don't have a home yet, with a New Page and the command
       // bar; picking Quick by hand runs it too. Esc stays in Quick on its last page, or closes an emptied Quick back
       // where the window was (`BrowserActions.discardNewPage`).
-      CommandDefinition(.goToQuick, row: { _ in
+      CommandDefinition(.goToQuick, fixedRow: {
         CommandRow(title: "Quick", subtitle: "pages that don't have a home yet", icon: .symbol("bolt.fill"),
                    category: .workspaces, keywords: "quick inbox scratchpad new page search", priority: .medium)
       }) { inv in
@@ -91,7 +91,7 @@ extension Commands {
       },
 
       // A workspace viewer: every workspace with its pages, in one sheet.
-      CommandDefinition(.showAllWorkspaces, row: { _ in
+      CommandDefinition(.showAllWorkspaces, fixedRow: {
         CommandRow(title: "Show all workspaces", subtitle: "every page, to jump to or move", icon: .custom(DewSymbol.clutterBox.rawValue),
                    category: .workspaces, keywords: "overview manage spaces viewer library move pages", priority: .medium)
       }) { inv in
@@ -99,13 +99,13 @@ extension Commands {
         inv.modals.toggle(.workspaceOverview) { $0 == .workspaceOverview }
       },
 
-      CommandDefinition(.viewArchivedWorkspacesToggle, row: { _ in
+      CommandDefinition(.viewArchivedWorkspacesToggle, fixedRow: {
         CommandRow(title: "Show archived workspaces", icon: .symbol("tray.full.fill"), category: .workspaces, keywords: "view deleted removed", priority: .medium)
       }) { inv in
         inv.modals.present(.archivedWorkspaces)
       },
 
-      CommandDefinition(.createPrivateWorkspace, row: { _ in
+      CommandDefinition(.createPrivateWorkspace, fixedRow: {
         CommandRow(title: "New incognito workspace", subtitle: "no history saved, separated cookies", icon: .custom(DewSymbol.incognito.rawValue),
                    category: .workspaces, keywords: "private", priority: .medium)
       }) { inv in
@@ -127,7 +127,7 @@ extension Commands {
 
       // Set Up with Dew: the whole browser laid out (workspaces, folders, applets, links from other apps), checked on a
       // preview and applied once.
-      CommandDefinition(.setUpWithDew, row: { _ in
+      CommandDefinition(.setUpWithDew, fixedRow: {
         CommandRow(title: "Set Up with Dew…", subtitle: "organise your workspaces, folders and applets", icon: .symbol("sparkles.rectangle.stack"),
                    category: .workspaces, keywords: "setup set up organise organize arrange layout workspaces folders applets dewAgent tidy sort import",
                    priority: .medium)

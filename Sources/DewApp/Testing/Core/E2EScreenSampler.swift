@@ -10,10 +10,20 @@ final class E2EScreenSampler: @unchecked Sendable {
     let r: Double, g: Double, b: Double
     /// The capture itself (`keepsImages`).
     var image: CGImage?
+    /// The capture drawn down to `grid` × `grid` cells, RGB per cell (`grid` > 0): a change in one part of the region.
+    var cells: [UInt8] = []
     /// The capture drawn down to `thumbnailWidth` pixels wide, RGBA (`thumbnails`): compared pixel by pixel
     /// (`changedFraction`), for every capture, at a fraction of a whole image's memory.
     var thumb: [UInt8]?
     func distance(to other: Sample) -> Double { max(abs(r - other.r), abs(g - other.g), abs(b - other.b)) }
+    /// The largest change of one cell's channel from `other` (0–255; 0 without cells).
+    /// `skipping`: cells left out (index row × grid + column, row 0 at the top), e.g. a part with its own motion.
+    func cellDistance(to other: Sample, skipping: Set<Int> = []) -> Int {
+      guard cells.count == other.cells.count else { return 0 }
+      var worst = 0
+      for i in cells.indices where !skipping.contains(i / 3) { worst = max(worst, abs(Int(cells[i]) - Int(other.cells[i]))) }
+      return worst
+    }
     var description: String { String(format: "rgb(%.0f, %.0f, %.0f)", r, g, b) }
   }
 
@@ -28,9 +38,10 @@ final class E2EScreenSampler: @unchecked Sendable {
   private var stopped = false
   private let finished = DispatchSemaphore(value: 0)
 
-  /// Samples `rect` (window coordinates) of `window`; `keepsImages` keeps each capture (a frame strip); `thumbnails`
-  /// keeps a small copy of every capture, changed or not (`changedFraction`).
-  @MainActor init?(window: NSWindow, rect: NSRect, keepsImages: Bool = false, thumbnails: Bool = false) {
+  /// Samples `rect` (window coordinates) of `window`; `keepsImages` keeps each capture (a frame strip); `grid` > 0 also
+  /// keeps each capture's `grid` × `grid` cells (`Sample.cells`); `thumbnails` keeps a small copy of every capture,
+  /// changed or not (`changedFraction`).
+  @MainActor init?(window: NSWindow, rect: NSRect, keepsImages: Bool = false, grid: Int = 0, thumbnails: Bool = false) {
     guard Self.createImage != nil, window.windowNumber > 0, let primary = NSScreen.screens.first else { return nil }
     // Global display coordinates: top-left origin of the primary display.
     let onScreen = window.convertToScreen(rect)
@@ -43,6 +54,7 @@ final class E2EScreenSampler: @unchecked Sendable {
         let image = Self.createImage?(region, 1 << 3, windowID, 1 << 0 | 1 << 4)?.takeRetainedValue()
         let time = ProcessInfo.processInfo.systemUptime
         if let image, var sample = Self.mean(of: image, at: time) {
+          if grid > 0 { sample.cells = Self.cells(of: image, side: grid) }
           // Images only of frames that changed (memory: a whole window per capture).
           if keepsImages, lastKept.map({ sample.distance(to: $0) >= 0.5 }) ?? true {
             sample.image = image
@@ -113,6 +125,32 @@ final class E2EScreenSampler: @unchecked Sendable {
     let crop = CGRect(x: (part.minX - rect.minX) * sx, y: (rect.maxY - part.maxY) * sy, width: part.width * sx, height: part.height * sy)
     guard let cropped = image.cropping(to: crop.integral) else { return nil }
     return mean(of: cropped, at: time)
+  }
+
+  /// The cells (as `Sample.cellDistance(to:skipping:)` numbers them) of a `grid` × `grid` capture of `rect` that `part`
+  /// touches; both in window coordinates.
+  static func cells(touching part: NSRect, of rect: NSRect, grid: Int) -> Set<Int> {
+    let hit = part.intersection(rect)
+    guard grid > 0, !hit.isNull, hit.width > 0, hit.height > 0 else { return [] }
+    let w = rect.width / CGFloat(grid), h = rect.height / CGFloat(grid)
+    let clampCell = { (v: CGFloat) in min(grid - 1, max(0, Int(v))) }
+    let columns = clampCell((hit.minX - rect.minX) / w)...clampCell((hit.maxX - rect.minX).nextDown / w)
+    let rows = clampCell((rect.maxY - hit.maxY) / h)...clampCell((rect.maxY - hit.minY).nextDown / h)
+    return Set(rows.flatMap { row in columns.map { row * grid + $0 } })
+  }
+
+  /// The image drawn down to `side` × `side`, RGB per cell (row 0 at the top: a bitmap context's first row).
+  private static func cells(of image: CGImage, side: Int) -> [UInt8] {
+    var buffer = [UInt8](repeating: 0, count: side * side * 4)
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: &buffer, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }
+    context.interpolationQuality = .medium
+    context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+    var rgb = [UInt8]()
+    rgb.reserveCapacity(side * side * 3)
+    for i in stride(from: 0, to: buffer.count, by: 4) { rgb += [buffer[i], buffer[i + 1], buffer[i + 2]] }
+    return rgb
   }
 
   /// The image's mean colour, drawn down to 8 × 8.

@@ -1,10 +1,13 @@
 .PHONY: all app deps bootstrap gen build run try test test-changed e2e perf clean
 CONFIG ?= Debug
 # `GLASS=max`: the "max glass" twin (our own glass in place of Liquid Glass; MaxGlass.swift), built beside today's app
-# in build/DerivedData-maxglass. Same commit, same engine; scripts/dev-app.sh --max-glass opens it.
+# in build/DerivedData-maxglass. Same commit, same engine; scripts/dev-app.sh --max-glass opens it. It is the lab:
+# `DEW_MAX_GLASS` and `DEW_MAX_GLASS_LAB` (the switches, keys, toasts, strict and proof).
+# `GLASS=own`: the product build of our glass, `DEW_MAX_GLASS` alone (our glass, desktop picture, colour c3, fixed; no
+# lab), in build/DerivedData-ownglass; scripts/dev-app.sh --own-glass opens it.
 GLASS ?=
-DERIVED := build/DerivedData$(if $(filter max,$(GLASS)),-maxglass)
-GLASS_FLAGS := $(if $(filter max,$(GLASS)),DEW_GLASS_CONDITION=DEW_MAX_GLASS)
+DERIVED := build/DerivedData$(if $(filter max,$(GLASS)),-maxglass)$(if $(filter own,$(GLASS)),-ownglass)
+GLASS_FLAGS := $(if $(filter max,$(GLASS)),DEW_GLASS_CONDITION='DEW_MAX_GLASS DEW_MAX_GLASS_LAB')$(if $(filter own,$(GLASS)),DEW_GLASS_CONDITION=DEW_MAX_GLASS)
 # Extra xcodebuild options for build and test, for example a cap on parallel compile jobs on a shared Mac:
 # `make build XCODEBUILD_FLAGS='-jobs 3'`. Empty by default.
 XCODEBUILD_FLAGS ?=
@@ -41,7 +44,7 @@ run: build
 
 # This checkout's own instance: its profile in /tmp, a mock backend, signed in to a demo account (scripts/dev-app.sh).
 try: build
-	scripts/dev-app.sh $(if $(filter Release,$(CONFIG)),--release) $(if $(filter max,$(GLASS)),--max-glass)
+	scripts/dev-app.sh $(if $(filter Release,$(CONFIG)),--release) $(if $(filter max,$(GLASS)),--max-glass)$(if $(filter own,$(GLASS)),--own-glass)
 
 # `make test` runs every unit test. With UNIT_BASE=<commit> it runs only the classes the change since that commit can
 # break (scripts/unit-tests-for-change.py; README.md, "Unit tests for a change"): the selective run for the loops
