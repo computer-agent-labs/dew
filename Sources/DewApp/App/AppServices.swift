@@ -245,7 +245,7 @@ final class AppServices {
         try? await Task.sleep(for: .seconds(1))
         self?.actions.effects?.present(toast: ActionToast(
           title: count == 1 ? "Your quick workspace is a workspace now" : "Your \(count) quick workspaces are workspaces now",
-          subtitle: "Q opens Quick: one place for pages that don't have a home yet.", icon: "bolt.fill"))
+          subtitle: ShortcutSentences.quickIntroduced(keys: self?.windows.active?.glyphs(.goToQuick)), icon: "bolt.fill"))
       }
     }
     LockedSection.isEnabled = preferences.lockedSectionEnabled

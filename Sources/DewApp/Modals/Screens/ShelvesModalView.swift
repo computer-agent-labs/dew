@@ -37,7 +37,7 @@ struct ShelvesModalView: View {
       .font(.title.weight(.bold))
       .padding(.horizontal, 35)
 
-      Text(empty ? "Press \(saveKeys) on a page to keep it here." : "Pages you kept, on shelves.")
+      Text(empty ? ShortcutSentences.shelvesEmpty(keys: saveKeys) : "Pages you kept, on shelves.")
         .foregroundColor(.secondary)
         .padding(.bottom, 10)
 
@@ -76,13 +76,8 @@ struct ShelvesModalView: View {
     .accessibilityIdentifier("shelves.modal")
   }
 
-  /// Save page's keys as shown ("⌘S"), or its name when it has none.
-  private var saveKeys: String {
-    env.shortcuts.commandKeyShortcut(for: .savePage).map { shortcut in
-      let keycap = env.shortcuts.keycap(shortcut)
-      return keycap.modifiers.glyphs + (keycap.displayKey ?? keycap.key.string).uppercased()
-    } ?? "Save page"
-  }
+  /// Save page's keys as shown ("⌘S"); nil when it has none, and the lines don't name a key.
+  private var saveKeys: String? { env.shortcuts.saveGlyphs }
 
   /// Open: the shelf's pages as a folder in this workspace (`BrowserActions.openShelf`), its first page shown. Past
   /// `shelfOpenConfirmLimit` pages it asks first, and Cancel comes back here.
@@ -120,7 +115,7 @@ private struct ShelfCardView: View {
   let env: CommandEnvironment
   let shelfID: String
   let now: Date
-  let saveKeys: String
+  let saveKeys: String?
   @State private var hoveringCard = false
   @State private var hoveringOpen = false
   @State private var hoveredRow: String?
@@ -252,7 +247,7 @@ private struct ShelfCardView: View {
   private var emptyState: some View {
     VStack(spacing: 6) {
       Image(systemName: isUnsorted ? "tray" : "books.vertical").font(.system(size: 22)).foregroundColor(.secondary.opacity(0.5))
-      Text(isUnsorted ? "Press \(saveKeys) on a page to keep it here." : "No pages yet. Press \(saveKeys) twice on a page to put it here.")
+      Text(isUnsorted ? ShortcutSentences.shelvesEmpty(keys: saveKeys) : ShortcutSentences.shelfEmpty(keys: saveKeys))
         .font(.callout)
         .foregroundColor(.secondary)
         .multilineTextAlignment(.center)

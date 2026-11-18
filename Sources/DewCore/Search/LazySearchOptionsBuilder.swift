@@ -898,7 +898,7 @@ struct LazySearchOptionsBuilder {
     if sections.isEmpty {
       sections.append(section("", [LazySearchOption(
         id: "Bookmarks|none", action: terms.isEmpty ? .command(.showShelves) : .search(query: text), title: terms.isEmpty ? "Nothing saved here yet" : text,
-        subtitle: terms.isEmpty ? "– press ⌘S on a page to keep it" : "– on \(snapshot.searchEngine.name)",
+        subtitle: terms.isEmpty ? ShortcutSentences.bookmarksEmpty(keys: model.env.shortcuts.saveGlyphs) : "– on \(snapshot.searchEngine.name)",
         icon: .symbol(terms.isEmpty ? "star" : "magnifyingglass"))]))
     }
     return sections

@@ -567,6 +567,27 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       }
     }
     trackActiveTab()
+    trackQuickKeys()
+  }
+
+  /// Empty Quick's line names Go to Quick's keys (`EmptyAreaCopy`): a rebind, the mapping or the keyboard layout changing
+  /// them changes no row, so its row takes the new text's height here (2 lines with Q can be 3 with ⌥⌘K in a narrow
+  /// sidebar). Its cell reads the keys in its body and redraws by itself.
+  private func trackQuickKeys() {
+    guard workspace?.isQuick == true else { return }
+    let gen = generation
+    _ = withObservationTracking { app.glyphs(.goToQuick) } onChange: { [weak self] in
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let self, self.generation == gen, let table = self.table else { return }
+          self.trackQuickKeys()
+          guard let i = (0..<self.numberOfRows(in: table)).first(where: {
+            if case .emptyDropArea(.main)? = self.row($0, in: table)?.kind { return true } else { return false }
+          }) else { return }
+          Self.withoutAnimation { table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: i)) }
+        }
+      }
+    }
   }
 
   /// A switch's rows wait for the list's layout pass (`setWorkspace`).
@@ -1288,7 +1309,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .divider: return FolderMetrics.dividerRowHeight
     case .emptyDropArea(let section):
       let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width,
-                                                  quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true)
+                                                  quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true,
+                                                  quickKeys: app.glyphs(.goToQuick))
       return section == .side ? max(natural, sideDropAreaHeight ?? 0) : natural
     }
   }
@@ -2448,16 +2470,16 @@ struct EmptyAreaCell: View {
   @Environment(AppState.self) private var app
   var body: some View {
     EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section),
-                          quick: app.sidebar.tabDrag == nil && app.currentWorkspace?.isQuick == true && app.currentWorkspace?.tabs.isEmpty == true)
+                          quick: app.sidebar.tabDrag == nil && app.currentWorkspace?.isQuick == true && app.currentWorkspace?.tabs.isEmpty == true,
+                          quickKeys: app.glyphs(.goToQuick))
   }
 }
 
 enum EmptyAreaCopy {
-  /// Empty Quick's line.
-  static let quick = "Pages that don't have a home yet. Press Q, or drop one here."
-
-  static func text(for section: TabListSection, quick: Bool = false) -> String {
-    if quick && section == .main { return Self.quick }
+  /// `quick`: empty Quick's line (`ShortcutSentences.quickEmpty`), with Go to Quick's keys when it has some
+  /// (`quickKeys`, `AppState.glyphs(.goToQuick)`).
+  static func text(for section: TabListSection, quick: Bool = false, quickKeys: String? = nil) -> String {
+    if quick && section == .main { return ShortcutSentences.quickEmpty(keys: quickKeys) }
     switch section {
     case .main: return "Drop a page here to show it in the main area"
     case .side: return "Drop a page here to open it as a side page"
