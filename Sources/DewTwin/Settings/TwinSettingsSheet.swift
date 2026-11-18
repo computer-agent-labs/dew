@@ -261,6 +261,15 @@ final class TwinSettingsSheetLayer: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// Only the dim and the sheet take clicks, never the layer itself. A closing layer (its dim and sheet gone, the blur
+  /// easing off for 0.18 s) let a click on Settings through to nothing: today's sheet layer leaves the view tree at once,
+  /// so Settings takes the next click (ui/settings "Keep locked pages on top…": the switch clicked right after Esc
+  /// cancelled the question asked nothing).
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
+  }
+
   /// The blurred still fades in (`.animationWrapper(.easeOut(duration: 0.18), value: sheet?.id)`) or out.
   func fadeStill(in shown: Bool, completion: (() -> Void)? = nil) {
     TwinLayerMotion.set(frost, "opacity", to: shown ? 1 : 0, animation: AnimationPolicy.app(.easeOut(duration: 0.18)))
