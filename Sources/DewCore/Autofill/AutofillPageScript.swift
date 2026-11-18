@@ -17,9 +17,9 @@ import Foundation
 /// | `submit` | a form with an address or a card was submitted (submit, or a click on its button) | `kind`, `address` or `card` (number, name, expiry: never the security code) |
 /// | `offset` | (top frame) position of a sub-frame's field in the page | `x`, `y` |
 ///
-/// What each field is comes from the shared detector (`FieldDetector`, Chromium's public autofill patterns;
-/// 2026-11-09), prepended to this script: this script has no field rules of its own. It is the one place that turns the
-/// detector's answer into an address form (`analyze`): two or more kinds of address / contact field in the focused
+/// What each field is comes from the shared detector (`FieldDetector`, Chromium's public autofill patterns), this
+/// script's prelude (run before it): this script has no field rules of its own. It is the one place
+/// that turns the detector's answer into an address form (`analyze`): two or more kinds of address / contact field in the focused
 /// field's form, and no login field (a sign-up form is the password manager's). Fills go to the focused field's section
 /// only (shipping or billing), and set only empty fields (and the focused one). A card form is one with a card-number
 /// field, or, in a sub-frame, any card field (the app still refuses fills into frames of another site); a card fill writes the expiry in the detector's `format` and never touches the security code (it gets the
@@ -29,7 +29,7 @@ public enum AutofillPageScript {
   public static let scriptName = "dew-autofill"
 
   public static var userScript: UserScript {
-    UserScript(name: scriptName, source: source, injectionTime: .documentStart, allFrames: true)
+    UserScript(name: scriptName, source: script, injectionTime: .documentStart, allFrames: true, prelude: FieldDetector.prelude)
   }
 
   /// JS the engine runs in the frames of `payload.targetOrigin` (only those) for the frame with `token`.
@@ -68,8 +68,9 @@ public enum AutofillPageScript {
     }
   }
 
-  /// The shared detector, then this script.
-  public static let source = FieldDetector.source + ";\n" + script
+  /// The shared detector, then this script, as one script (`userScript` carries the detector as its prelude instead,
+  /// which a frame running the login script too evaluates once for both).
+  public static let source = userScript.fullSource
 
   // swiftlint:disable line_length
   static let script = #"""

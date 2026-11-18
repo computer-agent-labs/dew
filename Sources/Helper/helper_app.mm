@@ -17,8 +17,10 @@
 
 #include <cstdlib>
 
+#include <algorithm>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -48,8 +50,10 @@ constexpr char kMsgMediaControl[] = "dew.mediactl";
 // it never gets. Each of these leaves out one of them:
 // DEW_ENGINE_NO_COLOR_OBSERVER=1, DEW_ENGINE_NO_EDIT_OBSERVER=1, DEW_ENGINE_NO_MEDIA_OBSERVER=1,
 // DEW_ENGINE_NO_FOCUS_REPORTS=1, and DEW_ENGINE_SKIP_SCRIPTS=name[,name] the user scripts named (dew-passwords,
-// dew-autofill, dew-notification-filter…). With DEW_ENGINE_NO_FOCUS_REPORTS keys typed into a page don't reach it: the
-// app takes them for its own shortcuts, not knowing a field is being edited (for runs that send no real keys only).
+// dew-autofill, dew-notification-filter…; a shared prelude such as dew-fields, the field detector, runs only with a
+// script that needs it, so skipping dew-passwords and dew-autofill leaves it out too). With DEW_ENGINE_NO_FOCUS_REPORTS
+// keys typed into a page don't reach it: the app takes them for its own shortcuts, not knowing a field is being edited
+// (for runs that send no real keys only).
 const bool kNoPageScripts = getenv("DEW_ENGINE_NO_PAGE_SCRIPTS") != nullptr;
 const bool kNoColorObserver = kNoPageScripts || getenv("DEW_ENGINE_NO_COLOR_OBSERVER") != nullptr;
 const bool kNoEditObserver = kNoPageScripts || getenv("DEW_ENGINE_NO_EDIT_OBSERVER") != nullptr;
@@ -67,6 +71,10 @@ struct UserScript {
   bool start = false;
   bool all_frames = false;
   std::vector<std::string> matches;
+  // A prelude shared by name with other scripts (`UserScript.Prelude` in DewCore): evaluated once per context, on its
+  // own, before the first document-start script naming it (see OnContextCreated). `source` is the script without it.
+  std::string prelude;
+  std::shared_ptr<const std::string> prelude_source;
 };
 
 struct BrowserData {
@@ -90,6 +98,8 @@ std::vector<UserScript> ParseScripts(CefRefPtr<CefListValue> list) {
   if (!list) {
     return out;
   }
+  // A prelude's source comes once, with the first script naming it.
+  std::map<std::string, std::shared_ptr<const std::string>> preludes;
   for (size_t i = 0; i < list->GetSize(); ++i) {
     CefRefPtr<CefDictionaryValue> d = list->GetDictionary(i);
     if (!d) {
@@ -105,7 +115,21 @@ std::vector<UserScript> ParseScripts(CefRefPtr<CefListValue> list) {
         s.matches.push_back(m->GetString(j));
       }
     }
+    if (d->HasKey("prelude")) {
+      s.prelude = d->GetString("prelude");
+      if (d->HasKey("preludeSource") && !s.prelude.empty() && !preludes.count(s.prelude)) {
+        preludes[s.prelude] = std::make_shared<const std::string>(d->GetString("preludeSource").ToString());
+      }
+    }
     out.push_back(std::move(s));
+  }
+  for (auto& s : out) {
+    auto p = preludes.find(s.prelude);
+    if (p != preludes.end()) {
+      s.prelude_source = p->second;
+    } else {
+      s.prelude.clear();
+    }
   }
   return out;
 }
@@ -1653,13 +1677,35 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
       RunWithFunction(context, kPopupShim, target);
     }
+    // The shared preludes evaluated in this context so far. One is evaluated on its own, right before the first
+    // document-start script here that names it (applies to the frame, isn't skipped): parsed once for all of them (the
+    // field detector under dew-passwords and dew-autofill, ~60 KB), and a script's own error, a syntax error included,
+    // never stops it or the next script. Statements run in the same order as with a copy at the head of each script
+    // (the later copies returned at the detector's guard).
+    std::vector<std::string> preludes_run;
+    const auto prelude_ran = [&preludes_run](const std::string& name) {
+      return std::find(preludes_run.begin(), preludes_run.end(), name) != preludes_run.end();
+    };
     for (const auto& s : it->second.scripts) {
       if (SkipScript(s.name) || !ScriptApplies(s, url, is_main)) {
         continue;
       }
-      std::string code = s.start ? s.source
-                                 : "(function(){const run=function(){\n" + s.source +
-                                       "\n};if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',run,{once:true});}else{run();}})();";
+      const bool needs_prelude = s.prelude_source && !prelude_ran(s.prelude);
+      std::string code;
+      if (s.start) {
+        if (needs_prelude) {
+          preludes_run.push_back(s.prelude);
+          CefRefPtr<CefV8Value> ret;
+          CefRefPtr<CefV8Exception> exc;
+          context->Eval(*s.prelude_source, "dew-user-script://" + s.prelude, 1, ret, exc);
+        }
+        code = s.source;
+      } else {
+        // A document-end script brings its prelude into its own DOMContentLoaded run, unless one ran here already.
+        const std::string body = needs_prelude ? *s.prelude_source + ";\n" + s.source : s.source;
+        code = "(function(){const run=function(){\n" + body +
+               "\n};if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',run,{once:true});}else{run();}})();";
+      }
       CefRefPtr<CefV8Value> ret;
       CefRefPtr<CefV8Exception> exc;
       context->Eval(code, "dew-user-script://" + s.name, 1, ret, exc);

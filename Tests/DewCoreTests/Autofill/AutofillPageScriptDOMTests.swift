@@ -33,7 +33,14 @@ final class AutofillPageScriptDOMTests: XCTestCase {
   private var waiter: LoadWaiter!
   private let origin = "https://shop.example.com"
 
-  private func load(_ body: String) async throws {
+  /// Which scripts a frame gets, injected as the CEF engine evaluates them (`PageScriptInjection`: the shared detector
+  /// once, then each script), or `autofillAsOneScript`: `AutofillPageScript.source`, the detector and this script as one
+  /// string, as an engine that doesn't share preludes runs it.
+  enum Scripts { case autofill, passwordsThenAutofill, autofillThenPasswords, autofillAsOneScript }
+
+  /// `broken`: these scripts' own sources are replaced by a syntax error (`PageScriptInjection`). Each evaluation also
+  /// notes its name in `window.__evaluated` first.
+  private func load(_ body: String, scripts: Scripts = .autofill, broken: Set<String> = []) async throws {
     let configuration = WKWebViewConfiguration()
     recorder = Recorder()
     configuration.userContentController.add(recorder, name: "dew")
@@ -47,7 +54,20 @@ final class AutofillPageScriptDOMTests: XCTestCase {
       window.dew = { postMessage: function (n, b) { window.webkit.messageHandlers.dew.postMessage({ name: n, body: b }); } };
       """
     configuration.userContentController.addUserScript(WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-    configuration.userContentController.addUserScript(WKUserScript(source: AutofillPageScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    let passwords = PasswordsPageScript.userScript, autofill = AutofillPageScript.userScript
+    let userScripts: [UserScript] = switch scripts {
+    case .autofill, .autofillAsOneScript: [autofill]
+    case .passwordsThenAutofill: [passwords, autofill]
+    case .autofillThenPasswords: [autofill, passwords]
+    }
+    let sources: [String] = scripts == .autofillAsOneScript
+      ? ["(window.__evaluated = window.__evaluated || []).push('one script');\n" + AutofillPageScript.source]
+      : PageScriptInjection.evaluations(userScripts, broken: broken).map {
+        "(window.__evaluated = window.__evaluated || []).push('\($0.name)');\n" + $0.source
+      }
+    for source in sources {
+      configuration.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
     webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 900), configuration: configuration)
     waiter = LoadWaiter()
     webView.navigationDelegate = waiter
@@ -533,5 +553,53 @@ final class AutofillPageScriptDOMTests: XCTestCase {
       }, 150); 0
       """)
     try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+  }
+
+  // MARK: The shared detector
+
+  private func evaluated() async throws -> [String] { try await js("window.__evaluated || []") as? [String] ?? [] }
+
+  /// This script alone and with the login script in either order: one detector evaluation per frame, before the first
+  /// script, and the address form and the card form work each time.
+  func testTheDetectorIsEvaluatedOnceAloneAndWithTheLoginScriptInEitherOrder() async throws {
+    for (order, names) in [(Scripts.autofill, ["dew-fields", "dew-autofill"]),
+                           (.passwordsThenAutofill, ["dew-fields", "dew-passwords", "dew-autofill"]),
+                           (.autofillThenPasswords, ["dew-fields", "dew-autofill", "dew-passwords"])] {
+      try await load(Self.declaredForm + Self.cardForm, scripts: order)
+      let ran = try await evaluated()
+      XCTAssertEqual(ran, names, "\(order)")
+      let focus = try await focusField("name")
+      XCTAssertEqual(focus["kind"] as? String, "address", "\(order)")
+      let card = try await focusField("num")
+      XCTAssertEqual(card["kind"] as? String, "card", "\(order)")
+      let hooks = try await js("[typeof window.__dewPasswords, typeof window.__dewAutofill].join(' ')") as? String
+      XCTAssertEqual(hooks, order == .autofill ? "undefined object" : "object object", "\(order)")
+    }
+  }
+
+  /// The detector and this script as one string (`AutofillPageScript.source`) still work.
+  func testTheAddressScriptAsOneScriptStillWorks() async throws {
+    try await load(Self.declaredForm, scripts: .autofillAsOneScript)
+    let focus = try await focusField("name")
+    XCTAssertEqual(focus["kind"] as? String, "address")
+    let ran = try await evaluated()
+    XCTAssertEqual(ran, ["one script"])
+  }
+
+  /// A login script that can't even start (a syntax error), before or after this one, takes neither the detector nor
+  /// this script with it.
+  func testABrokenLoginScriptDoesNotStopTheAddressScript() async throws {
+    for order in [Scripts.passwordsThenAutofill, .autofillThenPasswords] {
+      try await load(Self.declaredForm, scripts: order, broken: [PasswordsPageScript.scriptName])
+      let ran = try await evaluated()
+      XCTAssertEqual(ran, ["dew-fields", "dew-autofill"], "the broken script ran nothing (\(order))")
+      let focus = try await focusField("name")
+      XCTAssertEqual(focus["kind"] as? String, "address", "\(order)")
+      let token = try XCTUnwrap(focus["token"] as? String)
+      try await dispatch(.fill(origin: origin, pageOrigin: origin, token: token, kind: .address,
+                               values: AutofillValues.values(for: SavedAddress(fullName: "Jane Appleseed", street: "5 Elm St", postcode: "10001"))))
+      let name = try await value("name")
+      XCTAssertEqual(name, "Jane Appleseed", "\(order)")
+    }
   }
 }
