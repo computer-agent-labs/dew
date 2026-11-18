@@ -263,10 +263,9 @@ extension UISuites {
     // Mission Control's blur over the pages (`MissionControlBlurLayer`): a glass surface of its own, over
     // the page card. It must be ours (no Apple's glass filter, no system material), and it must blur: a busy page under
     // it loses most of its fine contrast, so it never lies clear over the content. Over our flat colour it's the grey.
-    // Increase Contrast on A's glass: what shows through the frame's glass is mostly veiled (Dew's fill over the
-    // veil leaves about 10 % of the desktop picture in light, 4.5 % in dark, against 35 % / 15 % without it), never
-    // Apple's glass. Runs only with Increase Contrast on: the real setting on a test Mac, or the lab's
-    // `DEW_GLASS_TEST=increasecontrast`.
+    // Increase Contrast on our glass: the frame's glass is Dew's fill over the veil (the flat grey at 70 %) over the
+    // desktop picture, measured against that model and against the plain one (no veil), and never Apple's glass.
+    // Runs only with Increase Contrast on: the real setting, or the lab's `DEW_GLASS_TEST=increasecontrast`.
     s.test("liquid glass: with Increase Contrast our glass is veiled and edged, never Apple's",
            requires: [.shellDriver, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
@@ -278,7 +277,7 @@ extension UISuites {
       let previousScheme = app.preferences.colorScheme
       defer { app.forcesSolidFrame = false; app.colorScheme = previousScheme }
       ctx.log("arm: \(MaxGlass.arm); Increase Contrast \(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? "on (the Mac's setting)" : "on (lab switch)")")
-      for (scheme, limit) in [(ColorSchemeSetting.light, 0.2), (.dark, 0.1)] {
+      for scheme in [ColorSchemeSetting.light, .dark] {
         app.forcesSolidFrame = false
         app.colorScheme = scheme
         await ctx.sleep(0.8)
@@ -313,13 +312,29 @@ extension UISuites {
           try ctx.unwrap(E2ERegion(image, rect.offsetBy(dx: -origin.x - frame.minX, dy: -origin.y - frame.minY),
                                    windowHeight: frame.height, scale: scale), "\(name): \(label) of the picture").meanRGB
         }
-        var gp = 0.0, pp = 0.0, n = 0.0
-        for i in strips.indices { for c in 0..<3 { let dg = glass[i][c] - solid[i][c], dp = picture[i][c] - solid[i][c]; gp += dg * dp; pp += dp * dp; n += 1 } }
-        let contrast = (pp / max(n, 1)).squareRoot()
-        guard contrast >= 12 else { ctx.log("\(name): the picture is the frame's colour under the strips: not compared"); continue }
-        let k = gp / pp
-        ctx.log(String(format: "%@: the desktop picture's share through the frame's glass k %.3f (limit %.2f; about 0.35 / 0.15 without the veil)", name, k, limit))
-        ctx.expect(k < limit, "\(name): the frame's glass is veiled (little of the desktop picture shows through)", String(format: "k %.3f", k))
+        // Two models of each strip: Dew's fill over the veil over the picture (Increase Contrast), and Dew's fill over the
+        // picture alone (no veil). The glass must match the veiled one, and clearly better than the plain one.
+        let dark = w.effectiveAppearance.isDark
+        let fill = app.palette.frameGlassFillOpacity(dark: dark)
+        let veilColour = MaxGlass.contrastVeil(dark: dark)
+        let veil = NSColor(cgColor: veilColour.copy(alpha: 1) ?? veilColour)?.usingColorSpace(.sRGB)
+        let veilRGB = [veil?.redComponent, veil?.greenComponent, veil?.blueComponent].map { Double($0 ?? 0) * 255 }
+        let alpha = Double(veilColour.alpha)
+        var errVeiled = 0.0, errPlain = 0.0, spread = 0.0, n = 0.0
+        for i in strips.indices {
+          for c in 0..<3 {
+            let under = alpha * veilRGB[c] + (1 - alpha) * picture[i][c]
+            let veiled = fill * solid[i][c] + (1 - fill) * under
+            let plain = fill * solid[i][c] + (1 - fill) * picture[i][c]
+            errVeiled += abs(glass[i][c] - veiled); errPlain += abs(glass[i][c] - plain); spread += abs(veiled - plain); n += 1
+          }
+        }
+        errVeiled /= n; errPlain /= n; spread /= n
+        ctx.log(String(format: "%@: fill %.2f, veil %.0f/%.0f/%.0f at %.2f; glass off the veiled model by %.1f levels, off the plain one by %.1f (the two models %.1f apart)",
+                       name, fill, veilRGB[0], veilRGB[1], veilRGB[2], alpha, errVeiled, errPlain, spread))
+        guard spread >= 3 else { ctx.log("\(name): the picture is about the veil's colour here: the two looks can't be told apart"); continue }
+        ctx.expect(errVeiled < errPlain * 0.5 && errVeiled <= 6, "\(name): the frame's glass is veiled (Dew's fill over the veil over the picture)",
+                   String(format: "off the veiled model %.1f, the plain %.1f", errVeiled, errPlain))
       }
     }
 

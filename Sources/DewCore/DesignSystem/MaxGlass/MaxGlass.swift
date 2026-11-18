@@ -214,6 +214,11 @@ public enum MaxGlass {
     NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency || tests.contains("reducetransparency")
   }
 
+  /// Increase Contrast's veil over our glass (`MaxGlassRecipe.contrast`): the flat grey at the veil's share.
+  public static func contrastVeil(dark: Bool) -> CGColor {
+    MaxGlassRecipe.reducedFill(dark: dark).copy(alpha: MaxGlassRecipe.contrastVeilAlpha) ?? MaxGlassRecipe.reducedFill(dark: dark)
+  }
+
   /// Increase Contrast (Accessibility › Display), as our glass reads it; the lab's `increasecontrast` test switch turns
   /// it on for this run alone.
   public static var increasesContrast: Bool {
