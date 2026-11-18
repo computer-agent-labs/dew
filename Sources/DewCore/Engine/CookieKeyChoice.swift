@@ -88,8 +88,12 @@ public enum CookieKeyChoice {
     }
   }
 
-  /// The cookie databases of every profile in `engineRoot`: each folder's `Cookies` and `Network/Cookies` (Chromium
-  /// moved them there), as paths relative to the root, sorted; and what couldn't be looked into (the root, a profile
+  /// Chromium's encrypted cookie stores: a profile's `Cookies` (or `Network/Cookies`) and `Extension Cookies`, and the
+  /// root's `Safe Browsing Network/Safe Browsing Cookies`.
+  public static let storeNames = ["Cookies", "Extension Cookies", "Safe Browsing Cookies"]
+
+  /// The cookie databases of every profile in `engineRoot` (`storeNames` in each folder and its `Network` folder,
+  /// where Chromium moved them), as paths relative to the root, sorted; and what couldn't be looked into (the root, a profile
   /// folder or its `Network` folder that is there but can't be listed: a database in it would be hidden). A missing root
   /// has none.
   public static func cookieDatabases(in engineRoot: URL) -> (found: [String], unreadable: [String]) {
@@ -112,7 +116,7 @@ public enum CookieKeyChoice {
           if sub.isEmpty || fm.fileExists(atPath: directory.path) { unreadable.append("\(folder)/\(sub) (can't list it)") }
           continue
         }
-        if names.contains("Cookies") { found.append("\(folder)/\(sub)Cookies") }
+        for name in storeNames where names.contains(name) { found.append("\(folder)/\(sub)\(name)") }
       }
     }
     return (found, unreadable)
@@ -132,8 +136,10 @@ public enum CookieKeyChoice {
         configuration.label = "DewCookieKeyScan"
         let queue = try DatabaseQueue(path: path, configuration: configuration)
         defer { try? queue.close() }
-        let hasV11 = try queue.read { db in
-          try Bool.fetchOne(db, sql: """
+        let hasV11 = try queue.read { db -> Bool? in
+          // A database with no cookies table (a store Chromium created but never set up) holds no v11.
+          guard try db.tableExists("cookies") else { return false }
+          return try Bool.fetchOne(db, sql: """
             SELECT EXISTS(SELECT 1 FROM cookies WHERE CAST(substr(encrypted_value, 1, 3) AS BLOB) = X'763131')
             """)
         } ?? false

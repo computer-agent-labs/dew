@@ -55,6 +55,13 @@ final class CookieKeyChoiceTests: XCTestCase {
     }
     try cookies("Default/Network/Cookies", ["v11"])
     XCTAssertEqual(choice(marker: #"{"chromiumMajor": 156}"#).key, "v11", "v11 only")
+    // Chromium's other encrypted cookie stores count too: an extension's, and Safe Browsing's at the root.
+    for store in ["B/Extension Cookies", "Safe Browsing Network/Safe Browsing Cookies"] {
+      try FileManager.default.removeItem(at: root)
+      try cookies("A/Cookies", ["v10"])
+      try cookies(store, ["v11"])
+      XCTAssertEqual(choice(marker: #"{"chromiumMajor": 156}"#).key, "v11", store)
+    }
   }
 
   /// A database that can't be read (not a database, no cookies table) adds nothing either way: on data no 158 Dew
@@ -78,6 +85,8 @@ final class CookieKeyChoiceTests: XCTestCase {
     try queue.write { try $0.execute(sql: "CREATE TABLE meta (key TEXT)") }
     try queue.close()
     XCTAssertEqual(choice(marker: #"{"chromiumMajor": 156}"#).key, "v10", "no cookies table either")
+    try FileManager.default.removeItem(at: bad)
+    XCTAssertEqual(choice(marker: #"{"chromiumMajor": 158}"#).key, "v10", "no cookies table holds no v11, where 158 ran too")
     // A readable v11 database after the unreadable ones still turns it on.
     try cookies("A.Isolated-3/Network/Cookies", ["v11"])
     decision = choice(marker: #"{"chromiumMajor": 156}"#)

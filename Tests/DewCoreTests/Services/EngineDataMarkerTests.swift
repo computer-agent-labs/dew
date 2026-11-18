@@ -92,8 +92,13 @@ final class EngineDataMarkerTests: XCTestCase {
     XCTAssertEqual(EngineDataMarker.decide(markerData: data(#"{"chromiumMajor": 159, "cookieKey": "v12"}"#), engineMajor: 158),
                    .refuse(dataMajor: 159, engineMajor: 158))
     // A hand edit of the wrong type is no value, not an unreadable file (which would pass the guard).
-    let mistyped = data(#"{"chromiumMajor": 159, "cookieKey": 10, "cookieKeyPinned": "true"}"#)
+    let mistyped = data(#"{"chromiumMajor": 159, "cookieKey": 10, "cookieKeyPinned": [true]}"#)
     XCTAssertEqual(EngineDataMarker.parse(mistyped), EngineDataMarker(chromiumMajor: 159))
+    // A pin typed as "true" or 1 is still a pin.
+    for pin in [#""true""#, "1", "true"] {
+      XCTAssertEqual(EngineDataMarker.parse(data(#"{"chromiumMajor": 158, "cookieKey": "v10", "cookieKeyPinned": \#(pin)}"#)),
+                     EngineDataMarker(chromiumMajor: 158, cookieKey: "v10", cookieKeyPinned: true), pin)
+    }
     XCTAssertEqual(EngineDataMarker.decide(markerData: mistyped, engineMajor: 158), .refuse(dataMajor: 159, engineMajor: 158))
   }
 

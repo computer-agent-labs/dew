@@ -47,7 +47,16 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
     chromiumVersion = try container.decodeIfPresent(String.self, forKey: .chromiumVersion)
     appBuild = try container.decodeIfPresent(Int.self, forKey: .appBuild)
     cookieKey = try? container.decodeIfPresent(String.self, forKey: .cookieKey)
-    cookieKeyPinned = try? container.decodeIfPresent(Bool.self, forKey: .cookieKeyPinned)
+    // A pin typed by hand as "true" or 1 is still a pin: reading it as none would let the next scan record over it.
+    if let flag = try? container.decodeIfPresent(Bool.self, forKey: .cookieKeyPinned) {
+      cookieKeyPinned = flag
+    } else if let text = try? container.decodeIfPresent(String.self, forKey: .cookieKeyPinned) {
+      cookieKeyPinned = ["true", "yes", "1"].contains(text.lowercased()) ? true : nil
+    } else if let number = try? container.decodeIfPresent(Int.self, forKey: .cookieKeyPinned) {
+      cookieKeyPinned = number == 1 ? true : nil
+    } else {
+      cookieKeyPinned = nil
+    }
   }
 
   public enum Decision: Equatable, Sendable {
