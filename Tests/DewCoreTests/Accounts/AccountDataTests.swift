@@ -532,8 +532,8 @@ final class AccountDataTests: XCTestCase {
       CrashReports.lastRunKey, CrashReports.previousRunSummaryKey, CrashNote.pendingKey, CrashNote.actedOnKey,
       // The permission guide's relaunch note, and a browser import waiting on one (`ImportSystem`).
       MachineSettings.permissionResumeKey, "browserImport.pending", "browserImport.browserDataAllowed",
-      // Settings › App icon.
-      MachineSettings.appIconKey,
+      // Settings › App icon, and Nightly updates (the app's feed, read before any account is open).
+      MachineSettings.appIconKey, NightlyUpdates.key,
     ]
     for key in read { XCTAssertTrue(MachineSettings.isMachineKey(key), key) }
     for key in ["mainWindowFrame", "highRefreshRate", "dewAgentModel", SigmaOSOffer.shownDefaultsKey] {

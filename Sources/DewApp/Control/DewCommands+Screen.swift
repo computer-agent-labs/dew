@@ -50,8 +50,9 @@ extension DewCommands {
   /// History (⌘Y) itself, which `dew history` is kept from, Settings › AI, where Hindsight lists the sites it skips, and
   /// a passage of a page the person read quoted open under a Dew Agent answer ("From what you read"). nil: none.
   static func personsReading(in state: AppState) -> String? {
+    // Agent access opens as a sheet over AI, which stays drawn under it (blurred): still AI's sites.
     if let modals = state.commandSystem?.env.modals, case .accountPreferences(let category)? = modals.modal,
-       (modals.shownPreferencesCategory ?? category) == .dewAgent {
+       let shown = modals.shownPreferencesCategory ?? category, (PreferencesModalView.sheetHost(shown) ?? shown) == .dewAgent {
       return "Settings › AI, with the sites Hindsight skips"
     }
     if AppExtras.commandLine?.quotesReading(in: state) == true {

@@ -183,6 +183,10 @@ private final class LatestDewUpdate: NSObject, SPUUpdaterDelegate {
     exit(0)
   }
 
+  /// The feed Dew's own updater reads (`AppUpdater`): the nightly one when Nightly updates is on, since nightly builds
+  /// get a newer Chromium first and are the likeliest to have written the data this build refuses.
+  func feedURLString(for updater: SPUUpdater) -> String? { NightlyUpdates.feedURL() }
+
   /// Through `terminate`, not `exit`: an update Sparkle was told to install on quit installs then.
   func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
     Task { @MainActor in NSApp.terminate(nil) }

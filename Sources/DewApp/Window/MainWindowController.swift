@@ -743,6 +743,9 @@ final class RootHostingView<Content: View>: NSHostingView<Content> {
     SidebarCellCounters.rootLayouts += 1
     SidebarCellCounters.rootLayoutMs += ms
     SwitchCost.add("layout.root", ms: ms)
+    #if DEW_MAX_GLASS
+    MaxGlassCloseTrace.layout(ms: ms)
+    #endif
     if launchFirst { LaunchMarks.rootLaidOut() }
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     let main = window as? MainWindow
