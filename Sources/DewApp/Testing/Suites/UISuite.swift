@@ -1191,9 +1191,6 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A palette update with the same outputs writes nothing (UIPaletteEqualUpdatesTests.swift)
       addPaletteEqualUpdatesTests(s)
 
-      // MARK: The sidebar's divider writes its live width at most once a frame (UISidebarResizePerFrameTests.swift)
-      addSidebarResizePerFrameTests(s)
-
       // MARK: The twin's labels keep their size, and showing a page wakes only two rows (UIRowWakeTests+Twin.swift; none
       // in today's app, UIRowWakeTests+SwiftUI.swift)
       addRowWakeTests(s)

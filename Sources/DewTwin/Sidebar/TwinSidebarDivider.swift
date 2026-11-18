@@ -12,9 +12,6 @@ final class TwinSidebarDivider: NSView {
   private let bar = TwinStillLayer()
   private var showBar = false
   private var dragStart: (width: CGFloat, x: CGFloat)?
-  /// The live width's writer (today's `SidebarResizeDivider.liveWidth`): at most one write a display frame, each
-  /// frame's first event at once; made on the first drag.
-  private var liveWidth: SidebarLiveResizeWriter?
   private var hoverWork: DispatchWorkItem?
   private var tracking: NSTrackingArea?
   private static let hiddenDesktopTest = ProcessInfo.processInfo.arguments.contains("--e2e-background")
@@ -23,7 +20,6 @@ final class TwinSidebarDivider: NSView {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
-    E2EViewFramesTwin.tag(self, "sidebar.resizeDivider")   // today's .e2eFrame("sidebar.resizeDivider")
     bar.opacity = 0
     bar.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "opacity": NSNull(), "cornerRadius": NSNull()]
     layer?.addSublayer(bar)
@@ -106,18 +102,13 @@ final class TwinSidebarDivider: NSView {
   // Pointer action: sidebar-resize
   override func mouseDragged(with event: NSEvent) {
     guard let start = dragStart else { return }
-    // The root lays out the whole shell for each write: at most one a display frame, each frame's first event.
-    let writer = liveWidth ?? SidebarLiveResizeWriter()
-    if liveWidth == nil { liveWidth = writer }
-    writer.moved(to: LayoutState.rubberBandedWidth(start.width + event.locationInWindow.x - start.x), app: app)
+    app.sidebar.liveResizeWidth = LayoutState.rubberBandedWidth(start.width + event.locationInWindow.x - start.x)
   }
 
   // Pointer action: sidebar-resize
   override func mouseUp(with event: NSEvent) {
     guard let start = dragStart else { return }
     dragStart = nil
-    // A width still waiting for its frame is dropped: the release's width is written now, whatever came before.
-    liveWidth?.ended()
     paint()
     setBar(showBar, animation: nil)
     let width = min(Metrics.sidebarMaxWidth, start.width + event.locationInWindow.x - start.x)
@@ -127,11 +118,5 @@ final class TwinSidebarDivider: NSView {
       app.sidebar.liveResizeWidth = nil
       app.layout.leftPanelWidth = width
     }
-  }
-
-  /// Gone mid-drag (the sidebar hidden by a key): its display link stops with it (today's `.onDisappear`).
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    if window == nil { liveWidth?.ended() }
   }
 }
