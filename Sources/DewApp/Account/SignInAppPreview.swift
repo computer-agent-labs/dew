@@ -37,6 +37,10 @@ struct SetupAppPreview: View {
             SignInGlass(cornerRadius: 16 * scale, shadow: true)
             // Magic: the window's glass takes the page's colour.
             if let tint = spec.frameTint { RoundedRectangle(cornerRadius: 16 * scale, style: .continuous).fill(tint) }
+            // Custom: the theme's own frame, as the window draws it.
+            if let theme = spec.customTheme {
+              CustomThemeSwatch(theme: theme).clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
+            }
           }
         }
         .signInReveal(.preview)
@@ -441,7 +445,7 @@ struct PreviewWindow: View {
           .frame(width: width, height: height - bar, alignment: .top)
           .clipped()
       case .newPage:
-        PreviewNewPage(theme: t)
+        PreviewNewPage(theme: t, custom: spec.customTheme)
           .frame(width: width, height: height - bar)
           // Light only: the page quieter, so the step's ring reads first.
           .overlay { if spec.pageVeil > 0 && !t.dark { Color.white.opacity(spec.pageVeil) } }
@@ -519,9 +523,11 @@ private struct PreviewHighlightRing: View {
 /// (a search box drawn in its middle doesn't exist there, and confused).
 private struct PreviewNewPage: View {
   let theme: PreviewTheme
+  /// The Custom theme's backdrop in place of the day's.
+  var custom: CustomTheme?
 
   var body: some View {
-    NewPageBackdropView(look: NewPageBackdrop.pick(on: Date()).look(dark: theme.dark))
+    NewPageBackdropView(look: custom?.newPageLook(dark: theme.dark) ?? NewPageBackdrop.pick(on: Date()).look(dark: theme.dark))
       .clipped()
   }
 }

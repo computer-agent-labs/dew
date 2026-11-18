@@ -243,6 +243,7 @@ struct SetupLookThumbnail: View {
     let scale = appScale(width: width)
     var spec = spec
     spec.frameTint = face.tint
+    spec.customTheme = face.custom
     spec.highlights = []
     spec.overlay = nil
     spec.toast = nil

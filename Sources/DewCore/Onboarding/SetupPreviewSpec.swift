@@ -135,6 +135,8 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   public var accentDark: SetupPreviewColor?
   /// Magic: the window's glass takes the page's colour.
   public var frameTint: SetupPreviewColor?
+  /// Custom: the window's frame is the theme's (its gradient and grain), and the new page its backdrop.
+  public var customTheme: CustomTheme?
   /// A glass note over the top of the page ("Imported from Arc").
   public var toast: String?
   /// The part of the window the preview fills its frame with, larger (Pick your apps: the applets); nil: the whole window.

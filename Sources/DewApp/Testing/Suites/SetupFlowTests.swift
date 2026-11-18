@@ -228,13 +228,42 @@ extension DewAccountSuites {
       try await Self.click("setup.primary", "Continue", in: w, ctx)
       if setup.model.page == .apps { try await Self.click("setup.skipApps", "Skip for now", in: w, ctx) }
 
-      // Look: Dark applies at once.
+      // Look: three choices (Light and Dark are the picker's); System applies at once.
       _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
-      try await Self.click("setup.look.dark", "Dark", in: w, ctx)
-      try await ctx.waitUntil("Dark applies", timeout: 2) { app.preferences.colorScheme == .dark }
-      ctx.capture(w, "setup-look-dark")
-      try await Self.click("setup.look.light", "Light", in: w, ctx)
-      try await ctx.waitUntil("Light applies", timeout: 2) { app.preferences.colorScheme == .light }
+      ctx.expect(E2EViewFrames.frame("setup.look.light", in: w) == nil && E2EViewFrames.frame("setup.look.dark", in: w) == nil,
+                 "no Light or Dark tile")
+      try await Self.click("setup.look.system", "System", in: w, ctx)
+      try await ctx.waitUntil("System applies", timeout: 2) { app.preferences.colorScheme == .system }
+      try await Task.sleep(for: .milliseconds(400))
+      ctx.capture(w, "setup-look")
+      // Personal: its tile picks Custom and puts the theme picker in the column; See the other looks goes back to the tiles.
+      let oldTheme = app.preferences.customTheme
+      app.customTheme = .default
+      try await Self.click("setup.look.custom", "Personal", in: w, ctx)
+      try await ctx.waitUntil("Personal applies", timeout: 2) { app.preferences.colorScheme == .custom }
+      _ = try await ctx.visibleControl("setup.page.look.custom", in: w, "Look's theme picker")
+      _ = try await ctx.visibleControl("setup.look.picker", in: w, "the theme picker")
+      // The columns cross-fade: the capture waits for it.
+      try await Task.sleep(for: .milliseconds(700))
+      ctx.capture(w, "setup-look-custom")
+      setup.customTheme = CustomTheme.default.taking(CustomTheme.gradientPresets[4])
+      try await ctx.waitUntil("the picker's colours are the theme's", timeout: 2) {
+        app.preferences.customTheme.uses(CustomTheme.gradientPresets[4])
+      }
+      try await Task.sleep(for: .milliseconds(700))
+      ctx.capture(w, "setup-look-custom-gradient")
+      setup.customTheme.appearance = .dark
+      try await Task.sleep(for: .milliseconds(1000))
+      ctx.capture(w, "setup-look-custom-gradient-dark")
+      setup.customTheme.appearance = .auto
+      try await Self.click("setup.look.others", "See the other looks", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.look", in: w, "Look's tiles again")
+      ctx.expectEqual(app.preferences.colorScheme, .custom, "Personal stays picked")
+      try await Task.sleep(for: .milliseconds(700))
+      ctx.capture(w, "setup-look-custom-picked")
+      app.customTheme = oldTheme
+      try await Self.click("setup.look.magic", "Magic", in: w, ctx)
+      try await ctx.waitUntil("Magic applies", timeout: 2) { app.preferences.colorScheme == .magic }
       try await Self.click("setup.primary", "Continue", in: w, ctx)
 
       // Search your way: every choice on the page, picked with the pointer; Lazy Search shows them where the app opens it.

@@ -14,7 +14,9 @@ struct SetupView: View {
 
   /// The column shown: the page, and on the import page its stage.
   private var columnKey: String {
-    model.page == .importData ? "import.\(model.importStage == .pick ? "pick" : "what")" : model.page.rawValue
+    if model.page == .importData { return "import.\(model.importStage == .pick ? "pick" : "what")" }
+    if model.page == .look, system.editingCustomTheme { return "look.custom" }
+    return model.page.rawValue
   }
 
   var body: some View {
@@ -53,7 +55,8 @@ struct SetupView: View {
     case .importData:
       if model.importStage == .pick { ImportPickColumn(system: system, header: header) } else { ImportWhatColumn(system: system, header: header) }
     case .apps: PickAppsColumn(system: system, header: header)
-    case .look: LookColumn(system: system, header: header)
+    case .look:
+      if system.editingCustomTheme { PersonalLookColumn(system: system, header: header) } else { LookColumn(system: system, header: header) }
     case .basics: SearchColumn(system: system, header: header)
     case .browsing: BrowsingColumn(system: system, header: header)
     case .defaultBrowser: DefaultBrowserColumn(system: system, header: header)
@@ -462,6 +465,8 @@ private struct PickAppsColumn: View {
 
 // MARK: Look
 
+/// Three looks (2026-11-18): Magic and System as tiles, Personal under them as a wide one that opens the theme
+/// picker (`PersonalLookColumn`). Light and Dark are the picker's ☀️ and 🌙; Settings keeps all five.
 private struct LookColumn: View {
   let system: OnboardingSystem
   let header: SetupStepHeader
@@ -472,23 +477,28 @@ private struct LookColumn: View {
       VStack(spacing: 10) {
         HStack(spacing: 10) {
           tile(.magic, "Tinted by each site")
-          tile(.light, "Always light")
-        }
-        HStack(spacing: 10) {
-          tile(.dark, "Always dark")
           tile(.system, "Follows your Mac")
         }
+        personalTile
       }
     }
   }
 
-  private func tile(_ look: ColorSchemeSetting, _ detail: String) -> some View {
-    let on = system.colorScheme == look
+  /// The little app in a look: the preview's, without what the page marks on it.
+  private var thumbnailSpec: SetupPreviewSpec {
     var spec = system.previewSpec
     spec.frameTint = nil
+    spec.customTheme = nil
+    spec.accent = nil
+    spec.accentDark = nil
+    return spec
+  }
+
+  private func tile(_ look: ColorSchemeSetting, _ detail: String) -> some View {
+    let on = system.colorScheme == look
     return Button { system.colorScheme = look } label: {
       VStack(alignment: .leading, spacing: 2) {
-        SetupLookThumbnail(look: look, spec: spec, magicTint: system.magicTint)
+        SetupLookThumbnail(look: look, spec: thumbnailSpec, magicTint: system.magicTint)
         Spacer(minLength: 0)
         HStack(spacing: 0) {
           Text(look.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.primary)
@@ -505,6 +515,75 @@ private struct LookColumn: View {
     .buttonStyle(SignInPressStyle())
     .accessibilityAddTraits(on ? .isSelected : [])
     .e2eFrame("setup.look.\(look.rawValue)")
+  }
+
+  /// Personal (the Custom theme): the app in its colours, and a chevron, as it opens the picker.
+  private var personalTile: some View {
+    let on = system.colorScheme == .custom
+    return Button { system.editCustomTheme() } label: {
+      HStack(spacing: 14) {
+        SetupLookThumbnail(look: .custom, spec: thumbnailSpec, magicTint: system.magicTint)
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 6) {
+            Text(ColorSchemeSetting.custom.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.primary)
+            if on { SetupRadio(on: true, size: 16) }
+          }
+          Text(on ? "Your colours. Click to change them" : "Your own colours and light")
+            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        Spacer(minLength: 0)
+        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+      }
+      .padding(10)
+      .frame(width: 310, height: 89)
+      .background { SetupSelectableCard(selected: on, cornerRadius: 12) }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(SignInPressStyle())
+    .accessibilityAddTraits(on ? .isSelected : [])
+    .e2eFrame("setup.look.custom")
+  }
+}
+
+/// Personal picked: the theme picker in the column on its own glass, as the window shows it over its corner, the app on
+/// the right in the colours as they change. Back, or See the other looks, goes back to the tiles.
+private struct PersonalLookColumn: View {
+  let system: OnboardingSystem
+  let header: SetupStepHeader
+  /// The picker's own size, to fit it in the column (it's taller than the room there).
+  @State private var natural: CGSize = .zero
+
+  /// The panel's margins round the picker, at full size (only the picker is scaled, not its glass).
+  private static let inset = EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      header.padding(.top, 26)
+      GeometryReader { proxy in
+        let room = CGSize(width: proxy.size.width - Self.inset.leading - Self.inset.trailing,
+                          height: proxy.size.height - Self.inset.top - Self.inset.bottom)
+        let scale = natural.height > 0 ? min(1, room.height / natural.height, room.width / natural.width) : 1
+        ThemePickerView(theme: Binding(get: { system.customTheme }, set: { system.customTheme = $0 }), padded: false)
+          .fixedSize()
+          .onGeometryChange(for: CGSize.self) { $0.size } action: { natural = $0 }
+          .scaleEffect(scale, anchor: .topLeading)
+          .frame(width: natural.width * scale, height: natural.height * scale, alignment: .topLeading)
+          .padding(Self.inset)
+          .background { PanelGlass(cornerRadius: ThemePickerPanel.cornerRadius) }
+          .clipShape(RoundedRectangle(cornerRadius: ThemePickerPanel.cornerRadius, style: .continuous))
+          .glassPanelShadow()
+          .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+          .e2eFrame("setup.look.picker")
+      }
+      .padding(.top, 16)
+      .padding(.bottom, 14)
+      SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }
+      SetupSecondaryButton(title: "See the other looks", id: "setup.look.others") { system.closeCustomTheme() }.padding(.top, 4)
+    }
+    .frame(width: SetupMetrics.columnWidth)
+    .padding(.horizontal, 34)
+    .padding(.top, 30)
+    .padding(.bottom, 24)
   }
 }
 
