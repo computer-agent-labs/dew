@@ -122,7 +122,19 @@ run_app() {
   # Wait for the runner to write its pid.
   local pid=""
   for i in {1..600}; do [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }; sleep 0.1; done
-  [[ -n "$pid" ]] || { log "app did not start (no pid file after 60s)"; return 4; }
+  if [[ -z "$pid" ]]; then
+    log "app did not start (no pid file after 60s)"
+    # Launch stress: a launch stuck before the runner starts is sampled and ended too (none of it is left running).
+    if [[ "$spec" == launch-stress-* ]]; then
+      local stuck; for stuck in $(pgrep -f -- "--e2e-output=$out"); do
+        sample "$stuck" 3 -file "$out/hang-sample-$stuck.txt" >/dev/null 2>&1
+        [[ -s "$out/hang-sample-$stuck.txt" ]] && log "HANG before the runner, sampled: $out/hang-sample-$stuck.txt"
+        kill -KILL "$stuck" 2>/dev/null
+      done
+      echo no-pid > "$out/killed"
+    fi
+    return 4
+  fi
   log "app pid $pid"
   local start=$SECONDS last=""
   while kill -0 "$pid" 2>/dev/null; do
