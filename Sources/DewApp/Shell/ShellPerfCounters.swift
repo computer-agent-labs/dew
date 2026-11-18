@@ -36,6 +36,12 @@ import QuartzCore
   /// Cursor updates (AppKit's own events, each routed with a WindowServer query) by the kind of view whose area sent them.
   static var cursorUpdateOwners: [String: Int] = [:]
 
+  /// `RootView.body` ran, and its geometry content (the closure that reads the shell's state), while enabled.
+  static var rootBodies = 0
+  static var rootContents = 0
+  static func noteRootBody() { if enabled { rootBodies += 1 } }
+  static func noteRootContent() { if enabled { rootContents += 1 } }
+
   /// Until when a native (Core Animation) shell motion runs: no layout reports it, so a run waits for this too.
   static var motionUntil: CFTimeInterval = 0
 
@@ -66,5 +72,7 @@ import QuartzCore
     cursorRectInvalidations = 0
     cursorUpdateOwners = [:]
     bandSteps = [:]
+    rootBodies = 0
+    rootContents = 0
   }
 }

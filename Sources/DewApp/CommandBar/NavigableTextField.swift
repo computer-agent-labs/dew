@@ -68,6 +68,13 @@ struct NavigableTextField: NSViewRepresentable {
   var disabled = false
   var selectTextOnSubmit = false
   var autoFocus = true
+  /// False while the command bar's kept card is closed (`LazySearchView.isShown`): the field is hidden (no keyboard,
+  /// clicks or VoiceOver) and belongs to no presentation. Shown for a new presentation, it starts over as a new field
+  /// would: its text, its completion state, and focusing itself.
+  var isShown = true
+
+  /// The presentation this field is the command bar's field for, if any.
+  private var session: UUID? { isCommandBar && isShown ? commandBarSession : nil }
 
   func makeNSView(context: Context) -> NavigableNSTextField {
     let field = NavigableNSTextField()
@@ -86,17 +93,32 @@ struct NavigableTextField: NSViewRepresentable {
     field.stringValue = text
     field.placeholderString = placeholder
     field.autoFocus = autoFocus
-    field.commandBarSession = isCommandBar ? commandBarSession : nil
+    field.commandBarSession = session
+    field.isHidden = !isShown
     field.insertionColor = insertionColor.map { NSColor($0) }
     field.undoWhenEmpty = onUndoWhenEmpty
     context.coordinator.field = field
-    if isCommandBar { CommandBarFieldRegistry.field = field }
+    if isCommandBar, isShown { CommandBarFieldRegistry.field = field }
     return field
   }
 
   func updateNSView(_ field: NavigableNSTextField, context: Context) {
-    guard !disabled else { return }
     let coordinator = context.coordinator
+    // The command bar's kept card closed, or opened for another presentation.
+    if isCommandBar, field.commandBarSession != session || field.isHidden == isShown {
+      field.commandBarSession = session
+      if isShown {
+        field.isHidden = false
+        coordinator.startOver(with: self)
+        CommandBarFieldRegistry.field = field
+        field.startOver(autoFocus: autoFocus)
+      } else {
+        field.leave()
+        field.isHidden = true
+        if CommandBarFieldRegistry.field === field { CommandBarFieldRegistry.field = nil }
+      }
+    }
+    guard !disabled else { return }
     coordinator.parent = self
     // A render queued before textDidChange can still carry the previous binding value. Compare model revisions,
     // not the live editor, so that stale render cannot erase freshly typed text and reinsert it selected.
@@ -161,6 +183,27 @@ struct NavigableTextField: NSViewRepresentable {
       self.allSuggestions = parent.options.autoCompleteSuggestions
       self.candidateSuggestions = parent.options.autoCompleteSuggestions
       self.allowComplete = parent.options.allowComplete
+    }
+
+    /// A kept command bar's field shown for a new presentation: everything `init` sets, from the new one, and the
+    /// field shows its text (`isShown`). The last presentation's completion is dropped without telling the new model
+    /// (it has none).
+    func startOver(with parent: NavigableTextField) {
+      let previous = self.parent.onSuggestionChange
+      self.parent.onSuggestionChange = nil
+      currentSuggestion = nil
+      self.parent.onSuggestionChange = previous
+      self.parent = parent
+      lastEditedText = parent.text
+      lastRenderedText = parent.text
+      lastTextRevision = parent.textRevision
+      lastActionIsInsert = false
+      freezeAutoComplete = false
+      currentPrefix = parent.text
+      allSuggestions = parent.options.autoCompleteSuggestions
+      candidateSuggestions = parent.options.autoCompleteSuggestions
+      allowComplete = parent.options.allowComplete
+      field?.stringValue = parent.text
     }
 
     private var editor: NSTextView? { field?.currentEditor() as? NSTextView }
@@ -376,7 +419,7 @@ final class NavigableNSTextField: NSTextField {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window == nil { stopWaitingForKeyWindow() }
-    guard autoFocus, !didAutoFocus, let window else { return }
+    guard autoFocus, !didAutoFocus, !isHidden, let window else { return }
     didAutoFocus = true
     // Usually a no-op for the command bar: the key that opened it focused the field already (`KeyboardMonitor`).
     DispatchQueue.main.async { [weak self] in
@@ -419,6 +462,31 @@ final class NavigableNSTextField: NSTextField {
               CommandBarFieldRegistry.field === self, CommandBarFieldRegistry.isCurrentSession(self.commandBarSession) else { return }
         CommandBarFieldRegistry.fieldTookKeyboard?(self.commandBarSession)
       }
+    }
+  }
+
+  /// A kept command bar's field shown for a new presentation (`NavigableTextField.isShown`): it takes the keyboard
+  /// again, once, as a new field does on appearing (sooner when the opening key lays it out: `KeyboardMonitor`).
+  func startOver(autoFocus: Bool) {
+    stopWaitingForKeyWindow()
+    tookKeyboard = false
+    didAutoFocus = false
+    self.autoFocus = autoFocus
+    guard autoFocus, let window else { return }
+    didAutoFocus = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.window === window, !self.isHidden else { return }
+      self.takeKeyboardFocus()
+    }
+  }
+
+  /// A kept command bar's field as its card closes: it lets go of the keyboard, as a field taken out of the window
+  /// does. Only while it still has it: whatever the close focused (the page) keeps the keyboard.
+  func leave() {
+    stopWaitingForKeyWindow()
+    tookKeyboard = false
+    if let window, let editor = currentEditor(), window.firstResponder === editor {
+      window.makeFirstResponder(nil)
     }
   }
 
