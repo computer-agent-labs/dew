@@ -266,6 +266,12 @@ final class DewPopover: NSObject {
   private var observers: [NSObjectProtocol] = []
   private var parentObserver: NSObjectProtocol?
   private var sizeObservation: NSKeyValueObservation?
+  /// Itself, from `show` until it has closed, as AppKit holds a shown `NSPopover`: an owner letting it go (a title the
+  /// sidebar dropped) doesn't leave its windows up with nothing left to close them.
+  private var heldWhileShown: DewPopover?
+  /// In the view it points at: that view leaving its window closes it, as AppKit's `NSPopover` closes then and today's
+  /// anchor view closes it when SwiftUI takes it away (`dismantleNSView`).
+  private var anchorWatch: DewPopoverAnchorWatch?
 
   override init() { super.init() }
 
@@ -288,11 +294,13 @@ final class DewPopover: NSObject {
     positioningView = view
     positioningRect = rect
     preferredSide = side
+    watchAnchor(view)
     if isShown {
       place()
       return
     }
     isShown = true
+    heldWhileShown = self
     delegate?.popoverWillShow?(note(NSPopover.willShowNotification))
     let panel = self.panel ?? makePanel()
     let shadow = self.shadow ?? DewBubbleShadowWindow()
@@ -382,7 +390,49 @@ final class DewPopover: NSObject {
       frameView?.setContent(nil)
     }
     sizeObservation = nil
+    if let watch = anchorWatch {
+      // Out on the next turn: this close can come from inside AppKit telling the anchor's views they left the window.
+      watch.popover = nil
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated { if watch.popover == nil { watch.removeFromSuperview() } }
+      }
+    }
+    anchorWatch = nil
     delegate?.popoverDidClose?(note(NSPopover.didCloseNotification))
+    // Last: the owner may have let it go, and this was the one hold left.
+    heldWhileShown = nil
+  }
+
+  /// Puts the watch in `view` (the view it points at), out of the one it was in.
+  private func watchAnchor(_ view: NSView) {
+    let watch = anchorWatch ?? DewPopoverAnchorWatch()
+    anchorWatch = watch
+    watch.popover = self
+    guard watch.superview !== view else { return }
+    watch.popover = nil
+    watch.removeFromSuperview()
+    watch.popover = self
+    view.addSubview(watch)
+  }
+
+  /// The watch left its window: the view it points at left the window (closed, as `NSPopover`'s), or that view's own
+  /// code took the watch out while the view stays (back in a turn later).
+  fileprivate func anchorWatchLeftWindow(_ watch: DewPopoverAnchorWatch) {
+    guard watch === anchorWatch, isShown, !closing else { return }
+    guard watch.superview == nil else {
+      close()
+      return
+    }
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.anchorWatch === watch, self.isShown, !self.closing, watch.superview == nil else { return }
+        guard let view = self.positioningView, view.window != nil else {
+          self.close()
+          return
+        }
+        view.addSubview(watch)
+      }
+    }
   }
 
   private func note(_ name: Notification.Name) -> Notification { Notification(name: name, object: self) }
@@ -505,6 +555,29 @@ final class DewPopover: NSObject {
     while let w = window, w !== panel { window = w.parent }
     if window == nil { close(); return }
     if event.window === panel, frameView?.bubbleContains(event.locationInWindow) == false { close() }
+  }
+}
+
+/// A hidden, empty view in the one a `DewPopover` points at (`DewPopover.anchorWatch`): it hears that view leave its
+/// window, as today's `DewPopoverAnchorView` is taken away with the view that shows the popover. No clicks, nothing in
+/// VoiceOver's tree, no size.
+final class DewPopoverAnchorWatch: NSView {
+  weak var popover: DewPopover?
+
+  init() {
+    super.init(frame: .zero)
+    isHidden = true
+    autoresizingMask = []
+  }
+
+  @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func isAccessibilityElement() -> Bool { false }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { popover?.anchorWatchLeftWindow(self) }
   }
 }
 
