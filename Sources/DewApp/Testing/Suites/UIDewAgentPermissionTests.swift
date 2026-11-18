@@ -83,7 +83,7 @@ extension UISuites {
         if let shot { ctx.capture(w, shot) }
         await E2EInput.click(at: NSPoint(x: link.midX, y: link.midY), in: w)
         do {
-          try await ctx.waitUntil("Agent access opens", timeout: 3) { E2EViewFrames.frame("preferences.agentAccess.back", in: w) != nil }
+          try await ctx.waitUntil("Agent access opens", timeout: 3) { E2EViewFrames.frame("preferences.sheet.agentAccess", in: w) != nil }
         } catch {
           ctx.log("clicked the row at \(link); now \(String(describing: E2EViewFrames.visibleFrame(id, in: w))), modal \(String(describing: env.modals.modal))")
           throw error
@@ -660,7 +660,7 @@ extension UISuites {
       let link = try await ctx.visibleControl("preferences.link.advanced.agentAccess", in: w, "the Agent access row",
                                               scrollingIn: AgentAccessE2E.list)
       await E2EInput.click(at: NSPoint(x: link.midX, y: link.midY), in: w)
-      try await ctx.waitUntil("Agent access opens", timeout: 3) { E2EViewFrames.frame("preferences.agentAccess.back", in: w) != nil }
+      try await ctx.waitUntil("Agent access opens", timeout: 3) { E2EViewFrames.frame("preferences.sheet.agentAccess", in: w) != nil }
       await ctx.sleep(0.5)
       ctx.capture(w, "agent access two same-named apps")
     }

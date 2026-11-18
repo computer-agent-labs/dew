@@ -226,6 +226,7 @@ private struct QuietNavigationButton: View {
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
     .buttonStyle(ContentBouncyPrimitiveButtonStyle(scale: 0.98, delay: .milliseconds(150)))
+    // Pointer action: none — the hover look
     .onHover { hovered = $0 }
   }
 }

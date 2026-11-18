@@ -37,7 +37,7 @@ struct MiniWindowHeaderView: View {
     .padding(.horizontal, 12)
     .padding(.top, 5)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    .background(TopBarWindowChrome(onHover: { _ in }, alwaysShowTopBar: true, setAlwaysShowTopBar: nil))
+    .background(TopBarWindowChrome(onHover: { _ in }, alwaysShowTopBar: true, setAlwaysShowTopBar: nil, identifier: "miniWindow.dragStrip"))
     .nativeZoomButtonHost()
   }
 }
@@ -262,6 +262,7 @@ private struct MiniWindowTrafficLightButton: View {
       if let action {
         Button(action: action) { light }
           .buttonStyle(.dewPlain)
+          // Pointer action: none — the hover look
           .onHover { hovered = $0 }
           .accessibilityLabel(label ?? "")
       } else {

@@ -49,6 +49,12 @@ public final class WriteFence: @unchecked Sendable {
   }
 }
 
+/// The library's rows as read (`SessionStore.readLibraryRows`), before any of its objects are made. Values only, read once
+/// and handed to the main thread once (after the reading thread is done with them).
+public struct LibraryRows: @unchecked Sendable {
+  fileprivate let rows: SessionStore.StoredRows
+}
+
 /// Loads the workspace/tab graph at launch and persists model changes write-behind.
 ///
 /// The in-memory `BrowserLibrary` is the source of truth. Setters record into `ModelChangeLog`; the first
@@ -130,6 +136,18 @@ public final class SessionStore {
   public func waitForWrites() async {
     flush()
     await lastWrite?.value
+  }
+
+  /// Whether every bookmark row `ids` names is in the database (read off the main actor): a save that went through
+  /// (`TagShelves.settle`).
+  public func hasBookmarkRows(_ ids: [String]) async -> Bool {
+    guard !ids.isEmpty else { return true }
+    let database = self.database
+    let stored = try? await Task.detached {
+      try database.writer.read { db in Set(try String.fetchAll(db, sql: "SELECT id FROM \(BookmarkRecord.databaseTableName)")) }
+    }.value
+    guard let stored else { return false }
+    return ids.allSatisfy(stored.contains)
   }
 
   /// Writes everything now on the calling thread (app termination).
@@ -328,7 +346,8 @@ public final class SessionStore {
 
   static func record(for item: ShelfItem) -> BookmarkRecord {
     BookmarkRecord(id: item.id, parentId: item.parentID, sortKey: item.sortKey, kind: item.kind.rawValue, title: item.title,
-                   url: item.url?.absoluteString, icon: item.icon, addedAt: item.addedAt, source: item.source, sourceId: item.sourceID)
+                   url: item.url?.absoluteString, icon: item.icon, addedAt: item.addedAt, source: item.source, sourceId: item.sourceID,
+                   keepsTitle: item.keepsTitle)
   }
 
   static func shelfItem(from r: BookmarkRecord) -> ShelfItem? {
@@ -336,7 +355,7 @@ public final class SessionStore {
     let url = r.url.flatMap(URL.init(string:))
     if kind == .page, url == nil { return nil }
     return ShelfItem(id: r.id, parentID: r.parentId, sortKey: r.sortKey, kind: kind, title: r.title, url: kind == .page ? url : nil,
-                     icon: r.icon, addedAt: r.addedAt, source: r.source, sourceID: r.sourceId)
+                     icon: r.icon, addedAt: r.addedAt, source: r.source, sourceID: r.sourceId, keepsTitle: r.keepsTitle)
   }
 
   private static func json(_ value: LiveValue) -> String {
@@ -490,6 +509,12 @@ public final class SessionStore {
     }
   }
 
+  /// The rows `loadLibrary(from:rows:)` makes the library from. A read of the database and nothing else, so any thread:
+  /// at a launch it runs while the engine starts (the app's `LaunchPrefetch`).
+  nonisolated public static func readLibraryRows(from database: AppDatabase) throws -> LibraryRows {
+    LibraryRows(rows: try database.writer.read(StoredRows.fetch))
+  }
+
   /// A page's saved report: shown when this build has Dew Agent (`restorePageReport`), else kept as it was saved
   /// (`TabLiveState.keptReportJSON`) and written back, never dropped. A build without it keeps the report while its page
   /// moves on, so a summary of another address goes here, as it would have on the move (`PageReport.isAbout`).
@@ -498,10 +523,11 @@ public final class SessionStore {
     if tab.url.map(report.isAbout) ?? true { tab.liveState.pageReport = report }
   }
 
-  /// Rebuilds the graph from the database (session restore). Repairs tree invariants (depth ≤ 1,
-  /// children contiguous after their parent, same area as the parent).
-  public static func loadLibrary(from database: AppDatabase) throws -> BrowserLibrary {
-    let rows = try database.writer.read(StoredRows.fetch)
+  /// Rebuilds the graph from the database (session restore), from `rows` when they were read already (`readLibraryRows`,
+  /// from the same database with nothing written to it since). Repairs tree invariants (depth ≤ 1, children contiguous
+  /// after their parent, same area as the parent).
+  public static func loadLibrary(from database: AppDatabase, rows early: LibraryRows? = nil) throws -> BrowserLibrary {
+    let rows = try early?.rows ?? database.writer.read(StoredRows.fetch)
     let library = BrowserLibrary()
     var tabsByWorkspace: [String: [TabRecord]] = [:]
     for t in rows.tabs { tabsByWorkspace[t.workspaceId, default: []].append(t) }

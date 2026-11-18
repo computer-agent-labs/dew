@@ -23,7 +23,9 @@ extension UISuites {
              let editor = field.currentEditor(), editor === w.firstResponder { return true }
           return view.subviews.contains(where: isEditingSearch)
         }
-        return w.contentView.map(isEditingSearch) ?? false
+        // From the frame view: the sheet is in the command layer beside the content view (`CommandLayer`), or in the
+        // root with `DEW_COMMAND_LAYER_IN_ROOT=1`.
+        return (w.contentView?.superview ?? w.contentView).map(isEditingSearch) ?? false
       }
     }
 
