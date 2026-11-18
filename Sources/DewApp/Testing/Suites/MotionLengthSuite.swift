@@ -205,9 +205,10 @@ enum MotionLengthChecks {
     let (rig, track, _) = try await rig(ctx)
     let moves = try moves(rig, ctx)
     Motion.factor = 1
-    let today = await run(moves, rig: rig, track: track, pairs: 3, ctx)
+    // 5 pairs: at × 0.75 a fastSnap move has only 3-4 frames in flight at 60 Hz, so one fit can be off by 20 %.
+    let today = await run(moves, rig: rig, track: track, pairs: 5, ctx)
     Motion.factor = 0.75
-    let shorter = await run(moves, rig: rig, track: track, pairs: 3, ctx)
+    let shorter = await run(moves, rig: rig, track: track, pairs: 5, ctx)
     for move in moves {
       guard let t = MotionMeasure.median(today[move.name]?.fits ?? []), let s = MotionMeasure.median(shorter[move.name]?.fits ?? []) else {
         ctx.expect(false, "\(move.name): fitted at both lengths")
@@ -218,7 +219,9 @@ enum MotionLengthChecks {
       ctx.metric("motion.\(move.name).ratio", s / t, unit: "ratio")
       ctx.expect(abs(t / move.token - 1) < 0.25, String(format: "%@ at × 1 runs on its %.0f ms spring", move.name, move.token * 1000),
                  String(format: "%.0f ms", t * 1000))
-      ctx.expect(abs(s / t - 0.75) < 0.1, "\(move.name) plays at × 0.75 of today's",
+      // A 120 ms spring is ± 0.15 at 60 Hz (its fit rests on a few frames); a 400 ms one ± 0.1.
+      let slack = move.token < 0.2 ? 0.15 : 0.1
+      ctx.expect(abs(s / t - 0.75) < slack, "\(move.name) plays at × 0.75 of today's",
                  String(format: "measured × %.2f (%.0f vs %.0f ms)", s / t, s * 1000, t * 1000))
       // Same end: the last value of every run at both lengths, within a point (a 1x screen rounds a settled edge).
       let ends = (today[move.name]?.ends ?? []) + (shorter[move.name]?.ends ?? [])
