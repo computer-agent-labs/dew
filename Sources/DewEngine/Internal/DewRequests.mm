@@ -70,6 +70,14 @@ bool OffTheRecordOfProfileSupported() {
   return supported;
 }
 
+bool NativeFormSignalExported() {
+  static const bool exported = [] {
+    void* handle = FrameworkHandle();
+    return handle && dlsym(handle, "dew_native_form_signal_v1") != nullptr;
+  }();
+  return exported;
+}
+
 NSString* const kOffTheRecordFolderPrefix = @"OffTheRecord-";
 
 bool IsOffTheRecordCachePath(const CefString& path) {

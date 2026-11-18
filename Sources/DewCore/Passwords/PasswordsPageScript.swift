@@ -94,6 +94,15 @@ public enum PasswordsPageScript {
   var TEXT_TYPES = { '': 1, text: 1, email: 1, tel: 1 };
   var watchedUser = null, watchedPass = null, watchedNew = null, announced = false;
   var listShowing = false, highlighted = false, lastPosted = null;
+  // Patch 0026's native path (FieldDetector): the engine wakes the shared watch, which then observes the page only while
+  // this script is eager. `watchHandle` is the watch's { wake() }.
+  var NATIVE = fields.native === true, watchHandle = null;
+  var TypeObserver = window.MutationObserver, uncall = Function.prototype.bind.bind(Function.prototype.call);
+  var observeType = TypeObserver && uncall(TypeObserver.prototype.observe);
+  var disconnectType = TypeObserver && uncall(TypeObserver.prototype.disconnect);
+  // K1's record of which boxes it observes, this script's own (a box moved in from another frame keeps no mark from it).
+  var TypeSeen = window.WeakMap, typeSeen = TypeSeen && new TypeSeen();
+  var seenRound = TypeSeen && uncall(TypeSeen.prototype.get), markSeen = TypeSeen && uncall(TypeSeen.prototype.set);
 
   function visible(el) {
     return !!el && el.isConnected !== false && (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0);
@@ -170,6 +179,7 @@ public enum PasswordsPageScript {
     if (c.pass) watchedPass = c.pass;
     if (c.fresh) watchedNew = c.fresh;
     announce();
+    if (NATIVE) { settleTypeWatch(); if (watchHandle) watchHandle.wake(); }
   }
   function capture(form) {
     var pass = watchedNew && watchedNew.value ? watchedNew : watchedPass, user = watchedUser;
@@ -321,11 +331,14 @@ public enum PasswordsPageScript {
     }
     return null;
   }
-  // The page's changes come from the detector's shared watch (one for this script and the address / card one). This
-  // script is always eager: the watch hands it every change at once, with no rest, as its own observer did. A sign-in
-  // drawn late lights the key button as soon as it appears, even for a moment, and a form taken away counts as sent
-  // straight away, whether the person or the page filled it in.
-  function changed() {
+  // The page's changes come from the detector's shared watch (one for this script and the address / card one).
+  // Without the native path (design B), this script is always eager: the watch hands it every change at once, with no
+  // rest, as its own observer did. A sign-in drawn late lights the key button as soon as it appears, even for a moment,
+  // and a form taken away counts as sent straight away, whether the person or the page filled it in. On the native path
+  // it is eager only as `nativeEager` says, with K1 and K2 below; the engine's wakes find the rest, except the two
+  // accepted misses in docs/engine-cef-patches/pending/0026-COVERAGE.md (a sign-in the page fills and takes away
+  // before the wake runs).
+  function changed(records) {
     var gone = (watchedPass && !watchedPass.isConnected) || (watchedNew && !watchedNew.isConnected) ||
                (watchedUser && !watchedUser.isConnected && !watchedPass && !watchedNew);
     if (gone) {
@@ -338,11 +351,50 @@ public enum PasswordsPageScript {
       var c = firstLoginPassword();
       if (c) watch(c);
     }
+    if (NATIVE) settleTypeWatch(mayHaveNewInputs(records));
+  }
+  // Records with nothing added can't hold a new input box (the K1 watch's boxes are only looked up again otherwise).
+  function mayHaveNewInputs(records) {
+    if (!records || typeof records.length !== 'number' || typeof records === 'string') return true;
+    for (var i = 0; i < records.length; i++) if (records[i] && records[i].addedNodes && records[i].addedNodes.length) return true;
+    return false;
+  }
+  // Native path. Eager while a field is watched (a form taken away after typing is saved at once) or while the frame
+  // has a password box this script doesn't watch: a sign-in hidden now and shown later by style or class, or a box not
+  // a login's yet, which Blink's signal never reports, is found at the page's next change. A page with no password box
+  // never has the page-wide observer.
+  function nativeEager() {
+    return !!(watchedPass || watchedNew || watchedUser) || !!document.querySelector('input[type=password]');
+  }
+  // K1: a box that becomes a password box (no box added, so no signal), while no password is watched: looked at when
+  // its type changes, not at the next change as before.
+  // Each <input> is observed on its own, not the page with `subtree`: a subtree registration of any kind, even one
+  // filtered to `type`, makes Blink put a transient registration on every node removed anywhere in the document
+  // (MutationObserverRegistration::ObservedSubtreeNodeWillDetach), which costs a page that churns its DOM as much as the
+  // page-wide childList observer the native path takes away. An input added
+  // later comes with the engine's wake (or the eager observer's records), whose tick looks the inputs up again here.
+  var typeObserver = null, typeObserving = false, typeRound = 0, TYPE_OPTIONS = { attributes: true, attributeFilter: ['type'] };
+  var inputsOf = document.getElementsByTagName ? document.getElementsByTagName('input') : null;
+  function settleTypeWatch(lookAgain) {
+    var want = !watchedPass && !watchedNew && document.readyState !== 'loading';
+    if (!TypeObserver || !inputsOf || !typeSeen) return;
+    if (want === typeObserving && (!want || lookAgain === false)) return;
+    try {
+      if (!typeObserver) typeObserver = new TypeObserver(function () { changed(); if (watchHandle) watchHandle.wake(); });
+      if (!want) { disconnectType(typeObserver); typeObserving = false; typeRound++; return; }
+      for (var i = 0; i < inputsOf.length; i++) {
+        var el = inputsOf[i];
+        if (seenRound(typeSeen, el) === typeRound) continue;
+        markSeen(typeSeen, el, typeRound);
+        observeType(typeObserver, el, TYPE_OPTIONS);
+      }
+      typeObserving = true;
+    } catch (e) {}
   }
   if (typeof fields.watch === 'function') {
-    fields.watch({ tick: changed, eager: function () { return true; } });
+    watchHandle = fields.watch({ tick: changed, eager: NATIVE ? nativeEager : function () { return true; } });
   }
-  var scanFirst = function () { var first = firstLoginPassword(); if (first) watch(first); };
+  var scanFirst = function () { var first = firstLoginPassword(); if (first) watch(first); if (NATIVE) settleTypeWatch(); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scanFirst, { once: true }); else scanFirst();
 
   Object.defineProperty(window, '__dewPasswords', {

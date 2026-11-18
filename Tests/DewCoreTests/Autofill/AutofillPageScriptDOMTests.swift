@@ -39,8 +39,9 @@ final class AutofillPageScriptDOMTests: XCTestCase {
   enum Scripts { case autofill, passwordsThenAutofill, autofillThenPasswords, autofillAsOneScript }
 
   /// `broken`: these scripts' own sources are replaced by a syntax error (`PageScriptInjection`). Each evaluation also
-  /// notes its name in `window.__evaluated` first.
-  private func load(_ body: String, scripts: Scripts = .autofill, broken: Set<String> = []) async throws {
+  /// notes its name in `window.__evaluated` first. `native`: patch 0026's native path, its engine played by
+  /// `PageScriptInjection.nativeFormSignalStandIn`.
+  private func load(_ body: String, scripts: Scripts = .autofill, broken: Set<String> = [], native: Bool = false) async throws {
     let configuration = WKWebViewConfiguration()
     recorder = Recorder()
     configuration.userContentController.add(recorder, name: "dew")
@@ -54,6 +55,10 @@ final class AutofillPageScriptDOMTests: XCTestCase {
       window.dew = { postMessage: function (n, b) { window.webkit.messageHandlers.dew.postMessage({ name: n, body: b }); } };
       """
     configuration.userContentController.addUserScript(WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    if native {
+      configuration.userContentController.addUserScript(WKUserScript(source: PageScriptInjection.nativeFormSignalStandIn,
+                                                                     injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
     let passwords = PasswordsPageScript.userScript, autofill = AutofillPageScript.userScript
     let userScripts: [UserScript] = switch scripts {
     case .autofill, .autofillAsOneScript: [autofill]
@@ -470,6 +475,83 @@ final class AutofillPageScriptDOMTests: XCTestCase {
       """)
     try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
     try await js("clearInterval(window.__noise); 0")
+  }
+
+  /// Patch 0026's native path: card fields drawn late in a frame during churn are announced from the engine's wake
+  /// (Blink's kAdd per input), the address / card script alone and beside the login one, with no page-wide observer.
+  func testTheNativePathAnnouncesCardFieldsDrawnLateInAFrame() async throws {
+    for order in [Scripts.autofill, .passwordsThenAutofill, .autofillThenPasswords] {
+      try await load("""
+        <iframe id="fr" style="width:400px;height:120px;border:0" srcdoc="<div id='m'></div><div id='noise'></div>"></iframe>
+        """, scripts: order, native: true)
+      for _ in 0..<100 {
+        if (try? await js("document.getElementById('fr').contentDocument && document.getElementById('fr').contentDocument.getElementById('m') ? 1 : 0") as? Int) == 1 { break }
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      try await Task.sleep(for: .milliseconds(150))
+      let stats = try await js("JSON.stringify(document.getElementById('fr').contentWindow.__dewFields.stats())") as? String
+      XCTAssertEqual(stats?.contains("\"native\":true"), true, "\(order): \(stats ?? "nil")")
+      XCTAssertEqual(stats?.contains("\"built\":false"), true, "no page-wide observer (\(order)): \(stats ?? "nil")")
+      XCTAssertFalse(recorder.all("cardFrame").contains { !(($0["types"] as? [String]) ?? []).isEmpty }, "no card fields yet (\(order))")
+      try await js("""
+        var d = document.getElementById('fr').contentDocument;
+        window.__noise = setInterval(function () {
+          var n = d.getElementById('noise'); n.appendChild(d.createElement('span'));
+          if (n.childNodes.length > 20) n.textContent = '';
+        }, 5);
+        setTimeout(function () {
+          d.getElementById('m').innerHTML = "<input autocomplete='cc-number' style='width:150px;height:20px'><input autocomplete='cc-exp' style='width:80px;height:20px'>";
+        }, 12); 0
+        """)
+      try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+      try await js("clearInterval(window.__noise); 0")
+    }
+  }
+
+  /// Patch 0026's native path: the page takes a field away every 100 ms (an engine wake each time, nothing added) after
+  /// card fields were drawn once. They are still announced: a wake never puts off a scan already due. The test takes
+  /// the fields away itself, every 100 ms, as a hidden web view's own timers don't keep that pace.
+  func testTheNativePathAnnouncesCardFieldsWhileThePageKeepsTakingFieldsAway() async throws {
+    for order in [Scripts.autofill, .passwordsThenAutofill, .autofillThenPasswords] {
+      let pool = String(repeating: "<input type='hidden' name='h' value='x'>", count: 80)
+      try await load("<div id='m'></div><div id='pool'>\(pool)</div>", scripts: order, native: true)
+      try await Task.sleep(for: .milliseconds(150))
+      let card: ([String: Any]) -> Bool = { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] }
+      XCTAssertFalse(recorder.all("cardFrame").contains { !(($0["types"] as? [String]) ?? []).isEmpty }, "no card fields yet (\(order))")
+      try await js("document.getElementById('m').innerHTML = \"<input autocomplete='cc-number' \(Self.style)><input autocomplete='cc-exp' \(Self.style)>\"; 0")
+      let start = Date()
+      while !recorder.all("cardFrame").contains(where: card), Date().timeIntervalSince(start) < 4 {
+        try await js("var p = document.getElementById('pool'); if (p.firstChild) p.removeChild(p.firstChild); 0")
+        try await Task.sleep(for: .milliseconds(100))
+      }
+      let left = try await js("document.getElementById('pool').childNodes.length") as? Int ?? 0
+      XCTAssertTrue(recorder.all("cardFrame").contains(where: card), "announced while fields were still being taken away (\(order))")
+      XCTAssertGreaterThan(left, 0, "the take-aways hadn't stopped (\(order))")
+    }
+  }
+
+  /// Patch 0026's native path: card fields added in the same task as a change that makes the login script eager (here a
+  /// box turned into a password box, K1) are still announced. The page-wide observer attached after they were added has
+  /// no record of them, so the engine's wake for them still ticks the watch.
+  func testTheNativePathAnnouncesCardFieldsAddedAsTheWatchAttaches() async throws {
+    for order in [Scripts.passwordsThenAutofill, .autofillThenPasswords] {
+      try await load("""
+        <form id="login" action="javascript:void(0)">
+          <input id="u" name="username" autocomplete="username" \(Self.style)><input id="p" name="password" \(Self.style)>
+        </form>
+        <div id="m"></div>
+        """, scripts: order, native: true)
+      try await Task.sleep(for: .milliseconds(150))
+      let idle = try await js("JSON.stringify(window.__dewFields.stats())") as? String
+      XCTAssertEqual(idle?.contains("\"observing\":false"), true, "idle before (\(order)): \(idle ?? "nil")")
+      try await js("""
+        document.getElementById('m').innerHTML = "<input autocomplete='cc-number' \(Self.style)><input autocomplete='cc-exp' \(Self.style)>";
+        document.getElementById('p').type = 'password'; 0
+        """)
+      try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+      let after = try await js("JSON.stringify(window.__dewFields.stats())") as? String
+      XCTAssertEqual(after?.contains("\"observing\":true"), true, "the login script watches the box (\(order)): \(after ?? "nil")")
+    }
   }
 
   /// Card fields that were there but hidden are announced once shown, when the page next adds a field of any kind (here a
