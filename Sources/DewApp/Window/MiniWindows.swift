@@ -13,11 +13,21 @@ final class MiniWindowRegistry {
   /// Dew's window that was key last (`lastKeyMiniWindowTabID`).
   private weak var lastKeyWindow: NSWindow?
   private var keyObserver: NSObjectProtocol?
+  /// A window of Dew's came forward, moved or was resized: whether each mini-window is still seen
+  /// (`MiniWindowController.noteOnScreen`; macOS's occlusion doesn't say when it's behind one of Dew's windows).
+  private var stackObservers: [NSObjectProtocol] = []
 
   init() {
     keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
       let window = note.object as? NSWindow
       MainActor.assumeIsolated { self?.lastKeyWindow = window }
+    }
+    let changes: [Notification.Name] = [NSWindow.didBecomeKeyNotification, NSWindow.didMoveNotification, NSWindow.didEndLiveResizeNotification]
+    stackObservers = changes.map { name in
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        // On the next turn: the window server has the new order by then.
+        DispatchQueue.main.async { MainActor.assumeIsolated { self?.controllers.values.forEach { $0.noteOnScreen() } } }
+      }
     }
   }
 
@@ -222,6 +232,7 @@ final class MiniWindowRegistry {
         self.endBringForward()
       }
     }
+    // Pointer action: none — a click or key stops bringing the window forward
     let input = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
       MainActor.assumeIsolated {
         if let self, self.frontRequest == request { self.endBringForward() }
@@ -580,8 +591,24 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   func noteOnScreen() {
     guard let window, let tab, tab.liveState.miniWindowID == id else { return }
     // A background test run's windows are on a desktop of their own, never seen: open and out of the Dock is on screen.
-    let seen = window.isVisible && !window.isMiniaturized && (E2EBackground.enabled || window.occlusionState.contains(.visible))
+    let seen = window.isVisible && !window.isMiniaturized
+      && (E2EBackground.enabled || (window.occlusionState.contains(.visible) && !Self.isBehindOwnWindow(window)))
     if tab.liveState.miniWindowOnScreen != seen { tab.liveState.miniWindowOnScreen = seen }
+  }
+
+  /// Wholly behind a browser window or another mini-window. macOS's occlusion still counts it as seen there: Dew's
+  /// windows aren't opaque (the frame and the sidebar show what's behind them), so none of them ever occludes another.
+  /// The order is the window server's (`NSApp.orderedWindows` is creation order off the active Space).
+  static func isBehindOwnWindow(_ window: NSWindow) -> Bool {
+    guard window.windowNumber > 0,
+          let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(window.windowNumber)) as? [[String: Any]]
+    else { return false }
+    let pid = ProcessInfo.processInfo.processIdentifier
+    return above.contains { info in
+      guard (info[kCGWindowOwnerPID as String] as? Int32) == pid, let number = info[kCGWindowNumber as String] as? Int,
+            let other = NSApp.window(withWindowNumber: number), other is MainWindow || other is MiniWindow else { return false }
+      return other.isVisible && !other.isMiniaturized && other.alphaValue > 0.5 && other.frame.contains(window.frame)
+    }
   }
 
   /// Out of full screen, macOS hands the keyboard to the browser window about half a second later: the mini-window that
@@ -712,6 +739,7 @@ final class ExitKeyKeeper {
     armingEvent = current.flatMap { $0.window === window ? $0.timestamp : nil }
     armedAt = armingEvent ?? ProcessInfo.processInfo.systemUptime
     let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .keyDown]
+    // Pointer action: none — input while a mini-window question is up
     monitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
       nonisolated(unsafe) let event = event
       MainActor.assumeIsolated {
@@ -842,6 +870,7 @@ final class MiniWindow: NSWindow {
   /// See `MainWindow.keyEventFallback` (a pop-out leaves full screen after HTML fullscreen too).
   var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
 
+  // Pointer action: none — keys only
   override func sendEvent(_ event: NSEvent) {
     ExitKeyKeeper.noteInput(event, in: self)
     guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }
@@ -921,6 +950,16 @@ struct MiniWindowRootView: View {
             .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
             .offset(x: pageFrame.minX, y: pageFrame.minY)
         }
+        // A Chromium page Dew can't open (blocked, `DewBlockedPages.h`): Dew's card, as in a pane, over Chromium's error
+        // page and its "Your organization doesn't allow…". Other errors keep Chromium's page, which retries by itself.
+        if let error = tab.liveState.loadState.error, ErrorPageContent.showsInMiniWindow(code: error.code) {
+          ErrorPageView(tab: tab, error: error)
+            .id(error)
+            .frame(width: pageFrame.width, height: pageFrame.height)
+            .background(palette.background)
+            .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
+            .offset(x: pageFrame.minX, y: pageFrame.minY)
+        }
         // Stuck or crashed: only this page frosts over, with its card.
         PageTroubleOverlay(tab: tab, contentFrame: CGRect(origin: .zero, size: pageFrame.size))
           .frame(width: pageFrame.width, height: pageFrame.height)
@@ -983,7 +1022,8 @@ struct MiniWindowRootView: View {
           PeekModalContainer(handle: peek.handle, sourceTabID: peek.sourceID, presenter: modals,
                              frames: ShellGeometry.peek(over: cardFrame, buttons: 2), inMiniWindow: true)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-            .id(peek.handle.id)
+            // The handle, not its id: a Peek made after its card shows changes id once Chromium makes its browser.
+            .id(ObjectIdentifier(peek.handle))
             .transition(.opacity)
         }
         // Command modals presented while this was the key mini-window (Save password?, credentials, …).

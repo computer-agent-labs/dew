@@ -8,10 +8,12 @@ struct CommandCheatSheetView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let env: CommandEnvironment
-  @State private var includeSplitScreen = false
-  @State private var searchText = ""
+  /// A kept cheat sheet's choices (`KeptCheatSheet`); nil: its own, new with the view.
+  var kept: CheatSheetModel?
+  @State private var own = CheatSheetModel()
+  private var model: CheatSheetModel { kept ?? own }
 
-  private var keycapWidth: CGFloat { includeSplitScreen ? 110 : 92 }
+  private var keycapWidth: CGFloat { model.includeSplitScreen ? 110 : 92 }
 
   private struct Entry: Identifiable {
     var id: String
@@ -21,8 +23,12 @@ struct CommandCheatSheetView: View {
 
   private var sections: [(title: String, entries: [Entry])] {
     _ = env.shortcuts.revision
+    // A kept sheet works its rows out again at each showing, as a new one did: some of what they read isn't observed (the
+    // active window's context, the account, time).
+    _ = kept?.showings
     let expert = env.settings.settings.expertMode
-    let terms = searchText.lowercased().split(separator: " ", omittingEmptySubsequences: true)
+    let includeSplitScreen = model.includeSplitScreen
+    let terms = model.searchText.lowercased().split(separator: " ", omittingEmptySubsequences: true)
     let commands = env.paletteCommands().filter { command in
       let haystack = (command.row.title.lowercased() + " " + (command.row.keywords ?? "")).split(separator: " ", omittingEmptySubsequences: true)
       guard let last = terms.last else { return true }
@@ -43,21 +49,29 @@ struct CommandCheatSheetView: View {
       byCategory[.navigation]?.first { $0.title.contains("Undo") },
       byCategory[.help]?.first { $0.title.contains("cheat") },
     ].compactMap { $0 }
-    return [("Key Actions", keyActions)] + sections.filter { $0.0 != .help }.map { ($0.0.sectionTitle, $0.1) }
+    let shown: [(title: String, entries: [Entry])] = [("Key Actions", keyActions)]
+      + sections.filter { $0.0 != .help }.map { ($0.0.sectionTitle, $0.1) }
+    // What a kept sheet last drew, for its test (`right-panel-open`): its rows follow a shortcut change.
+    if let kept {
+      kept.drawnKeycaps = Dictionary(shown.flatMap(\.entries).map { ($0.id, $0.keycaps) }, uniquingKeysWith: { first, _ in first })
+    }
+    return shown
   }
 
   var body: some View {
+    @Bindable var model = model
     VStack(alignment: .center, spacing: 0) {
       HStack(spacing: 5) {
         CheatSheetToggle(title: "Expert Mode", tint: theme.accent,
                          isOn: Binding(get: { env.settings.settings.expertMode }, set: { env.settings.settings.expertMode = $0 }))
-        CheatSheetToggle(title: "Side Page", tint: .accentSide, isOn: $includeSplitScreen)
+          .uiAnchor("settings.expert-mode")
+        CheatSheetToggle(title: "Side Page", tint: .accentSide, isOn: $model.includeSplitScreen)
       }
       .padding(.bottom, 10)
 
       HStack {
         Image(systemName: "magnifyingglass").foregroundColor(.primary)
-        TextField("Search Commands…", text: $searchText)
+        TextField("Search Commands…", text: $model.searchText)
           .textFieldStyle(.plain)
           .font(.system(size: 13))
           .onExitCommand { NSApp.keyWindow?.makeFirstResponder(NSApp.keyWindow) }
@@ -71,7 +85,7 @@ struct CommandCheatSheetView: View {
       ScrollView(.vertical, showsIndicators: false) {
         // On the side panel's glass from macOS 26 the titles have no background, so they scroll with the rows there.
         LazyVStack(alignment: .leading, spacing: 2, pinnedViews: LiquidGlass.isAvailable ? [] : .sectionHeaders) {
-          if includeSplitScreen {
+          if model.includeSplitScreen {
             Section {
               row(title: "Side Page Action") {
                 HStack(spacing: 0) {
@@ -99,6 +113,7 @@ struct CommandCheatSheetView: View {
         }
         .padding(.bottom, 20)
       }
+      .modifier(ScrollsToTopOnReset(model: kept))
       .softTopScrollEdge()
       .padding(.leading, 10)
     }
@@ -133,6 +148,51 @@ struct CommandCheatSheetView: View {
         .fixedSize()
         .frame(minWidth: keycapWidth, alignment: .leading)
         .layoutPriority(2)
+    }
+  }
+}
+
+/// The cheat sheet's own choices: the search and the Side Page switch. A model rather than `@State`, so a kept cheat sheet
+/// (`KeptCheatSheet`) can be put back to how a new one starts.
+@MainActor
+@Observable
+final class CheatSheetModel {
+  var includeSplitScreen = false
+  var searchText = ""
+  /// Counts resets: a kept sheet's list goes back to its top on each (`ScrollsToTopOnReset`).
+  private(set) var resets = 0
+  /// Counts showings: a kept sheet's rows are worked out again at each (`KeptCheatSheetSlotView.hold`).
+  private(set) var showings = 0
+  /// The keycaps of each command the sheet last drew (by command id), for tests.
+  @ObservationIgnored var drawnKeycaps: [String: [String]] = [:]
+
+  /// Back to how a new cheat sheet starts: no search, Side Page off, the list at its top. Only what differs is written,
+  /// so the rows are drawn again only if the search or the switch had changed them (as a new sheet would).
+  func reset() {
+    if includeSplitScreen { includeSplitScreen = false }
+    if !searchText.isEmpty { searchText = "" }
+    resets += 1
+  }
+
+  /// The sheet shows again (put into a side card).
+  func shown() {
+    showings += 1
+  }
+}
+
+/// A kept cheat sheet's list scrolled back to its top at each reset (a new sheet starts there). Nothing for a sheet that
+/// isn't kept.
+private struct ScrollsToTopOnReset: ViewModifier {
+  let model: CheatSheetModel?
+  @State private var position = ScrollPosition(edge: .top)
+
+  func body(content: Content) -> some View {
+    if let model {
+      content
+        .scrollPosition($position)
+        .onChange(of: model.resets) { _, _ in position.scrollTo(edge: .top) }
+    } else {
+      content
     }
   }
 }

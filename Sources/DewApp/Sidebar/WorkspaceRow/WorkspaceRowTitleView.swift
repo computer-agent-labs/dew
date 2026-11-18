@@ -76,6 +76,7 @@ struct WorkspaceRowTitleView: View {
     .frame(height: Metrics.tabPillHeight)
     // One hover for the whole title (two hovers, name and icon, didn't look polished).
     .background(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).fill(titleFill))
+    // Pointer action: none — the hover look
     .onHover { titleHovered = $0 }
     // A row, as the column's title is: its pinned extensions' tooltips go out past the whole title.
     .dewToolTipLane()
@@ -96,7 +97,7 @@ struct WorkspaceRowTitleView: View {
     // Closed by its attribute (an extension opened from its tiles), it can go without its content hearing onDisappear:
     // it stayed counted as open, and the sidebar's swipes stopped (E2E, 2026-11-10).
     .onChange(of: editing == nil) { _, closed in if closed { app.layout.showingLeftPanelPopover = false } }
-    .e2eFrame("sidebar.workspaceTitle")
+    .uiAnchor("sidebar.workspaceTitle")
     // Another workspace shown here: its settings' close isn't this one's, unless the click that closed them cancelled
     // the workspace (`closedByClickOutside`): its release on the ⋯ would open the previous workspace's settings.
     .onChange(of: workspace.id) { old, _ in
@@ -143,6 +144,7 @@ struct WorkspaceRowTitleView: View {
     }
     .buttonStyle(.dewPlain)
     .dewPointerStyle(.link)
+    // Pointer action: workspace-menu
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: WorkspaceRowSpace.space) }) { switcherFrame = $0; report() }
     .layoutPriority(1)
@@ -151,7 +153,7 @@ struct WorkspaceRowTitleView: View {
     .accessibilityAction(named: "Workspace settings") { workspace.liveState.editingAttribute = .settings }
     .accessibilityHint(othersUnread ? "Another workspace has something new." : "")
     .accessibilityIdentifier("workspaceRow.toggle")
-    .e2eFrame("workspaceRow.toggle")
+    .uiAnchor("workspaceRow.toggle")
   }
 
   /// In a page row's favicon column: the workspace's icon, its circle centred on the glyph.
@@ -195,6 +197,7 @@ struct WorkspaceRowTitleView: View {
     .padding(.vertical, Metrics.tabPadding)
     // It toggles the settings: a click on it that cancels a new workspace goes through.
     .background(NewWorkspaceClickCancel.SettingsToggleArea())
+    // Pointer action: none — the hover look
     .onHover { settingsHovered = $0 }
     // Gone from under the pointer (the settings closed with the title unhovered): no exit comes.
     .onDisappear { settingsHovered = false }
@@ -202,7 +205,7 @@ struct WorkspaceRowTitleView: View {
     .dewToolTip(settingsHovered && editing == nil ? [DewToolTip("Workspace settings")] : [], side: .trailing)
     .accessibilityLabel("Workspace settings")
     .accessibilityIdentifier("workspaceTitle.settings")
-    .e2eFrame("workspaceRow.settings")
+    .uiAnchor("workspaceRow.settings")
   }
 
   private func report() {
@@ -267,6 +270,10 @@ private final class WorkspaceTitleBubbleView: NSView {
     let circle = Group {
       if let glassOpacity {
         FrameGlass(fill: fill, shape: Circle(), fillOpacity: glassOpacity)
+          #if DEW_MAX_GLASS
+          .environment(\.maxGlassOverDesktop, true)   // on the frame: clear over wallpaper glass (MaxGlassWallpaper)
+          .maxGlassContactRim(Circle())
+          #endif
       } else {
         Circle().fill(fill)
       }

@@ -58,19 +58,6 @@ struct FrameBackground: View {
   }
 }
 
-/// Incognito's thin fig line around the whole window (Ink glass, `InkGlass.outline`): the window's edge says incognito,
-/// even in a cropped screenshot. On the frame, under the cards (which keep off the edge), like the mockup's inset line.
-struct IncognitoWindowOutline: View {
-  let cornerRadius: CGFloat
-
-  var body: some View {
-    RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
-      .strokeBorder(InkGlass.outline, lineWidth: InkGlass.outlineWidth)
-      .allowsHitTesting(false)
-      .accessibilityIdentifier("shell.incognitoOutline")
-  }
-}
-
 /// The floating sidebar's panel over the page (`SidebarContainer`): the frame's look, so it reads as the sidebar that
 /// docks there: on the glass frame the frame's glass (the page shows through it, blurred), else the frame colour, with
 /// the cards' faint outline. Its fill is the frame's (`ThemeFrameFill`), so a Custom theme's gradient and grain float
@@ -151,17 +138,23 @@ struct PanelGlass: View {
   /// 1 under `panelOverlay`, which clips its content 1 pt in: the rim is drawn on that edge, else the clip cut most of
   /// it away (the light as bright as onboarding's everywhere).
   var rimInset: CGFloat = 0
+  /// Off where the panel draws its shadow round its own frame (Lazy Search's card): nothing reads its frame back.
+  var reportsFrame = true
   @Environment(Palette.self) private var palette: Palette?
 
   var body: some View {
     if LiquidGlass.isAvailable {
       let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-      FrameGlass(fill: fill ?? CommandTheme(palette).background, shape: shape,
-                 fillOpacity: palette?.incognito == true ? InkGlass.glassFillOpacity : nil)
+      let glass = FrameGlass(fill: fill ?? CommandTheme(palette).background, shape: shape,
+                             fillOpacity: palette?.incognito == true ? InkGlass.glassFillOpacity : nil)
         .overlay { GlassRim(cornerRadius: cornerRadius, inset: rimInset) }
-        .anchorPreference(key: PanelGlassFrame.Key.self, value: .bounds) {
+      if reportsFrame {
+        glass.anchorPreference(key: PanelGlassFrame.Key.self, value: .bounds) {
           [PanelGlassFrame(bounds: $0, cornerRadius: cornerRadius, inset: rimInset)]
         }
+      } else {
+        glass
+      }
     } else {
       ModalGlassSurface()
     }

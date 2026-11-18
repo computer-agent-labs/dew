@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Menu-bar description the app renders into `NSApp.mainMenu`. Key equivalents come from the current
 /// mapping, so rebuilding after a remap (`ShortcutStore.revision`) keeps menus in sync.
@@ -39,6 +39,63 @@ public struct MenuBarModel: Sendable, Equatable {
   public var menus: [Menu]
 }
 
+// MARK: - Patching a built menu
+
+public extension MenuBarModel {
+  /// Whether a menu built from this model can take `other`'s titles and key equivalents in place (`Item.apply(to:)`)
+  /// instead of being built again: the same menus with the same items in the same order. A remap only changes
+  /// shortcuts; an item added, gone, moved or of another kind needs a new build.
+  func canPatch(to other: MenuBarModel) -> Bool {
+    menus.count == other.menus.count && zip(menus, other.menus).allSatisfy { old, new in
+      old.title == new.title && old.items.count == new.items.count && zip(old.items, new.items).allSatisfy { $0.sameSlot(as: $1) }
+    }
+  }
+}
+
+public extension MenuBarModel.Item {
+  /// A command or standard-action item: one menu item that shows this item's title and shortcut. The other kinds are
+  /// built by the app from their kind (a system item's own keys, a separator).
+  var takesTitleAndShortcut: Bool {
+    switch kind {
+    case .command, .standardAction: return true
+    case .system, .separator: return false
+    }
+  }
+
+  /// The same place in the menu: same id, kind and pipeline flag; a system item also the same title (the app builds
+  /// it from its title, so a new title needs a new build).
+  func sameSlot(as other: MenuBarModel.Item) -> Bool {
+    guard id == other.id, kind == other.kind, handledByPipeline == other.handledByPipeline else { return false }
+    return takesTitleAndShortcut || title == other.title
+  }
+
+  /// Writes this item's title and key equivalent on `item`, made for an item in the same slot: what a new menu item
+  /// would get, whatever `item` showed before (a cleared shortcut goes back to a new item's empty key and ⌘ mask).
+  /// Only what differs is set, so an unchanged item isn't touched.
+  @MainActor
+  func apply(to item: NSMenuItem) {
+    if item.title != title { item.title = title }
+    var key = ""
+    var mask: NSEvent.ModifierFlags = .command
+    var localizes = true
+    if !handledByPipeline, let shortcut, !shortcut.isFake {
+      key = String(shortcut.key.character).lowercased()
+      mask = []
+      if shortcut.modifiers.contains(.command) { mask.insert(.command) }
+      if shortcut.modifiers.contains(.shift) { mask.insert(.shift) }
+      if shortcut.modifiers.contains(.option) { mask.insert(.option) }
+      if shortcut.modifiers.contains(.control) { mask.insert(.control) }
+      if shortcut.modifiers.contains(.function) { mask.insert(.function) }
+      // The shortcut is already the key pressed on the active layout (`ShortcutStore.keycap`), rewritten when it
+      // changes: AppKit mustn't move it again (macOS 12's localization would, for some layouts).
+      localizes = false
+    }
+    if item.keyEquivalent != key { item.keyEquivalent = key }
+    if item.keyEquivalentModifierMask != mask { item.keyEquivalentModifierMask = mask }
+    if item.allowsAutomaticKeyEquivalentLocalization != localizes { item.allowsAutomaticKeyEquivalentLocalization = localizes }
+  }
+}
+
 public extension CommandEnvironment {
   /// Current menu bar. Text-editing groups (Undo/Redo, Cut/Copy/Paste, Find, Spelling…) are `system` placeholders the
   /// app expands with the standard AppKit items. File has New Window (⌥⌘N) and Close Window (⇧⌘W) but no New/Save/Close
@@ -50,6 +107,7 @@ public extension CommandEnvironment {
     return MenuBarModel(menus: [
       .init(title: "Dew", items: [
         .init(id: "about", title: "About Dew", kind: .system("about")),
+        commandItem(.openAcknowledgements, "Acknowledgements"),
         commandItem(.checkForUpdates, "Check for updates"),
         .separator("app.sep1"),
         commandItem(.accountPreferences, "Preferences"),

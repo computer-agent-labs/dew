@@ -37,11 +37,15 @@ struct CommandModalLayer: View {
       if let modal = modals.modal, shows {
 
         let dimensions = ModalLayout.dimensions(for: modal)
+        // Lazy Search's card draws its shadow round its own frame (`LazySearchView.drawsOwnShadow`), not through
+        // `glassPanelShadow`'s preference and GeometryReader, which ran again on every result update.
+        let ownShadow = modal.isLazySearch && !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
         CommandModalContent(system: system, modal: modal, modalID: modals.modalID, windowSize: windowSize, topBarHeight: topBarHeight)
+          .environment(\.lazySearchDrawsOwnShadow, ownShadow)
           .id(modals.modalID)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
           .compositingGroup()
-          .glassPanelShadow()
+          .modifier(ModalPanelShadow(drawnByCard: ownShadow))
           .padding(.top, ModalLayout.topOffset(for: modal, windowHeight: windowSize.height))
           .padding(.top, ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
       }
@@ -80,7 +84,7 @@ struct CommandModalLayerHost: NSViewRepresentable {
     view.receivesEvents = { [weak modals, weak recentPages] in
       recentPages?.isVisible == true || (modals.map { CommandModalLayer.showsContent($0) } ?? false)
     }
-    system.modalHostingView = view
+    system.modalHostingViewInRoot = view
     return view
   }
 
@@ -111,9 +115,32 @@ struct CommandModalLayerRoot: View {
   }
 }
 
+/// A modal card's `glassPanelShadow`, unless the card draws its own (Lazy Search's, `lazySearchDrawsOwnShadow`).
+private struct ModalPanelShadow: ViewModifier {
+  let drawnByCard: Bool
+
+  func body(content: Content) -> some View {
+    if drawnByCard { content } else { content.glassPanelShadow() }
+  }
+}
+
 /// Passes clicks / hover through to the window's content while no command modal shows.
 final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   var receivesEvents: () -> Bool = { false }
+  /// Where a scroll's first event went, and when and where its last one came (weak: the view may go with its modal).
+  private var scroll = ScrollHitMemory()
+
+  #if DEW_MAX_GLASS
+  /// The max glass twin: in a window lying opaque over its desktop picture, the bar's host reports itself opaque, so a
+  /// close's redraw stops at it instead of reaching the window frame; `nomodalopaque` turns it off,
+  /// the `modalopaque` measuring switch on everywhere. Asked of this host's own window (`liesOpaque`), never of another
+  /// window's. Its layer stays non-opaque, so nothing turns black.
+  override var isOpaque: Bool {
+    MaxGlass.tests.contains("modalopaque")
+      || (MaxGlassWallpaperView.liesOpaque(window) && !MaxGlass.tests.contains("nomodalopaque"))
+      || super.isOpaque
+  }
+  #endif
 
   /// Layout passes of the modal layer's host and their main-thread time (perf harness, E2E counters).
   static var layouts = 0
@@ -127,7 +154,30 @@ final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    receivesEvents() ? super.hitTest(point) : nil
+    guard receivesEvents() else { return nil }
+    return scroll.hitTest(point, in: self) { super.hitTest($0) }
+  }
+}
+
+/// A scroll's later events go where its first went: SwiftUI's hit test of the Workspaces sheet (every page row a button
+/// with a drag, on every card) took most of a frame, and the window asked it again on every event of a scroll. For the command modals' hosting view,
+/// in the root (`CommandModalHostingView`) or in its own layer (`CommandLayerHostingView`).
+@MainActor
+struct ScrollHitMemory {
+  private weak var target: NSView?
+  private var last: (time: TimeInterval, at: NSPoint)?
+
+  /// `view`'s hit test at `point`: for a scroll's later events, the view its first event found (`fresh` otherwise).
+  mutating func hitTest(_ point: NSPoint, in view: NSView, fresh: (NSPoint) -> NSView?) -> NSView? {
+    guard let event = NSApp.currentEvent, event.type == .scrollWheel else { return fresh(point) }
+    let continues = event.phase == .changed || event.phase == .ended || event.phase == .cancelled || !event.momentumPhase.isEmpty
+      // A wheel's ticks (no phases) close together, the pointer still, are one scroll too.
+      || (event.phase.isEmpty && (last.map { event.timestamp - $0.time < 0.25 && $0.at == event.locationInWindow } ?? false))
+    last = (event.timestamp, event.locationInWindow)
+    if continues, let target, target.window === view.window { return target }
+    let hit = fresh(point)
+    target = hit
+    return hit
   }
 }
 
@@ -239,6 +289,7 @@ struct ModalBackdrop: View {
     }
     .contentShape(Rectangle())
     .onTapGesture(perform: tap)
+    // Pointer action: dialog-blur
     .onHover { hovering in
       hoverTask?.cancel()
       guard blur, peekEnabled else { return }
@@ -274,6 +325,14 @@ struct CommandModalContent: View {
     switch modal {
     case .lazySearch(let request):
       LazySearchView(model: system.lazySearchModel(modalID: modalID, request: request), sessionID: modalID)
+        // A link in the bar (a rates credit's licence) opens as a Dew page, as Dew Agent's links do, and the bar closes
+        // (not the default browser).
+        .barLinks { [env] url in
+          guard let app = env.context as? AppState, let web = DewAgentLinkPolicy.webURL(url) else { return .discarded }
+          env.modals.dismiss()
+          _ = app.actions.createTab(in: app.currentWorkspace, url: web, switchToTab: true, displayInSideView: false)
+          return .handled
+        }
 
     case .sensitiveOperation(let operation):
       ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,
@@ -289,7 +348,13 @@ struct CommandModalContent: View {
                            // Theme's cards show the setup's pictures of each look, on its example app (2026-10-30).
                            // Drawn once each and shown as stills (`SettingsLookPicture`).
                            lookThumbnail: { look, width in AnyView(SettingsLookPicture(look: look, width: width)) },
-                           appIcons: AppIconController.shared.choices)
+                           appIcons: AppIconController.shared.choices,
+                           // A confirmation over Settings (`SettingsSheet`): the alert look, Settings left open under it.
+                           dialog: { operation, close in
+                             AnyView(ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,
+                                                     buttons: operation.presentedButtons(dismiss: close),
+                                                     style: operation.large ? .wide : .skinny))
+                           })
 
     case .preferencesList:
       if let sites = system.sitePreferences {
@@ -527,5 +592,12 @@ struct ModalStubView: View {
   var body: some View {
     ModalDialogView(title: title, icon: .symbol("hammer.fill"), text: "This screen isn't in this build.",
                     buttons: [ModalButton(title: "Got it!", style: .mainAction) { [env] in env?.modals.dismiss() }])
+  }
+}
+
+private extension View {
+  /// A link in the bar (a rates credit's licence) goes through `open` instead of the system URL handler.
+  func barLinks(_ open: @escaping @MainActor (URL) -> OpenURLAction.Result) -> some View {
+    environment(\.openURL, OpenURLAction { url in open(url) })
   }
 }

@@ -434,6 +434,33 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's locked!\"")
   }
 
+  /// Esc on its command bar (`discardNewPage`): it goes though it's locked, back to the page that was shown.
+  func testANewPageInALockedFolderIsGivenUpWithoutAWarning() throws {
+    let l = tab("l", locked: true)
+    let f = folder("F", locked: true); put(l, in: f)
+    tab("a"); let b = tab("b")
+    actions.goToTab(b)
+    let page = try XCTUnwrap(actions.newPage(in: f, openCommandBar: false))
+    XCTAssertTrue(page.locked)
+    actions.discardNewPage(page)
+    XCTAssertNil(page.workspace)
+    XCTAssertTrue(ws.primaryTab === b)
+    XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's locked!\"")
+  }
+
+  /// A New Page the person locked themselves stays, also without the warning; a page with an address isn't touched.
+  func testGivingUpANewPageLeavesALockedOneAndRealPages() throws {
+    let a = tab("a")
+    actions.goToTab(a)
+    let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    actions.toggleLock(page)
+    actions.discardNewPage(page)
+    XCTAssertTrue(page.workspace === ws)
+    XCTAssertTrue(effects.confirmations.isEmpty)
+    actions.discardNewPage(a)
+    XCTAssertTrue(a.workspace === ws)
+  }
+
   func testUnlockingAPageLetsGoOfItsLockedSubpages() {
     let l = tab("l", locked: true); let l1 = tab("l1", parent: l, locked: true); let l2 = tab("l2", parent: l); tab("a")
     actions.toggleLock(l)
@@ -483,6 +510,46 @@ final class LockedSectionTests: XCTestCase {
     ws.addToTabs(fresh)
     XCTAssertTrue(actions.newPage(openCommandBar: false) === fresh)
     XCTAssertEqual(ws.tabs.first, fresh)
+  }
+
+  /// An empty workspace's button turns into its unused New Page, one row in its place, not a second row; given
+  /// up, the button is back; used, the button is back above it, under the hairline.
+  func testAnEmptyWorkspacesButtonTurnsIntoItsUnusedNewPage() throws {
+    XCTAssertEqual(shown(), ["+"], "empty: only the button")
+    let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    XCTAssertEqual(shown(), [""], "the New Page (no title yet) in the button's place, no hairline")
+    XCTAssertTrue(actions.newPage(openCommandBar: false) === page, "the button and ⌘T go to it")
+    XCTAssertEqual(shown(), [""])
+    actions.discardNewPage(page)
+    XCTAssertEqual(shown(), ["+"], "given up: the button again")
+
+    let used = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    used.url = URL(string: "https://a.com")!
+    used.title = "a"
+    XCTAssertEqual(shown(), ["──", "+", "a"], "used: the button back above it")
+  }
+
+  /// Anything else in the workspace keeps the button with the New Page under it.
+  func testTheButtonStaysOverANewPageWithAnythingElseInTheWorkspace() throws {
+    let s = tab("s", side: true)
+    _ = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    XCTAssertEqual(shown(), ["#main", "──", "+", "", "#side", "+side", "s"], "a Side page")
+    ws.removeFromTabs(s)
+    XCTAssertEqual(shown(), [""])
+
+    let other = tab("y")
+    XCTAssertEqual(shown(), ["──", "+", "", "y"], "another page: the button")
+    ws.removeFromTabs(other)
+    XCTAssertEqual(shown(), [""])
+
+    let f = folder("F")
+    XCTAssertEqual(Array(shown().prefix(2)), ["──", "+"], "a folder: the hairline and the button")
+    XCTAssertTrue(shown().contains("") && shown().contains("[F]"), "\(shown())")
+    ws.removeFolder(f)
+    XCTAssertEqual(shown(), [""])
+
+    actions.toggleLock(try XCTUnwrap(ws.tabs.first), notify: false)
+    XCTAssertEqual(shown(), ["🔒", "──", "+"], "a New Page locked by hand: above the hairline, the button under it")
   }
 
   func testANewSidePageOpensFirstInTheSideList() throws {
