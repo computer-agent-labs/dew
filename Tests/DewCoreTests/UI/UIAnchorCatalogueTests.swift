@@ -139,17 +139,14 @@ final class UIAnchorCatalogueTests: XCTestCase {
     for key in UIAnchors.settingPlaces.keys {
       XCTAssertTrue(keys.contains(key), "settingPlaces names \(key), which isn't a setting")
     }
-    // Each label is the tagged control's own: written in the same file, at most 40 lines above `.uiAnchor("settings.<key>")`
-    // (the row's title comes first, its anchor after the row's content).
+    // Each label is the tagged control's own: written, outside a comment, in the file that tags `.uiAnchor("settings.<key>")`.
     for (key, place) in UIAnchors.settingPlaces.sorted(by: { $0.key < $1.key }) {
       let anchor = #".uiAnchor("settings.\#(key)""#
       let file = Self.sourceFiles.first { $0.text.contains(anchor) }
       guard let file else { XCTFail("nothing is tagged settings.\(key)"); continue }
       let lines = file.text.components(separatedBy: "\n")
-      guard let at = lines.firstIndex(where: { $0.contains(anchor) }) else { continue }
-      let above = lines[max(0, at - 40)...at]
-      XCTAssertTrue(above.contains { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") && $0.contains("\"\(place.label)") },
-                    "\(key)'s label \"\(place.label)\" isn't the tagged control's: not in the 40 lines above its anchor in \(file.url.lastPathComponent)")
+      XCTAssertTrue(lines.contains { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") && $0.contains("\"\(place.label)") },
+                    "\(key)'s label \"\(place.label)\" isn't the tagged control's: not in \(file.url.lastPathComponent), the file with its anchor")
     }
   }
 

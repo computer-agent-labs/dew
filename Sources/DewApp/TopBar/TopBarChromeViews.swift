@@ -14,10 +14,13 @@ struct TopBarWindowChrome: NSViewRepresentable {
   var alwaysShowTopBar: Bool
   /// nil: no right-click menu (mini-window headers).
   var setAlwaysShowTopBar: (@MainActor (Bool) -> Void)?
+  /// Its accessibility identifier: what a test or runner outside the app finds the strip by, to drag the window.
+  var identifier = "topbar.dragStrip"
 
   func makeNSView(context: Context) -> TopBarChromeNSView { TopBarChromeNSView() }
 
   func updateNSView(_ view: TopBarChromeNSView, context: Context) {
+    if view.accessibilityIdentifier() != identifier { view.setAccessibilityIdentifier(identifier) }
     view.onHover = onHover
     view.alwaysShowTopBar = alwaysShowTopBar
     view.setAlwaysShowTopBar = setAlwaysShowTopBar
@@ -27,6 +30,13 @@ struct TopBarWindowChrome: NSViewRepresentable {
 final class TopBarChromeNSView: TopBarTrackingNSView {
   var alwaysShowTopBar = true
   var setAlwaysShowTopBar: (@MainActor (Bool) -> Void)?
+
+  /// An accessibility element of its own (a group, with `TopBarWindowChrome.identifier`), so the strip a person drags
+  /// can be found from outside the app. Only what it reports changes: not its hit testing or how it moves the window.
+  override func isAccessibilityElement() -> Bool { true }
+  override func accessibilityRole() -> NSAccessibility.Role? { .group }
+  /// Named, so VoiceOver doesn't stop on a bare "group".
+  override func accessibilityLabel() -> String? { "Title bar" }
 
   override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -113,16 +123,25 @@ class TopBarTrackingNSView: NSView {
       // end is reported (deferred, never inside a view update): Back taken away under the pointer on the first page
       // stayed hovered, and came back grown with no tooltip.
       setPressed(false, report: false)
-      if isHovering {
-        isHovering = false
-        let report = onHover
-        Task { @MainActor in report?(false) }
-      }
+      endHover()
       return
     }
-    // Deferred: never mutate SwiftUI state from inside a view update.
+    reportHoverUnderPointer()
+  }
+
+  /// Ends the hover without an exit from AppKit (taken away or hidden); reported deferred, never inside a view update.
+  final func endHover() {
+    guard isHovering else { return }
+    isHovering = false
+    let report = onHover
+    Task { @MainActor in report?(false) }
+  }
+
+  /// Reports the hover when the view appears under a still pointer. Deferred, out of the layout that placed it. A
+  /// hidden view isn't hovered.
+  final func reportHoverUnderPointer() {
     Task { @MainActor [weak self] in
-      guard let self, let window = self.window else { return }
+      guard let self, let window = self.window, !self.isHiddenOrHasHiddenAncestor else { return }
       let point = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
       if self.bounds.contains(point) { self.setHovering(true) }
     }

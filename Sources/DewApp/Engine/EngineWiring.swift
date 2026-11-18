@@ -7,7 +7,8 @@ import DewEngine
 enum EngineWiring {
   /// Launch flags consumed by the engine harness / self-tests; never forwarded to Chromium.
   static let harnessOnlySwitches: Set<String> = ["e2e-background", "e2e-space", "engine-selftest", "fixtures-dir", "engine-perf", "harness-url", "no-sandbox-helpers", "real-media",
-                                                  "engine-quit-test", "engine-webstore-test", "system-notifications"]
+                                                  "engine-quit-test", "engine-webstore-test", "system-notifications",
+                                                  NewerEngineGuard.forceSwitch]
 
   private static var liveEngine: (any BrowserEngine)?
   /// Pages' tools for agents (WebMCP) were turned on at this launch (`dew tools`).
@@ -80,7 +81,13 @@ enum EngineWiring {
     // Chromium never brings Dew forward on its own: Dew's rules decide.
     DewEngineBootstrap.setAppActivationPolicy(mayActivate: { !AppActivation.suppressed },
                                               activate: { AppActivation.activate(ignoringOtherApps: true) })
+    LaunchMarks.mark("engine.optionsMade")
+    // Before Chromium can open (and upgrade) the data: Engine.json says this build's engine from here on, kept even if
+    // the start crashes, hangs or fails; a failed write stops here. (The check, `NewerEngineGuard.checkBeforeStart`, ran
+    // in main before anything touched the folder.)
+    NewerEngineGuard.markBeforeStart(options)
     if let engine = DewEngineBootstrap.start(options: engineOptions) {
+      LaunchMarks.mark("engine.bootstrapped")
       // Safety net: Chromium must be shut down (CefShutdown) before the process exits, whoever owns quit. The app
       // delegate normally awaits `engine.shutdown()` (terminateLater); this synchronous pass is then a no-op.
       liveEngine = engine
@@ -94,10 +101,13 @@ enum EngineWiring {
       // After start: a second copy that loses the profile lock (exit 24 below) must not touch the folder.
       let hosts = NativeMessagingHostSync(chromiumUserDataDirectory: engineOptions.userDataDirectory)
       hosts.start()
+      LaunchMarks.mark("engine.nativeHostsStarted")
       nativeMessagingHosts = hosts
       NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
         MainActor.assumeIsolated {
+          QuitMarks.mark("engine.safetyNetStart")
           if let e = EngineWiring.liveEngine { DewEngineBootstrap.shutdownNow(e) }
+          QuitMarks.mark("engine.safetyNetDone")
         }
       }
       if case let .some(.some(spec)) = options.passthroughSwitches["engine-quit-test"] { scheduleQuitTest(spec, output: options.e2eOutput) }

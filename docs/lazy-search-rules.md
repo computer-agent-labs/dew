@@ -26,12 +26,12 @@ purple for Ask Dew), with its icon. ⌫ on an empty field or a click on the chip
 | Ask Dew | `ask`, `dewAgent` | its row | Enter asks about the page in front |
 | One agent | ⇥ on its row | — | asking: what's typed is the reply (Enter: Done), or Can't; its page; Stop / Resume |
 | One web app | its name + ⇥ ("slack"), or ⇥ on a page of it | its row ("Slack ⇥") | the places you've been in it, its search, its actions |
-| Bookmarks | `*`, `bookmarks`, `shelves` | its row, a shelf's or folder's name ("reci" → Recipes ⇥), Search bookmarks in ⌘K | the shelves or folders in it (⏎ or ⇥ steps in, ⌫ back out), then their pages under their place |
+| Bookmarks | `*` (or `#`, where tags were), `bookmarks`, `shelves` | its row, a shelf's or folder's name ("reci" → Recipes ⇥), Search bookmarks in ⌘K | the shelves or folders in it (⏎ or ⇥ steps in, ⌫ back out), then their pages under their place |
 
 Nobody has to know a keyword: typing a mode's name ("youtube", "agen", "ask dew") lists its row under Search. A
 site's or an app's name counts from 3 letters, Dew's own modes from 4: "air" finds Airtable, and "agen" finds Agents. A
-keyword typed in full (3 letters or more: "wiki", "agents", "ask"; and `*`) puts the row first, so Enter or Tab opens
-it. A shelf or folder named comes after the apps and sites, one at most, so a "YouTube" folder never takes Search
+keyword typed in full (3 letters or more: "wiki", "agents", "ask"; and `*` or `#`) puts the row first, so Enter or Tab
+opens it. A shelf or folder named comes after the apps and sites, one at most, so a "YouTube" folder never takes Search
 YouTube's place. Not in private browsing, except Commands and Bookmarks: both stay on this Mac (bookmarks are never sent
 anywhere), so nothing typed there leaves it.
 

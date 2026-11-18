@@ -307,6 +307,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case peekAppletLinks, peekLockedPageLinks
   /// Preferences › Settings › AI "Allow agents": the `dew` tool's socket (`DewControlServer`).
   case allowCommandLineControl
+  /// Settings › General "Suggestions" (`Suggestions`): Dew offers a change when the person repeats something.
+  case suggestions
 }
 
 /// Web notification preference.

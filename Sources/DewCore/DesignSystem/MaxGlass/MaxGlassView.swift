@@ -79,6 +79,31 @@ public enum MaxGlassOutline {
     case .path: (0, .circular)
     }
   }
+
+  /// A free path's cut for the hosted layer `layer` of a flipped view (`MaxGlassView`, `MaxGlassMaterialView`): `shape`
+  /// laid out top-left based, as SwiftUI gives it, then turned the way `layer`'s sublayers really lie. Whether they lie
+  /// top-down isn't the layer's own `isGeometryFlipped` but the count of flips from it up to the window (`liesTopDown`):
+  /// AppKit flips the layers of the views above it as it pleases. Both views cut the same way here (one flipped
+  /// the path and the other didn't, so a shape that differs top to bottom came out upside down in one of them). Laid out
+  /// again when the view moves to another superview.
+  @MainActor static func mask(_ shape: AnyShape, in bounds: CGRect, for layer: CALayer) -> CGPath {
+    let path = shape.path(in: bounds).cgPath
+    guard !liesTopDown(layer) else { return path }
+    var flip = CGAffineTransform(translationX: 0, y: bounds.minY + bounds.maxY).scaledBy(x: 1, y: -1)
+    return path.copy(using: &flip) ?? path
+  }
+
+  /// Whether `layer`'s sublayers (and its mask) lie top-down on screen: an odd number of flipped layers from it up to
+  /// the top of its tree, which the window draws bottom-up (Core Animation's own way on the Mac).
+  static func liesTopDown(_ layer: CALayer) -> Bool {
+    var flipped = false
+    var next: CALayer? = layer
+    while let current = next {
+      if current.isGeometryFlipped { flipped.toggle() }
+      next = current.superlayer
+    }
+    return flipped
+  }
 }
 
 private struct MaxGlassRepresentable: NSViewRepresentable {
@@ -172,7 +197,7 @@ final class MaxGlassView: NSView {
     // A layer-hosting view: its layer is set before wantsLayer, and AppKit never draws into it.
     layer = root
     wantsLayer = true
-    root.isGeometryFlipped = true   // the view is flipped; a hosted layer isn't by itself (the mask's path is top-left)
+    root.isGeometryFlipped = true   // the view is flipped; a hosted layer isn't by itself (a free path's cut: `MaxGlassOutline.mask`)
     root.addSublayer(backdrop)
     if let tail {
       tail.setValue(backdrop.value(forKey: "groupName"), forKey: "groupName")
@@ -235,8 +260,16 @@ final class MaxGlassView: NSView {
     }
   }
 
+  /// Under another superview or in another window the layers above may flip otherwise (a host laid out before it went
+  /// in its window counted a shorter chain): a free path's cut is laid out again (`MaxGlassOutline.mask`).
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    if case .path = outline { cutChanged = true; needsLayout = true }
+  }
+
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    if case .path = outline { cutChanged = true; needsLayout = true }
     matchWindowOpacity()
     if let window {
       for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
@@ -279,7 +312,7 @@ final class MaxGlassView: NSView {
       root.masksToBounds = false
       let mask = shapeMask ?? CAShapeLayer()
       mask.frame = bounds
-      mask.path = shape.path(in: bounds).cgPath
+      mask.path = MaxGlassOutline.mask(shape, in: bounds, for: root)
       if shapeMask == nil { shapeMask = mask; root.mask = mask }
     }
     updateEnabled(transaction: false)

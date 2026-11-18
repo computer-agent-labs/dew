@@ -21,11 +21,13 @@ settings:
     DEW_APP_NAME: "Dew"
     # Local builds: "Development", no update feed. The update publisher builds published
     # versions with MARKETING_VERSION=X.Y.Z, CURRENT_PROJECT_VERSION=<build counter>,
-    # DEW_UPDATE_FEED_URL, DEW_UPDATE_PUBLIC_KEY and DEW_BUILD_COMMIT.
+    # DEW_UPDATE_FEED_URL, DEW_UPDATE_PUBLIC_KEY and DEW_BUILD_COMMIT, and the new publisher DEW_UPDATE_BETA_FEED_URL (the
+    # nightly feed behind Settings › General "Nightly updates"; empty: no switch).
     MARKETING_VERSION: "0.0.0"
     CURRENT_PROJECT_VERSION: "0"
     DEW_UPDATE_FEED_URL: ""
     DEW_UPDATE_PUBLIC_KEY: ""
+    DEW_UPDATE_BETA_FEED_URL: ""
     DEW_BUILD_COMMIT: ""
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
@@ -266,7 +268,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.coretests
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(DEW_GLASS_CONDITION)
 
-  # The engine's parts that need neither CEF nor the app (Sources/DewEngine/Internal headers).
+  # The engine's parts that need neither CEF nor the app (CEF-free headers in Sources/DewEngine and its Internal).
   DewEngineTests:
     type: bundle.unit-test
     platform: macOS
@@ -276,13 +278,26 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.enginetests
-        HEADER_SEARCH_PATHS: $(SRCROOT)/Sources/DewEngine/Internal
+        # Internal: the CEF-free implementation headers; DewEngine: the CEF-free public ones (DewBlockedPages.h).
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Sources/DewEngine/Internal", "$(SRCROOT)/Sources/DewEngine"]
+        # Headers come only from those paths, as plain files. Xcode's header maps would send DewBlockedPages.h to the
+        # DewEngine framework's module, whose module map needs DewEngine-Swift.h, there only once DewEngine has built.
+        USE_HEADERMAP: NO
         CLANG_ENABLE_OBJC_ARC: YES
 
 aggregateTargets:
   Dew Package:
     targets: [Dew]
     buildScripts:
+      # Dew's Acknowledgements page (dew://acknowledgements): the licences of what ships, read at every build from the
+      # CEF it links, the resolved Swift packages and Licenses (scripts/generate-acknowledgements.py). Before
+      # the embed, which signs the app. A missing notice fails the build.
+      - name: Acknowledgements
+        basedOnDependencyAnalysis: false
+        script: |
+          python3 "$SRCROOT/scripts/generate-acknowledgements.py" \
+            --packages "${DEW_SOURCE_PACKAGES:-${BUILD_DIR%/Build/Products}/SourcePackages}" \
+            --out "$BUILT_PRODUCTS_DIR/${DEW_APP_NAME:-Dew}.app/Contents/Resources/Acknowledgements.deflate"
       - name: Embed CEF framework and helpers
         basedOnDependencyAnalysis: false
         script: |
