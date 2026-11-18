@@ -129,8 +129,12 @@ MainActor.assumeIsolated {
   // app) starts nothing: no engine, no clean-up, no logs, no run record. It shows the copy that owns the profile and
   // quits (links and files reach a running Dew through Apple Events, never a second process). A lock that can't be
   // taken at all isn't another copy: the app runs without it.
+  // Only a copy that owns the profile reads its database beside the engine start (`LaunchPrefetch.starter`): without the
+  // lock, Chromium's own check at CefInitialize is the only thing that stops a second copy, and it must not have run the
+  // database's migrations by then (as before the early start).
+  var ownsProfile = false
   switch ProfileLock.holdForLifetime(in: profile) {
-  case .owned: break
+  case .owned: ownsProfile = true
   case .heldElsewhere(let pid): SecondCopy.showOwnerAndQuit(ownerPID: pid)
   case .unavailable(let code): NSLog("Dew: the profile lock couldn't be taken (errno %d: %s); running without it", code, strerror(code))
   }
@@ -168,7 +172,7 @@ MainActor.assumeIsolated {
   // engine's framework is loaded, never before: its load switches the process's malloc zone, and SQLite work running
   // across that switch can spin forever (LaunchPrefetch's notes).
   LaunchMarks.mark("engine.makeStart")
-  let engine = EngineWiring.makeEngine(launchOptions, afterFrameworkLoad: LaunchPrefetch.starter(for: launchOptions))
+  let engine = EngineWiring.makeEngine(launchOptions, afterFrameworkLoad: LaunchPrefetch.starter(for: launchOptions, ownsProfile: ownsProfile))
   LaunchMarks.mark("engine.made")
   if launchOptions.engineHarness {
     EngineHarness.run(engine: engine, options: launchOptions)

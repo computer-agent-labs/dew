@@ -61,10 +61,12 @@ enum LaunchPrefetch {
   /// The process's default malloc zone's name when the work started (nil: not started at this launch).
   @MainActor private(set) static var defaultZoneAtStart: String?
 
-  /// The work's start for `EngineWiring.makeEngine`'s `afterFrameworkLoad` (nil: an engine-harness launch, which has no
-  /// library).
-  @MainActor static func starter(for options: LaunchOptions) -> (@MainActor () -> Void)? {
-    if options.engineHarness { return nil }
+  /// The work's start for `EngineWiring.makeEngine`'s `afterFrameworkLoad`. Nil (the launch reads in place, serially): an
+  /// engine-harness launch, which has no library, or a launch that doesn't own the profile's lock (`ProfileLock`
+  /// unavailable). Without the lock only CefInitialize's own check (exit 24) stops a second copy, after the framework's
+  /// load: the database's migrations must not have run in it by then, as in a serial launch.
+  @MainActor static func starter(for options: LaunchOptions, ownsProfile: Bool) -> (@MainActor () -> Void)? {
+    if options.engineHarness || !ownsProfile { return nil }
     let dataDirectory = options.dataDirectory
     return { start(dataDirectory: dataDirectory) }
   }
