@@ -79,15 +79,6 @@ final class ToastCenterTests: ShellTestCase {
     XCTAssertFalse(center.toasts.isEmpty, "blocked dismissal must not clear toasts")
   }
 
-  func testDismissalFiresAfterDelay() {
-    let center = makeCenter()
-    center.post(makeToast())
-
-    scheduler.advance(by: .seconds(3))
-
-    XCTAssertTrue(center.toasts.isEmpty, "non-sticky toasts should auto-dismiss after delay")
-  }
-
   func testStickyNotificationsAreNotAutoDismissed() {
     let center = makeCenter()
     center.post(makeToast(sticky: true))

@@ -1,0 +1,6 @@
+# Findings main has on purpose until their own fix lands (scripts/lint.py): `<path from Sources>: <code line, trimmed>`.
+# They print as "known" on every run and don't fail it. Take a line off when its fix lands; lint notes a line that
+# matches nothing any more. One entry per finding: list a repeated line once per copy.
+
+# This ⌥ check has no pointer-action mark yet; it stays known here until it gets one.
+DewApp/Modals/Design/ModalSearchList.swift: (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.option)

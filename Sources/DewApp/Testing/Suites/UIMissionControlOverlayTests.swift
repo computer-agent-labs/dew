@@ -1,0 +1,413 @@
+import AppKit
+import DewCore
+
+/// "Dew is here" on Dew's windows in Mission Control.
+///
+/// - In `ui`: the overlay forced on (`MissionControlOverlays.forced`, as the dev default does), on a browser window, two
+///   browser windows and a mini-window, light and dark. It leaves focus, the first responder and the pages as they were.
+/// - In the explicit `mission-control` suite: the real thing. It opens Mission Control (it takes the whole screen, so a
+///   test Mac runs it exclusive) and screen-captures the thumbnails, which needs Screen Recording for the dev id.
+/// Closes a Mission Control (or App Exposé, Show Desktop) left open, by an earlier run or a failed step: Esc first (the
+/// toggle doesn't always close one Dew didn't open), then the Mission Control app's toggle. Logs what it did.
+@MainActor func e2eCloseLeftoverMissionControl(_ ctx: E2EContext) async {
+  let overlays = MissionControlOverlays.shared
+  guard !overlays.diagnostics().contains("state=none") else { return }
+  ctx.log("closing a Mission Control left open: \(overlays.diagnostics())")
+  let middle = NSScreen.screens.first.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? .zero
+  CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: middle, mouseButton: .left)?.post(tap: .cghidEventTap)
+  for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap) }
+  await ctx.sleep(1.2)
+  if !overlays.diagnostics().contains("state=none") {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    p.arguments = ["-a", "Mission Control"]
+    try? p.run()
+    p.waitUntilExit()
+    await ctx.sleep(1.5)
+  }
+  ctx.log("after closing: \(overlays.diagnostics())")
+}
+
+extension UISuites {
+  func addMissionControlOverlayTests(_ s: E2ESuite) {
+    s.test("mission control overlay: forced on, a browser window says \"Dew is here\", two windows and a mini-window add their workspace; focus, first responder and pages stay; light and dark",
+           timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows: BrowserWindows = app.services.windows
+      let overlays = MissionControlOverlays.shared
+      let previousAppearance = NSApp.appearance
+      let previousScheme = app.preferences.colorScheme
+      // Busy pages (a long article), so the captures show how the overlay reads over real content.
+      let article = try ctx.fixture("/text/article.html")
+      let t = try await ctx.workspace(d, "Research", tree: [("notes", []), ("popped", [])], urls: [article, article])
+      await d.e2eSelectWorkspace(id: t.ws)
+      await ctx.sleep(2.0)   // the article loads and paints
+      let research = try ctx.unwrap(app.currentWorkspace, "Research")
+      research.title = "Research"
+      research.icon = "🔭"
+      var cleanups: [@MainActor () -> Void] = []
+      ctx.onCleanup {
+        overlays.forced = false
+        NSApp.appearance = previousAppearance
+        app.colorScheme = previousScheme
+        cleanups.forEach { $0() }
+      }
+
+      /// Dew's Light or Dark look (the overlay takes the window's colours), on a Mac in the same appearance.
+      @MainActor func setDark(_ dark: Bool) async {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.colorScheme = dark ? .dark : .light
+        await ctx.sleep(0.6)
+      }
+
+      // One window. The page's focus settles first (a control reading over the same wait, with no overlay).
+      await ctx.sleep(0.8)
+      let settled = w.firstResponder
+      await ctx.sleep(0.3)
+      let responder = w.firstResponder
+      @MainActor func describe(_ r: NSResponder?) -> String { r.map { "\(type(of: $0))" } ?? "nil" }
+      ctx.log("first responder: \(describe(settled)), 0.3 s later \(describe(responder))")
+      let wasKey = w.isKeyWindow
+      let frame = w.frame
+      // The page's own view (Chromium's), found in the window: required with the real engine, so the checks on it run.
+      @MainActor func pageView(in view: NSView) -> NSView? {
+        if NSStringFromClass(type(of: view)).contains("RenderWidgetHostViewCocoa") { return view }
+        for sub in view.subviews { if let found = pageView(in: sub) { return found } }
+        return nil
+      }
+      let page = w.contentView.flatMap(pageView(in:))
+      if !ctx.runner.engineIsMock { _ = try ctx.unwrap(page, "the page's view in the window") }
+      let pageFrame = page?.frame
+      overlays.forced = true
+      try await ctx.waitUntil("the overlay is on the window", timeout: 2) { overlays.overlay(on: w) != nil }
+      let overlay = try ctx.unwrap(overlays.overlay(on: w), "overlay")
+      ctx.expect(overlay.lines.workspaceTitle == nil, "one window: \"Dew is here\" only", "\(overlay.lines)")
+      ctx.expect(overlay.hitTest(NSPoint(x: overlay.bounds.midX, y: overlay.bounds.midY)) == nil, "the pointer goes through it")
+      ctx.expect(overlay.superview === w.contentView?.superview && overlay.frame == w.contentView?.frame, "it covers the window's content, over it")
+      await ctx.sleep(0.3)
+      // From the top of the window down (its frame view, where the card is), the page's centre is still the page: the
+      // card and the blur over the content take no clicks.
+      if let page, let frameView = w.contentView?.superview {
+        let centre = page.convert(NSPoint(x: page.bounds.midX, y: page.bounds.midY), to: nil)
+        let hit = frameView.hitTest(centre)
+        ctx.expect(hit.map { $0 === page || $0.isDescendant(of: page) } ?? false,
+                   "a click at the page's centre reaches the page, not the overlay or its blur", hit.map { "\(type(of: $0))" } ?? "nil")
+      }
+      ctx.expect(w.firstResponder === responder, "the first responder is the same",
+                 "before \(describe(responder)), with the overlay \(describe(w.firstResponder))")
+      ctx.expect(w.isKeyWindow == wasKey, "key window as it was")
+      ctx.expect(w.frame == frame, "the window isn't resized")
+      if let page { ctx.expect(page.window === w && page.frame == pageFrame, "the page is the same, not resized", "\(String(describing: pageFrame)) → \(page.frame)") }
+      await setDark(false)
+      ctx.capture(w, "mission-control-overlay-one-window-light")
+      await setDark(true)
+      ctx.capture(w, "mission-control-overlay-one-window-dark")
+      overlays.forced = false
+      try await ctx.waitUntil("the overlay goes", timeout: 2) { overlays.overlay(on: w) == nil && !(w.contentView?.superview?.subviews.contains { $0 is MissionControlOverlayView } ?? false) }
+
+      // Two windows and a mini-window: each adds its workspace.
+      let writing = app.actions.createWorkspace(title: "Writing", icon: "✍️", goTo: false)
+      _ = app.actions.createTab(in: writing, url: article, switchToTab: false)
+      let second = windows.openWindow(showing: writing, frame: NSRect(x: w.frame.minX + 80, y: w.frame.minY + 60, width: 1000, height: 680),
+                                      makeKey: false)
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.env.registerOwnWindow(w2)
+      cleanups.append { if !second.isClosed { w2.close() } }
+      let popped = try ctx.unwrap(t["popped"], "page")
+      await d.e2eOpenMiniWindow(tabID: popped)
+      try await ctx.waitUntil("the mini-window is open", timeout: 3) { d.e2eMiniWindow(tabID: popped) != nil }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: popped), "mini-window")
+      ctx.env.registerOwnWindow(mini)
+      cleanups.append { app.services.miniWindows.close(tabID: UUID(uuidString: popped)!) }
+      overlays.forced = true
+      try await ctx.waitUntil("every window has the overlay", timeout: 2) {
+        overlays.overlay(on: w) != nil && overlays.overlay(on: w2) != nil && overlays.overlay(on: mini) != nil
+      }
+      ctx.expect(overlays.overlay(on: w)?.lines.workspaceTitle == "Research", "the first window: its workspace", "\(String(describing: overlays.overlay(on: w)?.lines))")
+      ctx.expect(overlays.overlay(on: w2)?.lines.workspaceTitle == "Writing", "the second window: its workspace")
+      ctx.expect(overlays.overlay(on: mini)?.lines.workspaceTitle == "Research", "the mini-window: its page's workspace")
+      await ctx.sleep(1.5)
+      for dark in [false, true] {
+        await setDark(dark)
+        let look = dark ? "dark" : "light"
+        ctx.capture(w, "mission-control-overlay-two-windows-first-\(look)")
+        ctx.capture(w2, "mission-control-overlay-two-windows-second-\(look)")
+        ctx.capture(mini, "mission-control-overlay-mini-window-\(look)")
+      }
+      overlays.forced = false
+      try await ctx.waitUntil("every overlay goes", timeout: 2) { !overlays.isShown }
+    }
+  }
+
+  func addMissionControlTests(_ s: E2ESuite) {
+    s.test("mission control: open, Dew's windows say \"Dew is here\" (two windows and a mini-window: with their workspace), gone when it closes; not in App Exposé or Show Desktop",
+           timeout: 120, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let overlays = MissionControlOverlays.shared
+      guard overlays.isAvailable else { throw E2EEnvBlocked(description: "SkyLight's notification is unavailable on this macOS") }
+      guard !MissionControlGrouping.read() else { throw E2EEnvBlocked(description: "\"Group windows by application\" is on") }
+      let previousAppearance = NSApp.appearance
+      let previousScheme = app.preferences.colorScheme
+      overlays.recordsEvents = true
+      let mc = "/System/Applications/Mission Control.app/Contents/MacOS/Mission Control"
+      var cleanups: [@MainActor () -> Void] = []
+      ctx.onCleanup {
+        await e2eCloseLeftoverMissionControl(ctx)
+        overlays.recordsEvents = false
+        NSApp.appearance = previousAppearance
+        app.colorScheme = previousScheme
+        cleanups.forEach { $0() }
+      }
+      /// Since `mark` (an index into the events): once the overlay went, it didn't come back.
+      @MainActor func expectNoShowAfterHide(_ name: String, since mark: Int) {
+        let after = Array(overlays.events.dropFirst(mark))
+        guard let hide = after.firstIndex(where: { $0.hasSuffix(" hide") }) else { return }
+        let reshown = after[(hide + 1)...].contains { $0.hasSuffix(" show") }
+        ctx.expect(!reshown, "\(name): once gone as it closes, the overlay doesn't come back", after.suffix(30).joined(separator: "\n"))
+      }
+      @MainActor func describe(_ r: NSResponder?) -> String { r.map { "\(type(of: $0))" } ?? "nil" }
+      @MainActor func dumpEvents(_ name: String) {
+        ctx.log("\(name) events:\n" + overlays.events.joined(separator: "\n"))
+        overlays.recordsEvents = true   // clears
+      }
+      @MainActor func look(dark: Bool) async {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.colorScheme = dark ? .dark : .light
+        await ctx.sleep(0.6)
+      }
+      @MainActor func run(_ path: String, _ args: [String] = []) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        try? p.run()
+        p.waitUntilExit()
+      }
+      /// The screen, cropped to Dew's own windows as the window server shows them (their thumbnails in Mission Control):
+      /// nothing of the other apps on the screen.
+      @MainActor func screenshot(_ name: String) {
+        let ours = Set(NSApp.windows.filter { ($0 is MainWindow || $0 is MiniWindow) && $0.isVisible }.map(\.windowNumber))
+        let rects = (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? [])
+          .compactMap(WindowServerWindow.init(info:)).filter { ours.contains($0.number) }.map(\.bounds)
+        guard let first = rects.first else { ctx.log("no screenshot for \(name): no Dew window on screen"); return }
+        let area = rects.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -8, dy: -8)
+        let path = NSTemporaryDirectory() + "dew-mc-\(UUID().uuidString).png"
+        run("/usr/sbin/screencapture", ["-x", "-R", "\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))", path])
+        if let data = FileManager.default.contents(atPath: path) { _ = ctx.attach(data, name: name + ".png") } else { ctx.log("no screenshot for \(name)") }
+        try? FileManager.default.removeItem(atPath: path)
+      }
+      @MainActor func missionControl(_ name: String, expectWorkspace: [NSWindow: String] = [:]) async throws {
+        let responder = w.firstResponder
+        let wasKey = w.isKeyWindow
+        let start = CACurrentMediaTime()
+        run("/usr/bin/open", ["-a", "Mission Control"])
+        do {
+          try await ctx.waitUntil("\(name): the overlay shows", timeout: 2) { overlays.overlay(on: w) != nil }
+        } catch {
+          ctx.log("\(name): \(overlays.diagnostics())")
+          dumpEvents(name)
+          screenshot("mission-control-\(name)-no-overlay")
+          run("/usr/bin/open", ["-a", "Mission Control"])
+          throw error
+        }
+        ctx.log(String(format: "%@: shown %.0f ms after the open command", name, (CACurrentMediaTime() - start) * 1000))
+        await ctx.sleep(0.8)
+        screenshot("mission-control-\(name)")
+        // The window's own surface, which is what its thumbnail shows (no Screen Recording needed: works in the VMs too).
+        ctx.capture(w, "mission-control-\(name)-window-surface")
+        for (window, title) in expectWorkspace {
+          ctx.expect(overlays.overlay(on: window)?.lines.workspaceTitle == title, "\(name): \(title)'s window says so",
+                     "\(String(describing: overlays.overlay(on: window)?.lines))")
+        }
+        if expectWorkspace.isEmpty { ctx.expect(overlays.overlay(on: w)?.lines.workspaceTitle == nil, "\(name): one window, no workspace line") }
+        let seen = overlays.diagnostics()
+        ctx.log("\(name): before closing: \(seen)")
+        guard seen.contains("state=missionControl") else {
+          ctx.expect(false, "\(name): Mission Control is still open before the close command", seen)
+          dumpEvents(name)
+          return
+        }
+        let closing = CACurrentMediaTime()
+        let mark = overlays.events.count
+        let keyBefore = NSApp.keyWindow.map { "\(type(of: $0))#\($0.windowNumber)" } ?? "none"
+        run("/usr/bin/open", ["-a", "Mission Control"])
+        try await ctx.waitUntil("\(name): the overlay goes as it closes", timeout: 2) { !overlays.isShown }
+        ctx.log(String(format: "%@: hidden %.0f ms after the close command", name, (CACurrentMediaTime() - closing) * 1000))
+        await ctx.sleep(1.5)
+        ctx.expect(!overlays.isShown, "\(name): still gone once it has closed")
+        expectNoShowAfterHide(name, since: mark)
+        let keyAfter = NSApp.keyWindow.map { "\(type(of: $0))#\($0.windowNumber)" } ?? "none"
+        ctx.expect(w.firstResponder === responder && w.isKeyWindow == wasKey, "\(name): focus as it was",
+                   "key window \(keyBefore) → \(keyAfter) (main #\(w.windowNumber)); first responder \(describe(responder)) → \(describe(w.firstResponder)); active \(NSApp.isActive)")
+        screenshot("mission-control-\(name)-closed")
+        dumpEvents(name)
+      }
+
+      // A Mission Control (or App Exposé) left open by an earlier run is closed first, and again at the end.
+      await e2eCloseLeftoverMissionControl(ctx)
+      let article = try ctx.fixture("/text/article.html")   // a busy page: the screen captures show the blur
+      let t = try await ctx.workspace(d, "Research", tree: [("notes", []), ("popped", [])], urls: [article, article])
+      await d.e2eSelectWorkspace(id: t.ws)
+      let research = try ctx.unwrap(app.currentWorkspace, "Research")
+      research.title = "Research"
+      research.icon = "🔭"
+      // On macOS 27 Mission Control gives the front to Finder, and an activation still on its way when it opens (this
+      // one) ends it at once: let it land first.
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(1.5)
+
+      await look(dark: false)
+      try await missionControl("one-window-light")
+      await look(dark: true)
+      try await missionControl("one-window-dark")
+
+      // Not App Exposé, not Show Desktop.
+      @MainActor func notInAppExposeOrShowDesktop(_ tag: String) async {
+        for (name, arg) in [("app-expose", "2"), ("show-desktop", "1")] {
+          run(mc, [arg])
+          await ctx.sleep(1.2)
+          ctx.expect(!overlays.isShown, "\(tag)\(name): no overlay", overlays.diagnostics())
+          ctx.log("\(tag)\(name): \(overlays.diagnostics())")
+          screenshot("mission-control-not-\(tag)\(name)")
+          run(mc, [arg])
+          await ctx.sleep(1.2)
+        }
+      }
+      await notInAppExposeOrShowDesktop("")
+
+      // Two windows and a mini-window.
+      let writing = app.actions.createWorkspace(title: "Writing", icon: "✍️", goTo: false)
+      _ = app.actions.createTab(in: writing, url: article, switchToTab: false)
+      let second = app.services.windows.openWindow(showing: writing, frame: NSRect(x: w.frame.minX + 80, y: w.frame.minY + 60, width: 1000, height: 680),
+                                                   makeKey: false)
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.env.registerOwnWindow(w2)
+      cleanups.append { if !second.isClosed { w2.close() } }
+      let popped = try ctx.unwrap(t["popped"], "page")
+      await d.e2eOpenMiniWindow(tabID: popped)
+      try await ctx.waitUntil("the mini-window is open", timeout: 3) { d.e2eMiniWindow(tabID: popped) != nil }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: popped), "mini-window")
+      ctx.env.registerOwnWindow(mini)
+      cleanups.append { app.services.miniWindows.close(tabID: UUID(uuidString: popped)!) }
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(1.5)
+      await look(dark: false)
+      try await missionControl("windows-light", expectWorkspace: [w: "Research", w2: "Writing", mini: "Research"])
+      await look(dark: true)
+      try await missionControl("windows-dark", expectWorkspace: [w: "Research", w2: "Writing", mini: "Research"])
+
+      // Mission Control lays its windows out again while it stays open (a window closes; the pointer opens the Spaces
+      // bar): a Dew thumbnail that grows then isn't a close, so the overlay stays, or comes back within a second.
+      @MainActor func open() -> Bool { overlays.diagnostics().contains("state=missionControl") }
+      @MainActor func movePointer(to point: CGPoint) async {
+        let from = NSEvent.mouseLocation
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        let start = CGPoint(x: from.x, y: height - from.y)
+        for i in 1...12 {
+          let t = CGFloat(i) / 12
+          let p = CGPoint(x: start.x + (point.x - start.x) * t, y: start.y + (point.y - start.y) * t)
+          CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+          await ctx.sleep(0.02)
+        }
+      }
+      overlays.recordsEvents = true
+      run("/usr/bin/open", ["-a", "Mission Control"])
+      try await ctx.waitUntil("relayout: the overlay shows", timeout: 2) { overlays.overlay(on: w) != nil }
+      await ctx.sleep(0.8)
+      screenshot("mission-control-relayout-before")
+      w2.close()
+      await ctx.sleep(1.5)
+      ctx.expect(open(), "relayout: Mission Control is still open after a window closed", overlays.diagnostics())
+      ctx.expect(overlays.overlay(on: w) != nil && overlays.overlay(on: mini) != nil,
+                 "relayout: after a window closed, the others still say \"Dew is here\"", overlays.diagnostics())
+      screenshot("mission-control-relayout-window-closed")
+      let screen = NSScreen.screens.first?.frame ?? .zero
+      await movePointer(to: CGPoint(x: screen.midX, y: 4))
+      await ctx.sleep(1.5)
+      ctx.expect(open(), "relayout: Mission Control is still open with the pointer on the Spaces bar", overlays.diagnostics())
+      ctx.expect(overlays.overlay(on: w) != nil, "relayout: with the pointer on the Spaces bar, the overlay is there", overlays.diagnostics())
+      ctx.log("relayout: Spaces bar: \(overlays.diagnostics())")
+      screenshot("mission-control-relayout-spaces-bar")
+      await movePointer(to: CGPoint(x: screen.midX, y: screen.midY))
+      await ctx.sleep(1.0)
+      ctx.expect(overlays.overlay(on: w) != nil, "relayout: pointer back down, the overlay is there", overlays.diagnostics())
+      dumpEvents("relayout")
+      let relayoutMark = overlays.events.count
+      if !overlays.diagnostics().contains("state=none") { run("/usr/bin/open", ["-a", "Mission Control"]) }
+      try await ctx.waitUntil("relayout: the overlay goes as it closes", timeout: 2) { !overlays.isShown }
+      try await ctx.waitUntil("relayout: Mission Control has closed", timeout: 3) { overlays.diagnostics().contains("state=none") }
+      await ctx.sleep(1.0)
+      expectNoShowAfterHide("relayout", since: relayoutMark)
+      ctx.log("relayout: after closing: \(overlays.diagnostics())")
+
+      // After a Mission Control the pointer opened the Spaces bar in (on 15 and 26 its window then sits at layer 0), App
+      // Exposé and Show Desktop still aren't Mission Control.
+      await notInAppExposeOrShowDesktop("after-spaces-bar-")
+      ctx.log("window-list checks: \(overlays.checkCount)")
+    }
+
+    // Stage Manager: its strip and windows are WindowManager's too (macOS 13 and later); none of it may read as Mission
+    // Control. It's turned on for the run and put back as it was.
+    s.test("stage manager: on, no overlay outside Mission Control",
+           timeout: 60, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let overlays = MissionControlOverlays.shared
+      @MainActor func run(_ path: String, _ args: [String]) -> String {
+        let p = Process()
+        let out = Pipe()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        p.standardOutput = out
+        p.standardError = out
+        try? p.run()
+        p.waitUntilExit()
+        return String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      }
+      @MainActor func windowManagerWindows() -> [String] {
+        (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []).compactMap(WindowServerWindow.init(info:))
+          .filter { $0.owner == "WindowManager" && $0.layer > -1000 }
+          .map { "L\($0.layer) \(Int($0.bounds.minX)),\(Int($0.bounds.minY)) \(Int($0.bounds.width))x\(Int($0.bounds.height))" }
+      }
+      let previous = run("/usr/bin/defaults", ["read", "com.apple.WindowManager", "GloballyEnabled"])
+      ctx.onCleanup {
+        if previous == "1" || previous == "0" {
+          _ = run("/usr/bin/defaults", ["write", "com.apple.WindowManager", "GloballyEnabled", "-bool", previous == "1" ? "true" : "false"])
+        } else {
+          _ = run("/usr/bin/defaults", ["delete", "com.apple.WindowManager", "GloballyEnabled"])
+        }
+      }
+      await e2eCloseLeftoverMissionControl(ctx)
+      guard overlays.diagnostics().contains("state=none") else {
+        throw E2EEnvBlocked(description: "a Mission Control left open didn't close: \(overlays.diagnostics())")
+      }
+      try await ctx.env.ensureForeground(w)
+      let frameBefore = w.frame
+      let windowsBefore = windowManagerWindows()
+      _ = run("/usr/bin/defaults", ["write", "com.apple.WindowManager", "GloballyEnabled", "-bool", "true"])
+      await ctx.sleep(2.5)
+      let windowsAfter = windowManagerWindows()
+      ctx.log("Stage Manager was \(previous.isEmpty ? "unset" : previous); WindowManager windows before \(windowsBefore), after \(windowsAfter); window \(frameBefore) → \(w.frame)")
+      // Its strip's windows (WindowManager's, just off the screen's left edge) show it took: else this proves nothing.
+      guard windowsAfter != windowsBefore || w.frame != frameBefore else {
+        throw E2EEnvBlocked(description: "Stage Manager didn't turn on (no WindowManager window or window frame changed)")
+      }
+      overlays.recordsEvents = true
+      defer { overlays.recordsEvents = false }
+      // Things that wake the watcher under Stage Manager: Dew comes forward, another app does, Dew again.
+      var seen: Set<String> = []
+      for step in 0..<3 {
+        if step == 1 { _ = run("/usr/bin/open", ["-a", "Finder"]) } else { try? await ctx.env.ensureForeground(w) }
+        for _ in 0..<15 {
+          await ctx.sleep(0.1)
+          let d = overlays.diagnostics()
+          if let r = d.range(of: "state=") { seen.insert(String(d[r.upperBound...].prefix { $0 != " " })) }
+          ctx.expect(!overlays.isShown, "Stage Manager: no overlay outside Mission Control", d)
+          if overlays.isShown { break }
+        }
+      }
+      ctx.log("Stage Manager: states seen \(seen.sorted()); events:\n" + overlays.events.joined(separator: "\n"))
+      ctx.expect(seen == ["none"], "Stage Manager reads as nothing at all (not Mission Control, App Exposé or Show Desktop)", "\(seen)")
+    }
+  }
+}

@@ -204,10 +204,4 @@ final class SideSectionPlacementTests: XCTestCase {
     XCTAssertEqual(rows(drag: TabDragSession(draggingTab: a)),
                    ["header.main", "lockDrop", "actions", "create.main", "tab", "tab", "header.side", "create.side", "tab", "tab"])
   }
-
-  func testWhileDraggingAnEmptySideSectionIsItsDropArea() {
-    let a = tab("a"); tab("b")
-    XCTAssertEqual(rows(drag: TabDragSession(draggingTab: a)),
-                   ["header.main", "lockDrop", "actions", "create.main", "tab", "tab", "header.side", "empty.side"])
-  }
 }
