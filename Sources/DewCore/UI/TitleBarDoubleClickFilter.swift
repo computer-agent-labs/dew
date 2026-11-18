@@ -5,7 +5,8 @@ import AppKit
 /// whichever views took them. A window whose header holds buttons there filled the screen when one of them was clicked
 /// twice within the double-click time, and the second click missed the moved button: the mini-window's ⌄ opening its
 /// list and closing it again (Dew's own popover opens and closes in about 0.1 s; Apple's took 0.5 s each way, so its
-/// clicks were never that close). Here only clicks the window says count (its header's empty strip) go to that gesture.
+/// clicks were never that close). Here only clicks the window says count go to that gesture; a window whose header
+/// handles its own double-click (`TopBarChromeNSView`) lets none through, so the header zooms once, never twice.
 @MainActor
 public final class TitleBarDoubleClickFilter: NSObject, NSGestureRecognizerDelegate {
   private weak var window: NSWindow?
@@ -24,13 +25,16 @@ public final class TitleBarDoubleClickFilter: NSObject, NSGestureRecognizerDeleg
   /// A title-bar double-click gesture was found and is filtered.
   public var isGuarding: Bool { !guarded.isEmpty }
 
-  /// Finds the gestures once, as the window's first click arrives (its frame has its title bar by then).
+  /// Finds the gestures at the window's first click (its frame has its title bar by then), and again if one it found has
+  /// left its view or been given another delegate (the frame rebuilt, as around full screen).
   public func prepare() {
-    guard !searched, let frame = window?.contentView?.superview else { return }
+    guard let frame = window?.contentView?.superview else { return }
+    if searched, guarded.allSatisfy({ $0.recognizer.view != nil && $0.recognizer.delegate === self }) { return }
     searched = true
+    guarded.removeAll { $0.recognizer.delegate !== self }
     let content = window?.contentView
     func visit(_ view: NSView) {
-      for recognizer in view.gestureRecognizers where Self.isDoubleClick(recognizer) {
+      for recognizer in view.gestureRecognizers where Self.isDoubleClick(recognizer) && recognizer.delegate !== self {
         guarded.append((recognizer, recognizer.delegate))
         recognizer.delegate = self
       }
@@ -38,12 +42,12 @@ public final class TitleBarDoubleClickFilter: NSObject, NSGestureRecognizerDeleg
       for subview in view.subviews where subview !== content { visit(subview) }
     }
     visit(frame)
+    guarded.removeAll { $0.recognizer.view == nil }
   }
 
-  /// The frame's double-click gesture: its action is `_handlePossibleDoubleClickWithModifiers:` (macOS 27).
+  /// The frame's double-click gesture (macOS 27): its action.
   static func isDoubleClick(_ recognizer: NSGestureRecognizer) -> Bool {
-    guard let action = recognizer.action else { return false }
-    return NSStringFromSelector(action).localizedCaseInsensitiveContains("doubleclick")
+    recognizer.action.map(NSStringFromSelector) == "_handlePossibleDoubleClickWithModifiers:"
   }
 
   private func original(_ recognizer: NSGestureRecognizer) -> NSGestureRecognizerDelegate? {

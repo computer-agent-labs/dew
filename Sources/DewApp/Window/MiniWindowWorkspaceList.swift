@@ -96,8 +96,7 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
     self.app = app
     super.init()
     popover.behavior = .transient
-    // Always animated, as SwiftUI's popover was whatever "Allow Animations" says: shown or closed without animation, a
-    // transient popover that a click closed (E2E, 2026-10-28) left the mini-window deaf to every later click on ⌄.
+    // Always faded, whatever "Allow Animations" says.
     popover.animates = true
     popover.delegate = self
   }

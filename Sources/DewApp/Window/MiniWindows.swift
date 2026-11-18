@@ -888,9 +888,9 @@ final class MiniWindow: NSWindow {
   /// See `MainWindow.keyEventFallback` (a pop-out leaves full screen after HTML fullscreen too).
   var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
 
-  /// macOS's title-bar double-click counts only clicks on the header's empty strip (which zooms on a double-click of its
-  /// own), never two quick clicks on ⌄ or the header's other buttons.
-  private(set) lazy var titleBarDoubleClick = TitleBarDoubleClickFilter(window: self) { $0 is TopBarChromeNSView }
+  /// macOS's title-bar double-click counts no clicks here: two quick clicks on ⌄ or the header's other buttons never zoom
+  /// the window, and a double-click on the header's empty strip zooms it once, by the strip's own (`TopBarChromeNSView`).
+  private(set) lazy var titleBarDoubleClick = TitleBarDoubleClickFilter(window: self) { _ in false }
 
   // Pointer action: none — keys, and the title bar's double-click kept to the strip
   override func sendEvent(_ event: NSEvent) {
