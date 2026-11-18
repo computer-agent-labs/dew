@@ -375,10 +375,14 @@ final class AppUpdater: NSObject {
     lookingForNewer = true
     let newer = await readFeedAndReplace(timeout: timeout)
     lookingForNewer = false
-    answerAsked(newer)
-    if rereadFeed {
-      rereadFeed = false
-      if newer == nil, readyVersion != nil { Task { await replacedByNewer(timeout: .seconds(30)) } }
+    // Nightly updates switched during the read and nothing was replaced: the newly chosen feed is read next, and that
+    // read answers whoever chose Restart or Check for updates meanwhile.
+    let reread = rereadFeed && newer == nil && readyVersion != nil
+    rereadFeed = false
+    if reread {
+      Task { await replacedByNewer(timeout: .seconds(30)) }
+    } else {
+      answerAsked(newer)
     }
     return newer
   }
@@ -544,9 +548,9 @@ final class AppUpdater: NSObject {
       retryLater(after: .seconds(5))
       return
     }
+    let asked = nextCheckUserInitiated  // (cancelRetry clears it)
     cancelRetry()
-    if nextCheckUserInitiated {
-      nextCheckUserInitiated = false
+    if asked {
       Self.log.notice("checking for the newer build, as asked")
       updater?.checkForUpdates()
       return
