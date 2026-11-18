@@ -40,8 +40,9 @@ import Foundation
 /// observer makes the engine record nothing) and calls `tick(null)` when it looks again, so a page that keeps changing
 /// costs at most about ten ticks a second and a still page none. While a subscriber's `eager()` is true, every change is delivered at once with its records,
 /// as before; a subscriber whose `eager()` may have turned true calls `wake()`. A page coming back into view gets the
-/// look it was waiting for straight away. The login script is always eager (a sign-in that shows for a moment, or a
-/// form the page fills in and takes away, must be seen as it happens), so in a frame running it the watch never rests
+/// look it was waiting for straight away. Without the native path below, the login script is always eager (a sign-in
+/// that shows for a moment, or a form the page fills in and takes away, must be seen as it happens), so in a frame
+/// running it the watch never rests
 /// and both scripts get every change at once, as with their own observers: the saving is the one observer instead of
 /// two. The rest only applies to a frame running the address / card script alone, which Dew doesn't ship today
 /// (`PasswordsSystem.userScripts` adds it only beside the login script; `DEW_ENGINE_SKIP_SCRIPTS=dew-passwords` does).
@@ -53,7 +54,8 @@ import Foundation
 /// `ENGINE`, meaning a form, input or select was added, moved, re-associated or taken away. One wake also runs after
 /// the page's own DOMContentLoaded handlers. The login script is eager only while it watches a field, or while the
 /// frame has a password box it doesn't watch (a sign-in shown later), and keeps its own narrow `type` observer for a
-/// box that turns into a password box. Without the flag nothing here changes.
+/// box that turns into a password box. Two cases design B sees are missed there, and both are accepted: a sign-in
+/// the page fills and takes away before the engine's wake runs (0026-COVERAGE.md). Without the flag nothing here changes.
 ///
 /// `type` is a `FieldType` raw value, `group` a `FieldGroup` raw value. `section` tells apart two addresses in one form
 /// (`"shipping"`, `"billing"`, an `autocomplete` `section-*` name, or `"1"`, `"2"`… when a type repeats); `format` is

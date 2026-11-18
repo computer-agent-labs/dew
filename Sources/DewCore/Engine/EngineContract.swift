@@ -1044,7 +1044,9 @@ public struct UserScript: Sendable, Hashable {
   /// to the frame and isn't skipped (`DEW_ENGINE_SKIP_SCRIPTS`): a frame running two such scripts parses it once, not
   /// twice, and one script's error (a syntax error included) stops neither the prelude nor the other script. With no
   /// such script in a frame it isn't evaluated there. A document-end script brings its prelude into its own
-  /// DOMContentLoaded run unless an earlier script brought it already. Scripts naming one prelude give the same source,
+  /// DOMContentLoaded run unless an earlier script brought it already; there the two share one evaluation, so the
+  /// error rule above covers document-start scripts only (no Dew script that names a prelude runs at document end).
+  /// Scripts naming one prelude give the same source (a different one is logged, and the first sent is kept),
   /// and a prelude stays harmless when run twice (another engine may run `fullSource` per script).
   public struct Prelude: Sendable, Hashable {
     public var name: String
