@@ -47,12 +47,12 @@ public struct EmbossedEdges: ViewModifier {
 
   /// The shadow's black (light: 15 % stronger than the tiles' first 10 %; 2026-10-02, reviewing the selected
   /// pages), its blur, its shift down and right, and how far outside the shape it's kept.
-  nonisolated static func shadowOpacity(dark: Bool) -> Double { dark ? 0.45 : 0.115 }
-  nonisolated static let shadowBlur: CGFloat = 1.5
-  nonisolated static let shadowOffset = CGSize(width: 0.75, height: 1.25)
-  nonisolated static let shadowMaskReach: CGFloat = 8
+  nonisolated public static func shadowOpacity(dark: Bool) -> Double { dark ? 0.45 : 0.115 }
+  nonisolated public static let shadowBlur: CGFloat = 1.5
+  nonisolated public static let shadowOffset = CGSize(width: 0.75, height: 1.25)
+  nonisolated public static let shadowMaskReach: CGFloat = 8
   /// The light line's brightest white.
-  nonisolated static func lightPeak(dark: Bool) -> Double { dark ? 0.2 : 0.55 }
+  nonisolated public static func lightPeak(dark: Bool) -> Double { dark ? 0.2 : 0.55 }
 
   public func body(content: Content) -> some View {
     let dark = colorScheme == .dark

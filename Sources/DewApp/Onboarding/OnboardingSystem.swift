@@ -109,8 +109,10 @@ final class OnboardingSystem {
   @ObservationIgnored var dock: any SetupDock = SystemDock()
   /// Snapshots: the app taken as the system's default browser (the test Mac's may be Dew itself).
   @ObservationIgnored var defaultBrowserForSnapshots: URL?
-  /// Snapshots: the account the welcome card names (none is signed in there).
-  @ObservationIgnored var accountForSnapshots: (name: String, memberSince: Date?)?
+  /// Snapshots: the account the welcome card names (none is signed in there), and its user id (its mascot).
+  @ObservationIgnored var accountForSnapshots: (name: String, memberSince: Date?, userID: String?)?
+  /// Snapshots: the member card held tilted toward this point (−1…1, y down), as if the pointer were there.
+  var memberCardTiltForSnapshots: CGPoint?
   /// Completing starts the walkthrough (off for a returning account, and in tests).
   @ObservationIgnored var startsWalkthroughOnCompletion = true
 
@@ -685,16 +687,18 @@ final class OnboardingSystem {
   /// The account's name for the card ("you're in, Ada"): the first name.
   var memberName: String {
     if let account = accountForSnapshots { return account.name }
-    let profile = env.backend?.account.profile
-    let name = profile?.name.trimmingCharacters(in: .whitespaces) ?? ""
-    if !name.isEmpty { return name }
-    return profile?.email.split(separator: "@").first.map(String.init) ?? "friend"
+    return MemberCard.name(for: env.backend?.account.profile)
   }
 
   var firstName: String { memberName.split(separator: " ").first.map(String.init) ?? memberName }
 
   /// When the account started (its first sign-in), if the backend says.
   var memberSince: Date? { accountForSnapshots.map(\.memberSince) ?? env.backend?.account.profile?.createdAt }
+
+  /// The card's mascot (`MemberMascot`): the account's own, from its user id; the raccoon without one.
+  var memberMascot: String {
+    MemberMascot.key(for: accountForSnapshots.map(\.userID) ?? env.backend?.account.profile?.userID)
+  }
 
   private func keepInDockIfAsked() {
     guard keepInDock, offersKeepInDock, allowsDockChange else { return }

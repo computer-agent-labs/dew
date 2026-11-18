@@ -94,4 +94,7 @@ public extension DewImage {
   /// The Dew logo in Dew's windows and pages: the full tile of the app icon picked in Settings › App icon (`dew`,
   /// `luna`, `nebula`, `neptune` or `mars`; `Logo icon/logo_icon*.imageset`), with its Light look and its Dark one.
   static func logoIcon(_ icon: String) -> Image { Image(logoName(icon), bundle: .dewCore) }
+
+  /// A member card's mascot by its key (`MemberMascot`; `Mascots/mascot.<key>.imageset`), in its own colours.
+  static func mascot(_ key: String) -> Image { Image(decorative: MemberMascot.assetName(key), bundle: .dewCore) }
 }

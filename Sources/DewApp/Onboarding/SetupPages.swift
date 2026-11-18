@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// The setup in the card (the mocks, 2026-10-30): the step's column on the left, the app on the right.
-/// The app stays put from step to step and changes with what each one sets; the column fades
+/// The setup in the card (the mocks, 2026-10-30): the step's column on the left, the app on the right (the member
+/// card on the last step). The app stays put from step to step and changes with what each one sets; the column fades
 /// from one step to the next.
 struct SetupView: View {
   let system: OnboardingSystem
@@ -30,9 +30,16 @@ struct SetupView: View {
       .frame(width: SetupMetrics.columnWidth + 68)
     } right: {
       ZStack {
-        SetupAppPreview(spec: system.previewSpec)
-          .transition(.opacity)
-          .e2eFrame("setup.preview")
+        if model.page == .welcome {
+          MemberCard(name: system.memberName, memberSince: system.memberSince, mascot: system.memberMascot,
+                     fixedTilt: system.memberCardTiltForSnapshots)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+        } else {
+          SetupAppPreview(spec: system.previewSpec)
+            .transition(.opacity)
+            .e2eFrame("setup.preview")
+        }
       }
       .animationWrapper(.easeInOut(duration: 0.35), value: model.page == .welcome)
     }
@@ -708,7 +715,7 @@ private struct WelcomeColumn: View {
         .overlay(alignment: .topTrailing) { SignInSpark(size: 50) }
         .padding(.top, 40)
         .e2eFrame("setup.welcomeTitle")
-      Text("Welcome home.").font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.top, 14)
+      Text("Welcome home. Here’s your member card.").font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.top, 14)
       Spacer()
       if system.offersKeepInDock {
         Button { system.keepInDock.toggle() } label: {

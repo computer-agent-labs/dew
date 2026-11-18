@@ -33,7 +33,8 @@ enum SetupSnapshots {
     system.allowsDefaultBrowserChange = false
     system.allowsDockChange = false
     system.dock = NoDock()
-    system.accountForSnapshots = ("Ada", DateComponents(calendar: .current, year: 2026, month: 10, day: 1).date)
+    // A user id that draws the raccoon (`MemberMascotTests`).
+    system.accountForSnapshots = ("Ada", DateComponents(calendar: .current, year: 2026, month: 10, day: 1).date, "snapshot-member-52")
     system.defaultBrowserForSnapshots = SetupImport.appURL(.arc, in: importer)
     system.refreshDefaultBrowser()
     return system
@@ -79,6 +80,12 @@ enum SetupSnapshots {
       await shot("S6-default", window)
       system.model.advance()
       await shot("S7-welcome", window)
+      #if DEBUG
+      // The card as the pointer leaves it at the top-right corner of its side.
+      system.memberCardTiltForSnapshots = CGPoint(x: 1, y: -1)
+      await shot("S7-welcome-tilt", window)
+      system.memberCardTiltForSnapshots = nil
+      #endif
     }
   }
 

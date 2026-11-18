@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Settings › Account: avatar, name, email with "Signed in with …", "Log out" (with a confirmation); "Bring over your
 /// SigmaOS data" while SigmaOS is on this Mac and something of it hasn't come over (`SigmaOSOffer`); the check-in's last error
-/// with "Retry"; then Sync; last, "Delete account" (`DELETE /v1/me`, after a confirmation). Signed out: the one way in
+/// with "Retry"; then Sync; last, "Delete account" (`DELETE /v1/me`, after a confirmation). Signed in, their member card
+/// stands on the left and those groups scroll beside it (Arc's Settings). Signed out: the one way in
 /// ("Sign in"), for Sync and Dew Agent too. No membership: Dew has no plans (2026-10-30).
 struct AccountPreferencesView: View {
   @Environment(Palette.self) private var palette: Palette?
@@ -14,19 +15,33 @@ struct AccountPreferencesView: View {
   var body: some View {
     if let backend = env.backend {
       let account = backend.account
-      SettingsPage(id: "account") {
-        if account.isSignedIn, let profile = account.profile {
-          signedIn(profile, account: account, backend: backend)
-          if let sync = backend.sync {
-            SyncSettingsGroups(backend: backend, sync: sync)
+      if account.isSignedIn, let profile = account.profile, let userID = profile.userID, !userID.isEmpty {
+        HStack(alignment: .top, spacing: Self.cardGap) {
+          memberCard(profile, userID: userID)
+          SettingsPage(id: "account") {
+            signedIn(profile, account: account, backend: backend)
+            if let sync = backend.sync {
+              SyncSettingsGroups(backend: backend, sync: sync, minimumTileWidth: Self.narrowTileWidth)
+            }
+            deleteAccountGroup(profile, account: account)
           }
-          deleteAccountGroup(profile, account: account)
-        } else {
-          signedOut(account)
-          // What to sync and the local backups stay reachable signed out (restoring needs no account). Signed in
-          // before the check-in brought the profile: the cloud row too.
-          if let sync = backend.sync {
-            SyncSettingsGroups(backend: backend, sync: sync, signedIn: account.isSignedIn)
+        }
+      } else {
+        SettingsPage(id: "account") {
+          if account.isSignedIn, let profile = account.profile {
+            // Before the check-in brings the user id (an old cached profile): no card yet, so never a stand-in mascot.
+            signedIn(profile, account: account, backend: backend)
+            if let sync = backend.sync {
+              SyncSettingsGroups(backend: backend, sync: sync)
+            }
+            deleteAccountGroup(profile, account: account)
+          } else {
+            signedOut(account)
+            // What to sync and the local backups stay reachable signed out (restoring needs no account). Signed in
+            // before the check-in brought the profile: the cloud row too.
+            if let sync = backend.sync {
+              SyncSettingsGroups(backend: backend, sync: sync, signedIn: account.isSignedIn)
+            }
           }
         }
       }
@@ -48,7 +63,7 @@ struct AccountPreferencesView: View {
           Text(profile.name.isEmpty ? profile.email : profile.name)
             .font(.system(size: 15, weight: .semibold))
             .e2eFrame("account.name")
-          // One line when it fits; a long email takes its own line, the method under it.
+          // One line when it fits; beside the member card a long email takes its own line, the method under it.
           ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) {
               AccountInfoRow(title: "", text: profile.email, copyable: true, compact: true)
@@ -102,7 +117,21 @@ struct AccountPreferencesView: View {
   /// The letter avatar or picture, at the size of the row's two lines of text.
   static let avatarSize: CGFloat = 40
 
+  /// Their member card (Welcome's): pinned at the top-left, level with the first group, while the groups scroll beside
+  /// it. Its mascot is the account's own (`MemberMascot`).
+  private func memberCard(_ profile: DewAccount.Profile, userID: String) -> some View {
+    MemberCard(name: MemberCard.name(for: profile), memberSince: profile.createdAt, mascot: MemberMascot.key(for: userID),
+               idPrefix: "account")
+      .frame(width: MemberCard.size.width, height: MemberCard.size.height)
+      .padding(.top, 4)
+      .frame(height: SettingsMetrics.pageHeight, alignment: .top)
+      .e2eFrame("account.memberCard")
+  }
 
+  /// From the card to the groups: a group's own spacing.
+  static let cardGap = SettingsMetrics.groupSpacing
+  /// Sync's tiles beside the card: three across the narrower column (744 − 256 − 24 = 464 pt; 436 inside the row).
+  static let narrowTileWidth: CGFloat = 130
 
   private func confirmLogOut(_ account: DewAccount) {
     let modals = env.modals

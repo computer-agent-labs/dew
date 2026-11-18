@@ -38,6 +38,11 @@ final class BrandAssetsTests: XCTestCase {
     }
     XCTAssertNotNil(DewImage.nsImage(named: "noise"))
     XCTAssertNotNil(DewImage.nsImage(named: "logo_icon"))
+    // Every member-card mascot is in the catalog, and the list has no repeats (a repeat would weigh one mascot double).
+    XCTAssertEqual(Set(MemberMascot.keys).count, MemberMascot.keys.count)
+    for key in MemberMascot.keys {
+      XCTAssertNotNil(DewImage.nsImage(named: MemberMascot.assetName(key)), key)
+    }
   }
 
   /// The Dew mark of each app icon, the small picture (a sidebar row's 15 pt) and the big one (Sign in's 44 pt): the
