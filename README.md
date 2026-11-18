@@ -101,13 +101,15 @@ E2E and perf runs drive the real app on screen. They need Node.js for the fixtur
 ### Unit tests for a change
 
 `make test` runs only the unit tests your change can break, and everything when it can't tell. The change is your
-commits, staged, unstaged and untracked files since the base. Its first line says which mode ran and why.
+commits, staged, unstaged and untracked files since the base: the net diff, plus every file one of those commits
+touched, so a file changed and changed back still runs its tests. Its first line says which mode ran and why.
 
 - The base: `UNIT_BASE=<commit>` when given, else the merge-base of HEAD with `origin/main` (`main` in a checkout with
-  no origin). It runs everything when HEAD is on main (an empty change never runs nothing), when neither ref is there,
-  and in a checkout whose origin is a folder (its main can be hundreds of commits old).
-- The full suite: `make test UNIT_ALL=1`. Ask for it before a merge when
-  the change is shared or risky, or when asked. A selective run never counts as unit-green.
+  no origin). It runs everything when HEAD is on main or the checkout has the main branch out (an empty change never
+  runs nothing), when neither ref is there, and in a checkout whose origin is a folder (its main can be hundreds of commits old).
+- The full suite: `make test UNIT_ALL=1`. It wins over `UNIT_BASE`: it is the explicit ask for the full run
+  (`UNIT_ALL=0` is ignored). Ask for it before a merge when the change is
+  shared or risky, or when asked. A selective run never counts as unit-green.
 - `make test-changed BASE=<commit>` is the same as `make test UNIT_BASE=<commit>`. `UNIT_HEAD=<commit>` (`HEAD=` there)
   doesn't narrow it to a range of commits: it must be the commit you have out, or the run is all of them.
 - To see what it would run for any range, and why, file by file: `scripts/unit-tests-for-change.py <base> [<head>]`;

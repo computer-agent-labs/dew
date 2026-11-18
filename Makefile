@@ -47,12 +47,13 @@ try: build
 	scripts/dev-app.sh $(if $(filter Release,$(CONFIG)),--release) $(if $(filter max,$(GLASS)),--max-glass)$(if $(filter own,$(GLASS)),--own-glass)
 
 # `make test` runs the unit test classes the change can break (scripts/unit-tests-for-change.py; README.md, "Unit tests
-# for a change"), and everything when unsure. The change is the base to the working tree. The base is UNIT_BASE=<commit>,
-# else the merge-base of HEAD with origin/main (main without an origin). It runs everything when HEAD is on main (an
-# empty change never runs nothing), when there's no such ref, or in a copy
-# whose origin is a folder (UNIT_BASE gives it a base). UNIT_ALL=1 runs everything by hand.
-# UNIT_HEAD=<commit> is a guard: it must be the commit the checkout has out, or the run is ALL. All three count only
-# from the command line, never from the environment. The first line says which mode ran and why.
+# for a change"), and everything when unsure. The change is the base to the working tree, plus every file a commit since
+# the base touched. The base is UNIT_BASE=<commit>, else the merge-base of HEAD with origin/main (main without an
+# origin). It runs everything when HEAD is on main or has the main branch out (an empty change never runs nothing), when there's no such ref, or in a copy whose origin is a folder
+# (UNIT_BASE gives it a base). UNIT_ALL=1 runs everything by hand, and wins over UNIT_BASE: it is the explicit
+# ask for the full run (UNIT_ALL=0 is ignored). UNIT_HEAD=<commit> is a guard: it must be the commit the checkout has
+# out, or the run is ALL. All three count only from the command line, never from the environment. The first line says
+# which mode ran and why.
 UNIT_BASE := $(if $(filter command line,$(origin UNIT_BASE)),$(UNIT_BASE))
 UNIT_HEAD := $(if $(filter command line,$(origin UNIT_HEAD)),$(UNIT_HEAD))
 UNIT_FULL := $(if $(filter command line,$(origin UNIT_ALL)),$(filter-out 0,$(UNIT_ALL)))

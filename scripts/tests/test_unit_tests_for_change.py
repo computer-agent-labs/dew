@@ -438,6 +438,38 @@ class DefaultBaseTests(SelectorTests):
         self.commit("work")
         self.assertEqual(selector.default_base(), ("BASE", newer, "the merge-base of HEAD and origin/main"))
 
+    def test_the_main_branch_out_runs_everything_even_ahead_of_origin_main(self):
+        # Local main ahead of origin/main has a merge-base that isn't HEAD, but its commits are main's.
+        self.git("remote", "add", "origin", "git@github.com:example/dew.git")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.write("Sources/DewCore/Search/SearchHistory.swift", "final class SearchHistory {}\n// ahead\n")
+        ahead = self.commit("main, not pushed yet")
+        self.assertEqual(selector.default_base(), ("ALL", None, f"the checkout has main out, {ahead[:9]}, ahead of "
+                                                                 "origin/main: its commits are main's"))
+        self.git("branch", "-m", "main", "master")
+        self.assertEqual(selector.default_base()[:2], ("ALL", None))
+        self.git("checkout", "-q", "-b", "work")   # the same commit on a branch is a change to select for
+        self.assertEqual(selector.default_base(), ("BASE", self.base, "the merge-base of HEAD and origin/main"))
+
+    def test_a_revert_of_a_newer_main_change_on_a_stale_base_still_runs_its_tests(self):
+        # Main changes SearchHistory.swift; the branch, made from that newer main, reverts it. With a stale
+        # origin/main the merge-base is before main's change, so the net diff has no SearchHistory.swift at all.
+        self.git("remote", "add", "origin", "git@github.com:example/dew.git")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)   # stale: not fetched since
+        path = "Sources/DewCore/Search/SearchHistory.swift"
+        self.write(path, "final class SearchHistory { var limit = 50 }\n")
+        self.commit("newer main")
+        self.git("checkout", "-q", "-b", "work")
+        self.write(path, FILES[path])
+        self.write("docs/testing.md", "# Testing\nmore\n")
+        self.commit("revert the limit")
+        self.assertEqual(selector.default_base()[:2], ("BASE", self.base))
+        self.assertNotIn(path, {p for _, p in selector.name_status(self.base)})   # the net diff misses it
+        verdict, classes, reasons, _ = selector.select(self.base)
+        self.assertEqual(verdict, "SOME")
+        self.assertIn("DewCoreTests/SearchHistoryTests", classes)
+        self.assertIn(("M", path), {(r[0], r[1]) for r in reasons})
+
     def test_an_origin_without_main_falls_back_to_main(self):
         self.git("remote", "add", "origin", "https://github.com/example/dew.git")
         self.branch_with("docs/testing.md", "# Testing\nmore\n")
@@ -488,6 +520,7 @@ class DefaultBaseTests(SelectorTests):
         root = SCRIPT.parent.parent
         self.write("Makefile", (root / "Makefile").read_text())
         self.write("scripts/unit-tests-for-change.py", SCRIPT.read_text())
+        self.write("scripts/lint.py", "print('lint: ok (stub)')\n")   # make lint has its own tests (test_lint.py)
         self.write(".gitignore", ".stubs/\nbuild/\n")
         self.base = self.commit("the real Makefile")
 
@@ -517,6 +550,11 @@ class DefaultBaseTests(SelectorTests):
         mode, runs = self.make_test(f"UNIT_BASE={self.base}")
         self.assertEqual(mode, f"unit tests: selective, base {self.base} (UNIT_BASE); UNIT_ALL=1 runs everything")
         self.assertIn("-only-testing:DewCoreTests/SearchHistoryTests", runs[0])
+
+        mode, runs = self.make_test(f"UNIT_BASE={self.base}", "UNIT_ALL=1")   # the explicit ask for more wins
+        self.assertEqual(mode, "unit tests: full run (UNIT_ALL=1)")
+        self.assertEqual(len(runs), 1)
+        self.assertNotIn("-only-testing", runs[0])
 
         self.git("remote", "add", "origin", "/Users/me/src/dew")
         mode, runs = self.make_test()

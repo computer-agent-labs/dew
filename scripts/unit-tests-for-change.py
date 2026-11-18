@@ -7,8 +7,8 @@
                                                         -only-testing: flags (the reasons go to stderr)
     scripts/unit-tests-for-change.py --default-base     the base a plain `make test` uses: the merge-base of HEAD
                                                         with origin/main (main without an origin), or ALL (HEAD on
-                                                        main, no such ref, or an origin that is a folder); the mode line
-                                                        goes to stderr
+                                                        main, the main branch out, no such ref, or an origin
+                                                        that is a folder); the mode line goes to stderr
     scripts/unit-tests-for-change.py --check-run DERIVED_DATA FLAGS…
                                                         after the run: fails when it ran no test, or when a selected
                                                         class didn't run every one of its tests (passed, failed and
@@ -16,7 +16,9 @@
 
 The change is every file that differs between BASE and HEAD, plus the checkout's uncommitted edits and untracked files
 when HEAD is what the checkout has out (or no HEAD is given), since the build compiles the working tree. A rename counts
-as a delete plus an add.
+as a delete plus an add. Every file a commit in BASE..HEAD touched counts too (a merge's own resolutions as well), even
+when the net diff has it unchanged: a stale origin/main can put the base before a newer main's change that the branch
+then reverts, and that revert must still run the file's tests.
 
 What the tests build and read (project.yml, and the #filePath lookups in Tests/DewCoreTests):
 - DewCoreTests compiles Tests/DewCoreTests and links only DewCore (Sources/DewCore, Sources/DewShared and the iOS app's
@@ -205,6 +207,12 @@ def changed_files(base, head, with_worktree):
         seen = {p for _, p in rows}
         rows += [("A", p) for p in git("ls-files", "--others", "--exclude-standard").splitlines() if p and p not in seen]
     return rows
+
+
+def committed_files(base, head):
+    """Every path a commit in base..head touched: both names of a rename, a deleted file, a merge's own resolutions."""
+    out = git("log", "--format=", "--name-only", "--no-renames", "--cc", f"{base}..{head}", "--")
+    return {p for p in out.splitlines() if p}
 
 
 class Repo:
@@ -427,6 +435,11 @@ def select(base, head=None):
     with_worktree = head is None or head == checkout
     changes = changed_files(base, head, with_worktree)
     repo = Repo(Tree(base), Tree(None) if with_worktree else Tree(head))
+    # Changed and changed back in base..head: no net diff, but a commit touched it (a revert on a stale base).
+    listed = {p for _, p in changes}
+    for p in sorted(committed_files(base, head or checkout) - listed):
+        both = p in repo.base.has and p in repo.head.has
+        changes.append(("M" if both else "A" if p in repo.head.has else "D", p))
     known = {f"DewCoreTests/{c}" for c in repo.test_classes} | repo.all_engine_tests
     if not repo.test_classes or not repo.all_engine_tests:
         return "ALL", set(), [], ["class discovery found no test classes"]
@@ -543,9 +556,10 @@ def default_base():
     """("BASE", sha, why) or ("ALL", None, why): what a plain `make test` runs against.
 
     The base is the merge-base of HEAD with origin/main, or with main when the checkout has no origin. A checkout whose
-    origin is a folder (a clone of a local checkout, or a copy of a bare base.git) can't tell how old its main
-    is, so it runs everything unless UNIT_BASE is given. HEAD on main (the merge-base is HEAD itself) runs
-    everything: an empty change must never run nothing, and main gets the full suite."""
+    origin is a folder (a clone of a local checkout, or a copy of a bare base.git) can't tell how old its main is, so it
+    runs everything unless UNIT_BASE is given. HEAD on main (the merge-base is HEAD itself) runs everything: an empty
+    change must never run nothing, and main gets the full suite. So does a checkout with the main (or master) branch out,
+    even one ahead of origin/main: its commits are main's."""
     try:
         head = git("rev-parse", "--verify", "HEAD^{commit}").strip()
     except (subprocess.CalledProcessError, OSError):
@@ -569,6 +583,12 @@ def default_base():
             return "ALL", None, f"HEAD and {ref} share no commit"
         if base == head:
             return "ALL", None, f"HEAD {head[:9]} is on {ref}, no change to select for"
+        try:
+            branch = git("symbolic-ref", "--quiet", "--short", "HEAD").strip()
+        except subprocess.CalledProcessError:
+            branch = None   # detached
+        if branch in ("main", "master"):
+            return "ALL", None, f"the checkout has {branch} out, {head[:9]}, ahead of {ref}: its commits are main's"
         return "BASE", base, f"the merge-base of HEAD and {ref}"
     return "ALL", None, f"no {' or '.join(refs)} in this checkout"
 
