@@ -1185,6 +1185,67 @@ extension UISuites {
         await ctx.sleep(0.3)
       }
     }
+
+    // `dew buttons` (and Dew Agent's buttons tool, which runs it after its card): the same layout Customize Buttons… sets, with
+    // a toast and its Undo; its refusals; a change through dew mcp is the person's, and Dew Agent's only with its card's yes.
+    s.test("your buttons: dew buttons add puts Lock page in the top bar and Undo takes it back; through dew mcp only after Dew Agent's card",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.buttonLayout
+      defer { app.preferences.buttonLayout = saved }
+      app.preferences.buttonLayout = .standard
+      let ids = try await ctx.workspace(d, "Buttons CLI", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      try await ctx.clickRow(d, w, ids["a"])
+      let commands = DewCommands(appDelegate: delegate)
+      @MainActor func dew(_ argv: String..., mcp: Bool = false) async -> (status: Int32, stdout: String, stderr: String) {
+        let response = await commands.handle(DewRequest(argv: argv, cwd: NSTemporaryDirectory(), json: false, client: mcp ? DewRequest.agentToolClient : nil))
+        return (response.exitCode, response.stdout, response.stderr)
+      }
+      let lock = CommandID.lockMainPage
+      let ownID = "topbar.own.\(lock.rawValue)"
+
+      let listed = await dew("buttons")
+      ctx.expect(listed.status == 0 && listed.stdout.contains("Top bar (top): Focus mode, Ask Dew, Downloads (when needed), Side page")
+                 && listed.stdout.contains("Hidden: none"), "dew buttons lists each place", listed.stdout + listed.stderr)
+
+      let added = await dew("buttons", "add", "Lock", "page")
+      try ctx.require(added.status == 0, "dew buttons add Lock page", added.stderr)
+      ctx.expectEqual(added.stdout, "Added Lock page to the top bar", "it says what changed")
+      ctx.expectEqual(app.preferences.buttonLayout.topBar.last, .command(lock), "Lock page at the top bar's end")
+      try await ctx.waitUntil("its button drawn in the top bar", timeout: 3) { E2EViewFrames.frame(ownID, in: w) != nil }
+      ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Added Lock page to the top bar" && $0.action?.title == "Undo" },
+                 "a toast with Undo", app.toasts.visibleToasts.map(\.title).joined(separator: ", "))
+      ctx.capture(w, "dew-buttons-added")
+      // Undo (the toast's, ⌘Z's command) takes it back.
+      env.run(.undoLastAction)
+      try await ctx.waitUntil("Undo took it back", timeout: 3) { app.preferences.buttonLayout == .standard && E2EViewFrames.frame(ownID, in: w) == nil }
+
+      // The rules Customize Buttons… keeps, in words; what's already so changes nothing and isn't a failure.
+      let sidebar = await dew("buttons", "hide", "sidebar")
+      ctx.expect(sidebar.status == 1 && sidebar.stderr.contains("can't be hidden"), "the sidebar button stays", sidebar.stderr)
+      let back = await dew("buttons", "move", "back and forward", "--in", "top")
+      ctx.expect(back.status == 1 && back.stderr.contains("stay at the title bar's left"), "back and forward stay", back.stderr)
+      let shown = await dew("buttons", "show", "downloads")
+      ctx.expect(shown.status == 0 && shown.stdout.contains("Nothing changed"), "already shown: nothing to do", shown.stdout + shown.stderr)
+      let bad = await dew("buttons", "add", "Lock", "page", "--in", "menu")
+      ctx.expectEqual(bad.status, 2, "--in takes top, pill or sidebar")
+      let moved = await dew("buttons", "move", "Focus", "mode", "--in", "pill", "--after", "reload")
+      ctx.expect(moved.status == 0 && app.preferences.buttonLayout.titleBar == [.builtIn(.backForward), .builtIn(.reload), .builtIn(.focusMode), .builtIn(.copyLink)],
+                 "move into the pill after reload", moved.stderr)
+      ctx.expectEqual(await dew("buttons", "reset").status, 0, "reset")
+      ctx.expectEqual(app.preferences.buttonLayout, .standard, "Dew's own buttons back")
+
+      // Through dew mcp a change is the person's: refused, and only Dew Agent's card lets one through.
+      let agent = await dew("buttons", "add", "Lock", "page", mcp: true)
+      ctx.expect(agent.status != 0 && agent.stderr.contains("only the person"), "an agent's change is refused", agent.stderr)
+      ctx.expectEqual(app.preferences.buttonLayout, .standard, "nothing changed")
+      ctx.expectEqual(await dew("buttons", "list", mcp: true).status, 0, "an agent can list them")
+      let allowed = await DewCommands.$buttonsAllowedOnCard.withValue(true) { await dew("buttons", "add", "Lock", "page", mcp: true) }
+      ctx.expect(allowed.status == 0 && app.preferences.buttonLayout.topBar.last == .command(lock), "with the card's yes, it's made", allowed.stderr)
+    }
   }
 }
 

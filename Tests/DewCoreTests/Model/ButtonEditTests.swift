@@ -1,0 +1,223 @@
+import XCTest
+@testable import DewCore
+
+/// `dew buttons` and Dew Agent's `buttons` (`ButtonEdit`, `ButtonLayout.applying`): each change by name, held to the layout's
+/// own rules, with what it says when it can't or needn't.
+final class ButtonEditTests: XCTestCase {
+  private let lock = CommandID.lockMainPage
+  private let rename = CommandID.renameMainPage
+  private func title(_ item: ButtonLayout.Item) -> String {
+    switch item {
+    case .builtIn(let b): return b.title
+    case .command(.lockMainPage): return "Lock page"
+    case .command(.renameMainPage): return "Rename page"
+    case .command(let id): return id.rawValue
+    case .space: return "space"
+    case .unknown(let s): return s
+    }
+  }
+
+  private func apply(_ edit: ButtonEdit, to layout: ButtonLayout = .standard, counting: @escaping ButtonLayout.Counting = { _ in true },
+                     file: StaticString = #filePath, line: UInt = #line) throws -> ButtonEditResult {
+    try layout.applying(edit, title: title, counting: counting)
+  }
+
+  private func problem(_ edit: ButtonEdit, on layout: ButtonLayout = .standard, counting: @escaping ButtonLayout.Counting = { _ in true },
+                       file: StaticString = #filePath, line: UInt = #line) -> ButtonEditProblem? {
+    do {
+      _ = try layout.applying(edit, title: title, counting: counting)
+      XCTFail("\(edit) should not apply", file: file, line: line)
+      return nil
+    } catch let problem as ButtonEditProblem {
+      return problem
+    } catch {
+      XCTFail("\(error)", file: file, line: line)
+      return nil
+    }
+  }
+
+  // MARK: Names
+
+  func testPlacesByTheirArgumentsAndTheirNames() {
+    XCTAssertEqual(ButtonLayout.Place.named("top"), .topBar)
+    XCTAssertEqual(ButtonLayout.Place.named("Top bar"), .topBar)
+    XCTAssertEqual(ButtonLayout.Place.named("pill"), .titleBar)
+    XCTAssertEqual(ButtonLayout.Place.named("title-bar"), .titleBar)
+    XCTAssertEqual(ButtonLayout.Place.named("sidebar"), .sidebar)
+    XCTAssertNil(ButtonLayout.Place.named("menu"))
+    XCTAssertEqual(ButtonLayout.Place.allCases.map(\.argument), ["top", "pill", "sidebar"])
+  }
+
+  func testBuiltInsByIdNameOrCommonName() {
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("downloads"), .downloads)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("Side page"), .splitScreen)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("splitScreen"), .splitScreen)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("split screen"), .splitScreen)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("Ask Dew"), .dewAgent)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("back and forward"), .backForward)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("focus mode"), .focusMode)
+    XCTAssertNil(ButtonLayout.BuiltIn.named("lock page"), "a command, not a built-in")
+  }
+
+  // MARK: add
+
+  func testAddPutsACommandAtTheTopBarsEnd() throws {
+    let done = try apply(.add(.command(lock), in: nil, after: nil))
+    XCTAssertEqual(done.layout.topBar.last, .command(lock))
+    XCTAssertEqual(done.summary, "Added Lock page to the top bar")
+    XCTAssertEqual(done.ask, "Add Lock page to the top bar?", "the card's question")
+    XCTAssertEqual(done.button, "Add")
+  }
+
+  func testAddInAPlaceAfterAButton() throws {
+    let done = try apply(.add(.command(lock), in: .titleBar, after: .builtIn(.reload)))
+    XCTAssertEqual(done.layout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .command(lock), .builtIn(.copyLink)])
+    XCTAssertEqual(done.summary, "Added Lock page to the title bar")
+  }
+
+  func testAddAfterAButtonThatIsntThereSaysSo() {
+    XCTAssertEqual(problem(.add(.command(lock), in: .titleBar, after: .builtIn(.dewAgent)))?.message, "Ask Dew isn't in the title bar.")
+  }
+
+  func testAddOneButtonPerCommand() throws {
+    let added = try apply(.add(.command(lock), in: .titleBar, after: nil)).layout
+    let there = problem(.add(.command(lock), in: .titleBar, after: nil), on: added)
+    XCTAssertEqual(there, ButtonEditProblem("Lock page is already in the title bar.", refused: false))
+    // Asked for another place, it moves there.
+    let moved = try apply(.add(.command(lock), in: .topBar, after: nil), to: added)
+    XCTAssertEqual(moved.summary, "Moved Lock page to the top bar")
+    XCTAssertEqual(moved.button, "Move")
+    XCTAssertEqual(moved.layout.topBar.last, .command(lock))
+    XCTAssertFalse(moved.layout.titleBar.contains(.command(lock)))
+  }
+
+  func testAddRefusedWhenThePlaceIsFull() throws {
+    var layout = ButtonLayout.standard
+    for id in [CommandID.newPage, .findText, .duplicateMainPage, .copyLinkMainPage] { XCTAssertTrue(layout.add(id, to: .topBar)) }
+    XCTAssertEqual(problem(.add(.command(lock), in: nil, after: nil), on: layout)?.message, "The top bar is full: it takes 4 of your own buttons.")
+    // One that can't run here doesn't count, as in Customize Buttons….
+    XCTAssertNoThrow(try apply(.add(.command(lock), in: nil, after: nil), to: layout, counting: { $0 != .newPage }))
+  }
+
+  func testTheSidebarTakesThree() throws {
+    var layout = ButtonLayout.standard
+    for id in [CommandID.newPage, .findText, .duplicateMainPage] { XCTAssertTrue(layout.add(id, to: .sidebar)) }
+    XCTAssertEqual(problem(.add(.command(lock), in: .sidebar, after: nil), on: layout)?.message, "The sidebar is full: it takes 3 of your own buttons.")
+  }
+
+  func testAddAHiddenBuiltInShowsIt() throws {
+    var layout = ButtonLayout.standard
+    layout.remove(.builtIn(.downloads), from: .topBar)
+    let back = try apply(.add(.builtIn(.downloads), in: nil, after: nil), to: layout)
+    XCTAssertEqual(back.layout, .standard)
+    XCTAssertEqual(back.summary, "Put back Downloads in the top bar")
+    let pill = try apply(.add(.builtIn(.downloads), in: .titleBar, after: nil), to: layout)
+    XCTAssertEqual(pill.layout.titleBar.last, .builtIn(.downloads))
+  }
+
+  func testAddABuiltInThatsShownSaysWhereOrMovesIt() throws {
+    XCTAssertEqual(problem(.add(.builtIn(.dewAgent), in: nil, after: nil)), ButtonEditProblem("Ask Dew is already shown, in the top bar.", refused: false))
+    let moved = try apply(.add(.builtIn(.dewAgent), in: .titleBar, after: nil))
+    XCTAssertEqual(moved.summary, "Moved Ask Dew to the title bar")
+    XCTAssertEqual(moved.layout.titleBar.last, .builtIn(.dewAgent))
+    XCTAssertFalse(moved.layout.topBar.contains(.builtIn(.dewAgent)))
+  }
+
+  func testASpaceGoesBetweenTwoButtons() throws {
+    let done = try apply(.add(.space(0), in: .topBar, after: .builtIn(.dewAgent)))
+    XCTAssertEqual(done.layout.topBar, [.builtIn(.focusMode), .builtIn(.dewAgent), .space(0), .builtIn(.downloads), .builtIn(.splitScreen)])
+    XCTAssertEqual(problem(.add(.space(0), in: .topBar, after: .builtIn(.splitScreen)))?.message, "A space goes between two buttons.")
+    XCTAssertEqual(problem(.add(.space(0), in: .topBar, after: nil))?.message, "Say which button the space goes after.")
+  }
+
+  // MARK: hide
+
+  func testHideABuiltInPutsItInHidden() throws {
+    let done = try apply(.hide(.builtIn(.downloads)))
+    XCTAssertEqual(done.layout.hiddenBuiltIns, [.downloads])
+    XCTAssertFalse(done.layout.contains(.downloads))
+    XCTAssertEqual(done.summary, "Hid Downloads")
+    XCTAssertEqual(done.ask, "Hide Downloads?")
+    XCTAssertEqual(problem(.hide(.builtIn(.downloads)), on: done.layout), ButtonEditProblem("Downloads is already hidden.", refused: false))
+  }
+
+  func testHideACommandRemovesIt() throws {
+    let added = try apply(.add(.command(lock), in: nil, after: nil)).layout
+    let done = try apply(.hide(.command(lock)), to: added)
+    XCTAssertEqual(done.layout, .standard)
+    XCTAssertEqual(done.summary, "Removed Lock page from the top bar")
+    XCTAssertEqual(problem(.hide(.command(rename)))?.refused, false)
+  }
+
+  func testTheSidebarButtonCantBeHidden() {
+    XCTAssertEqual(problem(.hide(.builtIn(.sidebarToggle)))?.message, "The sidebar button can't be hidden: it brings the sidebar back.")
+  }
+
+  // MARK: show
+
+  func testShowPutsAHiddenBuiltInBackWhereItGoes() throws {
+    var layout = ButtonLayout.standard
+    layout.remove(.builtIn(.backForward), from: .titleBar)
+    let done = try apply(.show(.builtIn(.backForward), in: nil, after: nil), to: layout)
+    XCTAssertEqual(done.layout, .standard)
+    XCTAssertEqual(done.summary, "Put back Back and forward")
+    XCTAssertEqual(problem(.show(.builtIn(.backForward), in: .topBar, after: nil), on: layout)?.message,
+                   "Back and forward stay at the title bar's left.")
+  }
+
+  func testShowWhatsShownSaysSo() {
+    XCTAssertEqual(problem(.show(.builtIn(.reload), in: nil, after: nil))?.refused, false)
+  }
+
+  // MARK: move
+
+  func testMoveAlongAndBetweenPlaces() throws {
+    let into = try apply(.move(.builtIn(.focusMode), in: .titleBar, after: .builtIn(.reload)))
+    XCTAssertEqual(into.layout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.focusMode), .builtIn(.copyLink)])
+    XCTAssertFalse(into.layout.topBar.contains(.builtIn(.focusMode)))
+    XCTAssertEqual(into.summary, "Moved Focus mode to the title bar")
+    let along = try apply(.move(.builtIn(.splitScreen), in: .topBar, after: .builtIn(.focusMode)))
+    XCTAssertEqual(along.layout.topBar, [.builtIn(.focusMode), .builtIn(.splitScreen), .builtIn(.dewAgent), .builtIn(.downloads)])
+  }
+
+  func testMoveToTheEndOfItsOwnPlaceWhenItsThereAlready() {
+    XCTAssertEqual(problem(.move(.builtIn(.splitScreen), in: .topBar, after: nil)), ButtonEditProblem("Side page is already there.", refused: false))
+  }
+
+  func testMoveRefusesTheFixedButtonsAndWhatIsntOnABar() throws {
+    XCTAssertEqual(problem(.move(.builtIn(.backForward), in: .topBar, after: nil))?.message, "Back and forward stay at the title bar's left.")
+    XCTAssertEqual(problem(.move(.builtIn(.sidebarToggle), in: .topBar, after: nil))?.message, "The sidebar button stays at the sidebar's left.")
+    XCTAssertEqual(problem(.move(.command(lock), in: .topBar, after: nil))?.message, "Lock page isn't on a bar: add it instead.")
+    let hidden = try apply(.hide(.builtIn(.dewAgent))).layout
+    XCTAssertEqual(problem(.move(.builtIn(.dewAgent), in: .titleBar, after: nil), on: hidden)?.message, "Ask Dew is hidden: show it first.")
+  }
+
+  func testMoveIntoAFullPlaceIsRefused() throws {
+    var layout = ButtonLayout.standard
+    for id in [CommandID.newPage, .findText, .duplicateMainPage, .copyLinkMainPage] { XCTAssertTrue(layout.add(id, to: .titleBar)) }
+    XCTAssertTrue(layout.add(lock, to: .topBar))
+    XCTAssertEqual(problem(.move(.command(lock), in: .titleBar, after: nil), on: layout)?.message, "The title bar is full: it takes 4 of your own buttons.")
+  }
+
+  // MARK: reset
+
+  func testResetPutsBackDewsOwn() throws {
+    let changed = try apply(.hide(.builtIn(.dewAgent))).layout
+    let done = try apply(.reset, to: changed)
+    XCTAssertEqual(done.layout, .standard)
+    XCTAssertEqual(done.summary, "Put back Dew's own buttons")
+    XCTAssertEqual(problem(.reset)?.refused, false)
+  }
+
+  // MARK: list
+
+  func testEntriesSayWhereEachIsAndWhetherItShows() throws {
+    var layout = try apply(.add(.command(lock), in: .titleBar, after: nil)).layout
+    layout.remove(.builtIn(.splitScreen), from: .topBar)
+    let entries = layout.entries(title: title, showsNow: { $0 != .builtIn(.downloads) })
+    XCTAssertEqual(entries.first { $0.item == .builtIn(.downloads) }?.state, .whenNeeded)
+    XCTAssertEqual(entries.first { $0.item == .command(lock) }, .init(item: .command(lock), title: "Lock page", place: .titleBar, state: .shown))
+    XCTAssertEqual(entries.last, .init(item: .builtIn(.splitScreen), title: "Side page", place: nil, state: .hidden))
+    XCTAssertEqual(entries.filter { $0.place == .sidebar }.map(\.title), ["Sidebar", "Lazy Search"])
+  }
+}
