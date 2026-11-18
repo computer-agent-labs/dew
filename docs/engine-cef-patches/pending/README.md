@@ -12,8 +12,9 @@ mirror tree; not compiled on 158). The 156 copy, ported and compiled with the sw
 (main frames at 60 Hz switched live, for High refresh rate; written for 158) went straight to the top level with the
 move to CEF 158 (see `../REFIT.md`).
 
-Drafted, not on main, built only into the measurement engine E26 (release engine + 0026): `0026-native-form-signal.patch`,
-for a measurement engine only. When Dew's renderer-side app turns it on, Chrome's
+0026: the 158 copy is at the top level and ships with
+the 158 release engine (Dew 0.0.102). The 156 copy, built only into the measurement engine E26 (release engine + 0026),
+is in `../8078/pending/0026-native-form-signal.patch`. `0026-COVERAGE.md` stays here (the code links to it). When Dew's renderer-side app turns it on, Chrome's
 `AutofillAgent` (the frame's `WebAutofillClient` in CEF's Chrome runtime) handles Blink's
 `DidChangeFormRelatedElementDynamically` for a form, an `<input>` or a `<select>` (`kAdd`, `kRemove`, `kReassociate`;
 `kHide` is ignored) ahead of Chrome's own filters. It sets a per-frame bit and, if none is pending, posts one
