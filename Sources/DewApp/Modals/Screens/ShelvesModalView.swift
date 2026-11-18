@@ -417,7 +417,9 @@ private struct ShelfCardView: View {
           .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.secondary.opacity(0.3)))
       }
       .menuStyle(.button)
-      .buttonStyle(.dewPlain)
+      // `.plain`: a button-style Menu takes only a ButtonStyle (`.dewPlain` drew its bezel), so the hand is its own.
+      .buttonStyle(.plain)
+      .dewPointerStyle(.link)
       .menuIndicator(.hidden)
       .fixedSize()
       .accessibilityLabel("More for \(title)")

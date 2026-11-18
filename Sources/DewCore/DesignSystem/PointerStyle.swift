@@ -37,7 +37,9 @@ private struct DewButtonPointerModifier: ViewModifier {
   }
 }
 
-/// SwiftUI's `.plain` button, with the pointing hand (`dewButtonPointer`). Use it in place of `.plain`.
+/// SwiftUI's `.plain` button, with the pointing hand (`dewButtonPointer`). Use it in place of `.plain`, except on a
+/// `.menuStyle(.button)` Menu: that takes only a `ButtonStyle`, and this primitive style leaves it its default bezel. Such
+/// a Menu keeps `.plain` with `.dewPointerStyle(.link)` (`make lint` checks it).
 public struct DewPlainButtonStyle: PrimitiveButtonStyle {
   public init() {}
 

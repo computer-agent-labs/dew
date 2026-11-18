@@ -96,6 +96,24 @@ class LintTests(unittest.TestCase):
 
     # Floors and the known list.
 
+    # 3. Button-style menus.
+
+    def test_dewplain_on_a_button_style_menu_fails(self):
+        # Above or below `.menuStyle(.button)` in its chain, past a comment: as on the + tile and Shelves' ⋯.
+        for chain in ("    .menuStyle(.button)\n    // why\n    .buttonStyle(.dewPlain)\n",
+                      "    .buttonStyle(.dewPlain)\n    .menuIndicator(.hidden)\n    .menuStyle(.button)\n"):
+            with self.subTest(chain=chain):
+                text = f"Menu {{\n}} label: {{\n  x\n}}\n{chain}"
+                line = 5 + chain.split("\n").index("    .buttonStyle(.dewPlain)")
+                self.assertEqual(self.findings("DewApp/A.swift", text), [(line, ".buttonStyle(.dewPlain)")])
+
+    def test_plain_on_a_button_style_menu_or_dewplain_elsewhere_is_fine(self):
+        self.assertEqual(self.findings("DewApp/A.swift", "Menu {\n}\n.menuStyle(.button)\n.buttonStyle(.plain)\n"), [])
+        # A Button's `.dewPlain` after the Menu's chain ended, or a Menu with no button style.
+        self.assertEqual(self.findings("DewApp/A.swift", ".menuStyle(.button)\n.buttonStyle(.plain)\nButton(\"x\") {}\n"
+                                                         "  .buttonStyle(.dewPlain)\n"), [])
+        self.assertEqual(self.findings("DewApp/A.swift", "Menu {\n}\n.menuStyle(.borderlessButton)\n.buttonStyle(.dewPlain)\n"), [])
+
     def test_reading_too_little_fails(self):
         for i in range(3):
             self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n")

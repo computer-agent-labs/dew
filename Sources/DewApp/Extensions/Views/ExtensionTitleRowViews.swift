@@ -519,8 +519,8 @@ private struct AddExtensionTile: View {
     .menuStyle(.button)
     .menuIndicator(.hidden)
     // `.plain`, not `.dewPlain`: a button-style Menu takes only a ButtonStyle, and `.dewPlain` (a primitive style) left
-    // it drawing its default bezel around the tile. The pointing hand is the `dewPointerStyle` below.
-    .buttonStyle(.dewPlain)
+    // it drawing its default bezel around the tile. The pointing hand is the `dewPointerStyle` below. `make lint` keeps it.
+    .buttonStyle(.plain)
     .fixedSize()
     .opensMenu(items)
     // Pointer action: none — the hover look
