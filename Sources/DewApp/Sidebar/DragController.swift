@@ -1086,8 +1086,8 @@ final class DragPreviewPanel: NSPanel {
     fade.values = [1, 1, 0]
     fade.keyTimes = [0, NSNumber(value: FolderGulpPath.fadeFrom), 1]
     fade.calculationMode = .linear
-    fade.beginTime = moverLayer.convertTime(begin, from: nil)
-    fade.duration = duration
+    fade.beginTime = moverLayer.convertTime(begin, from: nil)  // motion: the gulp's length, scaled where it's called
+    fade.duration = duration  // motion: the gulp's length, scaled where it's called
     fade.fillMode = .both
     fade.isRemovedOnCompletion = false
     moverLayer.allowsGroupOpacity = true
@@ -1121,8 +1121,8 @@ final class DragPreviewPanel: NSPanel {
     animation.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
     animation.toValue = NSValue(caTransform3D: to)
     animation.isAdditive = additive
-    animation.beginTime = layer.convertTime(begin, from: nil)
-    animation.duration = duration
+    animation.beginTime = layer.convertTime(begin, from: nil)  // motion: the gulp's length, scaled where it's called
+    animation.duration = duration  // motion: the gulp's length, scaled where it's called
     animation.timingFunction = CAMediaTimingFunction(controlPoints: x1, y1, x2, y2)
     animation.fillMode = .both
     animation.isRemovedOnCompletion = false
