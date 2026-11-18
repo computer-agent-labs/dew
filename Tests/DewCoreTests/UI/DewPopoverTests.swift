@@ -46,6 +46,11 @@ final class DewPopoverTests: XCTestCase {
     XCTAssertEqual(squeezed.placement, .top)
     XCTAssertGreaterThanOrEqual(squeezed.frame.minY, screen.minY)
     XCTAssertLessThanOrEqual(squeezed.frame.maxY, screen.maxY)
+    let wide = CGSize(width: 600, height: 100)   // fits neither leading (400 pt) nor trailing (560 pt)
+    let sideways = DewPopoverLayout.place(body: wide, anchor: CGRect(x: 400, y: 400, width: 40, height: 20), screen: screen, preferred: .trailing, cornerRadius: radius)
+    XCTAssertEqual(sideways.placement, .trailing)
+    XCTAssertGreaterThanOrEqual(sideways.frame.minX, screen.minX)
+    XCTAssertLessThanOrEqual(sideways.frame.maxX, screen.maxX)
   }
 
   func testSlidAlongToStayOnScreenTheTipTurningIntoTheCorner() {

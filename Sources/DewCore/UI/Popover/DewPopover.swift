@@ -15,7 +15,8 @@ import SwiftUI
 public struct DewPopoverLayout: Equatable, Sendable {
   /// The bubble, its tip included.
   public var frame: CGRect
-  /// Where the bubble sits next to the anchor: the asked side, or the other one when only that one has room.
+  /// Where the bubble sits next to the anchor: the asked side, or the other one when only that one has room; with room on
+  /// neither, the roomier one, moved onto the screen (it may then cover part of its anchor).
   public var placement: Edge
   /// The bubble's edge carrying the tip (the one facing the anchor).
   public var side: Edge
@@ -66,7 +67,9 @@ public struct DewPopoverLayout: Equatable, Sendable {
       along = body.width
     case .leading, .trailing:
       let y = clamp(a.midY - body.height / 2, s.minY + margin, s.maxY - margin - body.height)
-      frame = CGRect(x: placement == .trailing ? a.maxX : a.minX - t - body.width, y: y, width: body.width + t, height: body.height)
+      let natural = placement == .trailing ? a.maxX : a.minX - t - body.width
+      let x = fits(placement) ? natural : clamp(natural, s.minX + margin, s.maxX - margin - body.width - t)
+      frame = CGRect(x: x, y: y, width: body.width + t, height: body.height)
       side = placement == .trailing ? .leading : .trailing
       offset = y + body.height - a.midY
       along = body.height
