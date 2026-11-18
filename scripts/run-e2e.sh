@@ -152,6 +152,8 @@ run_app() {
     [[ -f "$PROFILE/Engine.json" ]] && cp "$PROFILE/Engine.json" "$launch1"
     # One above what the killed launch left (the engine this build runs), so the test holds on any engine version.
     local newer=$(( $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["chromiumMajor"])' "$launch1" 2>/dev/null || echo 999) + 1 ))
+    # A run can ask for a given newer major (`--env DEW_E2E_GUARD_NEWER=158`: the release engine's), not one above.
+    local kv; for kv in ${=DEW_E2E_APP_ENV:-}; do [[ "$kv" == DEW_E2E_GUARD_NEWER=<-> ]] && newer=${kv#*=}; done
     print -r -- "{\"chromiumMajor\": $newer}" > "$PROFILE/Engine.json"
     # Run in front, the app is started behind the front app (open -g) with --no-activate, so only the guard's own
     # activation can bring its alert forward: the alert must be the front app.
