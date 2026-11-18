@@ -1304,7 +1304,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .header: return TabListDividerView.height(atTop: isListTop(index, in: table))
     case .actions: return WorkspaceActionsRow.rowHeight(atTop: index == 0)
     case .sideLockLine: return SideLockLine.rowHeight
-    case .lockDropArea: return LockDropAreaView.height(width: table.bounds.width)
+    case .lockDropArea(let taken):
+      return taken ? LockDropAreaView.height(width: table.bounds.width) - Metrics.tabRowPitch
+        : LockDropAreaView.height(width: table.bounds.width)
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
     case .emptyDropArea(let section):
@@ -2405,8 +2407,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       TabListDividerView(section: section, atTop: atTop)
     case .actions:
       if let workspace { WorkspaceActionsRow(workspace: workspace, atTop: atTop) }
-    case .lockDropArea:
-      LockDropAreaCell()
+    case .lockDropArea(let taken):
+      // Taken: the room left by the page's row, which took its place.
+      if !taken { LockDropAreaCell() }
     case .sideLockLine:
       SideLockLine()
     case .tab(let tab, let section):
