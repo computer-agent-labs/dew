@@ -66,6 +66,10 @@ struct SidebarContainer: View {
     // Hidden: past the window's left edge, its shadow too, where no click or hover reaches it (while it slides out it
     // still takes the clicks on it, as a removed one did during its transition).
     .offset(x: shown ? frame.minX : -(frame.maxX + FloatingSidebarShadow.reach))
+    #if DEW_MAX_GLASS
+    // The max glass twin: the hidden panel's live glass off while it waits past the window's edge (MaxGlassView.parked).
+    .environment(\.maxGlassParked, parked && !shown)
+    #endif
     .environment(\.sidebarShown, shown)
     .dewToolTipsHidden(!shown)
     // The page list's rows are in hosting views of their own, which the environment doesn't reach. Only with the
@@ -145,11 +149,16 @@ struct SidebarView: View {
           }
           NowPlayingSlot()
           // The workspace row has no column to end with the All workspaces tile: it sits in the sidebar's bottom-left
-          // corner instead, and the "+" with its create menu in the bottom-right one (after Arc's: out of
-          // the row).
+          // corner instead, the "+" with its create menu in the bottom-right one (after Arc's: out of the
+          // row), and the special workspaces between them (out of the row too), as one group centred in the
+          // bar: they come and go, and there will be more than one.
           if row {
             HStack(spacing: 0) {
               AllWorkspacesButton(compact: true)
+              Spacer(minLength: 0)
+              HStack(spacing: 4) {
+                ForEach(WorkspaceRowSlots.special(app)) { SidebarBottomWorkspaceButton(workspace: $0) }
+              }
               Spacer(minLength: 0)
               SidebarCreateButton()
             }
@@ -216,7 +225,8 @@ struct TabColumnView: View {
     let toRow = titleToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     let hasMain = !workspace.primaryTabs.isEmpty || !workspace.folders.isEmpty
     let hasSide = !workspace.secondaryTabs.isEmpty
-    if !hasMain && !hasSide { return toRow }
+    // An empty workspace's unused New Page is in its button's place, as far from the title (`loneFreshNewPage`).
+    if !hasMain && !hasSide || SidebarRowsBuilder.showsLoneFreshNewPage(workspace) { return toRow }
     if hasMain && hasSide { return titleToActions }
     return LockedSection.isShown(in: workspace) ? toRow : titleToActions
   }
@@ -304,6 +314,7 @@ struct WorkspaceListView: View {
     let regular = visible.filter { !$0.isSpecial }
     let special = visible.filter(\.isSpecial)
     let projected = app.sidebar.workspaceDrag?.projected(regular) ?? regular
+    let liveFrames = app.sidebar.dropFramesLive
     VStack(spacing: 0) {
       ScrollView(.vertical, showsIndicators: false) {
         VStack(spacing: 0) {
@@ -318,12 +329,18 @@ struct WorkspaceListView: View {
         .animationWrapper(.easeInOut(duration: 0.1), value: projected.map(\.id))
       }
       .padding(.horizontal, -3)
+      // E2E: the column as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`).
+      .e2eFrame("sidebar.workspaceColumn")
       // The visible part of the scrolling column: tiles scrolled out of it keep frames inside the window (under the
-      // special tiles / below the column) but can't be clicked or dropped on.
+      // special tiles / below the column) but can't be clicked or dropped on. Followed during a drag only
+      // (`SidebarUIState.dropFramesLive`).
       .background(GeometryReader { g in
         Color.clear
           .onAppear { app.sidebar.dropFrames.workspaceListViewport = g.frame(in: .global) }
-          .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.workspaceListViewport = f }
+          .onChange(of: liveFrames ? g.frame(in: .global) : nil) { _, f in
+            SidebarDropFrameClosures.runs &+= 1
+            if let f { app.sidebar.dropFrames.workspaceListViewport = f }
+          }
       })
       Spacer(minLength: 0)
       VStack(spacing: 0) {
@@ -339,12 +356,66 @@ struct WorkspaceListView: View {
   }
 }
 
+/// Runs of the workspace column's drop-frame closures on a layout or scroll since launch (perf harness: none while the
+/// column scrolls with no drag on, `SidebarUIState.dropFramesLive`).
+enum SidebarDropFrameClosures {
+  @MainActor static var runs = 0
+}
+
 /// The two buttons in the sidebar's bottom corners with the workspace row on (All workspaces, the "+" with its create
 /// menu): a quarter bigger than the row's 28 pt cells (2026-11-15), their chips' corners with them.
 enum SidebarCornerButton {
   static let scale: CGFloat = 1.25
   static let cell: CGFloat = WorkspaceRowSlots.cell * scale
   static let radius: CGFloat = WorkspaceRowSlots.cellRadius * scale
+}
+
+/// A special workspace (Quick on the left, then Shared with me) in the sidebar's bottom bar with the workspace
+/// row on, between All workspaces and the "+" (out of the row): the row's tile at the row's size, in a
+/// cell the corner buttons' size. A click goes to it, a page dropped on it moves there, and it has the tiles' menu; it
+/// isn't dragged (the special workspaces keep their place).
+struct SidebarBottomWorkspaceButton: View {
+  let workspace: Workspace
+  @Environment(AppState.self) private var app
+  @State private var hovering = false
+
+  var body: some View {
+    Button {
+      app.pickWorkspace(workspace)
+    } label: {
+      // The row's own tile, at the row's size (it matches the workspaces' icons), centred in the
+      // corner buttons' cell so the bar keeps one line.
+      WorkspaceRowIcon(workspace: workspace, isSelected: workspace === app.currentWorkspace, isHovered: hovering,
+                       isDropTarget: workspace.liveState.isTabDropTarget, isDragPlaceholder: false)
+        .frame(width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
+        .e2eFrame("sidebar.bottomWorkspace.tile.\(workspace.id.uuidString)")
+        .frame(width: SidebarCornerButton.cell, height: SidebarCornerButton.cell)
+        // The whole cell takes the click (its chip is clear at rest), as the buttons beside it.
+        .contentShape(Rectangle())
+    }
+    // Pressed as a tile in the row is.
+    .buttonStyle(WorkspaceRowPressStyle())
+    .dewPointerStyle(.link)
+    // Pointer action: none — the hover look
+    .onHover { hovering = $0 }
+    .dewToolTip([tooltip], side: .above)
+    // Pointer action: workspace-menu
+    .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
+    .accessibilityLabel(workspace.showBadge ? "\(workspace.displayTitle), unread" : workspace.displayTitle)
+    .accessibilityAddTraits(workspace === app.currentWorkspace ? [.isButton, .isSelected] : .isButton)
+    .e2eFrame("sidebar.bottomWorkspace.\(workspace.id.uuidString)")
+    .background(GeometryReader { g in
+      Color.clear
+        .onAppear { app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = g.frame(in: .global) }
+        .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = f }
+    })
+    .onDisappear { app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = nil }
+  }
+
+  private var tooltip: DewToolTip {
+    let number = WorkspaceRowSlots.numbers(app)[workspace.id]
+    return DewToolTip(workspace.displayTitle, shortcut: number.map { app.keycaps(.goToWorkspace($0 - 1)) } ?? [])
+  }
 }
 
 /// The workspace column's last tile: opens the Workspaces sheet (`WorkspaceOverviewModalView`). Quiet at rest as "+" is,
@@ -399,8 +470,9 @@ struct WorkspaceTileButton: View {
   var body: some View {
     let drag = app.sidebar.workspaceDrag
     let isDropTarget = workspace.liveState.isTabDropTarget
+    let liveFrames = app.sidebar.dropFramesLive
     Button {
-      app.actions.goToWorkspace(workspace)
+      app.pickWorkspace(workspace)
     } label: {
       WorkspaceTileView(workspace: workspace,
                         isSelected: workspace === app.currentWorkspace,
@@ -410,26 +482,37 @@ struct WorkspaceTileButton: View {
         .frame(width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
         .contentShape(Rectangle())
         // Pointer action: workspace-drag
-        .gesture(DragGesture(minimumDistance: 10).onChanged { _ in
+        .gesture(DragGesture(minimumDistance: 10).onChanged { value in
           guard !workspace.isSpecial else { return }
+          if !app.sidebar.isDragging { realignFramesForPickUp(pointerInTile: value.location) }
           app.dragController.beginWorkspaceDrag(workspace)
         })
     }
     .buttonStyle(BouncyButtonStyle.workspace)
     // Only an icon on the tile: VoiceOver reads the workspace's name.
     .accessibilityLabel(workspace.displayTitle)
+    // On the button, the element a client outside the app finds and clicks: inside its label (the tile's drawing, also
+    // the ⌘ switcher's and the drag preview's) a Button's one element took it, if at all, and the switcher's copy too.
+    .accessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
     // The pointing hand on every tile: a click on the current one still acts (closes the right panel without a side
     // page, clears the badge).
     .dewPointerStyle(.link)
     // Inside the padding: the tip sits by the tile.
     .dewToolTip([tooltip], side: .trailing)
+    // E2E: the tile as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`), without the press's bounce.
+    .e2eFrame("sidebar.workspaceTile.\(workspace.id.uuidString)")
     .padding(3)
     // Pointer action: workspace-menu
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
+    // Registered as it appears; followed through layout and scroll during a drag only (`SidebarUIState.dropFramesLive`),
+    // and once as one starts.
     .background(GeometryReader { g in
       Color.clear
         .onAppear { register(g.frame(in: .global)) }
-        .onChange(of: g.frame(in: .global)) { _, f in register(f) }
+        .onChange(of: liveFrames ? g.frame(in: .global) : nil) { _, f in
+          SidebarDropFrameClosures.runs &+= 1
+          if let f { register(f) }
+        }
     })
     .onDisappear {
       app.sidebar.dropFrames.workspaces[workspace.id] = nil
@@ -440,6 +523,18 @@ struct WorkspaceTileButton: View {
   private func register(_ frame: CGRect) {
     app.sidebar.dropFrames.workspaces[workspace.id] = frame.insetBy(dx: 3, dy: 3)
     if inScrollingList { app.sidebar.dropFrames.scrollingWorkspaceIDs.insert(workspace.id) }
+  }
+
+  /// Picked up with the frames not followed (no drag was on): they show the column as it was before any scroll since.
+  /// The drag's first event is tracked before SwiftUI writes them again (`DragController.beginWorkspaceDrag`), so this
+  /// tile's real place, from the pointer, moves the scrolling ones by that scroll first
+  /// (`SidebarDropFrames.realignScrolling`). `pointerInTile`: the drag's location in the tile (its 38 pt label).
+  private func realignFramesForPickUp(pointerInTile: CGPoint) {
+    guard !app.sidebar.dropFramesLive, inScrollingList, let window = app.window, let content = window.contentView,
+          let event = NSApp.currentEvent, event.type == .leftMouseDragged, event.window === window else { return }
+    // Window top-left (SwiftUI's `.global` here), as the frames are.
+    let pointerY = content.bounds.height - event.locationInWindow.y
+    app.sidebar.dropFrames.realignScrolling(pickedUp: workspace.id, actualMinY: pointerY - pointerInTile.y)
   }
 
   private var tooltip: DewToolTip {
@@ -458,6 +553,7 @@ struct NewWorkspaceButton: View {
 
   var body: some View {
     let highlighted = app.sidebar.tabDrag?.hoveredTarget == .newWorkspaceButton
+    let liveFrames = app.sidebar.dropFramesLive
     Button {
       app.actions.createWorkspace(title: "", icon: "", editTitle: true)
     } label: {
@@ -472,12 +568,16 @@ struct NewWorkspaceButton: View {
     .dewToolTip([DewToolTip("\(hasWorkspaces ? "New" : "Create your first") workspace", shortcut: app.keycaps(.createWorkspace))],
                 side: .trailing)
     .uiAnchor("sidebar.newWorkspace")
+    // E2E: the column's "+" as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`).
+    .e2eFrame(pinned ? "sidebar.newWorkspaceButton.pinned" : "sidebar.newWorkspaceButton")
     .padding(3)
     .background(GeometryReader { g in
       Color.clear
         .onAppear { app.sidebar.dropFrames.registerNewWorkspaceButton(g.frame(in: .global).insetBy(dx: 3, dy: 3), pinned: pinned, owner: owner) }
-        .onChange(of: g.frame(in: .global)) { _, f in
-          app.sidebar.dropFrames.registerNewWorkspaceButton(f.insetBy(dx: 3, dy: 3), pinned: pinned, owner: owner)
+        // Followed during a drag only, as the tiles are (`SidebarUIState.dropFramesLive`).
+        .onChange(of: liveFrames ? g.frame(in: .global) : nil) { _, f in
+          SidebarDropFrameClosures.runs &+= 1
+          if let f { app.sidebar.dropFrames.registerNewWorkspaceButton(f.insetBy(dx: 3, dy: 3), pinned: pinned, owner: owner) }
         }
     })
     .onDisappear { app.sidebar.dropFrames.unregisterNewWorkspaceButton(owner: owner) }
@@ -541,7 +641,7 @@ private struct WorkspaceRowPlacement: View {
     let frame = controller.rowFrame
     let dark = colorScheme == .dark
     WorkspaceRowHost(controller: controller, colors: WorkspaceRowView.Colors(
-      surface: NSColor(palette.background), highlight: .white, divider: NSColor(Color.primary.opacity(dark ? 0.2 : 0.16)), dark: dark,
+      surface: NSColor(palette.background), highlight: .white, dark: dark,
       glassOpacity: palette.glassFrame ? palette.frameGlassFillOpacity(dark: dark) : nil))
       .frame(width: max(1, frame.width), height: max(WorkspaceRowController.rowHeight, frame.height))
       .allowsHitTesting(controller.isVisible)

@@ -14,6 +14,14 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   public var done: String?
   /// It can't finish in an incognito workspace (its profile can't change there): Dew Agent answers in words instead.
   public var notInIncognito: Bool?
+  /// What Dew Agent would do if the person chose Do it for me ("Lock this page"), with its own tools and cards; nil
+  /// when a guide is for finding something, not doing it. The card offers Do it for me only with it.
+  public var doItForMe: String?
+  /// The one Dew command Do it for me runs itself, straight away, with no turn of Dew Agent's in between ("lockMainPage"):
+  /// through Dew Agent's own `run`, so the chat's refusal, `DewAgentAppTiers` and `DewAgentPolicy` check it, and the step gets
+  /// its line with Undo in the chat. Only bundled guides have one, of tier 1 or Show (`problems`). Nil: Do it for me
+  /// hands the guide back to Dew Agent, which does it with its tools (a workspace needs a name, a side page a page).
+  public var run: String?
 
   public struct Step: Codable, Sendable, Equatable {
     /// The anchor it points at: an id from `UIAnchors.catalogue`, where `{front}` is the page in front's id
@@ -22,7 +30,8 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     /// A command run first (one the person sees happen, that brings the anchor on screen: Settings at a section, a
     /// workspace's settings). Runs when the step starts, or when Next comes to it.
     public var open: String?
-    /// What the card says: plain text, ≤ 140 characters once `{keys:<command>}` is the person's keys for it.
+    /// What the card says: plain text, ≤ 140 characters once `{keys:<command>}` is the person's keys for it and
+    /// `{overrideKey}` the key they hold to give Dew the keys, as set now (`overrideKeyName`).
     public var note: String
     /// When the step is done (`GuideCondition`). Checked as the step starts too: one that already holds is skipped.
     public var until: String
@@ -35,22 +44,65 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     }
   }
 
-  public init(id: String, title: String, keywords: String = "", steps: [Step], done: String? = nil) {
-    self.id = id; self.title = title; self.keywords = keywords; self.steps = steps; self.done = done
+  public init(id: String, title: String, keywords: String = "", steps: [Step], done: String? = nil, doItForMe: String? = nil,
+              run: String? = nil) {
+    self.id = id; self.title = title; self.keywords = keywords; self.steps = steps; self.done = done; self.doItForMe = doItForMe
+    self.run = run
   }
+
+  /// A guide Dew Agent wrote: its JSON, decoded with Dew's own names checked. The id is Dew's.
+  /// It never carries `doItForMe` or `run` (whatever Dew Agent sent): Do it for me is only on reviewed, bundled guides, so
+  /// Dew Agent's own words never come back to it as the person's request, nor run as their press.
+  public static func written(_ json: Data, id: String) throws -> Guide {
+    struct Written: Decodable {
+      var title: String
+      var steps: [Step]
+      var done: String?
+    }
+    let written = try JSONDecoder().decode(Written.self, from: json)
+    return Guide(id: id, title: written.title, steps: written.steps, done: written.done)
+  }
+
+  /// A guide Dew Agent wrote, not a reviewed, bundled one.
+  public var isWritten: Bool { id.hasPrefix("dew-agent-") }
 
   public static let noteLimit = 140
 
   /// Why the guide can't play in a workspace (nil when it can): one that changes the workspace's profile can't finish in
   /// an incognito workspace, whose profile can't change.
   public func refusal(incognito: Bool) -> String? {
-    guard notInIncognito == true, incognito else { return nil }
+    // A written guide can't say so itself: one that waits for the profile to change is the same.
+    let changesProfile = notInIncognito == true || steps.contains { $0.until.trimmingCharacters(in: .whitespaces) == "workspace.profileChanged" }
+    guard changesProfile, incognito else { return nil }
     return "This workspace is incognito, so its profile can't change and \"\(title)\" can't finish here. Answer in words instead."
   }
 
+  /// The commands a guide Dew Agent writes may run as a step's `open`: ones that only bring something on screen (Lazy
+  /// Search, a Settings section, a workspace's settings, Help), never one that changes anything. Bundled guides are
+  /// reviewed; Dew Agent's are held to this, and to `DewAgentPolicy` on top. (None of these is person-only today, so the
+  /// policy check changes nothing yet; it's there so adding a command here can never let a person-only one through.)
+  public static let showingCommands: Set<String> = [
+    "lazySearch", "lazySearchInSide", "lazySearchHistory", "lazySearchCommands", "editWorkspaceSettings", "showAllWorkspaces",
+    "showShortcutsSettings", "showSiteSearchSettings", "showWebsiteSettings", "showTweaks", "showAccountInformation", "showReports",
+    "showHelp", "showWhatsNew",
+  ]
+
+  /// Stands for the override key in a note: the one key set now, never both (naming both, as in "fn (or Control)",
+  /// confuses). A guide can't know ahead which it is (Dew Agent writes it before the person might flip it), so it says this.
+  public static let overrideKeyToken = "{overrideKey}"
+
+  /// The override key as a note names it: fn, the Globe key, unless Control is set.
+  public static func overrideKeyName(_ modifier: OverrideModifier) -> String {
+    modifier == .control ? "Control" : "fn (Globe)"
+  }
+
   /// `note` with `{keys:<command>}` as the person's keys (`keys` gives them, nil when the command has none: then the
-  /// words in brackets around it go too, "(press {keys:x})" → "").
-  public static func note(_ note: String, keys: (String) -> String?) -> String {
+  /// words in brackets around it go too, "(press {keys:x})" → "") and `{overrideKey}` as `overrideKey`.
+  public static func note(_ note: String, overrideKey: String = overrideKeyName(.function), keys: (String) -> String?) -> String {
+    // The token as one character that's neither a bracket nor a brace while the keys are filled in, so "(hold
+    // {overrideKey} and press {keys:x})" is still one bracketed part ("fn (Globe)" has brackets of its own), then the key.
+    let mark = "\u{E000}"
+    let note = note.replacingOccurrences(of: overrideKeyToken, with: mark)
     let pattern = try! NSRegularExpression(pattern: #"( ?\((?:[^(){}]*)\{keys:([A-Za-z0-9._-]+)\}(?:[^(){}]*)\))|\{keys:([A-Za-z0-9._-]+)\}"#)
     var out = note
     for match in pattern.matches(in: note, range: NSRange(note.startIndex..., in: note)).reversed() {
@@ -66,7 +118,32 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
         out.replaceSubrange(whole, with: keys(String(note[command])) ?? "")
       }
     }
-    return out
+    return out.replacingOccurrences(of: mark, with: overrideKey)
+  }
+
+  /// `note` as Dew shows it to the person, on the guide's card in the chat and on the player's: their keys from `env`,
+  /// and the one override key set there now.
+  @MainActor
+  public static func shown(_ note: String, env: CommandEnvironment?) -> String {
+    Self.note(note, overrideKey: overrideKeyName(env?.settings.settings.overrideModifier ?? .function)) {
+      env?.shortcuts.glyphs(for: CommandID($0))
+    }
+  }
+
+  /// Words a title can add to a control's name and still be only its name ("The Lazy Search field").
+  static let nameFiller: Set<String> = ["the", "a", "an", "your", "its", "button", "field", "text", "switch", "toggle",
+                                        "row", "control", "option", "setting", "settings", "menu", "icon"]
+
+  /// Whether `title` is only `name`: the same words once case, punctuation, "'s" and `nameFiller` are gone. "Find Tidy"
+  /// isn't Tidy: it says what the guide does.
+  static func namesControl(_ title: String, _ name: String) -> Bool {
+    func words(_ text: String) -> [String] {
+      text.lowercased().replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "'s", with: "")
+        .components(separatedBy: CharacterSet.alphanumerics.inverted)
+        .filter { !$0.isEmpty && !nameFiller.contains($0) }
+    }
+    let named = words(name)
+    return !named.isEmpty && words(title) == named
   }
 
   /// The anchor `point` names, with `{front}` as `front` (the page in front's id).
@@ -79,16 +156,55 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   /// What's wrong with the guide in this build, empty when nothing: every anchor is in `UIAnchors.catalogue`, every
   /// command and condition exists, every note fits and has no link. Dew checks a guide before it plays (the bundled ones
   /// in a unit test, so a rename breaks the build, not a guide).
+  /// `writtenByDewAgent`: a guide Dew Agent wrote, whose `open`s must only show something (`showingCommands`).
+  /// `commandTitle` and `workspaceName` name the row a step points at in Settings › Shortcuts or All workspaces, given
+  /// the command's or workspace's id (`UIAnchors.names`).
   @MainActor
-  public func problems(commands: Set<String>, settings: Set<String> = Set(DewSettings.all.map(\.key))) -> [String] {
+  public func problems(commands: Set<String>, settings: Set<String> = Set(DewSettings.all.map(\.key)), writtenByDewAgent: Bool = false,
+                       commandTitle: (String) -> String? = { _ in nil },
+                       workspaceName: (String) -> String? = { _ in nil }) -> [String] {
     var problems: [String] = []
     if steps.isEmpty { problems.append("\(id) has no steps") }
+    if writtenByDewAgent {
+      // Dew Agent's own words on Dew's card and overlay: held to a note's rules, the title a few words.
+      if title.count > 60 { problems.append("\(id)'s title is \(title.count) characters (60 at most)") }
+      // The card shows the title on every step: one that's a step's control's name reads as pointing at that control
+      // while a later step's box is on another. Any control a step points at, and its name with a
+      // word like "the" or "button" more or less ("The Lazy Search field"), or another name it goes by: "Lock" for a
+      // page's lock, a command's title for its row in Settings › Shortcuts. A guide whose every step boxes the same
+      // control may have its name: no box is ever on another ("Find on page" over Find).
+      let anchors = steps.map { Self.anchor($0.point, front: "00000000-0000-0000-0000-000000000000") ?? $0.point }
+      for (i, anchor) in anchors.enumerated() where Set(anchors).count > 1 {
+        let names = UIAnchors.names(anchor, commandTitle: commandTitle, workspaceName: workspaceName)
+        guard let name = names.first(where: { Self.namesControl(title, $0) }) else { continue }
+        problems.append("\(id)'s title is the name of the control step \(i + 1) points at (\(name)): the card shows the title on every step, so name what the guide shows them")
+      }
+      for (what, text) in [("title", title), ("done", done)].compactMap({ pair in pair.1.map { (pair.0, $0) } }) {
+        if text.count > Self.noteLimit { problems.append("\(id)'s \(what) is \(text.count) characters (\(Self.noteLimit) at most)") }
+        if text.contains("://") || text.contains("www.") { problems.append("\(id)'s \(what) has a link") }
+      }
+    }
     if steps.count > 6 { problems.append("\(id) has \(steps.count) steps: a guide is 1–6") }
+    if let run {
+      // The press runs it with no card of its own: only a command Dew Agent runs without one (tier 1, or Show), that isn't
+      // the person's, on a reviewed guide whose button says what it does.
+      let tier = DewAgentAppTiers.command(CommandID(run))?.tier
+      if writtenByDewAgent { problems.append("\(id) runs \(run): only Dew's own guides run a command") }
+      if !commands.contains(run) { problems.append("\(id) runs \(run), which isn't a command") }
+      if DewAgentPolicy.isPersonOnly(CommandID(run)) || !(tier == .one || tier == .show) {
+        problems.append("\(id) runs \(run): Do it for me runs only a command Dew Agent runs without a card (tier 1 or Show)")
+      }
+      if doItForMe == nil { problems.append("\(id) runs \(run) with no doItForMe: the button says what it does") }
+    }
     for (i, step) in steps.enumerated() {
       let n = "\(id) step \(i + 1)"
       let anchor = Self.anchor(step.point, front: "00000000-0000-0000-0000-000000000000") ?? step.point
       if UIAnchors.describe(anchor) == nil { problems.append("\(n) points at \(step.point), which isn't in UIAnchors.catalogue") }
+      if writtenByDewAgent, let why = Self.personsOwn(anchor) { problems.append("\(n) points at \(step.point): \(why)") }
       if let open = step.open, !commands.contains(open) { problems.append("\(n) opens \(open), which isn't a command") }
+      if writtenByDewAgent, let open = step.open, !Self.showingCommands.contains(open) || DewAgentPolicy.isPersonOnly(CommandID(open)) {
+        problems.append("\(n) opens \(open): a guide's open only brings something on screen (\(Self.showingCommands.sorted().joined(separator: ", ")))")
+      }
       for command in Self.keysCommands(step.note) where !commands.contains(command) {
         problems.append("\(n)'s note names the keys of \(command), which isn't a command")
       }
@@ -101,9 +217,28 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
       case .failure(let why): problems.append("\(n): \(why)")
       case .success(let condition):
         for problem in condition.problems(commands: commands, settings: settings) { problems.append("\(n): \(problem)") }
+        if writtenByDewAgent {
+          if case .settingChanged(let key) = condition, let why = Self.personsOwn("settings.\(key)") { problems.append("\(n) waits for \(key): \(why)") }
+          if case .shown(let shown) = condition, let why = Self.personsOwn(Self.anchor(shown, front: "00000000-0000-0000-0000-000000000000") ?? shown) {
+            problems.append("\(n) waits for \(shown): \(why)")
+          }
+        }
       }
     }
     return problems
+  }
+
+  /// Why a guide Dew Agent wrote may not point at `anchor`, nil when it may: a setting only the person changes (Help can't
+  /// put it on a card: agents' access, AI, cookies…), or a control that closes pages. Dew Agent's words beside them, which a
+  /// page could have steered ("turn this on to go on"), would sit in Dew's own overlay.
+  @MainActor
+  public static func personsOwn(_ anchor: String) -> String? {
+    if anchor.hasPrefix("settings.") {
+      let key = String(anchor.dropFirst("settings.".count))
+      return DewSettings.helpAccess(key) == .card ? nil : "that setting is the person's to change, not a guide's to point at"
+    }
+    if anchor == "sidebar.cleanUp" || anchor.hasPrefix("tabRow.done.") { return "it closes pages: a guide doesn't point at that" }
+    return nil
   }
 
   static func keysCommands(_ note: String) -> [String] {
@@ -120,8 +255,9 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
 public enum GuideCondition: Equatable, Sendable {
   /// Lazy Search (the command bar) is open.
   case commandBarOpen
-  /// Lazy Search was open during the step and has closed, with another page in front or another address (not just a
-  /// `#` part): a page was opened from it, not by the page itself.
+  /// A row was run from Lazy Search during the step, which has closed, with another page in front or another address
+  /// (not just a `#` part): a page was opened from it, not by the page itself (even one that went elsewhere while Lazy
+  /// Search was open and then Esc closed it).
   case pageOpened
   /// The side page is open, and when `filled`, it shows a page.
   case sidePageOpen(filled: Bool)
@@ -208,6 +344,8 @@ public struct GuideState: Equatable, Sendable {
   public var shortcutsRevision = 0
   /// Lazy Search was open at some point since the step started (the player keeps it).
   public var commandBarSeenOpen = false
+  /// Rows run from the guide's window's Lazy Search so far (`CommandEnvironment.lazySearchChoices`).
+  public var commandBarChoices = 0
 
   public init() {}
 
@@ -216,7 +354,7 @@ public struct GuideState: Equatable, Sendable {
     switch condition {
     case .commandBarOpen: return commandBarOpen
     case .pageOpened:
-      guard commandBarSeenOpen, !commandBarOpen, frontPage != nil else { return false }
+      guard commandBarChoices > start.commandBarChoices, !commandBarOpen, frontPage != nil else { return false }
       func page(_ address: String?) -> String? { address.map { $0.components(separatedBy: "#")[0] } }
       return frontPage != start.frontPage || page(frontPageAddress) != page(start.frontPageAddress)
     case .sidePageOpen(let filled): return sidePageOpen && (!filled || sidePageFilled)

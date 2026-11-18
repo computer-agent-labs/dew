@@ -174,7 +174,12 @@ final class DragController {
     let outside = point.x < 0 || point.y < 0 || point.x > size.width || point.y > size.height
     lastDragPoint = (point, outside)
     track(at: point, outside: outside)
+    onDragEventTracked?(point)
   }
+
+  /// E2E: told as each drag event has been tracked, with its point (window, top-left), so a test reads what that event
+  /// found before anything tracks again (`UISidebarDropFramesTests`).
+  var onDragEventTracked: (@MainActor (CGPoint) -> Void)?
 
   /// The pointer at `point` (window, top-left), from a move or with the list scrolled under it (`edgeScrollTick`).
   private func track(at point: CGPoint, outside: Bool) {
@@ -190,7 +195,14 @@ final class DragController {
       trackTabDrag(session, at: point, outside: outside, otherTargets: !session.movesGroup)
     } else if let session = app.sidebar.workspaceDrag {
       if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
-      if let (id, frame) = app.sidebar.dropFrames.workspace(at: point), let ws = app.library.workspace(withID: id) {
+      // Outside a drag the frames aren't followed: a tile that appeared after a scroll has a fresh frame among stale
+      // ones, and they can overlap. The tile picked up wins where it's under the pointer, so the drag's first event
+      // (tracked before the frames are written again) never moves it under another tile's stale frame
+      // (`realignScrolling`).
+      let frames = app.sidebar.dropFrames, own = session.draggingWorkspace.id
+      let ownHit = frames.visibleWorkspaceFrame(own).flatMap { $0.contains(point) ? frames.workspaces[own] : nil }
+      if let (id, frame) = ownHit.map({ (id: own, frame: $0) }) ?? frames.workspace(at: point),
+         let ws = app.library.workspace(withID: id) {
         // In the row the tiles are side by side: before / after is left / right of the middle.
         let fraction = row != nil ? (point.x - frame.minX) / max(1, frame.width) : (point.y - frame.minY) / max(1, frame.height)
         if session.updateVertical(over: ws, fractionY: fraction) { performHaptic() }
@@ -471,12 +483,26 @@ final class DragController {
   private var edgeScrollLink: CADisplayLink?
   private var edgeScrollTicker: EdgeScrollTicker?
   private var lastEdgeScrollTick: CFTimeInterval = 0
+  /// What the last tracking saw of the list's edge (`edgeScrollTick`): the pointer, and the list's parts there (nil
+  /// off the list's rows).
+  private var lastEdgeTrack: (point: CGPoint, parts: [DragEdgeScroll.Part]?)?
+
+  /// The list scrolled (a wheel or trackpad scroll under a still pointer, as well as the edge scroll's own): the next
+  /// edge-scroll frame tracks the pointer again, as the parts it compares don't carry the scroll offset.
+  func listScrolledUnderDrag() {
+    lastEdgeTrack = nil
+  }
 
   /// The page at `point` over the list (`overList`, when the list takes it) or elsewhere: the list scrolls while it's
   /// held in a zone on its edge, and stops when it leaves the zone.
   private func updateEdgeScroll(at point: CGPoint, overList: Bool) {
     let parts = overList && tabList?.isInRowsColumn(point) == true ? tabList?.dragScrollParts() : nil
-    edgeScrollVelocity = edgeScroll.update(pointerY: point.y, parts: parts, now: CACurrentMediaTime())
+    lastEdgeTrack = (point, parts)
+    updateEdgeScroll(pointerY: point.y, parts: parts)
+  }
+
+  private func updateEdgeScroll(pointerY y: CGFloat, parts: [DragEdgeScroll.Part]?) {
+    edgeScrollVelocity = edgeScroll.update(pointerY: y, parts: parts, now: CACurrentMediaTime())
     // Ticking while the pointer is in a zone: its wait runs out under a still pointer too.
     if !edgeScroll.isInZone {
       stopEdgeScroll()
@@ -497,7 +523,10 @@ final class DragController {
   }
 
   /// One frame with the page in a zone: the list scrolls under it once the zone's wait is over, and the pointer is
-  /// tracked again, so the slot follows the rows going by and a still pointer's wait runs out.
+  /// tracked again when the list scrolled or its parts moved under it (or the pointer moved), so the slot follows the
+  /// rows going by. Otherwise only the zone's wait goes on, on the same clock, so a still pointer's wait runs out when it
+  /// did. Rows remade in place under a still pointer are tracked at the next move or the release, as outside a zone
+  /// (the release tracks again, `handleMouseUp`; a pointer move is tracked by its own event).
   private func edgeScrollTick() {
     let now = CACurrentMediaTime()
     let dt = min(1.0 / 30, max(0, now - lastEdgeScrollTick))
@@ -506,11 +535,22 @@ final class DragController {
       stopEdgeScroll()
       return
     }
+    var scrolled = false
     if let scroll = edgeScrollVelocity, tabList.scrollDragPart(scroll.part, by: scroll.velocity * dt) {
       edgeScrolledDistance += abs(scroll.velocity * dt)
+      scrolled = true
+    }
+    if !SidebarDragFixes.edgeScrollTracksEveryFrame, !scrolled, let seen = lastEdgeTrack, seen.point == last.point,
+       let parts = seen.parts, tabList.isInRowsColumn(last.point), tabList.dragScrollParts() == parts {
+      edgeScrollUntrackedTicks += 1
+      updateEdgeScroll(pointerY: last.point.y, parts: parts)
+      return
     }
     track(at: last.point, outside: last.outside)
   }
+
+  /// Edge-scroll frames with nothing moved, so not tracked again (perf, E2E).
+  private(set) var edgeScrollUntrackedTicks = 0
 
   /// Points the list has scrolled under dragged pages so far (E2E).
   private(set) var edgeScrolledDistance: CGFloat = 0
@@ -628,8 +668,12 @@ final class DragController {
 
   // MARK: Drop
 
+  /// When the last drag was released (E2E: the drop's rows come in the release's turn, `TabListController.dragEnded`).
+  private(set) var releaseTime: CFTimeInterval = 0
+
   func handleMouseUp(_ event: NSEvent) {
     FolderDropIn.mark("mouse up")
+    releaseTime = CACurrentMediaTime()
     if event.window != nil { handleDragged(event) }
     let state = signposter.beginInterval("dropCommit")
     defer { signposter.endInterval("dropCommit", state) }
@@ -679,7 +723,7 @@ final class DragController {
     } else if let session = app.sidebar.workspaceDrag {
       if let point = topLeftPoint(event), let (id, _) = app.sidebar.dropFrames.workspace(at: point) {
         if app.workspaceRow.isOn {
-          // The row: only on a regular tile (Shared with me, the "+", the hairline and the row's padding leave the order
+          // The row: only on a regular tile (Shared with me and the "+" in the bottom bar, and the row's padding leave the order
           // as it was). The dragged tile's own placeholder counts: the row draws it at its projected place,
           // so it is what's under the pointer once the tile has moved, and the session's place is what the drop commits
           // (its own place until it has moved: no change).
@@ -768,6 +812,8 @@ final class DragController {
     if app.sidebar.appletDrag != nil { app.sidebar.appletDrag = nil }
     if app.layout.isDraggingSidebarItem { app.layout.isDraggingSidebarItem = false }
     app.refreshDisplayedTabs()
+    // The list's rows for the drop (or the cancel) don't wait for a frame: they come before the run loop goes on.
+    tabList?.dragEnded()
   }
 
   // MARK: Preview panel
@@ -883,7 +929,8 @@ final class DragController {
   }
 }
 
-/// The display link's target for the list scrolling under a dragged page (`DragController.updateEdgeScroll`).
+/// The display link's target for the list scrolling under a dragged page (`DragController.updateEdgeScroll`), and for a
+/// gulp following its folder's icon (`DragPreviewPanel.followIcon`).
 @MainActor
 private final class EdgeScrollTicker: NSObject {
   private let onTick: @MainActor () -> Void
@@ -893,12 +940,45 @@ private final class EdgeScrollTicker: NSObject {
 
 /// Borderless, non-activating floating panel that follows the cursor.
 final class DragPreviewPanel: NSPanel {
+  /// The preview sits in two plain views a gulp animates (`gulp`): `mover` carries its way into the icon and its fade,
+  /// `scaler` its shrink. Out of a gulp both fill the panel.
+  private let mover = NSView()
+  private let scaler = NSView()
   private let hosting = NSHostingView(rootView: AnyView(EmptyView()))
-  /// The preview's size while it's swallowed by a closed folder (`gulp`).
+  /// The preview's size while it's swallowed by a closed folder, in the SwiftUI arm (`stepGulp`).
   private let scale = GulpScale()
   /// Bumped by each `show` and `gulp`: a gulp's end hides only the preview it was for.
   private var generation = 0
   private var gulpTask: Task<Void, Never>?
+  /// The gulp Core Animation runs, while it's on (`startGulp`).
+  private var running: RunningGulp?
+
+  private struct RunningGulp {
+    let generation: Int
+    /// The cursor point at the drop and the preview's rect then, on screen.
+    let cursor: CGPoint
+    let content: CGRect
+    /// The icon's place the move first headed for, its latest, and the one before (E2E: a frame may not show the
+    /// latest move yet).
+    let firstEnd: CGPoint
+    var end: CGPoint
+    var previousEnd: CGPoint
+    let target: @MainActor @Sendable () -> CGPoint?
+    let landed: @MainActor @Sendable () -> Void
+    var hasLanded = false
+    /// When it began (`CACurrentMediaTime`) and how long it runs.
+    let begin: CFTimeInterval
+    let duration: TimeInterval
+    let link: CADisplayLink
+    let timers: [Timer]
+  }
+
+  /// The keys of the gulp's animations: on `mover`, its move, the icon's moves since (additive) and its fade; on
+  /// `scaler`, its shrink.
+  private static let moverKeys = ["gulp.move", "gulp.retarget", "gulp.fade"]
+  private static let scalerKey = "gulp.shrink"
+  /// Room the panel leaves around where the gulp ends, so the icon can move a little without the panel growing again.
+  private static let slack = CGSize(width: 24, height: 96)
 
   init() {
     super.init(contentRect: NSRect(origin: .zero, size: NSSize(width: 190, height: 175)),
@@ -914,7 +994,20 @@ final class DragPreviewPanel: NSPanel {
     // No window fade: a reused panel's orderOut otherwise ran a ~0.5 s synchronous fade at every drop.
     animationBehavior = .none
     hosting.sizingOptions = []
-    contentView = hosting
+    let root = NSView(frame: NSRect(origin: .zero, size: frame.size))
+    root.wantsLayer = true
+    mover.frame = root.bounds
+    mover.autoresizingMask = [.width, .height]
+    mover.wantsLayer = true
+    // Placed by `show`; a gulp that grows the panel keeps it where it is on screen (`stage`).
+    scaler.frame = mover.bounds
+    scaler.wantsLayer = true
+    hosting.frame = scaler.bounds
+    hosting.autoresizingMask = [.width, .height]
+    scaler.addSubview(hosting)
+    mover.addSubview(scaler)
+    root.addSubview(mover)
+    contentView = root
   }
 
   /// Distance from the panel's top edge down to the cursor (see `follow`).
@@ -924,10 +1017,13 @@ final class DragPreviewPanel: NSPanel {
     generation += 1
     gulpTask?.cancel()
     gulpTask = nil
+    // A new drag while a gulp runs: that page goes in now, as the step loop's did when cancelled (a turn later).
+    stopGulp(landing: .nextTurn)
     scale.value = 1
     alphaValue = 1
     self.cursorOffsetFromTop = cursorOffsetFromTop
     if frame.size != size { setContentSize(size) }
+    scaler.frame = mover.bounds
     let anchor = UnitPoint(x: 0.5, y: size.height > 0 ? cursorOffsetFromTop / size.height : 0.5)
     hosting.rootView = AnyView(GulpScaled(scale: scale, anchor: anchor) {
       content.frame(width: size.width, height: size.height, alignment: .top)
@@ -935,9 +1031,178 @@ final class DragPreviewPanel: NSPanel {
   }
 
   /// Swallowed by a closed folder (the drop-in, `FolderDropIn`): the preview shrinks into the folder's icon (`target`,
-  /// on screen, read at each frame), faster as it goes; whole until the last stretch, where it fades. Then hidden.
+  /// on screen, read again at each frame: it can move), faster as it goes; whole until the last stretch, where it fades
+  /// (`FolderGulpPath`). Then hidden. `landed` runs `landsAt` of the way through, or at once when a new drag or gulp
+  /// cuts it short.
+  ///
+  /// Core Animation runs it (the panel grown to hold the whole way, the preview's views animated), so no step of it
+  /// waits for the main thread and the preview isn't redrawn each frame; the main thread only checks, once a frame,
+  /// whether the icon moved. `DEW_GULP_SWIFTUI=1` (`SidebarDragFixes.gulpSwiftUI`) moves the panel and rescales the
+  /// preview from the main thread at each step, as before.
   func gulp(into target: @escaping @MainActor @Sendable () -> CGPoint?, duration: TimeInterval, landsAt: Double,
             landed: @escaping @MainActor @Sendable () -> Void) {
+    FolderGulpCounters.gulps += 1
+    if SidebarDragFixes.gulpSwiftUI { return stepGulp(into: target, duration: duration, landsAt: landsAt, landed: landed) }
+    generation += 1
+    let current = generation
+    let cursor = CGPoint(x: frame.midX, y: frame.maxY - cursorOffsetFromTop)
+    gulpTask?.cancel()
+    stopGulp(landing: .nextTurn)
+    // On the next turn, as the step loop's first step: the drop's own work (the list rebuilt) is committed first, and the
+    // gulp starts after it rather than jumping ahead.
+    gulpTask = Task { @MainActor [weak self] in
+      guard let panel = self, panel.generation == current, !Task.isCancelled else { return landed() }
+      panel.gulpTask = nil
+      panel.startGulp(current, cursor: cursor, target: target, duration: duration, landsAt: landsAt, landed: landed)
+    }
+  }
+
+  private func startGulp(_ current: Int, cursor: CGPoint, target: @escaping @MainActor @Sendable () -> CGPoint?,
+                         duration: TimeInterval, landsAt: Double, landed: @escaping @MainActor @Sendable () -> Void) {
+    let content = CGRect(origin: CGPoint(x: frame.minX + scaler.frame.minX, y: frame.minY + scaler.frame.minY), size: scaler.frame.size)
+    let end = target() ?? cursor
+    stage(FolderGulpPath.coverage(of: content, cursor: cursor, end: end).insetBy(dx: -Self.slack.width, dy: -Self.slack.height))
+    guard let moverLayer = mover.layer, let scalerLayer = scaler.layer, let root = contentView else {
+      orderOut(nil)
+      clear()
+      return landed()
+    }
+    let begin = CACurrentMediaTime()
+    // The move: the cursor point straight to the icon.
+    moverLayer.add(transformAnimation(CATransform3DMakeTranslation(end.x - cursor.x, end.y - cursor.y, 0), begin: begin,
+                                      duration: duration, on: moverLayer), forKey: "gulp.move")
+    // The shrink, about the cursor point (in the mover's space, which is the panel's).
+    let pivot = CGPoint(x: cursor.x - frame.minX, y: cursor.y - frame.minY)
+    // The layer's anchor, from the view's frame (just placed by `stage`).
+    let anchor = CGPoint(x: scaler.frame.minX + scalerLayer.anchorPoint.x * scaler.frame.width,
+                         y: scaler.frame.minY + scalerLayer.anchorPoint.y * scaler.frame.height)
+    let shift = FolderGulpPath.pivotTranslation(scale: FolderGulpPath.endScale, pivot: pivot, position: anchor)
+    var shrink = CATransform3DMakeScale(FolderGulpPath.endScale, FolderGulpPath.endScale, 1)
+    shrink.m41 = shift.dx
+    shrink.m42 = shift.dy
+    scalerLayer.add(transformAnimation(shrink, begin: begin, duration: duration, on: scalerLayer), forKey: Self.scalerKey)
+    // The fade, of the preview as a whole (as the window's alpha did).
+    let fade = CAKeyframeAnimation(keyPath: "opacity")
+    fade.values = [1, 1, 0]
+    fade.keyTimes = [0, NSNumber(value: FolderGulpPath.fadeFrom), 1]
+    fade.calculationMode = .linear
+    fade.beginTime = moverLayer.convertTime(begin, from: nil)
+    fade.duration = duration
+    fade.fillMode = .both
+    fade.isRemovedOnCompletion = false
+    moverLayer.allowsGroupOpacity = true
+    moverLayer.add(fade, forKey: "gulp.fade")
+
+    let ticker = EdgeScrollTicker { [weak self] in self?.followIcon(current) }
+    let link = root.displayLink(target: ticker, selector: #selector(EdgeScrollTicker.tick(_:)))
+    link.add(to: .main, forMode: .common)
+    func timer(_ after: TimeInterval, _ body: @escaping @MainActor @Sendable (DragPreviewPanel) -> Void) -> Timer {
+      let timer = Timer(timeInterval: after, repeats: false) { [weak self] _ in
+        MainActor.assumeIsolated { if let self { body(self) } }
+      }
+      timer.tolerance = 0
+      RunLoop.main.add(timer, forMode: .common)
+      return timer
+    }
+    let timers = [timer(duration * landsAt) { $0.land(current) }, timer(duration) { $0.endGulp(current) }]
+    running = RunningGulp(generation: current, cursor: cursor, content: content, firstEnd: end, end: end, previousEnd: end, target: target,
+                          landed: landed, begin: begin, duration: duration, link: link, timers: timers)
+    FolderGulpCounters.began = begin
+    FolderDropIn.mark("gulp began")
+    ShellPerfCounters.motion(duration)
+  }
+
+  /// A transform from none to `to` over the gulp, on its curve (exactly `FolderGulpPath.eased`), held at its end until
+  /// the gulp takes it off.
+  private func transformAnimation(_ to: CATransform3D, additive: Bool = false, begin: CFTimeInterval, duration: TimeInterval,
+                                  on layer: CALayer) -> CABasicAnimation {
+    let (x1, y1, x2, y2) = FolderGulpPath.caTimingControlPoints
+    let animation = CABasicAnimation(keyPath: "transform")
+    animation.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
+    animation.toValue = NSValue(caTransform3D: to)
+    animation.isAdditive = additive
+    animation.beginTime = layer.convertTime(begin, from: nil)
+    animation.duration = duration
+    animation.timingFunction = CAMediaTimingFunction(controlPoints: x1, y1, x2, y2)
+    animation.fillMode = .both
+    animation.isRemovedOnCompletion = false
+    return animation
+  }
+
+  /// Once a frame: the icon moved (the row moves up as the drag's section labels go), so the move heads for its new
+  /// place: an additive move by how far it went, on the same clock and curve, puts the cursor point where the step loop
+  /// did (`FolderGulpPath.pivot` to the latest place).
+  private func followIcon(_ current: Int) {
+    guard var gulp = running, gulp.generation == current else { return }
+    FolderGulpCounters.ticks += 1
+    guard let point = gulp.target(), point != gulp.end, let moverLayer = mover.layer else { return }
+    gulp.previousEnd = gulp.end
+    gulp.end = point
+    running = gulp
+    FolderGulpCounters.retargets += 1
+    stage(FolderGulpPath.endRect(of: gulp.content, cursor: gulp.cursor, end: point).insetBy(dx: -2, dy: -2), slack: Self.slack)
+    let moved = CATransform3DMakeTranslation(point.x - gulp.firstEnd.x, point.y - gulp.firstEnd.y, 0)
+    moverLayer.add(transformAnimation(moved, additive: true, begin: gulp.begin, duration: gulp.duration, on: moverLayer),
+                   forKey: "gulp.retarget")
+  }
+
+  /// Grows the panel to hold `rect` (on screen; with `slack` around it when it has to grow), the preview staying where
+  /// it is on screen. One update: the window's new frame and the preview's new place show together.
+  private func stage(_ rect: CGRect, slack: CGSize = .zero) {
+    guard !frame.contains(rect) else { return }
+    let wanted = frame.union(rect.insetBy(dx: -slack.width, dy: -slack.height)).integral
+    let place = CGPoint(x: frame.minX + scaler.frame.minX, y: frame.minY + scaler.frame.minY)
+    FolderGulpCounters.resizes += 1
+    disableScreenUpdatesUntilFlush()
+    setFrame(wanted, display: false)
+    scaler.setFrameOrigin(NSPoint(x: place.x - wanted.minX, y: place.y - wanted.minY))
+  }
+
+  /// `landsAt` of the way through: the page is in.
+  private func land(_ current: Int) {
+    guard var gulp = running, gulp.generation == current, !gulp.hasLanded else { return }
+    gulp.hasLanded = true
+    running = gulp
+    FolderGulpCounters.landed = CACurrentMediaTime()
+    gulp.landed()
+  }
+
+  /// The end: the preview is in the icon and gone.
+  private func endGulp(_ current: Int) {
+    guard running?.generation == current else { return }
+    land(current)
+    orderOut(nil)
+    clear()
+    stopGulp(landing: .now)
+    FolderGulpCounters.ended = CACurrentMediaTime()
+    FolderDropIn.mark("gulp ended")
+  }
+
+  private enum Landing { case now, nextTurn }
+
+  /// Takes the running gulp's animations, timers and display link off; a page not in yet goes in (`landing`).
+  private func stopGulp(landing: Landing) {
+    guard let gulp = running else { return }
+    running = nil
+    gulp.link.invalidate()
+    gulp.timers.forEach { $0.invalidate() }
+    for key in Self.moverKeys { mover.layer?.removeAnimation(forKey: key) }
+    scaler.layer?.removeAnimation(forKey: Self.scalerKey)
+    guard !gulp.hasLanded else { return }
+    FolderGulpCounters.cancels += 1
+    FolderGulpCounters.landed = CACurrentMediaTime()
+    let landed = gulp.landed
+    switch landing {
+    case .now: landed()
+    case .nextTurn: Task { @MainActor in landed() }
+    }
+  }
+
+  /// The stepped arm (`DEW_GULP_SWIFTUI=1`), as before: a main-thread loop moves the panel, rescales the preview and
+  /// sets the window's alpha at each step (about every 8 ms), on its own clock: the drop's own work (the list rebuilt)
+  /// can hold the main thread for a few frames, and the gulp waits instead of jumping ahead.
+  private func stepGulp(into target: @escaping @MainActor @Sendable () -> CGPoint?, duration: TimeInterval, landsAt: Double,
+                        landed: @escaping @MainActor @Sendable () -> Void) {
     generation += 1
     let current = generation
     let origin = frame.origin
@@ -945,26 +1210,39 @@ final class DragPreviewPanel: NSPanel {
     gulpTask?.cancel()
     gulpTask = Task { @MainActor [weak self] in
       var end = target() ?? cursor
-      // Its own clock, a frame at most per step: the drop's own work (the list rebuilt) can hold the main thread for a few
-      // frames, and the gulp waits instead of jumping ahead.
+      // Its own clock, a frame at most per step.
       var elapsed = 0.0
       var last: Double?
       var hasLanded = false
-      defer { if !hasLanded { landed() } }
+      defer {
+        if !hasLanded {
+          FolderGulpCounters.cancels += 1
+          FolderGulpCounters.landed = CACurrentMediaTime()
+          landed()
+        }
+      }
       while !Task.isCancelled {
         guard let panel = self, panel.generation == current else { return }
         let now = CACurrentMediaTime()
+        if last == nil {
+          FolderGulpCounters.began = now
+          FolderDropIn.mark("gulp began")
+        }
         elapsed += min(now - (last ?? now), 1.0 / 60)
         last = now
+        FolderGulpCounters.steps += 1
         let t = min(1, elapsed / duration)
-        if let point = target() { end = point }
-        // Drawn in: slow at first, quickening into the icon.
-        let e = t * t
-        panel.setFrameOrigin(NSPoint(x: origin.x + (end.x - cursor.x) * e, y: origin.y + (end.y - cursor.y) * e))
-        panel.scale.value = 1 - 0.88 * e
-        panel.alphaValue = t < 0.6 ? 1 : max(0, 1 - (t - 0.6) / 0.4)
+        if let point = target() {
+          if point != end { FolderGulpCounters.retargets += 1 }
+          end = point
+        }
+        let pivot = FolderGulpPath.pivot(from: cursor, to: end, at: t)
+        panel.setFrameOrigin(NSPoint(x: origin.x + pivot.x - cursor.x, y: origin.y + pivot.y - cursor.y))
+        panel.scale.value = FolderGulpPath.scale(at: t)
+        panel.alphaValue = FolderGulpPath.opacity(at: t)
         if t >= landsAt && !hasLanded {
           hasLanded = true
+          FolderGulpCounters.landed = CACurrentMediaTime()
           landed()
         }
         if t >= 1 {
@@ -972,11 +1250,51 @@ final class DragPreviewPanel: NSPanel {
           panel.clear()
           panel.alphaValue = 1
           panel.scale.value = 1
+          FolderGulpCounters.ended = CACurrentMediaTime()
+          FolderDropIn.mark("gulp ended")
           return
         }
         try? await Task.sleep(for: .milliseconds(8))
       }
     }
+  }
+
+  /// E2E: where the running gulp shows the preview now (its cursor point on screen, carried through the shrink's and
+  /// the move's presentation layers, its scale and opacity), how far through it is, where its cursor point started and
+  /// the icon's latest place and the one before; nil when none runs. In the stepped arm, from the panel and its
+  /// preview (no time, start or icon there: `t` is nan).
+  struct E2EGulpSample {
+    var pivot: CGPoint
+    var scale: CGFloat
+    var opacity: Double
+    var t: Double
+    var cursor: CGPoint
+    var end: CGPoint
+    var previousEnd: CGPoint
+  }
+
+  func e2eGulpSample() -> E2EGulpSample? {
+    if let gulp = running {
+      guard let rootLayer = contentView?.layer?.presentation(), let move = mover.layer?.presentation(),
+            let shrink = scaler.layer?.presentation() else { return nil }
+      // The panel just grew and Core Animation hasn't shown it yet: the window's frame and what's shown don't match.
+      guard shrink.position == scaler.layer?.position, rootLayer.bounds == contentView?.layer?.bounds else { return nil }
+      // The cursor point in the preview's own space (unflipped, as at the drop), then out through both layers.
+      let local = CGPoint(x: gulp.cursor.x - gulp.content.minX, y: gulp.cursor.y - gulp.content.minY)
+      let inRoot = rootLayer.convert(move.convert(local, from: shrink), from: move)
+      let t = min(1, max(0, (CACurrentMediaTime() - gulp.begin) / gulp.duration))
+      return E2EGulpSample(pivot: CGPoint(x: frame.minX + inRoot.x, y: frame.minY + inRoot.y), scale: shrink.transform.m11,
+                           opacity: Double(move.opacity), t: t, cursor: gulp.cursor, end: gulp.end, previousEnd: gulp.previousEnd)
+    }
+    guard gulpTask != nil, isVisible, SidebarDragFixes.gulpSwiftUI else { return nil }
+    return E2EGulpSample(pivot: CGPoint(x: frame.midX, y: frame.maxY - cursorOffsetFromTop), scale: scale.value,
+                         opacity: Double(alphaValue), t: .nan, cursor: .zero, end: .zero, previousEnd: .zero)
+  }
+
+  /// E2E: the preview has no gulp left on it (none of its animations, its views filling the panel).
+  var e2eGulpCleared: Bool {
+    running == nil && mover.layer?.animationKeys()?.isEmpty != false && scaler.layer?.animationKeys()?.isEmpty != false
+      && scaler.frame == mover.bounds && mover.frame == contentView?.bounds
   }
 
   /// Drops the preview (and the drag session it references) once hidden.
@@ -988,6 +1306,26 @@ final class DragPreviewPanel: NSPanel {
   /// above the cursor (a tab row's vertical midpoint on the cursor).
   func follow(_ screenPoint: CGPoint) {
     setFrameOrigin(NSPoint(x: screenPoint.x - frame.width / 2, y: screenPoint.y - frame.height + cursorOffsetFromTop))
+  }
+}
+
+/// What the drop-in's gulps did (perf harness and E2E; never a score): gulps started, the stepped arm's steps, the Core
+/// Animation arm's frame checks of the icon, moves of the icon followed, panel growths and gulps cut short; and when
+/// the last one began, landed and ended (`CACurrentMediaTime`).
+@MainActor enum FolderGulpCounters {
+  static var gulps = 0
+  static var steps = 0
+  static var ticks = 0
+  static var retargets = 0
+  static var resizes = 0
+  static var cancels = 0
+  static var began: CFTimeInterval = 0
+  static var landed: CFTimeInterval = 0
+  static var ended: CFTimeInterval = 0
+
+  static func reset() {
+    (gulps, steps, ticks, retargets, resizes, cancels) = (0, 0, 0, 0, 0, 0)
+    (began, landed, ended) = (0, 0, 0)
   }
 }
 
