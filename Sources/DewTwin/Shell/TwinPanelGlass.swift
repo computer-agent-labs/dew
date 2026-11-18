@@ -127,15 +127,16 @@ final class TwinPanelGlass: NSView {
   /// `GlassRim`'s two lines (`strokeBorder` 0.75 pt dark on the edge, 1 pt light 0.75 pt in) where today's SwiftUI rim
   /// lands on screen, edge by edge. At 2x its rasterizer doesn't cover the half device pixels the strokes reach into the
   /// same way on every side (Lazy Search's panel on a test Mac against today's on a test Mac, macOS 27, IC
-  /// off and on, light and dark): its dark line covers 1 pt at the top, 0.75 pt on the right and 0.5 pt (one device
-  /// pixel) on the left and at the bottom; its light line starts 1 pt in at the top and left, 0.75 pt on the right and at
-  /// the bottom, and ends 1.75 pt in everywhere. So the edge's inner device pixel shows the glass on the left (251 light,
-  /// 34 dark), is dark at the top and half-and-half on the right, as the twin's strokes drew everywhere before (236 / 40
-  /// on the left). Other scales keep the strokes' own geometry (nothing measured there): dark 0 to 0.75, light 0.75 to
+  /// off and on, light and dark): its dark line covers 0.75 pt at the top and on the right and 0.5 pt (one device pixel)
+  /// on the left and at the bottom; its light line starts 1 pt in at the top and left, 0.75 pt on the right and at the
+  /// bottom, and ends 1.75 pt in everywhere. So the edge's inner device pixel shows the glass on the left (251 light, 34
+  /// dark), half the dark line alone at the top (232 / 27) and half of each on the right, as the twin's strokes drew
+  /// everywhere before (236 / 40 on the left). Checked on a test Mac at 2x: left, right and bottom within 1 level
+  /// of today's in all four states. Other scales keep the strokes' own geometry (nothing measured there): dark 0 to 0.75, light 0.75 to
   /// 1.75 on every side.
   static func rimBands(scale: CGFloat) -> (darkInner: RimInsets, lightOuter: RimInsets, lightInner: RimInsets) {
     guard scale == 2 else { return (RimInsets(all: 0.75), RimInsets(all: 0.75), RimInsets(all: 1.75)) }
-    return (RimInsets(top: 1, left: 0.5, bottom: 0.5, right: 0.75),
+    return (RimInsets(top: 0.75, left: 0.5, bottom: 0.5, right: 0.75),
             RimInsets(top: 1, left: 1, bottom: 0.75, right: 0.75),
             RimInsets(all: 1.75))
   }
