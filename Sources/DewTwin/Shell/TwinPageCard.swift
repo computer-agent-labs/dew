@@ -68,8 +68,12 @@ final class TwinPageCard: NSView {
   private var errorPage: (tab: ObjectIdentifier, code: Int, view: TwinErrorPage)?
   /// A new page in incognito (PaneContent's `IncognitoNewPageView`).
   private var incognitoPage: TwinIncognitoNewPage?
-  /// Dew's own page (`DewPageView`: today only dew://unpacked-extensions), over New Page's backdrop.
-  private var dewPageView: TwinUnpackedExtensionsPage?
+  /// Dew's own page (`DewPageView`: dew://unpacked-extensions, dew://acknowledgements), over New Page's backdrop, and
+  /// which one it is.
+  private var dewPageView: (any TwinDewPageView)?
+  private var dewPageShown: DewPage?
+  /// The shown agent page's identity (`ShellExtras.agentPage`): another one is made in its place.
+  private var dewPageAgentID: String?
   /// ⌘F's bar over the page's top, under the band.
   private var findBar: TwinFindBar?
   /// "Still waiting for <host>…" over a page that hasn't committed for 20 s (not while it's stuck or crashed).
@@ -725,18 +729,28 @@ final class TwinPageCard: NSView {
     }
   }
 
-  /// PaneContent's `page` for one of Dew's own pages: `DewPageView` over New Page's backdrop, under the band
-  /// (`.padding(.top, topInset)`), cut back behind a Peek as the backdrop is.
+  /// PaneContent's `page` for one of Dew's own pages: `DewPageView` (the unpacked extensions, the acknowledgements) over
+  /// New Page's backdrop, under the band (`.padding(.top, topInset)`), cut back behind a Peek as the backdrop is.
   private func showDewPage(_ page: DewPage?) {
-    guard page == .unpackedExtensions, let extensions = self.page.extensions else {
+    let app = self.app
+    var made: (() -> any TwinDewPageView)?
+    if page == .unpackedExtensions, let extensions = self.page.extensions {
+      made = { TwinUnpackedExtensionsPage(app: app, system: extensions) }
+    } else if page == .acknowledgements {
+      made = { TwinAcknowledgementsPage(app: app) }
+    }
+    if dewPageShown != page || made == nil {
       dewPageView?.removeFromSuperview()
       dewPageView = nil
-      return
+      dewPageShown = nil
+      dewPageAgentID = nil
     }
+    guard let made else { return }
     let view = dewPageView ?? {
-      let view = TwinUnpackedExtensionsPage(app: app, system: extensions)
+      let view = made()
       addSubview(view, positioned: .below, relativeTo: cover)
       dewPageView = view
+      dewPageShown = page
       return view
     }()
     view.frame = CGRect(origin: .zero, size: bounds.size)

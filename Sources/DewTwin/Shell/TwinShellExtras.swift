@@ -21,7 +21,11 @@ protocol ShellExtras: AnyObject {
   func agentNotice(app: AppState, question: AgentPresence.Question, dense: Bool, look: TwinAgentLook) -> (any AgentQuestionNoticeView)?
   /// The hub's middle: a setup started there over a chat with words draws its own chat (that chat's id) for now.
   func hubLiveChat(_ app: AppState) -> UUID?
-  /// What else names an agent page beyond its address (the thread, or which agents page), compared by the card.
+  /// The Agents hub's page for `tab` (an agent thread's chat, Agents at work, `dew://agents`), or `liveChat`'s chat over
+  /// whatever the page is; nil for every other page.
+  func agentPage(app: AppState, tab: BrowserTab?, page: DewPage?, liveChat: UUID?) -> AgentPageMaker?
+  /// What else names an agent page beyond its `DewPage` (the thread, or which agents page), compared by the card: an
+  /// address edited in place keeps the same `DewPage`.
   func agentPageRoute(app: AppState, tab: BrowserTab) -> String?
   /// The Agents hub's chat `view` is in: its thread, and whether it's a setup's live chat.
   func agentChat(containing view: NSView) -> (thread: UUID, live: Bool)?
@@ -79,6 +83,13 @@ protocol PageReportOverlay: NSView {
   func follow(_ tab: BrowserTab?)
   /// Cut back behind a Peek by `inset`.
   func cutBack(_ inset: CGFloat, cornerRadius: CGFloat, animation: Animation?)
+}
+
+/// An agent page the card shows (`ShellExtras.agentPage`): `identity` names it, and a page with another one is made
+/// again (another thread, a setup's live chat come or gone, the wall or a redirect).
+struct AgentPageMaker {
+  let identity: String
+  let make: @MainActor () -> any TwinDewPageView
 }
 
 /// Dew Agent's question while its chat is closed (`ShellExtras.agentNotice`): "✋ Dew Agent needs you | <the question>",

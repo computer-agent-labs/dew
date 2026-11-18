@@ -108,6 +108,7 @@ enum TwinCounts {
     case is TwinExtensionAnchoredPopupLayer: "ExtPopup"
     case is TwinExtensionsManager: "ExtManager"
     case is TwinUnpackedExtensionsPage: "Unpacked"
+    case is TwinAcknowledgementsPage: "Acknowledgements"
     case is TwinPasswordsPage: "Passwords"
     case is TwinPreferences: "Settings"
     case is TwinSettingsPage: "SettingsPage"
