@@ -706,9 +706,22 @@ final class MainWindow: NSWindow {
   /// returns the event to deliver, nil = consumed.
   var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
 
-  // Pointer action: none — a right-click makes its window key first, for its menu
+  // Pointer action: none — a right-click makes its window key first, for its menu; its mouse moves skip another window's view
   override func sendEvent(_ event: NSEvent) {
     ExitKeyKeeper.noteInput(event, in: self)
+    // An AppKit popover's focused view (a text field's editor, SwiftUI's key view) is this window's first responder too,
+    // and with mouse moves on (`EdgeReveal.install`) this window sends its own moves there, in its coordinates. SwiftUI
+    // in the popover reads them as its own window's: in the sidebar's "+" menu, then such a popover, hover landed 43 pt
+    // above the pointer (the popover's window 43 pt above this one's bottom; 2026-11-17). DewPopover's panels
+    // don't lend their first responder; this keeps any view that does safe. For such a move, mouse moves are off while
+    // it's handled: this window's tracking areas still get it (its own hover, the "+"'s held hand), the first
+    // responder in the other window doesn't. Dropping the move instead took the hand away (real cursor, 2026-11-17).
+    if event.type == .mouseMoved, acceptsMouseMovedEvents, let responder = firstResponder,
+       let elsewhere = (responder as? NSView)?.window ?? responder as? NSWindow, elsewhere !== self {
+      acceptsMouseMovedEvents = false
+      defer { acceptsMouseMovedEvents = true }
+      return super.sendEvent(event)
+    }
     // More windows: a right-click here (a page's or a row's menu) while another browser window is key (or a mini-window,
     // and this one isn't the active one) makes this one key and active first (a right-click alone doesn't), so what the
     // menu does acts on this window.

@@ -160,6 +160,20 @@ final class UIAnchorCatalogueTests: XCTestCase {
     }
   }
 
+  /// "Your buttons": a built-in moved out of its own place, or folded into a "…", keeps its guide anchor there (the
+  /// button, or the "…" holding it), so a guide that points at Ask Dew finds it in the title pill too.
+  func testABuiltInsGuideAnchorFollowsItsButton() {
+    XCTAssertEqual(ButtonLayout.BuiltIn.dewAgent.anchorID, "topbar.dewAgent")
+    XCTAssertEqual(ButtonLayout.BuiltIn.splitScreen.anchorID, "topbar.splitScreen")
+    XCTAssertEqual(ButtonLayout.BuiltIn.lazySearch.anchorID, "topbar.lazySearch")
+    XCTAssertNil(ButtonLayout.BuiltIn.downloads.anchorID, "guides don't point at it")
+    for b in ButtonLayout.BuiltIn.allCases {
+      if let id = b.anchorID { XCTAssertNotNil(UIAnchors.describe(id), "\(b.rawValue): \(id) is described") }
+    }
+    XCTAssertEqual(ButtonLayout.anchorIDs([.builtIn(.downloads), .builtIn(.dewAgent), .command(.lockMainPage), .space(0), .builtIn(.splitScreen)]),
+                   ["topbar.dewAgent", "topbar.splitScreen"], "a \"…\" carries its folded built-ins' anchors")
+  }
+
   func testDescribe() {
     XCTAssertNotNil(UIAnchors.describe("topbar.splitScreen"))
     XCTAssertNotNil(UIAnchors.describe("tabRow.lock.6F9619FF-8B86-D011-B42D-00C04FC964FF"))
@@ -175,5 +189,82 @@ final class UIAnchorCatalogueTests: XCTestCase {
     XCTAssertNil(UIAnchors.describe("settings.glass-background"), "a setting without a control has no anchor")
     XCTAssertNotNil(UIAnchors.describe("settings.ai"))
     for feature in AIFeature.synced { XCTAssertNotNil(UIAnchors.describe("settings.\(feature.settingKey)"), feature.settingKey) }
+  }
+
+  /// What agents may point at (`dew point --ui`): never a control only the person answers, nor the switch that lets
+  /// agents in. Each person-only tag is in the sources, so a renamed one breaks here, not quietly.
+  func testAgentsNeverPointAtWhatOnlyThePersonAnswers() {
+    for entry in UIAnchors.catalogue {
+      for prefix in UIAnchors.personOnlyPrefixes {
+        XCTAssertFalse(entry.prefix.hasPrefix(prefix), "\(entry.id) is an anchor, but only the person answers \(prefix)…")
+      }
+    }
+    for prefix in UIAnchors.personOnlyPrefixes {
+      XCTAssertTrue(Self.tags.contains { $0.fixed.hasPrefix(prefix) || prefix.hasPrefix($0.fixed) && !$0.fixed.isEmpty },
+                    "nothing in Sources/ is tagged \(prefix)…: was it renamed?")
+    }
+    XCTAssertFalse(UIAnchors.isPointable("settings.command-line"), "Allow agents: guides may box it, agents may not")
+    XCTAssertNotNil(UIAnchors.describe("settings.command-line"))
+    XCTAssertFalse(UIAnchors.isPointable("promptModal.button.Allow"))
+    XCTAssertFalse(UIAnchors.isPointable("setup.card"), "test-only anchors aren't for agents either")
+    XCTAssertTrue(UIAnchors.isPointable("topbar.splitScreen"))
+    XCTAssertTrue(UIAnchors.isPointable("preferences.waypoints"))
+    XCTAssertTrue(UIAnchors.isPointable("tabRow.lock.6F9619FF-8B86-D011-B42D-00C04FC964FF"))
+    XCTAssertFalse(UIAnchors.closest("settings.command-lin").contains("settings.command-line"), "nor suggested")
+  }
+
+  /// Agents never point at what's the person's alone: a setting Help can't put on a card, what Dew Agent's guides keep off
+  /// (`Guide.personsOwn`), Clear and Done, and Settings' Account and Passwords rows. A new setting is the person's until
+  /// it's added to `helpCardKeys`, so it's unpointable by default.
+  @MainActor
+  func testPersonOnlyControlsAreNeverPointable() {
+    for entry in UIAnchors.settingAnchors {
+      let key = String(entry.id.dropFirst("settings.".count))
+      XCTAssertEqual(UIAnchors.isPointable(entry.id), DewSettings.helpAccess(key) == .card, "\(entry.id): pointable only if Help may change it")
+    }
+    for entry in UIAnchors.catalogue where Guide.personsOwn(entry.isPattern ? entry.prefix + "x" : entry.id) != nil {
+      XCTAssertFalse(UIAnchors.isPointable(entry.isPattern ? entry.prefix + "x" : entry.id), "\(entry.id): kept off guides, so off agents' points")
+    }
+    let page = "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+    for id in ["settings.ai", "settings.notifications", "settings.third-party-cookies", "settings.command-line", "sidebar.cleanUp",
+               "tabRow.done.\(page)", "preferences.category.Account", "preferences.category.Passwords & AutoFill"] {
+      XCTAssertNotNil(UIAnchors.describe(id), "\(id) is an anchor")
+      XCTAssertFalse(UIAnchors.isPointable(id), id)
+    }
+    XCTAssertTrue(UIAnchors.isPointable("preferences.category.Shortcuts"))
+    XCTAssertTrue(UIAnchors.isPointable("settings.theme"))
+    let listed = Set(UIAnchors.pointableCatalogue.map(\.id))
+    XCTAssertFalse(listed.contains("sidebar.cleanUp") || listed.contains("tabRow.done.<page>") || listed.contains("settings.ai"), "not listed either")
+    XCTAssertFalse(UIAnchors.closest("settings.a").contains("settings.ai"), "nor offered for a typo")
+  }
+
+  func testRenamedAnchorsAndTheClosestNames() {
+    for (old, new) in UIAnchors.renamed {
+      XCTAssertNil(UIAnchors.describe(old), "\(old) is still an anchor: it can't be renamed too")
+      XCTAssertNotNil(UIAnchors.describe(new.hasSuffix(".") ? new + "x" : new), "\(old) was renamed to \(new), which isn't an anchor")
+    }
+    let table = ["topbar.sideView": "topbar.splitScreen", "tabRow.pin.": "tabRow.lock."]
+    XCTAssertEqual(UIAnchors.current("topbar.sideView", renamed: table).id, "topbar.splitScreen")
+    XCTAssertEqual(UIAnchors.current("topbar.sideView", renamed: table).was, "topbar.sideView")
+    XCTAssertEqual(UIAnchors.current("tabRow.pin.ABC", renamed: table).id, "tabRow.lock.ABC", "a pattern keeps its varying part")
+    XCTAssertNil(UIAnchors.current("topbar.dewAgent", renamed: table).was)
+    XCTAssertEqual(UIAnchors.closest("topbar.splitscren").first, "topbar.splitScreen")
+    XCTAssertEqual(UIAnchors.closest("x").count, 3)
+  }
+
+  func testWhereAControlIsWhenItIsntOnScreen() {
+    XCTAssertEqual(UIAnchors.whereIs("settings.high-refresh-rate").place, "in Settings › Advanced")
+    XCTAssertEqual(UIAnchors.whereIs("settings.high-refresh-rate").shows, "dew settings open advanced")
+    XCTAssertEqual(UIAnchors.whereIs("preferences.waypoints").shows, "dew settings open pages")
+    XCTAssertEqual(UIAnchors.whereIs("settings.locked-pages-first").place, "in Settings › Pages & Links, with Classic sidebar on")
+    XCTAssertEqual(UIAnchors.whereIs("preferences.shortcuts.search").shows, "dew settings open shortcuts")
+    XCTAssertNil(UIAnchors.whereIs("settings.expert-mode").shows)
+    XCTAssertNil(UIAnchors.whereIs("commandBar.field").shows)
+    // Each `dew settings open` it names opens that section.
+    for entry in UIAnchors.catalogue {
+      guard let shows = UIAnchors.whereIs(entry.id.replacingOccurrences(of: "<", with: "").replacingOccurrences(of: ">", with: "")).shows,
+            let word = shows.split(separator: " ").dropFirst(3).first else { continue }
+      XCTAssertTrue(PreferencesCategory.allCases.contains { $0.name.lowercased().hasPrefix(String(word)) }, "\(entry.id): \(shows)")
+    }
   }
 }

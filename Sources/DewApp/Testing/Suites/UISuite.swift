@@ -992,6 +992,8 @@ final class UISuites: E2ESuiteProvider {
       addEmptyWorkspaceTests(s)
       // An empty workspace's New Page button turns into its New Page (UIEmptyWorkspaceNewPageTests.swift)
       addEmptyWorkspaceNewPageTests(s)
+      // Shelves: a click on empty space keeps a shelf's name (UIShelfNameTests.swift)
+      addShelfNameTests(s)
       // MARK: Quick, the one inbox Q goes to (UIQuickWorkspaceTests.swift)
       addQuickWorkspaceTests(s)
 
@@ -1223,6 +1225,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The sidebar's corner "+" and its create menu, with the workspace row (UISidebarCreateMenuTests.swift)
       addSidebarCreateMenuTests(s)
+      addPopoverHoverTests(s)
 
       // MARK: Dew's popovers over dense text, light and dark (UIPopoverGlassTests.swift)
       addPopoverGlassTests(s)

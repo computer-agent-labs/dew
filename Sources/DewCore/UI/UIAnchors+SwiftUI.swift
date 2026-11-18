@@ -56,6 +56,16 @@ extension View {
     }
   }
 
+  /// Several anchors on one view (`ids` may be empty): a built-in's button wherever "Your buttons" put it, and the "…"
+  /// holding the folded ones (`ButtonLayout.BuiltIn.anchorID`), so a guide finds them there too.
+  public func uiAnchors(_ ids: [String]) -> some View {
+    background {
+      if UIAnchors.enabled {
+        ForEach(ids, id: \.self) { UIAnchorProbe(id: $0).allowsHitTesting(false) }
+      }
+    }
+  }
+
   /// For E2E tests only (`--e2e`): records where this view is, under `id`, for tests to click it. A no-op in a normal
   /// launch, so tests can tag what they like at no cost; what guides point at uses `uiAnchor`.
   @ViewBuilder

@@ -521,6 +521,54 @@ final class DewAccountTests: XCTestCase {
     XCTAssertEqual(transport.requests("POST", "/v1/auth/logout").first?.value(forHTTPHeaderField: "Authorization"), "Bearer dew_t")
   }
 
+  /// Settings › Account › Delete account: `DELETE /v1/me` with the session, then signed out here with nothing kept (the
+  /// server already ended the session, so no log-out call).
+  func testDeleteAccountDeletesOnTheServerThenSignsOut() async throws {
+    serve()
+    transport.set("DELETE", "/v1/me", Response204.value)
+    let a = account(token: "dew_t")
+    await a.checkIn()
+    XCTAssertTrue(a.isSignedIn)
+    try await a.deleteAccount()
+    XCTAssertEqual(transport.requests("DELETE", "/v1/me").first?.value(forHTTPHeaderField: "Authorization"), "Bearer dew_t")
+    XCTAssertFalse(a.isSignedIn)
+    XCTAssertFalse(a.isDeletingAccount)
+    XCTAssertNil(a.profile)
+    XCTAssertNil(a.token)
+    XCTAssertNil(a.signedOutReason)
+    XCTAssertNil(defaults.data(forKey: DewAccount.profileDefaultsKey))
+    try? await Task.sleep(for: .milliseconds(50))
+    XCTAssertTrue(transport.requests("POST", "/v1/auth/logout").isEmpty)
+  }
+
+  /// A delete the server refuses changes nothing here: still signed in, the server's words thrown.
+  func testDeleteAccountThatFailsStaysSignedIn() async {
+    serve()
+    transport.set("DELETE", "/v1/me", .json(["error": ["code": "server", "message": "Down."]], status: 503))
+    let a = account(token: "dew_t")
+    await a.checkIn()
+    do {
+      try await a.deleteAccount()
+      XCTFail("expected the delete to fail")
+    } catch {
+      XCTAssertEqual(DewAccount.message(error), "Down.")
+    }
+    XCTAssertTrue(a.isSignedIn)
+    XCTAssertFalse(a.isDeletingAccount)
+    XCTAssertEqual(a.token, "dew_t")
+    XCTAssertNotNil(a.profile)
+  }
+
+  /// Signed out there's nothing to delete, and nothing is sent.
+  func testDeleteAccountSignedOutSendsNothing() async {
+    let a = account()
+    do {
+      try await a.deleteAccount()
+      XCTFail("expected notSignedIn")
+    } catch {}
+    XCTAssertTrue(transport.requests("DELETE", "/v1/me").isEmpty)
+  }
+
   func testAvatarHashIsTheDjb2Variant() {
     // djb2 variant with 127 and a 56-bit mask.
     var expected = UInt64(5381)

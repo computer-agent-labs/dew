@@ -87,6 +87,8 @@ public enum DewAgentGuide {
     /// `point`, and `ask-human --point`: showing the person where on the page.
     var point: Bool
     var askPoint: Bool
+    /// `point --ui`: one of Dew's own controls.
+    var pointUI: Bool
 
     init(_ commands: [DewCommandInfo]) {
       let names = Set(commands.map(\.name))
@@ -98,6 +100,7 @@ public enum DewAgentGuide {
       askPrompts = commands.first { $0.name == "dialog" }?.usage.contains("ask") ?? false
       point = names.contains("point")
       askPoint = commands.first { $0.name == "ask-human" }?.options.contains { $0.name == "point" } ?? false
+      pointUI = commands.first { $0.name == "point" }?.options.contains { $0.name == "ui" } ?? false
     }
   }
 
@@ -124,6 +127,7 @@ public enum DewAgentGuide {
     }
     if features.point {
       person += " `dew point <target> \"label\"` points something out to them on the page (a box, a note, an arrow: `dew point --help`)."
+      if features.pointUI { person += " `dew point --ui <control>` points at one of Dew's own controls (`dew point --ui` lists them)." }
     }
     if catalogue.exitStatuses["7"] != nil {
       person += " The first time you read or act on a site, or use its tools, Dew asks the person whether you may: exit 7 means they said no (don't retry; ask them in your chat), exit 8 that they haven't answered yet (ask them to answer Dew's question, then try again)."

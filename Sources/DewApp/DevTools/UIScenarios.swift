@@ -247,7 +247,7 @@ enum UIScenarios {
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
-      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit,
+      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit, shelfnameedit, newshelfedit,
       visitnamehere, visitnameleft, visitnameback,
       quickempty, quickemptyrebound, quickemptyunbound, quickemptylive, shelvesemptyunbound, bookmarksempty, bookmarksemptyunbound
 
@@ -900,7 +900,7 @@ enum UIScenarios {
           app.runtime.goBack(t)
           try? await Task.sleep(for: .milliseconds(900))
         }
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit, .shelfnameedit, .newshelfedit:
         // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page;
         // Open on a shelf of 64 pages asking first.
         guard let env = app.commandSystem?.env else { return }
@@ -914,7 +914,7 @@ enum UIScenarios {
         } else if self == .tagshelves {
           // Tags become shelves: a person's tags and an older import's "chrome" tag, moved.
           DemoContent.seedTagShelves(app: app)
-        } else if self != .shelvesempty {
+        } else if self != .shelvesempty && self != .newshelfedit {
           DemoContent.seedShelves(app: app)
         }
         switch self {
@@ -956,6 +956,16 @@ enum UIScenarios {
             ShelvesModalView.scenarioRows = .init(hovered: row.id, renaming: self == .shelfrenameedit ? row.id : nil,
                                                   draft: "Serious Eats – weeknight ideas")
           }
+          env.modals.present(.shelves)
+        case .shelfnameedit:
+          // Recipes' name being edited in its card's header (⋯ › Rename), a new name typed.
+          if let recipes = app.library.shelves.first(where: { $0.title == "Recipes" }) {
+            ShelvesModalView.scenarioRows = .init(draft: "Recipes to try", renamingShelf: recipes.id)
+          }
+          env.modals.present(.shelves)
+        case .newshelfedit:
+          // The New shelf card clicked and a name typed, with no shelves yet (so the card is in view).
+          ShelvesModalView.scenarioRows = .init(draft: "Reading", newShelf: true)
           env.modals.present(.shelves)
         case .shelfpickeralso:
           // A page on Recipes and Baking, the picker up, ⌥ held: "Also here" on the highlighted Unsorted, "Here" on both.
@@ -1770,7 +1780,7 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit, .shelfnameedit, .newshelfedit:
         if self == .shelfpickeralso { DemoContent.postOption(false, in: app) }
         ShelvesModalView.scenarioRows = .init()
         while app.modals.current != nil { app.modals.dismiss() }

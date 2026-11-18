@@ -308,6 +308,7 @@ struct TopBarLeftSegment: View {
               .accessibilityLabel("More buttons")
               .accessibilityIdentifier("topbar.overflow.sidebar")
               .e2eFrame("topbar.overflow.sidebar")
+              .uiAnchors(ButtonLayout.anchorIDs(fold.folded))
               .dewPopover(isPresented: $showingOverflow, arrowEdge: .bottom) {
                 ButtonOverflowList(app: app, items: fold.folded, place: .sidebar) { showingOverflow = false }
                   .inWindowAppearance()
@@ -479,6 +480,8 @@ struct TopBarRightButtons: View {
           .accessibilityLabel("More buttons")
           .accessibilityIdentifier("topbar.overflow.topBar")
           .e2eFrame("topbar.overflow.topBar")
+          // Folded into the "…", a built-in's guide anchor is on the "…".
+          .uiAnchors(ButtonLayout.anchorIDs(fold.folded))
           .dewPopover(isPresented: $showingOverflow, arrowEdge: .bottom) {
             ButtonOverflowList(app: app, items: fold.folded, place: .topBar) { showingOverflow = false }
               .inWindowAppearance()
@@ -1080,6 +1083,8 @@ struct TitleBarPill: View {
         .accessibilityLabel(b.title)
         .accessibilityIdentifier("topbar.button.\(b.rawValue)")
         .e2eFrame("topbar.button.\(b.rawValue)")
+        // A built-in moved into the pill keeps its guide anchor.
+        .uiAnchors(b.anchorID.map { [$0] } ?? [])
         .dewToolTip([BarButtons.toolTip(b, app: app)])
         .editableButton(.builtIn(b), in: .titleBar, app: app, id: "titleBar.\(b.rawValue)")
     case .command(let id):
@@ -1103,6 +1108,7 @@ struct TitleBarPill: View {
         .accessibilityLabel("More buttons")
         .accessibilityIdentifier("topbar.overflow.titleBar")
         .e2eFrame("topbar.overflow.titleBar")
+        .uiAnchors(ButtonLayout.anchorIDs(folded))
         .dewToolTip([DewToolTip("More buttons")])
         .dewPopover(isPresented: $showingOverflow, arrowEdge: .bottom) {
           ButtonOverflowList(app: app, items: folded, place: .titleBar) { showingOverflow = false }
