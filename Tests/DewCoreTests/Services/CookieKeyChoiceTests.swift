@@ -107,17 +107,18 @@ final class CookieKeyChoiceTests: XCTestCase {
   /// What the marker settles without a scan, and what it leaves to one.
   func testWhatTheMarkerSettles() throws {
     try cookies("Default/Network/Cookies", ["v10"])
-    // Recorded on: on, nothing new to record, the v10 database isn't read.
+    // Recorded on is still read: the marker covers the whole data root, and this engine root may be another one (an
+    // earlier launch without account data recorded v11 from <data>/Chromium; Accounts/Chromium holds only v10).
+    var decision = choice(marker: #"{"chromiumMajor": 158, "cookieKey": "v11"}"#)
+    XCTAssertEqual(decision.key, "v10")
+    XCTAssertEqual(decision.record, "v10")
+    // A key this build doesn't know: on, no scan, and the file's value stays.
     var scanned = false
-    var decision = CookieKeyChoice.decide(markerData: Data(#"{"chromiumMajor": 158, "cookieKey": "v11"}"#.utf8)) {
+    decision = CookieKeyChoice.decide(markerData: Data(#"{"chromiumMajor": 158, "cookieKey": "v12"}"#.utf8)) {
       scanned = true
       return .noV11(unreadable: [])
     }
-    XCTAssertEqual(decision.key, "v11")
-    XCTAssertNil(decision.record)
     XCTAssertFalse(scanned)
-    // A key this build doesn't know: on, and the file's value stays.
-    decision = choice(marker: #"{"chromiumMajor": 158, "cookieKey": "v12"}"#)
     XCTAssertEqual(decision.key, "v11")
     XCTAssertNil(decision.record)
     // Recorded off is checked again: still all v10, off; a v11 row since (a downgrade and back), on.
@@ -154,14 +155,31 @@ final class CookieKeyChoiceTests: XCTestCase {
     XCTAssertEqual(decision.record, "v11")
   }
 
-  /// An engine root that is there but can't be listed is unreadable, not empty.
-  func testARootThatCantBeListedIsNotEmpty() throws {
+  /// An engine root, or a profile folder, that is there but can't be listed is unreadable, not empty: a database in
+  /// it would be hidden.
+  func testWhatCantBeListedIsNotEmpty() throws {
     try cookies("A/Cookies", ["v11"])
     try FileManager.default.setAttributes([.posixPermissions: 0o300], ofItemAtPath: root.path)
-    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path) }
-    XCTAssertNil(CookieKeyChoice.cookieDatabases(in: root))
+    XCTAssertEqual(CookieKeyChoice.cookieDatabases(in: root).found, [])
+    XCTAssertFalse(CookieKeyChoice.cookieDatabases(in: root).unreadable.isEmpty)
     XCTAssertEqual(choice(marker: #"{"chromiumMajor": 158}"#).key, "v11")
-    XCTAssertEqual(CookieKeyChoice.cookieDatabases(in: root.appendingPathComponent("missing")), [])
+    let missing = CookieKeyChoice.cookieDatabases(in: root.appendingPathComponent("missing"))
+    XCTAssertTrue(missing.found.isEmpty && missing.unreadable.isEmpty)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+
+    try FileManager.default.removeItem(at: root.appendingPathComponent("A"))
+    try cookies("B/Cookies", ["v10"])
+    try cookies("A.Isolated-9/Network/Cookies", ["v11"])
+    let folder = root.appendingPathComponent("A.Isolated-9")
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: folder.path)  // no search
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+    XCTAssertEqual(CookieKeyChoice.cookieDatabases(in: root).found, ["B/Cookies"])
+    XCTAssertEqual(CookieKeyChoice.cookieDatabases(in: root).unreadable.count, 1)
+    var decision = choice(marker: #"{"chromiumMajor": 158}"#)
+    XCTAssertEqual(decision.key, "v11", "a 158 Dew ran it: the hidden folder might hold v11")
+    XCTAssertNil(decision.record)
+    decision = choice(marker: #"{"chromiumMajor": 156}"#)
+    XCTAssertEqual(decision.key, "v10", "no 158 Dew ran it: adds nothing")
   }
 
   /// Two launches of this build: what the first records (`markBeforeStart`) gives the second the same choice, so its
@@ -190,5 +208,13 @@ final class CookieKeyChoiceTests: XCTestCase {
     XCTAssertEqual(applied["mute-audio"], .some(nil))
     XCTAssertEqual(CookieKeyChoice.applying(off, to: [:])["disable-features"], .some("KeychainKeyProviderUserDataDirProtection"))
     XCTAssertEqual(CookieKeyChoice.applying(on, to: passed), passed)
+    // The choice wins over what the launch passed: on takes the feature out of a passed --disable-features (a
+    // workaround kept from before would delete the v11 cookies), off takes it out of --enable-features.
+    let workaround: [String: String?] = ["disable-features": "AsyncDns,KeychainKeyProviderUserDataDirProtection"]
+    XCTAssertEqual(CookieKeyChoice.applying(on, to: workaround)["disable-features"], .some("AsyncDns"))
+    XCTAssertNil(CookieKeyChoice.applying(on, to: ["disable-features": "KeychainKeyProviderUserDataDirProtection"])["disable-features"])
+    let enabled = CookieKeyChoice.applying(off, to: ["enable-features": "KeychainKeyProviderUserDataDirProtection,WebMCP"])
+    XCTAssertEqual(enabled["enable-features"], .some("WebMCP"))
+    XCTAssertEqual(enabled["disable-features"], .some("KeychainKeyProviderUserDataDirProtection"))
   }
 }
