@@ -94,8 +94,6 @@ enum UnseenRowFadeE2E {
     }
     await d.e2eSelectTab(id: tree["f0"])
     _ = try await ctx.readyBrowser(d, w, tree["f0"])
-    ctx.onCleanup { if let ws = app.library.workspaces.first(where: { $0.id.uuidString == tree.ws }) {
-      app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) } }
     func page(_ name: String) throws -> BrowserTab {
       try ctx.unwrap(app.library.allTabs.first { $0.id.uuidString == tree[name] }, "page \(name)")
     }
