@@ -29,6 +29,7 @@ final class LaunchStressSuites: E2ESuiteProvider {
             ctx.log("default malloc zone: \(atStart ?? "-") when the prefetch started, \(now ?? "-") now")
             _ = ctx.expect(atStart != nil && atStart == now, "the prefetch started under the malloc zone the app ends with",
                            "at start \(atStart ?? "nil"), now \(now ?? "nil")")
+            _ = ctx.expect(AppServices.launchDatabaseOpenedHere == false, "the database came from the prefetch")
           }
         }
       }
@@ -38,8 +39,9 @@ final class LaunchStressSuites: E2ESuiteProvider {
 
 /// A launch whose profile lock can't be taken (`scripts/run-e2e.sh launch-lock-unavailable`: the script puts a folder
 /// where `Dew.lock` goes, so `ProfileLock` can't open it and the app runs without the lock). Such a copy reads its
-/// database serially, after CefInitialize, as before the early start: only CefInitialize's own check stops a second copy
-/// then, and its database must be untouched by that point. Nothing starts early.
+/// database serially, after CefInitialize, as main did before the early start: only CefInitialize's own check stops a
+/// second copy then, and its database must be untouched by that point. Nothing starts early, and the database is first
+/// opened in `AppServices.init`. Without the lock check in `LaunchPrefetch.starter`, both checks fail.
 final class LaunchLockUnavailableSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("launch-lock-unavailable", explicitOnly: true) { s in
@@ -55,6 +57,9 @@ final class LaunchLockUnavailableSuites: E2ESuiteProvider {
         _ = ctx.expect(w.isVisible, "main window visible")
         _ = ctx.expect(LaunchPrefetch.defaultZoneAtStart == nil, "no prefetch started without the profile lock",
                        "it started under \(LaunchPrefetch.defaultZoneAtStart ?? "nil")")
+        _ = ctx.expect(AppServices.launchDatabaseOpenedHere == true,
+                       "the database was first opened in AppServices.init (serially, after the engine), as on main",
+                       "opened here: \(AppServices.launchDatabaseOpenedHere.map(String.init(describing:)) ?? "nil")")
       }
     }]
   }

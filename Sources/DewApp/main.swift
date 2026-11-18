@@ -132,11 +132,13 @@ MainActor.assumeIsolated {
   // Only a copy that owns the profile reads its database beside the engine start (`LaunchPrefetch.starter`): without the
   // lock, Chromium's own check at CefInitialize is the only thing that stops a second copy, and it must not have run the
   // database's migrations by then (as before the early start).
-  var ownsProfile = false
+  let ownsProfile: Bool
   switch ProfileLock.holdForLifetime(in: profile) {
   case .owned: ownsProfile = true
   case .heldElsewhere(let pid): SecondCopy.showOwnerAndQuit(ownerPID: pid)
-  case .unavailable(let code): NSLog("Dew: the profile lock couldn't be taken (errno %d: %s); running without it", code, strerror(code))
+  case .unavailable(let code):
+    NSLog("Dew: the profile lock couldn't be taken (errno %d: %s); running without it", code, strerror(code))
+    ownsProfile = false
   }
   if launchOptions.resetState, launchOptions.userDataDirectory != nil {
     // Everything but the lock this copy holds.
