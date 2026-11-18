@@ -80,7 +80,7 @@ struct CommandModalLayerHost: NSViewRepresentable {
     view.receivesEvents = { [weak modals, weak recentPages] in
       recentPages?.isVisible == true || (modals.map { CommandModalLayer.showsContent($0) } ?? false)
     }
-    system.modalHostingView = view
+    system.modalHostingViewInRoot = view
     return view
   }
 
@@ -114,9 +114,57 @@ struct CommandModalLayerRoot: View {
 /// Passes clicks / hover through to the window's content while no command modal shows.
 final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   var receivesEvents: () -> Bool = { false }
+  /// Where a scroll's first event went, and when and where its last one came (weak: the view may go with its modal).
+  private var scroll = ScrollHitMemory()
+
+  #if DEW_MAX_GLASS
+  /// The max glass twin: in a window lying opaque over its desktop picture, the bar's host reports itself opaque, so a
+  /// close's redraw stops at it instead of reaching the window frame; `nomodalopaque` turns it off,
+  /// the `modalopaque` measuring switch on everywhere. Asked of this host's own window (`liesOpaque`), never of another
+  /// window's. Its layer stays non-opaque, so nothing turns black.
+  override var isOpaque: Bool {
+    MaxGlass.tests.contains("modalopaque")
+      || (MaxGlassWallpaperView.liesOpaque(window) && !MaxGlass.tests.contains("nomodalopaque"))
+      || super.isOpaque
+  }
+  #endif
+
+  /// Layout passes of the modal layer's host and their main-thread time (perf harness, E2E counters).
+  static var layouts = 0
+  static var layoutMs = 0.0
+
+  override func layout() {
+    let t0 = CACurrentMediaTime()
+    super.layout()
+    Self.layouts += 1
+    Self.layoutMs += (CACurrentMediaTime() - t0) * 1000
+  }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    receivesEvents() ? super.hitTest(point) : nil
+    guard receivesEvents() else { return nil }
+    return scroll.hitTest(point, in: self) { super.hitTest($0) }
+  }
+}
+
+/// A scroll's later events go where its first went: SwiftUI's hit test of the Workspaces sheet (every page row a button
+/// with a drag, on every card) took most of a frame, and the window asked it again on every event of a scroll. For the command modals' hosting view,
+/// in the root (`CommandModalHostingView`) or in its own layer (`CommandLayerHostingView`).
+@MainActor
+struct ScrollHitMemory {
+  private weak var target: NSView?
+  private var last: (time: TimeInterval, at: NSPoint)?
+
+  /// `view`'s hit test at `point`: for a scroll's later events, the view its first event found (`fresh` otherwise).
+  mutating func hitTest(_ point: NSPoint, in view: NSView, fresh: (NSPoint) -> NSView?) -> NSView? {
+    guard let event = NSApp.currentEvent, event.type == .scrollWheel else { return fresh(point) }
+    let continues = event.phase == .changed || event.phase == .ended || event.phase == .cancelled || !event.momentumPhase.isEmpty
+      // A wheel's ticks (no phases) close together, the pointer still, are one scroll too.
+      || (event.phase.isEmpty && (last.map { event.timestamp - $0.time < 0.25 && $0.at == event.locationInWindow } ?? false))
+    last = (event.timestamp, event.locationInWindow)
+    if continues, let target, target.window === view.window { return target }
+    let hit = fresh(point)
+    target = hit
+    return hit
   }
 }
 
@@ -228,6 +276,7 @@ struct ModalBackdrop: View {
     }
     .contentShape(Rectangle())
     .onTapGesture(perform: tap)
+    // Pointer action: dialog-blur
     .onHover { hovering in
       hoverTask?.cancel()
       guard blur, peekEnabled else { return }
@@ -287,7 +336,13 @@ struct CommandModalContent: View {
                            lookThumbnail: { look, width in
                              AnyView(SetupLookThumbnail(look: look, spec: .example, magicTint: SetupLookThumbnail.defaultMagicTint, width: width))
                            },
-                           appIcons: AppIconController.shared.choices)
+                           appIcons: AppIconController.shared.choices,
+                           // A confirmation over Settings (`SettingsSheet`): the alert look, Settings left open under it.
+                           dialog: { operation, close in
+                             AnyView(ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,
+                                                     buttons: operation.presentedButtons(dismiss: close),
+                                                     style: operation.large ? .wide : .skinny))
+                           })
 
     case .preferencesList:
       if let sites = system.sitePreferences {

@@ -1,4 +1,5 @@
 import XCTest
+import CoreGraphics
 @testable import DewCore
 
 /// The workspace row's open / close rules (`WorkspaceRowState`): reasons overlap, suppressions win, stale animations
@@ -233,6 +234,44 @@ final class WorkspaceSwipeLockTests: XCTestCase {
 final class WorkspaceDripGeometryTests: XCTestCase {
   private let g = WorkspaceDripGeometry(source: CGPoint(x: 60, y: -22), sourceRadius: 13,
                                         row: CGRect(x: 0, y: 0, width: 280, height: 36), rowCornerRadius: 10)
+
+  /// The moving row's shadow shows only outside the shape its fill covers, at every point of the pour: the drop and its
+  /// neck overlap, which an even-odd cut-out (bounds + shape) counted as outside, showing the shadow inside the drop.
+  func testTheShadowsOutsideNeverReachesInsideTheShape() {
+    var naiveLeaks = 0
+    // Every 0.03 s, and every 0.005 s while the neck thins to a hairline and snaps (two nearly touching curves).
+    let times = Array(stride(from: 0.0, through: WorkspaceDripGeometry.duration, by: 0.03))
+      + Array(stride(from: WorkspaceDripGeometry.pourEnd, through: WorkspaceDripGeometry.land, by: 0.005))
+    for t in times {
+      let shape = g.frame(at: t).path
+      let outside = WorkspaceDripGeometry.outside(of: shape, in: g.row)
+      let naive = CGMutablePath()
+      naive.addRect(g.row.insetBy(dx: -200, dy: -200))
+      naive.addPath(shape)
+      let box = shape.boundingBoxOfPath.insetBy(dx: -3, dy: -3)
+      var filled = 0, wrong = 0
+      for x in stride(from: box.minX, through: box.maxX, by: 1) {
+        for y in stride(from: box.minY, through: box.maxY, by: 1) {
+          let p = CGPoint(x: x, y: y)
+          let inShape = shape.contains(p, using: .winding)
+          // Within half a point of an edge (straight and diagonal neighbours) is the anti-aliased rim either way.
+          let rim = [(-0.5, 0.0), (0.5, 0.0), (0.0, -0.5), (0.0, 0.5), (-0.36, -0.36), (0.36, -0.36), (-0.36, 0.36), (0.36, 0.36)]
+            .map { CGPoint(x: x + $0.0, y: y + $0.1) }
+          guard rim.allSatisfy({ shape.contains($0, using: .winding) == inShape }) else { continue }
+          if inShape {
+            filled += 1
+            if outside.contains(p, using: .winding) { wrong += 1 }
+            if naive.contains(p, using: .evenOdd) { naiveLeaks += 1 }
+          } else if !outside.contains(p, using: .winding) {
+            wrong += 1
+          }
+        }
+      }
+      XCTAssertGreaterThan(filled, 0, "t=\(t): the shape covers something")
+      XCTAssertEqual(wrong, 0, "t=\(t): the shadow's outside is exactly what the fill doesn't cover")
+    }
+    XCTAssertGreaterThan(naiveLeaks, 0, "the drop and its neck overlap (the case the subtract is for)")
+  }
 
   func testTheNeckJoinsThenSnaps() {
     let (early, r1, _) = g.drop(at: 0.15)

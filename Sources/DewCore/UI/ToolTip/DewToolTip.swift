@@ -248,7 +248,8 @@ private struct DewToolTipModifier: ViewModifier {
   let externalHover: Bool?
   let showWhen: Bool?
   /// The view that owns the bubble's window exists only while the pointer is over the control (a cut-off text's: one
-  /// on every row of the page list would be there for nothing).
+  /// on every row of the page list would be there for nothing). A row's controls get that without asking
+  /// (`anchorsWithPointer`).
   var anchorsOnHover = false
 
   @Environment(Palette.self) private var palette: Palette?
@@ -265,6 +266,7 @@ private struct DewToolTipModifier: ViewModifier {
   func body(content: Content) -> some View {
     let shows = shouldShow
     content
+      // Pointer action: none — shows a control's tooltip
       .onHover { inside in
         guard externalHover == nil else { return }
         droppedByRow = false
@@ -279,7 +281,7 @@ private struct DewToolTipModifier: ViewModifier {
         if new == true, old != true, session.hovering, !session.presented { hoverChanged(true) }
       }
       .overlay {
-        if !anchorsOnHover || session.hovering {
+        if !anchorsWithPointer || session.hovering {
           DewToolTipAnchor(isPresented: shows, rows: rows, palette: palette, animates: animationPolicy.enabled && !session.instant,
                            side: side, lines: lines, layer: layer, session: session, retries: session.retries)
             .allowsHitTesting(false)
@@ -303,6 +305,18 @@ private struct DewToolTipModifier: ViewModifier {
       .onDisappear { session.end() }
   }
 
+  /// Its anchor is made only while the pointer is over the control: a cut-off text's (`anchorsOnHover`), and every one
+  /// inside a row (`dewToolTipLane`, e.g. the page list's pages, folders and dividers, the workspace title, Lazy
+  /// Search's history, the workspace actions, the Update and player cards), where the same few controls repeat on every
+  /// row: most of the app's always-there anchors (about 120). A row's tooltip always waits its delay
+  /// (`DewToolTipTiming.delay`, `inRow`), so its anchor is in its window before the bubble may show, and never shows at
+  /// once after another one, so it fades on the pointer's exit as before (`DewToolTipAnchor.dismantleNSView` fades with
+  /// its last update's `animates`). Controls outside rows keep theirs: a hint there can show at once, in the same
+  /// update that would make its anchor.
+  private var anchorsWithPointer: Bool {
+    anchorsOnHover || (inLane && !DewToolTipAnchors.always)
+  }
+
   private var shouldShow: Bool {
     (showWhen ?? session.hovering) && session.ready && !session.expired && !rows.isEmpty && !hidden && rowHovered != false
   }
@@ -317,6 +331,12 @@ private struct DewToolTipModifier: ViewModifier {
   }
 }
 
+enum DewToolTipAnchors {
+  /// Kill switch, `DEW_TOOLTIP_ANCHORS_ALWAYS=1`: a row's tooltips keep an anchor whether or not the pointer is there,
+  /// as before (a cut-off text's is still made on hover only).
+  static let always = ProcessInfo.processInfo.environment["DEW_TOOLTIP_ANCHORS_ALWAYS"] == "1"
+}
+
 /// `dewToolTipLane`: marks the row's frame while the pointer is over the row (a marker on every row of the page list
 /// would be there for nothing), and tells the tooltips inside that they are a row's.
 private struct DewToolTipLaneModifier: ViewModifier {
@@ -328,6 +348,7 @@ private struct DewToolTipLaneModifier: ViewModifier {
       .background {
         if hovering { DewToolTipLaneMarker().allowsHitTesting(false) }
       }
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 }
   }
 }
@@ -365,6 +386,7 @@ private struct DewToolTipRevealModifier: ViewModifier {
           .accessibilityHidden(true)
         }
       }
+      // Pointer action: none — shows a control's tooltip
       .onHover { inside in
         droppedByRow = false
         hovering = inside

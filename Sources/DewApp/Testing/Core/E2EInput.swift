@@ -27,12 +27,32 @@ extension WindowInput {
   /// and toast hover seemed to work with posted moves. Warping needs no permission but only works while the app is
   /// active; background runs never move the user's cursor: the posted event moves the test's own pointer there
   /// (`E2EVirtualPointer`: the pointer location, tracking-area events, the window under it).
+  ///
+  /// Typing hides the pointer until it moves (`NSCursor.setHiddenUntilMouseMoves`: Lazy Search's arrows, any text field),
+  /// and a warp isn't a move: hidden, the pointer reached no hover for the rest of the run (measured on a test Mac: a
+  /// spec typing in the bar failed every later hover spec). It's shown first, as a person's next move would.
+  /// Where the window server gives the real pointer to another app's window (macOS 27's Notification Center over the
+  /// main display, an alert), Dew sees no hover at all: that spot is noted (`coveredSpots`) and a failing test is ENV.
   static func hover(to point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) async {
     if NSApp.isActive, !E2EBackground.enabled, let primary = NSScreen.screens.first {
+      NSCursor.setHiddenUntilMouseMoves(false)
       let screen = window.convertPoint(toScreen: point)
       CGWarpMouseCursorPosition(CGPoint(x: screen.x, y: primary.frame.maxY - screen.y))
+      noteCoveredSpot(screen)
     }
     await move(to: point, in: window, modifiers: modifiers)
+  }
+
+  /// Hover spots whose window, to the window server, is another app's ("<owner> at (x, y)"), oldest first.
+  static private(set) var coveredSpots: [String] = []
+
+  private static func noteCoveredSpot(_ screen: NSPoint) {
+    let number = NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0)
+    guard number > 0, NSApp.window(withWindowNumber: number) == nil else { return }
+    let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(number)) as? [[String: Any]])?.first
+    guard (info?[kCGWindowOwnerPID as String] as? Int32) != ProcessInfo.processInfo.processIdentifier else { return }
+    let owner = info?[kCGWindowOwnerName as String] as? String ?? "window \(number)"
+    coveredSpots.append("\(owner) at (\(Int(screen.x)), \(Int(screen.y)))")
   }
 
   enum Easing: Sendable { case linear, easeInOut }
@@ -155,12 +175,33 @@ final class E2EDragGesture {
 
   private init(window: NSWindow, position: NSPoint) { self.window = window; self.position = position }
 
+  /// Gestures whose button is down: a test that fails, times out or is cancelled between `begin` and `release` never
+  /// lets go, so the runner does after every test (`releaseLeftovers`), and the next test's clicks aren't drags.
+  private static var down: [E2EDragGesture] = []
+
   /// Mouse-down at `point` (after a move there) and a short human hold.
   static func begin(at point: NSPoint, in window: NSWindow, hold: TimeInterval = 0.12, modifiers: NSEvent.ModifierFlags = []) async -> E2EDragGesture {
     await E2EInput.move(to: point, in: window, modifiers: modifiers)
+    let gesture = E2EDragGesture(window: window, position: point)
     if let e = E2EInput.mouseEvent(.leftMouseDown, at: point, in: window, modifiers: modifiers) { E2EInput.dispatch(e) }
+    down.append(gesture)
     await E2EInput.settle(hold)
-    return E2EDragGesture(window: window, position: point)
+    return gesture
+  }
+
+  /// Lets go of every gesture still down (mouse-up where it is, at once). Returns how many there were.
+  @discardableResult
+  static func releaseLeftovers() -> Int {
+    let left = down
+    down = []
+    for g in left where !g.released { g.releaseNow() }
+    return left.count
+  }
+
+  private func releaseNow() {
+    if let e = E2EInput.mouseEvent(.leftMouseUp, at: position, in: window, pressure: 0) { E2EInput.dispatch(e) }
+    released = true
+    Self.down.removeAll { $0 === self }
   }
 
   /// Drags to `target` over `duration` at `hz` (ease-in-out, real-time paced). `onStep` runs after each event.
@@ -170,6 +211,8 @@ final class E2EDragGesture {
     let frames = max(1, Int(duration * hz))
     let t0 = E2EInput.now
     for f in 1...frames {
+      // Let go already (by the runner, after a test that timed out but whose body still runs): no drag without a button.
+      guard !released else { return }
       var t = Double(f) / Double(frames)
       t = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
       let p = NSPoint(x: start.x + (target.x - start.x) * t, y: start.y + (target.y - start.y) * t)
@@ -183,6 +226,7 @@ final class E2EDragGesture {
 
   /// Holds still (re-posting the current position so hover logic settles).
   func hover(_ seconds: TimeInterval) async {
+    guard !released else { return }
     if let e = E2EInput.mouseEvent(.leftMouseDragged, at: position, in: window) { E2EInput.dispatch(e); events += 1 }
     await E2EInput.settle(seconds)
   }
@@ -190,8 +234,8 @@ final class E2EDragGesture {
   func release(hold: TimeInterval = 0.08) async {
     guard !released else { return }
     await E2EInput.settle(hold)
-    if let e = E2EInput.mouseEvent(.leftMouseUp, at: position, in: window, pressure: 0) { E2EInput.dispatch(e) }
-    released = true
+    guard !released else { return }
+    releaseNow()
     await E2EInput.settle(0.08)
   }
 }

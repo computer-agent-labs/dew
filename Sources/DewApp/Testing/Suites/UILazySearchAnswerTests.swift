@@ -75,10 +75,10 @@ extension UISuites {
       }
       _ = await backend.currencyRates.refreshIfDue(force: true)
       try await E2EAnswerCredit.check(ctx, w, app: app, system: system, text: "20 usd in eur", name: "usd-eur",
-                                      credit: "Rates from the European Central Bank, ", link: nil)
+                                      credit: "Converted with rates from the European Central Bank, ", link: nil)
       // HMRC's month: its credit links OGL v3.0, as the licence asks.
       try await E2EAnswerCredit.check(ctx, w, app: app, system: system, text: "1000 twd in usd", name: "twd-usd",
-                                      credit: "Rates from HMRC's monthly exchange rates",
+                                      credit: "Converted with rates from HMRC's monthly exchange rates",
                                       link: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/")
       app.colorScheme = previousScheme
     }
@@ -127,7 +127,7 @@ extension UISuites {
       let row = model.flatOptions.first
       ctx.expect(row?.title.contains("18") == true && row?.title.contains("46") == true, "20 / 1.0832 = 18.46, \(row?.title ?? "")")
       ctx.expectEqual(row?.subtitle, "20 USD", "only what was asked: today's rates need no date")
-      ctx.expect(row?.credit?.hasPrefix("Rates from the European Central Bank, ") == true, "the ⓘ's credit cites the source")
+      ctx.expect(row?.credit?.hasPrefix("Converted with rates from the European Central Bank, ") == true, "the ⓘ's credit cites the source")
       ctx.expect(row?.spoken?.contains("European Central Bank") == true, "VoiceOver names the source")
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.colorScheme = scheme
@@ -332,7 +332,14 @@ enum E2EAnswerCredit {
     try await ctx.waitUntil("\(text): the credit open for its link", timeout: 3) {
       E2EViewFrames.frame("lazySearch.answer.credit", in: w) != nil
     }
-    let frame = try ctx.unwrap(E2EViewFrames.frame("lazySearch.answer.credit", in: w), "the credit")
+    // Where the credit settles: the bar grows and moves as it opens, so a frame read at once can be the one before.
+    var frame = try ctx.unwrap(E2EViewFrames.frame("lazySearch.answer.credit", in: w), "the credit")
+    for _ in 0..<15 {
+      await ctx.sleep(0.15)
+      guard let now = E2EViewFrames.frame("lazySearch.answer.credit", in: w) else { break }
+      if now == frame { break }
+      frame = now
+    }
     let row = try ctx.unwrap(model.flatOptions.first, "the answer row")
     let point = try ctx.unwrap(linkPoint(row.credit ?? "", links: row.creditLinks, in: frame), "where the link is drawn")
     NSPasteboard.general.clearContents()

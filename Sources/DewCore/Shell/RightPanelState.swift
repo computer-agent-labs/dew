@@ -48,6 +48,9 @@ public final class RightPanelState {
   /// Current main-window width, or `nil` when unknown (then only the minimum applies).
   @ObservationIgnored public var windowWidthProvider: @MainActor () -> CGFloat?
   @ObservationIgnored private var pendingOpen: ScheduledWork?
+  /// Called right after an open's width step (the card opens in this pass): what the card shows can be put in place
+  /// before it's drawn (`AppState.showSidePageAtOpenStep`).
+  @ObservationIgnored public var didOpenStep: (@MainActor () -> Void)?
   @ObservationIgnored private var contentCollapsePending = false
 
   /// - Parameters:
@@ -292,6 +295,7 @@ public final class RightPanelState {
         guard let self else { return }
         pendingOpen = nil
         applyWidth(savedWidth, updatesContent: false)
+        didOpenStep?()
       }
     } else {
       applyWidth(0, updatesContent: false)
