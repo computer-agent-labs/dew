@@ -56,9 +56,23 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var createdAt: Date
 
   /// Current main-pane page.
-  public var primaryTab: BrowserTab? { didSet { if oldValue !== primaryTab { touch() } } }
+  public var primaryTab: BrowserTab? {
+    didSet {
+      guard oldValue !== primaryTab else { return }
+      oldValue?.primaryOf -= 1
+      primaryTab?.primaryOf += 1
+      touch()
+    }
+  }
   /// Current side-pane (split screen) page.
-  public var secondaryTab: BrowserTab? { didSet { if oldValue !== secondaryTab { touch() } } }
+  public var secondaryTab: BrowserTab? {
+    didSet {
+      guard oldValue !== secondaryTab else { return }
+      oldValue?.secondaryOf -= 1
+      secondaryTab?.secondaryOf += 1
+      touch()
+    }
+  }
 
   /// The ordered pages. Mutate only through `insertIntoTabs` / `removeFromTabs` / `addToTabs`.
   public private(set) var tabs: [BrowserTab] = []
