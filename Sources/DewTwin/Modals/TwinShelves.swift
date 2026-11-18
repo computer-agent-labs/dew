@@ -1,6 +1,57 @@
 import AppKit
 import DewCore
 
+/// Today's `ShelvesModalView` statics that shared code names (UIScenarios' `shelfrename*`, `shelfnameedit` and
+/// `newshelfedit`, UIShelfNameTests): a UI scenario's hovered page row and the row being renamed with its typed name, or
+/// the shelf whose name is being edited, or New shelf's name being typed (`draft`). The twin's sheet (`TwinShelves`) reads
+/// them as its cards come in, as today's cards do in `onAppear`.
+enum ShelvesModalView {
+  struct ScenarioRows {
+    var hovered: String?; var renaming: String?; var draft = ""
+    var renamingShelf: String?; var newShelf = false
+  }
+  @MainActor static var scenarioRows = ScenarioRows()
+}
+
+/// `savesOnClickAway` (ShelvesModalView.swift): while a name field is open, a click anywhere but a text field saves it,
+/// as Return does (clicking empty space takes no focus, so focus loss alone never saw it). The save comes a beat later
+/// (0.15 s), so a button's own action goes first (another row's pencil, which saves the edit itself); it runs even once
+/// the sheet has closed (a click on the backdrop), unless the edit ended first (`Edit.open`: Return, Esc, focus loss).
+/// The monitor is there only while editing.
+@MainActor
+final class TwinClickAway {
+  /// One open edit.
+  @MainActor
+  final class Edit {
+    var open = true
+  }
+  private var monitor: Any?
+
+  /// Watches clicks for `edit`, running `save` after a click away while it's open; nil stops watching.
+  func watch(_ edit: Edit?, save: @escaping @MainActor () -> Void = {}) {
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    guard let edit else { return }
+    // Pointer action: none — a click outside keeps the name being typed
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+      nonisolated(unsafe) let e = event
+      MainActor.assumeIsolated {
+        // From the frame view, which holds the modal layers beside the content view. A label is a text field too in
+        // AppKit: only an editable one (or its field editor) takes the click for itself.
+        let root = e.window?.contentView?.superview ?? e.window?.contentView
+        let hit = root?.hitTest(e.locationInWindow)
+        if !(hit is NSTextView || (hit as? NSTextField)?.isEditable == true) {
+          Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            if edit.open { save() }
+          }
+        }
+      }
+      return event
+    }
+  }
+}
+
 /// The Shelves sheet's view for the twin's modal layer.
 @MainActor
 enum TwinShelvesModals {
@@ -15,8 +66,8 @@ enum TwinShelvesModals {
 
 /// Shelves (Modals/Screens/ShelvesModalView.swift's `ShelvesModalView`, its cards, New shelf and placeholder, in AppKit),
 /// built on the Archived Workspaces sheet (`TwinArchivedWorkspaces`), 840 pt wide: the header (books.vertical.fill in the
-/// accent and "Shelves", title bold, centred), "Pages you kept, on shelves." in secondary ("Press ⌘S on a page to keep it
-/// here." while Unsorted and the shelves are all empty), then a horizontal strip of 300 × 500 cards, 20 apart, 45 pt in:
+/// accent and "Shelves", title bold, centred), "Pages you kept, on shelves." in secondary (`ShortcutSentences.shelvesEmpty`,
+/// "Press ⌘S on a page to keep it here.", while Unsorted and the shelves are all empty), then a horizontal strip of 300 × 500 cards, 20 apart, 45 pt in:
 /// Unsorted's, one per shelf, "New shelf", and one placeholder while there are no shelves; on the glass the cards fade out
 /// at the sides (a mask), on a solid card the card's colour over them. On the panel glass (r18, rim 1 pt in) with the
 /// panel outline.
@@ -139,13 +190,8 @@ final class TwinShelves: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// Save page's keys as shown ("⌘S"), or its name when it has none (`ShelvesModalView.saveKeys`).
-  private var saveKeys: String {
-    env.shortcuts.commandKeyShortcut(for: .savePage).map { shortcut in
-      let keycap = env.shortcuts.keycap(shortcut)
-      return keycap.modifiers.glyphs + (keycap.displayKey ?? keycap.key.string).uppercased()
-    } ?? "Save page"
-  }
+  /// Save page's keys as shown ("⌘S"); nil when it has none, and the lines don't name a key (`ShelvesModalView.saveKeys`).
+  private var saveKeys: String? { env.shortcuts.saveGlyphs }
 
   /// The strip as Shelves has it now: Unsorted's card, a card per shelf (kept from before when it was there), New shelf,
   /// and a placeholder while there are no shelves (`max(0, 1 - shelves.count)`).
@@ -179,7 +225,7 @@ final class TwinShelves: NSView {
     if strip.subviews != next { strip.subviews = next }
     cards = next
     let empty = (library?.unsortedPages.isEmpty ?? true) && shelves.isEmpty
-    subtitle.stringValue = empty ? "Press \(keys) on a page to keep it here." : "Pages you kept, on shelves."
+    subtitle.stringValue = empty ? ShortcutSentences.shelvesEmpty(keys: keys) : "Pages you kept, on shelves."
     needsLayout = true
   }
 
@@ -349,7 +395,16 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private var count = 0
   private var shownTitle = ""
   private var now = Date()
-  private var saveKeys = ""
+  private var saveKeys: String?
+  /// The title's open rename (`renaming`), for its click away.
+  private var titleEdit: TwinClickAway.Edit?
+  private let titleClickAway = TwinClickAway()
+  /// The page row being renamed (its pencil), and its open edit, for its click away.
+  private var renamingRow: String?
+  private var rowEdit: TwinClickAway.Edit?
+  private let rowClickAway = TwinClickAway()
+  /// The hovered row was set by a UI scenario (no pointer there): kept until the pointer moves over the list.
+  private var heldHover = false
   /// The palette's colours as last read (layout and the rows made in it read this copy).
   private var colors: TwinPaletteColors
   private var paletteObservation: TwinObservation?
@@ -400,7 +455,10 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       self?.makeNearRows()
       self?.pointRowHover()
     }
-    rows.onPointer = { [weak self] point in self?.rowHover(at: point) }
+    rows.onPointer = { [weak self] point in
+      self?.heldHover = false
+      self?.rowHover(at: point)
+    }
     card.addSubview(list)
     emptyIcon.actions = ["contents": NSNull(), "frame": NSNull()]
     card.layer?.addSublayer(emptyIcon)
@@ -448,7 +506,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
 
   /// Reads the shelf again (`ShelfCardView.body`): its title and icon, its pages by section and their count; a title being
   /// renamed keeps its field and its typing.
-  func update(now: Date, saveKeys: String) {
+  func update(now: Date, saveKeys: String?) {
     self.now = now
     self.saveKeys = saveKeys
     let library = env.context.shelfLibrary
@@ -461,8 +519,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     let pages = "\(count) \("page".pluralize(count: count))"
     caption.stringValue = isUnsorted ? "\(pages) · fades after a week" : pages
     chip.icon = shelf?.iconSpec ?? .symbol(ShelfItem.unsortedIcon)
-    emptyText.stringValue = isUnsorted ? "Press \(saveKeys) on a page to keep it here."
-      : "No pages yet. Press \(saveKeys) twice on a page to put it here."
+    emptyText.stringValue = isUnsorted ? ShortcutSentences.shelvesEmpty(keys: saveKeys) : ShortcutSentences.shelfEmpty(keys: saveKeys)
     openButton.isEnabled = count > 0
     openButton.setAccessibilityEnabled(count > 0)
     // `.disabled(count == 0)` (the style's own 50 %) and `.opacity(count == 0 ? 0.5 : 1)`; under the pointer it changes on
@@ -511,6 +568,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       if let title = dividers[id] { divider.update(title: title, color: accent) } else { dividerByID[id] = nil }
     }
     if let hovered = hoveredRow, pages[hovered] == nil { hoveredRow = nil }
+    if let renaming = renamingRow, pages[renaming] == nil { cancelRowRename(renaming) }
   }
 
   /// Makes the views of the items within a screen of the list's visible part (once the card's near), places every made
@@ -541,7 +599,12 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
             let made = Row(app: app, page: page, unsorted: isUnsorted, opacity: opacity(of: page))
             made.onOpen = { [weak self] page in self?.openPage(page) }
             made.onRemove = { [weak self] page in self?.remove(page) }
+            made.onRename = { [weak self] page in self?.beginRowRename(page) }
+            made.onEditEnd = { [weak self] id, text in
+              if let text { self?.commitRowRename(id, text: text) } else { self?.cancelRowRename(id) }
+            }
             made.hovered = page.id == hoveredRow
+            if page.id == renamingRow { made.beginEditing(draft: pendingRowDraft ?? page.title) }
             rowByID[page.id] = made
             row = made
           }
@@ -560,6 +623,62 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     guard let url = page.url else { return }
     env.modals.dismiss()
     env.context.createTab(url: url, options: TabOpenOptions(switchToTab: true))
+  }
+
+  // MARK: A page's name
+
+  /// The draft a row made later takes (a UI scenario's typed name, for a row not made yet).
+  private var pendingRowDraft: String?
+
+  /// The pencil (or a UI scenario): the row's title becomes a field, its typed name `draft` (the page's own title by
+  /// default). Another row's edit is kept first.
+  private func beginRowRename(_ page: ShelfItem, draft: String? = nil) {
+    if let editing = renamingRow, editing != page.id { commitRowRename(editing, text: rowByID[editing]?.editedText ?? "") }
+    let text = draft ?? page.title
+    renamingRow = page.id
+    pendingRowDraft = text
+    rowByID[page.id]?.beginEditing(draft: text)
+    let edit = TwinClickAway.Edit()
+    rowEdit = edit
+    let id = page.id
+    let env = self.env
+    let row = rowByID[page.id]
+    rowClickAway.watch(edit) { [weak self] in
+      if let self {
+        self.commitRowRename(id, text: self.rowByID[id]?.editedText ?? row?.editedText ?? text)
+      } else if let typed = row?.editedText {
+        // The sheet closed under it: the name typed is kept all the same.
+        Self.renamePage(id, to: typed, env: env)
+      }
+    }
+  }
+
+  /// Renames every copy of the page (`renameShelfPage`); unchanged, nothing (a plain row isn't marked by just looking).
+  /// Only while `id` is the row being edited: a field's late focus loss doesn't end another row's edit.
+  private func commitRowRename(_ id: String, text: String?) {
+    guard renamingRow == id else { return }
+    endRowEdit(id)
+    Self.renamePage(id, to: text ?? "", env: env)
+  }
+
+  private static func renamePage(_ id: String, to text: String, env: CommandEnvironment) {
+    guard let page = env.context.shelfLibrary?.shelfItem(id), text.trimmingCharacters(in: .whitespacesAndNewlines) != page.title else { return }
+    env.context.renameShelfPage(id, to: text)
+  }
+
+  /// Esc: the row as it was.
+  private func cancelRowRename(_ id: String) {
+    guard renamingRow == id else { return }
+    endRowEdit(id)
+  }
+
+  private func endRowEdit(_ id: String) {
+    renamingRow = nil
+    pendingRowDraft = nil
+    rowEdit?.open = false
+    rowEdit = nil
+    rowClickAway.watch(nil)
+    rowByID[id]?.endEditing()
   }
 
   private func remove(_ page: ShelfItem) {
@@ -694,6 +813,29 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     super.viewDidMoveToWindow()
     // `cmdHover`'s `onDisappear { action(false) }`.
     if window == nil, hovering { setHovered(false) }
+    // The click-away monitors go with the card (`onDisappear { watch(nil) }`); a save already on its way still runs.
+    if window == nil {
+      titleClickAway.watch(nil)
+      rowClickAway.watch(nil)
+    } else {
+      takeScenarioRows()
+    }
+  }
+
+  /// A UI scenario's rows (`ShelvesModalView.scenarioRows`, today's `onAppear`): the hovered page row, the row being
+  /// renamed with its typed name, the title being renamed.
+  private func takeScenarioRows() {
+    let rows = ShelvesModalView.scenarioRows
+    let here = Set(sections.flatMap { $0.pages.map(\.id) })
+    if let id = rows.hovered, here.contains(id) {
+      heldHover = true
+      hoveredRow = id
+      for case let row as Row in rowViews { row.hovered = row.page.id == id }
+    }
+    if let id = rows.renaming, here.contains(id), let page = env.context.shelfLibrary?.shelfItem(id) {
+      beginRowRename(page, draft: rows.draft)
+    }
+    if rows.renamingShelf == shelfID { beginRename(draft: rows.draft) }
   }
 
   private func setHovered(_ on: Bool) {
@@ -719,6 +861,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   }
 
   private func pointRowHover() {
+    guard !heldHover else { return }
     guard let window, !list.isHidden else { return rowHover(at: nil) }
     let inWindow = window.mouseLocationOutsideOfEventStream
     let inClip = clip.convert(inWindow, from: nil)
@@ -730,11 +873,12 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
 
   /// Rename: the title becomes a plain field (title 2 medium, "Shelf name"), focused; Return or a click away renames, Esc
   /// leaves it as it was.
-  private func beginRename() {
+  private func beginRename(draft: String? = nil) {
     guard !isUnsorted else { return }
     // Already renaming: the draft back to the title (`draft = title`), the field kept.
     if renaming, let field = renameField {
-      if let editor = field.currentEditor() { editor.string = shownTitle } else { field.stringValue = shownTitle }
+      let text = draft ?? shownTitle
+      if let editor = field.currentEditor() { editor.string = text } else { field.stringValue = text }
       return
     }
     renaming = true
@@ -749,11 +893,19 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     field.font = .systemFont(ofSize: 17, weight: .medium)
     field.textColor = .labelColor
     field.placeholderString = "Shelf name"
-    field.stringValue = shownTitle
+    field.stringValue = draft ?? shownTitle
     field.delegate = self
     card.addSubview(field)
     renameField = field
     needsLayout = true
+    // A click away keeps the name (`savesOnClickAway(editing: renaming)`), the sheet closed by then too.
+    let edit = TwinClickAway.Edit()
+    titleEdit = edit
+    let env = self.env
+    let shelfID = self.shelfID
+    titleClickAway.watch(edit) { [weak self] in
+      if let self { self.endRename(commit: true) } else { env.context.shelfLibrary?.renameShelfItem(shelfID, to: field.stringValue) }
+    }
     // `.task { titleFocused = true }`.
     DispatchQueue.main.async { [weak self, weak field] in
       guard let self, let field, self.renameField === field else { return }
@@ -765,6 +917,9 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     guard renaming, let field = renameField else { return }
     renaming = false
     renameField = nil
+    titleEdit?.open = false
+    titleEdit = nil
+    titleClickAway.watch(nil)
     let draft = field.stringValue
     field.delegate = nil
     if let editor = field.currentEditor(), window?.firstResponder === editor { window?.makeFirstResponder(nil) }
@@ -838,7 +993,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   }
 
   /// ⋯ (`Menu`, its items as today's): Unsorted's Clear faded (n) and Clear all; a shelf's Rename, Change icon and Delete
-  /// shelf (Undo in its toast puts it back).
+  /// shelf (Undo in its toast puts it back); then, on every card, Export all bookmarks….
   private func showMenu() {
     TwinMenus.menu(menuItems).popUp(positioning: nil, at: CGPoint(x: 0, y: more.bounds.maxY + 2), in: more)
   }
@@ -867,6 +1022,9 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         env.context.removeFromShelves([shelfID], toastTitle: "Deleted shelf", subtitle: title)
       })
     }
+    // Every shelf, not just this one: the file other browsers import (`ShelfExport`).
+    items.append(.divider)
+    items.append(.button("Export all bookmarks…") { env.run(.exportShelves) })
     return items
   }
 
@@ -937,19 +1095,29 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     }
   }
 
-  /// A page (36 pt): its icon (15 pt, r3.2), 10 pt, its title (secondary at 80 %), and while hovered ✓ (Unsorted: clears
-  /// it) or ✕ (removes it), 11 pt semibold secondary in a 22 pt plain button; a click opens the page in a new tab and
-  /// closes the sheet. Unsorted's at its age's opacity.
-  final class Row: NSView {
+  /// A page (36 pt): its icon (15 pt, r3.2), 10 pt, its title (secondary at 80 %), and while hovered the pencil (renames
+  /// it) and ✓ (Unsorted: clears it) or ✕ (removes it), 11 pt semibold secondary in 22 pt plain buttons 10 apart; a click
+  /// opens the page in a new tab and closes the sheet. Unsorted's at its age's opacity. Renaming, the title is a plain
+  /// field ("The page's own title", empty gives the page its own title back): Return or focus going elsewhere keeps the
+  /// name, Esc leaves it, and a click on the row opens nothing.
+  final class Row: NSView, NSTextFieldDelegate {
     private(set) var page: ShelfItem
     private let app: AppState
     private let icon = TwinStillLayer()
     private let title = TwinLabel(labelWithString: "")
+    private let pencil = GlyphButton()
     private let remove = GlyphButton()
+    private var field: NSTextField?
     private var observation: TwinObservation?
     var onOpen: ((ShelfItem) -> Void)?
     var onRemove: ((ShelfItem) -> Void)?
-    var hovered = false { didSet { if hovered != oldValue { remove.isHidden = !hovered; needsLayout = true } } }
+    /// The pencil.
+    var onRename: ((ShelfItem) -> Void)?
+    /// The field closed: the page's id and the name typed (Return, focus elsewhere), or nil (Esc).
+    var onEditEnd: ((String, String?) -> Void)?
+    var hovered = false { didSet { if hovered != oldValue { showButtons() } } }
+    /// The name being typed, while the field is open.
+    var editedText: String? { field.map { $0.currentEditor()?.string ?? $0.stringValue } }
 
     init(app: AppState, page: ShelfItem, unsorted: Bool, opacity: Double) {
       self.app = app
@@ -970,6 +1138,13 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         guard let self else { return }
         self.onRemove?(self.page)
       }
+      pencil.symbol = "pencil"
+      pencil.isHidden = true
+      pencil.action = { [weak self] in
+        guard let self else { return }
+        self.onRename?(self.page)
+      }
+      addSubview(pencil)
       addSubview(remove)
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
@@ -1008,7 +1183,83 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     private func show() {
       title.stringValue = page.displayTitle
       remove.setAccessibilityLabel(remove.symbol == "checkmark" ? "Clear \(page.displayTitle)" : "Remove \(page.displayTitle)")
+      pencil.setAccessibilityLabel("Rename \(page.displayTitle)")
       setAccessibilityLabel(page.displayTitle)
+    }
+
+    /// The pencil and ✓ / ✕ while hovered, not while renaming.
+    private func showButtons() {
+      let shown = hovered && field == nil
+      pencil.isHidden = !shown
+      remove.isHidden = !shown
+      needsLayout = true
+    }
+
+    /// The title becomes a field holding `draft`, focused (`.task { focusedRow = page.id }`).
+    func beginEditing(draft: String) {
+      if let field {
+        if let editor = field.currentEditor() { editor.string = draft } else { field.stringValue = draft }
+        return
+      }
+      let field = NSTextField()
+      field.isBordered = false
+      field.isBezeled = false
+      field.drawsBackground = false
+      field.focusRingType = .none
+      field.usesSingleLineMode = true
+      field.cell?.isScrollable = true
+      field.cell?.wraps = false
+      field.font = .systemFont(ofSize: 13)
+      field.textColor = .labelColor
+      field.placeholderString = "The page's own title"
+      field.stringValue = draft
+      field.delegate = self
+      field.setAccessibilityIdentifier("shelves.rowName.\(page.id)")
+      addSubview(field)
+      self.field = field
+      title.isHidden = true
+      showButtons()
+      DispatchQueue.main.async { [weak self, weak field] in
+        guard let self, let field, self.field === field else { return }
+        self.window?.makeFirstResponder(field)
+      }
+    }
+
+    /// The field closes; the title shows again.
+    func endEditing() {
+      guard let field else { return }
+      self.field = nil
+      field.delegate = nil
+      if let editor = field.currentEditor(), window?.firstResponder === editor { window?.makeFirstResponder(nil) }
+      field.removeFromSuperview()
+      title.isHidden = false
+      showButtons()
+    }
+
+    /// Focus gone elsewhere keeps the name (`onChange(of: focusedRow)`).
+    func controlTextDidEndEditing(_ notification: Notification) {
+      guard let field, (notification.object as? NSTextField) === field else { return }
+      let id = page.id
+      DispatchQueue.main.async { [weak self, weak field] in
+        guard let self, let field, self.field === field else { return }
+        self.onEditEnd?(id, field.stringValue)
+      }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+      let id = page.id
+      switch selector {
+      // Out of the field editor's key handling first (`onSubmit`, `onExitCommand`).
+      case #selector(NSResponder.insertNewline(_:)):
+        let text = textView.string
+        DispatchQueue.main.async { [weak self] in self?.onEditEnd?(id, text) }
+        return true
+      case #selector(NSResponder.cancelOperation(_:)):
+        DispatchQueue.main.async { [weak self] in self?.onEditEnd?(id, nil) }
+        return true
+      default:
+        return false
+      }
     }
 
     /// The icon as the cache loads it (its entries are observable).
@@ -1038,13 +1289,21 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         icon.frame = drawn.frame.offsetBy(dx: 0, dy: (bounds.height - 15) / 2)
       }
       var right = bounds.width
-      if hovered {
+      if hovered && field == nil {
         remove.frame = CGRect(x: right - 22, y: (bounds.height - 22) / 2, width: 22, height: 22)
+        right -= 22 + 10
+        pencil.frame = CGRect(x: right - 22, y: (bounds.height - 22) / 2, width: 22, height: 22)
         right -= 22 + 10
       }
       let s = title.intrinsicContentSize
       let x: CGFloat = 15 + 10
       title.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: max(0, min(s.width, right - x + 4)), height: s.height)
+      if let field {
+        // `.frame(maxWidth: .infinity)`: the row's room after the icon; the cell draws its text 2 pt in, a plain SwiftUI
+        // field at its edge.
+        let fh = ceil(field.intrinsicContentSize.height)
+        field.frame = CGRect(x: x - 2, y: (bounds.height - fh) / 2, width: max(0, right - x + 4), height: fh)
+      }
     }
 
     // `onTapGesture`: a click (down and up on the row) opens it; no pointing hand.
@@ -1052,9 +1311,13 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     override func mouseDown(with event: NSEvent) {}
     // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
-      if bounds.contains(convert(event.locationInWindow, from: nil)) { onOpen?(page) }
+      if field == nil, bounds.contains(convert(event.locationInWindow, from: nil)) { onOpen?(page) }
     }
-    override func accessibilityPerformPress() -> Bool { onOpen?(page); return true }
+    override func accessibilityPerformPress() -> Bool {
+      guard field == nil else { return false }
+      onOpen?(page)
+      return true
+    }
   }
 
   /// A row's ✓ / ✕ (a 22 pt `.dewPlain` button: the pointing hand over it, no look of its own).
@@ -1368,8 +1631,8 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
 /// "New shelf" (`NewShelfCard`): a blank caption line, then a card of the background colour at 60 % (full while hovered
 /// or naming) with a dashed outline (1 pt, dashes 5 and 4, secondary at 30 %, r15) and, centred 12 pt apart, a plus
 /// (26 pt medium, the accent at 60 %, full while hovered or naming) over "New shelf" (title 3 medium, secondary). A click
-/// names it in place: a centred 200 pt field (title 3 medium, "Shelf name"), focused; Return makes the shelf (nothing for
-/// a blank name), Esc leaves it.
+/// names it in place: a centred 200 pt field (title 3 medium, "Shelf name"), focused; Return or a click away makes the
+/// shelf (nothing for a blank name: the field just closes), Esc leaves it.
 @MainActor
 final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
   private let env: CommandEnvironment
@@ -1382,6 +1645,9 @@ final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
   private var naming = false
   private var hovering = false
   private var tracking: NSTrackingArea?
+  /// The open naming, for its click away (`savesOnClickAway(editing: naming)`).
+  private var edit: TwinClickAway.Edit?
+  private let clickAway = TwinClickAway()
   /// The palette's colours as last read.
   private var colors: TwinPaletteColors
   private var paletteObservation: TwinObservation?
@@ -1501,6 +1767,12 @@ final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window == nil, hovering { hovering = false; needsLayout = true }
+    if window == nil {
+      clickAway.watch(nil)
+    } else if ShelvesModalView.scenarioRows.newShelf {
+      // A UI scenario's name being typed (`onAppear`).
+      beginNaming(draft: ShelvesModalView.scenarioRows.draft)
+    }
   }
 
   // `onTapGesture { naming = true }` on the card (not its caption line); no pointing hand.
@@ -1510,7 +1782,7 @@ final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
   override func mouseUp(with event: NSEvent) {
     if card.frame.contains(convert(event.locationInWindow, from: nil)) { beginNaming() }
   }
-  private func beginNaming() {
+  private func beginNaming(draft: String = "") {
     guard !naming else { return }
     naming = true
     let field = NSTextField()
@@ -1525,11 +1797,24 @@ final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
     field.font = .systemFont(ofSize: 15, weight: .medium)
     field.textColor = .labelColor
     field.placeholderString = "Shelf name"
+    field.stringValue = draft
     field.delegate = self
     card.addSubview(field)
     self.field = field
     card.setAccessibilityRole(.group)
     needsLayout = true
+    // A click away makes the shelf, the sheet closed by then too (`create()`).
+    let edit = TwinClickAway.Edit()
+    self.edit = edit
+    let env = self.env
+    clickAway.watch(edit) { [weak self] in
+      if let self {
+        self.endNaming(create: true)
+      } else {
+        let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { _ = env.context.shelfLibrary?.addShelf(title: trimmed) }
+      }
+    }
     // `.task { focused = true }`.
     DispatchQueue.main.async { [weak self, weak field] in
       guard let self, let field, self.field === field else { return }
@@ -1543,6 +1828,9 @@ final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
     let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     naming = false
     self.field = nil
+    edit?.open = false
+    edit = nil
+    clickAway.watch(nil)
     field.delegate = nil
     if let editor = field.currentEditor(), window?.firstResponder === editor { window?.makeFirstResponder(nil) }
     field.removeFromSuperview()
@@ -1552,7 +1840,7 @@ final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
     env.context.shelfLibrary?.addShelf(title: trimmed)
   }
 
-  // A click away leaves the field as it is (today's has no blur handler): only Return and Esc end it.
+  // Focus loss alone leaves the field as it is (today's has no blur handler); a click away saves it (`clickAway`).
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
     switch selector {
     // Out of the field editor's key handling first (`onSubmit`, `onExitCommand`).
