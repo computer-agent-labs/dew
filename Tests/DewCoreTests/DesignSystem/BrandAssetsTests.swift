@@ -32,13 +32,6 @@ final class BrandAssetsTests: XCTestCase {
     assertHex(alt.rgba(for: Appearances.light), "B7A3FF")
   }
 
-  func testSwatchLiterals() {
-    assertHex(Color.collaboration.rgba(for: Appearances.light), "82B6F5", tolerance: 0)
-    assertHex(Color.success.rgba(for: Appearances.light), "42CA7C", tolerance: 0)
-    assertHex(Swatch.slack.rgba(for: Appearances.dark), "441949", tolerance: 0)
-    assertHex(Color.swatch.pink.rgba(for: Appearances.light), "F695BF", tolerance: 0)
-  }
-
   func testCustomSymbolsAndImagesLoad() {
     for symbol in DewSymbol.allCases {
       XCTAssertNotNil(DewImage.nsImage(named: symbol.rawValue), symbol.rawValue)

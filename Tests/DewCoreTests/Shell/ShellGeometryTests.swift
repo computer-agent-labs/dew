@@ -5,16 +5,6 @@ import XCTest
 final class ShellGeometryTests: XCTestCase {
   private let size = CGSize(width: 1440, height: 900)
 
-  func testDockedSidebarDockedTopBar_A() {
-    let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true))
-    XCTAssertEqual(g.mainHole, CGRect(x: 315, y: 48, width: 1440 - 315 - 8, height: 900 - 48 - 8))
-    XCTAssertEqual(g.mainContent, g.mainHole)
-    XCTAssertEqual(g.sidebar, CGRect(x: 0, y: 48, width: 315, height: 852))
-    XCTAssertEqual(g.topBarLeftSegmentWidth, 315)
-    XCTAssertEqual(g.handle.minX, 1440 - 8 + 2, "handle lives in the right margin gutter when the split is closed")
-    XCTAssertEqual(g.cornerRadius, 11, "16 pt window − 8 pt inset + 3 (choice)")
-  }
-
   /// Peek: a card over the page hole, in from its left, top and bottom, its buttons on its right.
   func testPeekCardIsCentredOverThePageWithItsButtonsOnTheRight() {
     let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true))
@@ -59,13 +49,6 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertEqual(ShellGeometry.pageCornerRadius(windowCornerRadius: 16), 10)
     XCTAssertEqual(ShellGeometry.pageCornerRadius(windowCornerRadius: 26), 20)
     XCTAssertEqual(ShellGeometry.pageCornerRadius(windowCornerRadius: 10), 7, "the r8 card floor, less the outline")
-  }
-
-  func testFloatingHidden_B() {
-    let g = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false))
-    XCTAssertEqual(g.mainHole.minX, 8)
-    XCTAssertEqual(g.mainContent.minX, 8)
-    XCTAssertNil(g.topBarLeftSegmentWidth)
   }
 
   /// Revealed from hidden, the floating sidebar comes out as a popover instead of moving
@@ -131,16 +114,6 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertEqual(oldWindow.sidebarPanelCornerRadius, 9, "macOS 15 window (10 pt): 10 − 4 + 3")
   }
 
-  func testFocusMode_D_floatingTopBar() {
-    let hidden = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false,
-                                     topBarDocked: false, topBarVisible: false))
-    XCTAssertEqual(hidden.mainHole, CGRect(x: 8, y: 8, width: 1424, height: 884))
-    let revealed = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false,
-                                       topBarDocked: false, topBarVisible: true))
-    XCTAssertEqual(revealed.mainHole.minY, 48)
-    XCTAssertEqual(revealed.mainContent.minY, 8, "revealed floating top bar overlays the page")
-  }
-
   /// E. "Always show top bar" off, docked sidebar (report: hiding the top bar also took the stoplights and the
   /// sidebar header with it). Only the URL row fades; the header row stays over the sidebar, which keeps
   /// starting below it; the page starts at the top margin.
@@ -180,6 +153,11 @@ final class ShellGeometryTests: XCTestCase {
         XCTAssertEqual(g.mainContent.minY, topBar == .docked ? 48 : 8, "page frame top (not resized by a floating bar) — \(label)")
         XCTAssertEqual(g.mainHole.minX, docked ? 315 : 8, "visible page left (a floating panel lies over it) — \(label)")
         XCTAssertEqual(g.mainContent.minX, sidebar == .docked ? 315 : 8, "page frame left — \(label)")
+        XCTAssertEqual(g.mainHole.maxX, 1440 - 8, "visible page right, at the margin — \(label)")
+        XCTAssertEqual(g.mainHole.maxY, 900 - 8, "visible page bottom, at the margin — \(label)")
+        XCTAssertEqual(g.mainContent.maxX, g.mainHole.maxX, "page frame right — \(label)")
+        XCTAssertEqual(g.mainContent.maxY, g.mainHole.maxY, "page frame bottom — \(label)")
+        XCTAssertEqual(g.handle.minX, 1440 - 8 + 2, "the handle in the right margin's gutter with the split closed — \(label)")
         XCTAssertEqual(g.toolbarBand, barShown ? 40 : 0, "toolbar band — \(label)")
         XCTAssertEqual(g.mainCard, CGRect(x: g.mainHole.minX, y: 8, width: g.mainHole.width, height: 884),
                        "the card starts at the top margin, the band above the hole — \(label)")

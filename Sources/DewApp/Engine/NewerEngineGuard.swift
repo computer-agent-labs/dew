@@ -8,9 +8,10 @@ import Sparkle
 ///
 /// Right after the profile lock is taken (`main`), before the run record, the accounts' folders or the engine touch the
 /// data root, the marker there is compared with this build's Chromium; a newer one
-/// shows "Your data was last opened by a newer version of Dew" with Update Dew (Sparkle's own update window, published
-/// builds only) or Quit, and Dew quits without starting the engine. After a clean engine start the marker is written with
-/// this build's Chromium.
+/// shows "Your data needs a newer version of Dew" with Update Dew (Sparkle's own update window, published builds only)
+/// or Quit, and Dew quits without starting the engine. Just before the engine starts (`markBeforeStart`, the statement
+/// before `DewEngineBootstrap.start`) the marker is raised to this build's Chromium and kept, whatever the start does:
+/// a crash or a hang inside CefInitialize still leaves it. A raising write that fails stops the start.
 ///
 /// Only someone's own Dew (`EngineDataMarker.guardApplies`): unattended runs and copies with another bundle id (dev
 /// copies, the update gate's) neither check nor write. Their data folders are their own, an alert must never hold an
@@ -41,20 +42,38 @@ enum NewerEngineGuard {
     refuse(dataMajor: dataMajor, engineMajor: engineMajor, e2eOutput: options.e2eOutput)
   }
 
-  /// After CefInitialize succeeded (`DewEngineBootstrap.engineInitialized`): records this build's Chromium.
-  static func recordStart(_ options: LaunchOptions) {
-    guard applies(options), DewEngineBootstrap.engineInitialized else { return }
+  /// Just before `DewEngineBootstrap.start` (`EngineWiring`), so the marker means "CefInitialize was called on this
+  /// data": raises it to this build's Chromium (never lowers it; major 0, a framework that didn't load, writes nothing).
+  /// When that write fails, or the file is there but can't be read, the engine doesn't start, or it could upgrade the
+  /// data with no marker saying so: Dew says so and quits (never returns then).
+  static func markBeforeStart(_ options: LaunchOptions) {
+    guard applies(options) else { return }
+    let root = options.resolvedUserDataDirectory
     let major = DewEngineBootstrap.chromiumMajorVersion
-    guard major > 0 else { return }
     let version = DewEngineBootstrap.chromiumVersion
     let marker = EngineDataMarker(chromiumMajor: major,
                                   chromiumVersion: version.isEmpty ? nil : version,
                                   appBuild: AppVersion.isPublished() ? AppVersion.build() : nil)
-    do {
-      try marker.write(in: options.resolvedUserDataDirectory)
-    } catch {
-      NSLog("Dew: couldn't write %@: %@", EngineDataMarker.fileName, String(describing: error))
+    guard case let .failed(reason) = marker.markBeforeStart(in: root) else { return }
+    NSLog("Dew: couldn't raise %@ in %@ to Chromium %ld (%@): not starting the engine. The way out: free space, or "
+            + "make the folder and the file readable and writable, then open Dew again",
+          EngineDataMarker.fileName, root.path, major, reason)
+    let automated = options.e2eSuite != nil || options.engineHarness || options.e2eOutput != nil
+    if !automated {
+      NSApp.setActivationPolicy(.regular)
+      if !E2EBackground.enabled { NSApp.activate(ignoringOtherApps: true) }
+      let alert = NSAlert()
+      alert.alertStyle = .critical
+      alert.messageText = "Dew couldn't open your data safely"
+      alert.informativeText = "It couldn't read or save a small file in its data folder before starting (\(reason)). "
+        + "Make sure your Mac has free space and Dew's data folder and the files in it can be read and written, then "
+        + "open Dew again."
+      alert.addButton(withTitle: "Quit")
+      alert.runModal()
+    } else {
+      FileHandle.standardError.write(Data("Dew: couldn't raise \(EngineDataMarker.fileName): \(reason); not starting the engine\n".utf8))
     }
+    exit(70)  // EX_SOFTWARE, as a failed engine start
   }
 
   /// How the alert offers the newer Dew.
@@ -90,7 +109,7 @@ enum NewerEngineGuard {
     let offer = offer()
     let alert = NSAlert()
     alert.alertStyle = .critical
-    alert.messageText = "Your data was last opened by a newer version of Dew"
+    alert.messageText = "Your data needs a newer version of Dew"
     switch offer {
     case .update:
       alert.informativeText = "This version can't open it safely. Update to the latest Dew to carry on."

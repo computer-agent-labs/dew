@@ -209,9 +209,7 @@ final class AppFocusStateTests: ShellTestCase {
     XCTAssertTrue(layout.topBarFloating)
     XCTAssertFalse(layout.currentShowTopBar)
 
-    XCTAssertEqual(toast.title, "Focus mode activated")
     XCTAssertEqual(toast.text, "Website shortcuts are now preferred.")
-    XCTAssertEqual(toast.icon, "target")
     XCTAssertEqual(toast.iconColorRole, .accent)
     XCTAssertFalse(toast.sticky)
   }

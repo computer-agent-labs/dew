@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""`make lint`: the rules that need the source text alone, checked on Linux or the Mac with no build.
+
+1. No system tooltips. Every tooltip in the app is Dew's own and follows the new design: no source file brings
+   back macOS's `.help` tooltip or an AppKit `toolTip`. The menu bar
+   item keeps macOS's (AgentStatusItem.swift, and the AppKit twin's TwinAgentStatusItem.swift: it sits in the system's
+   menu bar, beside every other app's). Use `.dewToolTip`. Was DewToolTipSourceTests.testNoSystemTooltipsInTheSources.
+2. Every pointer handler says which action it is: a click, drag, drop, swipe, scroll, hover or menu handler in Sources
+   carries `// Pointer action: <id>` (an action in DewPointerActions.all) or `// Pointer action: none — why`, on its
+   line or in the comment lines right above it. Was the `unmarked == []` assertion of
+   DewPointerActionsTests.testEveryPointerHandlerSaysWhichActionItIs, whose `scan()` this ports rule for rule; that a
+   mark names a real action, and that every action is marked somewhere, stay in that test (they need the compiled list).
+
+Both read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
+tests' floors), so a wrong root can't pass by reading nothing.
+
+scripts/lint-known.txt lists findings main has on purpose until their own fix lands: they print as "known" and don't
+fail the run. An entry is the finding's path and its code line, so it follows the line if the file moves around it.
+One entry per finding: list a repeated line once per copy.
+
+Run: python3 scripts/lint.py [--root <checkout>]   (exit 0 clean, 1 findings, 2 usage)
+Tests: python3 -m unittest discover -s scripts/tests
+"""
+import argparse
+import collections
+import os
+import re
+import sys
+import unicodedata
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+KNOWN = "scripts/lint-known.txt"
+
+# Swift's `.whitespaces`: tabs and the Unicode space separators, not newlines or carriage returns.
+WHITESPACES = "\t" + "".join(c for c in map(chr, range(0x3000 + 1)) if unicodedata.category(c) == "Zs")
+
+MIN_FILES = 100  # more than this many .swift files, as testNoSystemTooltipsInTheSources had it
+MIN_MARKS = 50   # more than this many marks, as testEveryPointerHandlerSaysWhichActionItIs has it
+
+# 1. Tooltips.
+TOOLTIP_NEEDLES = (".help(", ".toolTip =", ".toolTip=", "addToolTip(")
+TOOLTIP_ALLOWED_FILES = ("AgentStatusItem.swift", "TwinAgentStatusItem.swift")  # the twin's menu bar item is the same item
+
+# 2. Pointer actions: DewPointerActionsTests's `skipped`, `handler` and `mark`, verbatim.
+# Where the person isn't: tests, dev tools, the input `dew ui` and E2E send, the mock engine.
+SKIPPED = re.compile(r"/(Testing|DevTools|E2E)/|E2EVirtualPointer|WindowInput\.swift|MockBrowserEngine|HarnessSupport|SelfTest")
+HANDLER = re.compile("|".join([
+    r"\.contextMenu( \{|\()", r"override func menu\(for", r"contextMenuProviders\[[^\]]*\] =",
+    r"TapGesture\(count: [2-9]", r"clickCount (>=|==|>) [12]", r"DragGesture\(", r"\.onDrop\(", r"\.onDrag( \{|\()",
+    r"\.draggable\(", r"\.dropDestination\(", r"beginDraggingSession", r"registerForDraggedTypes", r"func performDragOperation",
+    r"NS(Click|Pan|Press|Magnification|Rotation)GestureRecognizer\(",
+    r"override func (scrollWheel|rightMouseDown|otherMouseDown|mouseDown|mouseDragged|mouseUp|otherMouseUp|mouseEntered|mouseMoved|mouseExited|swipe|magnify|rotate|pressureChange)\(with",
+    r"NSTrackingArea\(", r"\.onHover( \{|\(perform)", r"\.onContinuousHover",
+    r"add(Local|Global)MonitorForEvents\(matching: (?!(\.keyDown|\.keyUp|\.flagsChanged|\[\.flagsChanged\])[,)])",
+    r"trackSwipeEvent\(", r"currentEvent\??\.modifierFlags", r"linkClickModifiers\(\)", r"onLongPressGesture",
+    r"LinkClickModifiers\.shared\.current", r"override func sendEvent\(",
+]))
+MARK = "// Pointer action: "
+NONE_WITHOUT_REASON = "none without a reason"
+
+
+def swift_files(sources):
+    """Every .swift file under `sources` (hidden folders too, symlinked folders not followed), as paths from it."""
+    out = []
+    for folder, dirs, files in os.walk(sources):
+        dirs.sort()
+        for name in sorted(files):
+            if name.endswith(".swift"):
+                out.append(os.path.relpath(os.path.join(folder, name), sources).replace(os.sep, "/"))
+    return out
+
+
+def read_lines(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read().split("\n")
+
+
+def marked(text):
+    """The ids a line's mark names; [] for `none — why`; None without a mark."""
+    at = text.find(MARK)
+    if at < 0:
+        return None
+    rest = text[at + len(MARK):]
+    # `none` says why: "none — the press look".
+    if rest.startswith("none"):
+        return [NONE_WITHOUT_REASON] if not rest[4:].strip(" —-:") else []
+    return [part.strip(WHITESPACES) for part in rest.split(",")]
+
+
+def tooltips(rel, lines):
+    if os.path.basename(rel) in TOOLTIP_ALLOWED_FILES:
+        return []
+    found = []
+    for i, line in enumerate(lines):
+        code = line.strip(WHITESPACES)
+        if not code.startswith("//") and any(needle in code for needle in TOOLTIP_NEEDLES):
+            found.append((rel, i + 1, code, "a system tooltip: use `.dewToolTip`"))
+    return found
+
+
+def pointer_actions(rel, lines):
+    """(marks, findings) for one file: DewPointerActionsTests.scan() for that file."""
+    if SKIPPED.search("/" + rel):
+        return 0, []
+    marks, found = 0, []
+    for i, line in enumerate(lines):
+        ids = marked(line)
+        if ids is not None:
+            marks += 1
+            if ids == [NONE_WITHOUT_REASON]:
+                found.append((rel, i + 1, line.strip(WHITESPACES), "`Pointer action: none` says why: `none — the press look`"))
+        code = line.strip(WHITESPACES)
+        if code.startswith("//") or not HANDLER.search(line):
+            continue
+        # The mark: on the line, or in the comments right above it.
+        has = ids is not None
+        j = i - 1
+        while not has and j >= 0 and lines[j].strip(WHITESPACES).startswith("//"):
+            has = marked(lines[j]) is not None
+            j -= 1
+        if not has:
+            found.append((rel, i + 1, code, f"a pointer handler without `{MARK}<id>` (an action in DewPointerActions.all, "
+                                            f"added there if it's new, so Help lists it) or `{MARK}none — why` "
+                                            "(a press look, plumbing)"))
+    return marks, found
+
+
+def load_known(root):
+    """Counter of (path, code line) from scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a
+    comment. Each entry covers one finding: a second identical line in the same file needs its own entry."""
+    known = collections.Counter()
+    path = os.path.join(root, KNOWN)
+    if not os.path.exists(path):
+        return known
+    for raw in read_lines(path):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        rel, sep, code = line.partition(": ")
+        if sep:
+            known[(rel.strip(), code.strip())] += 1
+    return known
+
+
+def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
+    """(findings, known findings, unused known entries, problems, files, marks). Problems are floors not reached."""
+    sources = os.path.join(root, "Sources")
+    files = swift_files(sources) if os.path.isdir(sources) else []
+    findings, marks = [], 0
+    for rel in files:
+        lines = read_lines(os.path.join(sources, rel))
+        findings += tooltips(rel, lines)
+        n, found = pointer_actions(rel, lines)
+        marks += n
+        findings += found
+    problems = []
+    if len(files) <= min_files:
+        problems.append(f"read {len(files)} .swift files under {sources}, expected more than {min_files}: is that the checkout?")
+    if marks <= min_marks:
+        problems.append(f"found {marks} `{MARK.strip()}` marks under {sources}, expected more than {min_marks}")
+    known = load_known(root)
+    left = collections.Counter(known)
+    new, old = [], []
+    for f in findings:
+        key = (f[0], f[2])
+        if left[key] > 0:
+            left[key] -= 1
+            old.append(f)
+        else:
+            new.append(f)
+    unused = sorted((k[0], k[1], n, known[k]) for k, n in left.items() if n > 0)
+    return new, old, unused, problems, len(files), marks
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks).")
+    parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
+    args = parser.parse_args(argv)
+    new, old, unused, problems, nfiles, nmarks = lint(args.root)
+    for rel, line, code, why in new:
+        print(f"Sources/{rel}:{line}: {why}\n    {code[:120]}")
+    for rel, line, code, _ in old:
+        print(f"known (in {KNOWN}, not counted): Sources/{rel}:{line}: {code[:120]}")
+    for rel, code, spare, listed in unused:
+        if spare < listed:
+            print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]} {listed} times and it matches "
+                  f"{listed - spare}: take {spare} off")
+        else:
+            print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
+    for problem in problems:
+        print(f"lint: {problem}")
+    ok = not new and not problems
+    print(f"lint: {'ok' if ok else 'FAILED'}: {nfiles} .swift files, {nmarks} pointer-action marks, "
+          f"{len(new)} findings{f', {len(old)} known' if old else ''}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
