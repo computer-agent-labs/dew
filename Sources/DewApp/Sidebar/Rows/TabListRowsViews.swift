@@ -251,6 +251,7 @@ struct CreatePageButtonView: View {
                        : [DewToolTip("or just use", shortcut: app.keycaps(inSide ? .newPageInSide : .newPage))],
                   side: .trailing)
       .dewToolTipLane()
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 && !app.sidebar.isDragging }
       .onChange(of: app.sidebar.isDragging) { _, dragging in if dragging { hovering = false } }
       .padding(.vertical, 2)

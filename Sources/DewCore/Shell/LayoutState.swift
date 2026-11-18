@@ -164,10 +164,13 @@ public final class LayoutState {
   /// A tab or workspace drag is in progress (keeps a floating sidebar open).
   public var isDraggingSidebarItem: Bool = false
 
+  /// A Help guide points into a hidden sidebar (`GuidePlayer`): it's shown, as a hover shows it, until the step moves on.
+  public var guideHoldsSidebar: Bool = false
+
   /// `true` while a tab/workspace drag or a sidebar popover is active: a hidden floating sidebar is laid
   /// out at `savedLeftPanelWidth` instead of collapsing under the drag/popover.
   public var keepsFloatingSidebarOpen: Bool {
-    isDraggingSidebarItem || showingLeftPanelPopover || showingExtensionPopover
+    isDraggingSidebarItem || showingLeftPanelPopover || showingExtensionPopover || guideHoldsSidebar
   }
 
   /// The sidebar is on screen: shown, or a hidden floating one held open by a drag or a popover.
@@ -274,6 +277,12 @@ public final class LayoutState {
     didSet { recalculateCurrentShowTopBar() }
   }
 
+  /// A Help guide points at a hidden top bar (`GuidePlayer`): it shows, as a hover at the top edge shows it, until the
+  /// step moves on.
+  public var guideHoldsTopBar: Bool = false {
+    didSet { recalculateCurrentShowTopBar() }
+  }
+
   /// Top bar overlays the page and is hidden until hovered: `focusMode || autoHideTopBar`.
   public var topBarFloating: Bool {
     focusModeActive || autoHideTopBar
@@ -286,7 +295,7 @@ public final class LayoutState {
 
   /// Re-derives `currentShowTopBar`. Only writes (and so only notifies observers) when the value changes.
   public func recalculateCurrentShowTopBar() {
-    let newValue = !topBarFloating || showTopBar || showingTranslatorPopover
+    let newValue = !topBarFloating || showTopBar || showingTranslatorPopover || guideHoldsTopBar
     if currentShowTopBar != newValue {
       currentShowTopBar = newValue
     }

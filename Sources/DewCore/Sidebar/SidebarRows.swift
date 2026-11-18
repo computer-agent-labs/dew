@@ -199,7 +199,6 @@ public enum SidebarRowsBuilder {
       return out
     }
 
-    var rows: [SidebarRow] = []
     let primary = project(base.primary, .main)
     let secondary = project(base.secondary, .side)
     let main = self.mainRows(primary, base: base, drag: drag)
@@ -211,6 +210,11 @@ public enum SidebarRowsBuilder {
     // without pages or folders has only the button: an empty workspace doesn't need the line.
     let hasMain = base.hasPrimaryTabs || !base.folders.isEmpty
     let isEmpty = !hasMain && !base.hasSecondaryTabs
+    // An empty workspace's New Page, unused (its Lazy Search open): the button turns into it, the one row in its place,
+    // so a click on New Page doesn't show a second New Page row. Used, or with anything else in the workspace, the
+    // button is back above it.
+    if !dragging, let page = base.workspace.flatMap(Self.loneFreshNewPage(in:)) { return [.init(kind: .tab(page, section: .main))] }
+    var rows: [SidebarRow] = []
     if (base.hasSecondaryTabs && hasMain) || dragging {
       rows.append(.init(kind: .header(.main)))
     }
@@ -252,6 +256,21 @@ public enum SidebarRowsBuilder {
       }
     }
     return rows
+  }
+
+  /// The list of `workspace` is just its unused New Page, in the button's place (with the Locked section; the title keeps
+  /// the empty workspace's room above it).
+  public static func showsLoneFreshNewPage(_ workspace: Workspace) -> Bool {
+    LockedSection.isEnabled && loneFreshNewPage(in: workspace) != nil
+  }
+
+  /// The workspace's only page, when it's a fresh New Page in Main: no folder, not in the split screen, and not locked (a
+  /// New Page the person locked stays above the hairline, with the button under it). Read from the workspace, without its
+  /// rows: the column asks on every redraw, whatever the workspace holds.
+  static func loneFreshNewPage(in workspace: Workspace) -> BrowserTab? {
+    guard workspace.folders.isEmpty, workspace.tabs.count == 1, let page = workspace.tabs.first,
+          !page.displayInSideView, page.isFreshNewPage, !LockedSection.contains(page) else { return nil }
+    return page
   }
 
   /// The rows with Classic sidebar on, without the Locked section: Main's label next to a Side
