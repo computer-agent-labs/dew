@@ -5,6 +5,10 @@
     scripts/unit-tests-for-change.py --xcodebuild BASE [HEAD]
                                                         one line for `make test UNIT_BASE=…`: ALL, NONE or the
                                                         -only-testing: flags (the reasons go to stderr)
+    scripts/unit-tests-for-change.py --default-base     the base a plain `make test` uses: the merge-base of HEAD
+                                                        with origin/main (main without an origin), or ALL (HEAD on
+                                                        main, the main branch out, no such ref, or an origin
+                                                        that is a folder); the mode line goes to stderr
     scripts/unit-tests-for-change.py --check-run DERIVED_DATA FLAGS…
                                                         after the run: fails when it ran no test, or when a selected
                                                         class didn't run every one of its tests (passed, failed and
@@ -12,7 +16,9 @@
 
 The change is every file that differs between BASE and HEAD, plus the checkout's uncommitted edits and untracked files
 when HEAD is what the checkout has out (or no HEAD is given), since the build compiles the working tree. A rename counts
-as a delete plus an add.
+as a delete plus an add. Every file a commit in BASE..HEAD touched counts too (a merge's own resolutions as well), even
+when the net diff has it unchanged: a stale origin/main can put the base before a newer main's change that the branch
+then reverts, and that revert must still run the file's tests.
 
 What the tests build and read (project.yml, and the #filePath lookups in Tests/DewCoreTests):
 - DewCoreTests compiles Tests/DewCoreTests and links only DewCore (Sources/DewCore, Sources/DewShared and the iOS app's
@@ -51,8 +57,9 @@ It runs everything (ALL) when it can't tell:
 Files outside the unit targets (Sources/DewApp, DewCLI, Helper, docs, E2E, scripts, the server, the iOS app) select
 only their readers, or nothing, whether changed, new or deleted: no unit test compiles them.
 
-Selective is for the loops between merges; it never counts as unit-green. The full run (`make test`) happens on the
-merge gate for main (once per PR), or once per set on the set's final commit for a stacked landing.
+Selective is the default for `make test` wherever a base is known (--default-base); it never counts as unit-green.
+The full run is `make test UNIT_ALL=1`: the run of every new main, and by hand before a merge when the change is
+shared or risky.
 """
 
 import glob
@@ -91,7 +98,8 @@ TEST_SUPPORT_NAME = re.compile(r"^(Fixtures.*|.*TestSupport.*|Fake.*|.*Fixture.*
 
 # Tests that read files outside the unit targets at run time: (path prefix, extension or None, the classes that read
 # it). HELP_TESTS stands for every class in Tests/DewCoreTests/Help, read from the folder.
-SOURCE_SCANS = ["UIAnchorCatalogueTests", "DewPointerActionsTests", "IconClipAuditTests", "MaxGlassClearGlassListTests"]
+SOURCE_SCANS = ["UIAnchorCatalogueTests", "DewPointerActionsTests", "IconClipAuditTests", "MaxGlassClearGlassListTests",
+                "MotionCoverageTests"]
 DEW_AGENT_CONTRACT = ["DewAgentEngineTests", "DewAgentUITests"]
 HELP_TESTS = "Tests/DewCoreTests/Help/"
 READERS = [
@@ -200,6 +208,12 @@ def changed_files(base, head, with_worktree):
         seen = {p for _, p in rows}
         rows += [("A", p) for p in git("ls-files", "--others", "--exclude-standard").splitlines() if p and p not in seen]
     return rows
+
+
+def committed_files(base, head):
+    """Every path a commit in base..head touched: both names of a rename, a deleted file, a merge's own resolutions."""
+    out = git("log", "--format=", "--name-only", "--no-renames", "--cc", f"{base}..{head}", "--")
+    return {p for p in out.splitlines() if p}
 
 
 class Repo:
@@ -422,6 +436,11 @@ def select(base, head=None):
     with_worktree = head is None or head == checkout
     changes = changed_files(base, head, with_worktree)
     repo = Repo(Tree(base), Tree(None) if with_worktree else Tree(head))
+    # Changed and changed back in base..head: no net diff, but a commit touched it (a revert on a stale base).
+    listed = {p for _, p in changes}
+    for p in sorted(committed_files(base, head or checkout) - listed):
+        both = p in repo.base.has and p in repo.head.has
+        changes.append(("M" if both else "A" if p in repo.head.has else "D", p))
     known = {f"DewCoreTests/{c}" for c in repo.test_classes} | repo.all_engine_tests
     if not repo.test_classes or not repo.all_engine_tests:
         return "ALL", set(), [], ["class discovery found no test classes"]
@@ -528,13 +547,70 @@ def check_run(derived, flags):
     return 1 if problems else 0
 
 
+# The default base for a plain `make test`.
+
+# A remote's address on another machine (https://host/…, ssh://…, git@host:path), not a folder on this one.
+NETWORK_REMOTE = re.compile(r"^(?!file:)(?:[A-Za-z][A-Za-z0-9+.-]*://|[^/:]+:)")
+
+
+def default_base():
+    """("BASE", sha, why) or ("ALL", None, why): what a plain `make test` runs against.
+
+    The base is the merge-base of HEAD with origin/main, or with main when the checkout has no origin. A checkout whose
+    origin is a folder (a clone of a local checkout, or a copy of a bare base.git) can't tell how old its main is, so it
+    runs everything unless UNIT_BASE is given. HEAD on main (the merge-base is HEAD itself) runs everything: an empty
+    change must never run nothing, and main gets the full suite. So does a checkout with the main (or master) branch out,
+    even one ahead of origin/main: its commits are main's."""
+    try:
+        head = git("rev-parse", "--verify", "HEAD^{commit}").strip()
+    except (subprocess.CalledProcessError, OSError):
+        return "ALL", None, "no commit checked out"
+    try:
+        origin = git("config", "--get", "remote.origin.url").strip()
+    except subprocess.CalledProcessError:
+        origin = None
+    if origin is not None and not NETWORK_REMOTE.match(origin):
+        return "ALL", None, (f"origin is {origin}, a copy whose main can be old; "
+                             "pass UNIT_BASE=<merge-base with main> for a selective run")
+    refs = ["origin/main", "main"] if origin is not None else ["main"]
+    for ref in refs:
+        try:
+            tip = git("rev-parse", "--verify", "--quiet", ref + "^{commit}").strip()
+        except subprocess.CalledProcessError:
+            continue
+        try:
+            base = git("merge-base", head, tip).strip()
+        except subprocess.CalledProcessError:
+            return "ALL", None, f"HEAD and {ref} share no commit"
+        if base == head:
+            return "ALL", None, f"HEAD {head[:9]} is on {ref}, no change to select for"
+        try:
+            branch = git("symbolic-ref", "--quiet", "--short", "HEAD").strip()
+        except subprocess.CalledProcessError:
+            branch = None   # detached
+        if branch in ("main", "master"):
+            return "ALL", None, f"the checkout has {branch} out, {head[:9]}, ahead of {ref}: its commits are main's"
+        return "BASE", base, f"the merge-base of HEAD and {ref}"
+    return "ALL", None, f"no {' or '.join(refs)} in this checkout"
+
+
 def main(argv):
     if argv[:1] == ["--check-run"] and len(argv) >= 2:
         return check_run(argv[1], argv[2:])
+    if argv == ["--default-base"]:
+        verdict, base, why = default_base()
+        if verdict == "BASE":
+            print(f"unit tests: selective, base {base[:9]} ({why}); UNIT_ALL=1 runs everything", file=sys.stderr)
+            print(base)
+        else:
+            print(f"unit tests: full run ({why})", file=sys.stderr)
+            print("ALL")
+        return 0
     flags = [a for a in argv if a.startswith("--")]
     args = [a for a in argv if not a.startswith("--")]
     if not 1 <= len(args) <= 2 or set(flags) - {"--xcodebuild"}:
         print("usage: unit-tests-for-change.py [--xcodebuild] BASE [HEAD]\n"
+              "       unit-tests-for-change.py --default-base\n"
               "       unit-tests-for-change.py --check-run DERIVED_DATA FLAGS…", file=sys.stderr)
         return 2
     machine = "--xcodebuild" in flags

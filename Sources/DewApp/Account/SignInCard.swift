@@ -279,6 +279,7 @@ struct SignInWelcomeButton: View {
         .contentShape(shape)
         .opacity(configuration.isPressed ? 0.85 : 1)
         .scaleEffect(configuration.isPressed ? 0.985 : 1)
+        // motion: as designed — the sign-in card belongs to the first-launch intro
         .animation(.easeOut(duration: 0.15), value: hovering)
         .dewButtonPointer()
     }

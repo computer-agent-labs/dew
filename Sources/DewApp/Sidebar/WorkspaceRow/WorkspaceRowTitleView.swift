@@ -296,13 +296,13 @@ private final class WorkspaceTitleBubbleView: NSView {
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.fromValue = oldOpacity
       fade.toValue = opacity
-      fade.duration = 0.09
+      fade.duration = Motion.duration(0.09)
       layer.add(fade, forKey: "bubble.opacity")
       if !reduceMotion {
         let zoom = CABasicAnimation(keyPath: "transform.scale")
         zoom.fromValue = oldScale
         zoom.toValue = scale
-        zoom.duration = 0.09
+        zoom.duration = Motion.duration(0.09)
         zoom.timingFunction = CAMediaTimingFunction(name: .easeOut)
         layer.add(zoom, forKey: "bubble.scale")
       }

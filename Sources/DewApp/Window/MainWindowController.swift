@@ -179,6 +179,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
     movingTo = frame
     NSAnimationContext.runAnimationGroup { context in
+      // motion: as designed — the sign-in card giving way to the browser, the first-launch intro's
       context.duration = 0.5
       context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       window.animator().setFrame(frame, display: true)

@@ -575,7 +575,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
     for (const char* arm : {"DEW_ENGINE_NO_PAGE_SCRIPTS", "DEW_ENGINE_NO_COLOR_OBSERVER", "DEW_ENGINE_NO_EDIT_OBSERVER",
                             "DEW_ENGINE_NO_MEDIA_OBSERVER", "DEW_ENGINE_NO_FOCUS_REPORTS", "DEW_ENGINE_SKIP_SCRIPTS",
                             "DEW_ENGINE_NO_TOP_SAMPLE", "DEW_ENGINE_NO_PAGE_PICTURE", "DEW_ENGINE_NO_EXTENSION_SW_VOTER",
-                            "DEW_ENGINE_KEY_SEARCH_ON_HIDE"}) {
+                            "DEW_ENGINE_KEY_SEARCH_ON_HIDE", "DEW_ENGINE_NO_NATIVE_FORM_SIGNAL"}) {
       if (const char* v = getenv(arm)) {
         Log("engine: measurement switch %s=%s", arm, v);
       }
@@ -2440,12 +2440,26 @@ static NSString* const kWebStoreLabelScript =
     d->SetList("matches", matches);
     list->SetDictionary(i++, d);
   }
+  // A shared prelude's source goes once per list, with the first script naming it; the helper finds it by name.
+  NSMutableDictionary<NSString*, NSString*>* preludesSent = [NSMutableDictionary dictionary];
   for (DewUserScript* s in _userScripts) {
     CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
     d->SetString("name", dew::ToStd(s.name));
     d->SetString("source", dew::ToStd(s.source));
     d->SetBool("start", s.atDocumentStart);
     d->SetBool("allFrames", s.allFrames);
+    if (s.preludeName.length > 0 && s.preludeSource) {
+      d->SetString("prelude", dew::ToStd(s.preludeName));
+      NSString* sent = preludesSent[s.preludeName];
+      if (!sent) {
+        preludesSent[s.preludeName] = s.preludeSource;
+        d->SetString("preludeSource", dew::ToStd(s.preludeSource));
+      } else if (![sent isEqualToString:s.preludeSource]) {
+        // The contract: scripts naming one prelude give the same source. The first one sent is the one frames run.
+        dew::Log("user script %s names prelude %s with another source than an earlier script: the first is kept",
+                s.name.UTF8String, s.preludeName.UTF8String);
+      }
+    }
     CefRefPtr<CefListValue> matches = CefListValue::Create();
     size_t j = 0;
     for (NSString* m in s.matches) {
@@ -3517,6 +3531,10 @@ static NSInteger DewFileDescriptorLimit() {
     @"offTheRecordOfProfile" : @(dew::OffTheRecordOfProfileSupported()),
     @"extensionActions" : @(dew::ExtensionClickPatch().run != nullptr),
     @"siteQuestions" : @(dew::SiteQuestionsSupported()),
+    // Patch 0026: the engine has the native form signal, and whether this run turned it off (measurement kill switch,
+    // read by the renderers, which get the app's environment).
+    @"nativeFormSignal" : @(dew::NativeFormSignalExported()),
+    @"nativeFormSignalOff" : @(getenv("DEW_ENGINE_NO_NATIVE_FORM_SIGNAL") != nullptr),
   };
 }
 

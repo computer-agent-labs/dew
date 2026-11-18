@@ -60,24 +60,7 @@ final class KeyEventPipelineTests: XCTestCase {
   }
 
   // MARK: Fast paths (key delay): the same shortcuts with and without them
-
-  /// The shortcut checks' fast paths (`usesKeyFastPaths`: a key typed into a page's field skips the "page passed on it"
-  /// walk; a key no reserved shortcut has skips the reserved walk) give exactly the walks' answers, for the keys of the
-  /// main block and the navigation keys with the usual modifier sets, in every focus, mapping mode, preference, focus
-  /// mode, override key and override state.
-  func testFastPathsGiveTheSameShortcutsAsTheFullWalks() {
-    let matched = compareFastPathsWithWalks(keyCodes: KeyboardLayoutCharacters.mainBlockKeyCodes + [36, 48, 49, 51, 53, 116, 121, 123, 125])
-    // The comparison isn't vacuous: many keys do name a shortcut.
-    XCTAssertGreaterThan(matched, 1000)
-  }
-
-  /// The same on a layout whose keys print other characters than the event types (an AZERTY-like table): the label tier
-  /// and the typed-character tier then name different shortcuts.
-  func testFastPathsGiveTheSameShortcutsOnAnotherLayoutTable() {
-    translator.overrides = [12: "a", 0: "q", 13: "z", 6: "w", 46: ",", 17: "y", 16: "t"]
-    translator.layoutID = "com.apple.keylayout.French"
-    XCTAssertGreaterThan(compareFastPathsWithWalks(keyCodes: [0, 6, 12, 13, 16, 17, 18, 29, 37, 45, 46, 47]), 50)
-  }
+  // The exhaustive sweeps over every key and setting: KeyEventFastPathSweepTests.
 
   /// A key whose label tier names a shortcut that isn't reserved and whose typed character names a reserved one
   /// (Traditional ⌘T): the earlier tier wins, so nothing runs before the page, with or without the fast path; and the other
@@ -117,61 +100,6 @@ final class KeyEventPipelineTests: XCTestCase {
 
   private func keys(_ key: KeyEvent) -> ShortcutKeyCharacters {
     translator.shortcutCharacters(forKeyCode: key.keyCode, command: key.modifiers.contains(.command))
-  }
-
-  /// Compares the two checks with and without the fast paths for `keyCodes` under every setting that changes them;
-  /// returns how many keys named a shortcut.
-  private func compareFastPathsWithWalks(keyCodes: [UInt16]) -> Int {
-    let flagSets: [NSEvent.ModifierFlags] = [[], .shift, .option, .control, .command, [.command, .shift], [.command, .option],
-                                             [.command, .control], .function]
-    let snapshots: [(String, KeyboardFocusSnapshot)] = [
-      ("page", page), ("typing in page", typingInPage), ("app chrome", appChrome),
-      ("popup field", popup(editable: true)), ("popup", popup(editable: false)),
-      ("Lazy Search field", KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: false))),
-      ("mini-window page", KeyboardFocusSnapshot(window: .miniWindow(tabID: UUID()), responder: .webContent(.primary), editableFocused: false)),
-      ("mini-window field", KeyboardFocusSnapshot(window: .miniWindow(tabID: UUID()), responder: .webContent(.primary), editableFocused: true)),
-    ]
-    let us = KeyboardLayoutCharacters(sourceID: "com.apple.keylayout.US")
-    var matched = 0
-    for mode in [ShortcutMappingMode.modern, .traditional] {
-      for preference in [ShortcutModePreference.preferDew, .preferWebsite, .preferWebsiteInFocusMode] {
-        for singleKeys in [true, false] where mode == .traditional || singleKeys {
-          for overrideModifier in mode == .modern ? [OverrideModifier.function, .control] : [.function] {
-            env.setMappingMode(mode)
-            env.settings.settings.enableSingleKeyShortcuts = singleKeys
-            env.settings.settings.shortcutPreference = preference
-            env.settings.settings.overrideModifier = overrideModifier
-            env.shortcuts.rebuild()
-            for focusMode in preference == .preferWebsiteInFocusMode ? [false, true] : [false] {
-              context.chrome.focusMode = focusMode
-              for override in [false, true] {
-                env.keyboard.overrideMode = override
-                for (name, snapshot) in snapshots {
-                  for keyCode in keyCodes {
-                    for flags in flagSets {
-                      let characters = us?.eventCharacters(forKeyCode: keyCode, flags: ShortcutModifiers(rawValue: flags.rawValue))
-                        ?? USKeyLayout.eventCharacters(forKeyCode: keyCode) ?? ""
-                      let key = event(.keyDown, keyCode: keyCode, characters: characters, flags: flags)
-                      pipeline.usesKeyFastPaths = true
-                      let fast = (pipeline.secondPassCommand(key, snapshot: snapshot), pipeline.reservedCommand(key, keys: keys(key), snapshot: snapshot))
-                      pipeline.usesKeyFastPaths = false
-                      let walked = (pipeline.secondPassCommand(key, snapshot: snapshot), pipeline.reservedCommand(key, keys: keys(key), snapshot: snapshot))
-                      if fast.0 != nil || fast.1 != nil { matched += 1 }
-                      let setting = "\(mode) \(preference) single keys \(singleKeys) \(overrideModifier) focus mode \(focusMode) override \(override) \(name) key \(keyCode) flags \(flags.rawValue)"
-                      XCTAssertEqual(fast.0, walked.0, "second pass: " + setting)
-                      XCTAssertEqual(fast.1, walked.1, "reserved: " + setting)
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-    env.keyboard.overrideMode = false
-    pipeline.usesKeyFastPaths = true
-    return matched
   }
 
   // MARK: Synthetic events

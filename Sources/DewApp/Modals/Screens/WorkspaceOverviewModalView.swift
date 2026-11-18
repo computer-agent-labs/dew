@@ -224,7 +224,7 @@ struct WorkspaceOverviewModalView: View {
       .onChange(of: state.scrollStep) { _, step in
         guard let step else { return }
         let fraction = cardAnchor(toEnd: step.towardEnd)
-        withAnimation(.easeInOut(duration: 0.22)) {
+        withAnimation(Motion.scaled(.easeInOut(duration: 0.22))) {
           proxy.scrollTo(step.card, anchor: fraction.map { UnitPoint(x: $0, y: 0.5) } ?? (step.towardEnd ? .trailing : .leading))
         }
       }
@@ -243,14 +243,14 @@ struct WorkspaceOverviewModalView: View {
   private func reveal(_ card: UUID, proxy: ScrollViewProxy) {
     let strip = state.stripFrame
     guard let frame = state.cardFrames[card], strip.width > 0 else {
-      withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(card) }
+      withAnimation(Motion.scaled(.easeOut(duration: 0.15))) { proxy.scrollTo(card) }
       return
     }
     let left = strip.minX + Self.stripFadeLength, right = strip.maxX - Self.stripFadeLength
     if frame.minX >= left - 0.5 && frame.maxX <= right + 0.5 { return }
     let toEnd = frame.maxX > right
     let fraction = cardAnchor(toEnd: toEnd)
-    withAnimation(.easeOut(duration: 0.15)) {
+    withAnimation(Motion.scaled(.easeOut(duration: 0.15))) {
       proxy.scrollTo(card, anchor: fraction.map { UnitPoint(x: $0, y: 0.5) })
     }
   }
