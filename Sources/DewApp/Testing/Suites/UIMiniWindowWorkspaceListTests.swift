@@ -19,6 +19,7 @@ extension UISuites {
       let chevron = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini), "⌄")
       let at = NSPoint(x: chevron.midX, y: chevron.midY)
       let pageBefore = tab.workspace
+      let frameBefore = mini.frame
 
       // Open: the field has the keyboard, the theme's appearance, and "m" types.
       await E2EInput.click(at: at, in: mini)
@@ -77,6 +78,9 @@ extension UISuites {
       try await ctx.waitUntil("⌄ again closes it", timeout: 3) { list.phase == .hidden }
       await ctx.sleep(0.5)
       ctx.expect(list.phase == .hidden, "and it stays closed (no reopening on the same click)")
+      // macOS 27 counts two clicks in the title bar by their time and place as its double-click: the window filled the
+      // screen and the next click missed the moved ⌄. Clicks on ⌄ never count (`TitleBarDoubleClickFilter`).
+      ctx.expect(mini.frame == frameBefore, "quick clicks on ⌄ leave the window as it was", "\(frameBefore) → \(mini.frame)")
 
       // ⌄ (or M) while it's closing: it shows again once closed.
       await E2EInput.click(at: at, in: mini)

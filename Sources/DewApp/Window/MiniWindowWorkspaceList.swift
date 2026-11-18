@@ -5,17 +5,17 @@ import SwiftUI
 
 // The "Keep in" ⌄ workspace list of a link's mini-window (M opens it too).
 //
-// Found (2026-10-28): opening and closing it looked laggy and low-FPS. SwiftUI's `.popover` built a new hosting
-// view for every opening, sized it in several passes (its scroll view measuring every workspace's row), then ordered
-// the window in — 57 ms of main thread on a profile's 34 workspaces, in the frame NSPopover's time-based open animation
-// starts in, so its first frames were lost — and tore it all down on close. Here one NSPopover per mini-window keeps its
-// list built (prepared once, after the window appears) at a size known in advance (`WorkspaceListMetrics`): opening
-// only orders it in, closing only orders it out. Nothing here counts frames: NSPopover animates by time, at whatever
-// rate the screen runs.
+// Why the list stays built: a popover made for every opening, sized in several passes (its scroll view measuring
+// every workspace's row), then ordered in, took 57 ms of main thread on 34 workspaces, in the frame NSPopover's
+// time-based open animation starts in, so its first frames were lost and opening and closing looked laggy; and it
+// was all torn down on close. Here one popover per mini-window keeps its list built (prepared once, after the
+// window appears) at a size known in advance (`WorkspaceListMetrics`): opening only orders it in, closing only orders
+// it out. It's Dew's own popover (`DewPopover`, in our glass), as every popover in Dew is. Nothing here counts frames:
+// it fades by time, at whatever rate the screen runs.
 
-/// The list's layout, fixed so the popover's size never has to be asked of SwiftUI. The SwiftUI list it replaces was
-/// always 300 × 290, however many rows (measured on a real profile, 2026-10-28: search 28, rows 217, divider 1,
-/// footer 24, in a 5 inset with 5 between).
+/// The list's layout, fixed so the popover's size never has to be measured: always 300 × 290, however many rows
+/// (measured on a real profile, 2026-10-28: search 28, rows 217, divider 1, footer 24, in a 5 inset with 5
+/// between).
 enum WorkspaceListMetrics {
   static let width: CGFloat = 300
   /// Around the whole list (its `.padding`).
@@ -70,7 +70,7 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
   private weak var tab: BrowserTab?
   private let state: MiniWindowState
   private let app: AppState
-  private let popover = NSPopover()
+  private let popover = DewPopover()
   private var hosting: NSView?
   /// The ⌄ (`WorkspaceListChevronNSView`): the popover points at it.
   private weak var anchor: NSView?
@@ -153,7 +153,7 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
     container.addSubview(hosting)
     let controller = NSViewController()
     controller.view = container
-    // The controller first: NSPopover takes its size from the controller's view, then from `contentSize`.
+    // The controller first, then its fixed size (`contentSize`): the popover never measures the list.
     popover.contentViewController = controller
     popover.contentSize = size
     container.layoutSubtreeIfNeeded()
@@ -187,7 +187,7 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
     popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     onMark?("showReturn")
     guard popover.isShown else {
-      // AppKit didn't show it (the anchor left its window meanwhile).
+      // It didn't show (the anchor left its window meanwhile).
       phase = .hidden
       state.showWorkspaceList = false
       endShowInterval()
@@ -213,8 +213,8 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
     app.effects.openInWorkspace(tab, workspace, remember: remember)
   }
 
-  /// Whether `event` is the mouse-down that closed the list (NSPopover closes a transient popover on a mouse-down
-  /// outside it before that event reaches the view under it).
+  /// Whether `event` is the mouse-down that closed the list (a transient popover closes on a mouse-down outside it
+  /// before that event reaches the view under it).
   func wasClosed(by event: NSEvent) -> Bool {
     guard let closingEvent else { return false }
     return closingEvent.number == event.eventNumber && closingEvent.timestamp == event.timestamp
@@ -259,7 +259,7 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
     onMark?("didClose")
     guard showAfterClose, !disposed else { return }
     showAfterClose = false
-    // Not from inside AppKit's close.
+    // Not from inside the popover's close.
     DispatchQueue.main.async { [weak self] in self?.show() }
   }
 
@@ -286,7 +286,7 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
     prepareWork?.cancel()
     prepareWork = nil
     closeNow()
-    // Even if AppKit's close callbacks come later (or never, the delegate gone): the window's mirror is cleared.
+    // Even if the popover's close callbacks come later (or never, the delegate gone): the window's mirror is cleared.
     phase = .hidden
     state.showWorkspaceList = false
     onMark = nil
@@ -308,7 +308,7 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
 // MARK: - ⌄
 
 /// The header's ⌄: an AppKit surface takes its clicks (`WorkspaceListChevronNSView`), so a click that closes the open
-/// list (NSPopover closes on that mouse-down) doesn't reopen it on mouse-up, as a SwiftUI button would.
+/// list (the popover closes on that mouse-down) doesn't reopen it on mouse-up, as a SwiftUI button would.
 struct WorkspaceListChevron: View {
   let list: MiniWindowWorkspaceList
   /// `MiniWindowState.showWorkspaceList`.

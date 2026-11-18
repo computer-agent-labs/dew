@@ -4,8 +4,8 @@ import SwiftUI
 // Dew's own popovers. From macOS 26 AppKit draws a
 // popover's frame and arrow as Apple's Liquid Glass, whatever its content draws. Dew's popovers show in a panel of our
 // own instead (our glass is Dew's only glass): our glass in a bubble with a tip (`PopoverBubbleShape`, the folder
-// peek's), the floating panels' faint shadow and the small glass's thin edge line, beside what it points at. One stays
-// AppKit's for now: the mini-window's ⌄ list.
+// peek's), the floating panels' faint shadow and the small glass's thin edge line, beside what it points at. Every
+// popover in Dew is one of these, the mini-window's ⌄ list too.
 //
 // It floats over Dew's moving content, so its glass is live glass, never the clear "over the desktop" glass
 // (`maxGlassOverDesktop`, reset inside); the content's own popover fill (`popoverFill`, the frame's frost) lies on it
@@ -90,7 +90,7 @@ private struct DewPopoverCloseKey: EnvironmentKey {
 }
 
 public extension EnvironmentValues {
-  /// Inside a `dewPopover` with our glass: closes it (nil in AppKit's) (SwiftUI's `dismiss` there belongs to what showed it, not to the popover).
+  /// Inside a `dewPopover`: closes it (nil elsewhere) (SwiftUI's `dismiss` there belongs to what showed it, not to the popover).
   var dewPopoverClose: (@MainActor () -> Void)? {
     get { self[DewPopoverCloseKey.self] }
     set { self[DewPopoverCloseKey.self] = newValue }
@@ -832,8 +832,8 @@ final class DewPopoverAnchorView: NSView {
 }
 
 public extension View {
-  /// A popover, in Dew's own glass with our glass (`DewPopover`), AppKit's otherwise: `popover(isPresented:arrowEdge:)`
-  /// for Dew's popovers. `arrowEdge`: the side of this view it comes out on.
+  /// A popover in Dew's own glass (`DewPopover`): Dew's `popover(isPresented:arrowEdge:)`. `arrowEdge`: the side of this
+  /// view it comes out on.
   @ViewBuilder
   func dewPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge, anchorClickPassesThrough: Bool = false,
                                  @ViewBuilder content: @escaping () -> Content) -> some View {
@@ -846,7 +846,7 @@ public extension View {
   }
 
   /// For a popover's content shown by AppKit code (`DewPopover`'s own content controller): the frame's frost behind it
-  /// unless it has a `popoverFill`, as `dewPopover` gives its content. Nothing in today's app.
+  /// unless it has a `popoverFill`, as `dewPopover` gives its content (`AgentStatusItem`'s panel).
   @ViewBuilder
   func dewPopoverFallbackFill() -> some View {
     modifier(DewPopoverFallbackFill())

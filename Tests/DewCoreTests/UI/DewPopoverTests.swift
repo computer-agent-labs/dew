@@ -3,8 +3,7 @@ import SwiftUI
 import XCTest
 @testable import DewCore
 
-/// Dew's own popovers (`DewPopover`): where the bubble goes and, with our glass (`make test GLASS=own` or `GLASS=max`),
-/// what shows and closes it.
+/// Dew's own popovers (`DewPopover`): where the bubble goes, and what shows and closes it.
 @MainActor
 final class DewPopoverTests: XCTestCase {
   private let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
