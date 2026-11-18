@@ -376,20 +376,58 @@ struct SidePaneCard: View {
   let content: CGRect
   let cornerRadius: CGFloat
   let isOverlay: Bool
+  /// The closed cheat sheet kept in the window (`RootView.sidePlace`), at the place it opens at: not drawn, no clicks; its
+  /// kept sheet out of the accessibility tree from the close's first frame and its hosting view hidden after a moment
+  /// (`KeptCheatSheetSlotView.hideDelay`).
+  /// Opening it shows the same views again, which no longer leave and join the window at every close and open: with an
+  /// assistive app running (an AX client: VoiceOver, window managers, launchers, password managers), SwiftUI updates its
+  /// accessibility focus for each hosting view joining the window.
+  var parked = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
+  /// Where `RootView` puts the card.
+  struct Place {
+    let card: CGRect
+    let content: CGRect
+    let band: CGFloat
+    let parked: Bool
+  }
+
+  /// `DEW_PANEL_VIEWS_REATTACH=1`: a closed cheat sheet's card leaves the window, as before (its kept sheet's hosting view
+  /// taken out of the window, put back at the next opening).
+  static let reattaches = ProcessInfo.processInfo.environment["DEW_PANEL_VIEWS_REATTACH"] == "1"
+
+  /// The side view stays in the window while closed: the kept cheat sheet (`KeptCheatSheet`; not with
+  /// `DEW_RIGHT_PANEL_OPEN_OLD=1`, which makes a new one each time). Not the other side views (a page, downloads, Dew Agent,
+  /// extensions: they read live state or start work as they appear).
+  @MainActor static func keepsClosed(_ app: AppState) -> Bool {
+    !reattaches && !RightPanelOpen.old && app.rightPanel.sideViewType == .cheatSheet && app.commandSystem != nil
+  }
+
   var body: some View {
-    if isOverlay {
-      // Hover mode (a main page dragged while the panel was closed): the side content is hidden
-      // and only the drop target shows, blurring the main card under it (0.2 s fade — run
-      // by Core Animation in `SplitScreenDropTargetOverlay`).
-      SplitScreenDropTargetOverlay(cornerRadius: cornerRadius)
-        .frame(width: max(0, card.width), height: max(0, card.height))
-        .offset(x: card.minX, y: card.minY)
-    } else {
-      sideContent
+    Group {
+      if isOverlay {
+        // Hover mode (a main page dragged while the panel was closed): the side content is hidden
+        // and only the drop target shows, blurring the main card under it (0.2 s fade — run
+        // by Core Animation in `SplitScreenDropTargetOverlay`).
+        SplitScreenDropTargetOverlay(cornerRadius: cornerRadius)
+          .frame(width: max(0, card.width), height: max(0, card.height))
+          .offset(x: card.minX, y: card.minY)
+      } else {
+        sideContent
+      }
     }
+    // Kept, closing or opening: everything in it at its place at once; opening, only its opacity moves, as the fade a new
+    // card came in with (`.opacity` insertion).
+    .animation(nil, value: parked)
+    .opacity(parked ? 0 : 1)
+    // Closing, at once (a removed card went in one frame, no fade: measured frame by frame);
+    // a fade here made the close show up to ~10-30 ms later.
+    .transaction(value: parked) { if parked { $0.animation = nil } }
+    .allowsHitTesting(!parked)
+    // Not `.accessibilityHidden(parked)`: flipping it made SwiftUI redo the card's accessibility in the close's turn (an
+    // assistive app running); the slot hides its sheet from VoiceOver itself, and the rest of the card has no element.
   }
 
   /// The side card as it casts the levitation shadow: a page card's (`PaneCard.shadowCard`), a side view's own frame, none
@@ -413,7 +451,12 @@ struct SidePaneCard: View {
         case .modal(.extensionSidePanel(let id)):
           if let extensions = app.extensions { extensions.sidePanelView(id) } else { SplitScreenHomeView() }
         case .cheatSheet:
-          if let commands = app.commandSystem { commands.cheatSheetView() } else { SplitScreenHomeView() }
+          // Kept built after its first showing (`KeptCheatSheet`); `DEW_RIGHT_PANEL_OPEN_OLD=1`: a new one each time.
+          if let commands = app.commandSystem {
+            if RightPanelOpen.old { commands.cheatSheetView() } else { KeptCheatSheetSlot(app: app, commands: commands, parked: parked) }
+          } else {
+            SplitScreenHomeView()
+          }
         default: SplitScreenHomeView()
         }
       }
@@ -434,6 +477,12 @@ struct SidePaneCard: View {
       .offset(x: card.minX, y: card.minY)
     }
   }
+}
+
+/// `RootView`'s box: the cheat sheet has been shown in this window (not observed: only the body sets it, as it shows).
+@MainActor
+final class KeptSidePanel {
+  var kept = false
 }
 
 /// The toolbar band's look for a card (unified top bar): the page's own top colour, or the gradient along its top edge,
@@ -541,7 +590,9 @@ struct PaneToolbarTint: Equatable {
 
 /// A card's band fill. A new look fades in over the previous one (0.2 s), which stays opaque underneath, so the page never
 /// shows through midway; Reduce Motion switches at once. Only the fill fades, and only within one appearance: the
-/// controls' appearance switches at once, so a band turning from light to dark (or back) switches at once too.
+/// controls' appearance switches at once, so a band turning from light to dark (or back) switches at once too. A change
+/// no one can see (`ToolbarBandFade`: within ΔE76 2, as a busy page's resampled top mostly is) takes the new colour at
+/// once on the layer shown, or is left as drawn under one 8-bit step: no crossfade layer for it.
 /// Core Animation layers: the fade runs in the render server (a SwiftUI animation re-rendered the window's SwiftUI tree
 /// every frame on the main thread, about 5 points of main-thread CPU in the Magic perf churn phases).
 struct ToolbarBandFill: NSViewRepresentable {
@@ -585,6 +636,11 @@ final class ToolbarBandFillView: NSView {
   }
 
   static let fadeDuration: CFTimeInterval = 0.2
+  /// `DEW_BAND_FADE_EVERY_SAMPLE=1` (read once at launch): every new colour fades, however small (the old way). Kill
+  /// switch for `ToolbarBandFade`'s small-change step. Also on with `DEW_PANE_TOP_SEED_ALWAYS=1` (and so with
+  /// `DEW_PANE_ATTACH_OLD=1`): the page-host lane's ladder, this change is only run on top of those.
+  static let fadesEverySample = ProcessInfo.processInfo.environment["DEW_BAND_FADE_EVERY_SAMPLE"] == "1"
+    || BrowserContainerView.seedsTopAlways
   private var look: Look?
   /// `ToolbarBandFill.pageID` as of the last update.
   var pageID: UUID?
@@ -665,6 +721,25 @@ final class ToolbarBandFillView: NSView {
     }
     guard new != look, let host = layer else { return }
     let previous = look
+    // A colour change on the same page that no one can see, its controls unchanged: no crossfade (`ToolbarBandFade`).
+    // Measured against the colour shown, so small changes in a row still fade once they add up to a visible one.
+    if fade, let previous, let top, previous.tint != new.tint, keepsControls(previous.tint, new.tint) {
+      let distance = bandLook(previous.tint).flatMap { a in bandLook(new.tint).map { ToolbarBandFade.distance(a, $0) } }
+        ?? .infinity
+      let step = ToolbarBandFade.step(distance: distance, everySample: Self.fadesEverySample)
+      if step != .fade {
+        ShellPerfCounters.band(step, page: pageID)
+        // Left as drawn only while the band's span is the same (else the span moves at once, as before), and only between a
+        // page's own colours: a palette colour (the title-bar cover, the frame) is redrawn per appearance, so a change to or
+        // from one is taken.
+        if step == .snap || previous.start != new.start || previous.end != new.end || previous.tint.appearance == nil
+            || new.tint.appearance == nil {
+          look = new
+          configure(top, new)
+        }
+        return
+      }
+    }
     look = new
     let fill = CAGradientLayer()
     CATransaction.begin()
@@ -677,11 +752,11 @@ final class ToolbarBandFillView: NSView {
     // A new page in the pane, or only the gradient's span moved (a resize): at once. Also when the band turns from light to
     // dark or back, or its ink changes (`ToolbarInk.strong`): the controls on it change at once, and over the old fill
     // they'd be light on light (or dark on dark, or faint) for the whole fade.
-    guard fade, let previous, previous.tint != new.tint, resolvedScheme(previous.tint) == resolvedScheme(new.tint),
-          previous.tint.ink?.strong == new.tint.ink?.strong else {
+    guard fade, let previous, previous.tint != new.tint, keepsControls(previous.tint, new.tint) else {
       removeLayers(under: fill)
       return
     }
+    ShellPerfCounters.band(.fade, page: pageID)
     CATransaction.begin()
     CATransaction.setCompletionBlock { [weak self, weak fill] in
       guard let self, let fill, fill.superlayer != nil else { return }
@@ -694,6 +769,20 @@ final class ToolbarBandFillView: NSView {
     animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     fill.add(animation, forKey: "fadeIn")
     CATransaction.commit()
+  }
+
+  /// The controls on the band look the same on both: the same appearance and ink (a fade keeps them over both fills).
+  private func keepsControls(_ a: PaneToolbarTint, _ b: PaneToolbarTint) -> Bool {
+    resolvedScheme(a) == resolvedScheme(b) && a.ink?.strong == b.ink?.strong
+  }
+
+  /// The band's colours as `configure` draws them: the page's look, or the one colour of a palette band (resolved in this
+  /// view's appearance, as `configure` does); none when it's clear (New Page): such a change is never a small one.
+  private func bandLook(_ tint: PaneToolbarTint) -> ToolbarAppearance? {
+    if tint.overBackdrop { return nil }
+    if let appearance = tint.appearance { return appearance }
+    if tint.gradient != nil { return nil }
+    return .solid(tint.color.srgbRGBA(for: effectiveAppearance))
   }
 
   /// The appearance the band's controls take (the window's when the tint sets none).
@@ -716,8 +805,9 @@ final class ToolbarBandFillView: NSView {
     fill.endPoint = CGPoint(x: look.end, y: 0.5)
     if let appearance = look.tint.appearance, case .gradient = appearance {
       // Sampled densely from the encoded-sRGB interpolation (the page's CSS one), whatever space Core Animation mixes in.
-      let count = 33
-      fill.colors = (0..<count).map { appearance.color(at: Double($0) / Double(count - 1)).cgColor }
+      // The points `ToolbarBandFade` compares two looks at.
+      let count = ToolbarBandFade.samplePoints
+      fill.colors = ToolbarBandFade.samples(appearance).map(\.cgColor)
       fill.locations = (0..<count).map { NSNumber(value: Double($0) / Double(count - 1)) }
     } else {
       var cg = CGColor(gray: 1, alpha: 1)
@@ -974,7 +1064,8 @@ struct BrowserHostView: NSViewRepresentable {
           guard let view, coordinator.updateGeneration == generation,
                 !tab.liveState.pendingDeletion, Self.owns(tab, isMiniWindow: isMiniWindow, isFullscreenWindow: isFullscreenWindow),
                 let b = SwitchCost.measure("browser.create", { runtime.ensureBrowser(for: tab) }) else { return }
-          SwitchCost.measure("pane.show") { view.show(b.view, frame: frame, containerSize: containerSize) }
+          // The probe may not have moved yet (an animated update's page still starts at its top.
+          SwitchCost.measure("pane.show") { view.show(b.view, frame: frame, containerSize: containerSize, inAnimatedUpdate: animated) }
         }
       }
     }
@@ -1034,12 +1125,22 @@ final class BrowserContainerView: NSView {
   static let liveResizeInterval: TimeInterval = 0.1
   /// How far ahead of the window the page grows during a live resize (points).
   static let liveResizeSlack: CGFloat = 120
+  /// `DEW_PANE_ATTACH_OLD=1` (read once at launch): a page from elsewhere joins the container first and is framed after,
+  /// as before (the engine then syncs its page at window entry with the frame it brought). Kill switch for `show`.
+  static let attachesBeforeFraming = ProcessInfo.processInfo.environment["DEW_PANE_ATTACH_OLD"] == "1"
+  /// `DEW_PANE_TOP_SEED_ALWAYS=1` (read once at launch): a page attached here starts at the probe's top whenever that
+  /// differs from the layout's, as before, even on a plain switch (it was then shown taller and resized a turn later).
+  /// Kill switch for `show`'s seed. Also on with `DEW_PANE_ATTACH_OLD=1`: this change is only run on top of the framing
+  /// before attach, never without it (one switch off = every later one in the lane off).
+  static let seedsTopAlways = ProcessInfo.processInfo.environment["DEW_PANE_TOP_SEED_ALWAYS"] == "1" || attachesBeforeFraming
 
   /// - Parameters:
   ///   - frame: the page's frame for the container's final size.
   ///   - containerSize: that final size (defaults to the frame filling the container).
   ///   - animated: SwiftUI animates the container to that size (the page is held meanwhile); else the page just fits.
-  func show(_ browserView: NSView?, frame: CGRect, containerSize: CGSize? = nil, animated: Bool = false) {
+  ///   - inAnimatedUpdate: shown a turn after an animated update (a browser made then): the top may move, so a page
+  ///     attached now starts at the probe's top, but without `animated`'s hold.
+  func show(_ browserView: NSView?, frame: CGRect, containerSize: CGSize? = nil, animated: Bool = false, inAnimatedUpdate: Bool = false) {
     for sub in subviews where sub !== browserView { sub.removeFromSuperview() }
     guard let browserView else {
       liveTop = nil
@@ -1047,9 +1148,13 @@ final class BrowserContainerView: NSView {
       return
     }
     let wasHere = browserView.superview === self
+    // A page from elsewhere (another workspace's pane, a mini-window) is framed before it joins: the engine syncs the
+    // page's surface as it enters the window, there and then, and the frame it brought (its last pane's) was one more
+    // resize a turn later, which holds the window's frames until the page has drawn again. Added at the end of `show`.
+    var framedBeforeAttach: NSView?
     if browserView.superview !== self {
       browserView.removeFromSuperview()
-      addSubview(browserView)
+      if Self.attachesBeforeFraming { addSubview(browserView) } else { framedBeforeAttach = browserView }
       if ShellPerfCounters.enabled { ShellPerfCounters.browserAttaches += 1; ShellPerfCounters.touch() }
       // Its frame is from where it was before (another pane, a mini-window): not a size to keep.
       heldSize = nil
@@ -1059,11 +1164,25 @@ final class BrowserContainerView: NSView {
     let container = containerSize ?? CGSize(width: frame.maxX, height: frame.maxY)
     // An animated new top: the page stays where it is until the probe's first frame moves it (it was framed at the end
     // top here, a turn before the probe's frames began: a 40 pt jump on the first frames of focus mode and split screen).
-    // A page attached now starts where the probe stands, not at a frame it brought from another host.
+    // A page attached now starts where the probe stands, not at a frame it brought from another host, but only
+    // while that top moves (an animated update, or the probe moved within 0.1 s): on a plain switch to a layout with
+    // another top, the probe's height is the old layout's until it is laid out, and starting there showed the page taller
+    // than its card (`reach`, rounded up) and resized it a turn later (the settle pass), which held the window's frames
+    // until the page had drawn again. A page shown on a switch is resized at most once, at attach.
+    // Focus mode, split and Peek motions keep the hold: they are animated, or the probe is moving.
+    let topMovesNow = animated || inAnimatedUpdate || topLink?.isMoving == true
+    if !wasHere, ShellPerfCounters.enabled, let top = topLink?.top, abs(frame.minY - top) > 0.5 {
+      ShellPerfCounters.attachesAtOtherTop += 1
+      ShellPerfCounters.touch()
+    }
+    if !wasHere, !topMovesNow, !Self.seedsTopAlways, liveTop != nil {
+      // Left from the page before (its motion's settle pass hadn't run): not a motion this page joins.
+      liveTop = nil
+    }
     if let link = topLink, liveTop == nil {
       if wasHere, animated, abs(frame.minY - browserView.frame.minY) > 0.5 {
         liveTop = browserView.frame.minY
-      } else if !wasHere, let top = link.top, abs(frame.minY - top) > 0.5 {
+      } else if !wasHere, let top = link.top, abs(frame.minY - top) > 0.5, topMovesNow || Self.seedsTopAlways {
         liveTop = top
       }
     }
@@ -1083,7 +1202,9 @@ final class BrowserContainerView: NSView {
     // end of the animation: it keeps the hold.
     if animated || targetSize != container { holdsThroughAnimation = animated }
     targetSize = container
-    placePage()
+    placePage(page: framedBeforeAttach)
+    // At the frame `placePage` gives it now: nothing left to write once it is here.
+    if let framedBeforeAttach { addSubview(framedBeforeAttach) }
   }
 
   override func setFrameSize(_ newSize: NSSize) {
@@ -1112,14 +1233,15 @@ final class BrowserContainerView: NSView {
   }
 
   /// Frames the page from the container's current bounds (flipped: y from the top).
-  private func placePage(settled: Bool = false) {
+  /// - Parameter pending: a page `show` frames before adding it; else the page here.
+  private func placePage(settled: Bool = false, page pending: NSView? = nil) {
     // Settled: the probe stood still for the timer's while (or never moved), so the top is where the layout says;
     // cleared first, so this pass ends the hold (it armed one more timer), with no page here too.
     if settled {
       liveTop = nil
       attachedMidMotion = false
     }
-    guard let page = subviews.first else { return }
+    guard let page = pending ?? subviews.first else { return }
     // A spring's last frames wobble within half a point of its end: the page fits the end (each sub-point refit was a
     // page resize, several per sidebar toggle).
     let atTarget = targetSize.map { abs($0.width - bounds.width) < 0.5 && abs($0.height - bounds.height) < 0.5 } ?? true
@@ -1180,6 +1302,7 @@ final class BrowserContainerView: NSView {
       if page.frame.size != size { lastResize = ProcessInfo.processInfo.systemUptime }
       if ShellPerfCounters.enabled {
         ShellPerfCounters.pageFrameWrites += 1
+        if page.window != nil { ShellPerfCounters.pageFrameWritesInWindow += 1 }
         if page.frame.size != size { ShellPerfCounters.pageResizes += 1 }
         ShellPerfCounters.touch()
       }
@@ -1234,6 +1357,10 @@ final class BrowserContainerView: NSView {
   weak var container: BrowserContainerView?
   /// The probe's height now (the page's top as it moves): where a page attached mid-motion starts.
   var top: CGFloat?
+  /// When the probe's height last changed (system uptime).
+  var movedAt: TimeInterval = 0
+  /// The top moves now: the probe changed within the last 0.1 s (a motion's frames come every 8-17 ms).
+  var isMoving: Bool { ProcessInfo.processInfo.systemUptime - movedAt < 0.1 }
 }
 
 /// As tall as the page's top inset: SwiftUI animates its frame with the card's, and each new height moves the page
@@ -1253,6 +1380,7 @@ final class PageTopProbeView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
+    if let link, link.top != newSize.height { link.movedAt = ProcessInfo.processInfo.systemUptime }
     link?.top = newSize.height
     link?.container?.slidePageTop(to: newSize.height)
   }

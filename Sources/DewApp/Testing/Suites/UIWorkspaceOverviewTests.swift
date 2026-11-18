@@ -23,7 +23,9 @@ extension UISuites {
              let editor = field.currentEditor(), editor === w.firstResponder { return true }
           return view.subviews.contains(where: isEditingSearch)
         }
-        return w.contentView.map(isEditingSearch) ?? false
+        // From the frame view: the sheet is in the command layer beside the content view (`CommandLayer`), or in the
+        // root with `DEW_COMMAND_LAYER_IN_ROOT=1`.
+        return (w.contentView?.superview ?? w.contentView).map(isEditingSearch) ?? false
       }
     }
 
@@ -387,6 +389,33 @@ extension UISuites {
       ctx.expectEqual(ctx.order(d, source.ws), [source["b"]], "it left its workspace")
       ctx.expect(env.modals.modal == .workspaceOverview, "the sheet stays up")
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), source.ws, "the window stays on its workspace")
+    }
+
+    s.test("workspace overview: a card far out of sight draws no pages until the strip brings it near; then they show",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      ctx.onCleanup { env.modals.dismiss() }
+      // The far card first, its page's own last, enough cards between them that the strip can't show both.
+      let far = try await ctx.workspace(d, "Overview drawn later", tree: [("t", [])])
+      for i in 1...6 { _ = try await ctx.workspace(d, "Overview gap \(i)", tree: [("g\(i)", [])]) }
+      let here = try await ctx.workspace(d, "Overview here", tree: [("a", [])])
+      try await ctx.clickRow(d, w, here["a"])
+
+      try await openOverview(ctx, env, w)
+      _ = try await shown(ctx, page(here["a"]), in: w, "this workspace's page, from the start")
+      try ctx.require(E2EViewFrames.visibleFrame(card(far.ws), in: w) == nil, "the far card starts out of sight", "window \(w.frame.size)")
+      ctx.expect(E2EViewFrames.frame(card(far.ws), in: w, pastLeftEdge: true) != nil, "it has its frame (pages can be dropped on it)")
+      await ctx.sleep(0.5)
+      ctx.expect(E2EViewFrames.frame(page(far["t"]), in: w, pastLeftEdge: true) == nil, "its page isn't drawn")
+      // The keys walk to it: the strip brings it in, with its page.
+      var presses = 0
+      while WorkspaceOverviewState.shown?.highlight?.uuidString != far.ws, presses < 40 {
+        await E2EInput.press(.leftArrow, in: w)
+        await ctx.sleep(0.1)
+        presses += 1
+      }
+      _ = try await shown(ctx, page(far["t"]), in: w, "its page, once the card is in view")
     }
 
     s.test("workspace overview: an incognito workspace's card keeps its pages back and takes no page from a normal workspace",

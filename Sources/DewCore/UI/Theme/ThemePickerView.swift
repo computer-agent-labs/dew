@@ -140,6 +140,7 @@ public struct ThemePickerView: View {
       .frame(width: size.width, height: size.height)
       .contentShape(shape)
       // Clicking or dragging on the canvas moves the main dot there.
+      // Pointer action: theme-drag
       .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
         .onChanged { value in move(0, to: value.location) }
         .onEnded { _ in
@@ -152,6 +153,7 @@ public struct ThemePickerView: View {
       ForEach(Array(shown.dots.enumerated()).reversed(), id: \.offset) { index, dot in
         dotView(index: index, dot: dot)
           .position(CustomTheme.point(of: dot, in: size))
+          // Pointer action: theme-drag
           .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.canvasSpace))
             .onChanged { value in move(index, to: value.location) }
             .onEnded { _ in
@@ -378,6 +380,7 @@ private struct IntensityWave: View {
       }
       .frame(height: proxy.size.height)
       .contentShape(Rectangle())
+      // Pointer action: theme-drag
       .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
         let new = Double((drag.location.x - inset) / max(1, width - 2 * inset))
         value = min(1, max(0, new))
@@ -469,6 +472,7 @@ private struct GrainKnob: View {
     }
     .frame(width: Self.size, height: Self.size)
     .contentShape(Circle())
+    // Pointer action: theme-drag
     .gesture(DragGesture(minimumDistance: 0)
       .onChanged { drag in
         let dx = Double(drag.location.x - Self.size / 2), dy = Double(drag.location.y - Self.size / 2)

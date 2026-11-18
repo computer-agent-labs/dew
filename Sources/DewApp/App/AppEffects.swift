@@ -24,9 +24,9 @@ final class ModalPresenter {
     /// A site's question about files on the Mac (File System Access).
     case fileAccess(any FileAccessQuestion)
     case popup(any BrowserHandle, sourceTabID: UUID)
-    /// After an update, or What's New… in the app menu (`WhatsNewModalView`). `since`: the build the person came from
-    /// (after an update), for "Fixed what you reported"; nil from the menu.
-    case whatsNew([WhatsNewHistory.Release], since: Int? = nil)
+    /// After an update, or What's New… in the app menu (`WhatsNewModalView`): what the update card shows
+    /// (`WhatsNewHistory.card(afterUpdateFrom:…)`, `menuCard`).
+    case whatsNew(WhatsNewCard)
     /// "Claude Code wants to control github.com" (`AgentPermissions`): only the person answers it, never `dew`.
     case agentPermission(AgentQuestion)
     /// "Let Claude Code use Dew?" while AI agents are off (`AgentPermissions.askToTurnOn`): only the person answers it.
@@ -247,7 +247,8 @@ final class DownloadsModel {
   private(set) var entries: [DownloadEntry] = []
   var hasDownloads: Bool { !entries.isEmpty }
   var activeEntries: [DownloadEntry] { entries.filter(\.isActive) }
-  /// Aggregate progress of running downloads (top-bar 25×2 bar), nil when none run.
+  /// Aggregate progress of running downloads (top-bar 25×2 bar), nil when none run. Read live, it follows every engine
+  /// tick: the top bar's glyph reads `glyphProgress` instead.
   var aggregateProgress: Double? {
     let active = activeEntries
     guard !active.isEmpty else { return nil }
@@ -255,10 +256,72 @@ final class DownloadsModel {
     guard total > 0 else { return 0 }
     return Double(active.reduce(Int64(0)) { $0 + $1.received }) / Double(total)
   }
+
+  // MARK: The top bar's glyph, 4 times a second
+
+  /// `aggregateProgress` for the top bar's downloads glyph (`DownloadsGlyph`), written at most 4 times a second: the
+  /// engine reports every received chunk, many a frame on a fast
+  /// link, and the glyph reading each entry's bytes laid out the window's root hosting view on every one. A tick within
+  /// 250 ms of the last write waits for one trailing write at the end of that interval, which shows the progress as it is
+  /// then (the latest value). A download starting, finishing, failing or cancelled (the running set changed) is written
+  /// at once. Only the glyph reads it; the downloads side view keeps the live values. `DEW_DOWNLOADS_GLYPH_EVERY_TICK=1`:
+  /// the glyph reads `aggregateProgress` live, as before.
+  private(set) var glyphProgress: Double?
+  static let glyphEveryTick = ProcessInfo.processInfo.environment["DEW_DOWNLOADS_GLYPH_EVERY_TICK"] == "1"
+  static let glyphInterval: Duration = .milliseconds(250)
+  /// Writes of `glyphProgress`, and the glyph's body runs (perf harness; a provisional diagnostic, never a score).
+  static var glyphWrites = 0
+  static var glyphBodies = 0
+  @ObservationIgnored private let scheduler: any ShellScheduler
+  @ObservationIgnored private var glyphLastWrite: ContinuousClock.Instant?
+  @ObservationIgnored private var glyphTrailing: ScheduledWork?
+  /// The running downloads the last write saw.
+  @ObservationIgnored private var glyphRunning: [Int] = []
+
+  init(scheduler: any ShellScheduler = ClockScheduler()) {
+    self.scheduler = scheduler
+  }
+
+  /// A download started or was reported (`AppEffects.downloadUpdated`): the glyph's progress follows, at most 4 times a
+  /// second.
+  func refreshGlyph() {
+    guard !Self.glyphEveryTick else { return }
+    if activeEntries.map(\.id) != glyphRunning {
+      writeGlyph()
+      return
+    }
+    let now = ContinuousClock.now
+    if let last = glyphLastWrite, now - last < Self.glyphInterval {
+      // The trailing write reads the progress when it runs: later ticks in the interval have nothing to add.
+      guard glyphTrailing == nil else { return }
+      glyphTrailing = scheduler.schedule(after: Self.glyphInterval - (now - last)) { [weak self] in
+        guard let self else { return }
+        self.glyphTrailing = nil
+        self.writeGlyph()
+      }
+      return
+    }
+    writeGlyph()
+  }
+
+  private func writeGlyph() {
+    // A trailing write the main actor ran late is overtaken by this one.
+    glyphTrailing?.cancel()
+    glyphTrailing = nil
+    glyphLastWrite = .now
+    glyphRunning = activeEntries.map(\.id)
+    let progress = aggregateProgress
+    // Unchanged (a paused download's ticks): the glyph is left alone.
+    guard progress != glyphProgress else { return }
+    Self.glyphWrites += 1
+    glyphProgress = progress
+  }
+
   @discardableResult
   func start(_ item: any DownloadItem) -> DownloadEntry {
     let e = DownloadEntry(item: item)
     entries.insert(e, at: 0)
+    refreshGlyph()
     return e
   }
   func entry(for item: any DownloadItem) -> DownloadEntry? { entries.first { $0.id == item.id } }
@@ -304,7 +367,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func dismissModal() { app.modals.dismiss() }
   func unload(_ tab: BrowserTab) {
     miniWindows.close(tabID: tab.id)
-    app.runtime.unload(tab)
+    // A closed page (marked done before its unload): its browser closes after the window's commit.
+    app.runtime.unload(tab, afterCommit: tab.liveState.pendingDeletion)
   }
 
   /// The group move's offer: how many links the profile's other workspaces have, with "Choose…"
@@ -341,6 +405,27 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   var isSplitScreenOpen: Bool { app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView }
+
+  /// Out while it's opening too (`showing` reads its width, which comes a step later). An extension's own view (its
+  /// popup or side panel docked there) isn't one to put back: it goes when the panel is taken, so there is nothing to
+  /// say for it (`nil`).
+  var rightPanelShown: RightPanelShown? {
+    guard !app.rightPanel.sideViewType.isModal else { return nil }
+    return RightPanelShown(showing: app.rightPanel.isShowingOrOpening, view: app.rightPanel.sideViewType)
+  }
+
+  func restoreRightPanel(_ shown: RightPanelShown) {
+    guard rightPanelShown != shown else { return }
+    if shown.showing {
+      app.rightPanel.sideViewType = shown.view
+      app.rightPanel.showing = true
+    } else {
+      // Closed first, as it shows now; its view changes behind it (as an extension's side panel is hidden).
+      app.rightPanel.showing = false
+      app.rightPanel.sideViewType = shown.view
+    }
+    app.refreshDisplayedTabs()
+  }
 
   func showSideHome() {
     if app.rightPanel.sideViewType == .sideWebView { app.rightPanel.sideViewType = .home }
@@ -422,6 +507,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       tab = made
       // A redirect before its first load re-applies the rules (`externalLinkDidRedirect`).
       tab.liveState.openingFromExternalLink = true
+      tab.liveState.cameFromOtherApp = true
     }
     if plan.closePopOut {
       if miniWindows.isOpen(tab) {
@@ -724,6 +810,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     guard let entry = app.downloads.entry(for: item) else { return }
     let wasFlagged = entry.danger != .none
     entry.update(from: item)
+    app.downloads.refreshGlyph()
     let id = "download.\(item.id)"
     if wasFlagged, entry.danger == .none {
       app.toasts.dismiss(id: id + ".danger")
@@ -731,11 +818,13 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     switch item.state {
     case .inProgress, .paused:
       if entry.danger != .none {
+        endDownloadProgress(toastID: id)
         if !wasFlagged { downloadFlagged(entry, toastID: id) }
       } else {
-        app.toasts.update(id: id) { $0.progress = entry.progress }
+        showDownloadProgress(entry, toastID: id)
       }
     case .completed:
+      endDownloadProgress(toastID: id)
       app.toasts.dismiss(id: id)
       let isPDF = item.mimeType == "application/pdf" || item.suggestedFilename.lowercased().hasSuffix(".pdf")
       app.toasts.post(Toast(id: id + ".done", title: "Download complete!", text: entry.filename, icon: "arrow.down.circle.fill",
@@ -748,12 +837,72 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
         AppExtras.downloadRename?.downloadFinished(entry, in: app)
       }
     case .failed, .cancelled:
+      endDownloadProgress(toastID: id)
       app.toasts.dismiss(id: id)
       app.toasts.dismiss(id: id + ".danger")
       if case .failed = item.state {
         app.toasts.post(Toast(id: id + ".failed", title: "Can’t download file…", text: item.suggestedFilename, icon: "rays", iconColorRole: .failure))
       }
     }
+  }
+
+  // MARK: Download toast progress
+
+  /// A download's toast takes at most 4 progress updates a second: the engine
+  /// reports every received chunk, many a frame on a fast link, and each write changed the toast stack. A tick within
+  /// 250 ms of the last write waits for one trailing write at the end of that interval, which shows the progress as it is
+  /// then, so a paused or stalled download shows its last progress. Completion, failure and a Safe Browsing flag go
+  /// through at once (`endDownloadProgress`). `DEW_TOASTS_IN_ROOT=1` writes every tick, as before.
+  static let downloadToastInterval: Duration = .milliseconds(250)
+  /// Progress writes to download toasts (perf harness).
+  static var downloadToastWrites = 0
+
+  private struct DownloadToastThrottle {
+    var lastWrite: ContinuousClock.Instant?
+    var trailing: ScheduledWork?
+  }
+
+  private var downloadToastThrottles: [Toast.ID: DownloadToastThrottle] = [:]
+
+  private func showDownloadProgress(_ entry: DownloadEntry, toastID id: Toast.ID) {
+    if AppState.toastsInRoot {
+      writeDownloadProgress(entry, toastID: id)
+      return
+    }
+    let now = ContinuousClock.now
+    var throttle = downloadToastThrottles[id] ?? DownloadToastThrottle()
+    if let last = throttle.lastWrite, now - last < Self.downloadToastInterval {
+      // The trailing write reads the entry's progress when it runs: later ticks in the interval have nothing to add.
+      guard throttle.trailing == nil else { return }
+      throttle.trailing = app.scheduler.schedule(after: Self.downloadToastInterval - (now - last)) { [weak self, weak entry] in
+        guard let self else { return }
+        self.downloadToastThrottles[id]?.trailing = nil
+        self.downloadToastThrottles[id]?.lastWrite = ContinuousClock.now
+        guard let entry, entry.isActive, entry.danger == .none else { return }
+        self.writeDownloadProgress(entry, toastID: id)
+      }
+      downloadToastThrottles[id] = throttle
+      return
+    }
+    // A trailing write the main actor ran late is overtaken by this one: it would write again within the interval.
+    throttle.trailing?.cancel()
+    throttle.trailing = nil
+    throttle.lastWrite = now
+    downloadToastThrottles[id] = throttle
+    writeDownloadProgress(entry, toastID: id)
+  }
+
+  private func writeDownloadProgress(_ entry: DownloadEntry, toastID id: Toast.ID) {
+    let progress = entry.progress
+    // An unchanged progress (a paused download's ticks) leaves the stack alone.
+    guard app.toasts.toasts.first(where: { $0.id == id }).map({ $0.progress != progress }) == true else { return }
+    Self.downloadToastWrites += 1
+    app.toasts.update(id: id) { $0.progress = progress }
+  }
+
+  /// The download's toast is done with progress (finished, failed, cancelled or flagged): no trailing write is left.
+  private func endDownloadProgress(toastID id: Toast.ID) {
+    downloadToastThrottles.removeValue(forKey: id)?.trailing?.cancel()
   }
 
   /// A finished download's file, where it is now: a PDF opens in a page of the current workspace (and keeps its name from

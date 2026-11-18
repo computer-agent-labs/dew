@@ -21,27 +21,155 @@ public struct PreferencesModalView: View {
   var lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)?
   /// General › Look's App icon cards (the app's icons and its Dock tile); nil, no row.
   var appIcons: AppIconChoices?
+  /// A confirmation over Settings (`SettingsSheet.Kind.dialog`) in the app's alert look, given the button that closes
+  /// it; nil (tests), the confirmation replaces Settings as other alerts do.
+  var dialog: ((SensitiveOperation, _ close: @escaping @MainActor () -> Void) -> AnyView)?
   @State private var selected: PreferencesCategory
   @State private var hovered: PreferencesCategory?
+  /// The sheet over Settings (`SettingsSheet`), if one is up.
+  @State private var sheet: SettingsSheet?
 
   public init(env: CommandEnvironment, selected: PreferencesCategory?, sites: SitePreferencesHost? = nil, passwords: (() -> AnyView)? = nil,
               profiles: (() -> AnyView)? = nil, surface: AnyView? = nil, lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)? = nil,
-              appIcons: AppIconChoices? = nil) {
+              appIcons: AppIconChoices? = nil, dialog: ((SensitiveOperation, _ close: @escaping @MainActor () -> Void) -> AnyView)? = nil) {
     self.env = env
+    self.dialog = dialog
     self.surface = surface
     self.lookThumbnail = lookThumbnail
     self.appIcons = appIcons
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
-    // A tab this build leaves out (no password manager, no profiles, no tweaks yet) opens General instead.
+    // A tab this build leaves out (no AI, no password manager, no profiles, no tweaks yet) opens General instead.
     let wanted = selected ?? .general
-    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil) || wanted == .dewAgent
+    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil)
       || (wanted == .tweaks && env.context.tweakLibrary?.tweaks.isEmpty != false)
-    _selected = State(initialValue: missing ? .general : wanted)
+      || wanted == .dewAgent
+    // A sub-page opens as a sheet over its tab (2026-11-17): Site Search over General, and so on.
+    let shown = missing ? .general : wanted
+    _selected = State(initialValue: Self.sheetHost(shown) ?? shown)
+    _sheet = State(initialValue: Self.subPageSheet(shown, env: env))
+  }
+
+  /// The tab a sub-page's sheet opens over; nil, `category` is a tab of its own.
+  public static func sheetHost(_ category: PreferencesCategory) -> PreferencesCategory? {
+    switch category {
+    case .siteSearch: return .general
+    case .websiteSettings(.manageWebsiteData): return .websiteSettings(.settings)
+    case .agentAccess: return .advanced
+    default: return nil
+    }
+  }
+
+  /// A sub-page as a sheet over its tab (they were pages of their own, with a "‹ General" link back). Nil for a tab.
+  static func subPageSheet(_ category: PreferencesCategory, env: CommandEnvironment) -> SettingsSheet? {
+    switch category {
+    case .siteSearch:
+      return .panel(id: "siteSearch", title: "Site Search", subtitle: "Type a keyword in Lazy Search, then press Tab, to search its site.",
+                    category: category) { SiteSearchPreferencesView(env: env, back: nil) }
+    case .websiteSettings(.manageWebsiteData):
+      return .panel(id: "websiteData", title: "Website data", subtitle: WebsiteDataManagerView.intro, category: category) {
+        WebsiteDataManagerView(env: env)
+      }
+    case .agentAccess:
+      return .panel(id: "agentAccess", title: "Agent access", subtitle: AgentAccessView.intro, category: category) {
+        AgentAccessView(store: AgentGrantStore.current, back: nil)
+      }
+    default:
+      return nil
+    }
+  }
+
+  /// A row's link: a sub-page opens as a sheet over this tab; another tab is shown.
+  private func go(_ category: PreferencesCategory) {
+    if let sub = Self.subPageSheet(category, env: env) { present(sub) } else { selected = category }
+  }
+
+  /// Settings with `sheet` shown over it: what's under it dimmed, out of reach and hidden from VoiceOver.
+  init(_ view: PreferencesModalView, sheet: SettingsSheet?) {
+    self = view
+    _sheet = State(initialValue: sheet)
   }
 
   public var body: some View {
+    settings
+      .disabled(sheet != nil)
+      .accessibilityHidden(sheet != nil)
+      .overlay { sheetLayer }
+      .environment(\.settingsSheets, SettingsSheetPresenter(present: present, close: closeSheet))
+      .onAppear(perform: armSheet)
+      .onChange(of: sheet?.id) { _, _ in armSheet() }
+  }
+
+  /// Esc and a click on the window's backdrop reach the sheet before Settings (`ModalCenter.clickOut`); every
+  /// `ModalCenter.present` clears the hook, so a Settings that goes away needs no clean-up of its own (an
+  /// old view's onDisappear could clear a new Settings' hook). `dew ui state`
+  /// names the sub-page a sheet shows. Also on appear: a sheet Settings opens with (a sub-page) gets them too.
+  private func armSheet() {
+    env.modals.childClickOut = sheet == nil ? nil : { [closeSheet, sheet] keyboardShortcut in
+      guard let sheet else { return false }
+      Self.sheetClickOut(sheet, keyboardShortcut: keyboardShortcut, close: closeSheet)
+      return true
+    }
+    env.modals.shownPreferencesCategory = sheet?.category ?? selected
+  }
+
+  /// Esc or a click outside a sheet: a panel closes; a confirmation runs its Cancel button on Esc and ignores clicks, as
+  /// the alert it replaces did (`ModalCenter.clickOut`'s `.sensitiveOperation`).
+  static func sheetClickOut(_ sheet: SettingsSheet, keyboardShortcut: Bool, close: () -> Void) {
+    switch sheet.kind {
+    case .panel:
+      close()
+    case .dialog(let operation):
+      guard keyboardShortcut else { return }
+      operation.buttons.last { $0.style == .cancelAction && $0.shortcutEnabled }?.action()
+      close()
+    }
+  }
+
+  private func present(_ new: SettingsSheet) {
+    if case .dialog(let operation) = new.kind, dialog == nil {
+      // No alert look to draw it with (tests): it replaces Settings, as before, and each button (Esc's Cancel too)
+      // dismisses it, as a sheet's close did.
+      var alert = operation
+      let modals = env.modals
+      alert.buttons = operation.presentedButtons { modals.dismiss() }
+      modals.present(.sensitiveOperation(alert))
+      return
+    }
+    sheet = new
+  }
+
+  private func closeSheet() {
+    let closing = sheet
+    sheet = nil
+    closing?.onClose?()
+  }
+
+  @ViewBuilder private var sheetLayer: some View {
+    if let sheet {
+      // Centred over Settings.
+      ZStack {
+        Color.black.opacity(SettingsSheetMetrics.dimOpacity)
+          .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.sheetRadius, style: .continuous))
+          .contentShape(Rectangle())
+          .onTapGesture { Self.sheetClickOut(sheet, keyboardShortcut: false, close: closeSheet) }
+          .e2eFrame("preferences.sheet.dim")
+        switch sheet.kind {
+        case .panel(let title, let content, let footer):
+          SettingsPanelSheet(title: title, content: content, footer: footer, subtitle: sheet.subtitle, surface: surface, close: closeSheet)
+            .e2eFrame("preferences.sheet.\(sheet.id)")
+        case .dialog(let operation):
+          dialog?(operation, closeSheet)
+            .compositingGroup()
+            .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
+        }
+      }
+      .id(sheet.id)
+    }
+  }
+
+  private var settings: some View {
     VStack(spacing: 12) {
       HStack(spacing: 10) {
         PrefCloseButton { env.modals.dismiss() }
@@ -65,13 +193,16 @@ public struct PreferencesModalView: View {
         .padding(.horizontal, 20)
         .frame(width: 784, height: SettingsMetrics.pageHeight, alignment: .top)
     }
+    // Behind a sheet: blurred so only the sheet is in focus (2026-11-17).
+    .blur(radius: sheet == nil ? 0 : SettingsSheetMetrics.blurRadius)
+    .animationWrapper(.easeOut(duration: 0.18), value: sheet?.id)
     .fixedSize(horizontal: true, vertical: true)
     .padding(15)
     .background { if let surface { surface } else { theme.background } }
     .panelOverlay(showOverlay: true, cornerRadius: SettingsMetrics.sheetRadius)
     // For `dew ui state`, which can't read this view's state.
-    .onAppear { env.modals.shownPreferencesCategory = selected }
-    .onChange(of: selected) { _, now in env.modals.shownPreferencesCategory = now }
+    .onAppear { env.modals.shownPreferencesCategory = sheet?.category ?? selected }
+    .onChange(of: selected) { _, now in env.modals.shownPreferencesCategory = sheet?.category ?? now }
   }
 
   private func tabButton(_ category: PreferencesCategory) -> some View {
@@ -96,7 +227,7 @@ public struct PreferencesModalView: View {
     .smoothCornerRadius(8)
     .cmdHover { hovered = $0 ? category : nil }
     .accessibilityIdentifier("preferences.category.\(category.name)")
-    .e2eFrame("preferences.category.\(category.name)")
+    .uiAnchor("preferences.category.\(category.name)")
   }
 
   /// Passwords and Profiles come from the app; a build (or test) without them has no tab for them. Tweaks shows once
@@ -114,12 +245,12 @@ public struct PreferencesModalView: View {
 
   @ViewBuilder private var content: some View {
     switch selected {
-    case .general: GeneralPreferencesView(env: env, lookThumbnail: lookThumbnail, appIcons: appIcons) { selected = $0 }
+    case .general: GeneralPreferencesView(env: env, lookThumbnail: lookThumbnail, appIcons: appIcons) { go($0) }
     case .siteSearch: SiteSearchPreferencesView(env: env) { selected = .general }
     // A build without AI has no AI tab: Advanced.
     case .dewAgent: AdvancedPreferencesView(env: env)
-    case .pagesAndLinks: PagesAndLinksPreferencesView(env: env, sites: sites) { selected = $0 }
-    case .websiteSettings(let section): WebsitePreferencesView(env: env, section: section, sites: sites) { selected = $0 }
+    case .pagesAndLinks: PagesAndLinksPreferencesView(env: env, sites: sites) { go($0) }
+    case .websiteSettings(let section): WebsitePreferencesView(env: env, section: section, sites: sites) { go($0) }
     case .passwordManager:
       PasswordsPreferencesView(env: env) {
         if let passwords { passwords() } else { PreferencesPlaceholder(text: "The password manager isn't in this build.") }
@@ -146,6 +277,7 @@ struct PasswordsPreferencesView<Manager: View>: View {
   let env: CommandEnvironment
   @ViewBuilder let manager: () -> Manager
   @State private var revision = 0
+  @Environment(\.settingsSheets) private var sheets
 
   private var defaultsProvider: (any ExtensionDefaultsProviding)? { env.extensions as? any ExtensionDefaultsProviding }
 
@@ -325,6 +457,9 @@ struct PagesAndLinksPreferencesView: View {
   @State private var status: DefaultBrowserStatus
   @State private var editor: SitePreferenceEditor?
   @State private var revision = 0
+  /// The new waypoint being typed, kept while the sheet closes and opens again.
+  @State private var ruleDraft = LinkRuleDraft()
+  @Environment(\.settingsSheets) private var sheets
 
   init(env: CommandEnvironment, sites: SitePreferencesHost?, navigate: @escaping (PreferencesCategory) -> Void) {
     self.env = env
@@ -350,27 +485,27 @@ struct PagesAndLinksPreferencesView: View {
                        selection: Binding(get: { ctx.linkPreviewMode }, set: { ctx.linkPreviewMode = $0 }),
                        choices: LinkPreviewMode.allCases.map { DewChoice($0.title, $0) })
         .settingsUnavailable(!routes)
-        SettingsPicker("Preferred workspace", subtitle: "Where links without a rule go.",
-                       selection: Binding(get: { editor?.openIn ?? .sharedWithMe }, set: { editor?.setOpenIn($0) }),
-                       // Not an incognito workspace, as for link rules (`LinkRulesSection.choices`): every link from other apps would land there.
-                       // Quick too (pages without a home yet), as a workspace like the person's.
-                       choices: ctx.workspaces.filter { (!$0.isSpecial || $0.isQuick) && !$0.isPrivate }.map {
-                         DewChoice(IconText.titleWithIcon($0), PagePreference.OpenInWorkspace.workspace(workspaceId: $0.id.uuidString))
-                       } + ctx.workspaces.filter { $0.isSpecial && !$0.isQuick }.prefix(1).map { DewChoice(IconText.titleWithIcon($0), .sharedWithMe) })
-        .settingsUnavailable(!routes)
-        LinkRulesSection(env: env)
-          .settingsRowPadding()
-          .settingsUnavailable(!routes)
+        // Variant B (2026-11-16): the button opens the rules in a sheet over Settings.
+        // The row isn't greyed while Dew doesn't get the links, so its rules can still be seen, greyed.
+        LinkRulesRow(env: env, buttonTitle: "Set waypoints…") {
+          sheets?.present(Self.waypointsSheet(env: env, editor: editor, draft: $ruleDraft, routes: routes) {
+            sheets?.close()
+            navigate(.general)
+          })
+        }
         AppsOpenedWithoutAskingRows(env: env)
           .settingsRowPadding()
       }
       SettingsGroup("Hover and peek") {
         SettingsToggle("Show a link's address on hover", subtitle: "The address shows at the bottom of the page.", id: "Preview URL",
                        isOn: pref(.showLinksOnHover))
+          .uiAnchor("settings.preview-links")
         SettingsToggle("Peek links from applets", subtitle: "Links to other sites show over the applet. ⌘-click opens them as a page.",
                        isOn: pref(.peekAppletLinks))
+          .uiAnchor("settings.peek-applet-links")
         SettingsToggle("Peek links from locked pages", subtitle: "Links to other sites show over the locked page. ⌘-click opens them as a page.",
                        isOn: pref(.peekLockedPageLinks))
+          .uiAnchor("settings.peek-locked-page-links")
       }
       // Only with Classic sidebar on: off, the Locked section keeps locked pages on top (`LockedSection`).
       if ctx.boolPreference(.classicSidebar) {
@@ -378,22 +513,102 @@ struct PagesAndLinksPreferencesView: View {
           SettingsToggle("Keep locked pages on top", subtitle: "Locked pages stay at the top of their workspace.", id: "Auto-order locked pages",
                          isOn: Binding(get: { _ = revision; return ctx.boolPreference(.orderedLockedTabList) }, set: { on in
                            if on {
-                             env.modals.present(.sensitiveOperation(AlertCatalogue.lockedAtTheTop(context: ctx)))
+                             // Over Settings, which stays open on this tab (it closed for good when the alert replaced it).
+                             let alert = AlertCatalogue.lockedAtTheTop(context: ctx)
+                             if let sheets {
+                               sheets.present(SettingsSheet(id: "lockedAtTheTop", kind: .dialog(alert), onClose: { revision += 1 }))
+                             } else {
+                               env.modals.present(.sensitiveOperation(alert))
+                             }
                            } else {
                              ctx.setBoolPreference(.orderedLockedTabList, false)
                              revision += 1
                            }
                          }))
+            .uiAnchor("settings.locked-pages-first")
         }
       }
     }
     .onAppear { status = ctx.defaultBrowserStatus }
   }
 
+  /// Waypoints' sheet: the rules (they scroll past the sheet's height), then where links that match no rule go, pinned
+  /// under them (never split a feature). `draft` is the new rule being typed, kept when the sheet closes. `routes`
+  /// false (links from other apps don't reach Dew): the rules show greyed, and a line at the top says why, its click
+  /// (`setDefault`) closing the sheet for General.
+  static func waypointsSheet(env: CommandEnvironment, editor: SitePreferenceEditor?, draft: Binding<LinkRuleDraft>? = nil,
+                             routes: Bool = true, setDefault: (() -> Void)? = nil) -> SettingsSheet {
+    .panel(id: "waypoints", title: LinkRulesCopy.title, subtitle: LinkRulesCopy.subtitle) {
+      VStack(spacing: 12) {
+        if !routes {
+          SettingsLinkRow("Dew isn't your default browser", subtitle: "Waypoints apply once it is. Set it in General.",
+                          id: "waypoints.setDefault") { setDefault?() }
+            .settingsCard()
+        }
+        WaypointsSheetRules(env: env, draft: draft)
+          .settingsUnavailable(!routes)
+      }
+    } footer: {
+      LinkRulesFallback(env: env, editor: editor)
+        .settingsCard()
+        .settingsUnavailable(!routes)
+    }
+  }
+
+
   private func pref(_ key: AppPreference) -> Binding<Bool> {
     Binding(get: { _ = revision; return env.context.boolPreference(key) }, set: { env.context.setBoolPreference(key, $0); revision += 1 })
   }
 }
+
+/// Waypoints' sheet, its card: the rules scroll inside it past `maxHeight` (about five), their bottom edge fading only
+/// then; the add row stays under them, in sight.
+struct WaypointsSheetRules: View {
+  let env: CommandEnvironment
+  let draft: Binding<LinkRuleDraft>?
+  @State private var rulesHeight: CGFloat = 0
+  @State private var viewportHeight: CGFloat = 0
+
+  private var rules: some View {
+    LinkRulesEditor(env: env, draft: draft, parts: .rules)
+      .settingsRowPadding()
+  }
+
+  var body: some View {
+    // The card runs down to the footer, as the list sheets' cards do: the rules at its top (scrolling when they don't
+    // fit, their bottom edge fading only then), the add row pinned at its bottom.
+    let scrolls = rulesHeight > viewportHeight + 1
+    VStack(spacing: 0) {
+      if env.context.linkRules.isEmpty {
+        // The empty state every list sheet shows: centred in its card.
+        Text(LinkRulesCopy.empty)
+          .font(SettingsMetrics.titleFont)
+          .foregroundColor(SettingsMetrics.secondaryText)
+          .multilineTextAlignment(.center)
+          .padding(.horizontal, 40)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .accessibilityIdentifier("preferences.linkRules.empty")
+      } else {
+      ScrollView(.vertical, showsIndicators: false) {
+        rules.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rulesHeight = $0 }
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      .frame(maxHeight: .infinity, alignment: .top)
+      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
+      .mask(VStack(spacing: 0) {
+        Color.black
+        LinearGradient(colors: [.black, scrolls ? .clear : .black], startPoint: .top, endPoint: .bottom).frame(height: 24)
+      })
+      }
+      SettingsHairline()
+      LinkRulesEditor(env: env, draft: draft, parts: .addRow)
+        .settingsRowPadding()
+    }
+    .frame(maxHeight: .infinity)
+    .settingsCard()
+  }
+}
+
 
 /// Links pages open in other apps: the apps "Always allow opening <App>" was ticked for, opened without asking, each
 /// with Remove (asked again next time).

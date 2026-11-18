@@ -133,6 +133,7 @@ final class PageHoverCardController {
 
   // MARK: Showing
 
+  // Pointer action: page-hover-card
   private func show(_ tab: BrowserTab) {
     guard let parent else { return }
     let moving = shownTab != nil && window?.parent === parent
@@ -207,7 +208,7 @@ final class PageHoverCardController {
       placedFrame = layout.window
       window.setFrame(layout.window, display: false)
       window.alphaValue = animates ? 0 : 1
-      parent.addChildWindow(window, ordered: .above)
+      parent.addChildPanel(window, ordered: .above)
       window.orderFront(nil)
       if animates {
         NSAnimationContext.runAnimationGroup { context in
@@ -299,6 +300,7 @@ final class PageHoverCardController {
   private func startMonitor() {
     guard monitor == nil else { return }
     let events: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]
+    // Pointer action: page-hover-card
     monitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
       MainActor.assumeIsolated { self?.dismiss(suppress: true) }
       return event

@@ -66,6 +66,7 @@ struct ContentNavigationButton: View {
       .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
     .buttonStyle(ContentBouncyPrimitiveButtonStyle(scale: 0.98, delay: .milliseconds(150)))
+    // Pointer action: none — the hover look
     .onHover { hovered = $0 }
   }
 }
@@ -91,6 +92,7 @@ struct ContentBouncyPrimitiveButtonStyle: PrimitiveButtonStyle {
       configuration.label
         .scaleEffect(isPressed ? scale : 0.9999)
         .animationWrapper(isPressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3), value: isPressed)
+        // Pointer action: none — the press look
         .onLongPressGesture(minimumDuration: .infinity, maximumDistance: .infinity, perform: {}, onPressingChanged: { isPressed = $0 })
         .simultaneousGesture(TapGesture(count: 1).onEnded {
           guard let delay else { return configuration.trigger() }

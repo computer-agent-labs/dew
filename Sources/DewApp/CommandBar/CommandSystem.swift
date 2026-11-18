@@ -23,8 +23,14 @@ final class CommandSystem {
   /// Site preferences (Preferences › Websites › Settings, website settings list, page settings popover). Set by the app:
   /// `SitePreferencesHost(store: LibrarySitePreferenceStore(library:onChange:), engine: engine)`.
   var sitePreferences: SitePreferencesHost?
-  /// The command modal layer's own hosting view (`CommandModalLayerHost`), laid out at once when a key opens the bar.
-  weak var modalHostingView: NSView?
+  /// The command modal layer's own hosting view, laid out at once when a key opens the bar: the active window's
+  /// (`CommandLayer`, in its frame view), or with `DEW_COMMAND_LAYER_IN_ROOT=1` the one in its root
+  /// (`CommandModalLayerHost`).
+  var modalHostingView: NSView? {
+    AppState.commandLayerInRoot ? modalHostingViewInRoot : (env.context as? AppState)?.commandLayerView
+  }
+  /// `CommandModalLayerHost`'s hosting view (`DEW_COMMAND_LAYER_IN_ROOT=1`).
+  weak var modalHostingViewInRoot: NSView?
 
   /// - Parameters:
   ///   - userDataDirectory: settings persist to `<dir>/commands.json` (isolated per `--user-data-dir`).
@@ -66,13 +72,56 @@ final class CommandSystem {
     // Build the Lazy Search model (snapshot of tabs, history, commands) when the bar is presented, not inside the
     // modal layer's body: there, every model property read would become an observation dependency of the view.
     env.modalPresented = { [weak self] modal, modalID in
+      // Hidden as the Workspaces sheet closed (`hideModalLayerUntilCommitted`): a modal presented since shows.
+      if let view = self?.modalHostingView, view.alphaValue < 1 { view.alphaValue = 1 }
       guard let self, case .lazySearch(let request) = modal else { return }
       self.lazySearchViewsWarm = true
-      _ = self.lazySearchModel(modalID: modalID, request: request)
+      let model = self.lazySearchModel(modalID: modalID, request: request)
       self.monitor.commandBarPresented()
+      if !model.snapshot.tabIndexesMade { self.makeSnapshotIndexesAfterCommit(model, session: modalID) }
     }
     // A key opened the bar: its card is laid out now, so its field takes the keyboard before the next key is read.
     monitor.layOutCommandBar = { [weak self] in self?.modalHostingView?.layoutSubtreeIfNeeded() }
+    env.modalDismissing = { [weak self] modal in
+      if modal == .workspaceOverview { self?.hideModalLayerUntilCommitted() }
+    }
+  }
+
+  /// The Workspaces sheet leaves the screen in the frame of the key or click that closes it: the modal layer's view is
+  /// hidden and that sent to the screen at once, before SwiftUI takes the sheet's views down (on a big profile that took
+  /// about 100 ms, during which the sheet stayed on screen). The empty layer shows again once the frame without the
+  /// sheet is committed (`modalLayerShowsAfterCommit`, from the sheet's `onDisappear`), or with the next modal
+  ///. It runs before the modal is cleared (`modalCenterWillChange`): the commit runs AppKit's
+  /// layout, and after the clear that layout took the sheet down inside it, so the hide waited for it (~80 ms, wso-speed
+  /// profile).
+  private func hideModalLayerUntilCommitted() {
+    guard let view = modalHostingView else { return }
+    hiddenModalLayer = view
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    view.alphaValue = 0
+    CATransaction.commit()
+    CATransaction.flush()
+  }
+
+  /// The layer `hideModalLayerUntilCommitted` hid: each window has its own (`CommandLayer`), and the sheet can close as
+  /// another window becomes active, before its `onDisappear` asks for it back.
+  private weak var hiddenModalLayer: NSView?
+
+  /// The hidden modal layer (`hideModalLayerUntilCommitted`) shows again after this pass's Core Animation commit.
+  func modalLayerShowsAfterCommit() {
+    let hidden = hiddenModalLayer
+    hiddenModalLayer = nil
+    guard let view = hidden ?? modalHostingView, view.alphaValue < 1 else { return }
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    guard let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_001, { [weak view] _, _ in
+      MainActor.assumeIsolated { view?.alphaValue = 1 }
+    }) else {
+      view.alphaValue = 1
+      return
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 
   /// Install the NSEvent monitors. Browser windows (`MainWindow`) get every command; other windows only ⌘W/PiP.
@@ -112,6 +161,27 @@ final class CommandSystem {
     }
   }
 
+  /// The opening's snapshot leaves its pages' search indexes for later (`LazySearchSnapshot.buildsTabIndexesLater`): they
+  /// are worked out right after the main run loop's first Core Animation commit (2,000,000) with the opening's field in
+  /// its window, the one that carries the card, so its first frame doesn't wait for them and a key typed after it
+  /// doesn't either. A key typed before (in the same pass) reads them, which works them out then. Another bar, or none,
+  /// by then: nothing (they're worked out at a read, if any).
+  private func makeSnapshotIndexesAfterCommit(_ model: LazySearchModel, session: UUID) {
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_050) { [weak self, weak model] observer, _ in
+      MainActor.assumeIsolated {
+        guard let self, let model, self.env.modals.modalID == session, self.env.modals.modal?.isLazySearch == true else {
+          CFRunLoopObserverInvalidate(observer)
+          return
+        }
+        guard let field = CommandBarFieldRegistry.field, field.commandBarSession == session, field.window != nil else { return }
+        CFRunLoopObserverInvalidate(observer)
+        model.makeSnapshotIndexes()
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+  }
+
   private let viewWarmUp = DelayedAction()
   /// Set by the first Lazy Search presentation or warm-up.
   private var lazySearchViewsWarm = false
@@ -128,6 +198,8 @@ final class CommandSystem {
       .frame(width: ModalLayout.dimensions(for: .lazySearch(LazySearchRequest())).width ?? 822))
     host.frame = CGRect(x: 0, y: 0, width: 822, height: 600)
     host.layoutSubtreeIfNeeded()
+    // Its page indexes too: the first opening starts from their tokens (`LazySearchIndexCache.tabTokenSource`).
+    model.makeSnapshotIndexes()
   }
 
   private let historyRewarm = DelayedAction()
@@ -159,14 +231,16 @@ final class CommandSystem {
   // MARK: Modals
 
   /// Put above the window content (below toasts): backdrop + current modal (Lazy Search, alerts, …), in its own hosting
-  /// view (`CommandModalLayerHost`).
+  /// view (`CommandModalLayerHost`). Only with `DEW_COMMAND_LAYER_IN_ROOT=1`: the main window's controller makes the
+  /// layer beside the root otherwise (`CommandLayer`).
   func modalLayer(windowSize: CGSize, topBarHeight: CGFloat) -> some View {
     CommandModalLayerHost(system: self, windowSize: windowSize, topBarHeight: topBarHeight)
   }
 
   /// Right-panel "Shortcuts cheat sheet" (`SideViewKind.cheatSheet`); needs `Palette` in the environment.
-  func cheatSheetView() -> some View {
-    CommandCheatSheetView(env: env).environment(\.commandImageCache, imageCache)
+  /// - Parameter kept: a kept cheat sheet's choices (`KeptCheatSheet`); nil: a new sheet's own.
+  func cheatSheetView(kept: CheatSheetModel? = nil) -> some View {
+    CommandCheatSheetView(env: env, kept: kept).environment(\.commandImageCache, imageCache)
   }
 
   private var lazySearchSession: (modalID: UUID, model: LazySearchModel)?
