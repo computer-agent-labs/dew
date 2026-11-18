@@ -446,6 +446,17 @@ public extension CommandContext {
 }
 
 public extension CommandContext {
+  /// One of Dew's own pages (`DewPage`): the one open in this workspace, if there is one, else a new page at the end.
+  func openDewPage(_ page: DewPage) {
+    if let open = tabs.first(where: { DewPage.page($0.url) == page && $0.workspaceID == currentWorkspaceID }) {
+      goToTab(open.id)
+    } else {
+      createTab(url: page.url, options: TabOpenOptions(createLast: true))
+    }
+  }
+}
+
+public extension CommandContext {
   var folders: [FolderSummary] { [] }
   func openFolder(_ folderID: UUID) {}
 }

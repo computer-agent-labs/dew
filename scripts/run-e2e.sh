@@ -14,6 +14,11 @@
 #                   account-migration = two launches on one profile: account-migration-seed (data as a build from
 #                   before accounts keeps it, --account-data=off), then account-migration-verify (this build's update
 #                   with --account-data: everything is in the account's folder and profiles)
+#                   engine-guard = two launches on one profile, both with --engine-data-guard: engine-guard-write
+#                   (a fresh root starts and Engine.json holds this build's Chromium), then engine-guard-refuse (the
+#                   script sets Engine.json to a newer major; judged from outside by Tests/E2E/tools/engine-guard-refusal.py:
+#                   no engine, the alert on screen (and in front, run in front with --no-activate), a SIGTERM ends the
+#                   app; pressing Quit is a hand check)
 # Options:
 #   --no-build      use the existing build
 #   --app APP       test this exact packaged app (implies --no-build)
@@ -114,6 +119,21 @@ run_app() {
   [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] && quit_marks=1
   if [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_"(QUIT|LAUNCH)"_MARKS=1 "* ]]; then
     : > "$out/app-stderr.txt"; app_out=(--stderr "$out/app-stderr.txt")
+  fi
+  # The newer-engine refusal stops the app in main, before its E2E runner: this launch is judged from outside.
+  if [[ "$spec" == engine-guard-refuse ]]; then
+    local launch1="$out/engine-json-launch-1.json"
+    [[ -f "$PROFILE/Engine.json" ]] && cp "$PROFILE/Engine.json" "$launch1"
+    # One above what launch 1 wrote (the engine this build runs), so the test holds on any engine version.
+    local newer=$(( $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["chromiumMajor"])' "$launch1" 2>/dev/null || echo 999) + 1 ))
+    print -r -- "{\"chromiumMajor\": $newer}" > "$PROFILE/Engine.json"
+    # Run in front, the app is started behind the front app (open -g) with --no-activate, so only the guard's own
+    # activation can bring its alert forward: the alert must be the front app.
+    local -a front=() front_open=()
+    (( ${#BG_ARGS} )) || { front=(--expect-front); front_open=(-g); args+=(--no-activate); }
+    open -n "${app_env[@]}" "${BG_OPEN[@]}" "${front_open[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
+    python3 "$ROOT/Tests/E2E/tools/engine-guard-refusal.py" "$APP" "$PROFILE" "$out" --newer "$newer" --launch-1 "$launch1" "${front[@]}"
+    return $?
   fi
   open -n "${app_env[@]}" "${app_out[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
   # Wait for the runner to write its pid.
@@ -380,6 +400,9 @@ case "$SPEC" in
   account-migration)
     PHASES=("account-migration-seed:1" "account-migration-verify:0")
     PHASE_EXTRA=(account-migration-seed "--account-data=off" account-migration-verify "--account-data") ;;
+  engine-guard)
+    PHASES=("engine-guard-write:1" "engine-guard-refuse:0")
+    PHASE_EXTRA=(engine-guard-write "--engine-data-guard" engine-guard-refuse "--engine-data-guard") ;;
   *) PHASES=("$SPEC:1") ;;
 esac
 
@@ -395,7 +418,8 @@ for phase in "${PHASES[@]}"; do
   DEW_E2E_PHASE_EXTRA="${PHASE_EXTRA[$spec]:-}" \
     "$ROOT/scripts/with-gui-lock.sh" $queue_mode "$0" --launch-phase "$spec" "$out" "$reset" ${${CONFIG:#Debug}:+--release}; prc=$?
   RESULTS+=("$out/results.json")
-  (( prc > RC )) && RC=$prc
+  # A failed launch outranks a later one that was only ENV-blocked (3).
+  (( prc > RC && !(RC == 1 && prc == 3) || (RC == 3 && prc == 1) )) && RC=$prc
   [[ $prc == 4 || $prc == 75 ]] && break
 done
 
