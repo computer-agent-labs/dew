@@ -25,14 +25,5 @@ public enum PageLoadDisplay {
   }
 }
 
-public extension TabLiveState {
-  /// The page's pill fill (`PageLoadDisplay.progress`).
-  var displayedLoadProgress: Double {
-    PageLoadDisplay.progress(loadState: loadState, mainContentLoadedAt: mainContentLoadedAt, navigationPendingSince: navigationPendingSince)
-  }
-
-  /// The top bar's reload button shows Stop (`PageLoadDisplay.showsStop`).
-  var displaysLoading: Bool {
-    PageLoadDisplay.showsStop(loadState: loadState, mainContentLoadedAt: mainContentLoadedAt, navigationPendingSince: navigationPendingSince)
-  }
-}
+// `TabLiveState.displayedLoadProgress` and `displaysLoading` are stored on the page's live state from these rules, each
+// written only when it changes (`TabLiveState.updateLoadDisplay`).
