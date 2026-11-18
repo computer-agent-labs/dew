@@ -30,7 +30,10 @@ enum TwinAccountPreferences {
         groups.append(TwinSettings.Group(title: nil, footer: account.signedOutReason, rows: [
           TwinSettings.Row(title: "Sign in to Dew",
                            subtitle: "Sync your workspaces and pages across your Macs, and use Dew Agent. Your pages on this Mac stay as they are.",
-                           control: .button(title: "Sign in", prominent: true, id: "account.signIn") { env.modals.present(.signIn) },
+                           control: .button(title: "Sign in", prominent: true, id: "account.signIn") {
+                             // Over Settings, which stays on Account (2026-11-18); outside Settings, the card is the modal.
+                             if let sheets = TwinPreferences.sheets(for: env) { sheets.signIn() } else { env.modals.present(.signIn) }
+                           },
                            controlFrameID: "account.signIn"),
         ]))
         if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: account.isSignedIn, app: app, kept: kept)) }

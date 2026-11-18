@@ -16,10 +16,15 @@ struct TwinSettingsSheet {
     /// A confirmation, in the app's alert look. Like the alert it replaces, a click outside does nothing and Esc runs its
     /// Cancel button.
     case dialog(SensitiveOperation)
+    /// Dew's sign-in card (`TwinSignInModal`, with a close), over Settings: it replaced Settings (Sign in
+    /// as a sheet, Import stays its own window). Esc and a click outside close it, as they closed the card before.
+    case signIn
   }
 
   let id: String
   let kind: Kind
+  /// This presentation of the sheet (another of the same `id` is another token).
+  let token = UUID()
   /// A grey line under the title: what the sheet is for (it was each sub-page's intro line).
   var subtitle: String?
   /// The sub-page it shows, for `dew ui state` (`ModalCenter.shownPreferencesCategory`).

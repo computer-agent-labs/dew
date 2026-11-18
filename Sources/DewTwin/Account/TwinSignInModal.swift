@@ -65,10 +65,14 @@ final class TwinSignInModal: TwinG3Modal {
 
   private var backend: DewBackend? { env.backend }
   private var account: DewAccount? { backend?.account }
+  /// Shown as a sheet over Settings: what ends it (Done, Cancel, signed in), Settings staying open. Nil: the card is the
+  /// modal, and those end it with `modals.dismiss()` as before.
+  private let close: (@MainActor () -> Void)?
 
-  init(app: AppState, env: CommandEnvironment) {
+  init(app: AppState, env: CommandEnvironment, close: (@MainActor () -> Void)? = nil) {
     self.app = app
     self.env = env
+    self.close = close
     glass = TwinPanelGlass(app: app)
     email = TwinG3Field(app: app, placeholder: "Email")
     code = TwinG3Field(app: app, placeholder: "6-digit code", font: .monospacedSystemFont(ofSize: 15, weight: .medium))
@@ -451,7 +455,7 @@ final class TwinSignInModal: TwinG3Modal {
     let dismissLink: () -> Void = { [weak self] in
       account.resetSignIn()
       guard let self else { return }
-      if !account.isSignedIn || self.env.modals.modal == .signIn { self.env.modals.dismiss() }
+      if let close = self.close { close() } else if !account.isSignedIn || self.env.modals.modal == .signIn { self.env.modals.dismiss() }
     }
     let cancel = TwinSignInModalButton(app: app, role: .cancelAction, title: "Cancel", action: dismissLink)
     cancel.tag("signin.cancelLink")
@@ -490,7 +494,10 @@ final class TwinSignInModal: TwinG3Modal {
   // MARK: Signed in
 
   private func signedIn(_ profile: DewAccount.Profile) -> [Row] {
-    let done: () -> Void = { [weak self] in self?.env.modals.dismiss() }
+    let done: () -> Void = { [weak self] in
+      guard let self else { return }
+      if let close = self.close { close() } else { self.env.modals.dismiss() }
+    }
     defaultShortcut = done
     return [
       row(icon("checkmark.circle.fill", size: 40, color: { .success }), 0),
@@ -596,6 +603,7 @@ final class TwinSignInModal: TwinG3Modal {
       backend.toast?("Signed in to Dew", backend.account.profile?.email, "person.crop.circle.badge.checkmark", false)
     }
     if env.modals.modal == .signIn { env.modals.dismiss() }
+    close?()  // over Settings: the card ends, Settings stays, and Account shows the signed-in account
   }
 
   /// Whether a sign-in says so with a toast (`SignInModalView.postsSignedInToast`): not when setup follows in the card

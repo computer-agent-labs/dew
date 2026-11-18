@@ -259,6 +259,11 @@ final class TwinPreferences: NSView {
     }
   }
 
+  /// Dew's sign-in card over Settings, which stays on Account (2026-11-18).
+  func signIn() {
+    present(sheet: TwinSettingsSheet(id: "signIn", kind: .signIn))
+  }
+
   /// A question over Settings (it used to be an alert that closed Settings). `onClose` runs after any of its buttons.
   func ask(_ id: String, _ operation: SensitiveOperation, onClose: (() -> Void)? = nil) {
     present(sheet: TwinSettingsSheet(id: id, kind: .dialog(operation), onClose: onClose))
@@ -273,6 +278,12 @@ final class TwinPreferences: NSView {
       view = TwinSettingsPanelSheet(app: app, id: sheet.id, title: title, subtitle: sheet.subtitle, content: content, footer: footer, close: close)
     case .dialog(let operation):
       view = DialogHost(card: dialogCard(operation, close: close))
+    case .signIn:
+      // Sign-in finishes late (a link, a code check): its close ends this card only, never a sheet shown since.
+      let card = TwinSignInModal(app: app, env: env, close: { [weak self, token = sheet.token] in self?.closeSheetIfShowing(token) })
+      let host = DialogHost(card: card)
+      E2EViewFramesTwin.tag(host, "preferences.sheet.signIn")
+      view = host
     }
     let replacing = sheetLayer
     if replacing == nil { settingsStill = TwinSettingsSheetLayer.blurredStill(of: self, hiding: [glass]) }
@@ -297,6 +308,10 @@ final class TwinPreferences: NSView {
     }
     armSheet()
     needsLayout = true
+  }
+
+  private func closeSheetIfShowing(_ token: UUID) {
+    if sheetLayer?.sheet.token == token { closeSheet() }
   }
 
   /// Closes the sheet (Settings stays on its tab), then runs its `onClose`.
@@ -327,13 +342,15 @@ final class TwinPreferences: NSView {
       return true
     }
     env.modals.shownPreferencesCategory = sheetLayer?.sheet.category ?? selected
+    // A sign-in link opened while the sign-in card is up asks there (BackendWiring's `handleDewURL`).
+    env.modals.shownSettingsSheetID = sheetLayer?.sheet.id
   }
 
   /// Esc or a click outside a sheet: a panel closes; a confirmation runs its Cancel button on Esc and ignores clicks, as
   /// the alert it replaces did.
   static func sheetClickOut(_ sheet: TwinSettingsSheet, keyboardShortcut: Bool, close: () -> Void) {
     switch sheet.kind {
-    case .panel:
+    case .panel, .signIn:
       close()
     case .dialog(let operation):
       guard keyboardShortcut else { return }
@@ -373,6 +390,8 @@ final class TwinPreferences: NSView {
     override func layout() {
       super.layout()
       card.frame = bounds
+      // A card whose size follows its step (the sign-in card's `sizeChanged`): the sheet layer centres it again.
+      if bounds.size != card.fittingSize { superview?.needsLayout = true }
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       shadowLayer.frame = bounds
