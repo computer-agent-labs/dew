@@ -200,6 +200,43 @@ extension UISuites {
       ctx.expect(Set(app.library.workspaces.map(\.id)) == before, "the click on the fading menu ran nothing (no new workspace)")
     }
 
+    // Your buttons' "…" (a list of the folded buttons in a dewPopover). Its action toggles, so a press
+    // that closed the list went on to open it again; the press on its "…" now only closes it.
+    s.test("title bar double-click: a second click on a \"…\" of folded buttons closes its list, a third opens it, one while it opens leaves it whole",
+           requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let saved = app.preferences.buttonLayout, frame = w.frame
+      ctx.onCleanup {
+        app.preferences.buttonLayout = saved
+        w.setFrame(frame, display: true)
+      }
+      // A narrow window with four of the person's own buttons in each bar: some fold into a "…" (as `your buttons`' spec).
+      app.preferences.buttonLayout = .standard
+      for id in [CommandID.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage] {
+        app.preferences.buttonLayout.add(id, to: .topBar)
+        app.preferences.buttonLayout.add(id, to: .titleBar)
+      }
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 760, height: frame.height), display: true)
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.6)
+      @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
+      try await ctx.waitUntil("a \"…\" shows", timeout: 3) { shown("topbar.overflow.topBar") || shown("topbar.overflow.titleBar") }
+      let id = shown("topbar.overflow.topBar") ? "topbar.overflow.topBar" : "topbar.overflow.titleBar"
+      @MainActor func list() -> NSWindow? {
+        NSApp.windows.first { $0 !== w && $0.isVisible && E2EViewFrames.frame("buttonOverflow.editButtons", in: $0) != nil }
+      }
+      await PopoverToggleProbe(ctx: ctx, w: w, name: "\"…\" (\(id))", at: {
+        let more = try ctx.unwrap(E2EViewFrames.frame(id, in: w), "the \"…\"")
+        let at = NSPoint(x: more.midX, y: more.midY)
+        await E2EInput.hover(to: at, in: w)
+        return at
+      }, window: list, asked: { list() != nil }, reset: {
+        list()?.cancelOperation(nil)
+        _ = await ctx.poll(timeout: 2) { list() == nil }
+      }).run()
+    }
+
     s.test("title bar double-click: a second click on the mini-window's ⌄ closes its list, a third opens it, one while it opens leaves it whole",
            requires: shell) { ctx in
       let (d, _) = try await ctx.shell()
