@@ -128,6 +128,8 @@ public enum DewAgentAppUndo: Codable, Equatable, Sendable {
   case archive(UUID)
   /// A workspace the step made, removed while it's still empty.
   case removeWorkspace(UUID)
+  /// The buttons as they were (`ButtonLayout.storage`), while they're still as the step left them.
+  case buttons(from: [String: [String]], to: [String: [String]])
 }
 
 /// What a step left, checked before its Undo runs.

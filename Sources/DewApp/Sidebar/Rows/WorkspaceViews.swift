@@ -687,6 +687,8 @@ struct IconCell: View {
     // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .e2eFrame("workspaceSettings.iconCell.\(value)")
+    // The hovered cell, for tests (nothing outside E2E runs).
+    .background { if hovering { Color.clear.e2eFrame("iconCell.hovered.\(value)") } }
   }
 }
 

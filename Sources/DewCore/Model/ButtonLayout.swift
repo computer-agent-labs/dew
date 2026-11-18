@@ -116,7 +116,7 @@ public struct ButtonLayout: Hashable, Sendable {
     /// A token this build doesn't know (a newer build's): kept, not drawn.
     case unknown(String)
 
-    static let commandPrefix = "command:"
+    public static let commandPrefix = "command:"
     static let spaceToken = "space"
     /// The panel's Space, dragged in: not in the layout yet.
     public static let newSpace = Item.space(-1)
