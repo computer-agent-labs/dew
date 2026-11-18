@@ -50,6 +50,10 @@ final class GuidePlayer {
   /// The edge of the card its notch is on (towards the box), nil without one.
   var cardNotchEdge: GuideCardPlacement.Edge? { cardFrame == nil ? nil : card.notch?.edge }
   var isPlaying: Bool { guide != nil }
+  /// What the guide draws now, in screen coordinates (its box and its card): agents' point cards keep clear of them.
+  var drawn: [NSRect] {
+    [markWindow?.screenBox, cardPanel.flatMap { $0.isVisible ? $0.frame : nil }].compactMap { $0 }
+  }
   /// The last card says Done.
   var isFinishing: Bool { isPlaying && card.finished }
   /// What the card says now (read by the E2E tests).
@@ -410,6 +414,12 @@ final class GuideMarkWindow: NSPanel {
 
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
+
+  /// The box in screen coordinates while it shows.
+  var screenBox: NSRect? {
+    guard isVisible, model.box != .zero else { return nil }
+    return NSRect(x: frame.minX + model.box.minX, y: frame.maxY - model.box.maxY, width: model.box.width, height: model.box.height)
+  }
 
   /// `box` in screen coordinates, in `colour` (Dew Agent's for guides, the agent's for its points).
   func show(box: NSRect, done: Bool, colour: Color = .dewAgent) {

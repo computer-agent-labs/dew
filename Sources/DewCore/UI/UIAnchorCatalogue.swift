@@ -203,8 +203,8 @@ extension UIAnchors {
 
   // MARK: Agents pointing (`dew point --ui`)
 
-  /// Anchors guides may point at but agents may not (`dew point --ui`, Dew Agent's `point` with `ui`): a box from an agent
-  /// on the switch that lets agents in would nudge the person its way.
+  /// Anchors guides may point at but agents may not, beyond what `personOnly` reads from the settings: a box from an
+  /// agent on the switch that lets agents in would nudge the person its way.
   public static let notPointable: Set<String> = ["settings.command-line"]
 
   /// What only the person answers, by its tag's start: none of these is ever an anchor (`UIAnchorCatalogueTests`), so no
@@ -213,9 +213,36 @@ extension UIAnchors {
   public static let personOnlyPrefixes = ["promptModal.", "agentPermission.", "agent.question", "dewAgent.agent.question", "dewAgent.help.",
                                           "setup.preview", "report.send", "guide."]
 
-  /// Whether an agent may point at `id`.
+  /// The Settings sections that are the person's alone: their account (signing in and out) and their passwords.
+  public static let personsSections: Set<String> = [PreferencesCategory.account.name, PreferencesCategory.passwordManager.name]
+
+  /// Why an agent may not point at `id`, nil when it may. The person's alone: a setting Help can't put on a card
+  /// (agents' access, AI, cookies, notifications…), Clear and Done (they close pages), Settings' Account and Passwords
+  /// rows, and what only the person answers. The same set `Guide.personsOwn` keeps out of Dew Agent's guides, and more:
+  /// an agent's words beside them ("turn this off to go on") would sit in Dew's own overlay.
+  public static func personOnly(_ id: String) -> String? {
+    if notPointable.contains(id) { return "only the person turns it on" }
+    if id.hasPrefix("settings.") {
+      let key = String(id.dropFirst("settings.".count))
+      return DewSettings.helpAccess(key) == .card ? nil : "only the person changes that setting"
+    }
+    if id == "sidebar.cleanUp" || id.hasPrefix("tabRow.done.") { return "it closes pages" }
+    if id.hasPrefix("preferences.category."), personsSections.contains(String(id.dropFirst("preferences.category.".count))) {
+      return "it's the person's account and passwords"
+    }
+    if personOnlyPrefixes.contains(where: { id.hasPrefix($0) }) { return "only the person answers it" }
+    return nil
+  }
+
+  /// Whether an agent may point at `id`: a control in the catalogue that isn't the person's alone (`personOnly`).
   public static func isPointable(_ id: String) -> Bool {
-    describe(id) != nil && !notPointable.contains(id) && !personOnlyPrefixes.contains { id.hasPrefix($0) }
+    describe(id) != nil && personOnly(id) == nil
+  }
+
+  /// The catalogue entries agents may point at: a pattern entry by its kind (`tabRow.done.<page>` isn't, `tabRow.lock.`
+  /// is), a section's row by its name.
+  public static var pointableCatalogue: [Entry] {
+    catalogue.filter { isPointable($0.isPattern ? $0.prefix + "x" : $0.id) }
   }
 
   /// Anchors that were renamed, old id to new, kept a release or so: an agent naming the old one gets the new one.
@@ -247,7 +274,7 @@ extension UIAnchors {
       }
       return row[b.count]
     }
-    let ids: [String] = catalogue.filter { !notPointable.contains($0.id) }.map(\.id)
+    let ids: [String] = pointableCatalogue.map(\.id)
     let scored: [(id: String, score: Int)] = ids.map { (id: $0, score: distance($0)) }
     let sorted = scored.sorted { a, b in a.score != b.score ? a.score < b.score : a.id < b.id }
     return sorted.prefix(count).map(\.id)

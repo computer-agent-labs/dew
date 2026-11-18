@@ -43,4 +43,17 @@ final class UIPointingTests: XCTestCase {
     XCTAssertEqual(try UIPointing.life("5").get(), 5)
     for bad in ["4", "121", "x", "nan", "inf"] { XCTAssertThrowsError(try UIPointing.life(bad).get(), bad) }
   }
+
+  /// An agent's point never passes for Dew's: no accent, nothing like Dew Agent's colour, no Dew name.
+  func testAPointIsPlainlyTheAgents() {
+    XCTAssertEqual(UIPointing.colour(nil), .amaranth, "no colour: a fixed agent colour, not Dew's accent")
+    XCTAssertEqual(UIPointing.colour(.hexflame), .amaranth, "hexflame is nearly Dew Agent's fig")
+    XCTAssertEqual(UIPointing.colour(.sky), .sky)
+    for name in ["Dew", "dew help", "Dew's Helper", "Dew Agent", "Help", "  ", "DEW-assistant"] {
+      XCTAssertEqual(UIPointing.shownName(name, isDewAgent: false), "An agent", name)
+    }
+    XCTAssertEqual(UIPointing.shownName("Claude Code", isDewAgent: false), "Claude Code")
+    XCTAssertEqual(UIPointing.shownName("Dewey's bot", isDewAgent: false), "Dewey's bot", "a word, not a substring")
+    XCTAssertEqual(UIPointing.shownName("Dew Agent", isDewAgent: true), "Dew Agent")
+  }
 }

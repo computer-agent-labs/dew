@@ -23,6 +23,8 @@ final class UIPointPlayer {
   private var looks: [AgentCallerKey: Look] = [:]
   private final class WeakApp { weak var app: AppState?; init(_ app: AppState) { self.app = app } }
   private var apps: [ObjectIdentifier: WeakApp] = [:]
+  /// What each point's card was placed clear of: placed again when that changes.
+  private var avoided: [AgentCallerKey: [NSRect]] = [:]
   private struct Drawing { let mark: GuideMarkWindow; let card: UIPointCardPanel; let model: UIPointCardModel }
   private var drawings: [AgentCallerKey: Drawing] = [:]
   /// The hidden chrome each point holds out, kept until it goes (once shown, it no longer reads as hidden).
@@ -78,13 +80,19 @@ final class UIPointPlayer {
   }
 
   /// Whether the person is answering a question in `app`'s window that only they answer: no agent points there then.
+  /// The name on `key`'s card, for E2E.
+  func agentName(of key: AgentCallerKey) -> String? { looks[key]?.agent }
+
   static func isAsking(_ app: AppState) -> Bool {
     let personOnly = app.modals.stack.contains { modal in
       if modal.isAgentQuestion || modal.isPermissionPrompt { return true }
       if case .setupPreview = modal { return true }
       return false
     }
-    return personOnly || AgentPresence.shared.dewAgentIsAsking?() == true
+    // An agent's question on a page (`dew ask-human`; a notice has nothing to press) and a sheet on the window (a file
+    // picker, an alert) are the person's to answer too.
+    let pageAsks = AgentPresence.shared.questions.values.contains { !$0.isNotice }
+    return personOnly || pageAsks || app.window?.attachedSheet != nil || AgentPresence.shared.dewAgentIsAsking?() == true
   }
 
   // MARK: Running
@@ -144,6 +152,7 @@ final class UIPointPlayer {
       drawings[key]?.card.orderOut(nil)
       drawings[key] = nil
       shown[key] = nil
+      avoided[key] = nil
       held.remove(key)
       holds[key] = nil
       looks[key] = nil
@@ -212,7 +221,7 @@ final class UIPointPlayer {
   }
 
   private func draw(_ entry: Book.Entry, at box: NSRect, over window: NSWindow, in main: NSWindow) {
-    let look = looks[entry.key] ?? Look(agent: "An agent", colour: .accentColor)
+    let look = looks[entry.key] ?? Look(agent: "An agent", colour: Color(nsColor: UIPointing.colour(nil).color))
     guard let app = apps[entry.window]?.app else { return }
     let drawing: Drawing
     if let existing = drawings[entry.key] {
@@ -223,15 +232,19 @@ final class UIPointPlayer {
       drawing = Drawing(mark: GuideMarkWindow(), card: UIPointCardPanel(model: model, palette: app.palette), model: model)
       drawings[entry.key] = drawing
     }
-    let moved = shown[entry.key] != box || !drawing.card.isVisible
-    shown[entry.key] = box
-    DewUIPointer.showMark(drawing.mark, over: window, box: box, done: false, colour: look.colour)
-    guard moved else { return }
-    // Clear of the other points' boxes and cards in that window.
-    let others = book.entries.filter { $0.window == entry.window && $0.key != entry.key }.flatMap { other -> [NSRect] in
+    // Clear of the other points' boxes and cards in that window, a playing guide's box and card, and Lazy Search's
+    // panel with its results.
+    var avoid = book.entries.filter { $0.window == entry.window && $0.key != entry.key }.flatMap { other -> [NSRect] in
       [shown[other.key], cardFrame(of: other.key)].compactMap { $0 }
     }
-    let (frame, notch) = DewUIPointer.card(size: drawing.card.fittingSize, near: box, in: main, avoid: others)
+    avoid += GuidePlayer.shared.drawn
+    if let panel = DewUIPointer.locate("commandBar.panel", main: main)?.screen { avoid.append(panel.insetBy(dx: -8, dy: -8)) }
+    let moved = shown[entry.key] != box || !drawing.card.isVisible || avoided[entry.key] != avoid
+    shown[entry.key] = box
+    avoided[entry.key] = avoid
+    DewUIPointer.showMark(drawing.mark, over: window, box: box, done: false, colour: look.colour)
+    guard moved else { return }
+    let (frame, notch) = DewUIPointer.card(size: drawing.card.fittingSize, near: box, in: main, avoid: avoid)
     if drawing.model.notch?.edge != notch?.edge || drawing.model.notch?.offset != notch?.offset { drawing.model.notch = notch }
     drawing.card.level = NSWindow.Level(rawValue: drawing.mark.level.rawValue + 1)
     if drawing.card.frame != frame { drawing.card.setFrame(frame, display: true) }
@@ -268,7 +281,7 @@ final class UIPointCardModel {
   var agent = ""
   var text: String?
   var note = false
-  var colour: Color = .accentColor
+  var colour: Color = Color(nsColor: UIPointing.colour(nil).color)
   var notch: (edge: GuideCardPlacement.Edge, offset: CGFloat)?
 
   func update(agent: String, text: String?, note: Bool, colour: Color) {

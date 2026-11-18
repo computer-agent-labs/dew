@@ -26,8 +26,8 @@ extension DewCommands {
     guard UIAnchors.describe(anchor) != nil else {
       throw Failure("no control called \(given) (closest: \(UIAnchors.closest(given).joined(separator: ", "))); dew point --ui lists them", code: 2)
     }
-    guard UIAnchors.isPointable(anchor) else {
-      throw Failure("only the person uses \(UIAnchors.name(anchor) ?? anchor): agents can't point at it", code: DewPermissionPrompts.personOnlyCode)
+    if let why = UIAnchors.personOnly(anchor) {
+      throw Failure("only the person uses \(UIAnchors.name(anchor) ?? anchor) (\(why)): agents can't point at it", code: DewPermissionPrompts.personOnlyCode)
     }
     if UIPointPlayer.isAsking(window) {
       throw Failure("the person is answering a question in that window", code: DewPermissionPrompts.personOnlyCode)
@@ -50,8 +50,11 @@ extension DewCommands {
       let place = UIAnchors.whereIs(anchor)
       throw Failure("\(UIAnchors.name(anchor) ?? anchor) isn't on screen: it's \(place.place)\(place.shows.map { " (\($0) shows it)" } ?? "")")
     }
-    let colour = AgentPresence.colour(of: key, caller?.colour, else: .accentColor)
-    switch UIPointPlayer.shared.put(key, in: window, anchor: anchor, text: text, note: note != nil, agent: Self.author(caller),
+    // Never Dew's accent or a name that passes for Dew's (`UIPointing`): an agent's box is plainly the agent's.
+    let isDewAgent = DewCaller.isDewAgent(key)
+    let colour = isDewAgent ? Color.dewAgent : Color(nsColor: UIPointing.colour(caller?.colour).color)
+    let agent = UIPointing.shownName(Self.author(caller), isDewAgent: isDewAgent)
+    switch UIPointPlayer.shared.put(key, in: window, anchor: anchor, text: text, note: note != nil, agent: agent,
                                     colour: colour, life: life) {
     case .full: throw Failure("\(UIPointing.perWindow) things are pointed out in that window already")
     case .placed(let replaced):
@@ -87,7 +90,7 @@ extension DewCommands {
   /// Every anchor an agent may point at, with its line and whether it's on screen in `window` now.
   func listUIAnchors(in window: AppState) -> Output {
     let main = window.window
-    let entries = UIAnchors.catalogue.filter { !UIAnchors.notPointable.contains($0.id) }
+    let entries = UIAnchors.pointableCatalogue
     var lines: [String] = []
     var rows: [[String: Any]] = []
     for entry in entries {

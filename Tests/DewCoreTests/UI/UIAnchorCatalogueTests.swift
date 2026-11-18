@@ -213,6 +213,31 @@ final class UIAnchorCatalogueTests: XCTestCase {
     XCTAssertFalse(UIAnchors.closest("settings.command-lin").contains("settings.command-line"), "nor suggested")
   }
 
+  /// Agents never point at what's the person's alone: a setting Help can't put on a card, what Dew Agent's guides keep off
+  /// (`Guide.personsOwn`), Clear and Done, and Settings' Account and Passwords rows. A new setting is the person's until
+  /// it's added to `helpCardKeys`, so it's unpointable by default.
+  @MainActor
+  func testPersonOnlyControlsAreNeverPointable() {
+    for entry in UIAnchors.settingAnchors {
+      let key = String(entry.id.dropFirst("settings.".count))
+      XCTAssertEqual(UIAnchors.isPointable(entry.id), DewSettings.helpAccess(key) == .card, "\(entry.id): pointable only if Help may change it")
+    }
+    for entry in UIAnchors.catalogue where Guide.personsOwn(entry.isPattern ? entry.prefix + "x" : entry.id) != nil {
+      XCTAssertFalse(UIAnchors.isPointable(entry.isPattern ? entry.prefix + "x" : entry.id), "\(entry.id): kept off guides, so off agents' points")
+    }
+    let page = "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+    for id in ["settings.ai", "settings.notifications", "settings.third-party-cookies", "settings.command-line", "sidebar.cleanUp",
+               "tabRow.done.\(page)", "preferences.category.Account", "preferences.category.Passwords & AutoFill"] {
+      XCTAssertNotNil(UIAnchors.describe(id), "\(id) is an anchor")
+      XCTAssertFalse(UIAnchors.isPointable(id), id)
+    }
+    XCTAssertTrue(UIAnchors.isPointable("preferences.category.Shortcuts"))
+    XCTAssertTrue(UIAnchors.isPointable("settings.theme"))
+    let listed = Set(UIAnchors.pointableCatalogue.map(\.id))
+    XCTAssertFalse(listed.contains("sidebar.cleanUp") || listed.contains("tabRow.done.<page>") || listed.contains("settings.ai"), "not listed either")
+    XCTAssertFalse(UIAnchors.closest("settings.a").contains("settings.ai"), "nor offered for a typo")
+  }
+
   func testRenamedAnchorsAndTheClosestNames() {
     for (old, new) in UIAnchors.renamed {
       XCTAssertNil(UIAnchors.describe(old), "\(old) is still an anchor: it can't be renamed too")

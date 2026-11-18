@@ -19,6 +19,26 @@ public enum UIPointing {
     }
     return .success(seconds)
   }
+
+  /// The colour an agent's point is drawn in over Dew's own chrome: its own, never Dew's accent (an agent with none gets
+  /// amaranth), and never one that passes for Dew Agent's (hexflame is nearly Dew Agent's fig: amaranth instead). Dew Agent's own
+  /// points are Dew Agent's colour (`AgentPresence.colour`).
+  public static func colour(_ own: AgentColour?) -> AgentColour {
+    guard let own, own != .hexflame else { return .amaranth }
+    return own
+  }
+
+  /// The name on an agent's card: its own, unless that would pass for Dew's ("Dew", "Dew Help", "Dew Agent", "Help"), which
+  /// only Dew Agent's own points may say. Those, and a blank one, read "An agent".
+  public static func shownName(_ name: String, isDewAgent: Bool) -> String {
+    if isDewAgent { return name }
+    let words = name.lowercased().split { !$0.isLetter }.map(String.init)
+    if words.isEmpty || words.contains(where: { dewsOwnNames.contains($0) }) { return "An agent" }
+    return name
+  }
+
+  /// Words in an agent's name that read as Dew's own.
+  public static let dewsOwnNames: Set<String> = ["dew", "dews", "dewAgent", "help", "helper"]
 }
 
 /// The UI points that are up: at most one per agent (a new one replaces it, in whatever window), `UIPointing.perWindow`
