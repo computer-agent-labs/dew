@@ -1,8 +1,7 @@
 import DewCore
 import SwiftUI
 
-/// The main window's toast stack in its own `NSHostingView`, placed where the stack sits in the window's root view (as
-/// `CommandModalLayerHost` does for the command modals).
+/// The main window's toast stack in its own `NSHostingView`, drawn over the window's root view.
 ///
 /// Inside the root hosting view every toast change (posted, dismissed, a download's progress, the hover fan-out) ran the
 /// root's layout, hover hit-testing and display-list passes over the whole shell;
@@ -10,46 +9,38 @@ import SwiftUI
 /// centre, fading with the window's key state on the root's curve (easeInOut 0.2 s). The view takes clicks and hover only
 /// on a card or the "Clear all" capsule (`ToastHitArea`); beside them they reach what's under it, as before.
 /// `DEW_TOASTS_IN_ROOT=1` keeps the stack in the root (`AppState.toastsInRoot`).
-struct ToastLayerHost: NSViewRepresentable {
-  let app: AppState
-  let windowSize: CGSize
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.animationPolicy) private var animationPolicy
-
-  private func root(_ hitArea: ToastHitBox) -> ToastLayerRoot {
-    ToastLayerRoot(app: app, windowSize: windowSize, colorScheme: colorScheme, animationPolicy: animationPolicy, hitArea: hitArea)
+///
+/// The layer sits beside the root hosting view, in the window's frame view right above it, and is made by the window's
+/// controller, outside any SwiftUI update. A hosting view made during the root's update (a representable's
+/// `makeNSView`, whatever it was put in, even moved out to the frame view) still laid the root out on every toast change,
+/// one root layout per progress write (the toast layer test on a test Mac, 16 Nov); made here, none (0 for 120).
+@MainActor
+enum ToastLayer {
+  /// Puts a toast layer above `content` (the window's root hosting view) in its frame view, on its frame.
+  static func install(above content: NSView, app: AppState) -> ToastHostingView? {
+    guard !AppState.toastsInRoot, let frameView = content.superview else { return nil }
+    let hitArea = ToastHitBox()
+    let host = ToastHostingView(rootView: ToastLayerRoot(app: app, hitArea: hitArea))
+    host.sizingOptions = []
+    host.safeAreaRegions = []
+    host.hitArea = hitArea
+    host.isShown = { [weak app] in app?.isKeyWindow == true }
+    host.frame = content.frame
+    host.autoresizingMask = [.width, .height]
+    frameView.addSubview(host, positioned: .above, relativeTo: content)
+    return host
   }
-
-  func makeCoordinator() -> ToastHitBox { ToastHitBox() }
-
-  func makeNSView(context: Context) -> ToastHostingView {
-    let view = ToastHostingView(rootView: root(context.coordinator))
-    view.sizingOptions = []
-    view.safeAreaRegions = []
-    view.hitArea = context.coordinator
-    view.isShown = { [weak app] in app?.isKeyWindow == true }
-    return view
-  }
-
-  func updateNSView(_ view: ToastHostingView, context: Context) {
-    view.rootView = root(context.coordinator)
-  }
-
-  func sizeThatFits(_ proposal: ProposedViewSize, nsView: ToastHostingView, context: Context) -> CGSize? { windowSize }
 }
 
-/// `ToastLayerHost`'s root view: what the root drew for the stack, with the environment the stack reads forwarded (the
-/// app, its palette and library, colour scheme, animation policy).
+/// The toast layer's root view: what the root drew for the stack, with the environment the root gives it (the app, its
+/// palette and library, the colour scheme the root prefers, the animation policy).
 struct ToastLayerRoot: View {
   let app: AppState
-  let windowSize: CGSize
-  let colorScheme: ColorScheme
-  let animationPolicy: AnimationPolicy
   let hitArea: ToastHitBox
 
   var body: some View {
     ToastStackView()
-      .frame(width: windowSize.width, height: windowSize.height, alignment: .bottom)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
       .opacity(app.isKeyWindow ? 1 : 0)
       // The root animates its key-window dimming on this curve; its transaction doesn't reach another hosting view.
       .animationWrapper(.easeInOut(duration: 0.2), value: app.isKeyWindow)
@@ -57,11 +48,14 @@ struct ToastLayerRoot: View {
       .onPreferenceChange(ToastHitArea.Key.self) { [hitArea] rects in
         MainActor.assumeIsolated { hitArea.rects = rects }
       }
+      .environment(\.colorScheme, app.showsWelcomeCard ? app.palette.signInColorScheme : app.palette.resolvedColorScheme)
+      .sidebarAnimationPolicy(app)
       .environment(app)
       .environment(app.palette)
       .environment(app.library)
-      .environment(\.colorScheme, colorScheme)
-      .environment(\.animationPolicy, animationPolicy)
+      #if DEW_MAX_GLASS
+      .maxGlassHostState(app.maxGlassHost)   // the window's wallpaper state, which the root's environment gives its glass
+      #endif
       .ignoresSafeArea()
   }
 }
@@ -97,7 +91,7 @@ final class ToastHostingView: NSHostingView<ToastLayerRoot> {
     return super.hitTest(point)
   }
 
-  /// The toast layer in `view`'s tree (the window's content view), if it has one (tests).
+  /// The toast layer in `view`'s tree (the window's frame view), if it has one (tests).
   static func find(in view: NSView) -> ToastHostingView? {
     if let host = view as? ToastHostingView { return host }
     for subview in view.subviews {

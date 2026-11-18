@@ -232,6 +232,71 @@ extension UISuites {
       try await ctx.waitUntil("at the top: nothing stuck", timeout: 3) { container.main.label == nil }
     }
 
+    // Speed: a scroll step reads the pinned New Page row and the stuck labels again only
+    // when it crosses an edge where they change; every step still shows what a fresh reading gives. With the Locked
+    // section and with Classic sidebar on (the sidebar as before it). `DEW_STUCK_LABELS_EVERY_STEP=1` reads on every
+    // step, as before.
+    s.test("sidebar: scrolling 500 pt through 200 pages reads the stuck labels and the pinned row only where an edge crosses, and each step shows the right ones",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let was = app.preferences.lockedSectionForTests
+      ctx.onCleanup {
+        app.preferences.lockedSectionForTests = was
+        await E2EInput.settle(0.3)
+      }
+      let t = try await ctx.workspace(d, "Stuck labels", tree: (1...200).map { ("\($0)", []) })
+      let list = try ctx.unwrap(app.dragController.tabList, "tab list")
+      let container = try ctx.unwrap(list.container, "list container")
+      try await ctx.waitUntil("every page has a row", timeout: 5) {
+        t.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
+      }
+      // Two side pages (Main gets its title), then thirty locked ones (with the Locked section, a section longer than the
+      // list: New Page pins on the bottom edge first).
+      for id in t.order.suffix(2) { if let tab = UUID(uuidString: id).flatMap(app.findTab) { app.actions.toggleTabInSideView(tab) } }
+      for id in t.order.prefix(30) {
+        let tab = try ctx.unwrap(UUID(uuidString: id).flatMap(app.findTab), "page")
+        if !tab.locked { app.actions.toggleLock(tab, notify: false) }
+      }
+      let clip = container.main.scroll.contentView
+      @MainActor func scroll(to y: CGFloat) {
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+        container.main.scroll.reflectScrolledClipView(clip)
+      }
+      for locked in [true, false] {
+        let mode = locked ? "Locked section" : "Classic sidebar"
+        app.preferences.lockedSectionForTests = locked
+        try await ctx.waitUntil("\(mode): the list made", timeout: 3) { LockedSection.isEnabled == locked && list.rows.count > 200 }
+        await ctx.sleep(0.3)   // past the list's tidy-up after a change
+        scroll(to: 0)
+        await ctx.sleep(0.1)
+        ctx.expect(list.stickyMatchesFreshReading(), "\(mode): at the top, the right pin and labels")
+        let updates0 = SidebarCellCounters.stickyUpdates, skips0 = SidebarCellCounters.stickySkips
+        var wrong: [CGFloat] = []
+        let steps = 50
+        for step in 1...steps {
+          scroll(to: CGFloat(step) * 10)   // 500 pt in 10 pt steps (a trackpad's)
+          if !list.stickyMatchesFreshReading() { wrong.append(clip.bounds.minY) }
+        }
+        let updates = SidebarCellCounters.stickyUpdates - updates0, skips = SidebarCellCounters.stickySkips - skips0
+        ctx.log("\(mode): \(steps) scroll steps, \(updates) readings, \(skips) kept"
+                + (SidebarDragFixes.stuckLabelsEveryStep ? " (DEW_STUCK_LABELS_EVERY_STEP: one per step)" : ""))
+        ctx.expect(wrong.isEmpty, "\(mode): every step shows what a fresh reading gives", "wrong at \(wrong)")
+        ctx.expect(abs(clip.bounds.minY - 500) < 0.5, "\(mode): scrolled 500 pt", "\(clip.bounds.minY)")
+        if locked { ctx.expect(container.main.label != nil, "\(mode): scrolled down, Main's title is stuck on the top edge") }
+        if SidebarDragFixes.stuckLabelsEveryStep {
+          ctx.expect(updates >= steps, "\(mode): with the switch on, a reading per step", "\(updates) readings")
+        } else {
+          ctx.expect(updates * 2 <= steps, "\(mode): readings only where an edge crosses, not per step", "\(updates) readings, \(skips) kept")
+          ctx.expect(skips > 0, "\(mode): steps kept the pin and labels", "\(skips)")
+        }
+        // Back to the top in one jump: nothing stuck there, and still what a fresh reading gives.
+        scroll(to: 0)
+        ctx.expect(list.stickyMatchesFreshReading(), "\(mode): back at the top, the right pin and labels")
+        ctx.expect(container.main.label == nil, "\(mode): at the top, nothing stuck")
+      }
+    }
+
     // Classic sidebar turns both features off: on, the sidebar is as before the
     // Locked section; off, the Locked section is back, its locked pages above the line.
     s.test("sidebar: with Classic sidebar on the list is as before the Locked section, and turning it off brings the section back",

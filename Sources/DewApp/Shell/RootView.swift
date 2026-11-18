@@ -7,6 +7,11 @@ import SwiftUI
 struct RootView: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  #if DEW_MAX_GLASS
+  /// This window is opaque under the max glass twin's own glass (the desktop picture or the plain frame); false while it's
+  /// see-through with live glass (`MaxGlassWallpaperView` decides, per window, as the backdrop and the desktop change).
+  @State private var wallpaperBacked = false
+  #endif
 
   var body: some View {
     GeometryReader { proxy in
@@ -21,6 +26,13 @@ struct RootView: View {
       let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !palette.incognito
         && !geo.input.sidebarVisible && !geo.input.topBarVisible
       ZStack(alignment: .topLeading) {
+        #if DEW_MAX_GLASS
+        // The max glass twin's wallpaper glass: the desktop picture under everything (MaxGlassWallpaper).
+        if MaxGlass.mode == .own {
+          MaxGlassWallpaperBackground { wallpaperBacked = $0; app.maxGlassHost.wallpaperWindow = $0 }.frame(width: proxy.size.width, height: proxy.size.height)
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
+        #endif
         if app.showsWelcomeCard {
           // The window is the card while signed out, then for the setup after sign-in
           // (`MainWindowController.updateSignInCard`).
@@ -61,15 +73,14 @@ struct RootView: View {
           // Modals sit below the top bar strip's laid-out height whether or not the URL row shows.
           commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.topBar.maxY)
         }
-        // The toast stack is drawn in a layer of its own, so a toast posted, dismissed or updated (a download's progress)
-        // doesn't lay out the whole shell (`ToastLayerHost`); it fades with the window's key state on the same curve.
+        // The toast stack is drawn in a layer of its own beside this view, so a toast posted, dismissed or updated (a
+        // download's progress) doesn't lay out the whole shell (`ToastLayer`); it fades with the window's key state on the
+        // same curve. `DEW_TOASTS_IN_ROOT=1`: here, as before.
         if AppState.toastsInRoot {
           ToastStackView()
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
             .opacity(app.isKeyWindow ? 1 : 0)
             .allowsHitTesting(true)
-        } else {
-          ToastLayerHost(app: app, windowSize: proxy.size)
         }
         if whole {
           if !app.isKeyWindow {
@@ -96,6 +107,13 @@ struct RootView: View {
       }
     }
     .ignoresSafeArea()
+    #if DEW_MAX_GLASS
+    .environment(\.maxGlassWallpaperWindow, wallpaperBacked)
+    // The plain backdrop is Dew's own solid frame (`MaxGlassBackdrop`, ⌃⌥⌘G).
+    .onChange(of: MaxGlassBackdrop.shared.backdrop, initial: true) { _, backdrop in
+      if MaxGlass.mode == .own { app.forcesSolidFrame = backdrop == .plain }
+    }
+    #endif
     .onChange(of: app.backend?.account.isSignedIn) { _, _ in
       if app.enforcesAccountGate {
         // The command modals are the active window's (every window runs this).
@@ -107,23 +125,12 @@ struct RootView: View {
         app.refreshDisplayedTabs(immediately: true)
       }
     }
-    .preferredColorScheme(app.showsWelcomeCard ? signInColorScheme : palette.resolvedColorScheme)
+    .preferredColorScheme(app.showsWelcomeCard ? palette.signInColorScheme : palette.resolvedColorScheme)
     .modifier(DisplayedTabsTriggers(app: app))
     .modifier(PaletteInputs(app: app))
     .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
     .onChange(of: app.currentWorkspace?.displayTitle, initial: true) { _, _ in app.updateWindowTitle() }
     .onChange(of: app.htmlFullscreenChanges) { _, _ in app.updateHTMLFullscreen() }
-  }
-
-  /// The sign-in and setup card's appearance: the theme's when it's Light or Dark, else the Mac's (there's no page for
-  /// Magic to take one from). Setup's Look changes it as it's picked.
-  private var signInColorScheme: ColorScheme {
-    switch palette.setting {
-    case .light: return .light
-    case .dark: return .dark
-    case .system, .magic: return palette.systemIsDark ? .dark : .light
-    case .custom: return palette.customTheme.appearance.isDark(systemIsDark: palette.systemIsDark) ? .dark : .light
-    }
   }
 
   /// Frame, content holes, chrome and sidebar overlays.
@@ -133,7 +140,9 @@ struct RootView: View {
     // with the chrome hidden it fades to an accent-tinted glass (`FrameBackground`).
     if app.showsStandInDesktop { StandInDesktopView() }
     FrameBackground(focusGlass: focusGlass, cornerRadius: app.layout.windowCornerRadius)
-    if palette.incognito { IncognitoWindowOutline(cornerRadius: app.layout.windowCornerRadius) }
+      #if DEW_MAX_GLASS
+      .environment(\.maxGlassOverDesktop, true)   // the frame sits right on the desktop
+      #endif
 
     // Content layer. The cards' levitation shadow is one layer under them all, cut out by each, so the side card's
     // doesn't fall on the main page (none edge to edge: radius 0).
@@ -202,10 +211,17 @@ struct RootView: View {
     return [main, side]
   }
 
-  private func input(size: CGSize) -> ShellGeometry.Input {
+  private func input(size: CGSize) -> ShellGeometry.Input { .shell(of: app, windowSize: size) }
+}
+
+extension ShellGeometry.Input {
+  /// What `RootView` lays the shell out with in a window `windowSize` big; `dew ui state` reads its frames from the
+  /// same (`DewUIState.Layout`).
+  @MainActor
+  static func shell(of app: AppState, windowSize: CGSize) -> ShellGeometry.Input {
     ShellGeometry.Input(
       layout: app.layout,
-      windowSize: size,
+      windowSize: windowSize,
       sidebarWidth: app.sidebar.liveResizeWidth,
       rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
       rightPanelOverlay: app.rightPanel.showHover,
@@ -396,4 +412,17 @@ func withFocusModeToggle<Result>(_ body: () throws -> Result) rethrows -> Result
   var transaction = Transaction(animation: AnimationPolicy.app(.slowSmooth))
   transaction.isFocusModeToggle = true
   return try withTransaction(transaction, body)
+}
+
+extension Palette {
+  /// The sign-in and setup card's appearance: the theme's when it's Light or Dark, else the Mac's (there's no page for
+  /// Magic to take one from). Setup's Look changes it as it's picked.
+  var signInColorScheme: ColorScheme {
+    switch setting {
+    case .light: return .light
+    case .dark: return .dark
+    case .system, .magic: return systemIsDark ? .dark : .light
+    case .custom: return customTheme.appearance.isDark(systemIsDark: systemIsDark) ? .dark : .light
+    }
+  }
 }

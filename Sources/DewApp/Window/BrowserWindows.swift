@@ -133,7 +133,7 @@ final class BrowserWindows {
     let free = isPrivate ? nil : library.firstWorkspaceInNoWindow
     let quick = isPrivate || free != nil ? nil : freeQuick
     let workspace = free ?? quick ?? (isPrivate ? services.actions.createPrivateWorkspace(goTo: false)
-                                                : services.actions.createWorkspace(title: "", icon: "", goTo: false))
+                                                : services.actions.createUntitledWorkspace(goTo: false))
     let app = openWindow(showing: workspace, frame: cascadedFrame())
     guard free == nil, app.isActiveWindow else { return app }
     if quick == nil, !isPrivate {
@@ -344,7 +344,7 @@ final class BrowserWindows {
           if entries.filter({ !$0.app.isClosed }).count > 1 {
             close(app)
           } else {
-            let made = services.actions.createWorkspace(title: "", icon: "", goTo: app === active, editTitle: false)
+            let made = services.actions.createUntitledWorkspace(goTo: app === active, editTitle: false)
             if app !== active { app.shownWorkspace = made; app.activeApplet = nil; updateOtherWindowsWorkspaces() }
             app.refreshDisplayedTabs(immediately: true)
           }
@@ -562,6 +562,8 @@ extension BrowserWindows: ActionEffects {
   func offerLinkRuleMove(to workspace: Workspace) { activeEffects.offerLinkRuleMove(to: workspace) }
   func setSplitScreen(open: Bool) { (closing?.effects ?? activeEffects).setSplitScreen(open: open) }
   func showSideHome() { (closing?.effects ?? activeEffects).showSideHome() }
+  var rightPanelShown: RightPanelShown? { (closing?.effects ?? activeEffects).rightPanelShown }
+  func restoreRightPanel(_ shown: RightPanelShown) { (closing?.effects ?? activeEffects).restoreRightPanel(shown) }
   func didActivate(_ tab: BrowserTab) { effects(for: tab).didActivate(tab) }
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { activeEffects.didSwitchWorkspace(from: from, to: to) }
   func openMiniWindows(for tabs: [BrowserTab]) { activeEffects.openMiniWindows(for: tabs) }

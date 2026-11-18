@@ -304,6 +304,129 @@ extension UISuites {
         app.sidebar.renamingTabID == nil && tab.overriddenTitle == "Clicked away"
       }
     }
+
+    // Speed: hovering Clean up (Clear) strikes through the pages it would close, and only those
+    // rows read the hover (`TabRowView.struckByCleanUp`): the locked rows above the line don't redraw on each hover in and
+    // out. Counts the row views laid out per hover change (`SidebarCellCounters.distinct`). With
+    // `DEW_CLEANUP_HOVER_ALL_ROWS=1` every row reads it as before: the counts are logged, not checked.
+    s.test("sidebar: hovering Clean up redraws only the rows it would clear", requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let names = ["a", "b", "c", "d", "e", "f", "g", "h"]
+      let t = try await ctx.workspace(d, "Clear hover", tree: names.map { ($0, []) })
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
+      let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      // Six locked (above the line), two left for Clear.
+      for name in names.prefix(6) {
+        let tab = try ctx.unwrap(UUID(uuidString: t[name]).flatMap { app.library.tab(withID: $0) }, "page \(name)")
+        if !tab.locked { app.actions.toggleLock(tab, notify: false) }
+      }
+      try await ctx.waitUntil("six pages locked above the line", timeout: 3) {
+        ws.tabs.filter { $0.locked }.count >= 6 && LockedSection.clearTargets(in: ws).count >= 2
+      }
+      let targets = LockedSection.clearTargets(in: ws).count
+      let rows = ws.tabs.filter { !$0.liveState.pendingDeletion }.count
+      // No row hovered: the pointer is over the page, off the sidebar.
+      let content = try ctx.unwrap(w.contentView, "content view")
+      await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
+      await ctx.sleep(0.5)
+      app.sidebar.hoveringCleanUp = false
+      ctx.onCleanup {
+        app.sidebar.hoveringCleanUp = false
+        SidebarCellCounters.distinct = nil
+      }
+      let oldArm = TabRowView.cleanUpHoverAllRows
+      var laidOut: [Double] = []
+      for round in 0..<3 {
+        for on in [true, false] {
+          await ctx.sleep(0.3)   // the list settled
+          SidebarCellCounters.distinct = []
+          app.sidebar.hoveringCleanUp = on
+          await ctx.sleep(0.2)   // a few frames: every row the change reached has laid out
+          let n = SidebarCellCounters.distinct?.count ?? 0
+          SidebarCellCounters.distinct = nil
+          laidOut.append(Double(n))
+          if on && round == 0 { ctx.capture(w, "clean-up-hovered") }
+          ctx.log("Clean up hover \(on ? "in" : "out") \(round): \(n) row views laid out (\(targets) clear targets, \(rows) pages)")
+          // The rows Clear closes, and one spare for the line's own row (Tidy and Clear).
+          if !oldArm { ctx.expect(n <= targets + 1, "only the rows Clear would close redraw", "\(n) laid out, \(targets) targets") }
+        }
+      }
+      ctx.metric("ui.sidebar.cleanup_hover.rows_laid_out", samples: laidOut, unit: "rows")
+      ctx.expect(!app.sidebar.hoveringCleanUp, "the hover ends")
+    }
+
+    // Speed: pointer moves inside a folder's row reuse the row's "nothing covers it" answer
+    // for 0.1 s, as page rows do, instead of asking the window server on every move. A window over the row still ends
+    // the hover; away again, the hover comes back. `DEW_HOVER_QUERY_EACH=1` asks on every move, as before.
+    s.test("sidebar: moves over a folder's row ask the window server once per 0.1 s, not per move; a window over the row still ends its hover",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Folder hover", tree: [("a", []), ("b", []), ("c", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let pages = try t.order.map { id in try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == id }, "page") }
+      guard case .folder(let folder)? = app.actions.group(Array(pages[1...])) else { try ctx.fail("a folder") }
+      folder.isCollapsed = true
+      let rowID = "folderRow.\(folder.id.uuidString)"
+      try await ctx.waitUntil("the closed folder's row", timeout: 3) { E2EViewFrames.frame(rowID, in: w) != nil }
+      try await ctx.env.ensureForeground(w)
+      let aRow = try ctx.unwrap(await ctx.rowFrame(d, t["a"]), "row a")
+      await E2EInput.hover(to: NSPoint(x: aRow.midX, y: aRow.midY), in: w)
+      try await ctx.waitUntil("page a hovered first", timeout: 2) { app.currentWorkspace?.liveState.hoveringTab?.id.uuidString == t["a"] }
+      let row = try ctx.unwrap(E2EViewFrames.frame(rowID, in: w), "the folder's row")
+      await E2EInput.hover(to: NSPoint(x: row.minX + row.width * 0.3, y: row.midY), in: w)
+      try await ctx.waitUntil("the folder's row hovered", timeout: 2) { app.sidebar.hoveredFolderItemID == folder.id }
+
+      // 1. Thirty moves along the row, ~8 ms apart (as a hand moves, at 120 Hz).
+      let moves0 = SidebarCellCounters.hoverMoveSamples, asks0 = SidebarCellCounters.hoverWindowQueries
+      let start = CACurrentMediaTime()
+      var lost = 0
+      for i in 0..<30 {
+        await E2EInput.hover(to: NSPoint(x: row.minX + row.width * (0.3 + 0.01 * Double(i)), y: row.midY), in: w)
+        await ctx.sleep(0.008)
+        if app.sidebar.hoveredFolderItemID != folder.id { lost += 1 }
+      }
+      let seconds = CACurrentMediaTime() - start
+      let moves = SidebarCellCounters.hoverMoveSamples - moves0, asks = SidebarCellCounters.hoverWindowQueries - asks0
+      ctx.log("folder row: \(moves) move samples, \(asks) window-server asks in \(String(format: "%.2f", seconds)) s"
+              + (SidebarDragFixes.hoverQueriesEachMove ? " (DEW_HOVER_QUERY_EACH: one per move)" : ""))
+      ctx.expectEqual(lost, 0, "the folder's row stays hovered while the pointer moves along it")
+      ctx.expect(moves >= 20, "the moves reached the list", "\(moves) samples")
+      if SidebarDragFixes.hoverQueriesEachMove {
+        ctx.expect(asks >= moves, "with the switch on, one ask per move", "\(asks) asks, \(moves) moves")
+      } else {
+        // One for each 0.1 s recheck (and the first move's full sample); twice that is slack for a late timer.
+        let allowed = 2 * (Int(seconds / 0.1) + 1)
+        ctx.expect(asks <= allowed, "at most one ask per 0.1 s, not one per move", "\(asks) asks, \(moves) moves, allowed \(allowed)")
+      }
+
+      // 2. A window over the row: moves inside the row end its hover by the next recheck.
+      let cover = NSWindow(contentRect: w.convertToScreen(row.insetBy(dx: -4, dy: -4)), styleMask: .borderless, backing: .buffered, defer: false)
+      cover.isReleasedWhenClosed = false
+      cover.backgroundColor = .gray
+      cover.level = .floating
+      cover.orderFront(nil)
+      ctx.onCleanup { cover.orderOut(nil) }
+      for i in 0..<4 {
+        await E2EInput.hover(to: NSPoint(x: row.minX + row.width * (0.5 + 0.02 * Double(i)), y: row.midY), in: w)
+        await ctx.sleep(0.008)
+      }
+      try await ctx.waitUntil("a window over the row ends its hover", timeout: 0.5) { app.sidebar.hoveredFolderItemID == nil }
+
+      // 3. Gone again: the next move hovers the row again.
+      cover.orderOut(nil)
+      await E2EInput.hover(to: NSPoint(x: row.minX + row.width * 0.4, y: row.midY), in: w)
+      try await ctx.waitUntil("the row hovered again once the window is gone", timeout: 2) { app.sidebar.hoveredFolderItemID == folder.id }
+
+      // 4. Page rows are unchanged: onto page a, hovered; the folder's row isn't.
+      await E2EInput.hover(to: NSPoint(x: aRow.midX, y: aRow.midY), in: w)
+      try await ctx.waitUntil("page a hovered again", timeout: 2) {
+        app.currentWorkspace?.liveState.hoveringTab?.id.uuidString == t["a"] && app.sidebar.hoveredFolderItemID == nil
+      }
+    }
   }
 }
 

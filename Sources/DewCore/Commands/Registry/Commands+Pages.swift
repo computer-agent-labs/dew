@@ -186,8 +186,10 @@ public extension CommandEnvironment {
   func markDone(_ target: ModalTarget, source: ActionOrigin, showLockWarningForSelection: Bool = false) {
     switch target {
     case .selection(let ids):
-      for (index, id) in ids.enumerated() {
-        markDone(tabID: id, source: source, stackUndo: index > 0, showLockWarning: showLockWarningForSelection)
+      // One Undo for the pages it closed: the first that closes starts it (a locked page spared first isn't that one).
+      let before = context.undoChangeCount
+      for id in ids {
+        markDone(tabID: id, source: source, stackUndo: context.undoChangeCount > before, showLockWarning: showLockWarningForSelection)
       }
       context.selectedTabIDs = []
     case .tab(let id):
@@ -229,8 +231,9 @@ public extension CommandEnvironment {
   func closeSubpages(of tabID: UUID, source: ActionOrigin) {
     guard let tab = context.tab(tabID) else { return }
     let children = tab.childIDs.compactMap(context.tab).filter { !$0.isPendingDeletion && !$0.isLocked }
-    for (index, child) in children.enumerated() {
-      context.closeTab(child.id, source: source, stackUndo: index > 0, userInitiated: true, canUndo: true)
+    let before = context.undoChangeCount
+    for child in children {
+      context.closeTab(child.id, source: source, stackUndo: context.undoChangeCount > before, userInitiated: true, canUndo: true)
     }
   }
 
@@ -245,6 +248,7 @@ public extension CommandEnvironment {
   func copyLink(_ tabID: UUID) {
     guard let tab = context.tab(tabID), let url = tab.url else { return }
     context.copyToPasteboard(url.absoluteString)
+    recordSuggestionSignal?(.addressChecked, tabID)
     // The page's own address: Paste and Go doesn't offer it back.
     if let count = context.pasteboardTextChangeCount() { copySeen = (count, now(), true) }
     context.showToast(ToastRequest(title: "Link copied", subtitle: url.absoluteString, icon: "link.circle.fill", importance: .critical,

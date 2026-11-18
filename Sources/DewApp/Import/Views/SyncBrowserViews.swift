@@ -288,6 +288,7 @@ struct MigrateBrowserView: View {
         Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
           .resizable()
           .frame(width: 36, height: 36)
+          // Pointer action: permission-drag
           .onDrag { NSItemProvider(contentsOf: Bundle.main.bundleURL) ?? NSItemProvider() }
           .dewToolTip("Drag into the Full Disk Access list")
         Text("Not in the list? Drag this icon into it.")

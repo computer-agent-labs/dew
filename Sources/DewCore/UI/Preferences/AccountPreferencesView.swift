@@ -9,6 +9,7 @@ struct AccountPreferencesView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let env: CommandEnvironment
+  @Environment(\.settingsSheets) private var sheets
 
   var body: some View {
     if let backend = env.backend {
@@ -104,6 +105,11 @@ struct AccountPreferencesView: View {
 
   private func confirmLogOut(_ account: DewAccount) {
     let modals = env.modals
+    // Over Settings: Settings stays, on Account, signed out or not (it closed, and Cancel opened it again).
+    if let sheets {
+      sheets.ask("logOut", AlertCatalogue.logOut(activeDownloads: env.context.activeDownloadCount, logOut: { account.logOut() }, cancel: {}))
+      return
+    }
     modals.present(.sensitiveOperation(AlertCatalogue.logOut(activeDownloads: env.context.activeDownloadCount, logOut: {
       account.logOut()
       modals.dismiss()
@@ -255,6 +261,7 @@ public struct AccountInfoRow: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — the hover look
     .onHover { hovered = $0 }
     .dewPointerStyle(.link)
     .dewToolTip("Copy")

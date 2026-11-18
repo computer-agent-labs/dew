@@ -7,25 +7,102 @@ import SwiftUI
 /// stays one row however many keywords there are.
 struct SiteSearchPreferencesView: View {
   let env: CommandEnvironment
-  let back: () -> Void
+  /// The link back to General; nil in a sheet over Settings (its ✕ closes it).
+  let back: (() -> Void)?
   @State private var keyword = ""
   @State private var address = ""
   /// Why the keyword being added wasn't; cleared once it's edited.
   @State private var problem: SiteSearchKeywords.Problem?
   /// What the built-in list is narrowed to.
   @State private var find = ""
+  /// Your keywords' rows, measured: in the sheet they scroll past `keywordsMaxHeight`.
+  @State private var keywordsHeight: CGFloat = 0
+  static let keywordsMaxHeight: CGFloat = 150
 
   /// The keyword column, the same in both cards, so the names and addresses line up down the page.
-  static let keywordWidth: CGFloat = 92
+  static let keywordWidth: CGFloat = 76
+
+  @Environment(\.settingsInSheet) private var inSheet
 
   var body: some View {
+    if inSheet { sheetBody } else { pageBody }
+  }
+
+  /// In its sheet (sub-views are sheets): your keywords, then the built-in ones in one card that fills
+  /// the rest of the sheet, the find field at its top and the groups scrolling inside it, as Website data's list does
+  /// (a column of cards scrolling under the sheet's edge read as a web page).
+  private var sheetBody: some View {
     let custom = env.settings.settings.siteSearchShortcuts
-    VStack(alignment: .leading, spacing: 8) {
-      SettingsBackLink("General", id: "preferences.siteSearch.back", action: back)
+    return VStack(alignment: .leading, spacing: SettingsMetrics.groupSpacing - 8) {
+      // Your keywords scroll past about three, so the add row and the built-in list stay in the sheet.
+      SettingsGroup("Your keywords", footer: "In the address, %s is where your search goes.") {
+        let entries = SiteSearchKeywords.entries(custom)
+        if !entries.isEmpty {
+          ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 0) {
+              ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                if index > 0 { SettingsHairline() }
+                SiteSearchKeywordRow(entry: entry, settings: env.settings)
+                  .id("\(entry.keyword)|\(entry.address)")
+              }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { keywordsHeight = $0 }
+          }
+          .scrollBounceBehavior(.basedOnSize)
+          .frame(height: min(max(keywordsHeight, 1), Self.keywordsMaxHeight))
+        }
+        addRow
+      }
+      VStack(alignment: .leading, spacing: SettingsMetrics.labelSpacing) {
+        Text("Built in")
+          .font(SettingsMetrics.groupLabelFont)
+          .foregroundColor(SettingsMetrics.secondaryText)
+          .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+          .accessibilityAddTraits(.isHeader)
+        VStack(spacing: 0) {
+          // The sheets' search field (Website data, Agent access use it too).
+          PrefSearchField(placeholder: "Find a site or keyword", text: $find, compact: true)
+            .accessibilityIdentifier("preferences.siteSearch.find")
+            .e2eFrame("preferences.siteSearch.find")
+            .settingsRowPadding()
+          SettingsHairline()
+          ScrollView(.vertical, showsIndicators: false) {
+            LazyVStack(alignment: .leading, spacing: 0) {
+              ForEach(Self.builtInGroups(matching: find), id: \.title) { group in
+                // The group label style "Your keywords" and "Built in" use; rows with hairlines, as every list's rows.
+                Text(group.title)
+                  .font(SettingsMetrics.groupLabelFont)
+                  .foregroundColor(SettingsMetrics.secondaryText)
+                  .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+                  .padding(.top, 12)
+                  .padding(.bottom, 4)
+                ForEach(Array(group.sites.enumerated()), id: \.element.keyword) { index, site in
+                  if index > 0 { SettingsHairline() }
+                  builtInRow(site, replaced: custom[site.keyword] != nil)
+                }
+              }
+            }
+            // The last row ends inside the card, not cut by its edge.
+            .padding(.bottom, 12)
+          }
+          .settingsBottomFade()
+          .e2eFrame("preferences.siteSearch.list")
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .settingsCard()
+      }
+      .frame(maxHeight: .infinity, alignment: .top)
+    }
+  }
+
+  private var pageBody: some View {
+    let custom = env.settings.settings.siteSearchShortcuts
+    return VStack(alignment: .leading, spacing: 8) {
+      if let back { SettingsBackLink("General", id: "preferences.siteSearch.back", action: back) }
       ScrollView(.vertical, showsIndicators: false) {
         VStack(alignment: .leading, spacing: SettingsMetrics.groupSpacing) {
-          SettingsGroup("Your keywords", footer: "Type a keyword in Lazy Search, then press Tab, to search its site. "
-                        + "In the address, %s is where your search goes.") {
+          // How to use a keyword is the sheet's subtitle; the card's footer is about its addresses only.
+          SettingsGroup("Your keywords", footer: "In the address, %s is where your search goes.") {
             ForEach(SiteSearchKeywords.entries(custom)) { entry in
               SiteSearchKeywordRow(entry: entry, settings: env.settings)
                 .id("\(entry.keyword)|\(entry.address)")
@@ -52,7 +129,7 @@ struct SiteSearchPreferencesView: View {
       .settingsBottomFade()
       .e2eFrame("preferences.siteSearch.list")
     }
-    .frame(height: SettingsMetrics.pageHeight, alignment: .top)
+    .frame(height: back == nil ? nil : SettingsMetrics.pageHeight, alignment: .top)
   }
 
   private var addRow: some View {

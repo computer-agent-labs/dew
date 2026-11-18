@@ -35,6 +35,7 @@ extension TabRuntime {
   }
 
   func installImageContextMenu() {
+    // Pointer action: image-right-click
     contextMenuProviders[Self.imageContextMenuKey] = PageContextMenuProvider(
       items: { [weak self] tab, context in self?.imageMenuItems(in: tab, context: context) ?? [] },
       perform: { [weak self] id, tab, context in
