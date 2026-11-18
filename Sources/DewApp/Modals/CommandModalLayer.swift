@@ -299,6 +299,9 @@ final class ModalBackdropNSView: NSView {
 
   override func hitTest(_ point: NSPoint) -> NSView? { shown ? super.hitTest(point) : nil }
 
+  /// The backdrop's opacity on screen now (the render server's, mid-fade), for E2E.
+  var e2eHostOpacity: Float? { host.isHidden ? 0 : host.layer.map { $0.presentation()?.opacity ?? $0.opacity } }
+
   func update(shown: Bool, content: (Int) -> AnyView) {
     if shown, !self.shown { showing += 1 }
     host.rootView = content(showing)
@@ -308,7 +311,7 @@ final class ModalBackdropNSView: NSView {
     fade += 1
     let generation = fade
     let host = host
-    NSAnimationContext.animate(shown ? .slowSmooth : .fastSnap) {
+    NSAnimationContext.animate(shown ? Motion.slowSmooth : Motion.fastSnap) {
       host.animator().alphaValue = shown ? 1 : 0
     } completion: { [weak self] in
       MainActor.assumeIsolated {

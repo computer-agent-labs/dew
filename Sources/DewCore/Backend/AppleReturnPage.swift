@@ -55,6 +55,7 @@ enum AppleReturnPage {
     .spark i:nth-child(2){height:.2em;background:#FF4D70;transform:translate(calc(-50% + .06em),calc(-50% + .04em)) rotate(55deg)}
     .spark i:nth-child(3){height:.16em;background:#FF9638;transform:translate(calc(-50% + .1em),calc(-50% + .2em)) rotate(95deg)}
     @media (prefers-reduced-motion:no-preference){
+      /* motion: as designed — Safari's page after Sign in with Apple: the intro's sunrise */
       body::before{animation:rise 1.5s cubic-bezier(.2,.7,.2,1) both}
       .spark i{animation:pop .4s cubic-bezier(.3,1.5,.5,1) both}
       .spark i:nth-child(1){animation-delay:.45s}

@@ -151,7 +151,7 @@ final class AgentGlowLayerView: NSView {
     let a = CABasicAnimation(keyPath: "opacity")
     a.fromValue = Float(AgentGlowLook.brightOpacity)
     a.toValue = Float(AgentGlowLook.dimOpacity)
-    a.duration = AgentGlowLook.breathDuration
+    a.duration = AgentGlowLook.breathDuration  // motion: as designed — an endless breath (its period isn't a move)
     a.autoreverses = true
     a.repeatCount = .infinity
     a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
