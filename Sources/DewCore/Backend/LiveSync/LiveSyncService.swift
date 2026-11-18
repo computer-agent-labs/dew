@@ -595,12 +595,13 @@ public final class LiveSyncService: LiveSyncTap {
       // At most 500 changes and about 3 MB a push (the server takes 4).
       var budget = Self.pushBytes
       let changes = Self.within(&budget, LiveSyncEngine.changes(ledger.state))
+      // What the changes were made from (a cookie check may note more while the visits are read).
+      let sent = ledger.state.pending
       let fetched = try await pendingVisits(limit: 500 - changes.count)
       guard same() else { return }
       let visits = Self.within(&budget, fetched.map(Self.change))
       if visits.count < fetched.count { visitsPending = true }
       guard !changes.isEmpty || !visits.isEmpty else { break }
-      let sent = ledger.state.pending
       // Caught up again only once this push's answer, and any pull after it, reach the end (a later pull cut off must
       // not leave an earlier one's word standing).
       caughtUp = false
