@@ -167,7 +167,7 @@ extension DewAccountSuites {
       try await Self.pick(.arc, setup, in: w, ctx)
       let arcRow = try ctx.unwrap(setup.sources.first { $0.browser == .arc }, "Arc among the browsers")
       ctx.expect(arcRow.hasData && arcRow.summary?.contains("3 spaces") == true, "Arc's summary counted", arcRow.summary ?? "nil")
-      ctx.expectEqual(setup.model.stepCount, 5, "Arc brings its favorites as applets: five steps, no Pick your apps")
+      ctx.expectEqual(setup.model.stepCount, 6, "Arc brings its favorites as applets: six steps, no Pick your apps")
       ctx.expect(E2EViewFrames.frame("setup.back", in: w) == nil, "no chevron on the first step")
       ctx.capture(w, "setup-import-pick")
       let continueFrame = try await ctx.visibleControl("setup.primary", in: w, "Continue with Arc")
@@ -196,7 +196,7 @@ extension DewAccountSuites {
       let applets = summary.applets
       // Pick your apps comes only when no applets came over and the profile has none (a real profile may be full).
       let showsApps = applets == 0 && appletsBefore == 0
-      ctx.expectEqual(setup.model.stepCount, showsApps ? 6 : 5, "Pick your apps comes only when no applets came over")
+      ctx.expectEqual(setup.model.stepCount, showsApps ? 7 : 6, "Pick your apps comes only when no applets came over")
       ctx.expect(setup.previewSpec.checkBadges && !setup.previewSpec.highlights.isEmpty && setup.previewSpec.page == .newPage,
                  "the preview shows the user's library, its rings and badges green")
       ctx.expect(!setup.model.canGoBack, "no way back from a finished import")
@@ -237,45 +237,133 @@ extension DewAccountSuites {
       try await ctx.waitUntil("Light applies", timeout: 2) { app.preferences.colorScheme == .light }
       try await Self.click("setup.primary", "Continue", in: w, ctx)
 
-      // The basics: each value is a menu of the real choices; picking one sets it.
-      _ = try await ctx.visibleControl("setup.page.basics", in: w, "The basics")
-      for id in ["search", "passwords", "adBlocker", "ai", "shortcuts"] {
-        _ = try await ctx.visibleControl("setup.basics.\(id)", in: w, "the \(id) value")
-      }
+      // Search your way: every choice on the page, picked with the pointer; Lazy Search shows them where the app opens it.
+      _ = try await ctx.visibleControl("setup.page.basics", in: w, "Search your way")
       let env = try ctx.unwrap(app.commandSystem?.env, "commands")
-      setup.setSearchEngine(.duckDuckGo)
-      setup.setShortcutMode(.traditional)
+      try await Self.click("setup.search.duckDuckGo", "DuckDuckGo", in: w, ctx)
       if setup.aiOn { try await Self.click("setup.basics.ai", "AI's switch", in: w, ctx) }
       try await ctx.waitUntil("AI's switch turns it off", timeout: 2) { !setup.aiOn }
       ctx.expectEqual(env.settings.settings.preferredSearchEngine, .duckDuckGo, "search engine")
-      ctx.expectEqual(env.settings.settings.shortcutMappingMode, .traditional, "shortcut mode")
-      // DuckDuckGo picked, in each look, then Light again (its value shrinks a little to fit: 2026-11-12).
-      for look in [ColorSchemeSetting.light, .dark] {
-        setup.colorScheme = look
-        try await Task.sleep(for: .milliseconds(400))
-        ctx.capture(w, "setup-basics-duckduckgo-\(look.rawValue)")
-      }
-      setup.colorScheme = .light
-      // Every tile's line fits at the one size (none shrinks, none is cut off).
-      for line in ["From the address bar", "With Option-Return", "Blocks ads and trackers", "Shows ads", "Dew Agent, previews, names",
-                   "Built in, synced", "Not filled in", "An extension", "Single keys, no ⌘", "Like other browsers"] {
-        ctx.expect(SetupBasicsDetail.fits(line), "\"\(line)\" fits its tile")
-      }
-      ctx.expect(!SetupBasicsDetail.fits("1,214 from ChatGPT Atlas"), "a long browser name doesn't: the line says \"imported\" then")
       ctx.expect(!backend.ai.enabled && !backend.ai.isOn(.names) && !backend.ai.isOn(.previews) && backend.ai.isSwitchedOn(.names),
                  "AI off: every feature, each keeping its own switch")
       if case .lazySearch(let search) = setup.previewSpec.overlay {
         ctx.expect(search.search == "DuckDuckGo" && !search.ai, "Lazy Search shows the picks",
                    "\(search)")
       } else {
-        ctx.expect(false, "Lazy Search shows over the page on The basics")
+        ctx.expect(false, "Lazy Search shows over the window on Search your way")
       }
-      ctx.capture(w, "setup-basics")
+      // Every engine's name fits its chip at full size (nothing shrunk or cut).
+      for name in SearchEngine.allCases.filter(\.usableAsInitialDefault).map(\.displayTitle) {
+        ctx.expect(SetupChip.fits(name), "\"\(name)\" fits its chip")
+      }
+      // And every row's line, at its size: none is cut (a long browser name says "imported" instead).
+      for line in ["Dew Agent, previews, smart names", "Blocks ads and trackers", "Shows ads"] {
+        ctx.expect(SetupRowDetail.fits(line), "\"\(line)\" fits its row")
+      }
+      for line in ["Dew Keychain, synced", "Not filled in", "Dew Keychain · 214 from Arc", "Dew Keychain · 2,145 imported"] {
+        ctx.expect(SetupRowDetail.fits(line, chevron: true), "\"\(line)\" fits the passwords row")
+      }
+      ctx.expect(!SetupRowDetail.fits("Dew Keychain · 2,145 from ChatGPT Atlas", chevron: true),
+                 "a long browser name doesn't: the line says \"imported\" then")
+      for look in [ColorSchemeSetting.light, .dark] {
+        setup.colorScheme = look
+        try await Task.sleep(for: .milliseconds(400))
+        ctx.capture(w, "setup-search-\(look.rawValue)")
+      }
+      setup.colorScheme = .light
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+
+      // Browse in peace: the spam ad shows, then the ad blocker (on) pops it; off brings it back, on pops it again. The
+      // password managers open in Dew's glass, not AppKit's menu; Traditional is a card.
+      _ = try await ctx.visibleControl("setup.page.browsing", in: w, "Browse in peace")
+      ctx.expectEqual(setup.model.step, showsApps ? 5 : 4, "Browse in peace: after Search your way")
+      let blockerBefore = extensions.currentAdBlocker
+      ctx.expect(setup.adBlockerOn && setup.previewSpec.page == .adDemo && setup.previewSpec.adBlocked,
+                 "the ad page, with the blocker on", blockerBefore)
+      try await ctx.waitUntil("the blocker pops the ad after a moment", timeout: 4) {
+        E2EViewFrames.frame("setup.adDemo.ad", in: w) == nil
+      }
+      // Settled: the bits gone, the text closed up, the note showing.
+      await ctx.sleep(0.7)
+      ctx.capture(w, "setup-browsing-clean")
+      try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
+      try await ctx.waitUntil("off: the ad comes back", timeout: 2) { E2EViewFrames.frame("setup.adDemo.ad", in: w) != nil }
+      ctx.expect(!setup.adBlockerOn && extensions.currentAdBlocker == ExtensionDefaults.off, "off is saved")
+      await ctx.sleep(0.5)
+      ctx.capture(w, "setup-browsing-ad")
+      try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
+      // Mid-burst: most of the way blown up.
+      await ctx.sleep(Motion.duration(PreviewAdPage.inflate * 0.8))
+      ctx.capture(w, "setup-browsing-burst")
+      try await ctx.waitUntil("on: popped again", timeout: 3) { E2EViewFrames.frame("setup.adDemo.ad", in: w) == nil }
+      ctx.expectEqual(extensions.currentAdBlocker, blockerBefore, "on again: the same blocker as before, not another")
+      // With Reduce Motion: no burst, the ad fades.
+      Motion.reduceMotionOverride = true
+      ctx.onCleanup { Motion.reduceMotionOverride = nil }
+      try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
+      try await ctx.waitUntil("off: back", timeout: 2) { E2EViewFrames.frame("setup.adDemo.ad", in: w) != nil }
+      try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
+      try await ctx.waitUntil("on, Reduce Motion: it fades away", timeout: 2) { E2EViewFrames.frame("setup.adDemo.ad", in: w) == nil }
+      await ctx.sleep(0.4)
+      ctx.capture(w, "setup-browsing-reduced-motion")
+      Motion.reduceMotionOverride = nil
+      ctx.expectEqual(extensions.currentAdBlocker, blockerBefore, "and the same blocker again")
+      // DEW_SETUP_AD_CLIP=1: the balloon and its pop as frames for a clip, played 5 × slower so each is caught; each
+      // frame's name has its time in the animation at the app's speed (ms), so the clip plays it at real speed.
+      if ProcessInfo.processInfo.environment["DEW_SETUP_AD_CLIP"] != nil {
+        try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
+        try await ctx.waitUntil("off: back", timeout: 2) { E2EViewFrames.frame("setup.adDemo.ad", in: w) != nil }
+        await ctx.sleep(1)
+        let saved = Motion.factor
+        let slow = 5.0
+        Motion.factor = saved * slow
+        ctx.onCleanup { Motion.factor = saved }
+        let preview = try ctx.unwrap(E2EViewFrames.frame("setup.preview", in: w), "the preview")
+        var frames: [(ms: Int, image: CGImage)] = []
+        let start = Date()
+        try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
+        while Date().timeIntervalSince(start) < 2.6 * slow * saved {
+          if let image = WindowServerCapture.windowImage(w) { frames.append((Int(Date().timeIntervalSince(start) / slow * 1000), image)) }
+          await ctx.sleep(0.02)
+        }
+        Motion.factor = saved
+        // Only the preview (the page's ad), in the window's pixels.
+        let bounds = w.contentView?.bounds.size ?? w.frame.size
+        let scale = CGFloat(frames.first?.image.width ?? 1) / bounds.width
+        let crop = CGRect(x: preview.minX * scale, y: (bounds.height - preview.maxY) * scale,
+                          width: preview.width * scale, height: preview.height * scale)
+        for (index, frame) in frames.enumerated() {
+          if let cut = frame.image.cropping(to: crop), let png = WindowServerCapture.pngData(cut) {
+            ctx.attach(png, name: String(format: "setup-adclip-%03d-%05d.png", index, frame.ms), allowedWhenPrivate: true)
+          }
+        }
+        ctx.log("ad clip: \(frames.count) frames over \(frames.last?.ms ?? 0) ms")
+      }
+      // The password managers: in Dew's glass, its own window beside the card (`dewPopover`).
+      try await Self.click("setup.basics.passwords", "Passwords", in: w, ctx)
+      try await ctx.waitUntil("the password managers open in Dew's glass", timeout: 3) { windowShowing("setup.passwordsMenu") != nil }
+      await ctx.sleep(0.35)
+      ctx.capture(w, "setup-browsing-passwords")
+      if let (mw, _) = windowShowing("setup.passwordsMenu") { _ = ctx.capture(mw, "setup-browsing-passwords-menu") }
+      let (rw, row) = try ctx.unwrap(windowShowing("setup.passwordsMenu.\(ExtensionDefaults.off)"), "\"No password manager\" is a choice")
+      await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: rw)
+      try await ctx.waitUntil("the menu goes, then the pick applies", timeout: 3) {
+        windowShowing("setup.passwordsMenu") == nil && extensions.currentPasswordManager == ExtensionDefaults.off
+      }
+      extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+      try await Self.click("setup.shortcuts.traditional", "Traditional", in: w, ctx)
+      ctx.expectEqual(env.settings.settings.shortcutMappingMode, .traditional, "shortcut mode")
+      for look in [ColorSchemeSetting.light, .dark] {
+        setup.colorScheme = look
+        try await Task.sleep(for: .milliseconds(400))
+        ctx.capture(w, "setup-browsing-\(look.rawValue)")
+      }
+      setup.colorScheme = .light
       try await Self.click("setup.primary", "Continue", in: w, ctx)
 
       // Default browser: never changed in a test; Not now moves on.
       _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Default browser")
-      ctx.expectEqual(setup.model.step, showsApps ? 5 : 4, "Default browser's step: after Look and The basics")
+      ctx.expectEqual(setup.model.step, showsApps ? 6 : 5, "Default browser's step: after Look and the basics' two")
       if setup.dewIsDefault {
         try await Self.click("setup.primary", "Continue", in: w, ctx)
       } else {
@@ -334,7 +422,7 @@ extension DewAccountSuites {
       try await Self.waitForSetupCard(w, app, ctx)
       try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
-      ctx.expectEqual(setup.model.stepCount, 6, "no import: Pick your apps is on the path, six steps")
+      ctx.expectEqual(setup.model.stepCount, 7, "no import: Pick your apps is on the path, seven steps")
       ctx.expectEqual(setup.model.step, 2, "Pick your apps is the second step")
       ctx.expect(setup.importSummary == nil && app.library.workspaces.allSatisfy { restore.workspaces.contains($0.id) }, "nothing was imported")
       // The preview zooms in on the applets as the page comes.
@@ -476,7 +564,7 @@ extension DewAccountSuites {
       try await Self.click("setup.primary", "Continue", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
       try await Self.click("setup.primary", "Continue", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.basics", in: w, "The basics")
+      _ = try await ctx.visibleControl("setup.page.basics", in: w, "Search your way")
       ctx.expectEqual(first.store.load().resumePage, .basics, "the page reached is kept")
       // The app quits; the next launch's setup reads the same folder.
       app.onboarding = nil
@@ -484,9 +572,9 @@ extension DewAccountSuites {
                                      directory: first.store.url.deletingLastPathComponent())
       again.allowsDockChange = false
       app.onboarding = again
-      _ = try await ctx.visibleControl("setup.page.basics", in: w, "The basics again, not the browsers", timeout: 5)
-      ctx.expectEqual(again.model.page, .basics, "picks up at The basics")
-      ctx.expectEqual(again.model.stepCount, 6, "Start fresh's path: Pick your apps on it")
+      _ = try await ctx.visibleControl("setup.page.basics", in: w, "Search your way again, not the browsers", timeout: 5)
+      ctx.expectEqual(again.model.page, .basics, "picks up at Search your way")
+      ctx.expectEqual(again.model.stepCount, 7, "Start fresh's path: Pick your apps on it")
       ctx.expectEqual(again.model.step, 4, "the fourth dot")
       ctx.expect(again.startedFresh, "Start fresh remembered: the preview shows the user's own library")
       ctx.capture(w, "setup-resumed-basics")
@@ -548,7 +636,7 @@ extension DewAccountSuites {
       app.onboarding = again
       _ = try await ctx.visibleControl("setup.page.look", in: w, "Look again", timeout: 5)
       ctx.expect(again.importLanded, "the import is remembered: the preview keeps the user's library")
-      ctx.expectEqual(again.model.stepCount, 6, "Pick your apps still on the path, though the library has GitHub now")
+      ctx.expectEqual(again.model.stepCount, 7, "Pick your apps still on the path, though the library has GitHub now")
       try await Self.click("setup.back", "Back", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Back to Pick your apps")
       ctx.expectEqual(again.pickedApps, ["github"], "GitHub shows picked")
@@ -716,7 +804,7 @@ extension DewAccountSuites {
       NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
       try await ctx.waitUntil("imported once the switch is on", timeout: 30) { setup.model.importStage == .done && flow.stage != .importing }
       ctx.expect((flow.summary?.historyItems ?? 0) > 0, "history came in")
-      ctx.expectEqual(setup.model.stepCount, appletsBefore == 0 ? 6 : 5, "Chrome brings no applets: Pick your apps unless the profile has some")
+      ctx.expectEqual(setup.model.stepCount, appletsBefore == 0 ? 7 : 6, "Chrome brings no applets: Pick your apps unless the profile has some")
     }
 
     // Back from a wait went straight back to it (the page followed the flow every 150 ms), and a wait

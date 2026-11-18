@@ -228,6 +228,24 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertTrue(controller.installed.first { $0.id == grammar }!.isEnabled)
   }
 
+  /// Setup's ad blocker switch: off then on brings back the blocker that was on (an extension stays the extension).
+  func testTheAdBlockerSwitchBringsBackTheSameBlocker() {
+    let ublock = ExtensionDefaults.recommendedAdBlockerID
+    let rows: [(name: String, on: Bool, current: String, before: String?, set: String, keep: String?)] = [
+      ("an extension switched off: kept", false, ublock, nil, ExtensionDefaults.off, ublock),
+      ("on again: the same extension", true, ExtensionDefaults.off, ublock, ublock, ublock),
+      ("Dew's own switched off: kept", false, ExtensionDefaults.builtIn, nil, ExtensionDefaults.off, ExtensionDefaults.builtIn),
+      ("on again: Dew's own", true, ExtensionDefaults.off, ExtensionDefaults.builtIn, ExtensionDefaults.builtIn, ExtensionDefaults.builtIn),
+      ("off from the start, then on: Dew's own", true, ExtensionDefaults.off, nil, ExtensionDefaults.builtIn, nil),
+      ("off while already off: what was kept stays", false, ExtensionDefaults.off, ublock, ExtensionDefaults.off, ublock),
+    ]
+    for row in rows {
+      let result = ExtensionDefaults.adBlocker(on: row.on, current: row.current, before: row.before)
+      XCTAssertEqual(result.set, row.set, row.name)
+      XCTAssertEqual(result.keep, row.keep, "\(row.name): kept")
+    }
+  }
+
   func testUninstallingTheDefaultsHandsBackToDewsOwn() async throws {
     model.setDefaultPasswordManager(onePassword)
     model.setDefaultAdBlocker(ubol)

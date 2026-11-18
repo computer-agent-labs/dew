@@ -4,18 +4,18 @@ import XCTest
 @MainActor
 final class OnboardingModelTests: XCTestCase {
   func testPages() {
-    XCTAssertEqual(OnboardingPage.allCases, [.importData, .apps, .look, .basics, .defaultBrowser, .welcome])
+    XCTAssertEqual(OnboardingPage.allCases, [.importData, .apps, .look, .basics, .browsing, .defaultBrowser, .welcome])
     let model = OnboardingModel()
     XCTAssertEqual(model.page, .importData)
     XCTAssertEqual(model.importStage, .pick)
   }
 
-  /// Arc / Zen: the import brings applets, so Pick your apps is off the path: five steps.
-  func testArcPathHasFiveSteps() async {
+  /// Arc / Zen: the import brings applets, so Pick your apps is off the path: six steps (the basics in two).
+  func testArcPathHasSixSteps() async {
     let model = OnboardingModel()
     model.showsApps = false
-    XCTAssertEqual(model.path, [.importData, .look, .basics, .defaultBrowser, .welcome])
-    XCTAssertEqual(model.stepCount, 5)
+    XCTAssertEqual(model.path, [.importData, .look, .basics, .browsing, .defaultBrowser, .welcome])
+    XCTAssertEqual(model.stepCount, 6)
     XCTAssertEqual(model.step, 1)
     model.importStage = .done
     await model.next()
@@ -25,19 +25,27 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(model.page, .basics)
     XCTAssertEqual(model.step, 3)
     await model.next()
-    XCTAssertEqual(model.page, .defaultBrowser)
+    XCTAssertEqual(model.page, .browsing)
     XCTAssertEqual(model.step, 4)
     await model.next()
-    XCTAssertEqual(model.page, .welcome)
+    XCTAssertEqual(model.page, .defaultBrowser)
     XCTAssertEqual(model.step, 5)
+    model.back()
+    XCTAssertEqual(model.page, .browsing, "back from the default browser: Browse in peace")
+    model.back()
+    XCTAssertEqual(model.page, .basics, "then Search your way")
+    model.go(to: .defaultBrowser)
+    await model.next()
+    XCTAssertEqual(model.page, .welcome)
+    XCTAssertEqual(model.step, 6)
     XCTAssertTrue(model.isLastPage)
   }
 
-  /// Start fresh (or a browser that brings no applets): Pick your apps second, six steps.
-  func testFreshPathHasSixSteps() async {
+  /// Start fresh (or a browser that brings no applets): Pick your apps second, seven steps.
+  func testFreshPathHasSevenSteps() async {
     let model = OnboardingModel()
     model.showsApps = true
-    XCTAssertEqual(model.stepCount, 6)
+    XCTAssertEqual(model.stepCount, 7)
     model.go(to: .apps)
     XCTAssertEqual(model.page, .apps)
     XCTAssertEqual(model.step, 2)
@@ -45,7 +53,7 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(model.page, .look)
     XCTAssertEqual(model.step, 3)
     model.go(to: .welcome)
-    XCTAssertEqual(model.step, 6)
+    XCTAssertEqual(model.step, 7)
   }
 
   func testGoToSkipsPagesOffThePath() {
@@ -157,6 +165,13 @@ final class OnboardingModelTests: XCTestCase {
     store.saveProgress(page: .basics, startedFresh: true, importLanded: false)
     XCTAssertEqual(store.load().resumePage, .basics)
     XCTAssertEqual(store.load().startedFresh, true)
+    store.saveProgress(page: .browsing, startedFresh: true, importLanded: false)
+    XCTAssertEqual(store.load().resumePage, .browsing)
+    // Saved before the basics were split in two (one "basics" page): it picks up at the first of them, Search your way.
+    try Data(#"{"completed":false,"page":"basics","startedFresh":true}"#.utf8).write(to: store.url)
+    XCTAssertEqual(store.load().resumePage, .basics)
+    try Data(#"{"completed":false,"page":"somethingGone"}"#.utf8).write(to: store.url)
+    XCTAssertNil(store.load().resumePage, "a page that no longer exists starts over")
     store.saveProgress(page: .look, startedFresh: false, importLanded: true, showsApps: true)
     XCTAssertEqual(store.load().showsApps, true, "Pick your apps' place on the path is kept")
     XCTAssertEqual(store.load().importLanded, true)

@@ -121,6 +121,8 @@ final class OnboardingSystem {
     self.commands = commands
     self.importer = importer
     self.store = OnboardingStateStore(userDataDirectory: userDataDirectory)
+    // A new setup shows Browse in peace's ad before the blocker pops it, as the first one did.
+    PreviewAdPage.popped = false
     walkthroughMarker = userDataDirectory.appendingPathComponent("walkthrough-after-setup")
     if let importer {
       let flow = ImportFlow(presetTypes: nil)
@@ -551,6 +553,27 @@ final class OnboardingSystem {
 
   func setAI(_ on: Bool) { env.backend?.ai.enabled = on }
 
+  /// The ad blocker isn't off (Dew's own, or an extension).
+  var adBlockerOn: Bool { (extensionDefaults?.currentAdBlocker ?? ExtensionDefaults.builtIn) != ExtensionDefaults.off }
+
+  /// The extension blocking ads, when it's one rather than Dew's own.
+  var adBlockerExtensionName: String? {
+    guard let provider = extensionDefaults, adBlockerOn, provider.currentAdBlocker != ExtensionDefaults.builtIn else { return nil }
+    return provider.adBlockerChoices.first { $0.id == provider.currentAdBlocker }?.title
+  }
+
+  /// The blocker that was on when the switch turned it off: on again, the same one comes back (an extension stays the
+  /// extension), not Dew's own in its place.
+  @ObservationIgnored private var adBlockerBeforeOff: String?
+
+  /// Browse in peace's switch: off, or back to what blocked ads before (Dew's own the first time).
+  func setAdBlocker(on: Bool) {
+    guard let provider = extensionDefaults else { return }
+    let (set, keep) = ExtensionDefaults.adBlocker(on: on, current: provider.currentAdBlocker, before: adBlockerBeforeOff)
+    adBlockerBeforeOff = keep
+    provider.setDefaultAdBlocker(set)
+  }
+
   func setSearchEngine(_ engine: SearchEngine) { env.settings.settings.preferredSearchEngine = engine }
   func setShortcutMode(_ mode: ShortcutMappingMode) { env.setMappingMode(mode) }
 
@@ -669,6 +692,12 @@ final class OnboardingSystem {
       spec.pageVeil = 0.2
       // Zoomed in on the applets, no ring round them (2026-11-18): the frame stays, the sidebar's top fills it.
       spec.focus = SetupPreviewSpec.appletsFocus
+    case .browsing:
+      // The made-up article with its spam ad, which the ad blocker pops.
+      spec = spec.showingArticle(title: PreviewAdPage.pageTitle, icon: .asset("crumb"))
+      spec.adBlocked = adBlockerOn
+      // New Page's key in the shortcut mode picked.
+      spec.newPageKeys = SetupShortcutExample.keys(settings.shortcutMappingMode)
     case .look, .basics, .defaultBrowser, .welcome:
       break
     }

@@ -234,6 +234,12 @@ struct PreviewWindow: View {
       page(t).signInReveal(.page).offset(x: 316, y: 9)
       if let toast = spec.toast { self.toast(toast, t) }
       highlights
+      // Over the whole window, sidebar too, where the app opens it (`SetupPreviewSpec.lazySearchFrame`).
+      if case .lazySearch(let search) = spec.overlay {
+        PreviewLazySearch(search: search, theme: t, selection: accent(t))
+          .frame(width: size.width, height: size.height)
+          .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+      }
       if case .defaultBrowserAlert(let current) = spec.overlay {
         DefaultBrowserAlert(current: current)
           .frame(width: size.width, height: size.height)
@@ -376,6 +382,19 @@ struct PreviewWindow: View {
           HStack(spacing: 0) {
             Image(systemName: "plus").font(.system(size: 15)).foregroundStyle(t.muted).frame(width: 15).padding(.leading, 10)
             Text(verbatim: "New Page").font(.system(size: 15)).foregroundStyle(t.muted).padding(.leading, 10)
+            Spacer(minLength: 6)
+            // Its key, in the shortcut mode Browse in peace has picked.
+            if let keys = spec.newPageKeys {
+              HStack(spacing: 3) {
+                ForEach(keys, id: \.self) { key in
+                  Text(verbatim: key).font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(t.muted)
+                    .padding(.horizontal, 5).frame(minWidth: 22, minHeight: 22)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(t.text.opacity(0.07)))
+                }
+              }
+              .padding(.trailing, 10)
+              .transition(.opacity)
+            }
           }
           .frame(height: Metrics.tabRowPitch)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -385,12 +404,14 @@ struct PreviewWindow: View {
     }
   }
 
-  /// The page: its card, its top bar, and the site (or Dew's new page), Lazy Search over it on The basics.
+  /// The page: its card, its top bar, and the site (or Dew's new page, or Browse in peace's article).
   private func page(_ t: PreviewTheme) -> some View {
     let width: CGFloat = 556, height: CGFloat = 843, bar: CGFloat = 40
     let (icon, title): (SetupPreviewSpec.Icon, String) = switch spec.page {
     case let .image(_, pageIcon, pageTitle): (pageIcon, pageTitle)
     case .newPage: (.dew, "New Page")
+    // A made-up blog's own mark (no real publisher's on a page with a spam ad).
+    case .adDemo: (.asset("crumb"), PreviewAdPage.pageTitle)
     }
     return VStack(spacing: 0) {
       ZStack {
@@ -422,13 +443,15 @@ struct PreviewWindow: View {
       case .newPage:
         PreviewNewPage(theme: t)
           .frame(width: width, height: height - bar)
-          // Light only: the page quieter (its search bar too), so the step's ring reads first.
+          // Light only: the page quieter, so the step's ring reads first.
           .overlay { if spec.pageVeil > 0 && !t.dark { Color.white.opacity(spec.pageVeil) } }
+      case .adDemo:
+        PreviewAdPage(theme: t, blocked: spec.adBlocked)
+          .frame(width: width, height: height - bar)
       }
     }
     .frame(width: width, height: height, alignment: .top)
     .background(t.page)
-    .overlay { if case .lazySearch(let search) = spec.overlay { PreviewLazySearch(search: search, theme: t, selection: accent(t)) } }
     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
   }
@@ -492,30 +515,14 @@ private struct PreviewHighlightRing: View {
   }
 }
 
-/// Dew's new page: today's gradient (the new page's own, `NewPageBackdrop`) and the search bar.
+/// Dew's new page: today's gradient (the new page's own, `NewPageBackdrop`), and nothing on it, as in the app
+/// (a search box drawn in its middle doesn't exist there, and confused).
 private struct PreviewNewPage: View {
   let theme: PreviewTheme
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-    ZStack {
-      NewPageBackdropView(look: NewPageBackdrop.pick(on: Date()).look(dark: theme.dark))
-      HStack(spacing: 12) {
-        Image(systemName: "magnifyingglass").font(.system(size: 20)).foregroundStyle(theme.muted)
-        Text("Search or ask a question…").font(.system(size: 20)).foregroundStyle(theme.muted)
-        Spacer()
-      }
-      .padding(.horizontal, 22)
-      .frame(width: 440, height: 60)
-      // Drawn, not Liquid Glass: the glass followed a switch between light and dark on its own clock, 0.23–0.35 s after
-      // the rest of the preview (2026-11-12). At rest the glass under the old fill read as the fill's colour,
-      // opaque, with a soft shadow; this is that.
-      .background {
-        shape.fill(theme.dark ? SetupColors.ink : SetupColors.paper)
-          .shadow(color: .black.opacity(theme.dark ? 0.3 : 0.1), radius: 10, y: 3)
-      }
-    }
-    .clipped()
+    NewPageBackdropView(look: NewPageBackdrop.pick(on: Date()).look(dark: theme.dark))
+      .clipped()
   }
 }
 

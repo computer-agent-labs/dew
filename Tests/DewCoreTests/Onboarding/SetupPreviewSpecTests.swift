@@ -123,6 +123,45 @@ final class SetupPreviewSpecTests: XCTestCase {
     XCTAssertEqual(locked.badgeCenter, CGPoint(x: locked.rect.minX - 8, y: locked.rect.midY), "on its left edge, at its middle")
     let folder = SetupPreviewSpec.Highlight.folder(at: 3, pages: 2)
     XCTAssertEqual(folder.rect.height, 40 + 2 * 40 + 2, "the folder's ring hugs its card")
+    // Lazy Search opens where the app opens it in a window the preview's size: over the whole window,
+    // centred, 26 % down below the top bar.
+    let size = SetupPreviewSpec.windowSize
+    let modal = Modal.lazySearch(LazySearchRequest())
+    let search = SetupPreviewSpec.lazySearchFrame
+    XCTAssertEqual(search.width, min(ModalLayout.dimensions(for: modal).width ?? size.width, size.width))
+    XCTAssertEqual(search.midX, size.width / 2, "centred on the window, sidebar included")
+    XCTAssertEqual(search.minY, ModalLayout.topOffset(for: modal, windowHeight: size.height) + ShellGeometry.topBarHeight)
+  }
+
+  /// Browse in peace: the sidebar's selected row is the article on the page, just above New Page.
+  func testTheArticleIsTheSelectedRow() throws {
+    let article = SetupPreviewSpec.example.showingArticle(title: "Pastéis de nata at home", icon: .dew)
+    XCTAssertEqual(article.page, .adDemo)
+    XCTAssertEqual(article.items.count, SetupPreviewSpec.example.items.count + 1, "every other row stays")
+    func selected(_ items: [SetupPreviewSpec.Item]) -> [String] {
+      items.flatMap { item -> [String] in
+        switch item {
+        case let .page(_, title, _, isSelected, _): return isSelected ? [title] : []
+        case let .folder(_, _, pages): return selected(pages)
+        case .newPage: return []
+        }
+      }
+    }
+    XCTAssertEqual(selected(article.items), ["Pastéis de nata at home"], "only the article is selected (the example's Airbnb isn't)")
+    let newPage = try XCTUnwrap(article.items.firstIndex(of: .newPage), "New Page stays")
+    XCTAssertEqual(article.items[newPage - 1], .page(icon: .dew, title: "Pastéis de nata at home", selected: true), "the article above it")
+  }
+
+  /// Browse in peace's shortcut cards show the key the app shows for a new page in each mode, and the two differ.
+  func testShortcutExamplesAreWhatEachModeShows() {
+    let store = ShortcutStore(settings: CommandSettingsStore(persistence: InMemorySettingsPersistence()),
+                              remappableOrder: CommandRegistry.standard.remappableOrder)
+    for mode in ShortcutMappingMode.allCases {
+      store.settings.settings.shortcutMappingMode = mode
+      store.rebuild()
+      XCTAssertEqual(store.hintShortcut(for: SetupShortcutExample.command(mode)), SetupShortcutExample.shortcut(mode), "\(mode)")
+    }
+    XCTAssertNotEqual(SetupShortcutExample.shortcut(.modern), SetupShortcutExample.shortcut(.traditional))
   }
 
   func testLongListsFitTheWindow() {
