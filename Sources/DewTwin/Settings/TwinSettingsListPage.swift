@@ -383,6 +383,8 @@ final class TwinSelectableRow: NSView, TwinListRow, TwinAccentedRow {
   private let app: AppState
   private let icon = TwinStillLayer()
   private let iconSpec: IconSpec
+  /// The command bar's icon cache, taken as the row is made (port rule 1: `layout()` reads no app state).
+  private let imageCache: CommandImageCache?
   private let title = TwinLabel(labelWithString: "")
   private let subtitle = TwinWrapLabel(wrappingLabelWithString: "")
   private let check = TwinStillLayer()
@@ -399,6 +401,7 @@ final class TwinSelectableRow: NSView, TwinListRow, TwinAccentedRow {
        toggle: @escaping () -> Void) {
     self.app = app
     iconSpec = icon
+    imageCache = app.commandSystem?.imageCache
     self.selected = selected
     self.hoverEnabled = hoverEnabled
     self.toggle = toggle
@@ -443,7 +446,7 @@ final class TwinSelectableRow: NSView, TwinListRow, TwinAccentedRow {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     layer?.backgroundColor = accent.opacity(selected ? 0.12 : hovering ? 0.06 : 0).cgColor(in: appearance)
-    if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: nil, fontSize: 13, size: 17, height: 17), cache: app.commandSystem?.imageCache,
+    if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: nil, fontSize: 13, size: 17, height: 17), cache: imageCache,
                                       offline: false, appearance: appearance, scale: scale) {
       icon.contents = drawn.image
       icon.contentsScale = scale

@@ -91,7 +91,7 @@ final class TwinEmbossedCard: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
-    let palette = shown
+    let look = shown
     let path = TwinShapes.continuous(bounds, radius: min(cornerRadius, bounds.height / 2))
     if #available(macOS 26, *), let view = glass as? TwinGlassView {
       view.frame = bounds
@@ -109,8 +109,8 @@ final class TwinEmbossedCard: NSView {
       rim?.frame = MaxGlassContactRimView.frame(around: bounds)
       #endif
       fill.frame = view.bounds
-      fill.layer?.backgroundColor = palette.background.cgColor(in: appearance)
-      fill.alphaValue = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      fill.layer?.backgroundColor = look.background.cgColor(in: appearance)
+      fill.alphaValue = look.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
       chip.isHidden = true
     } else {
       chip.isHidden = false
