@@ -113,6 +113,12 @@ NS_SWIFT_UI_ACTOR
 + (NSString*)logFileForTesting:(NSString*)path offTheRecord:(BOOL)offTheRecord fullPath:(BOOL)fullPath;
 /// This build's log keeps whole page addresses (a development build).
 + (BOOL)logKeepsFullAddresses;
+/// The Chromium version of the CEF framework this app loads (`cef_version_info`, read from the framework itself, not
+/// from the headers Dew was compiled against): its major (156) and the whole of it ("156.0.8078.80"). Known before the
+/// engine starts: asking loads the framework early (main thread), which starting would do anyway. 0 and "" when the
+/// framework can't be loaded. For the newer-engine data guard (`EngineDataMarker`).
+@property(class, nonatomic, readonly) NSInteger chromiumMajorVersion;
+@property(class, nonatomic, readonly, copy) NSString* chromiumVersion;
 
 - (instancetype)init NS_UNAVAILABLE;
 
@@ -344,6 +350,10 @@ NS_SWIFT_UI_ACTOR
 /// commit-point observer. Each histogram's `recentMaxMs` covers the time since the previous read (every read resets it),
 /// so it expects a single reader.
 - (NSDictionary<NSString*, id>*)pumpStats;
+/// Launch marks (DEW_LAUNCH_MARKS=1): pump turns since the process started (`pumpMs`, `pumpTurns`, `pumpMaxMs`) and the
+/// request contexts made (`contexts`, `contextsMs`, main-thread time of the CreateContext calls). Off, the ms and contexts
+/// stay 0. Main thread (the pump totals are main-thread state); resets nothing.
++ (NSDictionary<NSString*, id>*)launchStats;
 /// Freeze heartbeat: `longTurns` (pump turns that ran 2 s or more), `longestTurnMs`, `longPipeWrites` (browser-pipe writes
 /// that took 2 s or more), `reports` (freeze reports written to dew-engine.log), `lastReport` {number, turn, pipeWrite,
 /// at, log} once there is one, `watchdogTicks`. Any thread; resets nothing.

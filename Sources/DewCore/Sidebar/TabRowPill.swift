@@ -42,7 +42,14 @@ extension TabRowPill {
   @MainActor
   public init(tab: BrowserTab, currentWorkspace: Workspace?, appletOpen: Bool? = nil, sideShown: @autoclosure () -> Bool,
               hovered: Bool, isDragPlaceholder: Bool) {
-    let inCurrent = tab.workspace === currentWorkspace
+    self.init(tab: tab, inCurrentWorkspace: tab.workspace === currentWorkspace, appletOpen: appletOpen,
+              sideShown: sideShown(), hovered: hovered, isDragPlaceholder: isDragPlaceholder)
+  }
+
+  /// `tab`'s pill, its workspace being the window's current one or not (`inCurrent`).
+  @MainActor
+  public init(tab: BrowserTab, inCurrentWorkspace inCurrent: Bool, appletOpen: Bool? = nil,
+              sideShown: @autoclosure () -> Bool, hovered: Bool, isDragPlaceholder: Bool) {
     let applet = inCurrent && (appletOpen ?? (tab.workspace?.library?.activeApplet != nil))
     self.init(isActive: tab.isActiveInTabList(appletOpen: applet), isPrimary: tab.isPrimary, isSecondary: tab.isSecondary,
               inCurrentWorkspace: inCurrent, appletOpen: applet,
