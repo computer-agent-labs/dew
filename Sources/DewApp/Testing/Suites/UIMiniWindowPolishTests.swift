@@ -785,6 +785,12 @@ extension UISuites {
       try await ctx.waitUntil("the main title pill shows", timeout: 3) { E2EViewFrames.frame("topbar.titleBar", in: w) != nil }
       let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/theme/blue.html")
       let id = tab.id.uuidString
+      // The link's page loaded first: a navigation while it's still loading takes its place in history (no back), which
+      // a mini-window opened right after other links from other apps hit every time.
+      let first = try ctx.unwrap(d.e2eBrowser(tabID: id), "page browser")
+      try await ctx.waitUntil("the link's page loaded", timeout: 10) {
+        tab.liveState.loadState == .loaded(nil) && first.state.url?.path == "/theme/blue.html" && !first.state.isLoading
+      }
       // A second page, so back shows.
       let next = try ctx.fixture("/theme/red.html", ["via": "pointer-\(UUID().uuidString.prefix(8))"])
       app.runtime.navigate(tab, to: next)
