@@ -14,10 +14,10 @@ enum TwinLaunchTally {
   nonisolated(unsafe) private static var totals: [String: (ms: Double, calls: Int)] = [:]
 
   /// The start of a part (0 when not tallying, or off the main thread).
-  static func begin() -> CFTimeInterval { on && Thread.isMainThread ? CACurrentMediaTime() : 0 }
+  static func begin() -> CFTimeInterval { Thread.isMainThread && on ? CACurrentMediaTime() : 0 }
 
   static func end(_ name: String, _ start: CFTimeInterval) {
-    guard on, start > 0, Thread.isMainThread else { return }
+    guard Thread.isMainThread, on, start > 0 else { return }
     let ms = (CACurrentMediaTime() - start) * 1000
     let old = totals[name] ?? (0, 0)
     totals[name] = (old.ms + ms, old.calls + 1)

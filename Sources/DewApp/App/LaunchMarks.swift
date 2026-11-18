@@ -71,8 +71,8 @@ enum LaunchMarks {
     guard isOn, !rootDone else { return }
     rootDone = true
     // The twin printed its launch tally just before; today's app only stops it (`TwinLaunchTally`, main thread only).
-    TwinLaunchTally.stop()
     mark("root.firstLayout")
+    TwinLaunchTally.stop()
     DispatchQueue.main.async {
       LaunchMarks.mark("root.firstTurnDone")
       MainActor.assumeIsolated { LaunchMarks.stepTotals("atFirstTurnDone") }
