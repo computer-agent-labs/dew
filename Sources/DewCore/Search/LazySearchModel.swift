@@ -154,7 +154,10 @@ public final class LazySearchModel {
               suggestionsClient: any SearchSuggestionsFetching = NoSuggestionsClient(), snapshot: LazySearchSnapshot? = nil) {
     self.env = env
     self.suggestionsClient = suggestionsClient
-    self.snapshot = snapshot ?? LazySearchSnapshot.capture(env)
+    // An opening: the pages' search indexes after the card's first frame (`makeSnapshotIndexes`), or at the first read.
+    let captureStarted = DispatchTime.now().uptimeNanoseconds
+    self.snapshot = snapshot ?? LazySearchSnapshot.capture(env, tabIndexesLater: LazySearchSnapshot.buildsTabIndexesLater)
+    snapshotMs = Double(DispatchTime.now().uptimeNanoseconds - captureStarted) / 1e6
     self.text = request.text ?? ""
     self.textNotTypedByPerson = !(request.text ?? "").isEmpty
     self.filterValue = request.filter
@@ -258,6 +261,20 @@ public final class LazySearchModel {
     recompute()
   }
 
+  /// Works out the snapshot's page indexes now, if no read did yet (`LazySearchSnapshot.makeTabIndexes`): right after the
+  /// card's first frame, so a key typed then doesn't wait for them.
+  public func makeSnapshotIndexes() {
+    guard !snapshot.tabIndexesMade else { return }
+    let started = DispatchTime.now().uptimeNanoseconds
+    snapshot.makeTabIndexes()
+    snapshotIndexesMs = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6
+  }
+
+  /// Main-thread time of the snapshot in `init` (an opening's own turn), and of `makeSnapshotIndexes` when it had them to
+  /// work out (E2E, perf).
+  @ObservationIgnored public private(set) var snapshotMs: Double = 0
+  @ObservationIgnored public private(set) var snapshotIndexesMs: Double?
+
   /// Re-reads the app state (e.g. after a tab finished loading while the bar is open).
   public func refreshSnapshot() {
     snapshot = LazySearchSnapshot.capture(env)
@@ -355,11 +372,19 @@ public final class LazySearchModel {
     return false
   }
 
+  /// A suggestion's ✕: not now, and it doesn't come back. The bar stays open, without it.
+  public func dismissSuggestion(_ option: LazySearchOption) {
+    guard case .suggestion(let id) = option.action else { return }
+    env.suggestions?.dismiss(id: id)
+    refreshSnapshot()
+  }
+
   public func secondaryText(_ action: LazySearchSecondaryAction) -> String {
     switch action {
     case .duplicate: return "Duplicate"
     case .stopAgent: return "Stop"
     case .resumeAgent: return "Resume"
+    case .neverSuggest: return "Never suggest this"
     }
   }
 
@@ -368,6 +393,7 @@ public final class LazySearchModel {
     case .duplicate: return "duplicate"
     case .stopAgent: return "stop the agent"
     case .resumeAgent: return "let it go on"
+    case .neverSuggest: return "never suggest this"
     }
   }
 
@@ -376,6 +402,7 @@ public final class LazySearchModel {
     case .duplicate: return .symbol("doc.on.doc")
     case .stopAgent: return .symbol("stop.circle")
     case .resumeAgent: return .symbol("play.circle")
+    case .neverSuggest: return .symbol("nosign")
     }
   }
 
@@ -546,6 +573,7 @@ public final class LazySearchModel {
     // A removed History row still on its way out opens nothing.
     guard !option.disabled, !isHistoryLeaving(option) else { return }
     let secondary = useSecondaryAction ? option.secondaryAction : nil
+    env.lazySearchChoices += 1
     perform(option, sectionTitle: flatSectionTitles[index], secondaryAction: secondary)
   }
 
@@ -566,6 +594,13 @@ public final class LazySearchModel {
       if env.modals.modal?.isLazySearch == true { env.modals.dismiss() }
     }
 
+    if case .suggestion(let id) = option.action {
+      // Taken (⏎) or never again (⌘⏎): the bar closes; taking it makes the change with its own toast and Undo.
+      if secondaryAction == .neverSuggest { env.suggestions?.never(id: id) } else { env.suggestions?.take(id: id) }
+      finish()
+      return
+    }
+
     if secondaryAction == .stopAgent || secondaryAction == .resumeAgent {
       // Stays open: the row turns to "stopped" (or back) where it is.
       if let agentID = option.agentID { env.lazySearchStopAgent?(agentID, secondaryAction == .stopAgent) }
@@ -574,6 +609,10 @@ public final class LazySearchModel {
     }
 
     switch option.action {
+    case .suggestion:
+      // Taken above.
+      finish()
+
     case .askDew:
       askDew()
 
@@ -670,6 +709,12 @@ public final class LazySearchModel {
     case .tab(let id, _):
       performTab(id, side: side, here: here, duplicate: duplicate)
       finish()
+
+    case .workspace(let id) where id == Workspace.quickWorkspaceId:
+      // Quick as Q: this search goes first, then Q's New Page and its own Lazy Search. Going there
+      // first, this one's dismissal would close the new one.
+      finish()
+      env.run(.goToQuick)
 
     case .workspace(let id):
       ctx.goToWorkspace(id)
@@ -1423,7 +1468,7 @@ extension LazySearchModel {
     let keyword = typed.lowercased()
     if keyword == "/" { return .filter(.command) }
     // ★ Bookmarks: on this Mac only, so in private browsing too (as Commands).
-    if ["*", "bookmarks", "shelves"].contains(keyword), env.context.shelfLibrary != nil { return .filter(.bookmarks(scopeID: nil, path: nil)) }
+    if ["*", "#", "bookmarks", "shelves"].contains(keyword), env.context.shelfLibrary != nil { return .filter(.bookmarks(scopeID: nil, path: nil)) }
     guard !isPrivate else { return nil }
     if let site = SiteSearch.match(keyword, custom: env.settings.settings.siteSearchShortcuts) { return .site(site) }
     if let site = learnedSiteSearches.first(where: { $0.keyword == keyword }) { return .site(site) }

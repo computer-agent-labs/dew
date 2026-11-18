@@ -259,6 +259,10 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v13-bookmark-source-id", foreignKeyChecks: .immediate) { db in
       try db.alter(table: "bookmark") { t in t.add(column: "sourceId", .text) }
     }
+    // A page's title is one the person gave it (`ShelfItem.keepsTitle`, tags moved to Shelves): a visit puts it back.
+    m.registerMigration("v14-bookmark-keeps-title", foreignKeyChecks: .immediate) { db in
+      try db.alter(table: "bookmark") { t in t.add(column: "keepsTitle", .boolean).notNull().defaults(to: false) }
+    }
     return m
   }
 

@@ -803,13 +803,15 @@ final class DewAccountSuites: E2ESuiteProvider {
         env.modals.present(.accountPreferences(.account))
         let logOut = try await ctx.visibleControl("account.logOut", in: w, "Log out")
         await E2EInput.click(at: NSPoint(x: logOut.midX, y: logOut.midY), in: w)
-        try await ctx.waitUntil("the confirmation shows", timeout: 3) {
-          if case .sensitiveOperation = env.modals.modal { return true } else { return false }
+        // The question shows over Settings, which stays on Account (sub-views are sheets).
+        try await ctx.waitUntil("the confirmation shows over Settings", timeout: 3) {
+          E2EViewFrames.frame("modal.button.Log out", in: w) != nil && env.modals.modal == .accountPreferences(.account)
         }
         ctx.expect(backend.account.isSignedIn, "still signed in until confirmed")
         ctx.capture(w, "account-log-out-confirmation")
         await E2EInput.press(.returnKey, in: w)
         try await ctx.waitUntil("signed out", timeout: 3) { !backend.account.isSignedIn }
+        ctx.expect(env.modals.modal == .accountPreferences(.account), "Settings stays, on Account")
         ctx.expectEqual(app.library.workspaces.count, workspaces, "workspaces kept")
         ctx.expectEqual(app.library.allTabs.count, pages, "pages kept")
         ctx.expect(env.row(.signIn) != nil, "\"Sign in to Dew\" is offered in the command bar again")

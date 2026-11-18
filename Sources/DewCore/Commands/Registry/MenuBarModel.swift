@@ -50,6 +50,7 @@ public extension CommandEnvironment {
     return MenuBarModel(menus: [
       .init(title: "Dew", items: [
         .init(id: "about", title: "About Dew", kind: .system("about")),
+        commandItem(.openAcknowledgements, "Acknowledgements"),
         commandItem(.checkForUpdates, "Check for updates"),
         .separator("app.sep1"),
         commandItem(.accountPreferences, "Preferences"),

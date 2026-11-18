@@ -10,7 +10,7 @@ extension Commands {
         inv.withSelectionTarget(.miniWindowAndPrimaryTab) { target in inv.env.markDone(target, source: inv.source) }
       },
 
-      CommandDefinition(.toggleAssistant, row: { _ in
+      CommandDefinition(.toggleAssistant, fixedRow: {
         CommandRow(title: "Ask Dew", subtitle: "Q&A about the current page", icon: .custom("dew.sparkle.filled"), newFeature: true,
                    category: .pages, keywords: "chat faq help ai gpt answer", priority: .high)
       }) { inv in
@@ -18,7 +18,7 @@ extension Commands {
       },
 
       // ⌥A: first press records, the second asks the transcript.
-      CommandDefinition(.toggleRecordingForAssistant, row: { _ in
+      CommandDefinition(.toggleRecordingForAssistant, fixedRow: {
         CommandRow(title: "Ask Dew (using voice)", subtitle: "Q&A about the current page", icon: .custom("dew.sparkle.filled"), newFeature: true,
                    category: .pages, keywords: "chat faq help ai gpt answer voice record", priority: .high)
       }) { inv in
@@ -32,7 +32,7 @@ extension Commands {
         inv.context.performAIAction(.translate, tabID: inv.tabID(.activeTab))
       },
 
-      CommandDefinition(.rewordContent, row: { _ in
+      CommandDefinition(.rewordContent, fixedRow: {
         CommandRow(title: "Reword page content", subtitle: "Change tone, translate, simplify…", icon: .custom("dew.sparkle.filled"),
                    category: .pages, keywords: "chat faq help ai gpt", priority: .high)
       }) { inv in
@@ -40,7 +40,7 @@ extension Commands {
         inv.modals.present(.lazySearch(LazySearchRequest(filter: .ai)))
       },
 
-      CommandDefinition(.summarizeMainPage, row: { _ in
+      CommandDefinition(.summarizeMainPage, fixedRow: {
         CommandRow(title: "Summarize page", icon: .symbol("doc.plaintext.fill"), newFeature: true, category: .pages,
                    keywords: "report recap", priority: .high)
       }) { inv in
@@ -58,7 +58,7 @@ extension Commands {
 
       // (No subtitle from the clipboard: building the row would read it on every bar opening, and macOS asks before an
       // app reads what was copied.)
-      CommandDefinition(.pasteLinkAsNewPage, row: { _ in
+      CommandDefinition(.pasteLinkAsNewPage, fixedRow: {
         CommandRow(title: "Paste link as new page", subtitle: "the link you copied",
                    icon: .symbol("doc.on.clipboard"), category: .pages, keywords: "paste url clipboard open tab", priority: .medium)
       }) { inv in
@@ -98,7 +98,7 @@ extension Commands {
         inv.withSelectionTarget(.secondaryTab) { target in inv.env.markDone(target, source: inv.source, showLockWarningForSelection: true) }
       },
 
-      CommandDefinition(.summarizeSidePage, row: { _ in
+      CommandDefinition(.summarizeSidePage, fixedRow: {
         CommandRow(title: "Summarize side page", icon: .symbol("doc.plaintext.fill"), newFeature: true, shiftOption: true, category: .pages,
                    keywords: "report recap", priority: .high)
       }) { inv in
@@ -248,6 +248,7 @@ public extension CommandEnvironment {
   func copyLink(_ tabID: UUID) {
     guard let tab = context.tab(tabID), let url = tab.url else { return }
     context.copyToPasteboard(url.absoluteString)
+    recordSuggestionSignal?(.addressChecked, tabID)
     // The page's own address: Paste and Go doesn't offer it back.
     if let count = context.pasteboardTextChangeCount() { copySeen = (count, now(), true) }
     context.showToast(ToastRequest(title: "Link copied", subtitle: url.absoluteString, icon: "link.circle.fill", importance: .critical,
