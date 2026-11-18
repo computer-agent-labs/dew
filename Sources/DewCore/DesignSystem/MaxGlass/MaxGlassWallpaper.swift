@@ -453,8 +453,8 @@ public enum MaxGlassWallpaper {
 
     init(meanwhile: Meanwhile, waits: Bool) { self.meanwhile = meanwhile; self.waits = waits }
 
-    /// `inLayer`: the desktop of the picture in the layer. `visible`: the window is on screen (a hidden one, such as the
-    /// first refresh before SwiftUI applies the theme's look, never blocks the main thread).
+    /// `inLayer`: the desktop of the picture in the layer. `visible`: the window is on screen (a hidden one, such as
+    /// the first refresh before the theme's look is applied, never blocks the main thread).
     init(inLayer: String?, wanted: String, sameScreen: Bool, firstShow: Bool, visible: Bool) {
       meanwhile = sameScreen && inLayer == wanted ? .old : .standIn
       waits = firstShow && visible
@@ -1069,9 +1069,9 @@ final class MaxGlassRenderers<Renderer: AnyObject>: @unchecked Sendable {
 /// The wallpaper pictures' bookkeeping, apart from Core Image and the screens (tests): what's made, what's being made,
 /// and what each window wants. One glaze per key at a time (`begin`); a result is stored while its `family` (screen,
 /// desktop, size, colour space) is one a window wants, whatever the look, and dropped once none does (`land`): a window
-/// whose appearance flickers (dark → light → dark as SwiftUI applies it) keeps the glaze it started. Beyond `cap`, the
-/// least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a window
-/// shows survives any number of other screens and appearances.
+/// whose appearance flickers (dark → light → dark as the theme is applied) keeps the glaze it started. Beyond `cap`,
+/// the least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a
+/// window shows survives any number of other screens and appearances.
 struct MaxGlassPictureBook<Key: Hashable, Value> {
   /// Beyond it the least recently used go (at the next `land`).
   var cap: Int
@@ -1379,7 +1379,7 @@ public final class MaxGlassWallpaperView: NSView {
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    // SwiftUI sets the appearance again as the shell changes (a workspace switch): redraw only when light or dark changed.
+    // The appearance is set again as the shell changes (a workspace switch): redraw only when light or dark changed.
     let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     if shownKey?.dark != dark { refresh() }
   }
@@ -1413,8 +1413,9 @@ public final class MaxGlassWallpaperView: NSView {
   private var pictureScreen: UInt32?
   /// Not on screen yet: only a visible refresh of it may wait, and only for a glaze under way before it asked
   /// (`MaxGlassWallpaper.budget`); a hidden one never blocks the main thread. The first refresh comes from
-  /// `viewDidMoveToWindow`, before SwiftUI applies the theme's look (`preferredColorScheme`), which can differ from the
-  /// Mac's. Cleared at the first visible refresh, when the window first comes on screen, or 2 s after the first refresh.
+  /// `viewDidMoveToWindow`, before the theme's look is applied (`preferredColorScheme`), which can differ from the
+  /// Mac's. Cleared at the first visible refresh, when the window first comes on screen, or 2 s after the first
+  /// refresh.
   private var firstShow = true
   private var firstRefresh: CFTimeInterval?
 
@@ -1723,8 +1724,8 @@ public final class MaxGlassWallpaperView: NSView {
     return found
   }
 
-  /// The frame's fill, opaque, in the window's look (`MaxGlassWallpaper.standInFill`): the stand-in for a picture
-  /// being drawn. Before SwiftUI hands the theme over (`frameFill` nil), the window's plain colour.
+  /// The frame's fill, opaque, in the window's look (`MaxGlassWallpaper.standInFill`): the stand-in for a picture being
+  /// drawn. Before the root hands the theme over (`frameFill` nil), the window's plain colour.
   private func frameStandIn() -> CGColor {
     var colour = CGColor(gray: 0.5, alpha: 1)
     effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -1733,8 +1734,8 @@ public final class MaxGlassWallpaperView: NSView {
     return colour
   }
 
-  /// The theme's frame fill (`Palette.background`, the Custom theme's gradient), from SwiftUI
-  /// (`MaxGlassWallpaperBackground`). A stand-in showing takes the new one at once.
+  /// The theme's frame fill (`Palette.background`, the Custom theme's gradient), from the app's root (`RootView`). A
+  /// stand-in showing takes the new one at once.
   var frameFill: MaxGlassWallpaper.FrameFill? {
     didSet {
       // The stand-in is the frame's fill: redrawn where one shows, on the main picture or on another display's part.
@@ -1744,8 +1745,8 @@ public final class MaxGlassWallpaperView: NSView {
     }
   }
   /// The window's theme follows the Mac's look (`Palette.preferredColorScheme` nil): its glass look flips with the
-  /// Mac's (`MaxGlassWallpaper.lookAfterFlip`). nil until SwiftUI says. A change glazes ahead again for the desktop last
-  /// read (no new read, no redraw: a Magic page colour can change it on a page switch).
+  /// Mac's (`MaxGlassWallpaper.lookAfterFlip`). nil until the root says. A change glazes ahead again for the desktop
+  /// last read (no new read, no redraw: a Magic page colour can change it on a page switch).
   var followsMac: Bool? {
     didSet {
       guard followsMac != oldValue, prewarmed != nil, let last = lastPrewarm else { return }
@@ -2041,7 +2042,10 @@ public final class MaxGlassFrameUnderlay: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     if inner.frame != root.bounds { inner.frame = root.bounds }
-    if tint.frame != inner.bounds { tint.frame = inner.bounds }
+    // Past the view on every side: the owner's shape goes beyond it (the row's drop pours from the title above it and
+    // spreads a touch past it), and the cut alone bounds the tint.
+    let tintFrame = inner.bounds.insetBy(dx: -200, dy: -200)
+    if tint.frame != tintFrame { tint.frame = tintFrame }
     // The window's own colour (its opaque base: the plain frame shows it under the frame's fill), in its appearance.
     var base: CGColor?
     effectiveAppearance.performAsCurrentDrawingAppearance { base = (window.backgroundColor ?? .windowBackgroundColor).cgColor }
