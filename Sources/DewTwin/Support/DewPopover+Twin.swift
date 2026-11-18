@@ -860,8 +860,22 @@ final class DewPopoverFallbackFill: NSView {
   private let app: AppState
   private let fill = CALayer()
   private var observation: TwinObservation?
+  /// The theme's background and the frame's glass fill in each look, as the observation last read them (port rule 1:
+  /// `layout()` reads only these).
+  private struct Look: Equatable {
+    var background: NSColor
+    var light: Double
+    var dark: Double
+    @MainActor init(_ palette: Palette) {
+      background = palette.background
+      light = palette.frameGlassFillOpacity(dark: false)
+      dark = palette.frameGlassFillOpacity(dark: true)
+    }
+  }
+  private var look: Look
 
   init(_ content: NSView, app: AppState) {
+    look = Look(app.palette)
     self.content = content
     self.app = app
     super.init(frame: content.frame)
@@ -870,8 +884,10 @@ final class DewPopoverFallbackFill: NSView {
     fill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer?.addSublayer(fill)
     addSubview(content)
-    observation = TwinObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
-      self?.needsLayout = true
+    observation = TwinObservation(value: { [weak app] in app.map { Look($0.palette) } }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.look = Look(self.app.palette)
+      self.needsLayout = true
     })
   }
 
@@ -893,7 +909,7 @@ final class DewPopoverFallbackFill: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     fill.frame = bounds.insetBy(dx: -60, dy: -60)
-    fill.backgroundColor = app.palette.background.opacity(app.palette.frameGlassFillOpacity(dark: dark)).cgColor(in: appearance)
+    fill.backgroundColor = look.background.opacity(dark ? look.dark : look.light).cgColor(in: appearance)
     fill.zPosition = -1
     CATransaction.commit()
   }
