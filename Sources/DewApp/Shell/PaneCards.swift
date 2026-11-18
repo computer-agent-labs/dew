@@ -136,7 +136,7 @@ struct TypingHaloLayer: NSViewRepresentable {
 }
 
 /// A soft accent glow cast by the card's rounded shape, under the page: as typing starts (the person's own key, click or
-/// scroll, `TypingHalo.pulses`) its opacity rises and fades in about a quarter second, in Core Animation; nothing is
+/// scroll, `TypingHalo.pulses`) its opacity rises and fades in about a quarter second (`designedDuration`), in Core Animation; nothing is
 /// drawn over the page and nothing stays: at rest its opacity is 0, so no shadow pass runs (the held ring's glow was drawn
 /// on every frame while lit, and WindowServer redid the glass behind it).
 final class TypingHaloView: NSView {
@@ -144,7 +144,8 @@ final class TypingHaloView: NSView {
   private var wasTyping = false
   private var cornerRadius: CGFloat = 0
   private var inset: CGFloat = 0
-  static let duration: CFTimeInterval = 0.26
+  /// Designed length; it plays at the app's (`Motion`, × 0.75 today: about 225 ms).
+  static let designedDuration: Double = 0.3
   static let peakOpacity: Float = 0.55
   static let radius: CGFloat = 14
   /// Pulses started so far (E2E: one for the person's click into a field, none for a field focused by the page).
@@ -178,7 +179,7 @@ final class TypingHaloView: NSView {
     }
     let pulses = TypingHalo.pulses(wasTyping: wasTyping, isTyping: typing, personJustActed: PeekCardEdgesView.personJustActed,
                                    animationsAllowed: AnimationPolicy.app.enabled,
-                                   reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                                   reduceMotion: Motion.reduceMotion)
     wasTyping = typing
     guard pulses else { return }
     Self.pulsesStarted += 1
@@ -190,7 +191,7 @@ final class TypingHaloView: NSView {
     pulse.values = [0, Self.peakOpacity, 0]
     pulse.keyTimes = [0, 0.3, 1]
     pulse.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeIn)]
-    pulse.duration = Self.duration
+    pulse.duration = Motion.duration(Self.designedDuration)
     glow.add(pulse, forKey: "dew.typing.halo")
   }
 

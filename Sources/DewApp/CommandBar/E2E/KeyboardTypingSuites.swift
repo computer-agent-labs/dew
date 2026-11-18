@@ -537,7 +537,7 @@ extension CommandTrackSuites {
       await E2EInput.click(at: try await ctx.windowPoint(for: "#custom", handle: b), in: w)
       try await ctx.waitUntil("the clicked field has the focus", timeout: 4) { b.state.isEditableFocused }
       await ctx.sleep(0.3)
-      let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      let reduceMotion = Motion.reduceMotion
       switch TypingLook.current {
       case .ring:
         ctx.expect(PeekCardEdgesView.lookSpringsStarted > clicked, "the person's click into a field eases the ring in")
