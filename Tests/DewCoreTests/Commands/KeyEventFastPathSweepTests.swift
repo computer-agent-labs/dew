@@ -31,8 +31,8 @@ final class KeyEventFastPathSweepTests: XCTestCase {
     let keyCodes = KeyboardLayoutCharacters.mainBlockKeyCodes + [36, 48, 49, 51, 53, 116, 121, 123, 125]
     let sweep = compareFastPathsWithWalks(keyCodes: keyCodes)
     // Every combination was compared: 256 settings × 57 keys × 9 modifier sets.
-    XCTAssertEqual(keyCodes.count, 57)
-    XCTAssertEqual(sweep.compared, 131_328)
+    XCTAssertEqual(keyCodes.count, 57, "the swept key list changed: update this and the comparison count below")
+    XCTAssertEqual(sweep.compared, 131_328, "256 settings × 57 keys × 9 modifier sets; it changes only when the settings or key list do")
     // The comparison isn't vacuous: many keys do name a shortcut.
     XCTAssertGreaterThan(sweep.matched, 1000)
   }
@@ -44,7 +44,7 @@ final class KeyEventFastPathSweepTests: XCTestCase {
     translator.layoutID = "com.apple.keylayout.French"
     let sweep = compareFastPathsWithWalks(keyCodes: [0, 6, 12, 13, 16, 17, 18, 29, 37, 45, 46, 47])
     // 256 settings × 12 keys × 9 modifier sets.
-    XCTAssertEqual(sweep.compared, 27_648)
+    XCTAssertEqual(sweep.compared, 27_648, "256 settings × 12 keys × 9 modifier sets; it changes only when the settings or key list do")
     XCTAssertGreaterThan(sweep.matched, 50)
   }
 
