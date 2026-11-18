@@ -56,7 +56,7 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
     odd.sources?["hmrc"]?.name = "HMRC's [rates](https://example.com) at www.example.com and https://bücher.example/ü"
     odd.sources?["hmrc"]?.notice = "Contains *public* information licensed under the Open Government Licence v3.0."
     let shown = answer("1000 twd in usd", rates: odd)
-    XCTAssertEqual(shown?.credit, "Rates from HMRC's [rates](https://example.com) at www.example.com and "
+    XCTAssertEqual(shown?.credit, "Converted with rates from HMRC's [rates](https://example.com) at www.example.com and "
                    + "https://bücher.example/ü, November 1, 2026. Contains *public* information licensed under the Open "
                    + "Government Licence v3.0", "the words as they are")
     XCTAssertEqual(shownLinks(shown), ["Open Government Licence v3.0 → https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"], "only the licence is a link")
@@ -68,13 +68,13 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
     let aed = try XCTUnwrap(answer("100 usd in aed"))
     XCTAssertEqual(aed.value, "AED 367.25", "the peg exactly: 100 × 3.6725")
     XCTAssertEqual(aed.question, "100 USD")
-    XCTAssertEqual(aed.note, "Rates from the European Central Bank, November 12, 2026, and the Central Bank of the UAE's "
+    XCTAssertEqual(aed.note, "Converted with rates from the European Central Bank, November 12, 2026, and the Central Bank of the UAE's "
                    + "peg of 3.6725 AED to the US dollar")
   }
 
   func testAPegToTheEuroWithTheEuroCitesOnlyItsPeg() {
     XCTAssertEqual(answer("1000 cfa francs in eur")?.value, "€1.52", "655.957 to the euro")
-    XCTAssertEqual(answer("1000 cfa francs in eur")?.note, "Rates from the BCEAO's peg of 655.957 XOF to the euro",
+    XCTAssertEqual(answer("1000 cfa francs in eur")?.note, "Converted with rates from the BCEAO's peg of 655.957 XOF to the euro",
                    "no ECB rate in it, so no ECB credit")
     XCTAssertEqual(answer("1000 francs in eur", "fr_SN")?.value, "1,52 €", "a Senegalese Mac's francs are CFA francs")
   }
@@ -83,23 +83,23 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
     let twd = try XCTUnwrap(answer("1000 twd in usd"))
     XCTAssertEqual(twd.value, "$31.25", "HMRC's own dollar: 1000 / 41.6 × 1.30, not today's ECB rate")
     XCTAssertEqual(twd.question, "1,000 TWD · rates from Nov 1", "a month's rates, 11 days on: it says so")
-    XCTAssertEqual(twd.note, "Rates from \(hmrc)\(ogl)", "all of it HMRC's month: no ECB credit; OGL's statement")
-    XCTAssertEqual(twd.spoken, "$31.25, 1,000 TWD · rates from Nov 1. Rates from \(hmrc)\(ogl).")
-    XCTAssertEqual(twd.credit, "Rates from \(hmrc)\(ogl)", "the ⓘ's credit: the note's words")
+    XCTAssertEqual(twd.note, "Converted with rates from \(hmrc)\(ogl)", "all of it HMRC's month: no ECB credit; OGL's statement")
+    XCTAssertEqual(twd.spoken, "$31.25, 1,000 TWD · rates from Nov 1. Converted with rates from \(hmrc)\(ogl).")
+    XCTAssertEqual(twd.credit, "Converted with rates from \(hmrc)\(ogl)", "the ⓘ's credit: the note's words")
     XCTAssertEqual(shownLinks(twd), ["Open Government Licence v3.0 → https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"],
                    "the licence linked on its name, as OGL asks: a link whose words are its address would read as the address")
-    XCTAssertEqual(answer("10000 kzt in usd")?.credit, "Rates from the National Bank of Kazakhstan, November 12, 2026")
+    XCTAssertEqual(answer("10000 kzt in usd")?.credit, "Converted with rates from the National Bank of Kazakhstan, November 12, 2026")
     XCTAssertEqual(shownLinks(answer("10000 kzt in usd")), [], "no link where none is asked for")
-    XCTAssertEqual(answer("1000 twd in eur")?.note, "Rates from \(hmrc)\(ogl)", "HMRC's own euro too")
+    XCTAssertEqual(answer("1000 twd in eur")?.note, "Converted with rates from \(hmrc)\(ogl)", "HMRC's own euro too")
     XCTAssertEqual(answer("1000 twd in jpy")?.value, "¥4,712", "and its yen: 1000 / 41.6 × 196")
   }
 
   func testAConversionThroughTheECBCreditsIt() throws {
     let kzt = try XCTUnwrap(answer("10000 tenge in twd"))
-    XCTAssertEqual(kzt.note, "Rates from the National Bank of Kazakhstan, November 12, 2026, and \(hmrc), and the European "
+    XCTAssertEqual(kzt.note, "Converted with rates from the National Bank of Kazakhstan, November 12, 2026, and \(hmrc), and the European "
                    + "Central Bank, November 12, 2026\(ogl)", "tenge per dollar goes through the ECB's dollar")
     XCTAssertEqual(kzt.question, "10,000 KZT · rates from Nov 1", "the oldest source's day")
-    XCTAssertEqual(answer("10000 kzt in usd")?.note, "Rates from the National Bank of Kazakhstan, November 12, 2026",
+    XCTAssertEqual(answer("10000 kzt in usd")?.note, "Converted with rates from the National Bank of Kazakhstan, November 12, 2026",
                    "within Kazakhstan's own day: tenge per dollar, no OGL statement")
   }
 

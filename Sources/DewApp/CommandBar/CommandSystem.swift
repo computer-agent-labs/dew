@@ -23,8 +23,14 @@ final class CommandSystem {
   /// Site preferences (Preferences › Websites › Settings, website settings list, page settings popover). Set by the app:
   /// `SitePreferencesHost(store: LibrarySitePreferenceStore(library:onChange:), engine: engine)`.
   var sitePreferences: SitePreferencesHost?
-  /// The command modal layer's own hosting view (`CommandModalLayerHost`), laid out at once when a key opens the bar.
-  weak var modalHostingView: NSView?
+  /// The command modal layer's own hosting view, laid out at once when a key opens the bar: the active window's
+  /// (`CommandLayer`, in its frame view), or with `DEW_COMMAND_LAYER_IN_ROOT=1` the one in its root
+  /// (`CommandModalLayerHost`).
+  var modalHostingView: NSView? {
+    AppState.commandLayerInRoot ? modalHostingViewInRoot : (env.context as? AppState)?.commandLayerView
+  }
+  /// `CommandModalLayerHost`'s hosting view (`DEW_COMMAND_LAYER_IN_ROOT=1`).
+  weak var modalHostingViewInRoot: NSView?
 
   /// - Parameters:
   ///   - userDataDirectory: settings persist to `<dir>/commands.json` (isolated per `--user-data-dir`).
@@ -89,6 +95,7 @@ final class CommandSystem {
   /// profile).
   private func hideModalLayerUntilCommitted() {
     guard let view = modalHostingView else { return }
+    hiddenModalLayer = view
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     view.alphaValue = 0
@@ -96,9 +103,15 @@ final class CommandSystem {
     CATransaction.flush()
   }
 
+  /// The layer `hideModalLayerUntilCommitted` hid: each window has its own (`CommandLayer`), and the sheet can close as
+  /// another window becomes active, before its `onDisappear` asks for it back.
+  private weak var hiddenModalLayer: NSView?
+
   /// The hidden modal layer (`hideModalLayerUntilCommitted`) shows again after this pass's Core Animation commit.
   func modalLayerShowsAfterCommit() {
-    guard let view = modalHostingView, view.alphaValue < 1 else { return }
+    let hidden = hiddenModalLayer
+    hiddenModalLayer = nil
+    guard let view = hidden ?? modalHostingView, view.alphaValue < 1 else { return }
     let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
     guard let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_001, { [weak view] _, _ in
       MainActor.assumeIsolated { view?.alphaValue = 1 }
@@ -194,7 +207,8 @@ final class CommandSystem {
   // MARK: Modals
 
   /// Put above the window content (below toasts): backdrop + current modal (Lazy Search, alerts, …), in its own hosting
-  /// view (`CommandModalLayerHost`).
+  /// view (`CommandModalLayerHost`). Only with `DEW_COMMAND_LAYER_IN_ROOT=1`: the main window's controller makes the
+  /// layer beside the root otherwise (`CommandLayer`).
   func modalLayer(windowSize: CGSize, topBarHeight: CGFloat) -> some View {
     CommandModalLayerHost(system: self, windowSize: windowSize, topBarHeight: topBarHeight)
   }

@@ -85,7 +85,8 @@ dew help
 
 | What | Command |
 |---|---|
-| Unit tests (DewCore, ~690) | `make test` |
+| Unit tests, all (DewCore and DewEngine, ~4,200) | `make test` |
+| Unit tests a change can break (see below) | `make test-changed BASE=origin/main` |
 | Real-engine E2E: engine, ui, relaunch/quit, stress, repro | `scripts/run-e2e.sh all` |
 | Command-bar suite (passwords, extensions, import) | `scripts/run-e2e.sh cmd` |
 | Engine self-tests | `Tests/Fixtures/engine/run-selftest.sh <suites> <outdir>` |
@@ -95,6 +96,33 @@ dew help
 | Real-world scale (25 workspaces / 1,131 pages, 22 heavy live web apps; needs network) | `scripts/run-perf.sh --realworld` |
 
 E2E and perf runs drive the real app on screen. They need Node.js for the fixture server (`scripts/fixture-server.mjs`). Results go to `artifacts/e2e/` and `artifacts/perf/`.
+
+### Unit tests for a change
+
+While you work, run only the unit tests your change can break. A selective run never counts as unit-green: the full
+run (`make test`) happens on the merge gate for main (once per PR), or once per set, on the set's final commit, for a
+stacked landing.
+
+- By hand: `make test-changed BASE=origin/main` (your commits, staged, unstaged and untracked files since BASE).
+  `HEAD=<commit>` doesn't narrow it to a range of commits: it must be the commit you have out, or the run is all of
+  them.
+- To see what it would run for any range, and why, file by file: `scripts/unit-tests-for-change.py <base> [<head>]`.
+
+A DewCore file runs the tests named after it (`FooTests` for `Foo.swift`), the tests that name what it declares, the
+same two for each DewCore file that uses it (one step: `SiteMatching.swift` runs `LeftoverPagesTests`), and the tests in
+its folder; a test file runs every class it declares; `Sources/DewEngine` runs DewEngineTests. Files no unit
+test compiles (the app, `dew`, Helper, docs, E2E, scripts) run only the tests that read them, or nothing: the source
+scans read every `.swift` under `Sources/`, and every class in `Tests/DewCoreTests/Help` reads `Resources/Help`. When
+nothing applies, the scheme still builds and the run says "no unit tests apply".
+
+It runs everything when it can't tell: shared code (DewShared; DewCore's Model, Persistence, Runtime, Engine, UseCases,
+Services, Shell, DesignSystem, Commands/Registry, Settings and Context, CommandEnvironment; any file 20 or more DewCore
+files use), a new, deleted or renamed file inside a unit target, a DewCore file no test maps to, test support
+(fixtures the unit tests read included), a test that reads repository files the selector doesn't list, the project,
+Makefile, Config and the selector, a base it can't resolve, and any path it doesn't know. A run that selected classes
+fails if it ran none of them, or if a selected class didn't run all its tests ("Not Run" counts as not run; an `XCTSkip`
+skip counts as run). Green is the FAIL lines, never the exit code. The rules are at the
+top of `scripts/unit-tests-for-change.py`; its tests: `python3 -m unittest discover -s scripts/tests`.
 
 ## Layout
 
