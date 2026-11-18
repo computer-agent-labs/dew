@@ -82,7 +82,7 @@ FILES = {
     **{f"Tests/DewCoreTests/Readers/{c}.swift": f"import XCTest\nfinal class {c}: XCTestCase {{}}\n" for c in (
         "IconClipAuditTests", "DewAgentEngineTests", "DewAgentUITests",
         "FieldDetectorTests", "BinaryCookiesTests", "CrashReportsTests",
-        "MaxGlassClearGlassListTests")},
+        "MaxGlassClearGlassListTests", "MotionCoverageTests")},
     # The app: compiled by no unit test, read by the source scans and the Help tests.
     "Sources/DewApp/Sidebar/SidebarView.swift": "struct SidebarView {}\n",
     "Sources/DewApp/Resources/Help/split-view.md": "# Split view\n",
@@ -409,6 +409,157 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(repo.unlisted_readers, [], "add their classes to READERS or FIXTURE_READERS")
         self.assertEqual({c for c in repo.help_classes}, {f"DewCoreTests/{c}" for p in repo.test_files
                          if p.startswith(selector.HELP_TESTS) for c in repo.classes_in.get(p, ())})
+
+
+class DefaultBaseTests(SelectorTests):
+    """The base a plain `make test` uses (--default-base), and the Makefile's mode choice end to end."""
+
+    def branch_with(self, path, text):
+        self.git("checkout", "-q", "-b", "work")
+        self.write(path, text)
+        return self.commit("change")
+
+    def test_on_main_it_runs_everything(self):
+        self.assertEqual(selector.default_base(), ("ALL", None, f"HEAD {self.base[:9]} is on main, no change to select for"))
+
+    def test_a_branch_without_an_origin_uses_its_merge_base_with_main(self):
+        self.branch_with("docs/testing.md", "# Testing\nmore\n")
+        self.assertEqual(selector.default_base(), ("BASE", self.base, "the merge-base of HEAD and main"))
+
+    def test_origin_main_comes_before_a_stale_main(self):
+        self.git("remote", "add", "origin", "git@github.com:example/dew.git")
+        self.write("docs/testing.md", "# Testing\nnewer main\n")
+        newer = self.commit("main moved")
+        self.git("update-ref", "refs/remotes/origin/main", newer)
+        self.git("branch", "-f", "stale", self.base)
+        self.git("checkout", "-q", "-b", "work")
+        self.git("branch", "-f", "main", self.base)   # the local main is behind origin's
+        self.write("docs/testing.md", "# Testing\nwork\n")
+        self.commit("work")
+        self.assertEqual(selector.default_base(), ("BASE", newer, "the merge-base of HEAD and origin/main"))
+
+    def test_the_main_branch_out_runs_everything_even_ahead_of_origin_main(self):
+        # Local main ahead of origin/main has a merge-base that isn't HEAD, but its commits are main's.
+        self.git("remote", "add", "origin", "git@github.com:example/dew.git")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.write("Sources/DewCore/Search/SearchHistory.swift", "final class SearchHistory {}\n// ahead\n")
+        ahead = self.commit("main, not pushed yet")
+        self.assertEqual(selector.default_base(), ("ALL", None, f"the checkout has main out, {ahead[:9]}, ahead of "
+                                                                 "origin/main: its commits are main's"))
+        self.git("branch", "-m", "main", "master")
+        self.assertEqual(selector.default_base()[:2], ("ALL", None))
+        self.git("checkout", "-q", "-b", "work")   # the same commit on a branch is a change to select for
+        self.assertEqual(selector.default_base(), ("BASE", self.base, "the merge-base of HEAD and origin/main"))
+
+    def test_a_revert_of_a_newer_main_change_on_a_stale_base_still_runs_its_tests(self):
+        # Main changes SearchHistory.swift; the branch, made from that newer main, reverts it. With a stale
+        # origin/main the merge-base is before main's change, so the net diff has no SearchHistory.swift at all.
+        self.git("remote", "add", "origin", "git@github.com:example/dew.git")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)   # stale: not fetched since
+        path = "Sources/DewCore/Search/SearchHistory.swift"
+        self.write(path, "final class SearchHistory { var limit = 50 }\n")
+        self.commit("newer main")
+        self.git("checkout", "-q", "-b", "work")
+        self.write(path, FILES[path])
+        self.write("docs/testing.md", "# Testing\nmore\n")
+        self.commit("revert the limit")
+        self.assertEqual(selector.default_base()[:2], ("BASE", self.base))
+        self.assertNotIn(path, {p for _, p in selector.name_status(self.base)})   # the net diff misses it
+        verdict, classes, reasons, _ = selector.select(self.base)
+        self.assertEqual(verdict, "SOME")
+        self.assertIn("DewCoreTests/SearchHistoryTests", classes)
+        self.assertIn(("M", path), {(r[0], r[1]) for r in reasons})
+
+    def test_an_origin_without_main_falls_back_to_main(self):
+        self.git("remote", "add", "origin", "https://github.com/example/dew.git")
+        self.branch_with("docs/testing.md", "# Testing\nmore\n")
+        self.assertEqual(selector.default_base(), ("BASE", self.base, "the merge-base of HEAD and main"))
+
+    def test_a_copy_whose_origin_is_a_folder_runs_everything(self):
+        # A clone of a local checkout, or a copy of a bare base.git: their main can be hundreds of commits old.
+        for url in ("/Users/me/src/dew", "../base.git", "file:///Users/me/build/base.git"):
+            self.git("remote", "remove", "origin") if url != "/Users/me/src/dew" else None
+            self.git("remote", "add", "origin", url)
+            self.git("update-ref", "refs/remotes/origin/main", self.base)
+            verdict, base, why = selector.default_base()
+            self.assertEqual((verdict, base), ("ALL", None), url)
+            self.assertIn(f"origin is {url}", why)
+
+    def test_no_main_runs_everything(self):
+        self.git("branch", "-m", "main", "trunk")
+        self.assertEqual(selector.default_base(), ("ALL", None, "no main in this checkout"))
+        self.git("remote", "add", "origin", "https://github.com/example/dew.git")
+        self.assertEqual(selector.default_base(), ("ALL", None, "no origin/main or main in this checkout"))
+
+    def test_the_default_base_line(self):
+        self.branch_with("docs/testing.md", "# Testing\nmore\n")
+        out = subprocess.run(["python3", str(SCRIPT), "--default-base"], capture_output=True, text=True)
+        self.assertEqual((out.returncode, out.stdout), (0, self.base + "\n"))
+        self.assertEqual(out.stderr, f"unit tests: selective, base {self.base[:9]} (the merge-base of HEAD and main); "
+                                     "UNIT_ALL=1 runs everything\n")
+        self.git("checkout", "-q", "main")
+        out = subprocess.run(["python3", str(SCRIPT), "--default-base"], capture_output=True, text=True)
+        self.assertEqual(out.stdout, "ALL\n")
+        self.assertIn("unit tests: full run (HEAD", out.stderr)
+
+    # The Makefile: the real one and the real selector in the made-up repository, xcodegen and xcodebuild stubbed.
+
+    def make_test(self, *args, env=None):
+        stubs = Path(self.temp.name) / ".stubs"
+        stubs.mkdir(exist_ok=True)
+        for tool, body in (("xcodegen", "exit 0"), ("xcodebuild", 'echo "XCODEBUILD $*" >&2')):
+            (stubs / tool).write_text(f"#!/bin/sh\n{body}\n")
+            (stubs / tool).chmod(0o755)
+        run_env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", **(env or {})}
+        out = subprocess.run(["make", "--no-print-directory", "test", *args], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, env=run_env)
+        lines = [l for l in out.stdout.splitlines() if l.startswith(("unit tests:", "XCODEBUILD"))]
+        return lines[0], [l for l in lines if l.startswith("XCODEBUILD")]
+
+    def make_repo_with_the_makefile(self):
+        root = SCRIPT.parent.parent
+        self.write("Makefile", (root / "Makefile").read_text())
+        self.write("scripts/unit-tests-for-change.py", SCRIPT.read_text())
+        self.write("scripts/lint.py", "print('lint: ok (stub)')\n")   # make lint has its own tests (test_lint.py)
+        self.write(".gitignore", ".stubs/\nbuild/\n")
+        self.base = self.commit("the real Makefile")
+
+    @unittest.skipUnless(subprocess.run(["sh", "-c", "command -v make"], capture_output=True).returncode == 0, "no make")
+    def test_the_makefile_chooses_the_mode(self):
+        self.make_repo_with_the_makefile()
+        mode, runs = self.make_test()
+        self.assertEqual(mode, f"unit tests: full run (HEAD {self.base[:9]} is on main, no change to select for)")
+        self.assertEqual(len(runs), 1)
+        self.assertNotIn("-only-testing", runs[0])
+
+        self.branch_with("Sources/DewCore/Search/SearchHistory.swift", "final class SearchHistory {}\n// edit\n")
+        mode, runs = self.make_test()
+        self.assertEqual(mode, f"unit tests: selective, base {self.base[:9]} (the merge-base of HEAD and main); "
+                               "UNIT_ALL=1 runs everything")
+        self.assertIn("-only-testing:DewCoreTests/SearchHistoryTests", runs[0])
+
+        mode, runs = self.make_test("UNIT_ALL=1")
+        self.assertEqual(mode, "unit tests: full run (UNIT_ALL=1)")
+        self.assertNotIn("-only-testing", runs[0])
+
+        mode, _ = self.make_test("UNIT_ALL=0")
+        self.assertIn("selective", mode)
+        mode, _ = self.make_test(env={"UNIT_ALL": "1", "UNIT_BASE": "HEAD"})   # never from the environment
+        self.assertIn("(the merge-base of HEAD and main)", mode)
+
+        mode, runs = self.make_test(f"UNIT_BASE={self.base}")
+        self.assertEqual(mode, f"unit tests: selective, base {self.base} (UNIT_BASE); UNIT_ALL=1 runs everything")
+        self.assertIn("-only-testing:DewCoreTests/SearchHistoryTests", runs[0])
+
+        mode, runs = self.make_test(f"UNIT_BASE={self.base}", "UNIT_ALL=1")   # the explicit ask for more wins
+        self.assertEqual(mode, "unit tests: full run (UNIT_ALL=1)")
+        self.assertEqual(len(runs), 1)
+        self.assertNotIn("-only-testing", runs[0])
+
+        self.git("remote", "add", "origin", "/Users/me/src/dew")
+        mode, runs = self.make_test()
+        self.assertTrue(mode.startswith("unit tests: full run (origin is /Users/me/src/dew"), mode)
+        self.assertNotIn("-only-testing", runs[0])
 
 
 class RunCheckTests(unittest.TestCase):

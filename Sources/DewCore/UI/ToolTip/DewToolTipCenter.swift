@@ -134,11 +134,11 @@ public final class DewToolTipCenter {
   func fadeOut(_ window: NSWindow) {
     fading.append(window)
     NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0.1
+      context.duration = Motion.duration(0.1)
       window.animator().alphaValue = 0
     }
     Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .milliseconds(120))
+      try? await Task.sleep(for: .seconds(Motion.duration(0.1) + 0.02))
       guard let self, self.fading.contains(where: { $0 === window }) else { return }
       window.orderOut(nil)
       self.fading.removeAll { $0 === window }

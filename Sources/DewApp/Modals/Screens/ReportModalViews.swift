@@ -682,7 +682,7 @@ private struct ReportSentScroll<Content: View>: View {
       }
       .overlay(alignment: .topTrailing) { indicator }
       .onChange(of: focused) { _, id in
-        if let id { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id) } }
+        if let id { withAnimation(Motion.scaled(.easeOut(duration: 0.2))) { proxy.scrollTo(id) } }
       }
     }
     .frame(minHeight: min(rows.height, Self.least), maxHeight: max(rows.height, 1))
