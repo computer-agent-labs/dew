@@ -109,6 +109,8 @@ enum TwinCounts {
     case is TwinExtensionsManager: "ExtManager"
     case is TwinUnpackedExtensionsPage: "Unpacked"
     case is TwinAcknowledgementsPage: "Acknowledgements"
+    case is MissionControlOverlayView: "MissionControlOverlay"
+    case is TwinMissionControlBlur: "MissionControlBlur"
     case is TwinPasswordsPage: "Passwords"
     case is TwinPreferences: "Settings"
     case is TwinSettingsPage: "SettingsPage"

@@ -143,6 +143,12 @@ final class TwinRootView: NSView {
     addSubview(workspaceSwitcher)
     if let extensionPopups { addSubview(extensionPopups) }
     addSubview(themePicker)
+    // Mission Control is open: the whole window lightly blurred under the overlay's card (`MissionControlBlurLayer`, the
+    // root's `.overlay`): over the shell, under the layers today's app draws beside its root (Peek and the pages'
+    // questions, the command modals, the toasts, the not-key dim).
+    let missionControlBlur = TwinMissionControlBlur { [weak app] in app?.missionControlBlur ?? false }
+    missionControlBlur.frame = bounds
+    addSubview(missionControlBlur)
     addSubview(shellModals)
     // The toast layer above the not-key dim, as today's (its layer sits beside the root, over everything in it); in the
     // `DEW_TOASTS_IN_ROOT` arm the toasts stay under the dim, as before.

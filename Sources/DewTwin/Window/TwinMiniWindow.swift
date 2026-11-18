@@ -99,6 +99,11 @@ final class TwinMiniWindowRoot: NSView {
       commandModals = layer
     }
     addSubview(toasts)
+    // Mission Control is open: the whole window lightly blurred under the overlay's card (`MissionControlBlurLayer`, over
+    // everything in today's root, the command modals and toasts too).
+    let missionControlBlur = TwinMissionControlBlur(staysOnTop: true) { [weak state] in state?.missionControlBlur ?? false }
+    missionControlBlur.frame = bounds
+    addSubview(missionControlBlur)
     questionLayer.tap = { [weak self] in
       guard let self else { return }
       if self.prompt.request != nil {
