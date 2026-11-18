@@ -260,8 +260,41 @@ final class ShortcutStoreTests: XCTestCase {
     store.update(Shortcut("d"), replacing: Shortcut("w"), for: .createWorkspace)
     XCTAssertEqual(store.conflictingShortcuts, [Shortcut("d"), Shortcut("d")])
     XCTAssertEqual(store.conflictingCommandIDs, [.doneMainPage, .createWorkspace])
+    XCTAssertEqual(store.commands(sharing: Shortcut("d"), with: .createWorkspace), [.doneMainPage], "names the other side")
+    XCTAssertEqual(store.commands(sharing: Shortcut("d"), with: .doneMainPage), [.createWorkspace])
     store.resetToDefault(.createWorkspace)
     XCTAssertTrue(store.conflictingShortcuts.isEmpty)
+    XCTAssertEqual(store.commands(sharing: Shortcut("d"), with: .doneMainPage), [])
+  }
+
+  /// Preferences › Shortcuts names every other command on a clashing key; a system-wide one shares keys with none.
+  func testCommandsSharingAShortcut() {
+    let (store, _) = makeStore()
+    let closeWindow = Shortcut("w", [.command, .shift])
+    store.setShortcuts([closeWindow], for: .deleteWorkspace)
+    store.setShortcuts([closeWindow], for: .createWorkspace)
+    XCTAssertEqual(Set(store.commands(sharing: closeWindow, with: .deleteWorkspace)), [.closeWindow, .createWorkspace])
+    let anyApp = Shortcut("n", [.command, .option])
+    XCTAssertEqual(store.commands(sharing: anyApp, with: .newWindow), [], "Search from any app works outside Dew only")
+    XCTAssertEqual(store.commands(sharing: anyApp, with: .searchFromAnyApp), [])
+  }
+
+  /// The clash line names the other side whether it has a row or not: every command with one of Dew's default keys has
+  /// a name (⌘1–⌘9, full screen and the page-you're-on twins have no row).
+  func testEveryCommandWithDefaultKeysHasAClashName() {
+    for mode in [ShortcutMappingMode.modern, .traditional] {
+      var settings = CommandSettings()
+      settings.shortcutMappingMode = mode
+      let env = CommandEnvironment(context: PreviewCommandContext.sample(), settingsPersistence: InMemorySettingsPersistence(settings))
+      let names = env.shortcutNames(env.paletteCommands())
+      let unnamed = env.shortcuts.standardMapping.entries
+        .filter { !$0.shortcuts.isEmpty && !DefaultShortcuts.systemWide.contains($0.id) && names[$0.id] == nil }.map(\.id.rawValue)
+      XCTAssertEqual(unnamed, [], "\(mode)")
+
+      let commandOne = Shortcut("1", .command)
+      env.shortcuts.setShortcuts([commandOne], for: .deleteWorkspace)
+      XCTAssertEqual(env.shortcuts.commands(sharing: commandOne, with: .deleteWorkspace).map { names[$0] }, ["Go to workspace 1"], "\(mode)")
+    }
   }
 
   /// "Search from any app" is ⌥⌘N, remappable, and can be turned off. It only works while another app is in front:

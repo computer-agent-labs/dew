@@ -15,13 +15,13 @@ struct ShortcutsRemappingView: View {
 
   /// Commands with a row, a persisted id and no fixed shortcut, in palette order, grouped by category; commands with a
   /// default shortcut first within each category.
-  private func sections(conflicting: Set<Shortcut>) -> [(CommandCategory, [PaletteCommand])] {
+  private func sections(_ commands: [PaletteCommand], conflicting: Set<Shortcut>) -> [(CommandCategory, [PaletteCommand])] {
     _ = store.revision
     // Dew's remappable commands and the person's own (`UserCommands`).
     let remappable = env.shortcuts.remappableIDs
     let terms = searchText.lowercased().split(separator: " ", omittingEmptySubsequences: true)
     var result: [(CommandCategory, [PaletteCommand])] = []
-    for command in env.paletteCommands() where remappable.contains(command.id) && !command.immutableShortcut {
+    for command in commands where remappable.contains(command.id) && !command.immutableShortcut {
       let haystack = (command.row.title.lowercased() + " " + (command.row.keywords ?? "") + " " + command.shortcutStrings.joined(separator: " "))
         .split(separator: " ", omittingEmptySubsequences: true)
       if let last = terms.last {
@@ -45,6 +45,9 @@ struct ShortcutsRemappingView: View {
   var body: some View {
     let conflicting = store.conflictingShortcuts
     let conflictingSet = Set(conflicting)
+    let paletteCommands = env.paletteCommands()
+    // Every command's name, to name the other side of a clash: its row may be searched or filtered away, or not exist.
+    let titles = conflicting.isEmpty ? [:] : env.shortcutNames(paletteCommands)
     VStack(alignment: .leading, spacing: 15) {
       // Nothing is pinned or painted here: the page scrolls on the sheet's glass like every other tab. A pinned header
       // needs a fill to hide the rows under it, and a fill showed as a flat white block over the glass.
@@ -57,13 +60,13 @@ struct ShortcutsRemappingView: View {
           }
 
           Section {
-            ForEach(sections(conflicting: conflictingSet), id: \.0) { category, commands in
+            ForEach(sections(paletteCommands, conflicting: conflictingSet), id: \.0) { category, commands in
               Section {
                 // One card per category, like every other group in Settings.
                 VStack(spacing: 0) {
                   ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
                     if index > 0 { SettingsHairline() }
-                    ShortcutRemapRow(env: env, command: command, conflicting: conflictingSet)
+                    ShortcutRemapRow(env: env, command: command, conflicting: conflictingSet, titles: titles)
                       .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
                       .uiAnchor("preferences.shortcuts.row.\(command.id.rawValue)")
                   }
@@ -117,7 +120,12 @@ struct ShortcutsRemappingView: View {
             .fontWeight(.medium)
             .layoutPriority(1)
           Spacer()
-          Button { filterConflicts.toggle() } label: {
+          // Turning it on clears the search, so every clashing row shows (a search had hidden the
+          // other side of a clash). Turning it off keeps the search.
+          Button {
+            filterConflicts.toggle()
+            if filterConflicts { searchText = "" }
+          } label: {
             Text(filterConflicts ? "Clear filter" : "Show conflicts").frame(width: 120)
           }
           .frame(maxWidth: .infinity, alignment: .center)
@@ -171,6 +179,18 @@ struct ShortcutsRemappingView: View {
   }
 }
 
+extension CommandEnvironment {
+  /// Every command's name for a clash on Preferences › Shortcuts: its row's title, or for a command with keys and no
+  /// row, `Commands.shortcutOnlyName`.
+  func shortcutNames(_ paletteCommands: [PaletteCommand]) -> [CommandID: String] {
+    var names = Dictionary(paletteCommands.map { ($0.id, $0.row.title) }, uniquingKeysWith: { first, _ in first })
+    for id in registry.ids where names[id] == nil {
+      if let name = Commands.shortcutOnlyName(id, rowTitles: names) { names[id] = name }
+    }
+    return names
+  }
+}
+
 /// One command: 40 pt rows, one keycap box per shortcut (plus an empty one while
 /// recording a duplicate), revert/remove buttons on hover and while it records, the "Recording shortcut…" popover.
 ///
@@ -188,6 +208,8 @@ struct ShortcutRemapRow: View {
   let env: CommandEnvironment
   let command: PaletteCommand
   let conflicting: Set<Shortcut>
+  /// Command titles by id, for naming what a clashing key is shared with (empty while nothing clashes).
+  let titles: [CommandID: String]
   @State private var hovered = false
 
   private var active: Bool { hovered || recording?.id == command.id }
@@ -203,6 +225,25 @@ struct ShortcutRemapRow: View {
 
   private func isRecording(_ shortcut: Shortcut?) -> Bool { recording?.id == command.id && recording?.shortcut == shortcut }
 
+  /// What this row's clashing keys are shared with: "Same keys as Close window", or per key when several clash
+  /// ("⇧⌘W same as Close window · J same as Done"). Nil without a clash.
+  private var clashLine: String? {
+    let clashes = store.shortcuts(for: command.id).filter(conflicting.contains).compactMap { shortcut -> (Shortcut, String)? in
+      let others = store.commands(sharing: shortcut, with: command.id)
+      guard !others.isEmpty else { return nil }
+      // A command without a name (none of Dew's defaults: `shortcutNames`) still says the keys are taken. Once each: a
+      // hidden twin goes by its visible twin's title.
+      var seen = Set<String>()
+      let names = others.map { titles[$0] ?? "another command" }.filter { seen.insert($0).inserted }
+      return (shortcut, ListFormatter.localizedString(byJoining: names))
+    }
+    switch clashes.count {
+    case 0: return nil
+    case 1: return "Same keys as \(clashes[0].1)"
+    default: return clashes.map { "\(store.glyphs(for: $0.0)) same as \($0.1)" }.joined(separator: " · ")
+    }
+  }
+
   var body: some View {
     let isDefault = store.isDefault(command.id)
     let conflicted = slots.contains { $0.map(conflicting.contains) ?? false }
@@ -213,11 +254,22 @@ struct ShortcutRemapRow: View {
         Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.alert)
       }
       let titleFont = SettingsMetrics.titleFont.weight(conflicted || !isDefault ? .medium : .regular)
-      // One line; cut off (a crowded row), the whole title shows in a tooltip on hover.
-      Text(command.row.title)
-        .font(titleFont)
-        .lineLimit(1)
-        .dewToolTipReveal(command.row.title, font: titleFont)
+      // One line; cut off (a crowded row), the whole title shows in a tooltip on hover. A clash names the other
+      // command(s) under it, which fits the row's height.
+      VStack(alignment: .leading, spacing: 1) {
+        Text(command.row.title)
+          .font(titleFont)
+          .lineLimit(1)
+          .dewToolTipReveal(command.row.title, font: titleFont)
+        if let clashLine {
+          Text(clashLine)
+            .font(SettingsMetrics.subtitleFont)
+            .foregroundColor(SettingsMetrics.secondaryText)
+            .lineLimit(1)
+            .dewToolTipReveal(clashLine, font: SettingsMetrics.subtitleFont)
+            .uiAnchor("preferences.shortcuts.clash.\(command.id.rawValue)")
+        }
+      }
       Spacer(minLength: 8)
       if active, !isDefault {
         Button("Revert to Default") { store.resetToDefault(command.id) }
