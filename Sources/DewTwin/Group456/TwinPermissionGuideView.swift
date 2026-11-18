@@ -182,7 +182,7 @@ final class TwinPermissionGuideView: NSView {
     // `.onAppear`: springs up into place as it docks.
     docked = true
     let reduce = TwinPermissionGuideContent.reduceMotion
-    let animation: Animation = reduce ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.72)
+    let animation: Animation = Motion.scaled(reduce ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.72))
     TwinPermissionGuideContent.animate(layer, "opacity", from: 0, to: 1, animation: animation)
     if !reduce {
       TwinPermissionGuideContent.animate(layer, "transform.translation.y", from: 22, to: 0, animation: animation)
@@ -676,8 +676,9 @@ final class TwinGuideActionButton: NSView {
   private let action: () -> Void
   private var hovering = false
   private var pressed = false
-  /// The curve the next fill change runs on: the press's after a press change, else the hover's.
-  private var fillMotion: Animation = .interactiveSpring()
+  /// The curve the next fill change runs on: the press's after a press change, else the hover's. At the app's length
+  /// (`Motion`), as today's `animationWrapper`s under the strip's default (enabled) policy play them.
+  private var fillMotion: Animation = Motion.scaled(.interactiveSpring())
   private var tracking: NSTrackingArea?
   private var quiet: Bool { role == nil }
   /// The keys that press it, shown after the title (`ModalActionButtonView`'s hints): on a main or cancel button always,
@@ -758,7 +759,7 @@ final class TwinGuideActionButton: NSView {
       TwinLayerMotion.replace(layer, "backgroundColor", to: c.fill.cgColor(in: appearance), animation: quiet ? nil : fillMotion,
                               gated: false)
     }
-    fillMotion = .interactiveSpring()
+    fillMotion = Motion.scaled(.interactiveSpring())
     label.textColor = c.ink
     let s = label.intrinsicContentSize
     let capsWidth = caps.update(shownKeys, hovering: hovering, ink: c.ink, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
@@ -786,7 +787,7 @@ final class TwinGuideActionButton: NSView {
     var t = CATransform3DMakeTranslation(c.x, c.y, 0)
     t = CATransform3DScale(t, scale, scale, 1)
     t = CATransform3DTranslate(t, -c.x, -c.y, 0)
-    let press: Animation = on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)
+    let press: Animation = Motion.scaled(on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3))
     TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: t), animation: quiet ? nil : press, gated: false)
     fillMotion = press
     needsLayout = true
@@ -918,30 +919,33 @@ final class TwinNudgingArrow: NSView {
     if window == nil { body.removeAnimation(forKey: "twin.nudge") } else { startNudging() }
   }
 
-  /// `.task`'s loop as one Core Animation loop, 1.62 s a turn (1.4 s waiting, the rise, then the spring back running
-  /// into the next wait), first after 1.4 s.
+  /// `.task`'s loop as one Core Animation loop, 1.62 s a turn as designed (1.4 s waiting, the rise, then the spring back
+  /// running into the next wait), first after 1.4 s. The 1.4 s rest is the loop's (as designed, as today's); the rise
+  /// and the spring back play at the app's length (`Motion`), as today's `Motion.scaled` / `Motion.duration(0.22)`.
   private func startNudging() {
     guard !reduceMotion, body.animation(forKey: "twin.nudge") == nil else { return }
     let reach: CGFloat = pointsDown ? 3 : -3
-    let rise = Animation.easeOut(duration: 0.22).caAnimation(keyPath: "transform.translation.y")
+    let rise = Motion.scaled(Animation.easeOut(duration: 0.22)).caAnimation(keyPath: "transform.translation.y")
     if let rise = rise as? CABasicAnimation {
       rise.fromValue = 0
       rise.toValue = reach
       rise.beginTime = 0
       rise.fillMode = .forwards
     }
-    let back = Animation.spring(response: 0.32, dampingFraction: 0.5).caAnimation(keyPath: "transform.translation.y")
+    let back = Motion.scaled(Animation.spring(response: 0.32, dampingFraction: 0.5)).caAnimation(keyPath: "transform.translation.y")
     if let back = back as? CABasicAnimation {
       back.fromValue = reach
       back.toValue = 0
-      back.beginTime = 0.22
-      back.duration = min(back.duration, 1.4)
+      back.beginTime = Motion.duration(0.22)
+      // motion: cut at the turn's end; `duration` is in its own time, which `speed` (Motion.scaled above) plays faster
+      back.duration = min(back.duration, 1.4 * Double(back.speed))
       back.fillMode = .backwards
     }
     let turn = CAAnimationGroup()
     turn.animations = [rise, back]
-    turn.duration = 1.62
+    turn.duration = 1.4 + Motion.duration(0.22)  // motion: a loop: the 1.4 s rest as designed, the rise at the app's length
     turn.repeatCount = .infinity
+    // motion: as designed — the loop's 1.4 s rest before the first nudge (today's loop sleeps first)
     turn.beginTime = body.convertTime(CACurrentMediaTime(), from: nil) + 1.4
     turn.isRemovedOnCompletion = false
     body.add(turn, forKey: "twin.nudge")
@@ -1028,11 +1032,11 @@ final class TwinSuccessBadge: NSView {
     // `.onAppear`.
     popped = true
     layoutSubtreeIfNeeded()
-    let show: Animation = reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.55)
+    let show: Animation = Motion.scaled(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.55))
     TwinPermissionGuideContent.animate(check, "opacity", from: 0, to: 1, animation: show)
     if !reduceMotion {
       TwinPermissionGuideContent.animate(check, "transform.scale", from: 0.3, to: 1, animation: show)
-      let burst = Animation.easeOut(duration: 0.65).delay(0.06)
+      let burst = Motion.scaled(Animation.easeOut(duration: 0.65).delay(0.06))
       for (i, dot) in dots.enumerated() {
         TwinPermissionGuideContent.animate(dot, "position", from: NSValue(point: dotPosition(i, reach: size * 0.3)),
                                            to: NSValue(point: dotPosition(i, reach: size * 1.05)), animation: burst)
@@ -1218,7 +1222,8 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     if window != nil { inviteLater(inviteGeneration) }
   }
 
-  /// `.task(id: state == .draggable)`: every 2.6 s, lifted for 0.65 s.
+  /// `.task(id: state == .draggable)`: every 2.6 s, lifted for 0.65 s (as designed, as today's sleeps: rests, not moves;
+  /// the lift itself plays at the app's length, `updateLift`).
   private func inviteLater(_ generation: Int) {
     guard state == .draggable, !reduceMotion else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { [weak self] in
@@ -1239,7 +1244,7 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     dragging = on
     // `.animation(.easeOut(duration: 0.15), value: dragging)`; when `lifted` changes with it (a drag from under the
     // pointer), the inner `.animation(_, value: lifted)` takes the whole change, the fade too.
-    let fade: Animation = lifted != shownLifted ? .spring(response: 0.3, dampingFraction: 0.7) : .easeOut(duration: 0.15)
+    let fade: Animation = Motion.scaled(lifted != shownLifted ? .spring(response: 0.3, dampingFraction: 0.7) : .easeOut(duration: 0.15))
     TwinLayerMotion.set(layer, "opacity", to: on ? 0.45 : 1, animation: fade, gated: false)
     updateLift()
   }
@@ -1249,7 +1254,7 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     let on = lifted
     guard on != shownLifted, let layer else { return }
     shownLifted = on
-    let spring = Animation.spring(response: 0.3, dampingFraction: 0.7)
+    let spring = Motion.scaled(Animation.spring(response: 0.3, dampingFraction: 0.7))
     let appearance = effectiveAppearance
     TwinLayerMotion.replace(edge, "strokeColor", to: NSColor.labelColor.opacity(on ? 0.16 : 0.09).cgColor(in: appearance), animation: spring,
                             gated: false)

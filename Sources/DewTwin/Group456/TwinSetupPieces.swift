@@ -550,7 +550,7 @@ final class TwinSetupStepHeader: TwinSetupBox {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
         fade.toValue = 1
-        fade.duration = animation.duration
+        fade.duration = animation.duration  // motion: gated — `animation` came through the policy, so it's at the app's length
         dot.add(fade, forKey: "twin.transition.opacity")
       }
     }

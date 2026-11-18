@@ -1017,7 +1017,7 @@ enum TwinImportMotion {
     guard let motion, AnimationPolicy.app.enabled, let layer = view.layer else { return }
     let fade = CATransition()
     fade.type = .fade
-    fade.duration = motion.duration
+    fade.duration = motion.duration  // motion: gated — `motion` came through the policy (`withAppAnimation`), so it's at the app's length
     if case let .bezier(_, x1, y1, x2, y2) = motion.curve {
       fade.timingFunction = CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
     }
