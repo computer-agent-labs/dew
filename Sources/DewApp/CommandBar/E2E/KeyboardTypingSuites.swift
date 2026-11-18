@@ -618,6 +618,7 @@ extension CommandTrackSuites {
         root.speed = 1
         root.timeOffset = 0
         root.beginTime = 0
+        // motion: resumes the window's held clock where the clip left it; not an animation's length
         root.beginTime = root.convertTime(CACurrentMediaTime(), from: nil) - reached
         await ctx.sleep(0.8)
         ctx.capture(w, "typing-\(look)-\(name)-2-typing")
