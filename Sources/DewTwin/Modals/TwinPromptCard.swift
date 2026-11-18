@@ -674,9 +674,8 @@ enum TwinPrompts {
       return TwinPromptCard(app: app, title: PromptCopy.host(request.origin), icon: PromptCopy.mediaCaptureIcon(for: request.kinds),
                             text: "This website would like to:", buttons: buttons, content: rows, contentSpacing: 12,
                             identifier: "modal.mediaCapture")
-    case .whatsNew(let releases, let since):
-      return TwinWhatsNew.view(app: app, releases: releases, since: since, reports: (NSApp.delegate as? AppDelegate)?.services?.backend?.reports,
-                               dismiss: dismiss)
+    case .whatsNew(let card):
+      return TwinWhatsNew.view(app: app, card: card, reports: (NSApp.delegate as? AppDelegate)?.services?.backend?.reports, dismiss: dismiss)
     default:
       if let view = Group3Prompts.view(for: modal, presenter: presenter, app: app) { return view }
       TwinStub.notBuilt("page question \(String(describing: modal).prefix(40))")

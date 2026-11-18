@@ -1,46 +1,51 @@
 import AppKit
 import DewCore
 
-/// "What's new in 0.0.4" (Updates/WhatsNewModalView.swift's `WhatsNewModalView`, on the twin's modal card): one line per
-/// change, grouped by version when several updates are shown at once; it opens with what the person reported that these
-/// releases fixed ("Fixed what you reported", "Added what you suggested": `DewFixedReports`), from their reports (looked at
-/// again as it shows). Notes are inline markdown (`code`, **bold**, *italic*); a list taller than 320 pt scrolls, and fades
-/// at the bottom (28 pt) until it's scrolled to the end. Got it (Return) and Esc close it.
-/// The build What's new compares fixed reports with (WhatsNewModalView.swift's `WhatsNewModalView.currentBuild`; E2E sets
-/// it): the twin's `TwinWhatsNew.currentBuild`.
+/// The update card (Updates/WhatsNewModalView.swift's `WhatsNewModalView`, in AppKit): "Dew 0.0.96 is here!", the version
+/// it came from, and what changed, on a solid card, white in a light theme and dark in a dark one, with Dew's logo tile.
+/// Got it (⏎) closes it; Earlier updates shows the releases before it in the same card, with Done (⏎) and Back (esc).
+/// What it holds is `WhatsNewCard` (`WhatsNewHistory.card(afterUpdateFrom:…)`, `menuCard`). It opens with what the person
+/// reported that the update fixed ("Fixed what you reported", "Added what you suggested": `DewFixedReports`), from their
+/// reports (looked at again as it shows). Notes are inline markdown (`code`, **bold**, *italic*). The notes area hugs the
+/// latest list (at most `notesHeight`), Earlier updates scrolls in that same height, and both fade at the top (16 pt) and
+/// bottom (32 pt) while there is more to scroll (0.15 s ease out).
+/// The update card's switches and sizes the UI scenarios use (WhatsNewModalView.swift's `WhatsNewModalView.opensOnEarlier`,
+/// `notesHeight`): the twin's `TwinWhatsNew`'s.
 @MainActor
 enum WhatsNewModalView {
-  static var currentBuild: () -> Int? {
-    get { TwinWhatsNew.currentBuild }
-    set { TwinWhatsNew.currentBuild = newValue }
+  static var opensOnEarlier: Bool {
+    get { TwinWhatsNew.opensOnEarlier }
+    set { TwinWhatsNew.opensOnEarlier = newValue }
   }
+  static var notesHeight: CGFloat { TwinWhatsNew.notesHeight }
 }
 
 @MainActor
 enum TwinWhatsNew {
-  /// This app's build (E2E gives a development build, which has none, a published one's).
-  static var currentBuild: () -> Int? = { AppVersion.build() }
+  /// On Earlier updates as it opens (the `whatsnewearlier` UI scenario).
+  static var opensOnEarlier = false
 
-  static func view(app: AppState, releases: [WhatsNewHistory.Release], since: Int?, reports: ReportsStore?, dismiss: @escaping () -> Void) -> NSView {
-    let title = releases.first.map { "What's new in \($0.version)" }
-      ?? "What's new in \(AppVersion.display().split(separator: " ").first.map(String.init) ?? "Dew")"
-    let list = List(app: app, releases: releases, since: since, reports: reports, dismiss: dismiss)
-    let card = TwinPromptCard(app: app, title: title, icon: "sparkles", text: nil,
-                              buttons: [TwinPromptCard.Button(title: "Got it", role: .mainAction, action: dismiss)], content: list,
-                              identifier: "modal.whatsNew")
-    list.card = card
+  static let width: CGFloat = 500
+  static let inset: CGFloat = 36
+  static let notesHeight: CGFloat = 272
+  static let cornerRadius: CGFloat = 18
+  static let iconSize: CGFloat = 44
+
+  static func view(app: AppState, card: WhatsNewCard, reports: ReportsStore?, dismiss: @escaping () -> Void) -> NSView {
+    let view = Card(app: app, card: card, reports: reports, dismiss: dismiss)
     Task { await reports?.refresh() }
-    return card
+    return view
   }
 
   /// A note as inline markdown: whitespace kept, no blocks, links shown as their text (not clickable), `code` in the
-  /// monospaced font on a faint highlight (primary at 9 %). A note that doesn't parse shows as written.
-  static func rendered(_ note: String, font: NSFont, appearance: NSAppearance) -> NSAttributedString {
-    // Lines broken as SwiftUI's Text breaks them. TwinWrapLabel's own strategy doesn't reach an attributed string with no
-    // paragraph style (measured on macOS 27: it breaks greedily), so the notes carry one.
+  /// monospaced font a step smaller than the notes (12 pt, so it doesn't stretch the line) on a faint highlight (white
+  /// 12 % on the dark card, black 7 % on the white one). A note that doesn't parse shows as written.
+  static func rendered(_ note: String, font: NSFont, ink: NSColor, dark: Bool) -> NSAttributedString {
+    // Lines broken as SwiftUI's Text breaks them, 2 pt apart (`.lineSpacing(2)`).
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineBreakStrategy = .standard
-    let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
+    paragraph.lineSpacing = 2
+    let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink, .paragraphStyle: paragraph]
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
     guard let parsed = try? AttributedString(markdown: note, options: options) else { return NSAttributedString(string: note, attributes: base) }
     let out = NSMutableAttributedString()
@@ -52,8 +57,8 @@ enum TwinWhatsNew {
       if intent.contains(.stronglyEmphasized) { traits.insert(.boldFontMask) }
       if intent.contains(.emphasized) { traits.insert(.italicFontMask) }
       if intent.contains(.code) {
-        attributes[.font] = NSFont.monospacedSystemFont(ofSize: font.pointSize, weight: traits.contains(.boldFontMask) ? .bold : .regular)
-        attributes[.backgroundColor] = NSColor.labelColor.opacity(0.09).cgColor(in: appearance).nsColor
+        attributes[.font] = NSFont.monospacedSystemFont(ofSize: 12, weight: traits.contains(.boldFontMask) ? .bold : .regular)
+        attributes[.backgroundColor] = dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.07)
       } else if !traits.isEmpty {
         attributes[.font] = NSFontManager.shared.convert(font, toHaveTrait: traits)
       }
@@ -63,41 +68,95 @@ enum TwinWhatsNew {
     return out
   }
 
-  /// The card's content: the sections and the releases, 14 pt apart, scrolling past 320 pt with the bottom fade.
-  final class List: NSView {
-    weak var card: NSView?
+  /// The card's colours, light (a white card) and dark (`UpdateCardInks`). Contrast on each card: secondary text and
+  /// hints ≥ 4.5:1, the bullets ≥ 3:1.
+  struct Inks {
+    let card: RGBA
+    let edge: NSColor
+    let ink: NSColor
+    let secondary: NSColor
+    let bullet: NSColor
+    let secondaryFill: NSColor
+    let secondaryLabel: NSColor
+    let secondaryHint: NSColor
+
+    static func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: 1) }
+
+    static let light = Inks(card: RGBA(r: 1, g: 1, b: 1), edge: NSColor.black.withAlphaComponent(0.08),
+                            ink: rgb(0.11, 0.11, 0.12), secondary: rgb(0.43, 0.43, 0.45), bullet: rgb(0.56, 0.56, 0.58),
+                            secondaryFill: rgb(0.94, 0.94, 0.95), secondaryLabel: rgb(0.23, 0.23, 0.24),
+                            secondaryHint: rgb(0.39, 0.39, 0.40))
+    static let dark = Inks(card: RGBA(r: 0.15, g: 0.15, b: 0.16), edge: NSColor.white.withAlphaComponent(0.10),
+                           ink: rgb(0.95, 0.95, 0.96), secondary: rgb(0.63, 0.63, 0.65), bullet: rgb(0.56, 0.56, 0.58),
+                           secondaryFill: rgb(0.23, 0.23, 0.24), secondaryLabel: rgb(0.90, 0.90, 0.92),
+                           secondaryHint: rgb(0.68, 0.68, 0.70))
+  }
+
+  /// The look the card reads from the palette (layout reads this copy): the theme's darkness and accent.
+  struct Look: Equatable {
+    var dark = false
+    var accent = NSColor.systemBlue
+  }
+
+  static func color(_ c: RGBA) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a) }
+
+  // MARK: - The card
+
+  final class Card: NSView {
     private let app: AppState
-    private let releases: [WhatsNewHistory.Release]
-    private let since: Int?
+    private let card: WhatsNewCard
     private let reports: ReportsStore?
     private let dismiss: () -> Void
-    private let scroll = NSScrollView()
-    private let stack = TwinCappedScroll.Stack()
-    private let fade = TwinStillGradientLayer()
-    private var moreBelow = false
-    private var observation: TwinObservation?
+    private var look: Look
+    private var lookObservation: TwinObservation?
+    private var reportsObservation: TwinObservation?
     private var monitor: Any?
-    static let cap: CGFloat = 320
+    private(set) var showingEarlier = TwinWhatsNew.opensOnEarlier
 
-    init(app: AppState, releases: [WhatsNewHistory.Release], since: Int?, reports: ReportsStore?, dismiss: @escaping () -> Void) {
+    private let background = TwinStillShapeLayer()
+    private let edge = TwinStillShapeLayer()
+    private let logo = TwinStillLayer()
+    private let logoEdge = TwinStillShapeLayer()
+    private let title = TwinWrapLabel(wrappingLabelWithString: "")
+    private let subtitle = TwinLabel(labelWithString: "")
+    private let latest = Notes()
+    private let earlier = Notes()
+    private var buttons: [UpdateButton] = []
+
+    init(app: AppState, card: WhatsNewCard, reports: ReportsStore?, dismiss: @escaping () -> Void) {
       self.app = app
-      self.releases = releases
-      self.since = since
+      self.card = card
       self.reports = reports
       self.dismiss = dismiss
-      super.init(frame: CGRect(x: 0, y: 0, width: TwinPromptCard.width - 40, height: 1))
+      look = Look(dark: app.palette.resolvedColorScheme == .dark, accent: app.palette.accent)
+      super.init(frame: CGRect(x: 0, y: 0, width: TwinWhatsNew.width, height: 1))
       wantsLayer = true
-      stack.spacing = 14
-      scroll.drawsBackground = false
-      scroll.hasVerticalScroller = true
-      scroll.autohidesScrollers = true
-      scroll.scrollerStyle = .overlay
-      scroll.documentView = stack
-      scroll.wantsLayer = true
-      scroll.contentView.postsBoundsChangedNotifications = true
-      addSubview(scroll)
-      NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
-      observation = TwinObservation(read: { [weak self] in _ = self?.reports?.reports }, changed: { [weak self] _ in self?.rebuild() })
+      layer?.masksToBounds = false
+      for l in [background, edge, logoEdge] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull()] }
+      layer?.addSublayer(background)
+      layer?.addSublayer(edge)
+      logo.contentsGravity = .resizeAspect
+      logo.minificationFilter = .trilinear
+      layer?.addSublayer(logo)
+      layer?.addSublayer(logoEdge)
+      title.font = .systemFont(ofSize: 22, weight: .bold)
+      title.isSelectable = false
+      addSubview(title)
+      E2EViewFramesTwin.tag(title, "whatsNew.title")
+      subtitle.font = .systemFont(ofSize: 13)
+      addSubview(subtitle)
+      addSubview(latest)
+      addSubview(earlier)
+      setAccessibilityElement(false)
+      setAccessibilityIdentifier("modal.whatsNew")
+      lookObservation = TwinObservation(value: { [weak app] in
+        app.map { Look(dark: $0.palette.resolvedColorScheme == .dark, accent: $0.palette.accent) } ?? Look()
+      }, changed: { [weak self] new in
+        guard let self else { return }
+        self.look = new
+        self.rebuild()
+      })
+      reportsObservation = TwinObservation(read: { [weak self] in _ = self?.reports?.reports }, changed: { [weak self] _ in self?.rebuild() })
       rebuild()
     }
 
@@ -106,11 +165,192 @@ enum TwinWhatsNew {
 
     override var isFlipped: Bool { true }
 
-    private var width: CGFloat { TwinPromptCard.width - 40 }
+    private var inks: Inks { look.dark ? .dark : .light }
+    private var cardAppearance: NSAppearance? { NSAppearance(named: look.dark ? .darkAqua : .aqua) }
+
+    /// The theme's accent as sRGB over the card, for the contrast maths only: the button and the ✓ draw the accent
+    /// itself, never recoloured (2026-10-30); only the inks on and beside it change.
+    private var accentRGBA: RGBA {
+      guard let appearance = cardAppearance else { return RGBA(r: 0.96, g: 0.38, b: 0.36) }
+      return look.accent.srgbRGBA(for: appearance).composited(over: inks.card)
+    }
+
+    /// The main button's label: white where it reaches 4.5:1 on the accent, else the more readable of near-black and
+    /// white; its ⏎ hint in that ink at 80 % where that still reaches 3:1, else at full.
+    private var mainInks: (label: NSColor, hint: NSColor) {
+      let fill = accentRGBA
+      let white = RGBA(r: 1, g: 1, b: 1)
+      let label = white.contrastRatio(with: fill) >= Contrast.text ? white : fill.readableInk()
+      let hintOpacity: CGFloat = label.minimumContrast(over: [fill], opacity: 0.8) >= Contrast.icon ? 0.8 : 1
+      return (TwinWhatsNew.color(label), TwinWhatsNew.color(label).withAlphaComponent(hintOpacity))
+    }
+
+    /// The ✓: the accent where it reaches 3:1 on the card, else the card's ink.
+    private var checkInk: NSColor { accentRGBA.contrastRatio(with: inks.card) >= Contrast.icon ? look.accent : inks.ink }
+
+    private var titleText: String {
+      if showingEarlier { return "Earlier updates" }
+      let version = card.version.isEmpty ? (card.releases.first?.version ?? "") : card.version
+      return version.isEmpty ? "Dew is up to date!" : "Dew \(version) is here!"
+    }
+
+    private var subtitleText: String? {
+      showingEarlier ? "Before Dew \(card.earlierBoundary)" : card.fromVersion.map { "Updated from \($0)" }
+    }
+
+    /// The lists, labels and buttons again (the look, the reports or the view changed).
+    private func rebuild() {
+      appearance = cardAppearance
+      let inks = self.inks
+      title.stringValue = titleText
+      title.textColor = inks.ink
+      subtitle.stringValue = subtitleText ?? ""
+      subtitle.textColor = inks.secondary
+      subtitle.isHidden = subtitleText == nil
+      // The latest list: fixed reports, then the releases (with the "Also" label when both show).
+      let fixed = DewFixedReports.shown(reports?.reports ?? [], after: card.fixesAfter, currentBuild: card.fixesThrough)
+      var groups: [NSView] = []
+      if !fixed.problems.isEmpty {
+        groups.append(Lines(heading: "Fixed what you reported", headingFont: .systemFont(ofSize: 13, weight: .semibold), headingInk: inks.ink,
+                            notes: fixed.problems.map(\.fixedLine), marker: .check(checkInk), inks: inks, dark: look.dark, markdown: false,
+                            id: "whatsNew.fixed"))
+      }
+      if !fixed.ideas.isEmpty {
+        groups.append(Lines(heading: "Added what you suggested", headingFont: .systemFont(ofSize: 13, weight: .semibold), headingInk: inks.ink,
+                            notes: fixed.ideas.map(\.fixedLine), marker: .check(checkInk), inks: inks, dark: look.dark, markdown: false,
+                            id: "whatsNew.added"))
+      }
+      var releaseRows: [NSView] = []
+      if !card.releases.isEmpty {
+        if !fixed.isEmpty { releaseRows.append(Label(card.alsoLabel, font: .systemFont(ofSize: 13, weight: .semibold), ink: inks.secondary, bottom: 6)) }
+        releaseRows += releaseGroups(card.releases, headings: card.releasesNeedHeadings)
+      }
+      // Sections end 16 pt down (`fixedSection`'s bottom padding); the releases' groups are 16 pt apart.
+      latest.set(sections: groups, then: releaseRows)
+      earlier.set(sections: [], then: releaseGroups(card.earlier, headings: true))
+      latest.isHidden = showingEarlier
+      earlier.isHidden = !showingEarlier
+      makeButtons()
+      needsLayout = true
+      superview?.needsLayout = true
+    }
+
+    private func releaseGroups(_ releases: [WhatsNewHistory.Release], headings: Bool) -> [NSView] {
+      releases.enumerated().map { index, release in
+        Lines(heading: headings ? "Dew \(release.version)" : nil, headingFont: .systemFont(ofSize: 13.5, weight: .semibold), headingInk: inks.ink,
+              notes: release.notes, marker: .bullet(inks.bullet), inks: inks, dark: look.dark, markdown: true, id: nil,
+              top: index == 0 ? 0 : 16)
+      }
+    }
+
+    private func makeButtons() {
+      buttons.forEach { $0.removeFromSuperview() }
+      let main = mainInks, inks = self.inks
+      if showingEarlier {
+        buttons = [UpdateButton(title: "Done", hint: "return", fill: look.accent, ink: main.label, hintInk: main.hint, action: dismiss),
+                   UpdateButton(title: "Back", hint: "esc", fill: inks.secondaryFill, ink: inks.secondaryLabel, hintInk: inks.secondaryHint,
+                                action: { [weak self] in self?.show(earlier: false) })]
+      } else {
+        buttons = [UpdateButton(title: "Got it", hint: "return", fill: look.accent, ink: main.label, hintInk: main.hint, action: dismiss)]
+        if !card.earlier.isEmpty {
+          buttons.append(UpdateButton(title: "Earlier updates", hint: nil, fill: inks.secondaryFill, ink: inks.secondaryLabel,
+                                      hintInk: inks.secondaryHint, action: { [weak self] in self?.show(earlier: true) }))
+        }
+      }
+      buttons.forEach { addSubview($0) }
+    }
+
+    private func show(earlier: Bool) {
+      showingEarlier = earlier
+      // Each list starts at its top (the SwiftUI view's `.id`).
+      (earlier ? self.earlier : latest).scrollToTop()
+      rebuild()
+    }
+
+    // MARK: Sizes
+
+    private var contentWidth: CGFloat { TwinWhatsNew.width - 2 * TwinWhatsNew.inset }
+
+    private func headerHeight(width: CGFloat) -> CGFloat {
+      title.preferredMaxLayoutWidth = width
+      var h = TwinWhatsNew.iconSize + 14 + ceil(title.intrinsicContentSize.height)
+      if !subtitle.isHidden { h += 4 + ceil(subtitle.intrinsicContentSize.height) }
+      return h
+    }
+
+    /// The notes area: the latest list's height, at most `notesHeight`, in both views.
+    private func areaHeight(width: CGFloat) -> CGFloat {
+      let latestHeight = latest.contentHeight(width: width)
+      return latestHeight > 0 ? min(TwinWhatsNew.notesHeight, latestHeight) : TwinWhatsNew.notesHeight
+    }
 
     override var fittingSize: NSSize {
-      NSSize(width: width, height: min(Self.cap, max(1, stack.height(for: width))))
+      let w = contentWidth
+      let h = TwinWhatsNew.inset + headerHeight(width: w) + 18 + areaHeight(width: w) + 24 + 40 + TwinWhatsNew.inset
+      return NSSize(width: TwinWhatsNew.width, height: ceil(h))
     }
+
+    override func layout() {
+      super.layout()
+      let inks = self.inks
+      let w = contentWidth
+      let x = TwinWhatsNew.inset
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      // The card: its fill, its shadow (the shape's alone), its 1 pt edge inside.
+      let shape = TwinShapes.continuous(bounds, radius: TwinWhatsNew.cornerRadius)
+      background.frame = bounds
+      background.path = shape
+      background.fillColor = TwinWhatsNew.color(inks.card).cgColor
+      background.shadowPath = shape
+      background.shadowColor = NSColor.black.cgColor
+      background.shadowOpacity = 0.35
+      background.shadowRadius = 30
+      background.shadowOffset = CGSize(width: 0, height: -16)   // 16 pt down (the card's layer isn't flipped)
+      edge.frame = bounds
+      edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: TwinWhatsNew.cornerRadius - 0.5)
+      edge.fillColor = nil
+      edge.lineWidth = 1
+      edge.strokeColor = inks.edge.cgColor
+      // The logo tile: the icon picked in Settings › App icon, in the card's look, with the sign-in card's 7 % hairline.
+      var y = TwinWhatsNew.inset
+      let size = TwinWhatsNew.iconSize
+      logo.frame = CGRect(x: x, y: y, width: size, height: size)
+      let choice = AppIconController.shared.choice.rawValue
+      if let image = DewImage.nsImage(named: choice == "dew" ? "logo_icon" : "logo_icon_\(choice)") {
+        var cg: CGImage?
+        cardAppearance?.performAsCurrentDrawingAppearance { cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) }
+        logo.contents = cg
+      }
+      logoEdge.frame = logo.frame
+      logoEdge.path = TwinShapes.continuous(CGRect(x: 0.25, y: 0.25, width: size - 0.5, height: size - 0.5), radius: size * 0.225)
+      logoEdge.fillColor = nil
+      logoEdge.lineWidth = 0.5
+      logoEdge.strokeColor = (look.dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.07)).cgColor
+      CATransaction.commit()
+      y += size + 14
+      title.preferredMaxLayoutWidth = w
+      let th = ceil(title.intrinsicContentSize.height)
+      title.frame = CGRect(x: x - 2, y: y, width: w + 4, height: th)
+      y += th
+      if !subtitle.isHidden {
+        let s = subtitle.intrinsicContentSize
+        subtitle.frame = CGRect(x: x - 2, y: y + 4, width: min(w + 4, ceil(s.width) + 4), height: ceil(s.height))
+        y += 4 + ceil(s.height)
+      }
+      y += 18
+      let area = areaHeight(width: w)
+      for notes in [latest, earlier] { notes.frame = CGRect(x: x, y: y, width: w, height: area) }
+      y += area + 24
+      var bx = x
+      for button in buttons {
+        let bw = button.width
+        button.frame = CGRect(x: bx, y: y, width: bw, height: 40)
+        bx += bw + 8
+      }
+    }
+
+    // MARK: Keys
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
@@ -121,27 +361,71 @@ enum TwinWhatsNew {
         reports?.quietFixes = nil
         return
       }
-      // Close (Esc), as Got it.
+      // ⏎ is the main button; esc goes Back from Earlier updates, else closes (`keyButtons`).
       monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-        guard let self, event.window === self.window, event.matches(keyCapTokens: ["esc"]) else { return event }
-        self.dismiss()
-        return nil
+        guard let self, event.window === self.window, !self.isHiddenOrHasHiddenAncestor else { return event }
+        if event.matches(keyCapTokens: ["return"]) {
+          self.dismiss()
+          return nil
+        }
+        if event.matches(keyCapTokens: ["esc"]) {
+          if self.showingEarlier { self.show(earlier: false) } else { self.dismiss() }
+          return nil
+        }
+        return event
       }
     }
 
-    private func rebuild() {
-      let fixed = DewFixedReports.shown(reports?.reports ?? [], after: since ?? (releases.map(\.build).min().map { $0 - 1 }),
-                                        currentBuild: TwinWhatsNew.currentBuild())
-      var rows: [NSView] = []
-      if !fixed.problems.isEmpty { rows.append(Section(app: app, title: "Fixed what you reported", lines: fixed.problems.map(\.fixedLine), id: "whatsNew.fixed")) }
-      if !fixed.ideas.isEmpty { rows.append(Section(app: app, title: "Added what you suggested", lines: fixed.ideas.map(\.fixedLine), id: "whatsNew.added")) }
-      for release in releases {
-        rows.append(Release(release: release, showsVersion: releases.count > 1 || !fixed.isEmpty))
-      }
-      stack.rows = rows
+    override func viewDidChangeBackingProperties() {
+      super.viewDidChangeBackingProperties()
+      rebuild()
+    }
+  }
+
+  // MARK: - The notes area
+
+  /// A list that scrolls when longer than its frame (the scroller clear of it, 12 pt), fading at the top (16 pt) and
+  /// bottom (32 pt) only while more is above or below.
+  final class Notes: NSView {
+    private let scroll = NSScrollView()
+    private let stack = TwinCappedScroll.Stack()
+    private let fade = TwinStillGradientLayer()
+    private var moreAbove = false
+    private var moreBelow = false
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      stack.spacing = 0
+      scroll.drawsBackground = false
+      scroll.hasVerticalScroller = true
+      scroll.autohidesScrollers = true
+      scroll.scrollerStyle = .overlay
+      scroll.documentView = stack
+      scroll.wantsLayer = true
+      scroll.contentView.postsBoundsChangedNotifications = true
+      addSubview(scroll)
+      NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    /// The rows' width: clear of the scroll bar.
+    private func rowsWidth(_ width: CGFloat) -> CGFloat { max(1, width - 12) }
+
+    func set(sections: [NSView], then rows: [NSView]) {
+      stack.rows = sections + rows
       needsLayout = true
-      card?.needsLayout = true
-      card?.superview?.needsLayout = true
+    }
+
+    func contentHeight(width: CGFloat) -> CGFloat { stack.height(for: rowsWidth(width)) }
+
+    func scrollToTop() {
+      scroll.contentView.scroll(to: .zero)
+      scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     @objc private func scrolled() { updateFade(animated: true) }
@@ -149,189 +433,286 @@ enum TwinWhatsNew {
     override func layout() {
       super.layout()
       scroll.frame = bounds
-      let h = stack.height(for: bounds.width)
-      stack.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(h, bounds.height))
+      let h = contentHeight(width: bounds.width)
+      stack.frame = CGRect(x: 0, y: 0, width: rowsWidth(bounds.width), height: max(h, bounds.height))
       updateFade(animated: false)
     }
 
-    /// More of the list below what shows: the bottom 28 pt fade out (0.15 s ease out).
     private func updateFade(animated: Bool) {
       let clip = scroll.contentView.bounds
-      let below = clip.maxY < stack.height(for: bounds.width) - 1
-      let changed = below != moreBelow
+      let total = contentHeight(width: bounds.width)
+      let below = clip.maxY < total - 1
+      let above = clip.minY > 1
+      let changed = below != moreBelow || above != moreAbove
       moreBelow = below
+      moreAbove = above
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       fade.frame = bounds
       fade.startPoint = CGPoint(x: 0.5, y: 0)
       fade.endPoint = CGPoint(x: 0.5, y: 1)
-      let edge = Double(28 / max(1, bounds.height))
-      fade.locations = [0, NSNumber(value: 1 - edge), 1]
+      let h = max(1, bounds.height)
+      fade.locations = [0, NSNumber(value: Double(min(0.5, 16 / h))), NSNumber(value: Double(max(0.5, 1 - 32 / h))), 1]
       scroll.layer?.mask = fade
       CATransaction.commit()
-      let colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.black.withAlphaComponent(below ? 0 : 1).cgColor]
+      let black = NSColor.black
+      // The layer isn't flipped: its start (y 0) is the bottom.
+      let colors = [black.withAlphaComponent(below ? 0 : 1).cgColor, black.cgColor, black.cgColor, black.withAlphaComponent(above ? 0 : 1).cgColor]
       TwinLayerMotion.replace(fade, "colors", to: colors, animation: animated && changed ? AnimationPolicy.app(.easeOut(duration: 0.15)) : nil)
     }
+  }
 
-    /// "Fixed what you reported": its title (body semibold), then a line per report with a check in the accent (caption).
-    final class Section: NSView, TwinDialogContent {
-      private let title: NSTextField
-      private var lines: [NSTextField] = []
-      private var checks: [CALayer] = []
-      private let app: AppState
-      /// The accent as last read (layout reads this copy).
-      private var accent: NSColor
-      private var accentObservation: TwinObservation?
-      init(app: AppState, title: String, lines: [String], id: String) {
-        self.app = app
-        self.title = TwinLabel(labelWithString: title)
-        accent = app.palette.accent
-        super.init(frame: .zero)
-        accentObservation = TwinObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
-          guard let self else { return }
-          self.accent = self.app.palette.accent
-          self.needsLayout = true
-        })
-        wantsLayer = true
-        self.title.font = .systemFont(ofSize: 13, weight: .semibold)
-        addSubview(self.title)
-        for line in lines {
-          let label = TwinWrapLabel(wrappingLabelWithString: line)
-          label.font = .systemFont(ofSize: 13)
-          label.isSelectable = false
-          addSubview(label)
-          self.lines.append(label)
-          let check = TwinStillLayer()
-          check.actions = ["contents": NSNull(), "frame": NSNull()]
-          layer?.addSublayer(check)
-          checks.append(check)
+  /// A line of text with room under it (the "Also in this update" label).
+  final class Label: NSView, TwinDialogContent {
+    private let label = TwinWrapLabel(wrappingLabelWithString: "")
+    private let bottom: CGFloat
+    init(_ text: String, font: NSFont, ink: NSColor, bottom: CGFloat) {
+      self.bottom = bottom
+      super.init(frame: .zero)
+      label.stringValue = text
+      label.font = font
+      label.textColor = ink
+      label.isSelectable = false
+      addSubview(label)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+      label.preferredMaxLayoutWidth = width
+      return ceil(label.intrinsicContentSize.height) + bottom
+    }
+    override func layout() {
+      super.layout()
+      label.preferredMaxLayoutWidth = bounds.width
+      label.frame = CGRect(x: -2, y: 0, width: bounds.width + 4, height: ceil(label.intrinsicContentSize.height))
+    }
+  }
+
+  /// A heading (optional) over lines, each with its marker in a 10 pt column 9 pt before the text (13.5 pt, 2 pt line
+  /// spacing): a release's notes ("•", 8 pt apart, 6 pt under the heading), or a fixed-reports section (✓ in the accent,
+  /// 6 pt apart, 16 pt room under it, read as one by VoiceOver).
+  final class Lines: NSView, TwinDialogContent {
+    enum Marker { case bullet(NSColor), check(NSColor) }
+    private let heading: TwinWrapLabel?
+    private var labels: [TwinWrapLabel] = []
+    private var markers: [NSView] = []
+    private var checks: [CALayer] = []
+    private let lineGap: CGFloat
+    private let bottom: CGFloat
+    private let top: CGFloat
+    private let marker: Marker
+    private let markerColumn: CGFloat = 10
+    private let markerGap: CGFloat = 9
+
+    init(heading: String?, headingFont: NSFont, headingInk: NSColor, notes: [String], marker: Marker, inks: Inks, dark: Bool,
+         markdown: Bool, id: String?, top: CGFloat = 0) {
+      self.marker = marker
+      self.top = top
+      if case .check = marker { lineGap = 6; bottom = 16 } else { lineGap = 8; bottom = 0 }
+      self.heading = heading.map { text in
+        let label = TwinWrapLabel(wrappingLabelWithString: text)
+        label.font = headingFont
+        label.textColor = headingInk
+        label.isSelectable = false
+        return label
+      }
+      super.init(frame: .zero)
+      wantsLayer = true
+      if let h = self.heading { addSubview(h) }
+      let font = NSFont.systemFont(ofSize: 13.5)
+      for note in notes {
+        let label = TwinWrapLabel(wrappingLabelWithString: "")
+        label.isSelectable = false
+        if markdown {
+          label.attributedStringValue = TwinWhatsNew.rendered(note, font: font, ink: inks.ink, dark: dark)
+        } else {
+          // A fixed report's line, as written (`Text(line)`).
+          let paragraph = NSMutableParagraphStyle()
+          paragraph.lineBreakStrategy = .standard
+          paragraph.lineSpacing = 2
+          label.attributedStringValue = NSAttributedString(string: note, attributes: [.font: font, .foregroundColor: inks.ink, .paragraphStyle: paragraph])
         }
+        addSubview(label)
+        labels.append(label)
+        switch marker {
+        case .bullet(let color):
+          let bullet = TwinLabel(labelWithString: "•")
+          bullet.font = font
+          bullet.textColor = color
+          addSubview(bullet)
+          markers.append(bullet)
+        case .check:
+          let layer = TwinStillLayer()
+          layer.actions = ["contents": NSNull(), "frame": NSNull()]
+          self.layer?.addSublayer(layer)
+          checks.append(layer)
+        }
+      }
+      if let id {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel(([title] + lines).joined(separator: ", "))
+        setAccessibilityLabel(([heading].compactMap { $0 } + notes).joined(separator: ", "))
         setAccessibilityIdentifier(id)
         E2EViewFramesTwin.tag(self, id)
       }
-      @available(*, unavailable)
-      required init?(coder: NSCoder) { fatalError() }
-      override var isFlipped: Bool { true }
-      private var indent: CGFloat { 11 + 6 }
-      func height(for width: CGFloat, available: CGFloat) -> CGFloat {
-        var h = ceil(title.intrinsicContentSize.height)
-        for label in lines {
-          label.preferredMaxLayoutWidth = width - indent
-          h += 6 + ceil(label.intrinsicContentSize.height)
-        }
-        return h
-      }
-      override func layout() {
-        super.layout()
-        let appearance = effectiveAppearance
-        let ts = title.intrinsicContentSize
-        title.frame = CGRect(x: -2, y: 0, width: ts.width, height: ts.height)
-        var y = ceil(ts.height)
-        for (label, check) in zip(lines, checks) {
-          y += 6
-          label.preferredMaxLayoutWidth = bounds.width - indent
-          let s = label.intrinsicContentSize
-          label.frame = CGRect(x: indent - 2, y: y, width: bounds.width - indent + 4, height: ceil(s.height))
-          if let image = TwinSymbols.image("checkmark.circle.fill", pointSize: 10, color: accent, appearance: appearance,
-                                           scale: window?.backingScaleFactor ?? 2) {
-            check.contents = image.image
-            check.contentsScale = image.scale
-            // On the first line's baseline.
-            check.frame = CGRect(x: 0, y: y + (16 - image.size.height) / 2, width: image.size.width, height: image.size.height)
-          }
-          y += ceil(s.height)
-        }
-      }
     }
 
-    /// A release: its version (body semibold) when several show, then "•" (secondary) and each note, 6 pt apart.
-    final class Release: NSView, TwinDialogContent {
-      private let version: NSTextField
-      private let showsVersion: Bool
-      private var notes: [NSTextField] = []
-      private var bullets: [NSTextField] = []
-      private let raw: [String]
-      init(release: WhatsNewHistory.Release, showsVersion: Bool) {
-        self.showsVersion = showsVersion
-        version = TwinLabel(labelWithString: release.version)
-        raw = release.notes
-        super.init(frame: .zero)
-        version.font = .systemFont(ofSize: 13, weight: .semibold)
-        version.isHidden = !showsVersion
-        addSubview(version)
-        for _ in release.notes {
-          let bullet = TwinLabel(labelWithString: "•")
-          bullet.font = .systemFont(ofSize: 13)
-          bullet.textColor = .secondaryLabelColor
-          addSubview(bullet)
-          bullets.append(bullet)
-          let label = TwinWrapLabel(wrappingLabelWithString: "")
-          label.isSelectable = false
-          addSubview(label)
-          notes.append(label)
-        }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private func textWidth(_ width: CGFloat) -> CGFloat { max(1, width - markerColumn - markerGap) }
+
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+      var h = top
+      if let heading {
+        heading.preferredMaxLayoutWidth = width
+        h += ceil(heading.intrinsicContentSize.height)
       }
-      @available(*, unavailable)
-      required init?(coder: NSCoder) { fatalError() }
-      override var isFlipped: Bool { true }
-      // The "•" at its text's width on the pixel grid, as SwiftUI lays it out (6.06 pt is 6.5 at 2×), then the 6 pt spacing;
-      // worked out once per scale (before the list is in a window: the main screen's).
-      private var measuredIndent: (scale: CGFloat, indent: CGFloat)?
-      private var indent: CGFloat {
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        if let measuredIndent, measuredIndent.scale == scale { return measuredIndent.indent }
-        let font = bullets.first?.font ?? .systemFont(ofSize: 13)
-        let width = NSAttributedString(string: "•", attributes: [.font: font]).size().width
-        let indent = ceil(width * scale) / scale + 6
-        measuredIndent = (scale, indent)
-        return indent
+      for (index, label) in labels.enumerated() {
+        label.preferredMaxLayoutWidth = textWidth(width)
+        h += (index > 0 || heading != nil ? lineGap : 0) + ceil(label.intrinsicContentSize.height)
       }
-      // Another display's scale: the indent, and with it the notes' wrapping and height, again.
-      override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        needsLayout = true
-        superview?.needsLayout = true
+      return h + bottom
+    }
+
+    override func layout() {
+      super.layout()
+      var y = top
+      if let heading {
+        heading.preferredMaxLayoutWidth = bounds.width
+        let hh = ceil(heading.intrinsicContentSize.height)
+        heading.frame = CGRect(x: -2, y: y, width: bounds.width + 4, height: hh)
+        y += hh
       }
-      private func fill() {
-        for (label, note) in zip(notes, raw) where label.attributedStringValue.length == 0 {
-          label.attributedStringValue = TwinWhatsNew.rendered(note, font: .systemFont(ofSize: 13), appearance: effectiveAppearance)
+      let tw = textWidth(bounds.width)
+      for (index, label) in labels.enumerated() {
+        if index > 0 || heading != nil { y += lineGap }
+        label.preferredMaxLayoutWidth = tw
+        let lh = ceil(label.intrinsicContentSize.height)
+        label.frame = CGRect(x: markerColumn + markerGap - 2, y: y, width: tw + 4, height: lh)
+        switch marker {
+        case .bullet:
+          let bullet = markers[index]
+          let s = bullet.intrinsicContentSize
+          bullet.frame = CGRect(x: -2, y: y, width: s.width, height: s.height)
+        case .check(let color):
+          if let image = TwinSymbols.image("checkmark", pointSize: 11, weight: .bold, color: color, appearance: effectiveAppearance,
+                                           scale: window?.backingScaleFactor ?? 2) {
+            let layer = checks[index]
+            layer.contents = image.image
+            layer.contentsScale = image.scale
+            // On the first line's baseline (13.5 pt text, 11 pt glyph).
+            layer.frame = CGRect(x: 0, y: y + (17 - image.size.height) / 2, width: image.size.width, height: image.size.height)
+          }
         }
-      }
-      func height(for width: CGFloat, available: CGFloat) -> CGFloat {
-        fill()
-        var h: CGFloat = showsVersion ? ceil(version.intrinsicContentSize.height) : 0
-        for (index, label) in notes.enumerated() {
-          label.preferredMaxLayoutWidth = width - indent
-          h += (index > 0 || showsVersion ? 6 : 0) + ceil(label.intrinsicContentSize.height)
-        }
-        return h
-      }
-      override func layout() {
-        super.layout()
-        fill()
-        var y: CGFloat = 0
-        if showsVersion {
-          let vs = version.intrinsicContentSize
-          version.frame = CGRect(x: -2, y: 0, width: vs.width, height: vs.height)
-          y = ceil(vs.height)
-        }
-        for (index, (label, bullet)) in zip(notes, bullets).enumerated() {
-          if index > 0 || showsVersion { y += 6 }
-          let bs = bullet.intrinsicContentSize
-          bullet.frame = CGRect(x: -2, y: y, width: bs.width, height: bs.height)
-          label.preferredMaxLayoutWidth = bounds.width - indent
-          let s = label.intrinsicContentSize
-          label.frame = CGRect(x: indent - 2, y: y, width: bounds.width - indent + 4, height: ceil(s.height))
-          y += ceil(s.height)
-        }
+        y += lh
       }
     }
   }
-}
 
-private extension CGColor {
-  var nsColor: NSColor { NSColor(cgColor: self) ?? .clear }
+  // MARK: - The buttons
+
+  /// `UpdateCardButton`: 40 tall, 9 pt corners, hugging its title with 16 pt each side, a key hint ("⏎", "esc") 18 pt
+  /// after the title; primary 6 % over it while hovered.
+  final class UpdateButton: NSView {
+    private let action: () -> Void
+    private let fill = TwinStillShapeLayer()
+    private let hover = TwinStillShapeLayer()
+    private let label = TwinLabel(labelWithString: "")
+    private let hintLabel: TwinLabel?
+    private let hintSymbol = TwinStillLayer()
+    private let hint: String?
+    private let hintInk: NSColor
+    private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
+
+    init(title: String, hint: String?, fill: NSColor, ink: NSColor, hintInk: NSColor, action: @escaping () -> Void) {
+      self.action = action
+      self.hint = hint
+      self.hintInk = hintInk
+      hintLabel = hint.flatMap { $0 == "return" ? nil : TwinLabel(labelWithString: $0) }
+      super.init(frame: .zero)
+      wantsLayer = true
+      for l in [self.fill, hover] { l.actions = ["path": NSNull(), "fillColor": NSNull()] }
+      layer?.addSublayer(self.fill)
+      layer?.addSublayer(hover)
+      self.fill.fillColor = fill.cgColor
+      label.stringValue = title
+      label.font = .systemFont(ofSize: 13, weight: .semibold)
+      label.textColor = ink
+      addSubview(label)
+      if let hintLabel {
+        hintLabel.font = .systemFont(ofSize: 12)
+        hintLabel.textColor = hintInk
+        addSubview(hintLabel)
+      }
+      hintSymbol.actions = ["contents": NSNull(), "frame": NSNull()]
+      layer?.addSublayer(hintSymbol)
+      setAccessibilityElement(true)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel(title)
+      setAccessibilityIdentifier("promptModal.button.\(title)")
+      E2EViewFramesTwin.tag(self, "promptModal.button.\(title)")
+      TwinPointer.button(self)
+      addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private var hintWidth: CGFloat {
+      guard let hint else { return 0 }
+      if let hintLabel { return ceil(hintLabel.intrinsicContentSize.width) - 4 }
+      return hint == "return" ? 13 : 0
+    }
+
+    var width: CGFloat {
+      let w = ceil(label.intrinsicContentSize.width) - 4
+      return 16 + w + (hint == nil ? 0 : 18 + hintWidth) + 16
+    }
+
+    override func layout() {
+      super.layout()
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      let shape = TwinShapes.continuous(bounds, radius: 9)
+      fill.frame = bounds
+      fill.path = shape
+      hover.frame = bounds
+      hover.path = shape
+      hover.fillColor = NSColor.labelColor.withAlphaComponent(hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
+      let ls = label.intrinsicContentSize
+      label.frame = CGRect(x: 16 - 2, y: ((bounds.height - ls.height) / 2).rounded(), width: ls.width, height: ls.height)
+      var x = 16 + ceil(ls.width) - 4 + 18
+      if let hintLabel {
+        let hs = hintLabel.intrinsicContentSize
+        hintLabel.frame = CGRect(x: x - 2, y: ((bounds.height - hs.height) / 2).rounded(), width: hs.width, height: hs.height)
+        hintSymbol.isHidden = true
+      } else if hint == "return", let image = TwinSymbols.image("return", pointSize: 11, weight: .medium, color: hintInk,
+                                                                 appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+        hintSymbol.isHidden = false
+        hintSymbol.contents = image.image
+        hintSymbol.contentsScale = image.scale
+        hintSymbol.frame = CGRect(x: x, y: ((bounds.height - image.size.height) / 2).rounded(), width: image.size.width, height: image.size.height)
+        x += image.size.width
+      }
+      CATransaction.commit()
+    }
+
+    // Pointer action: none — the hover look
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    // Pointer action: none — the hover look
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    // Pointer action: none — a button
+    override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
+    override func mouseUp(with event: NSEvent) {
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+    }
+    override func accessibilityPerformPress() -> Bool { action(); return true }
+  }
 }
