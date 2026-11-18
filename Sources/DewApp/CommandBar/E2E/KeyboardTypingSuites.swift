@@ -662,6 +662,9 @@ extension CommandTrackSuites {
         try await ctx.waitUntil("no field focused (\(name))", timeout: 4) { !b.state.isEditableFocused }
         await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.5)
         let field = try await ctx.windowPoint(for: "#custom", handle: b)
+        // Back in at the field's right end, so the caret goes after the sentence (a click puts it where it lands).
+        let fieldWidth = try await ctx.js(b, "document.querySelector('#custom').getBoundingClientRect().width").double ?? 0
+        let fieldEnd = NSPoint(x: field.x + max(0, fieldWidth / 2 - 8), y: field.y)
         let outside = try await ctx.windowPoint(for: "h3", handle: b)
         var script: [Int: Step] = [10: .click(field)]
         var at = 16
@@ -669,7 +672,7 @@ extension CommandTrackSuites {
         at += 20
         script[at] = .click(outside)
         at += 30
-        script[at] = .click(field)
+        script[at] = .click(fieldEnd)
         at += 6
         for letter in " And again." { script[at] = .type(String(letter)); at += 5 }
         let frames = at + 30
