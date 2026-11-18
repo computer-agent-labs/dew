@@ -39,6 +39,43 @@ class DownloadCancelBarrier final : public CefTask {
   IMPLEMENT_REFCOUNTING(DownloadCancelBarrier);
 };
 
+// Quit: runs a block on the thread it is posted to.
+class QuitBarrierTask final : public CefTask {
+ public:
+  explicit QuitBarrierTask(void (^run)(void)) : run_([run copy]) {}
+  void Execute() override { run_(); }
+ private:
+  void (^run_)(void);
+  IMPLEMENT_REFCOUNTING(QuitBarrierTask);
+};
+
+// Quit: |done| runs on the UI thread once a task posted now has gone to the IO thread and back, so after every IO-thread
+// task posted before it and every UI-thread task posted before its return (each thread runs its default queue in order).
+static void PostIORoundTrip(void (^done)(void)) {
+  void (^back)(void) = [done copy];
+  CefPostTask(TID_IO, new QuitBarrierTask(^{
+    CefPostTask(TID_UI, new QuitBarrierTask(back));
+  }));
+}
+
+// DEW_QUIT_FIXED_WAITS=1: the quit's two waits are fixed times again (250 ms once every browser and window is gone,
+// 50 ms before CefShutdown), exactly as before they waited for Chromium to be done. Read once.
+static bool QuitFixedWaits() {
+  static const bool fixed = [] {
+    const char* v = getenv("DEW_QUIT_FIXED_WAITS");
+    return v && strcmp(v, "1") == 0;
+  }();
+  return fixed;
+}
+
+// The quit's settle wait: once every browser and window is gone, at most this long.
+constexpr double kQuitSettleMs = 250;
+// Round trips through the IO thread the settle wait needs: the first runs what was posted before the last browser and
+// window went (the Browser deletions), the second what those posted in turn.
+constexpr int kQuitSettleRoundTrips = 2;
+// The drain before CefShutdown: at most this long (its fixed time).
+constexpr double kQuitDrainSeconds = 0.05;
+
 static bool g_verbose = getenv("DEW_ENGINE_VERBOSE") != nullptr;
 
 // dew-engine.log: past this size it becomes dew-engine.previous.log (replacing the one before) and a new one starts,
@@ -833,6 +870,8 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   BOOL _forcedWindowClose;
   BOOL _forcedWidgetClose;
   double _widgetsSeenSinceMs;
+  NSUInteger _settleGeneration;  // quit: one per start of the quiet stretch; a round trip from an older one doesn't count
+  int _settleRoundTrips;         // quit: IO round trips back in the current quiet stretch
   double _suppressPostInstallTabsUntilMs;
   // An import's installs (extension id -> until, ms): its own pages from queueing to 10 s after it's in; websites and
   // blank pages only from the store's answer to 10 s after it's in.
@@ -2863,13 +2902,18 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
 // tab-drag service, …) touch already-freed views (SIGSEGV in ~MemorySaverOptInIPHController / ~TabDragServiceImpl).
 // A ghost's Browser lives until its CefWindow widget is destroyed, which happens after OnBeforeClose, so we wait
 // for: no DewBrowser, no live CefBrowser of any kind, no ghost CefWindow — then keep pumping a little longer so the
-// posted Browser deletions run.
+// posted Browser deletions run. That last part (the settle wait) ends once what it waits for has run: two round trips
+// through the IO thread (the tasks posted before the quiet began, then what those posted) and the UI thread's queue
+// empty. 250 ms is its limit; DEW_QUIT_FIXED_WAITS=1 makes it a fixed 250 ms.
 - (BOOL)shutdownStepQuiescent {
   const double now = dew::NowMs();
   if (!_quitting) {
     _quitting = YES;
     _quitStartedMs = now;
     _quiescentSinceMs = 0;
+    if (!dew::QuitFixedWaits()) {
+      dew::PumpWatchQuit();
+    }
     _downloadCancellationDrained = _webStoreDownloads.empty();
     if (!_downloadCancellationDrained) {
       dew::Log("shutdown: cancelling %zu pending Web Store downloads before closing browser tabs", _webStoreDownloads.size());
@@ -2924,8 +2968,41 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   if (_quiescentSinceMs == 0) {
     _quiescentSinceMs = now;
     dew::QuitMark("engine.quiescentStart");
+    if (!dew::QuitFixedWaits()) {
+      _settleRoundTrips = 0;
+      [self postSettleRoundTrip:++_settleGeneration];
+    }
   }
-  return now - _quiescentSinceMs >= 250;
+  const double waited = now - _quiescentSinceMs;
+  if (dew::QuitFixedWaits()) {
+    return waited >= dew::kQuitSettleMs;
+  }
+  if (_settleRoundTrips >= dew::kQuitSettleRoundTrips && dew::PumpQueueLooksEmpty()) {
+    dew::Log("shutdown: settled %.0f ms after the last browser and window went", waited);
+    dew::QuitMark("engine.settled");
+    return YES;
+  }
+  if (waited >= dew::kQuitSettleMs) {
+    dew::Log("shutdown: settle wait reached its %.0f ms limit (%d of %d IO round trips back, UI queue %s)", dew::kQuitSettleMs,
+            _settleRoundTrips, dew::kQuitSettleRoundTrips, dew::PumpQueueLooksEmpty() ? "empty" : "busy");
+    dew::QuitMark("engine.settleLimit");
+    return YES;
+  }
+  return NO;
+}
+
+// The settle wait's round trips, one after the other: each counts only for the quiet stretch it was posted in.
+- (void)postSettleRoundTrip:(NSUInteger)generation {
+  __weak DewEngineCore* weakSelf = self;
+  dew::PostIORoundTrip(^{
+    DewEngineCore* engine = weakSelf;
+    if (!engine || engine->_shutDown || generation != engine->_settleGeneration) {
+      return;
+    }
+    if (++engine->_settleRoundTrips < dew::kQuitSettleRoundTrips) {
+      [engine postSettleRoundTrip:generation];
+    }
+  });
 }
 
 // MARK: Switching accounts
@@ -3212,7 +3289,24 @@ class DewNetworkServiceExitWatch {
   const size_t liveBrowsers = dew::LiveBrowserCount();
   const size_t liveGhosts = dew::LiveGhostWindowCount();
   dew::BrowserPipe::Get()->Shutdown();
-  dew::PumpDrain(0.05);
+  if (dew::QuitFixedWaits()) {
+    dew::PumpDrain(dew::kQuitDrainSeconds);
+  } else {
+    // What the pipe's failed callbacks and the last closes posted: done once a round trip through the IO thread posted
+    // now is back, the UI thread's queue is empty and no Chromium window is left; at most kQuitDrainSeconds.
+    __block BOOL roundTripBack = NO;
+    dew::PostIORoundTrip(^{
+      roundTripBack = YES;
+    });
+    const BOOL drained = dew::PumpDrainUntil(dew::kQuitDrainSeconds, ^bool {
+      return roundTripBack && dew::PumpQueueLooksEmpty() && DewChromiumWidgetWindows().count == 0;
+    });
+    dew::QuitMark(drained ? "engine.drained" : "engine.drainLimit");
+    if (!drained) {
+      dew::Log("shutdown: drain before CefShutdown reached its %.0f ms limit (IO round trip %s, UI queue %s)",
+              dew::kQuitDrainSeconds * 1000, roundTripBack ? "back" : "not back", dew::PumpQueueLooksEmpty() ? "empty" : "busy");
+    }
+  }
   const NSUInteger widgets = DewChromiumWidgetWindows().count;
   if (liveBrowsers || liveGhosts || _browsers.count || widgets) {
     // CefShutdown with live Chrome browsers crashes in profile teardown; exiting without it is the lesser evil
