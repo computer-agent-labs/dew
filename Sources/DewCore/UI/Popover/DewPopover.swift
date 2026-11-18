@@ -514,6 +514,16 @@ struct DewPopoverChrome: View {
                 }
               }
           }
+          .overlay {
+            // Increase Contrast's edge (`MaxGlassRecipe.contrast`) over the content: the glass's own edge lies under the
+            // content's fill here (the fill is the content's `popoverFill`, not the glass's), which all but hid it.
+            if MaxGlassBackdrop.shared.backdrop != .apple,
+               let contrast = MaxGlassRecipe.contrast(increase: MaxGlassDisplay.shared.increaseContrast, dark: dark,
+                                                      reduceTransparency: MaxGlassDisplay.shared.reduceTransparency) {
+              shape.stroke(Color(white: contrast.edgeWhite, opacity: contrast.edgeAlpha), lineWidth: contrast.edgeWidth * 2)
+                .clipShape(shape)
+            }
+          }
       case .shadow:
         ZStack {
           shape.fill(Color.black).shadow(color: .black.opacity(dark ? 0.42 : 0.2), radius: 7, y: 6)
