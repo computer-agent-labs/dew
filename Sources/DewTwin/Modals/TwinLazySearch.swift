@@ -219,6 +219,23 @@ final class TwinLazySearch: NSView {
     hideLeftovers()
     isHidden = true
     removeOwnShadow()
+    // Its rows go now, hidden, not in the next opening's key (taking down an opening's hundred rows there cost the next
+    // ⌘K's layout about 12 ms).
+    clearList()
+  }
+
+  /// The list's rows and group names, an opening's own, taken out.
+  private func clearList() {
+    for row in rows.values { row.removeFromSuperview() }
+    for row in historyRows.values { row.removeFromSuperview() }
+    for row in passageRows.values { row.removeFromSuperview() }
+    for row in answerRows.values { row.removeFromSuperview() }
+    for header in headers.values { header.removeFromSuperview() }
+    rows = [:]
+    historyRows = [:]
+    passageRows = [:]
+    answerRows = [:]
+    headers = [:]
   }
 
   /// The kept card opened again, for a new presentation with its new model (`TwinModalLayer`): it opens as a new card
@@ -249,17 +266,8 @@ final class TwinLazySearch: NSView {
     highlightByMouse = false
     pendingHeaderMotion = nil
     heightMotion = nil
-    // The list, made again: no rows or group names from the last opening, at its top.
-    for row in rows.values { row.removeFromSuperview() }
-    for row in historyRows.values { row.removeFromSuperview() }
-    for row in passageRows.values { row.removeFromSuperview() }
-    for row in answerRows.values { row.removeFromSuperview() }
-    for header in headers.values { header.removeFromSuperview() }
-    rows = [:]
-    historyRows = [:]
-    passageRows = [:]
-    answerRows = [:]
-    headers = [:]
+    // The list, made again: no rows or group names from the last opening (gone as it closed), at its top.
+    clearList()
     scroll.contentView.scroll(to: .zero)
     scroll.reflectScrolledClipView(scroll.contentView)
     // The header's chips: the prefix chips made again, the key chips as new.
