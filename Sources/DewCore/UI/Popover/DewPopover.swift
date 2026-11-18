@@ -118,7 +118,8 @@ public final class DewPopover: NSObject {
   public var behavior: NSPopover.Behavior = .applicationDefined { didSet { if isShown, !closing { watch() } } }
   public var animates = true
   /// A left click on what it points at only closes it (AppKit's way). Off for an anchor that holds other controls (a
-  /// workspace's whole title): that click closes it and goes on, and its caller keeps it from opening it again.
+  /// workspace's whole title): that click closes it and goes on, and its caller keeps it from opening it again
+  /// (`dewPopover`'s `anchorClickPassesThrough`).
   public var anchorClickOnlyCloses = true
   public weak var delegate: NSPopoverDelegate?
   public var contentViewController: NSViewController? {
@@ -799,8 +800,7 @@ final class DewPopoverAnchorView: NSView {
 
 public extension View {
   /// A popover, in Dew's own glass with our glass (`DewPopover`), AppKit's otherwise: `popover(isPresented:arrowEdge:)`
-  /// for Dew's popovers. `arrowEdge`: the side of this view it comes out on. A click on this view only closes it, unless
-  /// `anchorClickPassesThrough` (this view holds other controls; `DewPopover.anchorClickOnlyCloses`).
+  /// for Dew's popovers. `arrowEdge`: the side of this view it comes out on.
   @ViewBuilder
   func dewPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge, anchorClickPassesThrough: Bool = false,
                                  @ViewBuilder content: @escaping () -> Content) -> some View {
