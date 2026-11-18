@@ -29,8 +29,10 @@ struct RootView: View {
         && !geo.input.sidebarVisible && !geo.input.topBarVisible
       ZStack(alignment: .topLeading) {
         // Our wallpaper glass: the desktop picture under everything (MaxGlassWallpaper). macOS 26 on: before it the
-        // frame is solid, as it always was there, so no picture is laid and the window stays as it was.
-        if MaxGlass.mode == .own, LiquidGlass.isAvailable {
+        // frame is solid, as it always was there, so no picture is laid and the window stays as it was. Not while the
+        // first-launch intro plays (`app.signInIntro`): the card lies on the intro's glass, not the desktop, and its
+        // own glass takes the ripple's light live, as it did before our glass became Dew\'s only glass (the intro untouched).
+        if MaxGlass.mode == .own, LiquidGlass.isAvailable, app.signInIntro == nil {
           MaxGlassWallpaperBackground { wallpaperBacked = $0; app.maxGlassHost.wallpaperWindow = $0 }.frame(width: proxy.size.width, height: proxy.size.height)
             .allowsHitTesting(false).accessibilityHidden(true)
         }
@@ -123,7 +125,7 @@ struct RootView: View {
       }
     }
     .ignoresSafeArea()
-    .environment(\.maxGlassWallpaperWindow, wallpaperBacked)
+    .environment(\.maxGlassWallpaperWindow, wallpaperBacked && app.signInIntro == nil)
     // The plain backdrop is Dew's own solid frame (`MaxGlassBackdrop`, ⌃⌥⌘G).
     .onChange(of: MaxGlassBackdrop.shared.backdrop, initial: true) { _, backdrop in
       if MaxGlass.mode == .own { app.forcesSolidFrame = backdrop == .plain }
