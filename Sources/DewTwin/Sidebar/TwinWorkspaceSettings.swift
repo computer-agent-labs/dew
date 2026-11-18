@@ -367,11 +367,15 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   }
 
   /// Closing the popover keeps a typed name (Esc reverts it first).
-  /// The name field's tag goes now, as the close starts, not when the popover's fade ends: the workspace a click outside
-  /// cancels is gone in this same turn, and its settings with it (each showing builds a new view, so nothing reuses this
-  /// one).
-  func popoverClosed() {
-    E2EViewFramesTwin.untag(field)
+  /// A workspace the close cancelled (Esc or a click outside, never named) is gone by now, and its settings go with it:
+  /// the name field's tag goes as the close starts, not when the popover's fade ends (each showing builds a new view, so
+  /// nothing reuses this one). Any other close keeps it through the fade, as today's content stays in its popover until
+  /// it's out, with the keyboard: the settings counted as gone while their window still had the keyboard, and a click on
+  /// the title right after Esc only took the keyboard back to the browser window, so they didn't open again.
+  /// `replaced`: the title taking over shows them again at once (`anchorWillLeave`), where today's one popover stays, so
+  /// these go now too.
+  func popoverClosed(replaced: Bool = false) {
+    if replaced || app.library.workspace(withID: workspace.id) == nil { E2EViewFramesTwin.untag(field) }
     let title = newTitle.trimmingCharacters(in: .whitespaces)
     if !title.isEmpty, title != workspace.title { app.actions.editWorkspace(workspace, title: title, icon: workspace.icon ?? "") }
   }
@@ -682,13 +686,13 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
   /// row's, or back): closed here, before AppKit would close it for the title's move and that close count as a click
   /// outside, which cancels a new workspace still being named. The attribute stays, so the title taking over shows the
   /// settings again, as today's one view keeps its popover through the swap.
-  func anchorWillLeave() { close() }
+  func anchorWillLeave() { close(replaced: true) }
 
-  private func close() {
+  private func close(replaced: Bool = false) {
     placeRetry = nil
     guard let popover else { return }
     self.popover = nil
-    settings?.popoverClosed()
+    settings?.popoverClosed(replaced: replaced)
     settings = nil
     popover.delegate = nil
     popover.performClose(nil)
@@ -700,15 +704,16 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
   /// (with the fade the release came first, and a new workspace's toggle cleared its attribute instead of cancelling it).
   func popoverWillClose(_ notification: Notification) {
     guard popover != nil else { return }
-    let workspace = settings?.workspace
-    settings?.popoverClosed()
+    let closed = settings
     settings = nil
     popover = nil
     app.layout.showingLeftPanelPopover = false
-    // Closed by a click outside: the attribute goes too, and a new workspace nothing was put in is cancelled.
-    if let workspace, workspace.liveState.editingAttribute != nil {
+    // Closed by a click outside: the attribute goes too, and a new workspace nothing was put in is cancelled, before its
+    // settings hear they closed (`popoverClosed`: a cancelled workspace's go with it).
+    if let workspace = closed?.workspace, workspace.liveState.editingAttribute != nil {
       onClosedByClick?()
       TwinWorkspaceSettings.closedByClickOutside(workspace, app: app)
     }
+    closed?.popoverClosed()
   }
 }
