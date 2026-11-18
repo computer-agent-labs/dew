@@ -25,10 +25,11 @@ final class WorkspaceRowView: NSView {
   private let materialHost = WorkspaceRowLayerHost()
   /// The tiles' mask: the same path, set only once they show.
   private let maskLayer = CAShapeLayer()
-  /// The row at rest: the page rows' SwiftUI emboss on the row's colour (8 pt bleed for its shadow), shown only when
-  /// still.
+  /// The row at rest: the page rows' SwiftUI emboss on the row's colour (8 pt bleed for its shadow; 56 pt with our glass,
+  /// for its lift), shown only when still.
   private let restBackground = NSHostingView(rootView: AnyView(EmptyView()))
-  /// Shadow offsets are in the layers' own geometry: down is +y when flipped (the material's host is).
+  /// Shadow offsets are in the layers' own geometry: down is +y when flipped (the material's host is). Our glass's shadow
+  /// sublayer is offset by its path instead (`setShadowPath`): there the offset went up.
   private var isFlippedLayerGeometry: Bool { materialHost.layer?.isGeometryFlipped ?? false }
   #if DEW_MAX_GLASS
   /// Under the material and the still background: the frame's own picture, cut to the row's shape as it moves and at
@@ -41,7 +42,6 @@ final class WorkspaceRowView: NSView {
   /// dark: (20,30,45) mid-pour against (22,38,61) at rest).
   private let materialShadow = CAShapeLayer()
   private let materialShadowMask = CAShapeLayer()
-  private static let shadowRoom: CGFloat = 20
   #endif
   /// The underlay's layer (nil without our glass): with Reduce Motion it fades with the tint, so neither shows the
   /// bare picture before the other (opening) or after it (closing).
@@ -273,10 +273,7 @@ final class WorkspaceRowView: NSView {
     material.frame = b
     #if DEW_MAX_GLASS
     materialShadow.frame = material.bounds
-    // A mask shows nothing past its own bounds: room for the shadow beyond the row's (blur and offset reach ~4 pt), in
-    // the material's coordinates.
-    materialShadowMask.frame = materialShadow.bounds.insetBy(dx: -Self.shadowRoom, dy: -Self.shadowRoom)
-    materialShadowMask.bounds.origin = CGPoint(x: -Self.shadowRoom, y: -Self.shadowRoom)
+    materialShadowMask.frame = materialShadow.bounds
     #endif
     maskLayer.frame = b
     #if DEW_MAX_GLASS
@@ -703,7 +700,12 @@ final class WorkspaceRowView: NSView {
       if frameUnderlay.isShowing, let a = colors.glassOpacity, frame.lightAlpha > 0 {
         let l = Float(frame.lightAlpha)
         restBackground.layer?.opacity = l
-        material.opacity = (1 - l) / max(0.001, 1 - l * Float(a))
+        let m = (1 - l) / max(0.001, 1 - l * Float(a))
+        material.opacity = m
+        // Its shadow fades as the tint does (1 − l), not as the material: the still one's comes in at l.
+        materialShadow.opacity = m > 0 ? min(1, (1 - l) / m) : 0
+      } else {
+        materialShadow.opacity = 1
       }
       #endif
     }
