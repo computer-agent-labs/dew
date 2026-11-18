@@ -597,7 +597,12 @@ final class DewSyncSuites: E2ESuiteProvider {
     ]])
     ctx.expectEqual(single["rejected"].array?.count, 0, "one site's empty set is taken")
     started = Date()
-    try await ctx.waitUntil("that site's cookie is gone here", timeout: 20) { await sites.local()[one] == 0 }
+    // Gone, and live sync done applying it (as for the clear-all below: a cookie written during the apply's read-back is
+    // kept as this Mac's own and not sent).
+    try await ctx.waitUntil("that site's cookie is gone here", timeout: 20) {
+      let left = await sites.local()[one]
+      return left == 0 && !live.state.unapplied.contains(one.string) && live.state.held[one.string] == nil
+    }
     ctx.metric("wipe.b_one_site_ms", Date().timeIntervalSince(started) * 1000)
     let afterOne = await sites.total()
     ctx.expectEqual(afterOne, 6, "only that site's")
