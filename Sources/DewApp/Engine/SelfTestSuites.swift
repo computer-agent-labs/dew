@@ -1425,23 +1425,46 @@ extension SelfTestRunner {
     check("webstore-nags-hidden-safely", kept == keptWant, "displays=\(kept ?? "nil")")
     // The "Switch to Chrome?" card shows on every page of the store, not only an item's (home, search, categories):
     // the style rule hides it as it's added, also while empty and once its text arrives; a card in that spot that holds a
-    // title, or names only the store ("Chrome Web Store"), shows.
+    // title, or names only the store ("Chrome Web Store"), shows. Today it is a Google bar callout (measured 2026-11-18):
+    // `<div style="position: absolute; …"><iframe name="callout" src="about:blank">` in the bar's header, the card written
+    // into the frame. Hidden as it's added, empty or not, in the header or not, and with its heading an `h1` (the frame's
+    // own heading, not store content); one whose frame doesn't name Chrome (its text arriving later) or names only the
+    // store shows; scripts and styles in the frame aren't its text; another frame naming Chrome is left alone. A
+    // `promo-header` dialog outside the header is the store's own, left alone.
     _ = await eval(store.handle, """
       document.body.innerHTML = '<header><div role="dialog" aria-labelledby="promo-header" id="c1"><h2 id="promo-header">Switch to Chrome?</h2><p>Google recommends using Chrome when using extensions and themes.</p><button>No thanks</button></div></header>' +
+        '<div role="dialog" aria-labelledby="promo-header" id="c6"><h2 id="promo-header">Works with Chrome</h2></div>' +
         '<main><h2>Discover</h2><button id="home-b">Install Chrome</button></main>'; 1
       """)
     _ = await eval(store.handle, """
       document.body.insertAdjacentHTML('beforeend', '<header><div role="dialog" aria-labelledby="promo-header" id="c2"></div></header>' +
         '<header><div role="dialog" aria-labelledby="promo-header" id="c3"><h2 id="promo-header">New in the store</h2></div></header>' +
         '<header><div role="dialog" aria-labelledby="promo-header" id="c4"><h1 id="promo-header">Switch to Chrome?</h1></div></header>' +
-        '<header><div role="dialog" aria-labelledby="promo-header" id="c5"><h2 id="promo-header">Welcome to the new Chrome Web Store</h2></div></header>'); 1
+        '<header><div role="dialog" aria-labelledby="promo-header" id="c5"><h2 id="promo-header">Welcome to the new Chrome Web Store</h2></div></header>' +
+        '<header id="gb" role="banner"><div><div id="w1" style="position: absolute; top: 0; right: 0; width: 370px; height: 186px"><iframe name="callout" src="about:blank" role="presentation"></iframe></div></div></header>' +
+        ['w2', 'w3', 'w4', 'w5', 'w7'].map(id => '<div id="' + id + '" style="position: absolute"><iframe name="callout" src="about:blank"></iframe></div>').join('') +
+        '<div id="w6"><iframe name="other" src="about:blank"></iframe></div>'); 1
+      """)
+    let calloutDisplays = "['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7'].map(id => getComputedStyle(document.getElementById(id)).display).join('|')"
+    let emptyWant = "\"none|none|none|none|none|block|none\""
+    let empty = await evalWait(store.handle, calloutDisplays, equals: emptyWant, timeout: 3)
+    _ = await eval(store.handle, """
+      (() => { const body = id => document.querySelector('#' + id + ' iframe').contentDocument.body;
+        const card = '<div role="dialog" aria-labelledby="t"><h2 id="t">Switch to Chrome?</h2><p>Google recommends using Chrome when using extensions and themes.</p><button>No thanks</button><button>Yes</button></div>';
+        body('w1').innerHTML = card; body('w2').innerHTML = card;
+        body('w3').innerHTML = '<div role="dialog"><h2>Your Google Account, your way</h2><button>Got it</button></div>';
+        body('w4').innerHTML = '<div role="dialog"><h2>Welcome to the new Chrome Web Store</h2></div>';
+        body('w5').innerHTML = '<style>.x { color: red }</style><script>var tip = 1</script>';
+        body('w6').innerHTML = card;
+        body('w7').innerHTML = '<div role="dialog"><h1>Switch to Chrome?</h1><button>No thanks</button></div>'; return 1; })()
       """)
     _ = await eval(store.handle, "document.getElementById('c2').innerHTML = '<h2 id=\"promo-header\">Switch to Chrome?</h2>'; 1")
-    let cardsWant = "\"none|none|block|block|block|Install Chrome\""
+    let cardsWant = "\"none|none|block|block|block|block|Install Chrome|none|none|block|block|none|block|none\""
     let cards = await evalWait(store.handle, """
-      [...['c1', 'c2', 'c3', 'c4', 'c5'].map(id => getComputedStyle(document.getElementById(id)).display), document.getElementById('home-b').textContent].join('|')
+      [...['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map(id => getComputedStyle(document.getElementById(id)).display), document.getElementById('home-b').textContent,
+       \(calloutDisplays)].join('|')
       """, equals: cardsWant, timeout: 3)
-    check("webstore-card-hidden-everywhere", cards == cardsWant, "cards=\(cards ?? "nil")")
+    check("webstore-card-hidden-everywhere", cards == cardsWant && empty == emptyWant, "cards=\(cards ?? "nil") empty=\(empty ?? "nil")")
     harness.closeTab(store)
 
     // Content script + SW round-trip.
@@ -1708,6 +1731,15 @@ extension SelfTestRunner {
     // The label on its own (the click above takes either): a change in the store's markup shows here, not as a broken install.
     let label = await eval(tab.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).find(t => /^Add to /.test(t)) || ''")
     check("webstore-label-says-dew", label == "\"Add to Dew\"", "label=\(label ?? "nil")")
+    // The live "Switch to Chrome?" callout (the Google bar's frame, when the store shows one: not every visit) never shows,
+    // once the frame itself has said it names Chrome (`data-dew-callout`, set only by its answer): hidden before any
+    // answer, so the check waits for it.
+    let callout = """
+      (() => { const f = document.querySelector('div > iframe[name=callout]'); if (!f) return 'no callout';
+        return (f.parentElement.getAttribute('data-dew-callout') || 'no answer') + '|' + getComputedStyle(f.parentElement).display; })()
+      """
+    let shownCallout = await evalWait(tab.handle, callout, equals: "\"chrome|none\"", timeout: 12)
+    check("webstore-card-hidden-live", shownCallout == "\"chrome|none\"" || shownCallout == "\"no callout\"", "callout=\(shownCallout ?? "nil")")
     // The store's button can be there before its handler is: click again until it asks (at most 3 times). A slow
     // handler can then ask twice: the first request is the one answered, the others are declined.
     var click1: String?
