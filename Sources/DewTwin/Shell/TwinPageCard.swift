@@ -1035,7 +1035,7 @@ final class TwinPoppedOutPlaceholder: NSView {
     let breathe = CABasicAnimation(keyPath: "transform")
     breathe.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
     breathe.toValue = NSValue(caTransform3D: grown)
-    breathe.duration = 0.5
+    breathe.duration = 0.5  // motion: as designed — a loop while hovered
     breathe.autoreverses = true
     breathe.repeatCount = .infinity
     breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)

@@ -133,7 +133,7 @@ enum FadingDropTargetView {
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = from
     fade.toValue = to
-    fade.duration = duration
+    fade.duration = duration  // motion: Motion.duration above
     fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     layer.opacity = to
     layer.add(fade, forKey: "dew.fade")

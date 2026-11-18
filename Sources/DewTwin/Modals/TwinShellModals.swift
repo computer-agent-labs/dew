@@ -756,8 +756,8 @@ final class TwinPeekButtons: NSView {
       spring.damping = 4 * .pi * 0.86 / response
       spring.fromValue = from
       spring.toValue = to
-      spring.duration = spring.settlingDuration
-      spring.beginTime = begin
+      spring.duration = spring.settlingDuration  // motion: the spring is built at the app's response
+      spring.beginTime = begin  // motion: Motion.duration(0.08)
       spring.fillMode = .backwards
       layer.add(spring, forKey: "dew.peek.buttons.\(keyPath)")
     }

@@ -550,8 +550,8 @@ final class TwinNowPlayingCard: NSView {
         let slide = CABasicAnimation(keyPath: "transform.translation.x")
         slide.fromValue = 0
         slide.toValue = -overflow
-        slide.duration = Double(overflow) / 30
-        slide.beginTime = titleLayer.convertTime(CACurrentMediaTime(), from: nil) + 0.35
+        slide.duration = Double(overflow) / 30  // motion: as designed — the title scrolls at a reading speed (30 pt/s), not a move's length
+        slide.beginTime = titleLayer.convertTime(CACurrentMediaTime(), from: nil) + 0.35  // motion: as designed — the marquee's rest
         slide.timingFunction = CAMediaTimingFunction(name: .linear)
         slide.fillMode = .both
         slide.isRemovedOnCompletion = false

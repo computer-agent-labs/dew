@@ -82,8 +82,8 @@ final class TwinStrikethrough {
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.fromValue = layer.presentation()?.opacity ?? layer.opacity
       fade.toValue = baseOpacity * (visible ? 0.5 : 1)
-      fade.duration = grow.duration
-      fade.beginTime = grow.beginTime
+      fade.duration = grow.duration  // motion: follows the line (Motion.duration)
+      fade.beginTime = grow.beginTime  // motion: follows the line
       fade.fillMode = .backwards
       fade.timingFunction = grow.timingFunction
       layer.opacity = Float(baseOpacity * (visible ? 0.5 : 1))

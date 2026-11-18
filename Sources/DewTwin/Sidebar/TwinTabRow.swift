@@ -2191,8 +2191,8 @@ final class TwinTabRow: NSView {
       let sweep = CABasicAnimation(keyPath: key)
       sweep.fromValue = NSValue(point: from)
       sweep.toValue = NSValue(point: to)
-      sweep.duration = 1.25
-      sweep.beginTime = CACurrentMediaTime() + 0.25
+      sweep.duration = 1.25  // motion: as designed — a repeating sweep (loop: true)
+      sweep.beginTime = CACurrentMediaTime() + 0.25  // motion: as designed — a repeating sweep
       sweep.repeatCount = 2
       sweep.autoreverses = true
       sweep.fillMode = .backwards

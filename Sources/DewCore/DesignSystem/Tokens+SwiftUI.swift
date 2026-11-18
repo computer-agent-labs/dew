@@ -76,6 +76,7 @@ public func withAnimationWrapper<Result>(_ policy: AnimationPolicy, _ animation:
 /// state that waits for a motion (the AppKit twin has the same function, TwinAnimation.swift).
 @MainActor
 public func withAnimationCompletion(_ animation: Animation?, _ body: () -> Void, completion: @escaping @Sendable () -> Void) {
+  // motion: the caller's animation, as given (EdgeReveal passes Motion.scaled(.fastSnap))
   withAnimation(animation, completionCriteria: .logicallyComplete, body, completion: completion)
 }
 

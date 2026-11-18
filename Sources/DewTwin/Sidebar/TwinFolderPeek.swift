@@ -268,7 +268,7 @@ final class TwinFolderPeekPresenter {
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = from
     fade.toValue = opacity
-    fade.duration = duration
+    fade.duration = duration  // motion: the callers pass Motion.duration
     fade.timingFunction = CAMediaTimingFunction(name: .default)
     layer.add(fade, forKey: "twin.peekFade")
   }

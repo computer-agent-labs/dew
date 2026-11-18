@@ -194,17 +194,18 @@ public extension Animation {
       spring.mass = mass
       spring.stiffness = stiffness
       spring.damping = damping
-      spring.duration = spring.settlingDuration
+      spring.duration = spring.settlingDuration  // motion: the curve as given; `speed` (Motion.scaled through the policy) plays it at the app's length
       animation = spring
     case let .bezier(duration, x1, y1, x2, y2):
       let basic = CABasicAnimation(keyPath: keyPath)
-      basic.duration = duration
+      basic.duration = duration  // motion: the curve as given; `speed` plays it at the app's length
       basic.timingFunction = CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
       animation = basic
     }
     animation.speed = Float(speed)
     // `beginTime` is in the layer's time, which `speed` doesn't touch: the delay plays at the curve's speed, as SwiftUI's
     // `.speed` plays it (and as `duration` counts it).
+    // motion: the delay at the curve's speed (above)
     if delay > 0 { animation.beginTime = CACurrentMediaTime() + delay / speed; animation.fillMode = .backwards }
     return animation
   }

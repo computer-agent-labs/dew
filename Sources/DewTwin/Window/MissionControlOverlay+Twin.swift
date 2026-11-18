@@ -264,7 +264,7 @@ final class MissionControlOverlayView: NSView {
       let animation = CABasicAnimation(keyPath: "opacity")
       animation.fromValue = from
       animation.toValue = value
-      animation.duration = duration
+      animation.duration = duration  // motion: the callers pass Motion.duration
       animation.timingFunction = CAMediaTimingFunction(name: .default)
       layer.add(animation, forKey: "fade")
     } else {

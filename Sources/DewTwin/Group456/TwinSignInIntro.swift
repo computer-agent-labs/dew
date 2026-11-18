@@ -938,7 +938,7 @@ final class TwinSignInIntro: NSObject {
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.fromValue = 0
       fade.toValue = 1
-      fade.duration = FirstLaunchIntro.fadeDuration
+      fade.duration = FirstLaunchIntro.fadeDuration  // motion: as designed — the first-launch intro
       // `NSAnimationContext`'s default timing.
       fade.timingFunction = CAMediaTimingFunction(name: .default)
       layer.add(fade, forKey: "twin.signInIntro.fadeIn")

@@ -317,7 +317,7 @@ final class TwinModalSearchList: NSView {
     if let duration = AnimationPolicy.app(.fastSnap)?.duration, duration > 0 {
       let fade = CATransition()
       fade.type = .fade
-      fade.duration = duration
+      fade.duration = duration  // motion: the policy's fastSnap (at the app's length)
       headerIcon.add(fade, forKey: "twin.headerSwap")
     }
     rebuild()
