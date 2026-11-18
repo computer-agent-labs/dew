@@ -54,6 +54,7 @@ final class ErrorPageContentTests: XCTestCase {
   func testBlockedChromiumPageIsDewCantOpenWithEditLink() throws {
     let p = try XCTUnwrap(page(-22, url: URL(string: "chrome://history-sync-optin/"), canGoBack: true))
     XCTAssertEqual(p.icon, "🙈")
+    XCTAssertEqual(p.title, "Dew can't open this page…")
     XCTAssertEqual(p.text, "It's probably related to the \"chrome://\" at the start of the link.")
     XCTAssertEqual(p.action, .editURL)
   }

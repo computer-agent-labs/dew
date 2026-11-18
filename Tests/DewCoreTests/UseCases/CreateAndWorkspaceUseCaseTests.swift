@@ -383,6 +383,9 @@ final class TabModelTests: XCTestCase {
       ("differs by query", "https://a.com/page?q=1", true, "https://a.com/page", true),
     ]
     for (label, url, locked, lockedURL, expected) in rows {
+      // Each row on its own library and workspace, as the six separate tests had.
+      library = Fixture.library()
+      workspace = Fixture.workspace("W", in: library)
       XCTAssertEqual(tab(url: url, locked: locked, lockedURL: lockedURL).canGoBackToLockedURL, expected, label)
     }
   }
