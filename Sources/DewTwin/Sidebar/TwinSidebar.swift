@@ -349,6 +349,9 @@ final class TwinSidebar: NSView {
     let row: WorkspaceRowController = app.workspaceRow
     let column: [NSView] = [applets, actionsRow, list] + (updateCard.map { [$0] } ?? [])
     if on {
+      // The column's title leaves below: its settings popover closes first, quietly, or AppKit's close for the move would
+      // cancel a new workspace still being named; the row's title shows them again (`anchorWillLeave`).
+      workspaceTitle.settingsAnchorWillLeave()
       let swipe = TwinWorkspaceSwipeView(app: app, swipe: row.swipe)
       let title = TwinWorkspaceRowTitle(app: app)
       let view = TwinWorkspaceRowView()
@@ -399,6 +402,8 @@ final class TwinSidebar: NSView {
       swipeView?.uninstall()
       if row.swipe.view === swipeView { row.swipe.view = nil }
       for part in column { addSubview(part, positioned: .below, relativeTo: panelHeader) }
+      // The same for the row's title, before the column's comes back and shows them.
+      rowTitle?.settingsAnchorWillLeave()
       addSubview(workspaceTitle, positioned: .below, relativeTo: actionsRow)
       rowTitle?.removeFromSuperview()
       swipeView?.removeFromSuperview()

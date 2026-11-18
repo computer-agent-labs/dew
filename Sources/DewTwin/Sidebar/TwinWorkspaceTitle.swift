@@ -197,6 +197,10 @@ final class TwinWorkspaceTitle: NSView {
     settings.update(anchor: self, workspace: shownWorkspace, sidebarShown: shown.sidebarShown)
   }
 
+  /// Taken out of the window by the sidebar (the workspace row turned on or off): its settings close without cancelling
+  /// a new workspace (`TwinWorkspaceSettingsPresenter.anchorWillLeave`).
+  func settingsAnchorWillLeave() { settings.anchorWillLeave() }
+
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     redraw()
