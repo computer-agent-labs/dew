@@ -1217,6 +1217,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The sidebar's corner "+" and its create menu, with the workspace row (UISidebarCreateMenuTests.swift)
       addSidebarCreateMenuTests(s)
 
+      // MARK: Dew's popovers over dense text, light and dark (UIPopoverGlassTests.swift)
+      addPopoverGlassTests(s)
+
       // MARK: Preferences rows take effect (UIPreferencesTests.swift)
       addPreferencesTests(s)
 

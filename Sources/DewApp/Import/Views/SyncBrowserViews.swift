@@ -161,7 +161,7 @@ struct MigrateBrowserView: View {
         .cmdHover { hoveredOptions = $0 }
         .padding(.trailing, 13)
         .animationWrapper(.easeInOut(duration: 0.1), value: hoveredOptions || flow.showOptions)
-        .popover(isPresented: $flow.showOptions, arrowEdge: .trailing) {
+        .dewPopover(isPresented: $flow.showOptions, arrowEdge: .trailing) {
           ImportOptionsView(importer: importer, flow: flow)
         }
         .disabled(busy)
