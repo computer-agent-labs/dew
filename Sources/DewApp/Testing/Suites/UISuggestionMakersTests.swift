@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// The suggestions made from what the person did: the address checked on 3 days offers the
 /// website name in the top bar (the command bar's row); links from another app moved to one workspace 3 times offer an
@@ -83,8 +82,7 @@ extension UISuites {
       ctx.env.registerOwnWindow(menu)
       ctx.onCleanup { menu.orderOut(nil) }
       @MainActor func showSiteMenu(_ tabID: UUID) {
-        menu.contentView = NSHostingView(rootView: commands.sitePreferencesPopover(host: page.host(), pageURL: page, tabID: tabID)
-          .environment(app.palette).background(Color(nsColor: .windowBackgroundColor)))
+        menu.contentView = Self.siteMenuView(app: app, commands: commands, host: page.host(), pageURL: page, tabID: tabID)
         menu.orderFront(nil)
       }
       app.toasts.clearAll()

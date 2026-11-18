@@ -3,8 +3,8 @@
 
 1. No system tooltips. Every tooltip in the app is Dew's own and follows the new design: no source file brings
    back macOS's `.help` tooltip or an AppKit `toolTip`. The menu bar
-   item keeps macOS's (AgentStatusItem.swift: it sits in the system's menu bar, beside every other app's). Use
-   `.dewToolTip`. Was DewToolTipSourceTests.testNoSystemTooltipsInTheSources.
+   item keeps macOS's (AgentStatusItem.swift, and the AppKit twin's TwinAgentStatusItem.swift: it sits in the system's
+   menu bar, beside every other app's). Use `.dewToolTip`. Was DewToolTipSourceTests.testNoSystemTooltipsInTheSources.
 2. Every pointer handler says which action it is: a click, drag, drop, swipe, scroll, hover or menu handler in Sources
    carries `// Pointer action: <id>` (an action in DewPointerActions.all) or `// Pointer action: none — why`, on its
    line or in the comment lines right above it. Was the `unmarked == []` assertion of
@@ -43,7 +43,7 @@ MIN_MARKS = 50   # more than this many marks, as testEveryPointerHandlerSaysWhic
 
 # 1. Tooltips.
 TOOLTIP_NEEDLES = (".help(", ".toolTip =", ".toolTip=", "addToolTip(")
-TOOLTIP_ALLOWED_FILE = "AgentStatusItem.swift"
+TOOLTIP_ALLOWED_FILES = ("AgentStatusItem.swift", "TwinAgentStatusItem.swift")  # the twin's menu bar item is the same item
 
 # 2. Pointer actions: DewPointerActionsTests's `skipped`, `handler` and `mark`, verbatim.
 # Where the person isn't: tests, dev tools, the input `dew ui` and E2E send, the mock engine.
@@ -96,7 +96,7 @@ def marked(text):
 
 
 def tooltips(rel, lines):
-    if os.path.basename(rel) == TOOLTIP_ALLOWED_FILE:
+    if os.path.basename(rel) in TOOLTIP_ALLOWED_FILES:
         return []
     found = []
     for i, line in enumerate(lines):

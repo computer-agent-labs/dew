@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// A site's suggestion as a one-time quiet toast at a calm moment, then the top of its site menu, on a real site's
 /// page; never the command bar's row. The suggestion is an "always open in" rule, from links moved there 3 times.
@@ -62,8 +61,7 @@ extension UISuites {
       menu.isReleasedWhenClosed = false
       ctx.env.registerOwnWindow(menu)
       ctx.onCleanup { menu.orderOut(nil) }
-      menu.contentView = NSHostingView(rootView: commands.sitePreferencesPopover(host: url.host(), pageURL: url, tabID: tab.id)
-        .environment(app.palette).background(Color(nsColor: .windowBackgroundColor)))
+      menu.contentView = Self.siteMenuView(app: app, commands: commands, host: url.host(), pageURL: url, tabID: tab.id)
       menu.orderFront(nil)
       _ = try await ctx.visibleControl("sitePreferences.suggestion.take", in: menu, "the site menu's suggestion")
       try await E2EWindowHelpers.captureBothAppearances(ctx, menu, "site-suggestion-menu")

@@ -1,7 +1,6 @@
 import AppKit
 import AVFoundation
 import DewCore
-import SwiftUI
 
 /// Developer tooling for visual verification without Screen Recording permission (UI track).
 ///
@@ -60,6 +59,8 @@ enum UIScenarios {
   static var expertModeBefore: Bool?
   /// The sidebar's width before `appletsfournarrow` narrowed it (its reset puts it back).
   static var sidebarWidthBefore: CGFloat?
+  /// The workspace `extghostswitch` left (its reset goes back).
+  static var extGhostHome: Workspace?
   /// The Side pages `toolbarrowplain` / `toolbarrowext` / `toolbarrownarrow` moved to Main (their reset moves them back).
   static var sideTabsMoved: [BrowserTab] = []
   /// The importer's locator before `importoptions*` pointed it at an empty home, and that home (their reset puts the
@@ -204,6 +205,22 @@ enum UIScenarios {
     editor.insertText(text, replacementRange: editor.selectedRange())
   }
 
+  /// Scrolls every scroll view taller than 200 pt that starts right of `minX` in the window down by `amount` (the side
+  /// panel's list: SwiftUI's ScrollView is an NSScrollView underneath too).
+  @MainActor
+  static func scrollDown(in view: NSView?, by amount: CGFloat, rightOf minX: CGFloat) {
+    guard let view else { return }
+    if let scroll = view as? NSScrollView, scroll.bounds.height > 200, scroll.convert(scroll.bounds, to: nil).minX > minX,
+       let document = scroll.documentView {
+      let clip = scroll.contentView
+      let limit = max(0, document.frame.height - clip.bounds.height)
+      let y = document.isFlipped ? min(limit, clip.bounds.minY + amount) : max(0, clip.bounds.minY - amount)
+      clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+      scroll.reflectScrolledClipView(clip)
+    }
+    view.subviews.forEach { scrollDown(in: $0, by: amount, rightOf: minX) }
+  }
+
   /// Posts a key down/up pair through `NSApp` (seen by the local monitors like real input).
   @MainActor
   static func postKey(_ characters: String, modifiers: NSEvent.ModifierFlags = [], window: NSWindow) {
@@ -224,8 +241,9 @@ enum UIScenarios {
     case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
-      commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
-      solid, preferences, floatingopen, focusopen, floatingopendark, peekframes,
+      commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
+      solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
+      extghostback, extghostfloat, extghostinstall, extghostswitch, commandlocked, commandlockedside,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
@@ -235,6 +253,7 @@ enum UIScenarios {
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
       prefslook, prefslookdark, prefssitesearch, prefssitesearchdark, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
+      themesolid, themesoliddark, themefloating, themefloatingdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
@@ -246,8 +265,9 @@ enum UIScenarios {
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
+      extlaunch, extlaunchdark, swipechain,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
-      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit, shelfnameedit, newshelfedit,
+      shelvesempty, shelves, shelvesdark, shelfpicker, shelfpickerdark, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit, shelfnameedit, newshelfedit,
       visitnamehere, visitnameleft, visitnameback, hindsightread, hindsightaddress,
       quickempty, quickemptyrebound, quickemptyunbound, quickemptylive, quickemptynarrowed, quickemptywidened, shelvesemptyunbound,
       bookmarksempty, bookmarksemptyunbound
@@ -256,6 +276,15 @@ enum UIScenarios {
     func perform(app: AppState, window: NSWindow) async {
       let ws = app.currentWorkspace
       switch self {
+      case .extlaunch, .extlaunchdark:
+        // The extension launcher (group 2's list modal), light and dark, the first row highlighted.
+        let dark = self == .extlaunchdark
+        app.preferences.colorScheme = dark ? .dark : .light
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.updatePalette()
+        UIScenarios.giveKnownExtensionsTheirIcons(app)
+        app.commandSystem?.env.modals.present(.extensionLauncher)
+        try? await Task.sleep(for: .milliseconds(600))
       case .extasksformore, .extasksremoval:
         // An extension's own request (its permissions.request / uninstallSelf), asked in Dew's prompt (light).
         app.preferences.colorScheme = .light
@@ -578,6 +607,15 @@ enum UIScenarios {
         app.openCommandBar?(CommandBarRequest(mode: .search))
         try? await Task.sleep(for: .milliseconds(400))
         for character in "wiki" { UIScenarios.postKey(String(character), window: window) }
+      case .commandlocked, .commandlockedside:
+        // Lazy Search with "wiki" typed and a field chip locked (⌥ Replace, or ⇧ Side Page): its key down and tinted, as
+        // a double tap of the modifier leaves it. The same in both builds.
+        app.openCommandBar?(CommandBarRequest(mode: .search))
+        try? await Task.sleep(for: .milliseconds(400))
+        for character in "wiki" { UIScenarios.postKey(String(character), window: window) }
+        try? await Task.sleep(for: .milliseconds(300))
+        app.commandSystem?.currentLazySearchModel?.toggleLock(self == .commandlocked ? .here : .side)
+        try? await Task.sleep(for: .milliseconds(500))
       case .commandpalette:
         // ⌘K posted through NSApp: the pipeline consumes it (the menu's ⌘K must not toggle it closed again).
         UIScenarios.postKey("k", modifiers: .command, window: window)
@@ -611,6 +649,12 @@ enum UIScenarios {
           UIScenarios.insertText("window", into: CommandBarFieldRegistry.field, window: window)
         }
         try? await Task.sleep(for: .milliseconds(600))
+      case .cheatsheetscrolled:
+        // The cheat sheet scrolled 120 pt: its rows under the scroll's top edge (soft from macOS 26).
+        app.toggleSideView(.cheatSheet)
+        try? await Task.sleep(for: .milliseconds(600))
+        UIScenarios.scrollDown(in: window.contentView, by: 120, rightOf: (window.contentView?.bounds.width ?? 0) / 2)
+        try? await Task.sleep(for: .milliseconds(400))
       case .onboarding:
         // The setup's first page in the card.
         if let system = SetupSnapshots.makeSystem(app: app) {
@@ -741,12 +785,14 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(500))
         UIScenarios.scrollToBottom(in: window.contentView)
         try? await Task.sleep(for: .milliseconds(300))
-      case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs:
+      case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs,
+           .themesolid, .themesoliddark, .themefloating, .themefloatingdark:
         // The Custom theme (Arc's picker on Magic's HSLuv rails): Sunrise's two colours (Mandarin to Blush) at the default
-        // intensity, some grain; light or dark; the picker open, or the window alone, a new page, or Settings' Theme cards.
+        // intensity, some grain; light or dark; the picker open, or the window alone, a new page, or Settings' Theme cards;
+        // or its fill on the solid frame, or in the floating sidebar's panel (ThemeFrameFill's other two places).
         var theme = CustomTheme.default.taking(CustomTheme.gradientPresets[0])
         theme.grain = 0.35
-        theme.appearance = [.themepickerdark, .themegradientdark].contains(self) ? .dark : .light
+        theme.appearance = [.themepickerdark, .themegradientdark, .themesoliddark, .themefloatingdark].contains(self) ? .dark : .light
         app.preferences.customTheme = theme
         app.preferences.colorScheme = .custom
         app.updatePalette()
@@ -757,6 +803,13 @@ enum UIScenarios {
           app.commandSystem?.env.modals.present(.accountPreferences(.general))
           try? await Task.sleep(for: .milliseconds(500))
           UIScenarios.scrollToBottom(in: window.contentView)
+        case .themesolid, .themesoliddark:
+          app.forcesSolidFrame = true
+        case .themefloating, .themefloatingdark:
+          app.layout.toggleLeftPanel(focusMode: false)
+          try? await Task.sleep(for: .milliseconds(400))
+          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+          try? await Task.sleep(for: .milliseconds(400))
         default: break
         }
         try? await Task.sleep(for: .milliseconds(600))
@@ -937,12 +990,12 @@ enum UIScenarios {
           app.runtime.goBack(t)
           try? await Task.sleep(for: .milliseconds(900))
         }
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit, .shelfnameedit, .newshelfedit:
-        // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page;
-        // Open on a shelf of 64 pages asking first.
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfpickerdark, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit, .shelfnameedit, .newshelfedit:
+        // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page (in
+        // dark too); Open on a shelf of 64 pages asking first.
         guard let env = app.commandSystem?.env else { return }
         DemoContent.clearShelves(app: app)
-        if self == .shelvesdark {
+        if self == .shelvesdark || self == .shelfpickerdark {
           app.preferences.colorScheme = .dark
           app.updatePalette()
         }
@@ -982,7 +1035,7 @@ enum UIScenarios {
         case .shelvestophit:
           // A shelved page in Top Hits with its ★ chip.
           env.modals.present(.lazySearch(LazySearchRequest(text: "sourdough")))
-        case .shelfpicker:
+        case .shelfpicker, .shelfpickerdark:
           guard let tab = ws?.primaryTab, let url = tab.url else { return }
           let title = tab.overriddenTitle ?? tab.title ?? ""
           app.library.saveToUnsorted(url: url, title: title)
@@ -1031,7 +1084,7 @@ enum UIScenarios {
         case .shelfopenconfirm:
           env.modals.present(.shelves)
           try? await Task.sleep(for: .milliseconds(300))
-          if let big = app.library.shelves.first(where: { $0.title == DemoContent.bigShelfTitle }) { ShelvesModalView.open(big.id, env: env) }
+          if let big = app.library.shelves.first(where: { $0.title == DemoContent.bigShelfTitle }) { ShelfOpening.open(big.id, env: env) }
         default:
           env.modals.present(.shelves)
         }
@@ -1210,6 +1263,77 @@ enum UIScenarios {
           try? await Task.sleep(for: .milliseconds(600))
         }
         try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("peekframes.txt"), atomically: true, encoding: .utf8)
+      case .nowplaying, .nowplayingdark:
+        // The player card at the sidebar's bottom (`NowPlayingCard`): the demo's "Lo-fi beats" page left playing in the
+        // background, a track with next and previous, the same in both builds.
+        app.preferences.colorScheme = self == .nowplayingdark ? .dark : .light
+        app.updatePalette()
+        guard let ws, let yt = ws.primaryTabs.first(where: { $0.title == "Lo-fi beats to code to" }),
+              let page = app.runtime.ensureBrowser(for: yt) as? MockBrowserHandle else { break }
+        page.simulateMediaSession(PageMediaSession(isPlaying: true, title: "Lo-fi beats to code to", artist: "Lofi Girl",
+                                                   canGoNext: true, canGoPrevious: true))
+        try? await Task.sleep(for: .milliseconds(1200))
+      case .bigswitch:
+        // A switch into and out of a 500-page workspace, 3 times each way (`bigswitch.txt`): per switch, the time from the
+        // switch to the end of its run-loop turn (layout and commit included), the list's rows and the row views it made,
+        // the row layouts, and the window's views (what AppKit walks for the next key view). The same in both builds.
+        guard let home = app.currentWorkspace else { break }
+        let big = app.actions.createWorkspace(title: "Big", icon: "📚", goTo: false)
+        for i in 0..<500 { big.addToTabs(BrowserTab(url: URL(string: "https://example.com/page/\(i)")!, title: "Big page \(i)")) }
+        try? await Task.sleep(for: .milliseconds(500))
+        func views(_ v: NSView) -> Int { 1 + v.subviews.reduce(0) { $0 + views($1) } }
+        var log = ""
+        for round in 0..<3 {
+          for target in [big, home] {
+            SwitchCost.reset()
+            SidebarCellCounters.layouts = 0
+            SidebarCellCounters.layoutMs = 0
+            SidebarCellCounters.rootLayouts = 0
+            let t0 = CACurrentMediaTime()
+            SwitchCost.untilEndOfTurn("bigswitch.turn")
+            app.actions.goToWorkspace(target)
+            let call = (CACurrentMediaTime() - t0) * 1000
+            try? await Task.sleep(for: .milliseconds(600))
+            let turn = SwitchCost.stats["bigswitch.turn"]?.ms ?? -1
+            var made = 0
+            app.dragController.tabList?.table?.enumerateAvailableRowViews { _, _ in made += 1 }
+            let rows = app.dragController.tabList?.rows.count ?? -1
+            let parts = SwitchCost.stats.filter { $0.key != "bigswitch.turn" }.sorted { $0.value.ms > $1.value.ms }.prefix(6)
+              .map { "\($0.key) \(String(format: "%.1f", $0.value.ms))ms×\($0.value.count)" }.joined(separator: ", ")
+            log += String(format: "round %d to %@: call %.1f ms, to end of turn %.1f ms; list rows %d, row views made %d, row layouts %d (%.1f ms), root layouts %d, window views %d; parts: %@\n",
+                          round, target === big ? "Big (500)" : "Home", call, turn, rows, made, SidebarCellCounters.layouts,
+                          SidebarCellCounters.layoutMs, SidebarCellCounters.rootLayouts, window.contentView.map(views) ?? -1, parts)
+          }
+        }
+        try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("bigswitch.txt"), atomically: true, encoding: .utf8)
+        app.actions.deleteWorkspace(big, undoable: false, userInitiated: false)
+      case .slideframes:
+        // The slides `shell-perf/core` presses, each captured on every frame it can, there and back
+        // (`slideframes-<slide>-<way>-f<NN>.png`, times in `slideframes.txt`): the motion proof's frames,
+        // the same in today's app and the AppKit twin.
+        var log = ""
+        let slides: [(String, () -> Void)] = [
+          ("split", { app.toggleSplitScreen() }),
+          ("sidebar", { withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) } }),
+          ("focus", { app.toasts.post(withFocusModeToggle { app.focus.toggleFocusMode() }) }),
+          ("cmdT", {
+            if app.commandSystem?.env.modals.modal == nil { app.openCommandBar?(CommandBarRequest(mode: .search)) }
+            else { app.commandSystem?.env.modals.dismiss() }
+          }),
+        ]
+        for (name, toggle) in slides {
+          for way in ["there", "back"] {
+            let start = Date()
+            toggle()
+            for i in 0..<30 {
+              WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent(String(format: "slideframes-\(name)-\(way)-f%02d.png", i)))
+              log += String(format: "%@ %@ f%02d %4.0f ms\n", name, way, i, Date().timeIntervalSince(start) * 1000)
+              try? await Task.sleep(for: .milliseconds(4))
+            }
+            try? await Task.sleep(for: .milliseconds(700))
+          }
+        }
+        try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("slideframes.txt"), atomically: true, encoding: .utf8)
       case .focusopen:
         // Focus mode, then the sidebar peeking out as by the override key or the left edge: the panel, no top bar.
         app.toasts.post(app.focus.toggleFocusMode())
@@ -1219,7 +1343,7 @@ enum UIScenarios {
       case .appletsempty:
         DemoContent.clearApplets(app: app)
       case .wsrowrest, .wsrowrestdark, .wsrowbubble, .wsrow, .wsrowdark, .wsrowcmd, .wsrowcmddark, .wsrowhidden, .wsrownarrow,
-           .wsrowtwo, .wsrowmany, .wsrowclip, .wsrowclipdark:
+           .wsrowtwo, .wsrowmany, .wsrowclip, .wsrowclipdark, .swipechain:
         // The workspace row (Settings › Advanced › Experimental, 2026-11-07): the sidebar of `sidebarall` without the
         // column; at rest, the icon lifted, the row pinned open, ⌘ held (numbers), ⌘ held with the sidebar hidden, the
         // narrowest sidebar, enough workspaces for two rows and for three that scroll (the block a column beside them), and
@@ -1237,7 +1361,7 @@ enum UIScenarios {
         if shared.tabs.isEmpty { _ = app.actions.createTab(in: shared, url: URL(string: "https://docs.example.com/shared/roadmap")!) }
         DemoContent.seedApplets(app: app, count: 6)
         if let ws { DemoContent.seedFolder(app: app, in: ws) }
-        if self == .wsrowmany || self == .wsrowtwo {
+        if self == .wsrowmany || self == .wsrowtwo || self == .swipechain {
           let icons = ["📚", "🏠", "✈️", "🎧", "🧪", "🛒", "🎮", "📈", "🌱", "🧘", "🍳", "📷", "🎨", "🧭", "🎲", "🪴"]
           for (i, icon) in icons.prefix(self == .wsrowtwo ? 4 : icons.count).enumerated() {
             _ = app.actions.createWorkspace(title: "Space \(i + 1)", icon: icon, goTo: false)
@@ -1283,6 +1407,31 @@ enum UIScenarios {
             try? await Task.sleep(for: .milliseconds(15))
           }
           row.view?.dripTimeScale = 1
+        case .swipechain:
+          // One quick chain of three workspace swipes, as WorkspaceSwipePerfSuite's fingers make them (the shared row
+          // controller's debug swipe hooks, the real callback path), 3 s in so a frame capture started with the launch
+          // catches it: the presentation cover holds the panes through the chain and fades 0.12 s once 0.1 s passes still.
+          if let first = app.library.visibleWorkspacesInThisWindow.first(where: { !$0.isSpecial }) { app.actions.goToWorkspace(first) }
+          try? await Task.sleep(for: .seconds(3))
+          for k in 0..<3 {
+            guard let token = row.debugBeginSwipe() else { break }
+            for step in 1...12 {
+              row.debugSwipe(token, amount: -0.05 * CGFloat(step))
+              try? await Task.sleep(for: .milliseconds(16))
+            }
+            row.debugSwipe(token, amount: -0.6, ended: true)
+            for amount in [0.72, 0.84] as [CGFloat] {
+              try? await Task.sleep(for: .milliseconds(16))
+              row.debugSwipe(token, amount: -amount)
+            }
+            if k == 2 {
+              try? await Task.sleep(for: .milliseconds(16))
+              row.debugSwipe(token, amount: -1, complete: true)
+            }
+          }
+          try? await Task.sleep(for: .milliseconds(1500))
+          NSLog("Dew swipechain: chain played, presentation holds %d, held now %@", app.presentationHolds,
+                app.presentationHold == nil ? "no" : "yes")
         default:
           break
         }
@@ -1362,6 +1511,52 @@ enum UIScenarios {
         if self == .foldershover || self == .foldershoverdark { app.sidebar.hoveredFolderItemID = DemoContent.sceneFolders.first?.id }
         // `dividerhover…`: the open "Planning" divider's row.
         if self == .dividerhover || self == .dividerhoverdark { app.sidebar.hoveredFolderItemID = DemoContent.sceneFolders.first?.dividers.first?.id }
+      case .extghost:
+        // The "New extension!" ghost on the workspace title row: an installed extension, not pinned here, marked as just
+        // installed (what a fresh install leaves), the same in both builds.
+        if let ws, let model = app.extensions?.model,
+           let info = model.installed.first(where: { $0.isEnabled && !model.isPinned($0.id, in: ws.id) && !model.isDefault($0.id) }) {
+          model.newlyInstalledID = info.id
+        }
+        try? await Task.sleep(for: .milliseconds(800))
+      case .extghostback, .extghostfloat, .extghostinstall, .extghostswitch:
+        // The ghost against the sidebar: `extghostback` marks the extension, hides the sidebar and brings it back (the
+        // ghost shows again); `extghostfloat` marks it with the sidebar hidden and floating, not shown (no ghost);
+        // `extghostinstall` hides the sidebar, marks it while hidden, then brings the sidebar back (the ghost shows);
+        // `extghostswitch` marks it, then goes to another workspace, whose title row is made after the ghost (as at
+        // launch): the ghost shows there. The same in both builds.
+        guard let model = app.extensions?.model else { break }
+        var target = ws
+        if self == .extghostswitch {
+          UIScenarios.extGhostHome = ws
+          target = app.library.visibleWorkspacesInThisWindow.first { !$0.isSpecial && $0.id != ws?.id }
+        }
+        guard let target,
+              let info = model.installed.first(where: { $0.isEnabled && !model.isPinned($0.id, in: target.id) && !model.isDefault($0.id) })
+        else { break }
+        switch self {
+        case .extghostback:
+          model.newlyInstalledID = info.id
+          try? await Task.sleep(for: .milliseconds(600))
+          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = false }
+          try? await Task.sleep(for: .milliseconds(600))
+          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+        case .extghostfloat:
+          app.layout.showLeftPanel = false
+          try? await Task.sleep(for: .milliseconds(400))
+          model.newlyInstalledID = info.id
+        case .extghostinstall:
+          app.layout.showLeftPanel = false
+          try? await Task.sleep(for: .milliseconds(400))
+          model.newlyInstalledID = info.id
+          try? await Task.sleep(for: .milliseconds(600))
+          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+        default:
+          model.newlyInstalledID = info.id
+          try? await Task.sleep(for: .milliseconds(600))
+          app.actions.goToWorkspace(target)
+        }
+        try? await Task.sleep(for: .milliseconds(1000))
       case .wsextensions:
         // The workspace title row with the applets above it and the mock engine's enabled extensions pinned at its end.
         DemoContent.seedApplets(app: app, count: 6)
@@ -1683,9 +1878,15 @@ enum UIScenarios {
         app.commandSystem?.env.settings.settings.siteSearchShortcuts = [:]
         app.preferences.colorScheme = .magic
         app.updatePalette()
-      case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs:
+      case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs,
+           .themesolid, .themesoliddark, .themefloating, .themefloatingdark:
         app.commandSystem?.env.modals.dismiss()
         app.showsThemePicker = false
+        if [.themesolid, .themesoliddark].contains(self) { app.forcesSolidFrame = false }
+        if [.themefloating, .themefloatingdark].contains(self) {
+          app.layout.showLeftPanel = false
+          app.layout.toggleLeftPanel(focusMode: false)
+        }
         app.preferences.customTheme = .default
         app.preferences.colorScheme = .magic
         app.updatePalette()
@@ -1700,7 +1901,7 @@ enum UIScenarios {
       case .darkmac:
         NSApp.appearance = nil
       case .wsrowrest, .wsrowrestdark, .wsrowbubble, .wsrow, .wsrowdark, .wsrowcmd, .wsrowcmddark, .wsrowhidden, .wsrownarrow,
-           .wsrowtwo, .wsrowmany, .wsrowclip, .wsrowclipdark:
+           .wsrowtwo, .wsrowmany, .wsrowclip, .wsrowclipdark, .swipechain:
         app.sidebar.showWorkspaceNumbers = false
         app.workspaceRow.commandHoldEnded()
         app.preferences.enableWorkspaceRow = false
@@ -1760,7 +1961,7 @@ enum UIScenarios {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
-      case .split, .downloads, .flaggeddownload, .extensions, .cheatsheet:
+      case .split, .downloads, .flaggeddownload, .extensions, .cheatsheet, .cheatsheetscrolled:
         if self == .flaggeddownload {
           for entry in app.downloads.activeEntries where entry.danger != .none { entry.item?.cancel() }
         }
@@ -1781,11 +1982,25 @@ enum UIScenarios {
       case .peekframes:
         app.layout.toggleLeftPanel(focusMode: false)
         DemoContent.clearApplets(app: app)
+      case .extghost:
+        app.extensions?.model.newlyInstalledID = nil
+      case .extghostback, .extghostfloat, .extghostinstall, .extghostswitch:
+        app.extensions?.model.newlyInstalledID = nil
+        app.layout.showLeftPanel = true
+        if let home = UIScenarios.extGhostHome { app.actions.goToWorkspace(home) }
+        UIScenarios.extGhostHome = nil
+      case .nowplaying, .nowplayingdark:
+        if let yt = app.currentWorkspace?.primaryTabs.first(where: { $0.title == "Lo-fi beats to code to" }),
+           let page = app.runtime.browser(for: yt) as? MockBrowserHandle {
+          page.simulateMediaSession(nil)
+        }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .drag:
         app.dragController.finish()
       case .popup, .confirm:
         while app.modals.current != nil { app.modals.dismiss() }
-      case .commandbar, .commandtyped, .commandpalette, .editurl:
+      case .commandbar, .commandtyped, .commandpalette, .editurl, .commandlocked, .commandlockedside:
         app.commandSystem?.env.modals.dismiss()
       case .keycapsprefs, .keycapsprefsdark, .keycapscheatsheet, .keycapscheatsheetdark, .keycapscommands, .keycapscommandsdark:
         app.commandSystem?.env.modals.dismiss()
@@ -1875,21 +2090,29 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit, .shelfnameedit, .newshelfedit:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfpickerdark, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit, .shelfnameedit, .newshelfedit:
         if self == .shelfpickeralso { DemoContent.postOption(false, in: app) }
         ShelvesModalView.scenarioRows = .init()
         while app.modals.current != nil { app.modals.dismiss() }
         if self == .shelvesexported { app.toasts.dismiss(id: ShelfExport.toastID) }
+        // The picker, Shelves and the open-confirm are command modals, not page questions: closed too, so none leaks into
+        // the next scene.
+        app.commandSystem?.env.modals.dismiss()
         if self == .shelfopenedfolder, let ws = app.currentWorkspace, let folder = ws.folders.first(where: { $0.name == "Recipes" }) {
           for page in FolderLayout.pages(in: folder) { ws.removeFromTabs(page) }
           ws.removeFolder(folder)
           FolderLayout.normalize(ws)
         }
         DemoContent.clearShelves(app: app)
-        if self == .shelvesdark {
+        if self == .shelvesdark || self == .shelfpickerdark {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
+      case .extlaunch, .extlaunchdark:
+        app.commandSystem?.env.modals.dismiss()
+        NSApp.appearance = nil
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .lockedurl:
         app.commandSystem?.env.modals.dismiss()
         if let t = app.currentWorkspace?.primaryTab { t.locked = false }
@@ -2321,11 +2544,23 @@ enum WindowSnapshot {
   private typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
 
   static func image(of window: NSWindow) -> CGImage? {
+    if InAppWindowCapture.isOn {
+      // Called on the main thread (the scenarios', the permission guide's snapshots).
+      let drawn = MainActor.assumeIsolated { UIClipFrame(ms: 0, image: InAppWindowCapture.image(of: window, rect: nil) ?? Self.blank) }.image
+      return drawn === Self.blank ? nil : drawn
+    }
     guard let handle = dlopen(nil, RTLD_NOW), let sym = dlsym(handle, "CGWindowListCreateImage") else { return nil }
     let fn = unsafeBitCast(sym, to: CreateImage.self)
     // kCGWindowListOptionIncludingWindow = 1 << 3, kCGWindowImageBoundsIgnoreFraming = 1 << 0, BestResolution = 1 << 3
     return fn(.null, 1 << 3, UInt32(window.windowNumber), (1 << 0) | (1 << 3))?.takeRetainedValue()
   }
+
+  /// One clear pixel, for a frame that couldn't be drawn (`image(of:)` gives nil for it).
+  nonisolated(unsafe) static let blank: CGImage = {
+    let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)!
+    return context.makeImage()!
+  }()
 
   @discardableResult
   static func write(window: NSWindow, to url: URL) -> Bool {
@@ -2337,42 +2572,6 @@ enum WindowSnapshot {
   }
 }
 
-/// A fixed stand-in for the desktop under the Liquid Glass frame in snapshots and tests (`AppState.showsStandInDesktop`):
-/// the glass shows what's behind the window, which in background mode (a desktop that isn't shown) is nothing at all, and
-/// on screen is whatever the user has there. It is drawn inside the window, under the glass, because the glass samples
-/// its own window's content even on a hidden desktop, while windows behind it are only composited on a shown one. A
-/// diagonal blue → yellow → green → red gradient with white stripes shows the blur, the tint and the glass's edges.
-struct StandInDesktopView: View {
-  var body: some View {
-    LinearGradient(colors: [Color(red: 0.12, green: 0.44, blue: 0.85), Color(red: 0.95, green: 0.69, blue: 0.20),
-                            Color(red: 0.17, green: 0.71, blue: 0.45), Color(red: 0.91, green: 0.25, blue: 0.18)],
-                   startPoint: .topLeading, endPoint: .bottomTrailing)
-      .overlay(alignment: .leading) {
-        HStack(spacing: 90) {
-          ForEach(0..<40, id: \.self) { _ in Color.white.opacity(0.55).frame(width: 30) }
-        }
-        .fixedSize(horizontal: true, vertical: false)
-      }
-      .clipped()
-      .allowsHitTesting(false)
-  }
-}
-
-/// The stand-in desktop under the sign-in and setup card in snapshots: the Mac's purple wallpaper (what the design mocks
-/// were rendered over), else `StandInDesktopView`. The card fills its window, so this only shows through its glass.
-struct SetupStandInDesktop: View {
-  @MainActor private static let wallpaper: NSImage? = ["Mac Purple.heic", "Mac Purple.png"].lazy
-    .compactMap { NSImage(contentsOfFile: "/System/Library/Desktop Pictures/\($0)") }.first
-
-  var body: some View {
-    if let image = Self.wallpaper {
-      Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).clipped().allowsHitTesting(false)
-    } else {
-      StandInDesktopView()
-    }
-  }
-}
-
 /// A frame of a UI scenario's clip: a part of our own window, captured off the main thread (animations run on it), and
 /// its time from the recording's start.
 struct UIClipFrame: @unchecked Sendable {
@@ -2381,7 +2580,8 @@ struct UIClipFrame: @unchecked Sendable {
 
   /// Captures `rect` (screen points, top-left origin) of `windowNumber` as fast as it can for `seconds`.
   nonisolated static func record(windowNumber: Int, rect: CGRect, seconds: Double) async -> [UIClipFrame] {
-    await withCheckedContinuation { continuation in
+    if InAppWindowCapture.isOn { return await InAppWindowCapture.record(windowNumber: windowNumber, rect: rect, seconds: seconds) }
+    return await withCheckedContinuation { continuation in
       Thread.detachNewThread {
         typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return continuation.resume(returning: []) }
@@ -2398,6 +2598,78 @@ struct UIClipFrame: @unchecked Sendable {
         continuation.resume(returning: frames)
       }
     }
+  }
+}
+
+/// Frames drawn from inside the app instead of the window server (`DEW_SNAPSHOT_IN_APP=1` or `--ui-snapshot-in-app`): the
+/// window's own layer tree, as presented at that moment (animations mid-flight), rendered into a bitmap at the screen's
+/// scale. It needs no screen-recording grant, and both builds draw it the same way. What it can't show: anything the
+/// window server composes (Liquid Glass and other backdrops come out empty or flat), web pages and video drawn by the
+/// engine's own surfaces, and the window's shadow. Off by default; the window-server capture stays the default.
+enum InAppWindowCapture {
+  /// Asked with the window's root layer just before a still's `render(in:)` (never a clip's frames, so a clip keeps one
+  /// look): nil draws the presented tree as always; otherwise the
+  /// layer to draw instead and what undoes its changes after. The AppKit twin sets it (`TwinInAppGlassCapture`) so its glass
+  /// draws as SwiftUI's does here; nil in today's app, whose capture doesn't change.
+  @MainActor static var beforeRender: ((CALayer, NSWindow) -> (draw: CALayer, undo: () -> Void)?)?
+
+  nonisolated static var isOn: Bool {
+    ProcessInfo.processInfo.environment["DEW_SNAPSHOT_IN_APP"] == "1" || CommandLine.arguments.contains("--ui-snapshot-in-app")
+  }
+
+  /// `rect`: a part of the window in screen points, top-left origin (as `UIClipFrame.record` takes it); nil: all of it.
+  /// `clip`: a frame of `record`'s, drawn as the presented tree always (`beforeRender` is for stills).
+  @MainActor static func image(of window: NSWindow, rect: CGRect?, clip: Bool = false) -> CGImage? {
+    guard let root = (window.contentView?.superview ?? window.contentView), let layer = root.layer else { return nil }
+    let scale = window.backingScaleFactor
+    var area = CGRect(origin: .zero, size: window.frame.size)
+    if let rect, let primary = NSScreen.screens.first {
+      // Screen top-left points to the window's own (bottom-left) points.
+      let top = primary.frame.height - window.frame.maxY
+      let x = rect.minX - window.frame.minX, yFromTop = rect.minY - top
+      area = CGRect(x: x, y: window.frame.height - yFromTop - rect.height, width: rect.width, height: rect.height)
+    }
+    let width = Int((area.width * scale).rounded()), height = Int((area.height * scale).rounded())
+    guard width > 0, height > 0,
+          let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+    context.scaleBy(x: scale, y: scale)
+    context.translateBy(x: -area.minX, y: -area.minY)
+    // A flipped root draws top-down.
+    if root.isFlipped {
+      context.translateBy(x: 0, y: window.frame.height)
+      context.scaleBy(x: 1, y: -1)
+    }
+    var drawn = layer.presentation() ?? layer
+    var undo: (() -> Void)?
+    if !clip, let swap = beforeRender?(layer, window) {
+      drawn = swap.draw
+      undo = swap.undo
+    }
+    drawn.render(in: context)
+    undo?()
+    return context.makeImage()
+  }
+
+  /// `UIClipFrame.record`'s frames, drawn on the main thread every 8 ms at most for `seconds`.
+  nonisolated static func record(windowNumber: Int, rect: CGRect, seconds: Double) async -> [UIClipFrame] {
+    await MainActor.run {
+      FileHandle.standardError.write("ui-scenarios: frames drawn in-app (no glass, no page surfaces)\n".data(using: .utf8)!)
+    }
+    let start = Date()
+    var frames: [UIClipFrame] = []
+    while Date().timeIntervalSince(start) < seconds {
+      let ms = Int(Date().timeIntervalSince(start) * 1000)
+      let frame: UIClipFrame? = await MainActor.run {
+        guard let window = NSApp.window(withWindowNumber: windowNumber),
+              let picture = InAppWindowCapture.image(of: window, rect: rect, clip: true) else { return nil }
+        return UIClipFrame(ms: ms, image: picture)
+      }
+      if let frame { frames.append(frame) }
+      try? await Task.sleep(for: .milliseconds(8))
+    }
+    return frames
   }
 }
 

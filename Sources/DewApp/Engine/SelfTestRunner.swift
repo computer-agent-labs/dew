@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import DewCore
 import DewEngine
 
@@ -255,9 +254,9 @@ final class SelfTestRunner {
       var addAfterShow: (() -> Void)?
       var attachAfterLoad: (() -> Void)?
       if mode == "swiftui" {
-        w.contentView = NSHostingView(rootView: SelfTestHostedBrowser(view: handle.view))
+        w.contentView = selfTestHostView(handle.view)
       } else if mode == "swiftui-late-attach" {
-        attachAfterLoad = { w.contentView = NSHostingView(rootView: SelfTestHostedBrowser(view: handle.view)) }
+        attachAfterLoad = { w.contentView = selfTestHostView(handle.view) }
       } else {
         let container = NSView(frame: NSRect(origin: .zero, size: w.contentLayoutRect.size))
         if mode.hasPrefix("layer-backed") {
@@ -331,19 +330,6 @@ extension SelfTestRunner {
       try? Data(line.utf8).write(to: url)
     }
   }
-}
-
-/// SwiftUI host for the layer-backed self-test (how the Dew UI embeds `BrowserHandle.view`).
-struct SelfTestHostedBrowser: NSViewRepresentable {
-  let view: NSView
-  func makeNSView(context: Context) -> NSView {
-    let box = NSView()
-    view.frame = box.bounds
-    view.autoresizingMask = [.width, .height]
-    box.addSubview(view)
-    return box
-  }
-  func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 @MainActor final class HarnessProbeDelegate: BrowserHandleDelegate {}

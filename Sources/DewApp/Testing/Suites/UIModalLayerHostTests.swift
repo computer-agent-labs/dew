@@ -19,14 +19,9 @@ extension UISuites {
                      : "own layer: the modals are drawn in their layer beside the root")
       let content = try ctx.unwrap(w.contentView, "the window's content view")
       let frameView = content.superview ?? content
-      if !inRoot {
-        let layer = try ctx.unwrap(ModalLayerHostingView.find(in: frameView), "the modal layer")
-        let command = try ctx.unwrap(frameView.subviews.first { $0 is CommandLayerHostingView }, "the command layer")
-        let (l, c) = (frameView.subviews.firstIndex(of: layer) ?? .max, frameView.subviews.firstIndex(of: command) ?? -1)
-        ctx.expect(layer.superview === frameView && l < c, "the modal layer sits beside the root, under the command layer", "\(l) vs \(c)")
-      }
-      ctx.expect((ModalLayerHostingView.find(in: frameView) != nil) == !inRoot,
-                 inRoot ? "no modal layer of its own in the root arm" : "the modal layer has its own hosting view")
+      // Where the layer is: today's beside the root under the command layer (UIModalLayerHostTests+SwiftUI.swift), the
+      // twin's in its root (Sources/DewTwin/Testing/UIModalLayerHostTests+Twin.swift).
+      try Self.expectModalLayerPlaced(ctx, content: content, frameView: frameView, inRoot: inRoot)
 
       let t = try await ctx.workspace(d, "Modal layer", tree: [("page", [])])
       let page = t["page"]
@@ -113,9 +108,7 @@ extension UISuites {
       let finding = report("find_bar", since: start)
       if !inRoot {
         ctx.expect(finding.bodies == 0, "the Peek's find bar doesn't re-render the root", "\(finding.bodies) root bodies")
-        // The layer's updates don't lay the root out (made in the root's update, the layer laid it out each time: 28).
-        ctx.expect(finding.layouts <= 3, "the Peek's find bar doesn't lay out the root", "\(finding.layouts) root layouts")
-        ctx.expect(finding.hostLayouts >= 1, "the find bar is laid out in the modal layer", "\(finding.hostLayouts) layer layouts")
+        Self.expectFindBarInModalLayer(ctx, window: w, layerLayouts: finding.hostLayouts, rootLayouts: finding.layouts)
       }
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Esc: the Peek's bar closes", timeout: 3) { !find.isFinding }

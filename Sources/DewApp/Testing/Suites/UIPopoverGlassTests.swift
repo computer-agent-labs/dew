@@ -1,6 +1,6 @@
 import AppKit
 import DewCore
-import SwiftUI
+import Observation
 
 /// Dew's popovers over dense text, light and dark: Workspace
 /// Settings (beside the sidebar's title), the sidebar's create menu (over the sidebar, from its corner "+") and the
@@ -175,8 +175,7 @@ extension UISuites {
 
         // Three from a stand-in spot over the page, each with its own content.
         let stand = PopoverGlassStandIn()
-        let spot = NSHostingView(rootView: PopoverGlassStandInView(state: stand, host: host, commands: commands)
-          .environment(app).environment(app.palette))
+        let spot = PopoverGlassProbe.standInSpot(state: stand, host: host, commands: commands, app: app)
         spot.frame = NSRect(x: content.bounds.midX + 40, y: content.bounds.midY + 140, width: 24, height: 24)
         content.addSubview(spot)
         ctx.onCleanup {
@@ -248,34 +247,9 @@ final class PopoverGlassStandIn {
   var kind: Kind?
 }
 
-/// A spot that shows one of three popovers with their own content and the call their sites make (`.dewPopover` there).
-struct PopoverGlassStandInView: View {
-  let state: PopoverGlassStandIn
-  let host: String
-  let commands: CommandSystem
-  @Environment(Palette.self) private var palette
 
-  var body: some View {
-    Color.clear
-      .dewPopover(isPresented: shows(.shelfIcon), arrowEdge: .bottom) { FolderIconPicker(selected: nil) { _ in } }
-      .background {
-        Color.clear.dewPopover(isPresented: shows(.passwordGenerator), arrowEdge: .trailing) {
-          PasswordGeneratorView(showing: shows(.passwordGenerator), password: .constant(""))
-        }
-      }
-      .overlay {
-        Color.clear.dewPopover(isPresented: shows(.siteSettings), arrowEdge: .bottom) {
-          commands.sitePreferencesPopover(host: host).environment(palette)
-        }
-      }
-  }
-
-  private func shows(_ kind: PopoverGlassStandIn.Kind) -> Binding<Bool> {
-    Binding(get: { state.kind == kind }, set: { if !$0, state.kind == kind { state.kind = nil } })
-  }
-}
-
-/// What the build shows popovers with, and the agents panel's popover as `AgentStatusItem` makes it.
+/// What the build shows popovers with; the agents panel's popover as `AgentStatusItem` makes it and the stand-in spot are
+/// each app's (UIPopoverGlassTests+SwiftUI.swift, the AppKit twin's UIPopoverGlassTests+Twin.swift).
 @MainActor
 enum PopoverGlassProbe {
   static let build = "our glass, DewPopover"
@@ -323,9 +297,6 @@ enum PopoverGlassProbe {
     NSApp.windows.first { $0 !== w && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
   }
 
-  /// The agents panel's popover as `AgentStatusItem` makes it; set by the agents' tests' provider
-  /// (`UIAgentSuiteParts`), nil in a build without agents.
-  static var agentsPopover: (@MainActor () -> DewPopover)?
 }
 
 /// Black-on-white lines, a dense page under a popover; takes no clicks.
