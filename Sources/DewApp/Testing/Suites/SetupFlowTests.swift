@@ -337,6 +337,8 @@ extension DewAccountSuites {
       ctx.expectEqual(setup.model.stepCount, 6, "no import: Pick your apps is on the path, six steps")
       ctx.expectEqual(setup.model.step, 2, "Pick your apps is the second step")
       ctx.expect(setup.importSummary == nil && app.library.workspaces.allSatisfy { restore.workspaces.contains($0.id) }, "nothing was imported")
+      // The preview zooms in on the applets as the page comes.
+      try await Task.sleep(for: .milliseconds(400))
       ctx.capture(w, "setup-apps")
       guard let scope = app.currentWorkspace?.editableAppletScope else {
         try ctx.skip("this profile's current workspace is private: nothing to pick")
@@ -359,6 +361,13 @@ extension DewAccountSuites {
       ctx.expectEqual(setup.pickedApps, ["github", "linear"], "two picks, in order")
       ctx.expectEqual(Array(setup.previewSpec.applets.compactMap { $0 }.suffix(2)), [.asset("github"), .asset("linear")],
                       "the picks land in the preview's applets")
+      // The picks on the zoomed preview's tiles, in each look, then Light again.
+      for look in [ColorSchemeSetting.light, .dark] {
+        setup.colorScheme = look
+        try await Task.sleep(for: .milliseconds(400))
+        ctx.capture(w, "setup-apps-picked-\(look.rawValue)")
+      }
+      setup.colorScheme = .light
       try await Self.click("setup.primary", "Continue", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
       @MainActor func added() -> [String] {
