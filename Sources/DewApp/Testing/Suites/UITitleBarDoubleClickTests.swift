@@ -213,13 +213,21 @@ struct PopoverToggleProbe {
       await E2EInput.click(at: try await at(), in: w)
       ctx.expect(await ctx.poll(timeout: 3) { opened() }, "\(name): a third click opens it again", state())
 
-      // A click while it opens: the first click's release opens it, the second press lands within its fade (0.12 s).
+      // A click while it opens: the first click's release opens it, and the second press lands as soon as its window is
+      // up, within its fade (0.12 s designed); bare presses, with none of a whole click's settling between them.
       await reset()
       await ctx.sleep(0.5)
       let p = try await at()
-      await E2EInput.click(at: p, in: w, holdFor: 0.01)
+      @MainActor func press() async {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+          if let e = E2EInput.mouseEvent(type, at: p, in: w, pressure: type == .leftMouseDown ? 1 : 0) { E2EInput.dispatch(e) }
+          if type == .leftMouseDown { await ctx.sleep(0.01) }
+        }
+      }
+      await press()
+      _ = await ctx.poll(timeout: 2, interval: 0.002) { window() != nil }
       let during = state()
-      await E2EInput.click(at: p, in: w, holdFor: 0.01)
+      await press()
       await ctx.sleep(1.0)
       let isOpen = opened(), isClosed = closed()
       ctx.log("\(name): second click while it opened (then: \(during)); a second on: \(state())")
