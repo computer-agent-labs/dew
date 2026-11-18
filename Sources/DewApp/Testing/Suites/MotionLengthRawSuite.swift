@@ -90,6 +90,10 @@ enum MotionLengthRawChecks {
                 Way(name: "reduce", factor: 0.75, reduce: true, animationsOn: true),
                 Way(name: "off", factor: 0.75, reduce: false, animationsOn: false)]
     var spans: [String: [Double]] = [:], peaks: [String: [Double]] = [:], ends: [Double] = []
+    // A run of each first, not counted: the probe's view is new, and its first animation was seen to start late.
+    Motion.factor = 1
+    _ = await run(ease)
+    _ = await run(bouncy)
     for way in ways {
       Motion.factor = way.factor
       Motion.reduceMotionOverride = way.reduce
