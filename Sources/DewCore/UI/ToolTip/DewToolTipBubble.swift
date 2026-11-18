@@ -33,12 +33,14 @@ public struct DewToolTipBackground: View {
       if let palette {
         if palette.glassFrame {
           FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
+            .maxGlassRim(shape)
         } else {
           solid(palette.background, in: shape)
         }
       } else if #available(macOS 26, *) {
         // No palette: a panel outside Dew's windows (the permission guide over System Settings).
         FrameGlass(fill: Color(nsColor: .windowBackgroundColor), shape: shape)
+          .maxGlassRim(shape)
       } else {
         solid(Color(nsColor: .windowBackgroundColor), in: shape)
       }
