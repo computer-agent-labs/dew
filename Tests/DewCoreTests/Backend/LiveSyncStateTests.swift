@@ -401,13 +401,15 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertNil(a.cookieStore.value("csrf"), "A's other cookie of that site went with the set")
     XCTAssertEqual(a.cookieStore.value("pref"), "dark", "another site's set is its own")
 
-    // B signs out of the shop: an empty set, and the site's cookies go on A.
+    // B clears all of the shop's cookies: an empty set never replaces a site's cookies, so A keeps
+    // them and B takes them back.
     b.clock += 20
     b.cookieStore.cookies[.shared] = b.cookieStore.cookies[.shared]?.filter { !$0.value.domain.hasSuffix("shop.example") }
     await b.live.checkCookies()
     try await b.round()
     try await a.round()
-    XCTAssertNil(a.cookieStore.value("session"))
+    XCTAssertEqual(a.cookieStore.value("session"), "b-account")
+    XCTAssertEqual(b.cookieStore.value("session"), "b-account", "B takes the server's set back")
     XCTAssertEqual(a.cookieStore.value("pref"), "dark")
   }
 
@@ -430,6 +432,24 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertNil(b.cookieStore.value("sid"), "B's cookies go")
     XCTAssertNil(b.cookieStore.value("csrf"))
     XCTAssertNil(b.cookieStore.value("pref"))
+  }
+
+  /// The same launch against the server that refuses an empty set over a site's cookies: nothing on the server changes,
+  /// A takes the server's sets back (its cookies come back), and B keeps its own.
+  func testCookiesGoneAtLaunchAreRefusedAndTheMacTakesTheServersSetsBack() async throws {
+    try await seedThreeSites()
+    let seeded = server.rows(LiveSyncRecords.cookies).map { "\($0.id) \($0.seq)" }.sorted()
+    try await wipeAndRelaunch(a)
+    XCTAssertTrue(a.live.state.hasPending, "the first cookie check at launch found every site gone")
+    try await a.round()
+    XCTAssertEqual(server.rows(LiveSyncRecords.cookies).map { "\($0.id) \($0.seq)" }.sorted(), seeded, "the server's sets are untouched")
+    XCTAssertEqual([a.cookieStore.value("sid"), a.cookieStore.value("csrf"), a.cookieStore.value("pref")], ["t-1", "t-2", "t-3"],
+                   "A's cookies come back")
+    XCTAssertFalse(a.live.state.hasPending)
+    await a.live.checkCookies()
+    XCTAssertFalse(a.live.state.hasPending, "and its next check has nothing to send")
+    try await b.round()
+    XCTAssertEqual([b.cookieStore.value("sid"), b.cookieStore.value("csrf"), b.cookieStore.value("pref")], ["t-1", "t-2", "t-3"], "B keeps its own")
   }
 
   /// Three test cookies of two sites on A, up and down to B.

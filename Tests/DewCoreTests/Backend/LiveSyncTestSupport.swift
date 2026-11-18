@@ -40,12 +40,13 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     set { lock.withLock { _refusesRecords = newValue } }
   }
   private var _refusesRecords = false
-  /// Takes a site's empty cookie set over a non-empty one, as the server did before the refusal.
+  /// Takes a site's empty cookie set over a non-empty one, as the server did before the refusal;
+  /// off, as `live.ts` now: refused as stale.
   var acceptsEmptyCookieSets: Bool {
     get { lock.withLock { _acceptsEmptyCookieSets } }
     set { lock.withLock { _acceptsEmptyCookieSets = newValue } }
   }
-  private var _acceptsEmptyCookieSets = true
+  private var _acceptsEmptyCookieSets = false
 
   func row(_ collection: String, _ id: String) -> Row? { lock.withLock { rows["\(collection)/\(id)"] } }
 
@@ -174,7 +175,8 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     }]
   }
 
-  /// Merges one change as `live.ts` does; the reason when it's refused (too large; a stale cookie set).
+  /// Merges one change as `live.ts` does; the reason when it's refused (too large; a stale cookie set, or an empty one
+  /// over a site's cookies).
   private func merge(_ change: [String: Any], device: String) -> String? {
     let collection = change["collection"] as! String
     let id = change["id"] as! String
@@ -184,6 +186,10 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
       return "too_large"
     }
     if let base = (change["base"] as? NSNumber)?.doubleValue, let row, row.deletedAt == nil, (row.times["cookies"] ?? 0) > base {
+      return "stale"
+    }
+    if !_acceptsEmptyCookieSets, collection == "cookies", let row, row.deletedAt == nil,
+       ((change["set"] as? [String: [Any]])?["cookies"]?.first as? [Any])?.isEmpty == true, (row.fields["cookies"] as? [Any])?.isEmpty == false {
       return "stale"
     }
     func write(_ fields: [String: Any], _ times: [String: Double], _ deletedAt: Double?) {

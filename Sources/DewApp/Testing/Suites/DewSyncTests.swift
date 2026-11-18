@@ -445,17 +445,18 @@ final class DewSyncSuites: E2ESuiteProvider {
       }
     },
     E2ESuite("sync-cookie-wipe", explicitOnly: true) { s in
-      s.summary = "Engine 158 drops every saved cookie at first launch: a Mac whose cookies are gone sends empty sets, and they delete the cookies on the account's other Macs (mock server)"
-      s.test("a cookie wipe spreads: another Mac's empty set deletes this Mac's cookies, and this Mac's own wipe goes up as empty sets at launch",
+      s.summary = "Engine 158 drops every saved cookie at first launch: a Mac whose cookies are gone sends empty sets; the server refuses an empty set over a site's cookies (mock server)"
+      s.test("a cookie wipe doesn't spread: another Mac's empty set is refused and this Mac keeps its cookies; this Mac's own wipe at launch is refused and its cookies come back",
              timeout: 180, requires: [.fixtures, .realEngine]) { ctx in try await Self.cookieWipe(ctx) }
     }]
   }
 
   /// `sync-cookie-wipe`: this app is two Macs of one account in turn. As Mac B: test cookies of a fixture site go up,
   /// then another Mac (a 0.0.102 Mac whose cookies the engine dropped) sends that site's set empty, as its first cookie
-  /// check after launch does, and this Mac's cookies go. As Mac A: the cookies go up again, live sync stops (a quit),
-  /// the engine's cookies are deleted (what 158's load leaves), live sync starts again (a launch: the first sync, then a
-  /// cookie check at once), and the server's set becomes empty. Test cookies only; times from the run's clock.
+  /// check after launch does: refused, and this Mac keeps its cookies (before the refusal they went). As Mac A: live
+  /// sync stops (a quit), the engine's cookies are deleted (what 158's load leaves), live sync starts again (a launch:
+  /// the first sync, then a cookie check at once): its empty set is refused and the server's set comes back into the
+  /// engine (before the refusal the server's set became empty). Test cookies only; times from the run's clock.
   @MainActor
   static func cookieWipe(_ ctx: E2EContext) async throws {
     try refusePrivateRun(ctx)
@@ -519,19 +520,17 @@ final class DewSyncSuites: E2ESuiteProvider {
     let rejected = pushed["rejected"].array ?? []
     try await readRows()
     ctx.log("the 158 Mac's empty set: \(rejected.isEmpty ? "taken" : "refused (\(rejected.compactMap { $0["reason"].string }))"); \(tally())")
-    ctx.expect(rejected.isEmpty, "the server takes the empty set")
-    ctx.expectEqual(count(), 0, "the server's set is empty")
-    ctx.expect(time() > seeded, "with a newer time")
-    started = Date()
-    try await ctx.waitUntil("B's cookies of the site are gone", timeout: 20) { await local() == 0 }
-    ctx.metric("wipe.b_lost_ms", Date().timeIntervalSince(started) * 1000)
+    ctx.expectEqual(rejected.compactMap { $0["reason"].string }, ["stale"], "the server refuses the empty set")
+    ctx.expectEqual(count(), 3, "the server's set keeps its cookies")
+    ctx.expectEqual(time(), seeded, "and its time")
+    // Three polls later, this Mac still has them.
+    try await Task.sleep(for: .seconds(3))
+    let kept = await local()
+    ctx.expectEqual(kept, 3, "B keeps its cookies")
 
-    // Mac A: the cookies go up again (a later set), then A quits.
-    try await seed()
-    await live.checkCookies()
-    try await ctx.waitUntil("the site's set is on the server again", timeout: 15) { try await readRows(); return count() >= 3 }
+    // Mac A: quits.
     let before = time()
-    ctx.log("A seeded: \(tally()); the site's set: \(count()) cookies")
+    let pushesBefore = (try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)"))["pushes"].int ?? 0
     sync.setAutoSync([], showNotification: false)
     try await ctx.waitUntil("live sync stopped", timeout: 10) { !live.isActive }
     // 158's load: the engine's cookies are gone (written expired, which deletes them).
@@ -541,11 +540,14 @@ final class DewSyncSuites: E2ESuiteProvider {
     // The launch: the first sync, then the first cookie check at once.
     started = Date()
     sync.setAutoSync([.session, .cookies], showNotification: false)
-    try await ctx.waitUntil("A's empty set is on the server", timeout: 30) { try await readRows(); return count() == 0 }
-    ctx.metric("wipe.a_empty_up_ms", Date().timeIntervalSince(started) * 1000)
-    ctx.log("after A's launch: \(tally()); the site's set: \(count()) cookies, \(time() > before ? "newer" : "not newer") than A's last")
-    ctx.expect(time() > before, "a newer time than the set it replaced")
-    ctx.expectEqual(row()?["device"].string, backend.config.deviceID, "from this Mac")
+    try await ctx.waitUntil("A's cookies come back", timeout: 30) { await local() == 3 }
+    ctx.metric("wipe.a_restored_ms", Date().timeIntervalSince(started) * 1000)
+    let pushes = (try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)"))["pushes"].int ?? 0
+    try await readRows()
+    ctx.log("after A's launch: \(tally()); the site's set: \(count()) cookies, time \(time() == before ? "unchanged" : "changed"); pushes since the quit: \(pushes - pushesBefore)")
+    ctx.expect(pushes > pushesBefore, "A sent its empty set")
+    ctx.expectEqual(count(), 3, "the server's set keeps its cookies")
+    ctx.expectEqual(time(), before, "and its time")
   }
 
   /// A real profile's session is never uploaded or replaced by a test, even against the local mock.

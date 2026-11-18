@@ -12,7 +12,7 @@
 // `/v1/sync/records` merges like the server: per field the later time wins (equal: the larger device id), tombstones,
 // a whole record made after its delete comes back, epochs bumped by DELETE /v1/sync. A change that's too large (16 KB, a
 // `cookies` or `tweak` record 64 KB), a tweak field the server doesn't know, or not a change at all is left out and listed in the push's `rejected`, as is a cookie set
-// whose `base` is older than the mock's (`stale`). Visits in a cleared range sent later are kept, as on the server. No
+// whose `base` is older than the mock's, or an empty one over a site's cookies (`stale`). Visits in a cleared range sent later are kept, as on the server. No
 // WebSocket doorbell: the app polls the mock.
 
 import {buildPreset, PRESETS, recordsOf} from './presets.mjs';
@@ -50,6 +50,10 @@ export function createSyncRoutes(ctx) {
     const set = Object.entries(change.set || {}).map(([f, [value, t]]) => [f, value, cap(t)]);
     if (change.collection === 'cookies' && typeof change.base === 'number' && row && row.deletedAt === undefined
       && (row.times.cookies ?? 0) > change.base) return 'stale';
+    // An empty cookie set never replaces a site's cookies (live.ts): stale, the Mac takes the mock's.
+    const sent = change.set?.cookies?.[0];
+    if (change.collection === 'cookies' && row && row.deletedAt === undefined && Array.isArray(sent) && sent.length === 0
+      && Array.isArray(row.fields.cookies) && row.fields.cookies.length > 0) return 'stale';
     const whole = () => write(Object.fromEntries(set.map(([f, v]) => [f, v])), Object.fromEntries(set.map(([f, , t]) => [f, t])));
     // Only a whole record makes one (a patch of a pruned one is dropped).
     if (!row) { if (change.create) whole(); return; }
