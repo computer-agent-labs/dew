@@ -67,6 +67,7 @@ extension UIAnchors {
     Entry("preferences.close", "Closes the Settings window."),
     Entry("preferences.shortcuts.search", "Search shortcuts, in Settings › Shortcuts: finds a command to change its keys."),
     Entry("preferences.shortcuts.row.<command>", "A command's row in Settings › Shortcuts: click its keys to record new ones."),
+    Entry("preferences.waypoints", "Set waypoints…, in Settings › Pages & Links: opens the waypoints, where links from a site open."),
   ]
 
   /// Where a setting's control is, as the person sees it: `DewSetting`'s section and title are `dew settings`'
@@ -198,5 +199,106 @@ extension UIAnchors {
   static func settingLabel(_ id: String) -> String? {
     guard id.hasPrefix("settings."), let setting = DewSettings.setting(String(id.dropFirst("settings.".count))) else { return nil }
     return place(for: setting)?.label
+  }
+
+  // MARK: Agents pointing (`dew point --ui`)
+
+  /// Anchors guides may point at but agents may not, beyond what `personOnly` reads from the settings: a box from an
+  /// agent on the switch that lets agents in would nudge the person its way.
+  public static let notPointable: Set<String> = ["settings.command-line"]
+
+  /// What only the person answers, by its tag's start: none of these is ever an anchor (`UIAnchorCatalogueTests`), so no
+  /// agent can point at one. A page's and an agent's permission questions, Dew Agent's question cards and the guide card's
+  /// Do it for me, Setup's preview, a report's Send.
+  public static let personOnlyPrefixes = ["promptModal.", "agentPermission.", "agent.question", "dewAgent.agent.question", "dewAgent.help.",
+                                          "setup.preview", "report.send", "guide."]
+
+  /// The Settings sections that are the person's alone: their account (signing in and out) and their passwords.
+  public static let personsSections: Set<String> = [PreferencesCategory.account.name, PreferencesCategory.passwordManager.name]
+
+  /// Why an agent may not point at `id`, nil when it may. The person's alone: a setting Help can't put on a card
+  /// (agents' access, AI, cookies, notifications…), Clear and Done (they close pages), Settings' Account and Passwords
+  /// rows, and what only the person answers. The same set `Guide.personsOwn` keeps out of Dew Agent's guides, and more:
+  /// an agent's words beside them ("turn this off to go on") would sit in Dew's own overlay.
+  public static func personOnly(_ id: String) -> String? {
+    if notPointable.contains(id) { return "only the person turns it on" }
+    if id.hasPrefix("settings.") {
+      let key = String(id.dropFirst("settings.".count))
+      return DewSettings.helpAccess(key) == .card ? nil : "only the person changes that setting"
+    }
+    if id == "sidebar.cleanUp" || id.hasPrefix("tabRow.done.") { return "it closes pages" }
+    if id.hasPrefix("preferences.category."), personsSections.contains(String(id.dropFirst("preferences.category.".count))) {
+      return "it's the person's account and passwords"
+    }
+    if personOnlyPrefixes.contains(where: { id.hasPrefix($0) }) { return "only the person answers it" }
+    return nil
+  }
+
+  /// Whether an agent may point at `id`: a control in the catalogue that isn't the person's alone (`personOnly`).
+  public static func isPointable(_ id: String) -> Bool {
+    describe(id) != nil && personOnly(id) == nil
+  }
+
+  /// The catalogue entries agents may point at: a pattern entry by its kind (`tabRow.done.<page>` isn't, `tabRow.lock.`
+  /// is), a section's row by its name.
+  public static var pointableCatalogue: [Entry] {
+    catalogue.filter { isPointable($0.isPattern ? $0.prefix + "x" : $0.id) }
+  }
+
+  /// Anchors that were renamed, old id to new, kept a release or so: an agent naming the old one gets the new one.
+  public static let renamed: [String: String] = [:]
+
+  /// `id` as it's called now: itself, or its new name if it was renamed (`renamed`).
+  public static func current(_ id: String, renamed: [String: String] = renamed) -> (id: String, was: String?) {
+    if let new = renamed[id] { return (new, id) }
+    for (old, new) in renamed where old.hasSuffix(".") && id.hasPrefix(old) && id.count > old.count {
+      return (new + id.dropFirst(old.count), id)
+    }
+    return (id, nil)
+  }
+
+  /// The anchors agents may point at whose ids are closest to `id` (a typo, an old name): up to `count`.
+  public static func closest(_ id: String, count: Int = 3) -> [String] {
+    let wanted = Array(id.lowercased())
+    func distance(_ other: String) -> Int {
+      let b = Array(other.lowercased())
+      var row = Array(0...b.count)
+      for (i, ca) in wanted.enumerated() {
+        var previous = row[0]
+        row[0] = i + 1
+        for (j, cb) in b.enumerated() {
+          let saved = row[j + 1]
+          row[j + 1] = min(row[j + 1] + 1, row[j] + 1, previous + (ca == cb ? 0 : 1))
+          previous = saved
+        }
+      }
+      return row[b.count]
+    }
+    let ids: [String] = pointableCatalogue.map(\.id)
+    let scored: [(id: String, score: Int)] = ids.map { (id: $0, score: distance($0)) }
+    let sorted = scored.sorted { a, b in a.score != b.score ? a.score < b.score : a.id < b.id }
+    return sorted.prefix(count).map(\.id)
+  }
+
+  /// Where `id` is when it isn't on screen, and the `dew` command that shows it, if one does: what `dew point --ui`
+  /// answers instead of drawing.
+  public static func whereIs(_ id: String) -> (place: String, shows: String?) {
+    func settings(_ category: PreferencesCategory) -> (String, String?) {
+      ("in Settings › \(category.name)", "dew settings open \(category.name.split(separator: " ").first.map { $0.lowercased() } ?? "")")
+    }
+    if id.hasPrefix("settings."), let setting = DewSettings.setting(String(id.dropFirst("settings.".count))), let place = place(for: setting) {
+      guard let category = place.category else { return ("in the Shortcuts cheat sheet", nil) }
+      let (section, shows) = settings(category)
+      return (section + (place.shownWhen.map { ", \($0)" } ?? ""), shows)
+    }
+    if id == "preferences.waypoints" { return settings(.pagesAndLinks) }
+    if id.hasPrefix("preferences.shortcuts.") { return settings(.shortcuts) }
+    if id.hasPrefix("preferences.") { return ("in Settings", "dew settings open") }
+    if id.hasPrefix("commandBar.") { return ("in Lazy Search, while it's open", nil) }
+    if id.hasPrefix("workspaceSettings.") { return ("in the workspace's settings (⋯ beside its name)", nil) }
+    if id.hasPrefix("workspaceOverview.") { return ("in All workspaces", nil) }
+    if id.hasPrefix("tabRow.") { return ("in the page's row, in the sidebar", nil) }
+    if id == "findBar" { return ("in Find on page, while it's open", nil) }
+    return ("not on screen now", nil)
   }
 }

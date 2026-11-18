@@ -39,6 +39,7 @@ struct LinkRulesRow: View {
           .accessibilityIdentifier("preferences.linkRules.summary")
       }
       SettingsButton(buttonTitle, id: "linkRules.manage", action: action)
+        .uiAnchor("preferences.waypoints")
     }
     .settingsRowPadding()
   }

@@ -167,10 +167,18 @@ public final class LayoutState {
   /// A Help guide points into a hidden sidebar (`GuidePlayer`): it's shown, as a hover shows it, until the step moves on.
   public var guideHoldsSidebar: Bool = false
 
+  /// An agent points into a hidden sidebar (`UIPointPlayer`, `dew point --ui`): shown, as a hover shows it, while the
+  /// point is up.
+  public var pointHoldsSidebar: Bool = false
+
+  /// Check for updates answers in the Update ready card, in a hidden sidebar (`UpdateCardReveal`): shown, as a hover
+  /// shows it, for a few seconds.
+  public var updateHoldsSidebar: Bool = false
+
   /// `true` while a tab/workspace drag or a sidebar popover is active: a hidden floating sidebar is laid
   /// out at `savedLeftPanelWidth` instead of collapsing under the drag/popover.
   public var keepsFloatingSidebarOpen: Bool {
-    isDraggingSidebarItem || showingLeftPanelPopover || showingExtensionPopover || guideHoldsSidebar
+    isDraggingSidebarItem || showingLeftPanelPopover || showingExtensionPopover || guideHoldsSidebar || pointHoldsSidebar
   }
 
   /// The sidebar is on screen: shown, or a hidden floating one held open by a drag or a popover.
@@ -289,13 +297,18 @@ public final class LayoutState {
     didSet { recalculateCurrentShowTopBar() }
   }
 
+  /// An agent points at a hidden top bar (`UIPointPlayer`): it shows while the point is up.
+  public var pointHoldsTopBar: Bool = false {
+    didSet { recalculateCurrentShowTopBar() }
+  }
+
   /// Top bar overlays the page and is hidden until hovered: `focusMode || autoHideTopBar`.
   public var topBarFloating: Bool {
     focusModeActive || autoHideTopBar
   }
 
   /// Whether the top bar is visible: `!topBarFloating || showTopBar || showingTranslatorPopover || guideHoldsTopBar ||
-  /// customizingButtons`.
+  /// customizingButtons || pointHoldsTopBar`.
   /// Recomputed whenever an input changes. (Never written directly to force-hide the bar; set `showTopBar = false`
   /// instead.)
   public private(set) var currentShowTopBar: Bool
@@ -303,6 +316,7 @@ public final class LayoutState {
   /// Re-derives `currentShowTopBar`. Only writes (and so only notifies observers) when the value changes.
   public func recalculateCurrentShowTopBar() {
     let newValue = !topBarFloating || showTopBar || showingTranslatorPopover || guideHoldsTopBar || customizingButtons
+      || pointHoldsTopBar
     if currentShowTopBar != newValue {
       currentShowTopBar = newValue
     }
