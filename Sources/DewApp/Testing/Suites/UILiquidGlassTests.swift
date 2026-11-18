@@ -344,9 +344,11 @@ extension UISuites {
       let t = try await ctx.workspace(d, "Blur", tree: [("article", [])], urls: [article])
       await d.e2eSelectWorkspace(id: t.ws)
       await ctx.sleep(2.0)   // the article loads and paints
-      // The middle of the page card (the sidebar is on the left), in window points from the bottom.
+      // The busiest band of the page card (the sidebar is on the left), in window points from the bottom: the article's
+      // text sits at its top on a tall window and fills more of a short one, so the band is picked with the blur off.
       let width = w.frame.width, height = w.frame.height
-      let rect = NSRect(x: width * 0.45, y: height * 0.25, width: width * 0.35, height: height * 0.45)
+      let bands = (0..<8).map { i in NSRect(x: width * 0.22, y: height * (0.06 + 0.11 * Double(i)), width: width * 0.7, height: height * 0.11) }
+      var rect = bands[0]
       @MainActor func detail(_ name: String) throws -> Double {
         let image = try ctx.unwrap(ctx.capture(w, "mission-control-blur-\(name)"), "\(name): window capture")
         return try ctx.unwrap(UISuites.fineContrast(image, rect, windowHeight: height, scale: CGFloat(image.width) / width),
@@ -354,6 +356,10 @@ extension UISuites {
       }
       app.missionControlBlur = false
       await ctx.sleep(0.5)
+      let first = try ctx.unwrap(ctx.capture(w, "mission-control-blur-pick"), "window capture to pick the band")
+      let scores = bands.map { UISuites.fineContrast(first, $0, windowHeight: height, scale: CGFloat(first.width) / width) ?? 0 }
+      rect = bands[scores.indices.max { scores[$0] < scores[$1] } ?? 0]
+      ctx.log("the busiest band: \(rect) (\(scores.map { String(format: "%.2f", $0) }.joined(separator: " ")))")
       let off = try detail("off")
       app.missionControlBlur = true
       await ctx.sleep(0.8)
