@@ -370,7 +370,7 @@ final class TwinCreatePageRow: NSView {
     guard on != hovering else { return }
     hovering = on
     let fade = CATransition()
-    fade.duration = AnimationPolicy.app.enabled ? 0.2 : 0
+    fade.duration = AnimationPolicy.app.enabled ? Motion.duration(0.2) : 0
     fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     layer?.add(fade, forKey: "twin.hover")
     needsLayout = true

@@ -134,7 +134,9 @@ final class TwinClutterBoxGlyph {
     guard let part = Self.parts.first(where: { $0.id == id }), let layers = layersByID[id] else { return }
     let motion = part.motion
     let p: CGFloat = up ? 1 : 0
-    let animation: Animation = up ? .spring(duration: part.duration, bounce: 0.3) : .spring(duration: 0.23, bounce: 0)
+    // Today's `animationWrapper`: through the policy, so at the app's length (`Motion`); the stagger (`part.delay`) is
+    // today's as designed.
+    let animation = AnimationPolicy.app(up ? .spring(duration: part.duration, bounce: 0.3) : .spring(duration: 0.23, bounce: 0))
     for l in [layers.shape, layers.mask].compactMap({ $0 }) {
       TwinLayerMotion.set(l, "transform.rotation.z", to: motion.degrees * p * .pi / 180, animation: animation)
       TwinLayerMotion.set(l, "transform.translation.x", to: motion.dx * p, animation: animation)

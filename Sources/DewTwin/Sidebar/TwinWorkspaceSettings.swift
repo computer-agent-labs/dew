@@ -385,7 +385,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     // The icon button and the name. The button's colour (`.primary` at 8 % while the picker shows) is under the popover's
     // `.animationWrapper(.easeInOut(duration: 0.15), value: showsIconPicker)`: its fill eases with the swap.
     let fillForPicker = editing == .icon
-    let fillMotion = iconFillForPicker != nil && iconFillForPicker != fillForPicker ? Animation.easeInOut(duration: 0.15) : nil
+    let fillMotion = iconFillForPicker != nil && iconFillForPicker != fillForPicker ? AnimationPolicy.app(.easeInOut(duration: 0.15)) : nil
     iconFillForPicker = fillForPicker
     iconButton.setColor(NSColor.labelColor.opacity(fillForPicker ? 0.08 : 0), animation: fillMotion)
     iconButton.frame = CGRect(x: 15, y: y, width: h, height: h)

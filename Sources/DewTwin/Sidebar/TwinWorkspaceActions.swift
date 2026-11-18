@@ -352,7 +352,7 @@ final class TwinWorkspaceActions: NSView {
       onHover?(on)
       // The 0.15 s ease: the chip's and the ink's change fade over.
       let fade = CATransition()
-      fade.duration = AnimationPolicy.app.enabled ? 0.15 : 0
+      fade.duration = AnimationPolicy.app.enabled ? Motion.duration(0.15) : 0
       fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       layer?.add(fade, forKey: "twin.hover")
       needsLayout = true

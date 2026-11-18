@@ -7,9 +7,11 @@ import DewCore
 // `FolderCountLabel`, `.numericText`).
 
 /// `simplePivotY`: a face turns away about its vertical middle (0.1 s ease-out to 89.99°), then the next one turns in from
-/// the other side (0.1 s ease-in, after 0.1 s), seen at perspective 0.5. Reversed, both turn the other way.
+/// the other side (0.1 s ease-in, after 0.1 s), seen at perspective 0.5. Reversed, both turn the other way. Both halves
+/// and the wait between them at the app's length (`Motion.scaled`, as today's `simplePivotY`).
 @MainActor
 enum TwinPivotY {
+  /// Each half as designed (the motions take it through `Motion.scaled`, the wait between them through `Motion.duration`).
   static let time = 0.1
   static let angle = 89.99 * Double.pi / 180
   private static let key = "twin.pivotY"
@@ -29,7 +31,7 @@ enum TwinPivotY {
 
   /// The insertion: from edge-on to flat, after the face before has turned away.
   static func comeIn(_ layer: CALayer, reversed: Bool) {
-    let motion = Animation.easeIn(duration: time).delay(time).caAnimation(keyPath: "transform")
+    let motion = Motion.scaled(Animation.easeIn(duration: time).delay(time)).caAnimation(keyPath: "transform")
     guard let basic = motion as? CABasicAnimation else { return }
     basic.fromValue = NSValue(caTransform3D: turned(layer, by: reversed ? angle : -angle))
     basic.toValue = NSValue(caTransform3D: layer.transform)
@@ -38,7 +40,7 @@ enum TwinPivotY {
 
   /// The removal: from flat to edge-on, held there until `stop` (the row hides the face then).
   static func goOut(_ layer: CALayer, reversed: Bool) {
-    let motion = Animation.easeOut(duration: time).caAnimation(keyPath: "transform")
+    let motion = Motion.scaled(Animation.easeOut(duration: time)).caAnimation(keyPath: "transform")
     guard let basic = motion as? CABasicAnimation else { return }
     basic.fromValue = NSValue(caTransform3D: layer.transform)
     basic.toValue = NSValue(caTransform3D: turned(layer, by: reversed ? -angle : angle))
@@ -198,13 +200,13 @@ final class TwinDropIn {
     scale.values = [1, 1.22, 0.94, 1]
     scale.keyTimes = [0, NSNumber(value: 0.11 / 0.32), NSNumber(value: 0.22 / 0.32), 1]
     scale.calculationMode = .cubic
-    scale.duration = 0.32
+    scale.duration = Motion.duration(0.32)  // keyTimes are shares: the whole bounce at the app's length
     bounce.add(scale, forKey: "twin.dropInBounce")
     let fade = CAKeyframeAnimation(keyPath: "opacity")
     fade.values = [0, 1, 0]
     fade.keyTimes = [0, NSNumber(value: 0.13 / 0.55), 1]
     fade.calculationMode = .cubic
-    fade.duration = 0.55
+    fade.duration = Motion.duration(0.55)
     glow.opacity = 0
     glow.isHidden = false
     glow.add(fade, forKey: "twin.dropInGlow")
@@ -224,6 +226,8 @@ final class TwinCountRoll {
   private var roll: (from: Int, to: Int)?
   private var labels: [TwinLabel] = []
   private var end: DispatchWorkItem?
+  /// Today's `.snappy(duration: 0.25)` at the app's length (`Motion`); the roll's end waits for the same.
+  private static var rollMotion: Animation { Motion.scaled(.snappy(duration: 0.25)) }
   /// Lays the row out again once a roll is over (its number back in its label).
   var finished: (() -> Void)?
 
@@ -266,7 +270,7 @@ final class TwinCountRoll {
         guard let layer = digits.layer else { continue }
         // The new one in from below (more) or above (fewer); the old one out the other way.
         let below = (up ? reach : -reach) * (flipped ? 1 : -1)
-        let motion = Animation.snappy(duration: 0.25)
+        let motion = Self.rollMotion
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.setValue(comingIn ? below : 0, forKeyPath: "transform.translation.y")
@@ -280,7 +284,7 @@ final class TwinCountRoll {
         self?.finished?()
       }
       end = work
-      DispatchQueue.main.asyncAfter(deadline: .now() + Animation.snappy(duration: 0.25).duration, execute: work)
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.rollMotion.duration, execute: work)
     } else {
       for digits in labels { digits.frame.origin.x = x - 2 }
     }

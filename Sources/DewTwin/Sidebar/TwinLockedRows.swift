@@ -16,7 +16,7 @@ private func twinLockFade(_ layers: [CALayer?]) {
   guard twinLockMotion() != nil else { return }
   for layer in layers.compactMap({ $0 }) {
     let fade = CATransition()
-    fade.duration = 0.12
+    fade.duration = Motion.duration(0.12)  // twinLockMotion's length (it comes through the policy)
     fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     layer.add(fade, forKey: "twin.lockFade")
   }

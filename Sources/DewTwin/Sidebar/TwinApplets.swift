@@ -460,7 +460,7 @@ final class TwinApplets: NSView {
 
     private func ease() {
       let fade = CATransition()
-      fade.duration = AnimationPolicy.app.enabled ? 0.1 : 0
+      fade.duration = AnimationPolicy.app.enabled ? Motion.duration(0.1) : 0
       fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       layer?.add(fade, forKey: "twin.hover")
       needsLayout = true
