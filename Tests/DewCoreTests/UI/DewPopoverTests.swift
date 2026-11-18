@@ -10,7 +10,7 @@ final class DewPopoverTests: XCTestCase {
   private let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
   private let body = CGSize(width: 200, height: 100)
   private let radius: CGFloat = 16
-  private var t: CGFloat { PopoverBubbleMetrics.tipLength }
+  private var t: CGFloat { DewPopoverLayout.tipStyle.length }
 
   // MARK: Placement
 
@@ -63,13 +63,51 @@ final class DewPopoverTests: XCTestCase {
   /// The tip area (where the emboss light is left out): the tip and the seam at its base, never the body.
   func testTheTipAreaIsTheTipNotTheBody() {
     let rect = CGRect(x: 0, y: 0, width: 200, height: 100 + t)
-    let centred = PopoverTipArea(bubble: PopoverBubbleShape(side: .top, tip: .centered(100), cornerRadius: radius)).path(in: rect)
+    let centred = PopoverTipArea(bubble: PopoverBubbleShape(side: .top, tip: .centered(100), cornerRadius: radius,
+                                                            style: DewPopoverLayout.tipStyle)).path(in: rect)
     XCTAssertTrue(centred.contains(CGPoint(x: 100, y: t - 2)))         // in the tip, just over its base
     XCTAssertFalse(centred.contains(CGPoint(x: 100, y: t + 20)))       // the body
     XCTAssertFalse(centred.contains(CGPoint(x: 20, y: t - 2)))         // beside the tip: outside the bubble altogether
-    let tail = PopoverTipArea(bubble: PopoverBubbleShape(side: .top, tip: .corner(atEnd: true), cornerRadius: radius)).path(in: rect)
+    let tail = PopoverTipArea(bubble: PopoverBubbleShape(side: .top, tip: .corner(atEnd: true), cornerRadius: radius,
+                                                         style: DewPopoverLayout.tipStyle)).path(in: rect)
     XCTAssertTrue(tail.contains(CGPoint(x: 199, y: t + 1)))            // the squared-off top-right corner
     XCTAssertFalse(tail.contains(CGPoint(x: 100, y: t + 20)))
+  }
+
+  /// Our popovers' tip is Apple's (measured on its create menu at 2x, macOS 27): 10.75 pt long, 32.2 pt across its feet,
+  /// a 6 pt round point; the folder peek keeps its soft 7 pt one.
+  func testTheTipIsApplesSizeWithARoundPointAndRoundFeet() {
+    let a = PopoverTipStyle.Apple.self
+    XCTAssertEqual(DewPopoverLayout.tipStyle, .apple)
+    XCTAssertEqual(PopoverTipStyle.apple.length, 10.75)
+    XCTAssertEqual(a.halfWidth * 2, 32.2, accuracy: 0.1)
+    XCTAssertEqual(PopoverTipStyle.soft.length, 7)
+    XCTAssertEqual(PopoverTipStyle.soft.halfWidth, 9)
+    for side in [Edge.top, .bottom, .leading, .trailing] {
+      let vertical = side == .top || side == .bottom
+      let rect = vertical ? CGRect(x: 0, y: 0, width: 200, height: 100 + t) : CGRect(x: 0, y: 0, width: 200 + t, height: 100)
+      let c: CGFloat = 50
+      let bubble = PopoverBubbleShape(side: side, tip: .centered(c), cornerRadius: radius, style: .apple).path(in: rect)
+      // `u` along the edge, `v` from the point towards the body, as the shape draws it.
+      func at(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
+        switch side {
+        case .top: CGPoint(x: u, y: v)
+        case .bottom: CGPoint(x: u, y: rect.maxY - v)
+        case .leading: CGPoint(x: v, y: u)
+        case .trailing: CGPoint(x: rect.maxX - v, y: u)
+        }
+      }
+      // The point: round, 6 pt (about 2.4 pt either side half a point in).
+      XCTAssertTrue(bubble.contains(at(c, 0.3)), "\(side)")
+      XCTAssertTrue(bubble.contains(at(c + 2, 0.5)), "\(side)")
+      XCTAssertFalse(bubble.contains(at(c + 3, 0.5)), "\(side)")
+      // The straight sides at 46°: halfway down, the tip reaches about 7.7 pt each way.
+      XCTAssertTrue(bubble.contains(at(c - 7, t / 2)), "\(side)")
+      XCTAssertFalse(bubble.contains(at(c - 8.5, t / 2)), "\(side)")
+      // The feet: round (7.5 pt) into the edge, 16.1 pt from the middle; a fifth of a point over the edge, 1.7 pt in.
+      XCTAssertTrue(bubble.contains(at(c + a.halfWidth - 2.5, t - 0.2)), "\(side)")
+      XCTAssertFalse(bubble.contains(at(c + a.halfWidth - 1, t - 0.2)), "\(side)")
+    }
   }
 
   #if DEW_MAX_GLASS

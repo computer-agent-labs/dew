@@ -13,6 +13,9 @@ import SwiftUI
 
 /// Where a `DewPopover` goes for a body of a given size, beside its anchor (all in screen points, y up).
 public struct DewPopoverLayout: Equatable, Sendable {
+  /// The bubble's tip: Apple's popover tip (`PopoverTipStyle.apple`).
+  public static let tipStyle = PopoverTipStyle.apple
+
   /// The bubble, its tip included.
   public var frame: CGRect
   /// Where the bubble sits next to the anchor: the asked side, or the other one when only that one has room; with room on
@@ -24,8 +27,8 @@ public struct DewPopoverLayout: Equatable, Sendable {
 
   /// Next to `anchor` on `preferred` (its tip at the anchor's middle), slid along to stay on `screen`.
   public static func place(body: CGSize, anchor a: CGRect, screen s: CGRect, preferred: Edge, cornerRadius: CGFloat) -> Self {
-    let m = PopoverBubbleMetrics.self
-    let t = m.tipLength, margin = m.screenMargin
+    let style = tipStyle
+    let t = style.length, margin = PopoverBubbleMetrics.screenMargin
     func opposite(_ e: Edge) -> Edge {
       switch e {
       case .top: .bottom
@@ -76,7 +79,7 @@ public struct DewPopoverLayout: Equatable, Sendable {
     }
     // A soft tip needs the edge's flat part on both sides of its point (a continuous corner is flat from 0.8 radii in);
     // off it, the nearer corner is the tip.
-    let flat = cornerRadius * 0.8 + m.tipHalfWidth
+    let flat = cornerRadius * 0.8 + style.halfWidth
     let tip: PopoverBubbleTip = offset >= flat && offset <= along - flat ? .centered(offset) : .corner(atEnd: offset > along / 2)
     return .init(frame: frame, placement: placement, side: side, tip: tip)
   }
@@ -108,8 +111,8 @@ public extension EnvironmentValues {
 public final class DewPopover: NSObject {
   /// The bubble's corners: the folder peek's (concentric with the sidebar's pills, 6 pt in).
   public static let cornerRadius: CGFloat = Metrics.tabRowCornerRadius + 6
-  /// Around the bubble in its shadow's window: past the drop's reach (7 pt blur, 6 pt down).
-  static let margin: CGFloat = 24
+  /// Around the bubble in its shadow's window: as far as the page rows' shadow reaches (`EmbossedEdges`).
+  static var margin: CGFloat { EmbossedEdges.shadowMaskReach }
 
   public var behavior: NSPopover.Behavior = .applicationDefined { didSet { if isShown, !closing { watch() } } }
   public var animates = true
@@ -329,8 +332,8 @@ public final class DewPopover: NSObject {
                                         cornerRadius: Self.cornerRadius)
     frameView.apply(layout, body: body, cornerRadius: Self.cornerRadius)
     if panel.frame != layout.frame { panel.setFrame(layout.frame, display: true) }
-    shadow?.show(PopoverBubbleShape(side: layout.side, tip: layout.tip, cornerRadius: Self.cornerRadius),
-                 bubble: layout.frame, margin: Self.margin)
+    let shape = PopoverBubbleShape(side: layout.side, tip: layout.tip, cornerRadius: Self.cornerRadius, style: DewPopoverLayout.tipStyle)
+    shadow?.show(shape, bubble: layout.frame, margin: Self.margin)
   }
 
   // MARK: What closes it
@@ -452,7 +455,7 @@ final class DewPopoverFrameView: NSView {
     guard layout != placed || body != self.body else { return }
     placed = layout
     self.body = body
-    let shape = PopoverBubbleShape(side: layout.side, tip: layout.tip, cornerRadius: cornerRadius)
+    let shape = PopoverBubbleShape(side: layout.side, tip: layout.tip, cornerRadius: cornerRadius, style: DewPopoverLayout.tipStyle)
     let size = layout.frame.size
     chrome.rootView = DewPopoverChrome(shape: shape, size: size, margin: margin)
     rim.rootView = DewPopoverChrome(shape: shape, size: size, margin: margin, part: .rim)
@@ -466,7 +469,7 @@ final class DewPopoverFrameView: NSView {
     super.layout()
     guard let layout = placed else { return }
     let size = layout.frame.size
-    let t = PopoverBubbleMetrics.tipLength
+    let t = DewPopoverLayout.tipStyle.length
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     clip.frame = CGRect(x: margin, y: margin, width: size.width, height: size.height)
@@ -499,10 +502,9 @@ final class DewPopoverFrameView: NSView {
 /// The bubble's own drawing: our glass under the content; over it the thin edge line and the page rows' emboss light
 /// (`EmbossedEdges`: along the top and down the right side of the body); or its shadow, in its own window.
 ///
-/// The shadow goes towards the bottom: the page rows' contact shadow (`EmbossedEdges`: blurred 1.5 pt, 1.25 pt down,
-/// 0.75 pt right) and a soft drop below it, none above the top edge, both outside the bubble only (a shadow under the
-/// glass would show through it and grey it). A floating popover's shadow is the choice: this
-/// is the one built for it, to compare beside Apple's.
+/// The shadow is the page rows' own (`EmbossedEdges`: blurred 1.5 pt, 1.25 pt down, 0.75 pt right), as the workspace
+/// drop-down's (18 Nov: shadows aren't equal all round, they go towards the bottom; no contact line or
+/// lift round raised glass), outside the bubble only (a shadow under the glass would show through it and grey it).
 struct DewPopoverChrome: View {
   enum Part { case glass, rim, shadow }
   var shape = PopoverBubbleShape(side: .top, tip: .centered(0), cornerRadius: 0)
@@ -545,13 +547,10 @@ struct DewPopoverChrome: View {
             }
           }
       case .shadow:
-        ZStack {
-          shape.fill(Color.black).shadow(color: .black.opacity(dark ? 0.42 : 0.2), radius: 7, y: 6)
-          shape.fill(Color.black.opacity(EmbossedEdges.shadowOpacity(dark: dark)))
-            .blur(radius: EmbossedEdges.shadowBlur)
-            .offset(x: EmbossedEdges.shadowOffset.width, y: EmbossedEdges.shadowOffset.height)
-        }
-        .maskedOutside(reach: margin) { shape.fill(Color.black) }
+        shape.fill(Color.black.opacity(EmbossedEdges.shadowOpacity(dark: dark)))
+          .blur(radius: EmbossedEdges.shadowBlur)
+          .offset(x: EmbossedEdges.shadowOffset.width, y: EmbossedEdges.shadowOffset.height)
+          .maskedOutside(reach: margin) { shape.fill(Color.black) }
       }
     }
     .frame(width: size.width, height: size.height)
