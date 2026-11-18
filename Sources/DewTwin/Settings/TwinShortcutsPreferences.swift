@@ -872,7 +872,7 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
   /// Shows `popover` from the newest box once that box is in a window, laid out and in sight. Until then it tries again
   /// each frame, for half a second (rows settling after a change or a scroll); a box that never comes into sight is
   /// shown from anyway, as before.
-  private func show(_ popover: NSPopover, tries: Int) {
+  private func show(_ popover: DewPopover, tries: Int) {
     // The first try once this turn's rows are laid out (the next turn), the rest a frame apart.
     if tries == 0 {
       DispatchQueue.main.async { [weak self] in self?.tryShowing(popover, tries: tries) }
@@ -881,7 +881,7 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
     }
   }
 
-  private func tryShowing(_ popover: NSPopover, tries: Int) {
+  private func tryShowing(_ popover: DewPopover, tries: Int) {
     guard self.popover === popover, !popover.isShown else { return }
     guard let anchor, anchor.window != nil else {
       if tries < 30 { show(popover, tries: tries + 1) }
