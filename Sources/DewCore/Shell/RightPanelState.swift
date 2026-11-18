@@ -8,7 +8,8 @@ import Observation
 ///   becomes 0 (closed). `showing` is `width ≥ 200`. An open panel is re-fitted to the window at launch, on
 ///   resize and when the side view changes (`fitToWindow()`).
 /// - Two-step open (`showing = true`): `contentWidth` (the side content's frame) is set first, then
-///   `width` (the hole/card) one `openStepDelay` (10 ms) later, so the main web view is resized once.
+///   `width` (the hole/card) one `openStepDelay` (10 ms) later, so the main web view is resized once. With
+///   `openStepRunner` set (the app), the second step runs right after the frame carrying the first is committed instead.
 ///   Closing sets `width = 0` at once and keeps `contentWidth` until the UI reports the close animation
 ///   finished (`closeAnimationDidComplete()`).
 /// - `showHover`: drag-to-split hover mode (dragging a main tab while the panel is closed overlays it).
@@ -48,6 +49,14 @@ public final class RightPanelState {
   /// Current main-window width, or `nil` when unknown (then only the minimum applies).
   @ObservationIgnored public var windowWidthProvider: @MainActor () -> CGFloat?
   @ObservationIgnored private var pendingOpen: ScheduledWork?
+  /// Runs the open's second step (`width`) instead of `scheduler`'s `openStepDelay`: the app's runs it right after the
+  /// main run loop's next Core Animation commit (`ScheduledWork.afterCommit`), so the commit carrying the first step
+  /// goes out first, as with the delay, but the step doesn't wait for a timer that fires behind the main thread's other
+  /// work. Returning nil (or no runner: tests, `DEW_RIGHT_PANEL_OPEN_OLD=1`) uses `scheduler`. The step itself is the
+  /// same, so the card's slide is too (the same width change, from 0 to the saved width, on the same animation).
+  @ObservationIgnored public var openStepRunner: (@MainActor (@escaping @MainActor () -> Void) -> ScheduledWork?)?
+  /// When the open's second step last ran (`ProcessInfo.systemUptime`): for timing tests.
+  @ObservationIgnored public private(set) var openStepRanAt: TimeInterval?
   /// Called right after an open's width step (the card opens in this pass): what the card shows can be put in place
   /// before it's drawn (`AppState.showSidePageAtOpenStep`).
   @ObservationIgnored public var didOpenStep: (@MainActor () -> Void)?
@@ -179,6 +188,10 @@ public final class RightPanelState {
     set { applyWidth(newValue, updatesContent: true) }
   }
 
+  /// The width an open goes to now: `savedWidth`, capped at the window's share for the side view (`maxWidth`); 0 when that
+  /// is under `minWidth` (it wouldn't open). Where a closed side view kept in the window waits (`SidePaneCard.parked`).
+  public var openWidth: CGFloat { clampedWidth(savedWidth) }
+
   /// Frame width of the side content. Leads `width` when opening and trails it when closing.
   public private(set) var contentWidth: CGFloat
 
@@ -291,12 +304,14 @@ public final class RightPanelState {
 
     if newValue {
       contentWidth = clampedWidth(savedWidth)
-      pendingOpen = scheduler.schedule(after: Self.openStepDelay) { [weak self] in
+      let step: @MainActor () -> Void = { [weak self] in
         guard let self else { return }
         pendingOpen = nil
+        openStepRanAt = ProcessInfo.processInfo.systemUptime
         applyWidth(savedWidth, updatesContent: false)
         didOpenStep?()
       }
+      pendingOpen = openStepRunner?(step) ?? scheduler.schedule(after: Self.openStepDelay, step)
     } else {
       applyWidth(0, updatesContent: false)
       contentCollapsePending = true

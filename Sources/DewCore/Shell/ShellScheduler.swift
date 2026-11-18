@@ -31,12 +31,40 @@ public final class ScheduledWork {
     handler?()
   }
 
+  /// The work ran: drops the cancel handler (and what it holds) without marking it cancelled.
+  func finish() {
+    onCancel = nil
+  }
+
   func setCancelHandler(_ handler: @escaping @MainActor () -> Void) {
     if isCancelled {
       handler()
     } else {
       onCancel = handler
     }
+  }
+}
+
+extension ScheduledWork {
+  /// Runs `action` once, right after the main run loop's next Core Animation commit: an observer at order 2,000,001 on
+  /// before-waiting and exit, after CA's own at 2,000,000 (as observed, not a documented guarantee; the same as
+  /// `AppState.syncEngineVisibilityAfterCommit`). The commit carrying what was changed before the call goes out first.
+  /// The run loop is woken after the action, so what it changed is drawn on the next pass, not after the next event.
+  /// Cancelling before it fires removes the observer: the action never runs.
+  public static func afterCommit(_ action: @escaping @MainActor () -> Void) -> ScheduledWork {
+    let work = ScheduledWork()
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_001) { _, _ in
+      MainActor.assumeIsolated {
+        guard !work.isCancelled else { return }
+        work.finish()
+        action()
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    work.setCancelHandler { CFRunLoopObserverInvalidate(observer) }
+    return work
   }
 }
 

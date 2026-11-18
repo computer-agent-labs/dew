@@ -528,6 +528,49 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expect(app.requiresSignIn, "logout returns to the sign-in card")
       }
 
+      // What a sign-out during the card's 0.5 s move back can leave: a frame on the way (under 1000 pt) turned small-window
+      // mode on, the card came back, the move ran on to the full frame, and the card went again from there, so its move
+      // back changes no frame and no resize turns the mode off: the sidebar stayed hidden in a full-size window.
+      s.test("welcome: the card going away from the full frame leaves no small-window mode from a frame on the way",
+             requires: ui) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+        let oldGate = app.enforcesAccountGate
+        let oldOnboarding = app.onboarding
+        await Self.waitForWindowToSettle(w, ctx)
+        let frame = w.frame
+        // Small-window mode gives back only a docked sidebar.
+        guard frame.width >= LayoutState.smallWindowWidthThreshold, !app.layout.isSmallWindow,
+              app.layout.showLeftPanel, !app.layout.leftPanelFloatingEnabled else {
+          try ctx.skip("the window is a small one already, or the sidebar isn't shown docked")
+        }
+        backend.account.logOut()
+        app.onboarding = nil
+        app.enforcesAccountGate = true
+        defer {
+          app.enforcesAccountGate = oldGate
+          app.onboarding = oldOnboarding
+          backend.account.logOut()
+          w.setFrame(frame, display: true)
+          app.layout.updateWindowWidth(frame.width)
+        }
+        ctx.onCleanup { await Self.waitForWindowToSettle(w, ctx) }
+        try await Self.waitForCard(w, controller, ctx)
+        // The frame on the way, then the move's end, both while the card shows.
+        app.layout.updateWindowWidth(Metrics.signInWindowSize.width + 20)
+        ctx.expect(app.layout.isSmallWindow, "a frame under 1000 pt turned small-window mode on")
+        w.setFrame(frame, display: true)
+        app.enforcesAccountGate = false
+        try await ctx.waitUntil("the card goes", timeout: 5) { !controller.showsSignInCard }
+        await Self.waitForWindowToSettle(w, ctx)
+        ctx.expectEqual(w.frame, frame, "the window is at its full frame")
+        ctx.expect(!app.layout.isSmallWindow, "not a small window at the full frame")
+        ctx.expect(app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled, "the sidebar is docked again, as before the card")
+      }
+
       // The order a sign-out can take: the card's task before the browser is taken out, its fig light still there.
       s.test("welcome: the stoplights change on the title bar while a fig light is in the window", requires: ui) { ctx in
         let (_, w) = try await ctx.shell()
@@ -651,7 +694,10 @@ final class DewAccountSuites: E2ESuiteProvider {
         let signIn = try await ctx.visibleControl("account.signIn", in: w, "Account tab's Sign in button")
         ctx.capture(w, "account-signed-out")
         await E2EInput.click(at: NSPoint(x: signIn.midX, y: signIn.midY), in: w)
-        try await ctx.waitUntil("the sign-in modal shows", timeout: 3) { env.modals.modal == .signIn }
+        // Over Settings, which stays on Account.
+        try await ctx.waitUntil("the sign-in card shows over Settings", timeout: 3) {
+          E2EViewFrames.frame("preferences.sheet.signIn", in: w) != nil && env.modals.modal == .accountPreferences(.account)
+        }
         let field = try await ctx.visibleControl("signin.email", in: w, "email field")
         await E2EInput.click(at: NSPoint(x: field.midX, y: field.midY), in: w)
         await E2EInput.type("ui@example.com", in: w)
@@ -676,7 +722,9 @@ final class DewAccountSuites: E2ESuiteProvider {
         await E2EInput.click(at: NSPoint(x: again.midX, y: again.midY), in: w)
         await E2EInput.type(code, in: w)
         try await ctx.waitUntil("signed in with the code", timeout: 10) { backend.account.isSignedIn }
-        try await ctx.waitUntil("the modal closed", timeout: 3) { env.modals.modal == nil }
+        try await ctx.waitUntil("the card closed; Settings stays on Account", timeout: 3) {
+          E2EViewFrames.frame("preferences.sheet.signIn", in: w) == nil && env.modals.modal == .accountPreferences(.account)
+        }
         ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Signed in to Dew" }, "a toast says so")
         ctx.expect(!backend.account.isNewAccount, "an existing account is a returning one")
 
@@ -746,6 +794,50 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expect(body["idToken"].string?.split(separator: ".").count == 3, "POST /v1/auth/apple with Apple's ID token")
         ctx.expect(!(body["nonce"].string ?? "").isEmpty, "and the nonce whose hash Apple put in it (the mock checks it)")
         ctx.expectEqual(backend.account.profile?.email, "apple@example.com", "the existing account, linked by its email")
+      }
+
+      // Sign in opens over Settings, which stays on Account; Esc and a click outside close only the card.
+      s.test("Account tab: Sign in opens over Settings; Esc and a click outside close only the card; a link opened meanwhile asks in it", requires: ui) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        defer { env.modals.dismiss() }
+        if backend.account.isSignedIn { backend.account.logOut() }
+        env.modals.present(.accountPreferences(.account))
+        let onAccount = { env.modals.modal == .accountPreferences(.account) }
+        let card = { E2EViewFrames.frame("preferences.sheet.signIn", in: w) != nil }
+        for (how, close) in [("Esc", { env.modals.clickOut(keyboardShortcut: true) }), ("a click outside", { env.modals.clickOut(keyboardShortcut: false) })] {
+          let button = try await ctx.visibleControl("account.signIn", in: w, "Sign in")
+          await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+          try await ctx.waitUntil("the sign-in card is over Settings", timeout: 3) { card() && onAccount() }
+          ctx.capture(w, "account-sign-in-over-settings")
+          close()
+          try await ctx.waitUntil("\(how) closed the card, not Settings", timeout: 2) { !card() && onAccount() }
+        }
+
+        // The emailed link opened while the card is over Settings: the card asks "Sign in as…?", Settings stays;
+        // confirmed, the card closes and Account shows the account.
+        let email = "sheet-link@example.com"
+        try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": email, "name": "Sheet Link"])
+        let button = try await ctx.visibleControl("account.signIn", in: w, "Sign in")
+        await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+        try await ctx.waitUntil("the sign-in card is over Settings again", timeout: 3) { card() && onAccount() }
+        await backend.account.signIn(email: email)
+        let url = try await E2EDew.mailedLink(ctx, email: email)
+        _ = (NSApp.delegate as? AppDelegate)?.handleDewURL(url)
+        try await ctx.waitUntil("the card asks to confirm, over Settings", timeout: 10) {
+          E2EViewFrames.frame("signin.confirmLink", in: w) != nil && card() && onAccount()
+        }
+        ctx.capture(w, "account-sign-in-link-over-settings")
+        let confirm = try await ctx.visibleControl("signin.confirmLink", in: w, "Sign in as…")
+        await ctx.sleep(1.2)  // the confirm button waits a second before it takes a click
+        await E2EInput.click(at: NSPoint(x: confirm.midX, y: confirm.midY), in: w)
+        try await ctx.waitUntil("signed in; the card closed and Settings stays on Account", timeout: 10) {
+          backend.account.isSignedIn && !card() && onAccount()
+        }
+        backend.account.logOut()
       }
 
       s.test("Account tab: Log out asks first and keeps every workspace and page", requires: ui.union([.foreground])) { ctx in
