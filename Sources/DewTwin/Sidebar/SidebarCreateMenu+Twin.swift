@@ -26,7 +26,15 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
   /// The menu is out (`SidebarCreateMenuModel.isOpen`). Opening or closing under the pointer puts the hand back
   /// (`HeldPointingHand`'s `trigger`).
-  private(set) var isOpen = false { didSet { if isOpen != oldValue { reassertHand() } } }
+  private(set) var isOpen = false {
+    didSet {
+      guard isOpen != oldValue else { return }
+      reassertHand()
+      holdArrow()
+    }
+  }
+  /// The window whose other pointers show the arrow while the menu is open (`TwinPointer.holdArrow`).
+  private weak var arrowWindow: NSWindow?
   /// Any window taking the keyboard (the popover's as it shows, this one's back as it goes) resets the pointer: the hand
   /// goes back on. Added while the view is in a window, removed as it leaves it.
   private var keyObserver: NSObjectProtocol?
@@ -230,6 +238,18 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
           NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber
     else { return }
     NSCursor.pointingHand.set()
+  }
+
+  /// Open, the window's other buttons show the arrow under the pointer, as today's do behind its popover; closed (or gone
+  /// from the window), they have their hands back.
+  private func holdArrow() {
+    if let held = arrowWindow {
+      TwinPointer.releaseArrow(by: self, in: held)
+      arrowWindow = nil
+    }
+    guard isOpen, let window else { return }
+    TwinPointer.holdArrow(by: self, in: window)
+    arrowWindow = window
   }
 
   /// Not hovered any more (its sidebar hid under the pointer: a hidden view's area gets no exit).

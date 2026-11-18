@@ -6,12 +6,14 @@ import AppKit
 @MainActor
 final class TwinPointer: NSResponder {
   private let wants: () -> Bool
+  private weak var view: NSView?
 
   /// Puts the area on `view` (it follows the view's visible rect by itself); `wants` says whether the hand shows now.
   init(on view: NSView, wants: @escaping () -> Bool = { true }) {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("pointer.init", launchTally) }
     self.wants = wants
+    self.view = view
     super.init()
     TwinPointer.watchOtherWindowsLeaving()
     // Pointer action: none — the pointer's look
@@ -22,7 +24,32 @@ final class TwinPointer: NSResponder {
   required init?(coder: NSCoder) { fatalError() }
 
   override func cursorUpdate(with event: NSEvent) {
-    (wants() ? NSCursor.pointingHand : NSCursor.arrow).set()
+    (wants() && !Self.arrowHeld(over: view) ? NSCursor.pointingHand : NSCursor.arrow).set()
+  }
+
+  // MARK: The arrow held
+
+  /// Per window, the view that holds the arrow there for now: every other pointer in that window shows the arrow.
+  private static let arrowHolders = NSMapTable<NSWindow, NSView>.weakToWeakObjects()
+
+  /// While the sidebar's create menu is open, the window behind it shows the arrow over its buttons; only the "×" keeps
+  /// its hand. Today's popover takes the keyboard and the window's pointer styles stop. AppKit's popover window
+  /// here never becomes key (the main window keeps it), so its cursor updates went on: the pointer off the "×" onto
+  /// a bottom-bar workspace button got the hand (the twin's input log on a test Mac: `TwinPointer.cursorUpdate`
+  /// of that button with the menu open; ui/sidebar create menu "the arrow once the pointer leaves it").
+  static func holdArrow(by holder: NSView, in window: NSWindow) {
+    arrowHolders.setObject(holder, forKey: window)
+  }
+
+  /// `holder` lets the arrow go in `window` (only its own hold).
+  static func releaseArrow(by holder: NSView, in window: NSWindow) {
+    if arrowHolders.object(forKey: window) === holder { arrowHolders.removeObject(forKey: window) }
+  }
+
+  /// Whether a hold in `view`'s window keeps `view`'s pointer at the arrow (the holder itself and its subviews keep theirs).
+  private static func arrowHeld(over view: NSView?) -> Bool {
+    guard let view, let window = view.window, let holder = arrowHolders.object(forKey: window) else { return false }
+    return !(view === holder || view.isDescendant(of: holder))
   }
 
   /// A button's pointer (`dewButtonPointer`, which every Dew button style carries since 2778bffdd): the pointing hand
@@ -53,7 +80,7 @@ final class TwinPointer: NSResponder {
     if let region = objc_getAssociatedObject(view, &regionKey) as? Region {
       region.set(at: point)
     } else if let pointer = objc_getAssociatedObject(view, &buttonKey) as? TwinPointer {
-      (pointer.wants() ? NSCursor.pointingHand : NSCursor.arrow).set()
+      (pointer.wants() && !arrowHeld(over: view) ? NSCursor.pointingHand : NSCursor.arrow).set()
     }
   }
 
@@ -165,7 +192,7 @@ final class TwinPointer: NSResponder {
     }
 
     func set(at point: NSPoint) {
-      (contains(point) ? NSCursor.pointingHand : NSCursor.arrow).set()
+      (contains(point) && !TwinPointer.arrowHeld(over: view) ? NSCursor.pointingHand : NSCursor.arrow).set()
     }
   }
 }
