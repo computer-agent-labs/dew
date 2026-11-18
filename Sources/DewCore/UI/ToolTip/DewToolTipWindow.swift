@@ -120,7 +120,7 @@ struct DewToolTipAnchor: NSViewRepresentable {
         window.alphaValue = animates ? 0 : 1
         // The one before is still fading: gone at once, so two bubbles never show together.
         DewToolTipCenter.shared.flushFading()
-        parent.addChildWindow(window, ordered: .above)
+        parent.addChildPanel(window, ordered: .above)
         self.window = window
         self.hosting = hosting
         session.closeNow = { [weak self] in self?.close(animated: false) }
@@ -212,7 +212,7 @@ struct DewToolTipAnchor: NSViewRepresentable {
       // What the window hits there is the control's own hosting view (or a view of its own inside it): not a list cell's
       // control under a panel laid over the list.
       guard let content = window.contentView, let host = Self.hostingView(around: anchor),
-            let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point) else { return true }
+            let hit = (content.superview ?? content).hitTest(point) else { return true }   // from the frame view, as a click goes
       return hit === host || hit.isDescendant(of: host) ? true : refuse("hit \(type(of: hit)), the control's host \(type(of: host))")
     }
 

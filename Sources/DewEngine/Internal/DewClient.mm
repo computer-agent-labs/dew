@@ -1,4 +1,5 @@
 #import "DewClient.h"
+#import "DewPumpActivity.h"
 
 #include "include/cef_command_ids.h"
 #include "include/cef_parser.h"
@@ -298,6 +299,7 @@ bool Client::OnBeforePopup(CefRefPtr<CefBrowser> browser,
                            CefBrowserSettings& settings,
                            CefRefPtr<CefDictionaryValue>& extra_info,
                            bool* no_javascript_access) {
+  DewPumpNoteActivity();  // a page opens a browser: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   DewBrowser* b = Resolve(browser);
   Log("OnBeforePopup url=%s disp=%d gesture=%d popup_id=%d", LogAddress(IsOffTheRecord(b, browser), target_url).c_str(),
       target_disposition, user_gesture, popup_id);
@@ -388,6 +390,7 @@ std::string LiveBrowserSummary() {
 }
 
 void Client::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
+  LaunchMark("engine.firstBrowserCreated");
   Log("OnAfterCreated id=%d kind=%d", browser->GetIdentifier(), (int)kind_);
   LiveBrowsers()[browser->GetIdentifier()] = browser;
   // Created while quitting (e.g. by an extension): closed right away so it can't outlive CefShutdown. One Chrome made
@@ -528,6 +531,7 @@ bool Client::OnContentsBoundsChange(CefRefPtr<CefBrowser> browser, const CefRect
 // MARK: Load
 
 void Client::OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool isLoading, bool canGoBack, bool canGoForward) {
+  DewPumpNoteActivity();  // a load starts or stops: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   if (DewBrowser* b = Resolve(browser)) {
     [b onLoadingState:isLoading canGoBack:canGoBack canGoForward:canGoForward];
   }
@@ -537,6 +541,7 @@ void Client::OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> fram
   if (!frame->IsMain()) {
     return;
   }
+  LaunchMark("engine.firstLoadStart");
   if (DewBrowser* b = Resolve(browser)) {
     [b onLoadStartMainFrame:ToURL(frame->GetURL())];
   }
@@ -546,6 +551,7 @@ void Client::OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
   if (!frame->IsMain()) {
     return;
   }
+  LaunchMark("engine.firstLoadEnd");
   if (DewBrowser* b = Resolve(browser)) {
     [b onLoadEndMainFrame:httpStatusCode];
     [b onMainFrameLoadEnded:frame];
@@ -612,6 +618,9 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
                             CefRefPtr<CefRequest> request,
                             bool user_gesture,
                             bool is_redirect) {
+  if (frame->IsMain()) {
+    DewPumpNoteActivity();  // a page's navigation starts: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
+  }
   DewBrowser* b = Resolve(browser);
   if (!b) {
     return false;
@@ -772,6 +781,7 @@ bool Client::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
 }
 
 void Client::OnRenderViewReady(CefRefPtr<CefBrowser> browser) {
+  LaunchMark("engine.firstRenderViewReady");
   if (DewBrowser* b = Resolve(browser)) {
     [b onProcessMessage:"dew.renderviewready" args:nullptr frame:nullptr];
   }

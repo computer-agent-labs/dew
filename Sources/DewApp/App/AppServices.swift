@@ -106,26 +106,40 @@ final class AppServices {
   /// in the same launch starts the same way.
   static let openedWithOption = NSEvent.modifierFlags.contains(.option)
 
+  /// The data folder's database file.
+  nonisolated static func databaseURL(in userDataDirectory: URL) -> URL {
+    userDataDirectory.appendingPathComponent("Dew.sqlite")
+  }
+
   init(engine: any BrowserEngine, userDataDirectory: URL, defaults: UserDefaults = .standard, machineDefaults: UserDefaults? = nil,
        accountData: AccountData? = nil) throws {
     self.engine = engine
     self.defaults = defaults
     self.machineDefaults = machineDefaults ?? defaults
     self.accountData = accountData
+    LaunchMarks.mark("services.initStart")
     dataDirectory = userDataDirectory
     Self.servicesMade += 1
-    let dbURL = userDataDirectory.appendingPathComponent("Dew.sqlite")
-    database = try AppDatabase.open(at: dbURL)
+    let dbURL = Self.databaseURL(in: userDataDirectory)
+    // At a launch the database was opened and the library's rows read on another thread while the engine started
+    // (`LaunchPrefetch`); here, if that read failed or didn't run.
+    LaunchMarks.mark("db.openStart")
+    let early = LaunchPrefetch.takeLibrary(for: dbURL)
+    database = try early?.database ?? AppDatabase.open(at: dbURL)
+    LaunchMarks.mark("db.opened")
     // Before the library loads: its tidy-up puts the Locked section's pages first only with the section on.
     LockedSection.isEnabled = Preferences.lockedSectionEnabled(in: defaults)
-    let library = try SessionStore.loadLibrary(from: database)
+    let library = try SessionStore.loadLibrary(from: database, rows: early?.rows)
+    LaunchMarks.mark("services.libraryLoaded")
     // A failed tidy-up never stops a launch: the rows wait for the next one.
     try? SessionStore.deleteRowsLeftOut(by: library, in: database)
+    LaunchMarks.mark("services.rowsTidied")
     // ⌥ held while Dew opened: it starts with every tweak off, the way out of one that breaks things.
     library.tweaksHeldThisLaunch = Self.openedWithOption
     self.library = library
     // Custom icons saved under another folder (the Mac's root, before each account had its own data) are this folder's.
     WorkspaceIconFiles.relocate(library.workspaces + library.archivedWorkspaces, to: userDataDirectory)
+    LaunchMarks.mark("services.iconsRelocated")
     session = SessionStore(database: database, library: library)
     history = HistoryStore(database: database)
     scheduler = ClockScheduler()
@@ -137,7 +151,8 @@ final class AppServices {
     actions = BrowserActions(library: library, preferences: preferences)
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: preferences, history: history)
     undoStack = UndoStack()
-    downloads = DownloadsModel()
+    downloads = DownloadsModel(scheduler: scheduler)
+    LaunchMarks.mark("services.beforeWindows")
     windows = BrowserWindows(services: self)
     AppExtras.core?.runtimeReady(self)
     pageTweaks = PageTweakRuntime(services: self)
@@ -146,6 +161,11 @@ final class AppServices {
     installSuggestionMakers()
     actions.effects = windows
     runtime.host = windows
+    // A closed page's browser closes after the window's commit that shows the next page (`TabRuntime.unload(_:afterCommit:)`),
+    // and waits while a window's next-turn refresh (the next page's) hasn't run yet. `DEW_CLOSE_UNLOAD_NOW=1` (or an
+    // earlier switch of the lane): at once, as before.
+    runtime.closesBrowsersAfterCommit = !SidebarDragFixes.closeUnloadsNow
+    runtime.holdsClosesAfterCommit = { [weak windows = self.windows] in windows?.open.contains { $0.nextTurnRefreshPending } ?? false }
     // Watching clicks from the start: the session's first ⌘⌥-click is known by its keys too, not by those still held.
     _ = LinkClickModifiers.shared
     // Pointer action: link-command-click, link-shift-click, link-peek
@@ -162,7 +182,9 @@ final class AppServices {
       FaviconLoader.shared.store(image, for: url)
     }
     PageScripts.youTubeHardwareVideo = preferences.preferHardwareVideoOnYouTube
+    LaunchMarks.mark("services.beforeUserScripts")
     engine.setUserScripts(PageScripts.all)
+    LaunchMarks.mark("services.initEnd")
   }
 
   /// Data from before the Locked section, with it on (Classic sidebar off): its locked pages and folders go
@@ -181,8 +203,19 @@ final class AppServices {
     }
   }
 
+  /// Tags become shelves (`TagShelves.settle`), once on this Mac: read off the main actor, added in one change, saved,
+  /// then marked done only once saved; a quit or a failed write runs it again next time, adding nothing twice.
+  func settleTagShelves() {
+    guard session.readAppState(AppStateKey.didShelveTags) == nil else { return }
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      await TagShelves.settle(history: self.history, library: self.library, session: self.session)
+    }
+  }
+
   /// Classic sidebar flipped: the Locked section comes in (its one-time update of older data the first time, locked pages
-  /// above the line) or goes (nothing moves: the pages stay in the order they have). Every window's list is made again.
+  /// above the line) or goes (nothing moves: the pages stay in the order they have). Every window's list keeps the rows
+  /// both sidebars have, and only the rest come or go (`TabListController.keepRowsAcrossSwitch`).
   func lockedSectionSwitched() {
     guard LockedSection.isEnabled != preferences.lockedSectionEnabled else { return }
     LockedSection.isEnabled = preferences.lockedSectionEnabled
@@ -191,7 +224,10 @@ final class AppServices {
   }
 
   /// First launch: seed a workspace; then start autosave, suspension and the history index (once, for every window).
-  func start() {
+  /// `later`: where the background parts the window doesn't show start (Hindsight's watch, the suspension pass, the
+  /// flight recorder's file load, the memory watch, the connection watch): at a launch, after the window's first frame
+  /// (`LaunchAfterShow.service`); by default, here.
+  func start(later: @MainActor (String, @escaping () -> Void) -> Void = { $1() }) {
     // Before the first pages load: the engine keeps the values and gives them to every profile once it's ready.
     enginePreferences.applyAll()
     let ws = actions.ensureWorkspaceExists()
@@ -212,26 +248,41 @@ final class AppServices {
     LockedSection.isEnabled = preferences.lockedSectionEnabled
     preferences.onClassicSidebarChange = { [weak self] in self?.lockedSectionSwitched() }
     settleLockedSection()
+    settleTagShelves()
     if ws.tabs.isEmpty && library.workspaces.count == 1 && session.readAppState(AppStateKey.didSeedDefaultWorkspace) == nil {
       session.writeAppState(AppStateKey.didSeedDefaultWorkspace, "1")
     }
+    // Kept here: cheap (a hook, and a flush only once something changed), and it saves what this turn changes.
     session.startAutosave()
-    hindsight?.start()
-    startSuspensionTimer()
-    startFlightRecorder()
-    startMemoryPressureWatch()
+    // Repeating work and watches nothing in the first picture reads: after it, in this order, at a launch.
+    later("services.hindsight") { [weak self] in self?.hindsight?.start() }
+    later("services.suspension") { [weak self] in self?.startSuspensionTimer() }
+    // The recorder itself is made here: its `openedAt` is when this data opened (the report's log and which crash dumps
+    // are this account's start there, and this run's span in the file), "Dew opened" leads this run's events, and its
+    // watches (sleep, wake, heat, low power) miss nothing; only the file load waits.
+    openFlightRecorder()
+    later("services.flightRecorder") { [weak self] in self?.startFlightRecorder() }
+    later("services.memoryWatch") { [weak self] in self?.startMemoryPressureWatch() }
     // The error card retries a failed page at once when the Mac's connection comes back (`ErrorAutoRetry`), and only
-    // pages really on screen: checked again when a window is minimised, covered or uncovered, or the app hidden.
+    // pages really on screen: checked again when a window is minimised, covered or uncovered, or the app hidden. The
+    // monitor's first answer comes from its own queue, after this turn either way.
     connectivity.onChange = { [weak runtime = self.runtime] online in runtime?.errorRetry.setOnline(online) }
-    connectivity.start()
+    later("services.connectivity") { [weak self] in
+      self?.connectivity.start()
+      self?.connectivityStarted = true
+    }
     runtime.isOnScreen = { [weak windows = self.windows] tab in windows?.isOnScreen(tab) ?? false }
     // The account's last active day (its other Macs read it: `Tips`): a key pressed, a click or a scroll in Dew by the
     // person, not a launch (macOS reopens Dew after a restart, an update relaunches it), coming to the front, or `dew ui`
-    // driving Dew (`AutofillSystem.isPersonEvent`). Once a day: the check until then is one comparison.
+    // driving Dew (`AutofillSystem.isPersonEvent`). Once a day: the check until then is one comparison, made first
+    // (the person check walks Dew's own recent inputs), unless `DEW_KEY_PATH_FULL=1`.
     // Pointer action: none — notes the account was used today
     activityMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) {
       [weak tips] event in
-      MainActor.assumeIsolated { if AutofillSystem.isPersonEvent(event) { tips?.noteActive() } }
+      MainActor.assumeIsolated {
+        guard let tips, KeyPathSwitch.full || !tips.activeNotedToday() else { return }
+        if AutofillSystem.isPersonEvent(event) { tips.noteActive() }
+      }
       return event
     }
     for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
@@ -280,6 +331,13 @@ final class AppServices {
   @ObservationIgnored private var activityMonitor: Any?
   @ObservationIgnored private var memoryBudgetTimer: Task<Void, Never>?
   @ObservationIgnored private var suspensionTimer: Task<Void, Never>?
+  @ObservationIgnored private var connectivityStarted = false
+  @ObservationIgnored private var flightRecorderLoadStarted = false
+
+  /// Which background parts of `start` have started (E2E: they wait for the window's first frame at a launch).
+  var backgroundStarted: (suspension: Bool, flightRecorder: Bool, memoryWatch: Bool, connectivity: Bool) {
+    (suspensionTimer != nil, flightRecorderLoadStarted, memoryPressureSource != nil, connectivityStarted)
+  }
 
   /// Another account's data opens in this process (`AppDelegate.switchAccountData`), first step: nothing of this data
   /// runs any more (timers, live sync, autosave after a last flush, the backend), and what the engine does while its
@@ -393,10 +451,10 @@ final class AppServices {
     return census
   }
 
-  /// The recorder's start: earlier runs' data, then this run's events (opened, sleep and wake, the Mac getting hot).
-  private func startFlightRecorder() {
+  /// The recorder made (its `openedAt` is now) and this run's events (opened, sleep and wake, the Mac getting hot): in
+  /// `start`'s turn, cheap (a few observers and one note).
+  private func openFlightRecorder() {
     guard FlightRecorder.isEnabled else { return }
-    Task { @MainActor [weak self] in await self?.flightRecorder.loadInBackground() }
     let journal = flightRecorder.journal
     // Once a launch: another account's data opening isn't Dew opening.
     if !Self.notedLaunch {
@@ -413,6 +471,14 @@ final class AppServices {
     healthObservers.append(NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { _ in
       if ProcessInfo.processInfo.isLowPowerModeEnabled { journal.note(.lowPower) }
     })
+  }
+
+  /// The recorder's start: earlier runs' data (at a launch, after the window's first frame; the load puts them before
+  /// this run's events, `FlightJournal.restore`).
+  private func startFlightRecorder() {
+    flightRecorderLoadStarted = true
+    guard FlightRecorder.isEnabled else { return }
+    Task { @MainActor [weak self] in await self?.flightRecorder.loadInBackground() }
   }
 
   /// Quitting, or another account's data opening: the recorder writes what it has before returning.

@@ -314,7 +314,8 @@ struct LazySearchOptionsBuilder {
     // A saved page that's open is offered as its tab above; one also in history is one row (the same destination).
     // At most 40 matches a keystroke, inside words only in the first 3,000, as history.
     var fromShelves = 0
-    for (index, candidate) in snapshot.shelf.candidates.enumerated() where snapshot.openTabByKey[snapshot.shelf.candidateKeys[index]] == nil {
+    let openTabByKey = snapshot.openTabByKey
+    for (index, candidate) in snapshot.shelf.candidates.enumerated() where openTabByKey[snapshot.shelf.candidateKeys[index]] == nil {
       let match = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8,
                                               allowInside: index < 3000)
       guard match != .none else { continue }
@@ -534,16 +535,17 @@ struct LazySearchOptionsBuilder {
       var option = LazySearchOption(id: "Mode|\(id)", action: .enterMode(mode), title: title, subtitle: subtitle, icon: icon,
                                     iconTint: tint, style: .command)
       option.verb = "Open"
-      out.append((option, mayLead && exact && (typed.count >= 3 || typed == "/" || typed == "*")))
+      out.append((option, mayLead && exact && (typed.count >= 3 || ["/", "*", "#"].contains(typed))))
     }
     if typed == "/" {
       add("commands", "Commands", "every Dew command", .symbol("square.2.stack.3d"), mode: .filter(.command), keywords: ["/"], names: [])
     }
-    // ★ Bookmarks: "*" (as "/" for Commands), "bookmarks", "shelves"; and a shelf or folder by its
-    // own name, from 3 letters ("reci" → Recipes ⇥). On this Mac only, so in private browsing too.
+    // ★ Bookmarks: "*" (as "/" for Commands), "#" (where tags were, since tags became shelves),
+    // "bookmarks", "shelves"; and a shelf or folder by its own name, from 3 letters ("reci" → Recipes ⇥). On this Mac
+    // only, so in private browsing too.
     if !snapshot.shelvedPages.isEmpty {
       add("bookmarks", "Bookmarks", "your shelves", .symbol("star.fill"), mode: .filter(.bookmarks(scopeID: nil, path: nil)),
-          keywords: ["*", "bookmarks", "shelves"], names: ["bookmarks", "shelves"], namedFrom: 4)
+          keywords: ["*", "#", "bookmarks", "shelves"], names: ["bookmarks", "shelves"], namedFrom: 4)
     }
     if !model.isPrivate {
       add("agents", "Agents", "what your agents are doing", .symbol("cursorarrow.rays"), mode: .filter(.agents),
@@ -1024,7 +1026,7 @@ struct LazySearchOptionsBuilder {
     let row = command.row
     // "Lock page – <the page's whole title>": the page is the one in front, its title a long grey line that says
     // nothing. The command alone.
-    let pageTitles = [snapshot.primaryTabID, snapshot.secondaryTabID].compactMap { $0.flatMap { snapshot.tabByID[$0] }?.title }
+    let pageTitles = [snapshot.primaryTabID, snapshot.secondaryTabID].compactMap { snapshot.frontTab($0)?.title }
     // (Some commands shorten the title, "… workflows / X": the start is what's compared.)
     let repeatsPage = row.subtitle.map { subtitle in
       let start = subtitle.trimmingCharacters(in: CharacterSet(charactersIn: "–- ")).prefix(24)

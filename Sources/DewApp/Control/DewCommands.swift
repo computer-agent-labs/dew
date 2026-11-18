@@ -107,6 +107,8 @@ final class DewCommands {
   @TaskLocal static var shell: Shell?
 
   func handle(_ request: DewRequest) async -> DewResponse {
+    // A dew command (`dew open --background`, never through `sendEvent:`): the message pump keeps its 33 ms bound.
+    notePumpActivity()
     let shell = Shell(cwd: URL(fileURLWithPath: request.cwd, isDirectory: true), environment: request.environment ?? [:])
     return await Self.$shell.withValue(shell) { await handleInShell(request) }
   }
@@ -442,6 +444,8 @@ final class DewCommands {
       "id": t.id.uuidString, "title": t.overriddenTitle ?? t.title, "url": orNull(t.url?.absoluteString), "flags": flags,
       "workspace": orNull(t.workspaceID?.uuidString), "parent": orNull(t.parentID?.uuidString), "loaded": loaded,
       "loading": loading,
+      // The folder it shows in (a subpage: its parent's), by id as its row's `folderRow.<id>`.
+      "folder": orNull(tab.flatMap { FolderLayout.folder(of: $0) }?.id.uuidString),
     ]
     if let number { data["number"] = number }
     return ([number.map(String.init) ?? "", Self.shortID(t.id), title, t.isFreshNewPage ? "" : Self.clip(t.url?.absoluteString ?? "", 50),
@@ -555,7 +559,7 @@ extension DewCommands {
     },
     Command(name: "status", usage: "status", summary: "Account, windows, the workspace and page in front, what's open over them.") { dew, _ in try dew.status() },
     Command(name: "windows", usage: "windows", summary: "The open windows (each shows one workspace).") { dew, _ in try dew.windows() },
-    Command(name: "workspaces", usage: "workspaces [new <title> [--private] [--icon <emoji>] [--background] | go <ws> | rename <ws> <title> | archive <ws> | unarchive <ws> | delete <ws> | next | previous]",
+    Command(name: "workspaces", usage: "workspaces [new <title> [--private] [--icon <emoji>] [--background] | new --temporary (Quick) | go <ws> | rename <ws> <title> | archive <ws> | unarchive <ws> | delete <ws> | next | previous]",
             summary: "Lists the workspaces, or makes, opens, renames, archives, brings back or deletes one.") { dew, args in try dew.workspaces(args) },
     Command(name: "tabs", usage: "tabs [--workspace <ws> | --all]", summary: "Lists the pages of the workspace in front (or another, or all).") { dew, args in try dew.tabs(args) },
     Command(name: "tab", usage: "tab [<page>] | rename <page> [<title>] | move <page> <ws>", summary: "One page: its title, URL, state. rename gives it a name of its own (none: its site's title); move sends it to another workspace.") { dew, args in try dew.tabInfo(args) },
@@ -813,9 +817,16 @@ extension DewCommands {
     let rest = Array(args.positionals.dropFirst())
     switch verb.lowercased() {
     case "new", "create":
-      // Quick workspaces are one now, Quick: no more temporary ones to make.
-      guard !args.has("temporary") else {
-        throw Failure("there are no temporary workspaces any more: Quick is one workspace, for pages without a home yet (dew run goToQuick)", code: 2)
+      // A temporary workspace asked for is Quick, the one inbox for pages without a home, so scripts that ask for one
+      // keep working. Its name, icon and profile are Dew's; it switches as `go` does (no Lazy Search), unless
+      // --background.
+      if args.has("temporary") {
+        guard !args.has("private") else {
+          throw Failure("Quick isn't private: use --private alone for a private workspace", code: 2)
+        }
+        let quick = app.actions.ensureQuick()
+        if !args.has("background") { app.goToWorkspace(quick.id) }
+        return Output("pages without a home go in Quick (\(Self.shortID(quick.id)))", data: ["id": quick.id.uuidString, "quick": true])
       }
       let title = rest.joined(separator: " ")
       guard let id = app.createWorkspace(title: title.isEmpty ? "New Workspace" : title, icon: args[option: "icon"] ?? "",

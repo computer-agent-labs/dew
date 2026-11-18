@@ -47,7 +47,17 @@ public final class ShortcutStore {
 
   public var mappingMode: ShortcutMappingMode { settings.settings.shortcutMappingMode }
 
-  public var defaultStandardMapping: ShortcutMapping { DefaultShortcuts.defaults(for: mappingMode) }
+  /// The mapping mode's defaults (`DefaultShortcuts.defaults(for:)`). Kept per mode: every row of Preferences › Shortcuts
+  /// asks for them (`isDefault`) each time it's drawn, and building them (`yieldingLast`) on each ask held the main thread
+  /// while a recording redrew the rows.
+  public var defaultStandardMapping: ShortcutMapping {
+    let mode = mappingMode
+    if let cached = cachedDefaults, cached.mode == mode { return cached.mapping }
+    let mapping = DefaultShortcuts.defaults(for: mode)
+    cachedDefaults = (mode, mapping)
+    return mapping
+  }
+  @ObservationIgnored private var cachedDefaults: (mode: ShortcutMappingMode, mapping: ShortcutMapping)?
 
   // MARK: Queries
 

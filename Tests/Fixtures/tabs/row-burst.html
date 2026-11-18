@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Burst</title>
+<style>html,body{margin:0;height:100%;font:14px system-ui}</style></head>
+<body><div style="padding:24px"><h1 id="h">Burst</h1></div>
+<script>
+// A page that sends its row several changes within a frame or two (the sidebar's row updates): its
+// title five times 3 ms apart, then its last one ("Burst <n>"), and its favicon (a PNG of its own colour) in between.
+const n = Number(new URLSearchParams(location.search).get('n') || 0);
+const color = ((n * 2654435761) >>> 8 & 0xffffff).toString(16).padStart(6, '0');
+document.title = 'Burst ' + n + ' step 0';
+document.getElementById('h').textContent = 'Burst ' + n;
+document.body.style.background = 'hsl(' + (n * 37) % 360 + ' 70% 88%)';
+window.__result = {n: n, steps: 0, done: false};
+let step = 1;
+function next() {
+  if (step === 3) {
+    const link = document.createElement('link');
+    link.rel = 'icon';
+    link.href = '/favicon.png?color=' + color;
+    document.head.appendChild(link);
+  }
+  if (step <= 5) {
+    document.title = 'Burst ' + n + ' step ' + step;
+    window.__result.steps = step;
+    step++;
+    setTimeout(next, 3);
+  } else {
+    document.title = 'Burst ' + n;
+    window.__result.done = true;
+    window.__ready = true;
+  }
+}
+setTimeout(next, 3);
+</script></body></html>

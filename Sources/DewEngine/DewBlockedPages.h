@@ -59,12 +59,11 @@ static inline NSArray<NSString*>* DewEngineURLBlocklist(void) {
 /// - `chrome://extensions`: `dew://extensions` (`EnginePages`), the engine's own extension management, and an
 ///   extension's embedded options (`chrome://extensions/?options=<id>`);
 /// - `chrome://print` and `chrome-untrusted://print`: print preview's sheet and its preview frame (with only the first,
-///   it stays at "Loading preview…");
-/// - `chrome://credits` and `chrome://license`: Chromium's and CEF's open-source notices, until Dew shows its own.
+///   it stays at "Loading preview…").
+/// Chromium's open-source notices (`chrome://credits`, `chrome://license`) fail like the rest: Dew shows them, with its
+/// own, at `dew://acknowledgements`.
 static inline NSArray<NSString*>* DewEngineURLAllowlist(void) {
-  return @[
-    @"chrome://extensions", @"chrome://print", @"chrome-untrusted://print", @"chrome://credits", @"chrome://license",
-  ];
+  return @[ @"chrome://extensions", @"chrome://print", @"chrome-untrusted://print" ];
 }
 
 /// Chromium's command hosts (156: `ChromeDebugURLs()`, `ExtensionTabUtil::IsKillURL`, CEF's `ignore`): crash, kill,
