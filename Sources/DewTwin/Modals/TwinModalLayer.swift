@@ -1,6 +1,10 @@
 import AppKit
 import DewCore
 
+/// The command system's backdrop showing now (`CommandSystem.modalBackdrop`): in the twin the modal layer, which draws its
+/// own backdrop (today's `ModalBackdropNSView`, inside `CommandModalLayer`).
+typealias ModalBackdropNSView = TwinModalLayer
+
 /// The command system's modal layer (Modals/CommandModalLayer.swift's `CommandModalLayer`, `CommandModalLayerHost` and
 /// `ModalBackdropLayer`, in AppKit): the backdrop, fading in on slowSmooth and out on fastSnap, then the current modal
 /// centred at its width (`ModalLayout`), its top `topOffset` plus the top bar below the window's top, with the floating
@@ -40,6 +44,12 @@ final class TwinModalLayer: NSView {
   /// E2E (`motion-length`): the backdrop's opacity on screen now (the render server's, mid-fade), as today's
   /// `ModalBackdropNSView.e2eHostOpacity`.
   var e2eBackdropOpacity: Float { backdrop.isHidden ? 0 : backdrop.layer.map { $0.presentation()?.opacity ?? $0.opacity } ?? 0 }
+  /// Today's `ModalBackdropNSView.e2eHostOpacity`, for the shared tests (`CommandSystem.modalBackdrop`).
+  var e2eHostOpacity: Float { e2eBackdropOpacity }
+  /// The modal the backdrop is behind, and the one it went early for (`hideNow`), until a sync for another (or none):
+  /// today's `ModalBackdropNSView.presentation` / `fadedPresentation`.
+  private var presentation: UUID?
+  private var fadedPresentation: UUID?
   private(set) var topBarHeight: CGFloat = 0
   private var observation: TwinObservation?
   /// Ctrl-Tab's recent pages (`RecentPagesSwitcherView`), in the main window's layer.
@@ -48,7 +58,6 @@ final class TwinModalLayer: NSView {
   /// (Save password?, credentials, …), over its page; nil, the main window's.
   private let miniWindowTabID: UUID?
 
-  #if DEW_MAX_GLASS
   /// The max glass twin (today's `CommandModalHostingView`): in a window lying opaque over its desktop picture, the main
   /// window's layer reports itself opaque, so a close's redraw stops at it instead of reaching the window frame; `nomodalopaque` turns it off, the `modalopaque` measuring switch on everywhere. Asked of this layer's own
   /// window (`liesOpaque`), never of another window's. Its layer stays non-opaque, so nothing turns black. Never a
@@ -59,7 +68,6 @@ final class TwinModalLayer: NSView {
       || (MaxGlassWallpaperView.liesOpaque(window) && !MaxGlass.tests.contains("nomodalopaque"))
       || super.isOpaque
   }
-  #endif
 
   init(app: AppState, system: CommandSystem, miniWindowTabID: UUID? = nil) {
     self.app = app
@@ -172,12 +180,37 @@ final class TwinModalLayer: NSView {
     return account.isSignedIn && account.profile != nil
   }
 
+  /// The backdrop gone now, with no fade, ahead of the sync that clears the modal (`CommandSystem.hideModalLayerUntilCommitted`):
+  /// the layer is hidden with the Workspaces sheet, and a fade out still running when the layer showed again a frame or so
+  /// later brought the dim back for a moment (the close's flicker, 2026-11-17; today's `ModalBackdropNSView.hideNow`, main's
+  /// 055a7a78b).
+  func hideNow() {
+    guard shown else { return }
+    fadedPresentation = presentation
+    shown = false
+    fade += 1
+    backdrop.layer?.removeAllAnimations()
+    backdrop.layer?.opacity = 0
+    backdrop.alphaValue = 0
+    backdrop.isHidden = true
+  }
+
   private func sync() {
     let modals = system.env.modals
     let shows = modals.modal != nil && CommandModalLayer.showsContent(modals, miniWindowTabID: miniWindowTabID)
     shownModal = shows ? modals.modal : nil
+    // The main window's backdrop signs in with the command system while it shows (today's `registerWith`): the one the
+    // Workspaces sheet's close takes down at once (`hideNow`).
+    if shows, miniWindowTabID == nil { system.modalBackdrop = self }
+    // Gone ahead of its modal's clearing (`hideNow`): a sync before the clear still says shown for that modal, and must not
+    // bring it back. Any other sync ends the hold: the clear's, or a modal presented since (today's `update`).
+    var heldGone = false
+    if let faded = fadedPresentation {
+      if shows && modals.modalID == faded { heldGone = true } else { fadedPresentation = nil }
+    }
+    if shows, !heldGone { presentation = modals.modalID }
     // The backdrop, faded by the render server.
-    if shows != shown {
+    if !heldGone, shows != shown {
       shown = shows
       fade += 1
       let generation = fade
@@ -762,16 +795,4 @@ enum TwinCommandDialogs {
 @MainActor enum CommandModalHostingView {
   static var layouts = 0
   static var layoutMs = 0.0
-}
-
-/// The command system's backdrop showing now (`CommandSystem.modalBackdrop`): in the twin the modal layer, which draws
-/// its own backdrop (today's `ModalBackdropNSView`, inside `CommandModalLayer`).
-typealias ModalBackdropNSView = TwinModalLayer
-
-extension TwinModalLayer {
-  /// Today's `ModalBackdropNSView.e2eHostOpacity`, for the shared tests (`CommandSystem.modalBackdrop`).
-  var e2eHostOpacity: Float { e2eBackdropOpacity }
-  /// Today's `ModalBackdropNSView.hideNow` (the Workspaces sheet's close takes the backdrop down at once): the twin's layer
-  /// doesn't sign in as the command system's backdrop yet (db6199a2e ports it), so nothing calls it.
-  func hideNow() {}
 }
