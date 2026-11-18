@@ -62,6 +62,7 @@ final class PreferencesRenderTests: XCTestCase {
   }
 
   func testVariantsRender() throws {
+    try skipUnlessRendering()
     // Dew isn't the default browser: General offers "Set as default"; Pages & Links points there, its rules greyed.
     context.defaultBrowserStatus = .other
     _ = try render(modal(.general), name: "general-not-default", palette: Palette(setting: .dark), dark: true)
@@ -162,6 +163,7 @@ final class PreferencesRenderTests: XCTestCase {
 
   /// Renders for review: the tab as it opens, and its whole column, with rules and without.
   func testPagesAndLinksRules() throws {
+    try skipUnlessRendering()
     let dark = Palette(setting: .dark)
     addLinkRules()
     _ = try render(modal(.pagesAndLinks), name: "links-closed")
@@ -257,6 +259,13 @@ final class PreferencesRenderTests: XCTestCase {
                                   bitsPerPixel: 0)!
     result.size = CGSize(width: rep.size.width - 40, height: rep.size.height - 40)
     return result
+  }
+
+  /// A render sheet asserts nothing, so it runs only when its pictures are wanted (like
+  /// `IconClipAuditTests`): `DEW_PREFS_RENDER_DIR`, `DEW_PREFS_RENDER` (or `/tmp/dew-prefs-render`), or `DEW_PREFS_ATTACH`.
+  private func skipUnlessRendering() throws {
+    try XCTSkipIf(Self.renderDirectory == nil && ProcessInfo.processInfo.environment["DEW_PREFS_ATTACH"] == nil,
+                  "a render sheet for design rounds: set DEW_PREFS_RENDER_DIR (TEST_RUNNER_DEW_PREFS_RENDER_DIR) to run it")
   }
 
   /// Where renders go: `DEW_PREFS_RENDER_DIR`, else (when `DEW_PREFS_RENDER` or the marker file
