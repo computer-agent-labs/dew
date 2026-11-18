@@ -32,7 +32,8 @@ struct SetupView: View {
       ZStack {
         if model.page == .welcome {
           MemberCard(name: system.memberName, memberSince: system.memberSince, mascot: system.memberMascot,
-                     fixedTilt: system.memberCardTiltForSnapshots)
+                     fixedTilt: system.memberCardTiltForSnapshots, followsPointer: system.memberCardFollowsPointer,
+                     logo: AnyView(DewLogoImage()))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .transition(.opacity.combined(with: .scale(scale: 0.96)))
         } else {

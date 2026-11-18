@@ -14,7 +14,7 @@ public struct MemberCard: View {
   let name: String
   var memberSince: Date?
   /// The mascot's key (`MemberMascot`).
-  var mascot = MemberMascot.raccoon
+  var mascot = MemberMascot.fallback
   /// Snapshots only: the card held tilted toward this point (−1…1 from the area's centre, y down), lifted.
   var fixedTilt: CGPoint?
   /// Whether it tilts toward the pointer (snapshots hold it still, wherever the Mac's pointer is).
@@ -31,7 +31,7 @@ public struct MemberCard: View {
   @State private var pointer = CGPoint.zero
   @State private var lifted = false
 
-  public init(name: String, memberSince: Date? = nil, mascot: String = MemberMascot.raccoon, fixedTilt: CGPoint? = nil,
+  public init(name: String, memberSince: Date? = nil, mascot: String = MemberMascot.fallback, fixedTilt: CGPoint? = nil,
               followsPointer: Bool = true, idPrefix: String = "setup", logo: AnyView? = nil) {
     self.name = name
     self.memberSince = memberSince

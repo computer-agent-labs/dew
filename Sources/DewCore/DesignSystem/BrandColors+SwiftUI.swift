@@ -100,5 +100,5 @@ public extension DewImage {
   static func mark(_ icon: String, points: CGFloat) -> Image { Image(decorative: markName(icon, points: points), bundle: .dewCore) }
 
   /// A member card's mascot by its key (`MemberMascot`; `Mascots/mascot.<key>.imageset`), in its own colours.
-  static func mascot(_ key: String) -> Image { Image(decorative: MemberMascot.assetName(key), bundle: .dewCore) }
+  static func mascot(_ key: String) -> Image { Image(MemberMascot.assetName(key), bundle: .dewCore) }
 }

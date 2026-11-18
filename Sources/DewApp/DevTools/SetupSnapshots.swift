@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import SwiftUI
 
 /// `--ui-scenario=setup` and `setupapps` (each on a fresh profile): every page of the setup in the card, in light and
 /// dark, named like the design mocks (`S2-import-light.png` …): the Arc path from the browsers to the welcome card (Look
@@ -33,8 +34,9 @@ enum SetupSnapshots {
     system.allowsDefaultBrowserChange = false
     system.allowsDockChange = false
     system.dock = NoDock()
-    // A user id that draws the raccoon (`MemberMascotTests`).
-    system.accountForSnapshots = ("Ada", DateComponents(calendar: .current, year: 2026, month: 10, day: 1).date, "snapshot-member-52")
+    system.memberCardFollowsPointer = false
+    // A user id that draws the raccoon with a cookie (`MemberMascotTests`).
+    system.accountForSnapshots = ("Ada", DateComponents(calendar: .current, year: 2026, month: 10, day: 1).date, "snapshot-member-575")
     system.defaultBrowserForSnapshots = SetupImport.appURL(.arc, in: importer)
     system.refreshDefaultBrowser()
     return system
@@ -86,6 +88,8 @@ enum SetupSnapshots {
       system.memberCardTiltForSnapshots = CGPoint(x: 1, y: -1)
       await shot("S7-welcome-tilt", window)
       system.memberCardTiltForSnapshots = nil
+      // Every member-card mascot as the app draws it, with its words, light and dark.
+      for dark in [false, true] { MascotSheet.write(dark: dark) }
       #endif
     }
   }
@@ -235,3 +239,40 @@ enum SetupSnapshots {
     func add(_ appURL: URL, bundleID: String?) -> Bool { false }
   }
 }
+
+#if DEBUG
+/// Snapshots: the 100 member-card mascots (`MemberMascot.all`, in order) on a sheet, each in the card's window with its
+/// words under it (`mascots-light.png`, `mascots-dark.png`).
+private struct MascotSheet: View {
+  let dark: Bool
+
+  var body: some View {
+    let window = RoundedRectangle(cornerRadius: 22, style: .continuous)
+    LazyVGrid(columns: Array(repeating: GridItem(.fixed(118), spacing: 8), count: 10), spacing: 10) {
+      ForEach(Array(MemberMascot.all.enumerated()), id: \.offset) { index, mascot in
+        VStack(spacing: 4) {
+          DewImage.mascot(mascot.key).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+            .frame(width: 80, height: 80)
+            .padding(10)
+            .background { window.fill(dark ? Color.black.opacity(0.3) : Color.white.opacity(0.5)) }
+          Text(verbatim: "\(index + 1). \(mascot.name)").font(.system(size: 10, weight: .medium)).lineLimit(2)
+            .multilineTextAlignment(.center).frame(width: 118, height: 26, alignment: .top)
+        }
+      }
+    }
+    .padding(16)
+    .foregroundStyle(dark ? Color.white.opacity(0.85) : Color.black.opacity(0.75))
+    .background(Swatch.peachCarbon.opacity(dark ? 0.9 : 1))
+    .background(dark ? Color.black : Color.white)
+    .environment(\.colorScheme, dark ? .dark : .light)
+  }
+
+  @MainActor static func write(dark: Bool) {
+    let renderer = ImageRenderer(content: MascotSheet(dark: dark))
+    renderer.scale = 1
+    guard let cg = renderer.cgImage,
+          let data = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { return }
+    try? data.write(to: UIScenarios.snapshotDir.appendingPathComponent("mascots-\(dark ? "dark" : "light").png"))
+  }
+}
+#endif

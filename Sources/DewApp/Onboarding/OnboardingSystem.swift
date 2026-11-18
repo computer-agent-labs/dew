@@ -113,6 +113,8 @@ final class OnboardingSystem {
   @ObservationIgnored var accountForSnapshots: (name: String, memberSince: Date?, userID: String?)?
   /// Snapshots: the member card held tilted toward this point (−1…1, y down), as if the pointer were there.
   var memberCardTiltForSnapshots: CGPoint?
+  /// Snapshots: the member card doesn't follow the Mac's pointer.
+  @ObservationIgnored var memberCardFollowsPointer = true
   /// Completing starts the walkthrough (off for a returning account, and in tests).
   @ObservationIgnored var startsWalkthroughOnCompletion = true
 
