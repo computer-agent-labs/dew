@@ -1,20 +1,14 @@
 import DewCore
 import SwiftUI
 
-/// Dim overlay while the override key is held: in prefer-website mode every area except the
-/// focused one dims; in prefer-Dew mode the web areas dim.
+/// Dim overlay over a web area while the override key is held and that is what gives Dew the keys
+/// (`CommandEnvironment.overrideGivesDewTheKeys`), with the sidebar showing. Where Dew has the keys anyway, nothing dims.
 struct OverrideDimView: View {
-  enum Area { case background, main, side }
+  enum Area { case main, side }
   let env: CommandEnvironment
   let area: Area
 
-  private var dimmed: Bool {
-    guard env.keyboard.overrideMode else { return false }
-    guard area == .background || env.context.chrome.leftPanelShowing else { return false }
-    let focused: Area? = env.context.focusedArea == .primary ? .main : env.context.focusedArea == .secondary ? .side : nil
-    if env.currentShortcutMode == .preferWebsite { return area != focused }
-    return area != .background
-  }
+  private var dimmed: Bool { env.overrideGivesDewTheKeys && env.context.chrome.leftPanelShowing }
 
   var body: some View {
     if dimmed {

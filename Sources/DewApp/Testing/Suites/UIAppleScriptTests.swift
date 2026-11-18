@@ -371,6 +371,7 @@ extension UISuites {
   /// Screen Recording and the screen (not background mode), hence `.foreground`.
   static func addAppleScriptDictionaryCapture(_ s: E2ESuite) {
     s.test("applescript: Script Editor shows Dew's dictionary", timeout: 60, requires: [.captures, .foreground]) { ctx in
+      if let why = E2ECapture.screenCaptureSkipReason { try ctx.envBlocked("a capture of another app's window: \(why)") }
       let editor = URL(fileURLWithPath: "/System/Applications/Utilities/Script Editor.app")
       let configuration = NSWorkspace.OpenConfiguration()
       configuration.activates = true
@@ -384,7 +385,7 @@ extension UISuites {
       try await ctx.waitUntil("Script Editor shows the dictionary", timeout: 20) { dictionaryWindow() != nil }
       try? await Task.sleep(for: .seconds(2))  // its suites list fills in
       let id = try ctx.unwrap(dictionaryWindow(), "the dictionary window")
-      let image = try ctx.unwrap(WindowServerCapture.windowsImage([id]), "a capture of it (Screen Recording granted?)")
+      let image = try ctx.unwrap(WindowServerCapture.windowsImage([id]), "a capture of it")
       if let png = E2ECapture.pngData(image) { _ = ctx.attach(png, name: "applescript-dictionary.png") }
       // Further down: the Browser Suite, then the Dew Suite, through the definitions pane's scroll bar (Accessibility).
       guard let bar = Self.tallestVerticalScrollBar(in: AXUIElementCreateApplication(opened.processIdentifier)) else {

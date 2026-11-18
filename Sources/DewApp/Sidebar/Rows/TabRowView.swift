@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import Observation
 import SwiftUI
 
 /// One page row: 40 pt pitch (constant, a dragged sub-page's too), 36 pt pill (r10 continuous) that doubles as
@@ -20,6 +21,13 @@ struct TabRowView: View {
   @Environment(\.animationPolicy) private var animationPolicy
   @Environment(Palette.self) private var palette
   @Environment(\.sidebarPreview) private var preview
+  /// The page's title, address, favicon and load as its row shows them, once a frame at most (`RowShownFields`); nil
+  /// with `DEW_ROW_UPDATES_EACH=1` and outside the list: the row reads the page itself.
+  @Environment(\.sidebarRowShown) private var feedShown
+  /// The window's current workspace as the list's cell last gave it (`RowCellCurrentWorkspace`): a cell waiting for reuse
+  /// keeps the one it was shown with, so a switch doesn't draw its row again. Nil outside the list's cells and with
+  /// `DEW_ROWS_AFTER_SWITCH_OLD=1`: the row reads the window's.
+  @Environment(RowCellCurrentWorkspace.self) private var cellCurrent: RowCellCurrentWorkspace?
 
   /// The row has been hovered for 0.3 s: ⋯ and the lock show.
   @State private var isLongHovered = false
@@ -40,6 +48,8 @@ struct TabRowView: View {
   /// least `minPress`, so a tap, its mouse up a few ms after its mouse down, shows it too.
   @State private var pressed = false
   @State private var pressStart = Date.distantPast
+  /// The pill's keyboard stop as it was when this rename started; nil when not renaming (`pillButton`).
+  @State private var keyboardStopAtRename: Bool?
   @State private var pressRelease: Task<Void, Never>?
   private static let minPress: TimeInterval = 0.09
   /// How far the key travels: onto its shadow's offset.
@@ -49,17 +59,22 @@ struct TabRowView: View {
   private let tabPadding: CGFloat = Metrics.tabPadding
 
   private var workspace: Workspace? { tab.workspace }
+  private var shown: RowShownFields? { feedShown?.tabID == tab.id ? feedShown : nil }
   private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
   private var isSelectMode: Bool { workspace?.isSelectMode ?? false }
   private var isHighlighted: Bool { (tab.isPrimary && !appletOpen) || (tab.isSecondary && sideShown) }
   /// An applet is open over this (current) workspace's main page: that page shows no selection (the applet's tile does),
   /// and clicking it goes back to it.
-  private var appletOpen: Bool { !preview && app.activeApplet != nil && workspace === app.currentWorkspace }
+  private var appletOpen: Bool { !preview && app.activeApplet != nil && inCurrentWorkspace }
 
   /// A swipe's preview shows its workspace as it will look once current (no applet open, its side page shown if it
   /// has one) without reading the window's switch state: otherwise every switch redrew all the neighbours' rows
   /// (a trace, 2026-11-08: about a third of the main thread's work after a switch).
-  private var shownCurrentWorkspace: Workspace? { preview ? workspace : app.currentWorkspace }
+  private var inCurrentWorkspace: Bool {
+    if preview { return true }
+    if let cellCurrent { return workspace?.id == cellCurrent.id }
+    return workspace === app.currentWorkspace
+  }
   private var sideShown: Bool { preview ? workspace?.secondaryTab != nil : app.splitScreenShowsSideTab }
   /// The page is the active one in this window's list (its own open applet: more windows).
   private var isActiveRow: Bool { tab.isActiveInTabList(appletOpen: appletOpen) }
@@ -69,12 +84,15 @@ struct TabRowView: View {
   /// The left third of the pill: the select-box zone (the favicon turns into the grip).
   private var hoveringLeftHalf: Bool { hovered && tab.liveState.sidebarHover == .grip }
   /// The lock shows on a row hovered a moment (to lock it), and on a locked one: always where nothing else says it's
-  /// locked (a page not yet in its place), but above a line (the Locked section, the Side section's
-  /// locked pages) only with the pointer, at once: the place says they're locked, and every row there looks the same.
+  /// locked (a page not yet in its place), but above a line (the Locked section, the Side section's locked pages) only
+  /// with the pointer, at once: the place says they're locked, and every row there looks the same. The switch is read
+  /// from the preferences too, which the row observes: a flip of Classic sidebar keeps the rows' cells
+  /// (`RowUpdate.keep`), so the row draws again for it by itself (`LockedSection.isEnabled` is a plain static, and the
+  /// same by then).
   private var showsLock: Bool {
     if isLongHovered && hovered { return true }
     guard tab.locked else { return false }
-    return hovered || !LockedSection.contains(tab)
+    return hovered || !app.preferences.lockedSectionEnabled || !LockedSection.contains(tab)
   }
 
   /// ✓ shows on a hovered row, unlocked and not being renamed.
@@ -100,16 +118,34 @@ struct TabRowView: View {
 
   /// The pill's fill and emboss (`TabRowPill`): the selected page is embossed like an applet tile (2026-10-02).
   private var pill: TabRowPill {
-    TabRowPill(tab: tab, currentWorkspace: shownCurrentWorkspace, appletOpen: !preview && app.activeApplet != nil,
+    TabRowPill(tab: tab, inCurrentWorkspace: inCurrentWorkspace, appletOpen: !preview && app.activeApplet != nil,
                sideShown: sideShown, hovered: hovered, isDragPlaceholder: isDragPlaceholder)
   }
 
   private var showCaretIcon: Bool {
     // A page with a Dew Agent report shows its emoji; the caret only on hover.
     tab.collapseChildren && tab.liveState.pageReport == nil
-      || (hovered || tab.urlString == "about:blank")
+      || (hovered || (shown?.isBlank ?? (tab.urlString == "about:blank")))
       && tab.childTabs.contains { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }
   }
+
+  /// Clean up (Clear) is hovered and closes this page: its title strikes through. Only a row Clear would close reads the
+  /// hover: the page's own lock and place first, so hovering Clear redraws those rows and leaves the locked ones alone
+  /// (every row read it first, and all of them redrew on each hover in and out). A row that becomes a target (unlocked,
+  /// moved under the line) redraws from those reads and then reads the hover.
+  /// `DEW_CLEANUP_HOVER_ALL_ROWS=1` (or `true`, `yes`): every row reads it first, as before.
+  /// Every row reads Classic sidebar's switch first, whatever its lock: whether Clear closes the page goes by it
+  /// (`LockedSection.isEnabled`, a plain static), and its flip may keep the rows rather than make them again. An unlocked
+  /// subpage of a locked page becomes a target with nothing of its own changed, and reads the hover from there.
+  private var struckByCleanUp: Bool {
+    _ = app.preferences.lockedSectionEnabled
+    if Self.cleanUpHoverAllRows { return app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab) }
+    return LockedSection.isClearTarget(tab) && app.sidebar.hoveringCleanUp
+  }
+  static let cleanUpHoverAllRows: Bool = {
+    let env = ProcessInfo.processInfo.environment["DEW_CLEANUP_HOVER_ALL_ROWS"]?.lowercased()
+    return env == "1" || env == "true" || env == "yes"
+  }()
 
   private var showGoBackToLockedURL: Bool { hovered && tab.canGoBackToLockedURL }
   private var showRenameNudge: Bool {
@@ -139,7 +175,8 @@ struct TabRowView: View {
   }
 
   private var interactiveBody: some View {
-    ZStack(alignment: .leading) {
+    let _ = SidebarRowRenderCounters.note(.row, tab.id)
+    return ZStack(alignment: .leading) {
       HStack(spacing: 0) {
         if isSubTab {
           SubTabIndicator(highlighted: isActiveRow || (isDragPlaceholder && isDragPlaceholderLit), isHovered: hovered,
@@ -147,15 +184,15 @@ struct TabRowView: View {
             .frame(width: leftIconWidth)
             .padding(.leading, tabPadding)
         }
-        Button(action: click) {
-          label.tabDragSource(tab)
-        }
-        .buttonStyle(PillButtonStyle())
+        pillButton
         .offset(pressed ? Self.pressTravel : .zero)
+        // Pointer action: none — the press look
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($mouseDown) { _, down, _ in down = true })
         .onChange(of: mouseDown) { _, down in press(down) }
+        // Pointer action: page-double-click
         .simultaneousGesture(TapGesture(count: 2).onEnded { startRename() })
         .opacity(isDragPlaceholder ? 0 : 1)
+        // Pointer action: page-menu
         .contextMenu { TabRowMenuContent(tab: tab) }
         .overlay(MiddleClickView { [weak tab] in
           guard let tab else { return }
@@ -179,6 +216,7 @@ struct TabRowView: View {
     // Every way into rename (double-click, the context menu, commands) starts from the page's own custom title — empty
     // when it has none, so the title shows as the placeholder.
     .onChange(of: isRenaming) { _, renaming in
+      keyboardStopAtRename = renaming ? FullKeyboardAccess.shared.isOn : nil
       renameWithDew = false
       guard renaming else { return }
       renameText = tab.overriddenTitle ?? ""
@@ -196,6 +234,7 @@ struct TabRowView: View {
     // A recycled table cell hands this view another page while keeping its @State (the list keeps row views across
     // pages for scroll / drag performance): drop the previous page's rename text, hover and press, and its ✓ preview.
     .onChange(of: tab.id) { old, _ in
+      keyboardStopAtRename = isRenaming ? FullKeyboardAccess.shared.isOn : nil
       app.sidebar.hover.dropDonePreview(ofTabID: old)
       if app.sidebar.pageButtonHoverID == old { app.sidebar.pageButtonHoverID = nil }
       endHover()
@@ -218,6 +257,31 @@ struct TabRowView: View {
       app.sidebar.hover.setDonePreview(preview.on, for: tab)
     }
   }
+
+  /// The pill's button. Clicked, it runs `click`; VoiceOver's press too (it stays a `Button`). Its style triggers on a
+  /// tap and keeps no press state of its own (`PillTapButtonStyle`): the row draws its press itself (`pressed`), so
+  /// `ButtonStyle`'s press tracking was never seen, and it was about a quarter of each row's layout in a workspace
+  /// switch's frame. While keyboard navigation is on, the pill is the `ButtonStyle` button, as before: Tab stops on it,
+  /// with its focus ring, and Space presses it (`FullKeyboardAccess`). During a rename the pill stays the one it was when
+  /// the rename started (`keyboardStopAtRename`): the setting changing then doesn't build the rename field again, and a
+  /// rename's start or end never swaps the pill (a click that ends a rename isn't lost to it). `DEW_ROW_LAYOUT_OLD=1` (or
+  /// an earlier switch of the lane): the `ButtonStyle` always, as before.
+  @ViewBuilder
+  private var pillButton: some View {
+    if Self.pillPressTracking || (keyboardStopAtRename ?? FullKeyboardAccess.shared.isOn) {
+      Button(action: click) { label.tabDragSource(tab) }
+        .buttonStyle(PillButtonStyle())
+    } else {
+      Button(action: click) { label.tabDragSource(tab) }
+        .buttonStyle(PillTapButtonStyle())
+    }
+  }
+
+  /// The pill's button keeps `ButtonStyle`'s press tracking, as before (`pillButton`): `DEW_ROW_LAYOUT_OLD=1` or an
+  /// earlier switch of the lane. Tests set it to draw both in one run; rows given a cell after that take it.
+  static var pillPressTracking = SidebarDragFixes.rowLayoutOld
+  /// Tests: how many pills each style drew (true: the `ButtonStyle`). nil (one check) unless a test sets it.
+  static var pillStylesDrawn: [Bool: Int]?
 
   private struct LongHover: Equatable { var tabID: UUID; var hovered: Bool }
   private struct DonePreview: Equatable { var tabID: UUID; var on: Bool }
@@ -251,7 +315,7 @@ struct TabRowView: View {
             } else {
               TabRowTitle(tab: tab, isHighlighted: isHighlighted, hovered: hovered,
                           strikethrough: previewsDone || tab.parent?.liveState.sidebarDonePreview == true
-                            || (app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab)),
+                            || struckByCleanUp,
                           // The page's card shows its whole title (`PageHoverCardController`): no tooltip as well. A page on
                           // screen has no card, so it keeps its tooltip.
                           revealsTitle: !showRenameNudge
@@ -273,6 +337,7 @@ struct TabRowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         // The nudge also needs the row's hover (`showRenameNudge`), whose end cancels this.
         .applyingIf(!preview) {
+          // Pointer action: page-double-click
           $0.onHover { inside in
             titleHoverTask?.cancel()
             guard inside, !app.sidebar.isDragging else { longHoverTitle = false; return }
@@ -396,13 +461,13 @@ struct TabRowView: View {
           .transition(.offset(x: 10).combined(with: .opacity))
           .accessibilityLabel("Page options")
           .accessibilityIdentifier("tabRow.options")
-          .e2eFrame("tabRow.options.\(tab.id.uuidString)")
+          .uiAnchor("tabRow.options.\(tab.id.uuidString)", when: isActiveRow || hovered)
         }
         if showsLock {
           // Quieter on rows that aren't active, but there: at 0.2 an unselected locked row's lock all but vanished.
           let opacity: Double = isActiveRow || hovered ? 1 : 0.5
           LockToggle(tab: tab)
-            .e2eFrame("tabRow.lock.\(tab.id.uuidString)")
+            .uiAnchor("tabRow.lock.\(tab.id.uuidString)", when: isActiveRow || hovered)
             .zIndex(3)
             .opacity(opacity)
             .animationWrapper(.easeInOut(duration: 0.1), value: opacity)
@@ -419,7 +484,7 @@ struct TabRowView: View {
             .zIndex(4)
             .accessibilityLabel("Mark as done")
             .accessibilityIdentifier("tabRow.done")
-            .e2eFrame("tabRow.done.\(tab.id.uuidString)")
+            .uiAnchor("tabRow.done.\(tab.id.uuidString)", when: isActiveRow || hovered)
         }
         if tab.liveState.isAudible || tab.liveState.isMuted {
           Button {
@@ -449,11 +514,13 @@ struct TabRowView: View {
   // MARK: Actions
 
   private func click() {
+    // Pointer action: page-command-click
     if NSApp.currentEvent?.modifierFlags.contains(.command) == true {
       app.actions.toggleSelection(tab)
       return
     }
     // ⇧-click: the pages from the last one picked to this one.
+    // Pointer action: page-shift-click
     if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
       app.actions.extendSelection(to: tab)
       return
@@ -590,13 +657,16 @@ struct TabRowIcon: View {
   @Environment(\.animationPolicy) private var animationPolicy
   @Environment(Palette.self) private var palette
   @State private var firstLoad = true
+  @Environment(\.sidebarRowShown) private var feedShown
 
   private var showActive: Bool {
-    let notLoaded = tab.liveState.loadState == .notLoaded
-    return !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !tab.isNativePage)
+    let shown = feedShown?.tabID == tab.id ? feedShown : nil
+    let notLoaded = shown?.notLoaded ?? (tab.liveState.loadState == .notLoaded)
+    return !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !(shown?.isNativePage ?? tab.isNativePage))
   }
 
   var body: some View {
+    let _ = SidebarRowRenderCounters.note(.icon, tab.id)
     Group {
       if isRenaming && renameWithDew {
         DewImage.symbol(.dewAgentFilled)
@@ -624,7 +694,7 @@ struct TabRowIcon: View {
         // A page with a Dew Agent report shows the report's emoji.
         Text(verbatim: emoji).font(.system(size: 13)).frame(width: 15, height: 15)
       } else {
-        TabFaviconView(tab: tab, size: Metrics.faviconSize, firstLoad: $firstLoad)
+        TabFaviconView(tab: tab, size: Metrics.faviconSize, firstLoad: $firstLoad, countsRenders: true)
       }
     }
     .transition(firstLoad ? .asymmetric(insertion: .identity, removal: .simplePivotY(reversed: isRenaming || hoveringLeftHalf, policy: animationPolicy))
@@ -644,18 +714,28 @@ struct TabFaviconView: View {
   var size: CGFloat = 15
   var cornerRadius: CGFloat = 3.2
   var firstLoad: Binding<Bool>?
+  /// A page row's (`SidebarRowRenderCounters`).
+  var countsRenders = false
   @Environment(\.faviconLoader) private var loader
-  @Environment(Palette.self) private var palette
+  /// In a page row of the list: that page's fields as the row shows them (`RowShownFields`), else none.
+  @Environment(\.sidebarRowShown) private var feedShown
+
+  private var shown: RowShownFields? { feedShown?.tabID == tab.id ? feedShown : nil }
+  private var url: URL? { if let shown { shown.url } else { tab.url } }
 
   /// The engine's favicon, else the page's favicon URL's (a `data:` URL, the disk cache, the network: shown at launch
   /// before the page loads), else Google's S2 service for the site
   /// (`FaviconLoader.rowImage`). A private page's row asks no server, Google or the site: the engine's image (kept in
   /// memory) or an icon already on this Mac, else the fallback.
   private var image: NSImage? {
-    loader.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url, isPrivate: tab.isPrivatePage)
+    if let shown {
+      return loader.rowImage(engineImage: shown.faviconImage, faviconURL: shown.faviconURL, pageURL: shown.url, isPrivate: shown.isPrivate)
+    }
+    return loader.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url, isPrivate: tab.isPrivatePage)
   }
 
   var body: some View {
+    let _ = countsRenders ? SidebarRowRenderCounters.note(.favicon, tab.id) : ()
     if let image {
       Image(nsImage: image)
         .resizable()
@@ -685,22 +765,30 @@ struct TabRowTitle: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.animationPolicy) private var animationPolicy
   @Environment(AppState.self) private var app
+  @Environment(\.sidebarRowShown) private var feedShown
 
   var body: some View {
-    let loaded = tab.isNativePage || tab.liveState.loadState != .notLoaded
+    let _ = SidebarRowRenderCounters.note(.title, tab.id)
+    let _ = SidebarCellCounters.noteTitle(tab.id, struck: strikethrough)
+    // The row's fields as last taken (`RowShownFields`), unless the page's own name changed since: a rename shows at
+    // once, as before, and the next frame's reading has it too.
+    let shown = feedShown?.tabID == tab.id && feedShown?.overriddenTitle == tab.overriddenTitle ? feedShown : nil
+    let loaded = shown.map { $0.isNativePage || !$0.notLoaded } ?? (tab.isNativePage || tab.liveState.loadState != .notLoaded)
+    let rowTitle = shown?.title ?? tab.titleForTabRow
+    let isNewPage = shown?.isNewPage ?? tab.isNewPage
     let fade = animationPolicy(.easeInOut(duration: 0.1))
     let dim = loaded && !isHighlighted ? 0.7 : 1.0
     let children = tab.collapseChildren
       ? tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count : 0
     HStack {
-      Text(tab.liveState.pageReport?.title ?? tab.titleForTabRow)   // the report's title first
+      Text(tab.liveState.pageReport?.title ?? rowTitle)   // the report's title
         .truncationMode(.tail)
         .transaction { $0.animation = nil }
         .animation(fade) { $0.opacity(dim) }
         .animatedStrikethrough(strikethrough, color: .secondary)
         // On the title's own text (its width is the title's alone): the page's title while the row cuts it off or shows
         // another name; not next to the "double-click to rename" nudge (two hints at once).
-        .dewToolTipReveal(revealsTitle ? tab.title ?? tab.urlString : "", shown: tab.liveState.pageReport?.title ?? tab.titleForTabRow,
+        .dewToolTipReveal(revealsTitle ? shown?.fullTitle ?? tab.title ?? tab.urlString : "", shown: tab.liveState.pageReport?.title ?? rowTitle,
                           side: .trailing)
       Text(tab.collapseChildren ? "(\(children) page\(children == 1 ? "" : "s"))" : "")
         .truncationMode(.tail)
@@ -720,7 +808,7 @@ struct TabRowTitle: View {
     .transaction { $0.animation = nil }
     .foregroundColor(loaded ? .primary : .secondary)
     .animation(fade) { $0.brightness(!isHighlighted && hovered ? (colorScheme == .dark ? 0.2 : -0.2) : 0) }
-    .font(!tab.locked && tab.isNewPage ? .body.italic() : .body)
+    .font(!tab.locked && isNewPage ? .body.italic() : .body)
     .lineLimit(1)
     .padding(.trailing, 2)
   }
@@ -817,7 +905,197 @@ struct MiniWindowButton: View {
   }
 }
 
-/// The page row's button: just its label (the row draws its own press, `TabRowView.pressed`).
+/// The page row's button: just its label (the row draws its own press, `TabRowView.pressed`). With keyboard navigation
+/// on, or `DEW_ROW_LAYOUT_OLD=1` (`TabRowView.pillButton`).
 private struct PillButtonStyle: ButtonStyle {
-  func makeBody(configuration: Configuration) -> some View { configuration.label.dewButtonPointer() }
+  func makeBody(configuration: Configuration) -> some View {
+    let _ = TabRowView.pillStylesDrawn?[true, default: 0] += 1
+    return configuration.label.dewButtonPointer()
+  }
+}
+
+/// The page row's button: its label, triggered on the mouse up of a press that never moved 10 pt, as the `ButtonStyle`'s
+/// click was (a click that moves a few points still counts; past 10 pt it's the label's page drag,
+/// `TabDragSourceModifier`, and stays no click even if it comes back). It's the label's own gesture, not a simultaneous
+/// one, so the controls inside the label (✓, lock, mute, the caret, the select box) take their own presses. A click
+/// into an inactive window counts too, as it did. No press state, pressable gesture or focus ring of SwiftUI's button
+/// behaviour, which a `ButtonStyle` brings and the row never showed (`TabRowView.pillButton`).
+private struct PillTapButtonStyle: PrimitiveButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    let _ = TabRowView.pillStylesDrawn?[false, default: 0] += 1
+    return PillClick(configuration: configuration).dewButtonPointer()
+  }
+}
+
+/// `PillTapButtonStyle`'s press: one drag gesture from the mouse down, triggering on its mouse up unless it went 10 pt.
+private struct PillClick: View {
+  let configuration: PrimitiveButtonStyleConfiguration
+  /// This press went 10 pt from where it started: it stays no click, even back where it started. SwiftUI puts it back
+  /// when the press ends or is cancelled (the label's page drag takes the press at 10 pt), so no press leaves it set.
+  @GestureState private var wentFar = false
+
+  var body: some View {
+    configuration.label
+      // Pointer action: none — the pill button's own press (its click is the row's `Button`)
+      .gesture(DragGesture(minimumDistance: 0)
+        .updating($wentFar) { value, wentFar, _ in
+          if !wentFar, hypot(value.translation.width, value.translation.height) >= 10 { wentFar = true }
+        }
+        .onEnded { value in
+          if !wentFar, hypot(value.translation.width, value.translation.height) < 10 { configuration.trigger() }
+        })
+      .allowsWindowActivationEvents(true)
+  }
+}
+
+// MARK: - The fields a page's loads change, as its row shows them
+
+/// What a page's row shows of the fields its loads change: its title, address, favicon and whether it's loaded.
+/// Read from the page when the list gives the row its cell, and then once per display frame at
+/// most, as the page changes (`SidebarRowFeed`): a page sending its address, title, favicon and load start in four run
+/// loop turns of one frame draws its row once, with what it sent last. Each field is set only when it changed, so only
+/// what reads it draws again. A row not in the list's tables isn't read at all until it's shown again.
+/// `DEW_ROW_UPDATES_EACH=1` (or an earlier switch of the lane): none, the rows read their pages as before.
+@MainActor @Observable
+final class RowShownFields {
+  /// The page's fields, as read at once (`init(_:)` under the feed's observation).
+  struct Values: Equatable {
+    var title: String
+    var fullTitle: String
+    var overriddenTitle: String?
+    var url: URL?
+    var isNativePage: Bool
+    var isNewPage: Bool
+    var isBlank: Bool
+    var faviconURL: URL?
+    var faviconImage: NSImage?
+    var notLoaded: Bool
+    var isPrivate: Bool
+
+    @MainActor init(_ tab: BrowserTab) {
+      title = tab.titleForTabRow
+      fullTitle = tab.title ?? tab.urlString
+      overriddenTitle = tab.overriddenTitle
+      url = tab.url
+      isNativePage = tab.isNativePage
+      isNewPage = tab.isNewPage
+      isBlank = tab.urlString == "about:blank"
+      faviconURL = tab.faviconURL
+      faviconImage = tab.liveState.faviconImage
+      notLoaded = tab.liveState.loadState == .notLoaded
+      isPrivate = tab.isPrivatePage
+    }
+
+    /// The fields that differ from `other`'s (tests).
+    func differences(from other: Values) -> [String] {
+      var out: [String] = []
+      if title != other.title { out.append("title") }
+      if fullTitle != other.fullTitle { out.append("full title") }
+      if overriddenTitle != other.overriddenTitle { out.append("own name") }
+      if url != other.url { out.append("address") }
+      if isNativePage != other.isNativePage || isNewPage != other.isNewPage || isBlank != other.isBlank { out.append("kind") }
+      if faviconURL != other.faviconURL { out.append("favicon address") }
+      if faviconImage !== other.faviconImage { out.append("favicon") }
+      if notLoaded != other.notLoaded { out.append("loaded") }
+      if isPrivate != other.isPrivate { out.append("private") }
+      return out
+    }
+  }
+
+  @ObservationIgnored let tabID: UUID
+  @ObservationIgnored private(set) weak var tab: BrowserTab?
+  /// The values last taken.
+  @ObservationIgnored private(set) var taken: Values
+
+  private(set) var title: String
+  private(set) var fullTitle: String
+  private(set) var overriddenTitle: String?
+  private(set) var url: URL?
+  private(set) var isNativePage: Bool
+  private(set) var isNewPage: Bool
+  private(set) var isBlank: Bool
+  private(set) var faviconURL: URL?
+  private(set) var faviconImage: NSImage?
+  private(set) var notLoaded: Bool
+  private(set) var isPrivate: Bool
+
+  init(_ tab: BrowserTab, _ v: Values) {
+    tabID = tab.id
+    self.tab = tab
+    taken = v
+    title = v.title
+    fullTitle = v.fullTitle
+    overriddenTitle = v.overriddenTitle
+    url = v.url
+    isNativePage = v.isNativePage
+    isNewPage = v.isNewPage
+    isBlank = v.isBlank
+    faviconURL = v.faviconURL
+    faviconImage = v.faviconImage
+    notLoaded = v.notLoaded
+    isPrivate = v.isPrivate
+  }
+
+  /// Takes the page's fields as read now: only those that changed are set (only what reads them draws again). Whether
+  /// any did.
+  @discardableResult
+  func take(_ v: Values) -> Bool {
+    guard v != taken else { return false }
+    taken = v
+    if title != v.title { title = v.title }
+    if fullTitle != v.fullTitle { fullTitle = v.fullTitle }
+    if overriddenTitle != v.overriddenTitle { overriddenTitle = v.overriddenTitle }
+    if url != v.url { url = v.url }
+    if isNativePage != v.isNativePage { isNativePage = v.isNativePage }
+    if isNewPage != v.isNewPage { isNewPage = v.isNewPage }
+    if isBlank != v.isBlank { isBlank = v.isBlank }
+    if faviconURL != v.faviconURL { faviconURL = v.faviconURL }
+    if faviconImage !== v.faviconImage { faviconImage = v.faviconImage }
+    if notLoaded != v.notLoaded { notLoaded = v.notLoaded }
+    if isPrivate != v.isPrivate { isPrivate = v.isPrivate }
+    return true
+  }
+}
+
+extension EnvironmentValues {
+  /// A page row's `RowShownFields` (`TabListController.configure`); nil outside the list's page rows, and with
+  /// `DEW_ROW_UPDATES_EACH=1`. Readers check its `tabID`: a view of another page inside the row reads its own page.
+  @Entry var sidebarRowShown: RowShownFields?
+}
+
+/// How often each page row, its title and its favicon worked out their views, by display frame (`UISidebarRowUpdateTests`).
+/// Off (nil rate, one check each) unless a run starts it.
+@MainActor enum SidebarRowRenderCounters {
+  enum Part: Hashable { case row, title, icon, favicon }
+  private struct Key: Hashable { let id: UUID; let part: Part }
+  private static var rate: Double?
+  private static var last: [Key: (frame: Int, count: Int)] = [:]
+  /// Renders since `start`, by part.
+  private(set) static var renders: [Part: Int] = [:]
+  /// The most renders one row's part had in one display frame (frames counted at the display's rate from
+  /// `CACurrentMediaTime`, so a frame here may straddle two of the display's by its phase), by part.
+  private(set) static var mostInOneFrame: [Part: Int] = [:]
+  /// Row bodies since `start`, by page.
+  private(set) static var rowsByPage: [UUID: Int] = [:]
+
+  static func start(frameRate: Double) {
+    rate = max(1, frameRate)
+    last = [:]
+    renders = [:]
+    mostInOneFrame = [:]
+    rowsByPage = [:]
+  }
+
+  static func stop() { rate = nil }
+
+  static func note(_ part: Part, _ id: UUID) {
+    guard let rate else { return }
+    renders[part, default: 0] += 1
+    if part == .row { rowsByPage[id, default: 0] += 1 }
+    let frame = Int(CACurrentMediaTime() * rate)
+    let key = Key(id: id, part: part)
+    let count = last[key].map { $0.frame == frame ? $0.count + 1 : 1 } ?? 1
+    last[key] = (frame, count)
+    if count > mostInOneFrame[part, default: 0] { mostInOneFrame[part] = count }
+  }
 }
