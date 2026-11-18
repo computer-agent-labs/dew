@@ -94,20 +94,22 @@ export function createSyncRoutes(ctx) {
     return {collection: typeof o.collection === 'string' ? o.collection : null, id: typeof o.id === 'string' ? o.id : null};
   };
 
-  // As live.ts's `cookieWipe`: a push emptying 5 or more sites that have cookies is a wipe, refused whole, and that
-  // device's empty sets over sites with cookies are refused for 15 minutes after. A set marked `cleared` never counts.
+  // As live.ts's `cookieWipe`: a push emptying 5 or more sites that have cookies is a wipe, refused with its other sets
+  // over sites with cookies, and that device's empty sets over sites with cookies are refused for 15 minutes after. A
+  // set marked `cleared` never counts.
   function cookieWipe(l, device, changes) {
-    const emptied = changes.filter((c) => {
-      const sent = c.set?.cookies?.[0];
-      if (c.collection !== 'cookies' || c.cleared === true || c.delete !== undefined || !Array.isArray(sent) || sent.length) return false;
+    const over = changes.filter((c) => {
+      if (c.collection !== 'cookies' || c.cleared === true || c.delete !== undefined) return false;
       const row = l.rows.get(`cookies/${c.id}`);
       return row && row.deletedAt === undefined && Array.isArray(row.fields.cookies) && row.fields.cookies.length > 0;
     });
+    const emptied = over.filter((c) => Array.isArray(c.set?.cookies?.[0]) && c.set.cookies[0].length === 0);
     const now = Date.now();
-    const held = l.cookieWipe?.device === device && l.cookieWipe.until > now;
-    if (!emptied.length || (emptied.length < 5 && !held)) return new Set();
-    l.cookieWipe = {device, until: now + 15 * 60 * 1000};
-    return new Set(emptied);
+    l.cookieWipes ||= new Map();
+    const wipe = emptied.length >= 5;
+    if (!emptied.length || (!wipe && !(l.cookieWipes.get(device) > now))) return new Set();
+    l.cookieWipes.set(device, now + 15 * 60 * 1000);
+    return new Set(wipe ? over : emptied);
   }
 
   function livePush(user, b) {

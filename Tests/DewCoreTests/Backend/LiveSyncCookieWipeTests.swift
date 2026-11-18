@@ -112,7 +112,7 @@ final class LiveSyncCookieWipeTests: XCTestCase {
       try await a.round(after: 300)
     }
     XCTAssertNil(cookies(a)["sid"], "and it stays signed out here")
-    // Three more at once (4 sites in all, under a wipe).
+    // Three more sites at once.
     for site in ["beta", "gamma", "delta"] { remove("\(site).example", on: a) }
     await a.live.checkCookies()
     try await a.round()

@@ -47,7 +47,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     set { lock.withLock { _refusesCookieWipes = newValue } }
   }
   private var _refusesCookieWipes = true
-  private var cookieWipe: (device: String, until: Date)?
+  private var cookieWipes: [String: Date] = [:]
 
   func row(_ collection: String, _ id: String) -> Row? { lock.withLock { rows["\(collection)/\(id)"] } }
 
@@ -179,20 +179,21 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     }]
   }
 
-  /// The changes of a cookie wipe, as `live.ts`'s `cookieWipe` finds them: empty sets over sites that have cookies, 5 or
-  /// more in the push (or any while the device's last wipe is held); a set marked `cleared` never counts.
+  /// The changes of a cookie wipe, as `live.ts`'s `cookieWipe` finds them: 5 or more empty sets over sites that have
+  /// cookies, with the push's other sets over such sites; or, while the device's last wipe is held, its empty sets over
+  /// them. A set marked `cleared` never counts.
   private func wipe(_ changes: [[String: Any]], device: String) -> Set<Int> {
-    let emptied = changes.indices.filter { i in
+    let over = changes.indices.filter { i in
       let c = changes[i]
       guard c["collection"] as? String == "cookies", c["cleared"] as? Bool != true, c["delete"] == nil,
-            ((c["set"] as? [String: [Any]])?["cookies"]?.first as? [Any])?.isEmpty == true,
             let row = rows["cookies/\(c["id"] as? String ?? "")"], row.deletedAt == nil else { return false }
       return (row.fields["cookies"] as? [Any])?.isEmpty == false
     }
-    let held = cookieWipe.map { $0.device == device && $0.until > Date() } ?? false
-    guard !emptied.isEmpty, emptied.count >= 5 || held else { return [] }
-    cookieWipe = (device, Date().addingTimeInterval(15 * 60))
-    return Set(emptied)
+    let emptied = over.filter { ((changes[$0]["set"] as? [String: [Any]])?["cookies"]?.first as? [Any])?.isEmpty == true }
+    let wiped = emptied.count >= 5
+    guard !emptied.isEmpty, wiped || (cookieWipes[device] ?? .distantPast) > Date() else { return [] }
+    cookieWipes[device] = Date().addingTimeInterval(15 * 60)
+    return Set(wiped ? over : emptied)
   }
 
   /// Merges one change as `live.ts` does; the reason when it's refused (too large; a stale cookie set).
