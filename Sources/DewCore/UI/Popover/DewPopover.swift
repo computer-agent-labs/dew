@@ -753,6 +753,20 @@ final class DewPopoverAnchorView: NSView {
 #else
 /// Today's app: AppKit's own popover.
 public typealias DewPopover = NSPopover
+
+/// SwiftUI's `popover` behind a private type. Its `popover` is `@export(implementation)` with an opaque result (SDK 27),
+/// so the result's type descriptor lives only in the module that calls it. Called straight from public `dewPopover`,
+/// a Release build of DewApp looks through `dewPopover`'s `some View` to it and needs that descriptor, which DewCore
+/// doesn't export: the app didn't link (main ddda2443f). A private type keeps DewApp from looking through.
+private struct DewSwiftUIPopover<PopoverContent: View>: ViewModifier {
+  let isPresented: Binding<Bool>
+  let arrowEdge: Edge
+  let popoverContent: () -> PopoverContent
+
+  func body(content: Content) -> some View {
+    content.popover(isPresented: isPresented, arrowEdge: arrowEdge, content: popoverContent)
+  }
+}
 #endif
 
 public extension View {
@@ -766,7 +780,7 @@ public extension View {
       if isPresented.wrappedValue { DewPopoverPresenter(isPresented: isPresented, arrowEdge: arrowEdge, content: content) }
     }
     #else
-    popover(isPresented: isPresented, arrowEdge: arrowEdge, content: content)
+    modifier(DewSwiftUIPopover(isPresented: isPresented, arrowEdge: arrowEdge, popoverContent: content))
     #endif
   }
 
