@@ -1765,11 +1765,26 @@ extension SelfTestRunner {
     let click2 = await eval(tab.handle, clickJS, gesture: true)
     let got2 = await waitUntil(15) { requests.count > base2 }
     let activation = await ActivationWatch.start()
+    // Chrome's dialog for a page in Dew's window is a window of its own: held nearly invisible from its first frame
+    // until it's pressed. Sampled every millisecond, so a dialog seen for a moment fails too (the end-of-install look
+    // below never sees one already pressed).
+    let dialogSampler = ForeignWindowSampler(exclude: [harness.window], seenOnly: true)
+    dialogSampler.start()
     if got2 { requests[base2].respond(install: true) }
+    // The screen while Chrome's dialog is up (it shows about 0.2 s after the approval and is pressed 0.8 s after that):
+    // the artifact a failure is read by.
+    Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 650_000_000)
+      let url = output.appendingPathComponent("engine-webstore-install-dialog-held.png")
+      if WindowCapture.write(WindowCapture.captureOwnWindows(over: harness.window), to: url) { artifacts.append(url.lastPathComponent) }
+    }
     let installed = await waitUntil(60) { ext.installed.contains { $0.id == uBOL } }
     for extra in requests.dropFirst(base2 + 1) { extra.respond(install: false) }
     await sleepSeconds(1)
+    dialogSampler.stop()
     activation.stop()
+    check("webstore-install-dialog-never-shown", got2 && dialogSampler.problems.isEmpty && dialogSampler.serverReads > 0,
+          "seen=\(dialogSampler.problems.prefix(6)) samples=\(dialogSampler.samples) windowServerReads=\(dialogSampler.serverReads)")
     // Approving in Dew's prompt must not bring a Dew in the background forward: Chrome's dialog for a page in Dew's
     // window is a window of its own, and Chromium activated the app to show it.
     checkActivation("webstore-install", activation)
@@ -1826,6 +1841,8 @@ extension SelfTestRunner {
     let inWindow = tab.handle.view.window != nil
     let activation = await ActivationWatch.start()
     var shown: [String] = []
+    let dialogSampler = ForeignWindowSampler(exclude: [harness.window], seenOnly: true)  // the window server's alpha too
+    dialogSampler.start()
     let t0 = Date()
     requests.first?.respond(install: true)
     for extra in requests.dropFirst() { extra.respond(install: false) }  // a slow handler asked twice
@@ -1838,12 +1855,15 @@ extension SelfTestRunner {
     }
     metrics["\(prefix).behindInstallMs"] = Date().timeIntervalSince(t0) * 1000
     await sleepSeconds(1.5)
+    dialogSampler.stop()
+    shown += dialogSampler.problems.prefix(6)
     activation.stop()
     let d = DewEngineBootstrap.diagnostics(tab.handle)
     let button = await eval(tab.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(t => /Dew|Chrome/.test(t)).join('|')")
     check("\(prefix)-install-from-page-behind", loaded && asked && !inWindow && installed && "\(d["lastInstallDialogResult"] ?? "")" == "accepted",
           "loaded=\(loaded) click=\(click ?? "nil") asked=\(asked) inWindow=\(inWindow) installed=\(installed) dialog=\(d["lastInstallDialogResult"] ?? "?") button=\(button ?? "nil") ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
-    check("\(prefix)-page-behind-dialog-never-shown", shown.isEmpty, "shown=\(shown)")
+    check("\(prefix)-page-behind-dialog-never-shown", shown.isEmpty && dialogSampler.serverReads > 0,
+          "shown=\(shown) samples=\(dialogSampler.samples) windowServerReads=\(dialogSampler.serverReads)")
     check("\(prefix)-page-behind-dialog-click-through", d["lastInstallDialogClickThrough"] as? Bool == true,
           "clickThrough=\(d["lastInstallDialogClickThrough"] ?? "?")")
     let ghostOff = await waitUntil(3) { DewEngineBootstrap.diagnostics(tab.handle)["ghostWindowVisible"] as? Bool == false }
@@ -2604,17 +2624,27 @@ extension SelfTestRunner {
 @MainActor
 final class ForeignWindowSampler {
   private let exclude: [NSWindow]
+  /// Only what a person would see: for a window the engine takes on purpose, key and click-through by design (Chrome's
+  /// install dialog an acceptor presses, held at alpha 0.02, which nobody sees), only an alpha above 0.05 counts.
+  private let seenOnly: Bool
   private var timer: Timer?
   private var observers: [NSObjectProtocol] = []
   private(set) var problems: [String] = []
   private(set) var samples = 0
+  /// Seen-only: how often the window server's alpha of a visible Chromium window other than a ghost was read: the
+  /// dialog, ghosts being on screen at alpha 0 during an install (0: it never saw the dialog, so a pass would be hollow).
+  private(set) var serverReads = 0
   private let t0 = Date()
-  init(exclude: [NSWindow]) { self.exclude = exclude }
+  init(exclude: [NSWindow], seenOnly: Bool = false) {
+    self.exclude = exclude
+    self.seenOnly = seenOnly
+  }
 
   func start() {
     let t = Timer(timeInterval: 0.001, repeats: true) { _ in MainActor.assumeIsolated { self.sample() } }
     RunLoop.main.add(t, forMode: .common)
     timer = t
+    if seenOnly { return }
     let nc = NotificationCenter.default
     observers.append(nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) { n in
       let id = n.object.map { ObjectIdentifier($0 as AnyObject) }
@@ -2643,7 +2673,16 @@ final class ForeignWindowSampler {
     // Chromium's widget windows (NativeWidgetMacNSWindow and subclasses such as BrowserNativeWidgetWindow) and ghosts.
     for w in NSApp.windows where w.isVisible && !exclude.contains(where: { $0 === w }) &&
       (w.className.contains("NativeWidget") || DewEngineBootstrap.isGhostWindow(w)) {
-      if w.alphaValue > 0.01 { note("visible alpha=\(w.alphaValue) \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w)) frame=\(w.frame)") }
+      if w.alphaValue > (seenOnly ? 0.05 : 0.01) { note("visible alpha=\(w.alphaValue) \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w)) frame=\(w.frame)") }
+      if seenOnly {
+        // The window server's own alpha for it, which is what's on screen: checked every 10 samples (the list costs more).
+        if samples % 10 == 0, let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(w.windowNumber)) as? [[String: Any]])?.first,
+           let a = info[kCGWindowAlpha as String] as? Double {
+          if !DewEngineBootstrap.isGhostWindow(w) { serverReads += 1 }
+          if a > 0.05 { note("window server alpha=\(a) (window \(w.alphaValue)) \(w.className) frame=\(w.frame)") }
+        }
+        continue
+      }
       if !w.ignoresMouseEvents { note("visible, accepts mouse \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w)) alpha=\(w.alphaValue)") }
       if w.isKeyWindow { note("key \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w))") }
     }
