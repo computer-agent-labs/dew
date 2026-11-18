@@ -4,9 +4,9 @@ import SwiftUI
 
 /// Dew's popovers over dense text, light and dark: Workspace Settings
 /// (beside the sidebar's title), the sidebar's create menu (over the sidebar, from its corner "+") and the agents panel
-/// (the menu-bar item's, shown here from the window: test launches have no menu-bar item). Each is captured with a block of
-/// black-on-white lines under it, then closed with Esc or a click outside. The captures are the proof; nothing reads
-/// them. Runs on today's app and with our glass alike.
+/// (the menu-bar item's, shown here from the window: test launches have no menu-bar item); then the rest (the second
+/// test). Each is captured with a block of black-on-white lines under it and round it, then closed. The captures are the
+/// proof; nothing reads them. Runs on today's app and with our glass alike.
 extension UISuites {
   func addPopoverGlassTests(_ s: E2ESuite) {
     s.test("popover glass: Workspace Settings, the create menu and the agents panel over dense text, light and dark; a click outside or Esc closes each",
@@ -27,35 +27,7 @@ extension UISuites {
       @MainActor func popoverWindow(_ id: String) -> NSWindow? {
         NSApp.windows.first { $0 !== w && $0.isVisible && E2EViewFrames.frame(id, in: $0) != nil }
       }
-      /// Lines under the popover's whole window, captured, then taken away.
-      @MainActor func shoot(_ popover: NSWindow, _ name: String) async {
-        let under = PopoverGlassText(frame: content.convert(w.convertFromScreen(popover.frame), from: nil).intersection(content.bounds))
-        content.addSubview(under, positioned: .above, relativeTo: nil)
-        await ctx.sleep(0.6)
-        ctx.log("\(name): popover \(type(of: popover)) frame \(NSStringFromRect(popover.frame)) opaque \(popover.isOpaque) key \(popover.isKeyWindow) role \(popover.accessibilityRole()?.rawValue ?? "-")")
-        _ = ctx.capture(popover, "popover-\(name)")
-        _ = ctx.capture(w, "popover-\(name)-window")
-        // The popover over the window, as WindowServer composes the two (a capture of one window alone doesn't hold what's
-        // behind it): only when the run asks (`DEW_E2E_POPOVER_COMPOSITE=1`).
-        // Its other child windows too (our popover's shadow is a window of its own, under it).
-        let others = (w.childWindows ?? []).filter { $0 !== popover && $0.isVisible && $0.frame.intersects(popover.frame) }
-        let order = NSApp.orderedWindows.map(\.windowNumber)
-        for other in others {
-          ctx.log("\(name): beside it \(type(of: other)) #\(other.windowNumber) frame \(NSStringFromRect(other.frame)) alpha \(other.alphaValue) visible \(other.isVisible) onScreen \(other.occlusionState.contains(.visible)) clickThrough \(other.ignoresMouseEvents) level \(other.level.rawValue) z \(order.firstIndex(of: other.windowNumber) ?? -1) (popover z \(order.firstIndex(of: popover.windowNumber) ?? -1), window z \(order.firstIndex(of: w.windowNumber) ?? -1))")
-          _ = ctx.capture(other, "popover-\(name)-beside-\(other.windowNumber)")
-        }
-        if let both = PopoverGlassProbe.composite([popover] + others + [w]), let png = E2ECapture.pngData(both) {
-          _ = ctx.attach(png, name: "popover-\(name)-composite.png")
-          ctx.log("\(name): composite \(both.width)×\(both.height), popover \(NSStringFromRect(popover.frame)), window \(NSStringFromRect(w.frame))")
-        }
-        if E2ECapture.screenCaptureAllowed, let shot = E2ECapture.screenImage(in: popover.frame),
-           let png = E2ECapture.pngData(shot) {
-          _ = ctx.attach(png, name: "popover-\(name)-screen.png")
-        } else {
-          ctx.log("\(name): no screen capture (\(E2ECapture.screenCaptureSkipReason ?? "none"))")
-        }
-        under.removeFromSuperview()
-      }
+      @MainActor func shoot(_ popover: NSWindow, _ name: String) async { await PopoverGlassProbe.shoot(ctx, w, popover, name) }
 
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.colorScheme = scheme
@@ -101,6 +73,147 @@ extension UISuites {
         spot.removeFromSuperview()
       }
     }
+
+    // The rest of Dew's popovers. Shown where they live: a folder's icon picker (its row's), the import's options (as
+    // the `importoptions` scenario sets them up: an empty home, counts as after a scan) and the shortcut recorder (a
+    // click on a command's keys in Settings › Shortcuts). The others are opened by a tap deep in a flow, so they're
+    // shown with their own content and the popover call their site makes (`DewPopover`) from a stand-in spot over the
+    // page: the shelves' icon picker (`FolderIconPicker`), the password generator (`PasswordGeneratorView`) and a
+    // site's settings (`sitePreferencesPopover`, the top bar's).
+    s.test("popover glass, the rest: icon pickers, import options, password generator, site settings and the shortcut recorder over dense text, light and dark",
+           requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
+      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(app.commandSystem, "command system")
+      let importer = try ctx.unwrap(commands.importer, "importer")
+      let previousScheme = app.preferences.colorScheme
+      let originalLocator = importer.locator
+      let home = FileManager.default.temporaryDirectory.appendingPathComponent("dew-popover-glass-\(UUID().uuidString)")
+      try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+      defer { app.colorScheme = previousScheme }
+      ctx.onCleanup {
+        app.sidebar.iconPickerItemID = nil
+        commands.env.keyboard.recording = nil
+        importer.dismiss()
+        importer.locator = originalLocator
+        commands.env.modals.dismiss()
+        try? FileManager.default.removeItem(at: home)
+      }
+      let tree = try await ctx.workspace(d, "Popover glass 2", tree: [("a", [])])
+      let ws = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
+      let folder = try ctx.unwrap(app.actions.createFolder(in: ws, name: "Pictures"), "a folder")
+      try await ctx.env.ensureForeground(w)
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let host = ws.activeTab?.url?.host() ?? "example.com"
+      ctx.log("glass build: \(PopoverGlassProbe.build)")
+
+      @MainActor func popover() -> NSWindow? { PopoverGlassProbe.anyPopover(over: w) }
+      @MainActor func shown(_ what: String) async throws -> NSWindow {
+        try await ctx.waitUntil("\(what) opens", timeout: 5) { popover() != nil }
+        await ctx.sleep(0.5)
+        return try ctx.unwrap(popover(), "\(what)'s window")
+      }
+      @MainActor func gone(_ what: String) async throws {
+        try await ctx.waitUntil("\(what) closes", timeout: 5) { popover() == nil }
+        await ctx.sleep(0.3)
+      }
+
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        await ctx.sleep(0.8)
+        let look = scheme.rawValue
+
+        // A folder's icon picker, beside its row.
+        app.sidebar.iconPickerItemID = folder.id
+        await PopoverGlassProbe.shoot(ctx, w, try await shown("\(look): the folder's icon picker"), "folder-icon-\(look)")
+        app.sidebar.iconPickerItemID = nil
+        try await gone("\(look): the folder's icon picker")
+
+        // Three from a stand-in spot over the page, each with its own content.
+        let stand = PopoverGlassStandIn()
+        let spot = NSHostingView(rootView: PopoverGlassStandInView(state: stand, host: host, commands: commands)
+          .environment(app).environment(app.palette))
+        spot.frame = NSRect(x: content.bounds.midX + 40, y: content.bounds.midY + 140, width: 24, height: 24)
+        content.addSubview(spot)
+        for kind in PopoverGlassStandIn.Kind.allCases {
+          stand.kind = kind
+          await PopoverGlassProbe.shoot(ctx, w, try await shown("\(look): \(kind.rawValue)"), "\(kind.rawValue)-\(look)")
+          stand.kind = nil
+          try await gone("\(look): \(kind.rawValue)")
+        }
+        spot.removeFromSuperview()
+
+        // The import's options, in the import window (the `importoptions` scenario's set-up).
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.presentImport(browser: .safari)
+        let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+        try await ctx.waitUntil("\(look): counted", timeout: 10) { !flow.scanning }
+        let counts: [ImportDataType: Int] = [.bookmarks: 71, .history: 6_144, .cookies: 113, .passwords: 42, .session: 0, .extensions: 5]
+        flow.kinds = ImportBrowser.safari.supportedTypes.map { type in
+          var kind = ImportKindOption(type: type, browser: .safari)
+          kind.count = counts[type]
+          return kind
+        }
+        flow.selectedTypes = Set(ImportBrowser.safari.supportedTypes).subtracting([.session])
+        flow.showOptions = true
+        await PopoverGlassProbe.shoot(ctx, w, try await shown("\(look): the import's options"), "import-options-\(look)")
+        flow.showOptions = false
+        try await gone("\(look): the import's options")
+        importer.dismiss()
+        importer.locator = originalLocator
+        try await ctx.waitUntil("\(look): the import closed", timeout: 5) { commands.env.modals.modal == nil }
+
+        // The shortcut recorder: a click on a command's keys in Settings › Shortcuts.
+        commands.env.modals.present(.accountPreferences(.shortcuts))
+        try await ctx.waitUntil("\(look): commands' rows in Shortcuts", timeout: 5) {
+          !UIAnchors.ids(prefix: "preferences.shortcuts.row.", in: w).isEmpty
+        }
+        let command = try ctx.unwrap(UIAnchors.ids(prefix: "preferences.shortcuts.row.", in: w).sorted().first?
+          .dropFirst("preferences.shortcuts.row.".count), "a command's row")
+        let keys = try await ctx.visibleControl("preferences.shortcuts.keys.\(command).0", in: w, "\(command)'s keys")
+        await E2EInput.click(at: NSPoint(x: keys.midX, y: keys.midY), in: w)
+        await PopoverGlassProbe.shoot(ctx, w, try await shown("\(look): the shortcut recorder"), "shortcut-recorder-\(look)")
+        commands.env.keyboard.recording = nil
+        try await gone("\(look): the shortcut recorder")
+        commands.env.modals.dismiss()
+        try await ctx.waitUntil("\(look): Settings closed", timeout: 5) { commands.env.modals.modal == nil }
+      }
+    }
+  }
+}
+
+/// The stand-in spot's popover: which one shows.
+@MainActor @Observable
+final class PopoverGlassStandIn {
+  enum Kind: String, CaseIterable { case shelfIcon = "shelf-icon", passwordGenerator = "password-generator", siteSettings = "site-settings" }
+  var kind: Kind?
+}
+
+/// A spot that shows one of three popovers with their own content and the call their sites make (`.dewPopover` there).
+struct PopoverGlassStandInView: View {
+  let state: PopoverGlassStandIn
+  let host: String
+  let commands: CommandSystem
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    Color.clear
+      .dewPopover(isPresented: shows(.shelfIcon), arrowEdge: .bottom) { FolderIconPicker(selected: nil) { _ in } }
+      .background {
+        Color.clear.dewPopover(isPresented: shows(.passwordGenerator), arrowEdge: .trailing) {
+          PasswordGeneratorView(showing: shows(.passwordGenerator), password: .constant(""))
+        }
+      }
+      .overlay {
+        Color.clear.dewPopover(isPresented: shows(.siteSettings), arrowEdge: .bottom) {
+          commands.sitePreferencesPopover(host: host).environment(palette)
+        }
+      }
+  }
+
+  private func shows(_ kind: PopoverGlassStandIn.Kind) -> Binding<Bool> {
+    Binding(get: { state.kind == kind }, set: { if !$0, state.kind == kind { state.kind = nil } })
   }
 }
 
@@ -123,6 +236,37 @@ enum PopoverGlassProbe {
     var values = windows.map { UnsafeRawPointer(bitPattern: UInt($0.windowNumber)) }
     guard let array = CFArrayCreate(nil, &values, values.count, nil) else { return nil }
     return fn(.null, array, 1 << 3)?.takeRetainedValue()
+  }
+
+  /// Lines under the popover's window and 30 pt round it (its shadow's room), then the popover, its window and, when the
+  /// run asks, the two composed; the lines taken away again.
+  static func shoot(_ ctx: E2EContext, _ w: NSWindow, _ popover: NSWindow, _ name: String) async {
+    guard let content = w.contentView else { return }
+    let under = PopoverGlassText(frame: content.convert(w.convertFromScreen(popover.frame.insetBy(dx: -30, dy: -30)), from: nil)
+      .intersection(content.bounds))
+    content.addSubview(under, positioned: .above, relativeTo: nil)
+    await ctx.sleep(0.6)
+    ctx.log("\(name): popover \(type(of: popover)) frame \(NSStringFromRect(popover.frame)) opaque \(popover.isOpaque) key \(popover.isKeyWindow) role \(popover.accessibilityRole()?.rawValue ?? "-")")
+    _ = ctx.capture(popover, "popover-\(name)")
+    _ = ctx.capture(w, "popover-\(name)-window")
+    // The popover over the window, as WindowServer composes the two (a capture of one window alone doesn't hold what's
+    // behind it): only when the run asks (`DEW_E2E_POPOVER_COMPOSITE=1`). The composite leaves out our popover's shadow
+    // window: it's captured on its own, to be laid in at its frame.
+    let others = (w.childWindows ?? []).filter { $0 !== popover && $0.isVisible && $0.frame.intersects(popover.frame) }
+    for other in others {
+      ctx.log("\(name): beside it \(type(of: other)) #\(other.windowNumber) frame \(NSStringFromRect(other.frame)) alpha \(other.alphaValue) clickThrough \(other.ignoresMouseEvents)")
+      _ = ctx.capture(other, "popover-\(name)-beside-\(other.windowNumber)")
+    }
+    if let both = composite([popover] + others + [w]), let png = E2ECapture.pngData(both) {
+      _ = ctx.attach(png, name: "popover-\(name)-composite.png")
+      ctx.log("\(name): composite \(both.width)×\(both.height), popover \(NSStringFromRect(popover.frame)), window \(NSStringFromRect(w.frame))")
+    }
+    under.removeFromSuperview()
+  }
+
+  /// The popover window showing over `w` (AppKit's or ours: both have "Popover" in their class's name).
+  static func anyPopover(over w: NSWindow) -> NSWindow? {
+    NSApp.windows.first { $0 !== w && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
   }
 
   /// The agents panel's popover as `AgentStatusItem` makes it; set by the agents' tests' provider
