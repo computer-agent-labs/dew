@@ -1,0 +1,16 @@
+<!doctype html>
+<html data-fixture="theme.band-steps">
+<head>
+<meta charset="utf-8">
+<title>Theme band steps</title>
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>html,body{margin:0;background:#ffffff;font:15px system-ui} #band{height:160px;background:#ffcc00;transition:none} p{padding:16px}</style>
+</head>
+<body><div id="band"></div><p>No theme-color meta; the top band starts #ffcc00 and a test steps it (`setTop`): by colours no one can tell apart, then by one big step (the toolbar band's crossfade).</p>
+<script>
+window.setTop = function (hex) { document.getElementById('band').style.background = hex; F.report('top', hex); return true; };
+F.report('meta', null); F.report('top', '#ffcc00'); F.ready();
+</script>
+</body>
+</html>

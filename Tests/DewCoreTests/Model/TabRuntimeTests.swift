@@ -922,6 +922,44 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(handle.reloadCount, 1, "once")
   }
 
+  /// A workspace switch's turn: the show-only call shows the new page and leaves every other page as
+  /// it is, the one left behind still shown; the full call after the commit hides it.
+  func testAShowOnlyVisibleTabsCallLeavesTheOtherPagesAloneAndTheFullCallHidesThem() {
+    let old = openTab("https://a.com"), new = openTab("https://b.com"), other = openTab("https://c.com")
+    runtime.setVisibleTabs([old])
+    XCTAssertTrue(mock(old).isVisible)
+    XCTAssertFalse(mock(new).isVisible)
+    let oldCalls = mock(old).setVisibleCalls, otherCalls = mock(other).setVisibleCalls
+    runtime.setVisibleTabs([new], hidingOthers: false)
+    XCTAssertTrue(mock(new).isVisible, "the new page is shown in the turn")
+    XCTAssertTrue(mock(old).isVisible, "the page left behind is still shown")
+    XCTAssertFalse(mock(other).isVisible, "a hidden page stays hidden")
+    XCTAssertEqual(mock(old).setVisibleCalls, oldCalls, "the page left behind isn't touched")
+    XCTAssertEqual(mock(other).setVisibleCalls, otherCalls, "nor is a hidden page set hidden again")
+    XCTAssertEqual(runtime.visibleTabIDs, [old.id, new.id], "both count as on screen until the full call")
+    let newCalls = mock(new).setVisibleCalls
+    runtime.setVisibleTabs([new], hidingOthers: false)
+    XCTAssertEqual(mock(new).setVisibleCalls, newCalls, "a page already shown isn't shown again")
+    runtime.setVisibleTabs([new])
+    XCTAssertFalse(mock(old).isVisible, "the full call hides the page left behind")
+    XCTAssertTrue(mock(new).isVisible)
+    XCTAssertFalse(mock(other).isVisible)
+    XCTAssertEqual(runtime.visibleTabIDs, [new.id])
+    XCTAssertGreaterThan(mock(other).setVisibleCalls, otherCalls, "the full call sets every hidden page hidden, as before")
+  }
+
+  func testAShowOnlyCallReloadsAPageThatCrashedWhileHiddenAsItsShown() {
+    let shown = openTab("https://a.com"), hidden = openTab("https://b.com")
+    mock(hidden).load(URL(string: "https://b.com/two")!)
+    runtime.setVisibleTabs([shown])
+    mock(hidden).simulateCrash()
+    XCTAssertEqual(mock(hidden).reloadCount, 0)
+    runtime.setVisibleTabs([hidden], hidingOthers: false)
+    XCTAssertEqual(mock(hidden).reloadCount, 1, "reloaded as it's shown, as the full call does")
+    XCTAssertTrue(mock(hidden).isVisible)
+    XCTAssertTrue(mock(shown).isVisible, "the page left behind waits for the full call")
+  }
+
   /// A clock the crash window is measured on, moved by hand.
   private final class TestClock {
     var now = ContinuousClock.now
