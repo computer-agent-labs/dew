@@ -12,7 +12,7 @@
 // `/v1/sync/records` merges like the server: per field the later time wins (equal: the larger device id), tombstones,
 // a whole record made after its delete comes back, epochs bumped by DELETE /v1/sync. A change that's too large (16 KB, a
 // `cookies` or `tweak` record 64 KB), a tweak field the server doesn't know, or not a change at all is left out and listed in the push's `rejected`, as is a cookie set
-// whose `base` is older than the mock's (`stale`). Visits in a cleared range sent later are kept, as on the server. No
+// whose `base` is older than the mock's, or a push emptying 5 or more sites that have cookies, a wipe (`stale`). Visits in a cleared range sent later are kept, as on the server. No
 // WebSocket doorbell: the app polls the mock.
 
 import {buildPreset, PRESETS, recordsOf} from './presets.mjs';
@@ -81,6 +81,7 @@ export function createSyncRoutes(ctx) {
   function refusal(c) {
     if (!c || typeof c !== 'object' || Array.isArray(c) || typeof c.collection !== 'string' || typeof c.id !== 'string' || !c.id) return 'invalid';
     if (c.base !== undefined && (typeof c.base !== 'number' || !(c.base >= 0))) return 'invalid';
+    if (c.cleared !== undefined && typeof c.cleared !== 'boolean') return 'invalid';
     if (c.delete !== undefined) return typeof c.delete === 'number' && c.set === undefined ? null : 'invalid';
     if (!c.set || typeof c.set !== 'object' || Array.isArray(c.set) || Object.keys(c.set).length === 0) return 'invalid';
     if (Object.values(c.set).some((pair) => !Array.isArray(pair) || pair.length !== 2 || typeof pair[1] !== 'number')) return 'invalid';
@@ -93,15 +94,35 @@ export function createSyncRoutes(ctx) {
     return {collection: typeof o.collection === 'string' ? o.collection : null, id: typeof o.id === 'string' ? o.id : null};
   };
 
+  // As live.ts's `cookieWipe`: a push emptying 5 or more sites that have cookies is a wipe, refused with its other sets
+  // over sites with cookies, and that device's empty sets over sites with cookies are refused for 15 minutes after. A
+  // set marked `cleared` never counts.
+  function cookieWipe(l, device, changes) {
+    const over = changes.filter((c) => {
+      if (c.collection !== 'cookies' || c.cleared === true || c.delete !== undefined) return false;
+      const row = l.rows.get(`cookies/${c.id}`);
+      return row && row.deletedAt === undefined && Array.isArray(row.fields.cookies) && row.fields.cookies.length > 0;
+    });
+    const emptied = over.filter((c) => Array.isArray(c.set?.cookies?.[0]) && c.set.cookies[0].length === 0);
+    const now = Date.now();
+    l.cookieWipes ||= new Map();
+    const wipe = emptied.length >= 5;
+    if (!emptied.length || (!wipe && !(l.cookieWipes.get(device) > now))) return new Set();
+    l.cookieWipes.set(device, now + 15 * 60 * 1000);
+    return new Set(wipe ? over : emptied);
+  }
+
   function livePush(user, b) {
     const l = live(user);
     if (b.epoch !== undefined && b.epoch !== null && b.epoch !== l.epoch) return {status: 409, body: {error: {code: 'epoch_changed', message: 'The synced data was reset. Sync starts over.', epoch: l.epoch}}};
     if (!Array.isArray(b.changes) || b.changes.length > 500) return {status: 400, body: {error: {code: 'bad_request', message: '`changes` must be a list of at most 500.'}}};
     l.pushes += 1;
     const rejected = [];
+    const wiped = cookieWipe(l, String(b.deviceId || ''), b.changes.filter((c) => !refusal(c)));
     for (const change of b.changes) {
       const bad = refusal(change);
       if (bad) { rejected.push({...given(change), reason: bad}); continue; }
+      if (wiped.has(change)) { rejected.push({collection: change.collection, id: change.id, reason: 'stale'}); continue; }
       if (liveMerge(user, String(b.deviceId || ''), change) === 'stale') rejected.push({collection: change.collection, id: change.id, reason: 'stale'});
     }
     return {status: 200, body: {...livePage(user, Number(b.after) || 0), rejected}};

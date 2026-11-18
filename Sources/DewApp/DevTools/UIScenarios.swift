@@ -1057,7 +1057,28 @@ enum UIScenarios {
       case .sitesettings:
         app.commandSystem?.env.modals.present(.preferencesList)
       case .importsheet:
-        app.commandSystem?.env.modals.present(.syncBrowserView(importTypes: nil))
+        // The browser picker with tiles of every text length (none, one line, two), as on a Mac with many browsers. An
+        // empty home, so the picker's own scan finds nothing to write over these summaries.
+        guard let importer = app.commandSystem?.importer else {
+          app.commandSystem?.env.modals.present(.syncBrowserView(importTypes: nil))
+          break
+        }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("dew-ui-import-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        UIScenarios.importLocatorBefore = importer.locator
+        UIScenarios.importHome = home
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.presentImport()
+        let tabs = "open tabs · history · logins"
+        let tiles: [(ImportBrowser, String?, ImportPermission?)] = [
+          (.safari, nil, .fullDiskAccess), (.chrome, nil, nil), (.arc, "2 spaces · 7 pinned · 4 favorites", nil),
+          (.dia, "history · logins", nil), (.brave, nil, nil), (.firefox, nil, nil), (.edge, nil, nil), (.comet, tabs, nil),
+          (.opera, nil, nil), (.vivaldi, nil, nil), (.helium, tabs, nil), (.aside, "open tabs · bookmarks · history", nil),
+          (.sidekick, tabs, nil),
+        ]
+        importer.currentFlow?.browsers = tiles.map { browser, summary, permission in
+          ImportBrowserOption(browser: browser, isInstalled: true, hasData: true, isDefault: false, permission: permission, summary: summary)
+        }
       case .importoptions, .importoptionsdark, .importoptionschrome:
         // The import's options popover with counts as after a scan (Safari: 71 bookmarks, 6,144 pages, 113 sites, no
         // open tabs; Chrome adds a second profile and passwords). An empty home, so nothing real is read or asked for.
@@ -1766,8 +1787,15 @@ enum UIScenarios {
       case .wshud:
         app.sidebar.showWorkspaceNumbers = false
         app.layout.showLeftPanel = true
-      case .sitesettings, .importsheet, .renamemodal:
+      case .sitesettings, .renamemodal:
         app.commandSystem?.env.modals.dismiss()
+      case .importsheet:
+        app.commandSystem?.env.modals.dismiss()
+        guard let importer = app.commandSystem?.importer else { break }
+        if let locator = UIScenarios.importLocatorBefore { importer.locator = locator }
+        UIScenarios.importLocatorBefore = nil
+        if let home = UIScenarios.importHome { try? FileManager.default.removeItem(at: home) }
+        UIScenarios.importHome = nil
       case .importoptions, .importoptionsdark, .importoptionschrome, .importempty:
         guard let importer = app.commandSystem?.importer else { break }
         importer.currentFlow?.showOptions = false

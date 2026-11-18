@@ -1425,23 +1425,46 @@ extension SelfTestRunner {
     check("webstore-nags-hidden-safely", kept == keptWant, "displays=\(kept ?? "nil")")
     // The "Switch to Chrome?" card shows on every page of the store, not only an item's (home, search, categories):
     // the style rule hides it as it's added, also while empty and once its text arrives; a card in that spot that holds a
-    // title, or names only the store ("Chrome Web Store"), shows.
+    // title, or names only the store ("Chrome Web Store"), shows. Today it is a Google bar callout (measured 2026-11-18):
+    // `<div style="position: absolute; …"><iframe name="callout" src="about:blank">` in the bar's header, the card written
+    // into the frame. Hidden as it's added, empty or not, in the header or not, and with its heading an `h1` (the frame's
+    // own heading, not store content); one whose frame doesn't name Chrome (its text arriving later) or names only the
+    // store shows; scripts and styles in the frame aren't its text; another frame naming Chrome is left alone. A
+    // `promo-header` dialog outside the header is the store's own, left alone.
     _ = await eval(store.handle, """
       document.body.innerHTML = '<header><div role="dialog" aria-labelledby="promo-header" id="c1"><h2 id="promo-header">Switch to Chrome?</h2><p>Google recommends using Chrome when using extensions and themes.</p><button>No thanks</button></div></header>' +
+        '<div role="dialog" aria-labelledby="promo-header" id="c6"><h2 id="promo-header">Works with Chrome</h2></div>' +
         '<main><h2>Discover</h2><button id="home-b">Install Chrome</button></main>'; 1
       """)
     _ = await eval(store.handle, """
       document.body.insertAdjacentHTML('beforeend', '<header><div role="dialog" aria-labelledby="promo-header" id="c2"></div></header>' +
         '<header><div role="dialog" aria-labelledby="promo-header" id="c3"><h2 id="promo-header">New in the store</h2></div></header>' +
         '<header><div role="dialog" aria-labelledby="promo-header" id="c4"><h1 id="promo-header">Switch to Chrome?</h1></div></header>' +
-        '<header><div role="dialog" aria-labelledby="promo-header" id="c5"><h2 id="promo-header">Welcome to the new Chrome Web Store</h2></div></header>'); 1
+        '<header><div role="dialog" aria-labelledby="promo-header" id="c5"><h2 id="promo-header">Welcome to the new Chrome Web Store</h2></div></header>' +
+        '<header id="gb" role="banner"><div><div id="w1" style="position: absolute; top: 0; right: 0; width: 370px; height: 186px"><iframe name="callout" src="about:blank" role="presentation"></iframe></div></div></header>' +
+        ['w2', 'w3', 'w4', 'w5', 'w7'].map(id => '<div id="' + id + '" style="position: absolute"><iframe name="callout" src="about:blank"></iframe></div>').join('') +
+        '<div id="w6"><iframe name="other" src="about:blank"></iframe></div>'); 1
+      """)
+    let calloutDisplays = "['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7'].map(id => getComputedStyle(document.getElementById(id)).display).join('|')"
+    let emptyWant = "\"none|none|none|none|none|block|none\""
+    let empty = await evalWait(store.handle, calloutDisplays, equals: emptyWant, timeout: 3)
+    _ = await eval(store.handle, """
+      (() => { const body = id => document.querySelector('#' + id + ' iframe').contentDocument.body;
+        const card = '<div role="dialog" aria-labelledby="t"><h2 id="t">Switch to Chrome?</h2><p>Google recommends using Chrome when using extensions and themes.</p><button>No thanks</button><button>Yes</button></div>';
+        body('w1').innerHTML = card; body('w2').innerHTML = card;
+        body('w3').innerHTML = '<div role="dialog"><h2>Your Google Account, your way</h2><button>Got it</button></div>';
+        body('w4').innerHTML = '<div role="dialog"><h2>Welcome to the new Chrome Web Store</h2></div>';
+        body('w5').innerHTML = '<style>.x { color: red }</style><script>var tip = 1</script>';
+        body('w6').innerHTML = card;
+        body('w7').innerHTML = '<div role="dialog"><h1>Switch to Chrome?</h1><button>No thanks</button></div>'; return 1; })()
       """)
     _ = await eval(store.handle, "document.getElementById('c2').innerHTML = '<h2 id=\"promo-header\">Switch to Chrome?</h2>'; 1")
-    let cardsWant = "\"none|none|block|block|block|Install Chrome\""
+    let cardsWant = "\"none|none|block|block|block|block|Install Chrome|none|none|block|block|none|block|none\""
     let cards = await evalWait(store.handle, """
-      [...['c1', 'c2', 'c3', 'c4', 'c5'].map(id => getComputedStyle(document.getElementById(id)).display), document.getElementById('home-b').textContent].join('|')
+      [...['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map(id => getComputedStyle(document.getElementById(id)).display), document.getElementById('home-b').textContent,
+       \(calloutDisplays)].join('|')
       """, equals: cardsWant, timeout: 3)
-    check("webstore-card-hidden-everywhere", cards == cardsWant, "cards=\(cards ?? "nil")")
+    check("webstore-card-hidden-everywhere", cards == cardsWant && empty == emptyWant, "cards=\(cards ?? "nil") empty=\(empty ?? "nil")")
     harness.closeTab(store)
 
     // Content script + SW round-trip.
@@ -1708,6 +1731,15 @@ extension SelfTestRunner {
     // The label on its own (the click above takes either): a change in the store's markup shows here, not as a broken install.
     let label = await eval(tab.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).find(t => /^Add to /.test(t)) || ''")
     check("webstore-label-says-dew", label == "\"Add to Dew\"", "label=\(label ?? "nil")")
+    // The live "Switch to Chrome?" callout (the Google bar's frame, when the store shows one: not every visit) never shows,
+    // once the frame itself has said it names Chrome (`data-dew-callout`, set only by its answer): hidden before any
+    // answer, so the check waits for it.
+    let callout = """
+      (() => { const f = document.querySelector('div > iframe[name=callout]'); if (!f) return 'no callout';
+        return (f.parentElement.getAttribute('data-dew-callout') || 'no answer') + '|' + getComputedStyle(f.parentElement).display; })()
+      """
+    let shownCallout = await evalWait(tab.handle, callout, equals: "\"chrome|none\"", timeout: 12)
+    check("webstore-card-hidden-live", shownCallout == "\"chrome|none\"" || shownCallout == "\"no callout\"", "callout=\(shownCallout ?? "nil")")
     // The store's button can be there before its handler is: click again until it asks (at most 3 times). A slow
     // handler can then ask twice: the first request is the one answered, the others are declined.
     var click1: String?
@@ -1733,11 +1765,26 @@ extension SelfTestRunner {
     let click2 = await eval(tab.handle, clickJS, gesture: true)
     let got2 = await waitUntil(15) { requests.count > base2 }
     let activation = await ActivationWatch.start()
+    // Chrome's dialog for a page in Dew's window is a window of its own: held nearly invisible from its first frame
+    // until it's pressed. Sampled every millisecond, so a dialog seen for a moment fails too (the end-of-install look
+    // below never sees one already pressed).
+    let dialogSampler = ForeignWindowSampler(exclude: [harness.window], seenOnly: true)
+    dialogSampler.start()
     if got2 { requests[base2].respond(install: true) }
+    // The screen while Chrome's dialog is up (it shows about 0.2 s after the approval and is pressed 0.8 s after that):
+    // the artifact a failure is read by.
+    Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 650_000_000)
+      let url = output.appendingPathComponent("engine-webstore-install-dialog-held.png")
+      if WindowCapture.write(WindowCapture.captureOwnWindows(over: harness.window), to: url) { artifacts.append(url.lastPathComponent) }
+    }
     let installed = await waitUntil(60) { ext.installed.contains { $0.id == uBOL } }
     for extra in requests.dropFirst(base2 + 1) { extra.respond(install: false) }
     await sleepSeconds(1)
+    dialogSampler.stop()
     activation.stop()
+    check("webstore-install-dialog-never-shown", got2 && dialogSampler.problems.isEmpty && dialogSampler.serverReads > 0,
+          "seen=\(dialogSampler.problems.prefix(6)) samples=\(dialogSampler.samples) windowServerReads=\(dialogSampler.serverReads)")
     // Approving in Dew's prompt must not bring a Dew in the background forward: Chrome's dialog for a page in Dew's
     // window is a window of its own, and Chromium activated the app to show it.
     checkActivation("webstore-install", activation)
@@ -1794,6 +1841,8 @@ extension SelfTestRunner {
     let inWindow = tab.handle.view.window != nil
     let activation = await ActivationWatch.start()
     var shown: [String] = []
+    let dialogSampler = ForeignWindowSampler(exclude: [harness.window], seenOnly: true)  // the window server's alpha too
+    dialogSampler.start()
     let t0 = Date()
     requests.first?.respond(install: true)
     for extra in requests.dropFirst() { extra.respond(install: false) }  // a slow handler asked twice
@@ -1806,12 +1855,15 @@ extension SelfTestRunner {
     }
     metrics["\(prefix).behindInstallMs"] = Date().timeIntervalSince(t0) * 1000
     await sleepSeconds(1.5)
+    dialogSampler.stop()
+    shown += dialogSampler.problems.prefix(6)
     activation.stop()
     let d = DewEngineBootstrap.diagnostics(tab.handle)
     let button = await eval(tab.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(t => /Dew|Chrome/.test(t)).join('|')")
     check("\(prefix)-install-from-page-behind", loaded && asked && !inWindow && installed && "\(d["lastInstallDialogResult"] ?? "")" == "accepted",
           "loaded=\(loaded) click=\(click ?? "nil") asked=\(asked) inWindow=\(inWindow) installed=\(installed) dialog=\(d["lastInstallDialogResult"] ?? "?") button=\(button ?? "nil") ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
-    check("\(prefix)-page-behind-dialog-never-shown", shown.isEmpty, "shown=\(shown)")
+    check("\(prefix)-page-behind-dialog-never-shown", shown.isEmpty && dialogSampler.serverReads > 0,
+          "shown=\(shown) samples=\(dialogSampler.samples) windowServerReads=\(dialogSampler.serverReads)")
     check("\(prefix)-page-behind-dialog-click-through", d["lastInstallDialogClickThrough"] as? Bool == true,
           "clickThrough=\(d["lastInstallDialogClickThrough"] ?? "?")")
     let ghostOff = await waitUntil(3) { DewEngineBootstrap.diagnostics(tab.handle)["ghostWindowVisible"] as? Bool == false }
@@ -2572,17 +2624,27 @@ extension SelfTestRunner {
 @MainActor
 final class ForeignWindowSampler {
   private let exclude: [NSWindow]
+  /// Only what a person would see: for a window the engine takes on purpose, key and click-through by design (Chrome's
+  /// install dialog an acceptor presses, held at alpha 0.02, which nobody sees), only an alpha above 0.05 counts.
+  private let seenOnly: Bool
   private var timer: Timer?
   private var observers: [NSObjectProtocol] = []
   private(set) var problems: [String] = []
   private(set) var samples = 0
+  /// Seen-only: how often the window server's alpha of a visible Chromium window other than a ghost was read: the
+  /// dialog, ghosts being on screen at alpha 0 during an install (0: it never saw the dialog, so a pass would be hollow).
+  private(set) var serverReads = 0
   private let t0 = Date()
-  init(exclude: [NSWindow]) { self.exclude = exclude }
+  init(exclude: [NSWindow], seenOnly: Bool = false) {
+    self.exclude = exclude
+    self.seenOnly = seenOnly
+  }
 
   func start() {
     let t = Timer(timeInterval: 0.001, repeats: true) { _ in MainActor.assumeIsolated { self.sample() } }
     RunLoop.main.add(t, forMode: .common)
     timer = t
+    if seenOnly { return }
     let nc = NotificationCenter.default
     observers.append(nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) { n in
       let id = n.object.map { ObjectIdentifier($0 as AnyObject) }
@@ -2611,7 +2673,16 @@ final class ForeignWindowSampler {
     // Chromium's widget windows (NativeWidgetMacNSWindow and subclasses such as BrowserNativeWidgetWindow) and ghosts.
     for w in NSApp.windows where w.isVisible && !exclude.contains(where: { $0 === w }) &&
       (w.className.contains("NativeWidget") || DewEngineBootstrap.isGhostWindow(w)) {
-      if w.alphaValue > 0.01 { note("visible alpha=\(w.alphaValue) \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w)) frame=\(w.frame)") }
+      if w.alphaValue > (seenOnly ? 0.05 : 0.01) { note("visible alpha=\(w.alphaValue) \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w)) frame=\(w.frame)") }
+      if seenOnly {
+        // The window server's own alpha for it, which is what's on screen: checked every 10 samples (the list costs more).
+        if samples % 10 == 0, let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(w.windowNumber)) as? [[String: Any]])?.first,
+           let a = info[kCGWindowAlpha as String] as? Double {
+          if !DewEngineBootstrap.isGhostWindow(w) { serverReads += 1 }
+          if a > 0.05 { note("window server alpha=\(a) (window \(w.alphaValue)) \(w.className) frame=\(w.frame)") }
+        }
+        continue
+      }
       if !w.ignoresMouseEvents { note("visible, accepts mouse \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w)) alpha=\(w.alphaValue)") }
       if w.isKeyWindow { note("key \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w))") }
     }
