@@ -367,7 +367,11 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   }
 
   /// Closing the popover keeps a typed name (Esc reverts it first).
+  /// The name field's tag goes now, as the close starts, not when the popover's fade ends: the workspace a click outside
+  /// cancels is gone in this same turn, and its settings with it (each showing builds a new view, so nothing reuses this
+  /// one).
   func popoverClosed() {
+    E2EViewFramesTwin.untag(field)
     let title = newTitle.trimmingCharacters(in: .whitespaces)
     if !title.isEmpty, title != workspace.title { app.actions.editWorkspace(workspace, title: title, icon: workspace.icon ?? "") }
   }
