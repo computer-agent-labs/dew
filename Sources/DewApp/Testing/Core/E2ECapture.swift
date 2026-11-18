@@ -7,23 +7,30 @@ typealias E2ECapture = WindowServerCapture
 extension WindowServerCapture {
   static var isAvailable: Bool { createImage != nil }
 
-  /// Captures of the screen (not of one of our windows) are off unless a run asks for them with
-  /// `DEW_E2E_SCREEN_CAPTURE=1`, and need the Screen Recording grant even then. Every caller treats them as an optional
-  /// picture. Why (on a test Mac): without the grant macOS puts up its Screen Recording request; with
-  /// it, macOS 27 asks a person to let the app "bypass the system private window picker" for a whole-screen capture
-  /// through this API, and nothing but a click answers that. Either window stays up and takes the keyboard from the
-  /// tests that follow. A capture of our own window (`windowImage`) needs neither and is unchanged.
-  /// The same holds for every capture that can take in more than our own windows: a screen region without a window id
-  /// (`E2EFrameBurst`, the folder drop-in's clip: it raised the prompt in ui/folders) and other
-  /// apps' windows (`windowsImage`).
+  /// Captures of the screen (not of one of our windows) are off unless a run asks for them with the launch argument
+  /// `--e2e-screen-capture` (`scripts/run-e2e.sh --screen-capture`, or `DEW_E2E_SCREEN_CAPTURE=1` in run-e2e.sh's
+  /// environment), and need the Screen Recording grant even then. `DEW_E2E_SCREEN_CAPTURE=1` in the app's own environment
+  /// (`DEW_E2E_APP_ENV`) turns them on too. Every caller treats them as an optional picture.
+  /// Why (a test Mac, 2026-11-16): without the grant macOS puts up its Screen Recording request; with it,
+  /// macOS 27 asks a person to let the app "bypass the system private window picker" for a whole-screen capture through
+  /// this API, and nothing but a click answers that. Either window stays up and takes the keyboard from the tests that
+  /// follow. A capture of our own window (`windowImage`) is unchanged. The same holds for every capture that can take
+  /// in more than our own windows: a screen region without a window id (`E2EFrameBurst`, the folder drop-in's clip: it
+  /// raised the prompt in ui/folders, 2026-11-16) and other apps' windows (`windowsImage`).
   static var screenCaptureAllowed: Bool { screenCaptureSkipReason == nil }
 
-  /// The run asked for window-server captures (`DEW_E2E_SCREEN_CAPTURE=1`).
-  static var screenCaptureRequested: Bool { ProcessInfo.processInfo.environment["DEW_E2E_SCREEN_CAPTURE"] == "1" }
+  /// The run asked for screen captures: `--e2e-screen-capture`, or `DEW_E2E_SCREEN_CAPTURE=1` in the app's environment.
+  static var screenCaptureRequested: Bool {
+    ProcessInfo.processInfo.arguments.contains("--e2e-screen-capture")
+      || ProcessInfo.processInfo.environment["DEW_E2E_SCREEN_CAPTURE"] == "1"
+  }
+
+  /// How a run turns screen captures on, for messages.
+  static let screenCaptureOptIn = "--e2e-screen-capture (run-e2e.sh --screen-capture)"
 
   /// Why a screen capture is skipped (for the log), or nil when it runs.
   static var screenCaptureSkipReason: String? {
-    guard screenCaptureRequested else { return "screen captures are off (DEW_E2E_SCREEN_CAPTURE=1 turns them on)" }
+    guard screenCaptureRequested else { return "screen captures are off (\(screenCaptureOptIn) turns them on)" }
     return CGPreflightScreenCaptureAccess() ? nil : "no Screen Recording grant"
   }
 
