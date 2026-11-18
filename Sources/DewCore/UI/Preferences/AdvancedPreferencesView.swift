@@ -9,6 +9,7 @@ import SwiftUI
 struct AdvancedPreferencesView: View {
   let env: CommandEnvironment
   @State private var revision = 0
+  @Environment(\.settingsSheets) private var sheets
 
   private func pref(_ key: AppPreference) -> Binding<Bool> {
     Binding(get: { _ = revision; return env.context.boolPreference(key) }, set: { env.context.setBoolPreference(key, $0); revision += 1 })
@@ -27,7 +28,11 @@ struct AdvancedPreferencesView: View {
                        isOn: Binding(get: { _ = revision; return !ctx.boolPreference(.prefer60FPS) }, set: { value in
                          ctx.setBoolPreference(.prefer60FPS, !value)
                          revision += 1
-                         env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
+                         if let sheets {
+                           sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
+                         } else {
+                           env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
+                         }
                        }))
           .uiAnchor("settings.high-refresh-rate")
         SettingsToggle("Hardware video on YouTube",

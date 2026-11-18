@@ -227,7 +227,7 @@ enum UIScenarios {
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
-      wsextensions, whatsnew, whatsnewlong, whatsnewlongend, whatsnewcode, whatsnewcodedark, updateready, updatereadyanim, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, updaterestarting, updatedownloading, updatedownloadingdark, updatecouldntdownload, updatecouldntdownloaddark, updatechecking, updatecheckingdark, updateuptodate, updateuptodatedark, updatecouldntcheck, updatecouldntcheckdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
+      wsextensions, whatsnew, whatsnewearlier, whatsnewlong, whatsnewlongend, whatsnewcode, whatsnewcodedark, updateready, updatereadyanim, updatereadywide, updatereadynarrow, updatereadydark, updatereadylight, updatereadymagicdark, updaterestarting, updatedownloading, updatedownloadingdark, updatecouldntdownload, updatecouldntdownloaddark, updatechecking, updatecheckingdark, updateuptodate, updateuptodatedark, updatecouldntcheck, updatecouldntcheckdark, privatews, privatesearch, privatewsdark, privatethemed, privatesplit, privatenewpage, privateleft, privatefloating,
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
@@ -462,19 +462,25 @@ enum UIScenarios {
         app.updatePalette()
       case .confirm:
         if let ws { app.actions.confirmClearWorkspace(ws) }
-      case .whatsnew:
-        // After an update that skipped one release (the modal groups the lines by version).
-        app.modals.present(.whatsNew([
+      case .whatsnew, .whatsnewearlier:
+        // After an update from 0.0.3: the card is about 0.0.4, and 0.0.3 is under Earlier updates
+        // (`whatsnewearlier` opens there).
+        WhatsNewModalView.opensOnEarlier = self == .whatsnewearlier
+        let history = WhatsNewHistory(releases: [
           .init(build: 5, version: "0.0.4", notes: ["Sign-in prompts now show in the mini-window you're using",
                                                     "Extension popups open right under their icon"]),
           .init(build: 4, version: "0.0.3", notes: ["The side panel always stays inside the window"]),
-        ]))
+        ])
+        app.modals.present(.whatsNew(history.card(afterUpdateFrom: 4, currentBuild: 5, currentVersion: "0.0.4")))
+        try? await Task.sleep(for: .milliseconds(300))
+        WhatsNewModalView.opensOnEarlier = false
       case .whatsnewlong, .whatsnewlongend:
-        // More lines than fit under the 320 pt cap: the list scrolls and fades at the bottom until its end
-        // (`whatsnewlongend` scrolls there first).
+        // More lines than fit in the card's notes area: the list scrolls and fades at the bottom until its end, and at
+        // the top once scrolled (`whatsnewlongend` scrolls to the end first). Updated from 0.0.46, which is under Earlier
+        // updates.
         app.preferences.colorScheme = .light
         app.updatePalette()
-        app.modals.present(.whatsNew([
+        let history = WhatsNewHistory(releases: [
           .init(build: 48, version: "0.0.47", notes: [
             "Dew asks before an agent reads or controls a site, lets you allow it on just that site or every site",
             "Agents using dew get their own workspace, a visible marker with Stop, and can ask you to step in",
@@ -485,23 +491,28 @@ enum UIScenarios {
             "Sign-in prompts now show in the mini-window you're using",
             "Extension popups open right under their icon",
           ]),
-        ]))
+          .init(build: 47, version: "0.0.46", notes: ["The side panel always stays inside the window"]),
+        ])
+        app.modals.present(.whatsNew(history.card(afterUpdateFrom: 47, currentBuild: 48, currentVersion: "0.0.47")))
         if self == .whatsnewlongend {
           try? await Task.sleep(for: .milliseconds(500))
-          UIScenarios.scrollToBottom(in: window.contentView, height: 320)
+          UIScenarios.scrollToBottom(in: window.contentView, height: WhatsNewModalView.notesHeight)
           try? await Task.sleep(for: .milliseconds(500))
         }
       case .whatsnewcode, .whatsnewcodedark:
-        // Inline markdown in the notes: `code` on its highlight, **bold** and *italic*, a link as plain text.
+        // Inline markdown in the notes: `code` on its highlight, **bold** and *italic*, a link as plain text; the card
+        // follows the theme (white, or dark in `whatsnewcodedark`).
         app.preferences.colorScheme = self == .whatsnewcodedark ? .dark : .light
         app.updatePalette()
-        app.modals.present(.whatsNew([
+        let history = WhatsNewHistory(releases: [
           .init(build: 48, version: "0.0.47", notes: [
             "`dew select` picks from drop-down lists, and `dew tools` uses the tools a site offers agents",
             "Agents **always** ask before reading a site, *once* per site; see [the guide](https://example.com)",
             "Pages load faster",
           ]),
-        ]))
+          .init(build: 47, version: "0.0.46", notes: ["The side panel always stays inside the window"]),
+        ])
+        app.modals.present(.whatsNew(history.card(afterUpdateFrom: 47, currentBuild: 48, currentVersion: "0.0.47")))
       case .updateready:
         // On a Mac set to light, whatever this one is set to (the mockup is light). The card's icon animation
         // (about 2 s, `UpdateReadyIcon`) ends before the capture.
@@ -1442,7 +1453,7 @@ enum UIScenarios {
         app.onboarding = nil
         SetupSnapshots.undo()
         NSApp.appearance = nil
-      case .whatsnew:
+      case .whatsnew, .whatsnewearlier:
         app.modals.remove(id: "whatsNew")
       case .whatsnewlong, .whatsnewlongend, .whatsnewcode, .whatsnewcodedark:
         app.modals.remove(id: "whatsNew")

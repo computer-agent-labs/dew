@@ -164,7 +164,7 @@ MainActor.assumeIsolated {
     GlassIntro.compileEarly(.signIn)
   }
   // While the engine starts (CefInitialize, on this thread): the database's open, the library's rows, the fonts and the
-  // default browser's lookup, on another thread (`LaunchPrefetch`; not with DEW_LAUNCH_SERIAL=1). Started once the
+  // default browser's lookup, on another thread (`LaunchPrefetch`; only with DEW_LAUNCH_PREFETCH=1). Started once the
   // engine's framework is loaded, never before: its load switches the process's malloc zone, and SQLite work running
   // across that switch can spin forever (LaunchPrefetch's notes).
   LaunchMarks.mark("engine.makeStart")

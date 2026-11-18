@@ -157,4 +157,46 @@ extension UIAnchors {
   public static func describe(_ id: String) -> String? {
     catalogue.first { $0.matches(id) }?.description
   }
+
+  /// The control's name as the person reads it: a setting's label on screen, or the start of its line here, each up to
+  /// the first ",", ":", "." or "(", or " while" ("Lazy Search, in the top bar: …" is Lazy Search, "Lazy Search's text
+  /// field, while …" Lazy Search's text field, "High refresh rate (120 FPS)" High refresh rate). Nil when guides may not
+  /// point at `id`.
+  public static func name(_ id: String) -> String? {
+    guard let text = settingLabel(id) ?? describe(id) else { return nil }
+    var name = Substring(text)
+    for end in [",", ":", ".", " (", " while"] {
+      if let range = name.range(of: end) { name = name[..<range.lowerBound] }
+    }
+    return name.trimmingCharacters(in: .whitespaces)
+  }
+
+  /// Every name a person could call the control by: `name(_:)`, a setting's whole label ("High refresh rate (120 FPS)"),
+  /// the name without a leading owner ("A page's lock" is also lock), and, where the control is one of many rows, that
+  /// row's own: a Settings section's name, a command's title in Settings › Shortcuts (`commandTitle`, given the
+  /// command's id), a workspace's in All workspaces (`workspaceName`, given its id). Empty when guides may not point at
+  /// `id`.
+  public static func names(_ id: String, commandTitle: (String) -> String? = { _ in nil },
+                           workspaceName: (String) -> String? = { _ in nil }) -> [String] {
+    guard let name = name(id) else { return [] }
+    var names = [name]
+    if let label = settingLabel(id) { names.append(label) }
+    if let owner = name.range(of: #"^an? [^ ]+['’]s "#, options: [.regularExpression, .caseInsensitive]) {
+      names.append(String(name[owner.upperBound...]))
+    }
+    func row(_ prefix: String) -> String? {
+      id.hasPrefix(prefix) && id.count > prefix.count ? String(id.dropFirst(prefix.count)) : nil
+    }
+    if let section = row("preferences.category.") { names.append(section) }
+    if let command = row("preferences.shortcuts.row."), let title = commandTitle(command) { names.append(title) }
+    if let workspace = row("workspaceOverview.card."), let own = workspaceName(workspace) { names.append(own) }
+    var seen: Set<String> = []
+    return names.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && seen.insert($0).inserted }
+  }
+
+  /// The label on screen of the setting `settings.<key>` names, if it has one.
+  static func settingLabel(_ id: String) -> String? {
+    guard id.hasPrefix("settings."), let setting = DewSettings.setting(String(id.dropFirst("settings.".count))) else { return nil }
+    return place(for: setting)?.label
+  }
 }
