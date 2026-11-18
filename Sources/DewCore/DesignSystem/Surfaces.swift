@@ -437,5 +437,13 @@ private struct PopoverFill: ViewModifier {
 }
 
 public extension View {
-  func popoverFill(_ color: Color, bleed: CGFloat = 60) -> some View { modifier(PopoverFill(color: color, bleed: bleed)) }
+  /// With our glass, also tells Dew's own popover (`dewPopover`) that its content has its fill, so it adds none.
+  @ViewBuilder
+  func popoverFill(_ color: Color, bleed: CGFloat = 60) -> some View {
+    #if DEW_MAX_GLASS
+    modifier(PopoverFill(color: color, bleed: bleed)).dewPopoverFilled()
+    #else
+    modifier(PopoverFill(color: color, bleed: bleed))
+    #endif
+  }
 }

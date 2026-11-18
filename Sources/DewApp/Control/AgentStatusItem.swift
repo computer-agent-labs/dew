@@ -11,7 +11,7 @@ import SwiftUI
 final class AgentStatusItem: NSObject {
   static let shared = AgentStatusItem()
   private var item: NSStatusItem?
-  private var popover: NSPopover?
+  private var popover: DewPopover?
   private var installed = false
 
   func install() {
@@ -50,9 +50,9 @@ final class AgentStatusItem: NSObject {
   @objc private func toggle() {
     if let popover, popover.isShown { popover.close(); return }
     guard let button = item?.button else { return }
-    let popover = self.popover ?? NSPopover()
+    let popover = self.popover ?? DewPopover()
     popover.behavior = .transient
-    popover.contentViewController = NSHostingController(rootView: AgentsPanel())
+    popover.contentViewController = NSHostingController(rootView: AgentsPanel().dewPopoverFallbackFill())
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     self.popover = popover
   }
