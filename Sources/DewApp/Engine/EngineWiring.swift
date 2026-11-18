@@ -122,7 +122,7 @@ enum EngineWiring {
     // Before Chromium can open (and upgrade) the data: Engine.json says this build's engine from here on, kept even if
     // the start crashes, hangs or fails; a failed write stops here. (The check, `NewerEngineGuard.checkBeforeStart`, ran
     // in main before anything touched the folder.)
-    NewerEngineGuard.markBeforeStart(options, cookieKey: cookieKey?.record)
+    NewerEngineGuard.markBeforeStart(options, cookieKey: cookieKey?.record, cookieKeyRoot: cookieKey?.root)
     if let engine = DewEngineBootstrap.start(options: engineOptions, afterFrameworkLoad: afterFrameworkLoad) {
       LaunchMarks.mark("engine.bootstrapped")
       refreshRate.watchPowerSource()

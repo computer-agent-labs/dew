@@ -183,7 +183,8 @@ final class CookieKeyChoiceTests: XCTestCase {
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: folder.path)  // no search
     defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
     XCTAssertEqual(CookieKeyChoice.cookieDatabases(in: root).found, ["B/Cookies"])
-    XCTAssertEqual(CookieKeyChoice.cookieDatabases(in: root).unreadable.count, 1)
+    XCTAssertEqual(CookieKeyChoice.cookieDatabases(in: root).unreadable, ["A.Isolated-9/Network/ (can't list it)"],
+                   "the folder lists (Network is there) but can't be searched")
     var decision = choice(marker: #"{"chromiumMajor": 158}"#)
     XCTAssertEqual(decision.key, "v11", "a 158 Dew ran it: the hidden folder might hold v11")
     XCTAssertNil(decision.record)
@@ -199,11 +200,31 @@ final class CookieKeyChoiceTests: XCTestCase {
     try Data(#"{"chromiumMajor": 156}"#.utf8).write(to: EngineDataMarker.url(in: dataRoot))
     try cookies("A/Cookies", ["v10"])
     for launch in 1...2 {
-      let decision = choice(marker: EngineDataMarker.read(in: dataRoot).map { String(decoding: $0, as: UTF8.self) })
+      let decision = CookieKeyChoice.decide(markerData: EngineDataMarker.read(in: dataRoot), engineRoot: "Accounts/Chromium") {
+        CookieKeyChoice.scan(engineRoot: root)
+      }
       XCTAssertEqual(decision.key, "v10", "launch \(launch)")
-      _ = EngineDataMarker(chromiumMajor: 158, cookieKey: decision.record).markBeforeStart(in: dataRoot)
-      XCTAssertEqual(EngineDataMarker.read(in: dataRoot).flatMap(EngineDataMarker.parse)?.cookieKey, "v10", "launch \(launch)")
+      _ = EngineDataMarker(chromiumMajor: 158, cookieKey: decision.record, cookieKeyRoot: decision.root).markBeforeStart(in: dataRoot)
+      let marker = EngineDataMarker.read(in: dataRoot).flatMap(EngineDataMarker.parse)
+      XCTAssertEqual(marker?.cookieKey, "v10", "launch \(launch)")
+      XCTAssertEqual(marker?.cookieKeyRoot, "Accounts/Chromium", "launch \(launch)")
     }
+  }
+
+  /// A recorded key describes the engine root it was chosen for. Another engine root under the same data root (with
+  /// or without account data) gets nothing from it: there a 158 marker means a Dew with the protection on may have run
+  /// it, so a database that can't be read keeps it on.
+  func testARecordedKeyIsOnlyForItsEngineRoot() throws {
+    try cookies("A/Cookies", ["v10"])
+    let bad = root.appendingPathComponent("A.Isolated-1/Cookies")
+    try FileManager.default.createDirectory(at: bad.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("not a database, just some bytes that are long enough".utf8).write(to: bad)
+    let marker = Data(#"{"chromiumMajor": 158, "cookieKey": "v10", "cookieKeyRoot": "Chromium"}"#.utf8)
+    let scan = { CookieKeyChoice.scan(engineRoot: self.root) }
+    XCTAssertEqual(CookieKeyChoice.decide(markerData: marker, engineRoot: "Chromium", scan: scan).key, "v10", "its own root")
+    let other = CookieKeyChoice.decide(markerData: marker, engineRoot: "Accounts/Chromium", scan: scan)
+    XCTAssertEqual(other.key, "v11", "another root: the v10 record says nothing there")
+    XCTAssertNil(other.record)
   }
 
   /// Off reaches the engine as one more disabled feature, after the ones already asked for (the engine merges the list
@@ -225,5 +246,15 @@ final class CookieKeyChoiceTests: XCTestCase {
     let enabled = CookieKeyChoice.applying(off, to: ["enable-features": "KeychainKeyProviderUserDataDirProtection,WebMCP"])
     XCTAssertEqual(enabled["enable-features"], .some("WebMCP"))
     XCTAssertEqual(enabled["disable-features"], .some("KeychainKeyProviderUserDataDirProtection"))
+    // A starred entry ("use the default", on) or one with a trial or params would win over the plain one off adds.
+    let starred = CookieKeyChoice.applying(off, to: [
+      "disable-features": "*KeychainKeyProviderUserDataDirProtection,AsyncDns",
+      "enable-features": "KeychainKeyProviderUserDataDirProtection<Trial",
+    ])
+    XCTAssertEqual(starred["disable-features"], .some("AsyncDns,KeychainKeyProviderUserDataDirProtection"))
+    XCTAssertNil(starred["enable-features"])
+    // Any spelling of the switch Chromium reads (it strips the leading dashes).
+    let dashed = CookieKeyChoice.applying(on, to: ["-disable-features": "KeychainKeyProviderUserDataDirProtection:x/1,A"])
+    XCTAssertEqual(dashed["-disable-features"], .some("A"))
   }
 }

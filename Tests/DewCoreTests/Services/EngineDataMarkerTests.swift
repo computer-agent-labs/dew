@@ -121,9 +121,16 @@ final class EngineDataMarkerTests: XCTestCase {
     try data(#"{"chromiumMajor": 156, "cookieKey": "v10", "cookieKeyPinned": true}"#).write(to: EngineDataMarker.url(in: root))
     XCTAssertEqual(EngineDataMarker(chromiumMajor: 159).markBeforeStart(in: root), .raised)
     XCTAssertEqual(marked(), EngineDataMarker(chromiumMajor: 159, cookieKey: "v10", cookieKeyPinned: true))
+    // The engine root a key was chosen for goes with it.
+    XCTAssertEqual(EngineDataMarker(chromiumMajor: 159, cookieKey: "v11", cookieKeyRoot: "Accounts/Chromium")
+      .markBeforeStart(in: root), .raised)
+    XCTAssertEqual(EngineDataMarker(chromiumMajor: 160).markBeforeStart(in: root), .raised)
+    XCTAssertEqual(marked(), EngineDataMarker(chromiumMajor: 160, cookieKey: "v11", cookieKeyPinned: true,
+                                              cookieKeyRoot: "Accounts/Chromium"))
     // A newer major is still never written over, whatever the key.
-    XCTAssertEqual(EngineDataMarker(chromiumMajor: 158, cookieKey: "v11").markBeforeStart(in: root), .unchanged)
-    XCTAssertEqual(marked(), EngineDataMarker(chromiumMajor: 159, cookieKey: "v10", cookieKeyPinned: true))
+    XCTAssertEqual(EngineDataMarker(chromiumMajor: 158, cookieKey: "v10").markBeforeStart(in: root), .unchanged)
+    XCTAssertEqual(marked(), EngineDataMarker(chromiumMajor: 160, cookieKey: "v11", cookieKeyPinned: true,
+                                              cookieKeyRoot: "Accounts/Chromium"))
   }
 
   private func tempRoot() -> URL {

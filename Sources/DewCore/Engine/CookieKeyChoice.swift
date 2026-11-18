@@ -50,13 +50,17 @@ public enum CookieKeyChoice {
     public var record: String?
     /// Why, for the launch log.
     public var reason: String
+    /// The engine root `record` describes (relative to the data root), recorded with it.
+    public var root: String? = nil
     /// Whether the engine starts with `protectionFeature` disabled.
     public var protectionOff: Bool { key == CookieKeyChoice.legacyKey }
   }
 
-  /// The choice for a data root whose marker file holds `markerData` (nil: no file). `scan` reads the engine root's
-  /// cookie databases and is called only when the marker doesn't settle it.
-  public static func decide(markerData: Data?, scan: () -> Scan) -> Decision {
+  /// The choice for a data root whose marker file holds `markerData` (nil: no file), for its engine root `engineRoot`
+  /// (relative to the data root). A recorded key describes the engine root recorded with it (`cookieKeyRoot`): for
+  /// another one, it says nothing (the marker's major still does). `scan` reads the engine root's cookie databases and
+  /// is called unless the key is pinned or one this build doesn't know.
+  public static func decide(markerData: Data?, engineRoot: String? = nil, scan: () -> Scan) -> Decision {
     let marker = markerData.flatMap(EngineDataMarker.parse)
     if marker?.cookieKeyPinned == true, let pinned = marker?.cookieKey, pinned == legacyKey || pinned == protectedKey {
       return Decision(key: pinned, record: nil, reason: "pinned")
@@ -64,12 +68,14 @@ public enum CookieKeyChoice {
     if let recorded = marker?.cookieKey, recorded != legacyKey, recorded != protectedKey {
       return Decision(key: protectedKey, record: nil, reason: "recorded \(recorded), unknown to this build: protection on")
     }
-    // A Dew with the protection on ran this data: 0.0.102 to 0.0.105 (158 or newer, no key), or this choice (v11).
+    let recorded = marker?.cookieKeyRoot == engineRoot ? marker?.cookieKey : nil
+    // A Dew with the protection on may have run this engine root: 0.0.102 to 0.0.105 (158 or newer, no key for it), or
+    // this choice (v11). Only a recorded v10 for this very root says none did since it was recorded.
     let ranProtected = marker.map {
-      $0.cookieKey == protectedKey || ($0.cookieKey == nil && $0.chromiumMajor >= firstProtectedMajor)
+      recorded == protectedKey || (recorded == nil && $0.chromiumMajor >= firstProtectedMajor)
     } ?? false
     let before: String
-    if let recorded = marker?.cookieKey {
+    if let recorded {
       before = "recorded \(recorded)"
     } else if let marker {
       before = "data last opened by Chromium \(marker.chromiumMajor)"
@@ -78,13 +84,13 @@ public enum CookieKeyChoice {
     }
     switch scan() {
     case .v11(let file):
-      return Decision(key: protectedKey, record: protectedKey, reason: "\(before), v11 cookies in \(file)")
+      return Decision(key: protectedKey, record: protectedKey, reason: "\(before), v11 cookies in \(file)", root: engineRoot)
     case .noV11(let unreadable) where ranProtected && !unreadable.isEmpty:
       return Decision(key: protectedKey, record: nil,
                       reason: "\(before), couldn't read \(unreadable.joined(separator: ", ")): protection on")
     case .noV11(let unreadable):
       let skipped = unreadable.isEmpty ? "" : "; couldn't read \(unreadable.joined(separator: ", "))"
-      return Decision(key: legacyKey, record: legacyKey, reason: "\(before), no v11 cookies\(skipped)")
+      return Decision(key: legacyKey, record: legacyKey, reason: "\(before), no v11 cookies\(skipped)", root: engineRoot)
     }
   }
 
@@ -110,14 +116,19 @@ public enum CookieKeyChoice {
       var isFolder: ObjCBool = false
       guard fm.fileExists(atPath: engineRoot.appendingPathComponent(folder).path, isDirectory: &isFolder), isFolder.boolValue
       else { continue }
-      for sub in ["", "Network/"] {
-        let directory = engineRoot.appendingPathComponent(folder + "/" + sub)
-        guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else {
-          if sub.isEmpty || fm.fileExists(atPath: directory.path) { unreadable.append("\(folder)/\(sub) (can't list it)") }
-          continue
-        }
-        for name in storeNames where names.contains(name) { found.append("\(folder)/\(sub)\(name)") }
+      guard let names = try? fm.contentsOfDirectory(atPath: engineRoot.appendingPathComponent(folder).path) else {
+        unreadable.append("\(folder)/ (can't list it)")
+        continue
       }
+      for name in storeNames where names.contains(name) { found.append("\(folder)/\(name)") }
+      // The folder's own listing says whether a Network folder is there: one that can't be searched would otherwise
+      // look absent.
+      guard names.contains("Network") else { continue }
+      guard let inner = try? fm.contentsOfDirectory(atPath: engineRoot.appendingPathComponent("\(folder)/Network").path) else {
+        unreadable.append("\(folder)/Network/ (can't list it)")
+        continue
+      }
+      for name in storeNames where inner.contains(name) { found.append("\(folder)/Network/\(name)") }
     }
     return (found, unreadable)
   }
@@ -151,26 +162,28 @@ public enum CookieKeyChoice {
     return .noV11(unreadable: unreadable)
   }
 
-  /// `switches` with the feature set as `decision` says, whatever the launch passed: off adds `protectionFeature` to
-  /// `disable-features` after the features already there (the engine merges that list with Dew's own and CEF's) and
-  /// takes it out of `enable-features`; on takes it out of `disable-features` (a `--disable-features` someone kept from
-  /// a workaround would otherwise turn it off with v11 cookies there, and delete them).
+  /// `switches` with the feature set as `decision` says, whatever the launch passed. Every entry for
+  /// `protectionFeature` comes out of every spelling of `--disable-features` and `--enable-features` (Chromium strips
+  /// leading dashes from switch names; an entry may be `*Feature`, "use the default", or carry `:params` / `<trial`):
+  /// a workaround kept from before would otherwise turn it off with v11 cookies there and delete them, and a starred
+  /// entry would win over the plain one off adds (`MergeFeatureList` keeps the first of two). Then off adds it to
+  /// `disable-features`, after the features already there (the engine merges that list with Dew's own and CEF's).
   public static func applying(_ decision: Decision, to switches: [String: String?]) -> [String: String?] {
     var switches = switches
-    func without(_ key: String) {
-      guard case let .some(.some(list)) = switches[key] else { return }
+    for key in Array(switches.keys) {
+      let name = key.drop(while: { $0 == "-" }).lowercased()
+      guard name == "disable-features" || name == "enable-features", case let .some(.some(list)) = switches[key] else { continue }
       let kept = list.split(separator: ",").map(String.init).filter { item in
-        let name = item.split(whereSeparator: { $0 == ":" || $0 == "<" }).first.map(String.init) ?? item
-        return name.trimmingCharacters(in: .whitespaces) != protectionFeature
+        var feature = item.trimmingCharacters(in: .whitespaces)
+        if feature.hasPrefix("*") { feature.removeFirst() }
+        feature = feature.split(whereSeparator: { $0 == ":" || $0 == "<" }).first.map(String.init) ?? feature
+        return feature.trimmingCharacters(in: .whitespaces) != protectionFeature
       }
       if kept.isEmpty { switches.removeValue(forKey: key) } else { switches[key] = .some(kept.joined(separator: ",")) }
     }
     if decision.protectionOff {
-      without("enable-features")
       let passed = switches["disable-features"].flatMap { $0 }.map { [$0] } ?? []
       switches["disable-features"] = .some((passed + [protectionFeature]).joined(separator: ","))
-    } else {
-      without("disable-features")
     }
     return switches
   }

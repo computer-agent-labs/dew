@@ -27,17 +27,21 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
   /// Set by hand, never by Dew: `cookieKey` holds whatever the cookie databases say (`CookieKeyChoice`). For a restore
   /// of cookies from before the update into a data folder 158 has written v11 into. Kept like `cookieKey`.
   public var cookieKeyPinned: Bool?
+  /// The engine root (relative to the data root) `cookieKey` was chosen for (`CookieKeyChoice`): the data root can hold
+  /// another one, with or without account data, in another state.
+  public var cookieKeyRoot: String?
 
   public init(chromiumMajor: Int, chromiumVersion: String? = nil, appBuild: Int? = nil, cookieKey: String? = nil,
-              cookieKeyPinned: Bool? = nil) {
+              cookieKeyPinned: Bool? = nil, cookieKeyRoot: String? = nil) {
     self.chromiumMajor = chromiumMajor
     self.chromiumVersion = chromiumVersion
     self.appBuild = appBuild
     self.cookieKey = cookieKey
     self.cookieKeyPinned = cookieKeyPinned
+    self.cookieKeyRoot = cookieKeyRoot
   }
 
-  private enum CodingKeys: String, CodingKey { case chromiumMajor, chromiumVersion, appBuild, cookieKey, cookieKeyPinned }
+  private enum CodingKeys: String, CodingKey { case chromiumMajor, chromiumVersion, appBuild, cookieKey, cookieKeyPinned, cookieKeyRoot }
 
   /// The cookie key and its pin can be edited by hand: a value of the wrong type (`"cookieKeyPinned": "true"`) reads
   /// as no value rather than making the whole file unreadable, which would also pass the newer-engine guard.
@@ -47,6 +51,7 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
     chromiumVersion = try container.decodeIfPresent(String.self, forKey: .chromiumVersion)
     appBuild = try container.decodeIfPresent(Int.self, forKey: .appBuild)
     cookieKey = try? container.decodeIfPresent(String.self, forKey: .cookieKey)
+    cookieKeyRoot = try? container.decodeIfPresent(String.self, forKey: .cookieKeyRoot)
     // A pin typed by hand as "true" or 1 is still a pin: reading it as none would let the next scan record over it.
     if let flag = try? container.decodeIfPresent(Bool.self, forKey: .cookieKeyPinned) {
       cookieKeyPinned = flag
@@ -145,10 +150,14 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
       }
       if let existing = Self.parse(data) {
         if existing.chromiumMajor > chromiumMajor { return .unchanged }
-        if next.cookieKey == nil { next.cookieKey = existing.cookieKey }
+        if next.cookieKey == nil {
+          next.cookieKey = existing.cookieKey
+          next.cookieKeyRoot = existing.cookieKeyRoot
+        }
         if next.cookieKeyPinned == nil { next.cookieKeyPinned = existing.cookieKeyPinned }
         if existing.chromiumMajor == chromiumMajor {
-          if existing.cookieKey == next.cookieKey, existing.cookieKeyPinned == next.cookieKeyPinned { return .unchanged }
+          if existing.cookieKey == next.cookieKey, existing.cookieKeyPinned == next.cookieKeyPinned,
+             existing.cookieKeyRoot == next.cookieKeyRoot { return .unchanged }
           // Only the key changes: the file keeps saying which build of this major last raised it.
           next.chromiumVersion = existing.chromiumVersion
           next.appBuild = existing.appBuild
