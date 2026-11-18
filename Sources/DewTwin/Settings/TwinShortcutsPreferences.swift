@@ -63,6 +63,9 @@ final class TwinShortcutsPage: NSView {
     conflictButton.action = { [weak self] in
       guard let self else { return }
       self.filterConflicts.toggle()
+      // Turning it on clears the search, so every clashing row shows (a search had hidden the other
+      // side of a clash). Turning it off keeps the search.
+      if self.filterConflicts { self.search.clearText() }
       self.rebuild()
     }
     addSubview(conflictButton)
@@ -100,11 +103,11 @@ final class TwinShortcutsPage: NSView {
 
   /// Commands with a row, a persisted id and no fixed shortcut, in palette order, grouped by category; commands with a
   /// default shortcut first within each category.
-  private func sections(conflicting: Set<Shortcut>) -> [(CommandCategory, [PaletteCommand])] {
+  private func sections(_ commands: [PaletteCommand], conflicting: Set<Shortcut>) -> [(CommandCategory, [PaletteCommand])] {
     let remappable = store.remappableIDs
     let terms = search.text.lowercased().split(separator: " ", omittingEmptySubsequences: true)
     var result: [(CommandCategory, [PaletteCommand])] = []
-    for command in env.paletteCommands() where remappable.contains(command.id) && !command.immutableShortcut {
+    for command in commands where remappable.contains(command.id) && !command.immutableShortcut {
       let haystack = (command.row.title.lowercased() + " " + (command.row.keywords ?? "") + " " + command.shortcutStrings.joined(separator: " "))
         .split(separator: " ", omittingEmptySubsequences: true)
       if let last = terms.last {
@@ -127,6 +130,9 @@ final class TwinShortcutsPage: NSView {
     let conflicting = store.conflictingShortcuts
     if filterConflicts, conflicting.isEmpty { filterConflicts = false }
     let conflictingSet = Set(conflicting)
+    let paletteCommands = env.paletteCommands()
+    // Every command's name, to name the other side of a clash: its row may be searched or filtered away, or not exist.
+    let titles = conflicting.isEmpty ? [:] : env.shortcutNames(paletteCommands)
     for part in parts { part.removeFromSuperview() }
     parts = []
     parts.append(TwinPrefSectionLabel("Options", top: 4))
@@ -136,12 +142,12 @@ final class TwinShortcutsPage: NSView {
     remapRows = []
     if store.remappedCount > 0 { parts.append(TwinPrefSectionLabel("\(store.remappedCount) changed", top: 4)) }
     parts.append(searchRow())
-    for (category, commands) in sections(conflicting: conflictingSet) {
+    for (category, commands) in sections(paletteCommands, conflicting: conflictingSet) {
       parts.append(TwinPrefSectionLabel(category.sectionTitle, top: 12))
       // Each row made once (the row's size closure is called at its making, for its height and at each layout: it made
       // three of every shortcut's row).
       let rows = commands.map { command in
-        let row = TwinShortcutRemapRow(page: self, command: command, conflicting: conflictingSet)
+        let row = TwinShortcutRemapRow(page: self, command: command, conflicting: conflictingSet, titles: titles)
         remapRows.append(row)
         return TwinSettings.Row(title: command.row.title, custom: { _ in (row, 44) })
       }
@@ -339,6 +345,13 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
   var changed: (() -> Void)?
 
   var text: String { field.stringValue }
+
+  /// Empties the field (its ✕), as typing would.
+  func clearText() {
+    guard !field.stringValue.isEmpty else { return }
+    field.stringValue = ""
+    textChanged()
+  }
 
   /// The field's background, read while in a window (layout reads only this).
   private let colorFeed = TwinPaletteFeed()
@@ -544,6 +557,10 @@ final class TwinShortcutRemapRow: NSView {
   private let conflicting: Set<Shortcut>
   private let warning = TwinStillLayer()
   private let title = TwinLabel(labelWithString: "")
+  /// What its clashing keys are shared with ("Same keys as Close window"), under the title; nil without a clash.
+  private let clashLine: String?
+  private var clash: TwinLabel?
+  private var clashTip: TwinToolTip?
   private let revert = TwinBasicButton(title: "Revert to Default", font: TwinSettings.subtitleFont)
   private var boxes: [KeyBox] = []
   private var removes: [TwinBasicButton?] = []
@@ -563,10 +580,11 @@ final class TwinShortcutRemapRow: NSView {
     for box in boxes { box.accent = accent }
   }
 
-  init(page: TwinShortcutsPage, command: PaletteCommand, conflicting: Set<Shortcut>) {
+  init(page: TwinShortcutsPage, command: PaletteCommand, conflicting: Set<Shortcut>, titles: [CommandID: String]) {
     self.page = page
     self.command = command
     self.conflicting = conflicting
+    clashLine = Self.clashLine(command.id, store: page.envForRows.shortcuts, conflicting: conflicting, titles: titles)
     isDefault = page.envForRows.shortcuts.isDefault(command.id)
     recording = page.envForRows.keyboard.recording.map { (id: $0.id, shortcut: $0.shortcut) }
     super.init(frame: .zero)
@@ -578,6 +596,16 @@ final class TwinShortcutRemapRow: NSView {
     title.lineBreakMode = .byTruncatingTail
     addSubview(title)
     E2EViewFramesTwin.anchor(self, "preferences.shortcuts.row.\(command.id.rawValue)")  // `.uiAnchor` on ShortcutRemapRow
+    if let clashLine {
+      // Subtitle font, secondary, one line (cut off, it shows whole in a tooltip on hover).
+      let clash = TwinLabel(labelWithString: clashLine)
+      clash.font = TwinSettings.subtitleFont
+      clash.textColor = TwinSettings.secondaryText
+      clash.lineBreakMode = .byTruncatingTail
+      addSubview(clash)
+      E2EViewFramesTwin.anchor(clash, "preferences.shortcuts.clash.\(command.id.rawValue)")
+      self.clash = clash
+    }
     let env = page.envForRows
     let store = env.shortcuts
     revert.action = { store.resetToDefault(command.id) }
@@ -604,6 +632,24 @@ final class TwinShortcutRemapRow: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// What `id`'s clashing keys are shared with: "Same keys as Close window", or per key when several clash ("⇧⌘W same as
+  /// Close window · J same as Done"). Nil without a clash (`ShortcutRemapRow.clashLine`).
+  private static func clashLine(_ id: CommandID, store: ShortcutStore, conflicting: Set<Shortcut>, titles: [CommandID: String]) -> String? {
+    let clashes = store.shortcuts(for: id).filter(conflicting.contains).compactMap { shortcut -> (Shortcut, String)? in
+      let others = store.commands(sharing: shortcut, with: id)
+      guard !others.isEmpty else { return nil }
+      // A command without a name still says the keys are taken. Once each: a hidden twin goes by its visible twin's title.
+      var seen = Set<String>()
+      let names = others.map { titles[$0] ?? "another command" }.filter { seen.insert($0).inserted }
+      return (shortcut, ListFormatter.localizedString(byJoining: names))
+    }
+    switch clashes.count {
+    case 0: return nil
+    case 1: return "Same keys as \(clashes[0].1)"
+    default: return clashes.map { "\(store.glyphs(for: $0.0)) same as \($0.1)" }.joined(separator: " · ")
+    }
+  }
 
   private func slots(_ env: CommandEnvironment) -> [Shortcut?] {
     let shortcuts = env.shortcuts.shortcuts(for: command.id)
@@ -635,6 +681,9 @@ final class TwinShortcutRemapRow: NSView {
     page.setHovered(command.id, on)
     if on, titleTip == nil {
       titleTip = TwinToolTip.reveal(on: title, app: page.app, text: { [command] in command.row.title }, font: { [weak title] in title?.font })
+    }
+    if on, clashTip == nil, let clash, let clashLine {
+      clashTip = TwinToolTip.reveal(on: clash, app: page.app, text: { clashLine }, font: { TwinSettings.subtitleFont })
     }
     guard active != was else { return }
     needsLayout = true
@@ -680,7 +729,16 @@ final class TwinShortcutRemapRow: NSView {
     title.font = .systemFont(ofSize: 13, weight: conflicted || !isDefault ? .medium : .regular)
     title.textColor = .labelColor
     let ts = title.intrinsicContentSize
-    title.frame = CGRect(x: x - 2, y: (bounds.height - ts.height) / 2, width: min(ts.width, max(0, end - 8 - x + 4)), height: ts.height)
+    let room = max(0, end - 8 - x + 4)
+    if let clash {
+      // The title over the clash line, 1 pt apart, the two centred in the row.
+      let cs = clash.intrinsicContentSize
+      let top = (bounds.height - (ts.height + 1 + cs.height)) / 2
+      title.frame = CGRect(x: x - 2, y: top, width: min(ts.width, room), height: ts.height)
+      clash.frame = CGRect(x: x - 2, y: top + ts.height + 1, width: min(cs.width, room), height: cs.height)
+    } else {
+      title.frame = CGRect(x: x - 2, y: (bounds.height - ts.height) / 2, width: min(ts.width, room), height: ts.height)
+    }
   }
 
   override func updateTrackingAreas() {

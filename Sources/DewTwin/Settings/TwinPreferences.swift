@@ -777,6 +777,8 @@ enum TwinGeneralPreferences {
                                        })
       waypoints.buttonValue = TwinLinkRulesCopy.summary(ctx)
       waypoints.buttonValueID = "preferences.linkRules.summary"
+      // Help's and agents' anchor on the button (`.uiAnchor("preferences.waypoints")`, dew point --ui).
+      waypoints.controlFrameID = "preferences.waypoints"
       links.append(waypoints)
       let apps = appsRow.show(ctx.appsOpenedWithoutAsking) {
         TwinAppsOpenedWithoutAskingView(context: ctx) { page?.reload() }

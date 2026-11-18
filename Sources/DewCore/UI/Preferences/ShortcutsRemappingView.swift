@@ -179,18 +179,6 @@ struct ShortcutsRemappingView: View {
   }
 }
 
-extension CommandEnvironment {
-  /// Every command's name for a clash on Preferences › Shortcuts: its row's title, or for a command with keys and no
-  /// row, `Commands.shortcutOnlyName`.
-  func shortcutNames(_ paletteCommands: [PaletteCommand]) -> [CommandID: String] {
-    var names = Dictionary(paletteCommands.map { ($0.id, $0.row.title) }, uniquingKeysWith: { first, _ in first })
-    for id in registry.ids where names[id] == nil {
-      if let name = Commands.shortcutOnlyName(id, rowTitles: names) { names[id] = name }
-    }
-    return names
-  }
-}
-
 /// One command: 40 pt rows, one keycap box per shortcut (plus an empty one while
 /// recording a duplicate), revert/remove buttons on hover and while it records, the "Recording shortcut…" popover.
 ///
