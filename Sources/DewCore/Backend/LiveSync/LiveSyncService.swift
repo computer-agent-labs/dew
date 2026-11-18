@@ -611,7 +611,7 @@ public final class LiveSyncService: LiveSyncTap {
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       if page.reset == true { try await redownload(token: token, same: same); return }
       try await history?.markSynced(visits.map(\.id))
-      let refused = refuse(page.rejected ?? [])
+      let refused = refuse(page.rejected ?? [], sent: sent)
       var answered = try await take(page.records, cursor: page.more ? nil : page.cursor)
       if page.more { answered.formUnion(try await pullPages(after: page.cursor, token: token, same: same).keys) }
       guard same() else { return }
@@ -656,7 +656,10 @@ public final class LiveSyncService: LiveSyncTap {
   /// sync, while this Mac's cookies were being read), when this Mac's pending set was newer and kept it from being
   /// applied. So a stale set's record waits to be applied (`unapplied`, with what the engine shows now), and the
   /// server's set replaces this Mac's either way.
-  private func refuse(_ rejected: [DewAPIClient.LivePage.Rejected]) -> Set<String> {
+  ///
+  /// A set the person cleared on purpose while it was on its way up unmarked (`sent`: the pending changes the push sent)
+  /// stays: the refusal was of what was sent, and the marked clear goes in the next push.
+  private func refuse(_ rejected: [DewAPIClient.LivePage.Rejected], sent: [String: LiveSyncState.Pending]) -> Set<String> {
     guard let ledger, !rejected.isEmpty else { return [] }
     let keys = Set(rejected.compactMap { r -> String? in
       guard let collection = r.collection, let id = r.id else { return nil }
@@ -668,6 +671,7 @@ public final class LiveSyncService: LiveSyncTap {
     })
     ledger.mutate { state -> Set<String> in
       for k in keys {
+        if stale.contains(k), state.pending[k]?.cleared == true, sent[k]?.cleared != true { continue }
         if stale.contains(k), state.base[k]?.isDeleted == false, state.unapplied.insert(k).inserted {
           state.shown[k] = LiveSyncEngine.expectedFields(k, state)
         }

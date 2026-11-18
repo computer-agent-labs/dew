@@ -193,6 +193,31 @@ final class LiveSyncCookieWipeTests: XCTestCase {
     XCTAssertEqual(cookies(b), kept, "the other Mac loses only the cleared two")
   }
 
+  /// The person clears every website while the launch's unmarked wipe is on its way up: the wipe's refusal comes after
+  /// the clear and doesn't undo it; the marked sets go in the next push, and the other Mac loses those cookies too.
+  func testAClearWhileAWipeIsOnItsWayUpIsNotUndoneByTheRefusal() async throws {
+    try await seed()
+    try await wipeAndRelaunch(a)
+    XCTAssertEqual(pendingSets(a), 5)
+    nonisolated(unsafe) let mac = a!
+    let once = OSAllocatedUnfairLock(initialState: false)
+    server.beforePush = {
+      guard once.withLock({ (done: inout Bool) -> Bool in defer { done = true }; return !done }) else { return }
+      await Task { @MainActor in
+        mac.live.websiteDataCleared(profile: mac.library.profile(withID: nil)!, sites: nil)
+        await mac.live.checkCookies()
+      }.value
+    }
+    try await a.round()
+    server.beforePush = nil
+    try await a.round()
+    XCTAssertEqual(marked(server), ["alpha", "beta", "delta", "epsilon", "gamma"].map { "personal/\($0).example" })
+    XCTAssertEqual(rows(server).map { $0.hasSuffix(" 0") }, Array(repeating: true, count: 5), "every set on the server is empty")
+    XCTAssertEqual(cookies(a), [:], "nothing comes back here")
+    try await b.round()
+    XCTAssertEqual(cookies(b), [:])
+  }
+
   /// The mark is the clear's only: spent by the first cookie check after it. A site whose cookies came back before that
   /// check (its page set them again) goes up as a set with cookies, and a later sign-out of it is unmarked.
   func testTheMarkIsSpentByTheFirstCheckAfterTheClear() async throws {
