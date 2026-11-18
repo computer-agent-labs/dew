@@ -60,19 +60,22 @@ final class TwinEmptyDropArea: NSView {
   private struct Shown: Equatable {
     var targeted = false
     var color = NSColor.clear
-    /// Empty Quick's own line (`EmptyAreaCopy.quick`), not during a drag (`EmptyAreaCell`).
+    /// Empty Quick's own line (`ShortcutSentences.quickEmpty`), not during a drag (`EmptyAreaCell`).
     var quick = false
+    /// Go to Quick's keys as hints show them (`AppState.glyphs(.goToQuick)`); nil when it has none.
+    var quickKeys: String?
     init() {}
     @MainActor init(_ view: TwinEmptyDropArea) {
       targeted = view.app.sidebar.tabDrag?.hoveredTarget == .emptyArea(view.section)
       color = view.section == .side ? view.app.palette.accentAlt : view.app.palette.accent
       let ws = view.app.currentWorkspace
       quick = view.app.sidebar.tabDrag == nil && ws?.isQuick == true && ws?.tabs.isEmpty == true
+      quickKeys = view.app.glyphs(.goToQuick)
     }
   }
   private var shown = Shown()
   /// The words and ink last set (set again only when either changed).
-  private var shownText: (section: TabListSection, quick: Bool, ink: NSColor)?
+  private var shownText: (section: TabListSection, quick: Bool, quickKeys: String?, ink: NSColor)?
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -107,9 +110,9 @@ final class TwinEmptyDropArea: NSView {
     let area = CGRect(x: 0, y: inset, width: bounds.width, height: max(0, bounds.height - 2 * inset))
     outline.update(area, in: bounds, color: color, lit: shown.targeted, appearance: appearance)
     let ink = color.highlighted(.mild)
-    if shownText?.section != section || shownText?.quick != shown.quick || shownText?.ink != ink {
-      shownText = (section, shown.quick, ink)
-      text.attributedStringValue = NSAttributedString(string: EmptyAreaCopy.text(for: section, quick: shown.quick), attributes: [
+    if shownText?.section != section || shownText?.quick != shown.quick || shownText?.quickKeys != shown.quickKeys || shownText?.ink != ink {
+      shownText = (section, shown.quick, shown.quickKeys, ink)
+      text.attributedStringValue = NSAttributedString(string: EmptyAreaCopy.text(for: section, quick: shown.quick, quickKeys: shown.quickKeys), attributes: [
         .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: ink,
         .paragraphStyle: { let p = NSMutableParagraphStyle(); p.alignment = .center; return p }(),
       ])
