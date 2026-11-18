@@ -256,6 +256,51 @@ extension UISuites {
     // in an opaque window. The lab proves the unsupported case with `DEW_GLASS_TEST=unsupported` (the product reads no
     // switch) and Reduce Transparency with `DEW_GLASS_TEST=reducetransparency` (the shared test Mac's setting is left
     // alone); a Mac with Reduce Transparency on runs it in the product.
+    // Mission Control's blur over the pages (`MissionControlBlurLayer`): a glass surface of its own, over
+    // the page card. It must be ours (no Apple's glass filter, no system material), and it must blur: a busy page under
+    // it loses most of its fine contrast, so it never lies clear over the content. Over our flat colour it's the grey.
+    s.test("liquid glass: Mission Control's blur over the page is our glass, and blurs the page (never Apple's, never clear)",
+           requires: [.shellDriver, .captures, .fixtures]) { ctx in
+      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      if !LiquidGlass.isAvailable { try ctx.skip("the blur is glass from macOS 26") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      defer { app.missionControlBlur = false }
+      let article = try ctx.fixture("/text/article.html")   // a busy page: fine text across the card
+      let t = try await ctx.workspace(d, "Blur", tree: [("article", [])], urls: [article])
+      await d.e2eSelectWorkspace(id: t.ws)
+      await ctx.sleep(2.0)   // the article loads and paints
+      // The middle of the page card (the sidebar is on the left), in window points from the bottom.
+      let width = w.frame.width, height = w.frame.height
+      let rect = NSRect(x: width * 0.45, y: height * 0.25, width: width * 0.35, height: height * 0.45)
+      @MainActor func detail(_ name: String) throws -> Double {
+        let image = try ctx.unwrap(ctx.capture(w, "mission-control-blur-\(name)"), "\(name): window capture")
+        return try ctx.unwrap(UISuites.fineContrast(image, rect, windowHeight: height, scale: CGFloat(image.width) / width),
+                              "\(name): the page region")
+      }
+      app.missionControlBlur = false
+      await ctx.sleep(0.5)
+      let off = try detail("off")
+      app.missionControlBlur = true
+      await ctx.sleep(0.8)
+      let on = try detail("on")
+      let apple = UISuites.appleGlassLayers(in: w)
+      ctx.expect(apple.isEmpty, "the blur's glass is ours: no Apple's glass filter, no system material", apple.prefix(3).joined(separator: "; "))
+      if !MaxGlass.drawsFlat {
+        let ours = UISuites.ourGlassBackdrops(in: w)
+        ctx.expect(ours > 0, "the blur draws our backdrop (DewMaxGlass)", "\(ours) of our backdrop layers in the window")
+      }
+      ctx.log(String(format: "fine contrast over the page: %.2f without the blur, %.2f with it (%@)", off, on,
+                     MaxGlass.drawsFlat ? "flat colour" : "our glass"))
+      ctx.expect(off > 2, "the page under it is busy (a fair test)", String(format: "%.2f", off))
+      ctx.expect(on < off * 0.6, "with the blur on, the page's fine detail is mostly gone: not clear over the content",
+                 String(format: "%.2f → %.2f", off, on))
+      app.missionControlBlur = false
+      await ctx.sleep(0.5)
+      let back = try detail("back")
+      ctx.expect(back > off * 0.8, "with the blur off again, the page is sharp again", String(format: "%.2f → %.2f", off, back))
+    }
+
     s.test("liquid glass: where ours can't draw, the frame is our flat colour, never Apple's glass",
            requires: [.shellDriver, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
@@ -417,5 +462,41 @@ extension E2ERegion {
     var sums = [0.0, 0.0, 0.0]
     for i in 0..<count { for c in 0..<3 { sums[c] += Double(pixels[i * 4 + c]) } }
     return sums.map { $0 / Double(max(count, 1)) }
+  }
+}
+
+extension UISuites {
+  /// Mean absolute difference between horizontally neighbouring pixels (luma, 0–255) in `rect` (window points, bottom-left
+  /// origin) of a window capture: high over text, low over a blur or a flat colour.
+  @MainActor static func fineContrast(_ image: CGImage, _ rect: NSRect, windowHeight: CGFloat, scale: CGFloat) -> Double? {
+    let crop = CGRect(x: rect.minX * scale, y: (windowHeight - rect.maxY) * scale, width: rect.width * scale, height: rect.height * scale).integral
+    guard let part = image.cropping(to: crop), part.width > 2, part.height > 0 else { return nil }
+    let w = part.width, h = part.height
+    var bytes = [UInt8](repeating: 0, count: w * h * 4)
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: &bytes, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.draw(part, in: CGRect(x: 0, y: 0, width: w, height: h))
+    var sum = 0.0, n = 0.0
+    for y in 0..<h {
+      var last = -1.0
+      for x in 0..<w {
+        let i = (y * w + x) * 4
+        let luma = 0.2126 * Double(bytes[i]) + 0.7152 * Double(bytes[i + 1]) + 0.0722 * Double(bytes[i + 2])
+        if last >= 0 { sum += abs(luma - last); n += 1 }
+        last = luma
+      }
+    }
+    return n > 0 ? sum / n : nil
+  }
+
+  /// Our backdrop layers in `window` (`MaxGlassRecipe.makeBackdrop` names their group `DewMaxGlass.…`).
+  @MainActor static func ourGlassBackdrops(in window: NSWindow) -> Int {
+    guard let root = (window.contentView?.superview ?? window.contentView)?.layer else { return 0 }
+    func count(_ layer: CALayer) -> Int {
+      let mine = ((layer.value(forKey: "groupName") as? String)?.hasPrefix("DewMaxGlass.") == true) ? 1 : 0
+      return mine + (layer.sublayers ?? []).reduce(0) { $0 + count($1) }
+    }
+    return count(root)
   }
 }
