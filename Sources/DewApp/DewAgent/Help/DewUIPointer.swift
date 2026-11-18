@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// What Help's guides (`GuidePlayer`) and agents' points in Dew's own UI (`UIPointPlayer`, `dew point --ui`) share:
 /// finding a control by its anchor in one window and its own, the hidden chrome it's in, and where its card goes. Both
@@ -56,7 +55,7 @@ enum DewUIPointer {
   }
 
   /// The box's window over `window`, a level above it, showing `box` (screen).
-  static func showMark(_ mark: GuideMarkWindow, over window: NSWindow, box: NSRect, done: Bool, colour: Color = .dewAgent) {
+  static func showMark(_ mark: GuideMarkWindow, over window: NSWindow, box: NSRect, done: Bool, colour: NSColor = GuideMarkModel.dewAgent) {
     mark.level = NSWindow.Level(rawValue: max(window.level.rawValue, NSWindow.Level.normal.rawValue) + 1)
     if mark.frame != window.frame { mark.setFrame(window.frame, display: false) }
     mark.show(box: box, done: done, colour: colour)

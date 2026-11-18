@@ -1,7 +1,6 @@
 import AppKit
 import DewCore
 import Observation
-import SwiftUI  // `Color` (GuideMarkModel.colour, show(box:done:colour:)) until the twin ports it
 
 /// Plays a Help guide (`Guide`): for each step, a box on the
 /// control it names (in `dew point`'s style, in Dew Agent's colour) and a card beside it that says what to do, its notch
@@ -424,7 +423,7 @@ final class GuideMarkWindow: NSPanel {
   }
 
   /// `box` in screen coordinates, in `colour` (Dew Agent's for guides, the agent's for its points).
-  func show(box: NSRect, done: Bool, colour: Color = .dewAgent) {
+  func show(box: NSRect, done: Bool, colour: NSColor = GuideMarkModel.dewAgent) {
     let r = box.insetBy(dx: -GuideMarkWindow.outset, dy: -GuideMarkWindow.outset)
     let newBox = CGRect(x: r.minX - frame.minX, y: frame.maxY - r.maxY, width: r.width, height: r.height)
     if model.box != newBox { model.box = newBox }
@@ -462,9 +461,12 @@ final class GuideCardPanel: NSPanel {
 
 @MainActor @Observable
 final class GuideMarkModel {
+  /// Dew Agent's colour, the box's for guides: one instance, so a box shown again in it isn't a change.
+  nonisolated static let dewAgent = BrandColor.fig.nsColor
   var box: CGRect = .zero
   var done = false
-  var colour: Color = .dewAgent
+  /// The box's colour.
+  var colour: NSColor = GuideMarkModel.dewAgent
 }
 
 @MainActor @Observable

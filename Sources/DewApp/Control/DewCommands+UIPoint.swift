@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// `dew point --ui`: an agent points at one of Dew's own controls, by its
 /// anchor (`UIAnchors.catalogue`), drawn by `UIPointPlayer`. It never opens anything to reach it: a control that isn't on
@@ -52,7 +51,7 @@ extension DewCommands {
     }
     // Never Dew's accent or a name that passes for Dew's (`UIPointing`): an agent's box is plainly the agent's.
     let isDewAgent = DewCaller.isDewAgent(key)
-    let colour = isDewAgent ? Color.dewAgent : Color(nsColor: UIPointing.colour(caller?.colour).color)
+    let colour = isDewAgent ? GuideMarkModel.dewAgent : UIPointing.colour(caller?.colour).color
     let agent = UIPointing.shownName(Self.author(caller), isDewAgent: isDewAgent)
     switch UIPointPlayer.shared.put(key, in: window, anchor: anchor, text: text, note: note != nil, agent: agent,
                                     colour: colour, life: life) {

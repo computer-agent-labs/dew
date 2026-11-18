@@ -23,7 +23,7 @@ private struct GuideMarkView: View {
   let model: GuideMarkModel
 
   var body: some View {
-    let colour = model.colour
+    let colour = Color(nsColor: model.colour)
     let box = model.box
     ZStack(alignment: .topLeading) {
       let radius = min(8, box.height / 2)
