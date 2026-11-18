@@ -76,7 +76,7 @@ enum TwinLinkRulesCopy {
 /// with its outline, a primary 12 % edge and a soft shadow (black 25 %, 24 pt, 10 pt down).
 @MainActor
 final class TwinSettingsPanelSheet: NSView {
-  private let shadow = TwinStillShapeLayer()
+  private let shadowLayer = TwinStillShapeLayer()
   private let glass: TwinPanelGlass
   private let edge = TwinStillShapeLayer()
   private let title = TwinLabel(labelWithString: "")
@@ -93,8 +93,8 @@ final class TwinSettingsPanelSheet: NSView {
     super.init(frame: CGRect(x: 0, y: 0, width: TwinSettingsSheetMetrics.panelWidth, height: TwinSettingsSheetMetrics.panelHeight))
     wantsLayer = true
     layer?.masksToBounds = false
-    for l in [shadow, edge] { l.actions = ["path": NSNull(), "shadowPath": NSNull(), "strokeColor": NSNull()] }
-    layer?.addSublayer(shadow)
+    for l in [shadowLayer, edge] { l.actions = ["path": NSNull(), "shadowPath": NSNull(), "strokeColor": NSNull()] }
+    layer?.addSublayer(shadowLayer)
     glass.cornerRadius = SettingsMetrics.sheetRadius
     glass.rimInset = 1
     addSubview(glass)
@@ -132,13 +132,13 @@ final class TwinSettingsPanelSheet: NSView {
     let shape = TwinShapes.continuous(bounds, radius: SettingsMetrics.sheetRadius)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    shadow.frame = bounds
-    shadow.path = nil
-    shadow.shadowPath = shape
-    shadow.shadowColor = NSColor.black.cgColor
-    shadow.shadowOpacity = 0.25
-    shadow.shadowRadius = 24
-    shadow.shadowOffset = CGSize(width: 0, height: -10)
+    shadowLayer.frame = bounds
+    shadowLayer.path = nil
+    shadowLayer.shadowPath = shape
+    shadowLayer.shadowColor = NSColor.black.cgColor
+    shadowLayer.shadowOpacity = 0.25
+    shadowLayer.shadowRadius = 24
+    shadowLayer.shadowOffset = CGSize(width: 0, height: -10)
     edge.frame = bounds
     edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: SettingsMetrics.sheetRadius - 0.5)
     edge.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)

@@ -9,6 +9,7 @@ typealias WorkspaceSwipeView = TwinWorkspaceSwipeView
 /// The title's lifted circle under today's name (WorkspaceRowTitleView.swift's `WorkspaceRowTitleView.bubble`), for the
 /// shared E2E that work out the drip's shape (`UIGlassLegibilityTests`' pour and shadow cases): the twin's title is
 /// `TwinWorkspaceRowTitle`, the same 30 pt circle.
+@MainActor
 enum WorkspaceRowTitleView {
   static var bubble: CGFloat { TwinWorkspaceRowTitle.bubble }
 }

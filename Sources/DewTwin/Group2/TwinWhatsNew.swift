@@ -70,6 +70,7 @@ enum TwinWhatsNew {
 
   /// The card's colours, light (a white card) and dark (`UpdateCardInks`). Contrast on each card: secondary text and
   /// hints ≥ 4.5:1, the bullets ≥ 3:1.
+  @MainActor
   struct Inks {
     let card: RGBA
     let edge: NSColor
@@ -151,9 +152,9 @@ enum TwinWhatsNew {
       setAccessibilityIdentifier("modal.whatsNew")
       lookObservation = TwinObservation(value: { [weak app] in
         app.map { Look(dark: $0.palette.resolvedColorScheme == .dark, accent: $0.palette.accent) } ?? Look()
-      }, changed: { [weak self] new in
+      }, changed: { [weak self] _ in
         guard let self else { return }
-        self.look = new
+        self.look = Look(dark: self.app.palette.resolvedColorScheme == .dark, accent: self.app.palette.accent)
         self.rebuild()
       })
       reportsObservation = TwinObservation(read: { [weak self] in _ = self?.reports?.reports }, changed: { [weak self] _ in self?.rebuild() })

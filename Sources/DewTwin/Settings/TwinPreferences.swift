@@ -356,14 +356,14 @@ final class TwinPreferences: NSView {
   /// A dialog over Settings with its shadow (black 25 %, 24 pt, 10 pt down), at the card's own size.
   final class DialogHost: NSView {
     private let card: NSView
-    private let shadow = TwinStillShapeLayer()
+    private let shadowLayer = TwinStillShapeLayer()
     init(card: NSView) {
       self.card = card
       super.init(frame: .zero)
       wantsLayer = true
       layer?.masksToBounds = false
-      shadow.actions = ["shadowPath": NSNull(), "path": NSNull()]
-      layer?.addSublayer(shadow)
+      shadowLayer.actions = ["shadowPath": NSNull(), "path": NSNull()]
+      layer?.addSublayer(shadowLayer)
       addSubview(card)
     }
     @available(*, unavailable)
@@ -375,12 +375,12 @@ final class TwinPreferences: NSView {
       card.frame = bounds
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      shadow.frame = bounds
-      shadow.shadowPath = TwinShapes.continuous(bounds.insetBy(dx: 1, dy: 1), radius: 17)
-      shadow.shadowColor = NSColor.black.cgColor
-      shadow.shadowOpacity = 0.25
-      shadow.shadowRadius = 24
-      shadow.shadowOffset = CGSize(width: 0, height: -10)
+      shadowLayer.frame = bounds
+      shadowLayer.shadowPath = TwinShapes.continuous(bounds.insetBy(dx: 1, dy: 1), radius: 17)
+      shadowLayer.shadowColor = NSColor.black.cgColor
+      shadowLayer.shadowOpacity = 0.25
+      shadowLayer.shadowRadius = 24
+      shadowLayer.shadowOffset = CGSize(width: 0, height: -10)
       CATransaction.commit()
     }
   }
