@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Settings › Account: avatar, name, email with "Signed in with …", "Log out" (with a confirmation); "Bring over your
 /// SigmaOS data" while SigmaOS is on this Mac and something of it hasn't come over (`SigmaOSOffer`); the check-in's last error
-/// with "Retry"; then Sync. Signed out: the one way in ("Sign in"), for Sync and Dew Agent too. No membership: Dew has no
-/// plans (2026-10-30).
+/// with "Retry"; then Sync; last, "Delete account" (`DELETE /v1/me`, after a confirmation). Signed out: the one way in
+/// ("Sign in"), for Sync and Dew Agent too. No membership: Dew has no plans (2026-10-30).
 struct AccountPreferencesView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -20,6 +20,7 @@ struct AccountPreferencesView: View {
           if let sync = backend.sync {
             SyncSettingsGroups(backend: backend, sync: sync)
           }
+          deleteAccountGroup(profile, account: account)
         } else {
           signedOut(account)
           // What to sync and the local backups stay reachable signed out (restoring needs no account). Signed in
@@ -114,6 +115,51 @@ struct AccountPreferencesView: View {
       account.logOut()
       modals.dismiss()
     }, cancel: { modals.present(.accountPreferences(.account)) })))
+  }
+
+  // MARK: Delete account
+
+  /// Last on the page, under Sync: deletes the account from Dew's servers after a confirmation (`DELETE /v1/me`).
+  private func deleteAccountGroup(_ profile: DewAccount.Profile, account: DewAccount) -> some View {
+    SettingsGroup {
+      SettingsRow("Delete account", subtitle: "Delete your Dew account and everything synced with it from Dew's servers. Your workspaces and pages on this Mac stay.") {
+        if account.isDeletingAccount {
+          ProgressView().controlSize(.small)
+        } else {
+          SettingsButton("Delete account", id: "account.delete") { confirmDelete(profile, account: account) }
+            .e2eFrame("account.delete")
+        }
+      }
+    }
+  }
+
+  private func confirmDelete(_ profile: DewAccount.Profile, account: DewAccount) {
+    let modals = env.modals
+    let downloads = env.context.activeDownloadCount
+    // Over Settings, as Log out: Settings stays on Account, signed out once it's done.
+    if let sheets {
+      sheets.ask("deleteAccount", AlertCatalogue.deleteAccount(email: profile.email, activeDownloads: downloads,
+                                                               delete: { deleteAccount(account) }, cancel: {}))
+      return
+    }
+    modals.present(.sensitiveOperation(AlertCatalogue.deleteAccount(email: profile.email, activeDownloads: downloads, delete: {
+      modals.present(.accountPreferences(.account))
+      deleteAccount(account)
+    }, cancel: { modals.present(.accountPreferences(.account)) })))
+  }
+
+  private func deleteAccount(_ account: DewAccount) {
+    let context = env.context
+    Task { @MainActor in
+      do {
+        try await account.deleteAccount()
+        context.showToast(ToastRequest(title: "Your Dew account was deleted", subtitle: "Your workspaces and pages stay on this Mac.",
+                                       icon: "person.crop.circle.badge.xmark", sentiment: .positive))
+      } catch {
+        context.showToast(ToastRequest(title: "Couldn't delete your account", subtitle: DewAccount.message(error),
+                                       icon: "exclamationmark.triangle.fill", sentiment: .negative))
+      }
+    }
   }
 
   // MARK: Signed out

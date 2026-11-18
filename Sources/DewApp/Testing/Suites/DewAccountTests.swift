@@ -867,6 +867,39 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expect(!(try await E2EDew.requests(ctx, path: "/v1/auth/logout")).isEmpty, "the session ended on the server too")
       }
 
+      s.test("Account tab: Delete account asks first, ⏎ doesn't delete, then deletes on the server and keeps every workspace and page",
+             requires: ui.union([.foreground])) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        defer { env.modals.dismiss() }
+        try await E2EDew.signIn(ctx, email: "delete@example.com", name: "Delete Me")
+        let workspaces = app.library.workspaces.count, pages = app.library.allTabs.count
+        env.modals.present(.accountPreferences(.account))
+        let delete = try await ctx.visibleControl("account.delete", in: w, "Delete account")
+        await E2EInput.click(at: NSPoint(x: delete.midX, y: delete.midY), in: w)
+        try await ctx.waitUntil("the confirmation shows over Settings", timeout: 3) {
+          E2EViewFrames.frame("modal.button.Delete account", in: w) != nil && env.modals.modal == .accountPreferences(.account)
+        }
+        ctx.capture(w, "account-delete-confirmation")
+        // ⏎ is not the delete key: only a click deletes.
+        await E2EInput.press(.returnKey, in: w)
+        await ctx.sleep(0.4)
+        ctx.expect(backend.account.isSignedIn, "⏎ doesn't delete the account")
+        let confirm = try ctx.unwrap(E2EViewFrames.frame("modal.button.Delete account", in: w), "the Delete account button")
+        await E2EInput.click(at: NSPoint(x: confirm.midX, y: confirm.midY), in: w)
+        try await ctx.waitUntil("signed out", timeout: 5) { !backend.account.isSignedIn }
+        ctx.expect(env.modals.modal == .accountPreferences(.account), "Settings stays, on Account")
+        let deletes = try await E2EDew.requests(ctx, path: "/v1/me").filter { $0["method"].string == "DELETE" }
+        ctx.expectEqual(deletes.count, 1, "DELETE /v1/me sent once")
+        ctx.expect(try await E2EDew.requests(ctx, path: "/v1/auth/logout").isEmpty, "no log-out call: the server ended the session")
+        ctx.expectEqual(app.library.workspaces.count, workspaces, "workspaces kept")
+        ctx.expectEqual(app.library.allTabs.count, pages, "pages kept")
+        ctx.expect(env.row(.signIn) != nil, "\"Sign in to Dew\" is offered in the command bar again")
+      }
+
       s.test("Account information", requires: ui) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)

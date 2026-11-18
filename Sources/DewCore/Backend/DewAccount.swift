@@ -576,6 +576,23 @@ public final class DewAccount {
     accountData?.signedOut(byUser: reason == nil)
   }
 
+  // MARK: Delete account
+
+  /// The account is being deleted (Settings › Account's row shows its progress).
+  public private(set) var isDeletingAccount = false
+
+  /// Settings › Account › Delete account (already confirmed): the server deletes the account, its sign-ins, sessions,
+  /// synced records and reports (`DELETE /v1/me`), then this Mac signs out. Like Log out and Reset account, the
+  /// workspaces and pages on this Mac stay. On a failure nothing changes here and the error is thrown.
+  public func deleteAccount() async throws {
+    guard let token, !isStopped else { throw DewAPIError.notSignedIn }
+    isDeletingAccount = true
+    defer { isDeletingAccount = false }
+    try await api.deleteAccount(token: token)
+    // The server ended every session with the account: nothing to tell it.
+    if token == self.token { logOut(notifyServer: false) }
+  }
+
   // MARK: Account data
 
   /// The stored session's account, as a check-in names it, against the open data: true when it runs here (the data is
