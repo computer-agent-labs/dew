@@ -328,7 +328,7 @@ final class TwinModalSearchList: NSView {
         let slide = CABasicAnimation(keyPath: "transform.translation.x")
         slide.fromValue = done.intrinsicContentSize.width + 10
         slide.toValue = 0
-        slide.duration = 0.1
+        slide.duration = Motion.duration(0.1)  // today's through animationWrapper: at the app's length
         slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
         layer.add(slide, forKey: "twin.done")
       }
@@ -1047,7 +1047,7 @@ final class TwinRenameTabModal: NSView {
       let slide = CABasicAnimation(keyPath: "transform.translation.x")
       slide.fromValue = 60
       slide.toValue = 0
-      slide.duration = AnimationPolicy.app.enabled ? 0.1 : 0
+      slide.duration = AnimationPolicy.app.enabled ? Motion.duration(0.1) : 0
       slide.timingFunction = CAMediaTimingFunction(controlPoints: 0, 0, 0.58, 1)
       layer.add(slide, forKey: "twin.done")
     }
@@ -1164,7 +1164,7 @@ final class TwinSpinner: NSView {
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = 0
     fade.toValue = 1
-    fade.duration = 0.3
+    fade.duration = Motion.duration(0.3)  // today's through animationWrapper: at the app's length
     fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
     fade.fillMode = .backwards
     layer.add(fade, forKey: "twin.spinner.fadeIn")

@@ -569,7 +569,7 @@ final class TwinPeek: NSView {
       motion.toValue = ground.shadowPath
       ground.add(motion, forKey: "twin.shadowPath")
       wideGround.add(motion, forKey: "twin.shadowPath")
-      ShellPerfCounters.motion(motion.duration)
+      ShellPerfCounters.motion(motion.duration / Double(motion.speed == 0 ? 1 : motion.speed))
     }
     TwinLayerMotion.set(outline, path: TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: cornerRadius - 0.5), animation: open)
     let overflow = TwinPeekButtons.overflow
@@ -745,12 +745,15 @@ final class TwinPeekButtons: NSView {
     guard let layer else { return }
     layer.opacity = 1
     guard AnimationPolicy.app.enabled else { return }
-    let begin = layer.convertTime(CACurrentMediaTime(), from: nil) + 0.08
+    // At the app's length (`Motion`), as today's `PeekButtonColumnView`: the delay × factor, the spring built at the
+    // shorter response (same damping fraction, same bounce).
+    let begin = layer.convertTime(CACurrentMediaTime(), from: nil) + Motion.duration(0.08)
+    let response = Motion.response(0.36)
     for (keyPath, from, to) in [("opacity", 0.0, 1.0), ("transform.translation.x", -12.0, 0)] {
       let spring = CASpringAnimation(keyPath: keyPath)
       spring.mass = 1
-      spring.stiffness = pow(2 * .pi / 0.36, 2)
-      spring.damping = 4 * .pi * 0.86 / 0.36
+      spring.stiffness = pow(2 * .pi / response, 2)
+      spring.damping = 4 * .pi * 0.86 / response
       spring.fromValue = from
       spring.toValue = to
       spring.duration = spring.settlingDuration
@@ -1194,7 +1197,7 @@ final class TwinPopupStack: NSView {
         let animation = CABasicAnimation(keyPath: keyPath)
         animation.fromValue = from
         animation.toValue = keyPath == "opacity" ? 1.0 : 0.0
-        animation.duration = 0.5
+        animation.duration = Motion.duration(0.5)  // today's through the policy: at the app's length
         animation.timingFunction = ease
         layer.add(animation, forKey: "dew.popup.bar.\(keyPath)")
       }

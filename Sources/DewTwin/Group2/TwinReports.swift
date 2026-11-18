@@ -671,10 +671,11 @@ final class TwinReportSheet: NSView {
       }
     }
 
-    // MARK: A focused row scrolls into view (`.onChange(of: focused) { withAnimation(.easeOut(duration: 0.2)) {
-    // proxy.scrollTo(id) } }`): the least scroll that shows it, over 0.2 s on SwiftUI's ease out, stepped by a display link.
+    // MARK: A focused row scrolls into view (`.onChange(of: focused) { withAnimation(Motion.scaled(.easeOut(duration: 0.2)))
+    // { proxy.scrollTo(id) } }`): the least scroll that shows it, over 0.2 s at the app's length on SwiftUI's ease out,
+    // stepped by a display link.
 
-    private static let revealDuration: CFTimeInterval = 0.2
+    private static var revealDuration: CFTimeInterval { Motion.duration(0.2) }
     private var focusObservation: NSKeyValueObservation?
     private var revealLink: CADisplayLink?
     private var reveal: (from: CGFloat, to: CGFloat, start: CFTimeInterval)?

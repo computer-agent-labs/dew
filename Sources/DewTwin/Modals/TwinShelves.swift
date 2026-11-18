@@ -1253,8 +1253,9 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       didSet {
         guard cardHovered != oldValue else { return }
         let motion = AnimationPolicy.app(.easeInOut(duration: 0.5))
-        // The second's wait is the animation's `.delay(1)`: with animations off the word comes at once, as today.
-        let wait: TimeInterval = cardHovered && AnimationPolicy.app.enabled ? 1 : 0
+        // The second's wait is the animation's `.delay(1)`: with animations off the word comes at once, as today; at the
+        // app's length, as the policy plays a delay.
+        let wait: TimeInterval = cardHovered && AnimationPolicy.app.enabled ? Motion.duration(1) : 0
         let target: CGFloat = cardHovered ? 1 : 0
         pendingWord?.cancel()
         let work = DispatchWorkItem { [weak self] in

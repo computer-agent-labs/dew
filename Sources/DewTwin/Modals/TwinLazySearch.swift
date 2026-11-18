@@ -2321,11 +2321,12 @@ extension TwinLazySearch {
       guard let self, !Task.isCancelled else { return }
       var shownHalo: Int?
       if let haloTint, self.model.siteSearch != nil { shownHalo = self.showHalo(tint: haloTint) }
-      self.setModePressed(true, animation: .easeOut(duration: 0.1))
-      try? await Task.sleep(for: .milliseconds(100))
+      self.setModePressed(true, animation: Motion.scaled(.easeOut(duration: 0.1)))
+      try? await Task.sleep(for: .seconds(Motion.duration(0.1)))
       guard !Task.isCancelled else { return }
-      self.setModePressed(false, animation: .spring(response: 0.2, dampingFraction: 0.3))
-      try? await Task.sleep(for: .milliseconds(1100))
+      self.setModePressed(false, animation: Motion.scaled(.spring(response: 0.2, dampingFraction: 0.3)))
+      // The ripple's 1.1 s, at the app's length.
+      try? await Task.sleep(for: .seconds(Motion.duration(1.1)))
       guard !Task.isCancelled else { return }
       if let shownHalo, self.haloID == shownHalo { self.removeHalo() }
     }
@@ -2407,7 +2408,7 @@ extension TwinLazySearch {
       animation.values = values
       animation.keyTimes = times
       animation.calculationMode = .linear
-      animation.duration = 1.1
+      animation.duration = Motion.duration(1.1)  // today's timingCurve over 1.1 s, through Motion.scaled
       return animation
     }
     glow.add(run("shadowPath", paths), forKey: "twin.halo.spread")
