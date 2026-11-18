@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import DewCore
 
@@ -265,5 +266,58 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertEqual(ModalLayout.topOffset(for: .archivedWorkspaces, windowHeight: 1000), 150)
     XCTAssertEqual(ModalLayout.topOffset(for: .sensitiveOperation(SensitiveOperation(title: nil, message: "", icon: nil)), windowHeight: 1000), 285)
     XCTAssertFalse(ModalLayout.addsTopBarHeight(.spinner(.syncing)))
+  }
+
+  /// A sheet over Settings (`SettingsSheet`) takes Esc and the backdrop click first (`childClickOut`); Settings stays.
+  /// Without one, both close Settings as before; a new presentation drops the hook.
+  func testASheetOverSettingsTakesEscAndTheBackdropClickFirst() {
+    env.modals.present(.accountPreferences(.pagesAndLinks))
+    var seen: [Bool] = []
+    env.modals.childClickOut = { seen.append($0); return true }
+    env.modals.clickOut(keyboardShortcut: true)
+    env.modals.clickOut(keyboardShortcut: false)
+    XCTAssertEqual(seen, [true, false])
+    XCTAssertEqual(env.modals.modal, .accountPreferences(.pagesAndLinks), "Settings stays under the sheet")
+
+    env.modals.childClickOut = nil
+    env.modals.clickOut(keyboardShortcut: false)
+    XCTAssertNil(env.modals.modal, "no sheet: a backdrop click closes Settings")
+
+    env.modals.present(.accountPreferences(nil))
+    env.modals.childClickOut = { _ in true }
+    env.modals.present(.accountPreferences(nil))
+    XCTAssertNil(env.modals.childClickOut)
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertNil(env.modals.modal, "no sheet: Esc closes Settings")
+  }
+
+  /// Outside a sheet over Settings: a panel closes on Esc and on a click; a confirmation ignores clicks and runs Cancel
+  /// on Esc (as the alert it replaces).
+  func testASettingsSheetsEscAndClickPolicy() {
+    var closed = 0, cancelled = 0, confirmed = 0
+    let panel = SettingsSheet.panel(id: "p", title: "P") { EmptyView() }
+    PreferencesModalView.sheetClickOut(panel, keyboardShortcut: false) { closed += 1 }
+    PreferencesModalView.sheetClickOut(panel, keyboardShortcut: true) { closed += 1 }
+    XCTAssertEqual(closed, 2)
+    let dialog = SettingsSheet(id: "d", kind: .dialog(SensitiveOperation(title: "T", message: "m", icon: nil, buttons: [
+      ModalButton(title: "Yes", style: .mainAction) { confirmed += 1 },
+      ModalButton(title: "No", style: .cancelAction) { cancelled += 1 },
+    ])))
+    closed = 0
+    PreferencesModalView.sheetClickOut(dialog, keyboardShortcut: false) { closed += 1 }
+    XCTAssertEqual([closed, cancelled, confirmed], [0, 0, 0], "a click outside a confirmation does nothing")
+    PreferencesModalView.sheetClickOut(dialog, keyboardShortcut: true) { closed += 1 }
+    XCTAssertEqual([closed, cancelled, confirmed], [1, 1, 0], "Esc runs Cancel and closes it")
+  }
+
+  /// Settings › Pages & Links' link rules row: how many sites, and how many of them are paused.
+  func testLinkRulesSummary() {
+    XCTAssertEqual(LinkRulesCopy.summary(count: 0, paused: 0), "None yet")
+    XCTAssertEqual(LinkRulesCopy.summary(count: 1, paused: 0), "1 waypoint")
+    XCTAssertEqual(LinkRulesCopy.summary(count: 3, paused: 1), "3 waypoints · 1 paused")
+    let old = WorkspaceSummary(title: "Old", icon: "📦", lastAccessed: Date())
+    context.archivedWorkspaces = [old]
+    context.linkRules = [LinkRule(text: "github.com", workspaceID: context.workspaces[0].id), LinkRule(text: "a.com", workspaceID: old.id)]
+    XCTAssertEqual(LinkRulesCopy.summary(context), "2 waypoints · 1 paused")
   }
 }

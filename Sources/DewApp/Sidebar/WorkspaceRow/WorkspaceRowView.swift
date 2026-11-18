@@ -73,7 +73,13 @@ final class WorkspaceRowView: NSView {
   /// A page row's corners.
   static let cornerRadius: CGFloat = Metrics.tabRowCornerRadius
   /// The rest background's room for the emboss shadow (`EmbossedEdges.shadowReach`).
+  #if DEW_MAX_GLASS
+  /// Room for our glass's lift round the row as well (`MaxGlassContactRimOverlay`: its soft drop shadow reaches 56 pt);
+  /// clicks still land only on the row itself (`hitTest`).
+  private static let bleed: CGFloat = 56
+  #else
   private static let bleed: CGFloat = 8
+  #endif
 
   override var isFlipped: Bool { true }
 
@@ -191,6 +197,11 @@ final class WorkspaceRowView: NSView {
       shadowed.shadowOpacity = colors.dark ? 0.45 : 0.115
       shadowed.shadowRadius = 1.5
       shadowed.shadowOffset = CGSize(width: 0.75, height: 1.25 * (isFlippedLayerGeometry ? 1 : -1))
+      #if DEW_MAX_GLASS
+      // Offset by its path instead (`setShadowPath`), in the shape's own y-down coordinates: on this sublayer the offset
+      // went up (a test Mac: mid-pour the band above the shape was darker, the one below not).
+      materialShadow.shadowOffset = .zero
+      #endif
     }
     if let env = restEnvironment {
       #if DEW_MAX_GLASS
@@ -785,7 +796,8 @@ final class WorkspaceRowView: NSView {
   /// The material's shadow follows its shape: on the material itself, or (our glass) on its outside-only layer.
   private func setShadowPath(_ path: CGPath?) {
     #if DEW_MAX_GLASS
-    materialShadow.shadowPath = path
+    var down = CGAffineTransform(translationX: 0.75, y: 1.25)
+    materialShadow.shadowPath = path.flatMap { $0.copy(using: &down) }
     // Outside the shape as the material fills it (the drop and its neck overlap on purpose).
     materialShadowMask.path = path.map { WorkspaceDripGeometry.outside(of: $0, in: bounds) }
     #else

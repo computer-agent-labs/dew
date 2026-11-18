@@ -278,6 +278,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.enginetests
         # Internal: the CEF-free implementation headers; DewEngine: the CEF-free public ones (DewBlockedPages.h).
         HEADER_SEARCH_PATHS: ["$(SRCROOT)/Sources/DewEngine/Internal", "$(SRCROOT)/Sources/DewEngine"]
+        # Headers come only from those paths, as plain files. Xcode's header maps would send DewBlockedPages.h to the
+        # DewEngine framework's module, whose module map needs DewEngine-Swift.h, there only once DewEngine has built.
+        USE_HEADERMAP: NO
         CLANG_ENABLE_OBJC_ARC: YES
 
 aggregateTargets:
