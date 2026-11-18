@@ -44,33 +44,6 @@ public struct MaxGlassRimOverlay<S: Shape>: View {
   }
 }
 
-/// Apple's lift round a glass on the frame: its soft drop shadow (`MaxGlassRim.liftAlpha`) and its dark contact line
-/// (`MaxGlassRim.contactAlpha`: the outer half of a stroke two device pixels wide, so one device pixel just outside the
-/// shape at any scale), both masked to the outside, so nothing of either lies on the glass (a shadow under a translucent
-/// fill shows through it). None over Apple's glass, which draws its own, nor in the other arms.
-public struct MaxGlassContactRimOverlay<S: Shape>: View {
-  let shape: S
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.displayScale) private var displayScale
-
-  public init(_ shape: S) { self.shape = shape }
-
-  public var body: some View {
-    if MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop) {
-      let dark = colorScheme == .dark
-      ZStack {
-        shape.fill(Color.black.opacity(MaxGlassRim.liftAlpha(dark: dark)))
-          .blur(radius: MaxGlassRim.liftBlur)
-          .offset(y: MaxGlassRim.liftOffset)
-        shape.stroke(Color.black.opacity(MaxGlassRim.contactAlpha(dark: dark)), lineWidth: MaxGlassRim.lineWidth(displayScale: displayScale))
-      }
-        .maskedOutside(reach: MaxGlassRim.liftReach) { shape.fill(Color.black) }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-  }
-}
-
 /// How a glass is cut: a corner radius on the layer for the shapes Dew's glass uses (no extra pass), a mask for any other.
 public enum MaxGlassOutline {
   case rect(radius: CGFloat, continuous: Bool)
@@ -167,7 +140,7 @@ private struct MaxGlassRepresentable: NSViewRepresentable {
 /// owner window): the filter chain is set again then, and only then (no per-frame cost). Apple's thin edge line on the
 /// small glass is drawn over the fill, by the surface (`MaxGlassRimOverlay`), not here.
 final class MaxGlassView: NSView {
-  /// SwiftUI hands the outline over on every update (each frame of a sidebar slide, for every tile): lay out again only
+  /// The outline may be handed over on every update (each frame of a sidebar slide, for every tile): lay out again only
   /// when the cut really changed, so a glass that just moves costs no layer work.
   var outline: MaxGlassOutline = .rect(radius: 0, continuous: false) {
     didSet { if !outline.sameCut(as: oldValue) { cutChanged = true; needsLayout = true } }
@@ -307,7 +280,7 @@ final class MaxGlassView: NSView {
   }
 
   /// Also when the window turns opaque or see-through while this glass shows (its screen's picture became readable or
-  /// not): SwiftUI updates the view then, after the window's opacity has changed.
+  /// not): its host calls it as the window's backing changes, after the window's opacity has changed.
   func matchWindowOpacity() {
     guard let window, MaxGlassRecipe.isSupported else { return }
     let aware = !window.isOpaque

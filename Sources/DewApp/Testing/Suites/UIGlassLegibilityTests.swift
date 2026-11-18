@@ -473,12 +473,14 @@ extension UISuites {
     }
   }
 
-  /// The open row's drop shadow: how much darker the strips just outside each of its edges are with the row
-  /// out than with it in, the same pixels, the rows' titles blank (luminance 0…255; bands 0-2, 2-4, 4-6 and 6-10 pt
-  /// from the edge), at rest and held while it pours, light and dark. Each line is logged; the share kept against
-  /// today's app (`rowShadowFloor`).
+  /// The open row's drop shadow: the page rows' own (`EmbossedEdges`), down and a little right, never an equal one all
+  /// round.
+  /// How much darker the strips just outside each of its edges are with the row out than with it in, the same pixels, the
+  /// rows' titles blank (luminance 0…255; bands 0-2, 2-4, 4-6 and 6-10 pt from the edge), at rest and held while it
+  /// pours, light and dark. Each line is logged. Below it clearly darker than above it and beside it, as a selected
+  /// page's pill measures (`UISidebarEmbossTests`: a shadow under the pill, none above).
   func addGlassShadowTests(_ s: E2ESuite) {
-    s.test("glass legibility, shadow: the open workspace row casts its drop shadow round its edges, at rest and while it pours (light and dark)",
+    s.test("glass legibility, shadow: the open workspace row casts its drop shadow below it, as the page rows do, at rest and while it pours (light and dark)",
            timeout: 600, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
       let rig = try await Self.glassInkRig(ctx)
       let (app, w) = (rig.app, rig.w)
@@ -497,12 +499,6 @@ extension UISuites {
         }
         let v = r.insetBy(dx: 0, dy: r.height * 0.2), h = r.insetBy(dx: r.width * 0.2, dy: 0)
         var out: [String: [Double]] = [:]
-        // The contact line: the device pixel just outside the left and right edges against the frame 1.5-3 pt out.
-        let px = 1 / scale
-        out["rim left"] = [self.rawMean(image, NSRect(x: r.minX - px, y: v.minY, width: px, height: v.height), height, scale) /
-                           max(1, self.rawMean(image, NSRect(x: r.minX - 3, y: v.minY, width: 1.5, height: v.height), height, scale))]
-        out["rim right"] = [self.rawMean(image, NSRect(x: r.maxX, y: v.minY, width: px, height: v.height), height, scale) /
-                            max(1, self.rawMean(image, NSRect(x: r.maxX + 1.5, y: v.minY, width: 1.5, height: v.height), height, scale))]
         for (a, b) in bands {
           out["left", default: []].append(mean(NSRect(x: r.minX - b, y: v.minY, width: b - a, height: v.height)))
           out["right", default: []].append(mean(NSRect(x: r.maxX + a, y: v.minY, width: b - a, height: v.height)))
@@ -546,40 +542,36 @@ extension UISuites {
           try await Self.closeRow(rig)
           await ctx.sleep(0.4)
           let closed = try strips(r)
-          if held == nil {
-            // At rest: the contact line all round (left and right measured), as Apple's glass draws it in today's app
-            // (left 0.63, right 0.62 light; 0.43, 0.53 dark, a test Mac); without it ours was 0.98 / 0.92.
-            for side in ["rim left", "rim right"] {
-              let ratio = out[side]?.first ?? .nan
-              let line = String(format: "shadow, %@, at rest, %@: the pixel just outside at %.2f of the frame beside it", scheme.title, side, ratio)
-              ctx.log(line)
-              lines.append(line)
-              #if DEW_MAX_GLASS
-              ctx.expect(ratio <= 0.8, "\(scheme.title), at rest: a dark contact line just outside the row's \(side.dropFirst(4)) edge", line)
-              #endif
-            }
-          }
+          var depths: [String: [Double]] = [:]
           for side in ["left", "right", "bottom", "top"] {
             let depth = zip(closed[side] ?? [], out[side] ?? []).map { $0.0 - $0.1 }
+            depths[side] = depth
             let line = "shadow, \(scheme.title), \(phase), \(side): darker by " + depth.map { String(format: "%.1f", $0) }.joined(separator: " / ")
               + " (bands 0-2 / 2-4 / 4-6 / 6-10 pt; in " + (closed[side] ?? []).map { String(format: "%.0f", $0) }.joined(separator: " ") + ")"
             ctx.log(line)
             lines.append(line)
-            #if DEW_MAX_GLASS
-            // The soft shadow below and right of it, at rest and while it pours (today's app: 15-19 levels light, 6-12
-            // dark in the first 2 pt); ours lost the bottom one mid-pour once (its mask clipped at the row's bounds).
-            if side == "bottom" || side == "right" {
-              let floor: Double = scheme == .dark ? 2 : 5
-              ctx.expect((depth.first ?? 0) >= floor, "\(scheme.title), \(phase): the row's drop shadow below its \(side) edge", line)
-            }
-            // At rest, the soft wide shadow round its sides too (today's app 4-6 pt out: 7.8 light, 1.1 dark, left and right;
-            // ours without it: 0).
-            if held == nil, side == "left" || side == "right", depth.count > 2 {
-              let floor: Double = scheme == .dark ? 0.5 : 3
-              ctx.expect(depth[2] >= floor, "\(scheme.title), at rest: the row's soft drop shadow 4-6 pt off its \(side) edge", line)
-            }
-            #endif
           }
+          #if DEW_MAX_GLASS
+          let near = { (side: String) in depths[side]?.first ?? .nan }
+          let summary = String(format: "%@, %@: 0-2 pt darker below %.1f, right %.1f, left %.1f, above %.1f", scheme.title, phase,
+                               near("bottom"), near("right"), near("left"), near("top"))
+          // The shadow below it, at rest and while it pours (the page rows' 11.5 % / 45 % black, 0.75 pt right and
+          // 1.25 pt down); ours lost the bottom one mid-pour once (its mask clipped at the row's bounds).
+          let floor: Double = scheme == .dark ? 2 : 5
+          ctx.expect(near("bottom") >= floor, "\(scheme.title), \(phase): the row's drop shadow below it", summary)
+          // Leaning down: below clearly darker than beside it (left) and, at rest, than above it (mid-pour the neck to the
+          // title's icon leaves the top). Not an equal shadow all round.
+          ctx.expect(near("bottom") >= 2 * max(near("left"), 1), "\(scheme.title), \(phase): the shadow falls below the row, not round its left side", summary)
+          if held == nil {
+            ctx.expect(near("bottom") >= 2 * max(near("top"), 1), "\(scheme.title), at rest: the shadow falls below the row, not above it", summary)
+            // Short, as the page rows' (1.5 pt blur): nothing 4-6 pt out on any side (the all-round lift had 7-9 there).
+            for side in ["left", "right", "bottom", "top"] {
+              let far = (depths[side] ?? []).count > 2 ? depths[side]![2] : .nan
+              ctx.expect(far < 2, "\(scheme.title), at rest: no wide shadow 4-6 pt off the row's \(side) edge",
+                         String(format: "%@; 4-6 pt %@ %.1f", summary, side, far))
+            }
+          }
+          #endif
         }
         // The other glass on the frame with an emboss: the title's circle raised (the pointer on its icon) and the update
         // card docked: stills of each, for the side-by-side with today's app.
@@ -603,26 +595,16 @@ extension UISuites {
         app.readyUpdateVersion = previousUpdate
         await ctx.sleep(0.4)
         try await rig.ink(true, rows: true)
+        // The selected page's row (the first), whose emboss the row and the circle now share: for the side-by-side.
+        if let pill = rig.d.e2eSidebarRowFrame(tabID: rig.tree["p0"]) {
+          self.keepCrop(ctx, w, pill, name: "glass-shadow-page-row-\(scheme.rawValue)")
+        } else {
+          lines.append("page row, \(scheme.title): not laid out")
+        }
       }
       ctx.log("glass shadow table:\n" + lines.joined(separator: "\n"))
       _ = ctx.attach(Data(lines.joined(separator: "\n").utf8), name: "glass-shadow-table.txt", allowedWhenPrivate: true)
     }
-  }
-
-  /// The mean luminance (0…255) of `rect` (window, bottom-left) in a capture of the window, any size down to one pixel.
-  @MainActor private func rawMean(_ image: CGImage, _ rect: NSRect, _ windowHeight: CGFloat, _ scale: CGFloat) -> Double {
-    let px = CGRect(x: rect.minX * scale, y: (windowHeight - rect.maxY) * scale, width: rect.width * scale, height: rect.height * scale)
-      .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-    guard !px.isEmpty, let crop = image.cropping(to: px), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return .nan }
-    let w = Int(px.width), h = Int(px.height)
-    var buf = [UInt8](repeating: 0, count: w * h * 4)
-    buf.withUnsafeMutableBytes { raw in
-      CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.draw(crop, in: CGRect(x: 0, y: 0, width: w, height: h))
-    }
-    var sum = 0.0
-    for i in 0..<(w * h) { sum += 0.2126 * Double(buf[i * 4]) + 0.7152 * Double(buf[i * 4 + 1]) + 0.0722 * Double(buf[i * 4 + 2]) }
-    return sum / Double(w * h)
   }
 
   /// The whole window, from a capture of the window itself (no screen capture), kept as an artifact.

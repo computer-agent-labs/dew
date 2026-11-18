@@ -337,22 +337,6 @@ enum MaxGlassRim {
   /// The line's colour: black in light glass, white in dark.
   static func colour(dark: Bool) -> (white: CGFloat, alpha: CGFloat) { dark ? (1, darkAlpha) : (0, lightAlpha) }
 
-  /// The contact line just outside a glass that sits on the frame (the open workspace row, the title's circle, the
-  /// embossed cards): Apple's glass in today's app draws a dark device pixel all round such a glass, which is what
-  /// lifts it off the frame on its left side too. Measured on a test Mac / -5 against today's app (the E2E
-  /// `glass legibility, shadow`): black at this opacity over the frame (the pixel then at 0.63 of the frame beside it
-  /// in light, about 0.4 in dark, as Apple's).
-  static func contactAlpha(dark: Bool) -> CGFloat { dark ? 0.5 : 0.35 }
-
-  /// And the soft drop shadow Apple's glass casts round it: black blurred by `liftBlur`, `liftOffset` down, at this opacity;
-  /// fitted to today's app's darkening 0-10 pt out on each side (light: 4 % at 3 pt and 3 % at 8 pt on the sides, 5 % at 8 pt
-  /// below, 2.5 % above; dark about 1.6 times that).
-  static func liftAlpha(dark: Bool) -> CGFloat { dark ? 0.165 : 0.10 }
-  static let liftBlur: CGFloat = 16
-  static let liftOffset: CGFloat = 8
-  /// How far past the glass the lift reaches (blur three times over, plus the offset).
-  static let liftReach: CGFloat = 56
-
   /// Drawn on our own glass only: Apple's (`system`, or ⌃⌥⌘G's `apple`) has its own, and the off arms have no glass.
   static func drawn(mode: MaxGlass.Mode, backdrop: MaxGlass.Backdrop) -> Bool { mode == .own && backdrop != .apple }
 }
