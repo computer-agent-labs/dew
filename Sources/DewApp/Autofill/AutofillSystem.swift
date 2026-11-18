@@ -1,7 +1,6 @@
 import AppKit
 import DewCore
 import Observation
-import SwiftUI
 
 /// Address and card autofill on top of `AutofillController`, the password manager's sibling: it shares
 /// `PasswordsSystem`'s gating (on only while Dew is the default password manager), its engine hooks, its account scope

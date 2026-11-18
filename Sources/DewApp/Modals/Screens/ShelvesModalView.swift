@@ -83,32 +83,9 @@ struct ShelvesModalView: View {
   /// Save page's keys as shown ("⌘S"); nil when it has none, and the lines don't name a key.
   private var saveKeys: String? { env.shortcuts.saveGlyphs }
 
-  /// Open: the shelf's pages as a folder in this workspace (`BrowserActions.openShelf`), its first page shown. Past
-  /// `shelfOpenConfirmLimit` pages it asks first, and Cancel comes back here.
+  /// Open: the shelf's pages as a folder in this workspace (`ShelfOpening.open`).
   @MainActor
-  static func open(_ shelfID: String, env: CommandEnvironment) {
-    guard let library = env.context.shelfLibrary, let shelf = library.shelfItem(shelfID) else { return }
-    let count = library.shelfPageCount(shelfID)
-    guard count > 0 else { return }
-    let name = shelf.isUnsorted ? ShelfItem.unsortedTitle : shelf.displayTitle
-    guard count <= BrowserLibrary.shelfOpenConfirmLimit else {
-      env.modals.present(.modalAlert(ModalContent(
-        title: "Open \(count) pages?", icon: .symbol("books.vertical.fill"),
-        text: "They open here, in a folder “\(name)”. The shelf stays as it is.",
-        buttons: [
-          ModalButton(title: "Open \(count) pages", style: .mainAction) { openNow(shelfID, env: env) },
-          ModalButton(title: "Cancel", style: .cancelAction) { env.modals.present(.shelves) },
-        ]), large: false))
-      return
-    }
-    openNow(shelfID, env: env)
-  }
-
-  @MainActor
-  private static func openNow(_ shelfID: String, env: CommandEnvironment) {
-    env.modals.dismiss()
-    env.context.openShelf(shelfID)
-  }
+  static func open(_ shelfID: String, env: CommandEnvironment) { ShelfOpening.open(shelfID, env: env) }
 }
 
 // MARK: - A shelf's card
