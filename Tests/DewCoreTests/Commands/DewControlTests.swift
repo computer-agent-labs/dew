@@ -259,6 +259,17 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(DewWire.socketPath(forProfile: URL(fileURLWithPath: "/tmp/" + deep)), before, "either spelling")
   }
 
+  func testDewsBundleIdsAreTheRealAppsAndCopiesUnderEitherRoot() {
+    for id in ["com.dewbrowser.macos", "com.dewbrowser.macos.dev", "com.dewbrowser.macos.dev", "com.dewbrowser.macos.dev.permission-trial.20261118-120000",
+               "com.dewbrowser.macos.updatetest"] {
+      XCTAssertTrue(DewWire.isDew(bundleIdentifier: id), id)
+    }
+    for id in ["com.google.Chrome", "com.dewbrowser.macosx", "com.dewbrowser.macosx", "com.example.browser", ""] {
+      XCTAssertFalse(DewWire.isDew(bundleIdentifier: id), id)
+    }
+    XCTAssertFalse(DewWire.isDew(bundleIdentifier: nil))
+  }
+
   func testTheSwitchIsOffInTheRealAppUntilTurnedOn() {
     XCTAssertFalse(DewWire.commandLineControlIsOn(stored: nil, bundleIdentifier: "com.dewbrowser.macos"))
     XCTAssertTrue(DewWire.commandLineControlIsOn(stored: true, bundleIdentifier: "com.dewbrowser.macos"))

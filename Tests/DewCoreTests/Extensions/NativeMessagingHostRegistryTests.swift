@@ -122,6 +122,22 @@ final class NativeMessagingHostRegistryTests: XCTestCase {
     XCTAssertNil(installed("com.example.host"))
   }
 
+  func testACopyMarkedBeforeDewHadItsOwnNameIsStillDews() throws {
+    try write(manifest("com.example.host"), to: chrome)
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+    var old = manifest("com.example.host")
+    old["dew_imported_from"] = chrome.appendingPathComponent("com.example.host.json").path
+    try write(old, to: destination)
+
+    XCTAssertEqual(registry().sync().written, ["com.example.host"], "managed, so rewritten with the new marker")
+    XCTAssertNotNil(installed("com.example.host")?[NativeMessagingHostRegistry.managedKey])
+    XCTAssertNil(installed("com.example.host")?["dew_imported_from"])
+
+    try write(old, to: destination)
+    try FileManager.default.removeItem(at: chrome.appendingPathComponent("com.example.host.json"))
+    XCTAssertEqual(registry().sync().removed, ["com.example.host"], "and removed once its source goes")
+  }
+
   func testRemovesTheCopyWhenTheHostIsUninstalled() throws {
     let exe = try makeExecutable("removable")
     try write(manifest("com.example.host", path: exe.path), to: chrome)

@@ -1772,8 +1772,8 @@ final class EngineSuites: E2ESuiteProvider {
         let destination = original.destination
         // Unique names: nothing else in the profile is touched, and a leftover from an aborted run can't interfere.
         let suffix = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(12)
-        let hostName = "com.dewbrowser.e2e_echo_\(suffix)"
-        let userFile = destination.appendingPathComponent("com.dewbrowser.e2e_user_\(suffix).json")
+        let hostName = "com.dewbrowser.macos.e2e_echo_\(suffix)"
+        let userFile = destination.appendingPathComponent("com.dewbrowser.macos.e2e_user_\(suffix).json")
         // The test drives sync() itself: no activation sync may run with the fixture sources in between.
         sync.syncsOnActivation = false
         ctx.onCleanup {
@@ -1790,7 +1790,7 @@ final class EngineSuites: E2ESuiteProvider {
                                        "allowed_origins": ["chrome-extension://\(ext.id)/"]]
         try JSONSerialization.data(withJSONObject: manifest).write(to: source.appendingPathComponent(hostName + ".json"))
         try fm.createDirectory(at: destination, withIntermediateDirectories: true)
-        try JSONSerialization.data(withJSONObject: ["name": "com.dewbrowser.e2e_user_\(suffix)", "description": "registered by hand", "path": executable.path,
+        try JSONSerialization.data(withJSONObject: ["name": "com.dewbrowser.macos.e2e_user_\(suffix)", "description": "registered by hand", "path": executable.path,
                                                     "type": "stdio", "allowed_origins": ["chrome-extension://\(ext.id)/"]]).write(to: userFile)
         // The fixture folder first, then the real ones, so other registrations in the profile stay as they are.
         sync.registry.sources = [.init(name: "E2E Chrome", directory: source)] + original.sources
