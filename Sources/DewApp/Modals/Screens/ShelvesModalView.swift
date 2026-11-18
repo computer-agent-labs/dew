@@ -15,8 +15,12 @@ struct ShelvesModalView: View {
   /// What ages are read against (`ShelvesModalView.clock`; a UI scenario sets it).
   var now: Date { Self.clock() }
   @MainActor static var clock: () -> Date = { Date() }
-  /// A UI scenario's hovered page row and the row being renamed, with its typed name (no pointer or keys there).
-  struct ScenarioRows { var hovered: String?; var renaming: String?; var draft = "" }
+  /// A UI scenario's hovered page row and the row being renamed, with its typed name (no pointer or keys there); or the
+  /// shelf whose name is being edited in its header, or the New shelf card's name being typed, with `draft`.
+  struct ScenarioRows {
+    var hovered: String?; var renaming: String?; var draft = ""
+    var renamingShelf: String?; var newShelf = false
+  }
   @MainActor static var scenarioRows = ScenarioRows()
 
   static let cardWidth = ArchivedWorkspacesModalView.cardWidth
@@ -128,8 +132,6 @@ private struct ShelfCardView: View {
   @State private var rowDraft = ""
   /// Per row, so a field going away isn't read as the next row's focus loss.
   @FocusState private var focusedRow: String?
-  /// While a row is being edited: a click anywhere but its field keeps the name (clicking empty space takes no focus).
-  @State private var clickMonitor: Any?
 
   private var isUnsorted: Bool { shelfID == ShelfItem.unsortedID }
 
@@ -186,13 +188,14 @@ private struct ShelfCardView: View {
     .animationWrapper(.spring(), value: hoveringCard)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("shelves.card.\(shelfID)")
-    .onChange(of: renamingRow) { _, row in watchClicks(while: row) }
-    .onDisappear { watchClicks(while: nil) }
+    .savesOnClickAway(editing: renamingRow) { commitRowRename($0) }
+    .savesOnClickAway(editing: renaming) { commitRename() }
     .onAppear {
       let rows = ShelvesModalView.scenarioRows
       let here = Set(sections.flatMap { $0.pages.map(\.id) })
       if let id = rows.hovered, here.contains(id) { hoveredRow = id }
       if let id = rows.renaming, here.contains(id) { rowDraft = rows.draft; renamingRow = id }
+      if rows.renamingShelf == shelfID { draft = rows.draft; renaming = true }
     }
   }
 
@@ -330,21 +333,6 @@ private struct ShelfCardView: View {
     }
   }
 
-  /// A click outside the field being edited keeps its name, a beat later so a button's own action (another row's
-  /// pencil, which keeps it too) goes first.
-  private func watchClicks(while row: String?) {
-    if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
-    clickMonitor = nil
-    guard let row else { return }
-    clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
-      let hit = event.window?.contentView?.hitTest(event.locationInWindow)
-      if !(hit is NSTextView || hit is NSTextField) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { commitRowRename(row) }
-      }
-      return event
-    }
-  }
-
   /// The pencil's name for row `id`, for every copy of the page; unchanged, nothing (a plain row isn't marked by just
   /// looking). Only while `id` is the row being edited: a field's late focus loss doesn't end another row's edit.
   private func commitRowRename(_ id: String) {
@@ -472,14 +460,66 @@ private struct NewShelfCard: View {
       .accessibilityAddTraits(.isButton)
       .accessibilityIdentifier("shelves.newShelf")
     }
+    .savesOnClickAway(editing: naming) { create() }
+    .onAppear {
+      if ShelvesModalView.scenarioRows.newShelf { name = ShelvesModalView.scenarioRows.draft; naming = true }
+    }
   }
 
+  /// A name makes the shelf; empty, the field just closes.
   private func create() {
+    guard naming else { return }
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
     naming = false
     name = ""
     guard !trimmed.isEmpty else { return }
     env.context.shelfLibrary?.addShelf(title: trimmed)
+  }
+}
+
+// MARK: - Clicking away
+
+extension View {
+  /// While `editing` is set (a name field open for it), a click anywhere but a text field saves that edit, as Return
+  /// does: clicking empty space takes no focus, so focus loss alone never saw it. The edit is the one open at the click,
+  /// saved a beat later so a button's own action goes first (another row's pencil, which saves it itself). Clicks in a
+  /// text field are left to focus. The monitor is there only while editing, and goes with the view.
+  fileprivate func savesOnClickAway<ID: Equatable>(editing: ID?, save: @escaping (ID) -> Void) -> some View {
+    modifier(ClickAwaySave(editing: editing, save: save))
+  }
+
+  fileprivate func savesOnClickAway(editing: Bool, save: @escaping () -> Void) -> some View {
+    savesOnClickAway(editing: editing ? true : nil) { _ in save() }
+  }
+}
+
+private struct ClickAwaySave<ID: Equatable>: ViewModifier {
+  let editing: ID?
+  let save: (ID) -> Void
+  @State private var monitor: Any?
+
+  func body(content: Content) -> some View {
+    content
+      .onChange(of: editing) { _, id in watch(id) }
+      .onAppear { watch(editing) }
+      .onDisappear { watch(nil) }
+  }
+
+  private func watch(_ id: ID?) {
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    guard let id else { return }
+    let save = self.save
+    // Pointer action: none — a click outside keeps the name being typed
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+      // From the frame view, which holds the modal layers beside the content view.
+      let root = event.window?.contentView?.superview ?? event.window?.contentView
+      let hit = root?.hitTest(event.locationInWindow)
+      if !(hit is NSTextView || hit is NSTextField) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { save(id) }
+      }
+      return event
+    }
   }
 }
 
