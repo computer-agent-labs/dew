@@ -308,7 +308,7 @@ struct TopBarLeftSegment: View {
               .accessibilityLabel("More buttons")
               .accessibilityIdentifier("topbar.overflow.sidebar")
               .e2eFrame("topbar.overflow.sidebar")
-              .popover(isPresented: $showingOverflow, arrowEdge: .bottom) {
+              .dewPopover(isPresented: $showingOverflow, arrowEdge: .bottom) {
                 ButtonOverflowList(app: app, items: fold.folded, place: .sidebar) { showingOverflow = false }
                   .inWindowAppearance()
               }
