@@ -110,12 +110,17 @@ struct ExtensionIconButton: View {
     let button = Button { if interactive { system.togglePopup(info.id) } else { onTap?() } } label: {
       ExtensionIconImage(system: system, id: info.id, size: 17, image: action?.icon)
         .overlay(alignment: .bottomTrailing) {
-          if let action, !action.badgeText.isEmpty {
-            ExtensionActionBadge(text: action.badgeText, background: action.badgeBackground, foreground: action.badgeTextColor)
-              .alignmentGuide(.trailing) { $0[.trailing] - 5 }
-              .alignmentGuide(.bottom) { $0[.bottom] - 4 }
-              .e2eFrame("extension.badge.\(workspaceID?.uuidString ?? "global").\(info.id)")
+          // Over the icon's corner as Chrome's: its middle on the icon's bottom edge, its right end 5 pt past the icon's
+          // (a one-character badge's centre 1 pt in), longer badges growing leftward. The guides go outside the `if`: the
+          // overlay ignores ones set inside a conditional, which left the badge flush inside the corner.
+          Group {
+            if let action, !action.badgeText.isEmpty {
+              ExtensionActionBadge(text: action.badgeText, background: action.badgeBackground, foreground: action.badgeTextColor)
+                .e2eFrame("extension.badge.\(workspaceID?.uuidString ?? "global").\(info.id)")
+            }
           }
+          .alignmentGuide(.trailing) { $0[.trailing] - 5 }
+          .alignmentGuide(.bottom) { $0[VerticalAlignment.center] }
         }
         .padding(6)
     }
@@ -173,7 +178,8 @@ extension ExtensionIconButton {
 }
 
 /// An extension's badge (chrome.action.setBadgeText), drawn like Chrome's: a rounded label over the icon's bottom-right
-/// corner, at most four characters, in the extension's colours, else a neutral one with the most contrasting text.
+/// corner, at most four characters and the button's width, in the extension's colours, else a neutral one with the most
+/// contrasting text.
 struct ExtensionActionBadge: View {
   let text: String
   let background: RGBA?
@@ -192,6 +198,9 @@ struct ExtensionActionBadge: View {
     return Self.relativeLuminance(fill) > 0.18 ? RGBA(r: 0, g: 0, b: 0) : RGBA(r: 1, g: 1, b: 1)
   }
 
+  /// The pinned button's width.
+  static let maxWidth: CGFloat = 29
+
   static func relativeLuminance(_ c: RGBA) -> Double {
     func channel(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
     return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
@@ -202,10 +211,16 @@ struct ExtensionActionBadge: View {
       .font(.system(size: 8.5, weight: .semibold))
       .monospacedDigit()
       .lineLimit(1)
-      .fixedSize()
+      // Wider text than fits shrinks rather than covering the next extension's icon or losing characters to "…": tighter
+      // first, then smaller (four "W"s need about 0.7). Counts up to "999+" fit as they are.
+      .allowsTightening(true)
+      .minimumScaleFactor(0.6)
       .foregroundStyle(Color(nsColor: ink.nsColor))
       .padding(.horizontal, 2.5)
-      .frame(minWidth: 12, minHeight: 11)
+      // At most the button's width (29 pt): from its right end 5 pt past the icon's, its left end goes at most 1 pt past
+      // the button's left edge, 5 pt short of the next icon.
+      .frame(minWidth: 12, maxWidth: Self.maxWidth, minHeight: 11)
+      .fixedSize()  // as wide as its text: over the icon it's offered only the icon's 17 pt, which cut "1234" off
       .background(RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color(nsColor: fill.nsColor)))
       .allowsHitTesting(false)
   }

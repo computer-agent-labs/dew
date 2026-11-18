@@ -102,6 +102,25 @@ extension CommandTrackSuites {
         }
       }
 
+      /// The badge hangs over the icon's bottom-right corner as Chrome's: its middle on the icon's bottom edge, its right
+      /// end 5 pt past the icon's, as wide as its text up to the button's 29 pt (its left end at most 1 pt past the button's
+      /// left edge: wider text shrinks), inside the button's bottom and right edges. The frames are the
+      /// views' whole bounds, so this checks layout, not what a parent clips. Window coordinates: the icon (17 pt, 6 pt
+      /// in) ends 6 pt above the button's bottom and 6 pt left of its right.
+      @MainActor func expectOnCorner(_ text: String) {
+        guard let badge = E2EViewFrames.frame(badgeID, in: w), let button = E2EViewFrames.frame(buttonID, in: w) else {
+          ctx.expect(false, "badge \"\(text)\" and its button on screen")
+          return
+        }
+        let frames = "badge \(badge), button \(button)"
+        ctx.expect(abs(badge.midY - (button.minY + 6)) <= 1, "badge \"\(text)\" centred on the icon's bottom edge", frames)
+        ctx.expect(abs(badge.maxX - (button.maxX - 1)) <= 0.5, "badge \"\(text)\" ends 5 pt past the icon's right edge", frames)
+        ctx.expect(badge.height >= 10.5 && badge.minY >= button.minY - 0.5, "badge \"\(text)\" inside the button's bottom edge", frames)
+        let textWidth = (text as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold)]).width
+        ctx.expect(badge.width >= min(28.5, max(12, textWidth + 4)), "badge \"\(text)\" as wide as its text, up to the cap", frames)
+        ctx.expect(badge.minX >= button.minX - 1, "badge \"\(text)\" ends at the button's left edge, not over the next icon", frames)
+      }
+
       // Default state the probe goes back to (another test's page would see a leftover badge). Not needed once it was
       // turned off and on (Chrome starts it from its manifest; that also leaves the open pages without its content script).
       var resetByChrome = false
@@ -132,6 +151,7 @@ extension CommandTrackSuites {
         }
         ctx.expect(near(shown().background, 0x15 / 255.0, 0x65 / 255.0, 0xc0 / 255.0), "the badge is the colour the extension set",
                    "\(String(describing: shown().background))")
+        expectOnCorner("12")
         await captureButton("extension-button-after")
       }
 
@@ -175,13 +195,27 @@ extension CommandTrackSuites {
         // The navigated document's content script, not the old one's (Chrome clears the values at commit, before it runs).
         _ = try await ctx.waitForJS(firstPage, "document.readyState === 'complete' && location.search.includes('navigated') && "
                                       + "window.__result && window.__result.csRan && window.__result.csResponse && true", timeout: 15)
+        // Four characters (the most Chrome shows) grow leftward from the same right end.
+        _ = try await setAction(firstPage, scope: "global", badge: "1234")
+        try await waitShown("badge \"1234\"", on: firstPage) { shown().badge == "1234" && shown().onScreen }
+        expectOnCorner("1234")
+        await captureButton("extension-button-four-characters")
+        // Wider than the button (Chrome allows four of any character): capped at its width, the text shrinks to fit.
+        _ = try await setAction(firstPage, scope: "global", badge: "WWWW")
+        try await waitShown("badge \"WWWW\"", on: firstPage) { shown().badge == "WWWW" && shown().onScreen }
+        expectOnCorner("WWWW")
+        await captureButton("extension-button-wide")
         _ = try await setAction(firstPage, scope: "global", badge: "")
         try await waitShown("no badge", on: firstPage) { shown().badge.isEmpty && !shown().onScreen }
       }
 
       try await ctx.step("turned off and on in Chrome (as a workspace switch does): it starts from its manifest, the badge goes") {
         _ = try await setAction(firstPage, scope: "tab", icon: "#e53935", badge: "7")
-        try await waitShown("badge \"7\" on the first page", on: firstPage) { shown().badge == "7" && isRed(centre(shown().icon)) }
+        try await waitShown("badge \"7\" on the first page", on: firstPage) {
+          shown().badge == "7" && shown().onScreen && isRed(centre(shown().icon))
+        }
+        expectOnCorner("7")
+        await captureButton("extension-button-one-character")
         // Chrome drops the extension's action state and reports nothing; Dew reads it again when the installed list changes.
         try await extensions.controller.setEnabled(probe.id, enabled: false)
         resetByChrome = true
