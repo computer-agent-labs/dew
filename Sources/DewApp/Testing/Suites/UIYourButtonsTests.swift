@@ -1246,6 +1246,44 @@ extension UISuites {
       let allowed = await DewCommands.$buttonsAllowedOnCard.withValue(true) { await dew("buttons", "add", "Lock", "page", mcp: true) }
       ctx.expect(allowed.status == 0 && app.preferences.buttonLayout.topBar.last == .command(lock), "with the card's yes, it's made", allowed.stderr)
     }
+
+    // A built-in keeps its guide anchor wherever it's moved (`ButtonLayout.BuiltIn.anchorID`): a guide pointing at Ask
+    // Dew Agent boxes it in the title pill, then in the sidebar's row. The player draws only while Dew is in front.
+    s.test("your buttons: a guide's box finds Ask Dew moved into the title pill and into the sidebar's row",
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.buttonLayout
+      defer {
+        GuidePlayer.shared.end()
+        app.preferences.buttonLayout = saved
+      }
+      let ids = try await ctx.workspace(d, "Guide buttons", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      try await ctx.clickRow(d, w, ids["a"])
+      try await ctx.env.ensureForeground(w)
+      let guide = Guide(id: "e2e-where-dew-agent", title: "Where Dew Agent is",
+                        steps: [.init(point: "topbar.dewAgent", note: "Dew Agent is here: click it to ask about the page or about Dew.", until: "next")])
+      @MainActor func boxed(_ place: ButtonLayout.Place, drawnAs tag: String) async throws {
+        var layout = ButtonLayout.standard
+        try ctx.require(layout.place(.builtIn(.dewAgent), in: place) == nil, "Ask Dew moved to the \(place.title.lowercased())")
+        app.preferences.buttonLayout = layout
+        try await ctx.waitUntil("Ask Dew drawn in the \(place.title.lowercased())", timeout: 3) { E2EViewFrames.frame(tag, in: w) != nil }
+        await ctx.sleep(0.3)
+        GuidePlayer.shared.play(guide, app: app, env: env)
+        try await ctx.waitUntil("the guide points at Ask Dew", timeout: 4) { GuidePlayer.shared.pointedAt?.id == "topbar.dewAgent" }
+        let screen = try ctx.unwrap(GuidePlayer.shared.pointedAt?.screen, "where it points")
+        let button = try ctx.unwrap(E2EViewFrames.frame(tag, in: w), "Ask Dew's button")
+        let anchor = try ctx.unwrap(UIAnchors.visibleFrame("topbar.dewAgent", in: w), "Ask Dew's anchor")
+        ctx.expect(anchor.equalTo(button), "the anchor is on the button in the \(place.title.lowercased())", "\(anchor) vs \(button)")
+        ctx.expect(w.convertToScreen(button).equalTo(screen), "the box is on it", "\(screen) vs \(w.convertToScreen(button))")
+        _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "guide-dew-agent-in-\(place.rawValue)")
+        GuidePlayer.shared.end()
+        try await ctx.waitUntil("the guide ended", timeout: 3) { !GuidePlayer.shared.isPlaying }
+      }
+      try await boxed(.titleBar, drawnAs: "topbar.button.dewAgent")
+      try await boxed(.sidebar, drawnAs: "topbar.dewAgent")
+    }
   }
 }
 

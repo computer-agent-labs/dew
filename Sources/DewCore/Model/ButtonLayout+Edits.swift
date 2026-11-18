@@ -226,3 +226,23 @@ extension ButtonLayout {
     }
   }
 }
+
+extension ButtonLayout.BuiltIn {
+  /// The guide anchor (`UIAnchors.catalogue`) its button carries wherever it sits: in its own place, moved to another
+  /// (the title pill, the sidebar's row, the top bar) or folded into a "…" (the "…" carries it then). Nil: guides don't
+  /// point at it.
+  @MainActor public var anchorID: String? { Self.anchored[self] }
+
+  /// Worked out once: a bar asks on every layout.
+  @MainActor private static let anchored: [ButtonLayout.BuiltIn: String] = Dictionary(uniqueKeysWithValues: allCases.compactMap { b in
+    let id = "topbar.\(b.rawValue)"
+    return UIAnchors.shellAnchors.contains { $0.matches(id) } ? (b, id) : nil
+  })
+}
+
+extension ButtonLayout {
+  /// The guide anchors of the built-ins among `items` (a "…"'s folded buttons).
+  @MainActor public static func anchorIDs(_ items: [Item]) -> [String] {
+    items.compactMap { if case .builtIn(let b) = $0 { return b.anchorID } else { return nil } }
+  }
+}

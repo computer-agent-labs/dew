@@ -128,6 +128,8 @@ struct TopBarItemButton: View {
       .accessibilityLabel(b.title)
       .accessibilityIdentifier("topbar.\(b.rawValue)")
       .e2eFrame("topbar.\(b.rawValue)")
+      // Moved out of its own place (or, for Lazy Search, into the top bar): its guide anchor comes with it.
+      .uiAnchors(b.anchorID.map { [$0] } ?? [])
     case .command(let id):
       let env = app.commandSystem?.env
       let row = env?.row(id)

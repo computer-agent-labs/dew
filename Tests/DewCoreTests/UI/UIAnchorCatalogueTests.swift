@@ -160,6 +160,24 @@ final class UIAnchorCatalogueTests: XCTestCase {
     }
   }
 
+  /// "Your buttons": a built-in moved out of its own place, or folded into a "…", keeps its guide anchor there (the
+  /// button, or the "…" holding it), so a guide that points at Ask Dew finds it in the title pill too.
+  func testABuiltInsGuideAnchorFollowsItsButton() {
+    XCTAssertEqual(ButtonLayout.BuiltIn.dewAgent.anchorID, "topbar.dewAgent")
+    XCTAssertEqual(ButtonLayout.BuiltIn.splitScreen.anchorID, "topbar.splitScreen")
+    XCTAssertEqual(ButtonLayout.BuiltIn.lazySearch.anchorID, "topbar.lazySearch")
+    XCTAssertNil(ButtonLayout.BuiltIn.downloads.anchorID, "guides don't point at it")
+    for b in ButtonLayout.BuiltIn.allCases {
+      if let id = b.anchorID { XCTAssertNotNil(UIAnchors.describe(id), "\(b.rawValue): \(id) is described") }
+    }
+    XCTAssertEqual(ButtonLayout.anchorIDs([.builtIn(.downloads), .builtIn(.dewAgent), .command(.lockMainPage), .space(0), .builtIn(.splitScreen)]),
+                   ["topbar.dewAgent", "topbar.splitScreen"], "a \"…\" carries its folded built-ins' anchors")
+    // Where a built-in is drawn away from its own place: the top bar's and the sidebar row's `TopBarItemButton`, the
+    // pill's; and the three places' "…".
+    XCTAssertEqual(Self.sourceText.components(separatedBy: ".uiAnchors(b.anchorID.map").count - 1, 2)
+    XCTAssertEqual(Self.sourceText.components(separatedBy: ".uiAnchors(ButtonLayout.anchorIDs(").count - 1, 3)
+  }
+
   func testDescribe() {
     XCTAssertNotNil(UIAnchors.describe("topbar.splitScreen"))
     XCTAssertNotNil(UIAnchors.describe("tabRow.lock.6F9619FF-8B86-D011-B42D-00C04FC964FF"))

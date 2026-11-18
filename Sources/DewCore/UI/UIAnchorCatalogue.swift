@@ -30,9 +30,9 @@ extension UIAnchors {
   /// Dew's own controls, by where they are.
   public static let shellAnchors: [Entry] = [
     // Top bar
-    Entry("topbar.lazySearch", "Lazy Search, in the top bar: search your pages, history and the web, and run any of Dew's commands."),
-    Entry("topbar.dewAgent", "Dew Agent, in the top bar: ask Dew's assistant, about the page or about Dew."),
-    Entry("topbar.splitScreen", "Side page, in the top bar: opens a second page beside this one."),
+    Entry("topbar.lazySearch", "Lazy Search, in the top bar or where the person moved it: search your pages, history and the web, and run any of Dew's commands."),
+    Entry("topbar.dewAgent", "Dew Agent, in the top bar or where the person moved it: ask Dew's assistant, about the page or about Dew."),
+    Entry("topbar.splitScreen", "Side page, in the top bar or where the person moved it: opens a second page beside this one."),
     Entry("topbar.sidebarToggle", "Shows or hides the sidebar."),
     Entry("topbar.translator", "Translate, in the top bar while the page is in another language."),
     Entry("commandBar.panel", "Lazy Search's panel while it's open: its field and the results under it."),
