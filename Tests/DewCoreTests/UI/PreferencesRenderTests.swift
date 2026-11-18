@@ -265,7 +265,7 @@ final class PreferencesRenderTests: XCTestCase {
   /// `IconClipAuditTests`): `DEW_PREFS_RENDER_DIR`, `DEW_PREFS_RENDER` (or `/tmp/dew-prefs-render`), or `DEW_PREFS_ATTACH`.
   private func skipUnlessRendering() throws {
     try XCTSkipIf(Self.renderDirectory == nil && ProcessInfo.processInfo.environment["DEW_PREFS_ATTACH"] == nil,
-                  "a render sheet for design rounds: set DEW_PREFS_RENDER_DIR (TEST_RUNNER_DEW_PREFS_RENDER_DIR) to run it")
+                  "a render sheet for design rounds: set DEW_PREFS_RENDER_DIR (TEST_RUNNER_DEW_PREFS_RENDER_DIR) or DEW_PREFS_ATTACH to run it")
   }
 
   /// Where renders go: `DEW_PREFS_RENDER_DIR`, else (when `DEW_PREFS_RENDER` or the marker file
