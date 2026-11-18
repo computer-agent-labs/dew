@@ -22,6 +22,7 @@
 #include "include/cef_parser.h"
 #include "include/cef_task.h"
 #include "include/cef_version.h"
+#include "include/cef_version_info.h"
 #include "include/wrapper/cef_helpers.h"
 #include "include/wrapper/cef_library_loader.h"
 
@@ -254,6 +255,17 @@ NSDictionary* LaunchEngineStats() {
 namespace {
 
 CefScopedLibraryLoader* g_library_loader = nullptr;
+bool g_library_loaded = false;
+
+// Loads the CEF framework once (main thread): before the engine starts when its version is asked first
+// (`chromiumMajorVersion`), otherwise in `startWithSettings:`. Loading isn't starting: no Chromium code runs.
+bool LoadLibraryOnce() {
+  if (!g_library_loader) {
+    g_library_loader = new CefScopedLibraryLoader();
+    g_library_loaded = g_library_loader->LoadInMain();
+  }
+  return g_library_loaded;
+}
 
 // Uninstalling any extension makes Chromium's AppShortcutManager delete the extension's (nonexistent)
 // app shims, which creates ~/Applications/Chromium Apps.localized and sets its folder icon through IconServices (a
@@ -972,6 +984,21 @@ void DewActivateApp(void) {
   return dew::kEngineLogFullAddresses;
 }
 
+// Asked of the framework this process loads (`cef_version_info`), not the headers Dew was compiled against.
++ (NSInteger)chromiumMajorVersion {
+  NSAssert(NSThread.isMainThread, @"the CEF framework loads on the main thread");
+  return dew::LoadLibraryOnce() ? cef_version_info(4) : 0;
+}
+
++ (NSString*)chromiumVersion {
+  NSAssert(NSThread.isMainThread, @"the CEF framework loads on the main thread");
+  if (!dew::LoadLibraryOnce()) {
+    return @"";
+  }
+  return [NSString stringWithFormat:@"%d.%d.%d.%d", cef_version_info(4), cef_version_info(5), cef_version_info(6),
+                                    cef_version_info(7)];
+}
+
 + (DewEngineCore*)startWithSettings:(DewEngineSettings*)settings exitCode:(int*)exitCode {
   NSAssert(NSThread.isMainThread, @"DewEngineCore must start on the main thread");
   if (g_engine) {
@@ -1003,8 +1030,7 @@ void DewActivateApp(void) {
   g_engine = engine;
 
   dew::LaunchMark("engine.frameworkLoadStart");
-  dew::g_library_loader = new CefScopedLibraryLoader();
-  const bool frameworkLoaded = dew::g_library_loader->LoadInMain();
+  const bool frameworkLoaded = dew::LoadLibraryOnce();
   dew::LaunchMark("engine.frameworkLoaded");
   if (!frameworkLoaded) {
     dew::Log("failed to load the CEF framework");

@@ -8,7 +8,7 @@ enum EngineWiring {
   /// Launch flags consumed by the engine harness / self-tests; never forwarded to Chromium.
   static let harnessOnlySwitches: Set<String> = ["e2e-background", "e2e-space", "engine-selftest", "fixtures-dir", "engine-perf", "harness-url", "no-sandbox-helpers", "real-media",
                                                   "engine-quit-test", "engine-webstore-test", "system-notifications",
-                                                  PowerSourceOverride.launchSwitch]
+                                                  PowerSourceOverride.launchSwitch, NewerEngineGuard.forceSwitch]
 
   private static var liveEngine: (any BrowserEngine)?
   /// Pages' tools for agents (WebMCP) were turned on at this launch (`dew tools`).
@@ -90,7 +90,11 @@ enum EngineWiring {
     DewEngineBootstrap.setAppActivationPolicy(mayActivate: { !AppActivation.suppressed },
                                               activate: { AppActivation.activate(ignoringOtherApps: true) })
     LaunchMarks.mark("engine.optionsMade")
-    if let engine = DewEngineBootstrap.start(options: engineOptions) {
+    let started = DewEngineBootstrap.start(options: engineOptions)
+    // Once Chromium has opened the data (also when the start then failed its self-check): this build's engine. (The
+    // check, `NewerEngineGuard.checkBeforeStart`, ran in main before anything touched the folder.)
+    NewerEngineGuard.recordStart(options)
+    if let engine = started {
       LaunchMarks.mark("engine.bootstrapped")
       refreshRate.watchPowerSource()
       // Safety net: Chromium must be shut down (CefShutdown) before the process exits, whoever owns quit. The app
