@@ -3,6 +3,31 @@
 Dew's Swift packages are in `project.yml` (`packages:`). Most track their upstream with `from:` or an exact version
 and need nothing beyond the usual updates. One needs a periodic check.
 
+## Licences
+
+Every licence notice that ships with Dew is on its Acknowledgements page (`dew://acknowledgements`),
+made at every build by `scripts/generate-acknowledgements.py`. Most of it needs nothing:
+- **Chromium and CEF:** read from the CEF the build links (`CREDITS.html`, `LICENSE.txt`). A CEF update brings its own.
+- **Swift packages:** read from SwiftPM's resolved packages and the licence file in each checkout. A new package
+  needs nothing, but the build fails if it has no licence file.
+
+Two need a hand when they change:
+- **Convex Swift's Rust crates.** Its prebuilt library (`libconvexmobile-rs.xcframework`) is built from
+  `get-convex/convex-mobile`'s `rust/` crate, and ships no notices for the crates in it. Their list is
+  `Licenses/convex-mobile-rs.json`, for one Convex Swift version: the build fails when `project.yml`'s
+  ConvexMobile pin moves without it. To make it again, find the convex-mobile commit the library was built from (the
+  latest convex-swift commit touching `libconvexmobile-rs.xcframework` names it; for 0.8.2 it's 0.8.1's "Update native
+  libconvexmobile with bug fix", convex-mobile `59081a707f3b`), then run
+  `scripts/generate-convex-rust-licenses.py --convex-swift <version> --commit <sha>`. It needs git, cargo and the
+  network, and builds or runs nothing it downloads.
+- **Code or data from elsewhere** that isn't a package (a port like `HSLuv.swift`, code generated from Chromium's
+  autofill patterns, a bundled list like the Public Suffix List): add it to `Licenses/manual.json` with its licence
+  text and the files it covers.
+- **The sidebar's emoji table** (`Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv`, the workspace icon
+  picker): its emoji, order and groups are Unicode's `emoji-test.txt` for Emoji 15.1, and its names and search
+  keywords the Unicode CLDR's English annotations (`annotations/en.xml` and `annotationsDerived/en.xml`) for CLDR 49,
+  all credited on the page under the Unicode License v3.
+
 ## GRDB: Zetetic's SQLCipher fork
 
 Dew takes GRDB from `github.com/sqlcipher/GRDB.swift`, not from `groue/GRDB.swift`. It's Zetetic's managed fork, which
@@ -22,7 +47,7 @@ usually within days. The product and module are still `GRDB`.
   framework as used when a framework the app links links it) both know it.
 - **`cipher_memory_security` is off,** SQLCipher's default since 4.5 (it costs a lot of speed). Keys and pages aren't
   wiped from memory after use; what's in the file is what's protected.
-- **Licence:** SQLCipher's BSD notice is in the About panel's credits (`Sources/DewApp/Resources/Credits.rtf`).
+- **Licence:** SQLCipher's BSD notice is on the Acknowledgements page, from its checkout ("Licences" below).
 
 ### Check that the fork keeps up
 

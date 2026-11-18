@@ -124,8 +124,27 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// A New Page with nothing on it: a Look it up report an earlier build
   /// saved, and its sources (children), make it a page to keep.
   public var isFreshNewPage: Bool { isNewPage && liveState.pageReport == nil && liveState.keptReportJSON == nil && !children.contains { !$0.liveState.pendingDeletion } }
-  public var isPrimary: Bool { workspace?.primaryTab === self }
-  public var isSecondary: Bool { workspace?.secondaryTab === self }
+  /// The page is its workspace's main-pane page. Read through `primaryOf` first: a view that asks of a page that isn't
+  /// (every sidebar row but one) then depends on that page's own count, not on the workspace's `primaryTab`, so showing
+  /// another page (⌘T's bar closing, a switch) redraws only the two rows whose answer changes, not every row the list
+  /// holds. The same answer as reading `primaryTab` alone: a page whose count is 0 is no workspace's `primaryTab`.
+  /// `DEW_COMMAND_CLOSE_OLD=1`: `primaryTab` is read every time, as before.
+  public var isPrimary: Bool {
+    if Self.readsPaneSlotsEachTime { return workspace?.primaryTab === self }
+    return primaryOf > 0 && workspace?.primaryTab === self
+  }
+  /// As `isPrimary`, for the side pane (`secondaryOf`, `Workspace.secondaryTab`).
+  public var isSecondary: Bool {
+    if Self.readsPaneSlotsEachTime { return workspace?.secondaryTab === self }
+    return secondaryOf > 0 && workspace?.secondaryTab === self
+  }
+  /// How many workspaces hold this page as their `primaryTab` / `secondaryTab` (kept by those properties' `didSet`; 0 or
+  /// 1, a page being moved between workspaces may briefly count in two). Not saved.
+  public internal(set) var primaryOf = 0
+  public internal(set) var secondaryOf = 0
+  /// `DEW_COMMAND_CLOSE_OLD=1` (read at launch; E2E flips it to compare both in one app): `isPrimary` / `isSecondary`
+  /// read the workspace's pane pages every time.
+  public static var readsPaneSlotsEachTime = ProcessInfo.processInfo.environment["DEW_COMMAND_CLOSE_OLD"] == "1"
   /// Not while an applet is shown in its (current) workspace's main pane: the main page is then only pseudo-active.
   public var isActiveInTabList: Bool {
     let library = workspace?.library

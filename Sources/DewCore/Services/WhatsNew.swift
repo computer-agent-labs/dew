@@ -66,6 +66,68 @@ public struct WhatsNewHistory: Codable, Equatable, Sendable {
   }
 }
 
+/// What the update card shows (`WhatsNewModalView`): the update it is about, the releases before it, the version the
+/// person came from, and the builds whose fixed reports it lists.
+public struct WhatsNewCard: Equatable, Sendable {
+  /// The title's version: always the running app's ("Dew 0.0.96 is here!").
+  public var version: String
+  /// The running build.
+  public var build: Int
+  /// The releases with notes on the card, newest first: every one after the update's `since` (uncapped), or the
+  /// newest one from the menu. Empty on a fixes-only card.
+  public var releases: [WhatsNewHistory.Release]
+  /// Older releases with notes, newest first, at most `earlierLimit` (Earlier updates).
+  public var earlier: [WhatsNewHistory.Release]
+  /// The version the person updated from, when the history has that exact build; nil from the menu.
+  public var fromVersion: String?
+  /// Fixed reports listed are those fixed after `fixesAfter`, up to and including `fixesThrough`.
+  public var fixesAfter: Int
+  public var fixesThrough: Int
+  /// Shown by itself after an update (not from the menu).
+  public var afterUpdate: Bool
+
+  public init(version: String, build: Int, releases: [WhatsNewHistory.Release], earlier: [WhatsNewHistory.Release] = [],
+              fromVersion: String? = nil, fixesAfter: Int, fixesThrough: Int, afterUpdate: Bool) {
+    self.version = version; self.build = build; self.releases = releases; self.earlier = earlier
+    self.fromVersion = fromVersion; self.fixesAfter = fixesAfter; self.fixesThrough = fixesThrough; self.afterUpdate = afterUpdate
+  }
+
+  /// A release on the card gets its own version heading when the card holds more than one, or when it isn't the
+  /// title's version (a skipped release, with no notes for the running build).
+  public var releasesNeedHeadings: Bool { releases.count > 1 || releases.contains { $0.version != version } }
+
+  /// The label before the release notes when fixed reports come first: "Also since your last update" after an update
+  /// whose card holds a release other than the running one, else "Also in this update".
+  public var alsoLabel: String {
+    afterUpdate && releases.contains { $0.build != build } ? "Also since your last update" : "Also in this update"
+  }
+
+  /// Earlier updates' subtitle: before the oldest release on the card, or the running version on a fixes-only card.
+  public var earlierBoundary: String { releases.last?.version ?? version }
+}
+
+extension WhatsNewHistory {
+  /// The card after an update from `since` to `currentBuild`: every release with notes in between (uncapped), the
+  /// older ones under Earlier updates (at most `earlierLimit`), the exact version of `since` from the whole history,
+  /// and the reports fixed in (since, currentBuild].
+  public func card(afterUpdateFrom since: Int, currentBuild: Int, currentVersion: String, earlierLimit: Int = 10) -> WhatsNewCard {
+    WhatsNewCard(version: currentVersion, build: currentBuild, releases: releases(after: since, upTo: currentBuild),
+                 earlier: Array(releases(upTo: since).prefix(earlierLimit)),
+                 fromVersion: releases.first { $0.build == since }?.version,
+                 fixesAfter: since, fixesThrough: currentBuild, afterUpdate: true)
+  }
+
+  /// The card from What's New… in the menu: the newest release with notes, the ones before it under Earlier updates,
+  /// and the reports fixed in that release (after the release before it). Nil with no notes at all.
+  public func menuCard(currentBuild: Int, currentVersion: String, earlierLimit: Int = 10) -> WhatsNewCard? {
+    let noted = releases(upTo: currentBuild)
+    guard let selected = noted.first else { return nil }
+    let earlier = Array(noted.dropFirst().prefix(earlierLimit))
+    return WhatsNewCard(version: currentVersion, build: currentBuild, releases: [selected], earlier: earlier,
+                        fixesAfter: earlier.first?.build ?? selected.build - 1, fixesThrough: selected.build, afterUpdate: false)
+  }
+}
+
 /// When the What's new modal shows: once per newly installed build, per profile (the profile's defaults keep the last
 /// build it was shown). A profile with no record yet (a fresh install, the first launch after the bootstrap DMG, a new
 /// profile) records the current build without showing anything.

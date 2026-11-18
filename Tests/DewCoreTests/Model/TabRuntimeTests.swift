@@ -922,6 +922,44 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(handle.reloadCount, 1, "once")
   }
 
+  /// A workspace switch's turn: the show-only call shows the new page and leaves every other page as
+  /// it is, the one left behind still shown; the full call after the commit hides it.
+  func testAShowOnlyVisibleTabsCallLeavesTheOtherPagesAloneAndTheFullCallHidesThem() {
+    let old = openTab("https://a.com"), new = openTab("https://b.com"), other = openTab("https://c.com")
+    runtime.setVisibleTabs([old])
+    XCTAssertTrue(mock(old).isVisible)
+    XCTAssertFalse(mock(new).isVisible)
+    let oldCalls = mock(old).setVisibleCalls, otherCalls = mock(other).setVisibleCalls
+    runtime.setVisibleTabs([new], hidingOthers: false)
+    XCTAssertTrue(mock(new).isVisible, "the new page is shown in the turn")
+    XCTAssertTrue(mock(old).isVisible, "the page left behind is still shown")
+    XCTAssertFalse(mock(other).isVisible, "a hidden page stays hidden")
+    XCTAssertEqual(mock(old).setVisibleCalls, oldCalls, "the page left behind isn't touched")
+    XCTAssertEqual(mock(other).setVisibleCalls, otherCalls, "nor is a hidden page set hidden again")
+    XCTAssertEqual(runtime.visibleTabIDs, [old.id, new.id], "both count as on screen until the full call")
+    let newCalls = mock(new).setVisibleCalls
+    runtime.setVisibleTabs([new], hidingOthers: false)
+    XCTAssertEqual(mock(new).setVisibleCalls, newCalls, "a page already shown isn't shown again")
+    runtime.setVisibleTabs([new])
+    XCTAssertFalse(mock(old).isVisible, "the full call hides the page left behind")
+    XCTAssertTrue(mock(new).isVisible)
+    XCTAssertFalse(mock(other).isVisible)
+    XCTAssertEqual(runtime.visibleTabIDs, [new.id])
+    XCTAssertGreaterThan(mock(other).setVisibleCalls, otherCalls, "the full call sets every hidden page hidden, as before")
+  }
+
+  func testAShowOnlyCallReloadsAPageThatCrashedWhileHiddenAsItsShown() {
+    let shown = openTab("https://a.com"), hidden = openTab("https://b.com")
+    mock(hidden).load(URL(string: "https://b.com/two")!)
+    runtime.setVisibleTabs([shown])
+    mock(hidden).simulateCrash()
+    XCTAssertEqual(mock(hidden).reloadCount, 0)
+    runtime.setVisibleTabs([hidden], hidingOthers: false)
+    XCTAssertEqual(mock(hidden).reloadCount, 1, "reloaded as it's shown, as the full call does")
+    XCTAssertTrue(mock(hidden).isVisible)
+    XCTAssertTrue(mock(shown).isVisible, "the page left behind waits for the full call")
+  }
+
   /// A clock the crash window is measured on, moved by hand.
   private final class TestClock {
     var now = ContinuousClock.now
@@ -2493,5 +2531,30 @@ final class TabRuntimeTests: XCTestCase {
     engine.simulateUnparentedBrowser(url: URL(string: "https://ext.example")!, profile: .incognito(id: page.id.uuidString))
     XCTAssertTrue(priv.tabs.contains { $0.url?.host() == "ext.example" })
     XCTAssertFalse(ws.tabs.contains { $0.url?.host() == "ext.example" })
+  }
+
+  // The quit (AppDelegate sets `quitting` unless DEW_QUIT_FOCUS_OLD=1): a page Chromium brings forward as it closes it
+  // (Picture in Picture's "back to tab", window.focus) doesn't switch the current workspace the session saves last.
+  func testWhileQuittingAPageAskingToComeForwardDoesNotSwitchTheWorkspace() throws {
+    let shown = openTab("https://shown.test/")
+    let other = Workspace(title: "A")
+    library.addToWorkspaces(other)
+    let page = actions.createTab(in: other, url: URL(string: "https://pip.test")!)!
+    runtime.ensureBrowser(for: page)
+    let handle = try XCTUnwrap(runtime.browser(for: page) as? MockBrowserHandle)
+    XCTAssertTrue(library.currentWorkspace === ws)
+
+    runtime.quitting = true
+    for reason in [ActivationReason.pictureInPictureReturn, .pageFocus] {
+      handle.delegate?.browser(handle, requestsActivation: reason)
+      XCTAssertTrue(library.currentWorkspace === ws, "\(reason) during the quit keeps the workspace")
+      XCTAssertTrue(ws.primaryTab === shown)
+    }
+
+    // Not quitting (as with DEW_QUIT_FOCUS_OLD=1): the same request goes to that page and its workspace.
+    runtime.quitting = false
+    handle.delegate?.browser(handle, requestsActivation: .pictureInPictureReturn)
+    XCTAssertTrue(library.currentWorkspace === other)
+    XCTAssertTrue(other.primaryTab === page)
   }
 }

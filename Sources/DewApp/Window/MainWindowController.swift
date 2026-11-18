@@ -37,6 +37,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   init(app: AppState, frame: NSRect? = nil) {
     self.app = app
     MainWindow.installDragRegionHold()
+    LaunchMarks.mark("controller.windowStart")
     let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                             backing: .buffered, defer: false)
@@ -46,6 +47,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.isOpaque = false
     window.backgroundColor = .clear
     window.contentMinSize = NSSize(width: Metrics.windowMinSize.width, height: Metrics.windowMinSize.height)
+    LaunchMarks.mark("controller.windowMade")
     app.layout.windowCornerRadius = WindowCorners.radius(of: window)
     app.engine.setPictureInPictureCorners(radius: ShellGeometry.pageCornerRadius(windowCornerRadius: app.layout.windowCornerRadius),
                                           continuous: WindowCorners.layerCurve == .continuous)
@@ -66,20 +68,50 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       app.engine.setPageWindowMovesHeld(moving, in: window)
     }
 
+    LaunchMarks.mark("root.viewStart")
     let root = RootView()
       .environment(app)
       .environment(app.palette)
       .environment(app.library)
       .sidebarAnimationPolicy(app)
+    LaunchMarks.mark("root.rootValueMade")
     let hosting = RootHostingView(rootView: root)
+    LaunchMarks.mark("root.hostingMade")
     hosting.sizingOptions = []
-    window.contentView = hosting
+    // The window takes its frame first and its content after, so the root's first layout is at the frame it opens at
+    // (launch split 2026-11-15: set first, the content was laid out at 1440×900 and again at the saved frame).
+    let contentFirst = MainWindowController.launchFrameOld
+    if contentFirst {
+      window.contentView = hosting
+      LaunchMarks.mark("root.viewMade")
+    }
     super.init(window: window)
+    LaunchMarks.mark("controller.superInit")
     window.delegate = self
     app.window = window
-    restoreFrame(frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString))
+    LaunchMarks.mark("controller.windowSet")
+    let saved = frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString)
+    restoreFrame(saved)
+    launchFrame = (saved, window.frame)
+    LaunchMarks.mark("controller.frameRestored")
+    if !contentFirst {
+      window.contentView = hosting
+      LaunchMarks.mark("root.viewMade")
+    }
     followSignInGate()
+    LaunchMarks.mark("controller.gateFollowed")
   }
+
+  /// The content view first, then the saved frame, as before (`DEW_LAUNCH_FRAME_OLD=1`, read once; measuring arms and
+  /// the E2E A/B).
+  static let launchFrameOld: Bool = {
+    let env = ProcessInfo.processInfo.environment["DEW_LAUNCH_FRAME_OLD"]?.lowercased()
+    return env == "1" || env == "true" || env == "yes"
+  }()
+
+  /// The frame `init` was given or read from `frameKey` (nil: none, the main screen's), and the one the window took
+  /// (fitted to a screen) (E2E).
+  private(set) var launchFrame: (saved: NSRect?, frame: NSRect) = (nil, .zero)
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -108,7 +140,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The sign-in card never is: it enters full screen once signed in.
   func showAndRestoreFullScreen(_ fullScreen: Bool? = nil) {
     guard let window else { return }
+    LaunchMarks.mark("window.show")
+    LaunchMarks.beforeFirstShow(window)
     window.makeKeyAndOrderFront(nil)
+    LaunchMarks.mark("window.shown")
     restoreFullScreen(fullScreen)
   }
 
@@ -579,6 +614,22 @@ final class MainWindow: NSWindow {
     super.close()
   }
 
+  /// In a switch's turn, the window's layout and display passes are its parts `window.layout` and `window.display`
+  /// (`SwitchCost`): with SwiftUI's own update, what the turn's observers spend.
+  override func layoutIfNeeded() {
+    guard SwitchCost.isTurnOpen else { return super.layoutIfNeeded() }
+    let timing = SwitchCost.start("window.layout")
+    super.layoutIfNeeded()
+    timing.finish()
+  }
+
+  override func displayIfNeeded() {
+    guard SwitchCost.isTurnOpen else { return super.displayIfNeeded() }
+    let timing = SwitchCost.start("window.display")
+    super.displayIfNeeded()
+    timing.finish()
+  }
+
   override func invalidateCursorRects(for view: NSView) {
     if ShellPerfCounters.enabled { ShellPerfCounters.cursorRectInvalidations += 1 }
     super.invalidateCursorRects(for: view)
@@ -622,6 +673,44 @@ final class MainWindow: NSWindow {
     return super.responds(to: aSelector)
   }
   override var canBecomeKey: Bool { true }
+
+  /// The root's layout passes up to the window's first frame, with the size each ran at and its time (E2E: one pass, at
+  /// the frame it opens at; `MainWindowController.init`). The frame comes first and the content after, so nothing lays
+  /// the root out before the window is ordered in: its first pass is in the display of the turn it is ordered in. Passes
+  /// are counted until that turn's Core Animation commit (2,000,000) is done. Ordered in inside a pass's waiting callouts
+  /// (no caller does: the first window shows in `didFinishLaunching`, others from events or tasks), the next pass's commit
+  /// would end the count, taking in that frame too.
+  private(set) var rootLayoutsToFirstFrame: [(size: CGSize, ms: Double)] = []
+  /// The turn the window was first ordered in has committed its frame (E2E waits for it).
+  private(set) var firstFrameCommitted = false
+  private var firstFrameObserver: CFRunLoopObserver?
+
+  func noteRootLayoutToFirstFrame(size: CGSize, ms: Double) {
+    guard !firstFrameCommitted else { return }
+    rootLayoutsToFirstFrame.append((size, ms))
+    if isVisible { armFirstFrameEnd() }
+  }
+
+  override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+    super.order(place, relativeTo: otherWin)
+    if place != .out, isVisible { armFirstFrameEnd() }
+  }
+
+  private func armFirstFrameEnd() {
+    guard !firstFrameCommitted, firstFrameObserver == nil else { return }
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_000_100) {
+      [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.firstFrameCommitted = true
+        self.firstFrameObserver = nil
+      }
+    }
+    guard let observer else { return }
+    firstFrameObserver = observer
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+  }
+
   /// Held back while a mini-window from ⌥⌘N's bar comes forward (`MiniWindowRegistry.requestActivation(on:)`).
   var heldForMiniWindow = false
   override var canBecomeMain: Bool { !heldForMiniWindow }
@@ -646,13 +735,22 @@ extension NSWindow {
 final class RootHostingView<Content: View>: NSHostingView<Content> {
 
   override func layout() {
+    let launchFirst = LaunchMarks.isOn && !LaunchMarks.rootDone
+    if launchFirst { LaunchMarks.mark("root.firstLayoutStart") }
     let t0 = CACurrentMediaTime()
     super.layout()
+    let ms = (CACurrentMediaTime() - t0) * 1000
     SidebarCellCounters.rootLayouts += 1
-    SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
-    SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)
+    SidebarCellCounters.rootLayoutMs += ms
+    SwitchCost.add("layout.root", ms: ms)
+    #if DEW_MAX_GLASS
+    MaxGlassCloseTrace.layout(ms: ms)
+    #endif
+    if launchFirst { LaunchMarks.rootLaidOut() }
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
-    (window as? MainWindow)?.noteShellLayout()
+    let main = window as? MainWindow
+    main?.noteRootLayoutToFirstFrame(size: bounds.size, ms: ms)
+    main?.noteShellLayout()
   }
 
   /// While the shell moves, the answer SwiftUI last gave: AppKit asks on every frame (rebuilding the window's drag regions,

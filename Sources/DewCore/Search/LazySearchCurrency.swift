@@ -193,8 +193,10 @@ extension LazySearchLocalAnswer {
     long.setLocalizedDateFormatFromTemplate("dMMMMy")
     let typed = "\(amountShown) \(from)"
     let question = age > Self.staleAfterDays ? "\(typed) · rates from \(short.string(from: day))" : typed
-    // "Rates from the European Central Bank, November 12, 2026, and the Central Bank of the UAE's peg of 3.6725 AED to
-    // the US dollar": each source as it names itself (the table's own with "the"), a peg without a day.
+    // "Converted with rates from the European Central Bank, November 12, 2026, and the Central Bank of the UAE's peg of
+    // 3.6725 AED to the US dollar": each source as it names itself (the table's own with "the"), a peg without a day.
+    // "Converted with": a conversion is a figure worked out from the source's, and the ECB's terms (the BCEAO's and
+    // the CBB's too) ask for a modified figure to say so.
     let named = cited.map { key, source -> String in
       let name = key == rates.source ? "the \(source.name)" : source.name
       if CurrencyRates.isPeg(key) { return name }
@@ -203,7 +205,7 @@ extension LazySearchLocalAnswer {
     // Then each cited source's notice, as its licence asks (HMRC's OGL v3.0 statement), its own full stop dropped: the
     // spoken text ends the note with one.
     let notices = cited.compactMap { $0.source.notice }.map { $0.hasSuffix(".") ? String($0.dropLast()) : $0 }
-    let note = (["Rates from " + named.joined(separator: ", and ")] + notices).joined(separator: ". ")
+    let note = (["Converted with rates from " + named.joined(separator: ", and ")] + notices).joined(separator: ". ")
     // The ⓘ's credit: the same words, and the licence's link where it asks for one ("where possible", OGL v3.0's terms:
     // HMRC's). The ECB's, Kazakhstan's and the pegs' ask for their names only. The server's words stay plain words; the
     // link is the app's own, on the licence's name, to a web address.
@@ -218,7 +220,7 @@ extension LazySearchLocalAnswer {
     }
     var answer = LazySearchLocalAnswer(kind: .currency, value: shown, question: question, copyText: copy,
                                        spoken: "\(shown), \(question). \(note).", note: note)
-    let credit = (["Rates from " + named.joined(separator: ", and ")] + linked).joined(separator: ". ")
+    let credit = (["Converted with rates from " + named.joined(separator: ", and ")] + linked).joined(separator: ". ")
     if credit != note { answer.creditWords = credit }
     answer.creditLinks = links
     return answer

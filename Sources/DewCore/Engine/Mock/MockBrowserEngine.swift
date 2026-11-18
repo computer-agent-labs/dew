@@ -414,7 +414,10 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   // MARK: Presentation
 
+  /// `setVisible` calls, shown or hidden (tests: a show-only `TabRuntime.setVisibleTabs` leaves the other pages alone).
+  public private(set) var setVisibleCalls = 0
   public func setVisible(_ visible: Bool) {
+    setVisibleCalls += 1
     isVisible = visible
     view.isHidden = !visible
     // Like content's NavigationController::SetActive: a discarded page reloads its current entry once shown.
