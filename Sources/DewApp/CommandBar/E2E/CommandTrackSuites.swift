@@ -245,7 +245,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let backID = await d.e2eCreateTab(url: backURL, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: false)
         let back = try ctx.unwrap(UUID(uuidString: backID), "background tab id")
         ctx.onCleanup { await d.e2eCloseTab(id: backID) }
-        await ctx.sleep(3)
+        // The sign-in is drawn (1.5 s after load) before the page is shown.
+        _ = await ctx.poll(timeout: 10) { d.e2eBrowser(tabID: backID) != nil }
+        let backBrowser = try ctx.unwrap(d.e2eBrowser(tabID: backID), "the background page has its browser")
+        try await ctx.waitForJS(backBrowser, "!!document.getElementById('p')", timeout: 10)
+        ctx.expect(d.e2eActiveTabID() != backID, "the sign-in was drawn while the page wasn't shown")
         await d.e2eSelectTab(id: backID)
         try await ctx.waitUntil("the background page's sign-in lights the key button once shown", timeout: 5) {
           passwords.controller.tabsWithLoginFields.contains(back)

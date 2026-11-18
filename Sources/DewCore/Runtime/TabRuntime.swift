@@ -85,6 +85,9 @@ public final class TabRuntime {
   public let preferences: Preferences
   public let history: HistoryStore?
   public weak var host: (any TabRuntimeHost)?
+  /// Set once the app's quit starts: a page Chromium brings forward as it closes it (Picture in Picture's "back to
+  /// tab", `window.focus`) no longer goes to that page, so the current workspace stays the one at the quit.
+  public var quitting = false
   /// Called before every main-frame navigation with the navigating page's tab (nil for browsers without one); returning
   /// true cancels it (the app handled the URL, e.g. a Dew sign-in link).
   public var navigationInterceptor: (@MainActor (URL, UUID?) -> Bool)?
@@ -364,9 +367,14 @@ public final class TabRuntime {
   }
 
   /// Drops the tab's browser (done, suspension, archive). The tab keeps its URL (URL-only restore).
-  public func unload(_ tab: BrowserTab) {
+  /// `afterCommit` (a page closed: D, ⌘W, a row's ✓) with `closesBrowsersAfterCommit` on: the page is forgotten at once
+  /// as always, and its browser is hidden and muted at once, but closed only after the window's commit
+  /// (`closeAfterCommit`): that close's teardown in the engine (Chromium's message pump) then comes after the frame that
+  /// shows the next page, not before it.
+  public func unload(_ tab: BrowserTab, afterCommit: Bool = false) {
     comebacks.unloaded(tab)
     guard let handle = browsers.removeValue(forKey: tab.id) else { return }
+    let wasVisible = visibleTabIDs.contains(tab.id), wasInPictureInPicture = tab.liveState.isInPictureInPicture
     editableTabs.remove(tab.id)
     typedTabs.remove(tab.id)
     hiddenSince[tab.id] = nil
@@ -385,7 +393,11 @@ public final class TabRuntime {
     pendingTabs[tab.id] = nil
     visibleTabIDs.remove(tab.id)
     handle.view.removeFromSuperview()
-    handle.close(force: true)
+    if afterCommit, closesBrowsersAfterCommit {
+      closeAfterCommit(handle, wasVisible: wasVisible, wasInPictureInPicture: wasInPictureInPicture)
+    } else {
+      handle.close(force: true)
+    }
     let live = tab.liveState
     live.hasBrowser = false
     live.isDiscarded = false
@@ -411,6 +423,68 @@ public final class TabRuntime {
     live.trouble = nil
     live.troublePicture = nil
   }
+
+  // MARK: Closing after the window's commit
+
+  /// A closed page's browser closes after the window's commit (`unload(_:afterCommit:)`). Off by default (core tests and
+  /// other hosts close at once); the app turns it on unless `DEW_CLOSE_UNLOAD_NOW=1` (or an earlier switch of its lane).
+  public var closesBrowsersAfterCommit = false
+  /// True while the frame that shows the next page hasn't been committed yet (the app's next-turn refresh is still
+  /// waiting): the closes wait for the next commit, at most `closeHeldPassesLimit` run-loop passes.
+  public var holdsClosesAfterCommit: (@MainActor () -> Bool)?
+  static let closeHeldPassesLimit = 3
+  /// Closed pages' browsers waiting for the commit (`runClosesAfterCommit`). Each is already no page's: Undo of the close
+  /// (or any reopen) makes a new browser, and only these old ones close.
+  private var closesAfterCommit: [any BrowserHandle] = []
+  private var closeObserverPending = false
+  private var closeHeldPasses = 0
+  /// Closes of closed pages' browsers run after the window's commit since launch (diagnostics, tests).
+  public private(set) var closesRunAfterCommit = 0
+
+  /// Hidden and muted now (and out of Picture in Picture), so in the gap the page is neither seen, heard nor given input
+  /// (its view left the window above). Its delegate calls in the gap find no page (`tabIDByBrowser` no longer has it):
+  /// nothing of it reaches the tab, its media card or its toolbar. Then closed by an observer of the main run loop after
+  /// its Core Animation commit (order 2,000,001 at `beforeWaiting`/`exit`, as `AppState.syncEngineVisibilityAfterCommit`
+  /// and the workspace switch's hide use), in the same pass, before the main thread waits for the next event.
+  private func closeAfterCommit(_ handle: any BrowserHandle, wasVisible: Bool, wasInPictureInPicture: Bool) {
+    handle.setAudioMuted(true)
+    if wasInPictureInPicture { handle.exitPictureInPicture() }
+    if wasVisible { handle.setVisible(false) }
+    closesAfterCommit.append(handle)
+    guard !closeObserverPending else { return }
+    closeObserverPending = true
+    closeHeldPasses = 0
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_001) { [weak self] observer, _ in
+      MainActor.assumeIsolated {
+        guard let self, self.closeObserverPending else {
+          CFRunLoopObserverInvalidate(observer)
+          return
+        }
+        if self.closeHeldPasses < Self.closeHeldPassesLimit, self.holdsClosesAfterCommit?() == true {
+          self.closeHeldPasses += 1
+          return
+        }
+        CFRunLoopObserverInvalidate(observer)
+        self.runClosesAfterCommit()
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    // Added inside a `beforeWaiting` callout, it would miss this pass and wait for the next event: wake the loop.
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+
+  /// Closes the closed pages' browsers waiting for the commit, now (the observer; tests).
+  public func runClosesAfterCommit() {
+    closeObserverPending = false
+    let handles = closesAfterCommit
+    closesAfterCommit = []
+    closesRunAfterCommit += handles.count
+    for handle in handles { handle.close(force: true) }
+  }
+
+  /// Closed pages' browsers still waiting for the commit (tests: none is left behind).
+  public var closesWaitingForCommit: Int { closesAfterCommit.count }
 
   /// Frees hidden pages in place when the engine can (`BrowserEngine.canDiscardPages`, Chromium patch 0009). Off: the
   /// automatic passes close pages' browsers, as on an engine without the patch (tests of that path).
@@ -2047,7 +2121,7 @@ public final class TabRuntime {
   }
 
   fileprivate func activationRequested(_ browser: any BrowserHandle, _ reason: ActivationReason) {
-    guard let tab = tab(for: browser) else { return }
+    guard !quitting, let tab = tab(for: browser) else { return }
     actions.goToTab(tab, userInitiated: false)
   }
 

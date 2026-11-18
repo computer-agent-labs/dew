@@ -428,7 +428,7 @@ public enum AutofillPageScript {
       var added = mutations[i].addedNodes;
       for (var j = 0; j < added.length; j++) {
         var n = added[j];
-        if (n.nodeType === 1 && (/^(INPUT|SELECT)$/.test(n.tagName) || (n.querySelector && n.querySelector('input,select')))) { scheduleScan(); return; }
+        if (n.nodeType === 1 && (/^(INPUT|SELECT)$/.test(n.tagName) || (n.querySelector && n.querySelector('input,select')))) { scanAgainAt = 0; scheduleScan(); return; }
       }
     }
   }
