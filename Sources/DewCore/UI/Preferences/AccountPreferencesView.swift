@@ -122,7 +122,10 @@ struct AccountPreferencesView: View {
   private func signedOut(_ account: DewAccount) -> some View {
     SettingsGroup(footer: account.signedOutReason) {
       SettingsRow("Sign in to Dew", subtitle: "Sync your workspaces and pages across your Macs, and use Dew Agent. Your pages on this Mac stay as they are.") {
-        SettingsButton("Sign in", prominent: true, id: "account.signIn") { env.modals.present(.signIn) }
+        // Over Settings, which stays on Account (2026-11-18); without the sheet layer, the card replaces it.
+        SettingsButton("Sign in", prominent: true, id: "account.signIn") {
+          if let sheets { sheets.signIn() } else { env.modals.present(.signIn) }
+        }
           .e2eFrame("account.signIn")
       }
     }

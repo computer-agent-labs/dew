@@ -24,6 +24,9 @@ public struct PreferencesModalView: View {
   /// A confirmation over Settings (`SettingsSheet.Kind.dialog`) in the app's alert look, given the button that closes
   /// it; nil (tests), the confirmation replaces Settings as other alerts do.
   var dialog: ((SensitiveOperation, _ close: @escaping @MainActor () -> Void) -> AnyView)?
+  /// The app's sign-in card over Settings (`SettingsSheet.Kind.signIn`), given the close that ends it; nil (tests), Sign in
+  /// replaces Settings as before.
+  var signIn: ((_ close: @escaping @MainActor () -> Void) -> AnyView)?
   @State private var selected: PreferencesCategory
   @State private var hovered: PreferencesCategory?
   /// The sheet over Settings (`SettingsSheet`), if one is up.
@@ -31,9 +34,11 @@ public struct PreferencesModalView: View {
 
   public init(env: CommandEnvironment, selected: PreferencesCategory?, sites: SitePreferencesHost? = nil, passwords: (() -> AnyView)? = nil,
               profiles: (() -> AnyView)? = nil, surface: AnyView? = nil, lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)? = nil,
-              appIcons: AppIconChoices? = nil, dialog: ((SensitiveOperation, _ close: @escaping @MainActor () -> Void) -> AnyView)? = nil) {
+              appIcons: AppIconChoices? = nil, dialog: ((SensitiveOperation, _ close: @escaping @MainActor () -> Void) -> AnyView)? = nil,
+              signIn: ((_ close: @escaping @MainActor () -> Void) -> AnyView)? = nil) {
     self.env = env
     self.dialog = dialog
+    self.signIn = signIn
     self.surface = surface
     self.lookThumbnail = lookThumbnail
     self.appIcons = appIcons
@@ -112,13 +117,14 @@ public struct PreferencesModalView: View {
       return true
     }
     env.modals.shownPreferencesCategory = sheet?.category ?? selected
+    env.modals.shownSettingsSheetID = sheet?.id
   }
 
   /// Esc or a click outside a sheet: a panel closes; a confirmation runs its Cancel button on Esc and ignores clicks, as
   /// the alert it replaces did (`ModalCenter.clickOut`'s `.sensitiveOperation`).
   static func sheetClickOut(_ sheet: SettingsSheet, keyboardShortcut: Bool, close: () -> Void) {
     switch sheet.kind {
-    case .panel:
+    case .panel, .signIn:
       close()
     case .dialog(let operation):
       guard keyboardShortcut else { return }
@@ -128,6 +134,11 @@ public struct PreferencesModalView: View {
   }
 
   private func present(_ new: SettingsSheet) {
+    if case .signIn = new.kind, signIn == nil {
+      // No card to draw it with (tests): Sign in replaces Settings, as before.
+      env.modals.present(.signIn)
+      return
+    }
     if case .dialog(let operation) = new.kind, dialog == nil {
       // No alert look to draw it with (tests): it replaces Settings, as before, and each button (Esc's Cancel too)
       // dismisses it, as a sheet's close did.
@@ -138,6 +149,10 @@ public struct PreferencesModalView: View {
       return
     }
     sheet = new
+  }
+
+  private func closeSheetIfShowing(_ token: UUID) {
+    if sheet?.token == token { closeSheet() }
   }
 
   private func closeSheet() {
@@ -163,6 +178,12 @@ public struct PreferencesModalView: View {
           dialog?(operation, closeSheet)
             .compositingGroup()
             .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
+        case .signIn:
+          // Sign-in finishes late (a link, a code check): its close ends this card only, never a sheet shown since.
+          signIn?({ [token = sheet.token] in closeSheetIfShowing(token) })
+            .compositingGroup()
+            .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
+            .e2eFrame("preferences.sheet.signIn")
         }
       }
       .id(sheet.id)

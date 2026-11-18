@@ -44,6 +44,9 @@ public final class ModalCenter {
   @ObservationIgnored public var childClickOut: ((_ keyboardShortcut: Bool) -> Bool)?
   /// The tab Settings shows now (its own state, which `dew ui state` can't otherwise see). Cleared with every presentation.
   @ObservationIgnored public var shownPreferencesCategory: PreferencesCategory?
+  /// The sheet Settings shows over itself (`SettingsSheet.id`), if any: a sign-in link opened meanwhile goes to the
+  /// sign-in card there rather than replacing Settings. Cleared with every presentation.
+  @ObservationIgnored public var shownSettingsSheetID: String?
 
   public init() {}
 
@@ -58,6 +61,7 @@ public final class ModalCenter {
     escapeOverride = nil
     childClickOut = nil
     shownPreferencesCategory = nil
+    shownSettingsSheetID = nil
     blurBackground = false
     if case .lazySearch(let request) = newValue { blurBackground = delegate?.modalCenterShouldBlur(for: request) ?? false }
     let miniWindowTab = miniWindowTabID()
