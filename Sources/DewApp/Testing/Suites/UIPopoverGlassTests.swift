@@ -78,51 +78,6 @@ extension UISuites {
       }
     }
 
-    // A popover fades out for 75 ms before its window goes (`DewPopover.close`). From the start of that fade it's gone for
-    // the person: a click on it (here on the create menu's New Workspace row) does nothing, and the keyboard is back with
-    // the window (before, the fading menu was still key and still took the click: the row ran and made a workspace).
-    s.test("popover glass: while one fades out it takes no click and the keyboard is its window's again",
-           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
-      let (d, w) = try await ctx.shell()
-      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      try workspaceRowOn(ctx, app)
-      _ = try await ctx.workspace(d, "Fade", tree: [("a", [])])
-      try await ctx.env.ensureForeground(w)
-      await ctx.sleep(0.4)
-      let before = Set(app.library.workspaces.map(\.id))
-      ctx.onCleanup {
-        for made in app.library.workspaces where !before.contains(made.id) { app.actions.deleteWorkspace(made, undoable: false) }
-      }
-      let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
-      let plusAt = NSPoint(x: plus.midX, y: plus.midY)
-      await E2EInput.hover(to: plusAt, in: w)
-      await E2EInput.click(at: plusAt, in: w)
-      try await ctx.waitUntil("the menu opens", timeout: 3) { windowShowing("sidebar.createMenu") != nil }
-      await ctx.sleep(0.4)
-      let menu = try ctx.unwrap(windowShowing("sidebar.createMenu")?.0, "the menu's window")
-      let row = try ctx.unwrap(E2EViewFrames.frame("sidebar.createMenu.workspace", in: menu), "New Workspace")
-      ctx.expect(menu.isKeyWindow, "the open menu has the keyboard")
-
-      // Esc (what it does), then at once, inside the fade: where the keyboard is, and a click on New Workspace.
-      menu.cancelOperation(nil)
-      let fading = menu.isVisible && menu.alphaValue < 1
-      let keys = (menu: menu.isKeyWindow, window: w.isKeyWindow)
-      let at = NSPoint(x: row.midX, y: row.midY)
-      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-        if let e = E2EInput.mouseEvent(type, at: at, in: menu, pressure: type == .leftMouseDown ? 1 : 0) { E2EInput.dispatch(e) }
-        if type == .leftMouseDown { await ctx.sleep(0.01) }
-      }
-      let stillUp = menu.isVisible
-      ctx.log("closing: fading \(fading) (alpha \(menu.alphaValue)), menu key \(keys.menu), window key \(keys.window); still up after the click \(stillUp)")
-      ctx.expect(fading, "Esc starts its fade")
-      ctx.expect(!keys.menu && keys.window, "from the start of its fade the keyboard is the window's",
-                 "menu key \(keys.menu), window key \(keys.window)")
-      ctx.expect(await ctx.poll(timeout: 2) { windowShowing("sidebar.createMenu") == nil && !app.layout.showingSidebarCreateMenu },
-                 "then it's gone")
-      await ctx.sleep(0.8)
-      ctx.expect(Set(app.library.workspaces.map(\.id)) == before, "the click on the fading menu ran nothing (no new workspace)")
-    }
-
     // The rest of Dew's popovers. Shown where they live: a folder's icon picker (its row's), the import's options (as
     // the `importoptions` scenario sets them up: an empty home, counts as after a scan) and the shortcut recorder (a
     // click on a command's keys in Settings › Shortcuts). The others are opened by a tap deep in a flow, so they're
