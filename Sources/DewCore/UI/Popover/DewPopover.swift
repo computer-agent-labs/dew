@@ -92,8 +92,8 @@ public extension EnvironmentValues {
 public final class DewPopover: NSObject {
   /// The bubble's corners: the folder peek's (concentric with the sidebar's pills, 6 pt in).
   public static let cornerRadius: CGFloat = Metrics.tabRowCornerRadius + 6
-  /// Around the bubble in its shadow's window: as far as the page rows' shadow reaches (`EmbossedEdges`).
-  static var margin: CGFloat { EmbossedEdges.shadowMaskReach }
+  /// Around the bubble in its shadow's window: past the drop's reach (7 pt blur, 6 pt down).
+  static let margin: CGFloat = 24
 
   public var behavior: NSPopover.Behavior = .applicationDefined { didSet { if isShown, !closing { watch() } } }
   public var animates = true
@@ -480,9 +480,10 @@ final class DewPopoverFrameView: NSView {
 /// The bubble's own drawing: our glass under the content; over it the thin edge line and the page rows' emboss light
 /// (`EmbossedEdges`: along the top and down the right side of the body); or its shadow, in its own window.
 ///
-/// The shadow is the page rows' own (`EmbossedEdges`: blurred 1.5 pt, 1.25 pt down, 0.75 pt right), as the workspace
-/// drop-down's (shadows aren't equal all round, they go towards the bottom; no contact line or lift
-/// round raised glass), outside the bubble only (a shadow under the glass would show through it and grey it).
+/// The shadow goes towards the bottom: the page rows' contact shadow (`EmbossedEdges`: blurred 1.5 pt, 1.25 pt down,
+/// 0.75 pt right) and a soft drop below it, none above the top edge, both outside the bubble only (a shadow under the
+/// glass would show through it and grey it). A floating popover's shadow is the choice: this
+/// is the one built for it, to compare beside Apple's.
 struct DewPopoverChrome: View {
   enum Part { case glass, rim, shadow }
   var shape = PopoverBubbleShape(side: .top, tip: .centered(0), cornerRadius: 0)
@@ -514,10 +515,13 @@ struct DewPopoverChrome: View {
               }
           }
       case .shadow:
-        shape.fill(Color.black.opacity(EmbossedEdges.shadowOpacity(dark: dark)))
-          .blur(radius: EmbossedEdges.shadowBlur)
-          .offset(x: EmbossedEdges.shadowOffset.width, y: EmbossedEdges.shadowOffset.height)
-          .maskedOutside(reach: margin) { shape.fill(Color.black) }
+        ZStack {
+          shape.fill(Color.black).shadow(color: .black.opacity(dark ? 0.42 : 0.2), radius: 7, y: 6)
+          shape.fill(Color.black.opacity(EmbossedEdges.shadowOpacity(dark: dark)))
+            .blur(radius: EmbossedEdges.shadowBlur)
+            .offset(x: EmbossedEdges.shadowOffset.width, y: EmbossedEdges.shadowOffset.height)
+        }
+        .maskedOutside(reach: margin) { shape.fill(Color.black) }
       }
     }
     .frame(width: size.width, height: size.height)
