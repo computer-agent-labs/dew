@@ -156,6 +156,12 @@ final class TwinModalLayer: NSView {
     needsLayout = true
   }
 
+  /// `y` on the window's pixel grid (SwiftUI rounds a view's origin to its display's pixels).
+  private func pixelAligned(_ y: CGFloat) -> CGFloat {
+    let scale = window?.backingScaleFactor ?? 2
+    return (y * scale).rounded() / scale
+  }
+
   /// The account's modal: whether it's signed in (nil for another modal).
   private func profileSignedIn(_ modal: Modal?) -> Bool? {
     guard case .profileView = modal else { return nil }
@@ -312,7 +318,10 @@ final class TwinModalLayer: NSView {
     let frame = content is TwinWorkspaceOverview
       ? TwinWorkspaceOverview.frame(in: bounds, topBarHeight: topBarHeight, top: top)
       : TwinGroup2Modals.frame(for: content, in: bounds, topBarHeight: topBarHeight, top: top)
-        ?? CGRect(x: ((bounds.width - width) / 2).rounded(), y: top + boxed, width: width, height: height)
+        // On the pixel grid, as SwiftUI places today's modal: Lazy Search's top (26 % of the window) falls between pixels,
+        // and a card off the grid leaves its clip views to align their content themselves, which AppKit skips now and
+        // then after the card's height changes (⌘K's card after Space's): the list and the field half a point low.
+        ?? CGRect(x: ((bounds.width - width) / 2).rounded(), y: pixelAligned(top + boxed), width: width, height: height)
     // The import panel's height eases with its stage (SyncBrowserModalView's `animationWrapper(.easeInOut(duration: 0.2),
     // value: stage)`); the window resizing or a new modal places it at once.
     let stageMotion: Animation? = content is TwinSyncBrowserModalView && placedContent === content && content.frame.width == frame.width
