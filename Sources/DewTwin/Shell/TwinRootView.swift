@@ -444,7 +444,7 @@ final class TwinRootView: NSView {
     SidebarCellCounters.rootLayouts += 1
     SidebarCellCounters.rootLayoutMs += ms
     SwitchCost.add("layout.root", ms: ms)
-    #if DEW_MAX_GLASS
+    #if DEW_MAX_GLASS_LAB   // the lab's close trace (GLASS=max); the product build (GLASS=own) has none
     MaxGlassCloseTrace.layout(ms: ms)
     #endif
     if launchFirst { LaunchMarks.rootLaidOut() }
