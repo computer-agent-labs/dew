@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 import simd
 import XCTest
 @testable import DewCore
@@ -7,7 +6,7 @@ import XCTest
 /// constants by default, and `--dew-glass-test=oldcolour` (`.before`) exactly the formulas before run 4 (the key map
 /// lifted 0.065 in light, a non-key window's dark glass saturated 1.085, the light one without the lift), and the four
 /// colour sets ⌃⌥⌘C cycles (c3, c2, c1, old).
-/// Runs with `make test GLASS=max`.
+/// Runs with `make test` (and the lab's `make test GLASS=lab`).
 final class MaxGlassKeyLookTests: XCTestCase {
   private let samples: [SIMD3<Double>] = [[0, 0, 0], [1, 1, 1], [0.5, 0.5, 0.5], [0.9, 0.2, 0.1], [0.1, 0.6, 0.3],
                                           [0.2, 0.3, 0.95], [0.7, 0.7, 0.2], [0.35, 0.1, 0.5], [0.95, 0.73, 0.27]]
@@ -288,4 +287,3 @@ final class MaxGlassKeyLookTests: XCTestCase {
     XCTAssertFalse(MaxGlassKeyLook.isKey(windowIsKey: false, windowIsMain: true, appActive: false)) // app in the background
   }
 }
-#endif

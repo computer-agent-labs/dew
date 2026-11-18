@@ -9,11 +9,9 @@ struct RootView: View {
   @Environment(Palette.self) private var palette
   /// The cheat sheet has been shown in this window: from then on it stays in the window while closed (`sidePlace`).
   @State private var keptSide = KeptSidePanel()
-  #if DEW_MAX_GLASS
   /// This window is opaque under the max glass twin's own glass (the desktop picture or the plain frame); false while it's
   /// see-through with live glass (`MaxGlassWallpaperView` decides, per window, as the backdrop and the desktop change).
   @State private var wallpaperBacked = false
-  #endif
 
   var body: some View {
     let _ = ShellPerfCounters.noteRootBody()
@@ -30,13 +28,12 @@ struct RootView: View {
       let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !palette.incognito
         && !geo.input.sidebarVisible && !geo.input.topBarVisible
       ZStack(alignment: .topLeading) {
-        #if DEW_MAX_GLASS
-        // The max glass twin's wallpaper glass: the desktop picture under everything (MaxGlassWallpaper).
-        if MaxGlass.mode == .own {
+        // Our wallpaper glass: the desktop picture under everything (MaxGlassWallpaper). macOS 26 on: before it the
+        // frame is solid, as it always was there, so no picture is laid and the window stays as it was.
+        if MaxGlass.mode == .own, LiquidGlass.isAvailable {
           MaxGlassWallpaperBackground { wallpaperBacked = $0; app.maxGlassHost.wallpaperWindow = $0 }.frame(width: proxy.size.width, height: proxy.size.height)
             .allowsHitTesting(false).accessibilityHidden(true)
         }
-        #endif
         if app.showsWelcomeCard {
           // The window is the card while signed out, then for the setup after sign-in
           // (`MainWindowController.updateSignInCard`).
@@ -126,13 +123,11 @@ struct RootView: View {
       }
     }
     .ignoresSafeArea()
-    #if DEW_MAX_GLASS
     .environment(\.maxGlassWallpaperWindow, wallpaperBacked)
     // The plain backdrop is Dew's own solid frame (`MaxGlassBackdrop`, ⌃⌥⌘G).
     .onChange(of: MaxGlassBackdrop.shared.backdrop, initial: true) { _, backdrop in
       if MaxGlass.mode == .own { app.forcesSolidFrame = backdrop == .plain }
     }
-    #endif
     .onChange(of: app.backend?.account.isSignedIn) { _, _ in
       if app.enforcesAccountGate {
         // The command modals are the active window's (every window runs this).
@@ -159,9 +154,7 @@ struct RootView: View {
     // with the chrome hidden it fades to an accent-tinted glass (`FrameBackground`).
     if app.showsStandInDesktop { StandInDesktopView() }
     FrameBackground(focusGlass: focusGlass, cornerRadius: app.layout.windowCornerRadius)
-      #if DEW_MAX_GLASS
       .environment(\.maxGlassOverDesktop, true)   // the frame sits right on the desktop
-      #endif
 
     // Content layer. The cards' levitation shadow is one layer under them all, cut out by each, so the side card's
     // doesn't fall on the main page (none edge to edge: radius 0).

@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 import CoreGraphics
 import CoreImage
 import Foundation
@@ -10,7 +9,7 @@ import XCTest
 /// solid colour lands on its CPU stand-in (`flat`), including colours whose light cubes step past 0…1 (the encoding
 /// that keeps Core Image's cube clamp out); a step keeps the sharp core and the wide tail where the fit put them; the
 /// non-key look is `c2`'s byte for byte; the app renderer's half-float steps draw as Core Image's default.
-/// Runs with `make test GLASS=max`.
+/// Runs with `make test` (and the lab's `make test GLASS=lab`).
 final class MaxGlassSpatialGlazeTests: XCTestCase {
   private let space = CGColorSpace(name: CGColorSpace.sRGB)!
   /// The app's renderer (`MaxGlassWallpaper.makeContext`), one per test.
@@ -186,4 +185,3 @@ final class MaxGlassSpatialGlazeTests: XCTestCase {
     }
   }
 }
-#endif

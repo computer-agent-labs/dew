@@ -235,11 +235,39 @@ struct PageFrost: View {
 }
 
 extension View {
-  /// From macOS 26, what scrolls under the top edge fades out (the scroll edge effect), for pinned headers on glass
-  /// that a solid band would show up on.
+  /// From macOS 26, what scrolls under the top edge fades out, for lists on glass where a pinned header's solid band
+  /// would show up: our own fade (`SoftTopScrollEdge`), in place of Apple's scroll edge effect (Dew's
+  /// windows draw no glass of Apple's). Before macOS 26, the lists pin their headers on a solid colour instead.
   @ViewBuilder func softTopScrollEdge() -> some View {
-    if #available(macOS 26, *) { scrollEdgeEffectStyle(.soft, for: .top) } else { self }
+    if #available(macOS 26, *) { modifier(SoftTopScrollEdge()) } else { self }
   }
+}
+
+/// Our top edge fade for a scroll view: a mask from clear at the top edge to opaque `height` below it, eased in as the
+/// content leaves the top (none at rest, as Apple's soft edge), so what scrolls under the edge fades out. The offset is
+/// read clamped to `height`, so a long scroll updates nothing once the fade is full.
+struct SoftTopScrollEdge: ViewModifier {
+  static let height: CGFloat = 16
+  @State private var fade: CGFloat = 0
+
+  func body(content: Content) -> some View {
+    content
+      .onScrollGeometryChange(for: CGFloat.self) { geometry in
+        Self.fade(scrolled: geometry.contentOffset.y + geometry.contentInsets.top)
+      } action: { _, value in
+        fade = value
+      }
+      .mask {
+        VStack(spacing: 0) {
+          LinearGradient(colors: [.black.opacity(1 - fade / Self.height), .black], startPoint: .top, endPoint: .bottom)
+            .frame(height: Self.height)
+          Color.black
+        }
+      }
+  }
+
+  /// How far the fade has come in for a scroll of `scrolled` points from the top: 0 at rest, `height` from `height` on.
+  static func fade(scrolled: CGFloat) -> CGFloat { min(max(scrolled, 0), height) }
 }
 
 /// The light along a glass panel's edge. Liquid Glass draws its own on small shapes (chips, rows) but next to none on a

@@ -249,11 +249,7 @@ struct PopoverGlassStandInView: View {
 /// What the build shows popovers with, and the agents panel's popover as `AgentStatusItem` makes it.
 @MainActor
 enum PopoverGlassProbe {
-  #if DEW_MAX_GLASS
-  static let build = "our glass (DEW_MAX_GLASS), DewPopover"
-  #else
-  static let build = "today's app, NSPopover"
-  #endif
+  static let build = "our glass, DewPopover"
 
   /// Our own `windows` (front to back) composed as on screen (`CGWindowListCreateImageFromArray`), with
   /// `DEW_E2E_POPOVER_COMPOSITE=1` only.

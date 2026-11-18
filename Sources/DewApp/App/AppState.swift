@@ -155,11 +155,9 @@ final class AppState {
   /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus
   /// mode and the mini-windows use the old material instead of glass, which this doesn't imitate).
   var forcesSolidFrame = false
-  #if DEW_MAX_GLASS
   /// The window's wallpaper state (`maxGlassWallpaperWindow`, which the root sets) for the layers hosted beside the root
   /// (the toast layer), which don't inherit the root's environment.
   let maxGlassHost = MaxGlassHostState()
-  #endif
   /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): colour dots on Magic's HSLuv
   /// rails, for the Custom theme.
   var showsThemePicker = false

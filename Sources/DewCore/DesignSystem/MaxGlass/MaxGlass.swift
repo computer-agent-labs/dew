@@ -1,19 +1,22 @@
-#if DEW_MAX_GLASS
 import AppKit
 import Observation
 
-/// The "max glass" twin (2026-11-12): a build of Dew whose glass is drawn by our own backdrop layer
-/// (`MaxGlassView`) instead of Apple's Liquid Glass, to measure what the glass costs and what ours saves. Compiled only
-/// with `make build GLASS=max` (the lab: `DEW_MAX_GLASS` and `DEW_MAX_GLASS_LAB`) or `make build GLASS=own` (the product:
-/// `DEW_MAX_GLASS` alone); today's app has none of this (but `MaxGlassCensus`, which does nothing without its launch
-/// argument).
+/// Dew's glass: every glass surface in
+/// Dew's own windows is drawn by our own backdrop layer (`MaxGlassView`, `MaxGlassMaterialView`), never Apple's Liquid
+/// Glass. Where ours can't draw (Reduce Transparency, or a macOS without the private classes it needs,
+/// `MaxGlassRecipe.isSupported`) it shows our flat colour (`MaxGlassRecipe.drawsFlat`), never Apple's glass. Menus,
+/// alerts and open/save panels stay the system's.
 ///
-/// The arm is fixed at launch, so a view never switches between kinds of glass while it's on screen:
-/// - `--dew-glass=own` (the twin's default): our glass.
-/// - `--dew-glass=system`: Apple's Liquid Glass, as today's app draws it (the A/A check against today's build).
+/// The lab (`make build GLASS=lab`, `DEW_MAX_GLASS_LAB`; developers only, never a build people get) also reads the
+/// switches below, for benchmarks. Its arm is fixed at launch, so a view never switches between kinds of glass while
+/// it's on screen:
+/// - `--dew-glass=own` (the default): our glass.
+/// - `--dew-glass=system`: Apple's Liquid Glass, as Dew drew it before it had its own (the A/A check).
 /// - `--dew-glass=off`: the fills alone, no backdrop on any Liquid Glass surface (liquid-glass-off; the materials stay
 ///   Apple's);
 /// - `--dew-glass=offall`: no backdrop anywhere Dew draws one (Liquid Glass and the materials): the all-backdrop floor.
+/// Apple's glass in the lab (`system`, `off`, the `apple` backdrop and filter) is marked `APPLE-ARM` wherever it's
+/// compiled, so it can be found in one sweep; it stays, for benchmarks only.
 /// Our glass's knobs, for measuring one at a time:
 /// - `--dew-glass-scale=<0.0625…1>`: the backdrop's sample scale (default 0.5, Apple's);
 /// - `--dew-glass-filter=own|apple`: our filter chain, or Apple's `glassBackground` on our layer (calibration).
@@ -32,28 +35,46 @@ import Observation
 /// the environment.
 ///
 /// Lab and product: every switch above, the keys, toasts, strict and proof are the lab's,
-/// compiled only with `DEW_MAX_GLASS_LAB` as well (`GLASS=max`). The product build (`GLASS=own`: `DEW_MAX_GLASS` alone)
-/// reads no argument or environment variable here: our glass, the desktop picture, colour set c3, all fixed.
-/// Lab-only too: ⌃⌥⌘G / ⌃⌥⌘C's `MaxGlassBackdrop.next()` and
-/// `MaxGlassColourSet.next(window:)`, `MaxGlassCloseTrace`, the toast and `MaxGlassCensus`'s start. Still compiled into
+/// compiled only with `DEW_MAX_GLASS_LAB` (`GLASS=lab`). The product (plain `make build`) reads no argument or
+/// environment variable here: our glass, the desktop picture, colour set c3, all fixed. Lab-only too: ⌃⌥⌘G /
+/// ⌃⌥⌘C's `MaxGlassBackdrop.next()` and `MaxGlassColourSet.next(window:)`, `MaxGlassCloseTrace`, the toast and `MaxGlassCensus`'s start. Still compiled into
 /// the product, but unreachable there (each reads a switch that is off or empty): `MaxGlass.tests`' readers, `proofFile`'s
 /// writer and `MaxGlassWallpaper.voids` (pure, kept for its tests). The product logs the kind of desktop only, never a
 /// picture's path (`MaxGlassDesktop.Source.logged`). Debug builds of both (never Release) also have the E2E's
 /// `MaxGlassBackdrop.showForTests` (`MaxGlassBackdrop+Tests.swift`), which switches the backdrop in-process for a test; it
 /// reads no argument or environment variable.
 public enum MaxGlass {
-  public enum Mode: String, Sendable { case own, system, off, offAll = "offall" }
-  public enum Filter: String, Sendable { case own, apple }
-  /// What the glass shows. `apple` is Apple's own Liquid Glass in a see-through window, as in the release, so it
-  /// can be compared with ours in one window and one build.
-  public enum Backdrop: String, Sendable, CaseIterable { case apple, wallpaper, live, plain }
+  /// The arm this launch draws: ours, always, in the product.
+  public enum Mode: String, Sendable {
+    case own
+    #if DEW_MAX_GLASS_LAB
+    case system, off   // APPLE-ARM: the lab's Apple's glass and its fills-only floor
+    case offAll = "offall"
+    #endif
+  }
+  public enum Filter: String, Sendable {
+    case own
+    #if DEW_MAX_GLASS_LAB
+    case apple   // APPLE-ARM: Apple's `glassBackground` filter on our layer (calibration)
+    #endif
+  }
+  /// What the glass shows. The lab's `apple` is Apple's own Liquid Glass in a see-through window, as Dew drew it before
+  /// it had its own, so it can be compared with ours in one window and one build.
+  public enum Backdrop: String, Sendable, CaseIterable {
+    #if DEW_MAX_GLASS_LAB
+    case apple   // APPLE-ARM
+    #endif
+    case wallpaper, live, plain
+  }
 
-  /// The arm this launch draws. `own` falls back to `system` when this macOS lacks the private classes ours needs
-  /// (`MaxGlassRecipe.isSupported`); `arm` says so, so such a run is never scored as ours.
-  public static let mode: Mode = {
-    let asked = requestedMode
-    return asked == .own && !MaxGlassRecipe.isSupported ? .system : asked
-  }()
+  /// The arm this launch draws. Where this macOS lacks the private classes ours needs (`MaxGlassRecipe.isSupported`) it
+  /// stays `own` and draws our flat colour (`MaxGlassRecipe.drawsFlat`); `arm` says so (`flat=unsupported`), so such a
+  /// run is never scored as our glass.
+  #if DEW_MAX_GLASS_LAB
+  public static let mode: Mode = value("--dew-glass=").flatMap(Mode.init(rawValue:)) ?? .own
+  #else
+  public static let mode: Mode = .own
+  #endif
   public static let filter: Filter = value("--dew-glass-filter=").flatMap(Filter.init(rawValue:)) ?? .own
   /// Measurement only (`DEW_SHELL_AGENT_GLOW_ALWAYS=1`): the agent glow
   /// shows round the shown page with no agent at work, so the glass under a glow can be measured without driving one (a
@@ -63,9 +84,6 @@ public enum MaxGlass {
   #else
   public static let glowAlways = false
   #endif
-
-  /// `own` was asked for but this macOS lacks what it needs, so the run draws Apple's glass (`mode`).
-  public static var fellBack: Bool { mode != requestedMode }
 
   /// The backdrop the twin starts with (`MaxGlassBackdrop.shared` holds the one showing now).
   public static let initialBackdrop: Backdrop = value("--dew-glass-backdrop=").flatMap(Backdrop.init(rawValue:)) ?? .wallpaper
@@ -96,23 +114,24 @@ public enum MaxGlass {
   /// `--dew-glass-colour=` (`DEW_GLASS_COLOUR`), as given (`MaxGlassColour.launchConstants` reads it).
   static let colourAsked: String? = value("--dew-glass-colour=")
 
-  private static let requestedMode: Mode = value("--dew-glass=").flatMap(Mode.init(rawValue:)) ?? .own
-
-  /// The AppKit blur materials (`MaxGlassMaterial`) are ours in the `own` arm (unless it shows Apple's glass now: a
-  /// material made after the switch is Apple's) and in the all-off floor, Apple's otherwise.
+  #if DEW_MAX_GLASS_LAB
+  /// The lab's AppKit blur materials (`MaxGlassMaterial`) are ours in the `own` arm (unless it shows Apple's glass now: a
+  /// material made after the switch is Apple's) and in the all-off floor, Apple's otherwise (APPLE-ARM). The product
+  /// has no such choice: its materials are always ours.
   @MainActor public static var drawsOwnMaterials: Bool {
     (mode == .own && MaxGlassBackdrop.shared.backdrop != .apple) || mode == .offAll
   }
+  #endif
 
   /// Every knob of this launch in one line, for the launch log and each perf result.
   @MainActor public static var arm: String {
-    let glass = mode == requestedMode ? mode.rawValue : "\(mode.rawValue)(unsupported)"
-    return "DewMaxGlass=1 build=\(build) glass=\(glass) scale=\(scale) filter=\(filter.rawValue)" + backdropLabel
+    let flat = MaxGlassRecipe.isSupported ? "" : " flat=unsupported"
+    return "DewMaxGlass=1 build=\(build) glass=\(mode.rawValue)\(flat) scale=\(scale) filter=\(filter.rawValue)" + backdropLabel
       + fillLabel + colourLabel + (glowAlways ? " glowAlways=1" : "") + (strict ? " strict=1" : "")
       + (tests.isEmpty ? "" : " test=" + tests.sorted().joined(separator: ","))
   }
 
-  /// Which build this is, in `arm`: `lab` (`GLASS=max`, every switch read) or `product` (`GLASS=own`, none), so a
+  /// Which build this is, in `arm`: `lab` (`GLASS=lab`, every switch read) or `product` (plain `make build`, none), so a
   /// measurement can never score a product build as a lab arm.
   #if DEW_MAX_GLASS_LAB
   public static let build = "lab"
@@ -141,9 +160,8 @@ public enum MaxGlass {
   }
 
   /// Measurement only (`--dew-glass-strict`, `DEW_GLASS_STRICT=1`): a window that can't draw the backdrop asked for (the
-  /// desktop picture falling back to live glass, Reduce Transparency's solid) ends the run, exit code 78, after a
-  /// `MaxGlass: VOID …` line, so a fallen-back arm can never pass as a result (a test Mac's desktop picture
-  /// arm ran as live glass all evening).
+  /// desktop picture falling back to live glass, the flat colour of Reduce Transparency or an unsupported macOS) ends the
+  /// run, exit code 78, after a `MaxGlass: VOID …` line, so a fallen-back arm can never pass as a result.
   #if DEW_MAX_GLASS_LAB
   public static let strict = ProcessInfo.processInfo.arguments.contains("--dew-glass-strict")
     || ProcessInfo.processInfo.environment["DEW_GLASS_STRICT"] == "1"
@@ -172,9 +190,40 @@ public enum MaxGlass {
   /// - `allspaces`: main windows show on every Space (they follow a Space switch, as a window carried along does);
   /// - `noprewarm`: other Spaces' desktops aren't glazed ahead (`MaxGlassWallpaperView.prewarmSpaces`; the A/B);
   /// - `oldcolour`: the glass starts in the colour set `old` (as `--dew-glass-colour=old`);
-  /// - `spatial`: live glass's second backdrop while `c3` shows (trial only, `MaxGlassSpatial.liveTrial`).
+  /// - `spatial`: live glass's second backdrop while `c3` shows (trial only, `MaxGlassSpatial.liveTrial`);
+  /// - `unsupported`: the run behaves as on a macOS without the private classes (`MaxGlassRecipe.isSupported` false):
+  ///   our flat colour everywhere, for the fallback's proof;
+  /// - `reducetransparency`: the run behaves as with Reduce Transparency on (`MaxGlass.reducesTransparency`), without
+  ///   changing the shared test Mac's setting, for the same proof;
+  /// - `increasecontrast`: the same for Increase Contrast (`MaxGlass.increasesContrast`).
   /// Never set in normal use; the arm line names them.
   public static let tests: Set<String> = Set((value("--dew-glass-test=") ?? "").split(separator: ",").map(String.init))
+
+  /// Whether this macOS can draw our glass (`MaxGlassRecipe.isSupported`); where it can't, our flat colour shows.
+  public static var isSupported: Bool { MaxGlassRecipe.isSupported }
+
+  /// Our flat colour in place of every glass now (`MaxGlassRecipe.drawsFlat`): Reduce Transparency, or unsupported.
+  public static var drawsFlat: Bool { MaxGlassRecipe.drawsFlat }
+
+  /// The flat colour itself (`MaxGlassRecipe.reducedFill`): grey 0.17 in a dark window, 0.93 in a light one.
+  public static func flatColour(dark: Bool) -> CGColor { MaxGlassRecipe.reducedFill(dark: dark) }
+
+  /// Reduce Transparency (Accessibility › Display), as our glass reads it; the lab's `reducetransparency` test switch
+  /// turns it on for this run alone.
+  public static var reducesTransparency: Bool {
+    NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency || tests.contains("reducetransparency")
+  }
+
+  /// Increase Contrast's veil over our glass (`MaxGlassRecipe.contrast`): the flat grey at the veil's share.
+  public static func contrastVeil(dark: Bool) -> CGColor {
+    MaxGlassRecipe.reducedFill(dark: dark).copy(alpha: MaxGlassRecipe.contrastVeilAlpha) ?? MaxGlassRecipe.reducedFill(dark: dark)
+  }
+
+  /// Increase Contrast (Accessibility › Display), as our glass reads it; the lab's `increasecontrast` test switch turns
+  /// it on for this run alone.
+  public static var increasesContrast: Bool {
+    NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast || tests.contains("increasecontrast")
+  }
 
   /// Logs a `MaxGlass:` line, and appends it to the proof file when one is asked for.
   public static func log(_ line: String) {
@@ -218,7 +267,8 @@ public final class MaxGlassBackdrop {
   public internal(set) var backdrop: MaxGlass.Backdrop = MaxGlass.initialBackdrop   // set by tests too (+Tests)
 
   #if DEW_MAX_GLASS_LAB   // the lab's ⌃⌥⌘G; the product's backdrop is fixed
-  /// What ⌃⌥⌘G steps through: Apple's glass, then ours (the plain frame is a fallback, by launch argument only).
+  /// What ⌃⌥⌘G steps through: Apple's glass (APPLE-ARM), then ours (the plain frame is a fallback, by launch argument
+  /// only).
   public static let cycle: [MaxGlass.Backdrop] = [.apple, .wallpaper, .live]
 
   public func next() {
@@ -352,5 +402,4 @@ public enum MaxGlassColourSet {
                         layouts.reduce(0) { $0 + $1.ms }, list))
   }
 }
-#endif
 #endif

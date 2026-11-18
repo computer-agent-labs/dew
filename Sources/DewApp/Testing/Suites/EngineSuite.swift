@@ -706,6 +706,12 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       s.test("media: getDisplayMedia → screenVideo request → allow → frames", requires: web.union([.foreground])) { ctx in
+        // With Screen Recording granted, macOS 27 answers getDisplayMedia with its own "bypass the system private window
+        // picker" prompt, which only a click answers (see the denial test below). Unattended, this test can only run
+        // where a person (or a future grant of that bypass) answers it.
+        if CGPreflightScreenCaptureAccess() {
+          try ctx.envBlocked("Screen Recording is granted: macOS 27 shows its own picker prompt, which needs a click")
+        }
         let br = try await ctx.openBrowser(try ctx.fixture("/media/gdm.html"))
         br.probe.mediaDecision = { $0 }
         try await ctx.click("#share", in: br)
@@ -724,6 +730,12 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       s.test("media: getDisplayMedia denied → NotAllowedError", requires: web) { ctx in
+        // With Screen Recording granted, macOS 27 answers getDisplayMedia with its own "bypass the system private window
+        // picker" prompt before Dew's decision is asked; only a click answers it, and it takes the front, so every later
+        // test would run behind it. The denial path is the one a Mac without the grant takes: test it there only.
+        if CGPreflightScreenCaptureAccess() {
+          try ctx.envBlocked("Screen Recording is granted: macOS 27 shows its own picker prompt before Dew can deny")
+        }
         let br = try await ctx.openBrowser(try ctx.fixture("/media/gdm.html"))
         br.probe.mediaDecision = { _ in [] }
         try await ctx.click("#share", in: br)
@@ -754,6 +766,8 @@ final class EngineSuites: E2ESuiteProvider {
           }
         }
         ctx.expect(r["pass"] == .bool(true), "media flowed", r["stats"].brief())
+        // The pages signal 127.0.0.1 only (no Local Network prompt): the pair that carried the call shows it.
+        ctx.log("webrtc pair \(r["stats"]["pair"].brief()), signalled \(r["stats"]["signalled"].brief())")
         ctx.metric("webrtc.bytes_received", r["stats"]["bytesReceived"].double ?? .nan, unit: "bytes")
         ctx.metric("webrtc.frames_decoded", r["stats"]["framesDecoded"].double ?? .nan, unit: "frames")
         ctx.expect(r["dataChannelEcho"] == .string("echo:ping"), "data channel round trip")
