@@ -542,31 +542,31 @@ extension UISuites {
           try await Self.closeRow(rig)
           await ctx.sleep(0.4)
           let closed = try strips(r)
-          var depths: [String: [Double]] = [:]
+          /// How much darker each band outside `side` is with the row out.
+          func depths(_ side: String) -> [Double] { zip(closed[side] ?? [], out[side] ?? []).map { $0.0 - $0.1 } }
           for side in ["left", "right", "bottom", "top"] {
-            let depth = zip(closed[side] ?? [], out[side] ?? []).map { $0.0 - $0.1 }
-            depths[side] = depth
+            let depth = depths(side)
             let line = "shadow, \(scheme.title), \(phase), \(side): darker by " + depth.map { String(format: "%.1f", $0) }.joined(separator: " / ")
               + " (bands 0-2 / 2-4 / 4-6 / 6-10 pt; in " + (closed[side] ?? []).map { String(format: "%.0f", $0) }.joined(separator: " ") + ")"
             ctx.log(line)
             lines.append(line)
           }
           #if DEW_MAX_GLASS
-          let near = { (side: String) in depths[side]?.first ?? .nan }
+          let near = { (side: String) in depths(side).first ?? .nan }
           let summary = String(format: "%@, %@: 0-2 pt darker below %.1f, right %.1f, left %.1f, above %.1f", scheme.title, phase,
                                near("bottom"), near("right"), near("left"), near("top"))
           // The shadow below it, at rest and while it pours (the page rows' 11.5 % / 45 % black, 0.75 pt right and
           // 1.25 pt down); ours lost the bottom one mid-pour once (its mask clipped at the row's bounds).
           let floor: Double = scheme == .dark ? 2 : 5
           ctx.expect(near("bottom") >= floor, "\(scheme.title), \(phase): the row's drop shadow below it", summary)
-          // Leaning down: below clearly darker than beside it (left) and, at rest, than above it (mid-pour the neck to the
-          // title's icon leaves the top). Not an equal shadow all round.
+          // Leaning down: below clearly darker than beside it (left) and above it, at rest and mid-pour (the neck has
+          // snapped by 0.27 s; mid-pour the moving shadow once fell upward). Not an equal shadow all round.
           ctx.expect(near("bottom") >= 2 * max(near("left"), 1), "\(scheme.title), \(phase): the shadow falls below the row, not round its left side", summary)
+          ctx.expect(near("bottom") >= 2 * max(near("top"), 1), "\(scheme.title), \(phase): the shadow falls below the row, not above it", summary)
           if held == nil {
-            ctx.expect(near("bottom") >= 2 * max(near("top"), 1), "\(scheme.title), at rest: the shadow falls below the row, not above it", summary)
             // Short, as the page rows' (1.5 pt blur): nothing 4-6 pt out on any side (the all-round lift had 7-9 there).
             for side in ["left", "right", "bottom", "top"] {
-              let far = (depths[side] ?? []).count > 2 ? depths[side]![2] : .nan
+              let d = depths(side), far = d.count > 2 ? d[2] : .nan
               ctx.expect(far < 2, "\(scheme.title), at rest: no wide shadow 4-6 pt off the row's \(side) edge",
                          String(format: "%@; 4-6 pt %@ %.1f", summary, side, far))
             }
