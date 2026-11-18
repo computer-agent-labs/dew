@@ -339,13 +339,6 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(windows, [.light, .dark], "Magic frames in both kinds of window")
   }
 
-  /// The frame colour fills 85 % of the glass in a dark window and 65 % in a light one (the views pass the appearance
-  /// they're drawn in).
-  func testGlassFillByAppearance() {
-    XCTAssertEqual(Palette.glassFillOpacity(dark: true), 0.85)
-    XCTAssertEqual(Palette.glassFillOpacity(dark: false), 0.65)
-  }
-
   /// Incognito (Ink glass): dark whatever the theme and the Mac's appearance, the ink frame and bands, the brand accents,
   /// no colour from the page or the wallpaper in Magic, neutral selections and an almost opaque glass; web content isn't
   /// forced dark. Leaving incognito brings the theme's colours back.

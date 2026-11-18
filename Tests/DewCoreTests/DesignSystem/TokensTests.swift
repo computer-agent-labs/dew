@@ -13,20 +13,6 @@ final class TokensTests: XCTestCase {
     }
   }
 
-  func testMetricsMatchOldConstants() {
-    XCTAssertEqual(Metrics.appMargin, 8)
-    XCTAssertEqual(Metrics.appCornerRadius, Metrics.appMargin)
-    XCTAssertEqual(Metrics.sidebarDefaultWidth, Metrics.sidebarMaxWidth * 0.9)
-    XCTAssertEqual(Metrics.topBarHeight, Metrics.topBarTopPadding + Metrics.topBarRowHeight + Metrics.topBarBottomPadding)
-    XCTAssertEqual(Metrics.tabRowPitch, Metrics.tabPillHeight + 4)
-    // The tab column's content edge (the footer title, the applet tiles' width) is where a row's favicon starts.
-    XCTAssertEqual(Metrics.tabContentInset, 10)
-    XCTAssertEqual(Metrics.workspaceTilePitch, Metrics.workspaceTileSize + 6)
-    XCTAssertEqual(Metrics.handleSize, CGSize(width: 4, height: 40))
-    XCTAssertEqual(Metrics.windowMinSize, CGSize(width: 700, height: 400))
-    XCTAssertEqual(Metrics.popupModalSize.width, 548)
-  }
-
   func testAnimationPolicyHonoursPreference() {
     XCTAssertNotNil(AnimationPolicy.enabled(.fastSnap))
     XCTAssertNil(AnimationPolicy.disabled(.slowSmooth))

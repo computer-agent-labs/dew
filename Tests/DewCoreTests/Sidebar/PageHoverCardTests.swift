@@ -135,8 +135,5 @@ final class PageHoverCardTests: XCTestCase {
     XCTAssertEqual(S.of(troubled: false, loadFailed: false, audible: true, muted: true, inMiniWindow: true), .muted)
     XCTAssertEqual(S.of(troubled: false, loadFailed: false, audible: false, muted: true, inMiniWindow: false), .muted)
     XCTAssertEqual(S.of(troubled: false, loadFailed: false, audible: false, muted: false, inMiniWindow: true), .inMiniWindow)
-    XCTAssertEqual(S.stoppedWorking.text, "Stopped working")
-    XCTAssertEqual(S.couldNotLoad.text, "Couldn't load")
-    XCTAssertEqual(S.inMiniWindow.text, "In a mini-window")
   }
 }

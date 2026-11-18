@@ -373,12 +373,19 @@ final class TabModelTests: XCTestCase {
   }
 
   // TabLockedUrlTests (6)
-  func testNotLocked_isFalse() { XCTAssertFalse(tab(url: "https://a.com/other", locked: false, lockedURL: "https://a.com/page").canGoBackToLockedURL) }
-  func testLockedWithoutLockedUrl_isFalse() { XCTAssertFalse(tab(url: "https://a.com/other", locked: true, lockedURL: nil).canGoBackToLockedURL) }
-  func testAtLockedUrl_isFalse() { XCTAssertFalse(tab(url: "https://a.com/page", locked: true, lockedURL: "https://a.com/page").canGoBackToLockedURL) }
-  func testNavigatedAwayFromLockedUrl_isTrue() { XCTAssertTrue(tab(url: "https://a.com/other", locked: true, lockedURL: "https://a.com/page").canGoBackToLockedURL) }
-  func testDiffersOnlyByFragment_isFalse() { XCTAssertFalse(tab(url: "https://a.com/page#section", locked: true, lockedURL: "https://a.com/page").canGoBackToLockedURL) }
-  func testDiffersByQuery_isTrue() { XCTAssertTrue(tab(url: "https://a.com/page?q=1", locked: true, lockedURL: "https://a.com/page").canGoBackToLockedURL) }
+  func testCanGoBackToLockedURL() {
+    let rows: [(String, String, Bool, String?, Bool)] = [
+      ("not locked", "https://a.com/other", false, "https://a.com/page", false),
+      ("locked without a locked URL", "https://a.com/other", true, nil, false),
+      ("at the locked URL", "https://a.com/page", true, "https://a.com/page", false),
+      ("navigated away from the locked URL", "https://a.com/other", true, "https://a.com/page", true),
+      ("differs only by fragment", "https://a.com/page#section", true, "https://a.com/page", false),
+      ("differs by query", "https://a.com/page?q=1", true, "https://a.com/page", true),
+    ]
+    for (label, url, locked, lockedURL, expected) in rows {
+      XCTAssertEqual(tab(url: url, locked: locked, lockedURL: lockedURL).canGoBackToLockedURL, expected, label)
+    }
+  }
 
   // UserDataTabsTests (4)
   func testAllTabs_spansWorkspacesInGraphOrder() {
