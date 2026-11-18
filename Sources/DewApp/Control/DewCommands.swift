@@ -651,8 +651,8 @@ extension DewCommands {
             summary: "Asks the person to do a step on a page (sign in, 2FA, a CAPTCHA…): a banner with Done and Can't; --point shows them where. Waits for the answer (exit 0, 11 can't, 6 timeout).") { dew, args in
       try await dew.askHuman(args)
     },
-    Command(name: "point", usage: "point <@n | css | text=… | x,y | x,y,w,h> [\"label\" | --note \"text\" [--arrow] [--at x,y] [--site]] [--id name] [--for s] [--tab <page>] | point --clear [id] | point",
-            summary: "Points something out to the person: a box with a short label, a note beside it, or a note with an arrow, drawn by Dew over the page (not in it). Goes after --for (120 s), on a new page, or with --clear; no args lists them.") { dew, args in
+    Command(name: "point", usage: "point <@n | css | text=… | x,y | x,y,w,h> [\"label\" | --note \"text\" [--arrow] [--at x,y] [--site]] [--id name] [--for s] [--tab <page>] | point --ui <control> [\"label\" | --note \"text\"] [--for s] [--window n] | point --ui | point --clear [id] | point",
+            summary: "Points something out to the person: a box with a short label, a note beside it, or a note with an arrow, drawn by Dew over the page (not in it). Goes after --for (120 s), on a new page, or with --clear; no args lists them. --ui points at one of Dew's own controls instead (30 s); dew point --ui lists them.") { dew, args in
       try await dew.pointOut(args)
     },
     Command(name: "focus", usage: "focus", summary: "Brings Dew to the front.") { dew, _ in

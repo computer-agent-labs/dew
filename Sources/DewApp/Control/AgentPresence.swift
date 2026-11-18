@@ -274,6 +274,7 @@ final class AgentPresence {
     for question in questions.values where keys.contains(question.key) { resolve(question.id, .withdrawn) }
     for (tabID, mark) in marks where keys.contains(mark.key) { marks[tabID] = nil; cursors[tabID] = nil }
     changePointings { $0.ended(keys) }
+    UIPointPlayer.shared.clear(keys)
     stopTakeovers(of: keys, .stopped)
     if agents[key] == nil { agents[key] = Agent(key: key, label: key.description, colour: nil, lastActive: Date(), running: 0) }
     onChange?()
@@ -304,6 +305,7 @@ final class AgentPresence {
     }
     stopped.remove(key)
     changePointings { $0.ended([key]) }
+    UIPointPlayer.shared.clear([key])
     stopTakeovers(of: [key], .sessionEnded)
     onChange?()
   }
