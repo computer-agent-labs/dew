@@ -6,7 +6,8 @@ import Foundation
 /// result as Customize Buttons… does, to the synced preference, with Undo.
 public enum ButtonEdit: Equatable, Sendable {
   /// A button into a place (nil: a command's at the top bar's end, a built-in's back where it goes), after `after`
-  /// (nil: at the end). A built-in that's hidden is shown there; a button already on another bar moves there.
+  /// (nil: at the end). A built-in that's hidden is shown there; a button already on another bar moves there (no place:
+  /// it stays where it is).
   case add(ButtonLayout.Item, in: ButtonLayout.Place?, after: ButtonLayout.Item?)
   /// A built-in into Hidden; a command or a space off its bar.
   case hide(ButtonLayout.Item)
@@ -193,9 +194,11 @@ extension ButtonLayout {
           return done("Put back \(name(item))", "Put back \(name(item))", "Put back")
         }
         if let now = current(item) {
-          guard let place, place != now || after != nil else { throw ButtonEditProblem("\(name(item)) is already shown, in \(now.phrase).", refused: false) }
+          // No place: where it is (after another button there: a move along its bar).
+          let target = place ?? now
+          guard target != now || after != nil else { throw ButtonEditProblem("\(name(item)) is already shown, in \(now.phrase).", refused: false) }
           // Asked for somewhere else: that's a move.
-          return try moved(item, to: place, after: after)
+          return try moved(item, to: target, after: after)
         }
         if place == nil, after == nil {
           layout.restore(b)
@@ -205,8 +208,8 @@ extension ButtonLayout {
         try put(item, in: target, before: try before(after, in: target))
         return done("Put back \(name(item)) in \(target.phrase)", "Put back \(name(item)) in \(target.phrase)", "Put back")
       }
-      // A command: one button per command.
-      let target = place ?? .topBar
+      // A command: one button per command. No place: where it is already, else the top bar's end.
+      let target = place ?? current(item) ?? .topBar
       if let now = current(item) {
         guard now != target || after != nil else { throw ButtonEditProblem("\(name(item)) is already in \(now.phrase).", refused: false) }
         // One button per command: asked for somewhere else, it moves there.

@@ -89,6 +89,10 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(moved.button, "Move")
     XCTAssertEqual(moved.layout.topBar.last, .command(lock))
     XCTAssertFalse(moved.layout.titleBar.contains(.command(lock)))
+    // No place named: it stays where it is, not moved to the top bar.
+    for edit in [ButtonEdit.add(.command(lock), in: nil, after: nil), .show(.command(lock), in: nil, after: nil)] {
+      XCTAssertEqual(problem(edit, on: added), ButtonEditProblem("Lock page is already in the title bar.", refused: false), edit.verb)
+    }
   }
 
   func testAddRefusedWhenThePlaceIsFull() throws {
@@ -121,6 +125,10 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(moved.summary, "Moved Ask Dew to the title bar")
     XCTAssertEqual(moved.layout.titleBar.last, .builtIn(.dewAgent))
     XCTAssertFalse(moved.layout.topBar.contains(.builtIn(.dewAgent)))
+    // After another button and no place: along its own bar.
+    let along = try apply(.add(.builtIn(.dewAgent), in: nil, after: .builtIn(.splitScreen)))
+    XCTAssertEqual(along.layout.topBar, [.builtIn(.focusMode), .builtIn(.downloads), .builtIn(.splitScreen), .builtIn(.dewAgent)])
+    XCTAssertEqual(along.summary, "Moved Ask Dew to the top bar")
   }
 
   func testASpaceGoesBetweenTwoButtons() throws {

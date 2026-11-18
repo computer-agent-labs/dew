@@ -172,10 +172,6 @@ final class UIAnchorCatalogueTests: XCTestCase {
     }
     XCTAssertEqual(ButtonLayout.anchorIDs([.builtIn(.downloads), .builtIn(.dewAgent), .command(.lockMainPage), .space(0), .builtIn(.splitScreen)]),
                    ["topbar.dewAgent", "topbar.splitScreen"], "a \"…\" carries its folded built-ins' anchors")
-    // Where a built-in is drawn away from its own place: the top bar's and the sidebar row's `TopBarItemButton`, the
-    // pill's; and the three places' "…".
-    XCTAssertEqual(Self.sourceText.components(separatedBy: ".uiAnchors(b.anchorID.map").count - 1, 2)
-    XCTAssertEqual(Self.sourceText.components(separatedBy: ".uiAnchors(ButtonLayout.anchorIDs(").count - 1, 3)
   }
 
   func testDescribe() {

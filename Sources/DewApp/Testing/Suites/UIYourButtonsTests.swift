@@ -1243,8 +1243,12 @@ extension UISuites {
       ctx.expect(agent.status != 0 && agent.stderr.contains("only the person"), "an agent's change is refused", agent.stderr)
       ctx.expectEqual(app.preferences.buttonLayout, .standard, "nothing changed")
       ctx.expectEqual(await dew("buttons", "list", mcp: true).status, 0, "an agent can list them")
+      let toastsBefore = app.toasts.visibleToasts.filter { $0.title == "Added Lock page to the top bar" }.count
       let allowed = await DewCommands.$buttonsAllowedOnCard.withValue(true) { await dew("buttons", "add", "Lock", "page", mcp: true) }
       ctx.expect(allowed.status == 0 && app.preferences.buttonLayout.topBar.last == .command(lock), "with the card's yes, it's made", allowed.stderr)
+      // Its Undo is the chat's step: no toast (or ⌘Z) of its own beside it.
+      ctx.expect(app.toasts.visibleToasts.filter { $0.title == "Added Lock page to the top bar" }.count <= toastsBefore,
+                 "Dew Agent's change shows no toast of its own")
     }
 
     // A built-in keeps its guide anchor wherever it's moved (`ButtonLayout.BuiltIn.anchorID`): a guide pointing at Ask
