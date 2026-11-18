@@ -375,17 +375,20 @@ final class WorkspaceListChevronNSView: TopBarTrackingNSView {
   /// One click opens it, the mini-window key or not.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {
     guard let list else { return }
     pressBeganOpen = list.phase != .hidden || list.wasClosed(by: event)
     setPressed(true)
   }
 
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) {
     guard list != nil else { return }
     setPressed(contains(event))
   }
 
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     setPressed(false)
     guard let list, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
@@ -552,6 +555,7 @@ private struct OpenInWorkspaceRow: View {
       .background(palette.accent.opacity(hovering || highlighted ? 0.1 : 0))
       .smoothCornerRadius(6)
       .contentShape(Rectangle())
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 }
       .onChange(of: hiddenCount) { hovering = false }
       .frame(minWidth: 200)

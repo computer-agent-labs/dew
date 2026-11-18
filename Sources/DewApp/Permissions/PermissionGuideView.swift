@@ -214,6 +214,7 @@ private struct QuietButtonStyle: ButtonStyle {
         .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : hovering ? 0.1 : 0.07)))
       .scaleEffect(configuration.isPressed ? 0.98 : 1)
       .contentShape(Rectangle())
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 }
       .dewButtonPointer()
   }
@@ -377,6 +378,7 @@ private struct DewRow: View {
           .accessibilityIdentifier("permissionGuide.dragIcon")
       }
     }
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .task(id: state == .draggable) {
       guard state == .draggable, !reduceMotion else { return }
@@ -408,8 +410,10 @@ final class AppDragView: NSView, NSDraggingSource {
   override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+  // Pointer action: permission-drag
   override func mouseDown(with event: NSEvent) {}
 
+  // Pointer action: permission-drag
   override func mouseDragged(with event: NSEvent) {
     // As Finder writes an app it drags: the file URL, the old filenames list and the path (System Settings' lists take
     // a Finder-like drag most reliably — PermissionFlow, MIT).
@@ -424,6 +428,7 @@ final class AppDragView: NSView, NSDraggingSource {
     item.setDraggingFrame(NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side),
                           contents: NSWorkspace.shared.icon(forFile: url.path))
     onDragging?(true)
+    // Pointer action: permission-drag
     beginDraggingSession(with: [item], event: event, source: self)
   }
 

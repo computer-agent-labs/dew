@@ -32,7 +32,7 @@ struct FolderDropIn: Equatable {
   /// E2E only: when each step happened (`CACurrentMediaTime`), for the drop-in's clip.
   @MainActor static var trace: [(step: String, at: Double)] = []
   @MainActor static func mark(_ step: String) {
-    if E2EViewFrames.enabled { trace.append((step, CACurrentMediaTime())) }
+    if UIAnchors.underE2E { trace.append((step, CACurrentMediaTime())) }
   }
 
   /// Moving things play it: the app's animations on (the preference the sidebar's rows read, `SidebarRowSupport`), Reduce

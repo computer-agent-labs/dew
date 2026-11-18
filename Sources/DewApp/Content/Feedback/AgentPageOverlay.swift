@@ -97,17 +97,41 @@ struct AgentEdgeGlows: View {
     let presence = AgentPresence.shared
     if let tab, let mark = presence.marks[tab.id], presence.questions[tab.id] == nil, presence.pauses[tab.id] == nil,
        presence.markersHidden == 0, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow {
-      AgentEdgeGlow(colour: AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent), cornerRadius: geometry.cornerRadius)
+      let colour = AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent)
+      Group {
+        if AgentGlowDrawing.swiftUI {
+          AgentEdgeGlow(colour: colour, cornerRadius: geometry.cornerRadius)
+        } else {
+          AgentEdgeGlowLayer(colour: colour, cornerRadius: geometry.cornerRadius)
+        }
+      }
         .frame(width: card.width, height: card.height)
         .e2eFrame("agent.glow.\(tab.id.uuidString)")
         .position(x: card.midX, y: card.midY)
         .transition(.opacity)
     }
+    #if DEW_MAX_GLASS
+    // The max glass twin's measurement switch (MaxGlass.glowAlways): the glow with no agent, for the glass under it.
+    // Drawn as the real glow is (above), so a run measures the glass under the glow the app draws.
+    if MaxGlass.glowAlways, let tab, presence.marks[tab.id] == nil {
+      Group {
+        if AgentGlowDrawing.swiftUI {
+          AgentEdgeGlow(colour: palette.accent, cornerRadius: geometry.cornerRadius)
+        } else {
+          AgentEdgeGlowLayer(colour: palette.accent, cornerRadius: geometry.cornerRadius)
+        }
+      }
+        .frame(width: card.width, height: card.height)
+        .position(x: card.midX, y: card.midY)
+    }
+    #endif
   }
 }
 
 /// The glow along a card's edge: a soft light inside it in the colour, no line (the soft light,
-/// a bit stronger), breathing slowly so it reads as "something is happening" without pulling the eye.
+/// a bit stronger), breathing slowly so it reads as "something is happening" without pulling the eye. Its numbers
+/// (`AgentGlowLook`) are drawn by one Core Animation layer (`AgentEdgeGlowLayer`); this SwiftUI view, which breathes by a
+/// `repeatForever` animation SwiftUI drives on the main thread, is kept behind `DEW_AGENT_GLOW_SWIFTUI=1`.
 private struct AgentEdgeGlow: View {
   let colour: Color
   let cornerRadius: CGFloat
@@ -117,13 +141,13 @@ private struct AgentEdgeGlow: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
-    shape.strokeBorder(colour.opacity(breathing ? 0.36 : 0.54), lineWidth: 18)
-      .blur(radius: 14.5)
+    shape.strokeBorder(colour.opacity(breathing ? AgentGlowLook.dimOpacity : AgentGlowLook.brightOpacity), lineWidth: AgentGlowLook.lineWidth)
+      .blur(radius: AgentGlowLook.blurRadius)
       .clipShape(shape)
       .allowsHitTesting(false)
       .onAppear {
-        guard policy.enabled, !reduceMotion else { return }
-        withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { breathing = true }
+        guard policy.enabled, !reduceMotion, !AgentGlowDrawing.stillForTests else { return }
+        withAnimation(.easeInOut(duration: AgentGlowLook.breathDuration).repeatForever(autoreverses: true)) { breathing = true }
       }
   }
 }
@@ -196,7 +220,7 @@ enum AgentEdgeLabel {
   /// The part of the card's top edge (window x) the label may use, or nil: no title row (`band` 0) or no frame above the
   /// card. The title row's empty part when it has room for the dot and Stop, else the edge's left end.
   @MainActor static func room(for tabID: UUID, card: CGRect, band: CGFloat) -> ClosedRange<CGFloat>? {
-    if E2EViewFrames.enabled { lastCheck[tabID] = "card \(card) band \(band) gap \(String(describing: AgentPresence.shared.titleGaps[tabID]))" }
+    if UIAnchors.underE2E { lastCheck[tabID] = "card \(card) band \(band) gap \(String(describing: AgentPresence.shared.titleGaps[tabID]))" }
     guard band > 0, card.minY >= leastMargin else { return nil }
     let least = AgentPresence.shared.pauses[tabID] == nil ? compactWidth : pausedCompactWidth
     if let gap = AgentPresence.shared.titleGaps[tabID] {
@@ -551,6 +575,7 @@ private struct AgentBannerButton: View {
       }
       .contentShape(shape)
       .scaleEffect(configuration.isPressed ? 0.97 : 1)
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 }
   }
 }
