@@ -308,10 +308,17 @@ public final class Palette {
     recompute()
   }
 
-  /// Convenience for the `NSApp.effectiveAppearance` observer.
+  /// Convenience for the `NSApp.effectiveAppearance` observer. The same appearance again writes
+  /// nothing: an observed property's write re-renders its readers even when the value is the same.
   public func updateSystemAppearance(_ appearance: NSAppearance) {
-    systemIsDark = ColorMath.isDark(appearance)
+    let dark = ColorMath.isDark(appearance)
+    if Self.writesEqualUpdates || dark != systemIsDark { systemIsDark = dark }
   }
+
+  /// `DEW_PALETTE_WRITE_ALWAYS=1` (set once by the app, `AppState.paletteWritesAlways`): every input written re-derives
+  /// and rewrites the outputs as before, even when they come out the same (perf comparison). Off: an update whose
+  /// outputs equal the current ones writes no state, so nothing re-renders.
+  public static var writesEqualUpdates = false
 
   /// The page colours last fed with `apply(page:)` (diagnostics / E2E).
   public var appliedPage: PageColors? { page }
@@ -397,7 +404,18 @@ public final class Palette {
 
     // Non-magic outputs don't depend on the page, so page changes don't republish them; nor do incognito's.
     let isMagic = setting == .magic && !incognito
-    let inputs = Inputs(incognito: incognito, setting: setting, systemIsDark: isMagic && systemIsDark, pageColor: isMagic ? effectivePageColor : nil,
+    // Magic's outputs read the Mac's appearance only through the page colour (in `pageColor`, from `updatePageState` and
+    // `wallpaperFrame`) and for a wallpaper's neutral title colour when no page colour sets the window's appearance
+    // (`titleBar` below). Elsewhere a light ↔ dark change gives the same outputs: they aren't written again.
+    let readsSystem: Bool
+    if Self.writesEqualUpdates {
+      readsSystem = isMagic
+    } else if case .neutral? = titleSource, isMagic {
+      if case .color? = effectivePageColor { readsSystem = false } else { readsSystem = true }
+    } else {
+      readsSystem = false
+    }
+    let inputs = Inputs(incognito: incognito, setting: setting, systemIsDark: readsSystem && systemIsDark, pageColor: isMagic ? effectivePageColor : nil,
                         titleSource: isMagic ? titleSource : nil, accentSource: isMagic ? accentSource : nil,
                         customTheme: setting == .custom && !incognito ? customTheme : nil)
     guard inputs != lastInputs else { return }

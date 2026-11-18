@@ -109,6 +109,58 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertEqual(steps, [true], "not for an open called off within its step")
   }
 
+  /// The app's runner (`ScheduledWork.afterCommit`) stands in for the 10 ms delay: the same two steps, the second when
+  /// the runner says, none from the scheduler.
+  func testOpenStepRunnerRunsTheSecondStepInsteadOfTheDelay() {
+    let panel = makePanel(windowWidth: 1440)
+    var steps: [(work: ScheduledWork, action: @MainActor () -> Void)] = []
+    panel.openStepRunner = { action in
+      let work = ScheduledWork()
+      steps.append((work, action))
+      return work
+    }
+    panel.showing = true
+    XCTAssertEqual(panel.contentWidth, RightPanelState.initialWidth, "content leads")
+    XCTAssertEqual(panel.width, 0)
+    XCTAssertTrue(panel.isShowingOrOpening)
+    XCTAssertEqual(scheduler.pendingCount, 0, "no delay scheduled")
+    XCTAssertEqual(steps.count, 1)
+
+    var opened = 0
+    panel.didOpenStep = { opened += 1 }
+    steps[0].action()
+    XCTAssertEqual(panel.width, RightPanelState.initialWidth)
+    XCTAssertTrue(panel.showing)
+    XCTAssertNotNil(panel.openStepRanAt)
+    XCTAssertEqual(opened, 1, "the open step's hook runs on the runner's step too")
+  }
+
+  func testOpenStepRunnerCancelledByAClose() {
+    let panel = makePanel(windowWidth: 1440)
+    var works: [ScheduledWork] = []
+    panel.openStepRunner = { _ in
+      let work = ScheduledWork()
+      works.append(work)
+      return work
+    }
+    panel.toggleSideView(.cheatSheet)
+    panel.toggleSideView(.cheatSheet)
+    XCTAssertEqual(works.count, 1)
+    XCTAssertTrue(works[0].isCancelled, "the close calls the open's step off")
+    XCTAssertFalse(panel.isShowingOrOpening)
+    XCTAssertEqual(panel.width, 0)
+  }
+
+  /// A runner that declines (`DEW_RIGHT_PANEL_OPEN_OLD=1`) leaves the open on the scheduler's 10 ms step.
+  func testOpenStepRunnerReturningNilUsesTheDelay() {
+    let panel = makePanel(windowWidth: 1440)
+    panel.openStepRunner = { _ in nil }
+    panel.showing = true
+    XCTAssertEqual(panel.width, 0)
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    XCTAssertEqual(panel.width, RightPanelState.initialWidth)
+  }
+
   func testCloseZeroesWidthAndCollapsesContentAfterAnimation() {
     let panel = makePanel(windowWidth: 1440)
     panel.width = 420
