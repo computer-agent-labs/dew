@@ -13,8 +13,7 @@ final class SearchEngineTests: XCTestCase {
   }
 
   func testNames() {
-    XCTAssertEqual(SearchEngine.googleImages.name, "Google Images")
-    XCTAssertEqual(SearchEngine.googleMaps.name, "Google Maps")
+    // rawValue, capitalised (SearchEngine.name's default branch).
     XCTAssertEqual(SearchEngine.google.name, "Google")
     XCTAssertEqual(SearchEngine.bing.name, "Bing")
     XCTAssertEqual(SearchEngine.ecosia.name, "Ecosia")

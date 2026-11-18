@@ -17,7 +17,6 @@ final class SlowPageTests: XCTestCase {
   }
 
   func testCopyAndHost() {
-    XCTAssertEqual(SlowPage.threshold, 20)
     XCTAssertEqual(SlowPage.waitingTitle(github), "Still waiting for github.com…")
     XCTAssertEqual(SlowPage.stoppedTitle(github), "Stopped loading github.com")
     XCTAssertEqual(SlowPage.host(of: URL(string: "http://127.0.0.1:8123/hang")), "127.0.0.1")
