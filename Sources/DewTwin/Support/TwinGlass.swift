@@ -2,22 +2,17 @@ import AppKit
 import DewCore
 
 // The twin's glass seam. Every Liquid Glass view the twin makes is a
-// `TwinGlassView`, and every blur material on a macOS 26+ path a `TwinMaterialView`. In today's twin build they are
-// Apple's own `NSGlassEffectView` and `NSVisualEffectView`, so nothing changes. Built with `make twin GLASS=max` (the
-// `DEW_MAX_GLASS` condition), they are our own glass instead: `MaxGlassView` (our backdrop layer and filter
-// chain), `MaxGlassMaterialView` and, under the main window, `MaxGlassWallpaperView` (TwinRootView). The arms are
-// read the same way (`MaxGlass`): `--dew-glass=own|system|off|offall`, `--dew-glass-backdrop=apple|wallpaper|live|
-// plain` (⌃⌥⌘G cycles), `--dew-glass-strict`, `--dew-glass-proof=`, `--dew-glass-census=`, `--dew-glass-test=`.
+// `TwinGlassView`, and every blur material on a macOS 26+ path a `TwinMaterialView`: our own glass in every build, never
+// Apple's: `MaxGlassView` (our backdrop layer and filter chain), `MaxGlassMaterialView`
+// and, under the main window, `MaxGlassWallpaperView` (TwinRootView). Where ours can't draw (Reduce Transparency, or a
+// macOS without the private classes: `MaxGlass.drawsFlat`) each draws our flat colour. The lab (`make twin GLASS=lab`,
+// `DEW_MAX_GLASS_LAB`) also reads the glass arms (`MaxGlass`): `--dew-glass=own|system|off|offall`,
+// `--dew-glass-backdrop=apple|wallpaper|live|plain` (⌃⌥⌘G cycles), `--dew-glass-strict`, `--dew-glass-proof=`,
+// `--dew-glass-census=`, `--dew-glass-test=`; its Apple's glass is marked APPLE-ARM.
 
-#if DEW_MAX_GLASS
 @available(macOS 26, *) typealias TwinGlassView = TwinMaxGlassView
 typealias TwinMaterialView = TwinMaxMaterialView
-#else
-@available(macOS 26, *) typealias TwinGlassView = NSGlassEffectView
-typealias TwinMaterialView = NSVisualEffectView
-#endif
 
-#if DEW_MAX_GLASS
 /// Where the twin's max glass reads which windows lie over the desktop picture.
 @MainActor
 enum TwinMaxGlass {
@@ -29,20 +24,23 @@ enum TwinMaxGlass {
   /// every glass in it turns its backdrop off or on (today's `maxGlassParked`).
   static let parkingDidChange = Notification.Name("TwinMaxGlassParkingDidChange")
 
-  /// `window` lies over the desktop picture (or the plain frame, or Reduce Transparency's solid): what the window's
+  /// Glass over the desktop may be clear in `window`: it lies over the desktop picture or the plain frame, never over
+  /// our flat colour (`solid`: Reduce Transparency, unsupported), where each glass draws the flat colour itself (today's
+  /// `MaxGlassWallpaper.clearsOverDesktop`, the `toldClear` its `maxGlassWallpaperWindow` follows). What the window's
   /// wallpaper view last showed (`MaxGlassWallpaperView.shown`). Mini-windows and panels have none: live glass.
-  static func isBacked(_ window: NSWindow?) -> Bool {
+  static func clearsOverDesktop(_ window: NSWindow?) -> Bool {
     guard let window, let shown = MaxGlassWallpaperView.shown[window.windowNumber] else { return false }
-    return shown.shows != "live" && shown.shows != "apple"
+    return shown.shows != "live" && shown.shows != "apple" && shown.shows != "solid"
   }
 }
 
-/// The twin's `liquidGlass(in:)` under max glass, with `NSGlassEffectView`'s face (`contentView`, `cornerRadius`): which
-/// glass draws follows `MaxGlassModifier` (MaxGlassWallpaper.swift) and `liquidGlass(in:)` (Surfaces.swift):
-/// - `--dew-glass=system`, or the `apple` backdrop (⌃⌥⌘G): Apple's Liquid Glass, an `NSGlassEffectView` inside;
-/// - `--dew-glass=off|offall`: no glass, the content alone;
+/// The twin's `liquidGlass(in:)`, with `NSGlassEffectView`'s face (`contentView`, `cornerRadius`): which glass draws
+/// follows `MaxGlassModifier` (MaxGlassWallpaper.swift) and `liquidGlass(in:)` (Surfaces.swift):
 /// - our glass (`own`): clear when it sits right on the desktop or on the frame's glass (`overDesktop`) in a window over
-///   the desktop picture (unless `--dew-glass-test=liveframe`), else our live backdrop (`MaxGlassView`) under the content.
+///   the desktop picture or the plain frame (unless `--dew-glass-test=liveframe`), else our backdrop (`MaxGlassView`,
+///   our flat colour where it can't draw) under the content;
+/// - the lab only (APPLE-ARM): `--dew-glass=system`, or the `apple` backdrop (⌃⌥⌘G), Apple's Liquid Glass, an
+///   `NSGlassEffectView` inside; `--dew-glass=off|offall`, no glass, the content alone.
 /// It arranges again when the backdrop switches or its window's backing changes, as SwiftUI's update does. As Apple's,
 /// the content is cut to the glass's shape (`clip`: its corners, continuous); callers rely on it.
 ///
@@ -54,7 +52,12 @@ enum TwinMaxGlass {
 @available(macOS 26, *)
 @MainActor
 final class TwinMaxGlassView: NSView {
-  enum Kind: Equatable { case apple, own, clear }
+  enum Kind: Equatable {
+    case own, clear
+    #if DEW_MAX_GLASS_LAB
+    case apple   // APPLE-ARM
+    #endif
+  }
 
   /// The content inside the glass (`NSGlassEffectView.contentView`): sized to the glass, over it, cut to its corners.
   var contentView: NSView? {
@@ -147,10 +150,13 @@ final class TwinMaxGlassView: NSView {
     applyContrast()
   }
 
-  /// `MaxGlassModifier`'s Increase Contrast look for the glass that draws now: on our glass only (the modifier is only
-  /// `liquidGlass(in:)`'s `own` arm, and Apple's backdrop takes the setting by itself).
+  /// `MaxGlassModifier`'s Increase Contrast look for the glass that draws now: on our glass only (in the lab, the
+  /// modifier is only `liquidGlass(in:)`'s `own` arm, and Apple's backdrop takes the setting by itself).
   private var contrast: MaxGlassContrastLook? {
-    guard MaxGlass.mode == .own, let kind, kind != .apple else { return nil }
+    guard kind != nil else { return nil }
+    #if DEW_MAX_GLASS_LAB   // APPLE-ARM
+    guard MaxGlass.mode == .own, kind != .apple else { return nil }
+    #endif
     return MaxGlassContrastLook.make(increase: increaseContrast,
                                      dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
                                      reduceTransparency: reduceTransparency)
@@ -188,14 +194,15 @@ final class TwinMaxGlassView: NSView {
 
   /// Which glass draws now (`MaxGlassModifier`'s choice), read once the view is in a window (`arrange`).
   private var wanted: Kind {
+    #if DEW_MAX_GLASS_LAB   // APPLE-ARM
     switch MaxGlass.mode {
     case .system: return .apple
     case .off, .offAll: return .clear
-    case .own:
-      if MaxGlassBackdrop.shared.backdrop == .apple { return .apple }
-      if overDesktop, TwinMaxGlass.isBacked(window), !MaxGlass.tests.contains("liveframe") { return .clear }
-      return .own
+    case .own: if MaxGlassBackdrop.shared.backdrop == .apple { return .apple }
     }
+    #endif
+    if overDesktop, TwinMaxGlass.clearsOverDesktop(window), !MaxGlass.tests.contains("liveframe") { return .clear }
+    return .own
   }
 
   /// Puts the glass `wanted` names under the content, if it changed (a view's glass changes only on a switch or a
@@ -217,12 +224,14 @@ final class TwinMaxGlassView: NSView {
     if content?.superview === clip { content?.removeFromSuperview() }
     clip.removeFromSuperview()
     switch next {
-    case .apple:
+    #if DEW_MAX_GLASS_LAB
+    case .apple:   // APPLE-ARM
       let glass = NSGlassEffectView(frame: bounds)
       glass.cornerRadius = cornerRadius
       glass.contentView = content
       addSubview(glass)
       apple = glass
+    #endif
     case .own:
       let glass = MaxGlassView(frame: bounds)
       glass.outline = .rect(radius: cornerRadius, continuous: true)
@@ -263,11 +272,11 @@ final class TwinMaxGlassView: NSView {
   }
 }
 
-/// The twin's blur material under max glass, with `NSVisualEffectView`'s face (`material`, `blendingMode`, `state`,
-/// `maskImage`): our `MaxGlassMaterialView` for the two materials Dew uses (full-screen UI and popover, as
-/// ShellChrome.swift's `VisualEffectBackground`) or `ownMaterial`, when `MaxGlass.drawsOwnMaterials`; else Apple's, as
-/// today. Which one is fixed when it's set up, as today's `makeNSView` (a material made after a switch to Apple's glass is
-/// Apple's). A mask image's cap insets give the corner radius (`TwinPeekBlur.roundedMask`: a rounded rect, circular).
+/// The twin's blur material, with `NSVisualEffectView`'s face (`material`, `blendingMode`, `state`, `maskImage`): our
+/// `MaxGlassMaterialView`, `ownMaterial` or the material for the two Dew uses (`.popover`; any other `.fullScreenUI`, as
+/// ShellChrome.swift's `VisualEffectBackground`), opaque in our flat colour where it can't draw. The lab's Apple's arm
+/// (APPLE-ARM: not `MaxGlass.drawsOwnMaterials`) keeps the system's. Which one is fixed when it's set up, as today's
+/// `makeNSView` (a material made after a switch to Apple's glass is Apple's). A mask image's cap insets give the corner radius (`TwinPeekBlur.roundedMask`: a rounded rect, circular).
 @MainActor
 final class TwinMaxMaterialView: NSView {
   var material: NSVisualEffectView.Material = .fullScreenUI { didSet { if material != oldValue { arrange() } } }
@@ -297,13 +306,11 @@ final class TwinMaxMaterialView: NSView {
   override var isFlipped: Bool { true }
 
   private var wanted: MaxGlassMaterial? {
+    #if DEW_MAX_GLASS_LAB   // APPLE-ARM
     guard MaxGlass.drawsOwnMaterials else { return nil }
+    #endif
     if let ownMaterial { return ownMaterial }
-    switch material {
-    case .fullScreenUI: return .fullScreenUI
-    case .popover: return .popover
-    default: return nil
-    }
+    return material == .popover ? .popover : .fullScreenUI
   }
 
   private func arrange() {
@@ -319,6 +326,7 @@ final class TwinMaxMaterialView: NSView {
       addSubview(view)
       own = view
     } else {
+      // APPLE-ARM: the lab's system material (`wanted` is never nil in the product).
       let view = NSVisualEffectView(frame: bounds)
       view.material = material
       view.blendingMode = blendingMode
@@ -340,4 +348,3 @@ final class TwinMaxMaterialView: NSView {
     own?.frame = bounds
   }
 }
-#endif

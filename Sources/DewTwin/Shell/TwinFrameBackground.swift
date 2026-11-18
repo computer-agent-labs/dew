@@ -114,9 +114,7 @@ final class TwinFrameBackground: NSView {
         glass?.removeFromSuperview()
         fill.removeFromSuperview()
         let glassView = TwinGlassView()
-        #if DEW_MAX_GLASS
         glassView.overDesktop = true   // the frame sits right on the desktop (today's RootView)
-        #endif
         glassContent.addSubview(fill)
         glassView.contentView = glassContent
         addSubview(glassView, positioned: .above, relativeTo: focusGlassView)
@@ -189,9 +187,7 @@ final class TwinFrameBackground: NSView {
       view = existing
     } else {
       view = TwinGlassView()
-      #if DEW_MAX_GLASS
       view.overDesktop = true   // the frame's focus glass: right on the desktop too
-      #endif
       view.wantsLayer = true  // its layer is nil until it's in a layer tree; the fade below sets that layer's opacity
       view.contentView = focusAccent
       view.alphaValue = 0

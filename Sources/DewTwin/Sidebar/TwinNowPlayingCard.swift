@@ -254,9 +254,7 @@ final class TwinNowPlayingCard: NSView {
     if shown.glassFrame, #available(macOS 26, *) {
       let view = (glass as? TwinGlassView) ?? {
         let view = TwinGlassView()
-        #if DEW_MAX_GLASS
         view.overDesktop = true   // on the frame: clear over wallpaper glass (EmbossedCardBackground)
-        #endif
         view.contentView = glassFill
         addSubview(view, positioned: .below, relativeTo: nil)
         glass = view

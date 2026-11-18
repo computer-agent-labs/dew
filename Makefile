@@ -105,10 +105,10 @@ perf:
 
 # The AppKit twin: the same app with no SwiftUI, from twin.yml, into its own DerivedData. Its app
 # is $(TWIN_APP). TWIN_BUNDLE_ID=com.dewbrowser.macos for a build the measuring rig compares with today's app.
-# `make twin GLASS=max`: the AppKit twin with our own glass in place of Liquid Glass, the lab (the same DEW_MAX_GLASS and
-# DEW_MAX_GLASS_LAB conditions and launch arms as today's max-glass build); `make twin GLASS=own`: the product build of
-# our glass (DEW_MAX_GLASS alone, as today's GLASS=own). Each into its own DerivedData.
-TWIN_DERIVED := build/TwinDerivedData$(if $(filter max,$(GLASS)),-maxglass)$(if $(filter own,$(GLASS)),-ownglass)
+# Its glass is our own in every build, as today's: plain `make twin` is the product. `make twin GLASS=lab`
+# (or its old name `GLASS=max`): the lab, DEW_MAX_GLASS_LAB (the same switches and Apple's-glass arm as today's lab),
+# into its own DerivedData.
+TWIN_DERIVED := build/TwinDerivedData$(if $(GLASS_LAB),-maxglass)
 TWIN_APP := $(TWIN_DERIVED)/Build/Products/$(CONFIG)/Dew.app
 
 # A build checks sources and the ledger; the merge guard (--merges) runs before each share or push of the twin branch,

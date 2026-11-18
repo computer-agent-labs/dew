@@ -326,7 +326,8 @@ final class ModalLayerHostingView: TwinShellModalLayer {
 }
 
 /// The blur and dim over a page card behind a Peek (ShellChrome.swift's `PeekBlurView`): the material at 45 % over the
-/// page, black 10 % over it, on the shrunk card, shrinking onto it from a gutter bigger on the Peek's spring.
+/// page (full over our flat colour, `PeekBlurView.blurStrength(flat:)`), black 10 % over it, on the shrunk card, shrinking
+/// onto it from a gutter bigger on the Peek's spring.
 @MainActor
 final class TwinPeekBlur: NSView {
   private let blur = TwinMaterialView()
@@ -340,7 +341,7 @@ final class TwinPeekBlur: NSView {
     blur.blendingMode = .withinWindow
     blur.state = .followsWindowActiveState
     blur.maskImage = Self.roundedMask(cornerRadius)
-    blur.alphaValue = 0.45
+    blur.alphaValue = Self.blurStrength(flat: MaxGlass.drawsFlat)
     blur.autoresizingMask = [.width, .height]
     dim.wantsLayer = true
     dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.1).cgColor
@@ -355,6 +356,10 @@ final class TwinPeekBlur: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  /// `PeekBlurView.blurStrength(flat:)`: light, so the page still shows (0.45), but full over our flat colour (Reduce
+  /// Transparency, unsupported glass), where a 45 % blur would leave the page sharp and legible under it.
+  static func blurStrength(flat: Bool) -> CGFloat { flat ? 1 : 0.45 }
 
   /// `VisualEffectBackground.roundedMask`: a stretchable rounded rect.
   static func roundedMask(_ radius: CGFloat) -> NSImage {
@@ -372,6 +377,9 @@ final class TwinPeekBlur: NSView {
   func place(_ rect: CGRect) {
     frame = rect
     for sub in subviews { sub.frame = bounds }
+    // Again at each placing, as today's `updateNSView`: a Reduce Transparency change made while a Peek is open takes at
+    // its next one (a Peek is made anew each time it opens).
+    blur.alphaValue = Self.blurStrength(flat: MaxGlass.drawsFlat)
     guard !shrunk, AnimationPolicy.app.enabled, let layer, rect.width > 0 else { return }
     shrunk = true
     let gutter = 2 * ShellGeometry.margin

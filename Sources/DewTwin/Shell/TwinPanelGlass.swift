@@ -24,13 +24,11 @@ final class TwinPanelGlass: NSView {
   var fillColor: NSColor? { didSet { if fillColor != oldValue { needsLayout = true } } }
   /// Without the rim (`PageFrost`: the frame's glass over a stuck page, a plain rectangle).
   var showsRim = true { didSet { if showsRim != oldValue { needsLayout = true } } }
-  #if DEW_MAX_GLASS
   /// The max glass twin: this panel is the window, right on the desktop (the sign-in and setup cards), so over the desktop
   /// picture it's clear (`TwinMaxGlassView.overDesktop`, today's `maxGlassOverDesktop`).
   var maxGlassOverDesktop = false {
     didSet { if #available(macOS 26, *) { (glass as? TwinGlassView)?.overDesktop = maxGlassOverDesktop } }
   }
-  #endif
   private let fill = TwinGlassFillView()
   /// The view the glass's fill is: what's drawn over it blends with the fill, as SwiftUI's views over a `PanelGlass` do.
   var contentView: NSView { fill }
@@ -109,10 +107,8 @@ final class TwinPanelGlass: NSView {
     if #available(macOS 26.0, *), let glass = glass as? TwinGlassView {
       glass.frame = bounds
       glass.cornerRadius = cornerRadius
-      #if DEW_MAX_GLASS
       // Our glass's Increase Contrast edge on the edge the clip leaves (today's `.maxGlassEdgeInset(rimInset)`, 6f65a1c88).
       glass.edgeInset = rimInset
-      #endif
       fill.frame = glass.bounds
       fill.layer?.cornerRadius = cornerRadius
       fill.layer?.cornerCurve = .continuous

@@ -285,10 +285,8 @@ final class TwinFolderPeekBubble: NSView {
   private let fill = TwinGlassFillView()
   private var glass: NSView?
   private let glassMask = TwinStillShapeLayer()
-  #if DEW_MAX_GLASS
   /// Apple's thin edge line over the glass's fill (`maxGlassRim`, the small glass); the max glass twin only.
   private var rim: MaxGlassRimView?
-  #endif
   private let solid = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
   private let resized: () -> Void
@@ -325,11 +323,9 @@ final class TwinFolderPeekBubble: NSView {
       view.layer?.mask = glassMask
       addSubview(view)
       glass = view
-      #if DEW_MAX_GLASS
       let rimView = MaxGlassRimView()
       addSubview(rimView, positioned: .above, relativeTo: view)
       rim = rimView
-      #endif
     }
     solid.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull()]
     layer?.addSublayer(solid)
@@ -411,11 +407,9 @@ final class TwinFolderPeekBubble: NSView {
       var toGlass = CGAffineTransform(translationX: -rect.minX, y: -rect.minY)
       let glassPath = path.copy(using: &toGlass)
       glassMask.path = glassPath
-      #if DEW_MAX_GLASS
       // The bubble's own outline, tip and all (`FolderPeekShape`), as the glass is cut.
       rim?.frame = rect
       rim?.shape = { _ in glassPath ?? CGMutablePath() }
-      #endif
       solid.isHidden = true
       emboss.update(rect: list.frame, cornerRadius: TwinFolderPeekList.cornerRadius, dark: dark, isOn: true)
     } else {
