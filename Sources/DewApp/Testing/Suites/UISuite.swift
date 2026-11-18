@@ -1597,7 +1597,19 @@ extension E2EContext {
     // Fresh workspaces may carry a seed page; only our tabs matter for order assertions.
     let ours = Set(ids)
     for extra in order(d, ws) where !ours.contains(extra) { await d.e2eCloseTab(id: extra) }
-    try await waitUntil("rows laid out", timeout: 3) { ids.count > 12 || ids.allSatisfy { d.e2eSidebarRowFrame(tabID: $0) != nil } }
+    // The rows on screen laid out: every row has a frame, or (a shorter window, a 1280x800 screen: rows below the sidebar's
+    // fold get none) the rows from the top have frames down to the first without one, and that stays so for two looks
+    // in a row (the list has finished laying out what's on screen).
+    var lastLaidOut = -1
+    try await waitUntil("rows laid out", timeout: 3, poll: 0.1) {
+      if ids.count > 12 { return true }
+      let framed = ids.map { d.e2eSidebarRowFrame(tabID: $0) != nil }
+      if framed.allSatisfy({ $0 }) { return true }
+      let top = framed.prefix(while: { $0 }).count
+      let stable = top > 0 && top == framed.filter({ $0 }).count && top == lastLaidOut
+      lastLaidOut = top
+      return stable
+    }
     let tree = E2ETree(ws: ws, byName: Dictionary(uniqueKeysWithValues: zip(names, ids)), order: order(d, ws))
     log("workspace \(title): \(describe(d, ws))")
     return tree
