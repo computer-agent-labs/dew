@@ -336,9 +336,8 @@ public extension ButtonStyle where Self == StandardButtonStyle {
 /// Modal action buttons (`ButtonStyles.Action` + `Action.Style` colours): 13pt semibold, radius 8, padding 15×12, press 0.98, colours per role
 /// from the environment `Palette`.
 public struct ActionButtonStyle: ButtonStyle {
-  public enum Role: Sendable, CaseIterable {
-    case mainAction, secondaryAction, cancelAction, touchIdAction, slackAction, mildDanger, surpriseDanger
-  }
+  /// `ActionButtonRole` (ActionButtonRole.swift, SwiftUI-free: modals name it).
+  public typealias Role = ActionButtonRole
 
   public var role: Role
 

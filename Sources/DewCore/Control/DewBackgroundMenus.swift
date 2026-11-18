@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 /// `dew ui click` and `dew ui key` with Dew in the background, and native menus: an open menu has the keyboard
 /// (WindowServer's StealKeyFocus) whichever app is in front, Dew active or
@@ -137,26 +136,5 @@ final class MenuControlProbeView: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     DewBackgroundMenus.mark(self, window != nil)
-  }
-}
-
-private struct MenuControlProbe: NSViewRepresentable {
-  let items: [DewMenuItem]?
-  func makeNSView(context: Context) -> MenuControlProbeView { MenuControlProbeView() }
-  func updateNSView(_ view: MenuControlProbeView, context: Context) { view.items = items }
-}
-
-extension View {
-  /// Marks a control that opens a native menu when clicked and that SwiftUI draws itself (a `.button`-style `Menu`), so
-  /// `dew ui click` refuses it with Dew in the background (`DewBackgroundMenus`). Pop-up buttons need no mark. Prefer
-  /// `.opensMenu(_:)`, which lets `dew` list and pick from it.
-  public func opensMenu() -> some View {
-    background(MenuControlProbe(items: nil).allowsHitTesting(false))
-  }
-
-  /// Marks a control that opens a menu drawn from `items` (`DewMenuContent`), so with Dew in the background `dew ui click`
-  /// lists them and `dew ui pick` runs one without the menu opening.
-  public func opensMenu(_ items: [DewMenuItem]) -> some View {
-    background(MenuControlProbe(items: items).allowsHitTesting(false))
   }
 }
