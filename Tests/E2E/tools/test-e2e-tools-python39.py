@@ -21,9 +21,10 @@ import unittest
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parents[2]
 # Every Python file scripts/run-e2e.sh starts. A new one belongs in this list.
-ON_THE_E2E_PATH = ['build-manifest.py', 'check-process-drain.py', 'engine-guard-refusal.py', 'profile-leak-check.py']
-# How often each script on the path names python3: the four tools, and the one inline script. A new use shows up here.
-PYTHON_USES = {'scripts/run-e2e.sh': 5, 'scripts/e2e-background.sh': 1, 'scripts/with-gui-lock.sh': 0}
+ON_THE_E2E_PATH = ['build-manifest.py', 'check-process-drain.py', 'engine-guard-kill.py', 'engine-guard-refusal.py',
+                   'profile-leak-check.py']
+# How often each script on the path names python3: the five tools, and the one inline script. A new use shows up here.
+PYTHON_USES = {'scripts/run-e2e.sh': 6, 'scripts/e2e-background.sh': 1, 'scripts/with-gui-lock.sh': 0}
 # Names that do not exist in Python 3.9's standard library.
 NEWER_THAN_39 = re.compile(r'\b(file_digest|tomllib|pairwise|bit_count|datetime\.UTC|ExceptionGroup|TaskGroup|strict=)')
 
