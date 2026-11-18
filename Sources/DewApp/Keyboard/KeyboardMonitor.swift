@@ -348,6 +348,8 @@ final class KeyboardMonitor {
     var handlerReturned: TimeInterval?
     /// The first text typed into the field.
     var firstEdit: TimeInterval?
+    /// How long the card's layout took in that handler (`layOutCommandBar`: the card, its rows and chips included).
+    var layOutDuration: TimeInterval?
     /// The main run loop's first commit point (where Core Animation commits) once the card's field is in the window: a
     /// proxy for the card being on its way to the screen, not its display.
     var commitPoint: TimeInterval?
@@ -390,7 +392,9 @@ final class KeyboardMonitor {
     lastCommandBarOpening = CommandBarOpening(session: session, keyTimestamp: event.timestamp, handlerStarted: handlerStarted)
     noteCommitPoint(session)
     if focusesCommandBarInHandler, focusedCommandBarID != session {
+      let layOutStarted = ProcessInfo.processInfo.systemUptime
       layOutCommandBar?()
+      lastCommandBarOpening?.layOutDuration = ProcessInfo.processInfo.systemUptime - layOutStarted
       if let field = CommandBarFieldRegistry.field, field.commandBarSession == session, let window = field.window,
          showsCommandBar(in: window), window.isKeyWindow {
         field.takeKeyboardFocus()
@@ -513,7 +517,7 @@ final class KeyboardMonitor {
   /// A key-down is going to the page: if the page passing on it opens the command bar, keys typed until it answers wait.
   private func awaitPageIfOpensCommandBar(_ event: NSEvent, snapshot: KeyboardFocusSnapshot) {
     guard awaitingPage == nil, snapshot.isWebContent,
-          let command = pipeline.secondPassCommand(KeyEvent(event), snapshot: snapshot), CommandID.opensCommandBar.contains(command) else { return }
+          let command = pipeline.secondPassCommand(KeyEvent(event), snapshot: snapshot), pipeline.env.opensCommandBar(command) else { return }
     let timestamp = event.timestamp
     awaitingPage = (timestamp, event.windowNumber, [])
     // A page that keeps the key never says so: then the held keys go to it after a moment.

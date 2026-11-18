@@ -143,7 +143,8 @@ public final class LazySearchIndexCache {
   }
 
   /// Tokens of the last presentation's tab candidates and command rows (only those are kept).
-  var tabTokens: [UUID: LazySearchSnapshot.TabTokens] = [:]
+  var tabTokens: [UUID: LazySearchSnapshot.TabTokens] { tabTokenSource?.tokens ?? [:] }
+  var tabTokenSource: LazySearchSnapshot.TabTokenSource?
   /// Shelves for ★ (`LazySearchSnapshot.ShelfIndex`), as of their last change.
   var shelfIndex: LazySearchSnapshot.ShelfIndex?
 

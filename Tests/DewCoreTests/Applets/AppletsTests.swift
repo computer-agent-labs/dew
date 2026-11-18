@@ -1058,6 +1058,21 @@ final class AppletRuntimeTests: XCTestCase {
     XCTAssertNil(library.activeApplet, "the kept page is shown")
   }
 
+  /// A download from a Peek whose browser's id changed after it was registered (made after its card showed) still
+  /// finds the page that opened it.
+  func testADownloadFromAPeekWhoseBrowserIDChangedFindsItsSource() async throws {
+    let applet = actions.addApplet(url: URL(string: "https://app.slack.com/client")!)!
+    runtime.ensureBrowser(for: applet)
+    mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+    await settle()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: applet) as? MockBrowserHandle)
+    let registered = peek.id
+    peek.simulateIdentifierDetached()
+    XCTAssertNotEqual(peek.id, registered)
+    XCTAssertTrue(runtime.downloadSource(peek.id)?.tab === applet, "the page that opened the Peek")
+    XCTAssertTrue(runtime.downloadSource(registered)?.tab === applet)
+  }
+
   func testAnAppletsLinkInAPrivateWorkspaceKeptAsAPageGoesSignedInToANormalWorkspace() async throws {
     let (applet, priv) = appletInAPrivateWorkspace()
     mock(applet).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)

@@ -212,12 +212,23 @@ public final class Palette {
   /// 65 % light, fixed rather than a Clear ↔ Tinted slider. The views pass the appearance they render
   /// in (the theme's, Magic's from the page, or the system's, live). The rest is the desktop through the glass, frosted
   /// as much as System Settings › Appearance › Liquid Glass says (`NSGlassTintAmount`, which AppKit reads at launch).
-  public static func glassFillOpacity(dark: Bool) -> Double { dark ? 0.85 : 0.65 }
+  /// In the max-glass twin, `--dew-glass-fill=` (`MaxGlass.fill`) replaces both, for every glass style alike.
+  public static func glassFillOpacity(dark: Bool) -> Double {
+    #if DEW_MAX_GLASS
+    if let fill = MaxGlass.fill { return fill.opacity(dark: dark) }
+    #endif
+    return dark ? 0.85 : 0.65
+  }
 
   /// How much of `background` fills the frame's glass here: almost opaque in incognito (`InkGlass.glassFillOpacity`),
   /// else by appearance (`glassFillOpacity(dark:)`), a touch more for a bold Custom theme (`frameGlassBoost`).
+  /// In the max-glass twin, `--dew-glass-fill=` is exact here (no Custom boost), so glass is compared at one fill;
+  /// incognito keeps its own.
   public func frameGlassFillOpacity(dark: Bool) -> Double {
-    incognito ? InkGlass.glassFillOpacity : min(1, Self.glassFillOpacity(dark: dark) + frameGlassBoost)
+    #if DEW_MAX_GLASS
+    if !incognito, let fill = MaxGlass.fill { return fill.opacity(dark: dark) }
+    #endif
+    return incognito ? InkGlass.glassFillOpacity : min(1, Self.glassFillOpacity(dark: dark) + frameGlassBoost)
   }
 
   /// Fill for views drawn on the frame or the floating sidebar's panel that hide what's under them (the tab list's
@@ -297,10 +308,17 @@ public final class Palette {
     recompute()
   }
 
-  /// Convenience for the `NSApp.effectiveAppearance` observer.
+  /// Convenience for the `NSApp.effectiveAppearance` observer. The same appearance again writes
+  /// nothing: an observed property's write re-renders its readers even when the value is the same.
   public func updateSystemAppearance(_ appearance: NSAppearance) {
-    systemIsDark = ColorMath.isDark(appearance)
+    let dark = ColorMath.isDark(appearance)
+    if Self.writesEqualUpdates || dark != systemIsDark { systemIsDark = dark }
   }
+
+  /// `DEW_PALETTE_WRITE_ALWAYS=1` (set once by the app, `AppState.paletteWritesAlways`): every input written re-derives
+  /// and rewrites the outputs as before, even when they come out the same (perf comparison). Off: an update whose
+  /// outputs equal the current ones writes no state, so nothing re-renders.
+  public static var writesEqualUpdates = false
 
   /// The page colours last fed with `apply(page:)` (diagnostics / E2E).
   public var appliedPage: PageColors? { page }
@@ -386,7 +404,18 @@ public final class Palette {
 
     // Non-magic outputs don't depend on the page, so page changes don't republish them; nor do incognito's.
     let isMagic = setting == .magic && !incognito
-    let inputs = Inputs(incognito: incognito, setting: setting, systemIsDark: isMagic && systemIsDark, pageColor: isMagic ? effectivePageColor : nil,
+    // Magic's outputs read the Mac's appearance only through the page colour (in `pageColor`, from `updatePageState` and
+    // `wallpaperFrame`) and for a wallpaper's neutral title colour when no page colour sets the window's appearance
+    // (`titleBar` below). Elsewhere a light ↔ dark change gives the same outputs: they aren't written again.
+    let readsSystem: Bool
+    if Self.writesEqualUpdates {
+      readsSystem = isMagic
+    } else if case .neutral? = titleSource, isMagic {
+      if case .color? = effectivePageColor { readsSystem = false } else { readsSystem = true }
+    } else {
+      readsSystem = false
+    }
+    let inputs = Inputs(incognito: incognito, setting: setting, systemIsDark: readsSystem && systemIsDark, pageColor: isMagic ? effectivePageColor : nil,
                         titleSource: isMagic ? titleSource : nil, accentSource: isMagic ? accentSource : nil,
                         customTheme: setting == .custom && !incognito ? customTheme : nil)
     guard inputs != lastInputs else { return }

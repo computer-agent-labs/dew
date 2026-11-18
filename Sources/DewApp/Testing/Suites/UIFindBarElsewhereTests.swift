@@ -29,6 +29,18 @@ extension UISuites {
         app.effects.miniWindows.close(tabID: miniTab.id)
       }
       system.env.setMappingMode(.modern)
+      // Each bar opens on the system-wide Find pasteboard's words and searches them, and the engine doesn't answer the
+      // same search again: the mini-window's words left there by an earlier run (one that stopped before the Peek's)
+      // would make its typed search go unanswered. Words on neither page to start from; the user's back after.
+      let findPasteboard = NSPasteboard(name: .find)
+      let savedFind = findPasteboard.string(forType: .string)
+      ctx.log("the Find pasteboard held \(savedFind == nil ? "nothing" : savedFind == "child page" ? "the mini-window's words" : savedFind == "child" ? "the Peek's words" : "other words")")
+      findPasteboard.clearContents()
+      findPasteboard.setString("dew e2e words on neither page", forType: .string)
+      ctx.onCleanup {
+        findPasteboard.clearContents()
+        if let savedFind { findPasteboard.setString(savedFind, forType: .string) }
+      }
 
       @MainActor func fieldFocused(in window: NSWindow) -> Bool {
         (window.firstResponder as? NSTextView).map { ($0.delegate as? NSTextField) != nil } ?? false

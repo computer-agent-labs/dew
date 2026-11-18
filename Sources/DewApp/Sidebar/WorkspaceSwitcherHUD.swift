@@ -38,6 +38,7 @@ final class CommandHoldMonitor {
   }
 
   func install() {
+    // Pointer action: none — a ⌘-click cancels holding ⌘
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
       nonisolated(unsafe) let e = event
       MainActor.assumeIsolated { self?.handle(e) }
@@ -101,6 +102,13 @@ final class CommandHoldMonitor {
     guard app.isActiveWindow else { return }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .function, .numericPad])
     lastFlags = flags
+    // A key without ⌘ (typing) while nothing is timed, blocked or shown: what the steps below do for it comes down to
+    // ending a hold that isn't there. `DEW_KEY_PATH_FULL=1`: every step, as before.
+    if !KeyPathSwitch.full, event.type == .keyDown, !flags.contains(.command), holdTask == nil, !commandBlockedUntilRelease,
+       !app.sidebar.showWorkspaceNumbers, appletBadges.isEmpty {
+      holdGeneration += 1
+      return
+    }
     let isMouse = event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown
     if isMouse {
       // Only the workspace row cares (the column's badges never did): a ⌘-click is no hold.
@@ -160,7 +168,7 @@ struct WorkspaceSwitcherHUD: View {
         ScrollView(.vertical, showsIndicators: false) {
           VStack(spacing: 5) {
             ForEach(Array(app.drawnWorkspaces.enumerated()), id: \.element.id) { index, ws in
-              Button { app.actions.goToWorkspace(ws) } label: {
+              Button { app.pickWorkspace(ws) } label: {
                 WorkspaceTileView(workspace: ws, isSelected: ws === app.currentWorkspace, isDropTarget: false,
                                   isDragPlaceholder: false, number: app.sidebar.showWorkspaceNumbers && index < 9 ? index + 1 : nil)
                   .frame(width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
