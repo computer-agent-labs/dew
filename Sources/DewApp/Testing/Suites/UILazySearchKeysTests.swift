@@ -7,9 +7,13 @@ import DewCore
 extension UISuites {
   func addLazySearchKeysTests(_ s: E2ESuite) {
     s.test("lazy search: ⌘⌫ deletes the line on an open page's row, two quick ⌥⌫ lock nothing, selected text goes first",
-           timeout: 90, requires: [.shellDriver, .foreground, .commandDriver]) { ctx in
-      let (_, w) = try await ctx.shell()
+           timeout: 90, requires: [.shellDriver, .foreground, .commandDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      // Its own page in front (the one an earlier test showed is gone with its workspace).
+      let ids = try await ctx.workspace(d, "Lazy keys", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
+      try await ctx.clickRow(d, w, try ctx.unwrap(ids["t"], "tab"))
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try await ctx.waitUntil("its page in front", timeout: 3) { app.mainPaneTab?.id != nil }
       let system = try ctx.unwrap(app.commandSystem, "command system")
       let stamp = Int(Date().timeIntervalSince1970)
       let openTag = "keysmith\(stamp)"
