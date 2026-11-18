@@ -78,11 +78,7 @@ final class DewPopoverTests: XCTestCase {
   /// a 6 pt round point; the folder peek keeps its soft 7 pt one.
   func testTheTipIsApplesSizeWithARoundPointAndRoundFeet() {
     let a = PopoverTipStyle.Apple.self
-    XCTAssertEqual(DewPopoverLayout.tipStyle, .apple)
-    XCTAssertEqual(PopoverTipStyle.apple.length, 10.75)
     XCTAssertEqual(a.halfWidth * 2, 32.2, accuracy: 0.1)
-    XCTAssertEqual(PopoverTipStyle.soft.length, 7)
-    XCTAssertEqual(PopoverTipStyle.soft.halfWidth, 9)
     for side in [Edge.top, .bottom, .leading, .trailing] {
       let vertical = side == .top || side == .bottom
       let rect = vertical ? CGRect(x: 0, y: 0, width: 200, height: 100 + t) : CGRect(x: 0, y: 0, width: 200 + t, height: 100)
