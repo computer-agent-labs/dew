@@ -7,7 +7,7 @@ import SwiftUI
 // folder, so it brings no macOS prompt by itself: only Add reads the folder.
 
 
-/// Dew's own page in a pane (`PaneCards`): today, only `dew://unpacked-extensions`.
+/// Dew's own page in a pane (`PaneCards`): `dew://unpacked-extensions`, `dew://acknowledgements`.
 struct DewPageView: View {
   let page: DewPage
   @Environment(AppState.self) private var app
@@ -18,6 +18,8 @@ struct DewPageView: View {
       if let extensions = app.commandSystem?.extensions {
         UnpackedExtensionsPageView(system: extensions)
       }
+    case .acknowledgements:
+      AcknowledgementsPageView()
     }
   }
 }

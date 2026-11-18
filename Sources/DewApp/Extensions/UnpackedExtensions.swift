@@ -57,14 +57,7 @@ extension ExtensionsSystem {
   }
 
   /// Opens the page (the one open in this workspace, if there is one).
-  func openUnpackedExtensionsPage() {
-    let url = DewPage.unpackedExtensions.url
-    if let open = context.tabs.first(where: { DewPage.page($0.url) == .unpackedExtensions && $0.workspaceID == currentWorkspaceID }) {
-      context.goToTab(open.id)
-    } else {
-      context.createTab(url: url, options: TabOpenOptions(createLast: true))
-    }
-  }
+  func openUnpackedExtensionsPage() { context.openDewPage(.unpackedExtensions) }
 
   /// Right after setup: the page opens once by itself, when an import found some not in Dew yet ("Open the page
   /// once").
