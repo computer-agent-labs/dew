@@ -1,0 +1,56 @@
+diff --git a/cc/scheduler/scheduler_state_machine.cc b/cc/scheduler/scheduler_state_machine.cc
+--- a/cc/scheduler/scheduler_state_machine.cc
++++ b/cc/scheduler/scheduler_state_machine.cc
+@@ -5,6 +5,7 @@
+ #include "cc/scheduler/scheduler_state_machine.h"
+ 
+ #include <algorithm>
++#include <atomic>
+ 
+ #include "base/check_op.h"
+ #include "base/format_macros.h"
+@@ -58,6 +59,14 @@
+                                            state_machine);
+ }
+ 
++// Dew (patch 0027, main frames at the display rate, live): set by Dew's
++// renderer-side app through dew_main_frame_full_rate_v1() (end of this
++// file). While true, the ThrottleMainFrameTo60Hz interval is still worked out
++// (it is cached only when the vsync interval changes, so the feature stays on)
++// but not applied: main frames run at the display rate, as with the feature
++// off. Default false: Chrome's behaviour, and other embedders, are unchanged.
++std::atomic<bool> g_dew_main_frame_full_rate{false};
++
+ }  // namespace
+ 
+ SchedulerStateMachine::SchedulerStateMachine(const SchedulerSettings& settings)
+@@ -1847,7 +1856,8 @@
+ }
+ 
+ base::TimeDelta SchedulerStateMachine::MainFrameThrottledInterval() const {
+-  if (DisableThrottlingDueToHighFramerateRequests()) {
++  if (DisableThrottlingDueToHighFramerateRequests() ||
++      g_dew_main_frame_full_rate.load(std::memory_order_relaxed)) {
+     return base::TimeDelta();
+   } else {
+     return main_frame_throttled_interval_;
+@@ -1855,3 +1865,19 @@
+ }
+ 
+ }  // namespace cc
++
++// Dew (patch 0027): Dew's renderer-side app looks this up in the CEF framework
++// (dlsym) and calls it on the renderer main thread when the renderer starts
++// and whenever Dew's High refresh rate state changes (the Mac is plugged in or
++// unplugged, or the setting changes). `full_rate` != 0 lets this renderer's
++// main frames (rAF, style, layout, paint) run at the display rate even though
++// ThrottleMainFrameTo60Hz is on; 0 puts the 60 Hz throttle back. Every
++// compositor scheduler in the process reads it at its next BeginImplFrame, so
++// open pages switch without a reload. Returns the switch's version, 1: a
++// symbol that is found and answers 1 is how the app knows the engine has it.
++extern "C" __attribute__((visibility("default"))) int
++dew_main_frame_full_rate_v1(int full_rate) {
++  cc::g_dew_main_frame_full_rate.store(full_rate != 0,
++                                       std::memory_order_relaxed);
++  return 1;
++}

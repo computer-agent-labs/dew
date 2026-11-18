@@ -1087,7 +1087,7 @@ public enum BrowserColorScheme: Sendable {
   /// Pages give Chromium's Annotated Page Content (`BrowserHandle.pageContent`); without it `dew snapshot` can't see into
   /// another site's frames.
   var canReadPageContent: Bool { get }
-  /// e.g. "Chromium 156.0.8078.80 (CEF 156.0.15+gcf671c0+chromium-156.0.8078.80)".
+  /// e.g. "Chromium 158.0.8127.18 (CEF 158.0.3+g8c29be2+chromium-158.0.8127.18)".
   var versionDescription: String { get }
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle
   /// Scripts injected into every browser created after the call (and into new documents of existing ones).

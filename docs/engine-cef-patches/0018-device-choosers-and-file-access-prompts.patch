@@ -443,7 +443,7 @@ index 224eb04..1920086 100644
  
  #endif  // CEF_LIBCEF_BROWSER_PERMISSION_PROMPT_H_
 diff --git a/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc b/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
-index e3dae05..2f1a8b4 100644
+index f4a61ed..44db59e 100644
 --- a/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
 +++ b/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
 @@ -17,6 +17,8 @@
@@ -523,7 +523,7 @@ index e3dae05..2f1a8b4 100644
  void ShowFileSystemAccessRestrictedDirectoryDialogOnUIThread(
      content::GlobalRenderFrameHostId frame_id,
      const url::Origin& origin,
-@@ -232,6 +281,20 @@ void ShowFileSystemAccessRestrictedDirectoryDialogOnUIThread(
+@@ -233,6 +282,20 @@ void ShowFileSystemAccessRestrictedDirectoryDialogOnUIThread(
      return;
    }
  
@@ -542,9 +542,9 @@ index e3dae05..2f1a8b4 100644
 +#endif  // BUILDFLAG(ENABLE_CEF)
 +
    ShowFileSystemAccessRestrictedDirectoryDialog(
-       origin, handle_type, std::move(callback), web_contents);
+       origin, handle_type, access_trigger, std::move(callback), web_contents);
  }
-@@ -262,6 +325,25 @@ void ShowFileSystemAccessDangerousFileDialogOnUIThread(
+@@ -263,6 +326,25 @@ void ShowFileSystemAccessDangerousFileDialogOnUIThread(
      return;
    }
  
@@ -571,22 +571,22 @@ index e3dae05..2f1a8b4 100644
                                            std::move(callback), web_contents);
  }
 diff --git a/chrome/browser/file_system_access/file_system_access_permission_request_manager.cc b/chrome/browser/file_system_access/file_system_access_permission_request_manager.cc
-index d55873f..2b1a05f 100644
+index 734d4ac..6e872eb 100644
 --- a/chrome/browser/file_system_access/file_system_access_permission_request_manager.cc
 +++ b/chrome/browser/file_system_access/file_system_access_permission_request_manager.cc
-@@ -5,6 +5,9 @@
- #include "chrome/browser/file_system_access/file_system_access_permission_request_manager.h"
+@@ -6,6 +6,9 @@
  
  #include "base/command_line.h"
+ #include "base/functional/bind.h"
 +#include "base/json/json_writer.h"
 +#include "base/values.h"
 +#include "cef/libcef/features/features.h"
  #include "chrome/browser/ui/file_system_access/file_system_access_dialogs.h"
  #include "chrome/browser/ui/file_system_access/file_system_access_permission_dialog.h"
  #include "components/permissions/permission_util.h"
-@@ -12,6 +15,71 @@
- #include "content/public/browser/browser_task_traits.h"
+@@ -15,6 +18,72 @@
  #include "content/public/browser/browser_thread.h"
+ #include "content/public/browser/web_contents.h"
  
 +#if BUILDFLAG(ENABLE_CEF)
 +#include "cef/libcef/browser/permission_prompt.h"
@@ -653,10 +653,11 @@ index d55873f..2b1a05f 100644
 +}  // namespace
 +#endif  // BUILDFLAG(ENABLE_CEF)
 +
++
  namespace {
  
  using FileRequestData =
-@@ -163,6 +231,29 @@ void FileSystemAccessPermissionRequestManager::DequeueAndShowRequest() {
+@@ -195,6 +264,37 @@ void FileSystemAccessPermissionRequestManager::DequeueAndShowRequest() {
      return;
    }
  
@@ -664,18 +665,26 @@ index d55873f..2b1a05f 100644
 +  // Dew: the app asks (patch 0013).
 +  if (permission_prompt::DewHasQuestionHandler()) {
 +    const RequestType type = current_request_->data.request_type;
++    // The answer is for this request only: since Chromium 158 the manager
++    // belongs to the tab and drops its requests when the tab's contents are
++    // discarded (OnDiscardContents), and OnPermissionDialogResult() needs a
++    // current request.
++    const Request* const request = current_request_.get();
 +    if (permission_prompt::DewAsk(
 +            web_contents(), DewFileAccessQuestion(current_request_->data),
 +            base::BindOnce(
 +                [](base::WeakPtr<FileSystemAccessPermissionRequestManager>
 +                       manager,
-+                   RequestType type, int answer) {
-+                  if (manager) {
++                   const Request* request,
++                   const content::WebContents* contents, RequestType type,
++                   int answer) {
++                  if (manager && manager->current_request_.get() == request &&
++                      manager->web_contents() == contents) {
 +                    manager->OnPermissionDialogResult(
 +                        DewFileAccessAnswer(type, answer));
 +                  }
 +                },
-+                weak_factory_.GetWeakPtr(), type))) {
++                weak_factory_.GetWeakPtr(), request, web_contents(), type))) {
 +      return;
 +    }
 +    OnPermissionDialogResult(permissions::PermissionAction::DISMISSED);
@@ -687,7 +696,7 @@ index d55873f..2b1a05f 100644
      case RequestType::kNewPermission:
        ShowFileSystemAccessPermissionDialog(
 diff --git a/chrome/browser/ui/views/permissions/chooser_bubble_ui.cc b/chrome/browser/ui/views/permissions/chooser_bubble_ui.cc
-index 6f672ac..d9f578c 100644
+index d3672a7..1de4d73 100644
 --- a/chrome/browser/ui/views/permissions/chooser_bubble_ui.cc
 +++ b/chrome/browser/ui/views/permissions/chooser_bubble_ui.cc
 @@ -7,6 +7,7 @@
@@ -698,7 +707,7 @@ index 6f672ac..d9f578c 100644
  #include "chrome/browser/picture_in_picture/picture_in_picture_occlusion_tracker.h"
  #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
  #include "chrome/browser/platform_util.h"
-@@ -35,6 +36,10 @@
+@@ -36,6 +37,10 @@
  #include "ui/views/widget/widget.h"
  #include "ui/views/window/dialog_delegate.h"
  
@@ -709,7 +718,7 @@ index 6f672ac..d9f578c 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
  #include "chrome/browser/ui/views/extensions/chooser_dialog_view.h"
  #include "chrome/browser/ui/views/extensions/extensions_container_views.h"
-@@ -329,6 +334,14 @@ base::OnceClosure ShowDeviceChooserDialogForExtension(
+@@ -355,6 +360,14 @@ base::OnceClosure ShowDeviceChooserDialogForExtension(
  base::OnceClosure ShowDeviceChooserDialog(
      content::RenderFrameHost* owner,
      std::unique_ptr<permissions::ChooserController> controller) {
