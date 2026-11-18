@@ -548,11 +548,13 @@ final class OnboardingSystem {
   /// Personal's tile: picks the Custom theme and opens the picker.
   func editCustomTheme() {
     colorScheme = .custom
+    model.moveWithinPage(back: false)
     editingCustomTheme = true
   }
 
   /// Back from the picker to the tiles (Personal stays picked).
   func closeCustomTheme() {
+    model.moveWithinPage(back: true)
     editingCustomTheme = false
   }
 

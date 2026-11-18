@@ -85,6 +85,10 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertTrue(model.showsBack)
     model.back()
     XCTAssertEqual(model.importStage, .pick, "back from what comes over: the browsers")
+    XCTAssertTrue(model.isBack)
+    model.importStage = .what
+    XCTAssertFalse(model.isBack, "Continue after a back slides in forwards")
+    model.back()
 
     model.importStage = .importing
     XCTAssertFalse(model.canGoBack, "not while it's bringing things over")

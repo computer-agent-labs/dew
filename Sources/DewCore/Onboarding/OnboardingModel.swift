@@ -23,7 +23,11 @@ public enum OnboardingImportStage: String, Sendable {
 @Observable
 public final class OnboardingModel {
   public private(set) var page: OnboardingPage = .importData
-  public var importStage: OnboardingImportStage = .pick
+  /// Back only ever returns it to the browsers, so a move to a later stage is forwards: it clears `isBack`, or Continue
+  /// after a back would slide in like another back.
+  public var importStage: OnboardingImportStage = .pick {
+    didSet { if importStage != .pick { isBack = false } }
+  }
   /// Pick your apps is on the path: the import didn't bring applets, or there was no import ("Start fresh").
   public var showsApps = true
   /// The short setup of an account set up on another Mac with a synced library: the default browser and the welcome
@@ -102,6 +106,11 @@ public final class OnboardingModel {
     guard path.contains(target) else { return }
     isBack = false
     page = target
+  }
+
+  /// A move inside the page (Look's tiles to the Personal picker and back): the column slides the way it went.
+  public func moveWithinPage(back: Bool) {
+    isBack = back
   }
 
   public func back() {
