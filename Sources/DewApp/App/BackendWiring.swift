@@ -164,7 +164,8 @@ extension AppDelegate {
   func handleDewURL(_ url: URL) -> Bool {
     guard let backend = appState?.backend, let link = DewMagicLink.parse(url, apiBase: backend.config.apiBase) else { return false }
     let env = commandSystem?.env
-    if appState?.requiresSignIn != true { env?.modals.present(.signIn) }
+    // The sign-in card already over Settings asks there; otherwise the card opens as the modal.
+    if appState?.requiresSignIn != true, env?.modals.shownSettingsSheetID != "signIn" { env?.modals.present(.signIn) }
     Task { @MainActor in await backend.account.completeMagicLink(link, confirm: true) }
     return true
   }

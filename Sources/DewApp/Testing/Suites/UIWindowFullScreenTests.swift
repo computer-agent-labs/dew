@@ -593,6 +593,15 @@ extension UISuites {
       ctx.expect(abs(barAfter.minY - barBefore.minY) < 1, "the top bar is back at the top")
     }
 
+    // macOS draws the fig light's window menu in a process of its own (ThemeWidgetControlViewService): a window above
+    // the rest on screen, no NSMenu of ours, and the app's own captures leave it out.
+    @MainActor func menuWindows() -> [[String: Any]] {
+      (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).filter {
+        ($0[kCGWindowOwnerName as String] as? String) == "ThemeWidgetControlViewService"
+          && ($0[kCGWindowLayer as String] as? Int ?? 0) >= NSWindow.Level.popUpMenu.rawValue
+      }
+    }
+
     // The fig light carries a system zoom button (`NativeZoomButtonNSView`), and while it's in the window the title bar's
     // own stays hidden: only the fig light shows. Its hover opens macOS's window menu, its click goes full screen, and
     // there the title bar has the green button: at the entry the fig light's button is still there, and
@@ -605,21 +614,21 @@ extension UISuites {
       let titleBar = [window.standardWindowButton(.closeButton), window.standardWindowButton(.miniaturizeButton), window.titleBarZoomButton]
       ctx.expect(titleBar.allSatisfy { $0?.isHidden == true }, "\(name): the title bar's stoplights are hidden")
       ctx.expect(window.standardWindowButton(.zoomButton)?.isHidden == false, "\(name): the fig light's button isn't")
-      ctx.capture(window, "\(name)-fig-light-only")
+      // Its pictures are only saved, never checked, and wait for `DEW_E2E_SCREEN_CAPTURE=1` like the other window-server
+      // captures: where the app holds Screen Recording (macOS 27), even a capture of our own window raises the "bypass
+      // the private window picker" prompt, which only a person can answer, and seals the run INVALID (test Macs, 16 Nov).
+      let captures = ProcessInfo.processInfo.environment["DEW_E2E_SCREEN_CAPTURE"] == "1"
+      if captures {
+        ctx.capture(window, "\(name)-fig-light-only")
+      } else {
+        ctx.log("\(name): no captures (DEW_E2E_SCREEN_CAPTURE=1 turns them on)")
+      }
       let fig = try ctx.unwrap(window.standardWindowButton(.zoomButton), "\(name): the fig light's button")
       let light = fig.convert(fig.bounds, to: nil)
       let centre = NSPoint(x: light.midX, y: light.midY)
       let content = try ctx.unwrap(window.contentView, "\(name): content view")
       ctx.expect(content.hitTest(content.superview?.convert(centre, from: nil) ?? centre) === fig, "\(name): the fig light's button is what the pointer finds there")
 
-      // macOS draws the menu in a process of its own (ThemeWidgetControlViewService): a window above the rest on screen,
-      // no NSMenu of ours, and the app's own captures leave it out.
-      @MainActor func menuWindows() -> [[String: Any]] {
-        (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).filter {
-          ($0[kCGWindowOwnerName as String] as? String) == "ThemeWidgetControlViewService"
-            && ($0[kCGWindowLayer as String] as? Int ?? 0) >= NSWindow.Level.popUpMenu.rawValue
-        }
-      }
       await E2EInput.hover(to: centre, in: window)
       let opened = await ctx.poll(timeout: 4) { !menuWindows().isEmpty }
       ctx.expect(opened, "\(name): hovering the fig light opens macOS's window menu")
@@ -637,7 +646,17 @@ extension UISuites {
       let screen = try ctx.unwrap(window.screen, "\(name): the window's screen")
       await E2EInput.hover(to: window.convertPoint(fromScreen: NSPoint(x: screen.frame.midX, y: screen.frame.maxY - 1)), in: window)
       await ctx.sleep(1.5)
-      ctx.captureScreen(screen, "\(name)-full-screen-title-bar")
+      // Own-window captures only (`WindowServerCapture.windowImage`), and only with `captures`: a whole-screen shot always
+      // raises the prompt above. In full screen the window covers the screen; the title bar macOS reveals there is a
+      // window of ours of its own.
+      if captures {
+        ctx.capture(window, "\(name)-full-screen")
+        if let titleBarWindow = zoom.window, titleBarWindow !== window {
+          ctx.capture(titleBarWindow, "\(name)-full-screen-title-bar")
+        } else {
+          ctx.log("\(name): the title bar is in the window itself, captured with it")
+        }
+      }
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: window)
     }
 
@@ -677,6 +696,177 @@ extension UISuites {
       }
       mini.makeKeyAndOrderFront(nil)
       try await checkFigLight(ctx, mini, "mini-window")
+    }
+
+    // Behind a modal the fig light's system zoom button is hidden, not taken away: a new one is a whole view
+    // (`ThemeWidgetView`), too much to make again on every modal's close.
+    s.test("window: behind a modal the fig light's zoom button is hidden, and the same one shows again when it closes",
+           timeout: 45, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let away = NSPoint(x: content.bounds.midX, y: content.bounds.midY)
+      ctx.onCleanup {
+        system.env.modals.dismiss()
+        await E2EInput.hover(to: away, in: w)
+      }
+      @MainActor func surfaces() -> [NativeZoomButtonNSView] {
+        var found: [NativeZoomButtonNSView] = []
+        func walk(_ view: NSView) {
+          if let surface = view as? NativeZoomButtonNSView { found.append(surface) }
+          view.subviews.forEach(walk)
+        }
+        if let root = w.contentView?.superview { walk(root) }
+        return found
+      }
+      // Whether VoiceOver can reach the button: what the window's accessibility hit test finds under the light's centre
+      // (as VoiceOver does), followed up its parents. The button's own AX element can be a child or cell of the view,
+      // so a walk down the tree comparing objects missed it on the test Mac.
+      @MainActor func inAccessibilityTree(_ button: NSButton) -> Bool {
+        let spot = w.convertToScreen(button.convert(button.bounds, to: nil))
+        var element = w.accessibilityHitTest(NSPoint(x: spot.midX, y: spot.midY)) as AnyObject?
+        var steps = 0
+        while let current = element, steps < 50 {
+          if current === button || current === button.cell { return true }
+          element = current.accessibilityParent?() as AnyObject?
+          steps += 1
+        }
+        return false
+      }
+      try await ctx.waitUntil("a fig light's button is in the window", timeout: 5) { surfaces().contains { !$0.isHiddenOrHasHiddenAncestor } }
+      let before = surfaces().map(ObjectIdentifier.init)
+      let surface = try ctx.unwrap(surfaces().first { !$0.isHiddenOrHasHiddenAncestor }, "the shown fig light's button")
+      let button = try ctx.unwrap(surface.systemButton, "the system's zoom button inside it")
+      let light = surface.convert(surface.bounds, to: nil)
+      let centre = NSPoint(x: light.midX, y: light.midY)
+      ctx.expect(button.isEnabled, "shown, the button is enabled")
+      ctx.expect(inAccessibilityTree(button), "shown, the button is in the window's accessibility tree")
+
+      system.env.presentLazySearch()
+      try await ctx.waitUntil("the command bar is up", timeout: 3) { app.isAnyModalShowing }
+      try await ctx.waitUntil("behind it the fig light's button is hidden", timeout: 3) {
+        surfaces().allSatisfy(\.isHiddenOrHasHiddenAncestor)
+      }
+      ctx.expectEqual(surfaces().map(ObjectIdentifier.init), before, "it's still in the window, not taken away")
+      ctx.expect(!button.isEnabled, "hidden, the button is disabled")
+      ctx.expect(!inAccessibilityTree(button), "hidden, the button isn't in the window's accessibility tree")
+      // The button tracks the pointer itself (`ThemeWidgetView`): hidden, its hover must open no window menu.
+      await E2EInput.hover(to: centre, in: w)
+      let openedBehind = await ctx.poll(timeout: 2) { !menuWindows().isEmpty }
+      ctx.expect(!openedBehind, "hovering the fig light behind the command bar opens no window menu")
+      await E2EInput.hover(to: away, in: w)
+      _ = await ctx.poll(timeout: 3) { menuWindows().isEmpty }
+
+      system.env.modals.dismiss()
+      try await ctx.waitUntil("the command bar is gone", timeout: 3) { !app.isAnyModalShowing }
+      try await ctx.waitUntil("the fig light's button shows again", timeout: 3) { surfaces().contains { !$0.isHiddenOrHasHiddenAncestor } }
+      ctx.expectEqual(surfaces().map(ObjectIdentifier.init), before, "the same button, not a new one")
+      ctx.expect(button.isEnabled, "shown again, the button is enabled again")
+      ctx.expect(inAccessibilityTree(button), "shown again, the button is in the accessibility tree again")
+      // And works as before: its hover opens the window menu.
+      await E2EInput.hover(to: centre, in: w)
+      let opened = await ctx.poll(timeout: 4) { !menuWindows().isEmpty }
+      ctx.expect(opened, "shown again, hovering the fig light opens macOS's window menu")
+      await E2EInput.hover(to: away, in: w)
+      _ = await ctx.poll(timeout: 3) { menuWindows().isEmpty }
+    }
+
+    // While the fig light's button is hidden behind a modal it's still the window's zoom button
+    // (`standardWindowButton(.zoomButton)` answers with it), and it's disabled: Window ▸ Zoom must still zoom, and the
+    // window losing and taking the keyboard back must not enable it again.
+    s.test("window: behind a modal Window ▸ Zoom still zooms, and a key change leaves the hidden fig light's button off",
+           timeout: 60, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let start = w.frame
+      let other = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 240, height: 160), styleMask: [.titled],
+                           backing: .buffered, defer: false)
+      other.isReleasedWhenClosed = false
+      ctx.onCleanup {
+        other.orderOut(nil)
+        system.env.modals.dismiss()
+        if w.frame != start {
+          w.setFrame(start, display: true)
+          await ctx.sleep(0.3)
+        }
+        w.makeKeyAndOrderFront(nil)
+      }
+      @MainActor func surfaces() -> [NativeZoomButtonNSView] {
+        var found: [NativeZoomButtonNSView] = []
+        func walk(_ view: NSView) {
+          if let surface = view as? NativeZoomButtonNSView { found.append(surface) }
+          view.subviews.forEach(walk)
+        }
+        if let root = w.contentView?.superview { walk(root) }
+        return found
+      }
+      // Window ▸ Zoom (`MenuBarBuilder`) sends `performZoom(_:)` to the key window; the frame changes when it zooms.
+      @MainActor func zoomChanges() async -> Bool {
+        let before = w.frame
+        w.performZoom(nil)
+        return await ctx.poll(timeout: 3) { w.frame != before }
+      }
+      // The Window ▸ Zoom item as the menu bar validates it (the target AppKit finds for its nil-targeted action), so a
+      // greyed-out item would show here: `performZoom(nil)` above skips menu validation.
+      @MainActor func zoomItemEnabled() -> Bool? {
+        func find(_ menu: NSMenu) -> NSMenuItem? {
+          for item in menu.items {
+            if item.action == #selector(NSWindow.performZoom(_:)) { return item }
+            if let sub = item.submenu, let found = find(sub) { return found }
+          }
+          return nil
+        }
+        guard let main = NSApp.mainMenu, let item = find(main) else { return nil }
+        guard let target = NSApp.target(forAction: #selector(NSWindow.performZoom(_:)), to: nil, from: item) else { return false }
+        return (target as? NSMenuItemValidation)?.validateMenuItem(item) ?? true
+      }
+      try await ctx.waitUntil("a fig light's button is in the window", timeout: 5) { surfaces().contains { !$0.isHiddenOrHasHiddenAncestor } }
+      let zoomItemWithoutModal = try ctx.unwrap(zoomItemEnabled(), "the Window menu's Zoom item")
+      ctx.expect(zoomItemWithoutModal, "without a modal the Window menu's Zoom item is on")
+      // Control, no modal: Window ▸ Zoom zooms here, and back.
+      guard await zoomChanges() else { try ctx.skip("Window ▸ Zoom changes nothing on this screen without a modal") }
+      await ctx.sleep(0.6)
+      w.performZoom(nil)
+      _ = await ctx.poll(timeout: 3) { w.frame == start }
+      await ctx.sleep(0.6)
+
+      system.env.presentLazySearch()
+      try await ctx.waitUntil("the command bar is up", timeout: 3) { app.isAnyModalShowing }
+      try await ctx.waitUntil("behind it the fig light's button is hidden", timeout: 3) {
+        surfaces().allSatisfy(\.isHiddenOrHasHiddenAncestor)
+      }
+      let buttons = surfaces().compactMap(\.systemButton)
+      ctx.expect(!buttons.isEmpty && buttons.allSatisfy { !$0.isEnabled }, "hidden, the fig light's buttons are off")
+
+      // The keyboard goes to another window and comes back, the command bar still up.
+      other.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("the other window has the keyboard", timeout: 3) { other.isKeyWindow }
+      w.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("the browser window has the keyboard again", timeout: 3) { w.isKeyWindow }
+      other.orderOut(nil)
+      await ctx.sleep(0.3)
+      ctx.expect(app.isAnyModalShowing, "the command bar is still up")
+      ctx.expect(surfaces().allSatisfy(\.isHiddenOrHasHiddenAncestor), "after the key change the buttons are still hidden")
+      ctx.expect(buttons.allSatisfy { !$0.isEnabled }, "after the key change the hidden buttons are still off")
+
+      // Window ▸ Zoom behind the command bar: the menu item is on, and it zooms.
+      ctx.expect(zoomItemEnabled() == true, "behind the command bar the Window menu's Zoom item is on (not greyed out)")
+      let zoomed = await zoomChanges()
+      ctx.expect(zoomed, "behind the command bar Window ▸ Zoom still zooms the window")
+      if zoomed {
+        await ctx.sleep(0.6)
+        w.performZoom(nil)
+        _ = await ctx.poll(timeout: 3) { w.frame == start }
+      }
+
+      system.env.modals.dismiss()
+      try await ctx.waitUntil("the command bar is gone", timeout: 3) { !app.isAnyModalShowing }
+      try await ctx.waitUntil("the fig light's button shows again", timeout: 3) { surfaces().contains { !$0.isHiddenOrHasHiddenAncestor } }
+      ctx.expect(buttons.allSatisfy(\.isEnabled), "shown again, the buttons are on again")
     }
   }
 }

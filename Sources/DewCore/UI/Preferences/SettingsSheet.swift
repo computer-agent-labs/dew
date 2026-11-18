@@ -14,10 +14,16 @@ public struct SettingsSheet: Identifiable {
     /// A confirmation, in the app's alert look (`PreferencesModalView.dialog`). Like the alert it replaces, a click
     /// outside does nothing and Esc runs its Cancel button.
     case dialog(SensitiveOperation)
+    /// Dew's sign-in card (`PreferencesModalView.signIn`, from the app), over Settings: it replaced Settings
+    /// (Sign in as a sheet, Import stays its own window). Esc and a click outside close it, as they closed
+    /// the card before.
+    case signIn
   }
 
   public let id: String
   public let kind: Kind
+  /// This presentation of the sheet (another of the same `id` is another token).
+  public let token = UUID()
   /// A grey line under the title: what the sheet is for (it was each sub-page's intro line).
   public var subtitle: String?
   /// The sub-page it shows, for `dew ui state` (`ModalCenter.shownPreferencesCategory`).
@@ -56,6 +62,11 @@ public struct SettingsSheetPresenter {
 }
 
 extension SettingsSheetPresenter {
+  /// Dew's sign-in card over Settings.
+  public func signIn() {
+    present(SettingsSheet(id: "signIn", kind: .signIn))
+  }
+
   /// A question over Settings (it used to be an alert that closed Settings). `onClose` runs after any of its buttons.
   public func ask(_ id: String, _ operation: SensitiveOperation, onClose: (() -> Void)? = nil) {
     present(SettingsSheet(id: id, kind: .dialog(operation), onClose: onClose))
