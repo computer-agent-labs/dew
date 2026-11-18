@@ -80,7 +80,8 @@ NS_SWIFT_UI_ACTOR
 /// Create a Chrome toolbar (location bar only) in every ghost window so native extension action
 /// popups can anchor. Default NO (no toolbar: native popups are disabled).
 @property(nonatomic) BOOL chromeToolbar;
-/// Called on the main thread right after the CEF framework is loaded, before CefInitialize (not when the load fails).
+/// Called on the main thread once the CEF framework is loaded (here, or earlier when `chromiumMajorVersion` was asked
+/// first, as the newer-engine guard does), before CefInitialize (not when the load fails).
 /// The load makes PartitionAlloc's malloc zone the process's default zone (the framework's static initializer): work on
 /// other threads that allocates with `malloc` must not straddle that switch (`LaunchPrefetch`), so it starts here. Any
 /// SQLite work (SQLCipher or the system's libsqlite3) on another thread before this point can spin forever: SQLite asks
@@ -119,6 +120,12 @@ NS_SWIFT_UI_ACTOR
 + (NSString*)logFileForTesting:(NSString*)path offTheRecord:(BOOL)offTheRecord fullPath:(BOOL)fullPath;
 /// This build's log keeps whole page addresses (a development build).
 + (BOOL)logKeepsFullAddresses;
+/// The Chromium version of the CEF framework this app loads (`cef_version_info`, read from the framework itself, not
+/// from the headers Dew was compiled against): its major (156) and the whole of it ("156.0.8078.80"). Known before the
+/// engine starts: asking loads the framework early (main thread), which starting would do anyway. 0 and "" when the
+/// framework can't be loaded. For the newer-engine data guard (`EngineDataMarker`).
+@property(class, nonatomic, readonly) NSInteger chromiumMajorVersion;
+@property(class, nonatomic, readonly, copy) NSString* chromiumVersion;
 
 - (instancetype)init NS_UNAVAILABLE;
 

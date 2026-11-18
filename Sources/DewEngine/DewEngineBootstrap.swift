@@ -39,6 +39,15 @@ public enum DewEngineBootstrap {
   @MainActor public private(set) static var lastStartFailure: String?
   /// CefGetExitCode() of a failed start (e.g. another instance already owns the profile directory).
   @MainActor public private(set) static var lastExitCode: Int32 = 0
+  /// CefInitialize succeeded in the last `start`: Chromium has opened (and may have upgraded) the data in
+  /// `userDataDirectory`, even when the start then failed its self-check and returned nil.
+  @MainActor public private(set) static var engineInitialized = false
+
+  /// The Chromium major version of the framework this app loads (156), read from the framework before the engine
+  /// starts; 0 when it can't be loaded.
+  @MainActor public static var chromiumMajorVersion: Int { DewEngineCore.chromiumMajorVersion }
+  /// The framework's whole Chromium version ("156.0.8078.80"), "" when it can't be loaded.
+  @MainActor public static var chromiumVersion: String { DewEngineCore.chromiumVersion }
 
   /// Initializes Chromium. Call from `main` after `DewApplication.shared` exists and before `NSApp.run()`.
   /// Returns nil if the engine could not start (the app should fall back / exit).
@@ -64,6 +73,7 @@ public enum DewEngineBootstrap {
       lastStartFailure = "CefInitialize failed (exit code \(exitCode))"
       return nil
     }
+    engineInitialized = true
     let failures = core.selfCheckFailures
     if !failures.isEmpty {
       // Loud failure: the ghost-window embedding depends on private Chromium classes.

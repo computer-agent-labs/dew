@@ -39,6 +39,11 @@ final class ShellPerfSuites: E2ESuiteProvider {
       s.test("profile: Time Profiler over 4 pairs each of the costly actions", timeout: 600, requires: needs) { ctx in
         try await ShellPerf.profile(ctx)
       }
+      // Run once as is and once with DEW_PAGE_RESIZE_IN_LAYOUT=1 (ShellPerfPageResize.swift).
+      s.test("page resize: ⌘←, F and C both ways, main thread to the first moved commit, page resizes per frame", timeout: 600,
+             requires: needs) { ctx in
+        try await ShellPerf.pageResize(ctx)
+      }
     }]
   }
 }
