@@ -66,6 +66,8 @@ enum UIScenarios {
   /// locator back and removes the home).
   static var importLocatorBefore: BrowserImportLocator?
   static var importHome: URL?
+  /// The page `visitname*` found the shown tab on, for after.
+  static var visitNameTabURL: URL?
 
   static func run(app: AppState, window: NSWindow, options: LaunchOptions) {
     let flags = options.passthroughSwitches
@@ -245,7 +247,8 @@ enum UIScenarios {
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
-      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit
+      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit,
+      visitnamehere, visitnameleft, visitnameback
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -873,6 +876,29 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(900))
       case .listmodal:
         app.commandSystem?.env.modals.present(.changePreferredColorScheme)
+      case .visitnamehere, .visitnameleft, .visitnameback:
+        // A page kept on Shelves under a name of its own (light): the tab shows it there (here), the next page's own title
+        // once a link leads on (left), and the name again back on the page (back).
+        guard let t = ws?.primaryTab, let b = app.runtime.browser(for: t) as? MockBrowserHandle else { return }
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        UIScenarios.visitNameTabURL = t.url
+        // From another page first, so the visit counts as one (the scenario before may have ended on GitHub).
+        app.runtime.navigate(t, to: URL(string: "https://news.ycombinator.com/")!)
+        try? await Task.sleep(for: .milliseconds(900))
+        let kept = URL(string: "https://github.com/")!
+        _ = app.library.saveToUnsorted(url: kept, title: "GitHub")
+        app.library.renameShelfPage(url: kept, to: "My GitHub", ownTitle: "GitHub")
+        app.runtime.navigate(t, to: kept)
+        try? await Task.sleep(for: .milliseconds(900))
+        if self != .visitnamehere {
+          b.simulateNavigation(to: URL(string: "https://en.wikipedia.org/wiki/Dew")!, userGesture: true, isRedirect: false)
+          try? await Task.sleep(for: .milliseconds(900))
+        }
+        if self == .visitnameback {
+          app.runtime.goBack(t)
+          try? await Task.sleep(for: .milliseconds(900))
+        }
       case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit:
         // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page;
         // Open on a shelf of 64 pages asking first.
@@ -1675,6 +1701,15 @@ enum UIScenarios {
           if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) } else { app.modals.dismiss() }
         }
         if let t = app.currentWorkspace?.primaryTab { t.locked = false }
+      case .visitnamehere, .visitnameleft, .visitnameback:
+        DemoContent.clearShelves(app: app)
+        if let t = app.currentWorkspace?.primaryTab, let url = UIScenarios.visitNameTabURL {
+          app.runtime.navigate(t, to: url)
+          t.overriddenTitle = nil
+        }
+        UIScenarios.visitNameTabURL = nil
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .wshud:
         app.sidebar.showWorkspaceNumbers = false
         app.layout.showLeftPanel = true

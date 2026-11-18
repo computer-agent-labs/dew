@@ -317,7 +317,8 @@ public final class SessionStore {
                  originPreviousTabId: tab.appletOrigin?.previousTabID?.uuidString,
                  originParentTabId: tab.appletOrigin?.parentTabID?.uuidString,
                  originPreviousSiblingId: tab.appletOrigin?.previousSiblingID?.uuidString, locked: tab.locked,
-                 lockedURL: tab.lockedURL?.absoluteString, dewAgentReport: tab.liveState.pageReport?.persistenceJSON())
+                 lockedURL: tab.lockedURL?.absoluteString, dewAgentReport: tab.liveState.savedReportJSON,
+                 overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit)
   }
 
   static func record(for profile: BrowserProfile) -> ProfileRecord {
@@ -404,7 +405,7 @@ public final class SessionStore {
                        displayInSideView: tab.displayInSideView, locked: false, lockedURL: nil,
                        collapseChildren: tab.collapseChildren, lastAccessed: nil,
                        createdAt: undated, dewAgentReport: nil, folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString,
-                       overriddenTitleAddress: tab.overriddenTitleAddress)
+                       overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit)
     }
     return TabRecord(id: tab.id.uuidString, workspaceId: ws.id.uuidString, sortKey: tab.sortKey, parentId: tab.parent?.id.uuidString,
                      url: tab.url?.absoluteString, title: tab.title, overriddenTitle: tab.overriddenTitle,
@@ -412,7 +413,7 @@ public final class SessionStore {
                      locked: tab.locked, lockedURL: tab.lockedURL?.absoluteString, collapseChildren: tab.collapseChildren,
                      lastAccessed: tab.lastAccessed, createdAt: tab.createdAt, dewAgentReport: tab.liveState.savedReportJSON,
                      folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString,
-                     overriddenTitleAddress: tab.overriddenTitleAddress)
+                     overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit)
   }
 
   /// A site's row (nil for one with no usable host, `SiteRecord.key(for:)`).
@@ -565,6 +566,8 @@ public final class SessionStore {
           let tab = BrowserTab(id: tid, url: tr.url.flatMap(URL.init(string:)), title: tr.title, createdAt: tr.createdAt)
           tab.overriddenTitle = tr.overriddenTitle
           tab.overriddenTitleAddress = tr.overriddenTitleAddress
+          tab.overriddenTitleFromVisit = tr.overriddenTitleFromVisit
+          tab.dropVisitNameIfLeft()  // a visit's name kept for a page the tab is no longer on (`v17-tab-title-from-visit`)
           tab.faviconURL = tr.faviconURL.flatMap(URL.init(string:))
           tab.displayInSideView = tr.displayInSideView
           tab.locked = tr.locked
@@ -734,6 +737,9 @@ public final class SessionStore {
   static func applet(from r: AppletRecord) -> BrowserTab {
     let tab = BrowserTab(id: UUID(uuidString: r.id) ?? UUID(), url: r.url.flatMap(URL.init(string:)), title: r.title, createdAt: r.createdAt)
     tab.overriddenTitle = r.overriddenTitle
+    tab.overriddenTitleAddress = r.overriddenTitleAddress
+    tab.overriddenTitleFromVisit = r.overriddenTitleFromVisit
+    tab.dropVisitNameIfLeft()
     tab.faviconURL = r.faviconURL.flatMap(URL.init(string:))
     tab.lastAccessed = r.lastAccessed
     tab.locked = r.locked

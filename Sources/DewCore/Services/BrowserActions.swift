@@ -576,7 +576,8 @@ public final class BrowserActions {
                            openInSide: Bool? = nil) -> BrowserTab? {
     guard let url = tab.url, let workspace = workspace ?? tab.workspace, canMove(tab, to: workspace) else { return nil }
     var title: String?
-    if let overridden = tab.overriddenTitle {
+    // A visit's name isn't copied: the copy's own visit to the page gives it (`BrowserTab.overriddenTitleFromVisit`).
+    if let overridden = tab.overriddenTitle, !tab.overriddenTitleFromVisit {
       let count = library.allTabs.filter { $0.overriddenTitle?.hasPrefix(overridden) == true }.count
       title = count == 1 ? "\(overridden) copy" : "\(overridden) copy \(count)"
     }
@@ -805,6 +806,7 @@ public final class BrowserActions {
     let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
     tab.overriddenTitle = trimmed.isEmpty ? nil : trimmed
     tab.overriddenTitleAddress = trimmed.isEmpty ? nil : tab.url.map(ShelfItem.addressKey)
+    tab.overriddenTitleFromVisit = false  // the person's now, a visit's name kept as it was included
   }
 
   public func toggleCollapse(_ tab: BrowserTab) {

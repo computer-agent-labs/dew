@@ -723,8 +723,9 @@ extension AppState: CommandContext {
     guard let before, before != after else { return }
     let key = ShelfItem.addressKey(url)
     for tab in library.allTabsIncludingArchived where tab.overriddenTitle == before && tab.overriddenTitleAddress == key {
+      let fromVisit = tab.overriddenTitleFromVisit
       tab.overriddenTitle = after
-      if after == nil { tab.overriddenTitleAddress = nil }
+      if after == nil { tab.overriddenTitleAddress = nil } else { tab.overriddenTitleFromVisit = fromVisit }
     }
   }
   func startHidePick(_ tabID: UUID) {

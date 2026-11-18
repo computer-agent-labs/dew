@@ -88,6 +88,8 @@ public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, Persista
   public var dividerId: String? = nil
   /// `BrowserTab.overriddenTitleAddress`.
   public var overriddenTitleAddress: String? = nil
+  /// `BrowserTab.overriddenTitleFromVisit` (`v17-tab-title-from-visit`).
+  public var overriddenTitleFromVisit: Bool = false
 }
 
 /// A profile (`BrowserProfile`), Personal's included, in order (`sortKey`).
@@ -448,15 +450,20 @@ public struct AppletRecord: Codable, Sendable, Equatable, FetchableRecord, Persi
   public var locked: Bool
   public var lockedURL: String?
   public var dewAgentReport: String?
+  /// `BrowserTab.overriddenTitleAddress` and `overriddenTitleFromVisit` (`v17-tab-title-from-visit`).
+  public var overriddenTitleAddress: String? = nil
+  public var overriddenTitleFromVisit: Bool = false
 
   public init(id: String, scope: String? = nil, sortKey: Double = 0, url: String?, title: String?, overriddenTitle: String? = nil,
               faviconURL: String? = nil, lastAccessed: Date? = nil, createdAt: Date, originWorkspaceId: String? = nil,
               originPreviousTabId: String? = nil, originParentTabId: String? = nil, originPreviousSiblingId: String? = nil,
-              locked: Bool = false, lockedURL: String? = nil, dewAgentReport: String? = nil) {
+              locked: Bool = false, lockedURL: String? = nil, dewAgentReport: String? = nil, overriddenTitleAddress: String? = nil,
+              overriddenTitleFromVisit: Bool = false) {
     self.id = id; self.scope = scope; self.sortKey = sortKey; self.url = url; self.title = title; self.overriddenTitle = overriddenTitle
     self.faviconURL = faviconURL; self.lastAccessed = lastAccessed; self.createdAt = createdAt
     self.originWorkspaceId = originWorkspaceId; self.originPreviousTabId = originPreviousTabId
     self.originParentTabId = originParentTabId; self.originPreviousSiblingId = originPreviousSiblingId
     self.locked = locked; self.lockedURL = lockedURL; self.dewAgentReport = dewAgentReport
+    self.overriddenTitleAddress = overriddenTitleAddress; self.overriddenTitleFromVisit = overriddenTitleFromVisit
   }
 }

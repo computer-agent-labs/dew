@@ -181,6 +181,9 @@ public final class TabRuntime {
   /// Shown pages' last pictures, and a freed page's comeback with its own (`PageComebacks`).
   public private(set) lazy var comebacks = PageComebacks(runtime: self)
   private var lastRecordedURL: [UUID: URL] = [:]
+  /// The page (`ShelfItem.addressKey`, fragment aside) each tab last arrived on, which `offerKeptName` has offered its kept
+  /// name for: once per arrival, so a reload or a frame's load doesn't give back a name the person cleared there.
+  private var keptNamePage: [UUID: String] = [:]
   /// Same-site navigation: the band keeps the previous page's look until the next page's top has been sampled, for at most
   /// `toolbarHoldDuration` (its background, reported first, would otherwise flash the band on every link of a site whose
   /// header differs from its background, e.g. white under Slack's dark header).
@@ -655,6 +658,7 @@ public final class TabRuntime {
     crashReloads[tab.id] = nil
     let wasBlank = tab.isFreshNewPage
     tab.url = url
+    offerKeptName(to: tab, at: url)
     tab.liveState.lastErrorCleared()
     // A New Page shown during a ⌥[ walk leaves the walk as it is while it's blank (`BrowserActions.setPrimary`): its
     // first address is when it's used, and what settles the walk.
@@ -1389,6 +1393,7 @@ public final class TabRuntime {
       if tab.url != url {
         let hostChanged = PagePreference.normalizedHost(tab.url?.host()) != PagePreference.normalizedHost(url.host())
         tab.url = url
+        offerKeptName(to: tab, at: url)
         if hostChanged, let browser = browsers[tab.id] { applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab)) }
         if live.openingFromExternalLink {
           live.externalLinkRedirected = true
@@ -1418,6 +1423,7 @@ public final class TabRuntime {
       } else {
         live.loadState = .loaded(nil)
         live.startedFirstLoad = true
+        if let url = state.url { offerKeptName(to: tab, at: url) }  // a tab's first load there (restored, opened on it)
         recordHistory(for: tab, state: state)
         refreshSiteAccent(for: tab)
         onDocumentLoaded?(tab.id)
@@ -1581,16 +1587,31 @@ public final class TabRuntime {
     let request = AddToHistoryUseCase.Request(url: url, title: state.title, favicon: state.faviconURL,
                                               workspaceId: tab.workspace?.id, tabId: tab.id)
     let tabID = tab.id
-    // A page on Shelves with a title the person gave it gets it back (`ShelfItem.keepsTitle`), as a tagged page did. Its
-    // shelf row keeps it, so a Clear history doesn't take it.
-    if let kept = library.shelvedPages(for: url).first(where: \.keepsTitle), !kept.title.isEmpty {
-      tab.overriddenTitle = kept.title
-      tab.overriddenTitleAddress = ShelfItem.addressKey(url)
-    }
     Task { @MainActor [weak self] in
       guard let result = try? await history.recordVisit(request) else { return }
       self?.onVisitRecorded?(result, tabID)
     }
+  }
+
+  /// A page on Shelves with a title the person gave it gives it back (`ShelfItem.keepsTitle`), as a tagged page did; its
+  /// shelf row keeps it, so a Clear history doesn't take it. It's that page's name only (`BrowserTab.takeVisitName`):
+  /// offered when the tab arrives on the page (its address changes to it: a link, back/forward, a one-page app's route;
+  /// `navigate`; a tab's first load there), once per arrival. A `#section` of the page is the page, and the name is
+  /// given for the saved page's address, so Save page on a `#section` is as before. No name on private pages, nor on
+  /// pages history leaves out, as before.
+  private func offerKeptName(to tab: BrowserTab, at url: URL) {
+    let page = URLComponents(url: url, resolvingAgainstBaseURL: false).flatMap { parts -> URL? in
+      var parts = parts
+      parts.fragment = nil
+      return parts.url
+    } ?? url
+    let key = ShelfItem.addressKey(page)
+    guard keptNamePage[tab.id] != key else { return }
+    keptNamePage[tab.id] = key
+    guard !isPrivate(tab), HistoryStore.shouldRecord(url),
+          let kept = (library.shelvedPages(for: url) + library.shelvedPages(for: page)).first(where: \.keepsTitle),
+          !kept.title.isEmpty else { return }
+    tab.takeVisitName(kept.title, for: kept.url ?? url)
   }
 
   /// A special case: on Slack the sidebar's theme colour is the page accent (Magic), read 1 s after
