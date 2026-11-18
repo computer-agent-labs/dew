@@ -270,7 +270,10 @@ final class DragController {
       case .tab(_, let section) where groupDrag && section != .main:
         session.leaveTargets()
       case .tab(let tab, _):
-        if session.hoveredTarget != nil { session.hoveredTarget = nil }
+        // The page's own row, shown in its target's slot (the Locked section's end, which took "Drop here to lock"'s
+        // place, or under a New Page button): still that target, lit.
+        let inTargetsSlot = tab === session.draggingTab && session.draggedPosition != nil
+        if session.hoveredTarget != nil, !inTargetsSlot { session.hoveredTarget = nil }
         haptic = session.updateVertical(over: tab, fractionY: hit.fractionY)
         // The label's left edge: past a subpage's indicator, and a folder's indent.
         let indent = (tab.isSubTab && tab !== session.draggingTab ? Metrics.subTabIndent : 0)

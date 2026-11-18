@@ -247,8 +247,9 @@ enum UIScenarios {
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
-      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit,
-      visitnamehere, visitnameleft, visitnameback
+      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit, shelfnameedit, newshelfedit,
+      visitnamehere, visitnameleft, visitnameback,
+      quickempty, quickemptyrebound, quickemptyunbound, quickemptylive, shelvesemptyunbound, bookmarksempty, bookmarksemptyunbound
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -899,7 +900,7 @@ enum UIScenarios {
           app.runtime.goBack(t)
           try? await Task.sleep(for: .milliseconds(900))
         }
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit, .shelfnameedit, .newshelfedit:
         // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page;
         // Open on a shelf of 64 pages asking first.
         guard let env = app.commandSystem?.env else { return }
@@ -913,7 +914,7 @@ enum UIScenarios {
         } else if self == .tagshelves {
           // Tags become shelves: a person's tags and an older import's "chrome" tag, moved.
           DemoContent.seedTagShelves(app: app)
-        } else if self != .shelvesempty {
+        } else if self != .shelvesempty && self != .newshelfedit {
           DemoContent.seedShelves(app: app)
         }
         switch self {
@@ -956,6 +957,16 @@ enum UIScenarios {
                                                   draft: "Serious Eats – weeknight ideas")
           }
           env.modals.present(.shelves)
+        case .shelfnameedit:
+          // Recipes' name being edited in its card's header (⋯ › Rename), a new name typed.
+          if let recipes = app.library.shelves.first(where: { $0.title == "Recipes" }) {
+            ShelvesModalView.scenarioRows = .init(draft: "Recipes to try", renamingShelf: recipes.id)
+          }
+          env.modals.present(.shelves)
+        case .newshelfedit:
+          // The New shelf card clicked and a name typed, with no shelves yet (so the card is in view).
+          ShelvesModalView.scenarioRows = .init(draft: "Reading", newShelf: true)
+          env.modals.present(.shelves)
         case .shelfpickeralso:
           // A page on Recipes and Baking, the picker up, ⌥ held: "Also here" on the highlighted Unsorted, "Here" on both.
           guard let tab = ws?.primaryTab, let url = tab.url else { return }
@@ -986,6 +997,48 @@ enum UIScenarios {
           if let big = app.library.shelves.first(where: { $0.title == DemoContent.bigShelfTitle }) { ShelvesModalView.open(big.id, env: env) }
         default:
           env.modals.present(.shelves)
+        }
+        try? await Task.sleep(for: .milliseconds(800))
+      case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .shelvesemptyunbound, .bookmarksempty,
+           .bookmarksemptyunbound:
+        // Sentences that say what to press: with the default
+        // key, a key of the person's own, and none bound. Empty Quick, empty Shelves, and Bookmarks with nothing saved.
+        guard let env = app.commandSystem?.env else { return }
+        switch self {
+        case .quickemptyrebound: env.shortcuts.setShortcuts([Shortcut("k", [.command, .option])], for: .goToQuick)
+        case .quickemptyunbound: env.shortcuts.setShortcuts([], for: .goToQuick)
+        case .shelvesemptyunbound, .bookmarksemptyunbound: env.shortcuts.setShortcuts([], for: .savePage)
+        default: break
+        }
+        switch self {
+        case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive:
+          // A typical sidebar: the workspace row and the Locked section (Classic sidebar off), where empty Quick
+          // says what it's for (the workspace column has no line there).
+          app.preferences.enableWorkspaceRow = true
+          if self == .quickemptylive {
+            // A narrow sidebar, set before Quick's rows are made: Q's line takes 2 lines there, ⌥⌘K's 3.
+            UIScenarios.sidebarWidthBefore = app.layout.leftPanelWidth
+            app.layout.leftPanelWidth = 250
+            try? await Task.sleep(for: .milliseconds(500))
+          }
+          let quick = app.actions.ensureQuick()
+          app.actions.goToWorkspace(quick)
+          for tab in quick.tabs { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
+          app.refreshDisplayedTabs(immediately: true)
+          try? await Task.sleep(for: .milliseconds(500))
+          if self == .quickemptylive {
+            // Rebound while empty Quick shows: the row grows with the longer line (`TabListController.trackQuickKeys`).
+            env.shortcuts.setShortcuts([Shortcut("k", [.command, .option])], for: .goToQuick)
+            try? await Task.sleep(for: .milliseconds(500))
+          }
+        case .shelvesemptyunbound:
+          DemoContent.clearShelves(app: app)
+          env.modals.present(.shelves)
+        case .bookmarksempty, .bookmarksemptyunbound:
+          DemoContent.clearShelves(app: app)
+          env.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil))))
+        default:
+          break
         }
         try? await Task.sleep(for: .milliseconds(800))
       case .lockedurl:
@@ -1727,7 +1780,7 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit, .shelfnameedit, .newshelfedit:
         if self == .shelfpickeralso { DemoContent.postOption(false, in: app) }
         ShelvesModalView.scenarioRows = .init()
         while app.modals.current != nil { app.modals.dismiss() }
@@ -1817,6 +1870,13 @@ enum UIScenarios {
         for tab in DemoContent.movedSidePages { tab.displayInSideView = true }
         DemoContent.movedSidePages = []
         DemoContent.clearLongList(app: app)
+      case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .shelvesemptyunbound, .bookmarksempty,
+           .bookmarksemptyunbound:
+        app.commandSystem?.env.modals.dismiss()
+        if [.quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive].contains(self) { app.preferences.enableWorkspaceRow = false }
+        if let width = UIScenarios.sidebarWidthBefore { app.layout.leftPanelWidth = width }
+        UIScenarios.sidebarWidthBefore = nil
+        for id in [CommandID.goToQuick, .savePage] { app.commandSystem?.env.shortcuts.resetToDefault(id) }
       default:
         break
       }

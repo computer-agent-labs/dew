@@ -131,6 +131,9 @@ extension ShortcutStore {
   public func commandKeyShortcut(for command: CommandID) -> Shortcut? {
     shortcuts(for: command).first { $0.modifiers.contains(.command) && !isDisabled($0) } ?? hintShortcut(for: command)
   }
+
+  /// Save page's keys as sentences name them ("⌘S"), on the active layout; nil when it has none.
+  public var saveGlyphs: String? { commandKeyShortcut(for: .savePage).map(glyphs(for:)) }
 }
 
 extension ShelfItem {
