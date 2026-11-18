@@ -31,19 +31,14 @@ import Foundation
 /// A step that fails here isn't kept: the main thread does it again in its old place and meets the error there (the
 /// database alert), as before. Another data folder than the one read early (none at a launch today) is read in place too.
 ///
-/// Off by default since 17 Nov 2026, after a stress run hung with this thread spinning inside the database's
-/// migration while the main thread waited in `takeLibrary`: the malloc zone switch above, when the work started before
-/// the framework's load. That start is fixed; whether the early start is on by default again is decided apart.
-/// `DEW_LAUNCH_PREFETCH=1`: the early start, opt-in. `DEW_LAUNCH_SERIAL=1` still means serial (it wins).
+/// Starts after the framework's load because starting it earlier hung a stress run: this thread spun inside the
+/// database's migration while the main thread waited in `takeLibrary` (the malloc zone switch above).
+///
+/// `DEW_LAUNCH_SERIAL=1`: nothing starts early; every step runs in its old place on the main thread.
 enum LaunchPrefetch {
-  /// The opt-in: `1` starts the work early on another thread.
-  static let prefetchVariable = "DEW_LAUNCH_PREFETCH"
-  /// The old kill switch, still honoured (it wins over the opt-in).
+  /// The kill switch: `1` keeps the old serial launch.
   static let serialVariable = "DEW_LAUNCH_SERIAL"
-  static var isSerial: Bool {
-    let environment = ProcessInfo.processInfo.environment
-    return environment[serialVariable] == "1" || environment[prefetchVariable] != "1"
-  }
+  static var isSerial: Bool { ProcessInfo.processInfo.environment[serialVariable] == "1" }
 
   /// Written by the work item only, read only after it has finished.
   private final class Results: @unchecked Sendable {
@@ -74,7 +69,7 @@ enum LaunchPrefetch {
     return { start(dataDirectory: dataDirectory) }
   }
 
-  /// Starts the work on a background queue (once; only with `DEW_LAUNCH_PREFETCH=1`). Only after the engine's framework is
+  /// Starts the work on a background queue (once; not with `DEW_LAUNCH_SERIAL=1`). Only after the engine's framework is
   /// loaded (see above).
   @MainActor static func start(dataDirectory: URL) {
     guard !isSerial, pending == nil else { return }

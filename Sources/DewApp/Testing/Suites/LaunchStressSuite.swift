@@ -7,8 +7,7 @@ import DewCore
 /// prefetch thread racing the engine framework's load (`LaunchPrefetch`). Each launch also checks what rules that race
 /// out whatever the timing: the prefetch started under the malloc zone the app ends with (the framework's load switches
 /// it). If the prefetch starts before the load again, that check fails on every launch, not only on the few that hang.
-/// The script turns the prefetch on for these launches (`DEW_LAUNCH_PREFETCH=1`, off by default); `DEW_LAUNCH_SERIAL=1`
-/// passed to the app still wins, for a serial run (then each launch checks that nothing started early).
+/// With `DEW_LAUNCH_SERIAL=1` passed to the app (a serial run), each launch checks that nothing started early instead.
 final class LaunchStressSuites: E2ESuiteProvider {
   /// Launches in `scripts/run-e2e.sh launch-stress-b1` … `-b4`.
   static let launches = 100

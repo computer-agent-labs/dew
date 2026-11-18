@@ -11,9 +11,9 @@
 #                   quit-stress = fifty launches, a fresh profile each, quit via ⌘Q with two DevTools windows,
 #                   Picture in Picture, a page loading, a download and an extension's service worker under way; odd
 #                   ones with quit-clean's windows, even ones with quit-two-windows' (each checked as those are)
-#                   launch-stress-b1 … -b4 = 25 launches each (of 100), a fresh profile each, with the early database
-#                   prefetch on (DEW_LAUNCH_PREFETCH=1; DEW_LAUNCH_SERIAL=1 in DEW_E2E_APP_ENV still wins), that wait for the
-#                   main window and check the prefetch started under the malloc zone the app ends with; a launch past --timeout (default 90 s here) is sampled (hang-sample.txt) and ended, and the
+#                   launch-stress-b1 … -b4 = 25 launches each (of 100), a fresh profile each, that wait for the main
+#                   window and check the early database prefetch started under the malloc zone the app ends with
+#                   (DEW_LAUNCH_SERIAL=1 in DEW_E2E_APP_ENV: that nothing started early); a launch past --timeout (default 90 s here) is sampled (hang-sample.txt) and ended, and the
 #                   next launch goes on
 #                   account-migration = two launches on one profile: account-migration-seed (data as a build from
 #                   before accounts keeps it, --account-data=off), then account-migration-verify (this build's update
@@ -399,7 +399,6 @@ case "$SPEC" in
   quit-stress) PHASES=(); for n in {1..50}; do PHASES+=("quit-stress-$n:1"); done ;;   # QuitSuites.quitStressLaunches
   launch-stress-b[1-4])   # a batch of 25 of LaunchStressSuites' 100 launches (short jobs on a shared Mac)
     (( TIMEOUT_SET )) || DEW_E2E_TIMEOUT=90   # a hung launch is sampled and ended after 90 s, not the 900 s default
-    [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_LAUNCH_PREFETCH="* ]] || export DEW_E2E_APP_ENV="${DEW_E2E_APP_ENV:+$DEW_E2E_APP_ENV }DEW_LAUNCH_PREFETCH=1"
     PHASES=(); b=${SPEC#launch-stress-b}; for n in {$(( (b - 1) * 25 + 1 ))..$(( b * 25 ))}; do PHASES+=("launch-stress-$n:1"); done ;;
   all) PHASES=("all:1" "covered-windows:1") ;;   # A launch of its own: see keep_showing.
   account-migration)
