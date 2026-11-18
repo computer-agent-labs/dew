@@ -141,6 +141,9 @@ final class E2EEnvironment {
   /// Per-step guard: app active + `window` key. Throws ENV-BLOCKED or FAIL (ghost key) — never silently continues.
   func checkForeground(_ window: NSWindow, context: String) throws {
     if NSApp.isActive && window.isKeyWindow { return }
+    // A popover of the window has the keyboard (Dew's own popovers are its child windows and take it, as a field in them
+    // needs): still the window's.
+    if NSApp.isActive, let key = NSApp.keyWindow, key.parent === window, String(describing: type(of: key)).contains("Popover") { return }
     if allowInactive, window.isVisible {
       if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
       ranInactive += 1

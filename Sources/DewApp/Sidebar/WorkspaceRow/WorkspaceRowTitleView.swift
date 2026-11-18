@@ -82,7 +82,7 @@ struct WorkspaceRowTitleView: View {
     .dewToolTipLane()
     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: WorkspaceRowSpace.space) }) { titleFrame = $0; report() }
-    .popover(isPresented: Binding(get: { editing != nil && sidebarShown }, set: { shown in
+    .dewPopover(isPresented: Binding(get: { editing != nil && sidebarShown }, set: { shown in
       guard !shown, editing != nil else { return }
       workspaceRowLog.info("settings popover closed by AppKit")
       closedAt = Date()

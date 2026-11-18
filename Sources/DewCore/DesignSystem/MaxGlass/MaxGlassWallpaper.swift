@@ -453,8 +453,8 @@ public enum MaxGlassWallpaper {
 
     init(meanwhile: Meanwhile, waits: Bool) { self.meanwhile = meanwhile; self.waits = waits }
 
-    /// `inLayer`: the desktop of the picture in the layer. `visible`: the window is on screen (a hidden one, such as
-    /// the first refresh before the theme's look is applied, never blocks the main thread).
+    /// `inLayer`: the desktop of the picture in the layer. `visible`: the window is on screen (a hidden one, such as the
+    /// first refresh before SwiftUI applies the theme's look, never blocks the main thread).
     init(inLayer: String?, wanted: String, sameScreen: Bool, firstShow: Bool, visible: Bool) {
       meanwhile = sameScreen && inLayer == wanted ? .old : .standIn
       waits = firstShow && visible
@@ -1065,9 +1065,9 @@ final class MaxGlassRenderers<Renderer: AnyObject>: @unchecked Sendable {
 /// The wallpaper pictures' bookkeeping, apart from Core Image and the screens (tests): what's made, what's being made,
 /// and what each window wants. One glaze per key at a time (`begin`); a result is stored while its `family` (screen,
 /// desktop, size, colour space) is one a window wants, whatever the look, and dropped once none does (`land`): a window
-/// whose appearance flickers (dark → light → dark as the theme is applied) keeps the glaze it started. Beyond `cap`,
-/// the least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a
-/// window shows survives any number of other screens and appearances.
+/// whose appearance flickers (dark → light → dark as SwiftUI applies it) keeps the glaze it started. Beyond `cap`, the
+/// least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a window
+/// shows survives any number of other screens and appearances.
 struct MaxGlassPictureBook<Key: Hashable, Value> {
   /// Beyond it the least recently used go (at the next `land`).
   var cap: Int
@@ -1373,7 +1373,7 @@ public final class MaxGlassWallpaperView: NSView {
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    // The appearance is set again as the shell changes (a workspace switch): redraw only when light or dark changed.
+    // SwiftUI sets the appearance again as the shell changes (a workspace switch): redraw only when light or dark changed.
     let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     if shownKey?.dark != dark { refresh() }
   }
@@ -1407,9 +1407,8 @@ public final class MaxGlassWallpaperView: NSView {
   private var pictureScreen: UInt32?
   /// Not on screen yet: only a visible refresh of it may wait, and only for a glaze under way before it asked
   /// (`MaxGlassWallpaper.budget`); a hidden one never blocks the main thread. The first refresh comes from
-  /// `viewDidMoveToWindow`, before the theme's look is applied (`preferredColorScheme`), which can differ from the
-  /// Mac's. Cleared at the first visible refresh, when the window first comes on screen, or 2 s after the first
-  /// refresh.
+  /// `viewDidMoveToWindow`, before SwiftUI applies the theme's look (`preferredColorScheme`), which can differ from the
+  /// Mac's. Cleared at the first visible refresh, when the window first comes on screen, or 2 s after the first refresh.
   private var firstShow = true
   private var firstRefresh: CFTimeInterval?
 
@@ -1706,8 +1705,8 @@ public final class MaxGlassWallpaperView: NSView {
     return found
   }
 
-  /// The frame's fill, opaque, in the window's look (`MaxGlassWallpaper.standInFill`): the stand-in for a picture being
-  /// drawn. Before the root hands the theme over (`frameFill` nil), the window's plain colour.
+  /// The frame's fill, opaque, in the window's look (`MaxGlassWallpaper.standInFill`): the stand-in for a picture
+  /// being drawn. Before SwiftUI hands the theme over (`frameFill` nil), the window's plain colour.
   private func frameStandIn() -> CGColor {
     var colour = CGColor(gray: 0.5, alpha: 1)
     effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -1716,8 +1715,8 @@ public final class MaxGlassWallpaperView: NSView {
     return colour
   }
 
-  /// The theme's frame fill (`Palette.background`, the Custom theme's gradient), from the app's root (`RootView`). A
-  /// stand-in showing takes the new one at once.
+  /// The theme's frame fill (`Palette.background`, the Custom theme's gradient), from SwiftUI
+  /// (`MaxGlassWallpaperBackground`). A stand-in showing takes the new one at once.
   var frameFill: MaxGlassWallpaper.FrameFill? {
     didSet {
       // The stand-in is the frame's fill: redrawn where one shows, on the main picture or on another display's part.
@@ -1727,8 +1726,8 @@ public final class MaxGlassWallpaperView: NSView {
     }
   }
   /// The window's theme follows the Mac's look (`Palette.preferredColorScheme` nil): its glass look flips with the
-  /// Mac's (`MaxGlassWallpaper.lookAfterFlip`). nil until the root says. A change glazes ahead again for the desktop
-  /// last read (no new read, no redraw: a Magic page colour can change it on a page switch).
+  /// Mac's (`MaxGlassWallpaper.lookAfterFlip`). nil until SwiftUI says. A change glazes ahead again for the desktop last
+  /// read (no new read, no redraw: a Magic page colour can change it on a page switch).
   var followsMac: Bool? {
     didSet {
       guard followsMac != oldValue, prewarmed != nil, let last = lastPrewarm else { return }
@@ -2066,6 +2065,7 @@ private struct OverDesktopKey: EnvironmentKey { static let defaultValue = false 
 private struct ParkedKey: EnvironmentKey { static let defaultValue = false }
 private struct WallpaperWindowKey: EnvironmentKey { static let defaultValue = false }
 private struct EdgeInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+private struct ContrastEdgeOverKey: EnvironmentKey { static let defaultValue = false }
 
 public extension EnvironmentValues {
   /// The glass inside sits right on the desktop (the frame, the sign-in card, the incognito new page) or on the frame's
@@ -2103,6 +2103,13 @@ public extension EnvironmentValues {
   var maxGlassEdgeInset: CGFloat {
     get { self[EdgeInsetKey.self] }
     set { self[EdgeInsetKey.self] = newValue }
+  }
+
+  /// The surface draws Increase Contrast's edge itself, over content laid on the glass from outside (Dew's own popover,
+  /// whose fill is its content's): `MaxGlassModifier` draws only the veil, so the edge isn't drawn twice.
+  var maxGlassContrastEdgeOver: Bool {
+    get { self[ContrastEdgeOverKey.self] }
+    set { self[ContrastEdgeOverKey.self] = newValue }
   }
 }
 
@@ -2164,6 +2171,7 @@ struct MaxGlassModifier<S: Shape>: ViewModifier {
   @Environment(\.maxGlassWallpaperWindow) private var wallpaperWindow
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.maxGlassEdgeInset) private var edgeInset
+  @Environment(\.maxGlassContrastEdgeOver) private var edgeDrawnOver
 
   func body(content: Content) -> some View {
     if MaxGlassBackdrop.shared.backdrop == .apple {
@@ -2182,7 +2190,7 @@ struct MaxGlassModifier<S: Shape>: ViewModifier {
         }
       }
       .overlay {
-        if let contrast {
+        if let contrast, !edgeDrawnOver {
           // The inner half of a stroke twice as wide: the whole edge inside the shape (`edgeInset` in), over the fill.
           shape.stroke(Color(white: contrast.edgeWhite, opacity: contrast.edgeAlpha), lineWidth: contrast.edgeWidth * 2)
             .clipShape(shape)

@@ -615,6 +615,16 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .renameTab(tabID: context.primaryTabID!))
   }
 
+  /// The "Recording shortcut…" popover's own window has the keyboard (Dew's popover with our glass takes it): no
+  /// browser window, and the key is still the new shortcut.
+  func testRecordingAShortcutFromAPopoversWindow() {
+    env.keyboard.recording = (.renameMainPage, nil)
+    let popover = KeyboardFocusSnapshot(window: .other(htmlFullscreenTabID: nil), responder: .window)
+    XCTAssertEqual(pipeline.handleKeyDown(down("u", [.command, .option]), snapshot: popover), .consume)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .renameMainPage), [Shortcut("u", [.command, .option])])
+    XCTAssertNil(env.keyboard.recording)
+  }
+
   func testEscapeCancelsRecording() {
     env.keyboard.recording = (.renameMainPage, nil)
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1B}"), snapshot: page), .consume)

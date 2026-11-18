@@ -33,11 +33,15 @@ extension UISuites {
       } else {
         ctx.expect(SidebarCellCounters.switchRowsGivenInPlace > given0, "the switches gave the rows in view their new rows in place")
         ctx.expectEqual(sameCount, 0, "between two 12-page workspaces, no row's view leaves the window and joins it again")
-        // To a longer list only the rows its view has more than the shorter one's are made. Back, the pinned New Page
-        // row comes off (C's list overflows, A's doesn't): the scroll view is resized while the table is held, and the table
-        // puts every view it has in the reuse queue, as before the change, so no more join than A's rows.
-        ctx.expect(toLonger <= 20, "to a longer workspace, no more than its rows join: \(toLonger)")
-        ctx.expect(toShorter <= 15, "to a shorter workspace, no more than its rows join: \(toShorter)")
+        if SidebarSwitchFixes.keepsViewsInView {
+          // To a longer list only the rows in view A's list didn't have views for join (C has 8 pages more); back, none.
+          ctx.expect(toLonger <= 8, "to a longer workspace, only the rows the shorter one didn't have join: \(toLonger)")
+          ctx.expectEqual(toShorter, 0, "to a shorter workspace, no row's view joins the window again")
+        } else {
+          // `DEW_SIDEBAR_SWITCH_OFF=keptrect`: the held tables' views can go to the reuse queue before the layout pass.
+          ctx.expect(toLonger <= 20, "to a longer workspace, no more than its rows join: \(toLonger)")
+          ctx.expect(toShorter <= 15, "to a shorter workspace, no more than its rows join: \(toShorter)")
+        }
       }
     }
 
@@ -62,20 +66,27 @@ extension UISuites {
       await ctx.sleep(0.5)
       _ = try await check.go(to: short, "to the short one (setup)")
       let given0 = SidebarCellCounters.switchRowsGivenInPlace
-      var toShort = 0, toLong = 0
+      var joins: [Int] = []
       for round in 1...3 {
-        toLong += try await check.go(to: long, "round \(round), short → long (far down)")
-        toShort += try await check.go(to: short, "round \(round), long → short")
+        joins.append(try await check.go(to: long, "round \(round), short → long (far down)"))
+        joins.append(try await check.go(to: short, "round \(round), long → short"))
       }
-      ctx.metric("ui.switch_row_hosts_joined_far", Double(toShort + toLong), unit: "count")
+      let total = joins.reduce(0, +)
+      ctx.metric("ui.switch_row_hosts_joined_far", Double(total), unit: "count")
       if SidebarDragFixes.switchRowsReattach {
-        ctx.expect(toShort + toLong > 0, "with DEW_SWITCH_ROWS_REATTACH, the rows' views join the window again: \(toShort + toLong)")
+        ctx.expect(total > 0, "with DEW_SWITCH_ROWS_REATTACH, the rows' views join the window again: \(total)")
       } else {
         ctx.expect(SidebarCellCounters.switchRowsGivenInPlace > given0, "the switches gave the rows in view their new rows in place")
-        // Before the change every row in view (~17-20) joined on every switch. Kept, none (to the short list) or the rows
-        // the short list didn't have (to the long one). On a real screen a switch now and then still recycles its views
-        // (the old cost, no more): over 6 switches, well under the old ~100.
-        ctx.expect(toShort + toLong <= 6 * 12, "the rows in view mostly stay in the window: \(toShort + toLong) joined over 6 switches")
+        // Before the change every row in view (~17-20) joined on every switch. Kept, none or the few rows in view the
+        // other list had no view for (2 to the long one on a 1710 x 1004 window, 1 each way at 1280 x 800), on every
+        // switch: a switch whose kept views went to the reuse queue joins all of them again (8 or more).
+        if SidebarSwitchFixes.keepsViewsInView {
+          ctx.expect(joins.allSatisfy { $0 <= 3 }, "every switch keeps the rows in view in the window: \(joins) joined")
+        } else {
+          // `DEW_SIDEBAR_SWITCH_OFF=keptrect`: now and then a switch's kept views go to the reuse queue before the layout
+          // pass (2 to 4 switches in 6), as before.
+          ctx.expect(total <= 6 * 12, "the rows in view mostly stay in the window: \(total) joined over 6 switches")
+        }
       }
     }
   }
