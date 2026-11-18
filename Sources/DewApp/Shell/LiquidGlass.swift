@@ -147,6 +147,7 @@ struct PanelGlass: View {
       let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
       let glass = FrameGlass(fill: fill ?? CommandTheme(palette).background, shape: shape,
                              fillOpacity: palette?.incognito == true ? InkGlass.glassFillOpacity : nil)
+        .maxGlassEdgeInset(rimInset)   // our glass's Increase Contrast edge on the edge the clip leaves
         .overlay { GlassRim(cornerRadius: cornerRadius, inset: rimInset) }
       if reportsFrame {
         glass.anchorPreference(key: PanelGlassFrame.Key.self, value: .bounds) {
