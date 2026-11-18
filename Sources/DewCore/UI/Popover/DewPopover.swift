@@ -105,7 +105,8 @@ public extension EnvironmentValues {
 /// Like AppKit's: `.transient` closes on a click anywhere outside it (in Dew or another app), on Esc and when Dew goes to
 /// the background; `.semitransient` on a click elsewhere in Dew and on Esc; `.applicationDefined` only when told. The
 /// click that closes it still goes on to what's under it, except a click on what it points at (its button): that one
-/// only closes it, as AppKit's did, so a second click on the button closes it and a third opens it again. Its window
+/// only closes it, as AppKit's did, so a second click on the button closes it and a third opens it again
+/// (`anchorClickOnlyCloses`). Its window
 /// takes the keyboard when it shows, VoiceOver reads it as a popover, and it goes with the window it was shown from.
 @MainActor
 public final class DewPopover: NSObject {
@@ -116,6 +117,9 @@ public final class DewPopover: NSObject {
 
   public var behavior: NSPopover.Behavior = .applicationDefined { didSet { if isShown, !closing { watch() } } }
   public var animates = true
+  /// A left click on what it points at only closes it (AppKit's way). Off for an anchor that holds other controls (a
+  /// workspace's whole title): that click closes it and goes on, and its caller keeps it from opening it again.
+  public var anchorClickOnlyCloses = true
   public weak var delegate: NSPopoverDelegate?
   public var contentViewController: NSViewController? {
     didSet {
@@ -375,7 +379,7 @@ public final class DewPopover: NSObject {
     var window = event.window
     while let w = window, w !== panel { window = w.parent }
     if window == nil {
-      let onAnchor = isOnAnchor(event)
+      let onAnchor = anchorClickOnlyCloses && isOnAnchor(event)
       close()
       if onAnchor { Self.dropRelease() }
       return onAnchor
@@ -665,13 +669,15 @@ private struct DewPopoverFallbackFill: ViewModifier {
 private struct DewPopoverPresenter<Content: View>: View {
   let isPresented: Binding<Bool>
   let arrowEdge: Edge
+  let anchorClickPassesThrough: Bool
   let content: () -> Content
   /// The presenting view's, handed on (a SwiftUI popover's content inherits it).
   @Environment(\.self) private var environment
 
   var body: some View {
     let close: @MainActor () -> Void = { [isPresented] in if isPresented.wrappedValue { isPresented.wrappedValue = false } }
-    DewPopoverAnchor(isPresented: isPresented, arrowEdge: arrowEdge, dark: environment.colorScheme == .dark,
+    DewPopoverAnchor(isPresented: isPresented, arrowEdge: arrowEdge, anchorClickPassesThrough: anchorClickPassesThrough,
+                     dark: environment.colorScheme == .dark,
                      content: AnyView(content()
                        .modifier(DewPopoverFallbackFill())
                        .environment(\.maxGlassOverDesktop, false)
@@ -685,6 +691,7 @@ private struct DewPopoverPresenter<Content: View>: View {
 private struct DewPopoverAnchor: NSViewRepresentable {
   let isPresented: Binding<Bool>
   let arrowEdge: Edge
+  let anchorClickPassesThrough: Bool
   let dark: Bool
   let content: AnyView
 
@@ -694,6 +701,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
     let coordinator = context.coordinator
     coordinator.isPresented = isPresented
     coordinator.arrowEdge = arrowEdge
+    coordinator.anchorClickPassesThrough = anchorClickPassesThrough
     coordinator.dark = dark
     coordinator.content = content
     view.changed = { [weak coordinator, weak view] in
@@ -714,6 +722,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
   final class Coordinator: NSObject, NSPopoverDelegate {
     var isPresented: Binding<Bool>?
     var arrowEdge = Edge.bottom
+    var anchorClickPassesThrough = false
     var dark = false
     var content = AnyView(EmptyView())
     private var popover: DewPopover?
@@ -724,6 +733,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
       if let popover, let hosting {
         hosting.rootView = content
         if popover.appearance?.name != appearance?.name { popover.appearance = appearance }
+        popover.anchorClickOnlyCloses = !anchorClickPassesThrough
         popover.positioningRect = anchor.bounds
         popover.reposition()
         return
@@ -734,6 +744,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
       hosting.sizingOptions = .preferredContentSize
       let popover = DewPopover()
       popover.behavior = .transient
+      popover.anchorClickOnlyCloses = !anchorClickPassesThrough
       popover.delegate = self
       popover.appearance = appearance
       popover.contentViewController = hosting
@@ -788,12 +799,16 @@ final class DewPopoverAnchorView: NSView {
 
 public extension View {
   /// A popover, in Dew's own glass with our glass (`DewPopover`), AppKit's otherwise: `popover(isPresented:arrowEdge:)`
-  /// for Dew's popovers. `arrowEdge`: the side of this view it comes out on.
+  /// for Dew's popovers. `arrowEdge`: the side of this view it comes out on. A click on this view only closes it, unless
+  /// `anchorClickPassesThrough` (this view holds other controls; `DewPopover.anchorClickOnlyCloses`).
   @ViewBuilder
-  func dewPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge,
+  func dewPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge, anchorClickPassesThrough: Bool = false,
                                  @ViewBuilder content: @escaping () -> Content) -> some View {
     background {
-      if isPresented.wrappedValue { DewPopoverPresenter(isPresented: isPresented, arrowEdge: arrowEdge, content: content) }
+      if isPresented.wrappedValue {
+        DewPopoverPresenter(isPresented: isPresented, arrowEdge: arrowEdge, anchorClickPassesThrough: anchorClickPassesThrough,
+                            content: content)
+      }
     }
   }
 

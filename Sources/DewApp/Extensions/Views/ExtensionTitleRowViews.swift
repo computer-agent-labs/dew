@@ -339,7 +339,9 @@ struct NewExtensionGhost: View {
       .e2eFrame("extension.newGhost.\(workspaceID.uuidString).\(info.id)")
       .grayscale(0.8)
       .opacity(0.5)
-      .dewPopover(isPresented: Binding(get: { presented && sidebarShown }, set: { presented = $0 }), arrowEdge: .trailing) {
+      // Its click pins and opens the extension, the popover closing as it does.
+      .dewPopover(isPresented: Binding(get: { presented && sidebarShown }, set: { presented = $0 }), arrowEdge: .trailing,
+                  anchorClickPassesThrough: true) {
         // beside the title row, like Workspace Settings
         NewExtensionPopover(system: system, info: info, workspaceID: workspaceID) { presented = false }
       }

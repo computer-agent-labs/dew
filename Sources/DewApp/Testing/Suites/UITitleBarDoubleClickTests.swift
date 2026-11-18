@@ -80,22 +80,24 @@ extension UISuites {
     // A second click on a popover's button closes it, as Apple's popover did up to Dew 0.0.102 (from 0.0.103 Dew's own
     // closed on the press and the button's action opened it again: the translator stayed open); a third opens it again;
     // and a click while it fades in leaves it whole, open or closed, with the next click toggling from there.
-    s.test("title bar double-click: a second click on a popover's button closes it, a third opens it, one while it opens leaves it whole (workspace title, its ⋯, the corner +)",
+    s.test("title bar double-click: a second click on a popover's button closes it, a third opens it, one while it opens leaves it whole (workspace title, its ⋯, the row ⋯, the corner +)",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let tree = try await ctx.workspace(d, "Toggle", tree: [("a", [])])
       let ws = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
       ctx.onCleanup { ws.liveState.editingAttribute = nil }
-      try workspaceRowOn(ctx, app)
       try await ctx.env.ensureForeground(w)
       await ctx.sleep(0.4)
 
       @MainActor func settingsWindow() -> NSWindow? {
         NSApp.windows.first { $0 !== w && $0.isVisible && E2EViewFrames.frame("workspaceSettings.name", in: $0) != nil }
       }
+      @MainActor func editing() -> Bool { app.library.workspaces.contains { $0.liveState.editingAttribute != nil } }
       @MainActor func closeSettings() async {
-        ws.liveState.editingAttribute = nil
+        for workspace in app.library.workspaces where workspace.liveState.editingAttribute != nil {
+          workspace.liveState.editingAttribute = nil
+        }
         _ = await ctx.poll(timeout: 2) { settingsWindow() == nil }
       }
       @MainActor func title() throws -> NSPoint {
@@ -106,7 +108,7 @@ extension UISuites {
         let at = try title()
         await E2EInput.hover(to: at, in: w)
         return at
-      }, window: settingsWindow, asked: { ws.liveState.editingAttribute != nil }, reset: closeSettings).run()
+      }, window: settingsWindow, asked: editing, reset: closeSettings).run()
 
       // Its ⋯ (shown while the title is hovered or the settings are open).
       await PopoverToggleProbe(ctx: ctx, w: w, name: "workspace title ⋯", at: {
@@ -117,9 +119,17 @@ extension UISuites {
         let at = NSPoint(x: more.midX, y: more.midY)
         await E2EInput.hover(to: at, in: w)
         return at
-      }, window: settingsWindow, asked: { ws.liveState.editingAttribute != nil }, reset: closeSettings).run()
+      }, window: settingsWindow, asked: editing, reset: closeSettings).run()
 
-      // The sidebar's corner + (its create menu).
+      // With the workspace row on: the row title's ⋯, and the sidebar's corner + (its create menu).
+      try workspaceRowOn(ctx, app)
+      await ctx.sleep(0.4)
+      await PopoverToggleProbe(ctx: ctx, w: w, name: "workspace row ⋯", at: {
+        let more = try await ctx.visibleControl("workspaceRow.settings", in: w, "the row title's ⋯")
+        let at = NSPoint(x: more.midX, y: more.midY)
+        await E2EInput.hover(to: at, in: w)
+        return at
+      }, window: settingsWindow, asked: editing, reset: closeSettings).run()
       @MainActor func menuWindow() -> NSWindow? { windowShowing("sidebar.createMenu")?.0 }
       await PopoverToggleProbe(ctx: ctx, w: w, name: "corner +", at: {
         let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")

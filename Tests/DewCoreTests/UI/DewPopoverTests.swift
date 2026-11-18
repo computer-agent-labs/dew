@@ -238,7 +238,13 @@ final class DewPopoverTests: XCTestCase {
     XCTAssertFalse(popover.isShown)
     // On what it points at (its button): closes it and goes no further, so the button doesn't open it again.
     popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-    XCTAssertTrue(popover.mouseDown(try XCTUnwrap(press(NSPoint(x: anchor.frame.midX, y: anchor.frame.midY), in: parent))))
+    let onAnchor = NSPoint(x: anchor.frame.midX, y: anchor.frame.midY)
+    XCTAssertTrue(popover.mouseDown(try XCTUnwrap(press(onAnchor, in: parent))))
+    XCTAssertFalse(popover.isShown)
+    // Unless its anchor holds other controls: closes it and goes on.
+    popover.anchorClickOnlyCloses = false
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    XCTAssertFalse(popover.mouseDown(try XCTUnwrap(press(onAnchor, in: parent))))
     XCTAssertFalse(popover.isShown)
   }
 

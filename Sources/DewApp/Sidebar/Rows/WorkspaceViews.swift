@@ -302,7 +302,8 @@ struct WorkspaceTitleView: View {
       guard !shown, editing != nil else { return }
       closedAt = Date()
       WorkspaceSettingsPopover.closedByClickOutside(workspace, app: app)
-    }), arrowEdge: .trailing) {
+    // The whole title, its pinned extensions too: their clicks go through (`closedAt` keeps the title's and ⋯'s closed).
+    }), arrowEdge: .trailing, anchorClickPassesThrough: true) {
       WorkspaceSettingsPopover(workspace: workspace)
         .environment(\.dewToolTipInLane, false)
         .popoverFill(palette.background)
