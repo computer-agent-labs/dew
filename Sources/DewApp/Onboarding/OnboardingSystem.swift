@@ -668,6 +668,8 @@ final class OnboardingSystem {
       spec.highlights = [.applets]
       // The page quieter, so the applets' ring reads first.
       spec.pageVeil = 0.2
+      // Zoomed in on the applets: the frame stays, the sidebar's top fills it.
+      spec.focus = SetupPreviewSpec.appletsFocus
     case .look, .basics, .defaultBrowser, .welcome:
       break
     }

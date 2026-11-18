@@ -239,6 +239,7 @@ struct SetupLookThumbnail: View {
     spec.toast = nil
     spec.items = []
     spec.pageVeil = 0
+    spec.focus = nil
     return PreviewWindow(spec: spec)
       .environment(\.colorScheme, face.dark ? .dark : .light)
       .frame(width: width / scale, height: width * 69 / 130 / scale, alignment: .topLeading)

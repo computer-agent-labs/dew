@@ -20,9 +20,16 @@ struct SetupAppPreview: View {
     GeometryReader { proxy in
       let size = SetupPreviewSpec.windowSize
       let scale = min(proxy.size.width / size.width, proxy.size.height / size.height)
+      // Zoomed on `spec.focus` (Pick your apps): the window drawn larger, moved so the focus fills the same frame. Animated
+      // with the page's change, as the window's other parts are.
+      let focus = spec.focus ?? CGRect(origin: .zero, size: size)
+      let zoom = min(size.width / focus.width, size.height / focus.height)
       PreviewWindow(spec: spec)
-        .scaleEffect(scale, anchor: .topLeading)
+        .environment(\.previewZoom, zoom)
+        .scaleEffect(scale * zoom, anchor: .topLeading)
+        .offset(x: -focus.minX * scale * zoom, y: -focus.minY * scale * zoom)
         .frame(width: size.width * scale, height: size.height * scale, alignment: .topLeading)
+        .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
         .background {
           ZStack {
             SignInGlass(cornerRadius: 16 * scale, shadow: true)
@@ -38,6 +45,12 @@ struct SetupAppPreview: View {
   }
 }
 
+extension EnvironmentValues {
+  /// How much larger than its real size the preview draws the window (`SetupPreviewSpec.focus`): the step's ring keeps
+  /// its thin line at any zoom.
+  @Entry var previewZoom: CGFloat = 1
+}
+
 /// The preview's colours, by appearance.
 struct PreviewTheme {
   let dark: Bool
@@ -46,7 +59,6 @@ struct PreviewTheme {
   var icon: Color { dark ? .white.opacity(0.6) : .black.opacity(0.55) }
   /// The selected page's embossed pill and the lit workspace (the accent from the page: Airbnb's rose).
   var selected: Color { dark ? Color(red: 0.36, green: 0.19, blue: 0.23) : Color(red: 0.98, green: 0.84, blue: 0.86) }
-  var tile: Color { dark ? Color(red: 37 / 255, green: 38 / 255, blue: 44 / 255) : .white.opacity(0.72) }
   var folderCard: Color { dark ? .white.opacity(0.05) : .black.opacity(0.045) }
   var page: Color { dark ? Color(red: 0.12, green: 0.12, blue: 0.14) : .white }
   var pageBar: Color { dark ? Color(red: 0.16, green: 0.16, blue: 0.18) : Color(red: 0.965, green: 0.96, blue: 0.955) }
@@ -111,7 +123,7 @@ struct PreviewFavicon: View {
   }
 }
 
-/// The selected page and the applet tiles: light just inside the top edge, a shadow past the bottom and right edges.
+/// The selected page: light just inside the top edge, a shadow past the bottom and right edges.
 struct PreviewEmbossed: View {
   let fill: Color
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius
@@ -300,9 +312,11 @@ struct PreviewWindow: View {
             let icon = spec.applets.indices.contains(index) ? spec.applets[index] : nil
             Group {
               if let icon {
+                // The app's own tile (`AppletTileSurface`): the light chip over the sidebar's glass, in the applets' emboss.
                 ZStack {
-                  PreviewEmbossed(fill: t.tile)
-                  if let tint = spec.frameTint { RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).fill(tint) }
+                  RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+                    .fill(Color.white.opacity(t.dark ? 0.06 : 0.42))
+                    .embossed()
                   PreviewFavicon(icon, size: 18)
                 }
               } else if spec.dashedEmpty {
@@ -471,13 +485,14 @@ private struct PreviewHighlightRing: View {
   var cornerRadius: CGFloat = 14
   var done = false
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.previewZoom) private var zoom
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     let dark = colorScheme == .dark
     let color = done ? Color(red: 0.2, green: 0.78, blue: 0.35) : SetupColors.accent
-    shape.strokeBorder(color.opacity(dark ? 1 : 0.65), lineWidth: 1.5)
-      .shadow(color: color.opacity(0.3), radius: 6)
+    shape.strokeBorder(color.opacity(dark ? 1 : 0.65), lineWidth: 1.5 / zoom)
+      .shadow(color: color.opacity(0.3), radius: 6 / zoom)
       .allowsHitTesting(false)
   }
 }
