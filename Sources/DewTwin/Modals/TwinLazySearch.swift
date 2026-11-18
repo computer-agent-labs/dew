@@ -157,7 +157,10 @@ final class TwinLazySearch: NSView {
     scroll.hasHorizontalScroller = false
     scroll.verticalScrollElasticity = .allowed
     scroll.documentView = list
-    scroll.contentView.postsBoundsChangedNotifications = false
+    // Its rows have views only in view (`realizeRows`): a scroll makes the ones coming into view.
+    scroll.contentView.postsBoundsChangedNotifications = true
+    NotificationCenter.default.addObserver(self, selector: #selector(listScrolled), name: NSView.boundsDidChangeNotification,
+                                           object: scroll.contentView)
     clip.addSubview(scroll)
     outline.fillColor = nil
     outline.lineWidth = 1
@@ -260,6 +263,9 @@ final class TwinLazySearch: NSView {
     passageRows = [:]
     answerRows = [:]
     headers = [:]
+    places = []
+    placeByID = [:]
+    listIsLazy = false
     scroll.contentView.scroll(to: .zero)
     scroll.reflectScrolledClipView(scroll.contentView)
     // The header's chips: the prefix chips made again, the key chips as new.
@@ -643,8 +649,8 @@ final class TwinLazySearch: NSView {
     guard !options.isEmpty else { return }
     let target = index > previous ? min(index + 1, options.count - 1) : max(index - 1, 0)
     blockHoverBriefly()
-    let id = options[target].id
-    if let row: NSView = rows[id] ?? historyRows[id] ?? passageRows[id] ?? answerRows[id] { row.scrollToVisible(row.bounds) }
+    // By its place: the row may have no view yet (out of view, `realizeRows`); the scroll makes it.
+    if let i = placeByID[options[target].id], places.indices.contains(i) { list.scrollToVisible(places[i].frame) }
   }
 
   /// LazySearchView's `historySlides`: how far each row (by flat index, plus one past the end) sits up, 45 pt per row
@@ -859,118 +865,104 @@ final class TwinLazySearch: NSView {
   private var closeButton: CloseButton?
   private var bannerHeight: CGFloat { banner?.fittingSize.height ?? 0 }
 
+  /// One place in the list, worked out for every row and group name at each `layOutList`: what it is and where it sits.
+  /// Past 20 rows only the places in view (`realizedRange`) have views (`realizeRows`), as today's `LazyVStack` (20 or
+  /// fewer: a plain `VStack`, every row made) makes only the rows it shows: ⌘K's list (every command, ~90 rows with their key caps) made and drew every row in the key's handler and its
+  /// first commit (eb94d4ee0: the card's layout 116 ms and its commit point 233 ms after ⌘K, today's 35 and 86).
+  /// `DEW_TWIN_COMMAND_ROWS_ALL=1`: every row has its view, as before.
+  private struct ListPlace {
+    enum Kind { case header, standard, history, passage, answer }
+    var kind: Kind
+    /// The option's id, or a group name's section id.
+    var id: String
+    var option: LazySearchOption?
+    var title = ""
+    /// Its flat index (a row), and the label its kind gives it (rows without group names).
+    var index = 0
+    var label: String?
+    /// Where it sits in the list (a group name: its line's top; its own height comes from its text), and how far it sits
+    /// up for the History rows above it whose gap closed.
+    var frame: CGRect
+    var slide: CGFloat = 0
+  }
+
+  static let realizesAllRows = ProcessInfo.processInfo.environment["DEW_TWIN_COMMAND_ROWS_ALL"] == "1"
+  /// The list's places as last laid out, and the place of each row by option id (the keyboard's scroll target).
+  private var places: [ListPlace] = []
+  private var placeByID: [String: Int] = [:]
+  /// More than 20 rows (today's `lazy`): only the ones in view have views.
+  private var listIsLazy = false
+  /// `layOutList` is placing the list (its frame's change can scroll it): the scroll's realizing waits for it.
+  private var layingOutList = false
+
   /// The rows from `shown` (never the model: it also runs from `layout()` when the bar's width changes); History's edits
-  /// move on `historyMotion`.
+  /// move on `historyMotion`. Every place is worked out; only those in view get views (`realizeRows`).
   private func layOutList(historyMotion: Animation?) {
     let width = max(0, bounds.width > 0 ? bounds.width : 822)
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let sections = shown.sections
     let showsHeaders = shown.showsHeaders
-    let actionText = shown.actionText
     let highlighted = shown.highlighted
     let context = shown.row
     var y: CGFloat = 0
-    var seenRows = Set<String>(), seenHeaders = Set<String>()
     var answers: [String: CGFloat] = [:]
     var offset = 0
     let slides = shown.slides
+    var placed: [ListPlace] = []
+    var seenAnswers = Set<String>()
     for section in sections {
       if showsHeaders, !section.title.isEmpty {
-        let header = headers[section.id] ?? {
-          let label = TwinLabel(labelWithString: section.title)
-          label.font = .systemFont(ofSize: 12, weight: .medium)
-          list.addSubview(label)
-          headers[section.id] = label
-          return label
-        }()
-        header.stringValue = section.title
-        header.textColor = NSColor.secondaryLabelColor.opacity(0.7)
-        seenHeaders.insert(section.id)
-        let h = header.intrinsicContentSize.height
-        // 12 pt medium at 70 %, 24 pt in (the label's own 2 pt inset taken off), 10 above and 4 below its line; up with the
-        // rows above it whose gap closed (`.offset(y: -slides[offset])`), on History's motion.
-        let slide = slides.isEmpty ? 0 : slides[offset]
-        TwinLayerMotion.set(header, frame: CGRect(x: 24 - 2, y: y - slide + 10 + (Self.sectionLineHeight - h) / 2, width: max(0, width - 48 + 4),
-                                                  height: h), animation: historyMotion)
+        // Up with the rows above it whose gap closed (`.offset(y: -slides[offset])`), on History's motion.
+        placed.append(ListPlace(kind: .header, id: section.id, title: section.title,
+                                frame: CGRect(x: 0, y: y, width: width, height: Self.sectionHeaderHeight),
+                                slide: slides.isEmpty ? 0 : slides[offset]))
         y += Self.sectionHeaderHeight
       }
       for (rowIndex, option) in section.options.enumerated() {
         let index = offset + rowIndex
-        if option.style == .answer {
-          // An answer worked out on the Mac (`LazySearchAnswerRow`): 52 pt, and its credit under it while its ⓘ has it open.
+        switch option.style {
+        case .answer:
+          // An answer worked out on the Mac (`LazySearchAnswerRow`): 52 pt, and its credit under it while its ⓘ has it
+          // open. One at a time, always made (its height is its credit's).
           let row = answerRows[option.id] ?? {
             let row = AnswerRow(owner: self)
             list.addSubview(row)
             answerRows[option.id] = row
             return row
           }()
-          seenRows.insert(option.id)
-          let isHighlighted = index == highlighted
+          seenAnswers.insert(option.id)
           let answerHeight = row.prepareCredit(option, open: shown.openCredit == option.id, accent: context.accent, width: width)
           // One answer at a time, as today's `answerHeights`.
           answers = [option.id: answerHeight]
-          row.frame = CGRect(x: 0, y: y, width: width, height: answerHeight)
-          row.show(option, index: index, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "", context: context,
-                   cache: system.imageCache, appearance: appearance, scale: scale)
+          placed.append(ListPlace(kind: .answer, id: option.id, option: option, index: index,
+                                  frame: CGRect(x: 0, y: y, width: width, height: answerHeight)))
           y += answerHeight
-          continue
-        }
-        if option.style == .passage {
-          let row = passageRows[option.id] ?? {
-            let row = PassageRow(owner: self)
-            list.addSubview(row)
-            passageRows[option.id] = row
-            return row
-          }()
-          seenRows.insert(option.id)
-          let isHighlighted = index == highlighted
-          row.frame = CGRect(x: 0, y: y, width: width, height: 56)
-          row.show(option, index: index, highlighted: isHighlighted, highlightColor: isHighlighted ? shown.highlightTint : .clear,
-                   actionText: isHighlighted ? actionText : "", context: context, cache: system.imageCache, appearance: appearance,
-                   scale: scale)
+        case .passage:
+          placed.append(ListPlace(kind: .passage, id: option.id, option: option, index: index,
+                                  frame: CGRect(x: 0, y: y, width: width, height: 56)))
           y += 56
-          continue
-        }
-        if option.style == .history {
-          let row = historyRows[option.id] ?? {
-            let row = HistoryRow(owner: self)
-            list.addSubview(row)
-            historyRows[option.id] = row
-            return row
-          }()
-          seenRows.insert(option.id)
-          let isHighlighted = index == highlighted
+        case .history:
           // A gone row's gap closes: the rows under it sit 45 pt up per closed row above them (`historySlides`).
-          let target = CGRect(x: 0, y: y - (slides.isEmpty ? 0 : slides[index]), width: width, height: 45)
-          TwinLayerMotion.set(row, frame: target, animation: historyMotion)
-          row.show(option, index: index, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "", context: context,
-                   cache: system.imageCache, appearance: appearance, scale: scale, slideMotion: historyMotion)
+          placed.append(ListPlace(kind: .history, id: option.id, option: option, index: index,
+                                  frame: CGRect(x: 0, y: y - (slides.isEmpty ? 0 : slides[index]), width: width, height: 45)))
           y += 45
-          continue
+        case .standard, .command:
+          placed.append(ListPlace(kind: .standard, id: option.id, option: option, index: index,
+                                  label: showsHeaders ? nil : Self.rowLabel(section.title),
+                                  frame: CGRect(x: 0, y: y, width: width, height: Self.rowHeight)))
+          y += Self.rowHeight
         }
-        let row = rows[option.id] ?? {
-          let row = Row(owner: self)
-          list.addSubview(row)
-          rows[option.id] = row
-          return row
-        }()
-        seenRows.insert(option.id)
-        let isHighlighted = index == highlighted
-        row.frame = CGRect(x: 0, y: y, width: width, height: Self.rowHeight)
-        row.show(option, index: index, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "",
-                 label: showsHeaders ? nil : Self.rowLabel(section.title), context: context, cache: system.imageCache,
-                 appearance: appearance, scale: scale)
-        y += Self.rowHeight
       }
       offset += section.options.count
     }
     y += sections.isEmpty ? 0 : 8
-    for (id, row) in rows where !seenRows.contains(id) { row.removeFromSuperview(); rows[id] = nil }
-    for (id, row) in historyRows where !seenRows.contains(id) { row.removeFromSuperview(); historyRows[id] = nil }
-    for (id, row) in passageRows where !seenRows.contains(id) { row.removeFromSuperview(); passageRows[id] = nil }
-    for (id, row) in answerRows where !seenRows.contains(id) { row.removeFromSuperview(); answerRows[id] = nil }
-    for (id, header) in headers where !seenHeaders.contains(id) { header.removeFromSuperview(); headers[id] = nil }
+    for (id, row) in answerRows where !seenAnswers.contains(id) { row.removeFromSuperview(); answerRows[id] = nil }
+    places = placed
+    var byID: [String: Int] = [:]
+    for (i, place) in placed.enumerated() where place.kind != .header { byID[place.id] = i }
+    placeByID = byID
+    listIsLazy = !Self.realizesAllRows && shown.sections.reduce(0, { $0 + $1.options.count }) > 20
     contentHeight = y
     // As tall as the rows, up to the tallest height that ends on a whole row; a capped list keeps 8 pt under it.
     answerHeights = answers
@@ -981,7 +973,121 @@ final class TwinLazySearch: NSView {
     removeResults.title = shown.historyResultCount == 1 ? "Remove this result" : "Remove all \(shown.historyResultCount) results"
     footerHeight = shown.showsMore || shown.showsRemove
       ? max(shown.showsMore ? viewMore.fittingSize.height : 0, shown.showsRemove ? removeResults.fittingSize.height : 0) + 12 : 0
+    // The list's height first: a shorter list can scroll it back, and the rows in view are the ones at that offset.
+    layingOutList = true
     list.frame = CGRect(x: 0, y: 0, width: width, height: y)
+    layingOutList = false
+    realizeRows(showing: true, motion: historyMotion, highlighted: highlighted, appearance: appearance, scale: scale)
+  }
+
+  /// The part of the list with views: all of a plain list (20 rows or fewer); in a lazy one, what the list shows at its scroll offset (`listHeight` tall: the scroll's own frame
+  /// is placed only at the next `layout()`), two rows more each side, as a lazy stack keeps a little past its edges.
+  private var realizedRange: ClosedRange<CGFloat> {
+    guard listIsLazy else { return -CGFloat.greatestFiniteMagnitude...CGFloat.greatestFiniteMagnitude }
+    let top = scroll.contentView.bounds.minY
+    let margin = Self.rowHeight * 2
+    return (top - margin)...(top + max(listHeight, scroll.contentView.bounds.height) + margin)
+  }
+
+  /// Views for the places in view (`realizedRange`); the rest have none (their views go). `showing`: every view in view
+  /// shows its place again (a new state: `layOutList`); else only the ones made now (a scroll).
+  private func realizeRows(showing: Bool, motion: Animation?, highlighted: Int, appearance: NSAppearance, scale: CGFloat) {
+    let range = realizedRange
+    func inView(_ frame: CGRect) -> Bool { frame.maxY >= range.lowerBound && frame.minY <= range.upperBound }
+    let actionText = shown.actionText
+    let context = shown.row
+    var seenRows = Set<String>(), seenHeaders = Set<String>()
+    for place in places {
+      switch place.kind {
+      case .header:
+        let target = CGRect(x: 0, y: place.frame.minY - place.slide, width: place.frame.width, height: place.frame.height)
+        let existing = headers[place.id]
+        // On History's motion, a group name still in view where it was goes on with it.
+        guard inView(target) || (motion != nil && existing.map { inView($0.frame) } == true) else { continue }
+        seenHeaders.insert(place.id)
+        guard showing || existing == nil else { continue }
+        let header = existing ?? {
+          let label = TwinLabel(labelWithString: place.title)
+          label.font = .systemFont(ofSize: 12, weight: .medium)
+          list.addSubview(label)
+          headers[place.id] = label
+          return label
+        }()
+        header.stringValue = place.title
+        header.textColor = NSColor.secondaryLabelColor.opacity(0.7)
+        let h = header.intrinsicContentSize.height
+        // 12 pt medium at 70 %, 24 pt in (the label's own 2 pt inset taken off), 10 above and 4 below its line.
+        TwinLayerMotion.set(header, frame: CGRect(x: 24 - 2, y: target.minY + 10 + (Self.sectionLineHeight - h) / 2,
+                                                  width: max(0, place.frame.width - 48 + 4), height: h),
+                            animation: existing == nil ? nil : motion)
+      case .answer:
+        guard let option = place.option, let row = answerRows[place.id] else { continue }
+        seenRows.insert(place.id)
+        guard showing else { continue }
+        let isHighlighted = place.index == highlighted
+        row.frame = place.frame
+        row.show(option, index: place.index, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "", context: context,
+                 cache: system.imageCache, appearance: appearance, scale: scale)
+      case .passage:
+        guard let option = place.option, inView(place.frame) else { continue }
+        seenRows.insert(place.id)
+        let existing = passageRows[place.id]
+        guard showing || existing == nil else { continue }
+        let row = existing ?? {
+          let row = PassageRow(owner: self)
+          list.addSubview(row)
+          passageRows[place.id] = row
+          return row
+        }()
+        let isHighlighted = place.index == highlighted
+        row.frame = place.frame
+        row.show(option, index: place.index, highlighted: isHighlighted, highlightColor: isHighlighted ? shown.highlightTint : .clear,
+                 actionText: isHighlighted ? actionText : "", context: context, cache: system.imageCache, appearance: appearance,
+                 scale: scale)
+      case .history:
+        guard let option = place.option else { continue }
+        let existing = historyRows[place.id]
+        guard inView(place.frame) || (motion != nil && existing.map { inView($0.frame) } == true) else { continue }
+        seenRows.insert(place.id)
+        guard showing || existing == nil else { continue }
+        let row = existing ?? {
+          let row = HistoryRow(owner: self)
+          list.addSubview(row)
+          historyRows[place.id] = row
+          return row
+        }()
+        let isHighlighted = place.index == highlighted
+        TwinLayerMotion.set(row, frame: place.frame, animation: existing == nil ? nil : motion)
+        row.show(option, index: place.index, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "", context: context,
+                 cache: system.imageCache, appearance: appearance, scale: scale, slideMotion: existing == nil ? nil : motion)
+      case .standard:
+        guard let option = place.option, inView(place.frame) else { continue }
+        seenRows.insert(place.id)
+        let existing = rows[place.id]
+        guard showing || existing == nil else { continue }
+        let row = existing ?? {
+          let row = Row(owner: self)
+          list.addSubview(row)
+          rows[place.id] = row
+          return row
+        }()
+        let isHighlighted = place.index == highlighted
+        row.frame = place.frame
+        row.show(option, index: place.index, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "",
+                 label: place.label, context: context, cache: system.imageCache, appearance: appearance, scale: scale)
+      }
+    }
+    for (id, row) in rows where !seenRows.contains(id) { row.removeFromSuperview(); rows[id] = nil }
+    for (id, row) in historyRows where !seenRows.contains(id) { row.removeFromSuperview(); historyRows[id] = nil }
+    for (id, row) in passageRows where !seenRows.contains(id) { row.removeFromSuperview(); passageRows[id] = nil }
+    for (id, header) in headers where !seenHeaders.contains(id) { header.removeFromSuperview(); headers[id] = nil }
+  }
+
+  /// The list scrolled (the pointer, or a key's `scrollToVisible`): the rows coming into view get their views.
+  @objc private func listScrolled(_ note: Notification) {
+    guard isShown, !layingOutList, !places.isEmpty else { return }
+    realizeRows(showing: false, motion: nil, highlighted: shown.highlighted, appearance: effectiveAppearance,
+                scale: window?.backingScaleFactor ?? 2)
   }
 
   override func layout() {
