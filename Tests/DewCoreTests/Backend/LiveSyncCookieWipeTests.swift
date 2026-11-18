@@ -159,6 +159,21 @@ final class LiveSyncCookieWipeTests: XCTestCase {
     XCTAssertFalse(a.live.state.hasPending)
   }
 
+  /// Clear data (all websites), then a quit before the push: the marked sets are kept with live sync's state and go in
+  /// after the launch.
+  func testAClearStillGoesInAfterARelaunch() async throws {
+    try await seed()
+    a.clock += 20
+    await clearOnPurpose(nil, on: a)
+    XCTAssertEqual(a.live.state.pending.values.filter { $0.cleared == true }.count, 5)
+    try await a.relaunch()
+    try await a.round()
+    XCTAssertEqual(marked(server).count, 5)
+    XCTAssertEqual(cookies(a), [:])
+    try await b.round()
+    XCTAssertEqual(cookies(b), [:])
+  }
+
   /// "Clear data (N websites)" with 5 chosen sites (one named by its host, as a page's Settings does): the same.
   func testClearingFiveChosenSitesOnPurposeGoesThrough() async throws {
     try await seed()

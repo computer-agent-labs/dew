@@ -1189,7 +1189,9 @@ public final class LiveSyncService: LiveSyncTap {
     // Clears made before this read began: what it finds of their sites is after them.
     let clearedBefore = clears
     let records = await cookies.records(profiles: library.profiles)
-    guard isActive, let ledger else { return }
+    // The person cleared website data during this read: it may be from before the clear, and would take back the empty
+    // sets the clear's own check notes (that check, which follows every clear, reads it whole).
+    guard isActive, let ledger, clears == clearedBefore else { return }
     // A site the server has cookies for and this Mac has none: an empty set.
     var local: [LiveRecordKey: LiveFields?] = records.mapValues { .some($0) }
     for k in ledger.state.base.keys where k.hasPrefix(LiveSyncRecords.cookies + "/") {
