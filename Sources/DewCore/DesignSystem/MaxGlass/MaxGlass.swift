@@ -4,8 +4,9 @@ import Observation
 
 /// The "max glass" twin (2026-11-12): a build of Dew whose glass is drawn by our own backdrop layer
 /// (`MaxGlassView`) instead of Apple's Liquid Glass, to measure what the glass costs and what ours saves. Compiled only
-/// with `make build GLASS=max` (the `DEW_MAX_GLASS` condition); today's app has none of this (but `MaxGlassCensus`,
-/// which does nothing without its launch argument).
+/// with `make build GLASS=max` (the lab: `DEW_MAX_GLASS` and `DEW_MAX_GLASS_LAB`) or `make build GLASS=own` (the product:
+/// `DEW_MAX_GLASS` alone); today's app has none of this (but `MaxGlassCensus`, which does nothing without its launch
+/// argument).
 ///
 /// The arm is fixed at launch, so a view never switches between kinds of glass while it's on screen:
 /// - `--dew-glass=own` (the twin's default): our glass.
@@ -29,6 +30,17 @@ import Observation
 /// Each is also read from the environment (`DEW_GLASS=system`, `DEW_GLASS_SCALE`, `DEW_GLASS_FILTER`, `DEW_GLASS_BACKDROP`,
 /// `DEW_GLASS_FILL`, `DEW_GLASS_COLOUR`; `open --env`), as the measuring rig sets its switches; a launch argument wins over
 /// the environment.
+///
+/// Lab and product: every switch above, the keys, toasts, strict and proof are the lab's,
+/// compiled only with `DEW_MAX_GLASS_LAB` as well (`GLASS=max`). The product build (`GLASS=own`: `DEW_MAX_GLASS` alone)
+/// reads no argument or environment variable here: our glass, the desktop picture, colour set c3, all fixed.
+/// Lab-only too: ⌃⌥⌘G / ⌃⌥⌘C's `MaxGlassBackdrop.next()` and
+/// `MaxGlassColourSet.next(window:)`, `MaxGlassCloseTrace`, the toast and `MaxGlassCensus`'s start. Still compiled into
+/// the product, but unreachable there (each reads a switch that is off or empty): `MaxGlass.tests`' readers, `proofFile`'s
+/// writer and `MaxGlassWallpaper.voids` (pure, kept for its tests). The product logs the kind of desktop only, never a
+/// picture's path (`MaxGlassDesktop.Source.logged`). Debug builds of both (never Release) also have the E2E's
+/// `MaxGlassBackdrop.showForTests` (`MaxGlassBackdrop+Tests.swift`), which switches the backdrop in-process for a test; it
+/// reads no argument or environment variable.
 public enum MaxGlass {
   public enum Mode: String, Sendable { case own, system, off, offAll = "offall" }
   public enum Filter: String, Sendable { case own, apple }
@@ -46,7 +58,11 @@ public enum MaxGlass {
   /// Measurement only (`DEW_SHELL_AGENT_GLOW_ALWAYS=1`): the agent glow
   /// shows round the shown page with no agent at work, so the glass under a glow can be measured without driving one (a
   /// release build asks before an agent may drive a page). Never set in normal use.
+  #if DEW_MAX_GLASS_LAB
   public static let glowAlways = ProcessInfo.processInfo.environment["DEW_SHELL_AGENT_GLOW_ALWAYS"] == "1"
+  #else
+  public static let glowAlways = false
+  #endif
 
   /// `own` was asked for but this macOS lacks what it needs, so the run draws Apple's glass (`mode`).
   public static var fellBack: Bool { mode != requestedMode }
@@ -91,10 +107,18 @@ public enum MaxGlass {
   /// Every knob of this launch in one line, for the launch log and each perf result.
   @MainActor public static var arm: String {
     let glass = mode == requestedMode ? mode.rawValue : "\(mode.rawValue)(unsupported)"
-    return "DewMaxGlass=1 glass=\(glass) scale=\(scale) filter=\(filter.rawValue)" + backdropLabel
+    return "DewMaxGlass=1 build=\(build) glass=\(glass) scale=\(scale) filter=\(filter.rawValue)" + backdropLabel
       + fillLabel + colourLabel + (glowAlways ? " glowAlways=1" : "") + (strict ? " strict=1" : "")
       + (tests.isEmpty ? "" : " test=" + tests.sorted().joined(separator: ","))
   }
+
+  /// Which build this is, in `arm`: `lab` (`GLASS=max`, every switch read) or `product` (`GLASS=own`, none), so a
+  /// measurement can never score a product build as a lab arm.
+  #if DEW_MAX_GLASS_LAB
+  public static let build = "lab"
+  #else
+  public static let build = "product"
+  #endif
 
   /// The fill part of `arm`: `fill=<dark>,<light>`, or the value given and ignored when it doesn't parse.
   private static var fillLabel: String {
@@ -112,7 +136,7 @@ public enum MaxGlass {
   /// `MaxGlassWallpaperView`).
   @MainActor private static var backdropLabel: String {
     guard mode == .own else { return "" }
-    let desktop = NSScreen.main.map { " desktop=\"\(MaxGlassDesktop.source(for: $0))\"" } ?? ""
+    let desktop = NSScreen.main.map { " desktop=\"\(MaxGlassDesktop.source(for: $0).logged)\"" } ?? ""
     return " backdrop=\(initialBackdrop.rawValue)" + desktop
   }
 
@@ -120,8 +144,12 @@ public enum MaxGlass {
   /// desktop picture falling back to live glass, Reduce Transparency's solid) ends the run, exit code 78, after a
   /// `MaxGlass: VOID …` line, so a fallen-back arm can never pass as a result (a test Mac's desktop picture
   /// arm ran as live glass all evening).
+  #if DEW_MAX_GLASS_LAB
   public static let strict = ProcessInfo.processInfo.arguments.contains("--dew-glass-strict")
     || ProcessInfo.processInfo.environment["DEW_GLASS_STRICT"] == "1"
+  #else
+  public static let strict = false
+  #endif
 
   /// Measurement only (`--dew-glass-proof=<file>`, `DEW_GLASS_PROOF`): every `MaxGlass:` line is appended there too,
   /// for runners that don't keep the app's output.
@@ -166,12 +194,18 @@ public enum MaxGlass {
     }
   }
 
-  /// `--dew-glass-scale=` → the argument, else `DEW_GLASS_SCALE`.
-  private static func value(_ prefix: String) -> String? {
-    if let arg = ProcessInfo.processInfo.arguments.last(where: { $0.hasPrefix(prefix) }) { return String(arg.dropFirst(prefix.count)) }
+  /// `--dew-glass-scale=` → the argument, else `DEW_GLASS_SCALE`. The product build (no `DEW_MAX_GLASS_LAB`) reads
+  /// neither, not even as a default argument, so every switch keeps its default.
+  #if DEW_MAX_GLASS_LAB
+  static func value(_ prefix: String, arguments: [String] = ProcessInfo.processInfo.arguments,
+                    environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
+    if let arg = arguments.last(where: { $0.hasPrefix(prefix) }) { return String(arg.dropFirst(prefix.count)) }
     let name = prefix.dropFirst(2).dropLast().replacingOccurrences(of: "-", with: "_").uppercased()
-    return ProcessInfo.processInfo.environment[name].flatMap { $0.isEmpty ? nil : $0 }
+    return environment[name].flatMap { $0.isEmpty ? nil : $0 }
   }
+  #else
+  static func value(_ prefix: String, arguments: [String] = [], environment: [String: String] = [:]) -> String? { nil }
+  #endif
 }
 
 /// The backdrop showing now, switchable while the twin runs (⌃⌥⌘G, `next()`): every main window follows it at once
@@ -183,6 +217,7 @@ public final class MaxGlassBackdrop {
 
   public internal(set) var backdrop: MaxGlass.Backdrop = MaxGlass.initialBackdrop   // set by tests too (+Tests)
 
+  #if DEW_MAX_GLASS_LAB   // the lab's ⌃⌥⌘G; the product's backdrop is fixed
   /// What ⌃⌥⌘G steps through: Apple's glass, then ours (the plain frame is a fallback, by launch argument only).
   public static let cycle: [MaxGlass.Backdrop] = [.apple, .wallpaper, .live]
 
@@ -192,8 +227,10 @@ public final class MaxGlassBackdrop {
     MaxGlass.log("backdrop switched to \(backdrop.rawValue)")
     NotificationCenter.default.post(name: Self.didChange, object: nil)
   }
+  #endif
 }
 
+#if DEW_MAX_GLASS_LAB
 /// The ⌃⌥⌘G toast, in plain words: the title says what the window shows, the line under it where the picture is drawn
 /// from (or, after a fall back, why) and the style's speed. Two lines (the title is one line in the toast).
 public enum MaxGlassToast {
@@ -237,6 +274,7 @@ public enum MaxGlassToast {
     }
   }
 }
+#endif
 
 /// The colour constants showing now, switchable while the twin runs (⌃⌥⌘C, `next()`): c3 → c2 → c1 → old → c3
 /// (`MaxGlassColour.Constants`). Every live glass re-applies its chain (`MaxGlassView`) and every desktop picture is
@@ -262,14 +300,17 @@ public enum MaxGlassColourSet {
     set == .run4Spatial && shows != MaxGlass.Backdrop.wallpaper.rawValue ? "1 new: same as 2 in this style" : set.title
   }
 
+  #if DEW_MAX_GLASS_LAB   // the lab's ⌃⌥⌘C; the product's colour set is fixed (c3)
   /// The next set; `window`: the active main window, for the log line's name (`title(window:)`).
   public static func next(window: Int? = nil) {
     MaxGlassColour.use(MaxGlassColour.constants.next)
     MaxGlass.log("colour=\(code) (\(title(window: window)), switched)")
     NotificationCenter.default.post(name: didChange, object: nil)
   }
+  #endif
 }
 
+#if DEW_MAX_GLASS_LAB
 /// Measurement only (`--dew-glass-test=closetrace`): times each command-bar close from the key to Core Animation's
 /// commit, and counts the shell's root layouts in between, as one `MaxGlass: close …` line (ms after the key event's own
 /// timestamp). It splits the opaque window's 15-20 ms late close: when the handler ran and every root layout
@@ -311,4 +352,5 @@ public enum MaxGlassColourSet {
                         layouts.reduce(0) { $0 + $1.ms }, list))
   }
 }
+#endif
 #endif

@@ -453,8 +453,8 @@ public enum MaxGlassWallpaper {
 
     init(meanwhile: Meanwhile, waits: Bool) { self.meanwhile = meanwhile; self.waits = waits }
 
-    /// `inLayer`: the desktop of the picture in the layer. `visible`: the window is on screen (a hidden one, such as the
-    /// first refresh before SwiftUI applies the theme's look, never blocks the main thread).
+    /// `inLayer`: the desktop of the picture in the layer. `visible`: the window is on screen (a hidden one, such as
+    /// the first refresh before the theme's look is applied, never blocks the main thread).
     init(inLayer: String?, wanted: String, sameScreen: Bool, firstShow: Bool, visible: Bool) {
       meanwhile = sameScreen && inLayer == wanted ? .old : .standIn
       waits = firstShow && visible
@@ -803,7 +803,11 @@ public enum MaxGlassWallpaper {
     let made: String
     switch entry {
     case let .picture(image): made = "\(image.width)×\(image.height) px"
+    #if DEW_MAX_GLASS_LAB
     case let .failed(why): made = "failed (\(why))"
+    #else
+    case .failed: made = "failed"   // the product never logs the picture's path
+    #endif
     }
     let wait = waited.map { String(format: ", first show waited %.1f ms", $0) } ?? ""
     MaxGlass.log(String(format: "glaze %@ %@ %.1f ms (lay out %.1f, setup %.1f, glaze %.1f) %@ the main thread%@%@", "\(key)",
@@ -1061,9 +1065,9 @@ final class MaxGlassRenderers<Renderer: AnyObject>: @unchecked Sendable {
 /// The wallpaper pictures' bookkeeping, apart from Core Image and the screens (tests): what's made, what's being made,
 /// and what each window wants. One glaze per key at a time (`begin`); a result is stored while its `family` (screen,
 /// desktop, size, colour space) is one a window wants, whatever the look, and dropped once none does (`land`): a window
-/// whose appearance flickers (dark → light → dark as SwiftUI applies it) keeps the glaze it started. Beyond `cap`, the
-/// least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a window
-/// shows survives any number of other screens and appearances.
+/// whose appearance flickers (dark → light → dark as the theme is applied) keeps the glaze it started. Beyond `cap`,
+/// the least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a
+/// window shows survives any number of other screens and appearances.
 struct MaxGlassPictureBook<Key: Hashable, Value> {
   /// Beyond it the least recently used go (at the next `land`).
   var cap: Int
@@ -1369,7 +1373,7 @@ public final class MaxGlassWallpaperView: NSView {
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    // SwiftUI sets the appearance again as the shell changes (a workspace switch): redraw only when light or dark changed.
+    // The appearance is set again as the shell changes (a workspace switch): redraw only when light or dark changed.
     let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     if shownKey?.dark != dark { refresh() }
   }
@@ -1403,8 +1407,9 @@ public final class MaxGlassWallpaperView: NSView {
   private var pictureScreen: UInt32?
   /// Not on screen yet: only a visible refresh of it may wait, and only for a glaze under way before it asked
   /// (`MaxGlassWallpaper.budget`); a hidden one never blocks the main thread. The first refresh comes from
-  /// `viewDidMoveToWindow`, before SwiftUI applies the theme's look (`preferredColorScheme`), which can differ from the
-  /// Mac's. Cleared at the first visible refresh, when the window first comes on screen, or 2 s after the first refresh.
+  /// `viewDidMoveToWindow`, before the theme's look is applied (`preferredColorScheme`), which can differ from the
+  /// Mac's. Cleared at the first visible refresh, when the window first comes on screen, or 2 s after the first
+  /// refresh.
   private var firstShow = true
   private var firstRefresh: CFTimeInterval?
 
@@ -1454,6 +1459,9 @@ public final class MaxGlassWallpaperView: NSView {
     /// The layer's colour while a picture is made and the window has none of this screen's to keep up.
     var standIn: CGColor?
     let shows: String, why: String, brief: String
+    #if !DEW_MAX_GLASS_LAB
+    var loggedWhy: String?   // the product's log: the kind of desktop, never its path
+    #endif
     if reduce || backdrop != .wallpaper {
       wantedBase = nil
       MaxGlassWallpaper.unwant(ObjectIdentifier(self))
@@ -1521,6 +1529,9 @@ public final class MaxGlassWallpaperView: NSView {
         }
         let from = (reading.setting.isEmpty ? "" : " [\(reading.setting)]") + (place.label.map { " space=\($0)" } ?? "")
         (shows, why, brief) = MaxGlassWallpaper.line(drawable: drawable, standsIn: standsIn, source: drawn.source, from: from)
+        #if !DEW_MAX_GLASS_LAB
+        loggedWhy = (drawable ? (standsIn ? "stand-in until drawn: " : "") : "fallback, ") + drawn.source.kind
+        #endif
         if drawable {
           prewarmSpaces(screen: screen, place: place, dark: dark, reading: reading)
         } else {
@@ -1553,19 +1564,25 @@ public final class MaxGlassWallpaperView: NSView {
     pictureSource = contents == nil ? nil : shownSource
     shownKey = (screen.displayID, dark, key)
     // The proof line for this window: what its frame shows, and why (again whenever either changes).
+    #if DEW_MAX_GLASS_LAB
     let line = "backdrop=\(shows) (\(why))"
+    #else
+    let line = "backdrop=\(shows) (\(loggedWhy ?? why))"
+    #endif
     Self.shown[window.windowNumber] = Shown(shows: shows, why: why, brief: brief)
     shownNumber = window.windowNumber
     if line != proof {
       proof = line
       MaxGlass.log("window \(window.windowNumber) \(line)")
     }
+    #if DEW_MAX_GLASS_LAB
     if MaxGlass.strict, MaxGlassWallpaper.voids(shows: shows, asked: backdrop) {
       // A measured run asked for one backdrop and this window draws another: void, loudly (`MaxGlass.strict`).
       MaxGlass.log("VOID window \(window.windowNumber): asked backdrop=\(backdrop.rawValue), drew \(line)")
       fflush(stderr)
       _exit(78)   // not exit(): no teardown while WebKit, Metal and Core Animation threads still run
     }
+    #endif
     let nowBacked = MaxGlassWallpaper.backed(shows: shows)
     if nowBacked != backed {
       backed = nowBacked
@@ -1689,8 +1706,8 @@ public final class MaxGlassWallpaperView: NSView {
     return found
   }
 
-  /// The frame's fill, opaque, in the window's look (`MaxGlassWallpaper.standInFill`): the stand-in for a picture
-  /// being drawn. Before SwiftUI hands the theme over (`frameFill` nil), the window's plain colour.
+  /// The frame's fill, opaque, in the window's look (`MaxGlassWallpaper.standInFill`): the stand-in for a picture being
+  /// drawn. Before the root hands the theme over (`frameFill` nil), the window's plain colour.
   private func frameStandIn() -> CGColor {
     var colour = CGColor(gray: 0.5, alpha: 1)
     effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -1699,8 +1716,8 @@ public final class MaxGlassWallpaperView: NSView {
     return colour
   }
 
-  /// The theme's frame fill (`Palette.background`, the Custom theme's gradient), from SwiftUI
-  /// (`MaxGlassWallpaperBackground`). A stand-in showing takes the new one at once.
+  /// The theme's frame fill (`Palette.background`, the Custom theme's gradient), from the app's root (`RootView`). A
+  /// stand-in showing takes the new one at once.
   var frameFill: MaxGlassWallpaper.FrameFill? {
     didSet {
       // The stand-in is the frame's fill: redrawn where one shows, on the main picture or on another display's part.
@@ -1710,8 +1727,8 @@ public final class MaxGlassWallpaperView: NSView {
     }
   }
   /// The window's theme follows the Mac's look (`Palette.preferredColorScheme` nil): its glass look flips with the
-  /// Mac's (`MaxGlassWallpaper.lookAfterFlip`). nil until SwiftUI says. A change glazes ahead again for the desktop last
-  /// read (no new read, no redraw: a Magic page colour can change it on a page switch).
+  /// Mac's (`MaxGlassWallpaper.lookAfterFlip`). nil until the root says. A change glazes ahead again for the desktop
+  /// last read (no new read, no redraw: a Magic page colour can change it on a page switch).
   var followsMac: Bool? {
     didSet {
       guard followsMac != oldValue, prewarmed != nil, let last = lastPrewarm else { return }
