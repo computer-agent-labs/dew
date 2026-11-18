@@ -13,8 +13,10 @@
 #                   ones with quit-clean's windows, even ones with quit-two-windows' (each checked as those are)
 #                   launch-stress-b1 … -b4 = 25 launches each (of 100), a fresh profile each, that wait for the main
 #                   window and check the early database prefetch started under the malloc zone the app ends with
-#                   (DEW_LAUNCH_SERIAL=1 in DEW_E2E_APP_ENV: that nothing started early); a launch past --timeout (default 90 s here) is sampled (hang-sample.txt) and ended, and the
-#                   next launch goes on
+#                   (DEW_LAUNCH_SERIAL=1 in DEW_E2E_APP_ENV: that nothing started early); a launch past --timeout
+#                   (default 90 s here) is sampled (hang-sample.txt) and ended, and the next launch goes on
+#                   launch-lock-unavailable = one launch whose profile lock can't be taken (a folder where
+#                   Dew.lock goes): it must read its database serially, with no early start
 #                   account-migration = two launches on one profile: account-migration-seed (data as a build from
 #                   before accounts keeps it, --account-data=off), then account-migration-verify (this build's update
 #                   with --account-data: everything is in the account's folder and profiles)
@@ -104,6 +106,8 @@ run_app() {
   [[ -n "$DEW_E2E_EXTRA" ]] && args+=(${(z)DEW_E2E_EXTRA})
   [[ -n "${DEW_E2E_PHASE_EXTRA:-}" ]] && args+=(${(z)DEW_E2E_PHASE_EXTRA})
   print -r -- "${args[*]}" > "$out/arguments.txt"
+  # The profile lock made unavailable (a folder where its file goes): that launch must read its database serially.
+  if [[ "$spec" == launch-lock-unavailable ]]; then rm -f "$PROFILE/Dew.lock"; mkdir -p "$PROFILE/Dew.lock"; fi
   local marker="$out/.launch-marker"; : > "$marker"
   # A cloned real profile can contain old shutdown errors; never attribute them to this launch.
   rm -f "$PROFILE/Chromium/dew-engine.log" "$PROFILE/Chromium/chromium.log"

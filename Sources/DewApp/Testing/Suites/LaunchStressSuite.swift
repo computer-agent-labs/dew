@@ -35,3 +35,27 @@ final class LaunchStressSuites: E2ESuiteProvider {
     }
   }
 }
+
+/// A launch whose profile lock can't be taken (`scripts/run-e2e.sh launch-lock-unavailable`: the script puts a folder
+/// where `Dew.lock` goes, so `ProfileLock` can't open it and the app runs without the lock). Such a copy reads its
+/// database serially, after CefInitialize, as before the early start: only CefInitialize's own check stops a second copy
+/// then, and its database must be untouched by that point. Nothing starts early.
+final class LaunchLockUnavailableSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("launch-lock-unavailable", explicitOnly: true) { s in
+      s.summary = "A launch without the profile lock reads its database serially: the early prefetch never starts."
+      s.test("no profile lock: the main window shows and nothing started early", timeout: 30, requires: [.shellDriver]) { ctx in
+        let lock = ctx.runner.options.resolvedUserDataDirectory.appendingPathComponent(ProfileLock.fileName)
+        var isFolder: ObjCBool = false
+        let present = FileManager.default.fileExists(atPath: lock.path, isDirectory: &isFolder)
+        _ = ctx.expect(present && isFolder.boolValue, "the profile's lock is a folder (the lock can't be taken)")
+        guard let d = E2EDrivers.shell else { try ctx.skip("E2EShellDriving not registered") }
+        await d.e2eWaitUntilReady()
+        let w = try ctx.unwrap(d.e2eMainWindow, "main window")
+        _ = ctx.expect(w.isVisible, "main window visible")
+        _ = ctx.expect(LaunchPrefetch.defaultZoneAtStart == nil, "no prefetch started without the profile lock",
+                       "it started under \(LaunchPrefetch.defaultZoneAtStart ?? "nil")")
+      }
+    }]
+  }
+}
