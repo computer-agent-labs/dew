@@ -232,9 +232,13 @@ final class DewPopoverTests: XCTestCase {
     // On the panel but off the bubble (a corner's curve): outside.
     popover.mouseDown(try XCTUnwrap(press(NSPoint(x: 2, y: 2), in: window)))
     XCTAssertFalse(popover.isShown)
-    // In the parent window: outside.
+    // In the parent window: outside, and it goes on to what's under it.
     popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-    popover.mouseDown(try XCTUnwrap(press(NSPoint(x: 5, y: 5), in: parent)))
+    XCTAssertFalse(popover.mouseDown(try XCTUnwrap(press(NSPoint(x: 5, y: 5), in: parent))))
+    XCTAssertFalse(popover.isShown)
+    // On what it points at (its button): closes it and goes no further, so the button doesn't open it again.
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    XCTAssertTrue(popover.mouseDown(try XCTUnwrap(press(NSPoint(x: anchor.frame.midX, y: anchor.frame.midY), in: parent))))
     XCTAssertFalse(popover.isShown)
   }
 
