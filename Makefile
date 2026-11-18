@@ -46,13 +46,16 @@ run: build
 try: build
 	scripts/dev-app.sh $(if $(filter Release,$(CONFIG)),--release) $(if $(filter max,$(GLASS)),--max-glass)$(if $(filter own,$(GLASS)),--own-glass)
 
-# `make test` runs every unit test. With UNIT_BASE=<commit> it runs only the classes the change since that commit can
-# break (scripts/unit-tests-for-change.py; README.md, "Unit tests for a change"): the selective run for the loops
-# between merges.
-# The change is UNIT_BASE to the working tree. UNIT_HEAD=<commit> is a guard: it must be the commit the checkout has
-# out, or the run is ALL. Both count only from the command line, never from the environment.
+# `make test` runs the unit test classes the change can break (scripts/unit-tests-for-change.py; README.md, "Unit tests
+# for a change"), and everything when unsure. The change is the base to the working tree. The base is UNIT_BASE=<commit>,
+# else the merge-base of HEAD with origin/main (main without an origin). It runs everything when HEAD is on main (an
+# empty change never runs nothing), when there's no such ref, or in a copy
+# whose origin is a folder (UNIT_BASE gives it a base). UNIT_ALL=1 runs everything by hand.
+# UNIT_HEAD=<commit> is a guard: it must be the commit the checkout has out, or the run is ALL. All three count only
+# from the command line, never from the environment. The first line says which mode ran and why.
 UNIT_BASE := $(if $(filter command line,$(origin UNIT_BASE)),$(UNIT_BASE))
 UNIT_HEAD := $(if $(filter command line,$(origin UNIT_HEAD)),$(UNIT_HEAD))
+UNIT_FULL := $(if $(filter command line,$(origin UNIT_ALL)),$(filter-out 0,$(UNIT_ALL)))
 UNIT_TEST = xcodebuild -project Dew.xcodeproj -scheme Dew -configuration Debug -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) test
 UNIT_BUILD = xcodebuild -project Dew.xcodeproj -scheme Dew -configuration Debug -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) build-for-testing
 
@@ -62,10 +65,16 @@ lint:
 	python3 scripts/lint.py
 
 test: lint gen
-ifeq ($(strip $(UNIT_BASE)),)
+ifneq ($(strip $(UNIT_FULL)),)
+	@echo "unit tests: full run (UNIT_ALL=$(UNIT_FULL))"
 	$(UNIT_TEST)
 else
-	@sel="$$(python3 scripts/unit-tests-for-change.py --xcodebuild $(UNIT_BASE) $(UNIT_HEAD))" || exit 1; \
+	@base='$(strip $(UNIT_BASE))'; \
+	if [ -n "$$base" ]; then echo "unit tests: selective, base $$base (UNIT_BASE); UNIT_ALL=1 runs everything"; \
+	else base="$$(python3 scripts/unit-tests-for-change.py --default-base)" || \
+	  { base=ALL; echo "unit tests: full run (the base choice failed)"; }; fi; \
+	if [ "$$base" = ALL ]; then echo "$(UNIT_TEST)"; exec $(UNIT_TEST); fi; \
+	sel="$$(python3 scripts/unit-tests-for-change.py --xcodebuild "$$base" $(UNIT_HEAD))" || exit 1; \
 	case "$$sel" in \
 	  NONE) echo "$(UNIT_BUILD)"; $(UNIT_BUILD) || exit $$?; \
 	        echo "unit tests: no unit tests apply to this change (the scheme built; selective, not the full run)"; exit 0 ;; \
@@ -74,10 +83,10 @@ else
 	mkdir -p $(DERIVED) && touch $(DERIVED)/.unit-changed-start; \
 	echo "$(UNIT_TEST) $$sel"; $(UNIT_TEST) $$sel; rc=$$?; \
 	python3 scripts/unit-tests-for-change.py --check-run $(DERIVED) $$sel || { [ $$rc -ne 0 ] || rc=1; }; \
-	echo "unit tests: selective run, exit $$rc (green = the FAIL lines; the full run is make test, on the merge gate)"; exit $$rc
+	echo "unit tests: selective run, exit $$rc (green = the FAIL lines; the full run is make test UNIT_ALL=1)"; exit $$rc
 endif
 
-# The selective run by hand: `make test-changed BASE=origin/main` (HEAD=<commit> optional, as UNIT_HEAD above).
+# The selective run from a base of your choice: `make test-changed BASE=<commit>` (HEAD=<commit> optional, as UNIT_HEAD).
 BASE := $(if $(filter command line,$(origin BASE)),$(BASE))
 HEAD := $(if $(filter command line,$(origin HEAD)),$(HEAD))
 test-changed:

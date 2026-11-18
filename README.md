@@ -100,14 +100,18 @@ E2E and perf runs drive the real app on screen. They need Node.js for the fixtur
 
 ### Unit tests for a change
 
-While you work, run only the unit tests your change can break. A selective run never counts as unit-green: the full
-run (`make test`) happens on the merge gate for main (once per PR), or once per set, on the set's final commit, for a
-stacked landing.
+`make test` runs only the unit tests your change can break, and everything when it can't tell. The change is your
+commits, staged, unstaged and untracked files since the base. Its first line says which mode ran and why.
 
-- By hand: `make test-changed BASE=origin/main` (your commits, staged, unstaged and untracked files since BASE).
-  `HEAD=<commit>` doesn't narrow it to a range of commits: it must be the commit you have out, or the run is all of
-  them.
-- To see what it would run for any range, and why, file by file: `scripts/unit-tests-for-change.py <base> [<head>]`.
+- The base: `UNIT_BASE=<commit>` when given, else the merge-base of HEAD with `origin/main` (`main` in a checkout with
+  no origin). It runs everything when HEAD is on main (an empty change never runs nothing), when neither ref is there,
+  and in a checkout whose origin is a folder (its main can be hundreds of commits old).
+- The full suite: `make test UNIT_ALL=1`. Ask for it before a merge when
+  the change is shared or risky, or when asked. A selective run never counts as unit-green.
+- `make test-changed BASE=<commit>` is the same as `make test UNIT_BASE=<commit>`. `UNIT_HEAD=<commit>` (`HEAD=` there)
+  doesn't narrow it to a range of commits: it must be the commit you have out, or the run is all of them.
+- To see what it would run for any range, and why, file by file: `scripts/unit-tests-for-change.py <base> [<head>]`;
+  the base a plain `make test` would use: `scripts/unit-tests-for-change.py --default-base`.
 
 A DewCore file runs the tests named after it (`FooTests` for `Foo.swift`), the tests that name what it declares, the
 same two for each DewCore file that uses it (one step: `SiteMatching.swift` runs `LeftoverPagesTests`), and the tests in
