@@ -1054,11 +1054,20 @@ final class TwinLazySearch: NSView {
       }
       if showsModifiers {
         for (modifier, chip) in modifierChips {
+          let token = modifier == .side ? "shift" : modifier == .here ? "option" : "command"
+          if !shown.modifierChips.contains(modifier), CommandBarKeys.drawn {
+            // Its room only (`ModifierChipRoom`), with the keys drawn in one pass.
+            chip.showRoom(token: token, word: modifier.shortText, appearance: appearance, scale: scale)
+            chip.setAccessibilityValue("")
+            chip.isHidden = true
+            laidOut.append(chip)
+            continue
+          }
           let locked = shown.locked.contains(modifier)
           let pressed = shown.pressed.contains(modifier)
           let down = locked || pressed
           let tint = modifier == .side ? shown.colors.accentAlt : shown.hereTint
-          chip.show(token: modifier == .side ? "shift" : modifier == .here ? "option" : "command", word: modifier.shortText, down: down,
+          chip.show(token: token, word: modifier.shortText, down: down,
                     tint: down ? tint : nil, locked: locked, appearance: appearance, scale: scale)
           chip.setAccessibilityValue(locked ? "locked" : pressed ? "held" : "")
           chip.isHidden = !shown.modifierChips.contains(modifier)
