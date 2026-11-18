@@ -183,16 +183,38 @@ final class TypingHaloView: NSView {
     wasTyping = typing
     guard pulses else { return }
     Self.pulsesStarted += 1
+    Self.lastPulsed = self
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     glow.shadowColor = color
     CATransaction.commit()
+    glow.add(Self.pulse(), forKey: Self.key)
+  }
+
+  private static let key = "dew.typing.halo"
+
+  private static func pulse() -> CAKeyframeAnimation {
     let pulse = CAKeyframeAnimation(keyPath: "shadowOpacity")
-    pulse.values = [0, Self.peakOpacity, 0]
+    pulse.values = [0, peakOpacity, 0]
     pulse.keyTimes = [0, 0.3, 1]
     pulse.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeIn)]
-    pulse.duration = Motion.duration(Self.designedDuration)
-    glow.add(pulse, forKey: "dew.typing.halo")
+    pulse.duration = Motion.duration(designedDuration)
+    return pulse
+  }
+
+  /// E2E captures: the view that pulsed last, and its pulse held still at `seconds` in (nil: let go), so a clip can be
+  /// made frame by frame.
+  static weak var lastPulsed: TypingHaloView?
+  static var pulseLength: Double { Motion.duration(designedDuration) }
+
+  func holdPulse(at seconds: Double?) {
+    glow.removeAnimation(forKey: Self.key)
+    guard let seconds else { return }
+    let pulse = Self.pulse()
+    pulse.speed = 0
+    pulse.timeOffset = seconds
+    pulse.isRemovedOnCompletion = false
+    glow.add(pulse, forKey: Self.key)
   }
 
   private func place() {

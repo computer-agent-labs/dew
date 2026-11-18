@@ -591,6 +591,19 @@ extension CommandTrackSuites {
         await ctx.sleep(0.8)
         ctx.capture(w, "typing-\(look)-\(name)-2-typing")
         ctx.log("\(look) \(name): \(frame) burst frames, \(TypingHaloView.pulsesStarted - pulses) halo pulse(s)")
+        // The halo's pulse frame by frame (a capture takes longer than a frame): held still every 15 ms of its length.
+        if TypingLook.current == .halo, let halo = TypingHaloView.lastPulsed {
+          var t = 0.0
+          var held = 0
+          while t <= TypingHaloView.pulseLength + 0.001 {
+            halo.holdPulse(at: t)
+            await ctx.sleep(0.05)
+            held += 1
+            ctx.capture(w, String(format: "typing-halo-%@-3-pulse-%02d-%03dms", name, held, Int(t * 1000)))
+            t += 0.015
+          }
+          halo.holdPulse(at: nil)
+        }
       }
     }
 
