@@ -331,10 +331,13 @@ public enum PasswordsPageScript {
     }
     return null;
   }
-  // The page's changes come from the detector's shared watch (one for this script and the address / card one). This
-  // script is always eager: the watch hands it every change at once, with no rest, as its own observer did. A sign-in
-  // drawn late lights the key button as soon as it appears, even for a moment, and a form taken away counts as sent
-  // straight away, whether the person or the page filled it in.
+  // The page's changes come from the detector's shared watch (one for this script and the address / card one).
+  // Without the native path (design B), this script is always eager: the watch hands it every change at once, with no
+  // rest, as its own observer did. A sign-in drawn late lights the key button as soon as it appears, even for a moment,
+  // and a form taken away counts as sent straight away, whether the person or the page filled it in. On the native path
+  // it is eager only as `nativeEager` says, with K1 and K2 below; the engine's wakes find the rest, except the two
+  // accepted misses in docs/engine-cef-patches/pending/0026-COVERAGE.md (a sign-in the page fills and takes away
+  // before the wake runs).
   function changed(records) {
     var gone = (watchedPass && !watchedPass.isConnected) || (watchedNew && !watchedNew.isConnected) ||
                (watchedUser && !watchedUser.isConnected && !watchedPass && !watchedNew);
