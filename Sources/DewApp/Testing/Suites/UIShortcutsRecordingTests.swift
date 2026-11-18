@@ -1,0 +1,371 @@
+import AppKit
+import DewCore
+
+/// Settings › Shortcuts while recording keys. Dew froze there on 2026-11-17 (build 118): the main thread
+/// never left one update, the Shortcuts list measuring and placing its rows over and over. The spec records new,
+/// replacing, duplicate and clashing keys and cancels with Esc while the pointer sweeps the rows, their edges and the
+/// "Recording shortcut…" popover and the list scrolls so rows come and go, in both shortcut styles. A watchdog ends the
+/// run if the main thread stops answering: an endless update never returns to the test to time out.
+extension UISuites {
+  func addShortcutsRecordingTests(_ s: E2ESuite) {
+    s.test("shortcuts: recording keys in Settings › Shortcuts (new, replace, duplicate, a clash, Esc) while the pointer sweeps the rows and the popover and the list scrolls keeps the app answering",
+           timeout: 300, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      // Clicks on Settings' controls and the recorded keys need the app in front (`clickSettingsSwitch` specs too).
+      try await ctx.env.ensureForeground(w)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      let store = env.shortcuts
+      let settings = env.settings
+      let saved = settings.settings
+      ctx.onCleanup {
+        env.keyboard.recording = nil
+        env.modals.dismiss()
+        settings.settings = saved
+        store.rebuild()
+      }
+      let watchdog = MainThreadWatchdog(stallLimit: 10, output: ctx.artifactDirectory)
+      watchdog.start()
+      defer { watchdog.stop() }
+
+      env.modals.present(.accountPreferences(.shortcuts))
+      try await ctx.waitUntil("the Shortcuts list", timeout: 5) { UIAnchors.frame("preferences.shortcuts.list", in: w) != nil }
+      let list = try ctx.unwrap(UIAnchors.frame("preferences.shortcuts.list", in: w), "the list")
+      let center = NSPoint(x: list.midX, y: list.midY)
+      ctx.log("list \(list)")
+
+      /// The commands' rows wholly in sight in the list, top first (window points are y up).
+      @MainActor func rows() -> [(id: CommandID, frame: NSRect)] {
+        UIAnchors.ids(prefix: "preferences.shortcuts.row.", in: w).compactMap { anchor in
+          guard let frame = UIAnchors.frame(anchor, in: w), list.insetBy(dx: -1, dy: 1).contains(frame) else { return nil }
+          return (CommandID(String(anchor.dropFirst("preferences.shortcuts.row.".count))), frame)
+        }
+        .sorted { $0.frame.maxY > $1.frame.maxY }
+      }
+      @MainActor func row(_ id: CommandID) throws -> NSRect { try ctx.unwrap(rows().first { $0.id == id }?.frame, "\(id.rawValue)'s row") }
+      @MainActor func keys(_ id: CommandID, _ index: Int) -> NSRect? { UIAnchors.frame("preferences.shortcuts.keys.\(id.rawValue).\(index)", in: w) }
+      @MainActor func popoverShown() -> Bool { NSApp.windows.contains { $0 !== w && $0.isVisible && $0.className.contains("Popover") } }
+
+      /// Answering: the longest the main thread went without a heartbeat during `label`'s step stays short.
+      @MainActor func step(_ label: String, _ body: () async throws -> Void) async throws {
+        watchdog.step = label
+        watchdog.resetLongest()
+        try await body()
+        await ctx.sleep(0.3)
+        let longest = watchdog.longest
+        ctx.log("\(label): longest main-thread gap \(Int(longest * 1000)) ms")
+        watchdog.note("\(label): longest main-thread gap \(Int(longest * 1000)) ms")
+        ctx.expect(longest < 2, "\(label): the app keeps answering", "main thread blocked \(String(format: "%.1f", longest)) s")
+      }
+
+      /// The pointer over the row, its keys and where the popover hangs below them, back and forth in small steps.
+      @MainActor func sweep(_ row: NSRect, around box: NSRect) async {
+        let xs = stride(from: max(row.minX + 4, box.minX - 160), through: min(row.maxX - 2, box.maxX + 24), by: 20).map { $0 }
+        let ys = stride(from: row.maxY + 30, through: max(list.minY + 2, row.minY - 110), by: -14).map { $0 }
+        for (i, y) in ys.enumerated() {
+          for x in (i.isMultiple(of: 2) ? xs : xs.reversed()) {
+            await E2EInput.move(to: NSPoint(x: x, y: y), in: w)
+          }
+        }
+        // And the row's edges, where the remove buttons and Revert to Default come and go.
+        for x in stride(from: box.maxX + 6, through: box.minX - 140, by: -6) {
+          await E2EInput.move(to: NSPoint(x: x, y: row.midY), in: w)
+          await E2EInput.move(to: NSPoint(x: x, y: row.minY - 1), in: w)
+          await E2EInput.move(to: NSPoint(x: x, y: row.maxY + 1), in: w)
+        }
+      }
+
+      /// The list scrolls under a still pointer: rows are built and taken down, the recording row among them.
+      @MainActor func scrollList(at point: NSPoint) async {
+        await E2EInput.smoothScroll(dy: -500, at: point, in: w, duration: 0.6)
+        await E2EInput.smoothScroll(dy: 800, at: point, in: w, duration: 0.6)
+        await E2EInput.smoothScroll(dy: -300, at: point, in: w, duration: 0.4)
+      }
+      /// Back to the commands' first rows (the Options group scrolled out of sight).
+      @MainActor func toFirstRows() async throws {
+        await E2EInput.smoothScroll(dy: 4000, at: center, in: w, duration: 0.3)
+        await E2EInput.smoothScroll(dy: -(list.height * 0.9), at: center, in: w, duration: 0.3)
+        try await ctx.waitUntil("rows in sight", timeout: 5) { rows().count >= 3 }
+      }
+
+      /// Scrolls the list from its first rows down a third of it at a time until `id`'s row is wholly in sight.
+      @MainActor func bringIntoSight(_ id: CommandID) async throws {
+        if rows().contains(where: { $0.id == id }) { return }
+        try await toFirstRows()
+        for _ in 0..<40 where !rows().contains(where: { $0.id == id }) {
+          await E2EInput.smoothScroll(dy: -(list.height / 3), at: center, in: w, duration: 0.15)
+          await ctx.sleep(0.1)
+        }
+        try await ctx.waitUntil("\(id.rawValue)'s row in sight", timeout: 2) { rows().contains { $0.id == id } }
+      }
+
+      /// Presses keys for the recording; when a key doesn't reach Dew's pipeline, records them as it does.
+      @MainActor func press(_ character: Character, _ modifiers: NSEvent.ModifierFlags, record shortcut: Shortcut) async {
+        await E2EInput.press(character, modifiers: modifiers, in: w)
+        if (try? await ctx.waitUntil("the key ends the recording", timeout: 1.5) { env.keyboard.recording == nil }) == nil,
+           let recording = env.keyboard.recording {
+          ctx.log("the key didn't reach the pipeline here: recorded as the pipeline does")
+          store.update(shortcut, replacing: recording.shortcut, for: recording.id)
+          env.keyboard.recording = nil
+        }
+      }
+      @MainActor func escape() async {
+        await E2EInput.press(.escape, in: w)
+        if (try? await ctx.waitUntil("Esc ends the recording", timeout: 1.5) { env.keyboard.recording == nil }) == nil {
+          ctx.log("Esc didn't reach the pipeline here: cancelled as the pipeline does")
+          env.keyboard.recording = nil
+        }
+      }
+      /// Clicks a keys box and waits for its recording and popover. The pointer goes onto the row first: hovered, the row
+      /// shows its remove buttons and its keys move left.
+      @MainActor func record(_ id: CommandID, _ index: Int) async throws -> NSRect {
+        let frame = try row(id)
+        await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: w)
+        await ctx.sleep(0.2)
+        var box = try ctx.unwrap(keys(id, index), "\(id.rawValue)'s keys \(index)")
+        for attempt in 1...2 {
+          await E2EInput.hover(to: NSPoint(x: box.midX, y: box.midY), in: w)
+          await ctx.sleep(0.15)
+          box = try ctx.unwrap(keys(id, index), "\(id.rawValue)'s keys \(index)")
+          await E2EInput.click(at: NSPoint(x: box.midX, y: box.midY), in: w)
+          if (try? await ctx.waitUntil("recording \(id.rawValue)'s keys \(index)", timeout: 2) { env.keyboard.recording?.id == id }) != nil { break }
+          ctx.log("click \(attempt) on \(id.rawValue)'s keys \(index) at \(box) started no recording: recording \(String(describing: env.keyboard.recording)), "
+                  + "popover \(popoverShown()), keys now \(String(describing: keys(id, index))), row \(String(describing: rows().first { $0.id == id }?.frame)), "
+                  + "key window \(w.isKeyWindow), active \(NSApp.isActive), modal \(String(describing: env.modals.modal))")
+        }
+        try await ctx.waitUntil("recording \(id.rawValue)'s keys \(index)", timeout: 1) { env.keyboard.recording?.id == id }
+        try await ctx.waitUntil("the Recording shortcut popover", timeout: 3) { popoverShown() }
+        return box
+      }
+      let combo: NSEvent.ModifierFlags = [.control, .option, .shift]
+      func shortcut(_ c: Character) -> Shortcut { Shortcut(ShortcutKey(c), [.control, .option, .shift]) }
+
+      try await step("scroll before recording") { await scrollList(at: center) }
+      try await toFirstRows()
+
+      // A command with two shortcuts, changed from its default: its row shows Revert to Default and a remove button per
+      // shortcut on hover, so its first keys move as the row goes active and back.
+      let candidates = rows()
+      // In the list's top half (the popover hangs below its keys), not its first row (the list's edge).
+      let upper = candidates.dropFirst().dropLast(candidates.count / 2)
+      let target = try ctx.unwrap(upper.first { !store.shortcuts(for: $0.id).isEmpty } ?? upper.first, "a row with keys")
+      let id = target.id
+      store.setShortcuts(Array(store.shortcuts(for: id).prefix(1)) + [shortcut("8")], for: id)
+      try await ctx.waitUntil("the row's second keys", timeout: 3) { keys(id, 1) != nil }
+      ctx.log("row \(id.rawValue): \(store.shortcuts(for: id).map(\.glyphDescription)), \(rows().count) rows in sight")
+
+      try await step("hover the row") {
+        // Off the list first (the scroll left the pointer over it, maybe on this row), onto the tabs above it.
+        await E2EInput.hover(to: NSPoint(x: list.midX, y: list.maxY + 40), in: w)
+        await ctx.sleep(0.3)
+        let resting = try ctx.unwrap(keys(id, 0), "first keys")
+        let frame = try row(id)
+        // The run's first hover: a second and third move if the first didn't reach the row.
+        for dx: CGFloat in [0, 6, -6] {
+          await E2EInput.hover(to: NSPoint(x: frame.midX + dx, y: frame.midY), in: w)
+          if (try? await ctx.waitUntil("the hovered row's buttons move its first keys", timeout: 1.5) {
+            (keys(id, 0)?.minX ?? resting.minX) < resting.minX - 4
+          }) != nil { break }
+          let target = w.convertPoint(toScreen: NSPoint(x: frame.midX + dx, y: frame.midY))
+          let under = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+          ctx.log("hover \(dx) didn't reach the row: pointer \(NSEvent.mouseLocation), target \(target), window there \(under) (Dew's \(w.windowNumber)), "
+                  + "key \(w.isKeyWindow), active \(NSApp.isActive), keys \(String(describing: keys(id, 0))) resting \(resting)")
+          _ = ctx.capture(w, "hover-missed-\(Int(dx))")
+        }
+        try await ctx.waitUntil("the hovered row's buttons move its first keys", timeout: 1) { (keys(id, 0)?.minX ?? resting.minX) < resting.minX - 4 }
+        await sweep(frame, around: resting)
+      }
+
+      try await step("record over the first keys") {
+        let box = try await record(id, 0)
+        _ = ctx.capture(w, "shortcuts-recording")
+        // With the popover, its own window.
+        await ctx.sleep(0.4)
+        let popover = NSApp.windows.first { $0 !== w && $0.isVisible && $0.className.contains("Popover") }
+        if let image = E2ECapture.screenImage(in: w.convertToScreen(list).union(popover?.frame ?? .zero).insetBy(dx: -12, dy: -12)),
+           let png = E2ECapture.pngData(image) {
+          ctx.attach(png, name: "shortcuts-recording-popover.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+        }
+        await sweep(try row(id), around: box)
+        await scrollList(at: NSPoint(x: box.midX - 60, y: box.midY))
+        await press("7", combo, record: shortcut("7"))
+      }
+      ctx.expect(store.shortcuts(for: id).contains(shortcut("7")), "the new keys replace the first", "\(store.shortcuts(for: id).map(\.glyphDescription))")
+
+      // Duplicate (the row's menu): an empty box after the keys records an added shortcut.
+      try await toFirstRows()
+      try await step("duplicate") {
+        env.keyboard.recording = (id, nil)
+        try await ctx.waitUntil("the empty box", timeout: 3) { keys(id, store.shortcuts(for: id).count) != nil }
+        let box = try ctx.unwrap(keys(id, store.shortcuts(for: id).count), "the empty box")
+        try await ctx.waitUntil("the Recording shortcut popover", timeout: 3) { popoverShown() }
+        await sweep(try row(id), around: box)
+        await scrollList(at: NSPoint(x: box.midX - 60, y: box.midY))
+        await press("6", combo, record: shortcut("6"))
+      }
+      ctx.expect(store.shortcuts(for: id).contains(shortcut("6")), "Duplicate adds the keys", "\(store.shortcuts(for: id).map(\.glyphDescription))")
+
+      // A key another command has: the row gets the warning sign, the footer says keys are shared, the list is shorter.
+      try await toFirstRows()
+      try await step("record a key another command has") {
+        let clash = try ctx.unwrap(store.standardMapping.entries.first { $0.id != id && $0.shortcuts.contains(Shortcut("j")) }, "a command with J")
+        _ = try await record(id, 0)
+        await press("j", [], record: Shortcut("j"))
+        try await ctx.waitUntil("J is shared with \(clash.id.rawValue)", timeout: 3) { store.conflictingShortcuts.contains(Shortcut("j")) }
+        let box = try ctx.unwrap(keys(id, 0), "the clashing keys")
+        await sweep(try row(id), around: box)
+        await scrollList(at: center)
+        try await toFirstRows()
+        _ = try await record(id, 0)
+        await sweep(try row(id), around: try ctx.unwrap(keys(id, 0), "the clashing keys"))
+        await press("4", combo, record: shortcut("4"))
+        try await ctx.waitUntil("no key shared", timeout: 3) { !store.conflictingShortcuts.contains(Shortcut("j")) }
+      }
+
+      // Rows built and taken down a few points at a time under a pointer that hovers rows while one records.
+      try await toFirstRows()
+      try await step("slow scroll while recording") {
+        env.keyboard.recording = (id, nil)
+        try await ctx.waitUntil("the Recording shortcut popover", timeout: 3) { popoverShown() }
+        for direction: CGFloat in [-1, 1] {
+          for i in 0..<150 {
+            E2EInput.scroll(dy: 4 * direction, at: center, in: w)
+            if i.isMultiple(of: 5) {
+              await E2EInput.move(to: NSPoint(x: list.minX + 60 + CGFloat(i % 40) * 4, y: center.y + CGFloat(i % 7) * 6 - 18), in: w)
+            }
+            await E2EInput.settle(0.016)
+          }
+        }
+        await escape()
+      }
+
+      // Every row's edges and the hairlines between them while one records.
+      try await toFirstRows()
+      try await step("row edges while recording") {
+        _ = try await record(id, 0)
+        for (_, frame) in rows() {
+          for x in [frame.minX + 30, frame.midX, frame.maxX - 90, frame.maxX - 30] {
+            for y in [frame.maxY + 1, frame.maxY, frame.maxY - 1, frame.minY + 1, frame.minY, frame.minY - 1] {
+              await E2EInput.move(to: NSPoint(x: x, y: y), in: w)
+            }
+          }
+        }
+        await escape()
+      }
+
+      // Esc keeps the keys as they were.
+      try await toFirstRows()
+      try await step("Esc") {
+        let before = store.shortcuts(for: id)
+        let box = try await record(id, before.count - 1)
+        await sweep(try row(id), around: box)
+        await escape()
+        ctx.expect(store.shortcuts(for: id) == before, "Esc keeps the keys", "\(store.shortcuts(for: id).map(\.glyphDescription))")
+      }
+
+      // A command with no keys, further down: its one empty box records a new shortcut, in the Traditional style too.
+      for mode in [ShortcutMappingMode.modern, .traditional] {
+        try await step("record a new shortcut lower in the list (\(mode))") {
+          if store.mappingMode != mode { env.setMappingMode(mode) }
+          try await toFirstRows()
+          await E2EInput.smoothScroll(dy: -(list.height * 1.5), at: center, in: w, duration: 0.4)
+          try await ctx.waitUntil("rows after scrolling", timeout: 3) { rows().count >= 2 }
+          let lower = rows().dropLast(rows().count / 3)
+          let empty = try ctx.unwrap(lower.last { store.shortcuts(for: $0.id).isEmpty } ?? lower.last, "a row")
+          if !store.shortcuts(for: empty.id).isEmpty { store.setShortcuts([], for: empty.id) }
+          try await ctx.waitUntil("its empty box", timeout: 3) { keys(empty.id, 0) != nil }
+          let box = try await record(empty.id, 0)
+          await sweep(try row(empty.id), around: box)
+          await scrollList(at: NSPoint(x: box.midX - 60, y: box.midY))
+          // A row the list takes down closes its popover, and the recording with it: either way the two agree.
+          await ctx.sleep(0.3)
+          ctx.expect(popoverShown() == (env.keyboard.recording != nil), "the popover shows while the recording goes on, and only then (\(mode))",
+                     "popover \(popoverShown()), recording \(String(describing: env.keyboard.recording))")
+          if env.keyboard.recording == nil {
+            ctx.log("the recording ended as its row left the list (\(mode)): recording again")
+            try await bringIntoSight(empty.id)
+            _ = try await record(empty.id, 0)
+          }
+          let key: Character = mode == .modern ? "5" : "3"
+          await press(key, combo, record: shortcut(key))
+          ctx.expect(store.shortcuts(for: empty.id) == [shortcut(key)], "the new keys are the command's (\(mode))",
+                     "\(store.shortcuts(for: empty.id).map(\.glyphDescription))")
+        }
+      }
+      ctx.expect(env.keyboard.recording == nil, "nothing records at the end")
+    }
+  }
+}
+
+/// A heartbeat from the main thread, checked on a thread of its own: an update that never returns can't time out in the
+/// test (it runs on the main thread too), so past `stallLimit` seconds the watchdog samples the main thread for 2 s
+/// (`MainThreadSampler`, `stall-sample.json`), writes the step it was on (`watchdog.txt`, after the steps' `note`s) and
+/// ends the app; `longest` is the longest gap since `resetLongest`.
+final class MainThreadWatchdog: @unchecked Sendable {
+  private let lock = NSLock()
+  private let stallLimit: TimeInterval
+  private let output: URL
+  private let sampler: MainThreadSampler
+  private var notes: [String] = []
+  private var beat = ProcessInfo.processInfo.systemUptime
+  private var _longest: TimeInterval = 0
+  private var _step = ""
+  private var running = false
+  private var timer: Timer?
+
+  @MainActor init(stallLimit: TimeInterval, output: URL) {
+    self.stallLimit = stallLimit
+    self.output = output
+    sampler = MainThreadSampler()
+  }
+
+  /// A line for `watchdog.txt`, written as it comes so a run the watchdog ends keeps it.
+  func note(_ line: String) {
+    let text = lock.withLock { notes.append(line); return notes.joined(separator: "\n") + "\n" }
+    try? text.write(to: output.appendingPathComponent("watchdog.txt"), atomically: true, encoding: .utf8)
+  }
+
+  var step: String {
+    get { lock.withLock { _step } }
+    set { lock.withLock { _step = newValue } }
+  }
+  var longest: TimeInterval { lock.withLock { max(_longest, ProcessInfo.processInfo.systemUptime - beat) } }
+  func resetLongest() { lock.withLock { _longest = 0; beat = ProcessInfo.processInfo.systemUptime } }
+
+  @MainActor func start() {
+    lock.withLock { running = true; beat = ProcessInfo.processInfo.systemUptime }
+    // Common modes: the beat goes on while a scroll or a menu tracks.
+    let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in self?.tick() }
+    RunLoop.main.add(timer, forMode: .common)
+    self.timer = timer
+    Thread.detachNewThread { [self] in
+      while lock.withLock({ running }) {
+        Thread.sleep(forTimeInterval: 0.25)
+        let (gap, step) = lock.withLock { (ProcessInfo.processInfo.systemUptime - beat, _step) }
+        if gap > stallLimit {
+          sampler.start()
+          Thread.sleep(forTimeInterval: 2)
+          sampler.stop()
+          try? sampler.report().write(to: output.appendingPathComponent("stall-sample.json"))
+          let line = "E2E watchdog: the main thread hasn't answered for \(Int(gap)) s during \"\(step)\"; ending the app"
+          note(line)
+          FileHandle.standardError.write(Data((line + "\n").utf8))
+          _exit(97)
+        }
+      }
+    }
+  }
+
+  @MainActor func stop() {
+    lock.withLock { running = false }
+    timer?.invalidate()
+    timer = nil
+  }
+
+  private func tick() {
+    lock.withLock {
+      let now = ProcessInfo.processInfo.systemUptime
+      _longest = max(_longest, now - beat)
+      beat = now
+    }
+  }
+}

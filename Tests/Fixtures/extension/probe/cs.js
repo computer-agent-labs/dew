@@ -58,12 +58,25 @@
       chrome.runtime.sendMessage({type: 'native-request', host: e.data.host}, function (resp) { publish('native', resp || null); });
       return;
     }
+    if (e.data.what === 'busy') {
+      // The service worker kept at work (quit-stress): storage writes and a fetch that never answers, until the quit.
+      chrome.runtime.sendMessage({type: 'busy', ms: e.data.ms}, function (resp) { publish('busy', resp || null); });
+      return;
+    }
     if (e.data.what === 'discard-tab') {
       chrome.runtime.sendMessage({type: 'discard-tab'}, function (resp) { publish('discard', resp || null); });
       return;
     }
     if (e.data.what === 'open-tab') {
       chrome.runtime.sendMessage({type: 'open-tab', url: e.data.url}, function (resp) { publish('opentab', resp || null); });
+      return;
+    }
+    if (e.data.what === 'update-tab') {
+      chrome.runtime.sendMessage({type: 'update-tab', tabId: e.data.tabId, url: e.data.url}, function (resp) { publish('updatetab', resp || null); });
+      return;
+    }
+    if (e.data.what === 'tab-url') {
+      chrome.runtime.sendMessage({type: 'tab-url', tabId: e.data.tabId}, function (resp) { publish('taburl', resp || null); });
       return;
     }
     if (e.data.what === 'set-popup' || e.data.what === 'open-popup') {

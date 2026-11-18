@@ -35,6 +35,9 @@
 #                  Add `-- --intro-reduce-motion` for Reduce Motion's fade.
 #   --release      the Release build (build/DerivedData/Build/Products/Release; CONFIG=Release make build)
 #   --app PATH     another copy of the build (scripts/permission-trial.sh's, with its own bundle id)
+#   --max-glass    the "max glass" twin (`make build GLASS=max`, in build/DerivedData-maxglass; our own glass in place
+#                  of Liquid Glass), named "Max Glass" unless --title says otherwise. App args `--dew-glass=…` pick its
+#                  arm (MaxGlass.swift).
 #   --sigmaos-offer  offer "Bring over your SigmaOS data?" as the real app does. Dev copies never do otherwise: it
 #                  would copy this Mac's real SigmaOS workspaces, history and logins into the dev profile.
 #   --real-profile the copy to hand someone who asks for "the app to test": this build on a snapshot of the
@@ -59,7 +62,7 @@ DEMO_ID=DE000000-0000-4000-8000-000000000001
 
 cmd=start
 [[ $# -gt 0 && "$1" != -* ]] && { cmd="$1"; shift }
-name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug app_override="" sigmaos_offer=0 real=0 title="" first=0
+name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug app_override="" sigmaos_offer=0 real=0 title="" first=0 maxglass=0
 typeset -a app_args
 while (( $# )); do
   case "$1" in
@@ -72,6 +75,7 @@ while (( $# )); do
     --all) all=1 ;;
     --release) config=Release ;;
     --app) app_override="${2:?--app needs a path}"; shift ;;
+    --max-glass) maxglass=1 ;;
     --sigmaos-offer) sigmaos_offer=1 ;;
     --real-profile) real=1 ;;
     --first-launch) first=1 ;;
@@ -94,7 +98,9 @@ label() { print -r -- "${1:h:h:h:t}/${1:t}" }
 (( first )) && { signed_out=1 reset=1 foreground=1 }
 INSTANCE="$INSTANCES/${name:-default}"
 PROFILE="$INSTANCE/profile"
-APP="${app_override:-$ROOT/build/DerivedData/Build/Products/$config/Dew.app}"
+derived="$ROOT/build/DerivedData"
+(( maxglass )) && { derived="$ROOT/build/DerivedData-maxglass"; [[ -n "$title" ]] || title="Max Glass" }
+APP="${app_override:-$derived/Build/Products/$config/Dew.app}"
 PRODUCTION_ID=com.dewbrowser.macos
 # A profile, its settings included (<profile>/settings.plist; a real-profile snapshot's through profile-snapshot.sh, which
 # also clears macOS's cached copy of them).
@@ -160,7 +166,8 @@ case "$cmd" in
   *) print -u2 "unknown command: $cmd (start, stop, status, list)"; exit 2 ;;
 esac
 
-build_cmd="make build"; [[ $config == Release ]] && build_cmd="CONFIG=Release make build"
+build_cmd="make build"; (( maxglass )) && build_cmd="make build GLASS=max"
+[[ $config == Release ]] && build_cmd="CONFIG=Release $build_cmd"
 [[ -x "$APP/Contents/MacOS/Dew" ]] || { print -u2 "no build at $APP: run \`$build_cmd\` first"; exit 2 }
 command -v node >/dev/null || { print -u2 "the mock backend needs Node.js (brew install node)"; exit 2 }
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist" 2>/dev/null)"

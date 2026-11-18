@@ -50,22 +50,35 @@ struct GeneralPreferencesView: View {
         SettingsToggle("Ask before quitting", subtitle: "⌘Q asks first, so you don't quit by accident.",
                        isOn: Binding(get: { !settings.settings.blockAccidentalQuitProtection },
                                      set: { settings.settings.blockAccidentalQuitProtection = !$0 }))
+          .uiAnchor("settings.quit-protection")
         SettingsToggle("Tips and shortcut hints", subtitle: "Small notes that point out features and their keys.", id: "Fewer hints",
                        isOn: Binding(get: { _ = revision; return !ctx.boolPreference(.reduceHints) },
                                      set: { ctx.setBoolPreference(.reduceHints, !$0); revision += 1 }))
+          .uiAnchor("settings.reduce-hints")
         SettingsToggle("Page previews", subtitle: "Rest the pointer on a page in the sidebar to see it.", isOn: pref(.pagePreviews))
+          .uiAnchor("settings.page-previews")
+        SettingsToggle("Suggestions", subtitle: "Dew suggests a change when you repeat something.", isOn: pref(.suggestions))
+          .uiAnchor("settings.suggestions")
+        // Published builds with a nightly feed only (`NightlyUpdates`).
+        if NightlyUpdates.isAvailable() {
+          SettingsToggle("Nightly updates", subtitle: "Get new versions every 3 hours, before everyone else. They may have more bugs.",
+                         isOn: Binding(get: { _ = revision; return NightlyUpdates.isOn() },
+                                       set: { NightlyUpdates.set($0); revision += 1 }))
+        }
       }
 
       SettingsGroup("Search") {
         SettingsPicker("Search engine", subtitle: "Where Lazy Search sends a search.",
                        selection: Binding(get: { settings.settings.preferredSearchEngine }, set: { settings.settings.preferredSearchEngine = $0 }),
                        choices: SearchEngine.allCases.filter(\.usableAsInitialDefault).map { DewChoice($0.displayTitle, $0) })
+        .uiAnchor("settings.search-engine")
         SettingsLinkRow("Site Search", subtitle: "Type a keyword, then Tab, to search one site: “yt” for YouTube.",
                         value: Self.siteSearchValue(settings.settings.siteSearchShortcuts.count), id: "general.siteSearch") {
           navigate(.siteSearch)
         }
         SettingsToggle("Blur behind Lazy Search", subtitle: "Softens the page behind it, so you can focus on the search.",
                        isOn: Binding(get: { settings.settings.allowBlurBehindModals }, set: { settings.settings.allowBlurBehindModals = $0 }))
+          .uiAnchor("settings.blur-behind-search")
       }
 
       SettingsGroup("Look") {
@@ -73,10 +86,13 @@ struct GeneralPreferencesView: View {
                        thumbnail: lookThumbnail, editCustom: { ctx.showThemePicker() })
         if let appIcons { AppIconPickerRow(choices: appIcons) }
         SettingsToggle("Animations", subtitle: "Turn them off to make Dew feel snappier.", isOn: pref(.enableAnimations))
+          .uiAnchor("settings.animations")
         SettingsToggle("Always show the top bar", subtitle: "When off, move the pointer to the top of the window to bring it back.",
                        isOn: Binding(get: { _ = revision; return !ctx.boolPreference(.enableAutoHideTopbar) },
                                      set: { ctx.setBoolPreference(.enableAutoHideTopbar, !$0); revision += 1 }))
+          .uiAnchor("settings.always-show-top-bar")
         SettingsToggle("Website name in the top bar", subtitle: "Hover it to see the full address.", isOn: pref(.showUrlInTitleBar))
+          .uiAnchor("settings.url-in-title-bar")
       }
     }
     .onAppear { status = ctx.defaultBrowserStatus }
@@ -128,6 +144,7 @@ struct ThemePickerRow: View {
       }
     }
     .settingsRowPadding()
+    .uiAnchor("settings.theme")
   }
 
   private func tile(_ scheme: ColorSchemeSetting) -> some View {

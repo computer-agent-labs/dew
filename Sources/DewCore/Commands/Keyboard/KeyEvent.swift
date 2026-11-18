@@ -31,7 +31,7 @@ public struct KeyEvent: Sendable, Equatable {
   /// Modifiers that matter for shortcuts (⌘⌃⌥⇧fn).
   public var relevantModifiers: ShortcutModifiers { modifiers.intersection(.flagsThatMatter) }
 
-  /// Rebuild an NSEvent (used for the override pass-through replacement).
+  /// Rebuild an NSEvent (the main menu's ⌘ + digit event, `KeyEventPipeline.menuEvent`).
   public func nsEvent(type: NSEvent.EventType, windowNumber: Int) -> NSEvent? {
     NSEvent.keyEvent(with: type, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: modifiers.rawValue), timestamp: timestamp,
                      windowNumber: windowNumber, context: nil, characters: characters ?? "", charactersIgnoringModifiers: charactersIgnoringModifiers ?? "",

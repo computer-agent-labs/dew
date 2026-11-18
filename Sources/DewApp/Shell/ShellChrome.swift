@@ -26,6 +26,7 @@ struct SidebarResizeDivider: View {
     .frame(width: 8, height: height)
     .contentShape(Rectangle())
     .dewPointerStyle(.frameResize(position: .trailing))
+    // Pointer action: sidebar-resize
     .onHover { inside in
       hoverTask?.cancel()
       if inside {
@@ -38,6 +39,7 @@ struct SidebarResizeDivider: View {
       }
     }
     .gesture(
+      // Pointer action: sidebar-resize
       DragGesture(minimumDistance: 0, coordinateSpace: .global)
         .onChanged { value in
           let start = dragStartWidth ?? app.layout.savedLeftPanelWidth
@@ -53,6 +55,7 @@ struct SidebarResizeDivider: View {
           }
         }
     )
+    // Pointer action: sidebar-resize
     .simultaneousGesture(TapGesture(count: 2).onEnded {
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel.toggle() }
     })
@@ -78,9 +81,11 @@ struct SplitHandleView: View {
       .opacity(dragStart != nil ? 0.7 : 1)
       .frame(width: gutterWidth, height: 80)
       .contentShape(Rectangle())
+      // Pointer action: split-resize
       .onHover { hovering = $0 }
       .dewPointerStyle(.frameResize(position: .leading))
       .gesture(
+        // Pointer action: split-resize
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
           .onChanged { value in
             let start = dragStart ?? (app.rightPanel.showing ? app.rightPanel.width : 0)
@@ -103,6 +108,7 @@ struct SplitHandleView: View {
             app.refreshDisplayedTabs()
           }
       )
+      // Pointer action: split-resize
       .simultaneousGesture(TapGesture(count: 2).onEnded {
         withAppAnimation(.fastSnap) { app.rightPanel.toggleShowing() }
         app.refreshDisplayedTabs()
@@ -250,7 +256,22 @@ struct VisualEffectBackground: NSViewRepresentable {
   var blending: NSVisualEffectView.BlendingMode = .withinWindow
   /// Rounded corners (a mask image: SwiftUI's clip shapes don't clip a native view).
   var cornerRadius: CGFloat = 0
-  func makeNSView(context: Context) -> NSVisualEffectView {
+  #if DEW_MAX_GLASS
+  // The max glass twin (MaxGlass.swift): our material for the two Dew uses, unless the arm keeps Apple's.
+  func makeNSView(context: Context) -> NSView {
+    let own: MaxGlassMaterial? = switch material { case .fullScreenUI: .fullScreenUI; case .popover: .popover; default: nil }
+    guard MaxGlass.drawsOwnMaterials, let own else { return makeSystemView() }
+    let view = MaxGlassMaterialView(material: own, behindWindow: blending == .behindWindow)
+    view.outline = .rect(radius: cornerRadius, continuous: false)
+    return view
+  }
+  func updateNSView(_ nsView: NSView, context: Context) {}
+  #else
+  func makeNSView(context: Context) -> NSVisualEffectView { makeSystemView() }
+  func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+  #endif
+
+  private func makeSystemView() -> NSVisualEffectView {
     let v = NSVisualEffectView()
     v.material = material
     v.blendingMode = blending
@@ -258,7 +279,6 @@ struct VisualEffectBackground: NSViewRepresentable {
     if cornerRadius > 0 { v.maskImage = Self.roundedMask(cornerRadius) }
     return v
   }
-  func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 
   /// A stretchable rounded rectangle: only its corners keep their size.
   static func roundedMask(_ radius: CGFloat) -> NSImage {
@@ -293,6 +313,7 @@ struct ModalLayer: View {
           // it closes it.
           Color.clear
             .contentShape(Rectangle())
+            // Pointer action: backdrop-click
             .onTapGesture { Self.backdropTapped(modal, in: app.modals, app: app) }
           ForEach(Array(geometry.peekBlurred.enumerated()), id: \.offset) { _, page in
             PeekBlurView(cornerRadius: geometry.cornerRadius, size: page.size)
@@ -303,6 +324,7 @@ struct ModalLayer: View {
         } else {
           Color(white: 0.6).opacity(0.3).blendMode(.luminosity)
             .contentShape(Path { p in p.addRect(CGRect(origin: .zero, size: size)); p.addRect(open) }, eoFill: true)
+            // Pointer action: backdrop-click
             .onTapGesture { Self.backdropTapped(modal, in: app.modals, app: app) }
         }
         if case .popup(let handle, let sourceID) = modal, app.runtime.isPeek(handle) {
@@ -862,11 +884,28 @@ struct PeekBlurView: NSViewRepresentable {
   func makeNSView(context: Context) -> NSView {
     let view = NSView()
     view.wantsLayer = true
+    #if DEW_MAX_GLASS
+    // The max glass twin (MaxGlass.swift): our material, rounded by its layer, unless the arm keeps Apple's.
+    let blur: NSView
+    if MaxGlass.drawsOwnMaterials {
+      let own = MaxGlassMaterialView(material: .fullScreenUI)
+      own.outline = .rect(radius: cornerRadius, continuous: false)
+      blur = own
+    } else {
+      let system = NSVisualEffectView()
+      system.material = .fullScreenUI
+      system.blendingMode = .withinWindow
+      system.state = .followsWindowActiveState
+      system.maskImage = VisualEffectBackground.roundedMask(cornerRadius)
+      blur = system
+    }
+    #else
     let blur = NSVisualEffectView()
     blur.material = .fullScreenUI
     blur.blendingMode = .withinWindow
     blur.state = .followsWindowActiveState
     blur.maskImage = VisualEffectBackground.roundedMask(cornerRadius)
+    #endif
     blur.alphaValue = Self.blurStrength
     blur.autoresizingMask = [.width, .height]
     let dim = NSView()
@@ -931,6 +970,7 @@ private struct PeekButtonStyle: ButtonStyle {
           else if hovering { shape.fill(Color.primary.opacity(0.06)).allowsHitTesting(false) }
         }
         .contentShape(shape)
+        // Pointer action: none — the hover look
         .onHover { hovering = $0 }
     }
   }
