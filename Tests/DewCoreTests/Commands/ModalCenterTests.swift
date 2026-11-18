@@ -71,6 +71,7 @@ final class ModalCenterTests: XCTestCase {
     env.modals.present(.popup(tabID: popup))
     env.modals.clickOut(keyboardShortcut: false)
     guard case .sensitiveOperation(let confirm) = env.modals.modal else { return XCTFail("expected confirmation") }
+    XCTAssertEqual(confirm.title, "Close pop-up?", "`.closePopup` matches this title")
     XCTAssertEqual(confirm.buttons.map(\.title), ["Yes, close pop-up", "Cancel"])
     confirm.buttons[1].action()
     XCTAssertEqual(env.modals.modal, .popup(tabID: popup), "Cancel returns to the popup")

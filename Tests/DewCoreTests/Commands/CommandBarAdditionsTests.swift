@@ -40,6 +40,7 @@ final class CommandBarAdditionsTests: XCTestCase {
 
   func testSiteSearchSettingsOpensItsPage() {
     XCTAssertNotNil(CommandRegistry.standard[.showSiteSearchSettings])
+    XCTAssertEqual(env.row(.showSiteSearchSettings)?.title, "Site Search settings", "shown in `dew commands`; `dew run` finds it by this title")
     XCTAssertEqual(env.row(.showSiteSearchSettings)?.category, .settingsPrivacy)
     for typed in ["site search", "site search settings", "keyword", "keywords", "shortcuts"] {
       XCTAssertTrue(commandLine(typed).contains(.showSiteSearchSettings), "⌘K: \(typed)")
@@ -113,8 +114,10 @@ final class CommandBarAdditionsTests: XCTestCase {
   // MARK: Create
 
   func testFigJamAndReplitAreQuickActions() {
+    XCTAssertEqual(QuickCreateCommand.figJam.commandTitle, "New FigJam board")
     XCTAssertEqual(QuickCreateCommand.figJam.url.absoluteString, "https://figjam.new")
     XCTAssertEqual(QuickCreateCommand.figJam.category, .designTools, "with Figma and Canva")
+    XCTAssertEqual(QuickCreateCommand.replit.commandTitle, "New Repl")
     XCTAssertEqual(QuickCreateCommand.replit.url.absoluteString, "https://replit.com/new")
     XCTAssertEqual(QuickCreateCommand.replit.category, .developerTools, "with Git repo and CodePen")
     XCTAssertEqual(Set(QuickCreateCommand.allCases.map(\.commandTitle)).count, QuickCreateCommand.allCases.count, "no two share a title")

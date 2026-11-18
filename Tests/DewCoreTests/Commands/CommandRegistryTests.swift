@@ -169,6 +169,7 @@ final class CommandRegistryTests: XCTestCase {
     context.tabs[0].isLocked = true
     env.run(.doneMainPage, keyboardShortcut: true)
     guard case .sensitiveOperation(let operation) = env.modals.modal else { return XCTFail("expected alert") }
+    XCTAssertEqual(operation.message, "You need to unlock this page before marking it as done!", "says why Done was refused")
     XCTAssertEqual(operation.buttons.map(\.title), ["Unlock"])
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
   }

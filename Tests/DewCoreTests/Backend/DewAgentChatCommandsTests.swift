@@ -10,8 +10,13 @@ final class DewAgentChatCommandsTests: XCTestCase {
     let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
     let rows = env.paletteCommands()
 
-    XCTAssertNotNil(rows.first { $0.id == .toggleAssistant })
+    // Titles and subtitles show in `dew commands`; `dew run <title>` finds commands by title.
+    let ask = rows.first { $0.id == .toggleAssistant }
+    XCTAssertEqual(ask?.row.title, "Ask Dew")
+    XCTAssertEqual(ask?.row.subtitle, "Q&A about the current page")
     let voice = rows.first { $0.id == .toggleRecordingForAssistant }
+    XCTAssertEqual(voice?.row.title, "Ask Dew (using voice)")
+    XCTAssertEqual(voice?.row.subtitle, "Q&A about the current page")
     XCTAssertEqual(voice?.row.icon, .custom("dew.sparkle.filled"))
     XCTAssertEqual(env.shortcuts.shortcuts(for: .toggleAssistant), [Shortcut("a")])
     XCTAssertEqual(env.shortcuts.shortcuts(for: .toggleRecordingForAssistant), [Shortcut("a", .option)])
