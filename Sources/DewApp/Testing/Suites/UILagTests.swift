@@ -24,7 +24,7 @@ extension UISuites {
       await ctx.sleep(0.5)
       // The profile's own workspaces with the most pages whose tiles are in view (a fresh profile: two new ones).
       var targets = app.library.regularVisibleWorkspaces
-        .filter { !app.library.isShownInOtherWindow($0) && app.sidebar.dropFrames.visibleWorkspaceFrame($0.id) != nil }
+        .filter { !app.library.isShownInOtherWindow($0) && app.e2eDropFrames(in: w).visibleWorkspaceFrame($0.id) != nil }
         .sorted { $0.tabs.count > $1.tabs.count }.prefix(2).map(\.id.uuidString)
       if targets.count < 2 {
         targets = [try await ctx.workspace(d, "Tile A", tree: [("a", [])]).ws, try await ctx.workspace(d, "Tile B", tree: [("b", [])]).ws]

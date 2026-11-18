@@ -307,6 +307,8 @@ struct FolderRowView: View {
                          palette: palette)
       }
       .onChange(of: isRenaming, initial: true) { _, renaming in if renaming { renameText = folder.name } }
+      // A click opens or closes it: VoiceOver says which it is, as the create menu's "+" does.
+      .accessibilityValue(folder.isCollapsed ? "Collapsed" : "Expanded")
       .accessibilityIdentifier("folderRow.\(folder.id.uuidString)")
       .e2eFrame("folderRow.\(folder.id.uuidString)")
   }
@@ -478,6 +480,7 @@ struct DividerRowView: View {
                          palette: palette)
       }
       .onChange(of: isRenaming, initial: true) { _, renaming in if renaming { renameText = divider.name } }
+      .accessibilityValue(divider.isCollapsed ? "Collapsed" : "Expanded")
       .accessibilityIdentifier("dividerRow.\(divider.id.uuidString)")
       .e2eFrame("dividerRow.\(divider.id.uuidString)")
   }
@@ -663,9 +666,10 @@ struct FolderMenuContent: View {
     }
     // Up into the Locked section with its pages locked, or back down under the hairline with them unlocked
     // (`LockedSection`).
-    // (Not with Classic sidebar on: no Locked section.)
+    // (Not with Classic sidebar on: no Locked section.) Read from the preferences, which the menu observes: a flip keeps
+    // the folder's row (`RowUpdate.keep`), and `LockedSection.isEnabled`, a plain static, wouldn't draw it again.
     // (Nor in Quick: nothing is locked there.)
-    if LockedSection.isEnabled, folder.workspace?.isQuick != true {
+    if app.preferences.lockedSectionEnabled, folder.workspace?.isQuick != true {
       Button { app.actions.setLocked(!folder.isLocked, for: folder) } label: {
         Label(folder.isLocked ? "Unlock Folder" : "Lock Folder", systemImage: folder.isLocked ? "lock.open" : "lock")
       }

@@ -18,12 +18,16 @@ final class HindsightService: HindsightControlling {
   private(set) var store: HindsightStore?
   private var reading = HindsightReading()
   private var ticker: Timer?
+  /// The keep period's daily look, hourly while watching, so it runs with Dew in the background too (`HindsightTicking.pruneCheckInterval`).
+  private var pruneTimer: Timer?
   private var observers: [any NSObjectProtocol] = []
   /// Pages being read now, so one isn't read twice at once.
   private var inFlight: Set<UUID> = []
 
   /// How often the page in front is checked while Dew is the active app.
   static let tickInterval: TimeInterval = 2
+  /// The kill switch: the tick runs while Dew isn't the active app too, as it did before (`HindsightTicking`).
+  static let tickAlways = ProcessInfo.processInfo.environment["DEW_HINDSIGHT_TICK_ALWAYS"] == "1"
 
   /// What the last keeps cost, for the measurement spec and logs (no titles or addresses).
   struct Cost: Equatable {
@@ -66,12 +70,15 @@ final class HindsightService: HindsightControlling {
   }
 
   var isOn: Bool { preferences.settings.isOn }
+  /// `start` ran (E2E: at a launch, after the window's first frame).
+  private(set) var started = false
 
   // MARK: On and off
 
   /// At launch: starts watching when Hindsight is on (the store is opening since `init`; the keep period runs once it's
   /// open); while it's off, counts toward the offer.
   func start() {
+    started = true
     if isOn { startWatching() } else { startOfferClock() }
   }
 
@@ -428,21 +435,27 @@ final class HindsightService: HindsightControlling {
   // MARK: Watching
 
   private func startWatching() {
-    guard ticker == nil else { return }
+    guard observers.isEmpty else { return }
     let center = NotificationCenter.default
     for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, NSApplication.didHideNotification,
                  NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didChangeOcclusionStateNotification,
                  NSWindow.didMiniaturizeNotification] {
       observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated { self?.check() }
+        MainActor.assumeIsolated {
+          // Coming forward: the check at once (what's in front starts counting now), then the tick again.
+          self?.check()
+          self?.updateTicker()
+        }
       })
     }
-    let timer = Timer(timeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
-      MainActor.assumeIsolated { self?.check() }
+    updateTicker()
+    // The keep period doesn't wait for Dew to come forward: its daily prune is looked at hourly while watching (the tick is off in the background).
+    let pruneTimer = Timer(timeInterval: HindsightTicking.pruneCheckInterval, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.pruneDaily?(Date()) }
     }
-    timer.tolerance = 0.5
-    RunLoop.main.add(timer, forMode: .common)
-    ticker = timer
+    pruneTimer.tolerance = HindsightTicking.pruneCheckInterval / 6
+    RunLoop.main.add(pruneTimer, forMode: .common)
+    self.pruneTimer = pruneTimer
     var lastPrune = Date()
     pruneDaily = { [weak self] now in
       guard now.timeIntervalSince(lastPrune) > 86_400 else { return }
@@ -454,9 +467,28 @@ final class HindsightService: HindsightControlling {
 
   private var pruneDaily: ((Date) -> Void)?
 
+  /// The 2 s tick runs only while Dew is the active app (`HindsightTicking`): no page is in front of the person
+  /// otherwise (`BrowserWindows.frontPage`), so a tick then reads nothing and keeps nothing.
+  private func updateTicker() {
+    let runs = HindsightTicking.runs(appActive: NSApp.isActive, always: Self.tickAlways)
+    if runs, ticker == nil {
+      let timer = Timer(timeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
+        MainActor.assumeIsolated { self?.check() }
+      }
+      timer.tolerance = 0.5
+      RunLoop.main.add(timer, forMode: .common)
+      ticker = timer
+    } else if !runs, let ticker {
+      ticker.invalidate()
+      self.ticker = nil
+    }
+  }
+
   private func stopWatching() {
     ticker?.invalidate()
     ticker = nil
+    pruneTimer?.invalidate()
+    pruneTimer = nil
     observers.forEach(NotificationCenter.default.removeObserver)
     observers = []
     _ = reading.setFront(nil, url: nil, at: Date())

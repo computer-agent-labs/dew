@@ -16,6 +16,7 @@
 #include <cmath>
 #import "DewClient.h"
 #import "DewPersonInput.h"
+#import "DewPumpActivity.h"
 #import "DewScrollInput.h"
 #include "DewTopSampleBackoff.h"
 #include <libproc.h>
@@ -52,6 +53,10 @@ static const bool kNoTopSample = getenv("DEW_ENGINE_NO_TOP_SAMPLE") != nullptr;
 // Measurement only: DEW_ENGINE_KEY_SEARCH_ON_HIDE=1 hides a focused page with the focus still in
 // it, as before, so AppKit picks the next key view itself (the old arm).
 static const bool kKeySearchOnHide = getenv("DEW_ENGINE_KEY_SEARCH_ON_HIDE") != nullptr;
+// Kill switch: DEW_PAGE_RESIZE_IN_LAYOUT=1 resizes a page's container (and the web contents and the page view's resize
+// under it) inside the layout that changed the page's frame, as before, instead of after that pass's commit
+// (`-[DewHostView resizeSubviewsWithOldSize:]`).
+static const bool kPageResizeInLayout = getenv("DEW_PAGE_RESIZE_IN_LAYOUT") != nullptr;
 
 static NSTimeInterval DewUptime() {
   return NSProcessInfo.processInfo.systemUptime;
@@ -762,7 +767,100 @@ static BOOL SkipsKeySearch(NSView* view) {
   }
   return NO;
 }
+// Chromium's `_hasOpenMouseDown` (a drag started in this page keeps its events); nil when there's no such BOOL ivar.
+static NSNumber* RWHVHasOpenMouseDown(NSView* rwhv) {
+  Ivar iv = class_getInstanceVariable(rwhv.class, "_hasOpenMouseDown");
+  const char* type = iv ? ivar_getTypeEncoding(iv) : nullptr;
+  if (!type || (type[0] != 'c' && type[0] != 'B')) {
+    return nil;
+  }
+  return @(*(BOOL*)((uint8_t*)(__bridge void*)rwhv + ivar_getOffset(iv)));
+}
+
+// What Chromium's -shouldIgnoreMouseEvent: asks the window's content view, asked of what's over it: Dew's layers beside
+// the content view in the frame view marked `dew.layerOverContent` (the command layer, CommandLayer.swift, and the
+// toast layer, ToastLayerHost.swift), so never AppKit's title bar over a page's top. Asked of the content view, a page
+// under a layer would be what the pointer is over: a page under the command bar's backdrop would take the pointer's
+// moves. Nil when no layer takes the point (Chromium's own answer stands).
+static NSView* HitOverContentView(NSWindow* w, NSPoint pointInWindow) {
+  NSView* content = w.contentView;
+  NSView* frame = content.superview;
+  if (!frame) {
+    return nil;
+  }
+  NSArray<NSView*>* subviews = frame.subviews;
+  NSUInteger own = [subviews indexOfObjectIdenticalTo:content];
+  if (own == NSNotFound) {
+    return nil;
+  }
+  const NSPoint point = [frame convertPoint:pointInWindow fromView:nil];
+  for (NSUInteger i = subviews.count; i > own + 1; --i) {
+    NSView* layer = subviews[i - 1];
+    if (![layer.identifier isEqualToString:@"dew.layerOverContent"]) {
+      continue;
+    }
+    if (NSView* hit = [layer hitTest:point]) {
+      return hit;
+    }
+  }
+  return nil;
+}
+
+// Chromium 156's `enum class AcceptMouseEvents` (content/public/browser/render_widget_host_view_mac_delegate.h), what
+// -acceptsMouseEventsOption returns (an int underneath).
+enum : int {
+  kAcceptMouseEventsWhenInActiveWindow = 0,   // only when the window is active
+  kAcceptMouseEventsWhenInActiveApp = 1,      // when any window of the app is active
+  kAcceptMouseEventsAlways = 2,
+};
+
+// Chromium's walk in -shouldIgnoreMouseEvent: from `hit`: another page's view on the way (a drag of this page aside),
+// or not this page's view.
+static BOOL RWHVIgnoresHit(NSView* rwhv, NSView* hit, BOOL openMouseDown) {
+  BOOL hitSelf = NO;
+  for (NSView* v = hit; v; v = v.superview) {
+    if (v == rwhv) {
+      hitSelf = YES;
+    }
+    if ([v isKindOfClass:rwhv.class] && v != rwhv && !openMouseDown) {
+      return YES;
+    }
+  }
+  return !hitSelf && !openMouseDown;
+}
+
 static void InstallRWHVHooks(Class cls) {
+  SEL ignoreSel = NSSelectorFromString(@"shouldIgnoreMouseEvent:");
+  Hook(cls, ignoreSel, ^id(IMP orig) {
+    return ^BOOL(NSView* self, NSEvent* e) {
+      const BOOL ignore = ((BOOL (*)(id, SEL, id))orig)(self, ignoreSel, e);
+      NSWindow* w = self.window;
+      NSView* over = w ? HitOverContentView(w, e.locationInWindow) : nil;
+      NSNumber* openMouseDown = over ? RWHVHasOpenMouseDown(self) : nil;
+      if (!over || !openMouseDown) {
+        return ignore;
+      }
+      // Chromium's AcceptMouseEvents policy first, as it does before its walk: a move in a window or app it doesn't take
+      // them in stays dropped. Unknown: Chromium's answer stands.
+      if (e.type == NSEventTypeMouseMoved) {
+        SEL optionSel = NSSelectorFromString(@"acceptsMouseEventsOption");
+        if (![self respondsToSelector:optionSel]) {
+          return ignore;
+        }
+        const int option = ((int (*)(id, SEL))objc_msgSend)(self, optionSel);
+        if (option == kAcceptMouseEventsWhenInActiveWindow && !w.isMainWindow && !w.isKeyWindow) {
+          return YES;
+        }
+        if (option == kAcceptMouseEventsWhenInActiveApp && !NSApp.isActive) {
+          return YES;
+        }
+        if (option < kAcceptMouseEventsWhenInActiveWindow || option > kAcceptMouseEventsAlways) {
+          return ignore;
+        }
+      }
+      return RWHVIgnoresHit(self, over, openMouseDown.boolValue);
+    };
+  });
   for (NSString* name in @[ @"nextValidKeyView", @"previousValidKeyView" ]) {
     SEL keySel = NSSelectorFromString(name);
     Hook(cls, keySel, ^id(IMP orig) {
@@ -829,6 +927,7 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 
 @interface DewBrowser (HostView)
 - (void)hostViewGeometryChanged;
+- (NSView*)containerHeldFromLayout;
 - (void)hostViewWindowChanged;
 - (void)hostViewVisibilityChanged;
 - (void)ghostContentChanged;
@@ -836,6 +935,7 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 
 @implementation DewHostView {
   NSMutableArray<NSView*>* _observedAncestors;
+  __weak NSView* _maskHeld;  // the container whose mask keeps its top-left (`containerHeldFromLayout`), if any
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -854,6 +954,28 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 - (void)setFrameSize:(NSSize)newSize {
   [super setFrameSize:newSize];
   [self.owner hostViewGeometryChanged];
+}
+
+// The page's frame changed (a layout pass: a shell motion's frame, a split divider, a window resize): its container
+// isn't resized with it here. Resizing it resized the web contents, and Chromium's page view resized its surface and told
+// the renderer, inside the root layout. `-[DewBrowser syncGeometry]` sizes it after
+// that commit, once per pass, to the last frame (`scheduleGeometrySync`), just before the ghost window it sizes there too. What the frame shows doesn't change: the
+// page's picture is drawn at the ghost's size (the window's compositor), and the ghost already followed after the commit;
+// the ghost's resize, not this one, is what holds Chromium's next commit until it has drawn (`CATransactionCoordinator`,
+// Chromium's window bridge only). The renderer hears of the new size that much later. The container keeps its top-left
+// meanwhile; where it's smaller than the page, the host's background shows, as it does until the ghost's picture grows.
+// The container's mask is read only here: it is set when the hold starts or ends, not twice per held resize.
+- (void)resizeSubviewsWithOldSize:(NSSize)oldSize {
+  NSView* held = [self.owner containerHeldFromLayout];
+  if (_maskHeld && _maskHeld != held) {
+    _maskHeld.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;  // as the container is made
+    _maskHeld = nil;
+  }
+  if (held && _maskHeld != held) {
+    held.autoresizingMask = NSViewMinYMargin;  // this view isn't flipped: a flexible bottom margin keeps its top
+    _maskHeld = held;
+  }
+  [super resizeSubviewsWithOldSize:oldSize];
 }
 
 - (void)setFrameOrigin:(NSPoint)newOrigin {
@@ -1626,6 +1748,7 @@ static NSURL* WithStandIn(NSURL* url) {
 }
 
 - (void)createWithURL:(NSURL*)url extraInfo:(CefRefPtr<CefDictionaryValue>)extraInfo {
+  DewPumpNoteActivity();  // a browser is created: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   url = url ? WithStandIn(url) : nil;
   std::string u = url ? ToStd(url.absoluteString) : std::string("about:blank");
   _url = url;
@@ -2321,6 +2444,7 @@ static NSURL* WithStandIn(NSURL* url) {
 }
 
 + (void)setGhostMovesHeld:(BOOL)held forWindow:(NSWindow*)window {
+  DewPumpNoteActivity();  // a shell motion starts or ends: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   NSHashTable<NSWindow*>* windows = GhostMovesHeldWindows();
   if (held) {
     [windows addObject:window];
@@ -2425,12 +2549,25 @@ static NSURL* WithStandIn(NSURL* url) {
 
 // The host view's frame, its superview's and every ancestor's each notify here (origin and size apart): an animation
 // frame or a split divider step sent several per run-loop pass, each moving the ghost window and messaging the renderer.
-// The compositor container follows the host at once (it's what the window shows); the rest is synced once per pass,
-// after Core Animation's commit and before the next event is handled (input and IME coordinates stay current).
+// All of it is synced once per pass, after Core Animation's commit and before the next event is handled (input and IME
+// coordinates stay current); the compositor container too, unless it follows the host at once (not
+// `containerHeldFromLayout`, or the kill switch DEW_PAGE_RESIZE_IN_LAYOUT=1).
 - (void)hostViewGeometryChanged {
-  [self syncContainerFrame];
+  if (![self containerHeldFromLayout]) {
+    [self syncContainerFrame];
+  }
   [self scheduleGeometrySync];
   [self topEdgeGeometryChanged];
+}
+
+// The container follows the host after the pass's commit (`-[DewHostView resizeSubviewsWithOldSize:]`): a page shown in a
+// window, whose geometry sync sizes it (it has a ghost), and not one Chromium sizes or lays out itself (auto-resizing
+// extension popups, Chrome-created windows). Out of a window, or before the ghost exists, it follows at once, as before.
+- (NSView*)containerHeldFromLayout {
+  if (kPageResizeInLayout || _closed || !_ghostNSWindow || !_hostView.window || _autoResize || _foreignWindow) {
+    return nil;
+  }
+  return _container;
 }
 
 - (void)syncContainerFrame {
@@ -3023,6 +3160,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (!url) {
     return;
   }
+  DewPumpNoteActivity();  // a navigation starts: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   url = WithStandIn(url);
   _url = url;
   _chromeMadeFirstPage = NO;
@@ -3038,6 +3176,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)goBack {
+  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
   [self clearError];
   [self endDiscard];
   if (_cefBrowser) {
@@ -3046,6 +3185,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)goForward {
+  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
   [self clearError];
   [self endDiscard];
   if (_cefBrowser) {
@@ -3204,6 +3344,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)reloadIgnoringCache:(BOOL)ignoringCache {
+  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
   [self clearError];
   [self endDiscard];
   if (_isCrashed) {
@@ -5040,7 +5181,10 @@ void DewNotePersonInput(NSEvent* event) {
   if (!content) {
     return;
   }
-  NSView* hit = [content hitTest:[content.superview convertPoint:event.locationInWindow fromView:nil]];
+  // A page in one of Dew's marked layers over the content view (HitOverContentView) is what the click reached, not the
+  // page under it; anywhere else the content view answers, as before (AppKit's title bar never takes the credit).
+  NSView* hit = HitOverContentView(event.window, event.locationInWindow)
+      ?: [content hitTest:[content.superview convertPoint:event.locationInWindow fromView:nil]];
   for (NSView* v = hit; v; v = v.superview) {
     if ([v isKindOfClass:DewHostView.class]) {
       [((DewHostView*)v).owner notePersonInput];

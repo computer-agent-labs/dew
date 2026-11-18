@@ -376,6 +376,14 @@ extension Commands {
         CommandRow(title: "Privacy policy", icon: .symbol("newspaper"), category: .settingsPrivacy, keywords: "settings", priority: .low)
       }) { inv in inv.context.createTab(url: DewURLs.privacyPolicy, options: TabOpenOptions()) },
 
+      // Dew's Acknowledgements page (`dew://acknowledgements`): the licences of what ships with Dew, and the currency
+      // rates' sources. Also in the Dew menu, under About Dew.
+      CommandDefinition(.openAcknowledgements, fixedRow: {
+        CommandRow(title: "Acknowledgements", icon: .symbol("text.page"), category: .settingsPrivacy,
+                   keywords: "licences licenses open source credits third party legal notices copyright currency rates sources",
+                   priority: .low)
+      }) { inv in inv.context.openDewPage(.acknowledgements) },
+
       CommandDefinition(.logOut, fixedRow: {
         CommandRow(title: "Log out", icon: .symbol("lock.circle.fill"), category: .settingsPrivacy, keywords: "settings preferences logout", priority: .low)
       }) { inv in inv.context.performBackendAction(.logOut) },
