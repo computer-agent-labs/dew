@@ -4,6 +4,11 @@ import DewCore
 /// A freed page's row greys its icon over half a second (`TabRowIcon`), about 60 frames of SwiftUI work, only while Dew
 /// is in front or a Dew window is on screen (`UnseenRowFade`): pages freed while Dew is hidden take their new look at
 /// once. The suspension pass decides the same pages either way. Counts and times only.
+///
+/// How the fade shows is the renderer's (`fadeLaysOutRowEachFrame`): today's SwiftUI lays the row out each frame of it,
+/// so its row layouts are the yardstick (UIUnseenRowFadeTests+SwiftUI.swift); the twin plays it in Core Animation and
+/// lays the row out once, so its yardstick is the icon's fade as Core Animation got it (`iconLooks`,
+/// UIUnseenRowFadeTests+Twin.swift).
 extension UISuites {
   func addUnseenRowFadeTests(_ s: E2ESuite) {
     s.test("sidebar: pages freed while Dew is unseen and not in front grey their icons at once, without the half-second fade's frames; on screen the fade plays as before; the suspension pass frees the same pages (DEW_UNSEEN_ROW_FADE_OLD=1 arm too)",
@@ -48,6 +53,33 @@ enum UnseenRowFadeE2E {
 
   struct Frames { var root: Int; var rows: Int; var longestMs: Double; var busyMs: Double }
 
+  /// A page row's icon taking a new look, and the fade it got (nil: at once), where the renderer records it
+  /// (`iconLooks`).
+  struct IconLook { var page: UUID; var grey: Bool; var fadeSeconds: Double? }
+
+  /// `TabRowIcon`'s fade, `.easeInOut(duration: 0.5)`, as it plays: at the app's motion length (`Motion.duration`, 0.75 of
+  /// it by default; the policy's animations run at `Motion.speed`).
+  static var fadeSeconds: Double { Motion.duration(0.5) }
+
+  /// The fade played on `page`'s row among `looks`: it greyed, and each greying was the half-second fade.
+  static func faded(_ page: UUID, _ looks: ArraySlice<IconLook>) -> Bool {
+    let greys = looks.filter { $0.page == page && $0.grey }
+    return !greys.isEmpty && greys.allSatisfy { abs(($0.fadeSeconds ?? 0) - fadeSeconds) < 0.05 }
+  }
+
+  /// `page`'s row greyed at once among `looks`: it greyed, never on a fade.
+  static func greyedAtOnce(_ page: UUID, _ looks: ArraySlice<IconLook>) -> Bool {
+    let greys = looks.filter { $0.page == page && $0.grey }
+    return !greys.isEmpty && greys.allSatisfy { $0.fadeSeconds == nil }
+  }
+
+  static func describe(_ page: UUID, _ looks: ArraySlice<IconLook>) -> String {
+    let mine = looks.filter { $0.page == page }
+    guard !mine.isEmpty else { return "no new look" }
+    return mine.map { "\($0.grey ? "grey" : "colour") \($0.fadeSeconds.map { String(format: "%.2f s", $0) } ?? "at once")" }
+      .joined(separator: ", ")
+  }
+
   /// `work`, then 1.5 s: the main window's root layouts (one a frame while a row animates), the rows' layouts, the
   /// longest main turn and the main thread's busy time.
   static func frames(_ work: () -> Void, _ ctx: E2EContext) async -> Frames {
@@ -76,6 +108,10 @@ enum UnseenRowFadeE2E {
     try ctx.require(runtime.preferences.enableAutomaticPageSuspension, "page suspension on (the default)")
     let old = UnseenRowFade.old
     ctx.log("arm: \(old ? "DEW_UNSEEN_ROW_FADE_OLD=1 (the fade always plays)" : "default (no fade while Dew is unseen and not in front)")")
+    let layouts = fadeLaysOutRowEachFrame
+    ctx.log(layouts ? "yardstick: the row's layouts (one a frame while it fades)" : "yardstick: the icon's fade in Core Animation")
+    recordIconLooks(true)
+    ctx.onCleanup { UnseenRowFadeE2E.recordIconLooks(false) }
     // The app's own memory and suspension passes stay out of the way: the test runs the pass itself, once.
     let relief = runtime.automaticPressureRelief
     runtime.automaticPressureRelief = false
@@ -105,13 +141,20 @@ enum UnseenRowFadeE2E {
     // On screen: one page freed (the pass's in-place free). Its icon greys over half a second, in both arms. The rows
     // laid out are this workspace's only (the list makes cells for the rows in view): a frame's worth for the fade.
     try ctx.require(NSApp.occlusionState.contains(.visible) && NSApp.isActive, "Dew in front, its window on screen")
+    let seenMark = iconLooks.count
     let seen = await frames({ _ = runtime.discard(hidden[0]) }, ctx)
     ctx.log(String(format: "on screen, one page freed: %d root layouts, %d row layouts, longest turn %.1f ms, main busy %.1f ms",
                    seen.root, seen.rows, seen.longestMs, seen.busyMs))
     ctx.metric("unseen.on_screen.row_layouts", Double(seen.rows), unit: "count")
     ctx.metric("unseen.on_screen.longest_turn_ms", seen.longestMs)
     ctx.expect(hidden[0].liveState.isDiscarded, "on screen: the page was freed")
-    ctx.expect(seen.rows >= 20, "on screen: the fade plays (its row laid out a frame for its half second)", "\(seen.rows) row layouts")
+    if layouts {
+      ctx.expect(seen.rows >= 20, "on screen: the fade plays (its row laid out a frame for its half second)", "\(seen.rows) row layouts")
+    } else {
+      let looks = iconLooks.dropFirst(seenMark)
+      ctx.expect(faded(hidden[0].id, looks), "on screen: the fade plays (its icon's half-second fade in Core Animation)",
+                 describe(hidden[0].id, looks))
+    }
 
     // Dew hidden: the suspension pass, its clock 13 h on (every hidden page idle past `SuspensionPolicy.maxIdle`).
     let later = Date().addingTimeInterval(13 * 3600)
@@ -130,6 +173,7 @@ enum UnseenRowFadeE2E {
       NSApp.isHidden && !NSApp.isActive && !NSApp.occlusionState.contains(.visible)
     }
     await ctx.sleep(0.5)
+    let unseenMark = iconLooks.count
     let unseen = await frames({
       runtime.preferences.enableAutomaticPageSuspension = true
       runtime.runSuspensionPass(now: later)
@@ -155,9 +199,9 @@ enum UnseenRowFadeE2E {
                "this workspace's four were freed in place (history kept)")
     // This workspace's rows only (the shown list): a frame's worth each with the fade, one or two without.
     let perPage = Double(unseen.rows) / Double(max(1, freed.count))
-    if old {
+    if old && layouts {
       ctx.expect(perPage >= 20, "old arm: the fade's frames run while no one sees them", String(format: "%.1f row layouts a page", perPage))
-    } else {
+    } else if !old {
       ctx.expect(perPage <= 4, "the rows took their new look without the fade's frames", String(format: "%.1f row layouts a page", perPage))
     }
 
@@ -167,15 +211,33 @@ enum UnseenRowFadeE2E {
     try await ctx.waitUntil("a Dew window on screen again", timeout: 5) { NSApp.occlusionState.contains(.visible) }
     await ctx.sleep(1)
     ctx.expect(hidden.allSatisfy { $0.liveState.loadState == .notLoaded }, "every freed page reads as not loaded")
+    if !layouts {
+      // The icons' looks from the pass until now (a row laid out only once Dew shows again counts too): this
+      // workspace's four greyed at once, none on a fade; the old arm's each on the half-second fade.
+      let looks = iconLooks.dropFirst(unseenMark)
+      let pages = hidden.filter { expected.contains($0.id) }
+      let detail = pages.map { describe($0.id, looks) }.joined(separator: "; ")
+      if old {
+        ctx.expect(pages.allSatisfy { faded($0.id, looks) }, "old arm: each freed page's icon faded on the half-second fade", detail)
+      } else {
+        ctx.expect(pages.allSatisfy { greyedAtOnce($0.id, looks) }, "the rows took their new look without the fade", detail)
+      }
+    }
     let next = try page("f0")
     await d.e2eSelectTab(id: tree["f1"])
     _ = try await ctx.readyBrowser(d, w, tree["f1"])
     let f1 = try page("f1")
     try await ctx.waitUntil("f1 loaded again", timeout: 10) { !f1.liveState.loadState.isLoading }
     await ctx.sleep(2)
+    let againMark = iconLooks.count
     let again = await frames({ _ = runtime.discard(next) }, ctx)
     ctx.log(String(format: "on screen again, one page freed: %d root layouts, %d row layouts, longest turn %.1f ms", again.root, again.rows, again.longestMs))
     ctx.expect(next.liveState.isDiscarded, "on screen again: the page was freed")
-    ctx.expect(again.rows >= 20, "on screen again: the fade plays", "\(again.rows) row layouts")
+    if layouts {
+      ctx.expect(again.rows >= 20, "on screen again: the fade plays", "\(again.rows) row layouts")
+    } else {
+      let looks = iconLooks.dropFirst(againMark)
+      ctx.expect(faded(next.id, looks), "on screen again: the fade plays", describe(next.id, looks))
+    }
   }
 }

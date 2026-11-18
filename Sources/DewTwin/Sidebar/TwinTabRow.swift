@@ -142,6 +142,8 @@ final class TwinTabRow: NSView {
   private static let minPress: TimeInterval = 0.09
   private static let pressTravel = CGSize(width: 0.5, height: 1)
   private var faviconActive: Bool?
+  /// The icon's look last changed while Dew was unseen and not in front (`UnseenRowFade`): its next layout takes it at once.
+  private var faviconChangedUnseen = false
   /// Takes the title's hover filter off once it has eased back to zero.
   private var titleFilterOff: DispatchWorkItem?
 
@@ -1273,6 +1275,9 @@ final class TwinTabRow: NSView {
     // Its tooltips' `rowHovered` reads `shown.hovered`, which their own observations can't follow: told here as it
     // changes, the title's whole-title reveal and the controls' hints go with the row's hover and come back with it.
     didSet {
+      // The icon's fade is decided as its look changes, as today's (`TabRowIcon`'s body runs then): a page freed while
+      // Dew is unseen takes its new look at once even when the row is laid out only once Dew shows again.
+      if shown.faviconActive != oldValue.faviconActive { faviconChangedUnseen = !UnseenRowFade.plays }
       if (shown.activeInList || shown.hovered) != (oldValue.activeInList || oldValue.hovered) { anchorActions() }
       guard shown.hovered != oldValue.hovered else { return }
       for tip in slotTips + actionTips + [titleTip, backAfterTip].compactMap({ $0 }) { tip.rowHoveredChanged() }
@@ -1753,11 +1758,21 @@ final class TwinTabRow: NSView {
     guard active != faviconActive, let layer = favicon.layer else { return }
     let first = faviconActive == nil
     faviconActive = active
+    let unseen = faviconChangedUnseen
+    faviconChangedUnseen = false
     // No fade while Dew is unseen and not in front (`UnseenRowFade`): the row takes its new look at once.
-    let motion = first || !UnseenRowFade.plays ? nil : AnimationPolicy.app(.easeInOut(duration: 0.5))
+    let motion = first || unseen || !UnseenRowFade.plays ? nil : AnimationPolicy.app(.easeInOut(duration: 0.5))
+    let recording = !first && UnseenRowFade.iconLooksForTesting != nil
+    let keysBefore = recording ? Set(layer.animationKeys() ?? []) : []
     // Drawn into the icon's picture (`TwinFavicon.setSaturation`), not a filter on the layer.
     favicon.setSaturation(active ? 1.1 : 0.2, animation: motion)
     TwinLayerMotion.set(layer, "opacity", to: active ? 1 : 0.35, animation: motion)
+    if recording {
+      // Tests: the opacity motion this change added to the icon's layer, as Core Animation has it.
+      let added = (layer.animationKeys() ?? []).filter { $0.hasPrefix("twin.opacity") && !keysBefore.contains($0) }
+      let seconds = added.compactMap { layer.animation(forKey: $0) }.map { $0.duration / Double($0.speed == 0 ? 1 : $0.speed) }.max()
+      UnseenRowFade.iconLooksForTesting?.append(.init(page: tab.id, grey: !active, fadeSeconds: seconds))
+    }
   }
 
   /// `SubTabIndicator`: five rows of 2 pt dots 2 pt apart (18 pt square) centred in the 25 pt slot 5 pt in: one dot above
