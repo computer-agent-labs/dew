@@ -57,6 +57,7 @@ struct SetupView: View {
     case .apps: PickAppsColumn(system: system, header: header)
     case .look:
       if system.editingCustomTheme { PersonalLookColumn(system: system, header: header) } else { LookColumn(system: system, header: header) }
+    case .appIcon: AppIconColumn(system: system, header: header)
     case .basics: SearchColumn(system: system, header: header)
     case .browsing: BrowsingColumn(system: system, header: header)
     case .defaultBrowser: DefaultBrowserColumn(system: system, header: header)
@@ -584,6 +585,49 @@ private struct PersonalLookColumn: View {
     .padding(.horizontal, 34)
     .padding(.top, 30)
     .padding(.bottom, 24)
+  }
+}
+
+// MARK: App icon
+
+/// Pick your icon (2026-11-18): Settings › General › Look's App icon choices, three across. Each shows the icon
+/// in the look picked for Dew, its Dark one in Dark;
+/// picked, it's on the Dock at once, and in the preview's Dock.
+private struct AppIconColumn: View {
+  let system: OnboardingSystem
+  let header: SetupStepHeader
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    SetupColumn(header: header, title: "Pick your icon", subtitle: "How Dew looks in your Dock. Change it any time in Settings.",
+                primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
+      LazyVGrid(columns: Array(repeating: GridItem(.fixed(96), spacing: 11), count: 3), alignment: .leading, spacing: 11) {
+        ForEach(AppIconController.Choice.allCases, id: \.self) { tile($0) }
+      }
+    }
+  }
+
+  private func tile(_ choice: AppIconController.Choice) -> some View {
+    let on = system.appIcon == choice
+    return Button { system.appIcon = choice } label: {
+      VStack(spacing: 1) {
+        if let image = choice.image(dark: colorScheme == .dark) {
+          // The Dock's picture: the icon's 1024 grid, its art 824 of it, so the art is about 48 pt.
+          Image(nsImage: image).resizable().interpolation(.high).frame(width: 58, height: 58)
+        }
+        Text(verbatim: choice.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
+        Text(verbatim: choice.detail).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+      }
+      .frame(width: 96, height: 108)
+      .background { SetupSelectableCard(selected: on, cornerRadius: 12) }
+      // Clear of the icon: 14 pt, 5 pt in.
+      .overlay(alignment: .topTrailing) { if on { SetupRadio(on: true, size: 14).padding(5) } }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(SignInPressStyle())
+    .accessibilityLabel("\(choice.title) app icon")
+    .accessibilityAddTraits(on ? .isSelected : [])
+    .e2eFrame("setup.appIcon.\(choice.rawValue)")
   }
 }
 

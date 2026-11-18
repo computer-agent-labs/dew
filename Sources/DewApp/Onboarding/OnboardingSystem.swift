@@ -565,6 +565,14 @@ final class OnboardingSystem {
   /// Magic's tint in the preview: a violet (the new page's gradient leaves the brand accent as it is).
   var magicTint: Color { SetupLookThumbnail.defaultMagicTint }
 
+  // MARK: App icon
+
+  /// Dew's icon in the Dock (Settings › General › Look's App icon): picked here, it's on the Dock at once.
+  var appIcon: AppIconController.Choice {
+    get { AppIconController.shared.choice }
+    set { AppIconController.shared.select(newValue) }
+  }
+
   // MARK: Basics
 
   var settings: CommandSettings { env.settings.settings }
@@ -721,6 +729,9 @@ final class OnboardingSystem {
       spec.adBlocked = adBlockerOn
       // New Page's key in the shortcut mode picked.
       spec.newPageKeys = SetupShortcutExample.keys(settings.shortcutMappingMode)
+    case .appIcon:
+      // The Dock under the window, the icon picked in it.
+      spec.overlay = .dock(icon: appIcon.rawValue)
     case .look, .basics, .defaultBrowser, .welcome:
       break
     }

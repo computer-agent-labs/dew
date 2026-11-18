@@ -244,6 +244,11 @@ struct PreviewWindow: View {
           .frame(width: size.width, height: size.height)
           .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
       }
+      if case .dock(let icon) = spec.overlay {
+        PreviewDock(icon: icon)
+          .frame(width: size.width, height: size.height)
+          .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+      }
       if case .defaultBrowserAlert(let current) = spec.overlay {
         DefaultBrowserAlert(current: current)
           .frame(width: size.width, height: size.height)

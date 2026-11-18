@@ -2,8 +2,9 @@ import AppKit
 import DewCore
 import SwiftUI
 
-// What a setup step puts on or beside the app preview: Lazy Search over the page (The basics), macOS's default-browser
-// prompt (Default browser), the app in each look (Look's tiles) and the member card (Welcome).
+// What a setup step puts on or beside the app preview: Lazy Search over the page (The basics), the Dock (Pick your
+// icon), macOS's default-browser prompt (Default browser), the app in each look (Look's tiles) and the member card
+// (Welcome).
 
 /// Lazy Search over the window, where and as big as the app opens it (`SetupPreviewSpec.lazySearchFrame`;
 /// 2026-11-18: it sat over the page alone, near its top): the search engine picked, and Dew Agent's row
@@ -68,6 +69,77 @@ struct PreviewLazySearch: View {
     .padding(.horizontal, 14)
     .frame(height: 45)
     .background { if selected { PreviewEmbossed(fill: selection, cornerRadius: 10) } }
+  }
+}
+
+/// The Mac's Dock along the window's foot (Pick your icon): a few of the Mac's own apps, then Dew in the icon picked,
+/// running, with its name over it as the Dock shows it under the pointer. Light or dark with the preview (the look
+/// picked), the icon's Dark picture in Dark (2026-11-18). Drawn in the preview window's points
+/// (`SetupPreviewSpec.windowSize`), scaled with it.
+struct PreviewDock: View {
+  /// `AppIconController.Choice`'s raw value.
+  let icon: String
+  @Environment(\.colorScheme) private var colorScheme
+
+  /// Its neighbours, by bundle id; the ones this Mac doesn't have are left out.
+  private static let neighbours = ["com.apple.finder", "com.apple.mail", "com.apple.MobileSMS", "com.apple.iCal", "com.apple.Notes"]
+  /// A tile's picture (the icon's 1024 grid, its art 824 of it) and the gap between tiles.
+  private static let tile: CGFloat = 76
+  private static let gap: CGFloat = 2
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    let choice = AppIconController.Choice(rawValue: icon) ?? .dew
+    let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+    VStack(spacing: 0) {
+      Spacer(minLength: 0)
+      HStack(spacing: Self.gap) {
+        ForEach(Self.neighbours, id: \.self) { id in
+          if let image = SetupIconCache.image(at: NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)) {
+            picture(image)
+          }
+        }
+        Rectangle().fill((dark ? Color.white : Color.black).opacity(0.18)).frame(width: 1, height: 52).padding(.horizontal, 8)
+        picture(choice.image(dark: dark))
+          .overlay(alignment: .bottom) {
+            Circle().fill(dark ? Color.white.opacity(0.85) : Color.black.opacity(0.7)).frame(width: 5, height: 5).offset(y: 7)
+          }
+          .overlay(alignment: .top) { label(dark: dark).fixedSize().offset(y: -40) }
+          .e2eFrame("setup.preview.dockIcon")
+      }
+      .padding(.horizontal, 10)
+      .padding(.top, 6)
+      .padding(.bottom, 12)
+      .background {
+        shape.fill((dark ? Color(white: 0.12) : Color(white: 0.98)).opacity(0.55))
+          .liquidGlass(in: shape)
+          .overlay { shape.strokeBorder((dark ? Color.white : Color.black).opacity(0.12), lineWidth: 1) }
+          .shadow(color: .black.opacity(0.25), radius: 24, y: 8)
+      }
+      .padding(.bottom, 18)
+    }
+    .animation(Motion.scaled(.easeInOut(duration: 0.2)), value: icon)
+  }
+
+  private func picture(_ image: NSImage?) -> some View {
+    Group {
+      if let image { Image(nsImage: image).resizable().interpolation(.high) } else { Color.clear }
+    }
+    .frame(width: Self.tile, height: Self.tile)
+  }
+
+  /// "Dew" over its tile, in the Dock's name bubble.
+  private func label(dark: Bool) -> some View {
+    Text(verbatim: "Dew")
+      .font(.system(size: 17, weight: .medium))
+      .foregroundStyle(dark ? Color.white.opacity(0.92) : Color.black.opacity(0.85))
+      .padding(.horizontal, 14)
+      .frame(height: 30)
+      .background {
+        Capsule().fill((dark ? Color(white: 0.16) : Color(white: 0.97)).opacity(0.9))
+          .overlay { Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 1) }
+          .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
+      }
   }
 }
 

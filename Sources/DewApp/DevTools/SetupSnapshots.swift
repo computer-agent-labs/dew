@@ -72,6 +72,8 @@ enum SetupSnapshots {
       system.customTheme = oldTheme
       system.colorScheme = .magic
       await system.model.next()
+      await shot("S4e-app-icon", window)
+      await system.model.next()
       await shot("S5-personalize", window)
       await system.model.next()
       await shot("S6-default", window)

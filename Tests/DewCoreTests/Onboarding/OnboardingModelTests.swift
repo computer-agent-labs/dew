@@ -4,32 +4,39 @@ import XCTest
 @MainActor
 final class OnboardingModelTests: XCTestCase {
   func testPages() {
-    XCTAssertEqual(OnboardingPage.allCases, [.importData, .apps, .look, .basics, .browsing, .defaultBrowser, .welcome])
+    XCTAssertEqual(OnboardingPage.allCases, [.importData, .apps, .look, .appIcon, .basics, .browsing, .defaultBrowser, .welcome])
     let model = OnboardingModel()
     XCTAssertEqual(model.page, .importData)
     XCTAssertEqual(model.importStage, .pick)
   }
 
-  /// Arc / Zen: the import brings applets, so Pick your apps is off the path: six steps (the basics in two).
-  func testArcPathHasSixSteps() async {
+  /// Arc / Zen: the import brings applets, so Pick your apps is off the path: seven steps (Pick your icon after the look,
+  /// the basics in two).
+  func testArcPathHasSevenSteps() async {
     let model = OnboardingModel()
     model.showsApps = false
-    XCTAssertEqual(model.path, [.importData, .look, .basics, .browsing, .defaultBrowser, .welcome])
-    XCTAssertEqual(model.stepCount, 6)
+    XCTAssertEqual(model.path, [.importData, .look, .appIcon, .basics, .browsing, .defaultBrowser, .welcome])
+    XCTAssertEqual(model.stepCount, 7)
     XCTAssertEqual(model.step, 1)
     model.importStage = .done
     await model.next()
     XCTAssertEqual(model.page, .look)
     XCTAssertEqual(model.step, 2)
     await model.next()
-    XCTAssertEqual(model.page, .basics)
+    XCTAssertEqual(model.page, .appIcon)
     XCTAssertEqual(model.step, 3)
     await model.next()
-    XCTAssertEqual(model.page, .browsing)
+    XCTAssertEqual(model.page, .basics)
     XCTAssertEqual(model.step, 4)
+    model.back()
+    XCTAssertEqual(model.page, .appIcon, "back from Search your way: Pick your icon")
+    await model.next()
+    await model.next()
+    XCTAssertEqual(model.page, .browsing)
+    XCTAssertEqual(model.step, 5)
     await model.next()
     XCTAssertEqual(model.page, .defaultBrowser)
-    XCTAssertEqual(model.step, 5)
+    XCTAssertEqual(model.step, 6)
     model.back()
     XCTAssertEqual(model.page, .browsing, "back from the default browser: Browse in peace")
     model.back()
@@ -37,23 +44,26 @@ final class OnboardingModelTests: XCTestCase {
     model.go(to: .defaultBrowser)
     await model.next()
     XCTAssertEqual(model.page, .welcome)
-    XCTAssertEqual(model.step, 6)
+    XCTAssertEqual(model.step, 7)
     XCTAssertTrue(model.isLastPage)
   }
 
-  /// Start fresh (or a browser that brings no applets): Pick your apps second, seven steps.
-  func testFreshPathHasSevenSteps() async {
+  /// Start fresh (or a browser that brings no applets): Pick your apps second, eight steps.
+  func testFreshPathHasEightSteps() async {
     let model = OnboardingModel()
     model.showsApps = true
-    XCTAssertEqual(model.stepCount, 7)
+    XCTAssertEqual(model.stepCount, 8)
     model.go(to: .apps)
     XCTAssertEqual(model.page, .apps)
     XCTAssertEqual(model.step, 2)
     await model.next()
     XCTAssertEqual(model.page, .look)
     XCTAssertEqual(model.step, 3)
+    await model.next()
+    XCTAssertEqual(model.page, .appIcon)
+    XCTAssertEqual(model.step, 4)
     model.go(to: .welcome)
-    XCTAssertEqual(model.step, 7)
+    XCTAssertEqual(model.step, 8)
   }
 
   func testGoToSkipsPagesOffThePath() {

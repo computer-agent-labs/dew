@@ -167,7 +167,7 @@ extension DewAccountSuites {
       try await Self.pick(.arc, setup, in: w, ctx)
       let arcRow = try ctx.unwrap(setup.sources.first { $0.browser == .arc }, "Arc among the browsers")
       ctx.expect(arcRow.hasData && arcRow.summary?.contains("3 spaces") == true, "Arc's summary counted", arcRow.summary ?? "nil")
-      ctx.expectEqual(setup.model.stepCount, 6, "Arc brings its favorites as applets: six steps, no Pick your apps")
+      ctx.expectEqual(setup.model.stepCount, 7, "Arc brings its favorites as applets: seven steps, no Pick your apps")
       ctx.expect(E2EViewFrames.frame("setup.back", in: w) == nil, "no chevron on the first step")
       ctx.capture(w, "setup-import-pick")
       let continueFrame = try await ctx.visibleControl("setup.primary", in: w, "Continue with Arc")
@@ -196,7 +196,7 @@ extension DewAccountSuites {
       let applets = summary.applets
       // Pick your apps comes only when no applets came over and the profile has none (a real profile may be full).
       let showsApps = applets == 0 && appletsBefore == 0
-      ctx.expectEqual(setup.model.stepCount, showsApps ? 7 : 6, "Pick your apps comes only when no applets came over")
+      ctx.expectEqual(setup.model.stepCount, showsApps ? 8 : 7, "Pick your apps comes only when no applets came over")
       ctx.expect(setup.previewSpec.checkBadges && !setup.previewSpec.highlights.isEmpty && setup.previewSpec.page == .newPage,
                  "the preview shows the user's library, its rings and badges green")
       ctx.expect(!setup.model.canGoBack, "no way back from a finished import")
@@ -266,6 +266,24 @@ extension DewAccountSuites {
       try await ctx.waitUntil("Magic applies", timeout: 2) { app.preferences.colorScheme == .magic }
       try await Self.click("setup.primary", "Continue", in: w, ctx)
 
+      // Pick your icon: a pick is on the Dock at once (and in the preview's Dock); Dew's own put back after.
+      _ = try await ctx.visibleControl("setup.page.appIcon", in: w, "Pick your icon")
+      let icons = AppIconController.shared
+      let iconBefore = icons.choice
+      ctx.onCleanup { icons.select(iconBefore) }
+      _ = try await ctx.visibleControl("setup.preview.dockIcon", in: w, "the preview's Dock")
+      try await Self.click("setup.appIcon.luna", "Luna", in: w, ctx)
+      try await ctx.waitUntil("Luna is the pick", timeout: 2) { icons.choice == .luna }
+      for look in [ColorSchemeSetting.light, .dark] {
+        setup.colorScheme = look
+        try await Task.sleep(for: .milliseconds(400))
+        ctx.capture(w, "setup-appicon-\(look.rawValue)")
+      }
+      setup.colorScheme = .light
+      try await Self.click("setup.appIcon.dew", "Dew", in: w, ctx)
+      try await ctx.waitUntil("Dew's own again", timeout: 2) { icons.choice == .dew }
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+
       // Search your way: every choice on the page, picked with the pointer; Lazy Search shows them where the app opens it.
       _ = try await ctx.visibleControl("setup.page.basics", in: w, "Search your way")
       let env = try ctx.unwrap(app.commandSystem?.env, "commands")
@@ -305,7 +323,7 @@ extension DewAccountSuites {
       // Browse in peace: the spam ad shows, then the ad blocker (on) pops it; off brings it back, on pops it again. The
       // password managers open in Dew's glass, not AppKit's menu; Traditional is a card.
       _ = try await ctx.visibleControl("setup.page.browsing", in: w, "Browse in peace")
-      ctx.expectEqual(setup.model.step, showsApps ? 5 : 4, "Browse in peace: after Search your way")
+      ctx.expectEqual(setup.model.step, showsApps ? 6 : 5, "Browse in peace: after Search your way")
       let blockerBefore = extensions.currentAdBlocker
       ctx.expect(setup.adBlockerOn && setup.previewSpec.page == .adDemo && setup.previewSpec.adBlocked,
                  "the ad page, with the blocker on", blockerBefore)
@@ -392,7 +410,7 @@ extension DewAccountSuites {
 
       // Default browser: never changed in a test; Not now moves on.
       _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Default browser")
-      ctx.expectEqual(setup.model.step, showsApps ? 6 : 5, "Default browser's step: after Look and the basics' two")
+      ctx.expectEqual(setup.model.step, showsApps ? 7 : 6, "Default browser's step: after Look, Pick your icon and the basics' two")
       if setup.dewIsDefault {
         try await Self.click("setup.primary", "Continue", in: w, ctx)
       } else {
@@ -425,7 +443,7 @@ extension DewAccountSuites {
                       "only once")
     }
 
-    s.test("setup: Start fresh shows Pick your apps (six steps); picks become applets, going back and unpicking takes one off",
+    s.test("setup: Start fresh shows Pick your apps (eight steps); picks become applets, going back and unpicking takes one off",
            requires: ui) { ctx in
       try await E2EDew.resetMock(ctx)
       let backend = try E2EDew.backend(ctx)
@@ -451,7 +469,7 @@ extension DewAccountSuites {
       try await Self.waitForSetupCard(w, app, ctx)
       try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
-      ctx.expectEqual(setup.model.stepCount, 7, "no import: Pick your apps is on the path, seven steps")
+      ctx.expectEqual(setup.model.stepCount, 8, "no import: Pick your apps is on the path, eight steps")
       ctx.expectEqual(setup.model.step, 2, "Pick your apps is the second step")
       ctx.expect(setup.importSummary == nil && app.library.workspaces.allSatisfy { restore.workspaces.contains($0.id) }, "nothing was imported")
       // The preview zooms in on the applets as the page comes.
@@ -593,6 +611,8 @@ extension DewAccountSuites {
       try await Self.click("setup.primary", "Continue", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.look", in: w, "Look")
       try await Self.click("setup.primary", "Continue", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.appIcon", in: w, "Pick your icon")
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.basics", in: w, "Search your way")
       ctx.expectEqual(first.store.load().resumePage, .basics, "the page reached is kept")
       // The app quits; the next launch's setup reads the same folder.
@@ -603,10 +623,12 @@ extension DewAccountSuites {
       app.onboarding = again
       _ = try await ctx.visibleControl("setup.page.basics", in: w, "Search your way again, not the browsers", timeout: 5)
       ctx.expectEqual(again.model.page, .basics, "picks up at Search your way")
-      ctx.expectEqual(again.model.stepCount, 7, "Start fresh's path: Pick your apps on it")
-      ctx.expectEqual(again.model.step, 4, "the fourth dot")
+      ctx.expectEqual(again.model.stepCount, 8, "Start fresh's path: Pick your apps on it")
+      ctx.expectEqual(again.model.step, 5, "the fifth dot")
       ctx.expect(again.startedFresh, "Start fresh remembered: the preview shows the user's own library")
       ctx.capture(w, "setup-resumed-basics")
+      try await Self.click("setup.back", "Back", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.appIcon", in: w, "Back to Pick your icon")
       try await Self.click("setup.back", "Back", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.look", in: w, "Back to Look")
       try await Self.click("setup.back", "Back", in: w, ctx)
@@ -665,7 +687,7 @@ extension DewAccountSuites {
       app.onboarding = again
       _ = try await ctx.visibleControl("setup.page.look", in: w, "Look again", timeout: 5)
       ctx.expect(again.importLanded, "the import is remembered: the preview keeps the user's library")
-      ctx.expectEqual(again.model.stepCount, 7, "Pick your apps still on the path, though the library has GitHub now")
+      ctx.expectEqual(again.model.stepCount, 8, "Pick your apps still on the path, though the library has GitHub now")
       try await Self.click("setup.back", "Back", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Back to Pick your apps")
       ctx.expectEqual(again.pickedApps, ["github"], "GitHub shows picked")
@@ -833,7 +855,7 @@ extension DewAccountSuites {
       NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
       try await ctx.waitUntil("imported once the switch is on", timeout: 30) { setup.model.importStage == .done && flow.stage != .importing }
       ctx.expect((flow.summary?.historyItems ?? 0) > 0, "history came in")
-      ctx.expectEqual(setup.model.stepCount, appletsBefore == 0 ? 7 : 6, "Chrome brings no applets: Pick your apps unless the profile has some")
+      ctx.expectEqual(setup.model.stepCount, appletsBefore == 0 ? 8 : 7, "Chrome brings no applets: Pick your apps unless the profile has some")
     }
 
     // Back from a wait went straight back to it (the page followed the flow every 150 ms), and a wait

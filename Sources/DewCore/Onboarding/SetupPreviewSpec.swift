@@ -83,6 +83,9 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     /// macOS's real prompt is up (Default browser): the preview dims and blurs under "Answer macOS's prompt", rather
     /// than leaving a bare window, which is confusing.
     case macOSAsking
+    /// The Mac's Dock along the window's foot, Dew's icon in it as picked (`AppIconController.Choice` raw value; Pick
+    /// your icon).
+    case dock(icon: String)
   }
 
   /// What Lazy Search shows over the page on The basics: a search in the engine picked, and Dew Agent's while AI is on.

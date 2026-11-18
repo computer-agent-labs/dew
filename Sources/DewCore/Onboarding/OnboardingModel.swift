@@ -2,12 +2,13 @@ import Foundation
 import Observation
 
 /// The setup after sign-in (plan of 2026-10-30), in the sign-in's card: bring your things over from another
-/// browser, pick your apps (only when the import brought none), the look, how you search, the ad blocker and the rest
-/// of the basics, the default browser, then the welcome card. Sign-in itself is the card's first state, before these.
-/// The basics were one page until 2026-11-18 (it was cluttered): `basics` is now Search your way, keeping
-/// its raw value so a setup saved on it picks up there; `browsing` is Browse in peace, after it.
+/// browser, pick your apps (only when the import brought none), the look, Dew's icon in the Dock, how you search, the ad
+/// blocker and the rest of the basics, the default browser, then the welcome card. Sign-in itself is the card's first
+/// state, before these. The basics were one page until 2026-11-18 (it was cluttered): `basics` is now Search
+/// your way, keeping its raw value so a setup saved on it picks up there; `browsing` is Browse in peace, after it.
+/// `appIcon` (2026-11-18): Settings' App icon choices, after the look.
 public enum OnboardingPage: String, CaseIterable, Sendable {
-  case importData = "import", apps, look, basics, browsing, defaultBrowser, welcome
+  case importData = "import", apps, look, appIcon, basics, browsing, defaultBrowser, welcome
 }
 
 /// Where the import page is: picking a browser, what comes over, bringing it over, then what landed.
@@ -16,7 +17,7 @@ public enum OnboardingImportStage: String, Sendable {
 }
 
 /// The setup's pages and where it is among them. The path skips Pick your apps when the import brought applets (Arc's
-/// favorites, Zen's essentials), so the step dots count 6 there and 7 when apps show. Continue runs the page's gate (the
+/// favorites, Zen's essentials), so the step dots count 7 there and 8 when apps show. Continue runs the page's gate (the
 /// default-browser prompt) and moves on; back is the header's chevron; the last page completes.
 @MainActor
 @Observable
