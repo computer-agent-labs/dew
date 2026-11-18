@@ -65,11 +65,12 @@ final class TwinPanelGlass: NSView {
     for layer in [darkRim, lightRim, lightRimMask] as [CALayer] {
       layer.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "strokeColor": NSNull()]
     }
-    darkRim.fillColor = nil
-    darkRim.lineWidth = 0.75
-    lightRimMask.fillColor = nil
-    lightRimMask.lineWidth = 1
-    lightRimMask.strokeColor = NSColor.black.cgColor
+    // Both lines are filled bands (`Self.rimBands`), so each edge's can land where today's does.
+    darkRim.strokeColor = nil
+    darkRim.fillRule = .evenOdd
+    lightRimMask.strokeColor = nil
+    lightRimMask.fillRule = .evenOdd
+    lightRimMask.fillColor = NSColor.black.cgColor
     lightRim.mask = lightRimMask
     lightRim.startPoint = CGPoint(x: 0.5, y: 0)
     lightRim.endPoint = CGPoint(x: 0.5, y: 1)
@@ -100,6 +101,53 @@ final class TwinPanelGlass: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
+  /// How far in from the rim's edge (`rimInset` in from the bounds) each line's sides lie, in points, per edge.
+  struct RimInsets: Equatable {
+    var top: CGFloat, left: CGFloat, bottom: CGFloat, right: CGFloat
+    static let zero = RimInsets(all: 0)
+    init(top: CGFloat, left: CGFloat, bottom: CGFloat, right: CGFloat) {
+      self.top = top
+      self.left = left
+      self.bottom = bottom
+      self.right = right
+    }
+    init(all: CGFloat) { self.init(top: all, left: all, bottom: all, right: all) }
+    func inset(_ rect: CGRect) -> CGRect {
+      CGRect(x: rect.minX + left, y: rect.minY + top, width: max(0, rect.width - left - right),
+             height: max(0, rect.height - top - bottom))
+    }
+    var mean: CGFloat { (top + left + bottom + right) / 4 }
+  }
+
+  /// `GlassRim`'s two lines (`strokeBorder` 0.75 pt dark on the edge, 1 pt light 0.75 pt in) where today's SwiftUI rim
+  /// lands on screen, edge by edge. At 2x its rasterizer doesn't cover the half device pixels the strokes reach into the
+  /// same way on every side (Lazy Search's panel on a test Mac against today's on a test Mac, macOS 27, IC
+  /// off and on, light and dark): its dark line covers 1 pt at the top, 0.75 pt on the right and 0.5 pt (one device
+  /// pixel) on the left and at the bottom; its light line starts 1 pt in at the top and left, 0.75 pt on the right and at
+  /// the bottom, and ends 1.75 pt in everywhere. So the edge's inner device pixel shows the glass on the left (251 light,
+  /// 34 dark), is dark at the top and half-and-half on the right, as the twin's strokes drew everywhere before (236 / 40
+  /// on the left). Other scales keep the strokes' own geometry (nothing measured there): dark 0 to 0.75, light 0.75 to
+  /// 1.75 on every side.
+  static func rimBands(scale: CGFloat) -> (darkInner: RimInsets, lightOuter: RimInsets, lightInner: RimInsets) {
+    guard scale == 2 else { return (RimInsets(all: 0.75), RimInsets(all: 0.75), RimInsets(all: 1.75)) }
+    return (RimInsets(top: 1, left: 0.5, bottom: 0.5, right: 0.75),
+            RimInsets(top: 1, left: 1, bottom: 0.75, right: 0.75),
+            RimInsets(all: 1.75))
+  }
+
+  /// The band between `outer` inset by `from` and by `to` (even-odd), in continuous corners `radius` less each inset.
+  static func band(_ outer: CGRect, from: RimInsets, to: RimInsets, radius: CGFloat) -> CGPath {
+    let path = CGMutablePath()
+    path.addPath(TwinShapes.continuous(from.inset(outer), radius: max(0, radius - from.mean)))
+    path.addPath(TwinShapes.continuous(to.inset(outer), radius: max(0, radius - to.mean)))
+    return path
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
@@ -125,15 +173,16 @@ final class TwinPanelGlass: NSView {
       lightRim.isHidden = true
       return
     }
-    // `strokeBorder`: the line inside the shape.
+    // `strokeBorder`: the lines inside the shape, each edge's where today's lands on screen (`Self.rimBands`).
     let outer = bounds.insetBy(dx: rimInset, dy: rimInset)
+    let radius = max(0, cornerRadius - rimInset)
+    let bands = Self.rimBands(scale: window?.backingScaleFactor ?? 2)
     darkRim.frame = bounds
-    darkRim.path = TwinShapes.continuous(outer.insetBy(dx: 0.375, dy: 0.375), radius: max(0, cornerRadius - rimInset - 0.375))
-    darkRim.strokeColor = NSColor.black.withAlphaComponent(dark ? 0.3 : 0.14).cgColor
-    let inner = outer.insetBy(dx: 0.75, dy: 0.75)
+    darkRim.path = Self.band(outer, from: .zero, to: bands.darkInner, radius: radius)
+    darkRim.fillColor = NSColor.black.withAlphaComponent(dark ? 0.3 : 0.14).cgColor
     lightRim.frame = bounds
     lightRimMask.frame = bounds
-    lightRimMask.path = TwinShapes.continuous(inner.insetBy(dx: 0.5, dy: 0.5), radius: max(0, cornerRadius - rimInset - 1.25))
+    lightRimMask.path = Self.band(outer, from: bands.lightOuter, to: bands.lightInner, radius: radius)
     let peak = dark ? 0.32 : 0.9
     lightRim.colors = [peak, peak * 0.45, peak * 0.2, peak * 0.35].map { NSColor.white.withAlphaComponent($0).cgColor }
   }
