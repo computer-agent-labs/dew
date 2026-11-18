@@ -398,6 +398,7 @@ public final class DewPopover: NSObject {
     @MainActor final class Monitor { var token: Any? }
     let monitor = Monitor()
     let type = (drag: NSEvent.EventType.leftMouseDragged, up: NSEvent.EventType.leftMouseUp)
+    // Pointer action: none — the closing click's drags and release go nowhere
     monitor.token = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { event in
       let kind = event.type
       if kind == type.drag { return nil }
