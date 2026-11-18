@@ -16,4 +16,16 @@ enum UnseenRowFade {
   static var plays: Bool {
     old || E2EBackground.enabled || NSApplication.shared.isActive || NSApplication.shared.occlusionState.contains(.visible)
   }
+
+  /// Tests (`UIUnseenRowFadeTests+Twin.swift`): a page row's icon taking a new look (greyed or coloured), and the fade
+  /// Core Animation got for it: the length of the opacity motion added to the icon's layer, nil when it took the look at
+  /// once. A row's first look (a fresh row) isn't one.
+  struct IconLook {
+    let page: UUID
+    let grey: Bool
+    let fadeSeconds: Double?
+  }
+
+  /// Recorded only while a test asks (non-nil); nothing is kept or read otherwise.
+  static var iconLooksForTesting: [IconLook]?
 }
