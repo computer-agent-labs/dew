@@ -52,9 +52,8 @@ try: build
 # origin). It runs everything when HEAD is on main or has the main branch out (an empty change never runs nothing), when there's no such ref, or in a copy whose origin is a folder
 # (UNIT_BASE gives it a base). UNIT_ALL=1 runs everything by hand, and wins over
 # UNIT_BASE: it is the explicit ask for the full run (UNIT_ALL=0 is ignored). UNIT_HEAD=<commit> is a guard: it must
-# be the commit the checkout has
-# out, or the run is ALL. All three count only from the command line, never from the environment. The first line says
-# which mode ran and why.
+# be the commit the checkout has out, or the run is ALL. All three count only from the command line, never from the
+# environment. The first line says which mode ran and why.
 UNIT_BASE := $(if $(filter command line,$(origin UNIT_BASE)),$(UNIT_BASE))
 UNIT_HEAD := $(if $(filter command line,$(origin UNIT_HEAD)),$(UNIT_HEAD))
 UNIT_FULL := $(if $(filter command line,$(origin UNIT_ALL)),$(filter-out 0,$(UNIT_ALL)))
