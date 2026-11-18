@@ -826,11 +826,14 @@ extension SelfTestRunner {
       Set(list.split(separator: ",").map { entry -> String in
         var name = entry.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.hasPrefix("*") { name.removeFirst() }
-        return String(name.prefix { $0 != ":" && $0 != "<" })
+        // Trimmed again after the cut, as dew::FeatureListEntryName does ("Name :p" names "Name").
+        return String(name.prefix { $0 != ":" && $0 != "<" }).trimmingCharacters(in: .whitespacesAndNewlines)
       }.filter { !$0.isEmpty })
     }
     let features = names(disabled)
     let cefOwn = names(DewEngineBootstrap.cefOwnDisabledFeatures).subtracting(["KillOnInvalidNavigationHeaders"])
+    // An empty CEF list fails on purpose: CEF 156 and 158 both write theirs before Dew's hook, so empty means the capture
+    // in OnBeforeCommandLineProcessing stopped working. An engine whose CEF writes none would need this check changed.
     check("cef-disabled-features-kept",
           !cefOwn.isEmpty && features.isSuperset(of: cefOwn) && !features.contains("KillOnInvalidNavigationHeaders"),
           "cef=\(DewEngineBootstrap.cefOwnDisabledFeatures) disable-features=\(disabled)")
