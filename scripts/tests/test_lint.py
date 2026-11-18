@@ -125,6 +125,17 @@ class LintTests(unittest.TestCase):
         self.write("Sources/DewApp/A.swift", "struct A {\n  .contextMenu {\n  .onDrop(of: types) {\n}\n")
         self.assertEqual([line for _, line, _, _ in lint.lint(self.root, min_files=0, min_marks=-1)[0]], [3])
 
+    def test_a_known_entry_covers_one_finding_only(self):
+        # A copy of the known line in the same file is a new finding.
+        self.write("scripts/lint-known.txt", "DewApp/A.swift: .contextMenu {\n")
+        self.write("Sources/DewApp/A.swift", "struct A {\n  .contextMenu {\n  .contextMenu {\n}\n")
+        new, old, _, _, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
+        self.assertEqual([line for _, line, _, _ in old], [2])
+        self.assertEqual([line for _, line, _, _ in new], [3])
+        # Listing it twice covers both.
+        self.write("scripts/lint-known.txt", "DewApp/A.swift: .contextMenu {\nDewApp/A.swift: .contextMenu {\n")
+        self.assertEqual(lint.lint(self.root, min_files=0, min_marks=-1)[0], [])
+
     def test_this_checkout_is_over_the_floors(self):
         _, _, _, problems, files, marks = lint.lint(lint.REPO)
         self.assertEqual(problems, [], (files, marks))

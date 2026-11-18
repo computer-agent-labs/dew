@@ -21,6 +21,7 @@ Run: python3 scripts/lint.py [--root <checkout>]   (exit 0 clean, 1 findings, 2 
 Tests: python3 -m unittest discover -s scripts/tests
 """
 import argparse
+import collections
 import os
 import re
 import sys
@@ -124,8 +125,9 @@ def pointer_actions(rel, lines):
 
 
 def load_known(root):
-    """{(path, code line)} from scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a comment."""
-    known = set()
+    """Counter of (path, code line) from scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a
+    comment. Each entry covers one finding: a second identical line in the same file needs its own entry."""
+    known = collections.Counter()
     path = os.path.join(root, KNOWN)
     if not os.path.exists(path):
         return known
@@ -135,7 +137,7 @@ def load_known(root):
             continue
         rel, sep, code = line.partition(": ")
         if sep:
-            known.add((rel.strip(), code.strip()))
+            known[(rel.strip(), code.strip())] += 1
     return known
 
 
@@ -156,9 +158,16 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
     if marks <= min_marks:
         problems.append(f"found {marks} `{MARK.strip()}` marks under {sources}, expected more than {min_marks}")
     known = load_known(root)
-    new = [f for f in findings if (f[0], f[2]) not in known]
-    old = [f for f in findings if (f[0], f[2]) in known]
-    unused = sorted(known - {(f[0], f[2]) for f in findings})
+    left = collections.Counter(known)
+    new, old = [], []
+    for f in findings:
+        key = (f[0], f[2])
+        if left[key] > 0:
+            left[key] -= 1
+            old.append(f)
+        else:
+            new.append(f)
+    unused = sorted(k for k, n in left.items() if n > 0)
     return new, old, unused, problems, len(files), marks
 
 
