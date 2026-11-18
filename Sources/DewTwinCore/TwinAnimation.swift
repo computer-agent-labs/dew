@@ -76,11 +76,15 @@ public struct Animation: Equatable, Sendable {
   // MARK: Dew's tokens (Tokens+SwiftUI.swift's, same numbers)
 
   /// Critically damped ~120 ms spring.
-  public static let fastSnap = Animation.interpolatingSpring(stiffness: pow(2 * .pi / 0.12, 2), damping: 4 * .pi / 0.12)
+  public static let fastSnap = Animation.interpolatingSpring(stiffness: pow(2 * .pi / fastSnapResponse, 2), damping: 4 * .pi / fastSnapResponse)
   /// Critically damped ~400 ms spring.
-  public static let slowSmooth = Animation.interpolatingSpring(stiffness: pow(2 * .pi / 0.4, 2), damping: 4 * .pi / 0.4)
+  public static let slowSmooth = Animation.interpolatingSpring(stiffness: pow(2 * .pi / slowSmoothResponse, 2), damping: 4 * .pi / slowSmoothResponse)
   /// `.instant`: no animation.
   public static let instant: Animation? = nil
+
+  /// `fastSnap`'s and `slowSmooth`'s responses as designed (Core Animation built from them takes `Motion.response(_:)`).
+  public static let fastSnapResponse: Double = 0.12
+  public static let slowSmoothResponse: Double = 0.4
 
   // MARK: Modifiers
 
@@ -89,9 +93,39 @@ public struct Animation: Equatable, Sendable {
 }
 
 public extension AnimationPolicy {
-  /// The animation to use: `animation` when enabled, nil (instant) otherwise.
+  /// The animation to use: `animation` at the app's length (`Motion`, Tokens.swift) when enabled, nil (instant)
+  /// otherwise. Tokens+SwiftUI.swift's gate, line for line.
   func callAsFunction(_ animation: Animation?) -> Animation? {
+    enabled ? Motion.scaled(animation) : nil
+  }
+
+  /// `animation` as designed when enabled, nil otherwise: for a loop, whose period isn't a move's length (`Motion`).
+  func loop(_ animation: Animation?) -> Animation? {
     enabled ? animation : nil
+  }
+}
+
+/// `Motion`'s part over the twin's `Animation` (Tokens+SwiftUI.swift's, same names): for the few animations that skip the
+/// policy on purpose, as today's `Motion.scaled` places do. Never on an animation that already came through the policy.
+public extension Motion {
+  /// `animation` played at `effectiveFactor` of its length: the same curve and bounce, `speed` times as fast (a delay in it
+  /// too: `caAnimation` divides it by the speed, as SwiftUI's `.speed` does).
+  static func scaled(_ animation: Animation) -> Animation {
+    let factor = effectiveFactor
+    return factor == 1 ? animation : animation.speed(1 / factor)
+  }
+
+  /// `scaled(_:)` for an optional animation (nil stays nil: no animation).
+  @_disfavoredOverload
+  static func scaled(_ animation: Animation?) -> Animation? { animation.map { scaled($0) } }
+
+  /// `fastSnap` / `slowSmooth` rebuilt at the app's length (response × `factor`, still critically damped).
+  static var fastSnap: Animation { spring(response: Animation.fastSnapResponse) }
+  static var slowSmooth: Animation { spring(response: Animation.slowSmoothResponse) }
+
+  private static func spring(response designed: Double) -> Animation {
+    let d = response(designed)
+    return Animation.interpolatingSpring(stiffness: pow(2 * .pi / d, 2), damping: 4 * .pi / d)
   }
 }
 
@@ -169,7 +203,9 @@ public extension Animation {
       animation = basic
     }
     animation.speed = Float(speed)
-    if delay > 0 { animation.beginTime = CACurrentMediaTime() + delay; animation.fillMode = .backwards }
+    // `beginTime` is in the layer's time, which `speed` doesn't touch: the delay plays at the curve's speed, as SwiftUI's
+    // `.speed` plays it (and as `duration` counts it).
+    if delay > 0 { animation.beginTime = CACurrentMediaTime() + delay / speed; animation.fillMode = .backwards }
     return animation
   }
 
