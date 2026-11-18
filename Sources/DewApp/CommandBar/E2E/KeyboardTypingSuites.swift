@@ -828,7 +828,8 @@ extension CommandTrackSuites {
           let shownName = shown === jump ? "j's page" : shown === kept ? "the New Page" : "another page"
           let facts = "\(Int(ms)) ms after j, \(shownName) shown, refresh asks since ⌘T's key: \(debouncedAsks) debounced, \(immediateAsks) immediate"
           if !opened {
-            tries.append("\(attempt): ⌘T opened no bar")
+            // A ⌘T that opens nothing is a failure, not a timing miss (review): a shortcut lost after a rapid switch.
+            problems.append("\(attempt): ⌘T opened no bar")
             await ctx.sleep(0.3)
             continue
           }
@@ -897,6 +898,7 @@ extension CommandTrackSuites {
         let second = try ctx.unwrap(UUID(uuidString: secondID).flatMap { app.library.tab(withID: $0) }, "the second page switched to")
         var verdict: (shownBefore: Bool, ms: Double)?
         var tries: [String] = []
+        var noBar = 0
         for _ in 0..<6 where verdict == nil {
           await d.e2eSelectTab(id: pageID)
           try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
@@ -915,6 +917,7 @@ extension CommandTrackSuites {
           let ms = (ProcessInfo.processInfo.systemUptime - asked) * 1000
           let shownBefore = app.displayedPrimaryTab === first
           if !opened {
+            noBar += 1
             tries.append("⌘K opened no bar")
           } else if ms < 95 {
             verdict = (shownBefore, ms)
@@ -934,6 +937,8 @@ extension CommandTrackSuites {
         } else {
           ctx.log("⌘K over a waiting switch not checked: \(tries.joined(separator: " | "))")
         }
+        // A ⌘K that opens nothing is a failure, not a timing miss (review): a shortcut lost after a rapid switch.
+        ctx.expect(noBar == 0, "every ⌘K over a waiting switch opened the bar", "\(noBar) opened none: \(tries.joined(separator: " | "))")
       }
 
       for mapping in [ShortcutMappingMode.modern, .traditional] {
