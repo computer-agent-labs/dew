@@ -556,6 +556,44 @@ extension CommandTrackSuites {
       }
     }
 
+    // The typing look in pictures, light and dark: the page at rest, a burst over the first 0.5 s after the person's click
+    // into a field (the halo's pulse, or the ring easing in with `DEW_TYPING_LOOK=ring`), and the look held while typing.
+    s.test("typing look: captures of the person starting to type, light and dark", timeout: 90,
+           requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let appearance = NSApp.appearance
+      ctx.onCleanup { NSApp.appearance = appearance }
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      guard app.showsTypingIndicator else { try ctx.skip("the typing look is off in this mapping") }
+      let look = TypingLook.current.rawValue
+      for (name, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        NSApp.appearance = NSAppearance(named: appearanceName)
+        _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
+        try await ctx.waitUntil("no field focused (\(name))", timeout: 4) { !b.state.isEditableFocused }
+        await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.5)
+        ctx.capture(w, "typing-\(look)-\(name)-0-rest")
+        let pulses = TypingHaloView.pulsesStarted
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#custom", handle: b), in: w)
+        let start = ProcessInfo.processInfo.systemUptime
+        var frame = 0
+        while ProcessInfo.processInfo.systemUptime - start < 0.5 {
+          frame += 1
+          ctx.capture(w, String(format: "typing-%@-%@-1-burst-%02d-%03dms", look, name, frame,
+                                Int((ProcessInfo.processInfo.systemUptime - start) * 1000)))
+          await ctx.sleep(0.016)
+        }
+        try await ctx.waitUntil("the clicked field has the focus (\(name))", timeout: 4) { b.state.isEditableFocused }
+        await E2EInput.type("hello", in: w)
+        await ctx.sleep(0.8)
+        ctx.capture(w, "typing-\(look)-\(name)-2-typing")
+        ctx.log("\(look) \(name): \(frame) burst frames, \(TypingHaloView.pulsesStarted - pulses) halo pulse(s)")
+      }
+    }
+
     // Found (2026-10-24): typed right after ⌘T, the command bar could drop the first letter ("ttp://…").
     // ⌘T runs before the page in both mappings (Chrome's reserved new tab; Modern too since 2026-10-24), and its handler
     // lays the bar out and focuses its field: typed keys go straight in, none waits. ⌘L goes to the page first.
