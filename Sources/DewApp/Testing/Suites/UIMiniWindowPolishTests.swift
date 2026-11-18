@@ -386,6 +386,8 @@ extension UISuites {
       let b = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "page browser")
       let id = tab.id.uuidString
       try await ctx.waitUntil("the tip shows", timeout: 3) { E2EViewFrames.frame("miniWindow.tip.\(id)", in: mini) != nil }
+      // The tip can show before the page has loaded: a click then misses the button, or finds no page to run JS in.
+      try await ctx.waitForJS(b, "document.readyState === 'complete' && window.__ready === true", timeout: 15)
 
       await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: b), in: mini)
       try await ctx.waitUntil("the pop-up's card shows", timeout: 5) { questions.current?.isPopup == true }
