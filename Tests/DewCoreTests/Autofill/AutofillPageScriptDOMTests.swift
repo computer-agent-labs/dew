@@ -512,7 +512,7 @@ final class AutofillPageScriptDOMTests: XCTestCase {
   /// card fields were drawn once. They are still announced: a wake never puts off a scan already due. The test takes
   /// the fields away itself, every 100 ms, as a hidden web view's own timers don't keep that pace.
   func testTheNativePathAnnouncesCardFieldsWhileThePageKeepsTakingFieldsAway() async throws {
-    for order in [Scripts.autofill, .passwordsThenAutofill] {
+    for order in [Scripts.autofill, .passwordsThenAutofill, .autofillThenPasswords] {
       let pool = String(repeating: "<input type='hidden' name='h' value='x'>", count: 80)
       try await load("<div id='m'></div><div id='pool'>\(pool)</div>", scripts: order, native: true)
       try await Task.sleep(for: .milliseconds(150))
