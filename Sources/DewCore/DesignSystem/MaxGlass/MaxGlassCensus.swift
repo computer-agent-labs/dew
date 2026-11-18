@@ -4,8 +4,8 @@ import QuartzCore
 /// A perf run's proof of what it drew: with `--dew-glass-census=<file>`, every
 /// backdrop layer in every Dew window (its filters, sample scale, size in pixels, group, whether it's on) and the arm, written as one JSON line
 /// 3, 8 and 15 s after launch and every 30 s after, so a perf result can show its arm is what its name says and how many pixels
-/// WindowServer was asked to sample. In today's app too (not only the twin), so the control arm can show its layers;
-/// it does nothing without the launch argument.
+/// WindowServer was asked to sample. The lab's only (`make build GLASS=lab`, with `--dew-glass-census=<file>` or
+/// `DEW_GLASS_CENSUS`): the product reads no switch.
 ///
 /// For a per-move census a line is also written on `SIGUSR1`, labelled with the text in
 /// `<file>.label` if there is one, and each backdrop says whether it can be seen: hidden (itself or a layer above it),
@@ -15,9 +15,10 @@ import QuartzCore
 public enum MaxGlassCensus {
   private static var signalSource: DispatchSourceSignal?
 
+  /// Started by the lab only (AppDelegate); its switch is read through `MaxGlass.value`, so the product, which reads no
+  /// switch, never starts it even if asked.
   public static func startIfAsked() {
-    guard let path = ProcessInfo.processInfo.arguments.last(where: { $0.hasPrefix("--dew-glass-census=") })?
-      .dropFirst("--dew-glass-census=".count), !path.isEmpty else { return }
+    guard let path = MaxGlass.value("--dew-glass-census="), !path.isEmpty else { return }
     let url = URL(fileURLWithPath: String(path))
     for delay in [3.0, 8.0, 15.0] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { write(to: url) } }
     Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in MainActor.assumeIsolated { write(to: url) } }
@@ -113,11 +114,7 @@ public enum MaxGlassCensus {
   }
 
   private static var arm: String {
-    #if DEW_MAX_GLASS
     MaxGlass.arm
-    #else
-    "DewMaxGlass=0"
-    #endif
   }
 
   private static func collect(_ layer: CALayer, top: CALayer, depth: Int, clip: CGRect?, hidden: Bool, opacity: Float,

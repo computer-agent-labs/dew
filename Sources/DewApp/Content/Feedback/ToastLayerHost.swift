@@ -54,9 +54,7 @@ struct ToastLayerRoot: View {
       .environment(app)
       .environment(app.palette)
       .environment(app.library)
-      #if DEW_MAX_GLASS
       .maxGlassHostState(app.maxGlassHost)   // the window's wallpaper state, which the root's environment gives its glass
-      #endif
       .ignoresSafeArea()
   }
 }

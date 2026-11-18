@@ -190,7 +190,6 @@ final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   /// Where a scroll's first event went, and when and where its last one came (weak: the view may go with its modal).
   private var scroll = ScrollHitMemory()
 
-  #if DEW_MAX_GLASS
   /// The max glass twin: in a window lying opaque over its desktop picture, the bar's host reports itself opaque, so a
   /// close's redraw stops at it instead of reaching the window frame; `nomodalopaque` turns it off,
   /// the `modalopaque` measuring switch on everywhere. Asked of this host's own window (`liesOpaque`), never of another
@@ -200,7 +199,6 @@ final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
       || (MaxGlassWallpaperView.liesOpaque(window) && !MaxGlass.tests.contains("nomodalopaque"))
       || super.isOpaque
   }
-  #endif
 
   /// Layout passes of the modal layer's host and their main-thread time (perf harness, E2E counters).
   static var layouts = 0

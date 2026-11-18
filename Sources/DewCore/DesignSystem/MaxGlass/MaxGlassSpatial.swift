@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 import CoreImage
 import Foundation
 import simd
@@ -159,4 +158,3 @@ enum MaxGlassSpatial {
     return dark ? darkLive : lightLive
   }
 }
-#endif

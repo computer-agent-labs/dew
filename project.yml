@@ -42,8 +42,8 @@ settings:
     CLANG_CXX_LANGUAGE_STANDARD: c++20
     CLANG_CXX_LIBRARY: libc++
     CEF_ROOT: $(SRCROOT)/ThirdParty/cef/current
-    # The "max glass" twin (`make build GLASS=max`, MaxGlass.swift) sets this to "DEW_MAX_GLASS DEW_MAX_GLASS_LAB" (the
-    # lab), the product build of our glass (`GLASS=own`) to DEW_MAX_GLASS alone; empty for today's app.
+    # Dew's glass is our own in every build (MaxGlass.swift). The developer-only lab (`make build GLASS=lab`) sets this to
+    # DEW_MAX_GLASS_LAB (its switches and Apple's-glass arm for benchmarks); empty for the product.
     DEW_GLASS_CONDITION: ""
     ENABLE_USER_SCRIPT_SANDBOXING: NO
   configs:

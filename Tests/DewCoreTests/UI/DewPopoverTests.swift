@@ -108,7 +108,6 @@ final class DewPopoverTests: XCTestCase {
     }
   }
 
-  #if DEW_MAX_GLASS
   // MARK: Showing and closing (our glass)
 
   private final class Delegate: NSObject, NSPopoverDelegate {
@@ -248,5 +247,4 @@ final class DewPopoverTests: XCTestCase {
     XCTAssertFalse(popover.isShown)
     XCTAssertTrue(popover.animates)
   }
-  #endif
 }

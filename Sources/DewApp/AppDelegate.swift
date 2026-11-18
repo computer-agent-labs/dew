@@ -69,11 +69,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     LaunchMarks.stepTotals("atDidFinish")
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
     LaunchMarks.mark("app.powerOffInstalled")
-    #if DEW_MAX_GLASS
     MaxGlass.log(MaxGlass.arm)   // the "max glass" twin's arm, for every perf result (MaxGlass.swift)
-    #if DEW_MAX_GLASS_LAB   // the lab's keys and strict exit; the product build (GLASS=own) has neither
-    if MaxGlass.strict, MaxGlass.fellBack {
-      MaxGlass.log("VOID: our glass was asked for, and this macOS draws Apple's (unsupported)")
+    #if DEW_MAX_GLASS_LAB   // the lab's keys and strict exit; the product has neither
+    if MaxGlass.strict, MaxGlass.mode == .own, !MaxGlass.isSupported {
+      MaxGlass.log("VOID: our glass was asked for, and this macOS draws our flat colour (unsupported)")
       fflush(stderr)
       _exit(78)
     }
@@ -97,8 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     #endif
-    #endif
-    #if !DEW_MAX_GLASS || DEW_MAX_GLASS_LAB   // today's app and the lab; never the product glass build
+    #if DEW_MAX_GLASS_LAB
     MaxGlassCensus.startIfAsked()
     #endif
     _ = DewFont.registerBundledFonts()

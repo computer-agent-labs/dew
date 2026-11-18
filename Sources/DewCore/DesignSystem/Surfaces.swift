@@ -14,19 +14,20 @@ extension View {
 // MARK: - Liquid Glass
 
 public extension View {
-  /// Regular Liquid Glass behind the view, in `shape` (macOS 26+; the view alone before).
+  /// Dew's glass behind the view, in `shape` (macOS 26+; the view alone before): ours (MaxGlass.swift), never Apple's
+  /// Liquid Glass; our flat colour where ours can't draw (`MaxGlassRecipe.drawsFlat`).
   @ViewBuilder
   func liquidGlass(in shape: some Shape) -> some View {
     if #available(macOS 26, *) {
-      #if DEW_MAX_GLASS
-      // The twin's glass (MaxGlass.swift): the arm is fixed at launch, so this never switches on a live view.
+      #if DEW_MAX_GLASS_LAB
+      // The lab's arm is fixed at launch, so this never switches on a live view.
       switch MaxGlass.mode {
-      case .system: glassEffect(.regular, in: shape)
       case .own: modifier(MaxGlassModifier(shape: shape))
+      case .system: glassEffect(.regular, in: shape)   // APPLE-ARM
       case .off, .offAll: self
       }
       #else
-      glassEffect(.regular, in: shape)
+      modifier(MaxGlassModifier(shape: shape))
       #endif
     } else {
       self
@@ -35,15 +36,11 @@ public extension View {
 }
 
 public extension View {
-  /// The max glass twin's thin edge line round a small glass (`MaxGlassRimOverlay`: tooltips, a page's hover card, a
-  /// folder peek), as Apple's Liquid Glass has; nothing in today's app.
+  /// The thin edge line round a small glass of ours (`MaxGlassRimOverlay`: tooltips, a page's hover card, a folder
+  /// peek), as Apple's Liquid Glass has.
   @ViewBuilder
   func maxGlassRim(_ shape: some Shape) -> some View {
-    #if DEW_MAX_GLASS
     overlay { MaxGlassRimOverlay(shape) }
-    #else
-    self
-    #endif
   }
 }
 
@@ -52,23 +49,16 @@ public extension View {
   /// for a panel whose clip cuts its outer `inset` away. Nothing in today's app.
   @ViewBuilder
   func maxGlassEdgeInset(_ inset: CGFloat) -> some View {
-    #if DEW_MAX_GLASS
     environment(\.maxGlassEdgeInset, inset)
-    #else
-    self
-    #endif
   }
 }
 
 public extension NSWindow {
-  /// `addChildWindow`, then, in the max glass twin, tells the child's glass at once that it has an owner
-  /// (`MaxGlassKeyLook.ownerDidChange`), so its first frame already has its owner's key look. Today's app: just
-  /// `addChildWindow`.
+  /// `addChildWindow`, then tells the child's glass at once that it has an owner (`MaxGlassKeyLook.ownerDidChange`), so
+  /// its first frame already has its owner's key look.
   func addChildPanel(_ child: NSWindow, ordered place: NSWindow.OrderingMode) {
     addChildWindow(child, ordered: place)
-    #if DEW_MAX_GLASS
     NotificationCenter.default.post(name: MaxGlassKeyLook.ownerDidChange, object: child)
-    #endif
   }
 }
 
@@ -440,10 +430,6 @@ public extension View {
   /// With our glass, also tells Dew's own popover (`dewPopover`) that its content has its fill, so it adds none.
   @ViewBuilder
   func popoverFill(_ color: Color, bleed: CGFloat = 60) -> some View {
-    #if DEW_MAX_GLASS
     modifier(PopoverFill(color: color, bleed: bleed)).dewPopoverFilled()
-    #else
-    modifier(PopoverFill(color: color, bleed: bleed))
-    #endif
   }
 }

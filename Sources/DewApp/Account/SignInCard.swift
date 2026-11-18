@@ -218,9 +218,7 @@ struct SignInCard<Middle: View, Slot: View>: View {
     .coordinateSpace(.named(SignInCardMetrics.space))
     .background {
       SignInIntroGlass(cornerRadius: cornerRadius)
-        #if DEW_MAX_GLASS
         .environment(\.maxGlassOverDesktop, true)   // the card is the window, right on the desktop
-        #endif
     }
     // In the window's corners (in the intro, dark showed a square hairline and lighter corner wedges otherwise).
     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))

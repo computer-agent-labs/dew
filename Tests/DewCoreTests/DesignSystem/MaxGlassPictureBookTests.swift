@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 import CoreGraphics
 import CoreImage
 import XCTest
@@ -7,7 +6,7 @@ import XCTest
 /// The wallpaper glass's picture bookkeeping (`MaxGlassPictureBook`, `MaxGlassWallpaper`): one glaze per picture at a
 /// time, a result no window wants any more is dropped, the pair a window shows is never evicted and the rest go least
 /// recently used first; the glaze itself runs off the main thread, and the glaze queue holds one renderer only while
-/// it has batches (`MaxGlassRenderers`). Runs with `make test GLASS=max`.
+/// it has batches (`MaxGlassRenderers`). Runs with `make test` (and the lab's `make test GLASS=lab`).
 final class MaxGlassPictureBookTests: XCTestCase {
   /// Keys are names; a key's other key look is the name with a `'` (and back); its family (screen and desktop) is the
   /// part before a `/` (`pic/dark` and `pic/light'` are one family), or the name without its `'`.
@@ -356,4 +355,3 @@ final class MaxGlassPictureBookTests: XCTestCase {
     var all: [String] { lock.lock(); defer { lock.unlock() }; return values }
   }
 }
-#endif
