@@ -178,6 +178,8 @@ struct MiniWindowRootView: View {
             .transition(.opacity)
         }
       }
+      // Mission Control is open: the whole window lightly blurred under the overlay's card.
+      .overlay { MissionControlBlurLayer { window.missionControlBlur } }
       .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : app.layout.windowCornerRadius, style: .continuous))
       .onChange(of: fullscreen) { _, on in setFullScreen(on) }
       .onChange(of: pageQuestionShowing || commandModalShowing) { _, showing in questionDidChange(showing) }

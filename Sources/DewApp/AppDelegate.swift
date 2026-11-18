@@ -173,6 +173,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // Dock's after the first frame.
       if firstLaunch { AppIconController.shared.start(defaults: machineDefaults) { later.service("services.dockIcon", $0) } }
       LaunchMarks.mark("appIcon.started")
+      // "Dew is here" on Dew's windows in Mission Control (grouping off), with this account data's windows.
+      MissionControlOverlays.shared.info = { [weak services] window in services?.missionControlOverlayInfo(for: window) }
+      if firstLaunch { MissionControlOverlays.shared.start(devOrTest: options.isDevOrTestLaunch) }
       // First launch: the glass intro plays where the setup card is about to open, once: it counts once it has played to
       // the end (a relaunch later in setup, such as the import's Quit & Reopen, doesn't play it again; one cut short, by a
       // Space change say, plays then). Decided before the window's content is built. Signed out, the sign-in card's intro
