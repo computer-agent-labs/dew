@@ -26,17 +26,18 @@ final class TwinTrafficLights: NSView {
       app.services.windows.close(app)
     }, minimize: { [weak app] in (app?.window ?? NSApp.keyWindow)?.miniaturize(nil) })
     animatesKey = true
-    // A modal's backdrop and onboarding cover the whole window, stoplights included: the fig light stops being macOS's
-    // zoom button under them (`.nativeZoomButtonActive(!app.isAnyModalShowing && app.onboarding == nil)`; a
-    // mini-window's modal covers only its page).
-    let covered: @MainActor () -> Bool = { [weak app] in
-      guard let app else { return false }
-      return app.isAnyModalShowing || app.onboarding != nil
+    // A modal's backdrop and onboarding cover the whole window, stoplights included (a mini-window's modal covers only
+    // its page). Under onboarding the fig light stops being macOS's zoom button (`.nativeZoomButtonActive(app.onboarding
+    // == nil)`: taken away); behind a modal the button stays, hidden and disabled (`.nativeZoomButtonShown(
+    // !app.isAnyModalShowing)`): modals come and go all the time (⌘T, ⌘K, Esc).
+    let covered: @MainActor () -> Cover = { [weak app] in
+      guard let app else { return Cover() }
+      return Cover(modal: app.isAnyModalShowing, onboarding: app.onboarding != nil)
     }
-    coveredByModal = covered()
+    cover = covered()
     coverObservation = TwinObservation(value: covered, changed: { [weak self] _ in
       guard let self else { return }
-      self.coveredByModal = covered()
+      self.cover = covered()
       self.updateZoom()
     })
     updateZoom()
@@ -45,12 +46,13 @@ final class TwinTrafficLights: NSView {
   /// The fig light is macOS's zoom button while its host has it live (`nativeZoomButtonActive`: the top bar's left segment
   /// shown and not under the floating panel, the panel's header not leaving) and nothing covers the window.
   var zoomActive = true { didSet { if zoomActive != oldValue { updateZoom() } } }
-  private var coveredByModal = false
+  private struct Cover: Equatable { var modal = false, onboarding = false }
+  private var cover = Cover()
   private var coverObservation: TwinObservation?
 
   private func updateZoom() {
-    let active = zoomActive && !coveredByModal
-    for light in lights { light.setZoomActive(active) }
+    let active = zoomActive && !cover.onboarding
+    for light in lights { light.setZoom(active: active, shown: !cover.modal) }
   }
 
   /// Lights acting on another window (a mini-window's: `MiniWindowTrafficLights`).
@@ -208,12 +210,21 @@ final class TwinTrafficLights: NSView {
       zoom?.frame = bounds
     }
 
-    /// The system zoom button takes the pointer (hidden, it doesn't); turned off under the pointer, its hover ends (a light
-    /// that stops being active ends its hover, as today's).
-    func setZoomActive(_ active: Bool) {
-      guard let zoom, zoom.isHidden == active else { return }
-      zoom.isHidden = !active
-      if !active { zoom.setHovering(false) }
+    /// The system zoom button: taken away while not `active` (its host's switch, onboarding), and put back; hidden and
+    /// disabled while not `shown` (behind a modal: `NativeZoomButtonNSView.setShown`), so it opens no window menu and is
+    /// out of VoiceOver. Taken away or hidden under the pointer, its hover ends; back under a still pointer, it's reported
+    /// (`TopBarTrackingNSView`), as today's.
+    func setZoom(active: Bool, shown: Bool) {
+      guard let zoom else { return }
+      if !active {
+        if zoom.superview != nil { zoom.removeFromSuperview() }
+        return
+      }
+      if zoom.superview == nil {
+        addSubview(zoom)
+        needsLayout = true
+      }
+      zoom.setShown(shown)
     }
 
     func setHovered(_ on: Bool) {
