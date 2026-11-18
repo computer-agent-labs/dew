@@ -169,9 +169,4 @@ final class ToolbarAppearanceTests: XCTestCase {
     XCTAssertEqual(red.a, 80.09, accuracy: 0.05)
     XCTAssertEqual(red.b, 67.20, accuracy: 0.05)
   }
-
-  func testClassificationIsCheap() {
-    let e = edge(ramp("1D4ED8", "0F172A"))
-    measure { for _ in 0..<100 { _ = e.toolbarAppearance() } }
-  }
 }

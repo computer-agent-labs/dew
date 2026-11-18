@@ -87,6 +87,7 @@ dew help
 |---|---|
 | Unit tests, all (DewCore and DewEngine, ~4,200) | `make test` |
 | Unit tests a change can break (see below) | `make test-changed BASE=origin/main` |
+| Source-text rules: no system tooltips, every pointer handler's `// Pointer action:` mark (Python, no build; `make test` runs it first) | `make lint` |
 | Real-engine E2E: engine, ui, relaunch/quit, stress, repro | `scripts/run-e2e.sh all` |
 | Command-bar suite (passwords, extensions, import) | `scripts/run-e2e.sh cmd` |
 | Engine self-tests | `Tests/Fixtures/engine/run-selftest.sh <suites> <outdir>` |

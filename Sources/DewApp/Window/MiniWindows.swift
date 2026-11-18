@@ -189,6 +189,11 @@ final class MiniWindowRegistry {
 
   func window(for tabID: UUID) -> NSWindow? { controllers[tabID]?.window }
 
+  /// The mini-window controller of `window`, if it is one.
+  func controller(for window: NSWindow) -> MiniWindowController? {
+    controllers.values.first { $0.window === window }
+  }
+
   /// The pending `bringForward` request: its number (a newer one replaces it), and what ends it.
   private var frontRequest = 0
   private var frontCleanup: [() -> Void] = []
@@ -396,6 +401,8 @@ final class MiniWindowState {
   /// window controls.
   let external: Bool
   var isKey = false
+  /// Mission Control is open and this mini-window shows its overlay: its content is lightly blurred under the card.
+  var missionControlBlur = false
   /// macOS full screen: the native traffic lights show instead of the header's own.
   var isFullScreen = false
   /// The header's workspace list shows (its ⌄, or M): mirrors `MiniWindowWorkspaceList`, which sets it.
@@ -1051,6 +1058,8 @@ struct MiniWindowRootView: View {
             .transition(.opacity)
         }
       }
+      // Mission Control is open: the whole window lightly blurred under the overlay's card.
+      .overlay { MissionControlBlurLayer { window.missionControlBlur } }
       .clipShape(RoundedRectangle(cornerRadius: fullscreen ? 0 : app.layout.windowCornerRadius, style: .continuous))
       .onChange(of: fullscreen) { _, on in setFullScreen(on) }
       .onChange(of: pageQuestionShowing || commandModalShowing) { _, showing in questionDidChange(showing) }

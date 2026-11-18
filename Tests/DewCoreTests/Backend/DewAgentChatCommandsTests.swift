@@ -10,6 +10,7 @@ final class DewAgentChatCommandsTests: XCTestCase {
     let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
     let rows = env.paletteCommands()
 
+    // Titles and subtitles show in `dew commands`; `dew run <title>` finds commands by title.
     let ask = rows.first { $0.id == .toggleAssistant }
     XCTAssertEqual(ask?.row.title, "Ask Dew")
     XCTAssertEqual(ask?.row.subtitle, "Q&A about the current page")
