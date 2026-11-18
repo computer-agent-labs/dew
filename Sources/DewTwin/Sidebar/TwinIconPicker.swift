@@ -326,7 +326,9 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     private var probes: [CellProbe] = []
     private var cells: [(rect: CGRect, value: String)] = []
     private var headers: [(rect: CGRect, title: String)] = []
-    private var hovered: Int?
+    private var hovered: Int? { didSet { if hovered != oldValue { syncHoverProbe() } } }
+    /// Under `--e2e`, the hovered cell's probe (`.e2eFrame("iconCell.hovered.<value>")`, there while it's hovered).
+    private var hoverProbe: CellProbe?
     private var tracking: NSTrackingArea?
     private(set) var contentHeight: CGFloat = 0
     static let column: CGFloat = 33
@@ -393,6 +395,20 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
         probe.frame = cell.rect
         probe.id = "workspaceSettings.iconCell.\(cell.value)"
       }
+    }
+
+    private func syncHoverProbe() {
+      guard UIAnchors.underE2E else { return }
+      guard let index = hovered, cells.indices.contains(index) else {
+        hoverProbe?.removeFromSuperview()
+        hoverProbe = nil
+        return
+      }
+      let probe = hoverProbe ?? CellProbe()
+      probe.id = "iconCell.hovered.\(cells[index].value)"
+      probe.frame = cells[index].rect
+      if probe.superview !== self { addSubview(probe) }
+      hoverProbe = probe
     }
 
     /// The probes follow the scroll and the grid's size (under `--e2e` only).

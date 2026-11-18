@@ -378,3 +378,73 @@ final class ButtonEditing {
     }
   }
 }
+
+// MARK: - Shown when needed
+
+/// A button in its place that its rule hides now (`BarButtons.applies`, the title bar's reload and back / forward, one of
+/// the person's own commands that can't run here): while customizing the bars show what they show at rest, and the panel
+/// lists these with when they show and where they are.
+struct WhenNeededButton: Identifiable, Hashable {
+  let item: ButtonLayout.Item
+  let place: ButtonLayout.Place
+  /// When it shows ("while there are downloads").
+  let note: String
+  /// Where it is ("In the top bar, after Ask Dew").
+  let position: String
+  var id: String { "\(place.rawValue).\(item.token)" }
+
+  /// This window's, in the places' order and each place's.
+  @MainActor static func all(_ app: AppState) -> [WhenNeededButton] {
+    let layout = app.preferences.buttonLayout
+    let env = app.commandSystem?.env
+    var out: [WhenNeededButton] = []
+    for place in ButtonLayout.Place.allCases {
+      for item in layout.items(place) {
+        guard let note = note(item, in: place, app: app) else { continue }
+        out.append(WhenNeededButton(item: item, place: place, note: note,
+                                position: position(of: item, in: layout.items(place), place: place, env: env, library: app.library)))
+      }
+    }
+    return out
+  }
+
+  /// Why `item` doesn't show in `place` now, or nil when it does (or never does: a space, a newer build's token).
+  @MainActor private static func note(_ item: ButtonLayout.Item, in place: ButtonLayout.Place, app: AppState) -> String? {
+    switch item {
+    case .space, .unknown:
+      return nil
+    case .command(let id):
+      guard !BarButtons.runs(id, app: app) else { return nil }
+      return UserCommands.whyHidden(id, in: app.library, workspaceID: app.currentWorkspace?.id,
+                                    askDewOn: app.backend?.ai.isOn(.chat) != false) ?? "when it can run here"
+    case .builtIn(let b):
+      switch (b, place) {
+      case (.reload, .titleBar):
+        return "while the pointer is on the title bar"
+      case (.backForward, _):
+        guard let tab = app.mainPaneTab else { return nil }
+        return app.runtime.canGoBack(tab) || tab.liveState.canGoForward ? nil : "once the page has history"
+      default:
+        guard !BarButtons.applies(b, app: app) else { return nil }
+        switch b {
+        case .downloads: return "while there are downloads"
+        case .dewAgent: return "while Ask Dew is on"
+        // The other built-ins always apply.
+        default: return nil
+        }
+      }
+    }
+  }
+
+  @MainActor private static func position(of item: ButtonLayout.Item, in list: [ButtonLayout.Item], place: ButtonLayout.Place,
+                                          env: CommandEnvironment?, library: BrowserLibrary?) -> String {
+    let name = place == .sidebar ? "the sidebar's row" : "the \(place.title.lowercased())"
+    guard let index = list.firstIndex(of: item),
+          let previous = list[..<index].last(where: { item in
+            if case .unknown = item { return false }
+            return !item.isSpace
+          }) else { return "At the start of \(name)" }
+    let after = previous == .builtIn(.sidebarToggle) ? "the sidebar button" : BarButtons.describe(previous, env: env, library: library).title
+    return "In \(name), after \(after)"
+  }
+}
