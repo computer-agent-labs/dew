@@ -38,16 +38,21 @@ public enum MaxGlassWallpaper {
   /// refresh (`concerns`), not every window for every picture glazed ahead.
   public static let didGlaze = Notification.Name("MaxGlassWallpaperDidGlaze")
   nonisolated static let landedBase = "base"
+  /// Its look (`Bool`, dark): a picture glazed ahead in one look wakes no window of the other.
+  nonisolated static let landedDark = "dark"
 
-  /// Whether a `didGlaze` for `landed` concerns a window that last asked for `wanted` (pure, for tests): only a picture
-  /// of the desktop it asked for (any look); one with no base named, every window.
-  nonisolated static func concerns(landed: Base?, wanted: Base?) -> Bool {
+  /// Whether a `didGlaze` for `landed` in look `landedDark` concerns a window that last asked for `wanted` in look
+  /// `wantedDark` (pure, for tests): only a picture of the desktop it asked for, in its look (either key look); one with
+  /// no base named, every window; no look named, any look.
+  nonisolated static func concerns(landed: Base?, landedDark: Bool? = nil, wanted: Base?, wantedDark: Bool? = nil) -> Bool {
     guard let landed else { return true }
-    return landed == wanted
+    guard landed == wanted else { return false }
+    guard let landedDark, let wantedDark else { return true }
+    return landedDark == wantedDark
   }
 
-  private static func postGlazed(_ base: Base) {
-    NotificationCenter.default.post(name: didGlaze, object: nil, userInfo: [landedBase: base])
+  private static func postGlazed(_ key: Key) {
+    NotificationCenter.default.post(name: didGlaze, object: nil, userInfo: [landedBase: key.base, landedDark: key.dark])
   }
 
   /// What a screen's desktop picture is for a window now.
@@ -91,7 +96,7 @@ public enum MaxGlassWallpaper {
     let wanted = Key(base: Base(screen: screen.displayID, source: source.placed ? "\(source) \(placement)" : "\(source)",
                                 file: file, size: screen.frame.size, scale: scale, space: spaceID(space)),
                      dark: dark, key: key, colour: MaxGlassColour.constants)
-    book.cap = cap(screens: NSScreen.screens.count)
+    book.cap = cap(screens: NSScreen.screens.count, looks: Set(screenLooks.values).count)
     book.want(wanted, by: viewer, ahead: ahead)
     watchScreens()
     var entry = book.value(wanted)
@@ -268,6 +273,180 @@ public enum MaxGlassWallpaper {
     for viewer in spaceViewers where (viewer.base as? String)?.hasPrefix(prefix) == true { book.unwant(viewer); spaceViewers.remove(viewer) }
   }
 
+  /// Each attached screen's showing desktop glazed ahead, with more than one screen: a window dragged to another
+  /// display then finds that display's picture made and shows it at once, not the stand-in for one glaze (0.1-0.4 s; a
+  /// 6K HEIC 260-400 ms). One viewer per screen and look in use (`screenViewer`; the looks of the windows that asked,
+  /// `screenLooks`), shared by every window of that look, in both key looks (`picture` glazes the other key
+  /// look too), ahead: never pinned, least recently used first beyond the book's cap. That fits the cap (`cap(screens:
+  /// looks:)`): a screen with a window of that look shows this same desktop (no new picture), and the rest add one pair
+  /// each. Each glaze goes through the glaze queue with its screen's colour space, so each space keeps one renderer
+  /// while its batches are pending (`MaxGlassRenderers`). Read again only when what it depends on changed (one
+  /// signature per look, `screenSignatures`), or when a time-of-day desktop on one of the screens is due its next image
+  /// (`screenChangeDue`); every screen located for one WindowServer call. With one screen, every one
+  /// is let go and nothing is read. `window` asks in look `dark` (it replaces its last look).
+  static func prewarmScreens(dark: Bool, by window: AnyHashable) {
+    screenLooks[window] = dark
+    prewarmScreens()
+  }
+
+  /// `window` stops asking (it left, or shows no desktop picture): a look no other window has is let go (no read).
+  static func stopPrewarmingScreens(by window: AnyHashable) {
+    guard screenLooks.removeValue(forKey: window) != nil else { return }
+    let plan = screenPlan(attached: NSScreen.screens.map(\.displayID), looks: Set(screenLooks.values), held: screenViewers)
+    for viewer in plan.release { book.unwant(viewer); screenViewers.remove(viewer) }
+    screenSignatures = signatures(screenSignatures, keeping: Set(screenLooks.values))
+  }
+
+  private static func prewarmScreens() {
+    let screens = NSScreen.screens
+    let plan = screenPlan(attached: screens.map(\.displayID), looks: Set(screenLooks.values), held: screenViewers)
+    for viewer in plan.release { book.unwant(viewer); screenViewers.remove(viewer) }
+    // The last window of a look switched to the other: that look's viewers just went, so its signature goes too, and
+    // a window back in it reads and glazes every screen again.
+    screenSignatures = signatures(screenSignatures, keeping: Set(screenLooks.values))
+    guard !plan.want.isEmpty else { screenSignatures = [:]; scheduleScreenChange(nil); return }
+    // A time-of-day desktop's next image is due (its timer, or a wake past it): every screen is read again.
+    if let due = screenChangeDue, Date() >= due { screenSignatures = [:] }
+    let displays = MaxGlassDesktop.managedDisplaySpaces()
+    var places: [UInt32: (screen: NSScreen, place: MaxGlassDesktop.Where)] = [:]
+    for screen in screens where plan.want.contains(where: { $0.screen == screen.displayID }) {
+      places[screen.displayID] = (screen, MaxGlassDesktop.locate(screen, in: displays))
+    }
+    let common = "\(MaxGlassColour.constants.rawValue) \(MaxGlassDesktop.macIsDark) \(MaxGlassDesktop.storeStamp()) "
+      + places.values.sorted { $0.screen.displayID < $1.screen.displayID }.map { located in
+        let screen = located.screen
+        return "\(screen.displayID):\(located.place.current ?? "-"):\(screen.frame.size):\(screen.backingScaleFactor):"
+          + spaceID(screen.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!)
+      }.joined(separator: ",")
+    let stale = staleLooks(plan.want.map(\.dark), signatures: screenSignatures, common: common)
+    guard !stale.isEmpty else { return }
+    var readings: [UInt32: MaxGlassDesktop.Reading] = [:]
+    for (id, located) in places { readings[id] = MaxGlassDesktop.read(located.screen, at: located.place) }
+    scheduleScreenChange(earliestChange(Array(readings.values.map(\.source))))
+    for look in stale { screenSignatures[look] = screenSignature(look, common: common) }
+    for want in plan.want where stale.contains(want.dark) {
+      guard let located = places[want.screen], let reading = readings[want.screen] else { continue }
+      screenViewers.insert(want.viewer)
+      // An unreadable desktop lets the viewer go (`picture`): nothing to glaze ahead there.
+      _ = picture(for: located.screen, dark: want.dark, key: false, viewer: want.viewer, reading: reading, ahead: true)
+    }
+  }
+
+  /// Whether a wallpaper window's refresh glazes the other displays ahead (pure, for tests): once it's on screen (not
+  /// queued ahead of its own first picture), whether or not its own desktop can be drawn (a shuffle on its own
+  /// display falls back to live glass, and the display it may be dragged to still gets its picture made).
+  nonisolated static func glazesScreensAhead(firstShow: Bool, ownDrawable: Bool, noPrewarm: Bool) -> Bool {
+    !firstShow && !noPrewarm
+  }
+
+  /// The earliest time one of `sources` (time-of-day desktops) changes image; nil when none does (pure, for tests).
+  nonisolated static func earliestChange(_ sources: [MaxGlassDesktop.Source], after date: Date = Date(),
+                                         dynamic: (URL) -> MaxGlassDesktop.Dynamic? = { MaxGlassDesktop.facts($0).dynamic })
+    -> Date? {
+    sources.compactMap { MaxGlassDesktop.nextChange($0, after: date, dynamic: dynamic) }.min()
+  }
+
+  /// The screens are read again at `date` (a time-of-day desktop's next image, on any of them): one timer for all.
+  private static func scheduleScreenChange(_ date: Date?) {
+    guard date != screenChangeDue else { return }
+    screenChangeDue = date
+    screenChangeTimer?.cancel()
+    screenChangeTimer = nil
+    guard let date else { return }
+    let work = DispatchWorkItem { MainActor.assumeIsolated { screenSignatures = [:]; prewarmScreens() } }
+    screenChangeTimer = work
+    // The wall clock, not uptime (which stops while the Mac sleeps); a wake past it reads again too (`prewarmScreens`).
+    DispatchQueue.main.asyncAfter(wallDeadline: .now() + max(1, date.timeIntervalSinceNow), execute: work)
+  }
+
+  /// Which screens' showing desktops to glaze ahead in which looks, and which viewers to let go (pure, for tests): with
+  /// two or more screens attached, one viewer per screen and look in `looks` (`screenViewer`); with one, none. A held
+  /// viewer whose screen went or whose look no window has (or every one, down to one screen) is let go.
+  nonisolated static func screenPlan(attached: [UInt32], looks: Set<Bool>, held: Set<AnyHashable>)
+    -> (want: [(screen: UInt32, dark: Bool, viewer: AnyHashable)], release: [AnyHashable]) {
+    let want = attached.count > 1
+      ? looks.sorted { !$0 && $1 }.flatMap { dark in attached.map { (screen: $0, dark: dark, viewer: screenViewer($0, dark: dark)) } }
+      : []
+    let keep = Set(want.map { $0.viewer })
+    return (want, held.filter { !keep.contains($0) }.sorted { "\($0)" < "\($1)" })
+  }
+
+  /// The screen signatures of the looks in `looks` (pure, for tests): a look no window has any more has had its viewers
+  /// let go (`screenPlan`), so its signature goes with them; else a window back in that look would find it current and
+  /// glaze nothing.
+  nonisolated static func signatures(_ signatures: [Bool: String], keeping looks: Set<Bool>) -> [Bool: String] {
+    signatures.filter { looks.contains($0.key) }
+  }
+
+  /// The wanted looks whose screens must be read and glazed again (pure, for tests): those whose signature isn't
+  /// `common` (what the screens show now) for that look.
+  nonisolated static func staleLooks(_ wanted: [Bool], signatures: [Bool: String], common: String) -> Set<Bool> {
+    Set(wanted).filter { signatures[$0] != screenSignature($0, common: common) }
+  }
+
+  /// A look's screen signature: the look and what every screen shows (`prewarmScreens`).
+  nonisolated static func screenSignature(_ dark: Bool, common: String) -> String { "\(dark) " + common }
+
+  /// The one viewer that glazes screen `id`'s showing desktop ahead in look `dark`.
+  nonisolated static func screenViewer(_ id: UInt32, dark: Bool) -> AnyHashable {
+    AnyHashable("screen ahead \(id) \(dark ? "dark" : "light")")
+  }
+
+  /// Every glazed-ahead screen let go (the desktop picture isn't the backdrop any more, or Reduce Transparency is on:
+  /// both for every window); `window` asks no more.
+  static func releaseScreens(by window: AnyHashable) {
+    screenLooks[window] = nil
+    for viewer in screenViewers { book.unwant(viewer) }
+    screenViewers.removeAll()
+    screenSignatures = [:]
+    scheduleScreenChange(nil)
+  }
+
+  /// The other screens a window lies across (pure, for tests): with "Displays have separate Spaces" off a window
+  /// can straddle two displays, and the part on the one that isn't `window.screen` needs that display's own picture
+  /// under it (else the window's plain background shows there, a seam). With separate Spaces on (macOS's default) a
+  /// window shows on one display only: none. Ordered as `screens`; touching an edge only doesn't count.
+  nonisolated static func spanned(window: CGRect, own: UInt32, screens: [(id: UInt32, frame: CGRect)], separateSpaces: Bool)
+    -> [(id: UInt32, frame: CGRect)] {
+    guard !separateSpaces else { return [] }
+    return screens.filter { screen in
+      let shared = screen.frame.intersection(window)
+      return screen.id != own && !shared.isNull && shared.width > 0 && shared.height > 0
+    }
+  }
+
+  /// Where a screen's picture lies in a view whose bounds are at `onScreen` (screen coordinates; pure, for tests): the
+  /// screen's frame, relative to the view.
+  nonisolated static func layerFrame(screen: CGRect, viewOnScreen onScreen: CGRect) -> CGRect {
+    CGRect(x: screen.minX - onScreen.minX, y: screen.minY - onScreen.minY, width: screen.width, height: screen.height)
+  }
+
+  /// The viewers `prewarmScreens` holds, what it last read them for (by look), and the look each asking window has.
+  private static var screenViewers: Set<AnyHashable> = []
+  private static var screenSignatures: [Bool: String] = [:]
+  private static var screenLooks: [AnyHashable: Bool] = [:]
+  /// When a time-of-day desktop on one of the screens next changes image, and its timer (`scheduleScreenChange`).
+  private static var screenChangeDue: Date?
+  private static var screenChangeTimer: DispatchWorkItem?
+
+  /// The viewer of window `owner`'s picture of display `id`, one per other display it lies across: the view and
+  /// its `deinit` name it the same way.
+  nonisolated static func spanViewer(_ owner: ObjectIdentifier, _ id: UInt32) -> AnyHashable {
+    AnyHashable("span \(owner) \(id)")
+  }
+
+  /// The span layers of displays not in `keeping` taken off their layer, and their viewers let go through `release`
+  /// (pure but for the layers, for tests): what's left, in order. The view's `layOutSpans` and its leaving its window.
+  static func dropSpans<Span>(_ spans: [Span], keeping: [UInt32], owner: ObjectIdentifier,
+                              id: (Span) -> UInt32, layer: (Span) -> CALayer, release: (AnyHashable) -> Void) -> [Span] {
+    spans.filter { span in
+      guard !keeping.contains(id(span)) else { return true }
+      release(spanViewer(owner, id(span)))
+      layer(span).removeFromSuperlayer()
+      return false
+    }
+  }
+
   /// What a window shows while the picture it wants now isn't made yet (pure, for tests). Never a picture of another
   /// desktop (or of the same picture laid out otherwise: the desktop is named with its placement): the old one stays up
   /// only for the same desktop on the same screen (another look: appearance, key), the right desktop a moment ago.
@@ -382,7 +561,14 @@ public enum MaxGlassWallpaper {
     guard screenWatch == nil else { return }
     screenWatch = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                          object: nil, queue: .main) { _ in
-      MainActor.assumeIsolated { laid.keep(screens: Set(NSScreen.screens.map(\.displayID))) }
+      MainActor.assumeIsolated {
+        laid.keep(screens: Set(NSScreen.screens.map(\.displayID)))
+        // A screen gone takes its glazed-ahead desktop with it (`prewarmScreens`); the windows' refreshes that follow
+        // glaze the screens left again.
+        let plan = screenPlan(attached: NSScreen.screens.map(\.displayID), looks: Set(screenLooks.values), held: screenViewers)
+        for viewer in plan.release { book.unwant(viewer); screenViewers.remove(viewer) }
+        screenSignatures = [:]
+      }
     }
   }
 
@@ -444,8 +630,15 @@ public enum MaxGlassWallpaper {
   /// How many pictures the book keeps before the least recently used go: 12 a screen, at least 16. One
   /// screen's window can want 12 at once: its own pair, up to 3 other Spaces' desktops ×2 key looks, and its desktop's
   /// other look and next image ×2 (`prewarmSpaces`). A flat 16 fitted one screen only: on two, each one's pictures
-  /// glazed ahead pushed out the other's, and were glazed again on the next refresh.
-  nonisolated static func cap(screens: Int) -> Int { max(16, 12 * screens) }
+  /// glazed ahead pushed out the other's, and were glazed again on the next refresh. Each look windows have beyond the
+  /// first adds a pair a screen (`looks`): every screen's showing desktop is glazed ahead in that look too
+  /// (`prewarmScreens`). With one-image desktops that pair is mostly one a window holds already: a
+  /// window that follows the Mac glazes its own desktop ahead in the other look (`prewarmSpaces`' "look"), the same pair
+  /// as its display's glazed ahead in that look, and a window whose theme doesn't flip glazes its own showing pair
+  /// there, one fewer; one window of each look, on one display or two, fits 12 a screen. A light/dark desktop's "look"
+  /// is its other image, a different picture: then each window keeps 12 and the other-look showing desktops are new
+  /// pairs, 28 on two displays (a Light and a Dark window, on one display or one each), which only the extra room keeps.
+  nonisolated static func cap(screens: Int, looks: Int = 1) -> Int { max(16, 12 * screens + 2 * screens * max(0, looks - 1)) }
 
   /// What a glaze is made from, read on the main thread (the screen, the desktop's placement), used off it.
   struct Canvas: @unchecked Sendable {
@@ -612,7 +805,7 @@ public enum MaxGlassWallpaper {
       book.cancel(key)
       kept = false
       dropped = ", not kept (tried again)"
-      DispatchQueue.main.async { MainActor.assumeIsolated { postGlazed(key.base) } }
+      DispatchQueue.main.async { MainActor.assumeIsolated { postGlazed(key) } }
     } else {
       if case .picture = entry { retried.remove(key) }
       kept = book.land(key, entry)
@@ -620,7 +813,11 @@ public enum MaxGlassWallpaper {
     let made: String
     switch entry {
     case let .picture(image): made = "\(image.width)×\(image.height) px"
+    #if DEW_MAX_GLASS_LAB
     case let .failed(why): made = "failed (\(why))"
+    #else
+    case .failed: made = "failed"   // the product never logs the picture's path
+    #endif
     }
     let wait = waited.map { String(format: ", first show waited %.1f ms", $0) } ?? ""
     MaxGlass.log(String(format: "glaze %@ %@ %.1f ms (lay out %.1f, setup %.1f, glaze %.1f) %@ the main thread%@%@", "\(key)",
@@ -629,10 +826,10 @@ public enum MaxGlassWallpaper {
                         kept ? "" : dropped))
     guard kept else { return }
     if waited == nil {
-      postGlazed(key.base)
+      postGlazed(key)
     } else {
       // From inside a window's refresh: other windows hear of it after it, not re-entrantly.
-      DispatchQueue.main.async { MainActor.assumeIsolated { postGlazed(key.base) } }
+      DispatchQueue.main.async { MainActor.assumeIsolated { postGlazed(key) } }
     }
   }
 
@@ -1034,6 +1231,9 @@ public final class MaxGlassWallpaperView: NSView {
       shownNumber = nil
       MaxGlassWallpaper.unwant(ObjectIdentifier(self))
       MaxGlassWallpaper.unwantSpaces(of: ObjectIdentifier(self))
+      spans = MaxGlassWallpaper.dropSpans(spans, keeping: [], owner: ObjectIdentifier(self), id: { $0.id },
+                                          layer: { $0.layer }, release: MaxGlassWallpaper.unwant)
+      MaxGlassWallpaper.stopPrewarmingScreens(by: ObjectIdentifier(self))
       nextChange?.cancel(); nextChange = nil
     }
   }
@@ -1045,9 +1245,12 @@ public final class MaxGlassWallpaperView: NSView {
     storeWatch?.cancel()
     nextChange?.cancel()
     let viewer = ObjectIdentifier(self), number = shownNumber
+    let spanViewers = spans.map { MaxGlassWallpaper.spanViewer(viewer, $0.id) }
     let release: @MainActor @Sendable () -> Void = {
       MaxGlassWallpaper.unwant(viewer)
       MaxGlassWallpaper.unwantSpaces(of: viewer)
+      MaxGlassWallpaper.stopPrewarmingScreens(by: viewer)
+      for spanViewer in spanViewers { MaxGlassWallpaper.unwant(spanViewer) }
       // Only a window that's gone: a window still up has a new view (or none) to say what it shows.
       if let number, NSApp?.window(withWindowNumber: number) == nil { MaxGlassWallpaperView.shown[number] = nil }
     }
@@ -1099,8 +1302,15 @@ public final class MaxGlassWallpaperView: NSView {
     // screen draws again; the pictures glazed ahead for other Spaces and looks wake no one.
     observers.add(center.addObserver(forName: MaxGlassWallpaper.didGlaze, object: nil, queue: .main) { [weak self] note in
       let landed = note.userInfo?[MaxGlassWallpaper.landedBase] as? MaxGlassWallpaper.Base
+      let landedDark = note.userInfo?[MaxGlassWallpaper.landedDark] as? Bool
       MainActor.assumeIsolated {
-        guard let self, MaxGlassWallpaper.concerns(landed: landed, wanted: self.wantedBase) else { return }
+        guard let self else { return }
+        // In its look only: another window's look glazed ahead for this screen wakes it not.
+        let look = self.wantedDark
+        let concerns = { (wanted: MaxGlassWallpaper.Base?) in
+          MaxGlassWallpaper.concerns(landed: landed, landedDark: landedDark, wanted: wanted, wantedDark: look)
+        }
+        guard concerns(self.wantedBase) || self.spans.contains(where: { concerns($0.base) }) else { return }
         self.refresh()
       }
     })
@@ -1231,6 +1441,8 @@ public final class MaxGlassWallpaperView: NSView {
   private var waitingSince: CFTimeInterval?
   /// The desktop (screen, source, file, size) the window last asked a picture of: a `didGlaze` of another wakes it not.
   private var wantedBase: MaxGlassWallpaper.Base?
+  /// The look (dark) it last asked its pictures in, its own and its spans' (`concerns`).
+  private var wantedDark: Bool?
   /// The backdrop last drawn (a window off its screen during a switch catches up at its next move).
   private var drawnBackdrop: MaxGlass.Backdrop?
 
@@ -1256,14 +1468,19 @@ public final class MaxGlassWallpaperView: NSView {
     /// The layer's colour while a picture is made and the window has none of this screen's to keep up.
     var standIn: CGColor?
     let shows: String, why: String, brief: String
+    #if !DEW_MAX_GLASS_LAB
+    var loggedWhy: String?   // the product's log: the kind of desktop, never its path
+    #endif
     if reduce || backdrop != .wallpaper {
       wantedBase = nil
       MaxGlassWallpaper.unwant(ObjectIdentifier(self))
       MaxGlassWallpaper.unwantSpaces(of: ObjectIdentifier(self))
       prewarmed = nil
       readSpace = nil
-      nextChange?.cancel(); nextChange = nil
+      MaxGlassWallpaper.releaseScreens(by: ObjectIdentifier(self))
     }
+    /// The time-of-day desktops it draws (its own, then its spans'): it draws again at the first one's next image.
+    var timed: [MaxGlassDesktop.Source] = []
     if reduce {
       (shows, why, brief) = ("solid", "Reduce Transparency", "Reduce Transparency is on")
     } else {
@@ -1291,7 +1508,8 @@ public final class MaxGlassWallpaperView: NSView {
                                               wait: change.waits ? firstShowBudget : 0, reading: reading)
         firstShowBudget = max(0, firstShowBudget - drawn.waited)
         wantedBase = drawn.base
-        scheduleNextChange(source)
+        wantedDark = dark
+        timed.append(source)
         shownSource = reading.desktop
         var drawable = true
         var standsIn = false
@@ -1320,12 +1538,22 @@ public final class MaxGlassWallpaperView: NSView {
         }
         let from = (reading.setting.isEmpty ? "" : " [\(reading.setting)]") + (place.label.map { " space=\($0)" } ?? "")
         (shows, why, brief) = MaxGlassWallpaper.line(drawable: drawable, standsIn: standsIn, source: drawn.source, from: from)
+        #if !DEW_MAX_GLASS_LAB
+        loggedWhy = (drawable ? (standsIn ? "stand-in until drawn: " : "") : "fallback, ") + drawn.source.kind
+        #endif
         if drawable {
           prewarmSpaces(screen: screen, place: place, dark: dark, reading: reading)
         } else {
-          // Its own desktop can't be drawn: nothing glazed ahead for it either.
+          // Its own desktop can't be drawn: nothing glazed ahead for its own screen either.
           MaxGlassWallpaper.unwantSpaces(of: ObjectIdentifier(self))
           prewarmed = nil
+        }
+        // The other displays' showing desktops, once on screen: not queued ahead of its own first picture. Even
+        // when its own can't be drawn: a window on a shuffling desktop dragged to a display with a picture finds
+        // it made. An unreadable display lets its own viewer go (`picture`).
+        if MaxGlassWallpaper.glazesScreensAhead(firstShow: firstShow, ownDrawable: drawable,
+                                                 noPrewarm: MaxGlass.tests.contains("noprewarm")) {
+          MaxGlassWallpaper.prewarmScreens(dark: dark, by: ObjectIdentifier(self))
         }
       }
     }
@@ -1345,19 +1573,25 @@ public final class MaxGlassWallpaperView: NSView {
     pictureSource = contents == nil ? nil : shownSource
     shownKey = (screen.displayID, dark, key)
     // The proof line for this window: what its frame shows, and why (again whenever either changes).
+    #if DEW_MAX_GLASS_LAB
     let line = "backdrop=\(shows) (\(why))"
+    #else
+    let line = "backdrop=\(shows) (\(loggedWhy ?? why))"
+    #endif
     Self.shown[window.windowNumber] = Shown(shows: shows, why: why, brief: brief)
     shownNumber = window.windowNumber
     if line != proof {
       proof = line
       MaxGlass.log("window \(window.windowNumber) \(line)")
     }
+    #if DEW_MAX_GLASS_LAB
     if MaxGlass.strict, MaxGlassWallpaper.voids(shows: shows, asked: backdrop) {
       // A measured run asked for one backdrop and this window draws another: void, loudly (`MaxGlass.strict`).
       MaxGlass.log("VOID window \(window.windowNumber): asked backdrop=\(backdrop.rawValue), drew \(line)")
       fflush(stderr)
       _exit(78)   // not exit(): no teardown while WebKit, Metal and Core Animation threads still run
     }
+    #endif
     let nowBacked = MaxGlassWallpaper.backed(shows: shows)
     if nowBacked != backed {
       backed = nowBacked
@@ -1371,6 +1605,12 @@ public final class MaxGlassWallpaperView: NSView {
       let tell = onBacked
       DispatchQueue.main.async { tell?(nowBacked) }   // a SwiftUI state write (the twin: its root view), after this update
     }
+    // The other displays the window lies across, each with its own picture (separate Spaces off; none otherwise); with
+    // Reduce Transparency, the main layer's solid fill.
+    let spanning: SpanFill = reduce ? .fill(MaxGlassRecipe.reducedFill(dark: dark))
+      : backdrop == .wallpaper && nowBacked && !MaxGlass.tests.contains("nopicture") ? .pictures : .off
+    timed += layOutSpans(window: window, screen: screen, dark: dark, key: key, fill: spanning)
+    scheduleNextChange(timed)
     matchTitlebar()
     place()
     tellPictures()
@@ -1415,11 +1655,12 @@ public final class MaxGlassWallpaperView: NSView {
                                     reading: firstShow ? nil : reading, followsMac: followsMac)
   }
 
-  /// A time-of-day picture: draw again when its next image is due (one timer per window, replaced on every refresh).
-  private func scheduleNextChange(_ source: MaxGlassDesktop.Source) {
+  /// A time-of-day picture, its own or another display's it lies across: draw again when the first next image
+  /// is due (one timer per window, replaced on every refresh).
+  private func scheduleNextChange(_ sources: [MaxGlassDesktop.Source]) {
     nextChange?.cancel()
     nextChange = nil
-    guard let date = MaxGlassDesktop.nextChange(source) else { return }
+    guard let date = MaxGlassWallpaper.earliestChange(sources) else { return }
     let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
     nextChange = work
     // The wall clock, not uptime (which stops while the Mac sleeps); a wake refreshes too.
@@ -1486,7 +1727,12 @@ public final class MaxGlassWallpaperView: NSView {
   /// The theme's frame fill (`Palette.background`, the Custom theme's gradient), from SwiftUI
   /// (`MaxGlassWallpaperBackground`). A stand-in showing takes the new one at once.
   public var frameFill: MaxGlassWallpaper.FrameFill? {
-    didSet { if frameFill != oldValue, picture.contents == nil, picture.backgroundColor != nil { refresh() } }
+    didSet {
+      // The stand-in is the frame's fill: redrawn where one shows, on the main picture or on another display's part.
+      guard frameFill != oldValue else { return }
+      let standIn = { (l: CALayer) in l.contents == nil && l.backgroundColor != nil }
+      if standIn(picture) || spans.contains(where: { standIn($0.layer) }) { refresh() }
+    }
   }
   /// The window's theme follows the Mac's look (`Palette.preferredColorScheme` nil): its glass look flips with the
   /// Mac's (`MaxGlassWallpaper.lookAfterFlip`). nil until SwiftUI says. A change glazes ahead again for the desktop last
@@ -1504,16 +1750,121 @@ public final class MaxGlassWallpaperView: NSView {
   private func place() {
     guard let window, let screen = window.screen else { return }
     if shownKey?.screen != screen.displayID || drawnBackdrop != MaxGlassBackdrop.shared.backdrop { return refresh() }
+    // A window moved onto or off another display (separate Spaces off): its pictures again (`spans`).
+    if spannedIDs(window: window, screen: screen) != spans.map({ $0.id }) { return refresh() }
     let inWindow = convert(bounds, to: nil)
     let onScreen = window.convertToScreen(inWindow)
-    let frame = CGRect(x: screen.frame.minX - onScreen.minX, y: screen.frame.minY - onScreen.minY,
-                       width: screen.frame.width, height: screen.frame.height)
-    guard picture.frame != frame else { return }   // a layout pass that didn't move the window changes nothing
+    let frame = MaxGlassWallpaper.layerFrame(screen: screen.frame, viewOnScreen: onScreen)
+    let spanFrames = spans.map { span in
+      NSScreen.screens.first { $0.displayID == span.id }.map { MaxGlassWallpaper.layerFrame(screen: $0.frame, viewOnScreen: onScreen) }
+        ?? span.layer.frame
+    }
+    // A layout pass that didn't move the window changes nothing.
+    guard picture.frame != frame || zip(spans, spanFrames).contains(where: { $0.layer.frame != $1 }) else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     picture.frame = frame
+    for (span, spanFrame) in zip(spans, spanFrames) { span.layer.frame = spanFrame }
     CATransaction.commit()
     tellPictures()
+  }
+
+  // MARK: A window across displays
+
+  /// The picture of another display the window lies across: its layer, the desktop (screen, source, look-free) it asked
+  /// for, and the desktop the picture in its layer is of (`MaxGlassDesktop.Reading.desktop`; nil for a fill).
+  struct Span {
+    let id: UInt32
+    let layer: CALayer
+    let base: MaxGlassWallpaper.Base?
+    let desktop: String?
+  }
+
+  /// The pictures of the other displays the window lies across (separate Spaces off), one layer each beside `picture`:
+  /// each its own display's desktop, placed where that display is. None in the usual case.
+  /// (`nonisolated(unsafe)`: `deinit` reads it; otherwise only the main thread touches it.)
+  nonisolated(unsafe) private var spans: [Span] = []
+
+  /// The other displays `window` lies across now, in `NSScreen.screens`' order.
+  private func spannedIDs(window: NSWindow, screen: NSScreen) -> [UInt32] {
+    guard spansWanted, !NSScreen.screensHaveSeparateSpaces else { return [] }
+    return MaxGlassWallpaper.spanned(window: window.frame, own: screen.displayID,
+                                     screens: NSScreen.screens.map { (id: $0.displayID, frame: $0.frame) },
+                                     separateSpaces: false).map { $0.id }
+  }
+
+  /// The window lays layers for the other displays (set by each refresh): pictures or the Reduce Transparency fill.
+  private var spansWanted = false
+
+  /// What a refresh lays under the window's part on another display (`layOutSpans`).
+  enum SpanFill {
+    /// That display's desktop picture: the window draws its own screen's.
+    case pictures
+    /// One solid colour, as the window's own layer (Reduce Transparency: `MaxGlassRecipe.reducedFill`).
+    case fill(CGColor)
+    /// None: another backdrop.
+    case off
+  }
+
+  /// Lays a picture of each other display the window lies across (`spannedIDs`) beside its own screen's, in the same
+  /// look: made; while it's made, the picture of that same desktop already in the layer (another look: an appearance
+  /// or key change, as the window's own layer keeps it, `DesktopChange`), else the stand-in (`didGlaze` draws
+  /// it). Displays it left lose theirs, and their pictures' pins. `.fill`: each one that colour, no picture wanted;
+  /// `.off` lets every one go. The time-of-day desktops it draws, for the window's timer.
+  private func layOutSpans(window: NSWindow, screen: NSScreen, dark: Bool, key: Bool, fill mode: SpanFill)
+    -> [MaxGlassDesktop.Source] {
+    if case .off = mode { spansWanted = false } else { spansWanted = true }
+    let ids = spannedIDs(window: window, screen: screen)
+    let owner = ObjectIdentifier(self)
+    let kept = MaxGlassWallpaper.dropSpans(spans, keeping: ids, owner: owner, id: { $0.id }, layer: { $0.layer },
+                                           release: MaxGlassWallpaper.unwant)
+    var next: [Span] = [], timed: [MaxGlassDesktop.Source] = []
+    for id in ids {
+      guard let other = NSScreen.screens.first(where: { $0.displayID == id }) else { continue }
+      let old = kept.first { $0.id == id }
+      let layer = old?.layer ?? {
+        let made = CALayer()
+        made.contentsGravity = .resize
+        made.minificationFilter = .linear
+        made.magnificationFilter = .linear
+        self.layer?.insertSublayer(made, above: self.picture)
+        return made
+      }()
+      var image: CGImage?, fill: CGColor?, base: MaxGlassWallpaper.Base?, desktop: String?
+      switch mode {
+      case .off:
+        continue   // no ids: `spannedIDs` is empty
+      case let .fill(solid):
+        MaxGlassWallpaper.unwant(MaxGlassWallpaper.spanViewer(owner, id))
+        fill = solid
+      case .pictures:
+        let reading = MaxGlassDesktop.read(other, at: MaxGlassDesktop.locate(other, window: window.windowNumber))
+        let drawn = MaxGlassWallpaper.picture(for: other, dark: dark, key: key, viewer: MaxGlassWallpaper.spanViewer(owner, id),
+                                              reading: reading)
+        base = drawn.base
+        timed.append(reading.source)
+        switch drawn.picture {
+        case let .ready(made): image = made
+        case let .glazing(solid):
+          let change = MaxGlassWallpaper.DesktopChange(inLayer: old?.desktop, wanted: reading.desktop, sameScreen: true,
+                                                       firstShow: false, visible: true)
+          if change.meanwhile == .old, let shown = layer.contents { image = (shown as! CGImage) }
+          else { fill = solid ?? frameStandIn() }
+        case .undrawable: fill = frameStandIn()   // the frame's own fill: never another display's picture
+        }
+        desktop = image == nil ? nil : reading.desktop
+      }
+      if (layer.contents as! CGImage?) !== image || layer.backgroundColor != fill {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.contents = image
+        layer.backgroundColor = fill
+        CATransaction.commit()
+      }
+      next.append(Span(id: id, layer: layer, base: base, desktop: desktop))
+    }
+    spans = next
+    return timed
   }
 }
 
