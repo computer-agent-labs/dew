@@ -239,7 +239,7 @@ public struct AppDatabase: Sendable {
         try db.execute(sql: "UPDATE \(table) SET dewAgentReport = NULL WHERE dewAgentReport IS NOT NULL")
       }
     }
-    // Shelves (`ShelfItem`): bookmarks and their folders, one tree. Not synced yet.
+    // Shelves (`ShelfItem`): bookmarks and their folders, one tree (synced since `v16-bookmark-sync`).
     m.registerMigration("v12-shelves", foreignKeyChecks: .immediate) { db in
       // (`ifNotExists`: a dev copy that ran this branch before it was renumbered has the table already.)
       try db.create(table: "bookmark", options: [.ifNotExists]) { t in
@@ -263,7 +263,47 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v14-bookmark-keeps-title", foreignKeyChecks: .immediate) { db in
       try db.alter(table: "bookmark") { t in t.add(column: "keepsTitle", .boolean).notNull().defaults(to: false) }
     }
+    // The page a tab's given name belongs to (`BrowserTab.overriddenTitleAddress`): Save page keeps the name for it only.
+    m.registerMigration("v15-tab-title-address", foreignKeyChecks: .immediate) { db in
+      try db.alter(table: "tab") { t in t.add(column: "overriddenTitleAddress", .text) }
+    }
+    // Shelves sync (`LiveSyncRecords.bookmark`): rows an earlier build took in from a Mac
+    // that synced them are applied with the next sync, not taken for rows deleted here (and deleted everywhere).
+    m.registerMigration("v16-bookmark-sync", foreignKeyChecks: .immediate) { db in
+      try applyLearnedRecords(db, keys: bookmarkRecordKeys)
+    }
+    // Where a page's or applet's given name came from (`BrowserTab.overriddenTitleFromVisit`): a visit's shows only on its
+    // page. Applets keep the page their name was given for too. Names visits left for a recorded page are marked as such.
+    m.registerMigration("v17-tab-title-from-visit", foreignKeyChecks: .immediate) { db in
+      try db.alter(table: "tab") { t in t.add(column: "overriddenTitleFromVisit", .boolean).notNull().defaults(to: false) }
+      try db.alter(table: "applet") { t in
+        t.add(column: "overriddenTitleAddress", .text)
+        t.add(column: "overriddenTitleFromVisit", .boolean).notNull().defaults(to: false)
+      }
+      try markVisitNames(db)
+    }
     return m
+  }
+
+  /// `v17-tab-title-from-visit`: a name given for a page (`overriddenTitleAddress`, recorded since `v15`) that is that
+  /// page's kept Shelves title (`ShelfItem.keepsTitle`) is taken for the one a visit gave; a restore then drops it on any
+  /// other page (`BrowserTab.dropVisitNameIfLeft`). A name with no page recorded stays a plain name:
+  /// one a visit left before is indistinguishable from the person's own (a SigmaOS rename, imported), and it becomes
+  /// a visit's at the tab's next visit to the page.
+  static func markVisitNames(_ db: Database) throws {
+    var kept: [String: Set<String>] = [:]
+    for row in try Row.fetchAll(db, sql: "SELECT title, url FROM bookmark WHERE keepsTitle = 1 AND url IS NOT NULL AND title != ''") {
+      guard let title: String = row["title"], let url = (row["url"] as String?).flatMap(URL.init(string:)) else { continue }
+      kept[title, default: []].insert(ShelfItem.addressKey(url))
+    }
+    guard !kept.isEmpty else { return }
+    // Pages only: applets had no address recorded before this migration.
+    let sql = "SELECT id, overriddenTitle, overriddenTitleAddress FROM tab WHERE overriddenTitle IS NOT NULL AND overriddenTitleAddress IS NOT NULL"
+    for row in try Row.fetchAll(db, sql: sql) {
+      guard let id: String = row["id"], let name: String = row["overriddenTitle"], let page: String = row["overriddenTitleAddress"],
+            kept[name]?.contains(page) == true else { continue }
+      try db.execute(sql: "UPDATE tab SET overriddenTitleFromVisit = 1 WHERE id = ?", arguments: [id])
+    }
   }
 
   /// `v10-locked-section`'s folder records: a range of the key's index (`folder/` up to `folder0`, the character after
@@ -278,6 +318,9 @@ public struct AppDatabase: Sendable {
   static let tweakRecordKeys = "key LIKE 'tweak/%' OR key = 'tweaksettings/all'"
   /// The live-sync records `v9-command-settings` learned: the command settings, and the remapped commands.
   static let commandRecordKeys = "key = 'commandsettings/all' OR key LIKE 'remap/%'"
+  /// The live-sync records `v16-bookmark-sync` learned: Shelves' rows (a range of the key's index, as
+  /// `lockedSectionRecordsSQL`).
+  static let bookmarkRecordKeys = "key >= 'bookmark/' AND key < 'bookmark0'"
 
   static func applyLearnedRecords(_ db: Database, keys: String) throws {
     try db.execute(sql: "UPDATE liveRecord SET unapplied = 1, shown = NULL WHERE (\(keys)) AND base IS NOT NULL")

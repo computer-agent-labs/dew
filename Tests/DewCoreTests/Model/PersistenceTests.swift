@@ -85,6 +85,117 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(early.workspace(withID: home.id)?.tabs.map(\.id), [b.id])
   }
 
+  /// A tab's given name keeps the page it was given for (`v15-tab-title-address`) after a relaunch: Save page still knows
+  /// it's that page's name.
+  func testATabsNameKeepsItsPageAfterARelaunch() async throws {
+    let (store, library, db) = try makeStore()
+    let ws = Fixture.workspace("W", in: library)
+    let tab = Fixture.tab("https://a.com/page", title: "Page", in: ws)
+    library.currentWorkspace = ws
+    tab.overriddenTitle = "My name"
+    tab.overriddenTitleAddress = ShelfItem.addressKey(URL(string: "https://a.com/page")!)
+    await store.waitForWrites()
+    let restored = try XCTUnwrap(try SessionStore.loadLibrary(from: db).workspace(withID: ws.id)?.tabs.first)
+    XCTAssertEqual(restored.overriddenTitle, "My name")
+    XCTAssertEqual(restored.pageName, "My name")
+  }
+
+  /// A saved report this build can't show (no Dew Agent, or one it can't read) is kept and written back as it was: a
+  /// launch and a later save of its page don't erase it, on a page or an applet.
+  func testAReportThisBuildCantShowIsKeptAcrossSaves() async throws {
+    let db = try AppDatabase.inMemory()
+    let ws = UUID(), page = UUID(), applet = UUID()
+    let report = #"["a report in a form this build can't read"]"#
+    try await db.writer.write { db in
+      try WorkspaceRecord(id: ws.uuidString, sortKey: 0, title: "W", icon: "🧳", iconURL: nil, isPrivate: false, autoClosing: false,
+                          archivedAt: nil, showBadge: false, pinnedExtensionIds: nil, activeExtensionIds: nil, primaryTabId: nil,
+                          secondaryTabId: nil, createdAt: Date()).insert(db)
+      try TabRecord(id: page.uuidString, workspaceId: ws.uuidString, sortKey: 0, parentId: nil, url: "https://a.com/", title: "A",
+                    overriddenTitle: nil, faviconURL: nil, displayInSideView: false, locked: false, lockedURL: nil, collapseChildren: false,
+                    lastAccessed: nil, createdAt: Date(), dewAgentReport: report, folderId: nil).insert(db)
+      try AppletRecord(id: applet.uuidString, url: "https://b.com/", title: "B", createdAt: Date(), dewAgentReport: report).insert(db)
+    }
+    let library = try SessionStore.loadLibrary(from: db)
+    let tab = try XCTUnwrap(library.workspace(withID: ws)?.tabs.first)
+    XCTAssertNil(tab.liveState.pageReport)
+    XCTAssertEqual(tab.liveState.keptReportJSON, report, "kept as saved")
+    let store = SessionStore(database: db, library: library)
+    store.startAutosave()
+    tab.title = "A again"  // the page's row is written again
+    library.applets(in: .shared).first?.title = "B again"
+    await store.waitForWrites()
+    try await db.writer.read { db in
+      XCTAssertEqual(try String.fetchOne(db, sql: "SELECT title FROM tab WHERE id = ?", arguments: [page.uuidString]), "A again", "rewritten")
+      XCTAssertEqual(try String.fetchOne(db, sql: "SELECT dewAgentReport FROM tab WHERE id = ?", arguments: [page.uuidString]), report)
+      XCTAssertEqual(try String.fetchOne(db, sql: "SELECT dewAgentReport FROM applet WHERE id = ?", arguments: [applet.uuidString]), report)
+    }
+  }
+
+  /// A visit's name is saved as one (`v17-tab-title-from-visit`): a relaunch on its page shows it, a relaunch on another
+  /// page doesn't (an applet's too); a name the person gave shows on any page.
+  func testAVisitsNameShowsAfterARelaunchOnlyOnItsPage() async throws {
+    let (store, library, db) = try makeStore()
+    let ws = Fixture.workspace("W", in: library)
+    library.currentWorkspace = ws
+    let kept = URL(string: "https://a.com/page")!
+    let onIt = Fixture.tab("https://a.com/page", title: "Page", in: ws)
+    let leftIt = Fixture.tab("https://a.com/page", title: "Page", in: ws)
+    let named = Fixture.tab("https://a.com/page", title: "Page", in: ws)
+    for tab in [onIt, leftIt] { tab.takeVisitName("My page", for: kept) }
+    named.overriddenTitle = "Mine"
+    named.overriddenTitleAddress = ShelfItem.addressKey(kept)
+    let applet = BrowserTab(url: kept, title: "Page")
+    applet.takeVisitName("My page", for: kept)
+    library.insertApplet(applet, in: .shared)
+    await store.waitForWrites()
+    // Moved on before the quit, the record kept in an older state: what a crash or a stale row could leave.
+    try await db.writer.write { db in
+      try db.execute(sql: "UPDATE tab SET url = 'https://b.com' WHERE id IN (?, ?)", arguments: [leftIt.id.uuidString, named.id.uuidString])
+      try db.execute(sql: "UPDATE applet SET url = 'https://b.com'")
+    }
+    let restored = try SessionStore.loadLibrary(from: db)
+    let tabs = try XCTUnwrap(restored.workspace(withID: ws.id)?.tabs)
+    XCTAssertEqual(tabs.map(\.titleForTabRow), ["My page", "Page", "Mine"])
+    XCTAssertEqual(tabs[0].overriddenTitleFromVisit, true)
+    XCTAssertNil(tabs[1].overriddenTitleAddress)
+    XCTAssertNil(restored.applets(in: .shared).first?.overriddenTitle)
+  }
+
+  /// `v17-tab-title-from-visit` marks a name as a visit's only where the tab recorded the page it was given on and that
+  /// page is kept on Shelves under that name. A name with no page recorded (a SigmaOS rename,
+  /// imported, or one a visit left before `v15`) stays the person's, and so do the rest.
+  func testTheMigrationMarksOnlyNamesGivenForTheirKeptPage() throws {
+    let queue = try DatabaseQueue()
+    let migrator = AppDatabase.migrator
+    try migrator.migrate(queue, upTo: "v16-bookmark-sync")
+    try queue.write { db in
+      try db.execute(sql: "INSERT INTO workspace (id, title, sortKey, createdAt) VALUES ('w', 'W', 0, '2026-01-01')")
+      try db.execute(sql: """
+        INSERT INTO bookmark (id, parentId, sortKey, kind, title, url, addedAt, keepsTitle) VALUES
+          ('s', NULL, 0, 'folder', 'Work', NULL, '2026-01-01', 0),
+          ('k', 's', 0, 'page', 'My GitHub', 'https://github.example/', '2026-01-01', 1),
+          ('k2', 's', 1, 'page', 'My GitHub', 'https://gitlab.example', '2026-01-01', 1),
+          ('p', 's', 2, 'page', 'Plain', 'https://plain.example', '2026-01-01', 0)
+        """)
+      for (id, name, address) in [("given", "My GitHub", "https://github.example"),
+                                  ("givenOther", "My GitHub", "https://gitlab.example"),
+                                  ("noAddress", "My GitHub", nil),
+                                  ("elsewhere", "My GitHub", "https://c.example"),
+                                  ("plain", "Plain", "https://plain.example"),
+                                  ("mine", "Research", "https://github.example")] as [(String, String, String?)] {
+        try db.execute(sql: """
+          INSERT INTO tab (id, workspaceId, sortKey, url, overriddenTitle, overriddenTitleAddress, displayInSideView, locked,
+                           collapseChildren, createdAt) VALUES (?, 'w', 0, 'https://b.example', ?, ?, 0, 0, 0, '2026-01-01')
+          """, arguments: [id, name, address])
+      }
+    }
+    try migrator.migrate(queue)
+    let marked = try queue.read { db in
+      try String.fetchAll(db, sql: "SELECT id FROM tab WHERE overriddenTitleFromVisit = 1 ORDER BY id")
+    }
+    XCTAssertEqual(marked, ["given", "givenOther"])
+  }
+
   func testMoveWritesOneRowPlusChildren() async throws {
     let (store, library, _) = try makeStore()
     let ws = Fixture.workspace("W", in: library)

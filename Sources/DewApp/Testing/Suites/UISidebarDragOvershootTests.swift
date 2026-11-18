@@ -170,6 +170,32 @@ extension UISuites {
       ctx.expectEqual(list.rows.dropFirst().first?.debugID, "actions", "the locked page, then the hairline")
       ctx.expect(E2ETabInvariants.conservation(before: before, after: d.e2eWorkspaces()).isEmpty, "no tab lost or duplicated")
       ctx.checkTree(d, "after the drop on the lock drop area")
+
+      // With a locked page, the page shows at the Locked section's end and takes the area's place: one drop area, and
+      // the hairline stays put.
+      let m = try await ctx.workspace(d, "One target lock slot", tree: [("p", []), ("q", []), ("r", [])])
+      if let p = adapter.tab(m["p"]), !p.locked { app.actions.toggleLock(p, notify: false) }
+      try await ctx.waitUntil("p locked, first in the list", timeout: 3) {
+        ctx.tab(d, m["p"])?.isLocked == true && ctx.order(d, m.ws).first == m["p"]
+      }
+      before = d.e2eWorkspaces()
+      g = try await pickUp(m["r"])
+      let hairline = try ctx.unwrap(row("actions"), "the hairline").y
+      ctx.expect(row("lockDrop") != nil, "the area shows while the page is under the hairline")
+      over = try await hover(g, over: { row("lockDrop") }, "the lock drop area")
+      ctx.expectEqual(over.target, "lockedSection", "the area is the target")
+      ctx.expectEqual(over.slot.flatMap(\.anchorTabID), m["p"], "the page shows right under the locked page")
+      ctx.expect(row("lockDrop") == nil && row("lockRoom") != nil, "the page took the area's place",
+                 list.rows.map(\.debugID).joined(separator: " "))
+      ctx.expectEqual(row("actions")?.y, hairline, "the hairline didn't move")
+      ctx.capture(w, "lock-slot-replaces-area")
+      try await release(g)
+      try await ctx.waitUntil("r is locked, right under p", timeout: 3) {
+        ctx.tab(d, m["r"])?.isLocked == true && Array(ctx.order(d, m.ws).prefix(2)) == [m["p"], m["r"]]
+      }
+      ctx.expect(row("lockRoom") == nil, "the room goes when the drag ends")
+      ctx.expect(E2ETabInvariants.conservation(before: before, after: d.e2eWorkspaces()).isEmpty, "no tab lost or duplicated")
+      ctx.checkTree(d, "after the drop on the lock drop area with a locked page")
     }
   }
 }

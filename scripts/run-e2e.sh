@@ -37,7 +37,8 @@
 #                   only Dew's own windows. Off by default: on macOS 27 that raises the Screen Recording request or the
 #                   "bypass the system private window picker" prompt, which takes the keyboard. DEW_E2E_SCREEN_CAPTURE=1
 #                   in this script's environment does the same.
-#   --timeout SEC   whole-run timeout (default 900)
+#   --timeout SEC   timeout for each app launch (default: 20 s for each test it runs, at least 900 s; the count comes
+#                   from the runner's progress once its first test starts, so a full ui run of 429 tests gets 8580 s)
 #   --extra "ARGS"  extra app arguments (space separated)
 #   --keep-profile  keep the throwaway --user-data-dir
 #   --profile DIR   run on a PRIVATE CLONE of a real profile (e.g. someone's imported SigmaOS data): the whole
@@ -89,6 +90,9 @@ done
 DERIVED="$ROOT/build/DerivedData"
 APP="$DERIVED/Build/Products/$CONFIG/Dew.app"
 [[ -n "$APP_OVERRIDE" ]] && APP="$APP_OVERRIDE"
+
+# The launch timeout for TOTAL tests when no --timeout was given: DEW_E2E_TIMEOUT_PER_TEST each, at least the default.
+e2e_timeout_for() { print -r -- $(( $1 * DEW_E2E_TIMEOUT_PER_TEST > DEW_E2E_TIMEOUT ? $1 * DEW_E2E_TIMEOUT_PER_TEST : DEW_E2E_TIMEOUT )) }
 
 # ---- one app launch (runs inside the GUI lock) ----
 # $1 = e2e spec, $2 = output dir, $3 = 1 to reset the profile
@@ -193,10 +197,10 @@ run_app() {
     return 4
   fi
   log "app pid $pid"
-  local start=$SECONDS last=""
+  local start=$SECONDS last="" limit=$DEW_E2E_TIMEOUT scaled=$DEW_E2E_TIMEOUT_GIVEN
   while kill -0 "$pid" 2>/dev/null; do
-    if (( SECONDS - start > DEW_E2E_TIMEOUT )); then
-      log "TIMEOUT after ${DEW_E2E_TIMEOUT}s — terminating pid $pid"
+    if (( SECONDS - start > limit )); then
+      log "TIMEOUT after ${limit}s — terminating pid $pid"
       if [[ "$spec" == launch-stress-* ]]; then
         sample "$pid" 3 -file "$out/hang-sample.txt" >/dev/null 2>&1
         [[ -s "$out/hang-sample.txt" ]] && log "HANG sampled: $out/hang-sample.txt" || log "HANG: sample failed (a Release build can't be sampled)"
@@ -216,6 +220,14 @@ run_app() {
     if [[ -s "$out/progress.json" ]]; then
       local cur="$(node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log(`${p.index}/${p.total} ${p.current}`)' "$out/progress.json" 2>/dev/null)"
       [[ "$cur" != "$last" ]] && { log "  $cur"; last="$cur"; }
+      # No --timeout given: once the runner says how many tests it has, the launch gets DEW_E2E_TIMEOUT_PER_TEST (20 s)
+      # for each, never less than the 900 s default. A full ui run is ~10 s a test on a test Mac; a hung one still ends.
+      if (( ! scaled )) && [[ "$cur" == <->/<->\ * ]]; then
+        scaled=1
+        local total="${${cur%% *}#*/}"
+        limit=$(e2e_timeout_for "$total")
+        log "timeout: ${limit}s for $total tests (${DEW_E2E_TIMEOUT_PER_TEST}s each, at least ${DEW_E2E_TIMEOUT}s)"
+      fi
     fi
     sleep 0.5
   done
@@ -436,7 +448,8 @@ FX_URL="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.arg
 export DEW_E2E_REAL_PROFILE="$SOURCE_PROFILE"
 export DEW_E2E_APP="$APP"
 export DEW_E2E_PROFILE="$PROFILE" DEW_E2E_FX_URL="$FX_URL" DEW_E2E_MOCK="$MOCK" DEW_E2E_CAPTURE="$CAPTURE" \
-       DEW_E2E_TIMEOUT="$TIMEOUT" DEW_E2E_EXTRA="$EXTRA" DEW_E2E_STRICT_FG="$STRICT_FG"
+       DEW_E2E_TIMEOUT="$TIMEOUT" DEW_E2E_TIMEOUT_GIVEN="$TIMEOUT_SET" DEW_E2E_TIMEOUT_PER_TEST="${DEW_E2E_TIMEOUT_PER_TEST:-20}" \
+       DEW_E2E_EXTRA="$EXTRA" DEW_E2E_STRICT_FG="$STRICT_FG"
 log "fixtures at $FX_URL"
 
 # Short, filesystem-safe directory name for a spec (long globs → prefix + checksum).
@@ -454,12 +467,15 @@ case "$SPEC" in
     [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] || export DEW_E2E_APP_ENV="${DEW_E2E_APP_ENV:+$DEW_E2E_APP_ENV }DEW_QUIT_MARKS=1" ;;
   quit-stress) PHASES=(); for n in {1..50}; do PHASES+=("quit-stress-$n:1"); done ;;   # QuitSuites.quitStressLaunches
   launch-stress-b[1-4])   # a batch of 25 of LaunchStressSuites' 100 launches (short jobs on a shared Mac)
-    (( TIMEOUT_SET )) || DEW_E2E_TIMEOUT=90   # a hung launch is sampled and ended after 90 s, not the 900 s default
+    # A hung launch is sampled and ended after 90 s, not the 900 s default (a fixed limit: not scaled to its tests).
+    (( TIMEOUT_SET )) || { DEW_E2E_TIMEOUT=90; DEW_E2E_TIMEOUT_GIVEN=1; }
     PHASES=(); b=${SPEC#launch-stress-b}; for n in {$(( (b - 1) * 25 + 1 ))..$(( b * 25 ))}; do PHASES+=("launch-stress-$n:1"); done ;;
   all) PHASES=("all:1" "covered-windows:1") ;;   # A launch of its own: see keep_showing.
   account-migration)
     PHASES=("account-migration-seed:1" "account-migration-verify:0")
     PHASE_EXTRA=(account-migration-seed "--account-data=off" account-migration-verify "--account-data") ;;
+  sync-cookie-signout*)   # each account's data in its own folder, as for its users (automated runs keep one by default)
+    PHASES=("$SPEC:1"); PHASE_EXTRA=("$SPEC" "--account-data") ;;
   engine-guard)
     PHASES=("engine-guard-write:1" "engine-guard-kill:1" "engine-guard-refuse:0")
     PHASE_EXTRA=(engine-guard-write "--engine-data-guard" engine-guard-kill "--engine-data-guard"

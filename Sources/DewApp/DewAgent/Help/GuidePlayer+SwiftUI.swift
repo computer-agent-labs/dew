@@ -23,7 +23,7 @@ private struct GuideMarkView: View {
   let model: GuideMarkModel
 
   var body: some View {
-    let colour = Color.dewAgent
+    let colour = Color(nsColor: model.colour)
     let box = model.box
     ZStack(alignment: .topLeading) {
       let radius = min(8, box.height / 2)
@@ -111,7 +111,7 @@ extension GuideCardShape: Shape {
 
 /// `AgentPointGlass` in the card's notched shape: the glass, the window's fill over it, Dew Agent's tint, a hairline in
 /// Dew Agent's colour so the notch reads as the card's, and a soft shadow outside the shape only.
-private struct GuideCardGlass: View {
+struct GuideCardGlass: View {
   let colour: Color
   let notch: (edge: GuideCardPlacement.Edge, offset: CGFloat)?
   @Environment(Palette.self) private var palette

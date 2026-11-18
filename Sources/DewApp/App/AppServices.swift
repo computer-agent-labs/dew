@@ -144,6 +144,8 @@ final class AppServices {
     history = HistoryStore(database: database)
     scheduler = ClockScheduler()
     preferences = Preferences(defaults: defaults)
+    // "Your buttons": a deleted command tweak's buttons go with it (here or by sync); one that's only off stays, hidden.
+    library.tweakRemoved.append { [preferences] id in preferences.buttonLayout.removeCommand(UserCommands.id(id)) }
     tips = Tips(defaults: defaults, isOn: { [preferences] in preferences.enableNudges },
                 newHere: !OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed)
     AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)
@@ -242,7 +244,7 @@ final class AppServices {
         try? await Task.sleep(for: .seconds(1))
         self?.actions.effects?.present(toast: ActionToast(
           title: count == 1 ? "Your quick workspace is a workspace now" : "Your \(count) quick workspaces are workspaces now",
-          subtitle: "Q opens Quick: one place for pages that don't have a home yet.", icon: "bolt.fill"))
+          subtitle: ShortcutSentences.quickIntroduced(keys: self?.windows.active?.glyphs(.goToQuick)), icon: "bolt.fill"))
       }
     }
     LockedSection.isEnabled = preferences.lockedSectionEnabled

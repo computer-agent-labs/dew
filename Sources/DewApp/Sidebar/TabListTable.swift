@@ -508,6 +508,27 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       }
     }
     trackActiveTab()
+    trackQuickKeys()
+  }
+
+  /// Empty Quick's line names Go to Quick's keys (`EmptyAreaCopy`): a rebind, the mapping or the keyboard layout changing
+  /// them changes no row, so its row takes the new text's height here (2 lines with Q can be 3 with ⌥⌘K in a narrow
+  /// sidebar). Its cell reads the keys in its body and redraws by itself.
+  private func trackQuickKeys() {
+    guard workspace?.isQuick == true else { return }
+    let gen = generation
+    _ = withObservationTracking { app.glyphs(.goToQuick) } onChange: { [weak self] in
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let self, self.generation == gen, let table = self.table else { return }
+          self.trackQuickKeys()
+          guard let i = (0..<self.numberOfRows(in: table)).first(where: {
+            if case .emptyDropArea(.main)? = self.row($0, in: table)?.kind { return true } else { return false }
+          }) else { return }
+          Self.withoutAnimation { table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: i)) }
+        }
+      }
+    }
   }
 
   /// A switch's rows wait for the list's layout pass (`setWorkspace`).
@@ -1232,12 +1253,15 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .header: return TabListRowMetrics.dividerHeight(atTop: isListTop(index, in: table))
     case .actions: return TabListRowMetrics.actionsRowHeight(atTop: index == 0)
     case .sideLockLine: return TabListRowMetrics.sideLockLineHeight
-    case .lockDropArea: return TabListRowMetrics.lockDropAreaHeight(width: table.bounds.width)
+    case .lockDropArea(let taken):
+      return taken ? TabListRowMetrics.lockDropAreaHeight(width: table.bounds.width) - Metrics.tabRowPitch
+        : TabListRowMetrics.lockDropAreaHeight(width: table.bounds.width)
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
     case .emptyDropArea(let section):
       let natural = TabListRowMetrics.emptyDropAreaHeight(for: section, width: table.bounds.width,
-                                                          quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true)
+                                                          quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true,
+                                                          quickKeys: app.glyphs(.goToQuick))
       return section == .side ? max(natural, sideDropAreaHeight ?? 0) : natural
     }
   }
@@ -1666,6 +1690,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// The same for a folder's or divider's row (`folderItemHover`): one answer for the row, not one per pointer move
   /// (`SidebarDragFixes.hoverQueriesEachMove` asks on every move, as before).
   private var uncoveredFolderItem: UUID?
+  /// Whether the hovered folder's or divider's row was closed at the last sample (`reconcileHover`).
+  private var hoveredFolderItemClosed = false
   private var coverRecheckScheduled = false
 
   /// Pointer moves over the list (in its visible part, whatever window is key) sample the hover. The area is the
@@ -1704,8 +1730,17 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let folderItem = target == nil
       ? window.flatMap { folderItemHover(at: $0.mouseLocationOutsideOfEventStream, in: $0, uncovered: reusedItem) } : nil
     if let folderItem, folderItem == reusedItem { scheduleCoverRecheck() } else { uncoveredFolderItem = folderItem }
-    if app.sidebar.hoveredFolderItemID != folderItem {
-      app.sidebar.hoveredFolderItemID = folderItem
+    // The row closed or opened under a still pointer (a click on it) counts too: the peek starts or ends then, not only
+    // when the pointer comes onto the row (otherwise a folder closed by a click would never peek).
+    let closed = folderItem.map { FolderPeek.isClosed($0, in: app) } ?? false
+    if app.sidebar.hoveredFolderItemID != folderItem || closed != hoveredFolderItemClosed {
+      if app.sidebar.hoveredFolderItemID != folderItem {
+        app.sidebar.hoveredFolderItemID = folderItem
+      } else if let folderItem, app.sidebar.peekSuppressedID == folderItem {
+        // Closed or opened under the pointer is a fresh ask: the peek its opening closed doesn't hold it back.
+        app.sidebar.peekSuppressedID = nil
+      }
+      hoveredFolderItemClosed = closed
       FolderPeek.hoverChanged(app)
     }
   }
@@ -2319,11 +2354,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 }
 
 enum EmptyAreaCopy {
-  /// Empty Quick's line.
-  static let quick = "Pages that don't have a home yet. Press Q, or drop one here."
-
-  static func text(for section: TabListSection, quick: Bool = false) -> String {
-    if quick && section == .main { return Self.quick }
+  /// `quick`: empty Quick's line (`ShortcutSentences.quickEmpty`), with Go to Quick's keys when it has some
+  /// (`quickKeys`, `AppState.glyphs(.goToQuick)`).
+  static func text(for section: TabListSection, quick: Bool = false, quickKeys: String? = nil) -> String {
+    if quick && section == .main { return ShortcutSentences.quickEmpty(keys: quickKeys) }
     switch section {
     case .main: return "Drop a page here to show it in the main area"
     case .side: return "Drop a page here to open it as a side page"

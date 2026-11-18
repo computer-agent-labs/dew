@@ -128,6 +128,20 @@ public final class Preferences {
   public var appsOpenedWithoutAsking: [String] {
     didSet { defaults.set(appsOpenedWithoutAsking, forKey: Keys.appsOpenedWithoutAsking) }
   }
+  /// "Your buttons": the top bar's and the title bar's (`ButtonLayout`; "Edit buttons…"). Nothing stored is the
+  /// default buttons, and so is a layout set back to them ("Reset to default" stores nothing).
+  public var buttonLayout: ButtonLayout {
+    didSet {
+      guard buttonLayout != oldValue else { return }
+      if buttonLayout.isStandard { defaults.removeObject(forKey: Keys.buttonLayout) } else { defaults.set(buttonLayout.storage, forKey: Keys.buttonLayout) }
+    }
+  }
+
+  /// Live sync has run in a build that knows `buttonLayout` (`LiveSyncRecords.takeButtonsAnOlderBuildKept`). Not synced.
+  public var liveSyncKnowsButtons: Bool {
+    get { defaults.bool(forKey: Keys.liveSyncKnowsButtons) }
+    set { defaults.set(newValue, forKey: Keys.liveSyncKnowsButtons) }
+  }
 
   public init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
@@ -159,9 +173,10 @@ public final class Preferences {
     preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
     languagesWithTranslationDisabled = defaults.stringArray(forKey: Keys.languagesWithTranslationDisabled) ?? []
     appsOpenedWithoutAsking = defaults.stringArray(forKey: Keys.appsOpenedWithoutAsking) ?? []
-    // Retired keys earlier builds wrote: the "Liquid Glass" setting (the glass is on wherever macOS has it) and the
-    // test builds' Liquid Glass slider.
-    for key in ["liquidGlass", "liquidGlassTint"] where defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
+    buttonLayout = ButtonLayout(storage: defaults.dictionary(forKey: Keys.buttonLayout)) ?? .standard
+    // Retired keys earlier builds wrote: the "Liquid Glass" setting (the glass is on wherever macOS has it), the
+    // test builds' Liquid Glass slider and the Glass Window Background switch.
+    for key in ["liquidGlass", "liquidGlassTint", "glassBackground"] where defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
   }
 
   /// The user's Downloads folder (the default download location).
@@ -297,5 +312,7 @@ public final class Preferences {
     public static let preferredLanguage = "preferredLanguage"
     public static let languagesWithTranslationDisabled = "languagesWithTranslationDisabled"
     public static let appsOpenedWithoutAsking = "appsOpenedWithoutAsking"
+    public static let buttonLayout = "buttonLayout"
+    public static let liveSyncKnowsButtons = "liveSyncKnowsButtons"
   }
 }

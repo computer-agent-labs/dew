@@ -5,6 +5,8 @@ extension AppState {
   /// Keycaps of the shortcut a hint shows for a command (`ShortcutStore.displayShortcut`: the active mapping, the
   /// user's remaps, none when it has none). Reading it in a view's body updates the view when the mapping changes.
   func keycaps(_ id: CommandID) -> [String] { commandSystem?.env.shortcuts.keycaps(for: id) ?? [] }
+  /// The command's keys as sentences name them ("⌘Y"); nil when it has none, and the sentence leaves keys out.
+  func glyphs(_ id: CommandID) -> String? { commandSystem?.env.shortcuts.glyphs(for: id) }
 
   /// Keycaps of a fixed key that isn't a command's shortcut (⌘Esc leaving focus mode), spelled like the others.
   func keycaps(_ shortcut: Shortcut) -> [String] { commandSystem?.env.shortcuts.keycaps(for: shortcut) ?? shortcut.strings }

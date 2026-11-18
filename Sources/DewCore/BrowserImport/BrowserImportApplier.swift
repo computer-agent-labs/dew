@@ -317,7 +317,7 @@ public struct BrowserImportApplier {
       for case let .folder(title, children, id) in nodes { plan.shelf(named: title, icon: nil, children: children, sourceID: id) }
       if !looseFirst, !loose.isEmpty { plan.shelf(named: looseName, icon: icon, children: loose) }
     }
-    topLevel(bookmarks.bar, looseName: "Bar", icon: "⭐️", looseFirst: true)
+    topLevel(bookmarks.bar, looseName: ShelfItem.barShelfTitle, icon: "⭐️", looseFirst: true)
     topLevel(bookmarks.other, looseName: "Other", icon: "🗂️", looseFirst: false)
     plan.unsorted(bookmarks.readingList.flatMap { $0.flattened() }.map(\.bookmark))
     library.addShelfItems(plan.items)

@@ -690,6 +690,60 @@ extension UISuites {
       }
     }
 
+    // A folder closed by a click under the still pointer peeks, as one the pointer comes onto does, in the Locked
+    // section too: the peek isn't asked only when the pointer comes onto a row. The reported steps: a locked page
+    // with four subpages, "Turn into Folder", a name typed, Return.
+    s.test("folders: a locked folder closed by a click, the pointer still on its row, peeks into it; opened again, the peek goes; closed again, it peeks again",
+           requires: shell.union([.foreground])) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Locked peek", tree: [("a", ["a1", "a2", "a3", "a4"]), ("r", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let locked = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
+      try await ctx.clickRow(d, w, t["a"])
+      if !locked.locked { app.actions.toggleLock(locked, notify: false) }
+      try await ctx.waitUntil("a locked, up in the Locked section", timeout: 3) { locked.locked && LockedSection.isShown(in: workspace) }
+      // As the page's menu does (`FolderPageMenuItems`): the folder, its name being edited.
+      guard case .folder(let folder)? = app.actions.group([locked]) else { try ctx.fail("a folder") }
+      app.sidebar.renamingFolderItemID = folder.id
+      try await ctx.waitUntil("its name field has the keys", timeout: 3) { w.firstResponder is NSTextView }
+      await E2EInput.type("Pinned reading", in: w)
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("named", timeout: 3) { folder.name == "Pinned reading" && app.sidebar.renamingFolderItemID == nil }
+      ctx.expect(folder.isLocked && !folder.isCollapsed && FolderLayout.pages(in: folder).count == 5,
+                 "an open locked folder of a and its four subpages")
+      let rowID = "folderRow.\(folder.id.uuidString)"
+      try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame(rowID, in: w) != nil }
+      @MainActor func peekWindow() -> NSWindow? {
+        NSApp.windows.first { $0 !== w && $0.isVisible && $0 is FolderPeekWindow }
+      }
+      let rRow = try ctx.unwrap(await ctx.rowFrame(d, t["r"]), "row r")
+      await E2EInput.hover(to: NSPoint(x: rRow.midX, y: rRow.midY), in: w)
+      await ctx.sleep(0.1)
+      let row = try ctx.unwrap(E2EViewFrames.frame(rowID, in: w), "the folder's row")
+      let spot = NSPoint(x: row.minX + row.width * 0.4, y: row.midY)
+      await E2EInput.hover(to: spot, in: w)
+      try await ctx.waitUntil("the row hovered", timeout: 2) { app.sidebar.hoveredFolderItemID == folder.id }
+      await ctx.sleep(0.7)
+      ctx.expect(app.sidebar.peekItemID == nil, "no peek while it's open")
+
+      // A click closes it, the pointer staying on the row: the peek.
+      await E2EInput.click(at: spot, in: w)
+      try await ctx.waitUntil("the click closed it", timeout: 2) { folder.isCollapsed }
+      try await ctx.waitUntil("the peek", timeout: 2) { app.sidebar.peekItemID == folder.id && peekWindow() != nil }
+      await ctx.sleep(0.3)
+      ctx.capture(try ctx.unwrap(peekWindow(), "the peek's window"), "folder-peek-locked")
+
+      // A click opens it again, the pointer still there: the peek goes. Another closes it: the peek is back.
+      await E2EInput.click(at: spot, in: w)
+      try await ctx.waitUntil("open, the peek gone", timeout: 2) { !folder.isCollapsed && app.sidebar.peekItemID == nil && peekWindow() == nil }
+      await ctx.sleep(0.3)
+      await E2EInput.click(at: spot, in: w)
+      try await ctx.waitUntil("closed again", timeout: 2) { folder.isCollapsed }
+      try await ctx.waitUntil("the peek again", timeout: 2) { app.sidebar.peekItemID == folder.id && peekWindow() != nil }
+    }
+
     // Folder actions: Copy All Links, Paste Link into Folder; Lazy Search opens a folder.
     s.test("folders: its menu copies all its links and pastes a link into it; Lazy Search finds it by name and opens it",
            requires: shell.union([.foreground])) { ctx in

@@ -207,6 +207,8 @@ public protocol CommandContext: AnyObject {
   func addApplet(_ choice: AppletChoice)
   /// History, best first, for the picker's "Your most visited".
   var appletPickerHistory: [HistoryEntry] { get }
+  /// "Customize Buttons…": the top bar and the title bar turn editable in place ("Your buttons").
+  func customizeButtons()
   /// App-level undo stack (reopen closed tabs, undo moves…).
   func undo()
   /// Goes up with every undoable action registered and every undo (`UndoStack.changeCount`). A batch passes `stackUndo`
@@ -275,9 +277,13 @@ public protocol CommandContext: AnyObject {
   /// off other places, a "Moved to <placeName>" toast with Undo (which also takes `folderID` away when the pick made it,
   /// `madeShelf`, and it's left empty).
   func moveOnShelves(_ pages: [ShelfPickerRequest.Page], to folderID: String, placeName: String, madeShelf: Bool)
+  /// Shelves' rename of a page row (`BrowserLibrary.renameShelfPage`), the page's own title looked up for an empty name.
+  func renameShelfPage(_ id: String, to title: String)
   /// Shelves' Open: the shelf's pages as a folder in the current workspace (`BrowserActions.openShelf`). False when
   /// there's nothing to open.
   @discardableResult func openShelf(_ shelfID: String) -> Bool
+  /// Export bookmarks (`ShelfExport`): a save panel, then the file written off the main actor and a toast with its count.
+  func exportShelves()
   /// "Hide something on this page": hiding mode over the tab's page.
   func startHidePick(_ tabID: UUID)
   /// An AI command (`CommandTweakStep.ask`): its prompt sent to Dew Agent with the page (`tabID`'s), placeholders filled.
@@ -426,7 +432,12 @@ public extension CommandContext {
   func moveOnShelves(_ pages: [ShelfPickerRequest.Page], to folderID: String, placeName: String, madeShelf: Bool) {
     shelfLibrary?.movePages(pages.map { ($0.url, $0.title) }, to: folderID, madeShelf: madeShelf)
   }
+  func renameShelfPage(_ id: String, to title: String) {
+    guard let library = shelfLibrary, let url = library.shelfItems[id]?.url else { return }
+    library.renameShelfPage(url: url, to: title, ownTitle: nil)
+  }
   @discardableResult func openShelf(_ shelfID: String) -> Bool { false }
+  func exportShelves() {}
   func startHidePick(_ tabID: UUID) {}
   func runAICommand(_ prompt: String, tabID: UUID?) {}
   func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool) -> Bool { false }
@@ -493,6 +504,7 @@ public extension CommandContext {
   func unpinApplet(_ tabID: UUID) {}
   func addApplet(_ choice: AppletChoice) {}
   var appletPickerHistory: [HistoryEntry] { [] }
+  func customizeButtons() {}
 }
 
 public extension CommandContext {

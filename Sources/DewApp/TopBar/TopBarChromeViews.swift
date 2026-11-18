@@ -7,6 +7,7 @@ import DewCore
 final class TopBarChromeNSView: TopBarTrackingNSView {
   var alwaysShowTopBar = true
   var setAlwaysShowTopBar: (@MainActor (Bool) -> Void)?
+  var customizeButtons: (@MainActor () -> Void)?
 
   /// An accessibility element of its own (a group, with `TopBarWindowChrome.identifier`), so the strip a person drags
   /// can be found from outside the app. Only what it reports changes: not its hit testing or how it moves the window.
@@ -33,12 +34,21 @@ final class TopBarChromeNSView: TopBarTrackingNSView {
   // Pointer action: top-bar-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     guard setAlwaysShowTopBar != nil else { return nil }
-    return TopBarMenus.alwaysShowTopBarMenu(isOn: alwaysShowTopBar, target: self, action: #selector(toggleAlwaysShowTopBar))
+    let menu = TopBarMenus.alwaysShowTopBarMenu(isOn: alwaysShowTopBar, target: self, action: #selector(toggleAlwaysShowTopBar))
+    if customizeButtons != nil {
+      menu.addItem(.separator())
+      let item = NSMenuItem(title: "Customize Buttons…", action: #selector(customize), keyEquivalent: "")
+      item.target = self
+      menu.addItem(item)
+    }
+    return menu
   }
 
   @objc private func toggleAlwaysShowTopBar() {
     setAlwaysShowTopBar?(!alwaysShowTopBar)
   }
+
+  @objc private func customize() { customizeButtons?() }
 }
 
 @MainActor

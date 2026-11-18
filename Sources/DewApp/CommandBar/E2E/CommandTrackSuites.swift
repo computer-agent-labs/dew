@@ -369,6 +369,85 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      /// Dew Keychain as the default password manager for a save-prompt test (the state restore puts the profile's back).
+      @MainActor func builtInPasswords(_ ctx: E2EContext) async throws -> (CommandSystem, PasswordsSystem) {
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory password store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          ctx.log("the profile's default password manager is an extension: Dew Keychain for this test")
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+        let modals = system.env.modals
+        ctx.onCleanup { if case .savePassword? = modals.modal { modals.dismiss() } }
+        return (system, passwords)
+      }
+      /// Signs in on the page's login form, and waits for "Save password?".
+      @MainActor func signIn(_ ctx: E2EContext, _ d: any E2EShellDriving, _ system: CommandSystem, _ passwords: PasswordsSystem,
+                             _ tab: UUID, as username: String) async throws {
+        try await ctx.waitUntil("the page has its browser", timeout: 10) { d.e2eBrowser(tabID: tab.uuidString) != nil }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tab.uuidString), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true && !!document.getElementById('p')", timeout: 15)
+        try await ctx.waitUntil("the content script reports the login form", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
+        _ = try await ctx.js(browser, """
+          (function () { var u = document.getElementById('u'), p = document.getElementById('p');
+            u.value = '\(username)'; p.value = 'e2e-gone-pass'; document.getElementById('login').requestSubmit(); return true; })()
+          """)
+        try await ctx.waitUntil("\"Save password?\" asks", timeout: 10) {
+          if case .savePassword(_, username, _, _)? = system.env.modals.modal { return true } else { return false }
+        }
+      }
+      @MainActor func expectPromptGone(_ ctx: E2EContext, _ system: CommandSystem, _ passwords: PasswordsSystem, _ tab: UUID, _ how: String) async throws {
+        try await ctx.waitUntil("the prompt went when its page was \(how)", timeout: 3) { system.env.modals.modal == nil }
+        ctx.expect(passwords.pendingSave(tabID: tab) == nil, "nothing left pending for the page \(how)")
+      }
+
+      s.test("passwords: \"Save password?\" goes with its page when it's marked done or its workspace is deleted", timeout: 90,
+             requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let (system, passwords) = try await builtInPasswords(ctx)
+
+        try await ctx.step("marked done") {
+          let ws = await d.e2eCreateWorkspace(title: "Save prompt done")
+          ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+          await d.e2eSelectWorkspace(id: ws)
+          // The page shown next, under where the prompt was.
+          _ = await d.e2eCreateTab(url: try ctx.fixture("/passwords/login.html", ["page": "next"]), workspaceID: ws, parentID: nil, select: true)
+          let tabID = await d.e2eCreateTab(url: try ctx.fixture("/passwords/login.html"), workspaceID: ws, parentID: nil, select: true)
+          let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+          try await signIn(ctx, d, system, passwords, tab, as: "e2e-gone-done")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "save-prompt-asks")
+          await d.e2eCloseTab(id: tabID)
+          try await expectPromptGone(ctx, system, passwords, tab, "marked done")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "save-prompt-gone-after-done")
+        }
+
+        try await ctx.step("its workspace deleted") {
+          let ws = await d.e2eCreateWorkspace(title: "Save prompt deleted")
+          await d.e2eSelectWorkspace(id: ws)
+          let tabID = await d.e2eCreateTab(url: try ctx.fixture("/passwords/login.html"), workspaceID: ws, parentID: nil, select: true)
+          let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+          try await signIn(ctx, d, system, passwords, tab, as: "e2e-gone-workspace")
+          await d.e2eDeleteWorkspace(id: ws)
+          try await expectPromptGone(ctx, system, passwords, tab, "deleted with its workspace")
+        }
+      }
+
+      // `.foreground`: the prompt asks only in the key mini-window, and a mini-window doesn't become key in background mode.
+      s.test("passwords: \"Save password?\" in a mini-window goes when its page closes", timeout: 60,
+             requires: web.union([.foreground])) { ctx in
+        let (d, _, _) = try await ctx.commandTrackShell()
+        let (system, passwords) = try await builtInPasswords(ctx)
+        let (app, tab, _) = try await ctx.externalMiniWindow(d, "/passwords/login.html")
+        try await signIn(ctx, d, system, passwords, tab.id, as: "e2e-gone-mini")
+        ctx.expectEqual(system.env.modals.showingInMiniWindowTabID, tab.id, "it asked in the mini-window")
+        app.actions.removeTab(tab, canUndo: false)
+        try await expectPromptGone(ctx, system, passwords, tab.id, "closed in its mini-window")
+      }
+
       s.test("extensions: side panel options asked about a private page first, a click there opens it (the default panel open elsewhere too), then set after it's gone", timeout: 120,
              requires: web) { ctx in
         // Patch 0014's options observer is made by the first page asked about. Asked about a private page first, it once

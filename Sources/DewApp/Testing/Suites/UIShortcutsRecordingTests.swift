@@ -293,6 +293,46 @@ extension UISuites {
       }
       ctx.expect(env.keyboard.recording == nil, "nothing records at the end")
     }
+
+    // Delete workspace on ⇧⌘W, searched "delete" with Show conflicts on, once showed one red row and nothing
+    // saying what it clashed with. The row names the other command whatever the list shows.
+    s.test("shortcuts: a clashing row in Settings › Shortcuts names the command with the same keys", requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      let store = env.shortcuts
+      let saved = env.settings.settings
+      let appearance = NSApp.appearance
+      ctx.onCleanup {
+        env.modals.dismiss()
+        env.settings.settings = saved
+        store.rebuild()
+        NSApp.appearance = appearance
+      }
+      NSApp.appearance = NSAppearance(named: .aqua)
+      let closeWindow = Shortcut("w", [.command, .shift])
+      store.setShortcuts([closeWindow], for: .deleteWorkspace)
+      ctx.expect(store.commands(sharing: closeWindow, with: .deleteWorkspace) == [.closeWindow], "⇧⌘W is Close window's too")
+
+      env.modals.present(.accountPreferences(.shortcuts))
+      try await ctx.waitUntil("the Shortcuts list", timeout: 5) { UIAnchors.frame("preferences.shortcuts.list", in: w) != nil }
+      let list = try ctx.unwrap(UIAnchors.frame("preferences.shortcuts.list", in: w), "the list")
+      let rowAnchor = "preferences.shortcuts.row.\(CommandID.deleteWorkspace.rawValue)"
+      @MainActor func rowInSight() -> NSRect? {
+        UIAnchors.frame(rowAnchor, in: w).flatMap { list.insetBy(dx: -1, dy: 1).contains($0) ? $0 : nil }
+      }
+      for _ in 0..<40 where rowInSight() == nil {
+        await E2EInput.smoothScroll(dy: -(list.height / 3), at: NSPoint(x: list.midX, y: list.midY), in: w, duration: 0.15)
+        await ctx.sleep(0.1)
+      }
+      try await ctx.waitUntil("Delete workspace's row in sight", timeout: 2) { rowInSight() != nil }
+      let row = try ctx.unwrap(rowInSight(), "Delete workspace's row")
+      await ctx.sleep(0.5)
+      if let image = E2ECapture.screenImage(in: w.convertToScreen(row.insetBy(dx: -8, dy: -40))), let png = E2ECapture.pngData(image) {
+        ctx.attach(png, name: "shortcuts-clash-row.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+      }
+      _ = ctx.capture(w, "shortcuts-clash")
+      ctx.expect(UIAnchors.frame("preferences.shortcuts.clash.\(CommandID.deleteWorkspace.rawValue)", in: w) != nil, "the row names Close window")
+    }
   }
 }
 

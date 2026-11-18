@@ -137,10 +137,7 @@ struct WorkspaceRowIcon: View {
                       font: .system(size: 15 * k).weight(.medium), size: WorkspaceRowSlots.iconSize, ignoreSizeForIcons: true,
                       imageCornerRadius: 4 * k, maxGlyphWidth: 20 * k)
         .frame(width: 20 * k, height: 20 * k)
-        // A workspace that's always there (Quick), while it's empty: grayed out (2026-11-16), a little less while
-        // it's the one shown or under the pointer.
-        .saturation(workspace.isGrayedOut ? 0 : 1)
-        .opacity(workspace.isGrayedOut ? (isSelected || isHovered ? 0.7 : 0.45) : 1)
+        .grayedOutWorkspaceIcon(workspace.isGrayedOut, emphasized: isSelected || isHovered)
         .scaleEffect(shownElsewhere ? 0.92 : 1)
     }
     .overlay(alignment: .topTrailing) {

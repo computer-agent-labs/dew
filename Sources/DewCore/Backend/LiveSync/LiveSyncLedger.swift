@@ -30,6 +30,8 @@ public struct LiveMetaRecord: Codable, Sendable, Equatable, FetchableRecord, Per
   public static let afterReset = "afterReset"
   /// `LiveSyncState.commandsJoined` ("1").
   public static let commandsJoined = "commandsJoined"
+  /// `LiveSyncState.shelvesJoined` ("1").
+  public static let shelvesJoined = "shelvesJoined"
   /// The workspaces another Mac turned incognito, kept here unsynced (`LiveSyncState.detached`), comma-separated.
   public static let detached = "detached"
 }
@@ -87,6 +89,7 @@ public final class LiveSyncLedger {
       state.resetHere = (meta[LiveMetaRecord.resetHere] ?? nil) == "1"
       state.afterReset = (meta[LiveMetaRecord.afterReset] ?? nil).flatMap { Double($0) }
       state.commandsJoined = (meta[LiveMetaRecord.commandsJoined] ?? nil) == "1"
+      state.shelvesJoined = (meta[LiveMetaRecord.shelvesJoined] ?? nil) == "1"
       state.detached = Set(((meta[LiveMetaRecord.detached] ?? nil) ?? "").split(separator: ",").map(String.init))
       let decoder = JSONDecoder()
       for row in try LiveRecordRow.fetchAll(db) {
@@ -106,14 +109,14 @@ public final class LiveSyncLedger {
   @discardableResult
   public func mutate<T>(_ body: (inout LiveSyncState) -> (keys: Set<String>, result: T)) -> T {
     let epoch = state.epoch, cursor = state.cursor, joining = (state.joining, state.joinedFresh), detached = state.detached
-    let reset = (state.resetHere, state.afterReset), commandsJoined = state.commandsJoined
+    let reset = (state.resetHere, state.afterReset), joined = (state.commandsJoined, state.shelvesJoined)
     let unapplied = state.unapplied, shown = Set(state.shown.keys)
     let (keys, result) = body(&state)
     dirty.formUnion(keys)
     dirty.formUnion(unapplied.symmetricDifference(state.unapplied))
     dirty.formUnion(shown.symmetricDifference(state.shown.keys))
     if state.epoch != epoch || state.cursor != cursor || (state.joining, state.joinedFresh) != joining || state.detached != detached
-      || state.resetHere != reset.0 || state.afterReset != reset.1 || state.commandsJoined != commandsJoined {
+      || state.resetHere != reset.0 || state.afterReset != reset.1 || (state.commandsJoined, state.shelvesJoined) != joined {
       metaDirty = true
     }
     return result
@@ -158,7 +161,8 @@ public final class LiveSyncLedger {
                      LiveMetaRecord(key: LiveMetaRecord.detached, value: state.detached.isEmpty ? nil : state.detached.sorted().joined(separator: ",")),
                      LiveMetaRecord(key: LiveMetaRecord.resetHere, value: state.resetHere ? "1" : nil),
                      LiveMetaRecord(key: LiveMetaRecord.afterReset, value: state.afterReset.map { String(Int($0)) }),
-                     LiveMetaRecord(key: LiveMetaRecord.commandsJoined, value: state.commandsJoined ? "1" : nil)]
+                     LiveMetaRecord(key: LiveMetaRecord.commandsJoined, value: state.commandsJoined ? "1" : nil),
+                     LiveMetaRecord(key: LiveMetaRecord.shelvesJoined, value: state.shelvesJoined ? "1" : nil)]
     }
     dirty.removeAll()
     replaceAll = false

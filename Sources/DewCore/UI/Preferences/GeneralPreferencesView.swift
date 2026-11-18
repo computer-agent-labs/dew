@@ -93,6 +93,10 @@ struct GeneralPreferencesView: View {
           .uiAnchor("settings.always-show-top-bar")
         SettingsToggle("Website name in the top bar", subtitle: "Hover it to see the full address.", isOn: pref(.showUrlInTitleBar))
           .uiAnchor("settings.url-in-title-bar")
+        // "Your buttons": edited in the bars themselves (Settings closes).
+        SettingsRow("Buttons", subtitle: "Add your own, hide some, or move them.") {
+          SettingsButton("Customize Buttons…", id: "editButtons") { env.context.customizeButtons() }
+        }
       }
     }
     .onAppear { status = ctx.defaultBrowserStatus }

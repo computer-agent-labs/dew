@@ -23,10 +23,52 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
       if locked, lockedURL == nil, let url, !isNewPage, let oldValue, Self.isNewPageAddress(oldValue.absoluteString) {
         lockedURL = url
       }
+      dropVisitNameIfLeft()
     }
   }
   public var title: String? { didSet { if oldValue != title { touch() } } }
-  public var overriddenTitle: String? { didSet { if oldValue != overriddenTitle { touch() } } }
+  /// Any other name (the person's, a synced, set-up or imported one) is no visit's: `overriddenTitleFromVisit` goes.
+  public var overriddenTitle: String? {
+    didSet {
+      guard oldValue != overriddenTitle else { return }
+      overriddenTitleFromVisit = false
+      touch()
+    }
+  }
+  /// The page `overriddenTitle` was given for (`ShelfItem.addressKey`): set by a rename in the sidebar and by a visit that
+  /// put a name kept on Shelves back. A rename stays on the tab as it browses on, but it's that page's name only.
+  public var overriddenTitleAddress: String? { didSet { if oldValue != overriddenTitleAddress { touch() } } }
+  /// `overriddenTitle` is the name a page kept on Shelves gave the tab on a visit (`ShelfItem.keepsTitle`): it shows only
+  /// while the tab is on that page (`overriddenTitleAddress`) and goes when the tab leaves it; a visit back gives it again.
+  public var overriddenTitleFromVisit = false { didSet { if oldValue != overriddenTitleFromVisit { touch() } } }
+
+  /// A visit to a page kept on Shelves with a name puts the name on the tab, for that page only.
+  public func takeVisitName(_ name: String, for url: URL) {
+    overriddenTitle = name
+    overriddenTitleAddress = ShelfItem.addressKey(url)
+    overriddenTitleFromVisit = true
+  }
+
+  /// A visit's name goes once the tab is on another page (a link, back/forward, a restore on another address). Moving
+  /// within the page (`#section`) keeps it.
+  public func dropVisitNameIfLeft() {
+    guard overriddenTitleFromVisit else { return }
+    if let url, let address = overriddenTitleAddress, Self.samePage(address, ShelfItem.addressKey(url)) { return }
+    overriddenTitle = nil
+    overriddenTitleAddress = nil
+  }
+
+  /// Two `ShelfItem.addressKey`s for the same page, fragments aside.
+  private static func samePage(_ a: String, _ b: String) -> Bool {
+    func page(_ key: String) -> Substring { key.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? "" }
+    return page(a) == page(b) || page(a) + "/" == page(b) || page(a) == page(b) + "/"
+  }
+  /// The name given to the page showing now (`overriddenTitleAddress`), which Save page keeps on Shelves; nil for a name
+  /// left over from a page before it.
+  public var pageName: String? {
+    guard let overriddenTitle, !overriddenTitle.isEmpty, let url, overriddenTitleAddress == ShelfItem.addressKey(url) else { return nil }
+    return overriddenTitle
+  }
   public var faviconURL: URL? { didSet { if oldValue != faviconURL { touch() } } }
   public var displayInSideView: Bool = false { didSet { if oldValue != displayInSideView { touch() } } }
   public var locked: Bool = false { didSet { if oldValue != locked { touch() } } }

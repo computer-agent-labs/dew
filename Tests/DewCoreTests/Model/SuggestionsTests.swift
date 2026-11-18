@@ -190,6 +190,56 @@ final class SuggestionsTests: XCTestCase {
     XCTAssertEqual(Suggestions(file: file).memory, s.memory)
   }
 
+  /// The site a page's address names: no "www.", no port, an international name in punycode however it was written.
+  func testASitesHostHasNoPortAndPunycode() {
+    let host = { SuggestionSignal.host(of: URL(string: $0)) }
+    XCTAssertEqual(host("https://www.Example.com:8080/x"), "example.com")
+    XCTAssertEqual(host("https://other.com/?u=example.com"), "other.com")
+    XCTAssertEqual(host("https://xn--bcher-kva.example/a"), "xn--bcher-kva.example")
+    XCTAssertEqual(host("https://bücher.example/a"), "xn--bcher-kva.example")
+    XCTAssertEqual(host("https://WWW.BÜCHER.example:8080/a"), "xn--bcher-kva.example")
+    XCTAssertEqual(host("https://b%C3%BCcher.example/a"), "xn--bcher-kva.example")
+    XCTAssertNil(host("about:blank"))
+  }
+
+  /// Which sites have no page left in history: one query for all of them, each address's own host deciding. Another
+  /// site's address naming the host in its query doesn't keep it, a port is the same site, an international name matches
+  /// in punycode or Unicode, and a page whose visits are gone (a tagged page Clear history keeps) doesn't count.
+  func testSitesWithoutHistoryMatchExactHosts() async throws {
+    let db = try AppDatabase.inMemory()
+    let history = HistoryStore(database: db)
+    for page in ["https://other.com/?u=example.com", "https://notexample.com/", "https://ports.example:8080/a",
+                 "https://bücher.example/a", "https://xn--caf-dma.example/b", "https://tagged.example/t"] {
+      _ = try await history.recordVisit(.init(url: URL(string: page)!, title: "t"))
+    }
+    try await db.writer.write { db in
+      try db.execute(sql: """
+        DELETE FROM historyVisit WHERE itemId IN (SELECT id FROM historyItem WHERE url LIKE '%tagged.example%')
+        """)
+    }
+    let sites: Set<String> = ["example.com", "other.com", "notexample.com", "ports.example", "xn--bcher-kva.example",
+                              "xn--caf-dma.example", "tagged.example", "never.example"]
+    let gone = try await history.sitesWithoutHistory(sites)
+    XCTAssertEqual(gone, ["example.com", "tagged.example", "never.example"])
+    // The same, the way a removal names them: from the pages' own addresses, written either way.
+    let named = Set(["https://www.example.com/", "https://ports.example/", "https://BÜCHER.example/x", "https://café.example/"]
+      .compactMap { SuggestionSignal.host(of: URL(string: $0)) })
+    let goneByName = try await history.sitesWithoutHistory(named)
+    XCTAssertEqual(goneByName, ["example.com"])
+    let none = try await history.sitesWithoutHistory([])
+    XCTAssertEqual(none, [])
+  }
+
+  /// More sites than one statement takes: the query goes a few hundred at a time and still finds each.
+  func testSitesWithoutHistoryAcrossManySites() async throws {
+    let history = HistoryStore(database: try AppDatabase.inMemory())
+    let kept = (0..<5).map { "kept\($0 * 300).example" }
+    for site in kept { _ = try await history.recordVisit(.init(url: URL(string: "https://\(site)/")!, title: "t")) }
+    let sites = Set((0..<1_500).map { "kept\($0).example" })
+    let gone = try await history.sitesWithoutHistory(sites)
+    XCTAssertEqual(gone, sites.subtracting(kept))
+  }
+
   func testTheCommandBarsQuietRow() throws {
     let context = PreviewCommandContext.sample()
     let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())

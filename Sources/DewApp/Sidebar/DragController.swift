@@ -269,7 +269,10 @@ final class DragController {
       case .tab(_, let section) where groupDrag && section != .main:
         session.leaveTargets()
       case .tab(let tab, _):
-        if session.hoveredTarget != nil { session.hoveredTarget = nil }
+        // The page's own row, shown in its target's slot (the Locked section's end, which took "Drop here to lock"'s
+        // place, or under a New Page button): still that target, lit.
+        let inTargetsSlot = tab === session.draggingTab && session.draggedPosition != nil
+        if session.hoveredTarget != nil, !inTargetsSlot { session.hoveredTarget = nil }
         haptic = session.updateVertical(over: tab, fractionY: hit.fractionY)
         // The label's left edge: past a subpage's indicator, and a folder's indent.
         let indent = (tab.isSubTab && tab !== session.draggingTab ? Metrics.subTabIndent : 0)
@@ -904,7 +907,7 @@ class DragPreviewPanelBase: NSPanel {
   /// `scaler` its shrink. Out of a gulp both fill the panel.
   private let mover = NSView()
   private let scaler = NSView()
-  /// The preview's size while it's swallowed by a closed folder, in the SwiftUI arm (`stepGulp`; 1 = whole): the
+  /// The preview's size while it's swallowed by a closed folder, in the stepped arm (`stepGulp`; 1 = whole): the
   /// subclass draws it (`stepScaleChanged`).
   private(set) var stepScale: CGFloat = 1 {
     didSet { if stepScale != oldValue { stepScaleChanged() } }

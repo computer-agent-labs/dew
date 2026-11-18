@@ -448,6 +448,26 @@ extension Commands {
     return list
   }
 
+  /// What Preferences › Shortcuts calls a command without a row when its keys clash: the page you're on's
+  /// (`DefaultShortcuts.activePageTwins`) go by their main-page twin's title (`rowTitles`), the rest by a short name.
+  static func shortcutOnlyName(_ id: CommandID, rowTitles: [CommandID: String]) -> String? {
+    if let twin = DefaultShortcuts.activePageTwins.first(where: { $0.value == id })?.key { return rowTitles[twin] }
+    for index in 0..<9 where id == .goToWorkspace(index) { return "Go to workspace \(index + 1)" }
+    for index in 0..<BrowserLibrary.maxApplets where id == .goToApplet(index) { return "Go to applet \(index + 1)" }
+    switch id {
+    case .moveWorkspaceUp: return "Move workspace up"
+    case .moveWorkspaceDown: return "Move workspace down"
+    case .zoomTextIn: return "Zoom text in"
+    case .zoomTextOut: return "Zoom text out"
+    case .windowFullscreen: return "Full screen"
+    case .goToFirstPage: return "Go to first page"
+    case .goToLastPage: return "Go to last page"
+    case .showEmojiPicker: return "Emoji & Symbols"
+    case .pasteAndMatchStyle: return "Paste and match style"
+    default: return nil
+    }
+  }
+
   /// Commands without a command-bar row.
   static var shortcutOnly: [CommandDefinition] {
     var list: [CommandDefinition] = []

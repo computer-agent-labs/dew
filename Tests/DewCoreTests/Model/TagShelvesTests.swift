@@ -342,6 +342,112 @@ final class TagShelvesTests: XCTestCase {
     XCTAssertNil(plain.overriddenTitle, "a page saved with its own title isn't renamed")
   }
 
+  /// The pencil on a Shelves row: the name it gives comes back on a visit, as a migrated custom title
+  /// does; a row saved with the page's title leaves the page's own title alone.
+  func testAPageRenamedOnShelvesGetsItsNameBackOnAVisit() async throws {
+    let library = Fixture.library()
+    let ws = Fixture.workspace("Home", in: library)
+    library.currentWorkspace = ws
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "tagshelves-\(UUID())")!),
+                                 effects: RecordingEffects())
+    let shelf = library.addShelf(title: "Work", at: t0)
+    let renamedURL = URL(string: "https://renamed.example")!, plainURL = URL(string: "https://plain.example")!
+    library.placePage(url: renamedURL, title: "Saved title", in: shelf.id, at: t0)
+    library.placePage(url: plainURL, title: "Saved title", in: shelf.id, at: t0)
+    library.renameShelfPage(url: renamedURL, to: "My name for it", ownTitle: "Saved title")
+    let renamed = Fixture.tab("https://renamed.example", in: ws)
+    let plain = Fixture.tab("https://plain.example", in: ws)
+    let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions,
+                             preferences: actions.preferences, history: HistoryStore(database: try AppDatabase.inMemory()))
+    _ = try XCTUnwrap(runtime.ensureBrowser(for: renamed))
+    _ = try XCTUnwrap(runtime.ensureBrowser(for: plain))
+    try await Task.sleep(for: .milliseconds(200))
+    XCTAssertEqual(renamed.overriddenTitle, "My name for it")
+    XCTAssertNil(plain.overriddenTitle, "a plain saved row follows the page's own title")
+    XCTAssertEqual(renamed.pageName, "My name for it", "the visit's name is that page's (Save page keeps it)")
+  }
+
+  /// A visit's kept name is that page's only: the tab shows it there, its next page's own title once it
+  /// follows a link, and the name again back on the page (back/forward, a one-page app's route, a new visit). A `#section`
+  /// keeps it. It's offered once per arrival: a name the person cleared there stays cleared on a reload. (The fake engine
+  /// with no load time answers in the call, so nothing waits.)
+  func testAVisitsNameLeavesWithThePageAndComesBack() throws {
+    let library = Fixture.library()
+    let ws = Fixture.workspace("Home", in: library)
+    library.currentWorkspace = ws
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "tagshelves-\(UUID())")!),
+                                 effects: RecordingEffects())
+    let shelf = library.addShelf(title: "Work", at: t0)
+    library.addShelfItems([ShelfItem(parentID: shelf.id, sortKey: 1, kind: .page, title: "My GitHub",
+                                     url: URL(string: "https://github.example")!, addedAt: t0, keepsTitle: true)])
+    let tab = Fixture.tab("https://github.example", in: ws)
+    let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions,
+                             preferences: actions.preferences, history: HistoryStore(database: try AppDatabase.inMemory()))
+    let browser = try XCTUnwrap(runtime.ensureBrowser(for: tab) as? MockBrowserHandle)
+    XCTAssertEqual(tab.titleForTabRow, "My GitHub", "a tab's first load on the page")
+
+    runtime.navigate(tab, to: URL(string: "https://github.example/#readme")!)
+    XCTAssertEqual(tab.titleForTabRow, "My GitHub", "moving within the page keeps it")
+
+    runtime.navigate(tab, to: URL(string: "https://other.example/article")!)
+    XCTAssertNil(tab.overriddenTitle)
+    XCTAssertEqual(tab.titleForTabRow, "Other – article", "the page's own title")
+
+    runtime.goBack(tab)
+    XCTAssertEqual(tab.url?.absoluteString, "https://github.example/#readme")
+    XCTAssertEqual(tab.titleForTabRow, "My GitHub", "back on the page, its name again")
+    runtime.goForward(tab)
+    XCTAssertEqual(tab.titleForTabRow, "Other – article")
+    runtime.navigate(tab, to: URL(string: "https://github.example")!)
+    XCTAssertEqual(tab.titleForTabRow, "My GitHub", "and on a new visit")
+
+    // A one-page app's route (pushState): the address alone changes, no load.
+    browser.simulateAddressChange(to: URL(string: "https://github.example/settings")!)
+    XCTAssertNil(tab.overriddenTitle, "another page of the app")
+    browser.simulateAddressChange(to: URL(string: "https://github.example")!)
+    XCTAssertEqual(tab.titleForTabRow, "My GitHub", "routed back to the page")
+
+    // Off the page to one that never loads, and back: the name again, though the history never moved.
+    runtime.navigate(tab, to: URL(string: "https://pending.test/slow")!)
+    XCTAssertNil(tab.overriddenTitle)
+    runtime.goBack(tab)
+    XCTAssertEqual(tab.titleForTabRow, "My GitHub")
+
+    // Cleared in the sidebar, it stays cleared on a reload; a name the person gave stays too.
+    actions.renameTab(tab, as: "")
+    browser.reload(ignoringCache: false)
+    XCTAssertNil(tab.overriddenTitle)
+    actions.renameTab(tab, as: "Work")
+    browser.reload(ignoringCache: false)
+    XCTAssertEqual(tab.titleForTabRow, "Work")
+
+    // Renamed in the sidebar, even to the visit's name, it's the person's: it stays.
+    actions.renameTab(tab, as: "My GitHub")
+    runtime.navigate(tab, to: URL(string: "https://other.example/article")!)
+    XCTAssertEqual(tab.titleForTabRow, "My GitHub")
+  }
+
+  /// A name the person gave the tab stays as it browses (as before), its kept page's visit name aside.
+  func testANameThePersonGaveStaysAsTheTabBrowses() throws {
+    let library = Fixture.library()
+    let ws = Fixture.workspace("Home", in: library)
+    library.currentWorkspace = ws
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "tagshelves-\(UUID())")!),
+                                 effects: RecordingEffects())
+    let tab = Fixture.tab("https://a.example/one", in: ws)
+    let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions,
+                             preferences: actions.preferences, history: HistoryStore(database: try AppDatabase.inMemory()))
+    _ = try XCTUnwrap(runtime.ensureBrowser(for: tab))
+    actions.renameTab(tab, as: "Research")
+    runtime.navigate(tab, to: URL(string: "https://b.example/two")!)
+    XCTAssertEqual(tab.titleForTabRow, "Research")
+    XCTAssertFalse(tab.overriddenTitleFromVisit)
+    // A synced name (or a set-up or imported one) is no visit's either.
+    tab.overriddenTitle = "From the other Mac"
+    tab.url = URL(string: "https://c.example")
+    XCTAssertEqual(tab.titleForTabRow, "From the other Mac")
+  }
+
   func testReadsTheTagsAndTaggedPagesFromHistory() throws {
     let db = try AppDatabase.inMemory()
     let workID = UUID().uuidString, readID = UUID().uuidString

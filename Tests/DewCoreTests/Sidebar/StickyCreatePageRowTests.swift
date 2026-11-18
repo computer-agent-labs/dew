@@ -84,6 +84,35 @@ final class StickyCreatePageRowTests: XCTestCase {
     XCTAssertFalse(kinds(rows()).contains("lockDrop"), "only while dragging")
   }
 
+  /// A page shown in the Locked section, on the area or among the locked pages, takes the area's place: the area
+  /// leaves its room past a
+  /// page's row, so the hairline doesn't move. With no locked page there's no slot, and the area is where it lands.
+  func testAPageShownInTheLockedSectionTakesTheLockDropAreasPlace() {
+    let l = tab("l", locked: true); let a = tab("a"); tab("b")
+    let drag = TabDragSession(draggingTab: a)
+    drag.enterLockedSection(in: ws)
+    var shown = rows(drag: drag)
+    XCTAssertEqual(kinds(shown), ["header.main", "tab", "tab", "lockRoom", "actions", "create.main", "tab", "header.side", "empty.side"])
+    XCTAssertEqual(shown[2].tab, a, "the page at the Locked section's end, in the area's place")
+    XCTAssertEqual(drag.hoveredTarget, .lockedSection)
+
+    // Among the locked pages, the same.
+    XCTAssertTrue(drag.updateVertical(over: l, fractionY: 0.2))
+    shown = rows(drag: drag)
+    XCTAssertEqual(kinds(shown).prefix(5), ["header.main", "tab", "tab", "lockRoom", "actions"])
+    XCTAssertEqual(shown[1].tab, a)
+
+    // Under the hairline again: the area is back.
+    drag.enterCreatePage(section: .main, in: ws)
+    XCTAssertEqual(kinds(rows(drag: drag)).prefix(5), ["header.main", "tab", "lockDrop", "actions", "create.main"])
+
+    l.locked = false
+    let alone = TabDragSession(draggingTab: a)
+    alone.enterLockedSection(in: ws)
+    XCTAssertNil(alone.draggedPosition, "no locked page to place a slot by")
+    XCTAssertTrue(kinds(rows(drag: alone)).contains("lockDrop"), "the area stays the target")
+  }
+
   /// A workspace without pages has only the button: an empty workspace doesn't need the line.
   func testAnEmptyWorkspaceHasOnlyTheButton() {
     XCTAssertEqual(kinds(rows()), ["create.main"])

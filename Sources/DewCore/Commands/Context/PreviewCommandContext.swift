@@ -181,7 +181,10 @@ public final class PreviewCommandContext: CommandContext {
   }
 
   public func renameTab(_ tabID: UUID, title: String) {
-    if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].overriddenTitle = title.isEmpty ? nil : title }
+    if let i = tabs.firstIndex(where: { $0.id == tabID }) {
+      tabs[i].overriddenTitle = title.isEmpty ? nil : title
+      tabs[i].pageName = tabs[i].overriddenTitle
+    }
     record("renameTab(\(tabID),\(title))")
   }
   public func setTabLocked(_ tabIDs: [UUID], locked: Bool) {
@@ -258,6 +261,7 @@ public final class PreviewCommandContext: CommandContext {
   /// Tweaks (tests): the library user commands come from.
   public var tweakLibrary: BrowserLibrary?
   public var shelfLibrary: BrowserLibrary?
+  public func exportShelves() { record("exportShelves") }
   public func runAICommand(_ prompt: String, tabID: UUID?) { record("runAICommand(\(prompt))") }
   /// Whether the app takes a question from Lazy Search (tests: false is a refusal, signed out or the like).
   public var acceptsDewAgentQuestions = true

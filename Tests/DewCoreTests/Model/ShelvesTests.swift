@@ -515,6 +515,104 @@ final class ShelvesTests: XCTestCase {
     XCTAssertEqual(restored.shelvedPages(for: url("https://a.com")).map(\.keepsTitle), [true])
   }
 
+  /// A Shelves row's pencil names every copy of the page and marks them `keepsTitle`; an empty name, or the page's own title,
+  /// gives the copies the page's own title back and unmarks them.
+  func testRenamingAPageOnShelvesNamesEveryCopyAndAnEmptyNameGivesItsOwnTitleBack() {
+    let library = BrowserLibrary()
+    let url = URL(string: "https://example.com/a")!
+    library.saveToUnsorted(url: url, title: "Own title", at: t0)
+    let shelf = library.addShelf(title: "Work", at: t0)
+    library.alsoPlacePage(url: url, title: "Own title", in: shelf.id, at: t0)
+    func copies() -> [ShelfItem] { library.shelvedPages(for: url) }
+    XCTAssertEqual(copies().count, 2)
+
+    library.renameShelfPage(url: url, to: "  My name  ", ownTitle: "Own title")
+    XCTAssertEqual(copies().map(\.title), ["My name", "My name"], "every copy takes the name, trimmed")
+    XCTAssertEqual(copies().map(\.keepsTitle), [true, true])
+
+    library.renameShelfPage(url: url, to: "", ownTitle: "Own title")
+    XCTAssertEqual(copies().map(\.title), ["Own title", "Own title"], "empty gives the page's own title back")
+    XCTAssertEqual(copies().map(\.keepsTitle), [false, false])
+
+    library.renameShelfPage(url: url, to: "My name", ownTitle: "Own title")
+    library.renameShelfPage(url: url, to: "Own title", ownTitle: "Own title")
+    XCTAssertEqual(copies().map(\.keepsTitle), [false, false], "the page's own title is no name of the person's")
+
+    library.renameShelfPage(url: url, to: "My name", ownTitle: nil)
+    library.renameShelfPage(url: url, to: " ", ownTitle: nil)
+    XCTAssertEqual(copies().map(\.title), ["My name", "My name"], "with the page's own title unknown, the name stays as the title")
+    XCTAssertEqual(copies().map(\.keepsTitle), [false, false], "but visits no longer give it back")
+  }
+
+  /// `b` on a page renamed in the sidebar keeps that name on Shelves, given back on visits; a page with its own title isn't marked.
+  func testSavePageKeepsANameGivenInTheSidebar() throws {
+    let context = PreviewCommandContext.sample()
+    let library = BrowserLibrary()
+    context.shelfLibrary = library
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    let id = try XCTUnwrap(context.primaryTabID)
+    let page = try XCTUnwrap(context.tab(id)?.url)
+
+    env.run(.savePage, keyboardShortcut: true)
+    XCTAssertEqual(library.unsortedPages.first?.keepsTitle, false, "saved with the page's own title")
+
+    context.renameTab(id, title: "My name for it")
+    env.run(.savePage, keyboardShortcut: true)
+    XCTAssertEqual(library.shelvedPages(for: page).map(\.title), ["My name for it"], "b again: the saved copy takes the sidebar's name")
+    XCTAssertEqual(library.shelvedPages(for: page).map(\.keepsTitle), [true])
+    if case .shelfPicker(let request) = env.modals.modal {
+      XCTAssertEqual(request.pages.first?.title, "My name for it")
+    } else {
+      XCTFail("b again opens the picker")
+    }
+  }
+
+  /// Only the renamed page: a name left on the tab from the page before, by a visit to a page
+  /// with a kept name or by a rename there, isn't this page's name; `b` saves it under its own title, unmarked.
+  func testSavePageLeavesANameLeftOnTheTabFromAnotherPage() throws {
+    let context = PreviewCommandContext.sample()
+    let library = BrowserLibrary()
+    context.shelfLibrary = library
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    let id = try XCTUnwrap(context.primaryTabID)
+    let i = try XCTUnwrap(context.tabs.firstIndex { $0.id == id })
+    let tab = context.tabs[i]
+    let page = try XCTUnwrap(tab.url)
+    context.tabs[i].overriddenTitle = "Foo"   // shown on, but given to the page before
+    context.tabs[i].pageName = nil
+
+    env.run(.savePage, keyboardShortcut: true)
+    XCTAssertEqual(library.shelvedPages(for: page).map(\.title), [tab.title], "saved under the page's own title")
+    XCTAssertEqual(library.shelvedPages(for: page).map(\.keepsTitle), [false])
+
+    env.run(.savePage, keyboardShortcut: true)
+    XCTAssertEqual(library.shelvedPages(for: page).map(\.title), [tab.title], "b again renames nothing")
+    XCTAssertEqual(env.modals.modal, .shelfPicker(ShelfPickerRequest(url: page, title: tab.title)))
+  }
+
+  /// A tab's name is the page's it was given on (a sidebar rename, a visit's kept name): browsing on keeps showing it, but
+  /// it's no longer the page's name; back on that page it is again.
+  func testATabsNameBelongsToThePageItWasGivenOn() {
+    let library = BrowserLibrary()
+    let ws = Fixture.workspace("Home", in: library)
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "shelves-\(UUID())")!),
+                                 effects: RecordingEffects())
+    let tab = Fixture.tab("https://a.example/one", title: "One", in: ws)
+    actions.renameTab(tab, as: "  My name ")
+    XCTAssertEqual(tab.pageName, "My name")
+
+    tab.url = URL(string: "https://a.example/two")
+    XCTAssertEqual(tab.overriddenTitle, "My name", "the tab still shows it")
+    XCTAssertNil(tab.pageName, "but it's not the second page's name")
+
+    tab.url = URL(string: "https://A.example/one/")
+    XCTAssertEqual(tab.pageName, "My name", "the same page again, as Shelves matches addresses")
+
+    actions.renameTab(tab, as: "")
+    XCTAssertNil(tab.overriddenTitle)
+    XCTAssertNil(tab.overriddenTitleAddress)
+  }
+
   func testOnlyWebPagesCanBeSaved() {
     XCTAssertTrue(ShelfItem.canSave(url("https://a.com/x")))
     XCTAssertTrue(ShelfItem.canSave(url("http://a.com")))

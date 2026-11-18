@@ -5,6 +5,8 @@ import SwiftUI
 /// goes before it goes.
 struct HindsightPreferencesGroup: View {
   let hindsight: any HindsightControlling
+  /// History's keys as hints show them ("⌘Y"); nil when it has none.
+  var historyKeys: String?
 
   @State private var usage: (pages: Int, bytes: Int)?
   @State private var confirm: Confirmation?
@@ -44,7 +46,7 @@ struct HindsightPreferencesGroup: View {
     SettingsGroup("Hindsight", footer: settings.isOn
                   ? "Dew keeps the text of pages you read for 10 seconds or more. Never private pages, incognito workspaces, "
                     + "pages with a password or card field, or what agents browse. Kept on this Mac."
-                  : "Search a page's words in History (⌘Y) once it's on. Kept on this Mac.") {
+                  : "Search a page's words in \(ShortcutSentences.history(keys: historyKeys)) once it's on. Kept on this Mac.") {
       SettingsToggle("Hindsight", subtitle: "Find pages you've read by what they said. Kept on this Mac.", id: "Hindsight",
                      isOn: Binding(get: { settings.isOn }, set: { on in
                        if on { hindsight.turnOn(); revision += 1; refresh() } else { askToTurnOff() }

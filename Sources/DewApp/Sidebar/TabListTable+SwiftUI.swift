@@ -151,8 +151,9 @@ extension TabListController {
       TabListDividerView(section: section, atTop: atTop)
     case .actions:
       if let workspace { WorkspaceActionsRow(workspace: workspace, atTop: atTop) }
-    case .lockDropArea:
-      LockDropAreaCell()
+    case .lockDropArea(let taken):
+      // Taken: the room left by the page's row, which took its place.
+      if !taken { LockDropAreaCell() }
     case .sideLockLine:
       SideLockLine()
     case .tab(let tab, let section):
@@ -214,7 +215,8 @@ struct EmptyAreaCell: View {
   @Environment(AppState.self) private var app
   var body: some View {
     EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section),
-                          quick: app.sidebar.tabDrag == nil && app.currentWorkspace?.isQuick == true && app.currentWorkspace?.tabs.isEmpty == true)
+                          quick: app.sidebar.tabDrag == nil && app.currentWorkspace?.isQuick == true && app.currentWorkspace?.tabs.isEmpty == true,
+                          quickKeys: app.glyphs(.goToQuick))
   }
 }
 

@@ -83,20 +83,17 @@ public struct DewAPIClient: Sendable {
     return try Self.decode(Response.self, data).user
   }
 
+  /// `DELETE /v1/me` → 204: the account, its sign-ins, sessions, synced records and reports.
+  public func deleteAccount(token: String) async throws {
+    _ = try await send(request("DELETE", "/v1/me", token: token))
+  }
+
   // MARK: Cloud sync
 
   /// `DELETE /v1/sync` (Reset account: every synced record goes).
   public func clearSync(token: String) async throws {
     _ = try await send(request("DELETE", "/v1/sync", token: token))
   }
-
-  // MARK: Dew Agent
-
-
-
-
-
-
 
   // MARK: Plumbing
 

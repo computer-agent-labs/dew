@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import UniformTypeIdentifiers
 
 /// `CommandContext` conformance (the command system's protocol): value snapshots of the live model, actions routed to
 /// `BrowserActions` / `TabRuntime` / shell state. History comes from the in-memory `HistoryIndex` (O(1) reads).
@@ -245,6 +246,11 @@ extension AppState: CommandContext {
   }
   func addApplet(_ choice: AppletChoice) { actions.addApplet(choice) }
   var appletPickerHistory: [HistoryEntry] { historyIndex.entries }
+
+  func customizeButtons() {
+    commandSystem?.env.modals.dismiss()
+    withAppAnimation(.fastSnap) { buttonEditing.isEditing = true }
+  }
 
   func renameTab(_ tabID: UUID, title: String) {
     guard let tab = findTab(tabID) else { return }
@@ -648,6 +654,33 @@ extension AppState: CommandContext {
     return actions.openShelf(source) != nil
   }
 
+  /// Export bookmarks: the save panel ("Dew Bookmarks 2026-11-16.html"), then the file built and written off the main
+  /// actor, and a toast with its count and Show in Finder.
+  func exportShelves() {
+    Task { @MainActor [weak self] in
+      let panel = NSSavePanel()
+      panel.title = "Export bookmarks"
+      panel.message = "A bookmarks file other browsers can import."
+      panel.prompt = "Export"
+      panel.nameFieldStringValue = ShelfExport.defaultFileName()
+      panel.allowedContentTypes = [.html]
+      panel.canCreateDirectories = true
+      guard await panel.beginAsync() == .OK, let url = panel.url, let library = self?.library else { return }
+      let file = await library.exportShelves()
+      let result = await Task.detached(priority: .userInitiated) { () -> Result<Void, Error> in
+        Result { try Data(file.html.utf8).write(to: url, options: .atomic) }
+      }.value
+      switch result {
+      case .success:
+        self?.toasts.post(ShelfExport.doneToast(pages: file.pages, fileName: url.lastPathComponent) {
+          NSWorkspace.shared.activateFileViewerSelecting([url])
+        })
+      case .failure(let error):
+        self?.toasts.post(ShelfExport.failedToast(error))
+      }
+    }
+  }
+
   func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?) {
     let removed = library.removeShelfItems(ids)
     guard !removed.isEmpty else { return }
@@ -663,6 +696,36 @@ extension AppState: CommandContext {
     effects.registerUndo(title: title, stack: false, undo: { [weak self] in self?.library.undoMove(move) }, cleanup: nil)
     effects.present(toast: ActionToast(title: title, subtitle: pages.count == 1 ? pages[0].title : "\(pages.count) pages",
                                        icon: "books.vertical", showsUndo: true))
+  }
+  func renameShelfPage(_ id: String, to title: String) {
+    guard let url = library.shelfItem(id)?.url else { return }
+    // The page's own title: an open page's (not a name given it), else what history last saw it called.
+    let key = ShelfItem.addressKey(url)
+    if let open = library.allTabsIncludingArchived.first(where: { $0.url.map(ShelfItem.addressKey) == key }),
+       let own = open.title, !own.isEmpty {
+      renameShelfPage(url: url, to: title, ownTitle: own)
+      return
+    }
+    let history = history
+    Task { @MainActor [weak self] in
+      let own = try? await history.item(for: url)?.title
+      self?.renameShelfPage(url: url, to: title, ownTitle: own)
+    }
+  }
+
+  /// The rename, and open pages showing the name a visit gave them take the new one, or their own title back (else a
+  /// Save page there would keep the old name again).
+  private func renameShelfPage(url: URL, to title: String, ownTitle: String?) {
+    let before = library.shelvedPages(for: url).first(where: \.keepsTitle)?.title
+    library.renameShelfPage(url: url, to: title, ownTitle: ownTitle)
+    let after = library.shelvedPages(for: url).first(where: \.keepsTitle)?.title
+    guard let before, before != after else { return }
+    let key = ShelfItem.addressKey(url)
+    for tab in library.allTabsIncludingArchived where tab.overriddenTitle == before && tab.overriddenTitleAddress == key {
+      let fromVisit = tab.overriddenTitleFromVisit
+      tab.overriddenTitle = after
+      if after == nil { tab.overriddenTitleAddress = nil } else { tab.overriddenTitleFromVisit = fromVisit }
+    }
   }
   func startHidePick(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
@@ -757,8 +820,9 @@ extension AppState: CommandContext {
         }
       }, cleanup: nil)
       effects.present(toast: ActionToast(title: toastTitle, subtitle: title.flatMap { $0.isEmpty ? nil : $0 }, icon: "clock", showsUndo: true))
-      // A site whose last pages these were: what suggestions saw of it goes too, as with Clear history (c1).
-      await services.suggestions.pagesLeftHistory(urls, history: history)
+      // A site whose last pages these were: what suggestions saw of it goes too, as with Clear history (c1). On its own,
+      // so History's and Lazy Search's reload doesn't wait for it.
+      Task { @MainActor in await services.suggestions.pagesLeftHistory(urls, history: history) }
       await reloadHistoryIndexAfterHistoryAnimates()
     }
   }
@@ -953,6 +1017,7 @@ extension AppState: CommandContext {
                       isPoppedOut: tab.liveState.miniWindowID != nil,
                       historyEntryID: entry,
                       isPrivate: runtime.isPrivate(tab), privateWorkspaceID: tab.privateWorkspaceID)
+    snapshot.pageName = tab.pageName
     snapshot.isCapturingCamera = runtime.browser(for: tab)?.state.isCapturingCamera ?? false
     snapshot.isCapturingMicrophone = runtime.browser(for: tab)?.state.isCapturingMicrophone ?? false
     return snapshot

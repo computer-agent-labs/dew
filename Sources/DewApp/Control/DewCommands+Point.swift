@@ -12,14 +12,23 @@ import DewCore
 /// named, but the frame itself can.
 extension DewCommands {
   func pointOut(_ args: DewArguments) async throws -> Output {
-    let summary = try tab(args[option: "tab"])
     let caller = DewCaller.current
     let keys = caller?.allKeys ?? [.anonymous]
+    if args.has("ui") {
+      if args.has("clear") {
+        let cleared = UIPointPlayer.shared.clear(keys)
+        return Output(cleared == 0 ? "nothing to clear" : "cleared \(cleared)", data: ["cleared": cleared])
+      }
+      return try await pointAtUI(args)
+    }
+    let summary = try tab(args[option: "tab"])
     if args.has("clear") {
       let id = args.positionals.first
-      let cleared = presence.pointingBook.entries(on: summary.id).filter { keys.contains($0.key) && (id == nil || $0.id == id) }.count
+      var cleared = presence.pointingBook.entries(on: summary.id).filter { keys.contains($0.key) && (id == nil || $0.id == id) }.count
       presence.changePointings { $0.clear(id, on: summary.id, keys: keys) }
       if let id, cleared == 0 { throw Failure("nothing called \(id) is pointed out on this page by you") }
+      // A plain --clear takes down the caller's point in Dew's own UI too.
+      if id == nil { cleared += UIPointPlayer.shared.clear(keys) }
       return Output(cleared == 0 ? "nothing to clear" : "cleared \(cleared)", data: ["cleared": cleared])
     }
     guard let target = args.positionals.first else { return listPointings(summary, keys: keys) }
@@ -153,9 +162,19 @@ extension DewCommands {
   /// The caller's own on the page: another agent's are its business (and the page may be one this caller can't use).
   func listPointings(_ summary: TabSummary, keys: Set<AgentCallerKey>) -> Output {
     let entries = presence.pointings(on: summary.id).filter { keys.contains($0.key) && !$0.item.pending }
-    guard !entries.isEmpty else { return Output("you have nothing pointed out on this page", data: [[String: Any]]()) }
     let now = Date()
-    let rows = entries.map { (entry: PointingEntry) -> [String: Any] in
+    // The caller's point in Dew's own UI, if one is up (`dew point --ui`), first.
+    let ui = UIPointPlayer.shared.book.entries.filter { keys.contains($0.key) }
+    let uiRows = ui.map { entry -> [String: Any] in
+      ["id": "ui", "anchor": entry.anchor, "style": entry.note ? "note" : "box", "text": orNull(entry.text),
+       "seconds": max(0, Int(entry.until.timeIntervalSince(now).rounded()))]
+    }
+    let uiLines = ui.map { "ui  \($0.anchor)\($0.text.map { " \"\($0)\"" } ?? ""), \(max(0, Int($0.until.timeIntervalSince(now).rounded()))) s left" }
+    guard !entries.isEmpty else {
+      if !ui.isEmpty { return Output(uiLines.joined(separator: "\n"), data: uiRows) }
+      return Output("you have nothing pointed out on this page", data: [[String: Any]]())
+    }
+    let rows = uiRows + entries.map { (entry: PointingEntry) -> [String: Any] in
       ["id": entry.id, "style": entry.item.style.rawValue, "text": orNull(entry.item.text), "by": entry.item.agent,
        "seconds": orNull(entry.until.map { max(0, Int($0.timeIntervalSince(now).rounded())) }), "withQuestion": entry.question != nil,
        "inPage": entry.item.rect != nil]
@@ -164,7 +183,7 @@ extension DewCommands {
       let left = entry.until.map { "\(max(0, Int($0.timeIntervalSince(now).rounded()))) s left" } ?? "until the question is answered"
       return "\(entry.id)  \(entry.item.style.rawValue)\(entry.item.text.map { " \"\($0)\"" } ?? "")  by \(entry.item.agent), \(left)"
     }
-    return Output(lines.joined(separator: "\n"), data: rows)
+    return Output((uiLines + lines).joined(separator: "\n"), data: rows)
   }
 
   /// A JavaScript description of what `target` names, for the watcher: a ref, a CSS selector or `text=…` (found again if

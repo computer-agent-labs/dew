@@ -135,9 +135,12 @@ final class HindsightService: HindsightControlling {
   /// E2E: the offer as if never shown.
   func resetOfferForTests() { defaults.removeObject(forKey: Self.offeredKey) }
 
+  /// History's keys as the active window's hints show them; nil when it has none.
+  private var historyKeys: String? { services.windows.active?.glyphs(.lazySearchHistory) }
+
   private func turnOnFromOffer() {
     turnOn()
-    postToast?(Toast(title: "Hindsight is on", text: "Search a page's words in History (⌘Y). Settings › AI has the rest.",
+    postToast?(Toast(title: "Hindsight is on", text: "Search a page's words in \(ShortcutSentences.history(keys: historyKeys)). Settings › AI has the rest.",
                      icon: "text.magnifyingglass", iconColorRole: .success))
   }
 

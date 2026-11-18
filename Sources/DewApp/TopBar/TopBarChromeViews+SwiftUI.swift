@@ -16,6 +16,8 @@ struct TopBarWindowChrome: NSViewRepresentable {
   var setAlwaysShowTopBar: (@MainActor (Bool) -> Void)?
   /// Its accessibility identifier: what a test or runner outside the app finds the strip by, to drag the window.
   var identifier = "topbar.dragStrip"
+  /// The right-click menu's "Customize Buttons…" ("Your buttons": the bar's empty space and the sidebar's row too).
+  var customizeButtons: (@MainActor () -> Void)?
 
   func makeNSView(context: Context) -> TopBarChromeNSView { TopBarChromeNSView() }
 
@@ -24,6 +26,7 @@ struct TopBarWindowChrome: NSViewRepresentable {
     view.onHover = onHover
     view.alwaysShowTopBar = alwaysShowTopBar
     view.setAlwaysShowTopBar = setAlwaysShowTopBar
+    view.customizeButtons = customizeButtons
   }
 }
 

@@ -37,11 +37,14 @@ struct SidebarContainer: View {
     let frame = panel ?? column
     VStack(spacing: 0) {
       if let panel {
-        // The stoplights and the toggle exactly where the top bar has them on the band under the panel, the clean-up
-        // and Lazy Search at the panel's end.
+        // The stoplights and the toggle exactly where the top bar has them on the band under the panel, the sidebar's
+        // row ("Your buttons") at the panel's end.
         let inset = panel.minY - geometry.topBar.minY
+        // Customizable only while shown: hidden, it stays mounted off screen, and the strip's row is the one in sight.
         TopBarLeftSegment(width: panel.width, rowTop: TopBarView.rowTop(geometry) - inset,
-                          height: geometry.topBar.maxY - panel.minY, minX: panel.minX, floating: true)
+                          height: geometry.topBar.maxY - panel.minY, minX: panel.minX, floating: true, editable: shown)
+          // The row's buttons glide to a new layout (a drop changes it outside `withAnimation`, `ButtonEditing.dragEnded`).
+          .animationWrapper(.fastSnap, value: app.preferences.buttonLayout)
           // Locking the panel hands the header to the top bar's over the docked column, whose stoplights move to
           // `stoplightsInset`: this one fades out on its way there, so the two never show apart (and the other way).
           .transition(.opacity.combined(with: .offset(x: app.isFullScreen ? 0

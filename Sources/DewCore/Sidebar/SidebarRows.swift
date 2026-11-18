@@ -9,9 +9,12 @@ public struct SidebarRow: Identifiable, Equatable {
     /// they leave alone (`LockedSection`). Not in a workspace without pages or folders. While a page
     /// is dragged it's a drop target with the area above it: the Locked section's end.
     case actions
-    /// "Drop here to lock", right above the hairline while a page that isn't above it is dragged (
-    /// the line can say where to drop, but the drop area stays): the Locked section's end.
-    case lockDropArea
+    /// "Drop here to lock", right above the hairline while a page that isn't above it is dragged (the line could say
+    /// where to drop, but the drop area stays): the Locked section's end.
+    /// `taken`: the drag's slot is in Main's Locked section, which shows where the page lands, so the area gives its
+    /// place to it. The row is then only the room the area has past a page's row, drawn empty: the hairline and every
+    /// row under it stay put, the pointer finding the same targets.
+    case lockDropArea(taken: Bool)
     /// The Side section's line, under its locked pages while it has some. A drop target: the end of those pages.
     case sideLockLine
     /// A page row. `section` is where it is rendered (the dragged row may be projected into another section).
@@ -35,7 +38,8 @@ public struct SidebarRow: Identifiable, Equatable {
     public static func == (a: Kind, b: Kind) -> Bool {
       switch (a, b) {
       case (.header(let x), .header(let y)): return x == y
-      case (.actions, .actions), (.lockDropArea, .lockDropArea), (.sideLockLine, .sideLockLine): return true
+      case (.actions, .actions), (.sideLockLine, .sideLockLine): return true
+      case (.lockDropArea(let x), .lockDropArea(let y)): return x == y
       case (.tab(let t, let s), .tab(let u, let r)): return t === u && s == r
       case (.createPage(let x), .createPage(let y)): return x == y
       case (.emptyDropArea(let x), .emptyDropArea(let y)): return x == y
@@ -51,7 +55,7 @@ public struct SidebarRow: Identifiable, Equatable {
   /// between sections is a new identity. Folder rows by the
   /// folder's id, divider rows by the divider's.
   public struct RowID: Hashable, Sendable, CustomStringConvertible {
-    public enum Kind: UInt8, Sendable { case header, tab, create, empty, folder, divider, folderEmpty, actions, lockDrop, sideLine }
+    public enum Kind: UInt8, Sendable { case header, tab, create, empty, folder, divider, folderEmpty, actions, lockDrop, lockRoom, sideLine }
     public var kind: Kind
     /// The page's, folder's or divider's id.
     public var tabID: UUID?
@@ -67,6 +71,7 @@ public struct SidebarRow: Identifiable, Equatable {
       case .folderEmpty: return "folderEmpty.\(tabID?.uuidString ?? "")"
       case .actions: return "actions"
       case .lockDrop: return "lockDrop"
+      case .lockRoom: return "lockRoom"
       case .sideLine: return "sideLine"
       }
     }
@@ -107,7 +112,7 @@ public struct SidebarRow: Identifiable, Equatable {
     switch kind {
     case .header(let s): id = RowID(kind: .header, tabID: nil, section: s)
     case .actions: id = RowID(kind: .actions, tabID: nil, section: nil)
-    case .lockDropArea: id = RowID(kind: .lockDrop, tabID: nil, section: nil)
+    case .lockDropArea(let taken): id = RowID(kind: taken ? .lockRoom : .lockDrop, tabID: nil, section: nil)
     case .sideLockLine: id = RowID(kind: .sideLine, tabID: nil, section: .side)
     case .tab(let t, let s): id = RowID(kind: .tab, tabID: t.id, section: s)
     case .createPage(let s): id = RowID(kind: .create, tabID: nil, section: s)
@@ -223,7 +228,9 @@ public enum SidebarRowsBuilder {
       // "Drop here to lock" for a page that isn't above the hairline already (the model's: it doesn't come and go
       // with the slot).
       // (Not in Quick: nothing is locked there.)
-      if let drag, !startsAboveHairline(drag), base.workspace?.isQuick != true { rows.append(.init(kind: .lockDropArea)) }
+      if let drag, !startsAboveHairline(drag), base.workspace?.isQuick != true {
+        rows.append(.init(kind: .lockDropArea(taken: slotIsInLockedSection(drag))))
+      }
       rows.append(.init(kind: .actions))
     }
     rows.append(.init(kind: .createPage(.main)))
@@ -299,6 +306,13 @@ public enum SidebarRowsBuilder {
       if !secondary.isEmpty { rows.append(.init(kind: .createPage(.side))) }
     }
     return rows
+  }
+
+  /// The drag's slot is in Main's Locked section: the page shows above the hairline, where it lands (a page right under
+  /// the area's place, or in a locked folder). Not with no slot: the area is then where the page goes.
+  public static func slotIsInLockedSection(_ drag: TabDragSession) -> Bool {
+    guard let slot = drag.draggedPosition, slot.locked else { return false }
+    return FolderLayout.isMain(slot.tab)
   }
 
   /// Whether what's dragged is above Main's hairline already (as it is in the model, the same for the whole drag): a

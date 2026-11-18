@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import ObjectiveC
 
-/// Main window subclass: Esc must not leave full screen (old `.onExitCommand {}` on MainView).
+/// Main window subclass: Esc must not leave full screen.
 final class MainWindow: NSWindow {
   override func cancelOperation(_ sender: Any?) {}
 
@@ -30,15 +30,15 @@ final class MainWindow: NSWindow {
   private var cursorRectsHolds: Set<CursorRectsHold> = []
   private var cursorRectsOffByHold = false
 
-  /// While the shell moves (sidebar, focus mode, split screen, side panel), cursor rects stay as they were and are rebuilt
-  /// once it has settled. Every frame of a motion rebuilds the window's cursor rects (SwiftUI's `pointerStyle`,
+  /// While the shell moves (sidebar, focus mode, split screen, side panel), cursor rects stay as they were and are
+  /// rebuilt once it has settled. Every frame of a motion rebuilt the window's cursor rects (the views' pointer shapes,
   /// `TopBarTrackingNSView`'s pointing hand, the page's own) under a still pointer, and AppKit posted itself a cursor
-  /// update each time, whose routing asks WindowServer which window is under the pointer: a quarter to a third of the main
-  /// thread's time in split screen, side panel and sidebar toggles (shell-perf profile, 2026-11-09). Only the
-  /// pointer's shape waits, and only while the pointer stays still: a real move or click ends the hold at once
+  /// update each time, whose routing asks WindowServer which window is under the pointer: a quarter to a third of the
+  /// main thread's time in split screen, side panel and sidebar toggles (a profile, 2026-11-09).
+  /// Only the pointer's shape waits, and only while the pointer stays still: a real move or click ends the hold at once
   /// (`DewApplication.sendEvent`).
-  /// `tail`: how long after a root layout the motion still counts as moving (`noteShellLayout`); with several motions at
-  /// once, the longest one's.
+  /// `tail`: how long after a root layout the motion still counts as moving (`noteShellLayout`); with several motions
+  /// at once, the longest one's.
   func holdCursorRects(for seconds: TimeInterval, tail: TimeInterval = MainWindow.motionHoldTail) {
     let now = CACurrentMediaTime()
     let until = now + seconds
@@ -179,10 +179,10 @@ final class MainWindow: NSWindow {
   private var holdsDragRegions: Bool { (isShellMoving && !dragRegionHoldReleased) || sheetHoldsDragRegions }
 
   /// The Workspaces sheet is up over the window: its drag regions are rebuilt when it goes, not on each frame its strip
-  /// scrolls. Each rebuild asks the root hosting view whether it takes the keyboard, and SwiftUI answers by walking the
-  /// focus order of every row the sheet has drawn: about a quarter of the main thread while the strip scrolled on 21
-  /// workspaces and 1,714 pages (wso-speed profile, 2026-11-16). A mouse-down still rebuilds them first, so a click or a
-  /// window drag meets the current shape. When it goes they're rebuilt after that turn's commit, not in its frame.
+  /// scrolls. Each rebuild asks the root view whether it takes the keyboard; rebuilt each frame, they took about a
+  /// quarter of the main thread while the strip scrolled on 21 workspaces and 1,714 pages (wso-speed profile,
+  /// 2026-11-16). A mouse-down still rebuilds them first, so a click or a window drag meets the current shape. When it
+  /// goes they're rebuilt after that turn's commit, not in its frame.
   var sheetHoldsDragRegions = false {
     didSet { if oldValue, !sheetHoldsDragRegions, dragRegionsStale { scheduleDragRegionFlush() } }
   }
@@ -272,7 +272,7 @@ final class MainWindow: NSWindow {
   }
 
   /// In a switch's turn, the window's layout and display passes are its parts `window.layout` and `window.display`
-  /// (`SwitchCost`): with SwiftUI's own update, what the turn's observers spend.
+  /// (`SwitchCost`), beside what the turn's observers spend.
   override func layoutIfNeeded() {
     guard SwitchCost.isTurnOpen else { return super.layoutIfNeeded() }
     let timing = SwitchCost.start("window.layout")
@@ -300,8 +300,8 @@ final class MainWindow: NSWindow {
     return super.makeFirstResponder(responder)
   }
 
-  /// Bumped by each key press, click and first-responder change: what can take the keyboard may differ after one, so the
-  /// root view asks SwiftUI again rather than answer from its motion cache (`RootHostingView.acceptsFirstResponder`).
+  /// Bumped by each key press, click and first-responder change: what can take the keyboard may differ after one, so an
+  /// answer kept from before it is asked again.
   private(set) var focusEpoch = 0
   func noteFocusInput() { focusEpoch &+= 1 }
 
@@ -309,9 +309,22 @@ final class MainWindow: NSWindow {
   /// returns the event to deliver, nil = consumed.
   var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
 
-  // Pointer action: none — a right-click makes its window key first, for its menu
+  // Pointer action: none — a right-click makes its window key first, for its menu; its mouse moves skip another window's view
   override func sendEvent(_ event: NSEvent) {
     ExitKeyKeeper.noteInput(event, in: self)
+    // An AppKit popover's focused view (a text field's editor) is this window's first responder too, and with mouse
+    // moves on (`EdgeReveal.install`) this window sends its own moves there, in its coordinates. The popover's content
+    // reads them as its own window's: in the sidebar's "+" menu, then such a popover, hover landed 43 pt above the
+    // pointer (the popover's window 43 pt above this one's bottom; 2026-11-17). DewPopover's panels don't lend
+    // their first responder; this keeps any view that does safe. For such a move, mouse moves are off while it's
+    // handled: this window's tracking areas still get it (its own hover, the "+"'s held hand), the first responder in
+    // the other window doesn't. Dropping the move instead took the hand away (real cursor, 2026-11-17).
+    if event.type == .mouseMoved, acceptsMouseMovedEvents, let responder = firstResponder,
+       let elsewhere = (responder as? NSView)?.window ?? responder as? NSWindow, elsewhere !== self {
+      acceptsMouseMovedEvents = false
+      defer { acceptsMouseMovedEvents = true }
+      return super.sendEvent(event)
+    }
     // More windows: a right-click here (a page's or a row's menu) while another browser window is key (or a mini-window,
     // and this one isn't the active one) makes this one key and active first (a right-click alone doesn't), so what the
     // menu does acts on this window.

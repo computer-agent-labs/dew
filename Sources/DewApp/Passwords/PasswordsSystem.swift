@@ -133,9 +133,18 @@ final class PasswordsSystem {
     autofill?.controller.tabDidNavigate(tabID)
   }
 
+  /// The page's browser went away (marked done, its workspace deleted or archived, freed): its pending saves go,
+  /// and so does a save prompt showing for it, which would otherwise stay over the next page.
   func tabDidClose(_ tabID: UUID) {
+    let promptGoes: Bool
+    switch env.modals.modal {
+    case let .savePassword(host, username, _, _): promptGoes = controller.isPromptOrphaned(byClosing: tabID, host: host, username: username)
+    case .saveCardDetails(let id), .saveAddress(let id): promptGoes = id == tabID
+    default: promptGoes = false
+    }
     controller.tabDidClose(tabID)
     autofill?.tabDidClose(tabID)
+    if promptGoes { env.modals.dismiss() }
   }
 
   // MARK: Title bar

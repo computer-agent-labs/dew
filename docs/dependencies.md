@@ -23,10 +23,13 @@ Two need a hand when they change:
 - **Code or data from elsewhere** that isn't a package (a port like `HSLuv.swift`, code generated from Chromium's
   autofill patterns, a bundled list like the Public Suffix List): add it to `Licenses/manual.json` with its licence
   text and the files it covers.
-- **The sidebar's emoji table** (`Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv`, the workspace icon
-  picker): its emoji, order and groups are Unicode's `emoji-test.txt` for Emoji 15.1, and its names and search
-  keywords the Unicode CLDR's English annotations (`annotations/en.xml` and `annotationsDerived/en.xml`) for CLDR 49,
-  all credited on the page under the Unicode License v3.
+- **The sidebar's emoji table** (`Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv`, the workspace and
+  folder icon pickers): made by `scripts/generate-sidebar-emojis.py`, never edited by hand. Its emoji, order and groups
+  are Unicode's `emoji-test.txt` for Emoji 15.1 (every fully-qualified emoji without a skin tone), and its names and
+  search keywords the Unicode CLDR's English annotations (`annotations/en.xml` and `annotationsDerived/en.xml`) for
+  CLDR 49, all credited on the page under the Unicode License v3. The script names both versions and each file's
+  SHA-256 at its top: to move on, change them and run it (`--check` says whether the committed table is current).
+  Emoji 15.1 is what macOS 15.0 draws; Emoji 16.0 needs macOS 15.4. The keywords have been CLDR's since 2026-11-17.
 
 ## GRDB: Zetetic's SQLCipher fork
 

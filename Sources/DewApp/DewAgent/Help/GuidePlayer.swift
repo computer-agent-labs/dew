@@ -50,6 +50,10 @@ final class GuidePlayer {
   /// The edge of the card its notch is on (towards the box), nil without one.
   var cardNotchEdge: GuideCardPlacement.Edge? { cardFrame == nil ? nil : card.notch?.edge }
   var isPlaying: Bool { guide != nil }
+  /// What the guide draws now, in screen coordinates (its box and its card): agents' point cards keep clear of them.
+  var drawn: [NSRect] {
+    [markWindow?.screenBox, cardPanel.flatMap { $0.isVisible ? $0.frame : nil }].compactMap { $0 }
+  }
   /// The last card says Done.
   var isFinishing: Bool { isPlaying && card.finished }
   /// What the card says now (read by the E2E tests).
@@ -282,12 +286,10 @@ final class GuidePlayer {
     guard let app else { return }
     let id = Guide.anchor(step.point, front: app.mainPaneTab?.id.uuidString)
     if let id {
-      // A hidden top bar or sidebar shows as hovering its edge would show it, until the step moves on. Hidden, they stay
-      // laid out (their controls have frames), so it's whether they show, not whether the control is found.
-      if id.hasPrefix("topbar."), !app.layout.currentShowTopBar { app.layout.guideHoldsTopBar = true }
-      let inSidebar = id.hasPrefix("sidebar.") || id.hasPrefix("tabRow.") || id.hasPrefix("applets") || id.hasPrefix("workspaceRow.")
-        || id.hasPrefix("workspaceTitle.")
-      if inSidebar, !app.layout.sidebarVisible { app.layout.guideHoldsSidebar = true }
+      // A hidden top bar or sidebar shows as hovering its edge would show it, until the step moves on.
+      let hidden = DewUIPointer.hiddenChrome(id, layout: app.layout)
+      if hidden.topBar { app.layout.guideHoldsTopBar = true }
+      if hidden.sidebar { app.layout.guideHoldsSidebar = true }
     }
     let found = id.flatMap(locate)
     // Lazy Search's panel, while it's open, is part of where the card may go.
@@ -329,27 +331,11 @@ final class GuidePlayer {
 
   // MARK: Where things are
 
-  /// The anchor (`{front}` filled in) on screen, in the guide's window or one of its own: a popover or panel (searched
-  /// first: they're over it), never another browser window, a mini-window or a page in full screen, whose controls have
-  /// the same ids.
+  /// The anchor (`{front}` filled in) on screen, in the guide's window or one of its own (`DewUIPointer.locate`).
   private func locate(_ anchor: String) -> (id: String, window: NSWindow, screen: NSRect)? {
-    guard let app, let main = app.window, let id = Guide.anchor(anchor, front: app.mainPaneTab?.id.uuidString) else { return nil }
-    // A window with no parent counts too: SwiftUI's popovers (the workspace's settings) and Dew's panels have none. Other
-    // browser windows, mini-windows and full-screen pages are left out by their class below.
-    func ownedByMain(_ window: NSWindow) -> Bool {
-      var parent = window.parent
-      while let p = parent { if p === main { return true }; parent = p.parent }
-      return window.parent == nil
-    }
-    let own = NSApp.windows.filter { window in
-      window !== main && window.isVisible && !(window is MainWindow) && !(window is MiniWindow) && !(window is HTMLFullscreenWindow)
-        && !(window is GuideMarkWindow) && !(window is GuideCardPanel) && ownedByMain(window)
-    }
-    for window in own + [main] {
-      guard let rect = UIAnchors.visibleFrame(id, in: window) else { continue }
-      return (id, window, window.convertToScreen(rect))
-    }
-    return nil
+    guard let app, let main = app.window, let id = Guide.anchor(anchor, front: app.mainPaneTab?.id.uuidString),
+          let found = DewUIPointer.locate(id, main: main) else { return nil }
+    return (id, found.window, found.screen)
   }
 
   /// What the conditions read, in the guide's window (a setting only when the step's condition is about it).
@@ -385,10 +371,7 @@ final class GuidePlayer {
   private func showMark(over window: NSWindow, box: NSRect) {
     let mark = markWindow ?? GuideMarkWindow()
     markWindow = mark
-    mark.level = NSWindow.Level(rawValue: max(window.level.rawValue, NSWindow.Level.normal.rawValue) + 1)
-    if mark.frame != window.frame { mark.setFrame(window.frame, display: false) }
-    mark.show(box: box, done: card.done)
-    if !mark.isVisible { mark.orderFront(nil) }
+    DewUIPointer.showMark(mark, over: window, box: box, done: card.done)
   }
 
   /// The card beside `target` (screen), clear of it and of Lazy Search's results; centred near the window's top when
@@ -397,19 +380,10 @@ final class GuidePlayer {
     guard let app, let window = app.window else { return }
     let panel = cardPanel ?? GuideCardPanel(model: card, palette: app.palette)
     cardPanel = panel
-    let size = panel.fittingSize
-    let bounds = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
     var avoid: [NSRect] = []
-    // Close to the box, the card's notch a few points off it.
-    if let target { avoid.append(target.insetBy(dx: -GuideMarkWindow.outset, dy: -GuideMarkWindow.outset)) }
     // Lazy Search's panel, its field and the results under it, as tall as they are now.
     if let panel = locate("commandBar.panel")?.screen { avoid.append(panel.insetBy(dx: -8, dy: -8)) }
-    let frame = GuideCardPlacement.place(size: size, near: target, in: window.frame, screen: bounds, avoid: avoid, gap: 1)
-    let glass = frame.insetBy(dx: GuideCardPanel.inset, dy: GuideCardPanel.inset)
-    let notch = target.flatMap {
-      GuideCardPlacement.notch(card: glass, control: $0.insetBy(dx: -GuideMarkWindow.outset, dy: -GuideMarkWindow.outset),
-                               margin: GuideCardShape.halfBase + Metrics.tabRowCornerRadius)
-    }
+    let (frame, notch) = DewUIPointer.card(size: panel.fittingSize, near: target, in: window, avoid: avoid)
     if card.notch?.edge != notch?.edge || card.notch?.offset != notch?.offset { card.notch = notch }
     panel.level = NSWindow.Level(rawValue: (markWindow?.level.rawValue ?? NSWindow.Level.normal.rawValue + 1) + 1)
     if panel.frame != frame { panel.setFrame(frame, display: true) }
@@ -442,12 +416,19 @@ final class GuideMarkWindow: NSPanel {
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
 
-  /// `box` in screen coordinates.
-  func show(box: NSRect, done: Bool) {
+  /// The box in screen coordinates while it shows.
+  var screenBox: NSRect? {
+    guard isVisible, model.box != .zero else { return nil }
+    return NSRect(x: frame.minX + model.box.minX, y: frame.maxY - model.box.maxY, width: model.box.width, height: model.box.height)
+  }
+
+  /// `box` in screen coordinates, in `colour` (Dew Agent's for guides, the agent's for its points).
+  func show(box: NSRect, done: Bool, colour: NSColor = GuideMarkModel.dewAgent) {
     let r = box.insetBy(dx: -GuideMarkWindow.outset, dy: -GuideMarkWindow.outset)
     let newBox = CGRect(x: r.minX - frame.minX, y: frame.maxY - r.maxY, width: r.width, height: r.height)
     if model.box != newBox { model.box = newBox }
     if model.done != done { model.done = done }
+    if model.colour != colour { model.colour = colour }
   }
 }
 
@@ -480,8 +461,12 @@ final class GuideCardPanel: NSPanel {
 
 @MainActor @Observable
 final class GuideMarkModel {
+  /// Dew Agent's colour, the box's for guides: one instance, so a box shown again in it isn't a change.
+  nonisolated static let dewAgent = BrandColor.fig.nsColor
   var box: CGRect = .zero
   var done = false
+  /// The box's colour.
+  var colour: NSColor = GuideMarkModel.dewAgent
 }
 
 @MainActor @Observable

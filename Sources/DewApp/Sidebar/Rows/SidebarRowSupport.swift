@@ -407,6 +407,29 @@ struct SidebarIconView: View {
   }
 }
 
+/// A workspace icon grayed out while the workspace is always there and empty (Quick; 2026-11-16), a little less
+/// while it's the one shown or under the pointer. Grayed, the ⚡️ is a pale gray that vanished on light themes
+/// (2026-11-18), so there it's darkened toward the "+" beside it; dark themes keep the pale gray.
+private struct GrayedOutWorkspaceIcon: ViewModifier {
+  let grayed: Bool
+  let emphasized: Bool
+  @Environment(\.colorScheme) private var colorScheme
+
+  func body(content: Content) -> some View {
+    let light = colorScheme == .light
+    content
+      .saturation(grayed ? 0 : 1)
+      .brightness(grayed && light ? -0.45 : 0)
+      .opacity(grayed ? (emphasized ? (light ? 0.8 : 0.7) : (light ? 0.6 : 0.45)) : 1)
+  }
+}
+
+extension View {
+  func grayedOutWorkspaceIcon(_ grayed: Bool, emphasized: Bool) -> some View {
+    modifier(GrayedOutWorkspaceIcon(grayed: grayed, emphasized: emphasized))
+  }
+}
+
 extension WorkspaceIcon {
   /// `ModalDataIcon.isIconLike`: emoji / SF Symbols (no rounding) vs images (radius 5).
   var isIconLike: Bool {

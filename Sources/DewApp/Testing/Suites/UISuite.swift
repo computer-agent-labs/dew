@@ -992,6 +992,8 @@ final class UISuites: E2ESuiteProvider {
       addEmptyWorkspaceTests(s)
       // An empty workspace's New Page button turns into its New Page (UIEmptyWorkspaceNewPageTests.swift)
       addEmptyWorkspaceNewPageTests(s)
+      // Shelves: a click on empty space keeps a shelf's name (UIShelfNameTests.swift)
+      addShelfNameTests(s)
       // MARK: Quick, the one inbox Q goes to (UIQuickWorkspaceTests.swift)
       addQuickWorkspaceTests(s)
 
@@ -1096,6 +1098,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Unified top bar: the URL row's band takes the page's top colour (UIUnifiedTopBarTests.swift)
       addUnifiedTopBarTests(s)
+
+      // MARK: Your buttons: the top bar's and the title bar's buttons, Edit buttons… (UIYourButtonsTests.swift)
+      addYourButtonsTests(s)
 
       // MARK: The find bar has the band's look from the start (UIFindBarTests.swift)
       addFindBarTests(s)
@@ -1224,6 +1229,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The sidebar's corner "+" and its create menu, with the workspace row (UISidebarCreateMenuTests.swift)
       addSidebarCreateMenuTests(s)
+      addPopoverHoverTests(s)
 
       // MARK: Dew's popovers over dense text, light and dark (UIPopoverGlassTests.swift)
       addPopoverGlassTests(s)

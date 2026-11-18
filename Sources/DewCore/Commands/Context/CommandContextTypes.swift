@@ -23,6 +23,8 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
   public var title: String
   /// User-set custom title (rename).
   public var overriddenTitle: String?
+  /// `overriddenTitle` when it was given to the page showing now (`BrowserTab.pageName`): what Save page keeps.
+  public var pageName: String?
   public var url: URL?
   public var faviconURL: URL?
   /// Lives in the split-screen (side) list.

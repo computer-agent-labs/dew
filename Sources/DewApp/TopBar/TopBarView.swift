@@ -57,7 +57,7 @@ struct TopBarView: View {
         // floating panel, which has its own, it keeps only its width (so the URL row stays put): its controls would show
         // through the panel's glass, and be found twice.
         let covered = geometry.sidebarPanelShown
-        TopBarLeftSegment(width: geometry.topBarLeftSegmentWidth, rowTop: rowTop)
+        TopBarLeftSegment(width: geometry.topBarLeftSegmentWidth, rowTop: rowTop, editable: !covered)
           .toolbarBand(sidebarVisible ? nil : mainTint)
           .opacity(covered ? 0 : 1)
           .allowsHitTesting(!covered)
@@ -71,8 +71,14 @@ struct TopBarView: View {
       }
       if geometry.showsTopBarMainSegment {
         let sideWidth = sideRowWidth
-        // Split screen: the main page's row; otherwise the focused page's (the main one).
-        TopBarMainSegment(tab: sideWidth == nil ? app.focusedTab : app.mainPaneTab)
+        // The page's row, then the right-hand buttons: they get what the row leaves at its least, and fold when it's
+        // short (`TopBarRowLayout`).
+        TopBarRowLayout {
+        // Split screen: the main page's row; otherwise the focused page's (the main one). With the right-hand buttons
+        // after it, it keeps its least room ("Your buttons": the title at its least, the pill's own buttons folded),
+        // worked out by the row itself from what its pill shows (`TopBarMainSegment.minimumExtra`).
+        TopBarMainSegment(tab: sideWidth == nil ? app.focusedTab : app.mainPaneTab,
+                          minimumExtra: sideWidth == nil ? (sidebarVisible ? Self.cardInset : 0) + Self.buttonsSpacing : nil)
           .toolbarBand(mainTint)
           // Starting at the main card's edge (a sidebar to its left), the row keeps off it like it keeps off the right one.
           .padding(.leading, sidebarVisible ? Self.cardInset : 0)
@@ -86,7 +92,6 @@ struct TopBarView: View {
           .clipped()
           .opacity(peek ? 0 : 1)
           .allowsHitTesting(!peek)
-          .transition(TopBarWipe.transition(fullScreen: app.isFullScreen, edgeToEdge: geometry.input.edgeToEdge))
         // The right-hand buttons. In split screen they end the side card's row, after the side page's back / forward and
         // title pill, or an extension's side panel's icon and name (nothing before them over another side view: downloads…).
         HStack(spacing: Self.buttonsSpacing) {
@@ -100,8 +105,9 @@ struct TopBarView: View {
                 Color.clear
               }
             }
-            // A narrow panel cuts the pill off rather than pushing the buttons off their place.
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            // A narrow panel cuts the pill off rather than pushing the buttons off their place; the side page's pill keeps
+            // its least room, and the buttons after it fold first.
+            .frame(minWidth: app.splitScreenShowsSideTab ? Self.sidePillReserve : 0, maxWidth: .infinity, alignment: .leading)
             .clipped()
             .transition(.opacity)
           }
@@ -118,6 +124,9 @@ struct TopBarView: View {
         .background(chrome("topbar.dragStrip.right"))
         .opacity(peek ? 0 : 1)
         .allowsHitTesting(!peek)
+        }
+        // On the row as a whole, the view this `if` adds and removes: on its children the layout came and went with the
+        // default fade instead, the page running over fading icons (a675a6320).
         .transition(TopBarWipe.transition(fullScreen: app.isFullScreen, edgeToEdge: geometry.input.edgeToEdge))
       }
     }
@@ -131,6 +140,9 @@ struct TopBarView: View {
     .nativeZoomButtonHost()
     // The page's row follows the left segment's buttons when full screen takes the stoplights away or brings them back.
     .animationWrapper(.fastSnap, value: app.isFullScreen)
+    // "Your buttons": the bars' buttons glide to a new layout, whatever changed it (a drop changes it outside
+    // `withAnimation`, `ButtonEditing.dragEnded`).
+    .animationWrapper(.fastSnap, value: app.preferences.buttonLayout)
     .onAppear { panelWasShown = geometry.sidebarPanelShown }
     .onChange(of: geometry.sidebarPanelShown) { _, shown in panelWasShown = shown }
   }
@@ -150,6 +162,9 @@ struct TopBarView: View {
     return geometry.showsTopBarMainSegment ? .wipe(TopBarWipe.range(fullScreen: app.isFullScreen, edgeToEdge: geometry.input.edgeToEdge)) : .moveLeading
   }
 
+  /// The side page's pill's least room in split screen, before the buttons after it fold.
+  static let sidePillReserve: CGFloat = 120
+
   /// The row's top in the strip: centred on the band below the top margin (13 pt; 9 edge to edge).
   static func rowTop(_ geometry: ShellGeometry) -> CGFloat {
     geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2
@@ -167,16 +182,18 @@ struct TopBarView: View {
                        setAlwaysShowTopBar: { on in
                          app.preferences.enableAutoHideTopBar = !on
                          app.layout.autoHideTopBar = !on
-                       }, identifier: identifier)
+                       }, identifier: identifier, customizeButtons: { [app] in app.customizeButtons() })
   }
 }
 
-/// Left segment: stoplights (hidden in full screen), `sidebar.left`, then Lazy Search at the segment's end over a
-/// sidebar. Only the magnifier (2026-11-07): the Command Line (⌘K) is Lazy Search's "Search all Dew Commands" row, and
-/// Clear sits on the workspace's own row (`WorkspaceActionsRow`). Dragged narrower than the narrowest sidebar (letting
-/// go there hides it), Lazy Search hides when it no longer fits instead of spilling onto the page's row, as a page's
-/// title does (report, 2026-10-13). The stoplights and the sidebar toggle stay: the segment grows past the sidebar to
-/// keep them, pushing the page's row along.
+/// Left segment: stoplights (hidden in full screen), `sidebar.left`, then the sidebar's row at the segment's end over a
+/// sidebar ("Your buttons", `ButtonLayout.sidebar`): by default Lazy Search alone, as main has it (the
+/// Command Line (⌘K) is Lazy Search's "Search all Dew Commands" row, and Clear sits on the workspace's own row,
+/// `WorkspaceActionsRow`). The person's own buttons and any built-in moved here join it; what doesn't fit folds into
+/// its "…" (`ButtonFold`, picked as the row is laid out). Dragged narrower than the narrowest sidebar (letting go there
+/// hides it), its buttons hide when they no longer fit instead of spilling onto the page's row, as a page's title does
+/// (report, 2026-10-13). The stoplights and the sidebar toggle stay: the segment grows past the sidebar to keep them,
+/// pushing the page's row along.
 struct TopBarLeftSegment: View {
   let width: CGFloat?
   /// Row top in the strip (`TopBarView.rowTop`), in line with the URL row.
@@ -187,6 +204,9 @@ struct TopBarLeftSegment: View {
   var minX: CGFloat = 0
   /// Heads the floating sidebar's panel (`SidebarContainer`), over the main card.
   var floating = false
+  /// Customizable ("Your buttons"): not the strip's segment while the floating panel covers it (the panel's is), nor the
+  /// panel's while it's hidden (still mounted off screen): the two would register the same drop area.
+  var editable = true
   /// The stoplights' distance from the window's left edge over a docked sidebar, on the frame.
   static let stoplightsInset: CGFloat = 15
   /// Their distance on the main card's band (the sidebar hidden) and on the floating panel over it: the space the
@@ -196,7 +216,11 @@ struct TopBarLeftSegment: View {
   static let cardStoplightsInset: CGFloat = 23
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  @State private var showingOverflow = false
   private var sidebarVisible: Bool { width != nil }
+
+  /// Customizing the buttons, in this segment.
+  private var isEditing: Bool { editable && app.buttonEditing.isEditing }
 
   /// Space before the stoplights. In full screen (no stoplights) the sidebar toggle starts at `stoplightsInset`: its
   /// glyph then sits as far in as the split-screen one.
@@ -211,15 +235,7 @@ struct TopBarLeftSegment: View {
         if !app.isFullScreen {
           TrafficLightsView().padding(.trailing, 5)
         }
-        if let width, width < Metrics.sidebarMinWidth {
-          // The first that fits (the last when none does).
-          ViewThatFits(in: .horizontal) {
-            buttons(search: true)
-            buttons(search: false)
-          }
-        } else {
-          buttons(search: true)
-        }
+        buttons
       }
       .padding(.leading, leading)
       .padding(.trailing, Metrics.appMargin)
@@ -237,12 +253,15 @@ struct TopBarLeftSegment: View {
     }, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar, setAlwaysShowTopBar: { on in
       app.preferences.enableAutoHideTopBar = !on
       app.layout.autoHideTopBar = !on
-    }, identifier: "topbar.dragStrip.left"))
+    }, identifier: "topbar.dragStrip.left", customizeButtons: { [app] in app.customizeButtons() }))
   }
 
-  /// The buttons after the stoplights: the sidebar toggle, then Lazy Search at the segment's end, over a sidebar only.
+  /// The buttons after the stoplights: the sidebar toggle, then the row's at the segment's end over a sidebar (on the
+  /// band, after it).
   @ViewBuilder
-  private func buttons(search: Bool) -> some View {
+  private var buttons: some View {
+    let editing = isEditing
+    let items = BarButtons.shown(.sidebar, app: app)
     HStack(spacing: 10) {
       Button {
         withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
@@ -253,18 +272,79 @@ struct TopBarLeftSegment: View {
       .dewToolTip([DewToolTip(sidebarToggleTitle, shortcut: app.keycaps(.toggleLeftPanel))])
       .accessibilityIdentifier("topbar.sidebarToggle")
       .uiAnchor("topbar.sidebarToggle")
-      // Left out when hidden: it would still take the spacing before it.
-      if search {
+      // Left out when empty: it would still take the spacing before it.
+      if !items.isEmpty || editing {
         if sidebarVisible { Spacer(minLength: 0) }
-        Button { app.openCommandBar?(CommandBarRequest(mode: .search)) } label: {
-          Image(systemName: "magnifyingglass")
-        }
-        .buttonStyle(TopBarButtonStyle())
-        .dewToolTip([DewToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))])
-        .accessibilityIdentifier("topbar.lazySearch")
-        .uiAnchor("topbar.lazySearch")
+        row(items, editing: editing)
+          // Offered all the room after the toggle (the spacer takes what's left), so it folds only when short of it.
+          .layoutPriority(1)
+          // On the main card's band (the sidebar hidden) it folds as it would over the sidebar shown: it never takes the
+          // page's row's room.
+          .frame(maxWidth: sidebarVisible ? nil : bandRoom, alignment: .leading)
       }
     }
+    // The whole row takes drops while customizing (left of the first: before it).
+    .background {
+      if editing { ButtonEditingProbe { app.buttonEditing.setBarProbe($0, present: $1, for: .sidebar) } }
+    }
+    .e2eFrame("topbar.sidebarRow")
+  }
+
+  /// The row's buttons as wide as the room lets them be: the first variant that fits (`ButtonFold`), its "…" listing the
+  /// rest. Narrower than the narrowest sidebar, the ones with no room hide instead, with no "…".
+  private func row(_ items: [ButtonLayout.Item], editing: Bool) -> some View {
+    let folds = (width ?? .infinity) >= Metrics.sidebarMinWidth
+    return ViewThatFits(in: .horizontal) {
+      ForEach(ButtonFold.variants(items)) { fold in
+        HStack(spacing: 5) {
+          ForEach(fold.shown, id: \.self) { item in
+            rowButton(item)
+              .editableButton(item, in: .sidebar, app: app, id: "sidebar.\(item.id)", enabled: editable)
+          }
+          if folds, !fold.folded.isEmpty {
+            Button { showingOverflow.toggle() } label: { Image(systemName: "ellipsis") }
+              .buttonStyle(TopBarButtonStyle())
+              .dewToolTip([DewToolTip("More buttons")])
+              .accessibilityLabel("More buttons")
+              .accessibilityIdentifier("topbar.overflow.sidebar")
+              .e2eFrame("topbar.overflow.sidebar")
+              .uiAnchors(ButtonLayout.anchorIDs(fold.folded))
+              .dewPopover(isPresented: $showingOverflow, arrowEdge: .bottom) {
+                ButtonOverflowList(app: app, items: fold.folded, place: .sidebar) { showingOverflow = false }
+                  .inWindowAppearance()
+              }
+          }
+        }
+      }
+    }
+    // While customizing: an empty row is still somewhere to drop (a button wide), and the outline is drawn inside the
+    // buttons' own frame, so nothing moves or grows.
+    .frame(minWidth: editing && items.isEmpty ? 44 : nil, minHeight: editing && items.isEmpty ? Metrics.topBarButtonHeight : nil)
+    .overlay {
+      if editing { ButtonEditing.outline }
+    }
+  }
+
+  /// One of the row's buttons: Lazy Search as it always was here, any other as the top bar draws it.
+  @ViewBuilder private func rowButton(_ item: ButtonLayout.Item) -> some View {
+    if item == .builtIn(.lazySearch) {
+      Button { app.openCommandBar?(CommandBarRequest(mode: .search)) } label: {
+        Image(systemName: "magnifyingglass")
+      }
+      .buttonStyle(TopBarButtonStyle())
+      .dewToolTip([DewToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))])
+      .accessibilityIdentifier("topbar.lazySearch")
+      .uiAnchor("topbar.lazySearch")
+    } else {
+      TopBarItemButton(item: item)
+    }
+  }
+
+  /// The row's room on the band: what it would have over the sidebar at its saved width, after the window's buttons, the
+  /// toggle and their spacing (from the window's metrics, not measured).
+  private var bandRoom: CGFloat {
+    let lights = app.isFullScreen ? 0 : CGFloat(3) * Metrics.stoplightSize + 2 * Metrics.stoplightSpacing + 5 + 10
+    return max(0, app.layout.savedLeftPanelWidth - Self.stoplightsInset - lights - Metrics.topBarButtonMaxWidth - 10 - Metrics.appMargin)
   }
 
   private var sidebarToggleTitle: String {
@@ -288,9 +368,48 @@ private struct AtLeastWidthLayout: Layout {
   }
 }
 
+/// The page's row and the right-hand buttons after it (`TopBarView`): the buttons get what the row leaves at its least
+/// (`MainRowMinimum`), never less than all of them folded into their "…", so they're never pushed off the window; the
+/// row takes the rest, cut off when it's less than its least (as main had it). Decided as the bar is laid out: the
+/// least is the row's own (`TopBarMainSegment`), so what the pill shows never re-runs the bar.
+struct TopBarRowLayout: Layout {
+  /// The bar's height (both rows are laid out that tall), so asking measures nothing; the width proposed, or the two
+  /// side by side when none is.
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    CGSize(width: proposal.width ?? subviews.reduce(0) { $0 + $1.sizeThatFits(.unspecified).width }, height: Metrics.topBarHeight)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    guard subviews.count == 2 else {
+      var x = bounds.minX
+      for view in subviews {
+        let size = view.sizeThatFits(ProposedViewSize(width: nil, height: bounds.height))
+        view.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(size))
+        x += size.width
+      }
+      return
+    }
+    let row = subviews[0], buttons = subviews[1]
+    // Measured once: offered less than all of them folded, the buttons' `ViewThatFits` still takes that much, their least.
+    let room = max(0, bounds.width - row[MainRowMinimum.self])
+    let width = min(bounds.width, buttons.sizeThatFits(ProposedViewSize(width: room, height: bounds.height)).width)
+    buttons.place(at: CGPoint(x: bounds.maxX - width, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+    row.place(at: bounds.origin, proposal: ProposedViewSize(width: max(0, bounds.width - width), height: bounds.height))
+  }
+}
+
+/// The page's row's least width beside the right-hand buttons (`TopBarRowLayout`): 0 without them (split screen).
+struct MainRowMinimum: LayoutValueKey {
+  static let defaultValue: CGFloat = 0
+}
+
 /// Back/forward + title pill (`TopBar.swift`), for the main page. The right cluster follows it in `TopBarView`.
 struct TopBarMainSegment: View {
   let tab: BrowserTab?
+  /// With the right-hand buttons after it: its edges beside the pill, whose least width it adds
+  /// (`TitleBarPill.minimumWidth`), for `TopBarRowLayout`. Nil without them.
+  var minimumExtra: CGFloat?
+  @Environment(AppState.self) private var app
 
   var body: some View {
     Group {
@@ -301,66 +420,124 @@ struct TopBarMainSegment: View {
       }
     }
     .frame(height: Metrics.topBarRowHeight)
+    // Read here, not in `TopBarView`: what the pill shows (back / forward, a video, the passwords key…) re-runs this row
+    // alone (as 1ce468728 kept the title gap to the pill).
+    .layoutValue(key: MainRowMinimum.self, value: minimumExtra.flatMap { extra in
+      tab.map { extra + TitleBarPill.minimumWidth(tab: $0, side: false, app: app) }
+    } ?? 0)
   }
 }
 
-/// Right cluster (`TopBar.swift`): focus mode, Dew Agent, downloads, split screen. At the end of the main row, or of the side
-/// card's row while the right panel is open (`TopBarView`).
+/// Right cluster (`TopBar.swift`): focus mode, Dew Agent, downloads, the side page's button, in the person's order with their
+/// own buttons among them ("Your buttons", `Preferences.buttonLayout`), and any built-in moved here from the title bar.
+/// At the end of the main row, or of the side card's row while the right panel is open (`TopBarView`). A gap sets
+/// downloads and the side page's button off from what's before them, as the fixed cluster had it. When the row is short
+/// of room the last-placed fold into a "…" at the end (`ButtonFold`, chosen as the row is laid out: `TopBarView` gives
+/// the cluster what the page's row leaves). A right-click offers "Customize Buttons…"; while customizing (`ButtonEditing`)
+/// it's laid out as at rest, and a drop zone even when empty.
 struct TopBarRightButtons: View {
   @Environment(\.toolbarInk) private var ink
   @Environment(AppState.self) private var app
+  @State private var showingOverflow = false
 
   var body: some View {
+    let editing = app.buttonEditing.isEditing
+    let items = BarButtons.shown(.topBar, app: app)
+    ViewThatFits(in: .horizontal) {
+      ForEach(ButtonFold.variants(items)) { fold in cluster(fold) }
+    }
+    // Empty while customizing, still somewhere to drop (a button wide); the outline inside the buttons' own frame.
+    .frame(minWidth: editing && items.isEmpty ? 44 : nil, minHeight: editing && items.isEmpty ? Metrics.topBarButtonHeight : nil)
+    .overlay {
+      if editing { ButtonEditing.outline }
+    }
+    .background {
+      if editing { ButtonEditingProbe { app.buttonEditing.setBarProbe($0, present: $1, for: .topBar) } }
+    }
+    .e2eFrame("topbar.buttons")
+    // Pointer action: button-right-click
+    .contextMenu { Button("Customize Buttons…") { app.customizeButtons() } }
+  }
+
+  /// The cluster with `fold`'s buttons out and the rest in its "…".
+  private func cluster(_ fold: ButtonFold) -> some View {
     HStack {
-      HStack(spacing: 0) {
-        Button {
-          // Animated like the command's (`setFocusMode`): with the sidebar already hidden nothing else animates it.
-          let toast = withFocusModeToggle { app.focus.toggleFocusMode() }
-          // The toast on the next turn, out of the slide's first frame (`AppState.showToastSoon`).
-          DispatchQueue.main.async { MainActor.assumeIsolated { app.toasts.post(toast) } }
-        } label: {
-          // Its ink changes with the band it's on as split screen opens and its symbol as focus mode turns on, inside
-          // the shell's slide: drawn by Core Animation (`LayerSymbol`), not redrawn on every frame of it.
-          LayerSymbol(name: app.focus.focusMode ? "target" : "circle.circle", color: ink?.icon ?? Color.secondary,
-                      font: .system(size: Metrics.topBarSymbolSize))
-        }
-        .accessibilityLabel(app.focus.focusMode ? "Leave focus mode" : "Enter focus mode")
-        .buttonStyle(TopBarButtonStyle())
-        .dewToolTip([DewToolTip("\(app.focus.focusMode ? "Leave" : "Enter") focus mode", shortcut: app.focus.focusMode ? app.keycaps(Shortcut(.escape, .command)) : app.keycaps(.focusMode))])
-        .accessibilityIdentifier("topbar.focusMode")
-        // `dew.sparkle.filled` in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses).
-        let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
-        let rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
-        // Hidden with Ask Dew off in Settings › AI (unless the chat is open or a reword runs: it shows that); `A` still
-        // says it's off.
-        if dewAgentActive || rewording || app.backend?.ai.isOn(.chat) != false {
-          Button { app.commandSystem?.env.run(.toggleAssistant) } label: {
-            DewImage.symbol(dewAgentActive || rewording ? .dewAgentFilled : .dewAgent)
-              .pulsing(rewording, intensity: .strong)
-              .foregroundColor(dewAgentActive || rewording ? ink?.accent(.dewAgent) ?? .dewAgent : ink?.icon ?? .secondary)
+      ForEach(Array(BarButtons.groups(fold.shown).enumerated()), id: \.offset) { _, group in
+        HStack(spacing: 0) {
+          ForEach(Array(group.enumerated()), id: \.element) { index, item in
+            home(item)
+              .editableButton(item, in: .topBar, app: app, id: "topBar.\(item.id)")
+            if item == .builtIn(.downloads), index < group.count - 1 { Divider().padding(.vertical, 5).opacity(0.5) }
           }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+      }
+      if !fold.folded.isEmpty {
+        // The ones the row has no room for: a list of them, like Chrome's.
+        Button { showingOverflow.toggle() } label: { Image(systemName: "ellipsis") }
           .buttonStyle(TopBarButtonStyle())
-          .dewToolTip([DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")])
-          .accessibilityIdentifier("topbar.dewAgent")
-          .uiAnchor("topbar.dewAgent")
-        }
+          .dewToolTip([DewToolTip("More buttons")])
+          .accessibilityLabel("More buttons")
+          .accessibilityIdentifier("topbar.overflow.topBar")
+          .e2eFrame("topbar.overflow.topBar")
+          // Folded into the "…", a built-in's guide anchor is on the "…".
+          .uiAnchors(ButtonLayout.anchorIDs(fold.folded))
+          .dewPopover(isPresented: $showingOverflow, arrowEdge: .bottom) {
+            ButtonOverflowList(app: app, items: fold.folded, place: .topBar) { showingOverflow = false }
+              .inWindowAppearance()
+          }
       }
-      .fixedSize(horizontal: false, vertical: true)
-      HStack(spacing: 0) {
-        if app.downloads.hasDownloads {
-          DownloadsGlyph()
-          Divider().padding(.vertical, 5).opacity(0.5)
-        }
-        Button { app.toggleSplitScreen() } label: {
-          Image(systemName: "sidebar.right")
-        }
-        .buttonStyle(TopBarButtonStyle())
-        .disabled(app.currentWorkspace == nil)
-        .dewToolTip([DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") side page", shortcut: app.keycaps(.toggleRightPanel))])
-        .accessibilityIdentifier("topbar.splitScreen")
-        .uiAnchor("topbar.splitScreen")
+    }
+  }
+
+  /// A button as the top bar draws it: its own built-ins as they always were, anything else as `TopBarItemButton`.
+  @ViewBuilder private func home(_ item: ButtonLayout.Item) -> some View {
+    switch item {
+    case .builtIn(.focusMode):
+      Button {
+        // Animated like the command's (`setFocusMode`): with the sidebar already hidden nothing else animates it.
+        let toast = withFocusModeToggle { app.focus.toggleFocusMode() }
+        // The toast on the next turn, out of the slide's first frame (`AppState.showToastSoon`).
+        DispatchQueue.main.async { MainActor.assumeIsolated { app.toasts.post(toast) } }
+      } label: {
+        // Its ink changes with the band it's on as split screen opens and its symbol as focus mode turns on, inside
+        // the shell's slide: drawn by Core Animation (`LayerSymbol`), not redrawn on every frame of it.
+        LayerSymbol(name: app.focus.focusMode ? "target" : "circle.circle", color: ink?.icon ?? Color.secondary,
+                    font: .system(size: Metrics.topBarSymbolSize))
       }
-      .fixedSize(horizontal: false, vertical: true)
+      .accessibilityLabel(app.focus.focusMode ? "Leave focus mode" : "Enter focus mode")
+      .buttonStyle(TopBarButtonStyle())
+      .dewToolTip([DewToolTip("\(app.focus.focusMode ? "Leave" : "Enter") focus mode", shortcut: app.focus.focusMode ? app.keycaps(Shortcut(.escape, .command)) : app.keycaps(.focusMode))])
+      .accessibilityIdentifier("topbar.focusMode")
+      .e2eFrame("topbar.focusMode")
+    case .builtIn(.dewAgent):
+      // `dew.sparkle.filled` in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses).
+      // Hidden with Ask Dew off in Settings › AI (`BarButtons.applies`).
+      let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
+      let rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
+      Button { app.commandSystem?.env.run(.toggleAssistant) } label: {
+        DewImage.symbol(dewAgentActive || rewording ? .dewAgentFilled : .dewAgent)
+          .pulsing(rewording, intensity: .strong)
+          .foregroundColor(dewAgentActive || rewording ? ink?.accent(.dewAgent) ?? .dewAgent : ink?.icon ?? .secondary)
+      }
+      .buttonStyle(TopBarButtonStyle())
+      .dewToolTip([DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")])
+      .accessibilityIdentifier("topbar.dewAgent")
+      .uiAnchor("topbar.dewAgent")
+    case .builtIn(.downloads):
+      DownloadsGlyph()
+        .e2eFrame("topbar.downloads")
+    case .builtIn(.splitScreen):
+      Button { app.toggleSplitScreen() } label: {
+        Image(systemName: "sidebar.right")
+      }
+      .buttonStyle(TopBarButtonStyle())
+      .disabled(app.currentWorkspace == nil)
+      .dewToolTip([DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") side page", shortcut: app.keycaps(.toggleRightPanel))])
+      .accessibilityIdentifier("topbar.splitScreen")
+      .uiAnchor("topbar.splitScreen")
+    default:
+      TopBarItemButton(item: item)
     }
   }
 }
@@ -503,23 +680,199 @@ struct TitleBarPill: View {
   enum HoverZone { case left, center, right }
   private let iconWidth: CGFloat = 24
 
-  private var rightButtons: [TitleButton] {
+  @State private var showingOverflow = false
+
+  /// The right-hand buttons ("Your buttons", `Preferences.buttonLayout`): the title bar's in the person's order, with
+  /// `fold`'s out (the rest in a "…" at the end). Reload only while hovered (never while customizing: its chip is in the
+  /// editor's Shown when needed), and the ones that only show when they apply (Picture in Picture, passwords, translate)
+  /// just before Copy link, or last without it. The person's own buttons and the top bar's built-ins moved here are on
+  /// the main row's pill only: a command acts on the main window's page, not the side page's or a mini-window's.
+  private func rightButtons(_ fold: ButtonFold?) -> [PillButton] {
+    var situational = Self.situational(tab: tab, miniWindow: miniWindow, app: app).map(PillButton.builtIn)
+    let shown = fold.map { Set($0.shown) }
+    var b: [PillButton] = []
+    for item in app.preferences.buttonLayout.titleBar where shown?.contains(item) != false || item == .builtIn(.reload) {
+      switch item {
+      case .builtIn(.reload): if hoveringButtons, !isEditing { b.append(.builtIn(.reload)) }
+      case .builtIn(.copyLink):
+        b += situational
+        situational = []
+        b.append(.builtIn(.copyLink))
+      case .builtIn(.backForward): break
+      case .builtIn(let other): if showsOwnButtons, BarButtons.applies(other, app: app) { b.append(.other(other)) }
+      case .command(let id): if showsOwnButtons, BarButtons.runs(id, app: app) { b.append(.command(id)) }
+      case .space(let n): if showsOwnButtons { b.append(.space(n)) }
+      case .unknown: break
+      }
+    }
+    return Self.spacedOut(b + situational) + (fold?.folded.isEmpty == false ? [.overflow] : [])
+  }
+
+  /// Spaces only between two buttons (reload, hidden while the pointer is away, can leave one first).
+  private static func spacedOut(_ buttons: [PillButton]) -> [PillButton] {
+    var out: [PillButton] = []
+    for button in buttons {
+      if button.isSpace, out.last?.isSpace ?? true { continue }
+      out.append(button)
+    }
+    while out.last?.isSpace == true { out.removeLast() }
+    return out
+  }
+
+  /// The main row's pill: the person's own buttons, and the editor's (`ButtonEditing`).
+  private var showsOwnButtons: Bool { !side && !miniWindow }
+
+  /// The bars are being customized, and this is the main row's pill.
+  private var isEditing: Bool { showsOwnButtons && app.buttonEditing.isEditing }
+
+  /// Picture in Picture, passwords and translate, while they apply.
+  private static func situational(tab: BrowserTab, miniWindow: Bool, app: AppState) -> [TitleButton] {
     var b: [TitleButton] = []
-    if hoveringButtons { b.append(.reload) }
     if tab.liveState.hasVideo { b.append(.pip) }
     if app.passwords?.showsKeyButton(tabID: tab.id) == true { b.append(.passwords) }
     // `.translator`: while its popover shows, while Dew Agent rewords the page, or on a page in another language.
     if !miniWindow, AppExtras.topBar?.showsTranslator(on: tab, app: app) == true {
       b.append(.translator)
     }
-    b.append(.copyLink)
     return b
+  }
+
+  /// The title bar's buttons the main pill may fold, in the layout's order: copy link, the person's own while they run,
+  /// the top bar's built-ins moved here while they apply. Not reload: it shows only while the pointer is on the title
+  /// bar, taking its room from the title then, so nothing folds or comes back as the pointer comes and goes.
+  static func foldable(_ app: AppState) -> [ButtonLayout.Item] {
+    ButtonLayout.spacedOut(app.preferences.buttonLayout.titleBar.filter { item in
+      switch item {
+      case .builtIn(.copyLink): return true
+      case .builtIn(.reload), .builtIn(.backForward): return false
+      case .builtIn(let b): return BarButtons.applies(b, app: app)
+      case .command(let id): return BarButtons.runs(id, app: app)
+      case .space: return true
+      case .unknown: return false
+      }
+    })
+  }
+
+  /// The pill's least width before the right-hand buttons beside it fold (`TopBarView`): its controls, the title at its
+  /// least, the buttons that never fold, and the "…" its own fold into. From what it shows, never measured.
+  static func minimumWidth(tab: BrowserTab, side: Bool, app: AppState) -> CGFloat {
+    let iconWidth: CGFloat = 24
+    // Back and forward hidden ("Your buttons") take no room.
+    let navigation = !app.preferences.buttonLayout.contains(.backForward) ? 0
+      : CGFloat((app.runtime.canGoBack(tab) ? 1 : 0) + (tab.liveState.canGoForward ? 1 : 0)) * Metrics.topBarButtonMaxWidth
+    let left = CGFloat(1 + (showsFocusIndicator(tab: tab, side: side, miniWindow: false, app: app) ? 1 : 0)) * iconWidth
+      + (app.runtime.isPrivate(tab) ? IncognitoTag.width + IncognitoTag.leading : 0) + navigation
+    let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
+    let right = CGFloat(situational(tab: tab, miniWindow: false, app: app).count + (foldable(app).isEmpty ? 0 : 1)) * iconWidth
+    return left + 10 + ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0) + right
   }
 
   enum TitleButton: Hashable { case reload, pip, passwords, translator, copyLink }
 
+  /// A built-in, one moved here from the top bar, one of the person's own, a space, or the "…" of the ones that folded.
+  enum PillButton: Hashable {
+    case builtIn(TitleButton)
+    case other(ButtonLayout.BuiltIn)
+    case command(CommandID)
+    case space(Int)
+    case overflow
+
+    var isSpace: Bool {
+      if case .space = self { return true }
+      return false
+    }
+
+    /// Its place in the layout; nil for the ones that only show when they apply, and the "…".
+    var item: ButtonLayout.Item? {
+      switch self {
+      case .builtIn(.reload): return .builtIn(.reload)
+      case .builtIn(.copyLink): return .builtIn(.copyLink)
+      case .builtIn: return nil
+      case .other(let b): return .builtIn(b)
+      case .command(let id): return .command(id)
+      case .space(let n): return .space(n)
+      case .overflow: return nil
+      }
+    }
+  }
+
+  /// Opens the main row pill's "Settings for <site>…" popover for the page whose id is the object (E2E runs only).
+  static let showSiteSettings = Notification.Name("dew.titleBar.showSiteSettings")
+
   var body: some View {
-    ZStack {
+    Group {
+      if showsOwnButtons {
+        // The first that fits, the most buttons first ("Your buttons", `ButtonFold`): picked as the pill is laid out.
+        ViewThatFits(in: .horizontal) {
+          ForEach(ButtonFold.variants(Self.foldable(app))) { fold in pill(fold) }
+        }
+      } else {
+        pill(nil)
+      }
+    }
+    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { edges.pillMinX = $0; publishTitleGap() }
+    .modifier(MiniWindowPillHover(on: miniWindow, hovering: hoveringTitle == .center, pressing: pressingTitle))
+    // Pointer action: none — the hover look
+    .onHover { hoveringButtons = $0 }
+    .dewToolTip([DewToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
+                            shortcut: app.keycaps(side ? .editSidePageLink : .editMainPageLink))],
+                // On the title, which a click opens to replace the page; not on the pill's 5 pt edges, which only light it
+                // (crossing one on the way to a button flashed it).
+                showWhen: hoveringTitle == .center)
+    .animationWrapper(app.preferences.showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringTitle)
+    // Pointer action: top-bar-menu
+    .contextMenu {
+      Button("Copy link" + (side ? " (side)" : "")) { copyLink() }
+      Button("Edit link" + (side ? " (side)" : "")) { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) }
+      Divider()
+      Button("Settings for \(tab.url?.host() ?? "this website")…") { showingSitePreferences = true }
+        .disabled(tab.url?.host() == nil || app.commandSystem?.sitePreferences == nil)
+      Divider()
+      Menu("Preferences") {
+        Toggle("Always show top bar", isOn: Binding(get: { !app.preferences.enableAutoHideTopBar }, set: {
+          app.preferences.enableAutoHideTopBar = !$0
+          app.layout.autoHideTopBar = !$0
+        }))
+        Toggle("Show website address", isOn: Binding(get: { app.preferences.showURLInTitleBar }, set: { app.preferences.showURLInTitleBar = $0 }))
+      }
+      if showsOwnButtons {
+        Divider()
+        Button("Customize Buttons…") { app.customizeButtons() }
+      }
+    }
+    .dewPopover(isPresented: $showingSitePreferences, arrowEdge: .bottom) {
+      if let host = tab.url?.host(), let commands = app.commandSystem {
+        commands.sitePreferencesPopover(host: host, isSideTab: side, privateProfile: app.privateProfile(of: tab),
+                                        pageProfile: app.pageProfile(of: tab), pageURL: tab.url, tabID: tab.id)
+          // In the window's light or dark, not the page band's.
+          .inWindowAppearance()
+          .environment(palette)
+          .accessibilityIdentifier("topbar.sitePreferences")
+          .e2eFrame("topbar.sitePreferences")
+      }
+    }
+    // "Settings for <site>…" without its menu, for E2E runs only: the main row's pill of the page the notification names.
+    .onReceive(NotificationCenter.default.publisher(for: Self.showSiteSettings)) { note in
+      if UIAnchors.underE2E, showsOwnButtons, note.object as? UUID == tab.id { showingSitePreferences = true }
+    }
+    .onChange(of: tab.url?.host()) { showingSitePreferences = false }
+    .onChange(of: tab.id) { showingSitePreferences = false }
+    // Where drops land in the title bar, and while customizing, its outline (the main row's pill).
+    .background {
+      if isEditing { ButtonEditingProbe { app.buttonEditing.setBarProbe($0, present: $1, for: .titleBar) } }
+    }
+    .overlay {
+      if isEditing { ButtonEditing.outline }
+    }
+    .accessibilityIdentifier("topbar.titleBar")
+    .e2eFrame(miniWindow ? "miniWindow.titleBar.\(tab.id.uuidString)" : side ? "topbar.side.titleBar" : "topbar.titleBar")
+  }
+
+  /// The pill with `fold`'s buttons out (all of the layout's, for a pill that doesn't fold).
+  private func pill(_ fold: ButtonFold?) -> some View {
+    let rightButtons = rightButtons(fold)
+    let crumb = showsWorkspace && (miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true)) && tab.workspace != nil
+    return ZStack {
       HStack(spacing: 5) {
         // As wide as the left side's controls, so the title stays clear of them (centred while there is room).
         Spacer(minLength: leftControlsWidth)
@@ -566,12 +919,21 @@ struct TitleBarPill: View {
         // Where the title starts: an agent's marker label may use the row up to there (`AgentEdgeLabel`).
         .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { edges.titleMinX = $0; publishTitleGap() }
         .e2eFrame("\(miniWindow ? "miniWindow" : "topbar").title.\(tab.id.uuidString)")
-        Spacer(minLength: CGFloat(rightButtons.count) * iconWidth)
+        // Measured at its least when the pill's variants are tried (`ViewThatFits` takes ideal widths): a variant fits
+        // when its buttons leave the title that much.
+        .frame(idealWidth: ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0))
+        Spacer(minLength: rightButtons.reduce(0) { $0 + ($1.isSpace ? ButtonSpaceSlot.pillWidth : iconWidth) })
       }
       .frame(height: 30)
       HStack(alignment: .top, spacing: 0) {
-        BackForwardButtons(tab: tab, side: side, miniWindow: miniWindow)
-          .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { navigationWidth = $0 }
+        if app.preferences.buttonLayout.contains(.backForward) {
+          // While customizing, as it is, to hide (it stays at the left). A page with nowhere to go back or forward to
+          // draws none: its chip is in the editor's Shown when needed.
+          BackForwardButtons(tab: tab, side: side, miniWindow: miniWindow)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { navigationWidth = $0 }
+            .editableButton(.builtIn(.backForward), in: .titleBar, app: app, id: "titleBar.backForward",
+                            enabled: isEditing && showsNavigation)
+        }
         // Pointer action: none — the hover look
         Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoverZone(.left, $0) }
         if showFocusIndicator {
@@ -588,51 +950,13 @@ struct TitleBarPill: View {
         }
         titleClickArea
         ForEach(rightButtons, id: \.self) { button in
-          iconButton(button)
+          pillButton(button, folded: fold?.folded ?? [])
         }
         // Pointer action: none — the hover look
         Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoverZone(.right, $0) }
       }
       .layoutPriority(-1)
     }
-    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { edges.pillMinX = $0; publishTitleGap() }
-    .modifier(MiniWindowPillHover(on: miniWindow, hovering: hoveringTitle == .center, pressing: pressingTitle))
-    // Pointer action: none — the hover look
-    .onHover { hoveringButtons = $0 }
-    .dewToolTip([DewToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
-                            shortcut: app.keycaps(side ? .editSidePageLink : .editMainPageLink))],
-                // On the title, which a click opens to replace the page; not on the pill's 5 pt edges, which only light it
-                // (crossing one on the way to a button flashed it).
-                showWhen: hoveringTitle == .center)
-    .animationWrapper(app.preferences.showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringTitle)
-    // Pointer action: top-bar-menu
-    .contextMenu {
-      Button("Copy link" + (side ? " (side)" : "")) { copyLink() }
-      Button("Edit link" + (side ? " (side)" : "")) { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) }
-      Divider()
-      Button("Settings for \(tab.url?.host() ?? "this website")…") { showingSitePreferences = true }
-        .disabled(tab.url?.host() == nil || app.commandSystem?.sitePreferences == nil)
-      Divider()
-      Menu("Preferences") {
-        Toggle("Always show top bar", isOn: Binding(get: { !app.preferences.enableAutoHideTopBar }, set: {
-          app.preferences.enableAutoHideTopBar = !$0
-          app.layout.autoHideTopBar = !$0
-        }))
-        Toggle("Show website address", isOn: Binding(get: { app.preferences.showURLInTitleBar }, set: { app.preferences.showURLInTitleBar = $0 }))
-      }
-    }
-    .dewPopover(isPresented: $showingSitePreferences, arrowEdge: .bottom) {
-      if let host = tab.url?.host(), let commands = app.commandSystem {
-        commands.sitePreferencesPopover(host: host, isSideTab: side, privateProfile: app.privateProfile(of: tab),
-                                        pageProfile: app.pageProfile(of: tab), pageURL: tab.url, tabID: tab.id)
-          .environment(palette)
-          .accessibilityIdentifier("topbar.sitePreferences")
-      }
-    }
-    .onChange(of: tab.url?.host()) { showingSitePreferences = false }
-    .onChange(of: tab.id) { showingSitePreferences = false }
-    .accessibilityIdentifier("topbar.titleBar")
-    .e2eFrame(miniWindow ? "miniWindow.titleBar.\(tab.id.uuidString)" : side ? "topbar.side.titleBar" : "topbar.titleBar")
   }
 
   /// The left title-bar button `.summary` (Dew Agent "Summarize"); New Pages only while they have a report. Never on an
@@ -641,7 +965,9 @@ struct TitleBarPill: View {
   /// title keeps clear of them.
   private var leftControlsWidth: CGFloat {
     CGFloat(1 + (showFocusIndicator ? 1 : 0)) * iconWidth
-      + (showsIncognitoTag ? IncognitoTag.width + IncognitoTag.leading : 0) + (showsNavigation ? navigationWidth : 0)
+      + (showsIncognitoTag ? IncognitoTag.width + IncognitoTag.leading : 0)
+      // Hidden ("Your buttons"), back and forward leave no gap.
+      + (showsNavigation && app.preferences.buttonLayout.contains(.backForward) ? navigationWidth : 0)
   }
 
   /// The row between the left-hand controls and the title, for an agent's marker label on the card's edge. Not a
@@ -659,9 +985,11 @@ struct TitleBarPill: View {
   private var showsNavigation: Bool { app.runtime.canGoBack(tab) || tab.liveState.canGoForward }
 
   /// On the focused page's pill only (split screen has one per pane).
-  private var showFocusIndicator: Bool {
+  private var showFocusIndicator: Bool { Self.showsFocusIndicator(tab: tab, side: side, miniWindow: miniWindow, app: app) }
+
+  static func showsFocusIndicator(tab: BrowserTab, side: Bool, miniWindow: Bool, app: AppState) -> Bool {
     guard !miniWindow, let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side else { return false }
-    return app.splitScreenShowsSideTab || showsTyping
+    return app.splitScreenShowsSideTab || (tab.liveState.isEditableFocused && app.showsTypingIndicator)
   }
 
   /// "Currently typing": the page's field is being typed in, unless Traditional with single keys off hides it
@@ -682,6 +1010,8 @@ struct TitleBarPill: View {
     // Gone while held: no let-go comes.
     .onDisappear { pressingTitle = false }
     .accessibilityLabel("Edit address")
+    // The title's room ("Your buttons": it keeps `ButtonFit.titleMinimum` before buttons fold).
+    .e2eFrame("\(miniWindow ? "miniWindow" : side ? "topbar.side" : "topbar").titleArea")
     // Pointer action: none — the hover look
     .onHover { hoverZone(.center, $0) }
     .dewPointerStyle(.link)
@@ -694,6 +1024,57 @@ struct TitleBarPill: View {
       hoveringTitle = zone
     } else if hoveringTitle == zone {
       hoveringTitle = nil
+    }
+  }
+
+  /// One of the pill's buttons: its own (`iconButton`), a top-bar built-in moved here (it runs its command), one of the
+  /// person's own, a space, or the "…" listing `folded`. The ones in the layout are editable while customizing.
+  @ViewBuilder private func pillButton(_ button: PillButton, folded: [ButtonLayout.Item]) -> some View {
+    switch button {
+    case .builtIn(let b):
+      if showsOwnButtons, let item = button.item {
+        iconButton(b).editableButton(item, in: .titleBar, app: app, id: "titleBar.\(item.id)")
+      } else {
+        iconButton(b)
+      }
+    case .other(let b):
+      TitleBarIconButton(glyph: BarButtons.liveIcon(b, app: app), layer: b == .focusMode, accent: side ? palette.accentAlt : palette.accent,
+                         highlighted: b == .focusMode && app.focus.focusMode, action: { BarButtons.run(.builtIn(b), app: app) })
+        .frame(width: iconWidth, height: 30)
+        .accessibilityLabel(b.title)
+        .accessibilityIdentifier("topbar.button.\(b.rawValue)")
+        .e2eFrame("topbar.button.\(b.rawValue)")
+        // A built-in moved into the pill keeps its guide anchor.
+        .uiAnchors(b.anchorID.map { [$0] } ?? [])
+        .dewToolTip([BarButtons.toolTip(b, app: app)])
+        .editableButton(.builtIn(b), in: .titleBar, app: app, id: "titleBar.\(b.rawValue)")
+    case .command(let id):
+      let env = app.commandSystem?.env
+      let row = env?.row(id)
+      TitleBarIconButton(glyph: BarButtons.icon(id, row: row), accent: side ? palette.accentAlt : palette.accent, action: { env?.run(id) })
+        .disabled(row?.disabled ?? true)
+        .opacity(row?.disabled ?? true ? 0.5 : 1)
+        .frame(width: iconWidth, height: 30)
+        .accessibilityLabel(BarButtons.title(.command(id), app: app))
+        .accessibilityIdentifier("topbar.button.own.\(id.rawValue)")
+        .e2eFrame("topbar.button.own.\(id.rawValue)")
+        .dewToolTip([DewToolTip(BarButtons.title(.command(id), app: app), shortcut: row.flatMap { env?.rowShortcutStrings(id, row: $0) } ?? [])])
+        .editableButton(.command(id), in: .titleBar, app: app, id: "titleBar.\(ButtonLayout.Item.command(id).id)")
+    case .space(let n):
+      ButtonSpaceSlot(width: ButtonSpaceSlot.pillWidth, height: 30)
+        .editableButton(.space(n), in: .titleBar, app: app, id: "titleBar.\(ButtonLayout.Item.space(n).id)")
+    case .overflow:
+      TitleBarIconButton(icon: "ellipsis", accent: palette.accent, highlighted: showingOverflow, action: { showingOverflow.toggle() })
+        .frame(width: iconWidth, height: 30)
+        .accessibilityLabel("More buttons")
+        .accessibilityIdentifier("topbar.overflow.titleBar")
+        .e2eFrame("topbar.overflow.titleBar")
+        .uiAnchors(ButtonLayout.anchorIDs(folded))
+        .dewToolTip([DewToolTip("More buttons")])
+        .dewPopover(isPresented: $showingOverflow, arrowEdge: .bottom) {
+          ButtonOverflowList(app: app, items: folded, place: .titleBar) { showingOverflow = false }
+            .inWindowAppearance()
+        }
     }
   }
 
@@ -740,19 +1121,33 @@ struct TitleBarPill: View {
 
 private struct TitleBarIconButton: View {
   @Environment(\.toolbarInk) private var ink
-  let icon: String
+  /// An SF Symbol (the pill's own buttons), or any icon (`glyph`: one of the person's own commands, an emoji among them,
+  /// or a top-bar built-in moved here).
+  var icon = ""
+  var glyph: IconSpec?
+  /// Drawn by Core Animation (`LayerSymbol`): focus mode's, whose symbol and ink change inside the shell's slide.
+  var layer = false
   let accent: Color
   var highlighted = false
   let action: () -> Void
   @State private var hovering = false
 
   var body: some View {
+    let ink = hovering || highlighted ? self.ink?.accent(accent, opacity: 0.8) ?? accent.opacity(0.8) : self.ink?.icon ?? .secondary
     Button(action: action) {
-      Image(systemName: icon)
+      Group {
+        if layer, case .symbol(let name) = glyph {
+          LayerSymbol(name: name, color: ink, font: .body.bold())
+        } else if let glyph {
+          IconGlyph(icon: glyph, font: .body.bold(), size: glyph.isIconLike ? nil : 16, imageCornerRadius: 3)
+        } else {
+          Image(systemName: icon)
+        }
+      }
         .font(.body.bold())
         // At rest in the top bar's icon ink (it was secondary at 50 %, under 2:1 even on white); the accent, or the band's
         // ink on a band the accent doesn't read on (`ToolbarInk.accent`).
-        .foregroundColor(hovering || highlighted ? ink?.accent(accent, opacity: 0.8) ?? accent.opacity(0.8) : ink?.icon ?? .secondary)
+        .foregroundColor(ink)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
     }
