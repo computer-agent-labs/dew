@@ -20,19 +20,7 @@ without it, find still steps and counts, it just doesn't scroll.
 (main frames at 60 Hz switched live, for High refresh rate; written for 158) went straight to the top level with the
 move to CEF 158 (see `../REFIT.md`).
 
-Drafted, not on main, built only into the measurement engine E26 (release engine + 0026): `0026-native-form-signal.patch`,
-for a measurement engine only. When Dew's renderer-side app turns it on, Chrome's
-`AutofillAgent` (the frame's `WebAutofillClient` in CEF's Chrome runtime) handles Blink's
-`DidChangeFormRelatedElementDynamically` for a form, an `<input>` or a `<select>` (`kAdd`, `kRemove`, `kReassociate`;
-`kHide` is ignored) ahead of Chrome's own filters. It sets a per-frame bit and, if none is pending, posts one
-`kInternalDefault` task. That task runs `__dewFields.engineWake()` in the frame's main world, so nothing calls V8 inside
-Blink's callback. It also posts one wake after DOMContentLoaded, because Blink says nothing until the page's own
-DOMContentLoaded handlers have run. The export `dew_native_form_signal_v1(int enable)` turns it on (1) or off (0) for
-the renderer process and answers 1. A missing symbol means the scripts keep their observers. It touches one file,
-`components/autofill/content/renderer/autofill_agent.cc`, and no header, so the relink recipe recompiles that one object
-and no includers. `0026-COVERAGE.md` has the map of what Blink's signal covers, the two cases that keep a narrow observer
-(type flip, login shown later), and the script-side changes it needs. Checked with `git apply --check` (and `-R`)
-against the 156.0.8078.80 file. No top-level or pending patch touches that file.
+The 156 draft of `0026-native-form-signal.patch` that waited here is gone: the refitted patch is at the top level since the move to CEF 158, and a pending patch named like a top-level one stops the engine train.
 
 Dew's side: the helper looks the export up in
 the renderer and turns the signal on while a page there runs the field scripts, sets `window.dew.nativeFormSignal = 1`
