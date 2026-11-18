@@ -22,6 +22,7 @@ What the move from 156 changed, patch by patch: `REFIT.md` has the full story. I
 | 0022 external-message-pump-returns-when-idle | new here, refitted | Was pending on 156. On 158 it runs the idle work on every turn left with only delayed work, as CEF 8127's own pump does. |
 | 0026 native-form-signal | new here, refitted | Was a measurement-engine patch on 156. 158 changed Blink's `DidChangeFormRelatedElementDynamically` to pass the control type and make the element only on request; the same rule is told from the type. |
 | 0027 main-frame-60hz-live-switch | new here | Lets Dew lift `ThrottleMainFrameTo60Hz` per renderer while it runs (export `dew_main_frame_full_rate_v1`), so High refresh rate can follow the power source without a restart. One `.cc` file; unset, Chrome's behaviour is unchanged. Dew's side is a separate PR. |
+| 0028 cookie-key-both | new here | Chromium 158's `KeychainKeyProviderUserDataDirProtection` (on by default) blocks the "v10" key outside Chrome's default data folder (Dew's always), and the cookie store then deletes every site group holding a v10 cookie at load: everyone updating from a 156 engine was signed out. With this patch both keys read (v10, salt `saltysalt`; v11, salt `pepper`; one Keychain password); v11 writes while the feature is on, v10 while it is off. One `.cc` file. Must stay in every engine from now on: an engine without it deletes again. |
 
 0003 and 0005 stay dropped (Chromium and CEF have their fixes since 156). `pending/` keeps 0006 (system passkeys),
 which applies to 158 unchanged.
