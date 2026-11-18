@@ -35,6 +35,15 @@ extension WindowServerCapture {
     return CGPreflightScreenCaptureAccess() ? nil : "no Screen Recording grant"
   }
 
+  /// Our own window as AppKit draws it, in-process (`cacheDisplay` of its frame view): the whole window at its backing
+  /// scale, top-left origin, like `windowImage`. No window server, so no grant and no macOS prompt, ever. It holds the
+  /// native views; it misses what the GPU composites: web pages, glass, hosted layers.
+  static func drawnWindowImage(_ window: NSWindow) -> CGImage? {
+    guard let frameView = window.contentView?.superview ?? window.contentView else { return nil }
+    frameView.layoutSubtreeIfNeeded()
+    return viewImage(frameView)
+  }
+
   /// Captures what's on `screen` (kCGWindowListOptionOnScreenOnly, best resolution). Without Screen Recording permission
   /// the window server leaves other apps' windows out: the desktop picture, the menu bar and our own windows show. None in
   /// background mode: the screen shows the user's desktop there, not the test's.

@@ -542,7 +542,7 @@ extension UISuites {
       try await ctx.waitUntil("the preview swallowed and gone", timeout: 1) { !previewShown() }
       if let burst { await burst.finish(ctx, name: "folders-drop-in-frame") } else { ctx.log("folders-drop-in-frame: \(E2EFrameBurst.skipReason)") }
       // Once it's all over: a capture holds the main thread for a few hundred ms.
-      ctx.capture(w, "folders-drop-in")
+      ctx.capture(w, "folders-drop-in", drawn: true)
       await ctx.afterDrop(d, r, "onto a closed folder", persisted: true)
 
       // 2. Animations off: it goes in, nothing plays, the preview goes at once.

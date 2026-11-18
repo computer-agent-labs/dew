@@ -49,12 +49,6 @@ extension MainWindowController {
 /// The window's root SwiftUI host; counts its layout passes for the perf harness (`SidebarCellCounters`).
 final class RootHostingView<Content: View>: NSHostingView<Content> {
 
-  #if DEW_MAX_GLASS
-  /// The max glass twin's `opaquecontent` measuring switch: the root says it covers the window, so AppKit paints no window
-  /// background behind it (`MaxGlassWallpaperView.contentOpaque`).
-  override var isOpaque: Bool { MaxGlassWallpaperView.contentOpaque || super.isOpaque }
-  #endif
-
   override func layout() {
     let launchFirst = LaunchMarks.isOn && !LaunchMarks.rootDone
     if launchFirst { LaunchMarks.mark("root.firstLayoutStart") }

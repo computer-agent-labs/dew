@@ -149,8 +149,13 @@ extension UISuites {
       let page = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap(app.library.tab(withID:)), "page")
       let other = try ctx.unwrap(UUID(uuidString: t["other"]).flatMap(app.library.tab(withID:)), "other page")
       app.actions.goToTab(page)
+      // The selected page's own load done first (its browser is made once it's shown, so right after the pick it can
+      // still be "not loaded"): an engine load or content update that comes after the steps below are written puts the
+      // page's real state back (seen: the pill full, 1.0, as the fixture's load finished 0.5 s after the test's write).
+      _ = try await ctx.readyBrowser(d, w, page.id.uuidString)
       try await ctx.waitUntil("the page selected and both loaded", timeout: 10) {
-        app.currentWorkspace?.primaryTab === page && !page.liveState.loadState.isLoading && !other.liveState.loadState.isLoading
+        app.currentWorkspace?.primaryTab === page && page.liveState.loadState == .loaded(nil) && page.liveState.mainContentLoadedAt != nil
+          && !other.liveState.loadState.isLoading
       }
       try await embossPointerOffSidebar(ctx, app, w)
       await ctx.sleep(0.5)
@@ -169,7 +174,9 @@ extension UISuites {
         tab.liveState.loadState = .loading(0.05)
       }
       await ctx.sleep(0.5)
-      try ctx.require(page.liveState.displayedLoadProgress < 1, "the selected pill shows the load", "\(page.liveState.displayedLoadProgress)")
+      try ctx.require(page.liveState.displayedLoadProgress < 1, "the selected pill shows the load",
+                      "\(page.liveState.displayedLoadProgress): loading \(page.liveState.loadState.isLoading) at \(page.liveState.loadState.progress), "
+                      + "main content in \(page.liveState.mainContentLoadedAt != nil)")
 
       TabRowCounters.rows = [:]
       TabRowCounters.backgrounds = [:]

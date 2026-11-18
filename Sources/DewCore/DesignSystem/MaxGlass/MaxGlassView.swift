@@ -44,6 +44,33 @@ public struct MaxGlassRimOverlay<S: Shape>: View {
   }
 }
 
+/// Apple's lift round a glass on the frame: its soft drop shadow (`MaxGlassRim.liftAlpha`) and its dark contact line
+/// (`MaxGlassRim.contactAlpha`: the outer half of a stroke two device pixels wide, so one device pixel just outside the
+/// shape at any scale), both masked to the outside, so nothing of either lies on the glass (a shadow under a translucent
+/// fill shows through it). None over Apple's glass, which draws its own, nor in the other arms.
+public struct MaxGlassContactRimOverlay<S: Shape>: View {
+  let shape: S
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.displayScale) private var displayScale
+
+  public init(_ shape: S) { self.shape = shape }
+
+  public var body: some View {
+    if MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop) {
+      let dark = colorScheme == .dark
+      ZStack {
+        shape.fill(Color.black.opacity(MaxGlassRim.liftAlpha(dark: dark)))
+          .blur(radius: MaxGlassRim.liftBlur)
+          .offset(y: MaxGlassRim.liftOffset)
+        shape.stroke(Color.black.opacity(MaxGlassRim.contactAlpha(dark: dark)), lineWidth: MaxGlassRim.lineWidth(displayScale: displayScale))
+      }
+        .maskedOutside(reach: MaxGlassRim.liftReach) { shape.fill(Color.black) }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+  }
+}
+
 /// How a glass is cut: a corner radius on the layer for the shapes Dew's glass uses (no extra pass), a mask for any other.
 public enum MaxGlassOutline {
   case rect(radius: CGFloat, continuous: Bool)

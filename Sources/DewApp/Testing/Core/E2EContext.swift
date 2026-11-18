@@ -96,14 +96,15 @@ final class E2EContext {
     }
   }
 
-  /// Captures `window` (including web content when Chromium runs with --in-process-gpu) to a PNG artifact.
+  /// Captures `window` (including web content when Chromium runs with --in-process-gpu) to a PNG artifact. `drawn`: the
+  /// window as AppKit draws it in-process instead (`E2ECapture.drawnWindowImage`: native views only, no window server).
   @discardableResult
-  func capture(_ window: NSWindow, _ name: String) -> CGImage? {
+  func capture(_ window: NSWindow, _ name: String, drawn: Bool = false) -> CGImage? {
     if E2EPrivacy.enabled && !E2EPrivacy.keepsCaptures {
       log("capture \(name) suppressed (private run)")
       return nil
     }
-    guard let image = E2ECapture.windowImage(window) else { log("capture \(name): no image"); return nil }
+    guard let image = drawn ? E2ECapture.drawnWindowImage(window) : E2ECapture.windowImage(window) else { log("capture \(name): no image"); return nil }
     if let png = E2ECapture.pngData(image) { attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures) }
     return image
   }

@@ -60,6 +60,10 @@ enum TwinSettings {
     var pickerDividersBefore: Set<Int> = []
     /// A picker's SF Symbols, by choice (`DewChoice.systemImage`).
     var pickerSymbols: [Int: String] = [:]
+    /// A button row's value, in grey before its button (Waypoints' "3 waypoints · 1 paused", `LinkRulesRow`), and its
+    /// accessibility id.
+    var buttonValue: String?
+    var buttonValueID: String?
   }
 
   struct Group {
@@ -91,7 +95,7 @@ enum TwinSettings {
     case .spinner: kind = "spinner"
     }
     let menu = "\(r.pickerDividersBefore.sorted())\(r.pickerSymbols.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })"
-    return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)"
+    return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)|\(r.buttonValueID ?? "")"
   }
 }
 
@@ -409,6 +413,7 @@ final class TwinSettingsRowView: NSView {
     case let .button(_, prominent, _, action):
       guard let button = control as? TwinStandardButton else { return }
       tintButton(button, prominent: prominent)
+      if let text = newRow.buttonValue, value.stringValue != text { value.stringValue = text }
       if !newRow.controlDisabled {
         let changed = self.changed
         button.action = { action(); changed() }
@@ -532,6 +537,13 @@ final class TwinSettingsRowView: NSView {
       button.setAccessibilityIdentifier("preferences.button.\(id ?? buttonTitle)")
       E2EViewFramesTwin.tag(button, "preferences.button.\(id ?? buttonTitle)")
       control = button
+      if let text = row.buttonValue {
+        value.stringValue = text
+        value.font = TwinSettings.titleFont
+        value.textColor = .secondaryLabelColor
+        if let id = row.buttonValueID { value.setAccessibilityIdentifier(id) }
+        addSubview(value)
+      }
     case let .link(linkValue, id, _):
       value.stringValue = linkValue ?? ""
       value.font = TwinSettings.titleFont
@@ -668,6 +680,12 @@ final class TwinSettingsRowView: NSView {
         label.frame = CGRect(x: (s.width - ls.width) / 2, y: (s.height - ls.height) / 2, width: ls.width, height: ls.height)
       }
       end = control.frame.minX - 12
+      if case .button = row.control, value.superview === self {
+        let vs = value.intrinsicContentSize
+        end -= vs.width - 4
+        value.frame = CGRect(x: end - 2, y: (bounds.height - vs.height) / 2, width: vs.width, height: vs.height)
+        end -= 12
+      }
     }
     title.textColor = .labelColor
     subtitle.textColor = TwinSettings.secondaryText

@@ -1109,6 +1109,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: No glass over the rows or the page lets their text through (UIGlassLegibilityTests.swift)
       addGlassLegibilityTests(s)
+      addGlassPourTests(s)
+      addGlassShadowTests(s)
 
       // MARK: Toasts take hover and clicks (UIToastTests.swift)
       addToastTests(s)

@@ -21,6 +21,11 @@ final class TwinNowPlayingCard: NSView {
   let cardID: UUID
   private let glassFill = TwinGlassFillView()
   private var glass: NSView?
+  #if DEW_MAX_GLASS
+  /// Our glass's lift round the card (`EmbossedCardBackground`'s `maxGlassContactRim`): its soft drop shadow and contact
+  /// line, outside it.
+  private var rim: MaxGlassContactRimView?
+  #endif
   private let chip = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
   private let restIcon: IconButton
@@ -256,6 +261,10 @@ final class TwinNowPlayingCard: NSView {
         let view = TwinGlassView()
         #if DEW_MAX_GLASS
         view.overDesktop = true   // on the frame: clear over wallpaper glass (EmbossedCardBackground)
+        let rim = MaxGlassContactRimView()
+        rim.shape = { TwinShapes.continuous($0, radius: Metrics.tabRowCornerRadius) }
+        addSubview(rim, positioned: .below, relativeTo: nil)
+        self.rim = rim
         #endif
         view.contentView = glassFill
         addSubview(view, positioned: .below, relativeTo: nil)
@@ -263,6 +272,9 @@ final class TwinNowPlayingCard: NSView {
         return view
       }()
       put(view, bounds)
+      #if DEW_MAX_GLASS
+      if let rim { put(rim, MaxGlassContactRimView.frame(around: bounds)) }
+      #endif
       view.cornerRadius = radius
       glassFill.frame = view.bounds
       glassFill.layer?.backgroundColor = shown.background.cgColor(in: appearance)
@@ -271,6 +283,10 @@ final class TwinNowPlayingCard: NSView {
     } else {
       glass?.removeFromSuperview()
       glass = nil
+      #if DEW_MAX_GLASS
+      rim?.removeFromSuperview()
+      rim = nil
+      #endif
       chip.isHidden = false
       chip.frame = bounds
       TwinLayerMotion.set(chip, path: TwinShapes.continuous(bounds, radius: radius), animation: layoutMotion)

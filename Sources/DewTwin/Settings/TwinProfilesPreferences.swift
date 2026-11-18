@@ -225,6 +225,16 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
     let applets = library.applets(in: .profile(profile.id)).isEmpty ? "" : "Its applets go there too, as many as fit. "
     let id = profile.id
     let modals = env.modals
+    let title = "Delete “\(profile.name)”?"
+    let message = "\(moves)\(applets)You'll be signed out of every site you signed in to in this profile, and its cookies and site data are deleted. This can't be undone."
+    // Over Settings, which stays on Profiles (it closed, and both buttons opened it again).
+    if let sheets = TwinPreferences.sheets(for: env) {
+      sheets.ask("deleteProfile", SensitiveOperation(title: title, message: message, icon: .symbol("person.crop.circle.badge.xmark"), buttons: [
+        ModalButton(title: "Delete Profile", style: .mildDanger, shortcutEnabled: false) { actions.deleteProfile(id) },
+        ModalButton(title: "Cancel", style: .cancelAction) {},
+      ]))
+      return
+    }
     modals.present(.modalAlert(ModalContent(
       title: "Delete “\(profile.name)”?", icon: .symbol("person.crop.circle.badge.xmark"),
       text: "\(moves)\(applets)You'll be signed out of every site you signed in to in this profile, and its cookies and site data are deleted. This can't be undone.",

@@ -6,8 +6,9 @@ import DewCore
 /// the accent for the chosen one on the accent at 10 %, 5 % hovered, r8), and the chosen tab's page, 784 × 470 pt, 20 pt
 /// in; 15 pt around, on the panel glass (r18) with the panel outline.
 ///
-/// Every tab's page is built, and the pages under them (Site Search under General, Website data under Websites, Agent
-/// access under AI).
+/// Every tab's page is built. The pages under them (Site Search under General, Website data under Websites, Agent access
+/// under AI) open as sheets over their tab (`TwinSettingsSheet`, 2026-11-17), as do Waypoints and every question a
+/// row asks; Settings under a sheet is blurred, dimmed and out of reach.
 @MainActor
 final class TwinPreferences: NSView {
   private let env: CommandEnvironment
@@ -34,9 +35,13 @@ final class TwinPreferences: NSView {
     self.app = app
     let wanted = selected ?? .general
     let missing = (wanted == .tweaks && env.context.tweakLibrary?.tweaks.isEmpty != false)
-    self.selected = missing ? .general : wanted
+    // A sub-page opens as a sheet over its tab (2026-11-17): Site Search over General, and so on.
+    let shown = missing ? .general : wanted
+    self.selected = PreferencesModalView.sheetHost(shown) ?? shown
     glass = TwinPanelGlass(app: app)
     super.init(frame: .zero)
+    Self.byEnvironment.setObject(self, forKey: env)
+    pendingSheet = subPageSheet(shown)
     wantsLayer = true
     glass.cornerRadius = SettingsMetrics.sheetRadius
     glass.rimInset = 1
@@ -70,7 +75,8 @@ final class TwinPreferences: NSView {
       tab.accent = accent
       tab.isSelected = category.isSameTab(as: selected)
       tab.action = { [weak self] in self?.select(category) }
-      addSubview(tab)
+      if let over = sheetLayer ?? closingLayer { addSubview(tab, positioned: .below, relativeTo: over) } else { addSubview(tab) }
+      tab.isHidden = sheetLayer != nil
       return tab
     }
     needsLayout = true
@@ -113,6 +119,11 @@ final class TwinPreferences: NSView {
     }
   }
 
+  /// A row's link: a sub-page opens as a sheet over this tab; another tab is shown.
+  private func go(_ category: PreferencesCategory) {
+    if let sub = subPageSheet(category) { present(sheet: sub) } else { select(category) }
+  }
+
   private func select(_ category: PreferencesCategory) {
     let left = selected
     selected = category
@@ -122,17 +133,17 @@ final class TwinPreferences: NSView {
   }
 
   private func showPage() {
-    env.modals.shownPreferencesCategory = selected
+    env.modals.shownPreferencesCategory = shownSheet?.category ?? selected
     page?.removeFromSuperview()
     let view: NSView
     switch selected {
-    case .general: view = TwinGeneralPreferences.page(env: env, app: app) { [weak self] in self?.select($0) }
+    case .general: view = TwinGeneralPreferences.page(env: env, app: app) { [weak self] in self?.go($0) }
     case .siteSearch: view = TwinSiteSearchPreferences(app: app, env: env) { [weak self] in self?.select(.general) }
     case .advanced: view = TwinGeneralPreferences.advanced(env: env, app: app)
-    case .pagesAndLinks: view = TwinGeneralPreferences.pagesAndLinks(env: env, app: app) { [weak self] in self?.select($0) }
+    case .pagesAndLinks: view = TwinGeneralPreferences.pagesAndLinks(env: env, app: app) { [weak self] in self?.go($0) }
     case .dewAgent:
       // A build without AI has no AI tab: Advanced, where its agents' settings are.
-      view = AppExtras.settings?.aiPage(env: env, app: app) { [weak self] in self?.select($0) }
+      view = AppExtras.settings?.aiPage(env: env, app: app) { [weak self] in self?.go($0) }
         ?? TwinGeneralPreferences.advanced(env: env, app: app)
     case .account: view = TwinAccountPreferences.page(env: env, app: app)
     case .shortcuts: view = TwinShortcutsPage(env: env, app: app)
@@ -145,13 +156,15 @@ final class TwinPreferences: NSView {
         view = TwinSettingsPage(app: app, id: nil) { [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "No tweaks yet.")])] }
       }
     case .websiteSettings(.settings):
-      view = TwinWebsitePreferences.page(env: env, app: app) { [weak self] in self?.select($0) }
+      view = TwinWebsitePreferences.page(env: env, app: app) { [weak self] in self?.go($0) }
     case .websiteSettings(.manageWebsiteData):
       view = TwinWebsiteDataPreferences.page(env: env, app: app) { [weak self] in self?.select(.websiteSettings(.settings)) }
     case .agentAccess:
       view = TwinAgentAccessPreferences.page(store: AgentGrantStore.current, app: app) { [weak self] in self?.select(.dewAgent) }
     }
-    addSubview(view)
+    // Under a sheet (or the blur easing off one), never over it.
+    if let over = sheetLayer ?? closingLayer { addSubview(view, positioned: .below, relativeTo: over) } else { addSubview(view) }
+    view.isHidden = sheetLayer != nil
     page = view
     for tab in tabs { tab.isSelected = tab.category.isSameTab(as: selected) }
     needsLayout = true
@@ -185,6 +198,197 @@ final class TwinPreferences: NSView {
     }
     y += tabHeight + 12 + Self.pageDrop
     page?.frame = CGRect(x: 15 + 20, y: y, width: 784 - 40, height: Self.pageHeight)
+    sheetLayer?.frame = bounds
+    closingLayer?.frame = bounds
+    if pendingSheet != nil, window != nil, bounds.width > 0 {
+      // Opened on a sub-page: its sheet once Settings is laid out (its still needs the page).
+      DispatchQueue.main.async { [weak self] in
+        guard let self, let sheet = self.pendingSheet else { return }
+        self.pendingSheet = nil
+        self.present(sheet: sheet, animated: false)
+      }
+    }
+  }
+
+  // MARK: Sheets over Settings (`SettingsSheet`)
+
+  /// Each window's Settings (by its command environment), for a row that asks over it (`\.settingsSheets`).
+  private static let byEnvironment = NSMapTable<CommandEnvironment, TwinPreferences>.weakToWeakObjects()
+
+  /// The Settings showing for `env`, to open a sheet over; nil outside Settings (the row then asks as before).
+  static func sheets(for env: CommandEnvironment) -> TwinPreferences? {
+    guard let shown = byEnvironment.object(forKey: env), shown.window != nil else { return nil }
+    return shown
+  }
+
+  private var sheetLayer: TwinSettingsSheetLayer?
+  private var closingLayer: TwinSettingsSheetLayer?
+  /// The sheet Settings opened with (a sub-page), shown once laid out.
+  private var pendingSheet: TwinSettingsSheet?
+  /// Settings as a blurred still while a sheet is up (made as the first sheet opens, kept while another replaces it).
+  private var settingsStill: CGImage?
+  var shownSheet: TwinSettingsSheet? { sheetLayer?.sheet ?? pendingSheet }
+
+  /// Settings' own views, hidden (out of reach and of VoiceOver) under a sheet.
+  private var settingsViews: [NSView] { [close, title] + tabs + [page].compactMap { $0 } }
+
+  /// A sub-page as a sheet over its tab (they were pages of their own, with a "‹ General" link back). Nil for a tab.
+  private func subPageSheet(_ category: PreferencesCategory) -> TwinSettingsSheet? {
+    switch category {
+    case .siteSearch:
+      var sheet = TwinSettingsSheet(id: "siteSearch", kind: .panel(title: "Site Search", content: TwinSiteSearchPreferences(app: app, env: env, back: nil),
+                                                                   footer: nil))
+      sheet.subtitle = "Type a keyword in Lazy Search, then press Tab, to search its site."
+      sheet.category = category
+      return sheet
+    case .websiteSettings(.manageWebsiteData):
+      var sheet = TwinSettingsSheet(id: "websiteData", kind: .panel(title: "Website data", content: TwinWebsiteDataPreferences.page(env: env, app: app, back: nil),
+                                                                    footer: nil))
+      sheet.subtitle = TwinWebsiteDataPreferences.intro
+      sheet.category = category
+      return sheet
+    case .agentAccess:
+      var sheet = TwinSettingsSheet(id: "agentAccess",
+                                    kind: .panel(title: "Agent access", content: TwinAgentAccessPreferences.page(store: AgentGrantStore.current, app: app, back: nil),
+                                                 footer: nil))
+      sheet.subtitle = TwinAgentAccessPreferences.intro
+      sheet.category = category
+      return sheet
+    default:
+      return nil
+    }
+  }
+
+  /// A question over Settings (it used to be an alert that closed Settings). `onClose` runs after any of its buttons.
+  func ask(_ id: String, _ operation: SensitiveOperation, onClose: (() -> Void)? = nil) {
+    present(sheet: TwinSettingsSheet(id: id, kind: .dialog(operation), onClose: onClose))
+  }
+
+  /// Shows `sheet` over Settings (in place of one already up).
+  func present(sheet: TwinSettingsSheet, animated: Bool = true) {
+    let close: () -> Void = { [weak self] in self?.closeSheet() }
+    let view: NSView
+    switch sheet.kind {
+    case let .panel(title, content, footer):
+      view = TwinSettingsPanelSheet(app: app, id: sheet.id, title: title, subtitle: sheet.subtitle, content: content, footer: footer, close: close)
+    case .dialog(let operation):
+      view = DialogHost(card: dialogCard(operation, close: close))
+    }
+    let replacing = sheetLayer
+    if replacing == nil { settingsStill = TwinSettingsSheetLayer.blurredStill(of: self, hiding: [glass]) }
+    let layer = TwinSettingsSheetLayer(sheet: sheet, sheetView: view, settingsStill: settingsStill) { [weak self] in
+      guard let self, let sheet = self.sheetLayer?.sheet else { return }
+      Self.sheetClickOut(sheet, keyboardShortcut: false, close: { self.closeSheet() })
+    }
+    layer.frame = bounds
+    addSubview(layer)
+    sheetLayer = layer
+    replacing?.removeFromSuperview()
+    if replacing == nil {
+      if animated {
+        layer.startHidden()
+        layer.fadeStill(in: true) { [weak self, weak layer] in
+          guard let self, let layer, self.sheetLayer === layer else { return }
+          for v in self.settingsViews { v.isHidden = true }
+        }
+      } else {
+        for v in settingsViews { v.isHidden = true }
+      }
+    }
+    armSheet()
+    needsLayout = true
+  }
+
+  /// Closes the sheet (Settings stays on its tab), then runs its `onClose`.
+  func closeSheet() {
+    guard let closing = sheetLayer else { return }
+    sheetLayer = nil
+    settingsStill = nil
+    for v in settingsViews { v.isHidden = false }
+    // The sheet and the dim go at once; the blur eases off Settings.
+    closing.sheetView.removeFromSuperview()
+    for v in closing.subviews { v.removeFromSuperview() }
+    closingLayer?.removeFromSuperview()
+    closingLayer = closing
+    closing.fadeStill(in: false) { [weak self, weak closing] in
+      closing?.removeFromSuperview()
+      if self?.closingLayer === closing { self?.closingLayer = nil }
+    }
+    armSheet()
+    closing.sheet.onClose?()
+  }
+
+  /// Esc and a click on the window's backdrop reach the sheet before Settings (`ModalCenter.childClickOut`); every
+  /// `ModalCenter.present` clears the hook. `dew ui state` names the sub-page a sheet shows.
+  private func armSheet() {
+    env.modals.childClickOut = sheetLayer == nil ? nil : { [weak self] keyboardShortcut in
+      guard let self, let sheet = self.sheetLayer?.sheet else { return false }
+      Self.sheetClickOut(sheet, keyboardShortcut: keyboardShortcut, close: { self.closeSheet() })
+      return true
+    }
+    env.modals.shownPreferencesCategory = sheetLayer?.sheet.category ?? selected
+  }
+
+  /// Esc or a click outside a sheet: a panel closes; a confirmation runs its Cancel button on Esc and ignores clicks, as
+  /// the alert it replaces did.
+  static func sheetClickOut(_ sheet: TwinSettingsSheet, keyboardShortcut: Bool, close: () -> Void) {
+    switch sheet.kind {
+    case .panel:
+      close()
+    case .dialog(let operation):
+      guard keyboardShortcut else { return }
+      operation.buttons.last { $0.style == .cancelAction && $0.shortcutEnabled }?.action()
+      close()
+    }
+  }
+
+  /// A confirmation over Settings in the app's alert look (`ModalDialogView`, skinny or wide), each button closing it.
+  private func dialogCard(_ operation: SensitiveOperation, close: @escaping () -> Void) -> NSView {
+    let buttons = TwinCommandDialogs.buttons(operation.presentedButtons { close() })
+    if operation.large {
+      return TwinWideDialog(app: app, title: operation.presentedTitle, iconSpec: operation.presentedIcon, text: operation.message,
+                            buttons: buttons, identifier: "modal.dialog")
+    }
+    return TwinPromptCard(app: app, title: operation.presentedTitle, iconSpec: operation.presentedIcon, text: operation.message,
+                          buttons: buttons, identifier: "modal.dialog")
+  }
+
+  /// A dialog over Settings with its shadow (black 25 %, 24 pt, 10 pt down), at the card's own size.
+  final class DialogHost: NSView {
+    private let card: NSView
+    private let shadowLayer = TwinStillShapeLayer()
+    init(card: NSView) {
+      self.card = card
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.masksToBounds = false
+      shadowLayer.actions = ["shadowPath": NSNull(), "path": NSNull()]
+      layer?.addSublayer(shadowLayer)
+      addSubview(card)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    override var fittingSize: NSSize { card.fittingSize }
+    override func layout() {
+      super.layout()
+      card.frame = bounds
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      shadowLayer.frame = bounds
+      shadowLayer.shadowPath = TwinShapes.continuous(bounds.insetBy(dx: 1, dy: 1), radius: 17)
+      shadowLayer.shadowColor = NSColor.black.cgColor
+      shadowLayer.shadowOpacity = 0.25
+      shadowLayer.shadowRadius = 24
+      shadowLayer.shadowOffset = CGSize(width: 0, height: -10)
+      CATransaction.commit()
+    }
+  }
+
+  /// Under a sheet, VoiceOver reads only the sheet.
+  override func accessibilityChildren() -> [Any]? {
+    if let sheetLayer { return [sheetLayer] }
+    return super.accessibilityChildren()
   }
 
   /// A line of text's height as SwiftUI's Text lays it out (ascender, descender and leading).
@@ -474,7 +678,11 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "High refresh rate (120 FPS)", subtitle: "On ProMotion displays. Takes effect after a restart.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { !ctx.boolPreference(.prefer60FPS) }, set: { value in
                              ctx.setBoolPreference(.prefer60FPS, !value)
-                             env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
+                             if let sheets = TwinPreferences.sheets(for: env) {
+                               sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
+                             } else {
+                               env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
+                             }
                            })),
           TwinSettings.Row(title: "Hardware video on YouTube",
                            subtitle: YouTubeVideoCodec.hardwareDecodesAV1 ? "This Mac already plays YouTube's AV1 in hardware."
@@ -500,18 +708,15 @@ enum TwinGeneralPreferences {
     let pref = { (key: AppPreference) -> TwinSettings.Control in
       .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(key) }, set: { ctx.setBoolPreference(key, $0) })
     }
+    // The new waypoint being typed, kept by the tab while its sheet closes and opens again.
     let ruleState = TwinLinkRulesState()
     // Kept across the page's builds (`customIsLive`): a switch flipped elsewhere refreshes the rows in place, so it slides.
-    let rulesRow = TwinKeptSettingsRow(), appsRow = TwinKeptSettingsRow()
+    let appsRow = TwinKeptSettingsRow()
     weak var page: TwinSettingsPage?
     let built = TwinSettingsPage(app: app, id: "pagesAndLinks") {
       let status = ctx.defaultBrowserStatus
       let routes = status.routesLinksToDew
       let modes = LinkPreviewMode.allCases
-      // Quick too (pages without a home yet), as a workspace like the person's.
-      let workspaces = ctx.workspaces.filter { (!$0.isSpecial || $0.isQuick) && !$0.isPrivate }
-      var places: [(String, PagePreference.OpenInWorkspace)] = workspaces.map { (IconText.titleWithIcon($0), .workspace(workspaceId: $0.id.uuidString)) }
-      if let shared = ctx.workspaces.first(where: { $0.isSpecial && !$0.isQuick }) { places.append((IconText.titleWithIcon(shared), .sharedWithMe)) }
       var links: [TwinSettings.Row] = []
       if !status.isDew {
         links.append(TwinSettings.Row(title: "Dew isn't your default browser",
@@ -523,19 +728,20 @@ enum TwinGeneralPreferences {
                                     control: .picker(id: "Preview links in the mini-window first", titles: modes.map(\.title),
                                                      selected: { modes.firstIndex(of: ctx.linkPreviewMode) ?? 0 }, pick: { ctx.linkPreviewMode = modes[$0] }),
                                     unavailable: !routes))
-      if let editor {
-        links.append(TwinSettings.Row(title: "Preferred workspace", subtitle: "Where links without a rule go.",
-                                      control: .picker(id: nil, titles: places.map(\.0), selected: { places.firstIndex { $0.1 == editor.openIn } ?? 0 },
-                                                       pick: { editor.setOpenIn(places[$0].1) }),
-                                      unavailable: !routes))
-      }
-      // `LinkRulesSection` (greyed while links from other apps skip Dew) and `AppsOpenedWithoutAskingRows`.
-      // Each made again only when what it shows changed (what it reads as it's made).
-      let rulesKey = LinkRulesKey(workspaces: ctx.workspaces.map(LinkRulesKey.Place.init), archived: ctx.archivedWorkspaces.map(LinkRulesKey.Place.init),
-                                  rules: ctx.linkRules, current: ctx.currentWorkspaceID)
-      let rules = rulesRow.show(rulesKey) { TwinLinkRulesView(app: app, context: ctx, state: ruleState) } height: { $0.height(width: $1) }
-      links.append(TwinSettings.Row(title: "Always open in", custom: { width in (rules, rules.height(width: width)) }, customIsLive: true,
-                                    unavailable: !routes))
+      // Waypoints (`LinkRulesRow`, 2026-11-16): the count and the button that opens the rules in a sheet
+      // over Settings. The row isn't greyed while Dew doesn't get the links, so its rules can still be seen, greyed.
+      _ = ctx.archivedWorkspaces.count   // the count's paused part follows archiving
+      var waypoints = TwinSettings.Row(title: TwinLinkRulesCopy.title, subtitle: TwinLinkRulesCopy.subtitle,
+                                       control: .button(title: "Set waypoints…", prominent: false, id: "linkRules.manage") {
+                                         guard let sheets = TwinPreferences.sheets(for: env) else { return }
+                                         sheets.present(sheet: TwinWaypoints.sheet(app: app, env: env, editor: editor, state: ruleState, routes: routes) {
+                                           sheets.closeSheet()
+                                           navigate(.general)
+                                         })
+                                       })
+      waypoints.buttonValue = TwinLinkRulesCopy.summary(ctx)
+      waypoints.buttonValueID = "preferences.linkRules.summary"
+      links.append(waypoints)
       let apps = appsRow.show(ctx.appsOpenedWithoutAsking) {
         TwinAppsOpenedWithoutAskingView(context: ctx) { page?.reload() }
       } height: { $0.height(width: $1) }
@@ -561,7 +767,14 @@ enum TwinGeneralPreferences {
                            control: .toggle(id: "Auto-order locked pages", disabled: false, disabledValue: false,
                                             get: { ctx.boolPreference(.orderedLockedTabList) }, set: { on in
                                               if on {
-                                                env.modals.present(.sensitiveOperation(AlertCatalogue.lockedAtTheTop(context: ctx)))
+                                                // Over Settings, which stays open on this tab (it closed for good when the alert
+                                                // replaced it).
+                                                let alert = AlertCatalogue.lockedAtTheTop(context: ctx)
+                                                if let sheets = TwinPreferences.sheets(for: env) {
+                                                  sheets.ask("lockedAtTheTop", alert) { page?.reload() }
+                                                } else {
+                                                  env.modals.present(.sensitiveOperation(alert))
+                                                }
                                               } else {
                                                 ctx.setBoolPreference(.orderedLockedTabList, false)
                                               }
@@ -585,7 +798,7 @@ enum TwinGeneralPreferences {
 /// the archived ones (a paused rule), the current one (the add row's pick). Of a workspace only what the rows show (its
 /// name with its icon, and whether it's Dew's own or incognito): a page loading, opening or being visited changes
 /// its summary's count and time, and the list made again for that took the keys from the field being typed in.
-private struct LinkRulesKey: Equatable {
+struct LinkRulesKey: Equatable {
   struct Place: Equatable {
     var id: UUID
     var title: String

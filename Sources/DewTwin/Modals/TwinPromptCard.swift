@@ -26,6 +26,8 @@ final class TwinPromptCard: NSView {
     /// A command dialog button's icon (`ModalButton.icon`: `IconGlyph` at 12 pt in a 20 × 15 frame just before the title,
     /// Clean up's tornado, Organize's lock).
     var icon: IconSpec? = nil
+    /// A second E2E frame on the button: a command dialog's `modal.button.<title>` (`ModalActionButtonView`'s `e2eFrame`).
+    var alsoTagged: String? = nil
     var action: () -> Void
 
     /// `ContentModalButton.triggerShortcuts`.
@@ -456,6 +458,7 @@ final class TwinPromptCard: NSView {
       let id = spec.testID ?? "promptModal.button.\(spec.title)"
       setAccessibilityIdentifier(id)
       E2EViewFramesTwin.tag(self, id)
+      if let also = spec.alsoTagged { E2EViewFramesTwin.tag(self, also) }
       caps.wantsLayer = true
       addSubview(caps)
       TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
@@ -674,9 +677,8 @@ enum TwinPrompts {
       return TwinPromptCard(app: app, title: PromptCopy.host(request.origin), icon: PromptCopy.mediaCaptureIcon(for: request.kinds),
                             text: "This website would like to:", buttons: buttons, content: rows, contentSpacing: 12,
                             identifier: "modal.mediaCapture")
-    case .whatsNew(let releases, let since):
-      return TwinWhatsNew.view(app: app, releases: releases, since: since, reports: (NSApp.delegate as? AppDelegate)?.services?.backend?.reports,
-                               dismiss: dismiss)
+    case .whatsNew(let card):
+      return TwinWhatsNew.view(app: app, card: card, reports: (NSApp.delegate as? AppDelegate)?.services?.backend?.reports, dismiss: dismiss)
     default:
       if let view = Group3Prompts.view(for: modal, presenter: presenter, app: app) { return view }
       TwinStub.notBuilt("page question \(String(describing: modal).prefix(40))")

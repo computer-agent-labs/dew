@@ -11,12 +11,13 @@ import DewCore
 @MainActor
 final class TwinSiteSearchPreferences: NSView {
   /// The keyword column (`SiteSearchPreferencesView.keywordWidth`).
-  static let keywordWidth: CGFloat = 92
+  static let keywordWidth: CGFloat = 76
   static let addressPlaceholder = "https://example.com/search?q=%s"
 
   private let app: AppState
   private let env: CommandEnvironment
-  private let backLink: TwinBackLink
+  /// nil in a sheet over Settings (its ✕ closes it).
+  private let backLink: TwinBackLink?
   private var page: TwinSettingsPage!
   /// The person's rows, kept by what they show (`.id("\(keyword)|\(address)")`: a saved change makes a new row).
   private var keywordRows: [String: KeywordRow] = [:]
@@ -27,13 +28,14 @@ final class TwinSiteSearchPreferences: NSView {
   private var find = ""
   private var reloadQueued = false
 
-  init(app: AppState, env: CommandEnvironment, back: @escaping () -> Void) {
+  /// `back` nil: in a sheet over Settings, where the sheet's subtitle says how to use a keyword.
+  init(app: AppState, env: CommandEnvironment, back: (() -> Void)?) {
     self.app = app
     self.env = env
-    backLink = TwinBackLink(title: "General", id: "preferences.siteSearch.back", action: back)
+    backLink = back.map { TwinBackLink(title: "General", id: "preferences.siteSearch.back", action: $0) }
     addRow = AddRow(app: app, settings: env.settings)
     super.init(frame: .zero)
-    addSubview(backLink)
+    if let backLink { addSubview(backLink) }
     page = TwinSettingsPage(app: app, id: "siteSearch") { [weak self] in self?.groups() ?? [] }
     addSubview(page)
     addRow.sizeChanged = { [weak self, weak addRow] in if let addRow { self?.relayout(from: addRow) } }
@@ -69,7 +71,7 @@ final class TwinSiteSearchPreferences: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// The page's height (`.frame(height: SettingsMetrics.pageHeight, alignment: .top)`).
+  /// The page's height (`.frame(height: back == nil ? nil : SettingsMetrics.pageHeight, alignment: .top)`).
   override var fittingSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: SettingsMetrics.pageHeight) }
 
   private func groups() -> [TwinSettings.Group] {
@@ -90,8 +92,8 @@ final class TwinSiteSearchPreferences: NSView {
     ownRows.append(TwinSettings.Row(title: "Add", custom: { width in (add, add.height(width: width)) }))
     let findRow = findRow
     var groups = [
-      TwinSettings.Group(title: "Your keywords", footer: "Type a keyword in Lazy Search, then press Tab, to search its site. "
-                           + "In the address, %s is where your search goes.", rows: ownRows),
+      // How to use a keyword is the sheet's subtitle; the card's footer is about its addresses only.
+      TwinSettings.Group(title: "Your keywords", footer: "In the address, %s is where your search goes.", rows: ownRows),
       TwinSettings.Group(title: "Built in", footer: "Search engines and popular sites with a search of their own.",
                          rows: [TwinSettings.Row(title: "Find", custom: { _ in (findRow, findRow.height) })]),
     ]
@@ -109,9 +111,12 @@ final class TwinSiteSearchPreferences: NSView {
 
   override func layout() {
     super.layout()
-    let bs = backLink.fittingSize
-    backLink.frame = CGRect(x: 0, y: 0, width: bs.width, height: bs.height)
-    let top = bs.height + 8
+    var top: CGFloat = 0
+    if let backLink {
+      let bs = backLink.fittingSize
+      backLink.frame = CGRect(x: 0, y: 0, width: bs.width, height: bs.height)
+      top = bs.height + 8
+    }
     page.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
   }
 

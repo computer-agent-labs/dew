@@ -39,8 +39,13 @@ enum TwinWebsitePreferences {
                                      control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.allowThirdPartyCookies) },
                                                       set: { value in
                                                         ctx.setBoolPreference(.allowThirdPartyCookies, value)
-                                                        env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .websiteSettings(.settings)),
-                                                                                       large: false))
+                                                        // Asked over Settings (sub-views are sheets): Later closes the question.
+                                                        if let sheets = TwinPreferences.sheets(for: env) {
+                                                          sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
+                                                        } else {
+                                                          env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .websiteSettings(.settings)),
+                                                                                         large: false))
+                                                        }
                                                       })))
       var each: [TwinSettings.Row] = []
       if let list {

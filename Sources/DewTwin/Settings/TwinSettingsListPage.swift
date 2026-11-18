@@ -64,10 +64,17 @@ final class TwinSettingsListPage: NSView {
 
   var searchText: String { search.text }
 
-  /// `back`: the title and action of the link above the page (`SettingsBackLink`), 8 pt over it.
-  init(app: AppState, placeholder: String, back: (title: String, id: String, action: () -> Void)? = nil, build: @escaping (TwinSettingsListPage) -> Content) {
+  /// In a sheet over Settings (`settingsInSheet`): no intro (the sheet's subtitle), the search field and menu as the card's
+  /// top row over a hairline, the list (or why there's nothing) under them in the same card.
+  private let inSheet: Bool
+  private let topHairline = TwinStillLayer()
+
+  /// `back`: the title and action of the link above the page (`SettingsBackLink`), 8 pt over it. `inSheet`: in a sheet.
+  init(app: AppState, placeholder: String, back: (title: String, id: String, action: () -> Void)? = nil, inSheet: Bool = false,
+       build: @escaping (TwinSettingsListPage) -> Content) {
     self.app = app
     self.build = build
+    self.inSheet = inSheet
     self.back = back.map { TwinBackLink(title: $0.title, id: $0.id, action: $0.action) }
     search = TwinPrefSearchField(app: app, placeholder: placeholder)
     menuButton = TwinSettingsMenuButton(app: app)
@@ -98,6 +105,9 @@ final class TwinSettingsListPage: NSView {
     edge.fillColor = nil
     edge.lineWidth = 1
     layer?.addSublayer(edge)
+    topHairline.isHidden = !inSheet
+    layer?.addSublayer(topHairline)
+    intro.isHidden = inSheet
     actionLabel.font = TwinSettings.titleFont
     actionButton.content.addSubview(actionLabel)
     actionButton.action = { [weak self] in self?.action?() }
@@ -164,7 +174,7 @@ final class TwinSettingsListPage: NSView {
 
   private func layoutAction(animated: Bool) {
     let s = actionSize
-    let frame = CGRect(x: bounds.width - s.width, y: bounds.height - 10 - s.height, width: s.width, height: s.height)
+    let frame = CGRect(x: bounds.width - s.width, y: bounds.height - (inSheet ? 0 : 10) - s.height, width: s.width, height: s.height)
     TwinLayerMotion.set(actionButton, frame: frame, animation: animated ? AnimationPolicy.app(.interactiveSpring()) : nil)
     let ls = actionLabel.intrinsicContentSize
     actionLabel.frame = CGRect(x: (s.width - ls.width) / 2, y: (s.height - ls.height) / 2, width: ls.width, height: ls.height)
@@ -180,25 +190,46 @@ final class TwinSettingsListPage: NSView {
       back.frame = CGRect(x: 0, y: 0, width: bs.width, height: bs.height)
       y = bs.height + 8
     }
-    // The intro, 6 pt above and below, 14 pt in; then 5 pt.
-    intro.textColor = TwinSettings.secondaryText
-    let ih = ceil(intro.sizeThatFits(NSSize(width: width - 28 + 4, height: .greatestFiniteMagnitude)).height)
-    intro.frame = CGRect(x: 14 - 2, y: y + 6, width: width - 28 + 4, height: ih)
-    y += 6 + ih + 6 + 5
-    // The search field and the menu (32 pt), on one baseline, 5 pt apart; 10 pt over the list.
-    let fs = search.fittingSize
-    let ms = menuButton.fittingSize
-    let lineHeight = max(fs.height, ms.height)
-    menuButton.frame = CGRect(x: width - ms.width, y: y + (lineHeight - ms.height) / 2, width: ms.width, height: ms.height)
-    search.frame = CGRect(x: 0, y: y + (lineHeight - fs.height) / 2, width: max(0, menuButton.frame.minX - 5), height: fs.height)
-    y += lineHeight + 10
-    // The action at the bottom right (10 pt under it), 5 pt under the list.
+    var cardTop = y
+    if inSheet {
+      // The card's top row: the search field and the menu, 8 pt apart, 14 × 10 pt in, a hairline under it.
+      let fs = search.fittingSize
+      let ms = menuButton.fittingSize
+      let lineHeight = max(fs.height, ms.height)
+      menuButton.frame = CGRect(x: width - 14 - ms.width, y: y + 10 + (lineHeight - ms.height) / 2, width: ms.width, height: ms.height)
+      search.frame = CGRect(x: 14, y: y + 10 + (lineHeight - fs.height) / 2, width: max(0, menuButton.frame.minX - 8 - 14), height: fs.height)
+      y += 10 + lineHeight + 10
+      topHairline.frame = CGRect(x: 14, y: y, width: width - 28, height: 1)
+      topHairline.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+      y += 1
+    } else {
+      // The intro, 6 pt above and below, 14 pt in; then 5 pt.
+      intro.textColor = TwinSettings.secondaryText
+      let ih = ceil(intro.sizeThatFits(NSSize(width: width - 28 + 4, height: .greatestFiniteMagnitude)).height)
+      intro.frame = CGRect(x: 14 - 2, y: y + 6, width: width - 28 + 4, height: ih)
+      y += 6 + ih + 6 + 5
+      // The search field and the menu (32 pt), on one baseline, 5 pt apart; 10 pt over the list.
+      let fs = search.fittingSize
+      let ms = menuButton.fittingSize
+      let lineHeight = max(fs.height, ms.height)
+      menuButton.frame = CGRect(x: width - ms.width, y: y + (lineHeight - ms.height) / 2, width: ms.width, height: ms.height)
+      search.frame = CGRect(x: 0, y: y + (lineHeight - fs.height) / 2, width: max(0, menuButton.frame.minX - 5), height: fs.height)
+      y += lineHeight + 10
+      cardTop = y
+    }
+    // The action at the bottom right (10 pt under it; in a sheet, at the bottom, 12 pt under the card), 5 pt under the
+    // list. Nothing to act on: no button, the card taking its room.
     layoutAction(animated: false)
-    let listRect = CGRect(x: 0, y: y, width: width, height: max(0, actionButton.frame.minY - 5 - y))
+    let isEmpty: Bool = { if case .empty = state { return true } else { return false } }()
+    actionButton.isHidden = isEmpty
+    let listBottom = isEmpty ? bounds.height - (inSheet ? 0 : 10) : actionButton.frame.minY - (inSheet ? 12 : 5)
+    let listRect = CGRect(x: 0, y: y, width: width, height: max(0, listBottom - y))
     let showsRows: Bool = { if case .rows = state { return true } else { return false } }()
     scroll.isHidden = !showsRows
-    card.isHidden = !showsRows
-    edge.isHidden = !showsRows
+    // In a sheet the card is always there: the search row is in it.
+    let cardRect = inSheet ? CGRect(x: 0, y: cardTop, width: width, height: max(0, listBottom - cardTop)) : listRect
+    card.isHidden = !(showsRows || inSheet)
+    edge.isHidden = card.isHidden
     empty.isHidden = { if case .empty = state { return false } else { return true } }()
     if !empty.isHidden {
       empty.textColor = TwinSettings.secondaryText
@@ -209,10 +240,10 @@ final class TwinSettingsListPage: NSView {
       let ls = loading.fittingSize
       loading.frame = CGRect(x: listRect.midX - ls.width / 2, y: listRect.midY - ls.height / 2, width: ls.width, height: ls.height)
     }
-    card.frame = listRect
+    card.frame = cardRect
     card.backgroundColor = NSColor.labelColor.opacity(0.045).cgColor(in: appearance)
     edge.frame = bounds
-    edge.path = TwinShapes.continuous(listRect.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
+    edge.path = TwinShapes.continuous(cardRect.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
     edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
     scroll.frame = listRect
     // The rows, 1 pt in from the card, hairlines between them.
@@ -1001,7 +1032,11 @@ final class TwinTweakRow: NSView, TwinListRow, TwinAccentedRow, NSPopoverDelegat
 /// of the profile's after asking.
 @MainActor
 enum TwinWebsiteDataPreferences {
-  static func page(env: CommandEnvironment, app: AppState, back: @escaping () -> Void) -> NSView {
+  /// Its intro line (a sheet's subtitle).
+  static let intro = "Websites store data that can track you. Clearing it can sign you out."
+
+  /// `back` nil: in a sheet over Settings (its ✕ closes it).
+  static func page(env: CommandEnvironment, app: AppState, back: (() -> Void)?) -> NSView {
     @MainActor final class State {
       var loaded = false
       var stores: [(UUID?, [WebsiteDataRecord])] = []
@@ -1014,7 +1049,7 @@ enum TwinWebsiteDataPreferences {
       return profiles.first { $0.id == (id ?? BrowserProfile.personalID) } ?? profiles.first(where: \.isPersonal) ?? .personal()
     }
     let profileTitle = { (id: UUID?) in "\(storeProfile(id).name) profile" }
-    let list = TwinSettingsListPage(app: app, placeholder: "Search websites", back: ("Websites", "preferences.websites.settings", back)) { page in
+    let list = TwinSettingsListPage(app: app, placeholder: "Search websites", back: back.map { (title: "Websites", id: "preferences.websites.settings", action: $0) }, inSheet: back == nil) { page in
       let records = st.stores.first { $0.0 == st.selectedStore }?.1 ?? []
       let query = page.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       let visible = query.isEmpty ? records : records.filter { $0.domain.contains(query) }
@@ -1051,7 +1086,7 @@ enum TwinWebsiteDataPreferences {
         }
       }
       let search = page.searchText
-      return .init(intro: "Websites store data that can track you. Clearing it can sign you out.",
+      return .init(intro: Self.intro,
                    state: !st.loaded ? .loading : visible.isEmpty ? .empty(search.isEmpty ? "No website data yet" : "No websites match “\(search)”") : .rows,
                    actionTitle: buttonTitle, actionID: "websites.clearData",
                    action: { [weak page] in
@@ -1089,11 +1124,15 @@ enum TwinWebsiteDataPreferences {
 /// site, found by site, narrowed to one agent with the menu, picked by clicking, removed with the button.
 @MainActor
 enum TwinAgentAccessPreferences {
-  static func page(store: AgentGrantStore?, app: AppState, back: @escaping () -> Void) -> NSView {
+  /// Its intro line (a sheet's subtitle).
+  static let intro = "Dew asks the first time an agent uses a site. Remove an answer to be asked again."
+
+  /// `back` nil: in a sheet over Settings (its ✕ closes it).
+  static func page(store: AgentGrantStore?, app: AppState, back: (() -> Void)?) -> NSView {
     @MainActor final class State { var agentKey: String?; var toRemove: Set<String> = [] }
     let st = State()
     store?.prune()
-    return TwinSettingsListPage(app: app, placeholder: "Search sites", back: ("AI", "preferences.agentAccess.back", back)) { page in
+    return TwinSettingsListPage(app: app, placeholder: "Search sites", back: back.map { (title: PreferencesCategory.agentAccess.name, id: "preferences.agentAccess.back", action: $0) }, inSheet: back == nil) { page in
       let groups = store?.byAgent ?? []
       // The chosen agent with nothing left: back to all agents.
       if let key = st.agentKey, !groups.contains(where: { $0.agentKey == key }) { st.agentKey = nil }
@@ -1121,8 +1160,8 @@ enum TwinAgentAccessPreferences {
         }
       }
       let search = page.searchText
-      return .init(intro: "Dew asks the first time an agent uses a site. Remove an answer to be asked again.",
-                   state: rows.isEmpty ? .empty(groups.isEmpty ? "No agent has asked yet" : "No sites match “\(search)”") : .rows,
+      return .init(intro: Self.intro,
+                   state: rows.isEmpty ? .empty(groups.isEmpty ? "No agent has asked yet. Sites show here after you answer." : "No sites match “\(search)”") : .rows,
                    actionTitle: AgentAccessText.actionTitle(picked: picked.count, agentName: agent?.agentName), actionID: "agentAccess.remove",
                    action: { [weak page] in
                      guard let store else { return }
