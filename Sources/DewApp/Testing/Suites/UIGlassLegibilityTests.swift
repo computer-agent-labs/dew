@@ -572,6 +572,12 @@ extension UISuites {
               let floor: Double = scheme == .dark ? 2 : 5
               ctx.expect((depth.first ?? 0) >= floor, "\(scheme.title), \(phase): the row's drop shadow below its \(side) edge", line)
             }
+            // At rest, the soft wide shadow round its sides too (today's app 4-6 pt out: 7.8 light, 1.1 dark, left and right;
+            // ours without it: 0).
+            if held == nil, side == "left" || side == "right", depth.count > 2 {
+              let floor: Double = scheme == .dark ? 0.5 : 3
+              ctx.expect(depth[2] >= floor, "\(scheme.title), at rest: the row's soft drop shadow 4-6 pt off its \(side) edge", line)
+            }
             #endif
           }
         }
