@@ -633,7 +633,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   /// The pencil (or a UI scenario): the row's title becomes a field, its typed name `draft` (the page's own title by
   /// default). Another row's edit is kept first.
   private func beginRowRename(_ page: ShelfItem, draft: String? = nil) {
-    if let editing = renamingRow, editing != page.id { commitRowRename(editing, text: rowByID[editing]?.editedText ?? "") }
+    if let editing = renamingRow, editing != page.id { commitRowRename(editing, text: rowByID[editing]?.editedText ?? pendingRowDraft) }
     let text = draft ?? page.title
     renamingRow = page.id
     pendingRowDraft = text
@@ -658,7 +658,8 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private func commitRowRename(_ id: String, text: String?) {
     guard renamingRow == id else { return }
     endRowEdit(id)
-    Self.renamePage(id, to: text ?? "", env: env)
+    guard let text else { return }
+    Self.renamePage(id, to: text, env: env)
   }
 
   private static func renamePage(_ id: String, to text: String, env: CommandEnvironment) {
