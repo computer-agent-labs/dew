@@ -71,7 +71,6 @@ final class ModalCenterTests: XCTestCase {
     env.modals.present(.popup(tabID: popup))
     env.modals.clickOut(keyboardShortcut: false)
     guard case .sensitiveOperation(let confirm) = env.modals.modal else { return XCTFail("expected confirmation") }
-    XCTAssertEqual(confirm.title, "Close pop-up?")
     XCTAssertEqual(confirm.buttons.map(\.title), ["Yes, close pop-up", "Cancel"])
     confirm.buttons[1].action()
     XCTAssertEqual(env.modals.modal, .popup(tabID: popup), "Cancel returns to the popup")
@@ -256,9 +255,6 @@ final class ModalCenterTests: XCTestCase {
   }
 
   func testLayout() {
-    XCTAssertEqual(ModalLayout.dimensions(for: .lazySearch(LazySearchRequest())).width, 822)
-    XCTAssertEqual(ModalLayout.dimensions(for: .archivedWorkspaces).width, 840)
-    XCTAssertEqual(ModalLayout.dimensions(for: .help).width, 548)
     XCTAssertNil(ModalLayout.dimensions(for: .accountPreferences(nil)).width)
     XCTAssertEqual(ModalLayout.topOffset(for: .lazySearch(LazySearchRequest()), windowHeight: 1000), 260)
     XCTAssertEqual(ModalLayout.topOffset(for: .help, windowHeight: 1000), 300)

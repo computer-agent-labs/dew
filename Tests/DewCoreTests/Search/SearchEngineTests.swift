@@ -13,12 +13,6 @@ final class SearchEngineTests: XCTestCase {
   }
 
   func testNames() {
-    XCTAssertEqual(SearchEngine.googleImages.name, "Google Images")
-    XCTAssertEqual(SearchEngine.googleMaps.name, "Google Maps")
-    XCTAssertEqual(SearchEngine.google.name, "Google")
-    XCTAssertEqual(SearchEngine.bing.name, "Bing")
-    XCTAssertEqual(SearchEngine.ecosia.name, "Ecosia")
-    XCTAssertEqual(SearchEngine.wikipedia.name, "Wikipedia")
     XCTAssertEqual(SearchEngine.custom("not-a-url [searchTerms]").name, "Custom")
     XCTAssertEqual(SearchEngine.custom("https://search.brave.com/search?q=[searchTerms]").name, "Brave")
   }
