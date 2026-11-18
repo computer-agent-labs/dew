@@ -287,12 +287,152 @@ extension UISuites {
       try await showsPage("a web page again", after)
     }
 
+    // Dew's Acknowledgements page (`dew://acknowledgements`): the licences read at build time from the CEF
+    // the app links, the Swift packages and Licenses (`Acknowledgements.deflate`), and the sources of the
+    // currency rates Dew has. From the Dew menu (under About Dew) and the command bar; drawn by Dew, never in the engine.
+    s.test("dew pages: dew://acknowledgements lists Dew's, Convex's, CEF's and Chromium's licences and the rates' sources",
+           timeout: 300, requires: [.shellDriver, .commandDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let backend = try E2EDew.backend(ctx)
+      ctx.onCleanup {
+        for tab in system.env.context.tabs where DewPage.page(tab.url) == .acknowledgements {
+          system.env.context.closeTab(tab.id, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
+        }
+      }
+      _ = await backend.currencyRates.refreshIfDue(force: true)
+
+      // What the build put in the app: every section, nothing short.
+      let data = try ctx.unwrap(Acknowledgements.bundled(), "the app's Acknowledgements.deflate")
+      ctx.expectEqual(data.sections.map(\.id), ["dew", "convex", "cef", "chromium"], "its sections")
+      let dew = data.sections.first { $0.id == "dew" }?.entries ?? []
+      ctx.expect(Set(["Sparkle", "GRDB", "SQLCipher", "Convex Swift", "HSLuv", "Public Suffix List"]).isSubset(of: Set(dew.map(\.name))),
+                 "Dew's packages, ported code and data", dew.map(\.name).joined(separator: ", "))
+      ctx.expect(dew.allSatisfy { !data.texts(of: $0).joined().isEmpty }, "each with its licence")
+      let convex = data.sections.first { $0.id == "convex" }?.entries ?? []
+      ctx.expect(convex.count >= 100 && convex.contains { $0.name == "tokio" } && convex.contains { $0.name == "rustls" },
+                 "the Rust crates in Convex's library", "\(convex.count)")
+      let cef = data.sections.first { $0.id == "cef" }?.entries.first
+      ctx.expect(cef.map { data.texts(of: $0).joined().contains("Marshall A. Greenblatt") } ?? false, "CEF's own licence")
+      let chromium = data.sections.first { $0.id == "chromium" }?.entries ?? []
+      ctx.expect(chromium.count >= 300 && chromium.contains { $0.name == "ffmpeg" } && chromium.contains { $0.name == "The Chromium Project" },
+                 "Chromium's components, from CEF's credits", "\(chromium.count)")
+
+      try await ctx.step("the Dew menu has it under About Dew, and opens the page") {
+        let items = system.env.menuBarModel().menus.first { $0.title == "Dew" }?.items.map(\.id) ?? []
+        ctx.expectEqual(Array(items.prefix(2)), ["about", CommandID.openAcknowledgements.rawValue], "right under About Dew")
+        system.env.performMenuCommand(.openAcknowledgements, keyEvent: nil)
+        try await ctx.waitUntil("the page in front", timeout: 5) { app.currentWorkspace?.primaryTab?.dewPage == .acknowledgements }
+        ctx.expectEqual(app.currentWorkspace?.primaryTab?.url?.absoluteString, "dew://acknowledgements", "its address")
+        ctx.expectEqual(app.currentWorkspace?.primaryTab?.userFacingTitle, "Acknowledgements", "its title")
+        ctx.expect(app.currentWorkspace?.primaryTab?.liveState.hasBrowser == false, "never loaded in the engine")
+        _ = try await ctx.visibleControl("acknowledgements.section.dew", in: w, "Dew's components", timeout: 5)
+        await ctx.sleep(0.4)
+        ctx.capture(w, "acknowledgements-page")
+      }
+
+      try await ctx.step("a row opens to its licence") {
+        let sparkle = try ctx.unwrap(dew.first { $0.name == "Sparkle" }, "Sparkle's row")
+        let row = try await ctx.visibleControl("acknowledgements.row.\(sparkle.id)", in: w, "Sparkle's row")
+        await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
+        // Its licence is taller than the window: under the row, not scrolled to (the row stays where it was clicked).
+        try await ctx.waitUntil("Sparkle's licence under its row", timeout: 3) {
+          E2EViewFrames.frame("acknowledgements.open.\(sparkle.id)", in: w) != nil
+        }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "acknowledgements-row-open")
+        let again = try ctx.unwrap(E2EViewFrames.visibleFrame("acknowledgements.row.\(sparkle.id)", in: w), "Sparkle's row, still in sight")
+        await E2EInput.click(at: NSPoint(x: again.midX, y: again.midY), in: w)
+        try await ctx.waitUntil("closed again", timeout: 3) { E2EViewFrames.frame("acknowledgements.open.\(sparkle.id)", in: w) == nil }
+      }
+
+      try await ctx.step("the currency rates' sources: each one, what its terms ask, and the pegs") {
+        let rates = CurrencyAcknowledgements(backend.currencyRates.rates)
+        ctx.expectEqual(rates.sources.map(\.id), ["ecb", "hmrc", "nbk"], "the mock's sources")
+        ctx.expectEqual(rates.pegs.map(\.id), ["peg:AED"], "and its peg")
+        ctx.expect(rates.sources.first { $0.id == "hmrc" }?.notice?.contains("Open Government Licence v3.0") == true, "OGL's statement")
+        // Each closed at first, like a licence, with VoiceOver's Collapsed; a click opens it.
+        for id in ["ecb", "hmrc", "nbk", "pegs"] {
+          _ = try await ctx.visibleControl("acknowledgements.row.rates.\(id)", in: w, "\(id)'s row", scrollingIn: "acknowledgements.page")
+          ctx.expect(E2EViewFrames.frame("acknowledgements.rates.\(id)", in: w) == nil, "\(id): closed at first")
+        }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "acknowledgements-currency-closed")
+        for id in ["ecb", "hmrc", "nbk", "pegs"] {
+          let row = try await ctx.visibleControl("acknowledgements.row.rates.\(id)", in: w, "\(id)'s row")
+          await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
+          try await ctx.waitUntil("\(id): open", timeout: 3) { E2EViewFrames.frame("acknowledgements.rates.\(id)", in: w) != nil }
+        }
+        _ = try await ctx.visibleControl("acknowledgements.section.currency", in: w, "the currency section")
+        await ctx.sleep(0.4)
+        ctx.capture(w, "acknowledgements-currency")
+      }
+
+      // The longest licences (ScreenAI's 721,000 characters as one Text would freeze Dew for minutes): each
+      // opens at once and the page scrolls through it without a stall: 0.8 of a screen per wheel step, so every line
+      // passes through sight.
+      @MainActor func scrollDown(to id: String, steps: Int) async -> (reached: Bool, slowest: TimeInterval) {
+        var slowest: TimeInterval = 0
+        for _ in 0..<steps where E2EViewFrames.visibleFrame(id, in: w) == nil {
+          guard let page = E2EViewFrames.frame("acknowledgements.page", in: w) else { break }
+          let start = Date()
+          E2EInput.scroll(dy: -page.height * 0.8, at: NSPoint(x: page.midX, y: page.midY), in: w)
+          await ctx.sleep(0.05)
+          slowest = max(slowest, Date().timeIntervalSince(start))
+        }
+        return (E2EViewFrames.visibleFrame(id, in: w) != nil, slowest)
+      }
+      for name in ["Android NDK", "ScreenAI Library"] {
+        try await ctx.step("\(name)'s licence opens at once and scrolls through without a stall") {
+          let entry = try ctx.unwrap(chromium.first { $0.name == name }, "\(name)'s entry")
+          let size = data.texts(of: entry).map(\.utf16.count).reduce(0, +)
+          let pieces = data.chunks(of: entry).count
+          ctx.log("\(name): \(size) characters, \(pieces) pieces")
+          ctx.expect(size > 400_000, "\(name): one of the longest", "\(size)")
+          // The first time, from the top: past Convex's crates and into Chromium's section.
+          if name == "Android NDK" {
+            let first = try ctx.unwrap(chromium.first, "Chromium's first")
+            let reached = await scrollDown(to: "acknowledgements.row.\(first.id)", steps: 200)
+            ctx.expect(reached.reached, "Chromium's section reached, after Convex's crates")
+            await ctx.sleep(0.4)
+            ctx.capture(w, "acknowledgements-chromium")
+          }
+          let found = await scrollDown(to: "acknowledgements.row.\(entry.id)", steps: 200)
+          ctx.expect(found.reached, "\(name)'s row reached")
+          let row = try await ctx.visibleControl("acknowledgements.row.\(entry.id)", in: w, "\(name)'s row")
+          let clicked = Date()
+          await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
+          try await ctx.waitUntil("\(name): its licence's first piece", timeout: 5) {
+            E2EViewFrames.frame("acknowledgements.piece.\(entry.id).0", in: w) != nil
+          }
+          let opened = Date().timeIntervalSince(clicked)
+          ctx.log("\(name): open in \(Int(opened * 1000)) ms")
+          ctx.expect(opened < 2, "\(name): open in under 2 s", "\(Int(opened * 1000)) ms")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "acknowledgements-long-\(name == "ScreenAI Library" ? "screenai" : "ndk")")
+          let through = await scrollDown(to: "acknowledgements.piece.\(entry.id).\(pieces - 1)", steps: 600)
+          ctx.log("\(name): slowest wheel step \(Int(through.slowest * 1000)) ms")
+          ctx.expect(through.reached, "\(name): scrolled to its licence's last piece")
+          ctx.expect(through.slowest < 1, "\(name): no wheel step stalls", "\(Int(through.slowest * 1000)) ms")
+        }
+      }
+
+      try await ctx.step("the command bar's Acknowledgements goes to the open page, not a second one") {
+        system.env.run(.openAcknowledgements)
+        await ctx.sleep(0.3)
+        ctx.expectEqual(system.env.context.tabs.filter { DewPage.page($0.url) == .acknowledgements }.count, 1, "one page")
+        ctx.expect(app.currentWorkspace?.primaryTab?.dewPage == .acknowledgements, "in front")
+      }
+    }
+
     // Every Chromium page fails like a page that doesn't exist (`DewBlockedPages.h`): Chromium's URL blocklist is
-    // `chrome://*` and `chrome-untrusted://*`, its allow-list extensions, print preview and Chromium's notices. A page
-    // that works in Chrome, one that's blank or refused in Dew, a made-up one: Dew's card, a history entry. What opens
+    // `chrome://*` and `chrome-untrusted://*`, its allow-list extensions and print preview. A page that works in Chrome,
+    // one that's blank or refused in Dew, Chromium's notices (Dew's own are dew://acknowledgements), a made-up one:
+    // Dew's card, a history entry. What opens
     // Dew's stand-in (print preview's page as a page, chrome-untrusted://, devtools://, Chromium's commands) fails the
     // same way and keeps the address it was given.
-    s.test("dew pages: every Chromium page but extensions, print preview and the notices fails with Dew's card, commands too",
+    s.test("dew pages: every Chromium page but extensions and print preview fails with Dew's card, commands too",
            timeout: 240, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -332,15 +472,16 @@ extension UISuites {
       for address in ["chrome://settings", "chrome://settings/passwords", "chrome://version", "chrome://flags", "chrome://history",
                       "chrome://downloads", "chrome://password-manager", "chrome://gpu", "chrome://net-internals", "chrome://terms",
                       "chrome://new-tab-page", "chrome://newtab", "chrome://webui-gallery", "chrome://critical-actions-internals",
-                      "chrome://dew-e2e-no-such-page", "chrome:settings", "about:version"] {
+                      "chrome://credits", "chrome://license", "chrome://dew-e2e-no-such-page", "chrome:settings", "about:version",
+                      "about:credits"] {
         let url = try typed(address)
         app.runtime.navigate(tab, to: url)
         let host = address.hasPrefix("about:") ? String(address.dropFirst(6)) : (address.hasPrefix("chrome:settings") ? "settings" : URL(string: address)?.host ?? "")
         try await fails("typed \(address)", url, host: host == "newtab" ? "new-tab-page" : host)  // Chromium's own rewrite
       }
 
-      // The pages Dew keeps: extension management (dew://extensions), Chromium's open-source notices.
-      for (address, host) in [("chrome://extensions/shortcuts", "extensions"), ("chrome://credits", "credits"), ("chrome://license", "license")] {
+      // The page Dew keeps: extension management (dew://extensions).
+      for (address, host) in [("chrome://extensions/shortcuts", "extensions")] {
         let url = try typed(address)
         app.runtime.navigate(tab, to: url)
         try await opens("typed \(address)", url, host: host)
