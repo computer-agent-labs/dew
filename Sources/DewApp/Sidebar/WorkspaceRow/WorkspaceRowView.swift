@@ -702,8 +702,9 @@ final class WorkspaceRowView: NSView {
         restBackground.layer?.opacity = l
         let m = (1 - l) / max(0.001, 1 - l * Float(a))
         material.opacity = m
-        // Its shadow fades as the tint does (1 − l), not as the material: the still one's comes in at l.
-        materialShadow.opacity = m > 0 ? min(1, (1 - l) / m) : 0
+        // Its shadow fades as the tint does, not as the material: 1 − l·a, so it shows at m·(1 − l·a) = 1 − l while the
+        // still one's comes in at l.
+        materialShadow.opacity = 1 - l * Float(a)
       } else {
         materialShadow.opacity = 1
       }
