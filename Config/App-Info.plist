@@ -40,6 +40,8 @@
 	<!-- Sparkle (AppUpdater): empty feed and key in local builds, which never check. -->
 	<key>SUFeedURL</key><string>$(DEW_UPDATE_FEED_URL)</string>
 	<key>SUPublicEDKey</key><string>$(DEW_UPDATE_PUBLIC_KEY)</string>
+	<!-- Settings › General "Nightly updates" (NightlyUpdates): the beta feed; empty means no switch. -->
+	<key>DewBetaFeedURL</key><string>$(DEW_UPDATE_BETA_FEED_URL)</string>
 	<key>SUEnableAutomaticChecks</key><true/>
 	<key>SUAllowsAutomaticUpdates</key><true/>
 	<key>SUAutomaticallyUpdate</key><true/>

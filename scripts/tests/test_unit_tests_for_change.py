@@ -1,0 +1,473 @@
+"""Tests for scripts/unit-tests-for-change.py, on a small made-up repository shaped like Dew's.
+
+Run: python3 -m unittest discover -s scripts/tests
+"""
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parent.parent / "unit-tests-for-change.py"
+spec = importlib.util.spec_from_file_location("unit_tests_for_change", SCRIPT)
+selector = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(selector)
+
+SCANS = {f"DewCoreTests/{c}" for c in selector.SOURCE_SCANS}
+
+FILES = {
+    "project.yml": "name: Dew\n",
+    "Makefile": "test:\n",
+    "docs/testing.md": "# Testing\n",
+    "Tests/E2E/tools/run.mjs": "//\n",
+    # DewCore: a shared folder, a leaf area with its tests, another area.
+    "Sources/DewCore/Model/Workspace.swift": "public struct Workspace {}\n",
+    "Sources/DewShared/DewWire.swift": "public enum DewWire {}\n",
+    "Sources/DewCore/Search/QueryRanker.swift": "struct QueryRanker {\n  func rank() {}\n}\nfunc rankAll() {}\n",
+    "Sources/DewCore/Search/SearchHistory.swift": "final class SearchHistory {}\n",
+    "Sources/DewCore/Search/Resources/engines.json": "[]\n",
+    "Sources/DewCore/Search/SearchEngines.swift": 'let engineList = "engines.json"\nstruct SearchEngines {}\n',
+    "Sources/DewCore/Hindsight/HindsightStore.swift": "final class HindsightStore {}\n",
+    "Sources/DewCore/UI/Tag.swift": "extension HindsightStore {\n  func tag() {}\n}\n",
+    "Tests/DewCoreTests/Fixtures.swift": "func makeFixture() {}\n",
+    "Tests/DewCoreTests/Search/QueryRankerTests.swift": "import XCTest\nfinal class QueryRankerTests: XCTestCase {}\n",
+    "Tests/DewCoreTests/Search/SearchEnginesTests.swift": "import XCTest\nfinal class SearchEnginesTests: XCTestCase {}\n",
+    "Tests/DewCoreTests/Search/SearchHistoryTests.swift": (
+        "import XCTest\n@MainActor\nfinal class SearchHistoryTests: XCTestCase {\n  func testIt() { _ = SearchHistory() }\n}\n"),
+    "Tests/DewCoreTests/Commands/PaletteTests.swift": (
+        "import XCTest\nfinal class PaletteTests: XCTestCase {\n  func testRanks() { rankAll() }\n}\n"),
+    "Tests/DewCoreTests/Hindsight/HindsightStoreTests.swift": (
+        "import XCTest\nfinal class HindsightStoreTests: XCTestCase {\n  func testTag() { HindsightStore().tag() }\n}\n"),
+    "Tests/DewCoreTests/Help/DewAgentHelpTests.swift": (
+        "import XCTest\nfinal class DewAgentHelpTests: XCTestCase {\n  static var pagesFolder: URL { URL(fileURLWithPath: \"/\") }\n}\n"),
+    "Tests/DewCoreTests/Help/GuideTests.swift": (
+        "import XCTest\nfinal class GuideTests: XCTestCase {\n  func testIt() { _ = DewAgentHelpTests.pagesFolder }\n}\n"),
+    "Tests/DewCoreTests/Help/DewPointerActionsTests.swift": "import XCTest\nfinal class DewPointerActionsTests: XCTestCase {}\n",
+    "Tests/DewCoreTests/Help/DewAgentHelpShortcutLiveTests.swift": (
+        "import XCTest\nfinal class DewAgentHelpShortcutLiveTests: XCTestCase {}\n"),
+    "Tests/DewCoreTests/UI/UIAnchorCatalogueTests.swift": (
+        "import XCTest\nfinal class UIAnchorCatalogueTests: XCTestCase {\n"
+        "  static var repositoryRoot: URL { URL(fileURLWithPath: #filePath) }\n}\n"),
+    # Passwords: a script built from another file's source string, a matcher a leftover-pages file calls.
+    "Sources/DewCore/Autofill/FieldDetector.swift": 'public enum FieldDetector {\n  public static let source = "x"\n}\n',
+    "Sources/DewCore/Autofill/FieldDetectorPatterns.swift": (
+        'extension FieldDetector {\n  static let chromiumPatterns = "p"\n}\n'),
+    "Sources/DewCore/Passwords/PasswordsPageScript.swift": (
+        "public enum PasswordsPageScript {\n  public static let source: String = FieldDetector.source + login\n}\n"),
+    "Tests/DewCoreTests/Passwords/PasswordsPageScriptDOMTests.swift": (
+        "import XCTest\nfinal class PasswordsPageScriptDOMTests: XCTestCase {\n  func testIt() { _ = PasswordsPageScript.source }\n}\n"),
+    "Sources/DewCore/Passwords/SiteMatching.swift": "enum SiteMatching {\n  static func host() {}\n}\n",
+    "Tests/DewCoreTests/Passwords/SiteMatchingTests.swift": (
+        "import XCTest\nfinal class SiteMatchingTests: XCTestCase {\n  func testIt() { SiteMatching.host() }\n}\n"),
+    "Sources/DewCore/Leftovers/LeftoverPages.swift": "struct LeftoverPages {\n  func close() { SiteMatching.host() }\n}\n",
+    "Tests/DewCoreTests/Leftovers/LeftoverPagesTests.swift": (
+        "import XCTest\nfinal class LeftoverPagesTests: XCTestCase {\n  func testIt() { LeftoverPages().close() }\n}\n"),
+    # Fixtures the tests read: inside a test target, and in Tests/Fixtures; engine fixtures no unit test reads.
+    "Tests/DewCoreTests/Cookies/Fixtures/store.binarycookies": "cookies\n",
+    "Tests/Fixtures/autofill/login.html": "<form></form>\n",
+    "Tests/Fixtures/engine/page.html": "<p></p>\n",
+    # A test that only passes #filePath on as XCTest's `file:`: reads no repository file.
+    "Tests/DewCoreTests/Search/RankAssertTests.swift": (
+        "import XCTest\nfinal class RankAssertTests: XCTestCase {\n"
+        "  func check(file: StaticString = #filePath, line: UInt = #line) {}\n}\n"),
+    "Tests/DewCoreTests/Shell/ShellTestCase.swift": "import XCTest\nclass ShellTestCase: XCTestCase {\n  func setUpShell() {}\n}\n",
+    "Tests/DewCoreTests/Shell/LayoutTests.swift": "final class LayoutTests: ShellTestCase {\n  func testIt() {}\n}\n",
+    "Tests/DewCoreTests/Backend/SyncTestSupport.swift": "final class FakeSync {\n  func go() {}\n}\n",
+    "Tests/DewCoreTests/Backend/RecordsFixtureTests.swift": "import XCTest\nfinal class RecordsFixtureTests: XCTestCase {}\n",
+    "Tests/DewCoreTests/Autofill/AutofillCoreTests.swift": (
+        "import XCTest\nfinal class AutofillCoreTests: XCTestCase {}\nfinal class AutofillMatchTests: XCTestCase {}\n"),
+    "server/test/fixtures/dew-agent-show-schema.json": "{}\n",
+    # The classes the readers map names.
+    **{f"Tests/DewCoreTests/Readers/{c}.swift": f"import XCTest\nfinal class {c}: XCTestCase {{}}\n" for c in (
+        "DewToolTipSourceTests", "IconClipAuditTests", "DewAgentEngineTests", "DewAgentUITests",
+        "FieldDetectorTests", "BinaryCookiesTests", "CrashReportsTests",
+        "MaxGlassClearGlassListTests")},
+    # The app: compiled by no unit test, read by the source scans and the Help tests.
+    "Sources/DewApp/Sidebar/SidebarView.swift": "struct SidebarView {}\n",
+    "Sources/DewApp/Resources/Help/split-view.md": "# Split view\n",
+    "Sources/DewApp/Resources/AppIcon.png": "png\n",
+    # The engine: one header the engine tests include, one they don't.
+    "Sources/DewEngine/Internal/DewPumpWatch.h": '#include "DewPumpWatchClock.h"\n',
+    "Sources/DewEngine/Internal/DewPumpWatchClock.h": "#include <atomic>\n",
+    "Sources/DewEngine/Internal/DewBrowser.mm": "// CEF\n",
+    "Tests/DewEngineTests/PumpWatchTests.mm": '#include "DewPumpWatch.h"\n@interface PumpWatchTests : XCTestCase\n@end\n',
+}
+
+
+class SelectorTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_cwd = os.getcwd()
+        os.chdir(self.temp.name)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "t")
+        for path, text in FILES.items():
+            self.write(path, text)
+        self.commit("base")
+        self.base = self.git("rev-parse", "HEAD").strip()
+
+    def tearDown(self):
+        os.chdir(self.old_cwd)
+        self.temp.cleanup()
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+    def write(self, path, text):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(text)
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD").strip()
+
+    def run_selector(self, committed=True):
+        head = self.commit("change") if committed else None
+        verdict, classes, reasons, all_reasons = selector.select(self.base, head)
+        return verdict, classes, all_reasons
+
+    # The main cases.
+
+    def test_a_change_in_one_area_runs_that_areas_tests(self):
+        self.write("Sources/DewCore/Search/QueryRanker.swift", "struct QueryRanker {\n  func rank() { }\n}\nfunc rankAll() {}\n")
+        verdict, classes, _ = self.run_selector()
+        self.assertEqual(verdict, "SOME")
+        self.assertEqual(classes, {
+            "DewCoreTests/QueryRankerTests",    # named after it
+            "DewCoreTests/PaletteTests",        # names rankAll, which it declares
+            "DewCoreTests/SearchHistoryTests",  # same folder
+            "DewCoreTests/SearchEnginesTests",
+            "DewCoreTests/RankAssertTests",
+        } | SCANS)
+        self.assertNotIn("DewCoreTests/HindsightStoreTests", classes)
+
+    def test_a_change_in_shared_code_runs_everything(self):
+        for path in ("Sources/DewCore/Model/Workspace.swift", "Sources/DewShared/DewWire.swift", "project.yml",
+                     "Makefile", "Tests/DewCoreTests/Fixtures.swift"):
+            with self.subTest(path=path):
+                self.write(path, Path(path).read_text() + "// changed\n")
+                verdict, _, why = self.run_selector()
+                self.assertEqual(verdict, "ALL")
+                self.assertIn(path, why[0])
+                self.base = self.git("rev-parse", "HEAD").strip()
+
+    def test_a_file_many_dewcore_files_use_is_shared(self):
+        for i in range(selector.HUB_USERS):
+            self.write(f"Sources/DewCore/Sidebar/User{i}.swift", f"struct User{i} {{ let h: SearchHistory }}\n")
+        self.base = self.commit("users")
+        self.write("Sources/DewCore/Search/SearchHistory.swift", "final class SearchHistory { var n = 0 }\n")
+        verdict, _, why = self.run_selector()
+        self.assertEqual(verdict, "ALL")
+        self.assertIn(f"used by {selector.HUB_USERS} other DewCore files", why[0])
+
+    def test_a_file_with_no_mapping_runs_everything(self):
+        self.write("Sources/DewCore/Search/Lonely.swift", "struct Lonely {}\n")
+        self.base = self.commit("lonely")
+        self.write("Sources/DewCore/Search/Lonely.swift", "struct Lonely { var x = 1 }\n")
+        verdict, _, why = self.run_selector()
+        self.assertEqual(verdict, "ALL")
+        self.assertIn("no test maps to it", why[0])
+
+    def test_a_reader_class_no_test_declares_runs_everything(self):
+        os.remove("Tests/DewCoreTests/Readers/DewToolTipSourceTests.swift")
+        self.base = self.commit("scan test gone")
+        self.write("Sources/DewApp/Sidebar/SidebarView.swift", "struct SidebarView { var x = 1 }\n")
+        verdict, _, why = self.run_selector()
+        self.assertEqual(verdict, "ALL")
+        self.assertIn("no test declares DewCoreTests/DewToolTipSourceTests", why[0])
+
+    def test_any_new_file_inside_a_unit_target_runs_everything(self):
+        for path in ("Sources/DewCore/Search/Spelling.swift", "Tests/DewCoreTests/Search/SpellingTests.swift"):
+            with self.subTest(path=path):
+                self.write(path, "import XCTest\nfinal class SpellingTests: XCTestCase {}\n")
+                verdict, _, why = self.run_selector()
+                self.assertEqual(verdict, "ALL")
+                self.assertIn("new inside a unit target", why[0])
+                self.base = self.git("rev-parse", "HEAD").strip()
+
+    def test_a_new_file_outside_the_unit_targets_runs_only_its_readers(self):
+        self.write("Sources/DewApp/Sidebar/NewRow.swift", "struct NewRow {}\n")
+        self.write("docs/new.md", "# New\n")
+        self.assertEqual(self.run_selector()[:2], ("SOME", SCANS))
+
+    def test_a_deleted_file_runs_everything(self):
+        for path in ("Sources/DewCore/Search/SearchHistory.swift", "Tests/DewCoreTests/Search/QueryRankerTests.swift"):
+            with self.subTest(path=path):
+                os.remove(path)
+                verdict, _, why = self.run_selector()
+                self.assertEqual(verdict, "ALL")
+                self.assertIn("deleted", why[0])
+                self.base = self.git("rev-parse", "HEAD").strip()
+
+    def test_a_rename_is_a_delete_and_runs_everything(self):
+        self.git("mv", "Sources/DewCore/Search/SearchHistory.swift", "Sources/DewCore/Search/History.swift")
+        verdict, _, _ = self.run_selector()
+        self.assertEqual(verdict, "ALL")
+
+    def test_an_app_only_change_runs_only_what_reads_it(self):
+        self.write("Sources/DewApp/Sidebar/SidebarView.swift", "struct SidebarView { var x = 1 }\n")
+        self.assertEqual(self.run_selector()[:2], ("SOME", SCANS))
+
+    def test_an_app_resource_runs_nothing_and_a_help_page_runs_its_readers(self):
+        self.write("Sources/DewApp/Resources/AppIcon.png", "png2\n")
+        self.assertEqual(self.run_selector()[:2], ("SOME", set()))
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.write("Sources/DewApp/Resources/Help/split-view.md", "# Split view\nkeywords: two\n")
+        self.assertEqual(self.run_selector()[1], {"DewCoreTests/DewAgentHelpTests", "DewCoreTests/GuideTests",
+                                                  "DewCoreTests/DewPointerActionsTests",
+                                                  "DewCoreTests/DewAgentHelpShortcutLiveTests"})
+
+    def test_a_test_file_change_runs_that_file(self):
+        self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift",
+                   "import XCTest\nfinal class QueryRankerTests: XCTestCase {\n  func testNew() {}\n}\n")
+        self.assertEqual(self.run_selector()[:2], ("SOME", {"DewCoreTests/QueryRankerTests"}))
+
+    def test_a_test_file_others_use_runs_them_too(self):
+        self.write("Tests/DewCoreTests/Help/DewAgentHelpTests.swift", FILES["Tests/DewCoreTests/Help/DewAgentHelpTests.swift"] + "//\n")
+        self.assertEqual(self.run_selector()[1], {"DewCoreTests/DewAgentHelpTests", "DewCoreTests/GuideTests"})
+
+    # The rest of the map.
+
+    def test_docs_and_e2e_run_nothing(self):
+        self.write("docs/testing.md", "# Testing\nmore\n")
+        self.write("Tests/E2E/tools/run.mjs", "// more\n")
+        self.assertEqual(self.run_selector()[:2], ("SOME", set()))
+
+    def test_an_unknown_path_runs_everything(self):
+        self.write("Somewhere/new.txt", "?\n")
+        verdict, _, why = self.run_selector()
+        self.assertEqual(verdict, "ALL")
+        self.assertIn("no rule knows this path", why[0])
+
+    def test_an_extension_runs_the_tests_of_the_type_it_extends(self):
+        self.write("Sources/DewCore/UI/Tag.swift", "extension HindsightStore {\n  func tag() { }\n}\n")
+        _, classes, _ = self.run_selector()
+        self.assertIn("DewCoreTests/HindsightStoreTests", classes)
+
+    def test_a_dewcore_resource_runs_what_the_source_that_names_it_runs(self):
+        self.write("Sources/DewCore/Search/Resources/engines.json", "[1]\n")
+        verdict, classes, _ = self.run_selector()
+        self.assertEqual(verdict, "SOME")
+        self.assertIn("DewCoreTests/SearchEnginesTests", classes)
+        self.assertNotIn("DewCoreTests/HindsightStoreTests", classes)
+
+    def test_any_engine_change_runs_the_engine_tests(self):
+        self.write("Sources/DewEngine/Internal/DewBrowser.mm", "// CEF more\n")
+        self.assertEqual(self.run_selector()[:2], ("SOME", {"DewEngineTests/PumpWatchTests"}))
+
+    def test_the_working_tree_counts_uncommitted_and_untracked_files(self):
+        self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift", FILES["Tests/DewCoreTests/Search/QueryRankerTests.swift"] + "//\n")
+        self.write("Sources/DewApp/Sidebar/Untracked.swift", "struct Untracked {}\n")
+        verdict, classes, _ = self.run_selector(committed=False)
+        self.assertEqual((verdict, classes), ("SOME", {"DewCoreTests/QueryRankerTests"} | SCANS))
+
+    def test_the_xcodebuild_line(self):
+        self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift", FILES["Tests/DewCoreTests/Search/QueryRankerTests.swift"] + "//\n")
+        head = self.commit("change")
+        out = subprocess.run(["python3", str(SCRIPT), "--xcodebuild", self.base, head], capture_output=True, text=True)
+        self.assertEqual(out.stdout, "-only-testing:DewCoreTests/QueryRankerTests\n")
+        out = subprocess.run(["python3", str(SCRIPT), "--xcodebuild", head, head], capture_output=True, text=True)
+        self.assertEqual(out.stdout, "NONE\n")
+        self.write("Makefile", "test: gen\n")
+        later = self.commit("make")
+        out = subprocess.run(["python3", str(SCRIPT), "--xcodebuild", head, later], capture_output=True, text=True)
+        self.assertEqual(out.stdout, "ALL\n")
+        self.assertIn("Makefile: build or test setup", out.stderr)
+
+    # The fail-safe rules.
+
+    def test_a_base_that_cant_be_resolved_runs_everything(self):
+        out = subprocess.run(["python3", str(SCRIPT), "--xcodebuild", "no-such-commit"], capture_output=True, text=True)
+        self.assertEqual((out.returncode, out.stdout), (0, "ALL\n"))
+        self.assertIn("can't resolve", out.stderr)
+
+    def test_xcodebuild_for_a_head_the_checkout_doesnt_have_runs_everything(self):
+        self.write("docs/testing.md", "# Testing\nmore\n")
+        head = self.commit("docs")
+        self.git("checkout", "-q", self.base)
+        out = subprocess.run(["python3", str(SCRIPT), "--xcodebuild", self.base, head], capture_output=True, text=True)
+        self.assertEqual(out.stdout, "ALL\n")
+        self.assertIn("not " + head[:9], out.stderr)
+
+    def test_test_support_runs_everything(self):
+        for path in ("Tests/DewCoreTests/Shell/ShellTestCase.swift", "Tests/DewCoreTests/Backend/SyncTestSupport.swift"):
+            with self.subTest(path=path):
+                self.write(path, Path(path).read_text() + "// changed\n")
+                verdict, _, why = self.run_selector()
+                self.assertEqual(verdict, "ALL")
+                self.assertIn("test support", why[0])
+                self.base = self.git("rev-parse", "HEAD").strip()
+
+    def test_a_test_file_named_fixture_tests_is_a_test_file(self):
+        self.write("Tests/DewCoreTests/Backend/RecordsFixtureTests.swift",
+                   FILES["Tests/DewCoreTests/Backend/RecordsFixtureTests.swift"] + "//\n")
+        self.assertEqual(self.run_selector()[:2], ("SOME", {"DewCoreTests/RecordsFixtureTests"}))
+
+    def test_a_file_with_several_classes_runs_them_all(self):
+        self.write("Tests/DewCoreTests/Autofill/AutofillCoreTests.swift",
+                   FILES["Tests/DewCoreTests/Autofill/AutofillCoreTests.swift"] + "//\n")
+        self.assertEqual(self.run_selector()[1], {"DewCoreTests/AutofillCoreTests", "DewCoreTests/AutofillMatchTests"})
+
+    def test_a_subclass_of_a_base_class_runs_alone(self):
+        self.write("Tests/DewCoreTests/Shell/LayoutTests.swift", FILES["Tests/DewCoreTests/Shell/LayoutTests.swift"] + "//\n")
+        self.assertEqual(self.run_selector()[1], {"DewCoreTests/LayoutTests"})
+
+    def test_a_deleted_file_outside_the_unit_targets_runs_only_its_readers(self):
+        os.remove("Sources/DewApp/Resources/AppIcon.png")
+        os.remove("docs/testing.md")
+        self.assertEqual(self.run_selector()[:2], ("SOME", set()))
+        self.base = self.git("rev-parse", "HEAD").strip()
+        os.remove("Sources/DewApp/Sidebar/SidebarView.swift")
+        self.assertEqual(self.run_selector()[:2], ("SOME", SCANS))
+
+    def test_server_fixtures_run_the_dew_agent_contract_tests(self):
+        self.write("server/test/fixtures/dew-agent-show-schema.json", "{\"a\": 1}\n")
+        self.assertEqual(self.run_selector()[1], {"DewCoreTests/DewAgentEngineTests", "DewCoreTests/DewAgentUITests"})
+
+    def test_untracked_files_count_when_head_is_the_checkout(self):
+        self.write("Somewhere/new.txt", "?\n")
+        head = self.git("rev-parse", "HEAD").strip()
+        verdict, _, _, why = selector.select(self.base, head)
+        self.assertEqual(verdict, "ALL")
+        self.assertIn("Somewhere/new.txt", why[0])
+
+    # Changed files mapped to the tests that read them.
+
+    def test_a_dewcore_file_runs_the_tests_of_the_files_that_use_it(self):
+        # PasswordsPageScript.source is FieldDetector.source + …; its DOM tests name PasswordsPageScript only.
+        self.write("Sources/DewCore/Autofill/FieldDetector.swift",
+                   'public enum FieldDetector {\n  public static let source = "y"\n}\n')
+        verdict, classes, _ = self.run_selector()
+        self.assertEqual(verdict, "SOME")
+        self.assertIn("DewCoreTests/PasswordsPageScriptDOMTests", classes)
+        self.assertIn("DewCoreTests/FieldDetectorTests", classes)
+        self.assertNotIn("DewCoreTests/SiteMatchingTests", classes)
+
+    def test_a_file_that_only_extends_a_type_runs_what_the_type_runs(self):
+        # FieldDetectorPatterns only extends FieldDetector; its patterns reach the passwords page script.
+        self.write("Sources/DewCore/Autofill/FieldDetectorPatterns.swift",
+                   'extension FieldDetector {\n  static let chromiumPatterns = "q"\n}\n')
+        verdict, classes, _ = self.run_selector()
+        self.assertEqual(verdict, "SOME")
+        self.assertIn("DewCoreTests/PasswordsPageScriptDOMTests", classes)
+        self.assertIn("DewCoreTests/FieldDetectorTests", classes)
+
+    def test_a_dewcore_file_runs_the_tests_named_after_its_users(self):
+        # LeftoverPages calls SiteMatching; LeftoverPagesTests is in another folder and never names SiteMatching.
+        self.write("Sources/DewCore/Passwords/SiteMatching.swift", "enum SiteMatching {\n  static func host() { }\n}\n")
+        verdict, classes, _ = self.run_selector()
+        self.assertEqual(verdict, "SOME")
+        self.assertIn("DewCoreTests/LeftoverPagesTests", classes)
+
+    def test_fixtures_the_unit_tests_read_are_test_support(self):
+        # A fixture inside a test target, and Tests/Fixtures the unit tests read, run everything.
+        for path in ("Tests/DewCoreTests/Cookies/Fixtures/store.binarycookies", "Tests/Fixtures/autofill/login.html"):
+            with self.subTest(path=path):
+                self.write(path, Path(path).read_text() + "more\n")
+                verdict, _, why = self.run_selector()
+                self.assertEqual(verdict, "ALL")
+                self.assertIn("test support", why[0])
+                self.base = self.git("rev-parse", "HEAD").strip()
+        self.write("Tests/Fixtures/engine/page.html", "<p>more</p>\n")
+        self.assertEqual(self.run_selector()[:2], ("SOME", set()))
+
+    def test_every_class_in_the_help_folder_reads_the_help_pages(self):
+        # A new Help test class is a reader without a READERS edit.
+        self.write("Tests/DewCoreTests/Help/HelpIndexTests.swift", "import XCTest\nfinal class HelpIndexTests: XCTestCase {}\n")
+        self.base = self.commit("new help test")
+        self.write("Sources/DewApp/Resources/Help/split-view.md", "# Split view\nmore\n")
+        self.assertIn("DewCoreTests/HelpIndexTests", self.run_selector()[1])
+
+    def test_a_test_that_reads_repository_files_unlisted_runs_everything(self):
+        # A reader nobody listed: changes outside the test files can't be mapped, so they run everything.
+        self.write("Tests/DewCoreTests/Search/DocsLinkTests.swift",
+                   "import XCTest\nfinal class DocsLinkTests: XCTestCase {\n"
+                   "  let root = URL(fileURLWithPath: #filePath).appendingPathComponent(\"../../docs\")\n}\n")
+        self.base = self.commit("an unlisted reader")
+        self.write("docs/testing.md", "# Testing\nmore\n")
+        verdict, _, why = self.run_selector()
+        self.assertEqual(verdict, "ALL")
+        self.assertIn("DocsLinkTests.swift", why[0])
+        self.base = self.git("rev-parse", "HEAD").strip()
+        # A change to a test file still maps to its classes.
+        self.write("Tests/DewCoreTests/Search/QueryRankerTests.swift",
+                   FILES["Tests/DewCoreTests/Search/QueryRankerTests.swift"] + "//\n")
+        self.assertEqual(self.run_selector()[:2], ("SOME", {"DewCoreTests/QueryRankerTests"}))
+
+    def test_this_repository_lists_every_test_that_reads_its_files(self):
+        # The same check on the real repository: a test that reads repository files must be in READERS/FIXTURE_READERS.
+        os.chdir(self.old_cwd)
+        root = subprocess.run(["git", "-C", str(SCRIPT.parent), "rev-parse", "--show-toplevel"], capture_output=True,
+                              text=True, check=True).stdout.strip()
+        os.chdir(root)
+        tree = selector.Tree("HEAD")
+        repo = selector.Repo(tree, tree)
+        self.assertTrue(repo.test_classes)
+        self.assertEqual(repo.unlisted_readers, [], "add their classes to READERS or FIXTURE_READERS")
+        self.assertEqual({c for c in repo.help_classes}, {f"DewCoreTests/{c}" for p in repo.test_files
+                         if p.startswith(selector.HELP_TESTS) for c in repo.classes_in.get(p, ())})
+
+
+class RunCheckTests(unittest.TestCase):
+    @staticmethod
+    def results(*suites, cases=None):
+        """cases: {suite: [result, …]}; any other suite has one Passed test."""
+        cases = cases or {}
+        return {"testNodes": [{"name": "Dew", "nodeType": "Test Plan", "children": [
+            {"name": "DewCoreTests", "nodeType": "Unit test bundle", "children": [
+                {"name": s, "nodeType": "Test Suite", "children": [
+                    {"name": f"test{i}()", "nodeType": "Test Case", "result": r}
+                    for i, r in enumerate(cases.get(s, ["Passed"]))]}
+                for s in suites]}]}]}
+
+    def test_every_selected_class_ran(self):
+        flags = ["-only-testing:DewCoreTests/ATests", "-only-testing:DewCoreTests/BTests"]
+        self.assertEqual(selector.run_problems(self.results("ATests", "BTests"), flags), [])
+
+    def test_a_missing_class_fails(self):
+        problems = selector.run_problems(self.results("ATests"), ["-only-testing:DewCoreTests/ATests",
+                                                                  "-only-testing:DewCoreTests/Gone"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("DewCoreTests/Gone", problems[0])
+
+    def test_failed_tests_are_listed_for_the_green_check(self):
+        results = self.results("ATests")
+        results["testNodes"][0]["children"][0]["children"][0]["children"][0]["result"] = "Failed"
+        self.assertEqual(selector.failed_tests(results), ["ATests/test0()"])
+
+    def test_a_class_whose_tests_were_not_run_fails(self):
+        # A selected class that shows up with only "Not Run" cases did not run.
+        flags = ["-only-testing:DewCoreTests/ATests", "-only-testing:DewCoreTests/BTests"]
+        problems = selector.run_problems(self.results("ATests", "BTests", cases={"BTests": ["Not Run", "Not Run"]}), flags)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("missing from the run", problems[0])
+        self.assertIn("DewCoreTests/BTests", problems[0])
+
+    def test_a_class_only_partly_run_fails(self):
+        # Some cases ran, one didn't.
+        flags = ["-only-testing:DewCoreTests/ATests"]
+        problems = selector.run_problems(self.results("ATests", cases={"ATests": ["Passed", "Not Run"]}), flags)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("only partly run", problems[0])
+
+    def test_failed_and_skipped_tests_ran(self):
+        # A failure is a run (the FAIL lines judge it); an XCTSkip opt-in skip is a run too.
+        flags = ["-only-testing:DewCoreTests/ATests", "-only-testing:DewCoreTests/LiveTests"]
+        results = self.results("ATests", "LiveTests", cases={"ATests": ["Passed", "Failed", "Expected Failure"],
+                                                            "LiveTests": ["Skipped", "Skipped"]})
+        self.assertEqual(selector.run_problems(results, flags), [])
+
+    def test_a_run_of_only_not_run_tests_ran_no_test(self):
+        problems = selector.run_problems(self.results("ATests", cases={"ATests": ["Not Run"]}),
+                                         ["-only-testing:DewCoreTests/ATests"])
+        self.assertIn("the run ran no test", problems)
+
+    def test_no_tests_fails(self):
+        self.assertIn("the run ran no test", selector.run_problems({"testNodes": []}, ["-only-testing:DewCoreTests/A"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

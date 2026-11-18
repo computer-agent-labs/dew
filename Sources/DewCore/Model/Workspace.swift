@@ -56,9 +56,23 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var createdAt: Date
 
   /// Current main-pane page.
-  public var primaryTab: BrowserTab? { didSet { if oldValue !== primaryTab { touch() } } }
+  public var primaryTab: BrowserTab? {
+    didSet {
+      guard oldValue !== primaryTab else { return }
+      oldValue?.primaryOf -= 1
+      primaryTab?.primaryOf += 1
+      touch()
+    }
+  }
   /// Current side-pane (split screen) page.
-  public var secondaryTab: BrowserTab? { didSet { if oldValue !== secondaryTab { touch() } } }
+  public var secondaryTab: BrowserTab? {
+    didSet {
+      guard oldValue !== secondaryTab else { return }
+      oldValue?.secondaryOf -= 1
+      secondaryTab?.secondaryOf += 1
+      touch()
+    }
+  }
 
   /// The ordered pages. Mutate only through `insertIntoTabs` / `removeFromTabs` / `addToTabs`.
   public private(set) var tabs: [BrowserTab] = []
@@ -352,9 +366,36 @@ public final class WorkspaceLiveState {
   public var focusedOn: FocusedPane = .primary
   /// Multi-select (ordered). Non-empty = select mode.
   public var selection: [BrowserTab] = []
-  public var editingAttribute: EditingAttribute?
+  public var editingAttribute: EditingAttribute? {
+    // Its settings closed: a click outside them later never cancels it.
+    didSet { if editingAttribute == nil { untouchedSinceCreated = nil } }
+  }
+  /// What a workspace created to be named (`BrowserActions.createWorkspace(editTitle:)`) started with, kept while the
+  /// settings that opened for it stay open: a click outside them cancels it as Esc does unless one of these changed
+  /// (`WorkspaceSettingsPopover.closedByClickOutside`). Nil for any other workspace, and once those settings close.
+  @ObservationIgnored public var untouchedSinceCreated: CreatedLook?
+  /// The name being typed in its settings popover, not saved yet: a click outside them reads it
+  /// (`WorkspaceSettingsPopover.closedByClickOutside`).
+  public var typedTitle = ""
+  /// The settings a new workspace's popover can change besides its name.
+  public struct CreatedLook: Equatable, Sendable {
+    public let icon: String?
+    public let iconURL: URL?
+    public let isPrivate: Bool
+    public let profileID: UUID?
+
+    @MainActor public init(_ workspace: Workspace) {
+      icon = workspace.icon
+      iconURL = workspace.iconURL
+      isPrivate = workspace.isPrivate
+      profileID = workspace.profileID
+    }
+  }
   public var hoveringTab: BrowserTab?
   public var lastAccessed: Date?
+  /// Quick only: the workspace this window showed before it went to Quick, and the applet open over it. Closing Quick's
+  /// last page goes back there, as if Quick had closed (`BrowserActions.leaveEmptiedQuick`).
+  @ObservationIgnored public var cameFrom: TabLiveState.QuickSource?
   /// A dragged page hovers this workspace's tile (drop target highlight). Per workspace, so a drag start / drop
   /// doesn't re-render every tile.
   public var isTabDropTarget = false

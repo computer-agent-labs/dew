@@ -9,6 +9,7 @@ import SwiftUI
 struct AdvancedPreferencesView: View {
   let env: CommandEnvironment
   @State private var revision = 0
+  @Environment(\.settingsSheets) private var sheets
 
   private func pref(_ key: AppPreference) -> Binding<Bool> {
     Binding(get: { _ = revision; return env.context.boolPreference(key) }, set: { env.context.setBoolPreference(key, $0); revision += 1 })
@@ -20,22 +21,31 @@ struct AdvancedPreferencesView: View {
       SettingsGroup("Performance") {
         SettingsToggle("Unload unused pages", subtitle: "Pages you haven't used in a while unload to free up memory.",
                        isOn: pref(.enableAutomaticPageSuspension))
+          .uiAnchor("settings.unload-unused-pages")
         SettingsToggle("Fade icons of unloaded pages", subtitle: "So you can see which pages are loaded.", isOn: pref(.onlyColorLoadedTabIcons))
+          .uiAnchor("settings.fade-unloaded-icons")
         SettingsToggle("High refresh rate (120 FPS)", subtitle: "On ProMotion displays. Takes effect after a restart.",
                        isOn: Binding(get: { _ = revision; return !ctx.boolPreference(.prefer60FPS) }, set: { value in
                          ctx.setBoolPreference(.prefer60FPS, !value)
                          revision += 1
-                         env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
+                         if let sheets {
+                           sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
+                         } else {
+                           env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
+                         }
                        }))
+          .uiAnchor("settings.high-refresh-rate")
         SettingsToggle("Hardware video on YouTube",
                        subtitle: YouTubeVideoCodec.hardwareDecodesAV1 ? "This Mac already plays YouTube's AV1 in hardware."
                          : "Uses less battery. Reload YouTube to apply.",
                        disabled: YouTubeVideoCodec.hardwareDecodesAV1, isOn: pref(.preferHardwareVideoOnYouTube))
+          .uiAnchor("settings.hardware-video-on-youtube")
       }
       SettingsGroup("Experimental") {
         SettingsToggle("Classic sidebar",
                        subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title, and locked pages in their own section above Tidy and Clear.",
                        isOn: pref(.classicSidebar))
+          .uiAnchor("settings.classic-sidebar")
       }
     }
   }
@@ -99,6 +109,7 @@ struct DownloadLocationRow: View {
       .accessibilityLabel("Save downloads to")
       .accessibilityIdentifier("preferences.advanced.downloadLocation")
     }
+    .uiAnchor("settings.downloads-folder")
   }
 
   private func choose(_ choice: Choice) {

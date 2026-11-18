@@ -41,19 +41,29 @@ public struct SettingsPage<Content: View>: View {
     self.content = content()
   }
 
+  @Environment(\.settingsPageFullLength) private var fullLength
+
   public var body: some View {
-    ScrollView(.vertical, showsIndicators: false) {
-      VStack(alignment: .leading, spacing: SettingsMetrics.groupSpacing) {
-        content
-      }
-      .padding(.top, 4)
-      .padding(.bottom, 24)
-      .frame(maxWidth: .infinity, alignment: .leading)
+    let column = VStack(alignment: .leading, spacing: SettingsMetrics.groupSpacing) {
+      content
     }
-    .settingsBottomFade()
-    .e2eFrame(id.map { "preferences.\($0).list" } ?? "preferences.page")
-    .frame(height: SettingsMetrics.pageHeight)
+    .padding(.top, 4)
+    .padding(.bottom, 24)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    if fullLength {
+      column.fixedSize(horizontal: false, vertical: true)
+    } else {
+      ScrollView(.vertical, showsIndicators: false) { column }
+        .settingsBottomFade()
+        .e2eFrame(id.map { "preferences.\($0).list" } ?? "preferences.page")
+        .frame(height: SettingsMetrics.pageHeight)
+    }
   }
+}
+
+extension EnvironmentValues {
+  /// A page's whole column, as tall as its content, with no scroll view (off-screen renders of what's below the fold).
+  @Entry public var settingsPageFullLength = false
 }
 
 /// A named group: the label, then its rows in one rounded card with hairlines between them. `footer` is a grey note
