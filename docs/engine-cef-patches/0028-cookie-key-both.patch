@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/browser_process_impl.cc b/chrome/browser/browser_process_impl.cc
-index 3c239c7..34d4404 100644
+index 3c239c7..db4515b 100644
 --- a/chrome/browser/browser_process_impl.cc
 +++ b/chrome/browser/browser_process_impl.cc
 @@ -317,33 +317,6 @@ static constexpr base::TimeDelta kEndSessionTimeout = base::Seconds(10);
@@ -36,53 +36,60 @@ index 3c239c7..34d4404 100644
  using content::BrowserThread;
  using content::ChildProcessSecurityPolicy;
  
-@@ -1692,21 +1665,40 @@ void BrowserProcessImpl::PreMainMessageLoopRun() {
+@@ -1692,22 +1665,37 @@ void BrowserProcessImpl::PreMainMessageLoopRun() {
  
  #if BUILDFLAG(IS_MAC)
    if (base::FeatureList::IsEnabled(features::kUseKeychainKeyProvider)) {
 -    if (!base::FeatureList::IsEnabled(
 -            features::kKeychainKeyProviderUserDataDirProtection) ||
 -        chrome::IsUsingDefaultDataDirectory().value_or(false)) {
-+    // Dew: both key generations stay readable outside the default data
-+    // folder. Upstream blocks "v10" there (UnavailableKeyProvider) when
+-      providers.emplace_back(
+-          /*precedence=*/10u,
+-          std::make_unique<os_crypt_async::KeychainKeyProvider>());
+-    } else {
+-      constexpr auto kCustomUserDataSalt =
+-          std::to_array<uint8_t>({'p', 'e', 'p', 'p', 'e', 'r'});
+-      providers.emplace_back(
+-          /*precedence=*/10u, std::make_unique<UnavailableKeyProvider>("v10"));
+-      providers.emplace_back(
+-          /*precedence=*/15u,
+-          std::make_unique<os_crypt_async::KeychainKeyProvider>(
+-              "v11", kCustomUserDataSalt));
+-    }
++    // Dew: both key generations are always readable. Upstream blocks
++    // "v10" outside the default data folder (UnavailableKeyProvider) when
 +    // KeychainKeyProviderUserDataDirProtection is on, and the cookie store then
 +    // deletes every site group holding a v10 cookie at load: an embedder whose
 +    // data folder Chromium 156 wrote (all v10) loses its cookies on the first
-+    // launch. With the feature off, upstream has no "v11" key at all, so v11
-+    // cookies are deleted the same way. "v10" (salt "saltysalt") and "v11"
-+    // (salt "pepper") come from the same Keychain password, so reading v10 here
-+    // adds no access. Both keys come from ONE Keychain lookup (SharedPassword):
-+    // they are available or unavailable together, never one generation
-+    // without the other. Which one writes follows the feature: on, v11
-+    // (precedence 15, as upstream); off, v10 (v11 drops to 5). The default data
-+    // folder keeps upstream's v10-only ring.
-+    if (chrome::IsUsingDefaultDataDirectory().value_or(false)) {
-       providers.emplace_back(
-           /*precedence=*/10u,
-           std::make_unique<os_crypt_async::KeychainKeyProvider>());
-     } else {
-+      constexpr auto kV10Salt = std::to_array<uint8_t>(
-+          {'s', 'a', 'l', 't', 'y', 's', 'a', 'l', 't'});
-       constexpr auto kCustomUserDataSalt =
-           std::to_array<uint8_t>({'p', 'e', 'p', 'p', 'e', 'r'});
-+      auto shared_password = base::MakeRefCounted<
-+          os_crypt_async::KeychainKeyProvider::SharedPassword>(/*users=*/2);
-+      const bool v11_writes = base::FeatureList::IsEnabled(
-+          features::kKeychainKeyProviderUserDataDirProtection);
-       providers.emplace_back(
--          /*precedence=*/10u, std::make_unique<UnavailableKeyProvider>("v10"));
-+          /*precedence=*/10u,
-+          std::make_unique<os_crypt_async::KeychainKeyProvider>(
-+              "v10", kV10Salt, shared_password));
-       providers.emplace_back(
--          /*precedence=*/15u,
-+          /*precedence=*/v11_writes ? 15u : 5u,
-           std::make_unique<os_crypt_async::KeychainKeyProvider>(
--              "v11", kCustomUserDataSalt));
-+              "v11", kCustomUserDataSalt, shared_password));
-     }
++    // launch. With the feature off, or in the default folder, upstream has no
++    // "v11" key at all, so v11 cookies are deleted the same way. "v10" (salt
++    // "saltysalt") and "v11" (salt "pepper") come from the same Keychain
++    // password, so reading both adds no access. Both keys come from ONE
++    // Keychain lookup (SharedPassword): they are available or unavailable
++    // together, never one generation without the other. The writer is
++    // upstream's: v11 (precedence 15) outside the default folder with the
++    // feature on, v10 otherwise (v11 drops to 5, read only).
++    constexpr auto kV10Salt = std::to_array<uint8_t>(
++        {'s', 'a', 'l', 't', 'y', 's', 'a', 'l', 't'});
++    constexpr auto kCustomUserDataSalt =
++        std::to_array<uint8_t>({'p', 'e', 'p', 'p', 'e', 'r'});
++    auto shared_password = base::MakeRefCounted<
++        os_crypt_async::KeychainKeyProvider::SharedPassword>(/*users=*/2);
++    const bool v11_writes =
++        base::FeatureList::IsEnabled(
++            features::kKeychainKeyProviderUserDataDirProtection) &&
++        !chrome::IsUsingDefaultDataDirectory().value_or(false);
++    providers.emplace_back(
++        /*precedence=*/10u,
++        std::make_unique<os_crypt_async::KeychainKeyProvider>(
++            "v10", kV10Salt, shared_password));
++    providers.emplace_back(
++        /*precedence=*/v11_writes ? 15u : 5u,
++        std::make_unique<os_crypt_async::KeychainKeyProvider>(
++            "v11", kCustomUserDataSalt, shared_password));
    }
  #endif  // BUILDFLAG(IS_MAC)
+ 
 diff --git a/components/os_crypt/async/browser/keychain_key_provider.h b/components/os_crypt/async/browser/keychain_key_provider.h
 index cd7671c..b3ba961 100644
 --- a/components/os_crypt/async/browser/keychain_key_provider.h
