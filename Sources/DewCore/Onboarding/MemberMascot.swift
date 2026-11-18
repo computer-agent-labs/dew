@@ -1,135 +1,137 @@
 import CryptoKit
 import Foundation
 
-/// The mascot on the Welcome member card (a random one of 100 per person, raccoons and things from
-/// the sky). A pure function of the account's user id, so the same person always gets the same one, on every Mac:
-/// SHA-256 of `"member-mascot-v2:" + id` (UTF-8), its first eight bytes read big-endian, modulo the size of `all`. No
-/// id (signed out, an old profile without one) gets the raccoon with a cookie; never the email or the name.
+/// The mascot on the Welcome member card (a random one of 94 per person, raccoons and things from
+/// the sky, each with a pet name). A pure function of the account's user id, so the same person always gets the same
+/// one, on every Mac: SHA-256 of `"member-mascot-v3:" + id` (UTF-8), its first eight bytes read big-endian, modulo the
+/// size of `all`. No id (signed out, an old profile without one) gets Nibbles, the raccoon with a cookie; never the
+/// email or the name.
 ///
-/// `all` is v2's list, in its order, and is frozen: reordering, removing or adding one would hand people a different
-/// mascot. New art joins under a v3 with its own salt and list. (v1, 100 animals and things, never shipped.) Each key
-/// is an asset, `mascot.<key>` in `DesignSystem.xcassets/Mascots`.
+/// `all` is v3's list, in its order, and is frozen: reordering, removing or adding one would hand people a different
+/// mascot. New art joins under a v4 with its own salt and list. (v1 and v2 never shipped.) Each key is an asset,
+/// `mascot.<key>` in `DesignSystem.xcassets/Mascots`.
 public enum MemberMascot {
-  /// v2's mascots, in assignment order, with the words the card shows under the name. Never reorder, add or remove.
-  public static let all: [(key: String, name: String)] = [
-    ("raccoon-cookie", "Raccoon with a cookie"),
-    ("ringed-planet", "Ringed planet"),
-    ("moon-lantern", "Moon with a lantern"),
-    ("comet", "Comet"),
-    ("shooting-star", "Shooting star"),
-    ("constellation", "Constellation"),
-    ("rocket", "Rocket"),
-    ("flying-saucer", "Flying saucer"),
-    ("satellite", "Satellite"),
-    ("telescope", "Telescope"),
-    ("space-helmet", "Space helmet"),
-    ("little-earth", "Little Earth"),
-    ("eclipse", "Eclipse"),
-    ("night-mountain", "Moon over a mountain"),
-    ("raccoon-coffee", "Raccoon with a coffee"),
-    ("raccoon-reading", "Raccoon reading a book"),
-    ("raccoon-guitar", "Raccoon with a guitar"),
-    ("raccoon-box", "Raccoon in a box"),
-    ("raccoon-umbrella", "Raccoon with an umbrella"),
-    ("raccoon-skateboard", "Raccoon on a skateboard"),
-    ("raccoon-sleepy", "Raccoon taking a nap"),
-    ("raccoon-laptop", "Raccoon on a laptop"),
-    ("raccoon-balloon", "Raccoon with a balloon"),
-    ("raccoon-astronaut", "Raccoon astronaut"),
-    ("raccoon-telescope", "Raccoon stargazing"),
-    ("raccoon-ice-cream", "Raccoon with ice cream"),
-    ("raccoon-pizza", "Raccoon with pizza"),
-    ("raccoon-headphones", "Raccoon with headphones"),
-    ("raccoon-camera", "Raccoon with a camera"),
-    ("raccoon-painting", "Raccoon painting"),
-    ("raccoon-gardening", "Raccoon gardening"),
-    ("raccoon-fishing", "Raccoon fishing"),
-    ("raccoon-lantern", "Raccoon with a lantern"),
-    ("raccoon-backpack", "Raccoon with a backpack"),
-    ("raccoon-map", "Raccoon with a map"),
-    ("raccoon-trash-lid", "Raccoon with a lid"),
-    ("raccoon-donut", "Raccoon with a donut"),
-    ("raccoon-tea", "Raccoon with tea"),
-    ("raccoon-marshmallow", "Raccoon toasting"),
-    ("raccoon-kite", "Raccoon with a kite"),
-    ("raccoon-paper-plane", "Raccoon with a paper plane"),
-    ("raccoon-snowball", "Raccoon with a snowball"),
-    ("raccoon-apple", "Raccoon with an apple"),
-    ("raccoon-honey", "Raccoon with honey"),
-    ("raccoon-yarn", "Raccoon with yarn"),
-    ("raccoon-gift", "Raccoon with a gift"),
-    ("raccoon-cake", "Raccoon with cake"),
-    ("raccoon-party", "Raccoon party hat"),
-    ("raccoon-crown", "Raccoon with a crown"),
-    ("raccoon-sunglasses", "Raccoon with sunglasses"),
-    ("raccoon-bow-tie", "Raccoon in a bow tie"),
-    ("raccoon-flower", "Raccoon with a flower"),
-    ("raccoon-broom", "Raccoon tidying"),
-    ("raccoon-magnifier", "Raccoon detective"),
-    ("raccoon-pencil", "Raccoon with a pencil"),
-    ("raccoon-books", "Raccoon with books"),
-    ("raccoon-bubble-tea", "Raccoon with bubble tea"),
-    ("raccoon-popcorn", "Raccoon with popcorn"),
-    ("raccoon-taco", "Raccoon with a taco"),
-    ("raccoon-noodles", "Raccoon with noodles"),
-    ("raccoon-sushi", "Raccoon with sushi"),
-    ("raccoon-dumpling", "Raccoon with a dumpling"),
-    ("raccoon-burger", "Raccoon with a burger"),
-    ("raccoon-lollipop", "Raccoon with a lollipop"),
-    ("raccoon-pumpkin", "Raccoon with a pumpkin"),
-    ("raccoon-leaves", "Raccoon in the leaves"),
-    ("raccoon-mushroom", "Raccoon with a mushroom"),
-    ("raccoon-acorn", "Raccoon with an acorn"),
-    ("raccoon-fish", "Raccoon with a fish"),
-    ("raccoon-shell", "Raccoon with a shell"),
-    ("raccoon-rubber-duck", "Raccoon with a duck"),
-    ("raccoon-bath", "Raccoon in a bath"),
-    ("raccoon-scooter", "Raccoon on a scooter"),
-    ("raccoon-bike", "Raccoon on a bike"),
-    ("raccoon-cocoa", "Raccoon with cocoa"),
-    ("raccoon-wand", "Raccoon with a wand"),
-    ("raccoon-dice", "Raccoon with dice"),
-    ("raccoon-controller", "Raccoon gaming"),
-    ("raccoon-heart", "Raccoon with a heart"),
-    ("raccoon-letter", "Raccoon with a letter"),
-    ("raccoon-key", "Raccoon with a key"),
-    ("raccoon-lightbulb", "Raccoon with an idea"),
-    ("raccoon-clock", "Raccoon with a clock"),
-    ("raccoon-trophy", "Raccoon with a trophy"),
-    ("raccoon-medal", "Raccoon with a medal"),
-    ("raccoon-scarf", "Raccoon in a scarf"),
-    ("raccoon-watermelon", "Raccoon with watermelon"),
-    ("raccoon-banana", "Raccoon with a banana"),
-    ("raccoon-bread", "Raccoon with bread"),
-    ("raccoon-cheese", "Raccoon with cheese"),
-    ("raccoon-candle", "Raccoon with a candle"),
-    ("raccoon-moon", "Raccoon with the moon"),
-    ("raccoon-star", "Raccoon with a star"),
-    ("raccoon-plant", "Raccoon with a plant"),
-    ("sun", "Sun"),
-    ("red-planet", "Red planet"),
-    ("crescent-star", "Crescent and star"),
-    ("galaxy", "Galaxy"),
-    ("meteor", "Meteor"),
-    ("orbits", "Little solar system"),
+  /// v3's mascots, in assignment order: each one's pet name (the card's line under the person's name) and what it
+  /// shows (its accessibility words). Never reorder, add or remove.
+  public static let all: [(key: String, name: String, description: String)] = [
+    ("raccoon-cookie", "Nibbles", "Raccoon with a cookie"),
+    ("ringed-planet", "Bonbon", "Ringed planet"),
+    ("constellation", "Luna", "Constellation"),
+    ("flying-saucer", "Hazel", "Flying saucer"),
+    ("satellite", "Otto", "Satellite"),
+    ("space-helmet", "Maple", "Space helmet"),
+    ("little-earth", "Kiwi", "Little Earth"),
+    ("eclipse", "Lulu", "Eclipse"),
+    ("night-mountain", "Marbles", "Moon over a mountain"),
+    ("raccoon-coffee", "Cedar", "Raccoon with a coffee"),
+    ("raccoon-reading", "Vega", "Raccoon reading a book"),
+    ("raccoon-guitar", "Jellybean", "Raccoon with a guitar"),
+    ("raccoon-box", "Orbit", "Raccoon in a box"),
+    ("raccoon-umbrella", "Wally", "Raccoon with an umbrella"),
+    ("raccoon-skateboard", "Mochi", "Raccoon on a skateboard"),
+    ("raccoon-sleepy", "Rascal", "Raccoon taking a nap"),
+    ("raccoon-laptop", "Bean", "Raccoon on a laptop"),
+    ("raccoon-balloon", "Fudge", "Raccoon with a balloon"),
+    ("raccoon-astronaut", "Basil", "Raccoon astronaut"),
+    ("raccoon-telescope", "Quill", "Raccoon stargazing"),
+    ("raccoon-ice-cream", "Dumpling", "Raccoon with ice cream"),
+    ("raccoon-pizza", "Clover", "Raccoon with pizza"),
+    ("raccoon-headphones", "Ollie", "Raccoon with headphones"),
+    ("raccoon-camera", "Marlow", "Raccoon with a camera"),
+    ("raccoon-painting", "Bobbin", "Raccoon painting"),
+    ("raccoon-gardening", "Atlas", "Raccoon gardening"),
+    ("raccoon-fishing", "Puddle", "Raccoon fishing"),
+    ("raccoon-lantern", "Cosmo", "Raccoon with a lantern"),
+    ("raccoon-backpack", "Bingo", "Raccoon with a backpack"),
+    ("raccoon-map", "Cricket", "Raccoon with a map"),
+    ("raccoon-trash-lid", "Nova", "Raccoon with a lid"),
+    ("raccoon-donut", "Tater", "Raccoon with a donut"),
+    ("raccoon-tea", "Nimbus", "Raccoon with tea"),
+    ("raccoon-marshmallow", "Doodle", "Raccoon toasting"),
+    ("raccoon-kite", "Toffee", "Raccoon with a kite"),
+    ("raccoon-paper-plane", "Clementine", "Raccoon with a paper plane"),
+    ("raccoon-snowball", "Lumen", "Raccoon with a snowball"),
+    ("raccoon-apple", "Pudding", "Raccoon with an apple"),
+    ("raccoon-honey", "Tango", "Raccoon with honey"),
+    ("raccoon-yarn", "Sesame", "Raccoon with yarn"),
+    ("raccoon-gift", "Ferris", "Raccoon with a gift"),
+    ("raccoon-cake", "Turnip", "Raccoon with cake"),
+    ("raccoon-party", "Gizmo", "Raccoon party hat"),
+    ("raccoon-crown", "Gus", "Raccoon with a crown"),
+    ("raccoon-sunglasses", "Winnie", "Raccoon with sunglasses"),
+    ("raccoon-bow-tie", "Juniper", "Raccoon in a bow tie"),
+    ("raccoon-flower", "Rosie", "Raccoon with a flower"),
+    ("raccoon-broom", "Olive", "Raccoon tidying"),
+    ("raccoon-magnifier", "Pretzel", "Raccoon detective"),
+    ("raccoon-pencil", "Truffle", "Raccoon with a pencil"),
+    ("raccoon-books", "Wren", "Raccoon with books"),
+    ("raccoon-bubble-tea", "Zephyr", "Raccoon with bubble tea"),
+    ("raccoon-popcorn", "Sunny", "Raccoon with popcorn"),
+    ("raccoon-taco", "Nugget", "Raccoon with a taco"),
+    ("raccoon-noodles", "Socks", "Raccoon with noodles"),
+    ("raccoon-sushi", "Crumpet", "Raccoon with sushi"),
+    ("raccoon-dumpling", "Pepper", "Raccoon with a dumpling"),
+    ("raccoon-burger", "Chester", "Raccoon with a burger"),
+    ("raccoon-lollipop", "Taffy", "Raccoon with a lollipop"),
+    ("raccoon-pumpkin", "Echo", "Raccoon with a pumpkin"),
+    ("raccoon-leaves", "Waffles", "Raccoon in the leaves"),
+    ("raccoon-mushroom", "Bubbles", "Raccoon with a mushroom"),
+    ("raccoon-acorn", "Mabel", "Raccoon with an acorn"),
+    ("raccoon-fish", "Ripley", "Raccoon with a fish"),
+    ("raccoon-shell", "Bramble", "Raccoon with a shell"),
+    ("raccoon-rubber-duck", "Remy", "Raccoon with a duck"),
+    ("raccoon-bath", "Tilly", "Raccoon in a bath"),
+    ("raccoon-scooter", "Ziggy", "Raccoon on a scooter"),
+    ("raccoon-bike", "Scout", "Raccoon on a bike"),
+    ("raccoon-cocoa", "Archie", "Raccoon with cocoa"),
+    ("raccoon-wand", "Pumpkin", "Raccoon with a wand"),
+    ("raccoon-dice", "Sprout", "Raccoon with dice"),
+    ("raccoon-controller", "Mango", "Raccoon gaming"),
+    ("raccoon-heart", "Pippin", "Raccoon with a heart"),
+    ("raccoon-letter", "Pixel", "Raccoon with a letter"),
+    ("raccoon-key", "Sage", "Raccoon with a key"),
+    ("raccoon-lightbulb", "Poppy", "Raccoon with an idea"),
+    ("raccoon-clock", "Noodle", "Raccoon with a clock"),
+    ("raccoon-trophy", "Dot", "Raccoon with a trophy"),
+    ("raccoon-medal", "Sorrel", "Raccoon with a medal"),
+    ("raccoon-scarf", "Biscuit", "Raccoon in a scarf"),
+    ("raccoon-watermelon", "Fennel", "Raccoon with watermelon"),
+    ("raccoon-banana", "Fig", "Raccoon with a banana"),
+    ("raccoon-bread", "Peanut", "Raccoon with bread"),
+    ("raccoon-cheese", "Tumble", "Raccoon with cheese"),
+    ("raccoon-candle", "Bodhi", "Raccoon with a candle"),
+    ("raccoon-moon", "Barnaby", "Raccoon with the moon"),
+    ("raccoon-star", "Muffin", "Raccoon with a star"),
+    ("raccoon-plant", "Pip", "Raccoon with a plant"),
+    ("red-planet", "Pickles", "Red planet"),
+    ("crescent-star", "Tofu", "Crescent and star"),
+    ("galaxy", "Nacho", "Galaxy"),
+    ("meteor", "Pebble", "Meteor"),
+    ("orbits", "Pogo", "Little solar system"),
   ]
 
   /// The keys of `all`, in its order.
   public static let keys: [String] = all.map(\.key)
 
-  /// The fallback, and the first key.
+  /// The fallback, and the first key ("Nibbles").
   public static let fallback = "raccoon-cookie"
 
   /// The key for `userID`.
   public static func key(for userID: String?) -> String {
     guard let userID, !userID.isEmpty else { return fallback }
-    let digest = SHA256.hash(data: Data("member-mascot-v2:\(userID)".utf8))
+    let digest = SHA256.hash(data: Data("member-mascot-v3:\(userID)".utf8))
     let value = digest.prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
     return keys[Int(value % UInt64(keys.count))]
   }
 
-  /// The words for `key` ("Raccoon with a coffee"); the key itself for one not in the list.
+  /// The pet name for `key` ("Nibbles"); the key itself for one not in the list.
   public static func name(_ key: String) -> String { all.first { $0.key == key }?.name ?? key }
+
+  /// The image's accessibility words for `key`: its name, then what it shows ("Nibbles, raccoon with a cookie").
+  public static func accessibilityLabel(_ key: String) -> String {
+    guard let mascot = all.first(where: { $0.key == key }) else { return key }
+    return "\(mascot.name), \(mascot.description.prefix(1).lowercased())\(mascot.description.dropFirst())"
+  }
 
   /// The asset name for `key` (`mascot.raccoon-cookie`).
   public static func assetName(_ key: String) -> String { "mascot.\(key)" }

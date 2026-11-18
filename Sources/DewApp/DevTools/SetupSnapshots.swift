@@ -35,8 +35,8 @@ enum SetupSnapshots {
     system.allowsDockChange = false
     system.dock = NoDock()
     system.memberCardFollowsPointer = false
-    // A user id that draws the raccoon with a cookie (`MemberMascotTests`).
-    system.accountForSnapshots = ("Ada", DateComponents(calendar: .current, year: 2026, month: 10, day: 1).date, "snapshot-member-575")
+    // A user id that draws Nibbles, the raccoon with a cookie (`MemberMascotTests`).
+    system.accountForSnapshots = ("Ada", DateComponents(calendar: .current, year: 2026, month: 10, day: 1).date, "snapshot-member-142")
     system.defaultBrowserForSnapshots = SetupImport.appURL(.arc, in: importer)
     system.refreshDefaultBrowser()
     return system
@@ -241,8 +241,8 @@ enum SetupSnapshots {
 }
 
 #if DEBUG
-/// Snapshots: the 100 member-card mascots (`MemberMascot.all`, in order) on a sheet, each in the card's window with its
-/// words under it (`mascots-light.png`, `mascots-dark.png`).
+/// Snapshots: the 94 member-card mascots (`MemberMascot.all`, in order) on a sheet, each in the card's window with its
+/// pet name and what it shows under it (`mascots-light.png`, `mascots-dark.png`).
 private struct MascotSheet: View {
   let dark: Bool
 
@@ -255,8 +255,9 @@ private struct MascotSheet: View {
             .frame(width: 80, height: 80)
             .padding(10)
             .background { window.fill(dark ? Color.black.opacity(0.3) : Color.white.opacity(0.5)) }
-          Text(verbatim: "\(index + 1). \(mascot.name)").font(.system(size: 10, weight: .medium)).lineLimit(2)
-            .multilineTextAlignment(.center).frame(width: 118, height: 26, alignment: .top)
+          Text(verbatim: "\(index + 1). \(mascot.name)\n\(mascot.description)")
+            .font(.system(size: 10, weight: .medium)).lineLimit(2).truncationMode(.tail)
+            .multilineTextAlignment(.center).frame(width: 118, height: 28, alignment: .top)
         }
       }
     }

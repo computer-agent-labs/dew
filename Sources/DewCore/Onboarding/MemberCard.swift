@@ -136,6 +136,7 @@ public struct MemberCard: View {
         // Pixel art, scaled without smoothing; the card's edge cuts its right side (and the raccoon's tail) off.
         DewImage.mascot(mascot)
           .resizable().interpolation(.none).aspectRatio(contentMode: .fit)
+          .accessibilityLabel(Text(verbatim: MemberMascot.accessibilityLabel(mascot)))
           .e2eFrame("\(idPrefix).mascot.\(mascot)")
       }
       if let memberSince {

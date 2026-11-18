@@ -2,20 +2,20 @@ import XCTest
 @testable import DewCore
 
 /// The Welcome card's mascot: a fixed pick per user id that never moves (the expected keys were computed outside Swift
-/// from the rule: SHA-256 of "member-mascot-v2:" + id, first eight bytes big-endian, modulo 100), the raccoon with a
-/// cookie without an id, and the words under the name.
+/// from the rule: SHA-256 of "member-mascot-v3:" + id, first eight bytes big-endian, modulo 94), Nibbles (the raccoon
+/// with a cookie) without an id, and its pet name and accessibility words.
 final class MemberMascotTests: XCTestCase {
   func testEachIdKeepsItsMascot() {
     let rows: [(id: String?, key: String)] = [
       (nil, "raccoon-cookie"),
       ("", "raccoon-cookie"),
-      ("user_1", "orbits"),
-      ("a1b2c3d4-0000-4000-8000-000000000001", "raccoon-candle"),
-      ("google-oauth2|1234567890", "meteor"),
-      ("Ünïcode-ü", "raccoon-flower"),
-      ("42", "raccoon-noodles"),
+      ("user_1", "raccoon-tea"),
+      ("a1b2c3d4-0000-4000-8000-000000000001", "constellation"),
+      ("google-oauth2|1234567890", "raccoon-magnifier"),
+      ("Ünïcode-ü", "raccoon-acorn"),
+      ("42", "raccoon-paper-plane"),
       // The setup snapshots' account.
-      ("snapshot-member-575", "raccoon-cookie"),
+      ("snapshot-member-142", "raccoon-cookie"),
     ]
     for row in rows {
       XCTAssertEqual(MemberMascot.key(for: row.id), row.key, String(describing: row.id))
@@ -23,9 +23,10 @@ final class MemberMascotTests: XCTestCase {
   }
 
   func testEachMascotHasItsWords() {
-    XCTAssertEqual(MemberMascot.name("raccoon-coffee"), "Raccoon with a coffee")
-    XCTAssertEqual(MemberMascot.name("ringed-planet"), "Ringed planet")
-    XCTAssertFalse(MemberMascot.all.contains { $0.name.isEmpty })
+    XCTAssertEqual(MemberMascot.name("raccoon-cookie"), "Nibbles")
+    XCTAssertEqual(MemberMascot.accessibilityLabel("raccoon-cookie"), "Nibbles, raccoon with a cookie")
+    XCTAssertEqual(MemberMascot.accessibilityLabel("ringed-planet"), "Bonbon, ringed planet")
+    XCTAssertFalse(MemberMascot.all.contains { $0.name.isEmpty || $0.description.isEmpty })
   }
 
   /// The card's name, on Welcome and in Settings › Account: the profile's name, else the email before "@", else "friend".
