@@ -13,7 +13,8 @@ extension GuideCardPanel {
   static func makeContent(_ model: GuideCardModel, palette: Palette) -> NSView { TwinGuideCardView(model: model, palette: palette) }
 }
 
-/// The box (`GuideMarkView`): the corner brackets (2.5 pt, round) in Dew Agent's colour on a fill of it (6 %, 18 % once the
+/// The box (`GuideMarkView`): the corner brackets (2.5 pt, round) in the model's colour (Dew Agent's for guides, an agent's
+/// for its points, `UIPointPlayer`) on a fill of it (6 %, 18 % once the
 /// step is done), r = min(8, half the box's height), with a glow of the colour at 35 % (4 pt) round both. The card points
 /// at it with its notch (`TwinGuideCardGlass`); there's no arrow. Laid out top-down from the window's top left.
 @MainActor
@@ -22,6 +23,7 @@ final class TwinGuideMarkView: NSView {
   private struct Shown: Equatable {
     var box: CGRect = .zero
     var done = false
+    var colour: NSColor = GuideMarkModel.dewAgent
   }
   private var shown = Shown()
   private var observation: TwinObservation?
@@ -65,7 +67,7 @@ final class TwinGuideMarkView: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-  private func read() -> Shown { Shown(box: model.box, done: model.done) }
+  private func read() -> Shown { Shown(box: model.box, done: model.done, colour: model.colour) }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -74,11 +76,11 @@ final class TwinGuideMarkView: NSView {
 
   override func layout() {
     super.layout()
-    let colour = NSColor.dewAgent.cgColor(in: effectiveAppearance)
+    let colour = shown.colour.cgColor(in: effectiveAppearance)
     let box = shown.box
     let radius = min(8, box.height / 2)
     let local = CGRect(origin: .zero, size: box.size)
-    let glow = NSColor.dewAgent.withAlphaComponent(0.35).cgColor(in: effectiveAppearance)
+    let glow = shown.colour.withAlphaComponent(0.35).cgColor(in: effectiveAppearance)
     let fillOpacity: CGFloat = shown.done ? 0.18 : 0.06
     mark.frame = box
     fill.frame = local
@@ -93,7 +95,7 @@ final class TwinGuideMarkView: NSView {
       brackets.shadowPath = corners.copy(strokingWithWidth: brackets.lineWidth, lineCap: .round, lineJoin: .round, miterLimit: 10)
         .normalized()
     }
-    fill.fillColor = NSColor.dewAgent.withAlphaComponent(fillOpacity).cgColor(in: effectiveAppearance)
+    fill.fillColor = shown.colour.withAlphaComponent(fillOpacity).cgColor(in: effectiveAppearance)
     fill.shadowColor = glow
     fill.shadowOpacity = Float(fillOpacity)
     brackets.shadowColor = glow
@@ -377,6 +379,10 @@ final class TwinGuideCardGlass: NSView {
   var notch: (edge: GuideCardPlacement.Edge, offset: CGFloat)? {
     didSet { if notch?.edge != oldValue?.edge || notch?.offset != oldValue?.offset { needsLayout = true } }
   }
+  /// The tint's and hairline's colour: Dew Agent's for guides, the agent's on its point's card (`TwinUIPointCardView`).
+  var colour: NSColor = GuideMarkModel.dewAgent {
+    didSet { if colour != oldValue { needsLayout = true } }
+  }
   private let outerShadow = TwinStillLayer()
   private let shadowMask = TwinStillShapeLayer()
   private let glassHost = NSView()
@@ -495,8 +501,8 @@ final class TwinGuideCardGlass: NSView {
       fill.fillColor = background
     }
     // `AgentPointGlass.tint` (a selected page row's tint).
-    tint.fillColor = NSColor.dewAgent.withAlphaComponent(0.25).cgColor(in: appearance)
-    edge.strokeColor = NSColor.dewAgent.withAlphaComponent(dark ? 0.5 : 0.35).cgColor(in: appearance)
+    tint.fillColor = colour.withAlphaComponent(0.25).cgColor(in: appearance)
+    edge.strokeColor = colour.withAlphaComponent(dark ? 0.5 : 0.35).cgColor(in: appearance)
     outerShadow.shadowOpacity = dark ? 0.45 : 0.14
   }
 }
