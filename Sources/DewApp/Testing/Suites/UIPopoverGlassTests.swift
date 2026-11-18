@@ -80,7 +80,7 @@ extension UISuites {
     // shown with their own content and the popover call their site makes (`DewPopover`) from a stand-in spot over the
     // page: the shelves' icon picker (`FolderIconPicker`), the password generator (`PasswordGeneratorView`) and a
     // site's settings (`sitePreferencesPopover`, the top bar's).
-    s.test("popover glass, the rest: icon pickers, import options, password generator, site settings and the shortcut recorder over dense text, light and dark",
+    s.test("popover glass, the rest: icon pickers, import options, password generator, site settings, the shortcut recorder and a settings menu over dense text, light and dark",
            requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       let (d, w) = try await ctx.shell()
@@ -99,6 +99,16 @@ extension UISuites {
         importer.locator = originalLocator
         commands.env.modals.dismiss()
         try? FileManager.default.removeItem(at: home)
+      }
+      // Two kinds of tweak, so Settings › Tweaks' kind menu has choices.
+      let library = app.library
+      let page = try library.addTweak(TweakRecipe(name: "Popover glass", emoji: "🪟", kind: .page, scope: TweakWhere(site: "example.com"),
+                                                  steps: [.object(["hide": .object(["role": .string("region"), "name": .string("Ads")])])])).get()
+      let command = try library.addTweak(TweakRecipe(name: "Popover glass, open", emoji: "🪟", kind: .command,
+                                                     steps: [LiveValue.object(["open": .string("https://mail.example")])])).get()
+      ctx.onCleanup {
+        library.removeTweak(id: page.id)
+        library.removeTweak(id: command.id)
       }
       let tree = try await ctx.workspace(d, "Popover glass 2", tree: [("a", [])])
       let ws = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
@@ -169,15 +179,25 @@ extension UISuites {
         try await ctx.waitUntil("\(look): commands' rows in Shortcuts", timeout: 5) {
           !UIAnchors.ids(prefix: "preferences.shortcuts.row.", in: w).isEmpty
         }
-        let command = try ctx.unwrap(UIAnchors.ids(prefix: "preferences.shortcuts.row.", in: w).sorted().first?
+        let row = try ctx.unwrap(UIAnchors.ids(prefix: "preferences.shortcuts.row.", in: w).sorted().first?
           .dropFirst("preferences.shortcuts.row.".count), "a command's row")
-        let keys = try await ctx.visibleControl("preferences.shortcuts.keys.\(command).0", in: w, "\(command)'s keys")
+        let keys = try await ctx.visibleControl("preferences.shortcuts.keys.\(row).0", in: w, "\(row)'s keys")
         await E2EInput.click(at: NSPoint(x: keys.midX, y: keys.midY), in: w)
         await PopoverGlassProbe.shoot(ctx, w, try await shown("\(look): the shortcut recorder"), "shortcut-recorder-\(look)")
         commands.env.keyboard.recording = nil
         try await gone("\(look): the shortcut recorder")
         commands.env.modals.dismiss()
         try await ctx.waitUntil("\(look): Settings closed", timeout: 5) { commands.env.modals.modal == nil }
+
+        // A settings menu: Settings › Tweaks' kind menu (a page tweak and a command make it a menu).
+        commands.env.modals.present(.accountPreferences(.tweaks))
+        let kinds = try await ctx.visibleControl("preferences.menu.tweaks.kind", in: w, "the tweaks' kind menu")
+        await E2EInput.click(at: NSPoint(x: kinds.midX, y: kinds.midY), in: w)
+        await PopoverGlassProbe.shoot(ctx, w, try await shown("\(look): the tweaks' kind menu"), "settings-menu-\(look)")
+        await E2EInput.press(.escape, in: try ctx.unwrap(popover(), "the menu's window"))
+        try await gone("\(look): the tweaks' kind menu")
+        commands.env.modals.dismiss()
+        try await ctx.waitUntil("\(look): Settings closed again", timeout: 5) { commands.env.modals.modal == nil }
       }
     }
   }
