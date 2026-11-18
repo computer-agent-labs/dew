@@ -588,7 +588,7 @@ final class SidebarCreateMenu: NSView {
     switch event.keyCode {
     case 125: move(1)  // ↓
     case 126: move(-1)  // ↑
-    case 36, 76, 49: runSelected()  // Return, Enter, Space
+    case 36, 76, 49: runSelected()  // Return, the keypad's Enter, Space
     case 53: dismiss()  // Esc
     default: super.keyDown(with: event)
     }
@@ -618,7 +618,16 @@ final class SidebarCreateMenu: NSView {
     let enabled: Bool
     var onHover: ((Bool) -> Void)?
     var onClick: (() -> Void)?
-    var isSelected = false { didSet { if isSelected != oldValue { needsLayout = true } } }
+    var isSelected = false {
+      didSet {
+        guard isSelected != oldValue else { return }
+        needsLayout = true
+        syncLitProbe()
+      }
+    }
+    /// Under `--e2e`, the lit row's probe (`.e2eFrame("sidebar.createMenu.lit")`, there while the row is lit; main
+    /// f4ab5fb81).
+    private var litProbe: LitProbe?
     private let fill = TwinStillShapeLayer()
     private let icon = TwinStillLayer()
     private let title: NSTextField
@@ -727,6 +736,30 @@ final class SidebarCreateMenu: NSView {
     override func accessibilityPerformPress() -> Bool {
       onClick?()
       return enabled
+    }
+
+    private func syncLitProbe() {
+      guard UIAnchors.underE2E else { return }
+      guard isSelected else {
+        litProbe?.removeFromSuperview()
+        litProbe = nil
+        return
+      }
+      let probe = litProbe ?? LitProbe()
+      probe.frame = bounds
+      probe.autoresizingMask = [.width, .height]
+      if probe.superview !== self { addSubview(probe) }
+      litProbe = probe
+    }
+
+    /// Which row is lit, for tests: registered while it's in a window; clicks go through it to the row.
+    final class LitProbe: NSView {
+      static let id = "sidebar.createMenu.lit"
+      override func hitTest(_ point: NSPoint) -> NSView? { nil }
+      override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { E2EViewFrames.register(self, id: Self.id) } else { E2EViewFrames.unregister(self, id: Self.id) }
+      }
     }
   }
 }
