@@ -39,6 +39,9 @@ public final class ModalCenter {
   /// Esc does this first while it returns true (History's picked rows: Esc lets them go before it closes the bar).
   /// Cleared with every presentation.
   @ObservationIgnored public var escapeOverride: (() -> Bool)?
+  /// A sheet over Settings (`SettingsSheet`) takes Esc (`keyboardShortcut: true`) and a backdrop click first: true, it
+  /// handled it (closed, or a confirmation ignoring the click) and Settings stays. Cleared with every presentation.
+  @ObservationIgnored public var childClickOut: ((_ keyboardShortcut: Bool) -> Bool)?
   /// The tab Settings shows now (its own state, which `dew ui state` can't otherwise see). Cleared with every presentation.
   @ObservationIgnored public var shownPreferencesCategory: PreferencesCategory?
 
@@ -53,6 +56,7 @@ public final class ModalCenter {
     modalID = UUID()
     modal = newValue
     escapeOverride = nil
+    childClickOut = nil
     shownPreferencesCategory = nil
     blurBackground = false
     if case .lazySearch(let request) = newValue { blurBackground = delegate?.modalCenterShouldBlur(for: request) ?? false }
@@ -121,6 +125,10 @@ public final class ModalCenter {
       dismiss()
     case .none:
       break
+    case .accountPreferences:
+      // A sheet over Settings (`SettingsSheet`) takes Esc and the click first; Settings stays under it.
+      if childClickOut?(keyboardShortcut) == true { return }
+      dismiss()
     case .workspaceOverview:
       // Esc clears its search before it closes the sheet.
       if keyboardShortcut, escapeOverride?() == true { return }

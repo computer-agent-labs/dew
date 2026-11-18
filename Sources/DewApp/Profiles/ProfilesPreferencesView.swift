@@ -11,6 +11,7 @@ struct ProfilesPreferencesView: View {
   let env: CommandEnvironment
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
+  @Environment(\.settingsSheets) private var sheets
   @State private var renaming: UUID?
   @State private var draftName = ""
   @FocusState private var nameFieldFocused: Bool
@@ -246,6 +247,16 @@ struct ProfilesPreferencesView: View {
     let id = profile.id
     let modals = env.modals
     let actions = self.actions
+    let title = "Delete “\(profile.name)”?"
+    let message = "\(moves)\(applets)You'll be signed out of every site you signed in to in this profile, and its cookies and site data are deleted. This can't be undone."
+    // Over Settings, which stays on Profiles (it closed, and both buttons opened it again).
+    if let sheets {
+      sheets.ask("deleteProfile", SensitiveOperation(title: title, message: message, icon: .symbol("person.crop.circle.badge.xmark"), buttons: [
+        ModalButton(title: "Delete Profile", style: .mildDanger, shortcutEnabled: false) { actions.deleteProfile(id) },
+        ModalButton(title: "Cancel", style: .cancelAction) {},
+      ]))
+      return
+    }
     env.modals.present(.modalAlert(ModalContent(
       title: "Delete “\(profile.name)”?", icon: .symbol("person.crop.circle.badge.xmark"),
       text: "\(moves)\(applets)You'll be signed out of every site you signed in to in this profile, and its cookies and site data are deleted. This can't be undone.",

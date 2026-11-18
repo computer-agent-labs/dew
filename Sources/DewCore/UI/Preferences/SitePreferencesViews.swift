@@ -30,6 +30,7 @@ struct WebsitePreferencesView: View {
   /// brings the settings back).
   let navigate: (PreferencesCategory) -> Void
   @State private var revision = 0
+  @Environment(\.settingsSheets) private var sheets
 
   private var defaultsProvider: (any ExtensionDefaultsProviding)? { env.extensions as? any ExtensionDefaultsProviding }
 
@@ -71,8 +72,12 @@ struct WebsitePreferencesView: View {
                        isOn: Binding(get: { _ = revision; return ctx.boolPreference(.allowThirdPartyCookies) }, set: { value in
                          ctx.setBoolPreference(.allowThirdPartyCookies, value)
                          revision += 1
-                         env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .websiteSettings(.settings)),
-                                                        large: false))
+                         if let sheets {
+                           sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
+                         } else {
+                           env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .websiteSettings(.settings)),
+                                                          large: false))
+                         }
                        }))
           .uiAnchor("settings.third-party-cookies")
       }

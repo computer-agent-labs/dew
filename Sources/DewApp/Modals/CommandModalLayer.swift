@@ -306,7 +306,13 @@ struct CommandModalContent: View {
                            lookThumbnail: { look, width in
                              AnyView(SetupLookThumbnail(look: look, spec: .example, magicTint: SetupLookThumbnail.defaultMagicTint, width: width))
                            },
-                           appIcons: AppIconController.shared.choices)
+                           appIcons: AppIconController.shared.choices,
+                           // A confirmation over Settings (`SettingsSheet`): the alert look, Settings left open under it.
+                           dialog: { operation, close in
+                             AnyView(ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,
+                                                     buttons: operation.presentedButtons(dismiss: close),
+                                                     style: operation.large ? .wide : .skinny))
+                           })
 
     case .preferencesList:
       if let sites = system.sitePreferences {
