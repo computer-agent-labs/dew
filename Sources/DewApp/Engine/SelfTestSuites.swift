@@ -4433,3 +4433,96 @@ extension SelfTestRunner {
 @MainActor final class SelfTestAnswer {
   var value: String?
 }
+
+// MARK: engineupgrade — data an older engine wrote, opened by a newer one (Tests/Fixtures/engine/run-upgrade-selftest.sh)
+
+extension SelfTestRunner {
+  /// One launch of the engine-move test, which runs across two apps on one data folder (the script drives them):
+  /// `DEW_ENGINEUPGRADE_PHASE=seed` (the outgoing engine) puts a persistent cookie and the probe extension in Personal's
+  /// profile and in a separate-cookies workspace's; `=check` (the incoming engine: no installs, no extension sync) reads
+  /// them back and expects them `DEW_ENGINEUPGRADE_EXPECT=kept` (default) or `lost`, or `observe`s which (the launch the
+  /// script runs with the cookie key protection on and no choice, as 0.0.102 to 0.0.105 ran: an engine without patch 0028
+  /// deletes what the older one wrote, one with it keeps it). An `observe` launch then sets a cookie of its own in both
+  /// profiles, as browsing on such a Dew did, and `DEW_ENGINEUPGRADE_AFTER=1` (the next launch) requires them: data that
+  /// engine wrote must outlive a later launch. A page that didn't load, a read that failed or a separate-cookies
+  /// profile whose list couldn't be read fails the check, kept or lost.
+  func suiteEngineUpgrade() async {
+    let ext = engine.extensions
+    let profileID = "6501066C-0000-4000-8000-00000000E0E0"  // a workspace id: the same in every launch
+    let env = ProcessInfo.processInfo.environment
+    let phase = env["DEW_ENGINEUPGRADE_PHASE"] ?? "seed"
+    let expect = env["DEW_ENGINEUPGRADE_EXPECT"] ?? "kept"  // kept | lost | observe
+    let kept = expect == "kept"
+    let after = env["DEW_ENGINEUPGRADE_AFTER"] == "1"
+    // A read that answered: not nil, not the harness's "ERROR: …" for one that threw.
+    func read(_ value: String?) -> String? { value.flatMap { $0.hasPrefix("ERROR:") ? nil : $0 } }
+    let major = DewEngineBootstrap.chromiumMajorVersion
+    func describe(_ l: [ExtensionInfo]) -> String { l.map { "\($0.id) en=\($0.isEnabled)" }.sorted().joined(separator: ", ") }
+    if phase == "seed" {
+      var probeID: String?
+      do { probeID = try await ext.loadUnpacked(at: probeExtensionURL) } catch { notes.append("loadUnpacked error: \(error)") }
+      let ct = harness.newTab(url: fixture("basic.html?upgrade=1"))
+      _ = await waitLoaded(ct.handle)
+      let shared = await eval(ct.handle, "(() => { document.cookie = 'upgshared=1; max-age=31536000; path=/'; return document.cookie; })()")
+      ct.handle.close(force: true)
+      check("engineupgrade-seed-shared", probeID != nil && shared?.contains("upgshared=1") == true,
+            "engine \(major) probe=\(probeID ?? "nil") cookie=\(shared ?? "nil")")
+      guard let probeID else { return }
+      ext.isolatedProfileExtensions = { id in id == profileID ? [probeID] : [] }
+      defer { ext.isolatedProfileExtensions = nil }
+      let before = DewEngineBootstrap.isolatedExtensionSyncState(engine).count
+      let t = harness.newTab(url: fixture("basic.html?upgrade=1"), profile: .isolated(id: profileID))
+      _ = await waitLoaded(t.handle)
+      let report = await waitIsolatedSync(after: before, profileID: profileID, timeout: 120)
+      let iso = await eval(t.handle, "(() => { document.cookie = 'upgiso=1; max-age=31536000; path=/'; return document.cookie; })()")
+      let list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID) ?? []
+      check("engineupgrade-seed-isolated", list.contains { $0.id == probeID && $0.isEnabled } && iso?.contains("upgiso=1") == true,
+            "isolated=[\(describe(list))] cookie=\(iso ?? "nil") report=\(report ?? [])")
+      t.handle.close(force: true)
+    } else {
+      let ct = harness.newTab(url: fixture("basic.html?upgrade=1"))
+      let sharedLoaded = await waitLoaded(ct.handle)
+      let shared = sharedLoaded ? read(await eval(ct.handle, "document.cookie")) : nil
+      if expect == "observe" {
+        _ = await eval(ct.handle, "(() => { document.cookie = 'upgafter=1; max-age=31536000; path=/'; return document.cookie; })()")
+      }
+      ct.handle.close(force: true)
+      await ext.refresh()
+      let probe = ext.installed.first { $0.isUnpacked && $0.name.contains("Probe") }
+      let t = harness.newTab(url: fixture("basic.html?upgrade=1"), profile: .isolated(id: profileID))
+      let isoLoaded = await waitLoaded(t.handle)
+      let iso = isoLoaded ? read(await eval(t.handle, "document.cookie")) : nil
+      if expect == "observe" {
+        _ = await eval(t.handle, "(() => { document.cookie = 'upgisoafter=1; max-age=31536000; path=/'; return document.cookie; })()")
+      }
+      let list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID)
+      t.handle.close(force: true)
+      let isoProbe = list?.first { $0.isUnpacked && $0.name.contains("Probe") }
+      // Readable at all; then kept (cookie and the probe on) or lost (no cookie, the probe off or gone); the cookies the
+      // previous launch set must be there either way.
+      let sharedRead = shared != nil, isoRead = iso != nil && list != nil
+      let sharedKept = shared?.contains("upgshared=1") == true && probe?.isEnabled == true
+      let sharedLost = shared?.contains("upgshared=1") == false && probe?.isEnabled != true
+      let isoKept = iso?.contains("upgiso=1") == true && isoProbe?.isEnabled == true
+      let isoLost = iso?.contains("upgiso=1") == false && isoProbe?.isEnabled != true
+      let sharedAfter = !after || shared?.contains("upgafter=1") == true
+      let isoAfter = !after || iso?.contains("upgisoafter=1") == true
+      let sharedDetail = "engine \(major) loaded=\(sharedLoaded) cookie=\(shared ?? "unread") shared=[\(describe(ext.installed))]"
+      let isoDetail = "engine \(major) loaded=\(isoLoaded) cookie=\(iso ?? "unread") isolated=\(list.map { "[\(describe($0))]" } ?? "unread")"
+      if expect == "observe" {
+        // What this engine did, for the script (the check's name says it); unreadable or half kept fails.
+        let state = { (read: Bool, kept: Bool, lost: Bool) in !read ? "unread" : kept ? "kept" : lost ? "lost" : "partial" }
+        let s1 = state(sharedRead, sharedKept, sharedLost), s2 = state(isoRead, isoKept, isoLost)
+        check("engineupgrade-observed-shared-\(s1)", s1 == "kept" || s1 == "lost", sharedDetail)
+        check("engineupgrade-observed-isolated-\(s2)", s2 == "kept" || s2 == "lost", isoDetail)
+        await sleepSeconds(2)
+        return
+      }
+      check(kept ? "engineupgrade-kept-shared" : "engineupgrade-lost-shared",
+            sharedRead && (kept ? sharedKept : sharedLost) && sharedAfter, sharedDetail)
+      check(kept ? "engineupgrade-kept-isolated" : "engineupgrade-lost-isolated",
+            isoRead && (kept ? isoKept : isoLost) && isoAfter, isoDetail)
+    }
+    await sleepSeconds(2)
+  }
+}
