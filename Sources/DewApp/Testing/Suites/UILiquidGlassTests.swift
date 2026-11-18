@@ -255,18 +255,10 @@ extension UISuites {
       ctx.expect(ours.contains(shown.shows), "the frame shows our glass (\(ours.joined(separator: " or ")))", shown.shows)
     }
 
-    // Where our glass can't draw (Reduce Transparency; a macOS without the private classes ours needs) every glass is our
-    // flat colour, never Apple's glass and never an empty window: the frame's fill over grey 0.17 (dark) or 0.93 (light),
-    // in an opaque window. The lab proves the unsupported case with `DEW_GLASS_TEST=unsupported` (the product reads no
-    // switch) and Reduce Transparency with `DEW_GLASS_TEST=reducetransparency` (the shared test Mac's setting is left
-    // alone); a Mac with Reduce Transparency on runs it in the product.
-    // Mission Control's blur over the pages (`MissionControlBlurLayer`): a glass surface of its own, over
-    // the page card. It must be ours (no Apple's glass filter, no system material), and it must blur: a busy page under
-    // it loses most of its fine contrast, so it never lies clear over the content. Over our flat colour it's the grey.
     // Increase Contrast on our glass: the frame's glass is Dew's fill over the veil (the flat grey at 70 %) over the
-    // desktop picture, measured against that model and against the plain one (no veil), and never Apple's glass.
-    // Runs only with Increase Contrast on: the real setting, or the lab's `DEW_GLASS_TEST=increasecontrast`.
-    s.test("liquid glass: with Increase Contrast our glass is veiled and edged, never Apple's",
+    // desktop picture, measured against that model and against the plain one (no veil), and never Apple's glass. Runs
+    // only with Increase Contrast on: the real setting on a test Mac, or the lab's `DEW_GLASS_TEST=increasecontrast`.
+    s.test("liquid glass: with Increase Contrast our glass is veiled, never Apple's",
            requires: [.shellDriver, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
@@ -338,6 +330,9 @@ extension UISuites {
       }
     }
 
+    // Mission Control's blur over the pages (`MissionControlBlurLayer`): a glass surface of its own, over
+    // the page card. It must be ours (no Apple's glass filter, no system material), and it must blur: a busy page under
+    // it loses most of its fine contrast, so it never lies clear over the content. Over our flat colour it's the grey.
     s.test("liquid glass: Mission Control's blur over the page is our glass, and blurs the page (never Apple's, never clear)",
            requires: [.shellDriver, .captures, .fixtures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
@@ -380,6 +375,11 @@ extension UISuites {
       ctx.expect(back > off * 0.8, "with the blur off again, the page is sharp again", String(format: "%.2f → %.2f", off, back))
     }
 
+    // Where our glass can't draw (Reduce Transparency; a macOS without the private classes ours needs) every glass is our
+    // flat colour, never Apple's glass and never an empty window: the frame's fill over grey 0.17 (dark) or 0.93 (light),
+    // in an opaque window. The lab proves the unsupported case with `DEW_GLASS_TEST=unsupported` (the product reads no
+    // switch) and Reduce Transparency with `DEW_GLASS_TEST=reducetransparency` (the shared test Mac's setting is left
+    // alone); a Mac with Reduce Transparency on runs it in the product.
     s.test("liquid glass: where ours can't draw, the frame is our flat colour, never Apple's glass",
            requires: [.shellDriver, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }

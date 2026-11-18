@@ -82,8 +82,10 @@ final class MaxGlassContrastTests: XCTestCase {
     XCTAssertFalse(display.reduceTransparency)
   }
 
+  /// The app's display reads what our glass reads: Increase Contrast as `MaxGlass.increasesContrast`, and flat
+  /// (`MaxGlassRecipe.drawsFlat`: Reduce Transparency, or a macOS without the private classes) as Reduce Transparency.
   func testTheAppsDisplayStartsAtTheSystemsSetting() {
-    XCTAssertEqual(MaxGlassDisplay.shared.increaseContrast, NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
-    XCTAssertEqual(MaxGlassDisplay.shared.reduceTransparency, NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+    XCTAssertEqual(MaxGlassDisplay.shared.increaseContrast, MaxGlass.increasesContrast)
+    XCTAssertEqual(MaxGlassDisplay.shared.reduceTransparency, MaxGlassRecipe.drawsFlat)
   }
 }
