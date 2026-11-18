@@ -116,6 +116,8 @@ final class AppUpdater: NSObject {
   private var nextCheckUserInitiated = false
   /// Nightly updates changed while Sparkle was busy: read the other feed once its session ends (`nightlyChanged`).
   private var feedChanged = false
+  /// Nightly updates was switched while the feed was being read: read the newly chosen feed once that read ends.
+  private var rereadFeed = false
   private var nightlyObserver: (any NSObjectProtocol)?
 
   func start() {
@@ -374,6 +376,10 @@ final class AppUpdater: NSObject {
     let newer = await readFeedAndReplace(timeout: timeout)
     lookingForNewer = false
     answerAsked(newer)
+    if rereadFeed {
+      rereadFeed = false
+      if newer == nil, readyVersion != nil { Task { await replacedByNewer(timeout: .seconds(30)) } }
+    }
     return newer
   }
 
@@ -396,13 +402,16 @@ final class AppUpdater: NSObject {
   /// newer build is one someone started too, so Sparkle ignores phasing the same way.
   private func readFeedAndReplace(timeout: Duration) async -> AppcastFeed.Release? {
     guard let readyBuild, let feedURL = updater?.feedURL else { return nil }
-    let userInitiated = asked != nil
     let request = URLRequest(url: feedURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
                              timeoutInterval: TimeInterval(timeout.components.seconds))
     let info = Bundle.main.infoDictionary
     guard let (data, response) = try? await Self.feedSession.data(for: request),
           (response as? HTTPURLResponse)?.statusCode == 200,
-          let newest = AppcastFeed.newestRelease(in: data, publicKey: AppVersion.value("SUPublicEDKey", in: info),
+          // Nightly updates switched during the read: this feed isn't the one Sparkle reads any more.
+          updater?.feedURL == feedURL else { return nil }
+    // Restart or Check for updates chosen during the read counts too.
+    let userInitiated = asked != nil
+    guard let newest = AppcastFeed.newestRelease(in: data, publicKey: AppVersion.value("SUPublicEDKey", in: info),
                                                  updateGroup: AppcastFeed.updateGroup(), userInitiated: userInitiated,
                                                  hostBuild: AppVersion.build(info: info)),
           newest.build > readyBuild, self.readyBuild == readyBuild else { return nil }
@@ -420,7 +429,7 @@ final class AppUpdater: NSObject {
     Self.log.notice("nightly updates \(NightlyUpdates.isOn() ? "on" : "off", privacy: .public): \(self.updater?.feedURL?.absoluteString ?? "?", privacy: .public)")
     guard let updater else { return }
     if readyVersion != nil {
-      if !lookingForNewer { Task { await replacedByNewer(timeout: .seconds(30)) } }
+      if lookingForNewer { rereadFeed = true } else { Task { await replacedByNewer(timeout: .seconds(30)) } }
     } else if updater.sessionInProgress {
       feedChanged = true
     } else {
@@ -549,6 +558,7 @@ final class AppUpdater: NSObject {
   private func cancelRetry() {
     retryTask?.cancel()
     retryTask = nil
+    nextCheckUserInitiated = false
     if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
     wakeObserver = nil
   }

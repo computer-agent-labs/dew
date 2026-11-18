@@ -124,7 +124,7 @@ public enum AppcastFeed {
     var minimumSystemVersion: String?
     var needsARM64 = false
     var informational = false
-    /// `sparkle:channel`, untrimmed as Sparkle reads it.
+    /// `sparkle:channel`, trimmed as Sparkle reads it.
     var channel: String?
     var pubDate: String?
     var phasedRolloutInterval: String?
@@ -190,7 +190,7 @@ public enum AppcastFeed {
       case "sparkle:hardwareRequirements":
         item?.needsARM64 = value.lowercased().split(whereSeparator: { $0 == "," || $0.isWhitespace }).contains("arm64")
       case "sparkle:informationalUpdate": item?.informational = true
-      case "sparkle:channel": item?.channel = text
+      case "sparkle:channel": item?.channel = value  // Sparkle trims plain elements too (SUAppcast.m)
       case "pubDate": item?.pubDate = text
       case "sparkle:phasedRolloutInterval": item?.phasedRolloutInterval = text
       case "item":

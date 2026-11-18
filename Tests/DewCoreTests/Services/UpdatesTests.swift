@@ -350,6 +350,9 @@ final class UpdatesTests: XCTestCase {
     let dropped = [item(build: 13, extra: "<sparkle:channel></sparkle:channel>"),
                    item(build: 14, extra: "<sparkle:channel>be ta</sparkle:channel>")].joined(separator: "\n")
     XCTAssertEqual(newest(feed(dropped))?.build, 14)
+    // Sparkle trims the element first: a pretty-printed channel is still a channel.
+    let padded = [item(build: 12), item(build: 15, extra: "<sparkle:channel>\n  beta\n</sparkle:channel>")].joined(separator: "\n")
+    XCTAssertEqual(newest(feed(padded))?.build, 12)
   }
 
   // MARK: Phased rollout
