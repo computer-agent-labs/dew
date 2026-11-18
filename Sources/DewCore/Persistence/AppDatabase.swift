@@ -239,7 +239,7 @@ public struct AppDatabase: Sendable {
         try db.execute(sql: "UPDATE \(table) SET dewAgentReport = NULL WHERE dewAgentReport IS NOT NULL")
       }
     }
-    // Shelves (`ShelfItem`): bookmarks and their folders, one tree (synced since `v15-bookmark-sync`).
+    // Shelves (`ShelfItem`): bookmarks and their folders, one tree (synced since `v16-bookmark-sync`).
     m.registerMigration("v12-shelves", foreignKeyChecks: .immediate) { db in
       // (`ifNotExists`: a dev copy that ran this branch before it was renumbered has the table already.)
       try db.create(table: "bookmark", options: [.ifNotExists]) { t in
@@ -287,7 +287,7 @@ public struct AppDatabase: Sendable {
   static let tweakRecordKeys = "key LIKE 'tweak/%' OR key = 'tweaksettings/all'"
   /// The live-sync records `v9-command-settings` learned: the command settings, and the remapped commands.
   static let commandRecordKeys = "key = 'commandsettings/all' OR key LIKE 'remap/%'"
-  /// The live-sync records `v15-bookmark-sync` learned: Shelves' rows (a range of the key's index, as
+  /// The live-sync records `v16-bookmark-sync` learned: Shelves' rows (a range of the key's index, as
   /// `lockedSectionRecordsSQL`).
   static let bookmarkRecordKeys = "key >= 'bookmark/' AND key < 'bookmark0'"
 

@@ -261,6 +261,34 @@ final class LiveSyncShelvesTests: XCTestCase {
     XCTAssertEqual(b.library.shelfItems, a.library.shelfItems)
   }
 
+  /// A page renamed on Shelves (`renameShelfPage`: every copy, marked `keepsTitle`) reaches the other Mac with its mark, and
+  /// the page's own title given back unmarks it there too.
+  func testAPageRenamedOnShelvesReachesTheOtherMac() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    importChrome(into: a.library, now: date(a))
+    let swift = URL(string: "https://swift.org")!
+    let reading = try XCTUnwrap(shelf(a.library, "Reading"))
+    a.library.addShelfItems([ShelfItem(id: "swift-copy", parentID: reading.id, sortKey: 5, kind: .page, title: "Swift", url: swift, addedAt: date(a))])
+    try await a.start()
+    try await a.round()
+    try await b.start()
+    try await b.round()
+
+    a.library.renameShelfPage(url: swift, to: "The Swift site", ownTitle: "Swift")
+    try await a.round()
+    try await b.round()
+    XCTAssertEqual(b.library.shelvedPages(for: swift).map(\.title), ["The Swift site", "The Swift site"], "both copies")
+    XCTAssertTrue(b.library.shelvedPages(for: swift).allSatisfy(\.keepsTitle))
+
+    a.library.renameShelfPage(url: swift, to: "", ownTitle: "Swift")
+    try await a.round()
+    try await b.round()
+    XCTAssertEqual(b.library.shelvedPages(for: swift).map(\.title), ["Swift", "Swift"])
+    XCTAssertFalse(b.library.shelvedPages(for: swift).contains(where: \.keepsTitle))
+    XCTAssertEqual(b.library.shelfItems, a.library.shelfItems)
+  }
+
   /// The first meeting: a page of B's that gives way (by browser id or by address) keeps the title the person gave it on
   /// the account's copy, unless that copy has a kept title of its own.
   func testAPageThatGivesWayKeepsItsTitleOnTheAccountsCopy() async throws {
@@ -274,7 +302,8 @@ final class LiveSyncShelvesTests: XCTestCase {
       item.keepsTitle = true
       library.storeShelfItems(removing: [], setting: [item])
     }
-    try keep(a.library, "Guide", as: "A's guide")
+    // A renamed its Guide on Shelves (the pencil, `renameShelfPage`), which keeps the name as the moved titles are kept.
+    a.library.renameShelfPage(url: URL(string: "https://docs.example/guide")!, to: "A's guide", ownTitle: "Guide")
     importChrome(into: b.library, now: date(b) - 3600)
     b.library.saveToUnsorted(url: URL(string: "https://kept.example/")!, title: "Kept", at: date(b))
     try keep(b.library, "Essay", as: "My essay")
@@ -529,7 +558,7 @@ final class LiveSyncShelvesTests: XCTestCase {
     XCTAssertEqual(b.library.shelfItems.count, count)
   }
 
-  /// A Mac on a build from before Shelves synced took the rows in and left them. Updated (`v15-bookmark-sync`), it
+  /// A Mac on a build from before Shelves synced took the rows in and left them. Updated (`v16-bookmark-sync`), it
   /// applies them, rather than taking them for rows deleted here and deleting them everywhere.
   func testAMacThatUpdatesTakesTheRowsItsOlderBuildTookIn() async throws {
     let a = await LiveMac("mac-a", server: server)
