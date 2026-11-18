@@ -140,6 +140,8 @@ final class LiveSyncCookieWipeTests: XCTestCase {
   /// opens another folder, with other cookies: `sync-cookie-signout` E2E.) The account's other Mac keeps its cookies.
   func testLoggingOutOfDewSendsNothingAndPutsNothingBack() async throws {
     try await seed()
+    // Sync follows the account, as the app wires it (`AppState+Sync`): a sign-out turns live sync off.
+    a.sync.start()
     let before = rows(server), pushes = server.pushes
     a.backend.account.logOut()
     XCTAssertFalse(a.live.isActive, "live sync stops at the sign-out")
@@ -164,6 +166,7 @@ final class LiveSyncCookieWipeTests: XCTestCase {
   /// sets stay as they were on A's account and its other Mac.
   func testARefusedWipeAnsweredAfterLogOutPutsNothingBackAndTheNextAccountGetsNoneOfIt() async throws {
     try await seed()
+    a.sync.start()
     let before = rows(server)
     try await wipeAndRelaunch(a)
     XCTAssertEqual(pendingSets(a), 5)
@@ -176,6 +179,7 @@ final class LiveSyncCookieWipeTests: XCTestCase {
     try await a.round()
     server.beforePush = nil
     XCTAssertFalse(account.isSignedIn)
+    XCTAssertFalse(a.live.isActive, "live sync stopped at the sign-out")
     XCTAssertEqual(rows(server), before, "refused: A's sets stay on the server")
     XCTAssertEqual(cookies(a), [:], "nothing of A's comes back after the sign-out")
     for _ in 0..<10 {
