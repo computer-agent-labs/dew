@@ -16,8 +16,13 @@ enum EngineWiring {
   private static let introspection = EngineIntrospection()
   /// Other browsers' native messaging hosts (1Password, Bitwarden, …) mirrored into the engine's user-data directory.
   private(set) static var nativeMessagingHosts: NativeMessagingHostSync?
-  static func makeEngine(_ options: LaunchOptions) -> any BrowserEngine {
-    if options.mockEngine { return MockBrowserEngine() }
+  /// `afterFrameworkLoad`: run once the CEF framework is loaded, before CefInitialize (`DewEngineBootstrap.start`); with
+  /// the mock engine (no framework), at once.
+  static func makeEngine(_ options: LaunchOptions, afterFrameworkLoad: (@MainActor () -> Void)? = nil) -> any BrowserEngine {
+    if options.mockEngine {
+      afterFrameworkLoad?()
+      return MockBrowserEngine()
+    }
     var passthrough = options.passthroughSwitches
     #if !DEBUG
     // A published build always runs pages in Chromium's sandbox, whatever its arguments say.
@@ -105,7 +110,7 @@ enum EngineWiring {
     // the start crashes, hangs or fails; a failed write stops here. (The check, `NewerEngineGuard.checkBeforeStart`, ran
     // in main before anything touched the folder.)
     NewerEngineGuard.markBeforeStart(options)
-    if let engine = DewEngineBootstrap.start(options: engineOptions) {
+    if let engine = DewEngineBootstrap.start(options: engineOptions, afterFrameworkLoad: afterFrameworkLoad) {
       LaunchMarks.mark("engine.bootstrapped")
       refreshRate.watchPowerSource()
       // Safety net: Chromium must be shut down (CefShutdown) before the process exits, whoever owns quit. The app

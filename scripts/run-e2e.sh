@@ -11,6 +11,12 @@
 #                   quit-stress = fifty launches, a fresh profile each, quit via ⌘Q with two DevTools windows,
 #                   Picture in Picture, a page loading, a download and an extension's service worker under way; odd
 #                   ones with quit-clean's windows, even ones with quit-two-windows' (each checked as those are)
+#                   launch-stress-b1 … -b4 = 25 launches each (of 100), a fresh profile each, that wait for the main
+#                   window and check the early database prefetch started under the malloc zone the app ends with
+#                   (DEW_LAUNCH_SERIAL=1 in DEW_E2E_APP_ENV: that nothing started early); a launch past --timeout
+#                   (default 90 s here) is sampled (hang-sample.txt) and ended, and the next launch goes on
+#                   launch-lock-unavailable = one launch whose profile lock can't be taken (a folder where
+#                   Dew.lock goes): it must read its database serially, with no early start
 #                   account-migration = two launches on one profile: account-migration-seed (data as a build from
 #                   before accounts keeps it, --account-data=off), then account-migration-verify (this build's update
 #                   with --account-data: everything is in the account's folder and profiles)
@@ -56,7 +62,7 @@ source "$ROOT/scripts/e2e-background.sh"
 
 log() { print -r -- "[run-e2e $(date +%H:%M:%S)] $*" }
 
-SPEC="all"; BUILD=1; CONFIG=Debug; MOCK=0; CAPTURE=1; TIMEOUT=900; EXTRA=""; KEEP=0; OPEN=0; PHASE_ARGS=(); STRICT_FG=0; SOURCE_PROFILE=""
+SPEC="all"; BUILD=1; CONFIG=Debug; MOCK=0; CAPTURE=1; TIMEOUT=900; TIMEOUT_SET=0; EXTRA=""; KEEP=0; OPEN=0; PHASE_ARGS=(); STRICT_FG=0; SOURCE_PROFILE=""
 APP_OVERRIDE="${DEW_E2E_APP:-}"
 while (( $# )); do
   case "$1" in
@@ -66,7 +72,7 @@ while (( $# )); do
     --mock) MOCK=1 ;;
     --no-capture) CAPTURE=0 ;;
     --screen-capture) export DEW_E2E_SCREEN_CAPTURE=1 ;;
-    --timeout) TIMEOUT="$2"; shift ;;
+    --timeout) TIMEOUT="$2"; TIMEOUT_SET=1; shift ;;
     --extra) EXTRA="$2"; shift ;;
     --keep-profile) KEEP=1 ;;
     --profile) SOURCE_PROFILE="${2:A}"; shift ;;
@@ -113,6 +119,8 @@ run_app() {
   [[ -n "$DEW_E2E_EXTRA" ]] && args+=(${(z)DEW_E2E_EXTRA})
   [[ -n "${DEW_E2E_PHASE_EXTRA:-}" ]] && args+=(${(z)DEW_E2E_PHASE_EXTRA})
   print -r -- "${args[*]}" > "$out/arguments.txt"
+  # The profile lock made unavailable (a folder where its file goes): that launch must read its database serially.
+  if [[ "$spec" == launch-lock-unavailable ]]; then rm -f "$PROFILE/Dew.lock"; mkdir -p "$PROFILE/Dew.lock"; fi
   local marker="$out/.launch-marker"; : > "$marker"
   # A cloned real profile can contain old shutdown errors; never attribute them to this launch.
   rm -f "$PROFILE/Chromium/dew-engine.log" "$PROFILE/Chromium/chromium.log"
@@ -150,25 +158,49 @@ run_app() {
     [[ -f "$PROFILE/Engine.json" ]] && cp "$PROFILE/Engine.json" "$launch1"
     # One above what the killed launch left (the engine this build runs), so the test holds on any engine version.
     local newer=$(( $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["chromiumMajor"])' "$launch1" 2>/dev/null || echo 999) + 1 ))
+    # A run can ask for a given newer major (`--env DEW_E2E_GUARD_NEWER=158`: the release engine's), not one above.
+    local kv; for kv in ${=DEW_E2E_APP_ENV:-}; do [[ "$kv" == DEW_E2E_GUARD_NEWER=<1-> && "$kv" != DEW_E2E_GUARD_NEWER=0* ]] && newer=${kv#*=}; done
     print -r -- "{\"chromiumMajor\": $newer}" > "$PROFILE/Engine.json"
     # Run in front, the app is started behind the front app (open -g) with --no-activate, so only the guard's own
     # activation can bring its alert forward: the alert must be the front app.
     local -a front=() front_open=()
     (( ${#BG_ARGS} )) || { front=(--expect-front); front_open=(-g); args+=(--no-activate); }
+    # Every database file under the data root just before this launch starts (Dew's *.sqlite/-wal/-shm, Chromium/,
+    # Accounts/; none yet when the killed launch stopped before them): the checker compares them after it, since a
+    # refusal must write none of them, nor make one.
+    find "$PROFILE" -type f \( -name '*.sqlite' -o -name '*.sqlite-wal' -o -name '*.sqlite-shm' -o -name '*.sqlite-journal' \
+      -o -path "$PROFILE/Chromium/*" -o -path "$PROFILE/Accounts/*" \) -exec stat -f '%z%t%Fm%t%N' {} + > "$out/data-before.tsv" 2>/dev/null
     open -n "${app_env[@]}" "${BG_OPEN[@]}" "${front_open[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
-    python3 "$ROOT/Tests/E2E/tools/engine-guard-refusal.py" "$APP" "$PROFILE" "$out" --newer "$newer" --launch-1 "$launch1" "${front[@]}"
+    python3 "$ROOT/Tests/E2E/tools/engine-guard-refusal.py" "$APP" "$PROFILE" "$out" --newer "$newer" --launch-1 "$launch1" "${front[@]}" \
+      --data-before "$out/data-before.tsv"
     return $?
   fi
   open -n "${app_env[@]}" "${app_out[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
   # Wait for the runner to write its pid.
   local pid=""
   for i in {1..600}; do [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }; sleep 0.1; done
-  [[ -n "$pid" ]] || { log "app did not start (no pid file after 60s)"; return 4; }
+  if [[ -z "$pid" ]]; then
+    log "app did not start (no pid file after 60s)"
+    # Launch stress: a launch stuck before the runner starts is sampled and ended too (none of it is left running).
+    if [[ "$spec" == launch-stress-* ]]; then
+      local stuck; for stuck in $(pgrep -f -- "--e2e-output=$out"); do
+        sample "$stuck" 3 -file "$out/hang-sample-$stuck.txt" >/dev/null 2>&1
+        [[ -s "$out/hang-sample-$stuck.txt" ]] && log "HANG before the runner, sampled: $out/hang-sample-$stuck.txt"
+        kill -KILL "$stuck" 2>/dev/null
+      done
+      echo no-pid > "$out/killed"
+    fi
+    return 4
+  fi
   log "app pid $pid"
   local start=$SECONDS last=""
   while kill -0 "$pid" 2>/dev/null; do
     if (( SECONDS - start > DEW_E2E_TIMEOUT )); then
       log "TIMEOUT after ${DEW_E2E_TIMEOUT}s — terminating pid $pid"
+      if [[ "$spec" == launch-stress-* ]]; then
+        sample "$pid" 3 -file "$out/hang-sample.txt" >/dev/null 2>&1
+        [[ -s "$out/hang-sample.txt" ]] && log "HANG sampled: $out/hang-sample.txt" || log "HANG: sample failed (a Release build can't be sampled)"
+      fi
       kill -TERM "$pid" 2>/dev/null; sleep 3
       kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null; sleep 1
       echo timeout > "$out/killed"
@@ -209,6 +241,7 @@ run_app() {
   fi
   # Helpers exit with the browser process; ReportCrash writes .ips files a few seconds after a crash.
   local crash_wait=10; [[ -s "$out/quit-requested" ]] && crash_wait=12   # ReportCrash can take several seconds
+  [[ "$spec" == launch-stress-* ]] && crash_wait=5   # a launch that only shows its window: a shorter crash watch
   mkdir -p "$out/crash-external"
   local waited=0 found=0
   while (( waited < crash_wait * 2 )); do
@@ -420,6 +453,9 @@ case "$SPEC" in
     PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")
     [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] || export DEW_E2E_APP_ENV="${DEW_E2E_APP_ENV:+$DEW_E2E_APP_ENV }DEW_QUIT_MARKS=1" ;;
   quit-stress) PHASES=(); for n in {1..50}; do PHASES+=("quit-stress-$n:1"); done ;;   # QuitSuites.quitStressLaunches
+  launch-stress-b[1-4])   # a batch of 25 of LaunchStressSuites' 100 launches (short jobs on a shared Mac)
+    (( TIMEOUT_SET )) || DEW_E2E_TIMEOUT=90   # a hung launch is sampled and ended after 90 s, not the 900 s default
+    PHASES=(); b=${SPEC#launch-stress-b}; for n in {$(( (b - 1) * 25 + 1 ))..$(( b * 25 ))}; do PHASES+=("launch-stress-$n:1"); done ;;
   all) PHASES=("all:1" "covered-windows:1") ;;   # A launch of its own: see keep_showing.
   account-migration)
     PHASES=("account-migration-seed:1" "account-migration-verify:0")
@@ -445,7 +481,8 @@ for phase in "${PHASES[@]}"; do
   RESULTS+=("$out/results.json")
   # A failed launch outranks a later one that was only ENV-blocked (3).
   (( prc > RC && !(RC == 1 && prc == 3) || (RC == 3 && prc == 1) )) && RC=$prc
-  [[ $prc == 4 || $prc == 75 ]] && break
+  # Launch stress counts hung launches: a timeout ends that launch only.
+  [[ $prc == 75 || ( $prc == 4 && "$SPEC" != launch-stress-b* ) ]] && break
 done
 
 # ---- collect ----

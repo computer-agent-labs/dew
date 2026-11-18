@@ -11,7 +11,13 @@ app by its executable and `--user-data-dir`, then checks
 - the alert: a window of the app on screen (the window server's list, CoreGraphics through osascript's ObjC bridge:
   no Apple Events, no System Events, nothing macOS asks consent for); run in front (`--expect-front`, the app started
   with --no-activate) it is the front app (lsappinfo); then a scripted dismissal (SIGTERM) ends it,
-- the app ends within 10 s, and the marker is still the newer one (a refusal writes nothing).
+- the app ends within 10 s, and the marker is still the newer one (a refusal writes nothing),
+- nothing opened the data: while the alert is up the app holds no file of the data root's databases open (`lsof`;
+  Dew keeps its database open for the life of the app once opened), and
+- nothing wrote the data: every database file under the data root (Dew's *.sqlite/-wal/-shm, everything under
+  Chromium/ and Accounts/) has the size and modification time the script listed just before this launch started
+  (`--data-before`, `stat` lines: size, mtime, path), and no such file appeared or went away. The list can be empty
+  (the killed launch before this one can stop before any database exists): then no database file may appear.
 Writes `<out>/results.json` in the runner's format. Exit 0 pass, 1 a check failed, 3 only ENV (no window list here).
 Python 3.9 (the Macs' /usr/bin/python3); never prints other processes' arguments.
 """
@@ -23,6 +29,7 @@ from pathlib import Path
 import platform
 import re
 import signal
+import stat as stat_module
 import subprocess
 import sys
 import time
@@ -132,6 +139,8 @@ def main():
     ap.add_argument('--newer', type=int, required=True, help='the major the script wrote into Engine.json')
     ap.add_argument('--launch-1', type=Path,
                     help="the Engine.json the launches before left (this build's major), before the script changed it")
+    ap.add_argument('--data-before', type=Path,
+                    help="the script's list of the data root's database files just before this launch (size, mtime, path)")
     ap.add_argument('--expect-front', action='store_true',
                     help='run in front with --no-activate: the alert must make the app the front app')
     args = ap.parse_args()
@@ -192,6 +201,13 @@ def main():
     shown_ms = int(((seen_at or time.monotonic()) - t0) * 1000)
 
     r.check('the app stays up, waiting on the alert (it doesn\'t crash or quit by itself)', alive(pid), 'pid %d gone' % pid)
+    if alive(pid):
+        held = open_data_files(pid, args.profile)
+        if held is None:
+            r.env('nothing opened the data: no database file of the data root is open while the alert is up', 'lsof gave no answer')
+        else:
+            r.check('nothing opened the data: no database file of the data root is open while the alert is up', not held,
+                    'open: %s' % ', '.join(held[:5]))
     if windows:
         r.check('a window of the app is on screen (the alert)', True, metrics=[
             {'name': 'engine_guard.alert_shown_ms', 'unit': 'ms', 'value': shown_ms}])
@@ -261,7 +277,78 @@ def main():
         now = None
     r.check('the refusal left Engine.json as it was (still the newer major)',
             isinstance(now, dict) and now.get('chromiumMajor') == args.newer, 'Engine.json now: %r' % (now,))
+    if args.data_before:
+        listed = args.data_before.exists()
+        before = read_data_list(args.data_before) if listed else {}
+        changed, appeared, gone = data_changes(before, data_files(args.profile))
+        shown = lambda paths: ', '.join(os.path.relpath(p, str(args.profile)) for p in paths[:5])
+        r.check('nothing wrote the data: its %d database file(s) kept their size and time, none appeared or went away'
+                % len(before), listed and not (changed or appeared or gone),
+                'no list from before the launch' if not listed else
+                'changed: %s; appeared: %s; gone: %s' % (shown(changed) or '-', shown(appeared) or '-', shown(gone) or '-'),
+                metrics=[{'name': 'engine_guard.data_files', 'unit': 'count', 'value': len(before)}])
     return finish(r, args, note)
+
+
+DATABASE_SUFFIXES = ('.sqlite', '.sqlite-wal', '.sqlite-shm', '.sqlite-journal')
+
+
+def data_files(profile):
+    """The data root's database files as the script lists them: Dew's SQLite files anywhere, and every regular file
+    under Chromium/ and Accounts/. {path: (size, mtime)}."""
+    found = {}
+    root = str(profile)
+    for folder, dirs, files in os.walk(root):
+        rel = os.path.relpath(folder, root)
+        top = rel.split(os.sep)[0]
+        for name in files:
+            path = os.path.join(folder, name)
+            if not (name.endswith(DATABASE_SUFFIXES) or top in ('Chromium', 'Accounts')):
+                continue
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            if stat_module.S_ISREG(st.st_mode):
+                found[path] = (st.st_size, st.st_mtime)
+    return found
+
+
+def is_data_file(path, profile):
+    """A file of the data root's databases: Dew's SQLite files anywhere under it, or anything under Chromium/ or Accounts/."""
+    for root in profile_paths(profile):
+        if path.startswith(root + os.sep):
+            rel = path[len(root) + 1:]
+            return rel.endswith(DATABASE_SUFFIXES) or rel.split(os.sep)[0] in ('Chromium', 'Accounts')
+    return False
+
+
+def open_data_files(pid, profile):
+    """The data root's database files the process holds open (`lsof`); None when lsof can't say."""
+    try:
+        out = subprocess.run(['lsof', '-n', '-P', '-Fn', '-p', str(pid)], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    names = [line[1:] for line in out.splitlines() if line.startswith('n')]
+    if not names:
+        return None   # lsof saw nothing at all (not even the executable): no answer
+    return sorted({n for n in names if is_data_file(n, profile)})
+
+
+def read_data_list(path):
+    before = {}
+    for line in path.read_text(errors='replace').splitlines():
+        parts = line.split('\t', 2)
+        if len(parts) == 3:
+            before[parts[2]] = (int(parts[0]), float(parts[1]))
+    return before
+
+
+def data_changes(before, after):
+    """What differs: (changed, appeared, gone) paths. Modification times match within 1 ms (`stat`'s text vs float)."""
+    changed = sorted(p for p in before.keys() & after.keys()
+                     if before[p][0] != after[p][0] or abs(before[p][1] - after[p][1]) > 0.001)
+    return changed, sorted(after.keys() - before.keys()), sorted(before.keys() - after.keys())
 
 
 def finish(r, args, note):

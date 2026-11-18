@@ -125,6 +125,7 @@ final class AppServices {
     LaunchMarks.mark("db.openStart")
     let early = LaunchPrefetch.takeLibrary(for: dbURL)
     database = try early?.database ?? AppDatabase.open(at: dbURL)
+    if Self.servicesMade == 1 { Self.launchDatabaseOpenedHere = early == nil }
     LaunchMarks.mark("db.opened")
     // Before the library loads: its tidy-up puts the Locked section's pages first only with the section on.
     LockedSection.isEnabled = Preferences.lockedSectionEnabled(in: defaults)
@@ -316,6 +317,9 @@ final class AppServices {
   private static var launchRecorded = false
   /// How many data openings this process has had: more than one, and this one replaced another account's.
   private static var servicesMade = 0
+  /// Where this launch's database was first opened: true here (serially, after the engine started), false on the
+  /// prefetch thread (`LaunchPrefetch`); nil before the launch's services exist. Tests read it (launch stress).
+  private(set) static var launchDatabaseOpenedHere: Bool?
   /// What Help's send sheet attaches (`CommandEnvironment.diagnostics`).
   @ObservationIgnored private(set) lazy var reportDiagnostics = ReportDiagnosticsProvider(services: self)
   /// Renderers' sites, looked up every fifth sample (asking every page for its renderers costs more than the rest).

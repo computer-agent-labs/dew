@@ -1145,6 +1145,9 @@ void DewActivateApp(void) {
     g_engine = nil;
     return nil;
   }
+  if (settings.frameworkLoaded) {
+    settings.frameworkLoaded();
+  }
 
   if (settings.browserPipe) {
     dew::BrowserPipe::Get()->Prepare();

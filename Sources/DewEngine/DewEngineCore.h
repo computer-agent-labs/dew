@@ -80,6 +80,13 @@ NS_SWIFT_UI_ACTOR
 /// Create a Chrome toolbar (location bar only) in every ghost window so native extension action
 /// popups can anchor. Default NO (no toolbar: native popups are disabled).
 @property(nonatomic) BOOL chromeToolbar;
+/// Called on the main thread once the CEF framework is loaded (here, or earlier when `chromiumMajorVersion` was asked
+/// first, as the newer-engine guard does), before CefInitialize (not when the load fails).
+/// The load makes PartitionAlloc's malloc zone the process's default zone (the framework's static initializer): work on
+/// other threads that allocates with `malloc` must not straddle that switch (`LaunchPrefetch`), so it starts here. Any
+/// SQLite work (SQLCipher or the system's libsqlite3) on another thread before this point can spin forever: SQLite asks
+/// the default zone for a block's size, and PartitionAlloc's zone answers 0 for a block the system's zone made.
+@property(nonatomic, copy, nullable) void (^frameworkLoaded)(void);
 /// "High refresh rate" switches live (Chromium patch 0027): on an engine that exports `dew_main_frame_full_rate_v1`,
 /// every renderer starts with `ThrottleMainFrameTo60Hz` (the engine adds it) and `mainFrameFullRate` lifts it for the
 /// renderer (`-setMainFrameFullRate:` later). Without the export it does nothing: `extraSwitches` decide, at launch.
