@@ -1230,6 +1230,9 @@ final class UISuites: E2ESuiteProvider {
       addSidebarCreateMenuTests(s)
       addPopoverHoverTests(s)
 
+      // MARK: What covers a page keeps its own pointer (UICursorHoverTests.swift)
+      addCursorHoverTests(s)
+
       // MARK: Dew's popovers over dense text, light and dark (UIPopoverGlassTests.swift)
       addPopoverGlassTests(s)
 

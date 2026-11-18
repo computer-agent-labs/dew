@@ -123,6 +123,12 @@ struct RootView: View {
           (app.window as? MainWindow)?.holdCursorRects(for: 0.6)
         }
       }
+      // The floating sidebar's panel covers the pages while it's out (`updateMouseShield`), however it came or went: the
+      // edge, ⌘S, the toolbar's button, the resize handle's double-click, an extension or a rename revealing it. A path
+      // that changed it without asking left the pages ignoring the pointer, their hover and own pointer frozen.
+      .onChange(of: SidebarShieldKey(shown: app.layout.showLeftPanel, floating: app.layout.leftPanelFloatingEnabled)) {
+        app.updateMouseShield()
+      }
     }
     .ignoresSafeArea()
     .environment(\.maxGlassWallpaperWindow, wallpaperBacked && app.signInIntro == nil)
@@ -418,6 +424,12 @@ private struct ShellMotionKey: Equatable {
     topBarVisible = geo.input.topBarVisible
     self.focus = focus
   }
+}
+
+/// What decides whether the floating sidebar covers the pages (`AppState.updateMouseShield`).
+private struct SidebarShieldKey: Equatable {
+  var shown: Bool
+  var floating: Bool
 }
 
 /// Feeds the palette when one of its inputs changes (the displayed page's colours, the theme, the glass frame, an incognito
