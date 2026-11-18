@@ -657,6 +657,7 @@ enum TwinWhatsNew {
       setAccessibilityIdentifier("promptModal.button.\(title)")
       E2EViewFramesTwin.tag(self, "promptModal.button.\(title)")
       TwinPointer.button(self)
+      // Pointer action: none — the hover look
       addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
