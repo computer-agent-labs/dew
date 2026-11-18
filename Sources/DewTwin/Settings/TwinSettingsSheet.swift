@@ -216,11 +216,15 @@ final class TwinSettingsPanelSheet: NSView {
       }
     }
 
+    /// The press began here: only then does the release act (a button's click, as today's ✕ `Button`).
+    private var pressed = false
+
     // Pointer action: none — a button
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { pressed = true }
     // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
-      if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+      defer { pressed = false }
+      if pressed, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
     override func accessibilityPerformPress() -> Bool { action?(); return action != nil }
   }
@@ -308,10 +312,20 @@ final class TwinSettingsSheetLayer: NSView {
       fill.fillColor = NSColor.black.withAlphaComponent(TwinSettingsSheetMetrics.dimOpacity).cgColor
       CATransaction.commit()
     }
+    /// The press began on the dim: only then is the release a tap (today's dim is an `onTapGesture`, which needs both).
+    /// A release alone, from a press that went to the sheet's field, closed the sheet under it (ui/air traffic
+    /// "typing goes to the field"; the twin's input log showed `closeSheet` from `Dim.mouseUp` as the click on the new
+    /// rule's field let go).
+    private var pressed = false
+
     // Pointer action: none — a click outside the sheet
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { pressed = true }
     // Pointer action: none — a click outside the sheet
-    override func mouseUp(with event: NSEvent) { tap?() }
+    override func mouseUp(with event: NSEvent) {
+      defer { pressed = false }
+      guard pressed, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      tap?()
+    }
   }
 
   /// Settings' own views as a still, blurred `blurRadius` (as SwiftUI's `.blur(radius:)`): made once as the sheet opens.
