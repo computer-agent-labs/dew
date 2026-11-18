@@ -71,10 +71,10 @@ private struct AgentTargetBox: View {
         let moves = policy.enabled && !reduceMotion
         shown = true
         settled = !moves
-        if moves { withAnimation(.easeOut(duration: 0.18)) { settled = true } }
+        if moves { withAnimation(Motion.scaled(.easeOut(duration: 0.18))) { settled = true } }
         try? await Task.sleep(for: Self.shownFor)
         guard !Task.isCancelled else { return }
-        withAnimation(.easeOut(duration: 0.35)) { shown = false }
+        withAnimation(Motion.scaled(.easeOut(duration: 0.35))) { shown = false }
       }
   }
 }
@@ -131,7 +131,7 @@ private struct AgentPointer: View {
     .e2eFrame("agent.cursor.pointer.\(tabID.uuidString)")
     .alignmentGuide(.leading) { _ in -tip.x }
     .alignmentGuide(.top) { _ in -tip.y }
-    .animation(moves ? .spring(response: 0.42, dampingFraction: 0.86) : nil, value: tip)
+    .animation(moves ? Motion.scaled(.spring(response: 0.42, dampingFraction: 0.86)) : nil, value: tip)
     .onChange(of: tip) { old, new in
       movedAt = Date()
       waitForStill()
@@ -140,10 +140,10 @@ private struct AgentPointer: View {
       guard distance > 4 else { return }
       // Into the move: toward where it's going sideways, more for a longer move, 10° at most.
       let target = max(-10, min(10, dx / distance * min(10, distance / 12)))
-      withAnimation(.easeOut(duration: 0.12)) { lean = target }
+      withAnimation(Motion.scaled(.easeOut(duration: 0.12))) { lean = target }
       Task { @MainActor in
-        try? await Task.sleep(for: .milliseconds(200))
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.55)) { lean = 0 }
+        try? await Task.sleep(for: .seconds(Motion.duration(0.2)))
+        withAnimation(Motion.scaled(.spring(response: 0.45, dampingFraction: 0.55))) { lean = 0 }
       }
     }
     .onAppear { waitForStill() }
@@ -151,10 +151,10 @@ private struct AgentPointer: View {
     .onChange(of: serial, initial: true) {
       guard moves, presses else { return }
       Task { @MainActor in
-        try? await Task.sleep(for: .milliseconds(300))  // once it's there
-        withAnimation(.easeIn(duration: 0.07)) { pressed = true }
-        try? await Task.sleep(for: .milliseconds(90))
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.5)) { pressed = false }
+        try? await Task.sleep(for: .seconds(Motion.duration(0.3)))  // once it's there (its spring, at the app's length)
+        withAnimation(Motion.scaled(.easeIn(duration: 0.07))) { pressed = true }
+        try? await Task.sleep(for: .seconds(Motion.duration(0.09)))
+        withAnimation(Motion.scaled(.spring(response: 0.3, dampingFraction: 0.5))) { pressed = false }
       }
     }
   }

@@ -17,6 +17,7 @@ extension PageHoverCardController {
   /// A change to the card's content that fades in (the next row's content as the card moves over, the picture once it's
   /// decoded).
   func fadeCardContent(_ change: () -> Void) {
+    // motion: at the app's length already — `PageHoverCardTiming` is scaled where it's defined
     withAnimation(.easeOut(duration: PageHoverCardTiming.fadeIn)) { change() }
   }
 

@@ -188,7 +188,7 @@ public struct ThemePickerView: View {
       .frame(width: diameter, height: diameter)
       .shadow(color: .black.opacity(0.22), radius: 4, y: 1.5)
       .contentShape(Circle().inset(by: -6))
-      .animation(.spring(response: 0.25, dampingFraction: 0.7), value: dragging == index)
+      .animation(Motion.scaled(.spring(response: 0.25, dampingFraction: 0.7)), value: dragging == index)
       .accessibilityElement()
       .accessibilityLabel(index == 0 ? "Main colour" : "Colour \(index + 1)")
       .accessibilityIdentifier("themePicker.dot.\(index)")

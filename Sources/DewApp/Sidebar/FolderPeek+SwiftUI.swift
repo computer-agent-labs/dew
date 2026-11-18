@@ -271,7 +271,7 @@ struct FolderPeekAnchor: NSViewRepresentable {
       window.makeKey()
       if animates {
         NSAnimationContext.runAnimationGroup { context in
-          context.duration = 0.12
+          context.duration = Motion.duration(0.12)
           window.animator().alphaValue = 1
         }
       }
@@ -326,11 +326,11 @@ struct FolderPeekAnchor: NSViewRepresentable {
         return
       }
       NSAnimationContext.runAnimationGroup { context in
-        context.duration = 0.1
+        context.duration = Motion.duration(0.1)
         window.animator().alphaValue = 0
       }
       Task { @MainActor in
-        try? await Task.sleep(for: .milliseconds(120))
+        try? await Task.sleep(for: .seconds(Motion.duration(0.1) + 0.02))
         window.orderOut(nil)
       }
     }

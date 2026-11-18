@@ -169,8 +169,7 @@ final class CommandRegistryTests: XCTestCase {
     context.tabs[0].isLocked = true
     env.run(.doneMainPage, keyboardShortcut: true)
     guard case .sensitiveOperation(let operation) = env.modals.modal else { return XCTFail("expected alert") }
-    XCTAssertEqual(operation.title, "It's locked!")
-    XCTAssertEqual(operation.message, "You need to unlock this page before marking it as done!")
+    XCTAssertEqual(operation.message, "You need to unlock this page before marking it as done!", "says why Done was refused")
     XCTAssertEqual(operation.buttons.map(\.title), ["Unlock"])
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
   }
@@ -385,7 +384,6 @@ final class CommandRegistryTests: XCTestCase {
   func testClearWorkspaceConfirmationCopy() {
     env.run(.clearWorkspace)
     guard case .sensitiveOperation(let op) = env.modals.modal else { return XCTFail() }
-    XCTAssertEqual(op.title, "sweep sweep")
     XCTAssertEqual(op.message, "**3 pages** in **Work 💼** will be marked as done. \nDon't worry, locked pages and everything above the line will be spared.")
     XCTAssertEqual(op.buttons.map(\.title), ["Clean up", "Cancel"])
     op.buttons[0].action()

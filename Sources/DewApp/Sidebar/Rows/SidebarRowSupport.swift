@@ -80,7 +80,7 @@ struct PulsingModifier: ViewModifier {
         .scaleEffect(isActive ? intensity.rawValue : 1)
         .onAppear { isActive = true }
         .onDisappear { isActive = false }
-        .animationWrapper(.spring(response: intensity == .mega ? 2 : 1, dampingFraction: 0), value: isActive)
+        .loopAnimationWrapper(.spring(response: intensity == .mega ? 2 : 1, dampingFraction: 0), value: isActive)
     } else {
       content
     }
@@ -110,7 +110,8 @@ extension AnyTransition {
     let insertion = AnyTransition.modifier(active: PivotYEffect(angle: reversed ? angle : -angle), identity: PivotYEffect(angle: 0))
     let removal = AnyTransition.modifier(active: PivotYEffect(angle: reversed ? -angle : angle), identity: PivotYEffect(angle: 0))
     guard policy.enabled else { return .identity }
-    return .asymmetric(insertion: insertion.animation(.easeIn(duration: time).delay(time)), removal: removal.animation(.easeOut(duration: time)))
+    return .asymmetric(insertion: insertion.animation(Motion.scaled(.easeIn(duration: time).delay(time))),
+                       removal: removal.animation(Motion.scaled(.easeOut(duration: time))))
   }
 }
 
@@ -119,6 +120,8 @@ extension AnyTransition {
 private struct Shimmer: ViewModifier {
   let active: Bool
   let animation: Animation
+  /// A repeating sweep keeps its period (`loopAnimationWrapper`); a single sweep plays at the app's length.
+  var loop = false
   @State private var moved = false
   private let band: CGFloat = 0.3
 
@@ -129,7 +132,7 @@ private struct Shimmer: ViewModifier {
           LinearGradient(colors: [.black.opacity(0.3), .black, .black.opacity(0.3)],
                          startPoint: UnitPoint(x: moved ? 1 : -band, y: moved ? 1 : -band),
                          endPoint: UnitPoint(x: moved ? 1 + band : 0, y: moved ? 1 + band : 0))
-            .animationWrapper(animation, value: moved)
+            .modifier(ShimmerAnimation(animation: animation, loop: loop, moved: moved))
         )
         .onAppear { moved = true }
     } else {
@@ -138,9 +141,24 @@ private struct Shimmer: ViewModifier {
   }
 }
 
+private struct ShimmerAnimation: ViewModifier {
+  let animation: Animation
+  let loop: Bool
+  let moved: Bool
+
+  func body(content: Content) -> some View {
+    if loop {
+      content.loopAnimationWrapper(animation, value: moved)
+    } else {
+      content.animationWrapper(animation, value: moved)
+    }
+  }
+}
+
 extension View {
-  func shimmering(active: Bool, animation: Animation) -> some View {
-    modifier(Shimmer(active: active, animation: animation))
+  /// `loop`: the sweep repeats (its period isn't a move's length: as designed).
+  func shimmering(active: Bool, animation: Animation, loop: Bool = false) -> some View {
+    modifier(Shimmer(active: active, animation: animation, loop: loop))
   }
 }
 

@@ -195,7 +195,7 @@ private struct AgentPointingView: View {
     .opacity(shown || still ? 1 : 0)
     .task(id: serial) {
       shown = false
-      if moves { withAnimation(.easeOut(duration: 0.2)) { shown = true } } else { shown = true }
+      if moves { withAnimation(Motion.scaled(.easeOut(duration: 0.2))) { shown = true } } else { shown = true }
     }
   }
 
@@ -459,7 +459,7 @@ private struct AgentPointingArrow: View {
     .task(id: serial) {
       guard draws else { drawn = 1; return }
       drawn = 0
-      withAnimation(.easeOut(duration: 0.35)) { drawn = 1 }
+      withAnimation(Motion.scaled(.easeOut(duration: 0.35))) { drawn = 1 }
     }
   }
 }

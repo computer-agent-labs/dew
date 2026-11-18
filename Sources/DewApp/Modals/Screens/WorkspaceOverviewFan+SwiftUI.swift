@@ -76,6 +76,7 @@ private struct WorkspaceOverviewFanView: NSViewRepresentable {
         return
       }
       let now = CACurrentMediaTime()
+      WorkspaceOverviewFan.lastScheduled = []
       CATransaction.begin()
       CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { self?.finish() } }
       for slide in slides {
@@ -91,11 +92,12 @@ private struct WorkspaceOverviewFanView: NSViewRepresentable {
         let move = CABasicAnimation(keyPath: "position")
         move.fromValue = NSValue(point: CGPoint(x: slide.from.midX, y: slide.from.midY))
         move.toValue = NSValue(point: CGPoint(x: slide.to.midX, y: slide.to.midY))
-        move.duration = WorkspaceOverviewFan.duration
-        move.beginTime = now + slide.delay
+        move.duration = WorkspaceOverviewFan.duration  // motion: scaled where it's defined
+        move.beginTime = now + slide.delay  // motion: scaled where it's defined (ringDelay)
         move.fillMode = .backwards
         move.timingFunction = CAMediaTimingFunction(name: .easeOut)
         shape.add(move, forKey: "fan")
+        WorkspaceOverviewFan.lastScheduled.append((move.duration, move.beginTime - now))
       }
       CATransaction.commit()
     }

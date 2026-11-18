@@ -153,7 +153,7 @@ final class ToolbarBandFillView: NSView {
     let animation = CABasicAnimation(keyPath: "opacity")
     animation.fromValue = 0
     animation.toValue = 1
-    animation.duration = Self.fadeDuration
+    animation.duration = Motion.duration(Self.fadeDuration)
     animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     fill.add(animation, forKey: "fadeIn")
     CATransaction.commit()

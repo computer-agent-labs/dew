@@ -37,7 +37,7 @@ extension UISuites {
       }
       @MainActor func previewShown() -> Bool { panel()?.isVisible == true }
       let content = try ctx.unwrap(w.contentView, "content view")
-      let duration = FolderDropIn.gulpDuration
+      let duration = Motion.duration(FolderDropIn.gulpDuration)  // the gulp at the app's length, as DragController passes it
 
       struct Tick {
         var at: CFTimeInterval; var bodies: Int; var rootLayouts: Int; var rowLayouts: Int

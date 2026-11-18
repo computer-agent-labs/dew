@@ -2065,6 +2065,7 @@ public final class MaxGlassFrameUnderlay: NSView {
 private struct OverDesktopKey: EnvironmentKey { static let defaultValue = false }
 private struct ParkedKey: EnvironmentKey { static let defaultValue = false }
 private struct WallpaperWindowKey: EnvironmentKey { static let defaultValue = false }
+private struct EdgeInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 
 public extension EnvironmentValues {
   /// The glass inside sits right on the desktop (the frame, the sign-in card, the incognito new page) or on the frame's
@@ -2096,6 +2097,13 @@ public extension EnvironmentValues {
     get { self[WallpaperWindowKey.self] }
     set { self[WallpaperWindowKey.self] = newValue }
   }
+
+  /// How far in from the glass's shape its Increase Contrast edge is drawn (`MaxGlassModifier`): 1 under a clip that cuts
+  /// the panel 1 pt in (`PanelGlass.rimInset` under `panelOverlay`), where an edge on the shape itself would be cut away.
+  var maxGlassEdgeInset: CGFloat {
+    get { self[EdgeInsetKey.self] }
+    set { self[EdgeInsetKey.self] = newValue }
+  }
 }
 
 /// A window's wallpaper state for SwiftUI hosted in a view of its own (an `NSHostingView` inside an AppKit view, such as
@@ -2119,21 +2127,70 @@ public extension View {
   func maxGlassHostState(_ state: MaxGlassHostState) -> some View { modifier(MaxGlassHostStateModifier(state: state)) }
 }
 
+/// Increase Contrast and Reduce Transparency for SwiftUI's glass (`MaxGlassModifier`), live: read again on every change
+/// of the display options, so a glass on screen takes the setting at once, with no relaunch.
+@MainActor @Observable
+final class MaxGlassDisplay {
+  static let shared = MaxGlassDisplay()
+  private(set) var increaseContrast = false
+  private(set) var reduceTransparency = false
+  private let read: () -> (increaseContrast: Bool, reduceTransparency: Bool)
+
+  /// `center` and `read` for the tests; the app's is NSWorkspace's. The observer lives as long as the app (`shared`).
+  init(center: NotificationCenter = NSWorkspace.shared.notificationCenter,
+       read: @escaping () -> (increaseContrast: Bool, reduceTransparency: Bool) = {
+         (NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast, NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+       }) {
+    self.read = read
+    refresh()
+    _ = center.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.refresh() }
+    }
+  }
+
+  private func refresh() {
+    let now = read()
+    if increaseContrast != now.increaseContrast { increaseContrast = now.increaseContrast }
+    if reduceTransparency != now.reduceTransparency { reduceTransparency = now.reduceTransparency }
+  }
+}
+
 /// The twin's `liquidGlass(in:)` for our own glass: clear over the desktop in a wallpaper window (the picture under it
-/// is the glass), else our live backdrop.
+/// is the glass), else our live backdrop. With Increase Contrast, the veil over the glass and the edge round it
+/// (`MaxGlassRecipe.contrast`), in or out without the content being made again.
 struct MaxGlassModifier<S: Shape>: ViewModifier {
   let shape: S
   @Environment(\.maxGlassOverDesktop) private var overDesktop
   @Environment(\.maxGlassWallpaperWindow) private var wallpaperWindow
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.maxGlassEdgeInset) private var edgeInset
 
   func body(content: Content) -> some View {
     if MaxGlassBackdrop.shared.backdrop == .apple {
-      // Apple's own, as in the release (⌃⌥⌘G).
+      // Apple's own, as in the release (⌃⌥⌘G); it takes Increase Contrast by itself.
       if #available(macOS 26, *) { content.glassEffect(.regular, in: shape) } else { content }
-    } else if overDesktop && wallpaperWindow && !MaxGlass.tests.contains("liveframe") {
-      content
     } else {
-      content.background { MaxGlassBackground(shape: shape) }
+      let display = MaxGlassDisplay.shared
+      let contrast = MaxGlassRecipe.contrast(increase: display.increaseContrast, dark: colorScheme == .dark,
+                                             reduceTransparency: display.reduceTransparency)
+      let veiled = content.background { if let veil = contrast?.veil { shape.fill(Color(cgColor: veil)) } }
+      Group {
+        if overDesktop && wallpaperWindow && !MaxGlass.tests.contains("liveframe") {
+          veiled
+        } else {
+          veiled.background { MaxGlassBackground(shape: shape) }
+        }
+      }
+      .overlay {
+        if let contrast {
+          // The inner half of a stroke twice as wide: the whole edge inside the shape (`edgeInset` in), over the fill.
+          shape.stroke(Color(white: contrast.edgeWhite, opacity: contrast.edgeAlpha), lineWidth: contrast.edgeWidth * 2)
+            .clipShape(shape)
+            .padding(edgeInset)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+      }
     }
   }
 }

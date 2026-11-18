@@ -231,7 +231,7 @@ final class TabListContainerView: NSView {
     slide.isAdditive = true
     slide.fromValue = NSValue(point: NSPoint(x: 0, y: dy))
     slide.toValue = NSValue(point: .zero)
-    slide.duration = 0.1
+    slide.duration = Motion.duration(0.1)
     slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     layer.add(slide, forKey: "dew.slide")
   }
@@ -1153,7 +1153,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       if animate { animateRowLayers(newRows, from: origins, only: changed, inserted: [], in: table) }
     case .fade(let table, let removals, let insertions):
       NSAnimationContext.runAnimationGroup { ctx in
-        ctx.duration = 0.1
+        ctx.duration = Motion.duration(0.1)
         ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         table.beginUpdates()
         table.removeRows(at: removals, withAnimation: [.effectFade])
@@ -1361,7 +1361,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     slide.isAdditive = true
     slide.fromValue = NSValue(point: NSPoint(x: 0, y: dy))
     slide.toValue = NSValue(point: .zero)
-    slide.duration = 0.1
+    slide.duration = Motion.duration(0.1)
     slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     layer.add(slide, forKey: "dew.slide")
     lastSlides[row.id] = dy
@@ -1513,12 +1513,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         slide.isAdditive = true
         slide.fromValue = NSValue(point: NSPoint(x: 0, y: dy))
         slide.toValue = NSValue(point: .zero)
-        slide.duration = 0.1
+        slide.duration = Motion.duration(0.1)
         slide.timingFunction = timing
         if glide {
-          slide.duration = Self.glideDuration
+          slide.duration = Motion.duration(Self.glideDuration)
           slide.timingFunction = glideTiming
-          slide.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + Self.glideStagger * Double(glideOrder)
+          slide.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + Motion.duration(Self.glideStagger) * Double(glideOrder)
           slide.fillMode = .backwards
           // Where rows cross, a page going up passes over the others, and one going down all but fades as it passes
           // under them, so their texts never read over each other.
@@ -1529,8 +1529,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
             let dim = CAKeyframeAnimation(keyPath: "opacity")
             dim.values = [1, 0.08, 0.08, 1]
             dim.keyTimes = [0, 0.2, 0.65, 1]
-            dim.duration = slide.duration
-            dim.beginTime = slide.beginTime
+            dim.duration = slide.duration  // motion: follows the slide
+            dim.beginTime = slide.beginTime  // motion: follows the slide
             dim.fillMode = .backwards
             layer.add(dim, forKey: "dew.dim")
           }
@@ -1543,13 +1543,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
         fade.toValue = 1
-        fade.duration = 0.1
+        fade.duration = Motion.duration(0.1)
         fade.timingFunction = timing
         layer.add(fade, forKey: "dew.fade")
       }
     }
     if !raised.isEmpty {
-      let done = Self.glideDuration + Self.glideStagger * Double(glideOrder)
+      let done = Motion.duration(Self.glideDuration + Self.glideStagger * Double(glideOrder))
       Task { @MainActor [raised] in
         try? await Task.sleep(for: .seconds(done))
         // A row still sliding is a later glide's: it lowers it when that ends.
@@ -1559,6 +1559,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   /// Tidy's glide (`animateRowLayers`): each moved row's slide, and the wait before the next row's.
+  /// As designed: they play at the app's length (`Motion`).
   private static let glideDuration: CFTimeInterval = 0.5, glideStagger: CFTimeInterval = 0.07
 
   /// Scrolls the folder's row into view (Lazy Search's "Folders" row).
@@ -1578,7 +1579,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard let (table, y) = scrollTarget(forRow: i), let clip = table.enclosingScrollView?.contentView else { return }
     guard animated, app.preferences.enableAnimations else { table.scroll(NSPoint(x: 0, y: max(0, y))); return }
     NSAnimationContext.runAnimationGroup { ctx in
-      ctx.duration = 0.2
+      ctx.duration = Motion.duration(0.2)
       clip.animator().setBoundsOrigin(NSPoint(x: 0, y: max(0, y)))
     }
   }
@@ -2841,13 +2842,13 @@ extension TabListController {
     guard AnimationPolicy.app.enabled, let layer = container?.layer else { return }
     let fade = CATransition()
     fade.type = .fade
-    fade.duration = 0.18
+    fade.duration = Motion.duration(0.18)
     layer.add(fade, forKey: "workspaceRow.swipeFade")
     guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
     let slide = CABasicAnimation(keyPath: "transform.translation.x")
     slide.fromValue = CGFloat(step) * 24
     slide.toValue = 0
-    slide.duration = 0.18
+    slide.duration = Motion.duration(0.18)
     slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
     layer.add(slide, forKey: "workspaceRow.swipeSlide")
   }

@@ -480,7 +480,7 @@ struct ModeChip: View {
     .contentShape(Rectangle())
     // Pointer action: none — the hover look
     .onHover { over in
-      withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86)) {
+      withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : Motion.scaled(.spring(response: 0.26, dampingFraction: 0.86))) {
         hovering = over
       }
     }
@@ -807,8 +807,8 @@ struct ChipKeyLabel: View {
           shaking?.cancel()
           shaking = Task { @MainActor in
             for x in [1.2, -1.0, 0.7, -0.4, 0] as [CGFloat] {
-              withAnimation(.linear(duration: 0.03)) { shake = x }
-              try? await Task.sleep(for: .milliseconds(30))
+              withAnimation(Motion.scaled(.linear(duration: 0.03))) { shake = x }
+              try? await Task.sleep(for: .seconds(Motion.duration(0.03)))
               guard !Task.isCancelled else { return }
             }
           }

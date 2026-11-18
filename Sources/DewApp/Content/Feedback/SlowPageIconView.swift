@@ -53,6 +53,7 @@ final class SlowPageIconView: NSView {
     a.values = [0, 0, -CGFloat.pi, -CGFloat.pi]
     a.keyTimes = [0, 0.7, 0.85, 1]
     a.timingFunctions = [CAMediaTimingFunction(name: .linear), CAMediaTimingFunction(name: .easeInEaseOut), CAMediaTimingFunction(name: .linear)]
+    // motion: as designed — a loop while the page is slow (its period isn't a move)
     a.duration = 2.4
     a.repeatCount = .infinity
     a.isRemovedOnCompletion = false

@@ -240,14 +240,14 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.waitUntil("the late sign-in lights the key button", timeout: 5) { passwords.controller.tabsWithLoginFields.contains(tab) }
         ctx.expect(passwords.showsKeyButton(tabID: tab), "title-bar key button shown")
 
-        // A page opened behind, whose sign-in is drawn while it isn't shown.
+        // A page opened behind. Dew loads it once it's shown; the page then draws its sign-in by itself, 1.5 s after load,
+        // with no interaction.
         let backURL = try ctx.fixture("/passwords/late-login.html", ["auto": "1500"])
         let backID = await d.e2eCreateTab(url: backURL, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: false)
         let back = try ctx.unwrap(UUID(uuidString: backID), "background tab id")
         ctx.onCleanup { await d.e2eCloseTab(id: backID) }
-        await ctx.sleep(3)
         await d.e2eSelectTab(id: backID)
-        try await ctx.waitUntil("the background page's sign-in lights the key button once shown", timeout: 5) {
+        try await ctx.waitUntil("the sign-in the page draws by itself lights the key button", timeout: 10) {
           passwords.controller.tabsWithLoginFields.contains(back)
         }
         ctx.expect(passwords.showsKeyButton(tabID: back), "title-bar key button shown for the page brought forward")
