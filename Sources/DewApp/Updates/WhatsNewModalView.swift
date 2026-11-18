@@ -137,8 +137,8 @@ struct WhatsNewModalView: View {
           .frame(height: 32)
       }
     }
-    .animation(.easeOut(duration: 0.15), value: moreBelow)
-    .animation(.easeOut(duration: 0.15), value: moreAbove)
+    .animation(Motion.scaled(.easeOut(duration: 0.15)), value: moreBelow)
+    .animation(Motion.scaled(.easeOut(duration: 0.15)), value: moreAbove)
   }
 
   /// `measuring`: the hidden copy that sizes the notes area, under ids of its own (E2E finds the shown one).

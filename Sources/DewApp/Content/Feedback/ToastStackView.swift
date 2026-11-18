@@ -25,6 +25,7 @@ struct ToastStackView: View {
         .transition(.move(edge: .bottom))
       }
     }
+    .modifier(ToastSlideProbe(progress: toasts.isEmpty ? 0 : 1))
     .animationWrapper(.spring(dampingFraction: 0.55), value: toasts.isEmpty)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .accessibilityIdentifier("content.toastStack")

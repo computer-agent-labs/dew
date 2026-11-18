@@ -197,7 +197,7 @@ struct UnpackedExtensionsPageView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         Button {
-          withAnimation(.easeInOut(duration: 0.18)) { if open { expanded.remove(item.id) } else { expanded.insert(item.id) } }
+          withAnimation(Motion.scaled(.easeInOut(duration: 0.18))) { if open { expanded.remove(item.id) } else { expanded.insert(item.id) } }
         } label: {
           Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
             .rotationEffect(.degrees(open ? 180 : 0)).frame(width: 22, height: 22).contentShape(Rectangle())

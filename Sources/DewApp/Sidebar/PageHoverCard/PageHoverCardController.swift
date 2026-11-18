@@ -147,6 +147,7 @@ final class PageHoverCardController {
     size = PageHoverCardBody.measure(info, cornerRadius: cornerRadius)
     let image = picture.flatMap { pictures.cached($0, of: tab.id) }
     if moving, app.preferences.enableAnimations {
+      // motion: at the app's length already — `PageHoverCardTiming` is scaled where it's defined
       withAnimation(.easeOut(duration: PageHoverCardTiming.fadeIn)) { model.set(tab, image: image) }
     } else {
       model.set(tab, image: image)
@@ -212,7 +213,7 @@ final class PageHoverCardController {
       window.orderFront(nil)
       if animates {
         NSAnimationContext.runAnimationGroup { context in
-          context.duration = PageHoverCardTiming.fadeIn
+          context.duration = PageHoverCardTiming.fadeIn  // motion: PageHoverCardTiming is scaled where it's defined
           window.animator().alphaValue = 1
         }
       }
@@ -221,7 +222,7 @@ final class PageHoverCardController {
       if fadingOut {
         fadingOut = false
         NSAnimationContext.runAnimationGroup { context in
-          context.duration = animates ? PageHoverCardTiming.fadeIn : 0
+          context.duration = animates ? PageHoverCardTiming.fadeIn : 0  // motion: PageHoverCardTiming is scaled where it's defined
           window.animator().alphaValue = 1
         }
       }
@@ -230,7 +231,7 @@ final class PageHoverCardController {
       placedFrame = layout.window
       if glide, animates {
         NSAnimationContext.runAnimationGroup { context in
-          context.duration = PageHoverCardTiming.glide
+          context.duration = PageHoverCardTiming.glide  // motion: PageHoverCardTiming is scaled where it's defined
           context.timingFunction = CAMediaTimingFunction(name: .easeOut)
           window.animator().setFrame(layout.window, display: true)
         }
@@ -286,7 +287,7 @@ final class PageHoverCardController {
     }
     fadingOut = true
     NSAnimationContext.runAnimationGroup { context in
-      context.duration = PageHoverCardTiming.fadeOut
+      context.duration = PageHoverCardTiming.fadeOut  // motion: PageHoverCardTiming is scaled where it's defined
       window.animator().alphaValue = 0
     }
     Task { @MainActor in
@@ -355,6 +356,7 @@ final class PageHoverCardController {
       guard self.shownTab?.id == id, self.model.image == nil, let tab = self.shownTab,
             Self.picture(of: tab, app: self.app)?.takenAt == picture.takenAt else { return }
       if self.app.preferences.enableAnimations {
+        // motion: at the app's length already — `PageHoverCardTiming` is scaled where it's defined
         withAnimation(.easeOut(duration: PageHoverCardTiming.fadeIn)) { self.model.image = image }
       } else {
         self.model.image = image

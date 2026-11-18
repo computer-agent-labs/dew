@@ -240,11 +240,12 @@ final class FadingDropTargetView: NSView {
   private static func fade(_ layer: CALayer?, from: Float, to: Float) {
     guard let layer else { return }
     fadeCount += 1
+    let duration = Motion.duration(duration)
     lastFade = (from, to, duration)
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = from
     fade.toValue = to
-    fade.duration = duration
+    fade.duration = duration  // motion: Motion.duration above
     fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     layer.opacity = to
     layer.add(fade, forKey: "dew.fade")
@@ -789,16 +790,17 @@ final class PeekButtonColumnView: NSView {
     layer.opacity = 1
     CATransaction.commit()
     guard AnimationPolicy.app.enabled else { return }
-    let begin = layer.convertTime(CACurrentMediaTime(), from: nil) + Self.delay
+    let begin = layer.convertTime(CACurrentMediaTime(), from: nil) + Motion.duration(Self.delay)
+    let response = Motion.response(Self.response)
     for (keyPath, from, to) in [("opacity", 0.0, 1.0), ("transform.translation.x", Double(Self.slide), 0)] {
       let spring = CASpringAnimation(keyPath: keyPath)
       spring.mass = 1
-      spring.stiffness = pow(2 * .pi / Self.response, 2)
-      spring.damping = 4 * .pi * Self.damping / Self.response
+      spring.stiffness = pow(2 * .pi / response, 2)
+      spring.damping = 4 * .pi * Self.damping / response
       spring.fromValue = from
       spring.toValue = to
-      spring.duration = spring.settlingDuration
-      spring.beginTime = begin
+      spring.duration = spring.settlingDuration  // motion: the spring is built at the app's response
+      spring.beginTime = begin  // motion: Motion.duration(Self.delay)
       spring.fillMode = .backwards
       layer.add(spring, forKey: "dew.peek.buttons.\(keyPath)")
     }
@@ -860,16 +862,16 @@ struct PeekBrowserView: NSViewRepresentable {
 /// opening, the blur shrinking with the page.
 enum PeekSpring {
   /// SwiftUI's `spring(response:dampingFraction:)` as Core Animation's: stiffness (2π / response)², damping
-  /// 4π · fraction / response, mass 1.
+  /// 4π · fraction / response, mass 1; at the app's length (`Motion`), as `openSpring` comes through `AnimationPolicy`.
   static func animation(_ keyPath: String, from: Any?, to: Any) -> CASpringAnimation {
-    let response = PeekModalContainer.openResponse
+    let response = Motion.response(PeekModalContainer.openResponse)
     let animation = CASpringAnimation(keyPath: keyPath)
     animation.mass = 1
     animation.stiffness = pow(2 * .pi / response, 2)
     animation.damping = 4 * .pi * PeekModalContainer.openDamping / response
     animation.fromValue = from
     animation.toValue = to
-    animation.duration = animation.settlingDuration
+    animation.duration = animation.settlingDuration  // motion: the spring is built at the app's response
     return animation
   }
 
