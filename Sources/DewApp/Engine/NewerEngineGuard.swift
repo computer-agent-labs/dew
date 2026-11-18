@@ -66,7 +66,8 @@ enum NewerEngineGuard {
       alert.alertStyle = .critical
       alert.messageText = "Dew couldn't open your data safely"
       alert.informativeText = "It couldn't read or save a small file in its data folder before starting (\(reason)). "
-        + "Make sure your Mac has free space and the folder can be written, then open Dew again."
+        + "Make sure your Mac has free space and Dew's data folder and the files in it can be read and written, then "
+        + "open Dew again."
       alert.addButton(withTitle: "Quit")
       alert.runModal()
     } else {

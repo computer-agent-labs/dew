@@ -6,8 +6,9 @@ import Foundation
 /// opens a profile, and Dew's engines do no downgrade handling, so an older engine can lose or damage what a newer one
 /// left. A Dew whose engine is older than the marker says so and doesn't start its engine (`decide`). Just before its
 /// engine starts it raises the marker to its own Chromium (`markBeforeStart`, from `EngineWiring`), so the file means
-/// "CefInitialize was called on this data": a start that crashes or hangs inside it still leaves the marker. A missing or
-/// unreadable marker is unknown: the engine starts and the marker is written.
+/// "CefInitialize was called on this data": a start that crashes or hangs inside it still leaves the marker. A missing
+/// file, or one that isn't a marker (bad JSON), is unknown: the engine starts and the marker is written. A file that is
+/// there but can't be read passes the check and then stops the start (`markBeforeStart`): it is never written over.
 public struct EngineDataMarker: Codable, Equatable, Sendable {
   /// In the Mac's data root (`LaunchOptions.resolvedUserDataDirectory`), next to `Accounts/` and the profile lock, so it
   /// covers every account's website data and Chromium's Mac-wide Local State whichever layout the engine root has.
@@ -111,7 +112,7 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
     }
     do {
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-      try encoded().write(to: Self.url(in: root), options: .atomic)
+      try encoded().write(to: file, options: .atomic)
       return .raised
     } catch {
       return .failed(reason: error.localizedDescription)
