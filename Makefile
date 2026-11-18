@@ -1,4 +1,4 @@
-.PHONY: all app deps bootstrap gen build run try test test-changed e2e perf clean
+.PHONY: all app deps bootstrap gen build run try lint test test-changed e2e perf clean
 CONFIG ?= Debug
 # `GLASS=max`: the "max glass" twin (our own glass in place of Liquid Glass; MaxGlass.swift), built beside today's app
 # in build/DerivedData-maxglass. Same commit, same engine; scripts/dev-app.sh --max-glass opens it. It is the lab:
@@ -56,7 +56,12 @@ UNIT_HEAD := $(if $(filter command line,$(origin UNIT_HEAD)),$(UNIT_HEAD))
 UNIT_TEST = xcodebuild -project Dew.xcodeproj -scheme Dew -configuration Debug -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) test
 UNIT_BUILD = xcodebuild -project Dew.xcodeproj -scheme Dew -configuration Debug -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) build-for-testing
 
-test: gen
+# The rules that need the source text alone (scripts/lint.py: no system tooltips, every pointer handler's
+# `// Pointer action:` mark). Python 3, no build: runs on Linux too. `make test` runs it first, the selective run too.
+lint:
+	python3 scripts/lint.py
+
+test: lint gen
 ifeq ($(strip $(UNIT_BASE)),)
 	$(UNIT_TEST)
 else

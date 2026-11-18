@@ -393,27 +393,3 @@ final class DewToolTipLayoutTests: XCTestCase {
     XCTAssertTrue(DewToolTipBody.wraps("One line\nand another"))
   }
 }
-
-/// Every tooltip in the app is Dew's own: no source file brings back macOS's `.help` tooltip or an AppKit `toolTip`.
-/// The menu bar item keeps macOS's (it sits in the system's menu bar, beside every other app's).
-final class DewToolTipSourceTests: XCTestCase {
-  func testNoSystemTooltipsInTheSources() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("Sources")
-    let files = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)).compactMap { $0 as? URL }
-      .filter { $0.pathExtension == "swift" }
-    XCTAssertGreaterThan(files.count, 100, "the sources at \(root.path)")
-    var found: [String] = []
-    for file in files where file.lastPathComponent != "AgentStatusItem.swift" {
-      let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false)
-      for (index, line) in lines.enumerated() {
-        let code = line.trimmingCharacters(in: .whitespaces)
-        guard !code.hasPrefix("//") else { continue }
-        if [".help(", ".toolTip =", ".toolTip=", "addToolTip("].contains(where: code.contains) {
-          found.append("\(file.path.replacingOccurrences(of: root.path + "/", with: "")):\(index + 1)")
-        }
-      }
-    }
-    XCTAssertEqual(found, [], "use `.dewToolTip`")
-  }
-}

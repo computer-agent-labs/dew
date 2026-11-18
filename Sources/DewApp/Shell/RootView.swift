@@ -105,6 +105,8 @@ struct RootView: View {
       // For the parts that fade with the key state themselves (`keyWindowFade`): the dim and the stoplights.
       .environment(\.shellMotion, whole ? nil : motion)
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+      // Mission Control is open: the whole window lightly blurred under the overlay's card (`MissionControlOverlays`).
+      .overlay { MissionControlBlurLayer { app.missionControlBlur } }
       .modifier(ShellAnimations(values: whole ? motion.keyed(app.isKeyWindow) : motion))
       // The shell is about to move: the window holds its cursor rects until it has settled (`MainWindow.holdCursorRects`).
       // fastSnap ends 0.2 s in, focus mode's slowSmooth parts 0.6 s in (SwiftUI's own end, read from SwiftUICore): the

@@ -80,7 +80,7 @@ FILES = {
     "server/test/fixtures/dew-agent-show-schema.json": "{}\n",
     # The classes the readers map names.
     **{f"Tests/DewCoreTests/Readers/{c}.swift": f"import XCTest\nfinal class {c}: XCTestCase {{}}\n" for c in (
-        "DewToolTipSourceTests", "IconClipAuditTests", "DewAgentEngineTests", "DewAgentUITests",
+        "IconClipAuditTests", "DewAgentEngineTests", "DewAgentUITests",
         "FieldDetectorTests", "BinaryCookiesTests", "CrashReportsTests",
         "MaxGlassClearGlassListTests")},
     # The app: compiled by no unit test, read by the source scans and the Help tests.
@@ -172,12 +172,12 @@ class SelectorTests(unittest.TestCase):
         self.assertIn("no test maps to it", why[0])
 
     def test_a_reader_class_no_test_declares_runs_everything(self):
-        os.remove("Tests/DewCoreTests/Readers/DewToolTipSourceTests.swift")
+        os.remove("Tests/DewCoreTests/Readers/IconClipAuditTests.swift")
         self.base = self.commit("scan test gone")
         self.write("Sources/DewApp/Sidebar/SidebarView.swift", "struct SidebarView { var x = 1 }\n")
         verdict, _, why = self.run_selector()
         self.assertEqual(verdict, "ALL")
-        self.assertIn("no test declares DewCoreTests/DewToolTipSourceTests", why[0])
+        self.assertIn("no test declares DewCoreTests/IconClipAuditTests", why[0])
 
     def test_any_new_file_inside_a_unit_target_runs_everything(self):
         for path in ("Sources/DewCore/Search/Spelling.swift", "Tests/DewCoreTests/Search/SpellingTests.swift"):
