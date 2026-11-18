@@ -13,9 +13,12 @@ import GRDB
 /// - The data root's `Engine.json` records "v11", or says 158 or newer with no key (a 158 Dew without this choice
 ///   ran it, with the protection on): **on**, as Chromium's default, and no scan.
 /// - Otherwise (the marker is older, missing or not a marker, or it records "v10"): every profile's cookie database
-///   under the engine root is read. If none holds a v11 row: **off** ("v10"). If any does: **on**. If one can't be
-///   read: **on**, and nothing is recorded. "On" deletes nothing the protection hasn't already deleted: it is how every
-///   158 Dew before this one ran.
+///   under the engine root is read. If any holds a v11 row: **on**. If none does: **off** ("v10"). A database that
+///   can't be read adds nothing either way: only a 158 Dew with the protection on writes v11, and by this point the
+///   marker says none ran this data (or this choice already turned it off). "On" deletes nothing the protection hasn't
+///   already deleted: it is how every 158 Dew before this one ran.
+/// - A key pinned by hand (`EngineDataMarker.cookieKeyPinned`, for a restore of cookies from before the update) is
+///   used as it is, with no scan.
 /// A recorded "v10" is checked again at every launch. A downgrade to a 158 Dew without this choice, or a launch on
 /// another engine root under the same data root, can leave v11 rows that "off" would delete.
 public enum CookieKeyChoice {
@@ -30,12 +33,11 @@ public enum CookieKeyChoice {
 
   /// What reading the cookie databases found.
   public enum Scan: Equatable, Sendable {
-    /// No database holds a v11 row (also: there are no databases).
-    case noV11
+    /// No database it could read holds a v11 row (also: there are no databases). `unreadable`: those it couldn't
+    /// read (relative to the engine root, with why), for the log.
+    case noV11(unreadable: [String])
     /// This database (relative to the engine root) holds at least one v11 row.
     case v11(String)
-    /// This database couldn't be read (`reason`).
-    case unreadable(String, reason: String)
   }
 
   public struct Decision: Equatable, Sendable {
@@ -53,6 +55,9 @@ public enum CookieKeyChoice {
   /// cookie databases and is called only when the marker doesn't settle it.
   public static func decide(markerData: Data?, scan: () -> Scan) -> Decision {
     let marker = markerData.flatMap(EngineDataMarker.parse)
+    if marker?.cookieKeyPinned == true, let pinned = marker?.cookieKey, pinned == legacyKey || pinned == protectedKey {
+      return Decision(key: pinned, record: nil, reason: "pinned \(pinned)")
+    }
     if let recorded = marker?.cookieKey {
       if recorded == protectedKey { return Decision(key: protectedKey, record: nil, reason: "recorded v11") }
       if recorded != legacyKey {
@@ -71,12 +76,11 @@ public enum CookieKeyChoice {
       before = markerData == nil ? "no marker" : "marker unreadable"
     }
     switch scan() {
-    case .noV11:
-      return Decision(key: legacyKey, record: legacyKey, reason: "\(before), no v11 cookies")
+    case .noV11(let unreadable):
+      let skipped = unreadable.isEmpty ? "" : "; couldn't read \(unreadable.joined(separator: ", "))"
+      return Decision(key: legacyKey, record: legacyKey, reason: "\(before), no v11 cookies\(skipped)")
     case .v11(let file):
       return Decision(key: protectedKey, record: protectedKey, reason: "\(before), v11 cookies in \(file)")
-    case .unreadable(let file, let reason):
-      return Decision(key: protectedKey, record: nil, reason: "\(before), couldn't read \(file) (\(reason)): protection on")
     }
   }
 
@@ -98,9 +102,10 @@ public enum CookieKeyChoice {
     return found
   }
 
-  /// Reads every cookie database in `engineRoot` (`cookieDatabases`) read-only, and stops at the first v11 row or the
-  /// first database it can't read. Before the engine starts, on the launch's thread: nothing else has them open.
+  /// Reads every cookie database in `engineRoot` (`cookieDatabases`) read-only, and stops at the first v11 row. Before
+  /// the engine starts, on the launch's thread: nothing else has them open.
   public static func scan(engineRoot: URL) -> Scan {
+    var unreadable: [String] = []
     for relative in cookieDatabases(in: engineRoot) {
       let path = engineRoot.appendingPathComponent(relative).path
       do {
@@ -114,10 +119,10 @@ public enum CookieKeyChoice {
         } ?? false
         if hasV11 { return .v11(relative) }
       } catch {
-        return .unreadable(relative, reason: String(describing: error))
+        unreadable.append("\(relative) (\(error))")
       }
     }
-    return .noV11
+    return .noV11(unreadable: unreadable)
   }
 
   /// `switches["disable-features"]` with `protectionFeature` added when `decision` turns the protection off: after the

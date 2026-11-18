@@ -24,12 +24,17 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
   /// KeychainKeyProviderUserDataDirProtection off, the key every Dew before 158 used) or "v11" (on). Nil until then.
   /// A String, not an enum, so a value a later Dew adds never makes an older one read the whole file as no marker.
   public var cookieKey: String?
+  /// Set by hand, never by Dew: `cookieKey` holds whatever the cookie databases say (`CookieKeyChoice`). For a restore
+  /// of cookies from before the update into a data folder 158 has written v11 into. Kept like `cookieKey`.
+  public var cookieKeyPinned: Bool?
 
-  public init(chromiumMajor: Int, chromiumVersion: String? = nil, appBuild: Int? = nil, cookieKey: String? = nil) {
+  public init(chromiumMajor: Int, chromiumVersion: String? = nil, appBuild: Int? = nil, cookieKey: String? = nil,
+              cookieKeyPinned: Bool? = nil) {
     self.chromiumMajor = chromiumMajor
     self.chromiumVersion = chromiumVersion
     self.appBuild = appBuild
     self.cookieKey = cookieKey
+    self.cookieKeyPinned = cookieKeyPinned
   }
 
   public enum Decision: Equatable, Sendable {
@@ -106,7 +111,7 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
   /// Just before the engine starts: raises the marker in `root` to `self` in one step (a temporary file renamed over the
   /// old one). It only ever raises the major; a newer marker is left as it is, an equal one too unless `self` records a
   /// cookie key it doesn't (`cookieKey`), and a file that is there but can't be read is never written over. A raise
-  /// keeps the file's cookie key when `self` has none, so a Dew that doesn't choose one never drops it.
+  /// keeps the file's cookie key (and its pin) when `self` has none, so a Dew that doesn't choose one never drops it.
   public func markBeforeStart(in root: URL) -> BeforeStart {
     guard chromiumMajor > 0 else { return .unchanged }
     let file = Self.url(in: root)
@@ -119,7 +124,9 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
       if let existing = Self.parse(data) {
         if existing.chromiumMajor > chromiumMajor { return .unchanged }
         if next.cookieKey == nil { next.cookieKey = existing.cookieKey }
-        if existing.chromiumMajor == chromiumMajor, existing.cookieKey == next.cookieKey { return .unchanged }
+        if next.cookieKeyPinned == nil { next.cookieKeyPinned = existing.cookieKeyPinned }
+        if existing.chromiumMajor == chromiumMajor, existing.cookieKey == next.cookieKey,
+           existing.cookieKeyPinned == next.cookieKeyPinned { return .unchanged }
       }
     }
     do {

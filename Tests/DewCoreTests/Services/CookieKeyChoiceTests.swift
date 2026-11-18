@@ -57,27 +57,49 @@ final class CookieKeyChoiceTests: XCTestCase {
     XCTAssertEqual(choice(marker: #"{"chromiumMajor": 156}"#).key, "v11", "v11 only")
   }
 
-  /// A database that can't be read (not a database, no cookies table) leaves the protection on and records nothing,
-  /// so a later launch decides again.
-  func testAnUnreadableDatabaseLeavesTheProtectionOn() throws {
+  /// A database that can't be read (not a database, no cookies table) adds nothing either way: on data no 158 Dew
+  /// ran, the other databases decide (all v10: off; a v11 one: on), and the log names it.
+  func testAnUnreadableDatabaseAddsNoEvidence() throws {
     try cookies("A.Default/Network/Cookies", ["v10"])
     let bad = root.appendingPathComponent("A.Isolated-1/Network/Cookies")
     try FileManager.default.createDirectory(at: bad.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data("not a database, just some bytes that are long enough".utf8).write(to: bad)
     var decision = choice(marker: #"{"chromiumMajor": 156}"#)
-    XCTAssertEqual(decision.key, "v11")
-    XCTAssertNil(decision.record)
-    guard case .unreadable("A.Isolated-1/Network/Cookies", _) = CookieKeyChoice.scan(engineRoot: root) else {
-      return XCTFail("names the database it couldn't read")
+    XCTAssertEqual(decision.key, "v10")
+    XCTAssertEqual(decision.record, "v10")
+    XCTAssertTrue(decision.reason.contains("A.Isolated-1/Network/Cookies"), decision.reason)
+    guard case let .noV11(unreadable) = CookieKeyChoice.scan(engineRoot: root), unreadable.count == 1 else {
+      return XCTFail("names the one database it couldn't read")
     }
 
-    try FileManager.default.removeItem(at: bad)
-    let empty = try DatabaseQueue(path: bad.path)
-    try empty.write { try $0.execute(sql: "CREATE TABLE meta (key TEXT)") }
-    try empty.close()
+    let empty = root.appendingPathComponent("A.Isolated-2/Cookies")
+    try FileManager.default.createDirectory(at: empty.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let queue = try DatabaseQueue(path: empty.path)
+    try queue.write { try $0.execute(sql: "CREATE TABLE meta (key TEXT)") }
+    try queue.close()
+    XCTAssertEqual(choice(marker: #"{"chromiumMajor": 156}"#).key, "v10", "no cookies table either")
+    // A readable v11 database after the unreadable ones still turns it on.
+    try cookies("A.Isolated-3/Network/Cookies", ["v11"])
     decision = choice(marker: #"{"chromiumMajor": 156}"#)
-    XCTAssertEqual(decision.key, "v11", "no cookies table")
+    XCTAssertEqual(decision.key, "v11")
+    XCTAssertEqual(decision.record, "v11")
+  }
+
+  /// A key pinned by hand (a restore of cookies from before the update) is used as it is: no scan, nothing recorded.
+  func testAPinnedKeyIsUsedWithoutAScan() throws {
+    try cookies("Default/Network/Cookies", ["v11"])
+    var scanned = false
+    let pinned = Data(#"{"chromiumMajor": 158, "cookieKey": "v10", "cookieKeyPinned": true}"#.utf8)
+    let decision = CookieKeyChoice.decide(markerData: pinned) {
+      scanned = true
+      return CookieKeyChoice.scan(engineRoot: self.root)
+    }
+    XCTAssertEqual(decision.key, "v10")
     XCTAssertNil(decision.record)
+    XCTAssertFalse(scanned)
+    // Not pinned (false, or a key this build doesn't know): the usual rule.
+    XCTAssertEqual(choice(marker: #"{"chromiumMajor": 158, "cookieKey": "v10", "cookieKeyPinned": false}"#).key, "v11")
+    XCTAssertEqual(choice(marker: #"{"chromiumMajor": 158, "cookieKey": "v9", "cookieKeyPinned": true}"#).key, "v11")
   }
 
   /// What the marker settles without a scan, and what it leaves to one.
@@ -91,7 +113,7 @@ final class CookieKeyChoiceTests: XCTestCase {
     var scanned = false
     decision = CookieKeyChoice.decide(markerData: Data(#"{"chromiumMajor": 158, "cookieKey": "v11"}"#.utf8)) {
       scanned = true
-      return .noV11
+      return .noV11(unreadable: [])
     }
     XCTAssertEqual(decision.key, "v11")
     XCTAssertNil(decision.record)
