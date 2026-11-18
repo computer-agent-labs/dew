@@ -140,7 +140,12 @@ run_app() {
     local -a front=() front_open=()
     (( ${#BG_ARGS} )) || { front=(--expect-front); front_open=(-g); args+=(--no-activate); }
     open -n "${app_env[@]}" "${BG_OPEN[@]}" "${front_open[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
-    python3 "$ROOT/Tests/E2E/tools/engine-guard-refusal.py" "$APP" "$PROFILE" "$out" --newer "$newer" --launch-1 "$launch1" "${front[@]}"
+    # Every database file under the data root before this launch (Dew's *.sqlite/-wal/-shm, Chromium/, Accounts/; launch
+    # 1 opened them): the checker compares them after it, since a refusal must open none of them.
+    find "$PROFILE" -type f \( -name '*.sqlite' -o -name '*.sqlite-wal' -o -name '*.sqlite-shm' -o -name '*.sqlite-journal' \
+      -o -path "$PROFILE/Chromium/*" -o -path "$PROFILE/Accounts/*" \) -exec stat -f '%z%t%Fm%t%N' {} + > "$out/data-before.tsv" 2>/dev/null
+    python3 "$ROOT/Tests/E2E/tools/engine-guard-refusal.py" "$APP" "$PROFILE" "$out" --newer "$newer" --launch-1 "$launch1" "${front[@]}" \
+      --data-before "$out/data-before.tsv"
     return $?
   fi
   open -n "${app_env[@]}" "${app_out[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
