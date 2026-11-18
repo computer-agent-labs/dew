@@ -51,9 +51,16 @@ final class TwinTrafficLights: NSView {
   private var coverObservation: TwinObservation?
 
   private func updateZoom() {
-    let active = zoomActive && !cover.onboarding
+    let active = zoomActive && !cover.onboarding && !isHidden
     for light in lights { light.setZoom(active: active, shown: !cover.modal) }
   }
+
+  /// Hidden by its host in full screen (the title bar's own stoplights show there): today's `if !app.isFullScreen` (the
+  /// top bar, the panel's header) and `if !window.isFullScreen` (a mini-window's header) take the stoplights out of the
+  /// window, the fig light's system button with them, and a new one comes with them out of full screen. The same here:
+  /// a system zoom button kept hidden through full screen and shown again opened no window menu on hover (ui/window full
+  /// screen, the fig light's hover, after a full-screen round).
+  override var isHidden: Bool { didSet { if isHidden != oldValue { updateZoom() } } }
 
   /// Lights acting on another window (a mini-window's: `MiniWindowTrafficLights`).
   init(app: AppState, prefix: String, isKey: @escaping () -> Bool, close: @escaping () -> Void, minimize: @escaping () -> Void) {
@@ -136,7 +143,10 @@ final class TwinTrafficLights: NSView {
     private let fill = TwinStillShapeLayer()
     private let ring = TwinStillShapeLayer()
     private let glyph = TwinStillLayer()
-    private let zoom: NativeZoomButtonNSView?
+    /// The system zoom button while it's in the light (the fig light only); made again each time it comes back.
+    private var zoom: NativeZoomButtonNSView?
+    /// This light is the fig light: it carries the system zoom button while it may act as one.
+    private let isZoom: Bool
     var isKey = true { didSet { if isKey != oldValue { needsLayout = true } } }
     /// The curve the next layout's colours run on (the window becoming key or not), nil otherwise.
     var keyMotion: Animation?
@@ -146,6 +156,7 @@ final class TwinTrafficLights: NSView {
       self.color = color
       self.symbol = symbol
       self.action = action
+      isZoom = action == nil
       zoom = action == nil ? NativeZoomButtonNSView() : nil
       super.init(frame: .zero)
       wantsLayer = true
@@ -210,21 +221,32 @@ final class TwinTrafficLights: NSView {
       zoom?.frame = bounds
     }
 
-    /// The system zoom button: taken away while not `active` (its host's switch, onboarding), and put back; hidden and
-    /// disabled while not `shown` (behind a modal: `NativeZoomButtonNSView.setShown`), so it opens no window menu and is
-    /// out of VoiceOver. Taken away or hidden under the pointer, its hover ends; back under a still pointer, it's reported
-    /// (`TopBarTrackingNSView`), as today's.
+    /// The system zoom button: taken away while not `active` (its host's switch, onboarding, the lights hidden in full
+    /// screen), and a new one when it may act again, as today's SwiftUI surface is made again (`nativeZoomButtonHost`);
+    /// hidden and disabled while not `shown` (behind a modal: `NativeZoomButtonNSView.setShown`), so it opens no window
+    /// menu and is out of VoiceOver, and kept (the same one shows again). Taken away or hidden under the pointer, its hover
+    /// ends; back under a still pointer, it's reported (`TopBarTrackingNSView`), as today's.
     func setZoom(active: Bool, shown: Bool) {
-      guard let zoom else { return }
+      guard isZoom else { return }
       if !active {
-        if zoom.superview != nil { zoom.removeFromSuperview() }
+        zoom?.removeFromSuperview()
+        zoom = nil
         return
       }
-      if zoom.superview == nil {
-        addSubview(zoom)
+      let button: NativeZoomButtonNSView
+      if let zoom {
+        button = zoom
+      } else {
+        button = NativeZoomButtonNSView()
+        button.onHover = { [weak self] inside in self?.onHover?(inside) }
+        zoom = button
+      }
+      if button.superview == nil {
+        addSubview(button)
+        button.frame = bounds
         needsLayout = true
       }
-      zoom.setShown(shown)
+      button.setShown(shown)
     }
 
     func setHovered(_ on: Bool) {
