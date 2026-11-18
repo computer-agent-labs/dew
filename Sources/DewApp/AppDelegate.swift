@@ -69,6 +69,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     LaunchMarks.stepTotals("atDidFinish")
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
     LaunchMarks.mark("app.powerOffInstalled")
+    #if DEW_MAX_GLASS
+    MaxGlass.log(MaxGlass.arm)   // the "max glass" twin's arm, for every perf result (MaxGlass.swift)
+    if MaxGlass.strict, MaxGlass.fellBack {
+      MaxGlass.log("VOID: our glass was asked for, and this macOS draws Apple's (unsupported)")
+      fflush(stderr)
+      _exit(78)
+    }
+    if MaxGlass.mode == .own { installMaxGlassBackdropKey() }
+    // The desktop picture of each screen a window will open on, glazed off the main thread before the first window: the
+    // saved frames, read as `openAccountData` will (`MainWindowController.frameKey`, `BrowserWindows.savedWindowsKey`).
+    let early = accountData.map(AccountDataWiring.accountDefaults) ?? Self.profileDefaults(options)
+    let frames = ([early.string(forKey: MainWindowController.frameKey)].compactMap { $0 }
+      + BrowserWindows.savedWindows(in: early).map(\.frame)).map(NSRectFromString).filter { !$0.isEmpty }
+    // In the look the theme will give the window (`Palette.resolvedColorScheme`), not only the Mac's.
+    let systemIsDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    MaxGlassWallpaper.prewarm(windowFrames: frames, looks: MaxGlassWallpaper.launchLooks(defaults: early, systemIsDark: systemIsDark))
+    if MaxGlassCloseTrace.enabled {
+      // Every key's timestamp, so a close's line starts at the Esc that caused it (`MaxGlassCloseTrace`).
+      _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        nonisolated(unsafe) let e = event
+        MainActor.assumeIsolated { MaxGlassCloseTrace.key(e) }
+        return event
+      }
+    }
+    #endif
+    MaxGlassCensus.startIfAsked()
     _ = DewFont.registerBundledFonts()
     LaunchMarks.mark("app.fontsRegistered")
     do {
@@ -1097,3 +1123,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 private final class SidePanelWindowBox {
   weak var value: AppState?
 }
+
+#if DEW_MAX_GLASS
+extension AppDelegate {
+  /// The max glass lab: ⌃⌥⌘G cycles the frame's backdrop (wallpaper, live, plain) while Dew runs, to
+  /// compare them by eye; a toast names the one now showing and what it measured. ⌃⌥⌘C cycles the glass's colour
+  /// constants (c3 → c2 → c1 → old, `MaxGlassColourSet`) the same way, with a toast naming the set.
+  func installMaxGlassBackdropKey() {
+    _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      nonisolated(unsafe) let e = event
+      let handled = MainActor.assumeIsolated { () -> Bool in
+        guard e.modifierFlags.intersection([.control, .option, .command, .shift]) == [.control, .option, .command]
+        else { return false }
+        let letter = e.charactersIgnoringModifiers?.lowercased()
+        if letter == "c" {
+          if e.isARepeat { return true }
+          // Named for what the active window really shows (c3 draws as c2 where it doesn't show the desktop picture).
+          let window = self?.appState?.activeApp.window?.windowNumber
+          MaxGlassColourSet.next(window: window)
+          let toast = Toast(title: MaxGlassColourSet.title(window: window), text: MaxGlassColourSet.code,
+                            icon: "paintpalette", keys: ["control", "option", "command", "c"], keysLabel: "Next")
+          _ = self?.appState?.activeApp.toasts.post(toast)
+          return true
+        }
+        guard letter == "g" else { return false }
+        if e.isARepeat { return true }
+        MaxGlassBackdrop.shared.next()
+        // What the active window really shows now: its proof line, written as it redrew for the switch.
+        // No line yet (no window, or it hasn't drawn): the backdrop asked for.
+        let shown = self?.appState?.activeApp.window.flatMap { MaxGlassWallpaperView.shown[$0.windowNumber] }
+        let shows = shown?.shows ?? MaxGlassBackdrop.shared.backdrop.rawValue
+        let (title, detail) = MaxGlassToast.text(shows: shows, asked: MaxGlassBackdrop.shared.backdrop, brief: shown?.brief ?? "")
+        _ = self?.appState?.activeApp.toasts.post(Toast(title: title, text: detail, icon: "square.on.square",
+                                                        keys: ["control", "option", "command", "g"], keysLabel: "Next"))
+        return true
+      }
+      return handled ? nil : event
+    }
+  }
+}
+#endif

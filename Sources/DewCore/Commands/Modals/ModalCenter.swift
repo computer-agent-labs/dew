@@ -63,6 +63,10 @@ public final class ModalCenter {
     let miniWindowTab = miniWindowTabID()
     showingInMiniWindowTabID = newValue?.canShowInMiniWindow(miniWindowTabID: miniWindowTab) == true ? miniWindowTab : nil
     keyboardShortcutModal = nil
+    #if DEW_MAX_GLASS
+    // Max glass's `closetrace` switch: a command-bar close's line starts here.
+    if oldValue != nil, newValue == nil { MaxGlassCloseTrace.closing() }
+    #endif
     delegate?.modalCenterDidChange(from: oldValue, to: newValue)
   }
 
