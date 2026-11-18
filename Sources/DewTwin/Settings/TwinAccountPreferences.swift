@@ -78,6 +78,11 @@ enum TwinAccountPreferences {
 
   private static func confirmLogOut(_ account: DewAccount, env: CommandEnvironment) {
     let modals = env.modals
+    // Over Settings: Settings stays, on Account, signed out or not (it closed, and Cancel opened it again).
+    if let sheets = TwinPreferences.sheets(for: env) {
+      sheets.ask("logOut", AlertCatalogue.logOut(activeDownloads: env.context.activeDownloadCount, logOut: { account.logOut() }, cancel: {}))
+      return
+    }
     modals.present(.sensitiveOperation(AlertCatalogue.logOut(activeDownloads: env.context.activeDownloadCount, logOut: {
       account.logOut()
       modals.dismiss()

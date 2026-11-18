@@ -26,6 +26,8 @@ final class TwinPromptCard: NSView {
     /// A command dialog button's icon (`ModalButton.icon`: `IconGlyph` at 12 pt in a 20 × 15 frame just before the title,
     /// Clean up's tornado, Organize's lock).
     var icon: IconSpec? = nil
+    /// A second E2E frame on the button: a command dialog's `modal.button.<title>` (`ModalActionButtonView`'s `e2eFrame`).
+    var alsoTagged: String? = nil
     var action: () -> Void
 
     /// `ContentModalButton.triggerShortcuts`.
@@ -456,6 +458,7 @@ final class TwinPromptCard: NSView {
       let id = spec.testID ?? "promptModal.button.\(spec.title)"
       setAccessibilityIdentifier(id)
       E2EViewFramesTwin.tag(self, id)
+      if let also = spec.alsoTagged { E2EViewFramesTwin.tag(self, also) }
       caps.wantsLayer = true
       addSubview(caps)
       TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }

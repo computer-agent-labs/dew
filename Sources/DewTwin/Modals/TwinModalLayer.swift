@@ -568,7 +568,7 @@ enum TwinCommandDialogs {
   static func buttons(_ buttons: [ModalButton]) -> [TwinPromptCard.Button] {
     buttons.map { button in
       TwinPromptCard.Button(title: button.title, role: button.style, keys: button.keyboardShortcuts, shortcutEnabled: button.shortcutEnabled,
-                            icon: button.icon, action: button.action)
+                            icon: button.icon, alsoTagged: "modal.button.\(button.title)", action: button.action)
     }
   }
 
