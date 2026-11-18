@@ -71,8 +71,9 @@ final class TwinStrikethrough {
     let grow = CABasicAnimation(keyPath: "bounds.size.width")
     grow.fromValue = bar.presentation()?.bounds.width ?? bar.bounds.width
     grow.toValue = target.width
-    grow.duration = motion ? 0.2 : 0
-    grow.beginTime = motion && visible ? bar.convertTime(CACurrentMediaTime(), from: nil) + 0.2 : 0
+    // Today's `animationWrapper(.easeInOut(duration: 0.2).delay(0.2))`: the line and its wait at the app's length.
+    grow.duration = motion ? Motion.duration(0.2) : 0
+    grow.beginTime = motion && visible ? bar.convertTime(CACurrentMediaTime(), from: nil) + Motion.duration(0.2) : 0
     grow.fillMode = .backwards
     grow.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
     bar.bounds = target

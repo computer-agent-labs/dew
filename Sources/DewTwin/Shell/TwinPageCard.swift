@@ -1045,7 +1045,7 @@ final class TwinPoppedOutPlaceholder: NSView {
   private func setHovering(_ on: Bool) {
     hovering = on
     let fade = CATransition()
-    fade.duration = AnimationPolicy.app.enabled ? 0.3 : 0
+    fade.duration = AnimationPolicy.app.enabled ? Motion.duration(0.3) : 0  // today's through the policy
     fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     layer?.add(fade, forKey: "twin.hover")
     pulse(on)

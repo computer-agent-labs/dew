@@ -62,7 +62,7 @@ final class TwinOverrideDim: NSView {
     if now {
       TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil)
     } else {
-      TwinLayerMotion.set(layer, "opacity", to: 0, animation: .fastSnap, gated: false)
+      TwinLayerMotion.set(layer, "opacity", to: 0, animation: Motion.scaled(.fastSnap), gated: false)
     }
   }
 

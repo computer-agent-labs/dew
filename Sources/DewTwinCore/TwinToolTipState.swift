@@ -116,13 +116,13 @@ public final class TwinToolTipState {
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = from
     fade.toValue = 0
-    fade.duration = 0.1
+    fade.duration = Motion.duration(0.1)  // today's DewToolTipCenter: at the app's length
     // `NSAnimationContext`'s default timing.
     fade.timingFunction = CAMediaTimingFunction(name: .default)
     view.alphaValue = 0
     layer.add(fade, forKey: "twin.toolTip.fadeOut")
     Task { @MainActor in
-      try? await Task.sleep(for: .milliseconds(120))
+      try? await Task.sleep(for: .seconds(Motion.duration(0.1) + 0.02))
       guard fading.contains(where: { $0 === window }) else { return }
       window.orderOut(nil)
       fading.removeAll { $0 === window }

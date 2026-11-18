@@ -383,7 +383,7 @@ final class TwinAgentPointing: NSView {
       TwinLayerMotion.replace(l, "strokeEnd", to: CGFloat(1), animation: AnimationPolicy.app(.easeOut(duration: 0.35)))
     }
     for h in heads { h.isHidden = true }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { for h in heads { h.isHidden = false } }
+    DispatchQueue.main.asyncAfter(deadline: .now() + Motion.duration(0.35)) { for h in heads { h.isHidden = false } }
   }
 
   // MARK: The edge sign

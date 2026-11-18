@@ -237,15 +237,15 @@ final class MissionControlOverlayView: NSView {
   func fadeIn() {
     fadingOut = false
     setBlur(true)
-    fade(to: 1, duration: 0.15)
+    fade(to: 1, duration: Motion.duration(0.15))  // today's: at the app's length
   }
 
   func fadeOutAndRemove(animated: Bool) {
     fadingOut = true
     setBlur(false)
     guard animated, Self.animates else { removeFromSuperview(); return }
-    fade(to: 0, duration: 0.12)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+    fade(to: 0, duration: Motion.duration(0.12))
+    DispatchQueue.main.asyncAfter(deadline: .now() + Motion.duration(0.12)) { [weak self] in
       MainActor.assumeIsolated {
         guard let self, self.fadingOut else { return }
         self.removeFromSuperview()
@@ -338,7 +338,7 @@ final class TwinMissionControlBlur: NSView {
     } else if let view = glass, let layer = view.layer {
       TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
       let generation = self.generation
-      DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.15)) { [weak self] in
+      DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0)) { [weak self] in
         MainActor.assumeIsolated { self?.dropGlass(after: generation) }
       }
     }
