@@ -11,10 +11,18 @@ final class LinkClickModifiers {
 
   private var last: (flags: NSEvent.ModifierFlags, time: TimeInterval)?
   /// Where the last mouse-down landed (Tidy Downloads: a download the person started from a page).
-  private var lastDown: (window: NSWindow?, location: NSPoint, time: TimeInterval)?
+  private var lastDown: Down?
   /// The last mouse-down of the person's (or the tests' posted one): not one `dew ui` sends (`WindowInput.isSending` /
   /// `isOwn`). Address and card suggestions open only after it.
-  private var personDown: (window: NSWindow?, location: NSPoint, time: TimeInterval)?
+  private var personDown: Down?
+
+  /// A mouse-down: its window held weakly. A click that closes its window (a mini-window's pip.exit or Done) is the last
+  /// mouse-down until the next one, and held strongly the closed window lived on until a click landed elsewhere.
+  private struct Down {
+    weak var window: NSWindow?
+    let location: NSPoint
+    let time: TimeInterval
+  }
   private var monitor: Any?
 
   private init() {
@@ -23,8 +31,10 @@ final class LinkClickModifiers {
       nonisolated(unsafe) let e = event
       MainActor.assumeIsolated {
         self?.last = (e.modifierFlags, e.timestamp)
-        if e.type == .leftMouseDown { self?.lastDown = (e.window, e.locationInWindow, e.timestamp) }
-        if e.type == .leftMouseDown, !WindowInput.isSending, !WindowInput.isOwn(e) { self?.personDown = (e.window, e.locationInWindow, e.timestamp) }
+        guard e.type == .leftMouseDown else { return }
+        let down = Down(window: e.window, location: e.locationInWindow, time: e.timestamp)
+        self?.lastDown = down
+        if !WindowInput.isSending, !WindowInput.isOwn(e) { self?.personDown = down }
       }
       return event
     }
@@ -44,7 +54,7 @@ final class LinkClickModifiers {
     return down.time
   }
 
-  private static func landed(_ down: (window: NSWindow?, location: NSPoint, time: TimeInterval), on view: NSView) -> Bool {
+  private static func landed(_ down: Down, on view: NSView) -> Bool {
     guard let window = down.window, window === view.window, !view.isHiddenOrHasHiddenAncestor,
           view.bounds.contains(view.convert(down.location, from: nil)), let content = window.contentView else { return false }
     let point = content.superview.map { $0.convert(down.location, from: nil) } ?? down.location

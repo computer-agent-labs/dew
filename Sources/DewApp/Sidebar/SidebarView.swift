@@ -66,6 +66,10 @@ struct SidebarContainer: View {
     // Hidden: past the window's left edge, its shadow too, where no click or hover reaches it (while it slides out it
     // still takes the clicks on it, as a removed one did during its transition).
     .offset(x: shown ? frame.minX : -(frame.maxX + FloatingSidebarShadow.reach))
+    #if DEW_MAX_GLASS
+    // The max glass twin: the hidden panel's live glass off while it waits past the window's edge (MaxGlassView.parked).
+    .environment(\.maxGlassParked, parked && !shown)
+    #endif
     .environment(\.sidebarShown, shown)
     .dewToolTipsHidden(!shown)
     // The page list's rows are in hosting views of their own, which the environment doesn't reach. Only with the
@@ -221,7 +225,8 @@ struct TabColumnView: View {
     let toRow = titleToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     let hasMain = !workspace.primaryTabs.isEmpty || !workspace.folders.isEmpty
     let hasSide = !workspace.secondaryTabs.isEmpty
-    if !hasMain && !hasSide { return toRow }
+    // An empty workspace's unused New Page is in its button's place, as far from the title (`loneFreshNewPage`).
+    if !hasMain && !hasSide || SidebarRowsBuilder.showsLoneFreshNewPage(workspace) { return toRow }
     if hasMain && hasSide { return titleToActions }
     return LockedSection.isShown(in: workspace) ? toRow : titleToActions
   }
@@ -363,7 +368,7 @@ struct SidebarBottomWorkspaceButton: View {
 
   var body: some View {
     Button {
-      app.actions.goToWorkspace(workspace)
+      app.pickWorkspace(workspace)
     } label: {
       // The row's own tile, at the row's size (it matches the workspaces' icons), centred in the
       // corner buttons' cell so the bar keeps one line.
@@ -453,7 +458,7 @@ struct WorkspaceTileButton: View {
     let drag = app.sidebar.workspaceDrag
     let isDropTarget = workspace.liveState.isTabDropTarget
     Button {
-      app.actions.goToWorkspace(workspace)
+      app.pickWorkspace(workspace)
     } label: {
       WorkspaceTileView(workspace: workspace,
                         isSelected: workspace === app.currentWorkspace,
@@ -471,6 +476,9 @@ struct WorkspaceTileButton: View {
     .buttonStyle(BouncyButtonStyle.workspace)
     // Only an icon on the tile: VoiceOver reads the workspace's name.
     .accessibilityLabel(workspace.displayTitle)
+    // On the button, the element a client outside the app finds and clicks: inside its label (the tile's drawing, also
+    // the ⌘ switcher's and the drag preview's) a Button's one element took it, if at all, and the switcher's copy too.
+    .accessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
     // The pointing hand on every tile: a click on the current one still acts (closes the right panel without a side
     // page, clears the badge).
     .dewPointerStyle(.link)

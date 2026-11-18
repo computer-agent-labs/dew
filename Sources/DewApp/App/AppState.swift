@@ -113,6 +113,8 @@ final class AppState {
   @ObservationIgnored private(set) var workspaceRow: WorkspaceRowController!
   /// The player card at the bottom of the sidebar: the page playing that this window isn't showing.
   @ObservationIgnored private(set) var nowPlaying: NowPlayingController!
+  /// A site's suggestion as a toast, when that's the style (c1, for the pick).
+  @ObservationIgnored private(set) var siteSuggestionToaster: SiteSuggestionToaster!
   @ObservationIgnored private var lastActiveTabID: UUID?
   /// Web area focus requested by `setKeyboardFocus` that the engine hasn't delivered yet (see `focusedArea`).
   @ObservationIgnored var pendingKeyboardFocus: (area: FocusArea, until: Date)?
@@ -155,8 +157,9 @@ final class AppState {
   private(set) var displayedPrimaryTab: BrowserTab?
   private(set) var displayedSecondaryTab: BrowserTab?
   @ObservationIgnored private var displayDebounce: Task<Void, Never>?
-  /// `displayDebounce` is a next-turn refresh (`refreshDisplayedTabs(nextTurn:)`).
-  @ObservationIgnored private var nextTurnRefreshPending = false
+  /// `displayDebounce` is a next-turn refresh (`refreshDisplayedTabs(nextTurn:)`). The sidebar's list runs it sooner
+  /// when the shown page closed (`TabListController.showNextIfShownClosed`).
+  @ObservationIgnored private(set) var nextTurnRefreshPending = false
   /// When a next-turn refresh was last asked for: switches closer together than the debounce are a burst (a held j).
   @ObservationIgnored private var lastNextTurnRequest: TimeInterval = 0
   @ObservationIgnored private var focusTask: Task<Void, Never>?
@@ -191,6 +194,7 @@ final class AppState {
     commandHold = CommandHoldMonitor(app: self)
     workspaceRow = WorkspaceRowController(app: self)
     nowPlaying = NowPlayingController(app: self)
+    siteSuggestionToaster = SiteSuggestionToaster(app: self)
     // Observe the app, not a Magic-tinted window: its appearance must not feed back into the system input.
     appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
       Task { @MainActor [weak self] in
@@ -241,6 +245,7 @@ final class AppState {
     // dropped against the closed window's targets). First, while the window still counts as open.
     if sidebar.isDragging { dragController.finish() }
     isClosed = true
+    siteSuggestionToaster?.stop()
     isActiveWindow = false
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
@@ -533,25 +538,92 @@ final class AppState {
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
 
+  /// `DEW_SWITCH_SYNC_SAME_TURN=1` (read once): a workspace switch hides the pages left behind in its own turn, as
+  /// before (perf comparison). Also on with `DEW_SIDE_PAGE_DEBOUNCE=1`: a switch turned off turns off the later ones of
+  /// its lane.
+  static let switchSyncSameTurn = ProcessInfo.processInfo.environment["DEW_SWITCH_SYNC_SAME_TURN"] == "1" || sidePaneDebounces
+
+  /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
+  /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
+  @ObservationIgnored private var switchFinishPending = false
+
   func syncEngineVisibility() {
     // Held by a swipe chain: an engine sync already on its way (after a commit, a fullscreen change) waits for the
     // release, which syncs again (no page activated, notified or focused meanwhile).
     guard presentationHold == nil else { return }
+    // A workspace switch keeps what's drawn in its turn: the new pages are shown, activated and
+    // coloured, the extensions told, and the focus pass starts, as before; hiding the pages left behind
+    // (`setVisible(false)` on every hidden page) waits for the window's commit. The root's own refresh of the same switch
+    // (`DisplayedTabsTriggers`) comes before that commit: it only shows too.
+    let showOnly = !Self.switchSyncSameTurn && !requiresSignIn && onboarding == nil && !isClosed
+      && (switchFinishPending || (isActiveWindow && lastWorkspaceID != nil && currentWorkspace?.id != lastWorkspaceID))
     // Every window's pages and the mini-windows' are on screen (`BrowserWindows.syncVisibility`).
-    SwitchCost.measure("engine.syncVisibility") { services.windows.syncVisibility() }
+    SwitchCost.measure("engine.syncVisibility") { services.windows.syncVisibility(hidingOthers: !showOnly) }
     guard !requiresSignIn, onboarding == nil, !isClosed else {
       focusTask?.cancel()
       return
     }
-    SwitchCost.measure("engine.activate") { activateFocusedPage() }
-    if isActiveWindow, currentWorkspace?.id != lastWorkspaceID {
-      let first = lastWorkspaceID == nil
-      lastWorkspaceID = currentWorkspace?.id
-      if !first { SwitchCost.measure("extensions.workspaceDidChange") { extensions?.workspaceDidChange() } }
+    if showOnly {
+      releaseKeysFromPagesLeftBehind()
+      finishSwitchAfterCommit()
     }
+    SwitchCost.measure("engine.activate") { activateFocusedPage() }
+    // In the turn: a key queued behind the switch (one opening an extension's popup) isn't undone by a late notice.
+    noteWorkspaceChange()
     SwitchCost.measure("palette.update") { updatePalette() }
     updateMouseShield()
     focusDisplayedPage()
+  }
+
+  /// The active window shows another workspace: the extensions are told (not for the first one it shows).
+  private func noteWorkspaceChange() {
+    guard isActiveWindow, currentWorkspace?.id != lastWorkspaceID else { return }
+    let first = lastWorkspaceID == nil
+    lastWorkspaceID = currentWorkspace?.id
+    if !first { SwitchCost.measure("extensions.workspaceDidChange") { extensions?.workspaceDidChange() } }
+  }
+
+  /// A switch's show-only turn leaves the page left behind on screen until the commit, and with it the keyboard: a key
+  /// already queued behind the switch would reach it. The window takes the keyboard now, as that page's hide does
+  /// (`DewBrowser -setVisible:`); the new page gets it in the focus pass, 50 ms later, as always.
+  private func releaseKeysFromPagesLeftBehind() {
+    guard let window, let responder = window.firstResponder as? NSView else { return }
+    let shown = Set(windowVisibleTabs.map(\.id))
+    for id in runtime.visibleTabIDs where !shown.contains(id) {
+      guard let page = runtime.browser(forTabID: id)?.view, responder.isDescendant(of: page) else { continue }
+      window.makeFirstResponder(nil)
+      return
+    }
+  }
+
+  /// A switch's turn showed its pages: after the window's commit, with the observer ⌘T's engine sync uses
+  /// (`syncEngineVisibilityAfterCommit`, order 2,000,001 at `beforeWaiting`/`exit`, in the same run-loop pass, before
+  /// the main thread waits for the next event), the pages left behind are hidden. The activation, the extensions'
+  /// notice and the focus pass stay the turn's, and the page left behind lost the keyboard in it
+  /// (`releaseKeysFromPagesLeftBehind`). The sidebar's hover reconcile of the switch (`TabListController`'s rebuild,
+  /// queued with `DispatchQueue.main.async`) runs in a later pass, still after it.
+  private func finishSwitchAfterCommit() {
+    guard !switchFinishPending else { return }
+    switchFinishPending = true
+    SwitchCost.count("switch.hideAfterCommit")
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_001) { [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self, self.switchFinishPending else { return }
+        self.switchFinishPending = false
+        // Closed meanwhile: its pages are no one's (`windowVisibleTabs` is empty), hidden by the full sync.
+        guard !self.isClosed else {
+          self.services.windows.syncVisibility()
+          return
+        }
+        // Held by a swipe chain since: the release syncs in full, as it does today.
+        guard self.presentationHold == nil else { return }
+        SwitchCost.measure("engine.syncVisibility.afterCommit") { self.services.windows.syncVisibility() }
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    // Added inside a `beforeWaiting` callout, it would miss this pass and wait for the next event: wake the loop.
+    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 
   /// The pages this window has on screen: its panes' (not those popped out or in their fullscreen window), and those
@@ -697,7 +769,7 @@ final class AppState {
       if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints, .pagePreviews,
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
-         .peekLockedPageLinks:
+         .peekLockedPageLinks, .suggestions:
       break
     case .allowCommandLineControl:
       services.commandLine?.update()

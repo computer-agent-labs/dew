@@ -62,6 +62,30 @@ final class RealWorldSuites: E2ESuiteProvider {
     realProfileMode ? d.e2eWorkspaces().filter { !$0.isSpecial } : d.e2eWorkspaces().filter { $0.title.hasPrefix("RW ") }
   }
 
+  struct SeedCounts { var tabs = 0, sub = 0, locked = 0, side = 0 }
+
+  /// The scale profile's pages in `ws` (`perf-rw-seed`; the Workspaces sheet's speed test seeds its own sizes with it):
+  /// `size` pages made by `page(i)`, every fourth a subpage of the page before it, of the others every 17th from the 5th
+  /// locked, every 23rd from the 7th in Side. Returns its first unlocked Main page.
+  @MainActor static func seedPages(_ app: AppState, in ws: Workspace, size: Int, counts: inout SeedCounts,
+                                   page: (Int) -> (url: URL, title: String)) -> BrowserTab? {
+    var lastTop: BrowserTab?
+    var firstNormal: BrowserTab?
+    for i in 0..<size {
+      let (url, title) = page(i)
+      let parent = (i % 4 == 3) ? lastTop : nil
+      guard let t = app.actions.createTab(in: ws, url: url, switchToTab: false, parent: parent, placement: parent == nil ? .end : .nextToOpener,
+                                          title: title) else { continue }
+      counts.tabs += 1
+      if parent != nil { counts.sub += 1; continue }
+      if i % 17 == 5 { app.actions.toggleLock(t, notify: false); counts.locked += 1 }
+      else if i % 23 == 7 { app.actions.toggleTabInSideView(t, userInitiated: false); counts.side += 1; continue }
+      lastTop = t
+      if firstNormal == nil, !t.locked { firstNormal = t }
+    }
+    return firstNormal
+  }
+
   /// Real-profile mode: the profile's shape (counts only) → rw.* metrics, logged as one line of numbers.
   @MainActor static func recordRealProfileShape(_ ctx: E2EContext, _ app: AppState) async {
     let library = app.library
@@ -186,28 +210,18 @@ final class RealWorldSuites: E2ESuiteProvider {
       s.test("seed 25 workspaces / 1,131 pages", timeout: 600, requires: [.shellDriver]) { ctx in
         guard let d = E2EDrivers.shell, let app = (d as? E2EShellAdapter)?.app else { try ctx.skip("needs the AppState shell adapter") }
         await d.e2eWaitUntilReady()
-        var counts = (tabs: 0, sub: 0, locked: 0, side: 0)
+        var counts = RealWorldSuites.SeedCounts()
         var siteIndex = 0
         var restore: (Workspace, BrowserTab)?
         let (_, ms) = await ctx.measure("rw.seed_build_ms", record: false) {
           for (w, size) in RealWorldSuites.workspaceSizes.enumerated() {
             let title = w == 0 ? RealWorldSuites.largest : (w == 1 ? RealWorldSuites.ws150 : String(format: "RW %02d", w + 1))
             let ws = app.actions.createWorkspace(title: title, icon: ["star", "folder", "briefcase", "book", "globe"][w % 5], goTo: false)
-            var lastTop: BrowserTab?
-            var firstNormal: BrowserTab?
-            for i in 0..<size {
+            let firstNormal = RealWorldSuites.seedPages(app, in: ws, size: size, counts: &counts) { _ in
               let base = RealWorldSuites.scaleSites[siteIndex % RealWorldSuites.scaleSites.count]
               siteIndex += 1
               let url = URL(string: base.contains("#") || base.contains("?") ? base : "\(base)?ref=rw\(siteIndex)")!
-              let parent = (i % 4 == 3) ? lastTop : nil
-              guard let t = app.actions.createTab(in: ws, url: url, switchToTab: false, parent: parent, placement: parent == nil ? .end : .nextToOpener,
-                                                  title: url.host ?? "") else { continue }
-              counts.tabs += 1
-              if parent != nil { counts.sub += 1; continue }
-              if i % 17 == 5 { app.actions.toggleLock(t, notify: false); counts.locked += 1 }
-              else if i % 23 == 7 { app.actions.toggleTabInSideView(t, userInitiated: false); counts.side += 1; continue }
-              lastTop = t
-              if firstNormal == nil, !t.locked { firstNormal = t }
+              return (url, url.host ?? "")
             }
             if w == 0, let t = app.actions.createTab(in: ws, url: URL(string: RealWorldSuites.restoreURL)!, switchToTab: false, placement: .end) {
               counts.tabs += 1
