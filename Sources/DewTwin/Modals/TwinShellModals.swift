@@ -142,7 +142,9 @@ class TwinShellModalLayer: NSView {
     let modalID = TwinPrompts.viewKey(for: modal)
     if case .popup(let handle, let sourceID) = modal, shown.isPeek {
       stub?.removeFromSuperview(); stub = nil
-      if peek?.handle.id != handle.id {
+      // The handle, not its id (1e4ee8bb5): a Peek made after its card shows changes id once Chromium makes its browser,
+      // which made the card again and slid its buttons in a second time.
+      if peek?.handle !== handle {
         peek?.removeFromSuperview()
         let view = TwinPeek(app: app, handle: handle, sourceTabID: sourceID, presenter: app.modals)
         addSubview(view)

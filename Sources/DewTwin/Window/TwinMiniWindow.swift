@@ -335,7 +335,8 @@ final class TwinMiniWindowRoot: NSView {
       host.cutBack = 0
       return
     }
-    if peekView?.handle.id != peek.handle.id {
+    // The handle, not its id (1e4ee8bb5): a Peek made after its card shows changes id once Chromium makes its browser.
+    if peekView?.handle !== peek.handle {
       peekView?.removeFromSuperview()
       let view = TwinPeek(app: app, handle: peek.handle, sourceTabID: peek.sourceID, presenter: modals)
       view.inMiniWindow = true
