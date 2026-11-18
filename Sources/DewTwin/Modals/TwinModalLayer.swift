@@ -37,6 +37,9 @@ final class TwinModalLayer: NSView {
   private var shownModal: Modal?
   private var shown = false
   private var fade = 0
+  /// E2E (`motion-length`): the backdrop's opacity on screen now (the render server's, mid-fade), as today's
+  /// `ModalBackdropNSView.e2eHostOpacity`.
+  var e2eBackdropOpacity: Float { backdrop.isHidden ? 0 : backdrop.layer.map { $0.presentation()?.opacity ?? $0.opacity } ?? 0 }
   private(set) var topBarHeight: CGFloat = 0
   private var observation: TwinObservation?
   /// Ctrl-Tab's recent pages (`RecentPagesSwitcherView`), in the main window's layer.

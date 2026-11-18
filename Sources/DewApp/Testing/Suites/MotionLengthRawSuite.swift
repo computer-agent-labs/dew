@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Every animation 25 % shorter (`Motion`): the animations that skip `AnimationPolicy` on purpose (they animate with
 /// "Allow Animations" off too: the agent's pointer, Lazy Search's presses, the permission guide, setup's pages, …) take
@@ -19,38 +18,6 @@ final class MotionLengthRawSuites: E2ESuiteProvider {
   }
 }
 
-/// Reports the value SwiftUI hands it on each frame of an animation (0 → 1) while armed; draws nothing visible. Off the
-/// main thread too: its log is locked (`ToastSlideProbe.ProbeLog`).
-nonisolated struct MotionRawProbe: ViewModifier, Animatable {
-  var progress: Double
-  static let log = ToastSlideProbe.ProbeLog()
-
-  var animatableData: Double {
-    get { progress }
-    set {
-      progress = newValue
-      Self.log.note(newValue)
-    }
-  }
-
-  func body(content: Content) -> some View {
-    Self.log.note(progress)
-    return content.opacity(progress > 10 ? 0.99 : 1)
-  }
-}
-
-@MainActor @Observable
-private final class RawProbeModel {
-  var on = false
-}
-
-private struct RawProbeView: View {
-  let model: RawProbeModel
-  var body: some View {
-    Color.clear.frame(width: 8, height: 8).modifier(MotionRawProbe(progress: model.on ? 1 : 0))
-  }
-}
-
 @MainActor
 enum MotionLengthRawChecks {
   static func raw(_ ctx: E2EContext) async throws {
@@ -59,31 +26,21 @@ enum MotionLengthRawChecks {
     MotionMeasure.takeMotion(ctx)
     let animations = app.preferences.enableAnimations
     let content = try ctx.unwrap(w.contentView, "content view")
-    let model = RawProbeModel()
-    let host = NSHostingView(rootView: RawProbeView(model: model))
-    host.frame = NSRect(x: 2, y: 2, width: 8, height: 8)
-    content.addSubview(host)
+    // The probe (MotionLengthRawSuite+SwiftUI.swift today, MotionLengthSuite+Twin.swift in the AppKit twin).
+    let probe = MotionRawProbeRig(in: content)
     ctx.onCleanup {
-      host.removeFromSuperview()
+      probe.remove()
       app.setBoolPreference(.enableAnimations, animations)
-      MotionRawProbe.log.armed = false
     }
     await ctx.sleep(0.3)
 
-    /// One run of `animation` (as the raw places write it, through `Motion.scaled`): the samples from 0 to 1.
-    func run(_ animation: Animation) async -> [(t: CFTimeInterval, v: Double)] {
-      model.on = false
-      await ctx.sleep(0.3)
-      MotionRawProbe.log.samples = []
-      MotionRawProbe.log.armed = true
-      withAnimation(Motion.scaled(animation)) { model.on = true }
-      await ctx.sleep(1.4)
-      MotionRawProbe.log.armed = false
-      return MotionRawProbe.log.samples.map { (t: $0.t, v: $0.value) }
+    /// One run of `curve` (as the raw places write it, through `Motion.scaled`): the samples from 0 to 1.
+    func run(_ curve: MotionRawCurve) async -> [(t: CFTimeInterval, v: Double)] {
+      await probe.run(curve, ctx)
     }
 
-    let ease = Animation.easeOut(duration: 0.35)                   // the agent pointer's box leaving
-    let bouncy = Animation.spring(response: 0.3, dampingFraction: 0.5)  // its press coming back
+    let ease = MotionRawCurve.ease      // the agent pointer's box leaving: easeOut 0.35 s
+    let bouncy = MotionRawCurve.bouncy  // its press coming back: spring 0.3, damping 0.5
     struct Way { var name: String; var factor: Double; var reduce: Bool; var animationsOn: Bool }
     let ways = [Way(name: "today", factor: 1, reduce: false, animationsOn: true),
                 Way(name: "x075", factor: 0.75, reduce: false, animationsOn: true),
@@ -139,4 +96,12 @@ enum MotionLengthRawChecks {
     }
     ctx.expect(ends.allSatisfy { abs($0 - 1) < 0.001 }, "every run ends in the same place")
   }
+}
+
+/// The two raw curves the spec plays (the app builds its `Animation` from them).
+enum MotionRawCurve {
+  /// `.easeOut(duration: 0.35)`: the agent pointer's box leaving.
+  case ease
+  /// `.spring(response: 0.3, dampingFraction: 0.5)`: its press coming back.
+  case bouncy
 }
