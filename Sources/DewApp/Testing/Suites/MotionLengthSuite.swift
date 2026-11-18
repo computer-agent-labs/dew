@@ -187,6 +187,15 @@ enum MotionLengthChecks {
     timer.onTick = { track.tick($0) }
     timer.start(on: rig.content, capacity: 60 * 60 * 10)
     ctx.onCleanup { timer.stop() }
+    // One ⌘T before measuring: the backdrop's view is made at the first showing, after the first fade's frames would
+    // have been sampled (a first ⌘T measured 1 frame and "ended" at 0).
+    rig.w.makeFirstResponder(nil)
+    rig.pressKey(.character("t")!, .command)
+    _ = await ctx.poll(timeout: 3) { rig.env.modals.modal?.isLazySearch == true }
+    await ctx.sleep(0.6)
+    rig.pressKey(.escape)
+    _ = await ctx.poll(timeout: 3) { rig.env.modals.modal == nil }
+    await rig.home()
     return (rig, track, timer)
   }
 
@@ -211,10 +220,10 @@ enum MotionLengthChecks {
                  String(format: "%.0f ms", t * 1000))
       ctx.expect(abs(s / t - 0.75) < 0.1, "\(move.name) plays at × 0.75 of today's",
                  String(format: "measured × %.2f (%.0f vs %.0f ms)", s / t, s * 1000, t * 1000))
-      // Same end: the last value of every run at both lengths.
+      // Same end: the last value of every run at both lengths, within a point (a 1x screen rounds a settled edge).
       let ends = (today[move.name]?.ends ?? []) + (shorter[move.name]?.ends ?? [])
       if let lo = ends.min(), let hi = ends.max() {
-        ctx.expect(hi - lo < 0.5, "\(move.name) ends in the same place at both lengths", String(format: "ends %.2f…%.2f", lo, hi))
+        ctx.expect(hi - lo < 1, "\(move.name) ends in the same place at both lengths", String(format: "ends %.2f…%.2f", lo, hi))
       }
     }
   }
@@ -317,7 +326,7 @@ enum MotionLengthChecks {
       }
       let ends = [today, reduced, off, offToday].flatMap { $0[move.name]?.ends ?? [] }
       if let lo = ends.min(), let hi = ends.max() {
-        ctx.expect(hi - lo < 0.5, "\(move.name) ends in the same place every way", String(format: "ends %.2f…%.2f", lo, hi))
+        ctx.expect(hi - lo < 1, "\(move.name) ends in the same place every way", String(format: "ends %.2f…%.2f", lo, hi))
       }
     }
   }
