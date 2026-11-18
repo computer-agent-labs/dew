@@ -37,6 +37,19 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
     self.cookieKeyPinned = cookieKeyPinned
   }
 
+  private enum CodingKeys: String, CodingKey { case chromiumMajor, chromiumVersion, appBuild, cookieKey, cookieKeyPinned }
+
+  /// The cookie key and its pin can be edited by hand: a value of the wrong type (`"cookieKeyPinned": "true"`) reads
+  /// as no value rather than making the whole file unreadable, which would also pass the newer-engine guard.
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    chromiumMajor = try container.decode(Int.self, forKey: .chromiumMajor)
+    chromiumVersion = try container.decodeIfPresent(String.self, forKey: .chromiumVersion)
+    appBuild = try container.decodeIfPresent(Int.self, forKey: .appBuild)
+    cookieKey = try? container.decodeIfPresent(String.self, forKey: .cookieKey)
+    cookieKeyPinned = try? container.decodeIfPresent(Bool.self, forKey: .cookieKeyPinned)
+  }
+
   public enum Decision: Equatable, Sendable {
     case start
     /// The data was last opened by Chromium `dataMajor`, newer than this build's `engineMajor`.
@@ -125,8 +138,12 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
         if existing.chromiumMajor > chromiumMajor { return .unchanged }
         if next.cookieKey == nil { next.cookieKey = existing.cookieKey }
         if next.cookieKeyPinned == nil { next.cookieKeyPinned = existing.cookieKeyPinned }
-        if existing.chromiumMajor == chromiumMajor, existing.cookieKey == next.cookieKey,
-           existing.cookieKeyPinned == next.cookieKeyPinned { return .unchanged }
+        if existing.chromiumMajor == chromiumMajor {
+          if existing.cookieKey == next.cookieKey, existing.cookieKeyPinned == next.cookieKeyPinned { return .unchanged }
+          // Only the key changes: the file keeps saying which build of this major last raised it.
+          next.chromiumVersion = existing.chromiumVersion
+          next.appBuild = existing.appBuild
+        }
       }
     }
     do {

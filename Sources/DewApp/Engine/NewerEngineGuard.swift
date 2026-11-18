@@ -43,12 +43,16 @@ enum NewerEngineGuard {
   }
 
   /// Which key this launch's cookies use (`CookieKeyChoice`), from the marker as the last Dew left it and the cookie
-  /// databases in `engineRoot`: before `markBeforeStart` raises the marker, and before Chromium opens any of them. Nil
-  /// where the guard doesn't apply (dev copies, test and automated runs): they keep Chromium's default and record nothing.
-  /// The framework is already loaded here (`checkBeforeStart` read its version), so the scan's SQLite work never runs
+  /// databases in `engineRoot`: before `markBeforeStart` raises the marker, and before Chromium opens any of them.
+  /// Every launch of the real app's identity chooses, unattended ones too (an agent's `--skip-onboarding` launch on the
+  /// person's data would otherwise delete v10 cookies and write v11 with no marker); only launches the guard covers
+  /// record the choice (`markBeforeStart`). Dev copies (another bundle id, their own data and the mock keychain) keep
+  /// Chromium's default: nil. An engine before 158 has no such feature: nil.
+  /// The framework is loaded first (its version), as `checkBeforeStart` does, so the scan's SQLite work never runs
   /// across its load (`LaunchPrefetch`).
   static func cookieKey(_ options: LaunchOptions, engineRoot: URL) -> CookieKeyChoice.Decision? {
-    guard applies(options) else { return nil }
+    guard applies(options) || LaunchOptions.isProductionIdentity else { return nil }
+    guard DewEngineBootstrap.chromiumMajorVersion >= CookieKeyChoice.firstProtectedMajor else { return nil }
     return CookieKeyChoice.decide(markerData: EngineDataMarker.read(in: options.resolvedUserDataDirectory)) {
       CookieKeyChoice.scan(engineRoot: engineRoot)
     }

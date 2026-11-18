@@ -96,7 +96,9 @@ enum EngineWiring {
     // Chromium 158's cookie key protection, per data root (`CookieKeyChoice`): off where it would delete v10 cookies a
     // Dew before 158 wrote, and only where no profile holds a v11 one. Read before the marker is raised (below).
     let chromiumRoot = engineRoot(options)
+    LaunchMarks.mark("engine.cookieKeyStart")
     let cookieKey = NewerEngineGuard.cookieKey(options, engineRoot: chromiumRoot)
+    LaunchMarks.mark("engine.cookieKeyChosen")
     if let cookieKey {
       switches = CookieKeyChoice.applying(cookieKey, to: switches)
       NSLog("Dew: cookie key %@ (%@)", cookieKey.key, cookieKey.reason)

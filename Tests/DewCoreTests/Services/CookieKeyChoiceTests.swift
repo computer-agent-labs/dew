@@ -107,13 +107,9 @@ final class CookieKeyChoiceTests: XCTestCase {
   /// What the marker settles without a scan, and what it leaves to one.
   func testWhatTheMarkerSettles() throws {
     try cookies("Default/Network/Cookies", ["v10"])
-    // A 158 Dew without this choice ran it: its cookies are v11 (or gone), so on, and that's recorded.
-    var decision = choice(marker: #"{"chromiumMajor": 158}"#)
-    XCTAssertEqual(decision.key, "v11")
-    XCTAssertEqual(decision.record, "v11")
     // Recorded on: on, nothing new to record, the v10 database isn't read.
     var scanned = false
-    decision = CookieKeyChoice.decide(markerData: Data(#"{"chromiumMajor": 158, "cookieKey": "v11"}"#.utf8)) {
+    var decision = CookieKeyChoice.decide(markerData: Data(#"{"chromiumMajor": 158, "cookieKey": "v11"}"#.utf8)) {
       scanned = true
       return .noV11(unreadable: [])
     }
@@ -132,6 +128,55 @@ final class CookieKeyChoiceTests: XCTestCase {
     XCTAssertEqual(decision.record, "v11")
     // A marker that isn't one is no marker: the scan decides.
     XCTAssertEqual(choice(marker: "garbage").key, "v11")
+  }
+
+  /// Data a 158 Dew without this choice ran (0.0.102 to 0.0.105, the protection on) is read too: a v11 row anywhere
+  /// keeps it on (a real layout: the main profile v11, workspaces not opened since still v10); none at all, every
+  /// database read, turns it off and keeps the v10 ones; a database that can't be read might hold v11 there: on, and
+  /// nothing recorded, so the next launch reads it again.
+  func testDataA158DewRanIsReadToo() throws {
+    let ran158 = #"{"chromiumMajor": 158, "chromiumVersion": "158.0.8127.18"}"#
+    try cookies("A.Isolated-1/Cookies", ["v10", "v10"])
+    var decision = choice(marker: ran158)
+    XCTAssertEqual(decision.key, "v10", "158 ran, but no v11 cookie anywhere")
+    XCTAssertEqual(decision.record, "v10")
+    let bad = root.appendingPathComponent("A.Isolated-2/Cookies")
+    try FileManager.default.createDirectory(at: bad.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("not a database, just some bytes that are long enough".utf8).write(to: bad)
+    decision = choice(marker: ran158)
+    XCTAssertEqual(decision.key, "v11", "an unreadable database might hold v11 where 158 ran")
+    XCTAssertNil(decision.record)
+    XCTAssertEqual(choice(marker: #"{"chromiumMajor": 156}"#).key, "v10", "where it never ran, it adds nothing")
+    try FileManager.default.removeItem(at: bad)
+    try cookies("A/Cookies", ["v11", "v11"])  // a real layout: the main profile v11, no Network/ folder
+    decision = choice(marker: ran158)
+    XCTAssertEqual(decision.key, "v11", "mixed: on")
+    XCTAssertEqual(decision.record, "v11")
+  }
+
+  /// An engine root that is there but can't be listed is unreadable, not empty.
+  func testARootThatCantBeListedIsNotEmpty() throws {
+    try cookies("A/Cookies", ["v11"])
+    try FileManager.default.setAttributes([.posixPermissions: 0o300], ofItemAtPath: root.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path) }
+    XCTAssertNil(CookieKeyChoice.cookieDatabases(in: root))
+    XCTAssertEqual(choice(marker: #"{"chromiumMajor": 158}"#).key, "v11")
+    XCTAssertEqual(CookieKeyChoice.cookieDatabases(in: root.appendingPathComponent("missing")), [])
+  }
+
+  /// Two launches of this build: what the first records (`markBeforeStart`) gives the second the same choice, so its
+  /// own write never reads as "a 158 Dew without this choice ran it".
+  func testTheNextLaunchKeepsTheChoice() throws {
+    let dataRoot = root.appendingPathComponent("data")
+    try FileManager.default.createDirectory(at: dataRoot, withIntermediateDirectories: true)
+    try Data(#"{"chromiumMajor": 156}"#.utf8).write(to: EngineDataMarker.url(in: dataRoot))
+    try cookies("A/Cookies", ["v10"])
+    for launch in 1...2 {
+      let decision = choice(marker: EngineDataMarker.read(in: dataRoot).map { String(decoding: $0, as: UTF8.self) })
+      XCTAssertEqual(decision.key, "v10", "launch \(launch)")
+      _ = EngineDataMarker(chromiumMajor: 158, cookieKey: decision.record).markBeforeStart(in: dataRoot)
+      XCTAssertEqual(EngineDataMarker.read(in: dataRoot).flatMap(EngineDataMarker.parse)?.cookieKey, "v10", "launch \(launch)")
+    }
   }
 
   /// Off reaches the engine as one more disabled feature, after the ones already asked for (the engine merges the list

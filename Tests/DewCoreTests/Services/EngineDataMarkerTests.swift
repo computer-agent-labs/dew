@@ -91,6 +91,10 @@ final class EngineDataMarkerTests: XCTestCase {
                    EngineDataMarker(chromiumMajor: 159, cookieKey: "v12"))
     XCTAssertEqual(EngineDataMarker.decide(markerData: data(#"{"chromiumMajor": 159, "cookieKey": "v12"}"#), engineMajor: 158),
                    .refuse(dataMajor: 159, engineMajor: 158))
+    // A hand edit of the wrong type is no value, not an unreadable file (which would pass the guard).
+    let mistyped = data(#"{"chromiumMajor": 159, "cookieKey": 10, "cookieKeyPinned": "true"}"#)
+    XCTAssertEqual(EngineDataMarker.parse(mistyped), EngineDataMarker(chromiumMajor: 159))
+    XCTAssertEqual(EngineDataMarker.decide(markerData: mistyped, engineMajor: 158), .refuse(dataMajor: 159, engineMajor: 158))
   }
 
   /// The write before the start records this launch's cookie key next to the major: on a marker of the same major
@@ -101,8 +105,10 @@ final class EngineDataMarkerTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let marked = { EngineDataMarker.read(in: root).flatMap(EngineDataMarker.parse) }
     try data(#"{"chromiumMajor": 158, "chromiumVersion": "158.0.8127.18"}"#).write(to: EngineDataMarker.url(in: root))
-    XCTAssertEqual(EngineDataMarker(chromiumMajor: 158, cookieKey: "v11").markBeforeStart(in: root), .raised)
-    XCTAssertEqual(marked()?.cookieKey, "v11")
+    XCTAssertEqual(EngineDataMarker(chromiumMajor: 158, chromiumVersion: "158.0.8127.10", appBuild: 120, cookieKey: "v11")
+      .markBeforeStart(in: root), .raised)
+    XCTAssertEqual(marked(), EngineDataMarker(chromiumMajor: 158, chromiumVersion: "158.0.8127.18", cookieKey: "v11"),
+                   "only the key changes at the same major")
     XCTAssertEqual(EngineDataMarker(chromiumMajor: 158, cookieKey: "v11").markBeforeStart(in: root), .unchanged)
     XCTAssertEqual(EngineDataMarker(chromiumMajor: 158).markBeforeStart(in: root), .unchanged)  // none chosen: kept
     XCTAssertEqual(marked()?.cookieKey, "v11")

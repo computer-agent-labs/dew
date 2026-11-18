@@ -9,18 +9,19 @@ import GRDB
 /// of a 158 Dew on data a 156 Dew wrote signed people out of every website. The feature applies to the whole process,
 /// and one engine root can hold profiles in either state: a workspace's own profile (`<account>.Isolated-<id>`) loads
 /// only when it's opened, so its cookies can still be v10 next to v11 ones. The protection is turned off only when
-/// that can't delete anything:
-/// - The data root's `Engine.json` records "v11", or says 158 or newer with no key (a 158 Dew without this choice
-///   ran it, with the protection on): **on**, as Chromium's default, and no scan.
-/// - Otherwise (the marker is older, missing or not a marker, or it records "v10"): every profile's cookie database
-///   under the engine root is read. If any holds a v11 row: **on**. If none does: **off** ("v10"). A database that
-///   can't be read adds nothing either way: only a 158 Dew with the protection on writes v11, and by this point the
-///   marker says none ran this data (or this choice already turned it off). "On" deletes nothing the protection hasn't
-///   already deleted: it is how every 158 Dew before this one ran.
+/// that can't delete a v11 cookie:
 /// - A key pinned by hand (`EngineDataMarker.cookieKeyPinned`, for a restore of cookies from before the update) is
 ///   used as it is, with no scan.
-/// A recorded "v10" is checked again at every launch. A downgrade to a 158 Dew without this choice, or a launch on
-/// another engine root under the same data root, can leave v11 rows that "off" would delete.
+/// - `Engine.json` records "v11" (or a key this build doesn't know): **on**, as Chromium's default, and no scan.
+/// - Otherwise every profile's cookie database under the engine root is read. If any holds a v11 row: **on**. If none
+///   does: **off** ("v10"), so the v10 ones are kept.
+/// - A database (or the root itself) that can't be read: on data no 158 Dew ran with the protection on (the marker is
+///   older than 158, missing, not a marker, or records "v10"), it adds nothing either way, since only such a Dew writes
+///   v11. On data one did run (158 or newer with no key: 0.0.102 to 0.0.105), it might hold v11 rows: **on**, and
+///   nothing is recorded, so the next launch reads it again.
+/// "On" deletes nothing the protection hasn't already deleted: it is how every 158 Dew before this one ran. A recorded
+/// "v10" is checked again at every launch: a downgrade to a 158 Dew without this choice, or a launch on another
+/// engine root under the same data root, can leave v11 rows that "off" would delete.
 public enum CookieKeyChoice {
   /// Chromium 158's feature (`chrome/common/chrome_features.cc`), on by default.
   public static let protectionFeature = "KeychainKeyProviderUserDataDirProtection"
@@ -58,15 +59,12 @@ public enum CookieKeyChoice {
     if marker?.cookieKeyPinned == true, let pinned = marker?.cookieKey, pinned == legacyKey || pinned == protectedKey {
       return Decision(key: pinned, record: nil, reason: "pinned")
     }
-    if let recorded = marker?.cookieKey {
+    if let recorded = marker?.cookieKey, recorded != legacyKey {
       if recorded == protectedKey { return Decision(key: protectedKey, record: nil, reason: "recorded v11") }
-      if recorded != legacyKey {
-        return Decision(key: protectedKey, record: nil, reason: "recorded \(recorded), unknown to this build: protection on")
-      }
-    } else if let marker, marker.chromiumMajor >= firstProtectedMajor {
-      return Decision(key: protectedKey, record: protectedKey,
-                      reason: "data opened by Chromium \(marker.chromiumMajor) with the protection on")
+      return Decision(key: protectedKey, record: nil, reason: "recorded \(recorded), unknown to this build: protection on")
     }
+    // A 158 Dew without this choice ran this data with the protection on (0.0.102 to 0.0.105).
+    let ranProtected = marker.map { $0.cookieKey == nil && $0.chromiumMajor >= firstProtectedMajor } ?? false
     let before: String
     if marker?.cookieKey == legacyKey {
       before = "recorded v10"
@@ -76,19 +74,28 @@ public enum CookieKeyChoice {
       before = markerData == nil ? "no marker" : "marker unreadable"
     }
     switch scan() {
+    case .v11(let file):
+      return Decision(key: protectedKey, record: protectedKey, reason: "\(before), v11 cookies in \(file)")
+    case .noV11(let unreadable) where ranProtected && !unreadable.isEmpty:
+      return Decision(key: protectedKey, record: nil,
+                      reason: "\(before), couldn't read \(unreadable.joined(separator: ", ")): protection on")
     case .noV11(let unreadable):
       let skipped = unreadable.isEmpty ? "" : "; couldn't read \(unreadable.joined(separator: ", "))"
       return Decision(key: legacyKey, record: legacyKey, reason: "\(before), no v11 cookies\(skipped)")
-    case .v11(let file):
-      return Decision(key: protectedKey, record: protectedKey, reason: "\(before), v11 cookies in \(file)")
     }
   }
 
   /// The cookie databases of every profile in `engineRoot`: each folder's `Cookies` and `Network/Cookies` (Chromium
-  /// moved them there), as paths relative to the root, sorted.
-  public static func cookieDatabases(in engineRoot: URL) -> [String] {
+  /// moved them there), as paths relative to the root, sorted. Nil when the root is there but can't be listed (no root:
+  /// none).
+  public static func cookieDatabases(in engineRoot: URL) -> [String]? {
     let fm = FileManager.default
-    guard let folders = try? fm.contentsOfDirectory(atPath: engineRoot.path) else { return [] }
+    let folders: [String]
+    do {
+      folders = try fm.contentsOfDirectory(atPath: engineRoot.path)
+    } catch {
+      return fm.fileExists(atPath: engineRoot.path) ? nil : []
+    }
     var found: [String] = []
     for folder in folders.sorted() {
       var isFolder: ObjCBool = false
@@ -103,10 +110,12 @@ public enum CookieKeyChoice {
   }
 
   /// Reads every cookie database in `engineRoot` (`cookieDatabases`) read-only, and stops at the first v11 row. Before
-  /// the engine starts, on the launch's thread: nothing else has them open.
+  /// the engine starts, on the launch's thread, after the engine's framework is loaded: nothing else has them open.
+  /// `encrypted_value` is a BLOB, so the prefix is compared as bytes ("v11" is X'763131').
   public static func scan(engineRoot: URL) -> Scan {
+    guard let databases = cookieDatabases(in: engineRoot) else { return .noV11(unreadable: ["the engine root (can't list it)"]) }
     var unreadable: [String] = []
-    for relative in cookieDatabases(in: engineRoot) {
+    for relative in databases {
       let path = engineRoot.appendingPathComponent(relative).path
       do {
         var configuration = Configuration()
@@ -115,7 +124,9 @@ public enum CookieKeyChoice {
         let queue = try DatabaseQueue(path: path, configuration: configuration)
         defer { try? queue.close() }
         let hasV11 = try queue.read { db in
-          try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM cookies WHERE substr(encrypted_value, 1, 3) = 'v11')")
+          try Bool.fetchOne(db, sql: """
+            SELECT EXISTS(SELECT 1 FROM cookies WHERE CAST(substr(encrypted_value, 1, 3) AS BLOB) = X'763131')
+            """)
         } ?? false
         if hasV11 { return .v11(relative) }
       } catch {
