@@ -1605,8 +1605,6 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     content_[current] = MainContent();
   }
 
-  // CEF makes a browser object here per page view, so a page can have two for a moment (a navigation's new view, with
-  // the same browser id): its data is the page's, kept until the last of them goes.
   // The renderer's High refresh rate at its start (patch 0027), before any page: only when the browser process says
   // the switch is live (an engine without the patch never has the switch).
   void OnWebKitInitialized() override {
@@ -1616,6 +1614,8 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
   }
 
+  // CEF makes a browser object here per page view, so a page can have two for a moment (a navigation's new view, with
+  // the same browser id): its data is the page's, kept until the last of them goes.
   void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra_info) override {
     ++browser_objects_[browser->GetIdentifier()];
     BrowserData& d = browsers_[browser->GetIdentifier()];

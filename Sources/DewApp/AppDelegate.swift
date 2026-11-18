@@ -132,6 +132,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // The first window's state, active from the start: the systems below and the first side effects act on it.
       let app = AppState(services: services, workspace: services.library.currentWorkspace)
       LaunchMarks.mark("appState.made")
+      // "High refresh rate" is this account's (another account's data opens in this process, `switchAccountData`): live
+      // on an engine with patch 0027; at the launch's own account it's the mode the engine started with (no change).
+      HighRefreshRateWatch.shared?.setMode(app.preferences.highRefreshRate)
       firstApp = app
       services.windows.add(app)
       services.windows.configureWindow = { [weak self] app, controller in self?.configure(app, controller) }
