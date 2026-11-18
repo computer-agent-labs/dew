@@ -97,16 +97,18 @@ final class DewPopoverTests: XCTestCase {
         case .trailing: CGPoint(x: rect.maxX - v, y: u)
         }
       }
-      // The point: round, 6 pt (about 2.4 pt either side half a point in).
+      // The point: round (6 pt). A sharp one as long would be 1.5 pt across a point and a half in; this one is over 7.
+      // (`contains` flattens curves into chords, so these keep half a point clear of the true outline.)
       XCTAssertTrue(bubble.contains(at(c, 0.3)), "\(side)")
-      XCTAssertTrue(bubble.contains(at(c + 2, 0.5)), "\(side)")
+      XCTAssertTrue(bubble.contains(at(c + 3, 1.5)), "\(side)")
       XCTAssertFalse(bubble.contains(at(c + 3, 0.5)), "\(side)")
       // The straight sides at 46°: halfway down, the tip reaches about 7.7 pt each way.
       XCTAssertTrue(bubble.contains(at(c - 7, t / 2)), "\(side)")
       XCTAssertFalse(bubble.contains(at(c - 8.5, t / 2)), "\(side)")
-      // The feet: round (7.5 pt) into the edge, 16.1 pt from the middle; a fifth of a point over the edge, 1.7 pt in.
-      XCTAssertTrue(bubble.contains(at(c + a.halfWidth - 2.5, t - 0.2)), "\(side)")
-      XCTAssertFalse(bubble.contains(at(c + a.halfWidth - 1, t - 0.2)), "\(side)")
+      // The feet: round (7.5 pt) into the edge, ending 16.1 pt from the middle: a fifth of a point over the edge they reach
+      // 14.4 pt out, where sharp ones would stop at 12.75.
+      XCTAssertTrue(bubble.contains(at(c + 13.5, t - 0.2)), "\(side)")
+      XCTAssertFalse(bubble.contains(at(c + a.halfWidth + 0.5, t - 0.2)), "\(side)")
     }
   }
 
@@ -177,6 +179,9 @@ final class DewPopoverTests: XCTestCase {
     defer { parent.orderOut(nil) }
     anchor.frame = NSRect(x: 100, y: parent.contentLayoutRect.maxY - 30, width: 60, height: 24)
     let popover = makePopover(.transient, delegate: Delegate())
+    // Tall enough that, centred on the anchor, it would reach past the screen's top: it's kept 4 pt under it, and its
+    // shadow's 8 pt room reaches past it.
+    popover.contentViewController = NSHostingController(rootView: Text("Hello").frame(width: 180, height: 160))
     popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
     defer { popover.close() }
     let window = try XCTUnwrap(popover.window)
