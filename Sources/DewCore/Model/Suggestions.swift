@@ -23,8 +23,21 @@ public struct SuggestionSignal: Hashable, Sendable, Codable {
   var key: String { subject.isEmpty ? kind : "\(kind)|\(subject)" }
 
   /// The one place a page's address becomes the site its signals and suggestion ids name: its exact host without "www."
-  /// (as site settings match, `PagePreference.normalizedHost`), so docs.google.com never turns into google.com. Every recorder goes through it, and so does forgetting a site whose pages left history.
-  public nonisolated static func host(of url: URL?) -> String? { PagePreference.normalizedHost(url?.host()?.lowercased()) }
+  /// (as site settings match, `PagePreference.normalizedHost`), so docs.google.com never turns into google.com. Every
+  /// recorder goes through it, and so does forgetting a site whose pages left history. No port
+  /// (example.com:8080 is example.com, as site settings have it). An international name is in punycode, as history keeps
+  /// its address: `host()` gives "b%C3%BCcher.example" for https://bücher.example, and a percent-encoded name decodes to
+  /// Unicode, so both go through IDNA to "xn--bcher-kva.example".
+  public nonisolated static func host(of url: URL?) -> String? {
+    guard var host = url?.host(percentEncoded: false)?.lowercased() else { return nil }
+    if !host.allSatisfy(\.isASCII) {
+      var parts = URLComponents()
+      parts.scheme = "https"
+      parts.host = host
+      host = parts.url?.host(percentEncoded: false) ?? host
+    }
+    return PagePreference.normalizedHost(host)
+  }
 
   /// The site it's about: a site's signal names its exact host first ("docs.google.com", "docs.google.com>…"); nil for
   /// one about nothing.

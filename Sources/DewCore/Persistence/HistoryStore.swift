@@ -196,19 +196,30 @@ public actor HistoryStore {
   /// at anymore: what suggestions saw of them goes (`Suggestions.pagesLeftHistory`). A tagged page with no visit left
   /// doesn't count, as Clear history keeps it and still clears suggestions.
   public func sitesWithoutHistory(_ sites: Set<String>) async throws -> Set<String> {
-    try await database.writer.read { db in
-      try sites.filter { site in
-        // A rough cut by text, then each address's own host decides (docs.google.com isn't google.com).
-        let escaped = site.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
-          .replacingOccurrences(of: "_", with: "\\_")
-        let urls = try String.fetchCursor(db, sql: """
-          SELECT url FROM historyItem WHERE url LIKE ? ESCAPE '\\' AND id IN (SELECT itemId FROM historyVisit)
-          """, arguments: ["%\(escaped)%"])
-        while let url = try urls.next() {
-          if SuggestionSignal.host(of: URL(string: url)) == site { return false }
+    guard !sites.isEmpty else { return [] }
+    return try await database.writer.read { db in
+      // One pass over history for all the sites (a few hundred at a time, under SQLite's limit on arguments): a rough cut
+      // by text, then each address's own host decides, so docs.google.com isn't google.com and
+      // https://other.com/?u=example.com keeps neither.
+      var left = sites
+      let all = Array(sites)
+      for start in stride(from: 0, to: all.count, by: 500) where !left.isEmpty {
+        let chunk = all[start..<min(start + 500, all.count)]
+        let patterns = chunk.map { site in
+          "%" + site.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_") + "%"
         }
-        return true
+        let matches = Array(repeating: "url LIKE ? ESCAPE '\\'", count: patterns.count).joined(separator: " OR ")
+        let urls = try String.fetchCursor(db, sql: """
+          SELECT url FROM historyItem
+          WHERE (\(matches)) AND EXISTS (SELECT 1 FROM historyVisit WHERE historyVisit.itemId = historyItem.id)
+          """, arguments: StatementArguments(patterns))
+        while let url = try urls.next() {
+          if let host = SuggestionSignal.host(of: URL(string: url)) { left.remove(host) }
+          if left.isEmpty { break }
+        }
       }
+      return left
     }
   }
 
