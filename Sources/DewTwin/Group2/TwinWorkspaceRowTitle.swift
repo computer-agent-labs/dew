@@ -378,6 +378,10 @@ final class TwinWorkspaceRowTitle: NSView {
     row.titleLaidOut(title: title, identity: switcher, name: .zero, icon: switcher)
   }
 
+  /// Taken out of the window by the sidebar (the workspace row turned on or off): its settings close without cancelling
+  /// a new workspace (`TwinWorkspaceSettingsPresenter.anchorWillLeave`).
+  func settingsAnchorWillLeave() { settings.anchorWillLeave() }
+
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     // The popover shows only beside a title in a window.

@@ -674,6 +674,12 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
     retry()
   }
 
+  /// The title it's shown beside is about to leave the window (the sidebar swapping the column's title for the workspace
+  /// row's, or back): closed here, before AppKit would close it for the title's move and that close count as a click
+  /// outside, which cancels a new workspace still being named. The attribute stays, so the title taking over shows the
+  /// settings again, as today's one view keeps its popover through the swap.
+  func anchorWillLeave() { close() }
+
   private func close() {
     placeRetry = nil
     guard let popover else { return }
