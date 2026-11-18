@@ -40,7 +40,7 @@ extension UISuites {
       let ids = try await ctx.workspace(d, "Buttons", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
       let tabID = try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")
       let tab = try ctx.unwrap(app.library.tab(withID: tabID), "tab")
-      try await ctx.clickRow(d, w, ids["a"])
+      try await ctx.clickSettledRow(d, w, ids["a"])
       try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
 
       // Default: today's buttons.
@@ -418,7 +418,7 @@ extension UISuites {
       }
       let layout = { app.preferences.buttonLayout }
       let ids = try await ctx.workspace(d, "Own button", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
-      try await ctx.clickRow(d, w, ids["a"])
+      try await ctx.clickSettledRow(d, w, ids["a"])
       let here = try ctx.unwrap(app.currentWorkspace, "the workspace in front")
       let elsewhere = try ctx.unwrap(library.workspaces.first { $0.id != here.id }, "another workspace")
       let tweak = try library.addTweak(TweakRecipe(name: "Zoom back", emoji: "🔍", kind: .command, steps: [
@@ -576,7 +576,7 @@ extension UISuites {
       let ids = try await ctx.workspace(d, "Sidebar row", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
       let tabID = try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")
       let tab = try ctx.unwrap(app.library.tab(withID: tabID), "tab")
-      try await ctx.clickRow(d, w, ids["a"])
+      try await ctx.clickSettledRow(d, w, ids["a"])
       try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
 
       // By default the row is main's, exactly: the sidebar button, then Lazy Search at the end. No clean-up, no ⌘.
@@ -794,7 +794,7 @@ extension UISuites {
       let ids = try await ctx.workspace(d, "Space loop", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
       let tabID = try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")
       let tab = try ctx.unwrap(app.library.tab(withID: tabID), "tab")
-      try await ctx.clickRow(d, w, ids["a"])
+      try await ctx.clickSettledRow(d, w, ids["a"])
       try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
 
       var misses = 0
@@ -847,7 +847,7 @@ extension UISuites {
       app.preferences.buttonLayout = .standard
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
       let ids = try await ctx.workspace(d, "Download start", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
-      try await ctx.clickRow(d, w, ids["a"])
+      try await ctx.clickSettledRow(d, w, ids["a"])
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")), "tab")
       try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
       try await ctx.waitUntil("today's buttons, no downloads", timeout: 3) {
@@ -956,19 +956,31 @@ extension UISuites {
     // bar adds and removes, so the wipe is on it. Slowed to 2.5 s; frames captured for an eye, and Dew Agent's
     // button, wholly above the cut 80% of the way in, drawn at its full ink.
     s.test("your buttons: in focus mode the floating top bar's row is wiped in and out by the card's edge, not faded",
-           timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
+           timeout: 60, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let saved = app.preferences.buttonLayout
       defer {
         app.layout.showTopBar = false
+        app.layout.guideHoldsTopBar = false
         app.preferences.buttonLayout = saved
         if app.focus.focusMode { env.run(.focusMode) }
       }
       app.preferences.buttonLayout = .standard
       let ids = try await ctx.workspace(d, "Focus wipe", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
-      try await ctx.clickRow(d, w, ids["a"])
+      let tab = try ctx.unwrap(UUID(uuidString: ids["a"]).flatMap { app.library.tab(withID: $0) }, "tab")
+      try await ctx.clickSettledRow(d, w, ids["a"])
+      // The page in front and loaded before focus mode: its card carries the title pill (copy link).
+      do {
+        try await ctx.waitUntil("the page in front and loaded", timeout: 10) {
+          app.primaryTabID == tab.id && tab.liveState.loadState == .loaded(nil)
+        }
+      } catch {
+        ctx.log("in front: \(app.primaryTabID == tab.id) (\(app.primaryTabID?.uuidString ?? "none")), load: \(tab.liveState.loadState), "
+                + "sidebar: \(app.layout.sidebarVisible), focus mode: \(app.focus.focusMode), workspace: \(app.currentWorkspace?.title ?? "–")")
+        throw error
+      }
       if !app.focus.focusMode { env.run(.focusMode) }
       try await ctx.waitUntil("focus mode, the top bar hidden", timeout: 4) { app.focus.focusMode && !app.layout.currentShowTopBar }
       // The pointer well away from the top, so the edge reveal doesn't show or hide the bar itself.
@@ -991,7 +1003,8 @@ extension UISuites {
         return darkest
       }
       let slow = Animation.linear(duration: 2.5)
-      withAnimation(slow) { app.layout.showTopBar = true }
+      // Held as a guide holds it: the edge reveal hides a bar it didn't show once a pointer reading comes from below it.
+      withAnimation(slow) { app.layout.guideHoldsTopBar = true }
       var frames: [(Double, CGImage?)] = []
       var elapsed = 0.0
       for at in [0.5, 1.25, 2.0] {
@@ -1007,7 +1020,7 @@ extension UISuites {
         ctx.expect(abs(rest - atEighty) <= 16, "80% into the reveal the button is drawn at its full ink (wiped, not faded)",
                    "\(atEighty) against \(rest) at rest")
       }
-      withAnimation(slow) { app.layout.showTopBar = false }
+      withAnimation(slow) { app.layout.guideHoldsTopBar = false }
       elapsed = 0
       for at in [0.5, 1.25, 2.0] {
         await ctx.sleep(at - elapsed); elapsed = at
@@ -1023,7 +1036,7 @@ extension UISuites {
 
     // A floating top bar (focus mode) stays shown while customizing, and a drop lands.
     s.test("your buttons: in focus mode, customizing from the command bar shows the bars, they stay, and a drop lands",
-           requires: [.shellDriver, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -1036,7 +1049,18 @@ extension UISuites {
       app.preferences.buttonLayout = .standard
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
       let ids = try await ctx.workspace(d, "Focus buttons", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
-      try await ctx.clickRow(d, w, ids["a"])
+      let tab = try ctx.unwrap(UUID(uuidString: ids["a"]).flatMap { app.library.tab(withID: $0) }, "tab")
+      try await ctx.clickSettledRow(d, w, ids["a"])
+      // The page in front and loaded before focus mode: its card carries the title pill (copy link).
+      do {
+        try await ctx.waitUntil("the page in front and loaded", timeout: 10) {
+          app.primaryTabID == tab.id && tab.liveState.loadState == .loaded(nil)
+        }
+      } catch {
+        ctx.log("in front: \(app.primaryTabID == tab.id) (\(app.primaryTabID?.uuidString ?? "none")), load: \(tab.liveState.loadState), "
+                + "sidebar: \(app.layout.sidebarVisible), focus mode: \(app.focus.focusMode), workspace: \(app.currentWorkspace?.title ?? "–")")
+        throw error
+      }
       if !app.focus.focusMode { env.run(.focusMode) }
       try await ctx.waitUntil("focus mode, the top bar hidden", timeout: 4) { app.focus.focusMode && !app.layout.currentShowTopBar }
       env.run(.editButtons)
@@ -1071,7 +1095,7 @@ extension UISuites {
         app.downloads.clearInactive()
       }
       let ids = try await ctx.workspace(d, "Sweep", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
-      try await ctx.clickRow(d, w, ids["a"])
+      try await ctx.clickSettledRow(d, w, ids["a"])
       // Loaded first: a page that finishes loading mid-sweep brings its summary button into the pill, a real change.
       let sweepTab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")), "tab")
       try await ctx.waitUntil("the page loaded", timeout: 10) { sweepTab.liveState.loadState == .loaded(nil) }
@@ -1142,7 +1166,7 @@ extension UISuites {
       for (page, scheme) in [("/theme/night.html", ColorSchemeSetting.light), ("/theme/none.html", .dark)] {
         let ids = try await ctx.workspace(d, "Popover \(scheme.rawValue)", tree: [("t", [])], urls: [try ctx.fixture(page)])
         let tabID = try ctx.unwrap(UUID(uuidString: ids["t"]), "tab id")
-        try await ctx.clickRow(d, w, ids["t"])
+        try await ctx.clickSettledRow(d, w, ids["t"])
         let tab = try ctx.unwrap(app.library.tab(withID: tabID), "tab")
         try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
         app.preferences.colorScheme = scheme
@@ -1186,5 +1210,20 @@ extension UISuites {
       }
       ctx.expect(same, "\(what): \(id) as at rest while customizing", "\(before) → \(after)")
     }
+  }
+}
+
+extension E2EContext {
+  /// `clickRow` once the row holds still: a spec before may have left the sidebar sliding back in (focus mode turned off
+  /// in its cleanup), and a click at where the row was misses it.
+  func clickSettledRow(_ d: any E2EShellDriving, _ w: NSWindow, _ id: String) async throws {
+    var last = await rowFrame(d, id)
+    for _ in 0..<30 {
+      await sleep(0.1)
+      let now = await rowFrame(d, id)
+      if let now, now == last { break }
+      last = now
+    }
+    try await clickRow(d, w, id)
   }
 }
