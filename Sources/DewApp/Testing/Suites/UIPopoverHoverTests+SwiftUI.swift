@@ -6,7 +6,7 @@ import SwiftUI
 // runs the tests with its own (UIPopoverHoverTests+Twin.swift).
 
 extension HoverGuardTest {
-  static func makeController() -> NSViewController { NSHostingController(rootView: HoverGuardTestPopover()) }
+  @MainActor static func makeController() -> NSViewController { NSHostingController(rootView: HoverGuardTestPopover()) }
 }
 
 /// E2E only: an AppKit popover's content with a search field that takes the keyboard and rows that light on hover.
