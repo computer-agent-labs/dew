@@ -12,6 +12,8 @@ extension UISuites {
     @MainActor func openOverview(_ ctx: E2EContext, _ env: CommandEnvironment, _ w: NSWindow) async throws {
       env.run(.showAllWorkspaces)
       try await searchHasKeyboard(ctx, env, w)
+      // The cards in their places: read while the opening's fan slides them, a card's frame is on its way there.
+      try await ctx.waitUntil("the opening's fan ends", timeout: 3) { WorkspaceOverviewState.shown?.fanning == false }
     }
 
     /// The sheet is up and its search field has the keyboard.
@@ -43,6 +45,25 @@ extension UISuites {
       let frame = try ctx.unwrap(E2EViewFrames.visibleFrame(id, in: w), what)
       ctx.log("\(what) at \(frame)")
       return frame
+    }
+
+    /// The close's flicker: the modal layer, hidden with the sheet in the close's own frame, showed again with
+    /// its backdrop still fading out, and the dim came back for a moment. Watched from the sheet's close on (the key is
+    /// handled a moment after it's posted): whenever the layer shows, nothing of the backdrop is left.
+    @MainActor func expectTheDimStaysGone(_ ctx: E2EContext, _ env: CommandEnvironment, _ system: CommandSystem,
+                                          _ what: String) async throws {
+      try await ctx.waitUntil("\(what) closes the sheet", timeout: 3, poll: 0.002) { env.modals.modal == nil }
+      let t0 = CACurrentMediaTime()
+      var layerBack = false, dim: Float = 0
+      while CACurrentMediaTime() - t0 < 0.5 {
+        if let layer = system.modalHostingView, layer.alphaValue > 0.5 {
+          layerBack = true
+          dim = max(dim, system.modalBackdrop?.e2eHostOpacity ?? 0)
+        }
+        await ctx.sleep(0.004)
+      }
+      ctx.expect(layerBack, "\(what): the modal layer shows again after the sheet went")
+      ctx.expect(dim < 0.01, "\(what): no dim comes back with it", "the backdrop at \(dim) with the layer shown")
     }
 
     @MainActor func page(_ id: String) -> String { "workspaceOverview.page.\(id)" }
@@ -335,10 +356,11 @@ extension UISuites {
         E2EViewFrames.frame(card(first.ws), in: w) != nil && E2EViewFrames.frame(card(second.ws), in: w) != nil
       }
       ctx.expect(env.modals.modal == .workspaceOverview, "the sheet is still up after the first Esc")
-      // ↓ goes to a card; Esc closes without going there.
+      // ↓ goes to a card; Esc closes without going there, the backdrop going with the sheet.
       await E2EInput.press(.downArrow, in: w)
-      await E2EInput.press(.escape, in: w)
-      try await ctx.waitUntil("Esc closes the sheet", timeout: 3) { env.modals.modal == nil }
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      for event in CommandTrackSuites.keyEvents(.escape, in: w) { E2EInput.dispatch(event) }
+      try await expectTheDimStaysGone(ctx, env, system, "Esc")
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), second.ws, "nothing was gone to")
     }
 

@@ -498,6 +498,43 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertEqual(open(0, count: 0).inView, [])
   }
 
+  /// The opening's fan: every other card in view starts right under this window's card and slides to its place, both
+  /// ways from the middle, one way from the strip's first or last card; the further a card goes, the later and longer.
+  func testTheFanSlidesTheOtherCardsOutFromUnderThisWorkspacesCard() {
+    func fan(_ current: Int, count: Int = 21) -> [WorkspaceOverview.FanSlide] {
+      let opening = WorkspaceOverview.stripOpening(count: count, current: current, stripWidth: 1124, inset: 28, cardWidth: 280, spacing: 14)
+      return WorkspaceOverview.fan(opening: opening, current: current, cardWidth: 280, spacing: 14)
+    }
+    // The middle: two each side, nearest first, each starting at card 10's place (294 pt a card).
+    let middle = fan(10)
+    XCTAssertEqual(middle.map(\.index), [9, 11, 8, 12])
+    XCTAssertEqual(middle.map(\.dx), [294, -294, 588, -588])
+    XCTAssertEqual(middle.map(\.ring), [1, 1, 2, 2])
+    XCTAssertEqual(middle[0].delay, 0)
+    XCTAssertEqual(middle[0].duration, 0.24, accuracy: 0.0001)
+    XCTAssertEqual(middle[2].delay, 0.018, accuracy: 0.0001)
+    XCTAssertEqual(middle[2].duration, 0.27, accuracy: 0.0001)
+    // The first card: the strip can't centre it, so the others all come out to its right.
+    let first = fan(0)
+    XCTAssertEqual(first.map(\.index), [1, 2, 3])
+    XCTAssertTrue(first.allSatisfy { $0.dx < 0 }, "every card starts left of its place: under card 0")
+    XCTAssertEqual(first.map(\.dx), [-294, -588, -882])
+    XCTAssertEqual(first[2].duration, 0.30, accuracy: 0.0001, "the furthest travels longest")
+    // The last: all to its left.
+    let last = fan(20)
+    XCTAssertEqual(last.map(\.index), [19, 18, 17])
+    XCTAssertTrue(last.allSatisfy { $0.dx > 0 })
+    // Near an end: the strip clamps, so card 1 isn't centred and the fan is lopsided (one left, two right).
+    XCTAssertEqual(fan(1).map(\.index), [0, 2, 3])
+    // However far, never past the longest slide.
+    XCTAssertEqual(WorkspaceOverview.fan(opening: .init(offset: 0, inView: Array(0..<12), room: 0), current: 0, cardWidth: 280, spacing: 14)
+      .map(\.duration).max() ?? 0, 0.32, accuracy: 0.0001)
+    XCTAssertEqual(WorkspaceOverview.fanLength(last), 0.036 + 0.30, accuracy: 0.0001)
+    // One card alone: nothing to fan.
+    XCTAssertEqual(fan(0, count: 1), [])
+    XCTAssertEqual(WorkspaceOverview.fanLength([]), 0)
+  }
+
   /// While the strip moves: the cards in view, two ahead in its direction, one behind; clipped at its ends.
   func testTheCardsWantedAreThoseInViewTwoAheadAndOneBehind() {
     func demand(_ offset: CGFloat, towardEnd: Bool) -> WorkspaceOverview.StripDemand {

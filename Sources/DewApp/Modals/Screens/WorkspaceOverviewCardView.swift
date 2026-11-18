@@ -14,6 +14,10 @@ struct WorkspaceOverviewCardView: View {
   let moveTargets: [Workspace]
   /// Its pages are drawn; a card the strip doesn't show yet keeps only its frame (`WorkspaceOverviewCardSlot`).
   var drawsRows = true
+  /// Its pages glide in from the top down as they're first drawn (`WorkspaceOverviewState.glidesRows`).
+  var glides = false
+  /// The glide has played (rows hidden before it, when `glides`).
+  @State private var glided = false
   @Environment(Palette.self) private var palette: Palette?
   @Environment(\.colorScheme) private var colorScheme
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -202,8 +206,8 @@ struct WorkspaceOverviewCardView: View {
         // while the strip had the card out of view and built them again as it came back: each card came in empty for a
         // frame or two, and the strip's frame waited for it (wso-speed, 2026-11-16).
         VStack(alignment: .leading, spacing: 2) {
-          ForEach(card.rows.prefix(Self.keptRows)) { row in
-            rowView(row)
+          ForEach(Array(card.rows.prefix(Self.keptRows).enumerated()), id: \.element.id) { index, row in
+            rowView(row).modifier(WorkspaceOverviewRowGlide(index: index, shown: !glides || glided))
           }
           if card.rows.count > Self.keptRows {
             LazyVStack(alignment: .leading, spacing: 2) {
@@ -216,6 +220,12 @@ struct WorkspaceOverviewCardView: View {
         .padding(.horizontal, 8)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, minHeight: listHeight, alignment: .top)
+        // The pages come in from the top down, the first time they're drawn (`WorkspaceOverviewFan`). Only then: rows first
+        // drawn without it (the pointer held) stay shown when the card is drawn again later.
+        .onAppear {
+          if glides, !glided { state.rowGlides += 1 }
+          glided = true
+        }
         // A click inside the list's scroll view never reaches the card's button around it: behind the rows, as tall as
         // the list's view at least, a button of its own takes the room under and between them.
         .background {
@@ -443,5 +453,20 @@ private struct WorkspaceOverviewFavicon: View {
       // As the sidebar's rows: the Dew mark.
       DewMarkImage(size: size)
     }
+  }
+}
+
+/// A page row's part in its card's glide (`WorkspaceOverviewFan`): hidden and a little up until its card's pages glide
+/// in, then in place over `glideRowDuration`, `glideRowDelay` after the row above it, at the app's length.
+private struct WorkspaceOverviewRowGlide: ViewModifier {
+  let index: Int
+  let shown: Bool
+
+  func body(content: Content) -> some View {
+    content
+      .opacity(shown ? 1 : 0)
+      .offset(y: shown ? 0 : -WorkspaceOverviewFan.glideRise)
+      .animation(.easeOut(duration: Motion.duration(WorkspaceOverviewFan.glideRowDuration))
+        .delay(Motion.duration(WorkspaceOverviewFan.glideRowDelay) * Double(index)), value: shown)
   }
 }

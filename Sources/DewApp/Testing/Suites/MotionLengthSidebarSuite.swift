@@ -227,7 +227,9 @@ enum MotionLengthSidebarChecks {
     }
     let today = runs["today"]?.slides ?? [], shorter = runs["x075"]?.slides ?? [], reduced = runs["reduce"]?.slides ?? []
     try ctx.require(!today.isEmpty, "the fan ran (other cards in view)")
-    ctx.expect(today.allSatisfy { abs($0.duration - 0.15) < 1e-6 }, "today's slides are 0.15 s")
+    // The slides as designed (`WorkspaceOverview.fan`): 0.24 s for the nearest ring, longer further out, at most 0.32.
+    ctx.expect(today.allSatisfy { $0.duration > WorkspaceOverview.fanDuration - 1e-6 && $0.duration < WorkspaceOverview.fanLongestDuration + 1e-6 },
+               "today's slides are 0.24 to 0.32 s")
     ctx.expect(shorter.count == today.count && zip(shorter, today).allSatisfy { abs($0.duration - $1.duration * 0.75) < 1e-6
       && abs($0.delay - $1.delay * 0.75) < 2e-3 }, "at × 0.75: each slide and its ring's delay × 0.75")
     ctx.expect(reduced.count == today.count && zip(reduced, today).allSatisfy { abs($0.duration - $1.duration) < 1e-6 },
