@@ -575,7 +575,7 @@ final class PresentationCoverView: NSView {
         let animation = CABasicAnimation(keyPath: "opacity")
         animation.fromValue = from
         animation.toValue = 0
-        animation.duration = 0.12
+        animation.duration = Motion.duration(0.12)
         animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
         CATransaction.setCompletionBlock { [weak self] in
           guard let self, self.fadeGeneration == generation else { return }
@@ -601,15 +601,16 @@ enum PeekSpring {
   static let dampingFraction: Double = 0.8
 
   /// SwiftUI's `spring(response:dampingFraction:)` as Core Animation's: stiffness (2π / response)², damping
-  /// 4π · fraction / response, mass 1.
+  /// 4π · fraction / response, mass 1; at the app's length (`Motion`).
   static func animation(_ keyPath: String, from: Any?, to: Any) -> CASpringAnimation {
+    let response = Motion.response(Self.response)
     let animation = CASpringAnimation(keyPath: keyPath)
     animation.mass = 1
     animation.stiffness = pow(2 * .pi / response, 2)
     animation.damping = 4 * .pi * dampingFraction / response
     animation.fromValue = from
     animation.toValue = to
-    animation.duration = animation.settlingDuration
+    animation.duration = animation.settlingDuration  // motion: the spring is built at the app's response
     return animation
   }
 

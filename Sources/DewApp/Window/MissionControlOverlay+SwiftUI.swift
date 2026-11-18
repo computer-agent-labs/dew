@@ -49,7 +49,7 @@ final class MissionControlOverlayView: NSView {
     setBlur(true)
     guard Self.animates else { alphaValue = 1; return }
     NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0.15
+      context.duration = Motion.duration(0.15)
       animator().alphaValue = 1
     }
   }
@@ -59,7 +59,7 @@ final class MissionControlOverlayView: NSView {
     setBlur(false)
     guard animated, Self.animates else { removeFromSuperview(); return }
     NSAnimationContext.runAnimationGroup({ context in
-      context.duration = 0.12
+      context.duration = Motion.duration(0.12)
       animator().alphaValue = 0
     }, completionHandler: { [weak self] in
       MainActor.assumeIsolated {

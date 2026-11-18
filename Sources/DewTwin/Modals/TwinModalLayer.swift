@@ -37,6 +37,9 @@ final class TwinModalLayer: NSView {
   private var shownModal: Modal?
   private var shown = false
   private var fade = 0
+  /// E2E (`motion-length`): the backdrop's opacity on screen now (the render server's, mid-fade), as today's
+  /// `ModalBackdropNSView.e2eHostOpacity`.
+  var e2eBackdropOpacity: Float { backdrop.isHidden ? 0 : backdrop.layer.map { $0.presentation()?.opacity ?? $0.opacity } ?? 0 }
   private(set) var topBarHeight: CGFloat = 0
   private var observation: TwinObservation?
   /// Ctrl-Tab's recent pages (`RecentPagesSwitcherView`), in the main window's layer.
@@ -183,7 +186,9 @@ final class TwinModalLayer: NSView {
         backdrop.isHidden = false
       }
       // Not gated, as today's `NSAnimationContext` fade isn't (it runs with Allow Animations off: a fix for today, not here).
-      let animation: Animation? = shows ? .slowSmooth : .fastSnap
+      // At the app's length (`Motion`), as today's `NSAnimationContext.animate(shown ? Motion.slowSmooth : Motion.fastSnap)`;
+      // the hide below waits for its end.
+      let animation: Animation? = shows ? Motion.slowSmooth : Motion.fastSnap
       TwinLayerMotion.set(backdrop.layer!, "opacity", to: shows ? 1 : 0, animation: animation, gated: false)
       backdrop.alphaValue = shows ? 1 : 0
       DispatchQueue.main.asyncAfter(deadline: .now() + (animation?.duration ?? 0)) { [weak self] in
@@ -325,7 +330,7 @@ final class TwinModalLayer: NSView {
     // The import panel's height eases with its stage (SyncBrowserModalView's `animationWrapper(.easeInOut(duration: 0.2),
     // value: stage)`); the window resizing or a new modal places it at once.
     let stageMotion: Animation? = content is TwinSyncBrowserModalView && placedContent === content && content.frame.width == frame.width
-      && content.frame.minY == frame.minY && content.frame.height != frame.height ? .easeInOut(duration: 0.2) : nil
+      && content.frame.minY == frame.minY && content.frame.height != frame.height ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil
     // Lazy Search's card follows History's edits on their motion (`TwinLazySearch.heightMotion`), only in place.
     let searchMotion: Animation? = (content as? TwinLazySearch).flatMap { search in
       placedContent === content && content.frame.width == frame.width && content.frame.minY == frame.minY ? search.heightMotion : nil
@@ -757,4 +762,16 @@ enum TwinCommandDialogs {
 @MainActor enum CommandModalHostingView {
   static var layouts = 0
   static var layoutMs = 0.0
+}
+
+/// The command system's backdrop showing now (`CommandSystem.modalBackdrop`): in the twin the modal layer, which draws
+/// its own backdrop (today's `ModalBackdropNSView`, inside `CommandModalLayer`).
+typealias ModalBackdropNSView = TwinModalLayer
+
+extension TwinModalLayer {
+  /// Today's `ModalBackdropNSView.e2eHostOpacity`, for the shared tests (`CommandSystem.modalBackdrop`).
+  var e2eHostOpacity: Float { e2eBackdropOpacity }
+  /// Today's `ModalBackdropNSView.hideNow` (the Workspaces sheet's close takes the backdrop down at once): the twin's layer
+  /// doesn't sign in as the command system's backdrop yet (db6199a2e ports it), so nothing calls it.
+  func hideNow() {}
 }

@@ -190,7 +190,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     tabHighlight.backgroundColor = accent.opacity(0.1).cgColor(in: appearance)
     if tabButtons.indices.contains(tab) {
       let slides = sections && laidOutTab != nil && laidOutTab != tab
-      TwinLayerMotion.set(tabHighlight, frame: tabButtons[tab].frame, animation: slides ? .interactiveSpring() : nil)
+      TwinLayerMotion.set(tabHighlight, frame: tabButtons[tab].frame, animation: slides ? AnimationPolicy.app(.interactiveSpring()) : nil)
     }
     laidOutTab = tab
     if hasDefault {

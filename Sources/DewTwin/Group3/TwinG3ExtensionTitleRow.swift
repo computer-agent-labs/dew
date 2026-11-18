@@ -456,7 +456,7 @@ final class TwinExtensionIconButton: NSView {
     if let info, AnimationPolicy.app.enabled, icon.image == nil, system.icon(info.id) == nil, let layer = icon.layer {
       let fade = CATransition()
       fade.type = .fade
-      fade.duration = 0.1
+      fade.duration = Motion.duration(0.1)
       fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       layer.add(fade, forKey: "twin.tint")
     }

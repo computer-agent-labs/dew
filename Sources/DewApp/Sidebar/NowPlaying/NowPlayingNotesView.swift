@@ -116,7 +116,7 @@ final class NowPlayingNotesView: NSView {
     let leave = CABasicAnimation(keyPath: "opacity")
     leave.fromValue = air.presentation()?.opacity ?? air.opacity
     leave.toValue = 0
-    leave.duration = 0.3
+    leave.duration = Motion.duration(0.3)
     air.opacity = 0
     air.add(leave, forKey: "leave")
     CATransaction.commit()
@@ -142,12 +142,13 @@ final class NowPlayingNotesView: NSView {
     opacity.values = [0, 0.7, 0.55, 0]
     opacity.keyTimes = [0, 0.12, 0.55, 1]
     let parts: [CAAnimation] = [way, scale, lean, opacity]
+    // motion: as designed — the notes rise in a loop while music plays (its period isn't a move)
     for part in parts { part.duration = life }
     let loop = CAAnimationGroup()
     loop.animations = parts
-    loop.duration = period
+    loop.duration = period  // motion: as designed — a loop
     loop.repeatCount = .infinity
-    loop.beginTime = now + note.at
+    loop.beginTime = now + note.at  // motion: as designed — a loop's stagger
     loop.isRemovedOnCompletion = false
     return loop
   }

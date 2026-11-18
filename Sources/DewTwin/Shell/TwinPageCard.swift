@@ -1035,7 +1035,7 @@ final class TwinPoppedOutPlaceholder: NSView {
     let breathe = CABasicAnimation(keyPath: "transform")
     breathe.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
     breathe.toValue = NSValue(caTransform3D: grown)
-    breathe.duration = 0.5
+    breathe.duration = 0.5  // motion: as designed — a loop while hovered
     breathe.autoreverses = true
     breathe.repeatCount = .infinity
     breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -1045,7 +1045,7 @@ final class TwinPoppedOutPlaceholder: NSView {
   private func setHovering(_ on: Bool) {
     hovering = on
     let fade = CATransition()
-    fade.duration = AnimationPolicy.app.enabled ? 0.3 : 0
+    fade.duration = AnimationPolicy.app.enabled ? Motion.duration(0.3) : 0  // today's through the policy
     fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     layer?.add(fade, forKey: "twin.hover")
     pulse(on)

@@ -73,7 +73,7 @@ final class TwinTidyWave {
     let count = max(2, Int(duration * fps) + 1)
     let animation = CAKeyframeAnimation(keyPath: "path")
     animation.values = (0..<count).map { path(t0 + duration * Double($0) / Double(count - 1)) }
-    animation.duration = duration
+    animation.duration = duration  // motion: as designed — Tidy's trace tracks real work (today's TimelineView)
     animation.calculationMode = .linear
     return animation
   }
@@ -98,7 +98,7 @@ final class TwinTidyWave {
     let period = 1 / Self.speed
     let loop = keyframes(from: Self.drawIn, duration: period) { t in self.path(t: t, front: self.width, level: 1) }
     loop.repeatCount = .infinity
-    loop.beginTime = layer.convertTime(now, from: nil) + Self.drawIn
+    loop.beginTime = layer.convertTime(now, from: nil) + Self.drawIn  // motion: as designed — Tidy's trace
     loop.fillMode = .backwards
     let full = path(t: Self.drawIn, front: width, level: 1)
     for l in [glow, line] {
@@ -111,11 +111,11 @@ final class TwinTidyWave {
     let shrink = CABasicAnimation(keyPath: "bounds.size.width")
     shrink.fromValue = width
     shrink.toValue = 0
-    shrink.duration = Self.drawIn
+    shrink.duration = Self.drawIn  // motion: as designed — Tidy's trace
     let slide = CABasicAnimation(keyPath: "position.x")
     slide.fromValue = width / 2
     slide.toValue = width
-    slide.duration = Self.drawIn
+    slide.duration = Self.drawIn  // motion: as designed — Tidy's trace
     ahead.add(shrink, forKey: "twin.tidy.ahead")
     ahead.add(slide, forKey: "twin.tidy.slide")
   }
@@ -138,7 +138,7 @@ final class TwinTidyWave {
     let back = CAKeyframeAnimation(keyPath: "opacity")
     let steps = 30
     back.values = (0...steps).map { Float(1 - level(Double($0) / Double(steps))) }
-    back.duration = Self.ringDown
+    back.duration = Self.ringDown  // motion: as designed — Tidy's trace
     for l in [glow, line] {
       l.removeAllAnimations()
       l.path = path(t: t0 + Self.ringDown, front: width, level: 0)
@@ -222,7 +222,7 @@ final class TwinTidyBroom {
     }
     let sweep = CAKeyframeAnimation(keyPath: "transform")
     sweep.values = values
-    sweep.duration = period
+    sweep.duration = period  // motion: as designed — the broom's loop
     sweep.repeatCount = .infinity
     // The loop's start: where the clock's sine is now (`context.date.timeIntervalSinceReferenceDate`).
     sweep.timeOffset = Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period)

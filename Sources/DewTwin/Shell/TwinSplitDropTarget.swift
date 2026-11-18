@@ -117,7 +117,7 @@ final class TwinSplitDropTarget: NSView {
 }
 
 /// The drop target's fades (`FadingDropTargetView`'s, today's name: its E2E reads `fadeCount` and `lastFade`): opacity
-/// over 0.2 s, ease in and out, not gated (today's CABasicAnimation isn't: it fades with Allow Animations off).
+/// over 0.2 s at the app's length (`Motion.duration`, as today's), ease in and out, not gated (today's CABasicAnimation isn't: it fades with Allow Animations off).
 @MainActor
 enum FadingDropTargetView {
   private static let duration: CFTimeInterval = 0.2
@@ -128,11 +128,12 @@ enum FadingDropTargetView {
   static func fade(_ layer: CALayer?, from: Float, to: Float) {
     guard let layer else { return }
     fadeCount += 1
+    let duration = Motion.duration(duration)  // today's FadingDropTargetView: at the app's length
     lastFade = (from, to, duration)
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = from
     fade.toValue = to
-    fade.duration = duration
+    fade.duration = duration  // motion: Motion.duration above
     fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     layer.opacity = to
     layer.add(fade, forKey: "dew.fade")

@@ -1,3 +1,4 @@
+import DewCore
 import SwiftUI
 
 /// The Update ready card's icon (the pick, 2026-10-30): a Fig browser window with a Mandarin page behind it
@@ -42,33 +43,36 @@ struct UpdateReadyIcon: View {
       canvas(motion)
     } keyframes: { _ in
       // Page 0…0.6 s after the lead, badge 0.75…1.2 s, arrow 1.15…1.6 s.
-      let wait = max(lead, 0.001)
+      // At the app's length (`DewCore.Motion`), the lead included; the springs too (their 0.5 s, as `.snappy` / `.bouncy`
+      // have by default), so they come to rest within their shorter keyframe as before.
+      let m = DewCore.Motion.duration
+      let wait = max(m(lead), 0.001)
       KeyframeTrack(\.page) {
         MoveKeyframe(-12)
         LinearKeyframe(-12, duration: wait)
-        SpringKeyframe(0, duration: 0.6, spring: .snappy(extraBounce: 0.12))
+        SpringKeyframe(0, duration: m(0.6), spring: .snappy(duration: m(0.5), extraBounce: 0.12))
       }
       KeyframeTrack(\.tilt) {
         MoveKeyframe(-16)
         LinearKeyframe(-16, duration: wait)
-        SpringKeyframe(0, duration: 0.6, spring: .bouncy(extraBounce: 0.1))
+        SpringKeyframe(0, duration: m(0.6), spring: .bouncy(duration: m(0.5), extraBounce: 0.1))
       }
       KeyframeTrack(\.badge) {
         MoveKeyframe(0.01)
-        LinearKeyframe(0.01, duration: wait + 0.75)
-        CubicKeyframe(1.2, duration: 0.28)
-        CubicKeyframe(1, duration: 0.17)
+        LinearKeyframe(0.01, duration: wait + m(0.75))
+        CubicKeyframe(1.2, duration: m(0.28))
+        CubicKeyframe(1, duration: m(0.17))
       }
       KeyframeTrack(\.arrow) {
         MoveKeyframe(7)
-        LinearKeyframe(7, duration: wait + 1.15)
-        CubicKeyframe(-2.5, duration: 0.3)
-        CubicKeyframe(0, duration: 0.15)
+        LinearKeyframe(7, duration: wait + m(1.15))
+        CubicKeyframe(-2.5, duration: m(0.3))
+        CubicKeyframe(0, duration: m(0.15))
       }
       KeyframeTrack(\.arrowOpacity) {
         MoveKeyframe(0)
-        LinearKeyframe(0, duration: wait + 1.15)
-        LinearKeyframe(1, duration: 0.18)
+        LinearKeyframe(0, duration: wait + m(1.15))
+        LinearKeyframe(1, duration: m(0.18))
       }
     }
   }

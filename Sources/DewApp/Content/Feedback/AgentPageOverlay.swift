@@ -147,6 +147,7 @@ private struct AgentEdgeGlow: View {
       .allowsHitTesting(false)
       .onAppear {
         guard policy.enabled, !reduceMotion, !AgentGlowDrawing.stillForTests else { return }
+        // motion: as designed — an endless breathing glow (its period isn't a move)
         withAnimation(.easeInOut(duration: AgentGlowLook.breathDuration).repeatForever(autoreverses: true)) { breathing = true }
       }
   }

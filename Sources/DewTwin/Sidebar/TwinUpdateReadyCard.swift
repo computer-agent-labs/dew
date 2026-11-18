@@ -603,7 +603,9 @@ final class TwinUpdateReadyIcon: NSView {
       let animation = CAKeyframeAnimation(keyPath: keyPath)
       animation.values = values
       animation.keyTimes = times.map { NSNumber(value: $0) }
-      animation.duration = total
+      // Built in today's designed seconds, played at the app's length (`Motion`): the lead, the springs (their response
+      // and their keyframe) and every mark shorter by the same share, as today's `DewCore.Motion.duration` on each.
+      animation.duration = Motion.duration(total)
       animation.calculationMode = .linear
       layer.add(animation, forKey: "twin.play.\(keyPath)")
     }

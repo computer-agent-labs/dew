@@ -137,11 +137,12 @@ final class TwinUnpackedExtensionsPage: NSView {
     needsLayout = true
   }
 
-  /// The chevron: Chrome's lines open or close (`withAnimation(.easeInOut(duration: 0.18))`: today's raw animation, not
+  /// The chevron: Chrome's lines open or close (`withAnimation(Motion.scaled(.easeInOut(duration: 0.18)))`: today's raw
+  /// animation at the app's length, not
   /// the app's policy, so it runs with animations off too; the motions below aren't gated either).
   private func toggleExpanded(_ id: String) {
     if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
-    let motion: Animation? = .easeInOut(duration: 0.18)
+    let motion: Animation? = Motion.scaled(.easeInOut(duration: 0.18))
     for row in rows where row.id == id { row.setOpen(expanded.contains(id), animation: motion) }
     place(animation: motion)
   }

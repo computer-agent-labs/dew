@@ -187,7 +187,7 @@ final class TwinAgentEdgeGlow: NSView {
         let breathe = CABasicAnimation(keyPath: "strokeColor")
         breathe.fromValue = colour.withAlphaComponent(AgentGlowLook.brightOpacity).cgColor
         breathe.toValue = colour.withAlphaComponent(AgentGlowLook.dimOpacity).cgColor
-        breathe.duration = AgentGlowLook.breathDuration
+        breathe.duration = AgentGlowLook.breathDuration  // motion: as designed — an endless breath (its period isn't a move)
         breathe.autoreverses = true
         breathe.repeatCount = .infinity
         breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)

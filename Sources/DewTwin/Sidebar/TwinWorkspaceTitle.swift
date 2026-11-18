@@ -265,7 +265,7 @@ final class TwinWorkspaceTitle: NSView {
     // at once, as today's.
     let hoverChanged = fillHovering != nil && fillHovering != hovering
     fillHovering = hovering
-    TwinLayerMotion.replace(fill, "fillColor", to: color.cgColor(in: appearance), animation: hoverChanged ? .interactiveSpring() : nil)
+    TwinLayerMotion.replace(fill, "fillColor", to: color.cgColor(in: appearance), animation: hoverChanged ? AnimationPolicy.app(.interactiveSpring()) : nil)
     // Incognito: the hat and glasses first, 5 pt before the name.
     var hatWidth: CGFloat = 0
     if shown.isPrivate, hatSize != .zero {

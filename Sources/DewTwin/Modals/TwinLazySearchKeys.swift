@@ -394,11 +394,12 @@ extension TwinLazySearch {
     private func lockFeedback() {
       NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
       guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-      // `withAnimation(.linear(duration: 0.03)) { shake = x }` five times, 30 ms apart (not gated by Allow Animations).
+      // `withAnimation(Motion.scaled(.linear(duration: 0.03))) { shake = x }` five times, `Motion.duration(0.03)` apart (not
+      // gated by Allow Animations): keyTimes are shares, so the whole shake at the app's length.
       let shake = CAKeyframeAnimation(keyPath: "transform.translation.x")
       shake.values = [0, 1.2, -1.0, 0.7, -0.4, 0]
       shake.keyTimes = [0, 0.2, 0.4, 0.6, 0.8, 1]
-      shake.duration = 0.15
+      shake.duration = Motion.duration(0.15)
       keys.layer.add(shake, forKey: "twin.lockShake")
     }
 
@@ -585,8 +586,9 @@ extension TwinLazySearch {
     private func setHovering(_ on: Bool) {
       guard on != hovering else { return }
       hovering = on
-      // `withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86))`: not gated by Allow Animations.
-      let motion: Animation? = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86)
+      // `withAnimation(reduceMotion ? nil : Motion.scaled(.spring(response: 0.26, dampingFraction: 0.86)))`: not gated by
+      // Allow Animations, at the app's length.
+      let motion: Animation? = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : Motion.scaled(.spring(response: 0.26, dampingFraction: 0.86))
       pendingMotion = motion
       needsLayout = true
       resized?(motion)

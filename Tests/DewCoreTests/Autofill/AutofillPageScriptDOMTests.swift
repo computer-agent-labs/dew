@@ -508,6 +508,28 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     }
   }
 
+  /// Patch 0026's native path: the page takes a field away every 100 ms (an engine wake each time, nothing added) after
+  /// card fields were drawn once. They are still announced: a wake never puts off a scan already due. The test takes
+  /// the fields away itself, every 100 ms, as a hidden web view's own timers don't keep that pace.
+  func testTheNativePathAnnouncesCardFieldsWhileThePageKeepsTakingFieldsAway() async throws {
+    for order in [Scripts.autofill, .passwordsThenAutofill, .autofillThenPasswords] {
+      let pool = String(repeating: "<input type='hidden' name='h' value='x'>", count: 80)
+      try await load("<div id='m'></div><div id='pool'>\(pool)</div>", scripts: order, native: true)
+      try await Task.sleep(for: .milliseconds(150))
+      let card: ([String: Any]) -> Bool = { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] }
+      XCTAssertFalse(recorder.all("cardFrame").contains { !(($0["types"] as? [String]) ?? []).isEmpty }, "no card fields yet (\(order))")
+      try await js("document.getElementById('m').innerHTML = \"<input autocomplete='cc-number' \(Self.style)><input autocomplete='cc-exp' \(Self.style)>\"; 0")
+      let start = Date()
+      while !recorder.all("cardFrame").contains(where: card), Date().timeIntervalSince(start) < 4 {
+        try await js("var p = document.getElementById('pool'); if (p.firstChild) p.removeChild(p.firstChild); 0")
+        try await Task.sleep(for: .milliseconds(100))
+      }
+      let left = try await js("document.getElementById('pool').childNodes.length") as? Int ?? 0
+      XCTAssertTrue(recorder.all("cardFrame").contains(where: card), "announced while fields were still being taken away (\(order))")
+      XCTAssertGreaterThan(left, 0, "the take-aways hadn't stopped (\(order))")
+    }
+  }
+
   /// Patch 0026's native path: card fields added in the same task as a change that makes the login script eager (here a
   /// box turned into a password box, K1) are still announced. The page-wide observer attached after they were added has
   /// no record of them, so the engine's wake for them still ticks the watch.

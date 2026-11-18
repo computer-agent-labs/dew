@@ -395,7 +395,7 @@ final class TwinToolTip: NSResponder {
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = 0
     fade.toValue = 1
-    fade.duration = 0.12
+    fade.duration = Motion.duration(0.12)  // today's DewToolTipWindow: at the app's length
     fade.timingFunction = CAMediaTimingFunction(name: .default)
     layer.add(fade, forKey: "twin.toolTip.fadeIn")
   }

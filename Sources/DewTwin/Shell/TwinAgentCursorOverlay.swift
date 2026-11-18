@@ -299,7 +299,7 @@ final class TwinAgentPointer: NSView {
         if distance > 4 {
           let lean = max(-10, min(10, dx / distance * min(10, distance / 12)))
           setGlyph(lean: lean, pressed: false, animation: AnimationPolicy.app(.easeOut(duration: 0.12)))
-          DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+          DispatchQueue.main.asyncAfter(deadline: .now() + Motion.duration(0.2)) { [weak self] in
             self?.setGlyph(lean: 0, pressed: false, animation: AnimationPolicy.app(.spring(response: 0.45, dampingFraction: 0.55)))
           }
         }
@@ -316,9 +316,10 @@ final class TwinAgentPointer: NSView {
     if serial != newSerial {
       serial = newSerial
       if moves, presses {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+        // Once it's there (its spring, at the app's length), as today's `Motion.duration` waits.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.duration(0.3)) { [weak self] in
           self?.setGlyph(lean: 0, pressed: true, animation: AnimationPolicy.app(.easeIn(duration: 0.07)))
-          DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in
+          DispatchQueue.main.asyncAfter(deadline: .now() + Motion.duration(0.09)) { [weak self] in
             self?.setGlyph(lean: 0, pressed: false, animation: AnimationPolicy.app(.spring(response: 0.3, dampingFraction: 0.5)))
           }
         }

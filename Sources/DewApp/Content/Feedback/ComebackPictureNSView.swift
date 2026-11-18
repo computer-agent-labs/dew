@@ -95,6 +95,7 @@ final class ComebackPictureNSView: NSView {
     let move = CABasicAnimation(keyPath: "transform.translation.x")
     move.fromValue = 0
     move.toValue = 2 * size.width
+    // motion: as designed — the light sweeps on (repeatCount ∞) until the page is back: a loop, not a move
     move.duration = Self.duration
     move.repeatCount = .infinity
     move.timingFunction = CAMediaTimingFunction(name: .linear)

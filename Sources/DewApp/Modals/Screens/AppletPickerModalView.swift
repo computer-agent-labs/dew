@@ -103,7 +103,7 @@ struct AppletPickerModalView: View {
         .onChange(of: highlight) { _, index in
           guard !highlightByMouse, flat.indices.contains(index) else { highlightByMouse = false; return }
           restingPointer = NSEvent.mouseLocation
-          withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(scrollIDs[index]) }
+          withAnimation(Motion.scaled(.easeOut(duration: 0.12))) { proxy.scrollTo(scrollIDs[index]) }
         }
       }
     }

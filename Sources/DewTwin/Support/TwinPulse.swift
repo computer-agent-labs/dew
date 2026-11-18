@@ -33,7 +33,7 @@ enum TwinPulse {
     }
     let pulse = CAKeyframeAnimation(keyPath: "transform")
     pulse.values = values
-    pulse.duration = intensity == .mega ? 2 : 1
+    pulse.duration = intensity == .mega ? 2 : 1  // motion: as designed — a loop (today's loopAnimationWrapper)
     pulse.repeatCount = .infinity
     pulse.calculationMode = .linear
     layer.add(pulse, forKey: key)

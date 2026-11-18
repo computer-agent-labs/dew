@@ -22,8 +22,8 @@ struct SetupView: View {
       ZStack(alignment: .topLeading) {
         column
           .id(columnKey)
-          .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: model.isBack ? -12 : 12)).animation(.easeOut(duration: 0.25).delay(0.08)),
-                                  removal: .opacity.animation(.easeIn(duration: 0.12))))
+          .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: model.isBack ? -12 : 12)).animation(Motion.scaled(.easeOut(duration: 0.25).delay(0.08))),
+                                  removal: .opacity.animation(Motion.scaled(.easeIn(duration: 0.12)))))
       }
       .frame(width: SetupMetrics.columnWidth + 68)
     } right: {

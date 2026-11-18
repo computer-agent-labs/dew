@@ -326,7 +326,7 @@ struct TabRowView: View {
                 .foregroundColor(.primary.opacity(0.8))
                 .colorMultiply(tab.displayInSideView ? palette.accentAlt : palette.accent)
                 .transition(.opacity)
-                .shimmering(active: true, animation: .linear(duration: 1.25).delay(0.25).repeatCount(4, autoreverses: true))
+                .shimmering(active: true, animation: .linear(duration: 1.25).delay(0.25).repeatCount(4, autoreverses: true), loop: true)
             }
           }
           .clipped()
@@ -395,13 +395,13 @@ struct TabRowView: View {
     pressRelease?.cancel()
     if down {
       pressStart = Date()
-      withAnimation(.easeOut(duration: 0.06)) { pressed = true }
+      withAnimation(Motion.scaled(.easeOut(duration: 0.06))) { pressed = true }
     } else {
       let wait = Self.minPress - Date().timeIntervalSince(pressStart)
       pressRelease = Task { @MainActor in
         if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
         guard !Task.isCancelled else { return }
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) { pressed = false }
+        withAnimation(Motion.scaled(.spring(response: 0.22, dampingFraction: 0.82))) { pressed = false }
       }
     }
   }

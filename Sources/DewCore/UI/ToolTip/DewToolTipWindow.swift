@@ -132,7 +132,7 @@ struct DewToolTipAnchor: NSViewRepresentable {
       window.displayIfNeeded()
       if isNew, animates {
         NSAnimationContext.runAnimationGroup { context in
-          context.duration = 0.12
+          context.duration = Motion.duration(0.12)
           window.animator().alphaValue = 1
         }
       }

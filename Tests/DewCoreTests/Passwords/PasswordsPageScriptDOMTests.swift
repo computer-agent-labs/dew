@@ -637,6 +637,56 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     return try XCTUnwrap(stats as? [String: Any])
   }
 
+  /// A sign-in the page draws and fills in itself (never focused), then takes away with `removal`, JS run in the task
+  /// that drew it with `a` as the sign-in's holder. "DUE" instead starts a page timer first, makes it due, then draws.
+  private func saveOfASelfFilledSignIn(native: Bool, takenAwayBy removal: String) async throws -> Bool {
+    try await load("<div id='app'></div><div id='noise'></div>", native: native)
+    let draw = """
+      a.innerHTML = \(Self.literal(Self.loginForm));
+      document.getElementById('u').value = 'pre'; document.getElementById('p').value = 'filled';
+      """
+    let task = removal == "DUE"
+      ? "setTimeout(function () { a.textContent = ''; }, 1); var t = performance.now(); while (performance.now() - t < 20) {}\n\(draw)"
+      : "\(draw)\n\(removal)"
+    try await js("setTimeout(function () { var a = document.getElementById('app');\n\(task)\n}, 10); 0")
+    do { try await until(timeout: 1.5) { self.recorder.last("submit") != nil } } catch { return false }
+    return recorder.last("submit")?["password"] as? String == "filled"
+  }
+
+  /// ACCEPTED MISSES (docs/engine-cef-patches/pending/0026-COVERAGE.md). A sign-in the page fills in
+  /// itself and takes away before the engine's wake runs: design B saves it (its observer's microtask runs at the end
+  /// of the task that drew it); patch 0026's native path does not, because the engine's wake is a posted task and the
+  /// form is gone when it runs. Exactly these two are accepted:
+  /// - taken away in a microtask of the task that drew it;
+  /// - taken away by a zero-delay page timer, `setTimeout(remove, 0)` or a timer already due, ahead of
+  ///   the wake. (Here the wake is the stand-in's 0 ms timer, queued after the page's; on the engine Blink doesn't
+  ///   promise which of the two task queues runs first.)
+  /// Nothing in the page scripts can close them without the page-wide observer the native path exists to remove. Only
+  /// an engine change (0026 delivering its wake as a microtask) closes them; it flips
+  /// the native halves to saved, and these tests must then change with it. Not new bugs: do not "fix" these tests by
+  /// loosening the native halves. Any other miss (a typed form, a frame with a password box, a longer delay) is not
+  /// accepted.
+  func testASelfFilledSignInTakenAwayInAMicrotaskIsSavedByDesignBButIsTheNativePathsAcceptedMiss() async throws {
+    let removal = "queueMicrotask(function () { a.textContent = ''; });"
+    let designB = try await saveOfASelfFilledSignIn(native: false, takenAwayBy: removal)
+    XCTAssertTrue(designB, "design B saves it")
+    let native = try await saveOfASelfFilledSignIn(native: true, takenAwayBy: removal)
+    XCTAssertFalse(native, "accepted miss 253; an engine wake as a microtask would save it")
+  }
+
+  /// See the test above: the accepted miss of a zero-delay page timer (and one already due) ahead of the wake.
+  /// This pins the worst case, the stand-in's order (its wake is a 0 ms timer queued after the page's). On real
+  /// engines with patch 0026 (one E2E run each) the engine's wake ran first and both were saved; Blink doesn't promise
+  /// that order, so it stays an accepted possible miss.
+  func testASelfFilledSignInTakenAwayByAZeroDelayTimerIsSavedByDesignBButIsTheNativePathsAcceptedMiss() async throws {
+    for removal in ["setTimeout(function () { a.textContent = ''; }, 0);", "DUE"] {
+      let designB = try await saveOfASelfFilledSignIn(native: false, takenAwayBy: removal)
+      XCTAssertTrue(designB, "design B saves it (\(removal))")
+      let native = try await saveOfASelfFilledSignIn(native: true, takenAwayBy: removal)
+      XCTAssertFalse(native, "accepted miss 254 (\(removal)); an engine wake as a microtask would save it")
+    }
+  }
+
   /// Without the engine's flag (every WKWebView, and a CEF engine without 0026): design B as it was. `engineWake()` is a
   /// no-op and the watch keeps its page-wide observer.
   func testWithoutTheEnginesFlagEngineWakeDoesNothing() async throws {
@@ -743,6 +793,24 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(recorder.last("fields")?["hasPassword"] as? Bool, true)
     let after = try await js("window.__attrSubtree") as? Int
     XCTAssertEqual(after, 0, "still none")
+  }
+
+  /// A form moved into a same-origin sub-frame is that frame's to watch: K1's record of the boxes it observes is the
+  /// frame's own, so a box the top frame already observed, moved in and then made a password box, is still found at the
+  /// flip (no later form change needed), as design B's page-wide observer finds it at the next change.
+  func testTheNativePathsTypeWatchCoversABoxMovedInFromAnotherFrame() async throws {
+    let form = "<form id='f' action='javascript:void(0)'><input id='u' name='username' \(Self.field)><input id='p' type='text' name='secret' \(Self.field)></form>"
+    try await load("\(form)<iframe id='fr' style='width:400px;height:200px;border:0' srcdoc=\"<div id='m'></div>\"></iframe>", native: true)
+    for _ in 0..<100 {
+      if (try? await js("document.getElementById('fr').contentDocument && document.getElementById('fr').contentDocument.getElementById('m') ? 1 : 0") as? Int) == 1 { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try await Task.sleep(for: .milliseconds(150))
+    try await js("document.getElementById('fr').contentDocument.getElementById('m').appendChild(document.getElementById('f')); 0")
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertNil(recorder.last("fields"), "no password box yet")
+    try await js("document.getElementById('fr').contentDocument.getElementById('p').type = 'password'; 0")
+    try await until(timeout: 1) { self.recorder.all("fields").contains { !$0.isMainFrame } }
   }
 
   /// A watched sign-in keeps the page-wide observer, so taking the form away after typing is saved in the same turn; then

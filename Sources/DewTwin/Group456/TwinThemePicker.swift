@@ -665,7 +665,8 @@ final class TwinThemePickerView: NSView {
 
     /// `.animation(.spring(response: 0.25, dampingFraction: 0.7), value: dragging == index)`: SwiftUI's own, not gated by
     /// the app's "Enable animations".
-    private static let dotSpring = Animation.spring(response: 0.25, dampingFraction: 0.7)
+    /// Today's `Motion.scaled(.spring(response: 0.25, dampingFraction: 0.7))`: raw, at the app's length.
+    private static var dotSpring: Animation { Motion.scaled(.spring(response: 0.25, dampingFraction: 0.7)) }
 
     // Pointer action: theme-drag
     override func mouseUp(with event: NSEvent) {

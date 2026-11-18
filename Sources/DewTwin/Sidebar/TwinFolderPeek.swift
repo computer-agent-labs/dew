@@ -132,7 +132,7 @@ final class TwinFolderPeekPresenter {
     window.makeKey()
     bubble.focus()
     // Fades in over 0.12 s: the bubble's layer (the window's whole content), in Core Animation.
-    if animates { Self.fade(bubble, to: 1, duration: 0.12) }
+    if animates { Self.fade(bubble, to: 1, duration: Motion.duration(0.12)) }
     observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak app] _ in
       MainActor.assumeIsolated {
         guard let app, app.sidebar.peekItemID == id else { return }
@@ -249,8 +249,9 @@ final class TwinFolderPeekPresenter {
       window.orderOut(nil)
       return
     }
-    Self.fade(content, to: 0, duration: 0.1)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { window.orderOut(nil) }
+    // At the app's length, as today's (`Motion.duration(0.1)`, then out 20 ms after).
+    Self.fade(content, to: 0, duration: Motion.duration(0.1))
+    DispatchQueue.main.asyncAfter(deadline: .now() + Motion.duration(0.1) + 0.02) { window.orderOut(nil) }
   }
 
   /// The peek's window fading (it was the window's `alphaValue` through its animator): its content view's layer, from
@@ -267,7 +268,7 @@ final class TwinFolderPeekPresenter {
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = from
     fade.toValue = opacity
-    fade.duration = duration
+    fade.duration = duration  // motion: the callers pass Motion.duration
     fade.timingFunction = CAMediaTimingFunction(name: .default)
     layer.add(fade, forKey: "twin.peekFade")
   }

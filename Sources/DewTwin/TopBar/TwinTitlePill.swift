@@ -970,7 +970,8 @@ final class TwinTitlePill: NSView {
     if struck, !first {
       let work = DispatchWorkItem(block: apply)
       faviconSaturationWork = work
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+      // Today's `.delay(0.2)` inside the policy's animation: at the app's length.
+      DispatchQueue.main.asyncAfter(deadline: .now() + Motion.duration(0.2), execute: work)
     } else {
       apply()
     }

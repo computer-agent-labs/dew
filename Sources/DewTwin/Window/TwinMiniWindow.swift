@@ -885,7 +885,7 @@ final class TwinMiniWindowActions: NSView {
       // Primary 50 → 60 %: the words crossfade on the same curve.
       if let motion, let layer = content.layer {
         let fade = CATransition()
-        fade.duration = motion.duration
+        fade.duration = motion.duration  // motion: the policy's curve (AnimationPolicy.app above)
         fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         layer.add(fade, forKey: "twin.hover")
       }

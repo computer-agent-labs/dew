@@ -786,7 +786,7 @@ final class DragController {
       // drag's section labels go.
       FolderDropIn.mark("gulp")
       panel.gulp(into: { [weak window] in window.flatMap { FolderIconAnchors.screenCenter(of: id, in: $0) } },
-                 duration: FolderDropIn.gulpDuration, landsAt: FolderDropIn.landsAt) { [weak self] in self?.landDropIn(id) }
+                 duration: Motion.duration(FolderDropIn.gulpDuration), landsAt: FolderDropIn.landsAt) { [weak self] in self?.landDropIn(id) }
     } else {
       panel?.orderOut(nil)
       panel?.clear()
@@ -1048,8 +1048,8 @@ class DragPreviewPanelBase: NSPanel {
     fade.values = [1, 1, 0]
     fade.keyTimes = [0, NSNumber(value: FolderGulpPath.fadeFrom), 1]
     fade.calculationMode = .linear
-    fade.beginTime = moverLayer.convertTime(begin, from: nil)
-    fade.duration = duration
+    fade.beginTime = moverLayer.convertTime(begin, from: nil)  // motion: the gulp's length, scaled where it's called
+    fade.duration = duration  // motion: the gulp's length, scaled where it's called
     fade.fillMode = .both
     fade.isRemovedOnCompletion = false
     moverLayer.allowsGroupOpacity = true
@@ -1083,8 +1083,8 @@ class DragPreviewPanelBase: NSPanel {
     animation.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
     animation.toValue = NSValue(caTransform3D: to)
     animation.isAdditive = additive
-    animation.beginTime = layer.convertTime(begin, from: nil)
-    animation.duration = duration
+    animation.beginTime = layer.convertTime(begin, from: nil)  // motion: the gulp's length, scaled where it's called
+    animation.duration = duration  // motion: the gulp's length, scaled where it's called
     animation.timingFunction = CAMediaTimingFunction(controlPoints: x1, y1, x2, y2)
     animation.fillMode = .both
     animation.isRemovedOnCompletion = false

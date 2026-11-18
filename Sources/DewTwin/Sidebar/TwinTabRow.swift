@@ -2074,7 +2074,7 @@ final class TwinTabRow: NSView {
         self?.needsLayout = true
       }
       leavingWork = work
-      DispatchQueue.main.asyncAfter(deadline: .now() + TwinPivotY.time, execute: work)
+      DispatchQueue.main.asyncAfter(deadline: .now() + Motion.duration(TwinPivotY.time), execute: work)
     }
     if let layer = faceLayer(face) { TwinPivotY.comeIn(layer, reversed: reversed(face)) }
   }
@@ -2169,8 +2169,10 @@ final class TwinTabRow: NSView {
       let sweep = CABasicAnimation(keyPath: key)
       sweep.fromValue = NSValue(point: from)
       sweep.toValue = NSValue(point: to)
-      sweep.duration = 1
-      sweep.beginTime = CACurrentMediaTime() + 0.1
+      // A single sweep: at the app's length, its delay too (today's `animationWrapper`); the nudge's repeating one below
+      // keeps its period (`loop: true`).
+      sweep.duration = Motion.duration(1)
+      sweep.beginTime = CACurrentMediaTime() + Motion.duration(0.1)
       sweep.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       sweep.fillMode = .backwards
       mask.add(sweep, forKey: key)
@@ -2189,8 +2191,8 @@ final class TwinTabRow: NSView {
       let sweep = CABasicAnimation(keyPath: key)
       sweep.fromValue = NSValue(point: from)
       sweep.toValue = NSValue(point: to)
-      sweep.duration = 1.25
-      sweep.beginTime = CACurrentMediaTime() + 0.25
+      sweep.duration = 1.25  // motion: as designed — a repeating sweep (loop: true)
+      sweep.beginTime = CACurrentMediaTime() + 0.25  // motion: as designed — a repeating sweep
       sweep.repeatCount = 2
       sweep.autoreverses = true
       sweep.fillMode = .backwards

@@ -71,8 +71,9 @@ final class TwinStrikethrough {
     let grow = CABasicAnimation(keyPath: "bounds.size.width")
     grow.fromValue = bar.presentation()?.bounds.width ?? bar.bounds.width
     grow.toValue = target.width
-    grow.duration = motion ? 0.2 : 0
-    grow.beginTime = motion && visible ? bar.convertTime(CACurrentMediaTime(), from: nil) + 0.2 : 0
+    // Today's `animationWrapper(.easeInOut(duration: 0.2).delay(0.2))`: the line and its wait at the app's length.
+    grow.duration = motion ? Motion.duration(0.2) : 0
+    grow.beginTime = motion && visible ? bar.convertTime(CACurrentMediaTime(), from: nil) + Motion.duration(0.2) : 0
     grow.fillMode = .backwards
     grow.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
     bar.bounds = target
@@ -81,8 +82,8 @@ final class TwinStrikethrough {
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.fromValue = layer.presentation()?.opacity ?? layer.opacity
       fade.toValue = baseOpacity * (visible ? 0.5 : 1)
-      fade.duration = grow.duration
-      fade.beginTime = grow.beginTime
+      fade.duration = grow.duration  // motion: follows the line (Motion.duration)
+      fade.beginTime = grow.beginTime  // motion: follows the line
       fade.fillMode = .backwards
       fade.timingFunction = grow.timingFunction
       layer.opacity = Float(baseOpacity * (visible ? 0.5 : 1))
