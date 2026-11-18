@@ -839,11 +839,17 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
   private var popover: NSPopover?
   private weak var env: CommandEnvironment?
   private var key: String?
+  /// The box it hangs from: the newest one. The page makes its rows again on every change, so a box can be replaced
+  /// before the popover is shown; the popover was then shown from the old box, out of the window, so never, and a later
+  /// change with the same recording kept it unshown (ui/shortcuts "recording keys…": recording, no popover). Today's
+  /// popover hangs from its box's identity, which an update keeps.
+  private weak var anchor: NSView?
 
   func update(env: CommandEnvironment, app: AppState, anchor: NSView?) {
     self.env = env
     guard let anchor, let recording = env.keyboard.recording else { return close() }
     let key = "\(recording.id.rawValue)|\(String(describing: recording.shortcut))"
+    self.anchor = anchor
     if popover != nil, key == self.key { return }
     close()
     self.key = key
@@ -860,11 +866,32 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
     popover.delegate = self
     popover.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
     self.popover = popover
-    // Shown once the rows are laid out.
-    DispatchQueue.main.async { [weak anchor] in
-      guard let anchor, anchor.window != nil else { return }
-      popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    show(popover, tries: 0)
+  }
+
+  /// Shows `popover` from the newest box once that box is in a window, laid out and in sight. Until then it tries again
+  /// each frame, for half a second (rows settling after a change or a scroll); a box that never comes into sight is
+  /// shown from anyway, as before.
+  private func show(_ popover: NSPopover, tries: Int) {
+    // The first try once this turn's rows are laid out (the next turn), the rest a frame apart.
+    if tries == 0 {
+      DispatchQueue.main.async { [weak self] in self?.tryShowing(popover, tries: tries) }
+    } else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in self?.tryShowing(popover, tries: tries) }
     }
+  }
+
+  private func tryShowing(_ popover: NSPopover, tries: Int) {
+    guard self.popover === popover, !popover.isShown else { return }
+    guard let anchor, anchor.window != nil else {
+      if tries < 30 { show(popover, tries: tries + 1) }
+      return
+    }
+    if anchor.bounds.isEmpty || anchor.visibleRect.isEmpty, tries < 30 {
+      show(popover, tries: tries + 1)
+      return
+    }
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
   }
 
   private func close() {
