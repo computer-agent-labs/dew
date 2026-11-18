@@ -43,9 +43,10 @@ public final class Preferences {
   /// "File download location": the folder downloads are saved to, or `nil` for "Ask me first". The default is the
   /// user's Downloads folder; "Ask me first" is stored as an empty path.
   public var downloadsFolder: URL? { didSet { defaults.set(downloadsFolder?.path ?? "", forKey: Keys.downloadsFolder) } }
-  /// Settings › Advanced › Experimental › "Classic sidebar" (2026-11-12): on, the sidebar stays as it was before
-  /// the changes still being tried out (`enableWorkspaceRow`); off brings them in. On by default. It took over the
-  /// "Workspace row" switch (2026-11-07 to 11-12): a Mac that had that on comes in with this off (`moveLegacyKeys`).
+  /// Settings › Advanced › Experimental › "Classic sidebar": on, the sidebar stays as it was before
+  /// the changes still being tried out (`enableWorkspaceRow`); off brings them in. Its default is
+  /// `classicSidebarDefault` (off for a new account in the app). It replaces an earlier
+  /// "Workspace row" switch: a Mac that had that on comes in with this off (`moveLegacyKeys`).
   public var classicSidebar: Bool {
     didSet {
       defaults.set(classicSidebar, forKey: Keys.classicSidebar)
@@ -55,6 +56,10 @@ public final class Preferences {
   /// Told of every flip, however it's made (Settings, `dew settings`, a test setting `enableWorkspaceRow`): the app
   /// switches the Locked section with it (`AppServices.lockedSectionSwitched`).
   @ObservationIgnored public var onClassicSidebarChange: (() -> Void)?
+  /// Classic sidebar when nothing is stored. The app sets it off for its own launches (`AppServices`, which also
+  /// keeps someone who already uses Dew on the sidebar they have). On otherwise: automated runs and tests, written for
+  /// the sidebar as it was.
+  public static var classicSidebarDefault = true
   /// The workspace row, with Classic sidebar off: the sidebar's workspace column gives way to a row of
   /// workspaces that drops under the workspace's title on hover or while ⌘ is held (`WorkspaceRowController`).
   public var enableWorkspaceRow: Bool {
@@ -74,7 +79,7 @@ public final class Preferences {
   public static func lockedSectionEnabled(in defaults: UserDefaults) -> Bool {
     if let safe = defaults.object(forKey: Keys.classicSidebar) as? Bool { return !safe }
     if let row = defaults.object(forKey: Keys.legacyWorkspaceRow) as? Bool { return row }
-    return false
+    return !classicSidebarDefault
   }
   /// "Third-party cookies" (Advanced). Off by default.
   public var allowThirdPartyCookies: Bool { didSet { defaults.set(allowThirdPartyCookies, forKey: Keys.allowThirdPartyCookies) } }
@@ -174,11 +179,20 @@ public final class Preferences {
     pagePreviews = defaults.object(forKey: Keys.pagePreviews) as? Bool ?? true
     showLinksOnHover = defaults.object(forKey: Keys.showLinksOnHover) as? Bool ?? false
     downloadsFolder = Self.storedDownloadsFolder(defaults)
-    classicSidebar = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? true
+    classicSidebar = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? Self.classicSidebarDefault
     allowThirdPartyCookies = defaults.object(forKey: Keys.allowThirdPartyCookies) as? Bool ?? false
     prefer60FPS = !(defaults.object(forKey: Keys.highRefreshRate) as? Bool ?? false)
     highRefreshRate = Self.storedHighRefreshRate(defaults)
-    enableNudges = defaults.object(forKey: Keys.enableNudges) as? Bool ?? true
+    // Tips (`enableNudges`) is the one switch in Settings. Earlier builds bound it to `reduceHints`: someone who had
+    // turned that switch off (`reduceHints` on) and never set Tips gets Tips off, once.
+    if let tips = defaults.object(forKey: Keys.enableNudges) as? Bool {
+      enableNudges = tips
+    } else if defaults.object(forKey: Keys.reduceHints) as? Bool ?? false {
+      enableNudges = false
+      defaults.set(false, forKey: Keys.enableNudges)
+    } else {
+      enableNudges = true
+    }
     notificationSetting = defaults.string(forKey: Keys.notificationSetting).flatMap(WebNotificationSetting.init(rawValue:)) ?? .all
     glassBackground = defaults.object(forKey: Keys.glassBackground) as? Bool ?? false
     preferHardwareVideoOnYouTube = defaults.object(forKey: Keys.preferHardwareVideoOnYouTube) as? Bool ?? true

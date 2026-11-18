@@ -87,7 +87,7 @@ public struct SetupScope {
 
   /// The workspaces setup can see and change.
   public static func isIn(_ workspace: Workspace) -> Bool {
-    !workspace.isSpecial && !workspace.isPrivate && workspace.archivedTimestamp == nil
+    !workspace.isBuiltIn && !workspace.isPrivate && workspace.archivedTimestamp == nil
   }
 
   /// The pages of `workspace` setup can place: its Main pages, top-level, not New Pages.

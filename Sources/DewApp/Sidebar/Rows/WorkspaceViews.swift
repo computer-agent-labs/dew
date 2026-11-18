@@ -401,7 +401,8 @@ struct WorkspaceSettingsPopover: View {
       // new profile (`BrowserActions.setProfile`). Disabled while Incognito is on (every private page is separate); the
       // workspace goes back to it when Incognito is turned off.
       profileRow
-      toggle("Incognito", help: WorkspaceProfileTexts.incognitoHint,
+      // (The tour's Playground is never incognito and stays on Personal: `BrowserActions.editWorkspace`.)
+      toggle("Incognito", help: WorkspaceProfileTexts.incognitoHint, disabled: workspace.isPlayground,
              isOn: Binding(get: { workspace.isPrivate }, set: { on in
                app.actions.editWorkspace(workspace, isPrivate: on, userInitiated: false)
              }))
@@ -520,8 +521,8 @@ struct WorkspaceSettingsPopover: View {
         workspace.liveState.editingAttribute = nil
         app.commandSystem?.env.modals.present(.accountPreferences(.profiles))
       })
-      .disabled(workspace.isPrivate)
-      .opacity(workspace.isPrivate ? 0.5 : 1)
+      .disabled(workspace.isPrivate || workspace.isPlayground)
+      .opacity(workspace.isPrivate || workspace.isPlayground ? 0.5 : 1)
     }
     .uiAnchor("workspaceSettings.profile")
   }

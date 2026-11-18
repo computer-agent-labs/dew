@@ -80,11 +80,11 @@ public struct LiveSyncApplier {
 
     var library: BrowserLibrary { applier.library }
 
-    /// A workspace this Mac keeps unsynced (incognito here, or turned incognito on another Mac, or Agents in Part 1):
-    /// nothing applies to it, its pages and folders included.
+    /// A workspace this Mac keeps unsynced (incognito here, or turned incognito on another Mac, Agents, or the tour's
+    /// Playground): nothing applies to it, its pages and folders included.
     func isKept(_ ws: Workspace?) -> Bool {
       guard let ws else { return false }
-      return ws.isPrivate || ws.isAgents || detached.contains(ws.id.uuidString)
+      return ws.isPrivate || ws.isAgents || ws.isPlayground || detached.contains(ws.id.uuidString)
     }
 
     func upserts(_ collection: String) -> [(key: LiveRecordKey, fields: LiveFields)] {
@@ -142,7 +142,7 @@ public struct LiveSyncApplier {
         guard let id = UUID(uuidString: key.id), let ws = library.workspace(withID: id), !isKept(ws) else { continue }
         // Quick is never deleted: this Mac's record goes back, so a Mac where it was deleted gets it again.
         if ws.isQuick { fail(key); summary.republish.insert(id); continue }
-        if !ws.isSpecial { gone.append(ws) }
+        if !ws.isBuiltIn { gone.append(ws) }
       }
       if !gone.isEmpty {
         applier.willRemoveWorkspaces(gone)
@@ -157,9 +157,10 @@ public struct LiveSyncApplier {
       }
       var reorder = false
       for (key, f) in upserts(LiveSyncRecords.workspace) {
-        // Agents is this Mac's in Part 1: a record under its id, from a Mac on a later build, makes
-        // and changes nothing.
-        guard let id = UUID(uuidString: key.id), id != Workspace.sharedWithMeWorkspaceId, id != Workspace.agentsWorkspaceId else {
+        // Agents is this Mac's in Part 1, and "Shared with me" and the tour's Playground are each
+        // Mac's: a record under one of their ids (a later build's, or another build's mistake) makes and changes nothing.
+        guard let id = UUID(uuidString: key.id), id != Workspace.sharedWithMeWorkspaceId, id != Workspace.agentsWorkspaceId,
+              id != Workspace.playgroundWorkspaceID else {
           fail(key); continue
         }
         // Quick's name, icon, profile, place and being open are Dew's: it's made here as it always is, and a record saying

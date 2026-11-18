@@ -457,6 +457,7 @@ public final class PreviewCommandContext: CommandContext {
   public func endWalkthrough() { record("endWalkthrough") }
   public var hasWhatsNew = false
   public func showWhatsNew() { record("showWhatsNew") }
+  public func hideTip() { record("hideTip") }
   public func handlePopup(_ popupID: UUID, action: PopupAction) { record("handlePopup(\(action))") }
   public func overrideModeDidChange(_ on: Bool) { record("overrideMode(\(on))") }
   public var isShowingUIModal = false

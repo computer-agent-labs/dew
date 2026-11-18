@@ -389,7 +389,7 @@ public final class BrowserLibrary {
   /// The workspaces Settings › Profiles lists, and a profile can be picked for: open ones, not incognito (it never uses
   /// a profile), Junk drawer or Agents (Dew's own, on Personal for good), nor the tour's Playground.
   public var profileListedWorkspaces: [Workspace] {
-    workspaces.filter { !$0.isPrivate && !$0.isSpecial }
+    workspaces.filter { !$0.isPrivate && !$0.isBuiltIn }
   }
 
   /// `profileListedWorkspaces` on a profile: what its card counts, leaving out archived ones and Dew's own so the
@@ -407,7 +407,7 @@ public final class BrowserLibrary {
 
   static func workspaceToOpen(on profile: BrowserProfile, among workspaces: [Workspace], current: Workspace?) -> Workspace? {
     let candidates = workspaces.filter {
-      !$0.isPrivate && !$0.isSpecial && $0.persistentProfile == profile.engineProfile
+      !$0.isPrivate && !$0.isBuiltIn && $0.persistentProfile == profile.engineProfile
     }
     if let current, candidates.contains(current) { return current }
     return candidates.max { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }
@@ -739,7 +739,7 @@ public final class BrowserLibrary {
 
   /// The first regular workspace no window shows (a new window opens on it), else nil.
   public var firstWorkspaceInNoWindow: Workspace? {
-    regularVisibleWorkspaces.first { $0 !== currentWorkspace && !isShownInOtherWindow($0) }
+    regularVisibleWorkspaces.first { $0 !== currentWorkspace && !isShownInOtherWindow($0) && !$0.isPlayground }
   }
   public var regularVisibleWorkspaces: [Workspace] { workspaces.filter { !$0.isSpecial } }
   public var specialWorkspaces: [Workspace] { workspaces.filter { $0.isSpecial } }

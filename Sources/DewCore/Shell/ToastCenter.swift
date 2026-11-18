@@ -54,6 +54,9 @@ public struct Toast: Identifiable, Sendable {
   /// Key caps under the title, after `keysLabel`: a nudge naming its key ("Hit ⌥ N", "Hold fn").
   public var keys: [String]
   public var keysLabel: String?
+  /// The person took it away themselves (its ✕, or "Clear all"): a compact hint counts that as "Got it!". Not called when
+  /// the app removes it (`ToastCenter.dismiss`).
+  public var onDismiss: (@MainActor @Sendable () -> Void)?
 
   /// - Parameter showsDismissButton: defaults to `sticky || action == nil`.
   public init(
@@ -69,7 +72,8 @@ public struct Toast: Identifiable, Sendable {
     secondaryAction: Action? = nil,
     progress: Double? = nil,
     keys: [String] = [],
-    keysLabel: String? = nil
+    keysLabel: String? = nil,
+    onDismiss: (@MainActor @Sendable () -> Void)? = nil
   ) {
     self.id = id
     self.title = title
@@ -84,6 +88,7 @@ public struct Toast: Identifiable, Sendable {
     self.progress = progress
     self.keys = keys
     self.keysLabel = keysLabel
+    self.onDismiss = onDismiss
   }
 }
 
@@ -175,6 +180,13 @@ public final class ToastCenter {
     scheduleDismissal()
   }
 
+  /// The toast's ✕: removes it and tells it the person did (`Toast.onDismiss`).
+  public func dismissByPerson(id: Toast.ID) {
+    let onDismiss = toasts.first { $0.id == id }?.onDismiss
+    dismiss(id: id)
+    onDismiss?()
+  }
+
   /// Performs a toast's main action and dismisses it.
   public func performAction(id: Toast.ID) {
     guard let action = toasts.first(where: { $0.id == id })?.action else { return }
@@ -203,10 +215,12 @@ public final class ToastCenter {
 
   /// "Clear all": removes every toast, including sticky ones, and resets the hover state.
   public func clearAll() {
+    let told = toasts.compactMap(\.onDismiss)
     toasts.removeAll()
     showsClearAll = false
     isHovered = false
     scheduleDismissal()
+    for onDismiss in told { onDismiss() }
   }
 
   /// Edits a live toast in place (download progress, title after completion). Returns `false` if no

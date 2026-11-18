@@ -368,12 +368,18 @@ public protocol CommandContext: AnyObject {
   func performBackendAction(_ action: BackendAction)
   /// Downloads running now (paused ones too): another account's data opening stops them.
   var activeDownloadCount: Int { get }
+  /// Help › Restart walkthrough: the tour again, in the Playground.
   func startWalkthrough()
+  /// "Skip tour".
   func endWalkthrough()
   /// This build has notes of recent updates to show (a published build; default: none).
   var hasWhatsNew: Bool { get }
   /// Shows them, as What's New… in the app menu does (default: nothing).
   func showWhatsNew()
+  /// "Hide tip": the hint on screen goes, as its "Got it!" would take it.
+  func hideTip()
+  /// A hint or the tour's card is on screen ("Hide tip" has something to hide).
+  var isShowingTip: Bool { get }
   /// A `window.open` popup shown in the `.popup` modal: close it, or adopt it as a split-screen tab / mini-window.
   func handlePopup(_ popupID: UUID, action: PopupAction)
   /// The override key (fn/⌃) was pressed/released: mirror into `AppFocusState.overrideMode` (whose sidebar peek asks
@@ -587,6 +593,8 @@ public extension CommandContext {
   func endWalkthrough() {}
   var hasWhatsNew: Bool { false }
   func showWhatsNew() {}
+  func hideTip() {}
+  var isShowingTip: Bool { false }
   func handlePopup(_ popupID: UUID, action: PopupAction) {}
   func overrideModeDidChange(_ on: Bool) {}
   var isShowingUIModal: Bool { false }

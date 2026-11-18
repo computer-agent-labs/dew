@@ -99,8 +99,9 @@ struct TabRowView: View {
     return hovered || !app.preferences.lockedSectionEnabled || !LockedSection.contains(tab)
   }
 
-  /// ✓ shows on a hovered row, unlocked and not being renamed.
-  private var showsDone: Bool { hovered && !tab.locked && !isRenaming }
+  /// ✓ shows on a hovered row, unlocked and not being renamed; and, without the pointer, on the practice page the tour's
+  /// Done step points at ("click its ✓": `HintSystem.tourDoneRow`).
+  private var showsDone: Bool { (hovered || app.hints?.tourDoneRow == tab.id) && !tab.locked && !isRenaming }
   /// The pointer is on the ✓: the title strikes through, its sub-pages' too ("mark as done" preview).
   private var previewsDone: Bool { hoveringDone && showsDone }
 
@@ -204,7 +205,7 @@ struct TabRowView: View {
         .contextMenu { TabRowMenuContent(tab: tab) }
         .overlay(MiddleClickView { [weak tab] in
           guard let tab else { return }
-          app.actions.removeTab(tab)
+          app.markDoneByPointer([tab])
         })
         .accessibilityIdentifier("tabRow.\(tab.id.uuidString)")
       }
@@ -482,7 +483,7 @@ struct TabRowView: View {
             .transition(.offset(x: 10).combined(with: .opacity))
         }
         if showsDone {
-          Button { app.actions.removeTab(tab); hoveringDone = false } label: { Image(systemName: "checkmark") }
+          Button { app.markDoneByPointer([tab]); hoveringDone = false } label: { Image(systemName: "checkmark") }
             .buttonStyle(TabBindingButtonStyle(hovering: $hoveringDone))
             .dewToolTip([DewToolTip("Mark as done",
                                     shortcut: tab.displayInSideView ? app.keycaps(.doneSidePage) : app.keycaps(.doneMainPage))],
@@ -492,6 +493,8 @@ struct TabRowView: View {
             .zIndex(4)
             .accessibilityLabel("Mark as done")
             .accessibilityIdentifier("tabRow.done")
+            // The tour's Done step rings this ✓ itself.
+            .hintAnchor(.practiceDoneButton, of: tab.id)
             .uiAnchor("tabRow.done.\(tab.id.uuidString)", when: isActiveRow || hovered)
         }
         if tab.liveState.isAudible || tab.liveState.isMuted {
@@ -522,6 +525,9 @@ struct TabRowView: View {
   // MARK: Actions
 
   private func click() {
+    // Tips: a click that brings another page to the front is a pointer switch (whichever branch below does it).
+    let before = app.focusedTab?.id
+    defer { app.noteSidebarClick(before: before) }
     // Pointer action: page-command-click
     if NSApp.currentEvent?.modifierFlags.contains(.command) == true {
       app.actions.toggleSelection(tab)

@@ -42,6 +42,7 @@ enum SidebarEmptySpaceMenu {
     menu.addItem(ClosureMenuAction.item(title: "New Folder", symbol: "folder.badge.plus") { [weak app, weak workspace] in
       guard let app, let workspace, let folder = app.actions.createFolder(in: workspace) else { return }
       app.sidebar.renamingFolderItemID = folder.id
+      app.actions.hints.signal(.folderMade)
     })
     // In the Locked section, above the hairline: the pages put in it are locked (`LockedSection`).
     if LockedSection.isEnabled {
@@ -65,8 +66,8 @@ enum TabListRowMetrics {
   /// A section's "Drop a page here" area: its text's height at `width`, the icon's room when it shows one.
   @MainActor
   static func emptyDropAreaHeight(for section: TabListSection, width: CGFloat, icon: Bool = false, quick: Bool = false,
-                                  quickKeys: String? = nil) -> CGFloat {
-    let text = EmptyAreaCopy.text(for: section, quick: quick, quickKeys: quickKeys) as NSString
+                                  quickKeys: String? = nil, explains: Bool = false) -> CGFloat {
+    let text = EmptyAreaCopy.text(for: section, quick: quick, quickKeys: quickKeys, explains: explains) as NSString
     let h = text.boundingRect(with: NSSize(width: max(100, width - 36), height: 200), options: [.usesLineFragmentOrigin],
                               attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).height
     return ceil(h) + 36 + 2 * emptyDropAreaVerticalInset + (icon ? SideSectionPlacement.dropAreaIconRoom : 0)

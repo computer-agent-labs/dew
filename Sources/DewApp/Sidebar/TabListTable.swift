@@ -1318,6 +1318,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     return index == 0 || (index == 1 && Self.isActions(rows.first))
   }
 
+  /// The tour's sidebar step is on: the drop areas say what their parts are for, and are as tall as that takes.
+  private var explainsSections: Bool {
+    app.sidebar.tabDrag == nil && workspace?.liveState.showsSections == true && !HintLook.sidebarOneAtATime
+  }
+
   private func rowHeight(_ row: SidebarRow, in table: NSTableView, at index: Int) -> CGFloat {
     // The first and last rows of a folder's card: its room above and under them too.
     let card = (row.card?.paddingTop ?? 0) + (row.card?.paddingBottom ?? 0)
@@ -1330,8 +1335,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .actions: return WorkspaceActionsRow.rowHeight(atTop: index == 0)
     case .sideLockLine: return SideLockLine.rowHeight
     case .lockDropArea(let taken):
-      return taken ? LockDropAreaView.height(width: table.bounds.width) - Metrics.tabRowPitch
-        : LockDropAreaView.height(width: table.bounds.width)
+      let height = LockDropAreaView.height(width: table.bounds.width, explains: explainsSections)
+      return taken ? height - Metrics.tabRowPitch : height
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
     case .newChat: return Metrics.tabRowPitch
@@ -1341,8 +1346,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .emptyDropArea(let section):
       let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width,
                                                   quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true,
-                                                  quickKeys: app.glyphs(.goToQuick))
-      return section == .side ? max(natural, sideDropAreaHeight ?? 0) : natural
+                                                  quickKeys: app.glyphs(.goToQuick), explains: explainsSections)
+      return section == .side && !explainsSections ? max(natural, sideDropAreaHeight ?? 0) : natural
     }
   }
 
@@ -1462,6 +1467,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// The height of `table`'s rows, laid out in full.
   private static func contentHeight(of table: NSTableView) -> CGFloat {
     table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).maxY : 0
+  }
+
+  /// The Main list has more rows than its part of the sidebar shows: it scrolls. (Tips: "too many pages" is this,
+  /// whatever their number.)
+  var mainListOverflows: Bool {
+    guard let table, let clip = container?.main.scroll.contentView else { return false }
+    return Self.contentHeight(of: table) > clip.bounds.height + 1
   }
 
   // MARK: Scrolling under a dragged page
@@ -2581,14 +2593,26 @@ struct EmptyAreaCell: View {
   var body: some View {
     EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section),
                           quick: app.sidebar.tabDrag == nil && app.currentWorkspace?.isQuick == true && app.currentWorkspace?.tabs.isEmpty == true,
-                          quickKeys: app.glyphs(.goToQuick))
+                          quickKeys: app.glyphs(.goToQuick),
+                          explains: app.sidebar.tabDrag == nil && app.currentWorkspace?.liveState.showsSections == true
+                            && !HintLook.sidebarOneAtATime)
   }
 }
 
 enum EmptyAreaCopy {
+  /// What each part of the sidebar is for, as the tour's sidebar step shows it in the part's own drop area.
+  static let locked = "Locked pages are the ones you keep. Clear never closes them."
+  static func explained(_ section: TabListSection) -> String {
+    switch section {
+    case .main: return "Pages are what you're on today. Mark them as done (✓) when you're done."
+    case .side: return "Side is for a second page, right beside the first."
+    }
+  }
+
   /// `quick`: empty Quick's line (`ShortcutSentences.quickEmpty`), with Go to Quick's keys when it has some
-  /// (`quickKeys`, `AppState.glyphs(.goToQuick)`).
-  static func text(for section: TabListSection, quick: Bool = false, quickKeys: String? = nil) -> String {
+  /// (`quickKeys`, `AppState.glyphs(.goToQuick)`). `explains`: the tour's sidebar step's line instead.
+  static func text(for section: TabListSection, quick: Bool = false, quickKeys: String? = nil, explains: Bool = false) -> String {
+    if explains { return explained(section) }
     if quick && section == .main { return ShortcutSentences.quickEmpty(keys: quickKeys) }
     switch section {
     case .main: return "Drop a page here to show it in the main area"

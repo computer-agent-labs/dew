@@ -65,7 +65,7 @@ private struct ToastCardView: View {
         Spacer(minLength: 8)
 
         if toast.showsDismissButton {
-          Button { app.toasts.dismiss(id: toast.id) } label: {
+          Button { app.toasts.dismissByPerson(id: toast.id) } label: {
             Image(systemName: "multiply")
               .font(.system(size: 13, weight: .semibold))
               .foregroundStyle(Color.secondary.opacity(0.9))

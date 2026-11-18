@@ -175,6 +175,9 @@ final class BrowserWindows {
     return frame
   }
 
+  /// The windows of the last quit aren't back yet (signed out or setting up: they open once that's done).
+  var isRestoringWindows: Bool { restorePending }
+
   /// Opens the other windows that were open at the last quit, each on its workspace and where it was (behind the first
   /// one, which shows the library's current workspace: the active window's then). A window whose workspace is gone or
   /// already shown isn't reopened.
@@ -361,7 +364,8 @@ final class BrowserWindows {
           if entries.filter({ !$0.app.isClosed }).count > 1 {
             close(app)
           } else {
-            let made = services.actions.createUntitledWorkspace(goTo: app === active, editTitle: false)
+            // (Dew's doing, not the person's: nothing for Tips to count.)
+            let made = services.actions.hints.automated { services.actions.createUntitledWorkspace(goTo: app === active, editTitle: false) }
             if app !== active { app.shownWorkspace = made; app.activeApplet = nil; updateOtherWindowsWorkspaces() }
             app.refreshDisplayedTabs(immediately: true)
           }

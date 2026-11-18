@@ -295,6 +295,7 @@ struct TidyBroomButton: View {
         : "Puts this workspace's related pages together, and a big group in a folder. You can undo it.")
       .accessibilityIdentifier("sidebar.tidy")
       .uiAnchor("sidebar.tidy")
+      .hintAnchor(.tidyBroom)
     }
   }
 
@@ -347,6 +348,7 @@ struct ClearWorkspaceButton: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
+    .hintAnchor(.clearButton)
     .disabled(!enabled)
     .opacity(enabled ? 1 : 0.45)
     .dewToolTip(underRow ? [] : [DewToolTip("Close the unlocked pages under this line")], side: .trailing)

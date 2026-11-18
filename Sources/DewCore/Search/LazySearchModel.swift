@@ -684,7 +684,17 @@ public final class LazySearchModel {
     perform(option, sectionTitle: flatSectionTitles[index], secondaryAction: secondary)
   }
 
+  /// Something was picked in this presentation.
+  public private(set) var performedAny = false
+
+  /// Closed like this, the person looked for something and didn't take anything: a few words typed (a phrase, not a
+  /// name's first letters), nothing picked.
+  public var wasLeftEmpty: Bool {
+    !performedAny && text.split(whereSeparator: { $0 == " " || $0.isNewline }).count >= 3
+  }
+
   public func perform(_ option: LazySearchOption, sectionTitle: String = "", secondaryAction: LazySearchSecondaryAction? = nil) {
+    performedAny = true
     let ctx = env.context
     let side = openInSide
     let here = openHere
@@ -980,6 +990,8 @@ public final class LazySearchModel {
       }
     } else {
       ctx.goToTab(id)
+      // Tips: an open page found by typing, and now in front (`HintSignal.foundPageInLazySearch`; the tour's first step).
+      if ctx.primaryTabID == id || ctx.secondaryTabID == id { env.hints.lazySearchPicked(id) }
     }
   }
 

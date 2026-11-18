@@ -217,6 +217,8 @@ extension AppState: CommandContext {
       return
     }
     actions.removeTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
+    // A Done command run by its key that took a page: one signal per gesture (the first page of a selection).
+    if source == .keyboardShortcut, userInitiated, !stackUndo, tab.liveState.pendingDeletion { actions.hints.signal(.doneByKey) }
   }
 
   func reopenClosedTab(_ tabID: UUID) -> Bool {
@@ -300,7 +302,9 @@ extension AppState: CommandContext {
     // Folders in Quick too (Organize makes them there); not in Shared with me.
     guard let ws = currentWorkspace else { return }
     switch actions.newFolder(in: ws) {
-    case .folder(let folder)?: sidebar.renamingFolderItemID = folder.id
+    case .folder(let folder)?:
+      sidebar.renamingFolderItemID = folder.id
+      actions.hints.signal(.folderMade)
     case .divider(let divider)?: sidebar.renamingFolderItemID = divider.id
     case nil: break
     }
@@ -461,6 +465,8 @@ extension AppState: CommandContext {
     }
     withAppAnimation(.fastSnap) { rightPanel.toggleSideView(type) }
     refreshDisplayedTabs()
+    // The cheat sheet came up (the same command hides it again: that isn't opening it).
+    if kind == .cheatSheet, rightPanel.isShowingOrOpening, rightPanel.sideViewType == .cheatSheet { actions.hints.signal(.cheatSheetOpened) }
   }
 
   func setFocusMode(_ on: Bool) {
@@ -777,7 +783,10 @@ extension AppState: CommandContext {
     get { library.linkPreviewMode }
     set { library.linkPreviewMode = newValue }
   }
-  func saveLinkRule(_ rule: LinkRule) { library.saveLinkRule(rule) }
+  func saveLinkRule(_ rule: LinkRule) {
+    library.saveLinkRule(rule)
+    actions.hints.signal(.linkRuleSaved)
+  }
   func updateLinkRule(_ rule: LinkRule) { library.updateLinkRule(rule) }
   func removeLinkRule(id: UUID) { library.removeLinkRule(id: id) }
   var tweakLibrary: BrowserLibrary? { library }
@@ -1036,6 +1045,14 @@ extension AppState: CommandContext {
   }
 
   func overrideModeDidChange(_ on: Bool) { focus.overrideMode = on }
+
+  // MARK: Tips
+
+  /// Help › Restart walkthrough (setup's end starts the first one itself: `OnboardingSystem.finish`).
+  func startWalkthrough() { hints?.restartTour() }
+  func endWalkthrough() { hints?.tourSkip() }
+  func hideTip() { hints?.hideTip() }
+  var isShowingTip: Bool { hints?.isShowingTip ?? false }
 
   /// The main window's; a mini-window's questions hold only its own keys (`isMiniWindowPrompting`).
   var isShowingUIModal: Bool { modals.current != nil }

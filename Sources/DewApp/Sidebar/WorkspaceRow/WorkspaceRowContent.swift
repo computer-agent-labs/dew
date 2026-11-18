@@ -75,6 +75,7 @@ struct WorkspaceRowTile: View {
           app.dragController.beginWorkspaceDrag(workspace)
         })
     }
+    .hintAnchor(.homeWorkspaceTile, of: workspace.id)
     .buttonStyle(WorkspaceRowPressStyle())
     .dewPointerStyle(.link)
     // The row says which tile the pointer is on (`hoveredTile`), not SwiftUI's hover.

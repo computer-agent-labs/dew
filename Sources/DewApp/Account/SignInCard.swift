@@ -676,8 +676,8 @@ struct SignInCardButtonStyle: ButtonStyle {
       .frame(maxWidth: .infinity)
       .frame(height: 40)
       .background {
+        // Flat: no shadow in the accent (no glow under action buttons).
         shape.fill(SignInCardColors.accent)
-          .shadow(color: SignInCardColors.accent.opacity(0.3), radius: 8, y: 3)
       }
       .contentShape(shape)
       .opacity(configuration.isPressed ? 0.85 : 1)

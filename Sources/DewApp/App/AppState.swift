@@ -82,6 +82,8 @@ final class AppState {
     get { services.onboarding }
     set { services.onboarding = newValue }
   }
+  /// Tips: the tour and the hints, shared by every window (`HintSystem`).
+  var hints: HintSystem? { services.hints }
   /// Signed out → the sign-in card, signed in → setup (still the card), then the browser.
   /// Automation explicitly opts out; account E2E turns this on for the welcome-window tests.
   var enforcesAccountGate: Bool {
@@ -909,8 +911,10 @@ final class AppState {
     case .orderedLockedTabList:
       // Turned on (with Classic sidebar on): every workspace's locked pages first, as before.
       if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
-    case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints, .pagePreviews,
-         .showUrlInTitleBar, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
+    case .enableNudges, .reduceHints:
+      hints?.settingsChanged()
+    case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
+         .showUrlInTitleBar, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
          .peekLockedPageLinks, .suggestions:
       break
     case .playProtectedVideoWithWebKit:
@@ -962,7 +966,8 @@ final class AppState {
   var undoChangeCount: Int { undoStack.changeCount }
 
   func undo() {
-    if let title = undoStack.undo() {
+    // What an Undo puts back isn't the person doing it again: Tips count nothing of it.
+    if let title = actions.hints.automated({ undoStack.undo() }) {
       // Its toast may show in another window (it was made there).
       for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
     }
@@ -983,6 +988,24 @@ final class AppState {
   // MARK: Convenience used by views
 
   func open(_ url: URL, in tab: BrowserTab) { runtime.navigate(tab, to: url) }
+
+  /// A ✓ or a menu's "Mark as done": the pages go, and Tips hear of one pointer Done however many pages it took (none
+  /// when nothing went: a locked page asks first).
+  func markDoneByPointer(_ tabs: [BrowserTab], showLockWarning: Bool = true) {
+    var done = false
+    let before = undoChangeCount
+    for tab in tabs {
+      actions.removeTab(tab, stackUndo: undoChangeCount > before, showLockWarning: showLockWarning)
+      done = done || tab.liveState.pendingDeletion
+    }
+    if done { actions.hints.signal(.doneByPointer) }
+  }
+
+  /// A click on a page's row brought another page to the front (`before`: the one that was): a pointer switch for Tips.
+  func noteSidebarClick(before: UUID?) {
+    guard let now = focusedTab?.id, now != before else { return }
+    actions.hints.pageSwitched(now, via: .pointer)
+  }
 }
 
 struct CommandBarRequest: Sendable, Equatable {

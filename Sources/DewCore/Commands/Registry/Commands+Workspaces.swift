@@ -63,7 +63,7 @@ extension Commands {
         let archived = workspace?.archivedAt != nil
         return CommandRow(title: archived ? "Remove from archived workspaces" : "Archive workspace", subtitle: workspace?.title,
                           subtitleIcon: workspace.map { .symbol($0.icon) }, icon: .symbol("tray.and.arrow.\(archived ? "up" : "down").fill"),
-                          disabled: workspace?.isSpecial != false, category: .workspaces, keywords: "delete remove", priority: .medium)
+                          disabled: workspace?.isBuiltIn != false, category: .workspaces, keywords: "delete remove", priority: .medium)
       }) { inv in
         guard let workspace = inv.context.currentWorkspace else { return }
         if workspace.archivedAt != nil { inv.context.unarchiveWorkspace(workspace.id) } else { inv.context.archiveWorkspace(workspace.id) }
@@ -71,7 +71,7 @@ extension Commands {
 
       CommandDefinition(.deleteWorkspace, row: { env in
         let workspace = env.context.currentWorkspace
-        let disabled = workspace?.isSpecial != false
+        let disabled = workspace?.isBuiltIn != false
         let subtitle = disabled && workspace != nil ? "⚠️ \(workspace?.title ?? "this") workspace can't be deleted, use clean up instead!" : workspace?.title
         return CommandRow(title: "Delete workspace", subtitle: subtitle,
                           subtitleIcon: workspace != nil && !disabled ? .symbol(workspace?.icon ?? "") : nil, icon: .symbol("folder.badge.minus"),
@@ -82,12 +82,12 @@ extension Commands {
       },
 
       CommandDefinition(.deleteAllEmptyWorkspaces, row: { env in
-        let workspaces = env.context.workspaces.filter { $0.tabCount == 0 && !$0.isSpecial }
+        let workspaces = env.context.workspaces.filter { $0.tabCount == 0 && !$0.isBuiltIn }
         return CommandRow(title: "Delete all empty workspaces",
                           subtitle: workspaces.isEmpty ? "Nothing to delete" : "this will delete \(workspaces.count) \("workspace".pluralize(count: workspaces.count)) and can not be undone!",
                           icon: .symbol("folder.badge.minus"), disabled: workspaces.isEmpty, category: .workspaces, keywords: "all remove", priority: .low)
       }) { inv in
-        for workspace in inv.context.workspaces where workspace.tabCount == 0 && !workspace.isSpecial { inv.context.deleteWorkspace(workspace.id, undoable: true) }
+        for workspace in inv.context.workspaces where workspace.tabCount == 0 && !workspace.isBuiltIn { inv.context.deleteWorkspace(workspace.id, undoable: true) }
       },
 
       // A workspace viewer: every workspace with its pages, in one sheet.

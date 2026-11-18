@@ -110,6 +110,8 @@ struct EmptyTabsDropAreaView: View {
   /// Empty Quick's own line (`ShortcutSentences.quickEmpty`), naming Go to Quick's keys (`quickKeys`) when it has some.
   var quick = false
   var quickKeys: String?
+  /// The tour's sidebar step: it says what the part is for (`EmptyAreaCopy.explained`).
+  var explains = false
   @Environment(Palette.self) private var palette
 
   /// The room above and below the outline in its row.
@@ -118,8 +120,9 @@ struct EmptyTabsDropAreaView: View {
   /// The row's height in a row `width` wide: its text, the padding around it and the room above and below, and with
   /// `icon` the split screen's icon above the text (`SideSectionPlacement.dropAreaIconRoom`).
   static func height(for section: TabListSection, width: CGFloat, icon: Bool = false, quick: Bool = false,
-                     quickKeys: String? = nil) -> CGFloat {
-    TabListRowMetrics.emptyDropAreaHeight(for: section, width: width, icon: icon, quick: quick, quickKeys: quickKeys)
+                     quickKeys: String? = nil, explains: Bool = false) -> CGFloat {
+    TabListRowMetrics.emptyDropAreaHeight(for: section, width: width, icon: icon, quick: quick, quickKeys: quickKeys,
+                                          explains: explains)
   }
 
   var body: some View {
@@ -127,12 +130,12 @@ struct EmptyTabsDropAreaView: View {
     GeometryReader { proxy in
       VStack(spacing: 10) {
         // A point short still fits it: the grown area's height is rounded down to whole points.
-        if section == .side
-          && proxy.size.height + 2 * Self.verticalInset >= Self.height(for: section, width: proxy.size.width, icon: true) - 1 {
+        if section == .side, !explains,
+           proxy.size.height + 2 * Self.verticalInset >= Self.height(for: section, width: proxy.size.width, icon: true) - 1 {
           Image(systemName: "rectangle.righthalf.inset.fill.arrow.right")
             .font(.system(size: 22, weight: .regular))
         }
-        Text(EmptyAreaCopy.text(for: section, quick: quick, quickKeys: quickKeys))
+        Text(EmptyAreaCopy.text(for: section, quick: quick, quickKeys: quickKeys, explains: explains))
           .font(.system(.body).weight(.medium))
           .multilineTextAlignment(.center)
       }
@@ -141,6 +144,8 @@ struct EmptyTabsDropAreaView: View {
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
     }
     .background(PageDropOutline(color: color, isLit: isTargeted))
+    // (The tour's sidebar step rings it, one part at a time.)
+    .hintAnchor(section == .side ? .sidebarSide : .sidebarPages)
     .padding(.vertical, Self.verticalInset)
     .onChange(of: isTargeted) { _, targeted in
       if targeted { Haptics.perform(.alignment) }
@@ -154,21 +159,37 @@ struct EmptyTabsDropAreaView: View {
 /// under it: the page lands at the Locked section's end, locked (`SidebarDropTarget.lockedSection`).
 struct LockDropAreaView: View {
   let isTargeted: Bool
+  /// The tour's sidebar step: it says what the part is for (`EmptyAreaCopy.locked`), on as many lines as that takes.
+  var explains = false
   @Environment(Palette.self) private var palette
 
-  /// One line of text in the outline, with the drop areas' room above and below it in the row.
-  static func height(width: CGFloat) -> CGFloat { 40 + 2 * EmptyTabsDropAreaView.verticalInset }
+  /// One line of text in the outline, with the drop areas' room above and below it in the row; explaining, as tall as
+  /// its words need.
+  static func height(width: CGFloat, explains: Bool = false) -> CGFloat {
+    guard explains else { return 40 + 2 * EmptyTabsDropAreaView.verticalInset }
+    let text = EmptyAreaCopy.locked as NSString
+    let h = text.boundingRect(with: NSSize(width: max(100, width - 36 - 17), height: 200), options: [.usesLineFragmentOrigin],
+                              attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).height
+    return ceil(h) + 24 + 2 * EmptyTabsDropAreaView.verticalInset
+  }
 
   var body: some View {
     let color = palette.accent
-    HStack(spacing: 6) {
+    HStack(alignment: .firstTextBaseline, spacing: 6) {
       Image(systemName: "lock.fill").font(.system(size: 11, weight: .semibold))
-      Text("Drop here to lock").font(.system(.body).weight(.medium)).lineLimit(1)
+      if explains {
+        Text(EmptyAreaCopy.locked).font(.system(.body).weight(.medium)).multilineTextAlignment(.leading)
+          .fixedSize(horizontal: false, vertical: true)
+      } else {
+        Text("Drop here to lock").font(.system(.body).weight(.medium)).lineLimit(1)
+      }
     }
+    .padding(.horizontal, explains ? 18 : 0)
     .foregroundColor(color.highlighted(.mild))
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(PageDropOutline(color: color, isLit: isTargeted))
     .e2eFrame("sidebar.lockDropArea")
+    .hintAnchor(.sidebarLocked)
     .padding(.vertical, EmptyTabsDropAreaView.verticalInset)
     .accessibilityHidden(true)
   }
@@ -178,7 +199,9 @@ struct LockDropAreaView: View {
 struct LockDropAreaCell: View {
   @Environment(AppState.self) private var app
   var body: some View {
-    LockDropAreaView(isTargeted: app.sidebar.tabDrag?.hoveredTarget == .lockedSection)
+    LockDropAreaView(isTargeted: app.sidebar.tabDrag?.hoveredTarget == .lockedSection,
+                     explains: app.sidebar.tabDrag == nil && app.currentWorkspace?.liveState.showsSections == true
+                       && !HintLook.sidebarOneAtATime)
   }
 }
 

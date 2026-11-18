@@ -99,7 +99,7 @@ extension UIAnchors {
   public static let settingPlaces: [String: SettingPlace] = [
     "downloads-folder": SettingPlace("Save downloads to", .general),
     "quit-protection": SettingPlace("Ask before quitting", .general),
-    "reduce-hints": SettingPlace("Tips and shortcut hints", .general),
+    "tips": SettingPlace("Tips and shortcut hints", .general),
     "page-previews": SettingPlace("Page previews", .general),
     "suggestions": SettingPlace("Suggestions", .general),
     "usage-stats": SettingPlace("Share usage stats", .general),
@@ -151,7 +151,7 @@ extension UIAnchors {
 
   /// Settings with no control of their own to point at, and where they're changed instead.
   public static let settingsWithoutAnchor: [String: String] = [
-    "tips": "No switch of its own: Settings › General's Tips and shortcut hints is reduce-hints.",
+    "reduce-hints": "No switch in Settings (Tips and shortcut hints is tips); `dew settings` and Dew Agent change it.",
     "glass-background": "No switch in Settings; `dew settings` and Dew Agent change it.",
     "theme-colors": "The Personal theme's colours, in the theme picker that Personal opens (settings.theme).",
   ]

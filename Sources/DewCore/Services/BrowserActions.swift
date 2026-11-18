@@ -23,6 +23,9 @@ public final class BrowserActions {
   @ObservationIgnored public var clock: () -> Date = Date.init
   /// Where hints get a command's keys (`ShortcutStore.keycaps(for:)`); set by the app's command system.
   @ObservationIgnored public weak var shortcuts: ShortcutStore?
+  /// Tips: what the person did, said where it succeeded (`HintReporter`; the app's `HintSystem` listens). Shared with the
+  /// command environment.
+  @ObservationIgnored public var hints = HintReporter()
 
   /// Recently closed ("limbo") pages that can still be undone, most recent first (command bar "Recent Pages").
   @ObservationIgnored public private(set) var recentlyClosed: [BrowserTab] = [] {
@@ -563,6 +566,9 @@ public final class BrowserActions {
       FolderLayout.normalize(workspace)
     }
     if !url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { noteNavigation(in: workspace) }
+    hints.signal(.pageOpened)
+    if url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { hints.signal(.newPageOpened) }
+    if displayInSideView, switchToTab { hints.sideOpened(newTab.id) }
 
     if switchToTab {
       if library.isShownInOtherWindow(workspace) { goToWorkspace(workspace, userInitiated: false) }
@@ -701,6 +707,8 @@ public final class BrowserActions {
     for child in removedChildren { fx.unload(child) }
     fx.unload(tab)
     noteClosed([tab] + removedChildren)
+    // Tips: the pages that went (the tour's Done step is a practice page marked done, by the person).
+    for page in [tab] + removedChildren { hints.pageDone(page.id) }
 
     checkToClosePrivateWorkspace(workspace)
     leaveEmptiedQuick(workspace)
@@ -714,6 +722,8 @@ public final class BrowserActions {
       // its page was closed again since (that close has its own step).
       guard !step.done else { self.closeUndosPassedOver += 1; return }
       self.closeUndosRun += 1
+      // The tour's Playground was put away since: its pages don't come back, and neither does it.
+      if workspace.isPlayground, !self.library.contains(workspace) { return }
       // Not back across the private browsing boundary: its workspace, or a subpage's, turned private or normal since.
       guard self.canRestore([tab] + children, into: workspace) else {
         return self.refuseUndoAcrossBoundary(into: workspace)
@@ -799,6 +809,11 @@ public final class BrowserActions {
     recentlyClosed = list
   }
 
+  /// Closed pages that leave Recent Pages for good (`putAwayPlayground`).
+  func forgetClosed(where gone: (BrowserTab) -> Bool) {
+    recentlyClosed.removeAll(where: gone)
+  }
+
   private func noteReopened(_ tabs: [BrowserTab]) {
     let ids = Set(tabs.map(\.id))
     recentlyClosed.removeAll { ids.contains($0.id) }
@@ -817,24 +832,28 @@ public final class BrowserActions {
     recentlyClosed.removeAll { $0.privateWorkspaceID == workspace.id }
   }
 
-  // MARK: - Private browsing boundary
-
-  /// Pages don't cross between private and normal workspaces (nothing of private browsing is tracked). A private
-  /// page moved or copied into a normal workspace would be saved, synced and added to history; a normal one moved into a
-  /// private workspace keeps its shared-profile browser (cookies, storage) there. Moves and copies between workspaces of
-  /// the same kind are unchanged.
   /// A thread's chat goes only in its own thread's folder (Move to Folder, a drop).
   func mayFile(_ root: BrowserTab, into folder: PageFolder) -> Bool {
     guard root.dewPage == .agentThread, let thread = library.agentThread(tab: root.id) else { return true }
     return thread.folderID == folder.id
   }
 
+  // MARK: - Private browsing boundary
+
+  /// Pages don't cross between private and normal workspaces (nothing of private browsing is tracked). A private
+  /// page moved or copied into a normal workspace would be saved, synced and added to history; a normal one moved into a
+  /// private workspace keeps its shared-profile browser (cookies, storage) there. Moves and copies between workspaces of
+  /// the same kind are unchanged.
+  ///
+  /// The tour's practice pages stay in the Playground (a move, a drag, a copy): out of it one would be synced and kept
+  /// for good.
   public func canMove(_ tab: BrowserTab, to workspace: Workspace) -> Bool {
     // A thread's chat stays in Agents (its pages may leave).
     // A page of a thread whose source workspace is incognito now browses off the record: private when it leaves
     // Agents too. Within Agents (a refile, an Undo) it stays as it is.
     (tab.isPrivatePage || (!workspace.isAgents && library.agentThreadSourceIsPrivate(tab))) == workspace.isPrivate
       && (tab.dewPage != .agentThread || workspace.isAgents)
+      && (!tab.isPlaygroundPractice || workspace.isPlayground)
   }
 
   /// Pages that just turned private (their workspace incognito): Dew Agent is off there. A report still
@@ -1020,6 +1039,7 @@ public final class BrowserActions {
       if shownInMain {
         setSecondary(tab, in: workspace)
         fx.setSplitScreen(open: true)
+        hints.sideOpened(tab.id)
       }
       if shownInSide {
         if sideEmptied { fx.setSplitScreen(open: false) }
@@ -1121,6 +1141,7 @@ public final class BrowserActions {
     FolderLayout.normalize(workspace)
     if tab.displayInSideView {
       fx.setSplitScreen(open: true)
+      hints.sideOpened(tab.id)
     } else if let panel = back?.panel, panel != RightPanelShown(showing: true, view: .sideWebView),
               library.currentWorkspace === workspace,
               undoing || !workspace.secondaryTabs.contains(where: { !$0.liveState.pendingDeletion }) {
@@ -1318,7 +1339,7 @@ public final class BrowserActions {
     let children = tab.childTabs.filter { !$0.liveState.pendingDeletion }
       .compactMap { c in source.tabsArray.firstIndex(of: c).map { ($0, c) } }
       .sorted { $0.0 < $1.0 }.map(\.1)
-    let moved = [tab] + children.filter { !$0.displayInSideView }
+    let moved = [tab] + children.filter { !$0.displayInSideView && canMove($0, to: target) }
     // In place: the pages of the family the workspace's panes show (its page, or a subpage going with it).
     let shownMain = inPlace ? moved.first { $0 === source.primaryTab } : nil
     let shownSide = inPlace && tab === source.secondaryTab ? tab : nil
@@ -1331,7 +1352,7 @@ public final class BrowserActions {
     target.addToTabs(tab)
     if parent != nil { tab.parent = nil }
     for child in children {
-      if child.displayInSideView { child.parent = nil; continue }
+      if !moved.contains(child) { child.parent = nil; continue }
       if !inPlace, source.primaryTab === child { source.primaryTab = nil }
       source.removeFromTabs(child)
       target.addToTabs(child)
@@ -1357,17 +1378,22 @@ public final class BrowserActions {
     guard canUndo else { return }
     // A move the person made (a rule's isn't undoable): suggestions count a link from another app moved (c2).
     didMoveTab?(tab, target)
+    // By hand (a rule's move and the Playground's put-away can't be undone and end above); once for several pages.
+    if !stackUndo { hints.signal(.pageMovedToWorkspace) }
     fx.registerUndo(title: "Page moved", stack: stackUndo, undo: { [weak self] in
       guard let self else { return }
+      // Moved out of the tour's Playground, which was put away since: the page stays where it is, and the Playground
+      // doesn't come back.
+      if source.isPlayground, !self.library.contains(source) { return }
       // Not back across the private browsing boundary: a workspace it or a subpage is in turned private or normal since.
-      guard self.canRestore([tab] + children.filter { !$0.displayInSideView }, into: source) else {
+      guard self.canRestore([tab] + children.filter { moved.contains($0) }, into: source) else {
         return self.refuseUndoAcrossBoundary(into: source)
       }
       if !self.library.contains(source) { self.restoreDeletedWorkspace(source, at: self.library.regularVisibleWorkspaces.count) }
       // Back by its neighbours, not its old index (the source may have changed meanwhile without an Undo step of its
       // own), under its parent again only while that's still a page of its own there, in its section, and the page has
       // no subpages with it (subpages nest one level).
-      let movedChildren = children.filter { !$0.displayInSideView }
+      let movedChildren = children.filter { moved.contains($0) }
       if let parent, parent.workspace === source, !parent.liveState.pendingDeletion, parent.parent == nil,
          parent.displayInSideView == tab.displayInSideView, movedChildren.isEmpty {
         tab.parent = parent
@@ -1382,6 +1408,10 @@ public final class BrowserActions {
         last = child
       }
       if let membership { tab.setMembership(membership) }
+      // A subpage that couldn't go and stayed behind on its own is under its page again, if it's still there so.
+      for child in children where !moved.contains(child) && !child.displayInSideView && child.workspace === source && child.parent == nil {
+        child.parent = tab
+      }
       for (page, locked, lockedURL) in held where page.workspace === source {
         page.locked = locked
         page.lockedURL = lockedURL
@@ -1500,8 +1530,11 @@ public final class BrowserActions {
     guard workspace.archivedTimestamp == nil, library.workspaces.contains(workspace) else { return }
     // Shown in another window: that window comes forward as it is, its right panel too.
     let inOtherWindow = library.isShownInOtherWindow(workspace)
+    let switched = library.currentWorkspace !== workspace
     switchWorkspace(to: workspace)
     voluntaryChange = userInitiated
+    // The person's own switch (a tile, a key, a swipe), not one that follows a page or a closed workspace.
+    if switched, userInitiated { hints.signal(.workspaceSwitched) }
     if workspace.primaryTab == nil && workspace.secondaryTab == nil, let first = workspace.primaryTabs.first {
       setPrimary(first, in: workspace)
     }
@@ -1558,6 +1591,7 @@ public final class BrowserActions {
     // On a profile whose sites from before rules waited for a workspace: they're its rules now.
     library.adoptLegacyLinkRules()
     Analytics.capture(.workspaceCreated(isPrivate: isPrivate))
+    hints.signal(.workspaceCreated)
     if goTo { goToWorkspace(ws) }
     if editTitle {
       ws.liveState.editingAttribute = .title
@@ -1663,12 +1697,14 @@ public final class BrowserActions {
     let firstNamed = ws.liveState.awaitsFirstName && ws.title?.trimmingCharacters(in: .whitespaces).isEmpty == false
     if firstNamed { ws.liveState.awaitsFirstName = false }
     if let iconURL { ws.iconURL = iconURL }
-    if let isPrivate { ws.isPrivate = isPrivate }
+    // The tour's Playground is never incognito and stays on Personal: its pages (what the person opened there too) go
+    // back to an ordinary workspace when it's put away, which a page can't do across the private browsing boundary.
+    if let isPrivate, !ws.isPlayground { ws.isPrivate = isPrivate }
     if ws.isPrivate && !wasPrivate {
       pagesTurnedPrivate(ws.tabs)
       onWorkspaceTurnedPrivate?(ws)
     }
-    if let ownProfile, !ws.isPrivate { ws.profileID = ownProfile ? (ws.profileID ?? ws.id) : nil }
+    if let ownProfile, !ws.isPrivate, !ws.isPlayground { ws.profileID = ownProfile ? (ws.profileID ?? ws.id) : nil }
     if userInitiated { ws.closesWhenEmpty = false }
     workspaceProfileChanged(ws, from: profileBefore, parent: parentBefore)
     onWorkspaceEdited?(ws)
@@ -1688,7 +1724,7 @@ public final class BrowserActions {
   /// Puts a workspace on a profile (nil or `BrowserProfile.personalID`: Personal). Its open pages move to it at once; an
   /// incognito workspace goes there when Incognito is turned off.
   public func setProfile(_ profileID: UUID?, for ws: Workspace) {
-    guard !ws.isQuick, !ws.isAgents else { return }
+    guard !ws.isQuick, !ws.isAgents, !ws.isPlayground else { return }
     let profileBefore = ws.persistentProfile, parentBefore = ws.privateParentID
     ws.profileID = profileID
     workspaceProfileChanged(ws, from: profileBefore, parent: parentBefore)
@@ -1740,7 +1776,7 @@ public final class BrowserActions {
   /// (saved with only what reopens it, `SessionStore.record(for:)`; never synced or offered to normal workspaces' Lazy
   /// Search) and comes back incognito.
   public func archiveWorkspace(_ ws: Workspace) {
-    guard !ws.isSpecial, let originalIndex = library.workspaces.firstIndex(of: ws) else { return }
+    guard !ws.isBuiltIn, let originalIndex = library.workspaces.firstIndex(of: ws) else { return }
     if !ws.isPrivate { Analytics.capture(.workspaceArchived) }
     let tabs = ws.tabs
     for tab in tabs { fx.unload(tab) }
@@ -1767,7 +1803,7 @@ public final class BrowserActions {
   }
 
   public func deleteWorkspace(_ ws: Workspace, undoable: Bool = true, userInitiated: Bool = true) {
-    guard !ws.isSpecial else { return }
+    guard !ws.isBuiltIn else { return }
     if userInitiated, !ws.isPrivate { Analytics.capture(.workspaceDeleted) }
     let originalIndex = library.workspaces.firstIndex(of: ws)
     let wasArchived = ws.archivedTimestamp != nil
@@ -1816,6 +1852,7 @@ public final class BrowserActions {
     }
     if userInitiated, !targets.isEmpty, !ws.isPrivate { Analytics.capture(.workspaceCleanedUp(pages: targets.count)) }
     if userInitiated && !targets.isEmpty {
+      hints.signal(.workspaceCleared)
       fx.present(toast: .init(title: "Cleaned up \(targets.count) \(targets.count == 1 ? "page" : "pages")", icon: "tornado", sentiment: .positive, showsUndo: true))
     }
   }

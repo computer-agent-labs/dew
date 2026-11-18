@@ -163,8 +163,14 @@ extension Commands {
       }) { inv in inv.context.startWalkthrough() },
 
       CommandDefinition(.endWalkthrough, fixedRow: {
-        CommandRow(title: "End walkthrough", icon: .symbol("checklist"), category: .help, keywords: "tutorial help", priority: .low)
+        CommandRow(title: "End walkthrough", icon: .symbol("checklist"), category: .help, keywords: "tutorial help skip tour", priority: .low)
       }) { inv in inv.context.endWalkthrough() },
+
+      // The keyboard's way to a hint's "Got it!" (a hint never takes the keyboard, so it has no key of its own).
+      CommandDefinition(.hideTip, row: { env in
+        CommandRow(title: "Hide tip", icon: .symbol("lightbulb.slash"), disabled: !env.context.isShowingTip, category: .help,
+                   keywords: "hint nudge got it dismiss close", priority: .low)
+      }) { inv in inv.context.hideTip() },
 
       CommandDefinition(.showHelp, fixedRow: {
         CommandRow(title: "Show help", icon: .symbol("questionmark"), category: .help, keywords: "problem how can’t", priority: .low)

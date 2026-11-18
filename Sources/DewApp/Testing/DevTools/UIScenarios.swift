@@ -159,6 +159,8 @@ enum UIScenarios {
         await scenario.perform(app: app, window: window)
         try? await Task.sleep(for: .milliseconds(700))
         WindowSnapshot.write(window: window, to: dir.appendingPathComponent("\(name).png"))
+        // A Tips card floats in a panel of its own: drawn into the snapshot where it is (`<name>-card.png`: close up).
+        HintScenarios.writeSnapshot(name: name, window: window, dir: dir)
         // Popovers are windows of their own (Workspace Settings, tooltips): `<name>-popover<i>.png`.
         let popovers = NSApp.windows.filter {
           $0 !== window && $0.isVisible && ($0 is DewToolTipWindow || String(describing: type(of: $0)).contains("Popover"))
@@ -267,7 +269,7 @@ enum UIScenarios {
 
   enum Scenario: String, CaseIterable {
     case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
-      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, miniwindow,
+      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, miniwindow, minilinktip,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
@@ -301,7 +303,10 @@ enum UIScenarios {
       shelvesempty, shelves, shelvesdark, shelfpicker, shelfpickerdark, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit, shelfnameedit, newshelfedit,
       visitnamehere, visitnameleft, visitnameback, hindsightread, hindsightaddress,
       quickempty, quickemptyrebound, quickemptyunbound, quickemptylive, quickemptynarrowed, quickemptywidened, shelvesemptyunbound,
-      bookmarksempty, bookmarksemptyunbound
+      bookmarksempty, bookmarksemptyunbound,
+      hintcard, hintcarddark, hintrow, hintrowdark, hintlong, hintnarrow, hintmastered, hintclick, hintchecks, hintrealclick, hintentrance, tourdraw,
+      tourstep1, tourstep1dark, tourstep2, tourstep2dark, tourstep3, tourstep3dark, tourstep4, tourstep5, tourstep5dark, toursidebar, toursidebar2, toursidebar3, toursidebar4, tourrow, tourhop, tourhopback,
+      tourfinale, tourfinaledark
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -345,6 +350,13 @@ enum UIScenarios {
         }
         if self == .extneedsyouprompt { app.extensions?.reviewNewPermissions(ubol) }
         try? await Task.sleep(for: .milliseconds(500))
+      case .hintcard, .hintcarddark, .hintrow, .hintrowdark, .hintlong, .hintnarrow, .hintmastered, .hintclick, .hintchecks, .hintrealclick, .hintentrance, .tourdraw,
+           .tourstep1, .tourstep1dark, .tourstep2, .tourstep2dark, .tourstep3, .tourstep3dark, .tourstep4, .tourstep5, .tourstep5dark, .toursidebar, .toursidebar2, .toursidebar3, .toursidebar4, .tourrow, .tourhop, .tourhopback,
+           .tourfinale, .tourfinaledark:
+        // The Tips cards over the demo data (`HintScenarios`): the hint card beside Lazy Search's button and beside the
+        // active page's row, a long one, one in the narrowest window, one going home, one clicked; the tour's three steps
+        // and its last card. Light, and `…dark`. `hintentrance` and `tourdraw` record the motion as frames.
+        await HintScenarios.perform(rawValue, app: app, window: window)
       case .guidedrop, .guidelow, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidefoldersindew, .guidefoldersclosed, .guidegranted,
            .guidelater, .guideindew, .guiderelaunch, .guideclosed, .guidedark:
         // The guide's strip in each of its states, docked to a stand-in for System Settings' window
@@ -1097,6 +1109,13 @@ enum UIScenarios {
         app.rightPanel.showing = true
       case .miniwindow:
         if let t = ws?.primaryTabs.first { app.effects.openMiniWindows(for: [t]) }
+      case .minilinktip:
+        // A link from another app in its mini-window, with its first-time tip (`MiniWindowExternalTip`).
+        if let t = ws?.primaryTabs.first {
+          app.effects.openMiniWindows(for: [t], external: true)
+          app.effects.miniWindows.showTipForScenario()
+          try? await Task.sleep(for: .milliseconds(600))
+        }
       case .wsicon:
         ws?.liveState.editingAttribute = .icon
       case .wsiconanim:
@@ -2047,6 +2066,10 @@ enum UIScenarios {
         app.toasts.clearAll()
         app.preferences.colorScheme = .magic
         app.updatePalette()
+      case .hintcard, .hintcarddark, .hintrow, .hintrowdark, .hintlong, .hintnarrow, .hintmastered, .hintclick, .hintchecks, .hintrealclick, .hintentrance, .tourdraw,
+           .tourstep1, .tourstep1dark, .tourstep2, .tourstep2dark, .tourstep3, .tourstep3dark, .tourstep4, .tourstep5, .tourstep5dark, .toursidebar, .toursidebar2, .toursidebar3, .toursidebar4, .tourrow, .tourhop, .tourhopback,
+           .tourfinale, .tourfinaledark:
+        await HintScenarios.reset(rawValue, app: app, window: app.window)
       case .folderguide, .folderguidefirst, .folderguidesecond, .folderguidelow:
         ImportFolderPanel.cancel()
         app.preferences.colorScheme = .magic
@@ -2300,7 +2323,7 @@ enum UIScenarios {
         }
       case .find:
         app.focusedTab?.liveState.isFinding = false
-      case .miniwindow:
+      case .miniwindow, .minilinktip:
         for t in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: t.id) }
       case .wsicon, .wssettings, .wsrename, .wsiconanim:
         app.currentWorkspace?.liveState.editingAttribute = nil

@@ -945,6 +945,12 @@ public enum MockPage {
   public static let loremIpsum = "Dew mock page. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat."
 
   public static func title(for url: URL) -> String {
+    // A page kept in its own address (`data:text/html`, like the tour's practice pages) has the `<title>` written in
+    // it, as an engine reads it.
+    if url.scheme == "data", let html = url.absoluteString.removingPercentEncoding, let open = html.range(of: "<title>"),
+       let close = html.range(of: "</title>", range: open.upperBound..<html.endIndex), open.upperBound < close.lowerBound {
+      return String(html[open.upperBound..<close.lowerBound])
+    }
     guard let host = url.host(), !host.isEmpty else { return url.absoluteString }
     var name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     if let dot = name.firstIndex(of: ".") { name = String(name[..<dot]) }

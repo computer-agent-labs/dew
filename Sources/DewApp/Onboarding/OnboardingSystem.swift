@@ -214,19 +214,32 @@ final class OnboardingSystem {
     }
   }
 
+  var hasPendingWalkthrough: Bool { FileManager.default.fileExists(atPath: walkthroughMarker.path) }
+
   private func finish() {
     store.markCompleted()
     // The short setup has no Browse in peace: the pick (on by default) installs now.
     installDewAdBlocker()
+    let setsUp = offersSetup && setUpWithDew
+    let broughtSpaces = importSummary.map { $0.browser.importsSpaces && $0.workspaces > 0 } ?? false
     onFinished()
-    if startsWalkthroughOnCompletion { env.context.startWalkthrough() }
+    guard setsUp, let app, let setUpWithDew = AppExtras.onboarding?.setUpWithDew(app) else {
+      app?.hints?.setupFinished(cohort: broughtSpaces ? .imported : .fresh, tour: startsWalkthroughOnCompletion)
+      return
+    }
+    // Set Up with Dew starts, and the walkthrough with it.
+    setUpWithDew(app, false)
+    app.hints?.setupFinished(cohort: broughtSpaces ? .imported : .fresh, tour: startsWalkthroughOnCompletion)
   }
 
   /// Launched with the walkthrough still waiting for a setup from the last run (it quit first): the walkthrough now.
   func resumeWalkthroughIfWaiting() {
     guard !needsOnboarding, FileManager.default.fileExists(atPath: walkthroughMarker.path) else { return }
-    try? FileManager.default.removeItem(at: walkthroughMarker)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.env.context.startWalkthrough() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+      guard let self else { return }
+      try? FileManager.default.removeItem(at: self.walkthroughMarker)
+      self.app?.hints?.setupFinished(cohort: .fresh, tour: true)
+    }
   }
 
   /// The route was taken (`follow(_:)`): a later check-in doesn't change it under the user.

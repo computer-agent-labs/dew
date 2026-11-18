@@ -62,6 +62,12 @@ struct RootView: View {
         if !app.requiresSignIn, app.isActiveWindow, let extensions = app.extensions {
           extensions.anchoredPopupLayer(windowSize: proxy.size, topBarBottom: geo.topBar.maxY)
         }
+        // Tips: the shown card's shadow, and the ring and line to the control it's about (the card itself is in a panel
+        // of its own over the window, `HintPresenter`). Over the shell, under the modals; takes no clicks.
+        if !app.showsWelcomeCard {
+          HintOverlay(page: geo.mainCard)
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
         // The theme picker, over the shell and under the modals: the window around it is its preview.
         if !app.showsWelcomeCard, app.showsThemePicker {
           ThemePickerPanel(windowSize: proxy.size)

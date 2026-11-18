@@ -724,7 +724,7 @@ struct FolderPageMenuItems: View {
       }
       // Folders in other workspaces too (Arc: "move it to a Folder in any space"); not across the private boundary.
       let elsewhere = app.library.visibleWorkspaces.filter {
-        $0 !== workspace && !$0.isSharedWithMe && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
+        $0 !== workspace && !$0.isSharedWithMe && !$0.isPlayground && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
       }
       MoveToFolderMenu(folders: FolderLayout.shownFolders(of: workspace).filter { $0 !== shared }, asDividerTitle: "As a New Divider",
                        here: workspace, elsewhere: elsewhere,
@@ -741,7 +741,9 @@ struct FolderPageMenuItems: View {
   /// A new folder (a divider when they're all in one folder) holding the pages, its name ready to type.
   private func group(_ roots: [BrowserTab]) {
     switch app.actions.group(roots) {
-    case .folder(let folder)?: app.sidebar.renamingFolderItemID = folder.id
+    case .folder(let folder)?:
+      app.sidebar.renamingFolderItemID = folder.id
+      app.actions.hints.signal(.folderMade)
     case .divider(let divider)?: app.sidebar.renamingFolderItemID = divider.id
     case nil: break
     }

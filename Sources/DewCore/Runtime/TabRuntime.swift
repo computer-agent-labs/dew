@@ -168,6 +168,9 @@ public final class TabRuntime {
   /// Browsers whose last `willOpen` (a new page) was an identity provider's page (`LeftoverPages.isAuthorizationPage`):
   /// the engine may hand over the child before it has an address.
   private var authorizationOpens: Set<BrowserID> = []
+  /// Pages whose next child was opened by a click of the person's (`willOpen`'s `userGesture`, read once by
+  /// `didOpenChild`): Tips count a link opened as a page of its own from here, with nothing watching the page.
+  private var clickedOpens: Set<BrowserID> = []
   /// The sign-in pop-ups a locked page's or an applet's link opened (an identity provider's page, `/auth/google`):
   /// followed as a Peek is, signed in, they close and their page is signed in.
   private var signInLinkPopups: Set<BrowserID> = []
@@ -1695,6 +1698,7 @@ public final class TabRuntime {
     let previousURL = tab.url
     let previousTitle = tab.title
     var urlChanged = false
+    let wasPlayingVideo = live.hasVideo && live.isPlayingAudio
     if changed.contains(.url), let url = state.url, !url.absoluteString.isEmpty, url.absoluteString != "about:blank" || tab.url == nil {
       if tab.url != url {
         let hostChanged = PagePreference.normalizedHost(tab.url?.host()) != PagePreference.normalizedHost(url.host())
@@ -1808,6 +1812,12 @@ public final class TabRuntime {
     }
     if changed.contains(.media) { live.hasVideo = state.hasVideo; live.isInPictureInPicture = state.isInPictureInPicture }
     if changed.contains(.mediaSession) { setMediaSession(state.mediaSession, of: tab) }
+    // A video with sound began on a page in front (a muted one playing by itself is nobody's doing): the moment for
+    // Tips' "this video can float".
+    if !wasPlayingVideo, live.hasVideo, live.isPlayingAudio, live.miniWindowID == nil, let workspace = tab.workspace,
+       workspace === library.currentWorkspace, tab === workspace.primaryTab || tab === workspace.secondaryTab {
+      actions.hints.signal(.videoStarted)
+    }
     if changed.contains(.focus) {
       live.isEditableFocused = state.isEditableFocused
       if state.isEditableFocused { editableTabs.insert(tab.id) }
@@ -2112,6 +2122,7 @@ public final class TabRuntime {
        !extras.agentAllowsNavigation(source.id, opener: nil, to: url) { return .block }
     let id = registeredID(of: browser)
     authorizationOpens.remove(id)
+    if userGesture { clickedOpens.insert(id) } else { clickedOpens.remove(id) }
     // A link the Peek opens in a new page (target=_blank, `window.open` without a pop-up's size) loads in the Peek
     // itself: a page opened behind it, under the page it shows over, would go unseen. An identity provider's
     // page keeps its pop-up (it answers its opener); a ⌘-, ⇧- or middle click still opens a page, on purpose. Only a
@@ -2170,6 +2181,8 @@ public final class TabRuntime {
     let url = child.state.url ?? URL(string: "about:blank")!
     let authorizing = authorizationOpens.remove(registeredID(of: browser)) != nil
       || disposition == .newForegroundTab && LeftoverPages.isAuthorizationPage(url)
+    // A click of the person's on a link of a page (not a sign-in's window, nor a page opening one by itself).
+    let clicked = clickedOpens.remove(registeredID(of: browser)) != nil && !authorizing && source != nil
     if let source, opensInPeek(disposition, from: browser, source: source) {
       // An identity provider's sign-in (Google's account picker) shows in the sign-in pop-up, as a site's own would,
       // followed as a Peek is: signed in, it closes and its page is signed in.
@@ -2186,6 +2199,8 @@ public final class TabRuntime {
       followSignIn(child, openedBy: source, isPopup: false, followsOwnSite: true)
       presentPeek(child, for: source)
       openingPeeks.insert(registeredID(of: child))
+      // ⌘⌥-click (an applet's or a locked page's own Peeks come as `.newForegroundTab`).
+      if clicked, disposition == .newWindow || disposition == .newBackgroundTab { actions.hints.signal(.peekOpened) }
       return
     }
     switch disposition {
@@ -2211,12 +2226,14 @@ public final class TabRuntime {
         adopt(child, for: tab)
         tab.liveState.opener = source
         didOpenPage(tab, from: source, foreground: true)
+        if clicked { actions.hints.signal(.linkOpenedPage) }
       }
     // Pointer action: link-command-click
     case .newBackgroundTab, .newForegroundTab, .offTheRecord, .other, .currentTab, .saveToDisk:
       if let source, source.liveState.miniWindowID != nil, disposition == .newForegroundTab || disposition == .newBackgroundTab,
          askBeforeOpeningSubpage(child, from: source) { return }
       openChildTab(child, from: source, url: url, foreground: disposition != .newBackgroundTab)
+      if clicked { actions.hints.signal(.linkOpenedPage) }
     }
   }
 
@@ -2316,6 +2333,7 @@ public final class TabRuntime {
     pendingPosts[registered] = nil
     popupLocks[registered] = nil
     authorizationOpens.remove(registered)
+    clickedOpens.remove(registered)
     signInLinkPopups.remove(registered)
     openingPeeks.remove(registered)
     signedInPages[registered] = nil
@@ -2968,6 +2986,7 @@ public final class TabRuntime {
     unparentedPopups.remove(id)
     signInLinkPopups.remove(id)
     authorizationOpens.remove(id)
+    clickedOpens.remove(id)
     openingPeeks.remove(id)
     popups[id] = nil
     popupHandles[id] = nil

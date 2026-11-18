@@ -37,8 +37,9 @@ final class StickyCreatePageRowTests: XCTestCase {
   func testTheButtonIsTheFirstRowOfThePagesRightUnderTheHairline() {
     tab("a"); tab("b")
     let rows = rows()
-    XCTAssertEqual(kinds(rows), ["actions", "create.main", "tab", "tab"])
-    XCTAssertEqual(StickyCreatePageRow.anchors(in: rows), [.init(section: .main, row: 0, count: 2)], "the hairline and the button, one unit")
+    // ("Drop here to lock" above the hairline until a page is locked: 2026-11-18.)
+    XCTAssertEqual(kinds(rows), ["lockDrop", "actions", "create.main", "tab", "tab"])
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: rows), [.init(section: .main, row: 1, count: 2)], "the hairline and the button, one unit")
   }
 
   func testTheLockedSectionIsAboveTheHairlineAndTheButtonUnderIt() {
@@ -53,10 +54,10 @@ final class StickyCreatePageRowTests: XCTestCase {
   func testEachSectionHasItsLabelThenItsButton() {
     tab("a"); tab("b"); tab("s1", side: true); tab("s2", side: true)
     let rows = rows()
-    XCTAssertEqual(kinds(rows), ["header.main", "actions", "create.main", "tab", "tab", "header.side", "create.side", "tab", "tab"])
-    XCTAssertEqual(SidebarRowsBuilder.sideSectionStart(in: rows), 5)
-    XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[..<5])), [.init(section: .main, row: 1, count: 2)])
-    XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[5...])), [.init(section: .side, row: 1)], "no line without locked side pages")
+    XCTAssertEqual(kinds(rows), ["header.main", "lockDrop", "actions", "create.main", "tab", "tab", "header.side", "create.side", "tab", "tab"])
+    XCTAssertEqual(SidebarRowsBuilder.sideSectionStart(in: rows), 6)
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[..<6])), [.init(section: .main, row: 2, count: 2)])
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[6...])), [.init(section: .side, row: 1)], "no line without locked side pages")
   }
 
   /// The Side section's locked pages show first, above its own line, which is anchored with its
@@ -64,9 +65,9 @@ final class StickyCreatePageRowTests: XCTestCase {
   func testTheSideSectionsLockedPagesAreAboveItsLine() {
     tab("a"); tab("s1", side: true); let l = tab("s2", side: true, locked: true)
     let rows = rows()
-    XCTAssertEqual(kinds(rows), ["header.main", "actions", "create.main", "tab", "header.side", "tab", "sideLine", "create.side", "tab"])
-    XCTAssertEqual(rows[5].tab, l, "the locked side page first, wherever it is in the list")
-    XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[4...])), [.init(section: .side, row: 2, count: 2)])
+    XCTAssertEqual(kinds(rows), ["header.main", "lockDrop", "actions", "create.main", "tab", "header.side", "tab", "sideLine", "create.side", "tab"])
+    XCTAssertEqual(rows[6].tab, l, "the locked side page first, wherever it is in the list")
+    XCTAssertEqual(StickyCreatePageRow.anchors(in: Array(rows[5...])), [.init(section: .side, row: 2, count: 2)])
   }
 
   func testWhileDraggingTheLabelsShowAndAnEmptySideSectionIsItsDropArea() {
@@ -81,7 +82,7 @@ final class StickyCreatePageRowTests: XCTestCase {
   func testTheLockDropAreaShowsForAPageUnderTheHairlineOnly() {
     tab("a"); let l = tab("l", locked: true)
     XCTAssertFalse(kinds(rows(drag: TabDragSession(draggingTab: l))).contains("lockDrop"))
-    XCTAssertFalse(kinds(rows()).contains("lockDrop"), "only while dragging")
+    XCTAssertFalse(kinds(rows()).contains("lockDrop"), "nor without a drag once a page is locked")
   }
 
   /// A page shown in the Locked section, on the area or among the locked pages, takes the area's place: the area
@@ -118,7 +119,7 @@ final class StickyCreatePageRowTests: XCTestCase {
     XCTAssertEqual(kinds(rows()), ["create.main"])
     XCTAssertEqual(StickyCreatePageRow.anchors(in: rows()), [.init(section: .main, row: 0)])
     tab("a")
-    XCTAssertEqual(kinds(rows()), ["actions", "create.main", "tab"])
+    XCTAssertEqual(kinds(rows()), ["lockDrop", "actions", "create.main", "tab"])
   }
 
   // MARK: Where the copy sits on the bottom edge (40 pt row, 400 pt part)

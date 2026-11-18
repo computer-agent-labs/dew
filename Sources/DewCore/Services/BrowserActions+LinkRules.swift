@@ -23,7 +23,7 @@ extension BrowserActions {
   /// The rules of the other workspaces on `ws`'s profile (open ones first, then archived ones), by workspace. None when
   /// `ws` is on the default profile (most workspaces are: the offer would list everything), incognito or Dew's own.
   public func linkRuleGroups(movableTo ws: Workspace) -> [LinkRuleGroup] {
-    guard !ws.isPrivate, !ws.isSpecial, library.contains(ws) else { return [] }
+    guard !ws.isPrivate, !ws.isBuiltIn, library.contains(ws) else { return [] }
     let profile = library.profile(of: ws)
     guard profile.id != library.defaultProfileID else { return [] }
     return library.workspaces(onProfile: profile.id).compactMap { other in

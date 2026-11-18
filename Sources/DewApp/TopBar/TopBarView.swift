@@ -335,6 +335,7 @@ struct TopBarLeftSegment: View {
       .dewToolTip([DewToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))])
       .accessibilityIdentifier("topbar.lazySearch")
       .uiAnchor("topbar.lazySearch")
+      .hintAnchor(.lazySearchButton)
     } else {
       TopBarItemButton(item: item)
     }
@@ -524,6 +525,7 @@ struct TopBarRightButtons: View {
       .dewToolTip([DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")])
       .accessibilityIdentifier("topbar.dewAgent")
       .uiAnchor("topbar.dewAgent")
+      .hintAnchor(.dewAgentButton)
     case .builtIn(.downloads):
       DownloadsGlyph()
         .e2eFrame("topbar.downloads")

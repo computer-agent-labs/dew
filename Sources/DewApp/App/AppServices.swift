@@ -83,6 +83,9 @@ final class AppServices {
   var observedExtras: [String: AnyObject] = [:]
   /// The setup after sign-in, in the window's card (`SetupView`; nil once finished / skipped).
   var onboarding: OnboardingSystem?
+  /// Tips: the tour after setup and the hints that follow it, for this account's data (`HintSystem`; installed by
+  /// `AppDelegate.openAccountData`).
+  var hints: HintSystem?
   /// Signed out → the sign-in card, signed in → setup (still the card), then the browser.
   /// Automation explicitly opts out; account E2E turns this on for the welcome-window tests.
   var enforcesAccountGate = !AppDelegate.isAutomatedRun
@@ -127,6 +130,16 @@ final class AppServices {
     database = try early?.database ?? AppDatabase.open(at: dbURL)
     if Self.servicesMade == 1 { Self.launchDatabaseOpenedHere = early == nil }
     LaunchMarks.mark("db.opened")
+    // Classic sidebar is off for a new account (2026-11-18): the Locked section and the workspace row come
+    // with it. Someone who already finished setup and never set it keeps the sidebar they have; automated runs and
+    // unit tests keep the default they were written for.
+    if !AppDelegate.isAutomatedRun, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+      Preferences.classicSidebarDefault = false
+      if defaults.object(forKey: Preferences.Keys.classicSidebar) == nil, defaults.object(forKey: Preferences.Keys.legacyWorkspaceRow) == nil,
+         OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed {
+        defaults.set(true, forKey: Preferences.Keys.classicSidebar)
+      }
+    }
     // Before the library loads: its tidy-up puts the Locked section's pages first only with the section on.
     LockedSection.isEnabled = Preferences.lockedSectionEnabled(in: defaults)
     let library = try SessionStore.loadLibrary(from: database, rows: early?.rows)
@@ -414,6 +427,7 @@ final class AppServices {
     commandLine?.stop()
     liveSync?.stop()
     hindsight?.stop()
+    hints?.stop(quitting: false)
     session.flushSynchronously()
     session.stopAutosave()
     backend?.stop()
@@ -435,6 +449,7 @@ final class AppServices {
     commandLine = nil
     AppExtras.core?.letGo(self)
     onboarding = nil
+    hints = nil
     openCommandBar = nil
     showQuickSearch = nil
     hideQuickSearch = nil

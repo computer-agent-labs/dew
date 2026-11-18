@@ -138,10 +138,10 @@ struct LinkRulesEditor: View {
     text.wrappedValue = ""
   }
 
-  /// The workspaces a rule can name: the open ones but incognito ones, then "Shared with me".
+  /// The workspaces a rule can name: the open ones but incognito ones and the tour's Playground, then "Shared with me".
   static func choices(_ context: any CommandContext) -> [WorkspaceSummary] {
     let open = context.workspaces.filter { !$0.isPrivate }
-    return open.filter { !$0.isSpecial } + open.filter(\.isSpecial)
+    return open.filter { !$0.isBuiltIn } + open.filter(\.isSpecial)
   }
 }
 
@@ -177,7 +177,7 @@ struct LinkRulesFallback: View {
     SettingsPicker("Other links open in", subtitle: "Links that match no waypoint.", id: "Preferred workspace",
                    selection: Binding(get: { editor?.openIn ?? .sharedWithMe }, set: { editor?.setOpenIn($0) }),
                    // Quick too (pages without a home yet), as a workspace like the person's.
-                   choices: ctx.workspaces.filter { (!$0.isSpecial || $0.isQuick) && !$0.isPrivate }.map {
+                   choices: ctx.workspaces.filter { (!$0.isBuiltIn || $0.isQuick) && !$0.isPrivate }.map {
                      DewChoice(IconText.titleWithIcon($0), PagePreference.OpenInWorkspace.workspace(workspaceId: $0.id.uuidString))
                    } + ctx.workspaces.filter { $0.isSpecial && !$0.isQuick }.prefix(1).map { DewChoice(IconText.titleWithIcon($0), .sharedWithMe) })
   }

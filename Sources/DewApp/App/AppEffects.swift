@@ -647,6 +647,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // Not for a private page: rules are saved, and its site stays private.
     if remember, tab.workspace?.isPrivate != true, let site = LinkRule.siteText(for: tab.url) {
       app.library.saveLinkRule(LinkRule(text: site, workspaceID: workspace.id))
+      app.actions.hints.signal(.linkRuleSaved)
     }
     tab.liveState.openingFromExternalLink = false
     if workspace !== tab.workspace, miniWindows.showsAlreadyOpenPage(tab) {

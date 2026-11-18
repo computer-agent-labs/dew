@@ -8,12 +8,18 @@ public struct DewKeyCap: View {
   let key: String
   var size: CGFloat = 24
   var style: Style = .primary
+  var fill: Color?
+  var ink: Color?
+  var hairline: Color?
   @Environment(Palette.self) private var palette: Palette?
 
-  public init(key: String, size: CGFloat = 24, style: Style = .primary) {
+  public init(key: String, size: CGFloat = 24, style: Style = .primary, fill: Color? = nil, ink: Color? = nil, hairline: Color? = nil) {
     self.key = key
     self.size = size
     self.style = style
+    self.fill = fill
+    self.ink = ink
+    self.hairline = hairline
   }
 
   private enum Kind { case singleCharacter, slash, symbol, specialCharacter }
@@ -46,13 +52,18 @@ public struct DewKeyCap: View {
 
       RoundedRectangle(cornerRadius: 3, style: .continuous)
         .padding(.vertical, 1)
-        .foregroundStyle(style == .primary ? theme.accent : theme.accentAlt)
+        .foregroundStyle(fill ?? (style == .primary ? theme.accent : theme.accentAlt))
+        .overlay {
+          if let hairline {
+            RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(hairline, lineWidth: 0.5).padding(.vertical, 1)
+          }
+        }
         .frame(height: size)
         .frame(maxWidth: .infinity)
         .layoutPriority(-1)
 
       glyph
-        .foregroundStyle(theme.background)
+        .foregroundStyle(ink ?? theme.background)
         .lineLimit(1)
         .padding(1)
     }

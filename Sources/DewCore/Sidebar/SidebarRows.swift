@@ -164,6 +164,8 @@ public enum SidebarRowsBuilder {
     public var hasLockedSideTabs = false
     /// The Main section's folders (`PageFolder`).
     public var folders: [PageFolder] = []
+    /// The parts are shown with their drop areas though nothing is dragged (`WorkspaceLiveState.showsSections`).
+    public var showsSections = false
     public weak var workspace: Workspace?
     /// Agents (the hub): its rows are its threads' (`hubRows`), not Main and Side.
     public var hub: HubBase?
@@ -196,6 +198,7 @@ public enum SidebarRowsBuilder {
     base.hasSecondaryTabs = !secondary.isEmpty
     base.hasLockedSideTabs = secondary.contains(where: LockedSection.contains)
     base.folders = workspace.folders
+    base.showsSections = workspace.liveState.showsSections
     return base
   }
 
@@ -221,6 +224,12 @@ public enum SidebarRowsBuilder {
     // without pages or folders has only the button: an empty workspace doesn't need the line.
     let hasMain = base.hasPrimaryTabs || !base.folders.isEmpty
     let isEmpty = !hasMain && !base.hasSecondaryTabs
+    // The tour's sidebar step: the parts alone, empty, each as its drop area with a line saying what it's for
+    // (`WorkspaceLiveState.showsSections`). The pages are still there, and back in the list when the step is over.
+    if base.showsSections, !dragging, base.workspace?.isQuick != true {
+      return [.init(kind: .lockDropArea(taken: false)), .init(kind: .actions), .init(kind: .createPage(.main)), .init(kind: .emptyDropArea(.main)),
+              .init(kind: .header(.side)), .init(kind: .emptyDropArea(.side))]
+    }
     // An empty workspace's New Page, unused (its Lazy Search open): the button turns into it, the one row in its place,
     // so a click on New Page doesn't show a second New Page row. Used, or with anything else in the workspace, the
     // button is back above it.
@@ -236,6 +245,9 @@ public enum SidebarRowsBuilder {
       // (Not in Quick: nothing is locked there.)
       if let drag, !startsAboveHairline(drag), base.workspace?.isQuick != true {
         rows.append(.init(kind: .lockDropArea(taken: slotIsInLockedSection(drag))))
+      // Nothing locked yet: the place stays, saying what it's for, until a page is locked (2026-11-18).
+      } else if drag == nil, main.locked.isEmpty, base.workspace?.isQuick != true, !(base.workspace?.isSpecial ?? false) {
+        rows.append(.init(kind: .lockDropArea(taken: false)))
       }
       rows.append(.init(kind: .actions))
     }
@@ -321,6 +333,11 @@ public enum SidebarRowsBuilder {
   /// above the list (`TabColumnView`).
   static func classicSidebarRows(_ mainRows: [SidebarRow], _ secondary: [BrowserTab], base: Base, drag: TabDragSession?) -> [SidebarRow] {
     let dragging = drag != nil
+    // The tour's sidebar step (`WorkspaceLiveState.showsSections`), as with the Locked section but without it: Main's
+    // New Page button and drop area, then Side's label and drop area.
+    if base.showsSections, !dragging, base.workspace?.isQuick != true {
+      return [.init(kind: .createPage(.main)), .init(kind: .emptyDropArea(.main)), .init(kind: .header(.side)), .init(kind: .emptyDropArea(.side))]
+    }
     var rows: [SidebarRow] = []
     // Not while a page is dragged: Main's header and drop area stand for an empty Main then, and a row at the top that
     // comes and goes with the page's slot moved every row under the pointer (the targets flipping at each move).

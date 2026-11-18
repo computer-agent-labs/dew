@@ -49,11 +49,12 @@ extension AppState {
     case .logOut: logOutOfDew()
     case .resetAccount: resetDewAccount()
     case .checkForUpdates: checkForUpdates()
-    // Every tip shows again, on every Mac (`Tips`), with Tips turned back on: a reset while they're off
-    // would otherwise show nothing.
+    // Every tip shows again, on every Mac (`Tips`), with Tips turned back on: a reset while they're
+    // off would otherwise show nothing. What the hints learned starts over too (`HintSystem.reset`).
     case .resetNudges:
       preferences.enableNudges = true
       tips.resetAll()
+      hints?.reset()
       showToast(ToastRequest(title: "Tips will show again", icon: "lightbulb", sentiment: .positive))
     }
   }

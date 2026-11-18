@@ -1,0 +1,809 @@
+import AppKit
+import DewCore
+import SwiftUI
+
+// The Tips cards: one card in two sizes, built from Dew's own parts. The hint card is
+// the small size, the tour's the large one (`TourCardView`); both are this file's pieces.
+// - The surface is a toast's: the frame's glass with the frame's own fill (`Palette.frameGlassFillOpacity`) and the
+//   rows' emboss. No tint over it, no outline round it, no rail.
+// - The title is the setup's face (the brand font bold, `SetupTitle`), the words the system's, as on the setup's steps.
+// - The last row is the same on both sizes (`HintActions`): the quiet action as words at the left ("Later", "Skip
+//   tour"), the main one a small flat button at the right ("Got it!", "Show me", "Done"): the setup's pair.
+// - The glyph sits in a small disc at the top right, softly in the card's colour; done, the disc fills and shows a ✓.
+// Also: the playful names, the tooltip's tip toward the control (the tour: a line to a ring), key caps in the
+// sentence, 300 pt wide so a card sits beside a sidebar row.
+
+/// Where a card is in its life: what its entrance and exit animate between (`HintStageEffect`).
+enum HintStage: Equatable {
+  /// Placed, before its entrance.
+  case hidden
+  case shown
+  /// Fading out: dismissed, timed out or withdrawn.
+  case leaving
+  /// The person just did what it teaches: a ✓ takes the words' place for a moment.
+  case mastered
+  /// Then it shrinks toward its control ("going home").
+  case home
+}
+
+/// The colours a card's parts are drawn in, on its glass.
+struct HintInk {
+  var title: Color
+  var body: Color
+  /// The main button ("Got it!", "Show me", "Done") and the ✓'s disc: the fill and what sits on it.
+  var mainFill: Color
+  var mainLabel: Color
+  /// The quiet action ("Later", "Skip tour").
+  var quietLabel: Color
+  /// The glyph on its soft disc: the card's colour, where it reads.
+  var discInk: Color
+
+  /// On the frame's glass, for a card whose colour is `colour` (the accent; a tour step's): the labels' ink, the colour
+  /// on the main button with `onAccentFill` on it.
+  @MainActor
+  static func onGlass(_ palette: Palette, colour: Color? = nil, increasedContrast: Bool) -> HintInk {
+    let colour = colour ?? palette.accent
+    return HintInk(title: .primary, body: Color.primary.opacity(increasedContrast ? 1 : 0.8), mainFill: colour,
+                   mainLabel: onAccentFill(palette, on: colour, increasedContrast: increasedContrast),
+                   quietLabel: Color.primary.opacity(increasedContrast ? 1 : 0.62),
+                   discInk: colour.readable(on: palette.background, minimum: increasedContrast ? 7 : 3))
+  }
+
+  /// Ink on a part filled with the accent or a tour step's colour ("Got it!", "Start browsing", the glyph, the ✓): the
+  /// frame's colour, as on the setup's main action and on Dew's key caps (paper in a light window,
+  /// ink on a dark one's softer colours). With Increase Contrast its lightness moves until it reads at 7:1 on `fill`
+  /// (`Color.readable`); the fill is never reshaded (rule).
+  @MainActor
+  static func onAccentFill(_ palette: Palette, on fill: Color? = nil, increasedContrast: Bool = false) -> Color {
+    increasedContrast ? palette.background.readable(on: fill ?? palette.accent, minimum: 7) : palette.background
+  }
+}
+
+/// A card's title face: the setup's (the brand font bold), or the toasts' rounded bold (`HintLook.titleFace`).
+enum HintType {
+  static func title(_ size: CGFloat) -> Font {
+    HintLook.titleFace == .rounded ? .system(size: size, weight: .bold, design: .rounded) : DewFont.display(size, weight: .bold)
+  }
+
+  /// The same face for measuring (`HintCardView.titleLines`).
+  static func titleNSFont(_ size: CGFloat) -> NSFont {
+    let system = NSFont.systemFont(ofSize: size, weight: .bold)
+    if HintLook.titleFace == .rounded {
+      return system.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? system
+    }
+    DewFont.registerBundledFonts()
+    return NSFont(name: DewFont.brandPostScriptName(for: .bold), size: size) ?? system
+  }
+}
+
+struct HintCardView: View {
+  let model: HintCardModel
+  var side: Edge?
+  var tip: HintCardTip?
+  var stage: HintStage = .shown
+  /// Snapshots only: what's under the card in the main window, drawn under its glass (`HintPresenter.backdrop`).
+  var backdrop: NSImage?
+  var gotIt: () -> Void = {}
+  var later: () -> Void = {}
+
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.animationPolicy) private var policy
+
+  /// The glyph's disc, and the ✓'s.
+  static let disc: CGFloat = 26
+
+  var body: some View {
+    let ink = HintInk.onGlass(palette, increasedContrast: contrast == .increased)
+    let shape = HintCardShape(side: side, tip: tip)
+    let celebrating = stage == .mastered || stage == .home
+    VStack(alignment: .leading, spacing: 12) {
+      VStack(alignment: .leading, spacing: 6) {
+        header(ink, mastered: celebrating)
+        HintBodyText(parts: model.bodyParts, ink: ink.body)
+      }
+      if celebrating, !HintLook.showsGlyph() {
+        // Just done: the ✓ stands where "Got it!" was (with no glyph beside the title there is no disc for it there,
+        // and over the title's end it would cover its last word), and the card goes home.
+        HStack(spacing: 0) {
+          Spacer(minLength: 0)
+          HintDisc(glyph: "checkmark", weight: .heavy, fill: ink.mainFill, ink: ink.mainLabel)
+            .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
+            .accessibilityLabel("Done")
+        }
+        .frame(height: HintButtonStyle.height)
+      } else {
+        HintActions(quiet: .init(title: "Later", id: "hint.card.later", perform: later),
+                    main: .init(title: "Got it!", id: "hint.card.gotIt", perform: gotIt), ink: ink)
+      }
+    }
+    .frame(width: HintCardMetrics.textWidth, alignment: .leading)
+    .padding(HintCardMetrics.padding)
+    .padding(side.map { Edge.Set($0) } ?? [], HintCardMetrics.tipLength)
+    .clipShape(shape)
+    // The words come in over the glass, which is there from the first frame (`HintCardSurface`).
+    .modifier(HintAppears(stage: stage))
+    .background { HintCardSurface(shape: shape, backdrop: backdrop, stage: stage) }
+    .contentShape(shape)
+    .animation(policy(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.62)), value: celebrating)
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("Tip")
+    .accessibilityIdentifier("hint.card")
+  }
+
+  /// The title as it is set: its first line beside the glyph, the rest under it at the card's full width (the
+  /// glyph's room is kept on the first line only, so a last word isn't pushed onto a line of its own). 19 pt; one that
+  /// would still run past two lines is set a size smaller and tighter, so a long hint doesn't read as a notice.
+  private struct TitleLines {
+    var first: String
+    var rest: String?
+    var size: CGFloat
+    var tight: Bool
+  }
+
+  private static func titleLines(_ title: String) -> TitleLines {
+    func lines(size: CGFloat) -> (first: String, rest: String?, restLines: Int) {
+      let font = HintType.titleNSFont(size)
+      func width(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) }
+      // Beside the glyph's disc, 10 pt from it (a point to spare: the card's own text lays out a fraction differently).
+      let beside = HintLook.showsGlyph() ? HintCardMetrics.textWidth - 10 - disc - 1 : HintCardMetrics.textWidth - 1
+      let words = title.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+      var first = "", taken = 0
+      for word in words {
+        let next = first.isEmpty ? word : first + " " + word
+        if !first.isEmpty, width(next) > beside { break }
+        first = next
+        taken += 1
+      }
+      let rest = words.dropFirst(taken).joined(separator: " ")
+      guard !rest.isEmpty else { return (first, nil, 0) }
+      let bounds = (rest as NSString).boundingRect(with: CGSize(width: HintCardMetrics.textWidth, height: .greatestFiniteMagnitude),
+                                                   options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
+      let line = font.ascender - font.descender + font.leading
+      return (first, rest, max(1, Int((bounds.height / line).rounded())))
+    }
+    let usual = lines(size: 19)
+    guard usual.restLines > 1 else { return TitleLines(first: usual.first, rest: usual.rest, size: 19, tight: false) }
+    let smaller = lines(size: 17)
+    return TitleLines(first: smaller.first, rest: smaller.rest, size: 17, tight: true)
+  }
+
+  /// The title, and the hint's glyph at the top right, in a small soft disc. `mastered` (the person just did what the
+  /// hint teaches): the disc fills with the accent and shows a ✓, the card otherwise as it was, before it goes home.
+  private func header(_ ink: HintInk, mastered: Bool) -> some View {
+    let title = Self.titleLines(model.title)
+    let font = HintType.title(title.size)
+    return VStack(alignment: .leading, spacing: title.tight ? -1 : 0) {
+      HStack(alignment: .top, spacing: 0) {
+        Text(title.first)
+          .font(font)
+          .multilineTextAlignment(.leading)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: HintLook.showsGlyph() ? 10 : 0)
+        ZStack {
+          if mastered, HintLook.showsGlyph() {
+            HintDisc(glyph: "checkmark", weight: .heavy, fill: ink.mainFill, ink: ink.mainLabel)
+              .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
+              .accessibilityLabel("Done")
+          } else if HintLook.showsGlyph() {
+            HintDisc(glyph: model.icon, weight: .semibold, fill: ink.mainFill, ink: ink.discInk, soft: true, bare: HintLook.glyph == .bare)
+              .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+              .accessibilityHidden(true)
+          }
+        }
+        // With no glyph the title has the whole line (the ✓ of a hint just done is in the last row then); the row keeps
+        // the disc's height, which is the room between a one-line title and the words.
+        .frame(width: HintLook.showsGlyph() ? Self.disc : 0, height: Self.disc, alignment: .trailing)
+      }
+      if let rest = title.rest {
+        Text(rest)
+          .font(title.tight ? font.leading(.tight) : font)
+          .multilineTextAlignment(.leading)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+    // One heading to VoiceOver, however its lines are set.
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(model.title)
+    .accessibilityAddTraits(.isHeader)
+    .foregroundStyle(ink.title)
+  }
+}
+
+/// A card's last row, the same on both sizes: the quiet action as words at the left, the main one a small flat button
+/// at the right (the setup's pair: `SignInCardButtonStyle` `quiet` and `action`).
+/// The card's second button says "Later".
+struct HintActions: View {
+  struct Action {
+    var title: String
+    /// Its accessibility and E2E id (`hint.card.gotIt`, `tour.card.skip` …).
+    var id: String
+    var perform: () -> Void
+  }
+
+  var quiet: Action?
+  var main: Action?
+  let ink: HintInk
+  /// Both actions at the row's right (the tour's dots are at its left then): `HintLook.footer`.
+  var grouped = false
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  /// The quiet action's ink and type (`HintLook.quiet`).
+  private var quietLook: (colour: Color, size: CGFloat, weight: Font.Weight) {
+    if contrast == .increased { return (ink.quietLabel, 13, .medium) }
+    switch HintLook.quiet {
+    case .now: return (ink.quietLabel, 13, .medium)
+    // Regular, not medium: the weight marks quiet from loud, with no new size. 60 %, not the 50 % that
+    // was judged: that was about 3.2 : 1 on a light card, and these words are the way out of a card; this is about
+    // 4.5 : 1.
+    case .light: return (Color.primary.opacity(0.6), 13, .regular)
+    case .small: return (Color.primary.opacity(0.55), 12, .medium)
+    }
+  }
+
+  var body: some View {
+    HStack(spacing: grouped ? 16 : 12) {
+      if grouped {
+        Spacer(minLength: 0)
+        mainButton
+        quietButton
+      } else {
+        quietButton
+        Spacer(minLength: 0)
+        mainButton
+      }
+    }
+    .frame(height: HintButtonStyle.height)
+  }
+
+  @ViewBuilder private var quietButton: some View {
+    if let quiet {
+      Button(quiet.title, action: quiet.perform)
+        .buttonStyle(HintLinkStyle(colour: quietLook.colour, size: quietLook.size, weight: quietLook.weight))
+        .accessibilityIdentifier(quiet.id)
+        .e2eFrame(quiet.id)
+    }
+  }
+
+  @ViewBuilder private var mainButton: some View {
+    if let main {
+      Button(action: main.perform) { Text(main.title).lineLimit(1) }
+        .buttonStyle(HintButtonStyle(fill: ink.mainFill, label: ink.mainLabel))
+        .accessibilityIdentifier(main.id)
+        .e2eFrame(main.id)
+    }
+  }
+}
+
+/// A glyph on a small disc: a hint's or a tour step's glyph on a soft one (`soft`: a little of the card's colour,
+/// flat; in a dark window added to what's under it, so it is lit instead of sitting on the glass as a brown coin), the ✓ of a hint just done on a filled one (the setup's badges, the permission guide's "done").
+struct HintDisc: View {
+  let glyph: String
+  var weight: Font.Weight = .bold
+  let fill: Color
+  let ink: Color
+  var soft = false
+  /// The glyph alone, a little larger, with no disc under it.
+  var bare = false
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    Image(systemName: glyph)
+      .font(.system(size: bare ? 15 : 12, weight: weight))
+      .foregroundStyle(ink)
+      .frame(width: HintCardView.disc, height: HintCardView.disc)
+      .background {
+        if bare {
+          EmptyView()
+        } else if soft {
+          Circle().fill(fill.opacity(contrast == .increased ? 0.24 : dark ? 0.2 : 0.16)).blendMode(dark ? .plusLighter : .normal)
+        } else {
+          Circle().fill(fill)
+        }
+      }
+  }
+}
+
+/// A card's background: a toast's (`ToastCardBackground`), in the card's shape: the frame's glass with the frame's own
+/// fill and the rows' emboss, and nothing else. No colour is washed or glowed over it (no
+/// gradients; a first version had the member card's glow under the words). With Reduce Transparency, or where the OS
+/// has no Liquid Glass, the fill is solid.
+///
+/// The glass is there, whole, from the entrance's first frame; the fill and the emboss come in over it (design
+/// A card fading in as one let the page's sharp text show through it, like a cross-fade).
+struct HintCardSurface: View {
+  let shape: HintCardShape
+  var backdrop: NSImage?
+  var stage: HintStage = .shown
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+  var body: some View {
+    let solid = reduceTransparency || !LiquidGlass.isAvailable
+    let dark = colorScheme == .dark
+    ZStack {
+      if !solid {
+        ZStack {
+          if let backdrop { Image(nsImage: backdrop).resizable().clipShape(shape) }
+          // Liquid Glass lights its own edge all the way round, which read as an even rim. The
+          // rows' emboss is the only light a card has: the glass is laid a little past the card's outline and cut
+          // back to it, so its lit edge falls outside the cut.
+          if HintLook.glassEdge == .clip {
+            Color.clear.liquidGlass(in: HintCardShape(side: shape.side, tip: shape.tip, outset: 4)).clipShape(shape)
+          } else {
+            Color.clear.liquidGlass(in: shape)
+          }
+        }
+        // No fade: there or not.
+        .opacity(stage == .hidden ? 0 : 1)
+        .animation(nil, value: stage)
+      }
+      // The glass's fill (`FrameGlass` puts it inside the glass; over it, it is the same picture).
+      // As much as the frame's and the toasts' have: a card's own 80 % would be inconsistent.
+      let fill = (dark || palette.incognito ? nil : HintLook.lightFill.map(Double.init)) ?? palette.frameGlassFillOpacity(dark: dark)
+      shape.fill(palette.background.opacity(solid ? 1 : fill))
+        .modifier(HintEmboss(shape: shape))
+        .modifier(HintAppears(stage: stage))
+    }
+    .allowsHitTesting(false)
+  }
+}
+
+/// What comes in over a card's glass at its entrance: its fill and tint, its words, its outline. Faster than the
+/// card's settling, so the card reads as whole before it has stopped moving.
+struct HintAppears: ViewModifier {
+  let stage: HintStage
+  @Environment(\.animationPolicy) private var policy
+
+  static let time = 0.14
+
+  func body(content: Content) -> some View {
+    content
+      .opacity(stage == .hidden ? 0 : 1)
+      .animation(policy(.easeOut(duration: Self.time)), value: stage)
+  }
+}
+
+/// The page rows' emboss (`EmbossedEdges`) on a card's outline, tip included: the thin light just inside the edge
+/// along the top and down the right side, and the quiet shadow outside it, down and a little right. The rows' own
+/// modifier draws a plain rounded rectangle, so its light would cut across a tip's foot.
+struct HintEmboss: ViewModifier {
+  let shape: HintCardShape
+  @Environment(\.colorScheme) private var colorScheme
+
+  /// The tip's part of the card (and a hair of the edge it stands on): left without the light. On so small a shape
+  /// the light covered most of it, so the tip came out paler than the card and dissolved into a light sidebar; unlit, it has the body's colour.
+  private func tipRect(in size: CGSize) -> CGRect? {
+    guard let side = shape.side, let tip = shape.tip else { return nil }
+    let m = HintCardMetrics.self
+    let along = side == .top || side == .bottom ? size.width : size.height
+    let span: ClosedRange<CGFloat>
+    switch tip {
+    case .centered(let c): span = (c - m.tipHalfWidth - 1)...(c + m.tipHalfWidth + 1)
+    case .corner(let atEnd): span = atEnd ? (along - m.tailLength - 1)...(along + 1) : -1...(m.tailLength + 1)
+    }
+    let depth = m.tipLength + 1.5
+    switch side {
+    case .top: return CGRect(x: span.lowerBound, y: -1, width: span.upperBound - span.lowerBound, height: depth + 1)
+    case .bottom: return CGRect(x: span.lowerBound, y: size.height - depth, width: span.upperBound - span.lowerBound, height: depth + 1)
+    case .leading: return CGRect(x: -1, y: span.lowerBound, width: depth + 1, height: span.upperBound - span.lowerBound)
+    case .trailing: return CGRect(x: size.width - depth, y: span.lowerBound, width: depth + 1, height: span.upperBound - span.lowerBound)
+    }
+  }
+
+  func body(content: Content) -> some View {
+    let dark = colorScheme == .dark
+    // The rows' light; a touch more of it in a dark window, where a card's edges are further apart than a row's and
+    // the row's 20 % didn't show.
+    let peak = dark ? 0.28 : 0.55
+    content
+      .background {
+        shape.fill(Color.black.opacity(dark ? 0.45 : 0.115))
+          .blur(radius: 1.5)
+          .offset(x: 0.75, y: 1.25)
+          .maskedOutside(reach: 8) { shape.fill(Color.black) }
+      }
+      .overlay {
+        GeometryReader { g in
+          // A line twice the light's width on the outline, cut to its inner half: 0.75 pt just inside the edge.
+          let inner = shape
+          inner.stroke(LinearGradient(stops: EmbossedEdges.lightStops(for: g.size, peak: peak), startPoint: .topLeading,
+                                      endPoint: .bottomTrailing), lineWidth: 1.5)
+            .clipShape(inner)
+            // The top and the right side only: what's above the diagonal from the top left to the bottom right.
+            .mask {
+              Path { path in
+                path.move(to: CGPoint(x: -20, y: -20))
+                path.addLine(to: CGPoint(x: g.size.width + 20, y: -20))
+                path.addLine(to: CGPoint(x: g.size.width + 20, y: g.size.height + 20))
+                path.addLine(to: CGPoint(x: g.size.width, y: g.size.height))
+                path.addLine(to: CGPoint(x: 0, y: 0))
+                path.closeSubpath()
+              }
+              .subtracting(tipRect(in: g.size).map { Path($0) } ?? Path())
+            }
+        }
+      }
+  }
+}
+
+/// The card's words with their key caps in the sentence: words and caps flow and wrap together (`HintFlow`), the caps
+/// of one shortcut never part, and a cap never leaves the punctuation that follows it. Grows as tall as the text needs; nothing is ever cut.
+struct HintBodyText: View {
+  let parts: [HintTextPart]
+  var alignment: HorizontalAlignment = .leading
+  var ink: Color
+  /// The key caps' fill, when not the accent (a tour step's colour).
+  var keyFill: Color?
+  var size: CGFloat = 13
+
+  private enum Piece: Hashable {
+    case word(String)
+    case keys([String])
+    case icon(String)
+  }
+
+  /// Pieces that stay together on a line: a word; a shortcut's key caps with whatever is written right against them
+  /// ("⌘ ⇧ K," is one piece; the word before it may end the line above, as before any word); the words inside
+  /// “quotes” (what the person is asked to type); and a mark with no letters in it (✨, ✓.) with the word before it,
+  /// so one never starts a line by itself.
+  private var runs: [[Piece]] {
+    var runs: [[Piece]] = []
+    // The next piece is written against the last one (no space between them).
+    var joins = false
+    // Inside “…”: the next word stays on the line with the last one, a space between them.
+    var quoted = false
+    func add(_ piece: Piece) {
+      if joins, !runs.isEmpty { runs[runs.count - 1].append(piece) } else { runs.append([piece]) }
+    }
+    for part in parts {
+      switch part {
+      case .text(let text):
+        guard !text.isEmpty else { continue }
+        if text.hasPrefix(" ") { joins = false }
+        for word in text.split(separator: " ", omittingEmptySubsequences: true).map(String.init) {
+          let mark = !word.contains { $0.isLetter || $0.isNumber }
+          if !joins, !runs.isEmpty, quoted || mark {
+            runs[runs.count - 1].append(.word(" " + word))
+          } else {
+            add(.word(word))
+          }
+          joins = false
+          if let open = word.lastIndex(of: "“") {
+            quoted = !word[open...].contains("”")
+          } else if word.contains("”") {
+            quoted = false
+          }
+        }
+        joins = !text.hasSuffix(" ")
+      case .keys(let keys):
+        guard !keys.isEmpty else { continue }
+        add(.keys(keys))
+        joins = true
+      case .icon(let name):
+        add(.icon(name))
+        joins = true
+      }
+    }
+    return runs
+  }
+
+  /// The run's last word with letters in it ends a sentence ("you." in "you. ✨", "two”." in "“page two”.").
+  private static func endsSentence(_ run: [Piece]) -> Bool {
+    for piece in run.reversed() {
+      guard case .word(let word) = piece, word.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
+      let bare = word.trimmingCharacters(in: CharacterSet(charactersIn: " ”’\"')"))
+      return bare.hasSuffix(".") || bare.hasSuffix("?") || bare.hasSuffix("!")
+    }
+    return false
+  }
+
+  var body: some View {
+    let font = Font.system(size: size)
+    let space = (size * 0.25).rounded()
+    // 18.5 pt lines on 13 pt words (20 was airy over five lines); a line with key caps still clears.
+    HintFlow(alignment: alignment, spacing: space, lineHeight: (size * 1.42 * 2).rounded() / 2, balanced: alignment == .center) {
+      ForEach(Array(runs.enumerated()), id: \.offset) { _, run in
+        HStack(spacing: 0) {
+          ForEach(Array(run.enumerated()), id: \.offset) { _, piece in
+            switch piece {
+            case .word(let word):
+              Text(word).font(font).foregroundStyle(ink).fixedSize()
+            case .keys(let keys):
+              HStack(spacing: 0) {
+                ForEach(Array(keys.enumerated()), id: \.offset) { _, key in
+                  HintKeyCap(key: key, size: size + 5, colour: keyFill)
+                }
+              }
+              .accessibilityElement(children: .ignore)
+              .accessibilityLabel(keys.joined(separator: " "))
+            case .icon(let name):
+              // The control's own icon, as its button lights on hover: the ⋯ as the workspace's title has it (bold,
+              // upright dots), a row's ✓.
+              Image(systemName: name == "done" ? "checkmark" : "ellipsis").rotationEffect(.degrees(name == "done" ? 0 : -90))
+                .font(.system(size: size, weight: .bold))
+                .foregroundStyle(ink)
+                .frame(width: size + 7, height: size + 7)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(ink.opacity(0.1)))
+                .padding(.horizontal, 2)
+                .accessibilityLabel(name == "done" ? "check mark" : "More")
+            }
+          }
+        }
+        .layoutValue(key: HintSentenceEnd.self, value: Self.endsSentence(run))
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
+    .accessibilityElement(children: .combine)
+  }
+}
+
+/// A key cap in a card's words: filled with the card's colour (`solid`, as Dew's key caps are), a tint of it with
+/// coloured ink, or neutral (`HintLook.keycap`).
+struct HintKeyCap: View {
+  let key: String
+  let size: CGFloat
+  /// The card's colour, when not the accent.
+  var colour: Color?
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  var body: some View {
+    let colour = colour ?? palette.accent
+    switch HintLook.keycap {
+    case .solid:
+      DewKeyCap(key: key, size: size, fill: colour)
+    case .tint:
+      DewKeyCap(key: key, size: size, fill: colour.opacity(0.15),
+                   ink: colour.readable(on: palette.background, minimum: contrast == .increased ? 7 : Contrast.text))
+    case .neutral:
+      let more = contrast == .increased
+      DewKeyCap(key: key, size: size, fill: Color.primary.opacity(more ? 0.14 : 0.08), ink: Color.primary.opacity(more ? 1 : 0.85),
+                   hairline: Color.primary.opacity(more ? 0.45 : 0.14))
+    }
+  }
+}
+
+/// A piece of a card's words ends a sentence (`HintFlow` likes to break a centred line there).
+struct HintSentenceEnd: LayoutValueKey {
+  static let defaultValue = false
+}
+
+/// Lays words and key caps out like a paragraph: left to right, wrapping at the proposed width, each line `lineHeight`
+/// tall (or its tallest piece) with the pieces centred on it, the lines aligned to `alignment`. `balanced` (centred
+/// words): the lines break after a sentence where they can, and are otherwise made as even as their number allows, so
+/// a centred sentence never leaves one word, or a lone mark, on its last line.
+struct HintFlow: Layout {
+  var alignment: HorizontalAlignment = .leading
+  var spacing: CGFloat
+  var lineHeight: CGFloat
+  var balanced = false
+
+  private struct Line {
+    var items: [(index: Int, size: CGSize)] = []
+    var width: CGFloat = 0
+    var height: CGFloat = 0
+  }
+
+  /// The pieces' sizes on whole points: a word measures a fraction differently at another display scale, and a line
+  /// that just fits must break the same way where the card is measured as where it's drawn.
+  private func sizes(_ subviews: Subviews) -> [CGSize] {
+    subviews.map { subview in
+      let fitted = subview.sizeThatFits(.unspecified)
+      return CGSize(width: ceil(fitted.width), height: ceil(fitted.height))
+    }
+  }
+
+  private func wrap(_ sizes: [CGSize], width: CGFloat) -> [Line] {
+    var lines: [Line] = [Line(height: lineHeight)]
+    for (index, size) in sizes.enumerated() {
+      var line = lines[lines.count - 1]
+      let lead = line.items.isEmpty ? 0 : spacing
+      if !line.items.isEmpty, line.width + lead + size.width > width {
+        lines.append(Line(height: lineHeight))
+        line = lines[lines.count - 1]
+        line.items = [(index, size)]
+        line.width = size.width
+      } else {
+        line.items.append((index, size))
+        line.width += lead + size.width
+      }
+      line.height = max(line.height, size.height)
+      lines[lines.count - 1] = line
+    }
+    return lines
+  }
+
+  /// The lines at `width`. Balanced: in no more lines than `width` takes, broken after a sentence's end where the
+  /// widths allow (`ends`: the pieces that end one), and of those at the narrowest width, where the lines are most even.
+  private func lines(_ sizes: [CGSize], ends: [Bool], width: CGFloat) -> [Line] {
+    let full = wrap(sizes, width: width)
+    guard balanced, width.isFinite, full.count > 1 else { return full }
+    var low = sizes.map(\.width).max() ?? 0, narrowest = width
+    while narrowest - low > 1 {
+      let middle = ((low + narrowest) / 2).rounded()
+      if wrap(sizes, width: middle).count <= full.count { narrowest = middle } else { low = middle }
+    }
+    var best = wrap(sizes, width: narrowest), bestScore = sentenceBreaks(best, ends)
+    var candidate = narrowest + 2
+    while candidate <= width {
+      let lines = wrap(sizes, width: candidate)
+      let score = sentenceBreaks(lines, ends)
+      if lines.count <= full.count, score > bestScore { (best, bestScore) = (lines, score) }
+      candidate += 2
+    }
+    return best
+  }
+
+  /// How many of the lines (but the last) end where a sentence does.
+  private func sentenceBreaks(_ lines: [Line], _ ends: [Bool]) -> Int {
+    lines.dropLast().filter { line in line.items.last.map { $0.index < ends.count && ends[$0.index] } ?? false }.count
+  }
+
+  private func ends(_ subviews: Subviews) -> [Bool] { subviews.map { $0[HintSentenceEnd.self] } }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.width ?? .infinity
+    let laid = lines(sizes(subviews), ends: ends(subviews), width: width)
+    let widest = laid.map(\.width).max() ?? 0
+    return CGSize(width: width.isFinite ? max(width, widest) : widest, height: laid.reduce(0) { $0 + $1.height })
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    var y = bounds.minY
+    for line in lines(sizes(subviews), ends: ends(subviews), width: bounds.width) {
+      var x = bounds.minX
+      switch alignment {
+      case .center: x += (bounds.width - line.width) / 2
+      case .trailing: x += bounds.width - line.width
+      default: break
+      }
+      for item in line.items {
+        subviews[item.index].place(at: CGPoint(x: x, y: y + (line.height - item.size.height) / 2), proposal: ProposedViewSize(item.size))
+        x += item.size.width + spacing
+      }
+      y += line.height
+    }
+  }
+}
+
+/// A card's main button, the setup's main action in small (`SignInCardButtonStyle` `action`): as wide as its words,
+/// flat in the card's colour, pressed a touch smaller. Flat fills: no gradients and no glow (rule).
+struct HintButtonStyle: ButtonStyle {
+  static let height: CGFloat = 30
+  var fill: Color
+  var label: Color
+
+  func makeBody(configuration: Configuration) -> some View {
+    HintButtonBody(configuration: configuration, style: self)
+  }
+}
+
+private struct HintButtonBody: View {
+  let configuration: ButtonStyleConfiguration
+  let style: HintButtonStyle
+  @State private var hovering = false
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    configuration.label
+      .font(.system(size: 13, weight: .semibold))
+      .foregroundStyle(style.label)
+      .padding(.horizontal, 16)
+      .frame(height: HintButtonStyle.height)
+      .background {
+        // Flat: no shadow in the button's colour.
+        shape.fill(style.fill).opacity(hovering || configuration.isPressed ? 0.9 : 1)
+      }
+      .contentShape(shape)
+      .scaleEffect(configuration.isPressed ? 0.97 : 1)
+      .animation(.easeOut(duration: Motion.duration(0.12)), value: configuration.isPressed)
+      .animation(.easeOut(duration: Motion.duration(0.12)), value: hovering)
+      // Pointer action: none — a tip card's button lights under the pointer
+      .onHover { hovering = $0 }
+  }
+}
+
+/// A card's quiet action ("Later", "Skip tour"), the setup's quiet one: words, with a faint fill under the pointer.
+struct HintLinkStyle: ButtonStyle {
+  let colour: Color
+  var size: CGFloat = 13
+  var weight: Font.Weight = .medium
+
+  func makeBody(configuration: Configuration) -> some View {
+    HintLinkBody(configuration: configuration, colour: colour, size: size, weight: weight)
+  }
+}
+
+private struct HintLinkBody: View {
+  let configuration: ButtonStyleConfiguration
+  let colour: Color
+  var size: CGFloat = 13
+  var weight: Font.Weight = .medium
+  @State private var hovering = false
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    configuration.label
+      .font(.system(size: size, weight: weight))
+      .foregroundStyle(colour)
+      .lineLimit(1)
+      .padding(.horizontal, 8)
+      .frame(height: HintButtonStyle.height)
+      .background(shape.fill(Color.primary.opacity(configuration.isPressed ? 0.12 : hovering ? 0.07 : 0)))
+      // The words line up with the card's text column; the fill reaches past it.
+      .padding(.horizontal, -8)
+      .contentShape(Rectangle())
+      .animation(.easeOut(duration: Motion.duration(0.12)), value: hovering)
+      // Pointer action: none — a tip card's button lights under the pointer
+      .onHover { hovering = $0 }
+  }
+}
+
+/// A card's entrance and exit, on the card (in its panel) and on its shadow (in the main window), so the two move as
+/// one. No pop on a bouncy spring: `settle` starts 4 % larger and eases down to size from its
+/// tip's point, so the card grows out of its control, with no bounce; `rise` comes up 6 pt; `fade` only fades. In, the
+/// card's glass is there at once and the rest comes in over it (`HintAppears`), so this fades only what has no glass
+/// (`fadesIn`: the shadow). Leaving, the whole card fades a touch smaller; mastered, it shrinks back to its control.
+/// With Reduce Motion or animations off, nothing moves: fades only.
+struct HintStageEffect: ViewModifier {
+  let stage: HintStage
+  /// Where the card is tied to its control, in its unit square (`HintPlacement.home`).
+  var home: UnitPoint = .center
+  var fadesIn = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.animationPolicy) private var policy
+
+  func body(content: Content) -> some View {
+    let moves = policy.enabled && !reduceMotion
+    let entrance = HintLook.entrance
+    var scale: CGFloat = 1, rise: CGFloat = 0
+    if moves {
+      switch stage {
+      case .hidden:
+        if entrance == .settle { scale = HintCardMetrics.settleScale }
+        if entrance == .rise { rise = HintCardMetrics.rise }
+      case .leaving: scale = 0.97
+      case .home: scale = 0.2
+      case .shown, .mastered: break
+      }
+    }
+    let gone = stage == .leaving || stage == .home
+    return content
+      .modifier(HintFadesIn(stage: stage, on: fadesIn))
+      .scaleEffect(scale, anchor: stage == .leaving ? .center : home)
+      .offset(y: rise)
+      .opacity(gone ? 0 : 1)
+  }
+
+  /// The animation a change to `stage` runs with.
+  @MainActor
+  static func animation(to stage: HintStage) -> Animation {
+    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    switch stage {
+    case .shown:
+      if reduceMotion || HintLook.entrance == .fade { return .easeOut(duration: 0.22) }
+      return HintLook.entrance == .rise ? .spring(response: 0.45, dampingFraction: 0.86) : .timingCurve(0.2, 0.8, 0.2, 1, duration: settleTime)
+    case .home: return reduceMotion ? .easeOut(duration: 0.2) : .easeIn(duration: 0.3)
+    case .hidden, .leaving, .mastered: return .easeOut(duration: 0.16)
+    }
+  }
+
+  /// How long the card takes to settle (about a quarter of a second, the words in before that).
+  static let settleTime = 0.26
+}
+
+/// The entrance's fade for what has no glass of its own (the card's shadow in the window).
+private struct HintFadesIn: ViewModifier {
+  let stage: HintStage
+  let on: Bool
+
+  func body(content: Content) -> some View {
+    if on { content.modifier(HintAppears(stage: stage)) } else { content }
+  }
+}

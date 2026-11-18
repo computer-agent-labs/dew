@@ -128,6 +128,10 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   /// Open (non-pending) pages.
   public var tabCount: Int
   public var lastAccessed: Date?
+  /// The tour's Playground (`Workspace.playgroundWorkspaceID`).
+  public var isPlayground: Bool { id == Workspace.playgroundWorkspaceID }
+  /// One of Dew's own ("Shared with me", the Playground): can't be archived or deleted, and no link rule names it.
+  public var isBuiltIn: Bool { isSpecial || isPlayground }
 
   public init(id: UUID = UUID(), title: String, icon: String = "", iconURL: URL? = nil, isSpecial: Bool = false, isPrivate: Bool = false,
               hasOwnProfile: Bool = false, closesWhenEmpty: Bool = false, archivedAt: Date? = nil,

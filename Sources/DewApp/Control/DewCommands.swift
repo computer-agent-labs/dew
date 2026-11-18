@@ -616,6 +616,12 @@ extension DewCommands {
     Command(name: "setup", usage: "setup [digest [--budget n] | pages <group>… | check <plan> | apply <plan> | undo]",
             summary: "Set up with Dew: what setup sees (every workspace and page it may change, with ids), a plan checked or applied as Dew Agent's would be, or the last setup undone.") { dew, args in try dew.setup(args) },
     Command(name: "history", usage: "history [<search>] [--limit n]", summary: "Pages you've visited, most visited first.") { dew, args in try dew.historyList(args) },
+    // Tips, for tests and for seeing why a hint did or didn't show (DewCommands+Hints.swift)
+    Command(name: "hints", usage: hintsUsage,
+            summary: "Tips (the tour and the hints): their state as the engine has it (what's showing, open chances, the tour's step, why it's quiet), "
+              + "fire: an event as if the person had done it, advance: moves Tips' clock (use: as if Dew was used meanwhile), reset: Reset tips.") { dew, args in
+      try dew.hints(args)
+    },
     Command(name: "batch", usage: "batch [<file> | -] [--keep-going] [--timeout s] [--max-chars n]",
             summary: "Runs many commands in one call, in order: one per line as typed after dew, or JSON lines {\"args\": […]}. Stops at the first that fails (--keep-going: runs the rest).") { _, _ in
       // `handle` runs it: it answers with every step's output and its own exit status.
@@ -876,7 +882,7 @@ extension DewCommands {
       return Output("renamed to \(model.displayTitle)", data: ["id": w.id.uuidString, "title": model.displayTitle])
     case "archive":
       let w = try namedWorkspace(rest, "archive", partialTitles: false)
-      guard !w.isSpecial else { throw Failure("\(w.title) is one of Dew's own and can't be archived") }
+      guard !w.isBuiltIn else { throw Failure("\(w.title) is one of Dew's own and can't be archived") }
       app.archiveWorkspace(w.id)
       return Output("archived \(w.title)", data: ["id": w.id.uuidString])
     case "unarchive":
@@ -885,7 +891,7 @@ extension DewCommands {
       return Output("brought back \(w.title)", data: ["id": w.id.uuidString])
     case "delete":
       let w = try namedWorkspace(rest, "delete", partialTitles: false)
-      guard !w.isSpecial else { throw Failure("\(w.title) is one of Dew's own and can't be deleted") }
+      guard !w.isBuiltIn else { throw Failure("\(w.title) is one of Dew's own and can't be deleted") }
       app.deleteWorkspace(w.id, undoable: true)
       return Output("deleted \(w.title) (dew run undoLastAction brings it back)", data: ["id": w.id.uuidString])
     case "next":

@@ -264,6 +264,7 @@ struct TabColumnView: View {
       Group {
         if row {
           WorkspaceRowTitleView(workspace: workspace)
+            .hintAnchor(.workspaceRow, when: !app.workspaceRow.isInteractive)
         } else {
           WorkspaceTitleView(workspace: workspace)
         }
@@ -309,6 +310,8 @@ struct TabColumnView: View {
           .padding(.bottom, cardInset)
       }
     }
+    // The tour's sidebar step rings the parts, top to bottom.
+    .hintAnchor(.sidebarParts)
     .animationWrapper(.fastSnap, value: app.readyUpdateVersion)
     .animationWrapper(.fastSnap, value: app.crashNote)
   }
@@ -334,6 +337,8 @@ struct WorkspaceListView: View {
           NewWorkspaceButton(hasWorkspaces: !regular.isEmpty)
             .padding(.vertical, 1)
         }
+        // Tips point at the workspaces: the tiles and the "+" under them.
+        .hintAnchor(.workspaceRow)
         .padding(.vertical, -3)
         .padding(.horizontal, 3)
         .animationWrapper(.easeInOut(duration: 0.1), value: projected.map(\.id))
@@ -474,6 +479,8 @@ struct AllWorkspacesButton: View {
     .accessibilityLabel("All workspaces")
     .dewToolTip([DewToolTip("All workspaces", shortcut: app.keycaps(.showAllWorkspaces))], side: .trailing)
     .uiAnchor("sidebar.allWorkspaces")
+    // Tips' "The bird's-eye view" points at it.
+    .hintAnchor(.allWorkspacesButton)
     .padding(compact ? 0 : 3)
   }
 }
@@ -516,6 +523,8 @@ struct WorkspaceTileButton: View {
     // The pointing hand on every tile: a click on the current one still acts (closes the right panel without a side
     // page, clears the badge).
     .dewPointerStyle(.link)
+    // The tour's Workspaces step rings the tile of the workspace to go back to.
+    .hintAnchor(.homeWorkspaceTile, of: workspace.id)
     // Inside the padding: the tip sits by the tile.
     .dewToolTip([tooltip], side: .trailing)
     // E2E: the tile as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`), without the press's bounce.
@@ -640,9 +649,9 @@ struct WorkspaceContextMenuContent: View {
     Button("Clean up") { app.actions.confirmClearWorkspace(workspace) }
       .disabled(!workspace.tabs.contains(where: LockedSection.isClearTarget))
     if workspace.closesWhenEmpty {
-      Button("Delete") { app.actions.deleteWorkspace(workspace) }.disabled(workspace.isSpecial)
+      Button("Delete") { app.actions.deleteWorkspace(workspace) }.disabled(workspace.isBuiltIn)
     } else {
-      Button("Archive") { app.actions.archiveWorkspace(workspace) }.disabled(workspace.isSpecial)
+      Button("Archive") { app.actions.archiveWorkspace(workspace) }.disabled(workspace.isBuiltIn)
     }
     Divider()
     // The Workspaces sheet: every workspace with its pages (`WorkspaceOverviewModalView`).
@@ -669,6 +678,7 @@ private struct WorkspaceRowPlacement: View {
       surface: NSColor(palette.background), highlight: .white, dark: dark,
       glassOpacity: palette.glassFrame ? palette.frameGlassFillOpacity(dark: dark) : nil))
       .frame(width: max(1, frame.width), height: max(WorkspaceRowController.rowHeight, frame.height))
+      .hintAnchor(.workspaceRow, when: controller.isInteractive)
       .allowsHitTesting(controller.isVisible)
       .accessibilityHidden(!controller.isInteractive)
       // Laid out there (not offset: an offset platform view's frame and its drawing can part).

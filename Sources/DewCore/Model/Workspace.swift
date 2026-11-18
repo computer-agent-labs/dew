@@ -21,6 +21,10 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// special icons come.
   public nonisolated static let agentsTitle = "Agents"
   public nonisolated static let agentsIcon = "dew.sparkle"
+  /// The tour's Playground 🛝 (`PlaygroundPages`, the app's `HintSystem`): a fixed id like "Shared with me", so it is known
+  /// everywhere without asking the tour. It is this Mac's only: never synced, never in a session's copy, never a place
+  /// links go, and Dew puts it away itself when the tour is over.
+  public nonisolated static let playgroundWorkspaceID = UUID(uuidString: "CB676635-46D3-4379-8C73-45B80BDE751F")!
 
   public nonisolated let id: UUID
 
@@ -291,6 +295,10 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// Where it goes among the workspaces: the person's (0), then Dew's own, left to right in the sidebar's bottom bar
   /// between All workspaces and "+": Quick (1), Agents (2), Shared with me (3).
   public var specialRank: Int { isQuick ? 1 : isAgents ? 2 : isSharedWithMe ? 3 : 0 }
+  public var isPlayground: Bool { id == Workspace.playgroundWorkspaceID }
+  /// One of Dew's own ("Shared with me", Quick, Agents, the tour's Playground): not the person's to archive, delete or
+  /// sort. The Playground sits among the person's workspaces, so it isn't `isSpecial` (those are pinned after them).
+  public var isBuiltIn: Bool { isSpecial || isPlayground }
   public var isSelectMode: Bool { !liveState.selection.isEmpty }
   public var onlyContainsFreshNewPage: Bool { tabs.isEmpty || (tabs.count == 1 && tabs[0].isFreshNewPage) }
   /// Not private, on a profile other than Personal.
@@ -391,6 +399,9 @@ public final class WorkspaceLiveState {
   /// Agents only: its Archived section is open (it's folded at the bottom of the hub's sidebar until clicked). Not
   /// kept.
   public var archivedThreadsOpen = false
+  /// The sidebar shows this workspace's parts alone, empty, each as its drop area with a line saying what it's for
+  /// (the tour's sidebar step, `TourStep.sidebar`): applets, Locked, the pages, Side.
+  public var showsSections = false
   /// Multi-select (ordered). Non-empty = select mode.
   public var selection: [BrowserTab] = []
   public var editingAttribute: EditingAttribute? {

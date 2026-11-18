@@ -412,6 +412,8 @@ public enum TabDropResolver {
   public static func dropOnNewWorkspaceButton(session: TabDragSession, actions: BrowserActions) -> Outcome {
     let roots = session.roots
     let source = session.draggingTab.workspace
+    // The tour's practice pages stay in the Playground: no workspace is made for one.
+    guard !roots.contains(where: \.isPlaygroundPractice) else { return .cancelled }
     // Private pages go to a new private workspace (`BrowserActions.canMove`).
     if session.draggingTab.isPrivatePage || actions.library.agentThreadSourceIsPrivate(session.draggingTab) {
       let ws = actions.createPrivateWorkspace(goTo: false)

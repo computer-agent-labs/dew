@@ -9,6 +9,10 @@ import DewCore
 final class MiniWindowRegistry {
   private var controllers: [UUID: MiniWindowController] = [:]
   static let sizeKey = "popoutInitialFrameSize"
+  var isShowingTeachingTip: Bool { controllers.values.contains { $0.state.showsTip && $0.window?.isVisible == true } }
+  /// A UI scenario's: the first-time tip on every mini-window that is open.
+  func showTipForScenario() { for controller in controllers.values { controller.state.showsTip = true } }
+
   /// Dew's window that was key last (`lastKeyMiniWindowTabID`).
   private weak var lastKeyWindow: NSWindow?
   private var keyObserver: NSObjectProtocol?
@@ -90,9 +94,10 @@ final class MiniWindowRegistry {
     // Its pop-up left unseen when its mini-window closed with the close light comes back with it.
     if let popup = app.effects.unseenPopup(of: tab) { controller.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
     // The first link from another app shows `MiniWindowExternalTip` (once: `Tips`).
-    if external, app.tips.shouldShow(.miniWindowLinks) {
+    if external, app.tips.shouldShow(.miniWindowLinks), app.hints?.mayShowOtherTeaching() ?? true {
       app.tips.markSeen(.miniWindowLinks)
       controller.state.showsTip = true
+      app.hints?.otherTeachingShown()
     }
     controller.showWindow(nil)
     // Shown already covered (opened behind the window in front), its occlusion may never change: looked at once.
