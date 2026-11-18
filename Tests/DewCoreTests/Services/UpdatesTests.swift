@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import DewCore
 
@@ -225,21 +226,27 @@ final class UpdatesTests: XCTestCase {
 
   // MARK: A newer build while one waits
 
-  private func feed(_ items: String) -> Data {
+  private let key = Curve25519.Signing.PrivateKey()
+  private var publicKey: String { key.publicKey.rawRepresentation.base64EncodedString() }
+
+  private func xml(_ items: String) -> Data {
     Data("""
-    <?xml version="1.0" encoding="utf-8"?>
-    <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+    <?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
       <channel>
         <title>Dew</title>
     \(items)
       </channel>
     </rss>
-    <!-- sparkle-signatures:
-    edSignature: abc
-    length: 123
-    -->
     """.utf8)
   }
+
+  /// Signed the way `sign_update` signs a feed.
+  private func signed(_ content: Data, by signer: Curve25519.Signing.PrivateKey? = nil, length: Int? = nil) -> Data {
+    let signature = try! (signer ?? key).signature(for: content).base64EncodedString()
+    return content + Data("<!-- sparkle-signatures:\nedSignature: \(signature)\nlength: \(length ?? content.count)\n-->\n".utf8)
+  }
+
+  private func feed(_ items: String) -> Data { signed(xml(items)) }
 
   private func item(build: Int, minimumSystem: String = "15.0", extra: String = "") -> String {
     """
@@ -257,32 +264,185 @@ final class UpdatesTests: XCTestCase {
 
   private let sequoia = OperatingSystemVersion(majorVersion: 15, minorVersion: 4, patchVersion: 0)
 
+  private func newest(_ data: Data, key: String? = nil, now: Date = Date(), group: Int = 0, userInitiated: Bool = false,
+                      hostBuild: Int? = 10, system: OperatingSystemVersion? = nil, appleSilicon: Bool = true) -> AppcastFeed.Release? {
+    AppcastFeed.newestRelease(in: data, publicKey: key ?? publicKey, now: now, updateGroup: group, userInitiated: userInitiated,
+                              hostBuild: hostBuild, systemVersion: system ?? sequoia, appleSilicon: appleSilicon)
+  }
+
   func testReadsThePublishedBuildFromTheSignedFeed() {
-    XCTAssertEqual(AppcastFeed.newestRelease(in: feed(item(build: 12)), systemVersion: sequoia, appleSilicon: true),
-                   .init(build: 12, version: "0.0.12"))
+    XCTAssertEqual(newest(feed(item(build: 12))), .init(build: 12, version: "0.0.12"))
   }
 
   func testTakesTheNewestBuildThisMacCanRun() {
     let items = [item(build: 12), item(build: 14), item(build: 15, minimumSystem: "26.1")].joined(separator: "\n")
-    XCTAssertEqual(AppcastFeed.newestRelease(in: feed(items), systemVersion: sequoia, appleSilicon: true)?.build, 14)
-    XCTAssertEqual(AppcastFeed.newestRelease(in: feed(items),
-                                             systemVersion: .init(majorVersion: 26, minorVersion: 1, patchVersion: 0), appleSilicon: true)?.build, 15)
+    XCTAssertEqual(newest(feed(items))?.build, 14)
+    XCTAssertEqual(newest(feed(items), system: .init(majorVersion: 26, minorVersion: 1, patchVersion: 0))?.build, 15)
   }
 
   func testSkipsWhatSparkleWouldTurnDown() {
     let items = [item(build: 12), item(build: 13, extra: "<sparkle:informationalUpdate/>")].joined(separator: "\n")
-    XCTAssertEqual(AppcastFeed.newestRelease(in: feed(items), systemVersion: sequoia, appleSilicon: true)?.build, 12)
+    XCTAssertEqual(newest(feed(items))?.build, 12)
     // The publisher's items need arm64.
-    XCTAssertNil(AppcastFeed.newestRelease(in: feed(items), systemVersion: sequoia, appleSilicon: false))
+    XCTAssertNil(newest(feed(items), appleSilicon: false))
   }
 
   func testReadsTheVersionFromAnOlderStyleEnclosure() {
     let old = #"<item><enclosure url="https://u/a.zip" sparkle:version="9" length="1"/></item>"#
-    XCTAssertEqual(AppcastFeed.newestRelease(in: feed(old), systemVersion: sequoia, appleSilicon: true), .init(build: 9, version: "9"))
+    XCTAssertEqual(newest(feed(old)), .init(build: 9, version: "9"))
   }
 
   func testAnEmptyOrBrokenFeedHasNoBuild() {
-    XCTAssertNil(AppcastFeed.newestRelease(in: feed(""), systemVersion: sequoia, appleSilicon: true))
-    XCTAssertNil(AppcastFeed.newestRelease(in: Data("<html><body>502 Bad Gateway".utf8), systemVersion: sequoia, appleSilicon: true))
+    XCTAssertNil(newest(feed("")))
+    XCTAssertNil(newest(Data("<html><body>502 Bad Gateway".utf8)))
+    XCTAssertNil(newest(signed(Data("<html><body>502 Bad Gateway".utf8))))
+  }
+
+  // MARK: The feed's signature
+
+  func testAValidSignatureIsRead() {
+    let content = xml(item(build: 12))
+    XCTAssertEqual(AppcastFeed.verifiedContent(of: signed(content), publicKey: publicKey), content)
+  }
+
+  func testATamperedByteFailsTheSignature() {
+    var data = feed(item(build: 12))
+    let at = data.range(of: Data("<sparkle:version>12".utf8))!.upperBound - 1
+    data[at] = UInt8(ascii: "9")
+    XCTAssertNil(newest(data))
+  }
+
+  func testAnotherKeysSignatureFails() {
+    XCTAssertNil(newest(signed(xml(item(build: 12)), by: Curve25519.Signing.PrivateKey())))
+    // Nor does a key that isn't Ed25519's 32 bytes, or none.
+    XCTAssertNil(newest(feed(item(build: 12)), key: "abc"))
+    XCTAssertNil(AppcastFeed.newestRelease(in: feed(item(build: 12)), publicKey: nil, updateGroup: 0, userInitiated: false,
+                                           systemVersion: sequoia, appleSilicon: true))
+  }
+
+  func testAFeedWithoutItsSignatureCommentIsNotRead() {
+    XCTAssertNil(newest(xml(item(build: 12))))
+    // Without the comment's end, or with no signature in it.
+    let content = xml(item(build: 12))
+    XCTAssertNil(newest(content + Data("<!-- sparkle-signatures:\nedSignature: abc\nlength: \(content.count)\n".utf8)))
+    XCTAssertNil(newest(content + Data("<!-- sparkle-signatures:\nlength: \(content.count)\n-->\n".utf8)))
+  }
+
+  func testALengthThatIsNotTheSignedPartFails() {
+    let content = xml(item(build: 12))
+    XCTAssertNil(newest(signed(content, length: content.count + 1)))
+    XCTAssertNil(newest(signed(content, length: content.count + 10_000)))
+    XCTAssertNil(newest(signed(content, length: content.count - 1)))
+  }
+
+  func testOnlyTheSignedPartIsRead() {
+    // An item added after the signature isn't signed, so it isn't there.
+    let data = feed(item(build: 12)) + Data(item(build: 99).utf8)
+    XCTAssertEqual(newest(data)?.build, 12)
+  }
+
+  // MARK: Channels
+
+  func testAnItemInAChannelIsIgnored() {
+    let items = [item(build: 12), item(build: 13, extra: "<sparkle:channel>beta</sparkle:channel>")].joined(separator: "\n")
+    XCTAssertEqual(newest(feed(items))?.build, 12)
+    // Sparkle drops an empty channel or one with other characters, and the item is then in none.
+    let dropped = [item(build: 13, extra: "<sparkle:channel></sparkle:channel>"),
+                   item(build: 14, extra: "<sparkle:channel>be ta</sparkle:channel>")].joined(separator: "\n")
+    XCTAssertEqual(newest(feed(dropped))?.build, 14)
+  }
+
+  // MARK: Phased rollout
+
+  /// Released at `released`, Sparkle's 7 groups an hour apart, as the publisher writes it.
+  private func phased(build: Int, released: Date, critical: String = "") -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "GMT")
+    formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+    return item(build: build, extra: """
+
+          <pubDate>\(formatter.string(from: released))</pubDate>
+          <sparkle:phasedRolloutInterval>3600</sparkle:phasedRolloutInterval>\(critical)
+    """)
+  }
+
+  func testThePublishersDateIsRead() {
+    XCTAssertEqual(AppcastFeed.releaseDate("Tue, 17 Nov 2026 23:17:38 GMT"), Date(timeIntervalSince1970: 1_794_957_458))
+    XCTAssertEqual(AppcastFeed.releaseDate("Tue, 17 Nov 2026 23:17:38 +0000"), Date(timeIntervalSince1970: 1_794_957_458))
+  }
+
+  func testAPhasedBuildWaitsForThisMacsGroup() {
+    let released = Date(timeIntervalSince1970: 1_794_957_458)
+    let data = feed([item(build: 12), phased(build: 13, released: released)].joined(separator: "\n"))
+    // Group 0 gets it at once; group 3 three hours after it's out.
+    XCTAssertEqual(newest(data, now: released, group: 0)?.build, 13)
+    XCTAssertEqual(newest(data, now: released + 3 * 3600 - 1, group: 3)?.build, 12)
+    XCTAssertEqual(newest(data, now: released + 3 * 3600, group: 3)?.build, 13)
+    XCTAssertEqual(newest(data, now: released + 6 * 3600, group: 6)?.build, 13)
+  }
+
+  func testACriticalUpdateSkipsPhasing() {
+    let released = Date(timeIntervalSince1970: 1_794_957_458)
+    let critical = feed(phased(build: 13, released: released, critical: "\n      <sparkle:criticalUpdate/>"))
+    XCTAssertEqual(newest(critical, now: released, group: 6)?.build, 13)
+    // Older feeds tag it.
+    let tagged = feed(phased(build: 13, released: released, critical: "\n      <sparkle:tags><sparkle:criticalUpdate/></sparkle:tags>"))
+    XCTAssertEqual(newest(tagged, now: released, group: 6)?.build, 13)
+    // Critical only for builds before the one it names.
+    let below = feed(phased(build: 13, released: released, critical: #"<sparkle:criticalUpdate sparkle:version="11"/>"#))
+    XCTAssertEqual(newest(below, now: released, group: 6, hostBuild: 10)?.build, 13)
+    XCTAssertNil(newest(below, now: released, group: 6, hostBuild: 11))
+  }
+
+  func testRestartOrCheckForUpdatesIgnoresPhasing() {
+    // Sparkle passes a group only to background checks.
+    let released = Date(timeIntervalSince1970: 1_794_957_458)
+    XCTAssertEqual(newest(feed(phased(build: 13, released: released)), now: released, group: 6, userInitiated: true)?.build, 13)
+  }
+
+  func testThisMacsGroupIsSparklesIdentifierModSeven() {
+    let defaults = UserDefaults(suiteName: "UpdatesTests.group.\(UUID().uuidString)")!
+    XCTAssertEqual(AppcastFeed.updateGroup(defaults: defaults), 6, "before Sparkle picked one: the last group")
+    defaults.set(NSNumber(value: UInt32(4_000_000_005)), forKey: "SUUpdateGroupIdentifier")
+    XCTAssertEqual(AppcastFeed.updateGroup(defaults: defaults), Int(4_000_000_005 % 7))
+  }
+
+  // MARK: Nightly updates
+
+  private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "UpdatesTests.nightly.\(UUID().uuidString)")! }
+
+  func testNightlyIsOnForAnInstallThatCheckedBefore() {
+    let defaults = freshDefaults()
+    defaults.set(Date(), forKey: "SULastCheckTime")
+    XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults))
+    // Stored, so it doesn't change later.
+    defaults.removeObject(forKey: "SULastCheckTime")
+    XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults))
+  }
+
+  func testNightlyIsOffForAFreshInstallAndStaysOff() {
+    let defaults = freshDefaults()
+    XCTAssertFalse(NightlyUpdates.isOn(defaults: defaults))
+    // Sparkle's first check comes after.
+    defaults.set(Date(), forKey: "SULastCheckTime")
+    XCTAssertFalse(NightlyUpdates.isOn(defaults: defaults))
+    NightlyUpdates.set(true, defaults: defaults)
+    XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults))
+  }
+
+  func testTheFeedFollowsTheSwitchOnlyWithABetaFeed() {
+    let defaults = freshDefaults()
+    defaults.set(true, forKey: NightlyUpdates.key)
+    let stableOnly: [String: Any] = ["SUFeedURL": "https://updates.example/appcast.xml", "DewBetaFeedURL": "$(DEW_UPDATE_BETA_FEED_URL)"]
+    XCTAssertFalse(NightlyUpdates.isAvailable(info: stableOnly))
+    XCTAssertNil(NightlyUpdates.feedURL(info: stableOnly, defaults: defaults))
+    XCTAssertNil(NightlyUpdates.feedURL(info: ["SUFeedURL": "https://updates.example/appcast.xml", "DewBetaFeedURL": ""], defaults: defaults))
+    let both: [String: Any] = ["SUFeedURL": "https://updates.example/stable/appcast.xml",
+                               "DewBetaFeedURL": "https://updates.example/beta/appcast.xml"]
+    XCTAssertTrue(NightlyUpdates.isAvailable(info: both))
+    XCTAssertEqual(NightlyUpdates.feedURL(info: both, defaults: defaults), "https://updates.example/beta/appcast.xml")
+    NightlyUpdates.set(false, defaults: defaults)
+    XCTAssertNil(NightlyUpdates.feedURL(info: both, defaults: defaults))
   }
 }

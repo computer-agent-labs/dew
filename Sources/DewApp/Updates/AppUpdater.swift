@@ -20,7 +20,8 @@ import Sparkle
 ///
 /// Published builds only: the update publisher sets the feed URL and the public EdDSA key (Info.plist `SUFeedURL`,
 /// `SUPublicEDKey`, from `DEW_UPDATE_FEED_URL` / `DEW_UPDATE_PUBLIC_KEY`). Local builds leave both empty and never
-/// check. The feed and every archive must be signed with that key (`SURequireSignedFeed`,
+/// check. Builds that also carry a beta feed (`DewBetaFeedURL`) read it instead while Settings › General "Nightly
+/// updates" is on (`NightlyUpdates`, `feedURLString(for:)`). The feed and every archive must be signed with that key (`SURequireSignedFeed`,
 /// `SUVerifyUpdateBeforeExtraction`), so SigmaOS's feed and key can't reach this app, and this app's can't reach SigmaOS.
 @MainActor
 final class AppUpdater: NSObject {
@@ -110,13 +111,24 @@ final class AppUpdater: NSObject {
   private var retry = UpdateRetry()
   private var retryTask: Task<Void, Never>?
   private var wakeObserver: (any NSObjectProtocol)?
+  /// The next retry is a check someone started (`retryNow`): Restart or Check for updates replaced the ready update
+  /// with a build the feed read found while ignoring phasing, as Sparkle's own checks someone starts do.
+  private var nextCheckUserInitiated = false
+  /// Nightly updates changed while Sparkle was busy: read the other feed once its session ends (`nightlyChanged`).
+  private var feedChanged = false
+  private var nightlyObserver: (any NSObjectProtocol)?
 
   func start() {
+    // Decided before Sparkle's first check of the launch, which writes the `SULastCheckTime` it goes by.
+    if NightlyUpdates.isAvailable() { NightlyUpdates.isOn() }
     let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
     do {
       try updater.start()
       self.updater = updater
       Self.log.notice("updates on: \(updater.feedURL?.absoluteString ?? "?", privacy: .public)")
+      nightlyObserver = NotificationCenter.default.addObserver(forName: NightlyUpdates.didChange, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.nightlyChanged() }
+      }
       if Self.checkAtLaunch {
         checkForUpdates()
       } else if updater.automaticallyChecksForUpdates {
@@ -175,6 +187,7 @@ final class AppUpdater: NSObject {
       publishCard()
       Self.log.notice("try again: downloading the newer build")
       userWaiting = true
+      nextCheckUserInitiated = true
       retryNow()
     case .check:
       checkForUpdates()
@@ -245,8 +258,10 @@ final class AppUpdater: NSObject {
     }
     // A download someone waited for: the card, Update ready, in sight.
     if asked { revealCard() }
-    // Sparkle read the feed just now for an update it downloaded; one prepared before this launch may be old already.
-    watchForNewer(checkNow: prepared)
+    // Sparkle read the feed just now for an update it downloaded; one prepared before this launch may be old already,
+    // and so may one from the feed Nightly updates just switched away from.
+    watchForNewer(checkNow: prepared || feedChanged)
+    feedChanged = false
   }
 
   /// A ready update's session lasts until it installs (quit or Restart). When it ends anyway, its installer stopped and
@@ -376,17 +391,41 @@ final class AppUpdater: NSObject {
     }
   }
 
+  /// The feed is read as Sparkle would read it (`AppcastFeed.newestRelease`): signed with the app's key, no channels,
+  /// and this Mac's phased rollout group unless Restart or Check for updates asked. Then the check that downloads the
+  /// newer build is one someone started too, so Sparkle ignores phasing the same way.
   private func readFeedAndReplace(timeout: Duration) async -> AppcastFeed.Release? {
     guard let readyBuild, let feedURL = updater?.feedURL else { return nil }
+    let userInitiated = asked != nil
     let request = URLRequest(url: feedURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
                              timeoutInterval: TimeInterval(timeout.components.seconds))
+    let info = Bundle.main.infoDictionary
     guard let (data, response) = try? await Self.feedSession.data(for: request),
           (response as? HTTPURLResponse)?.statusCode == 200,
-          let newest = AppcastFeed.newestRelease(in: data), newest.build > readyBuild,
-          self.readyBuild == readyBuild else { return nil }
+          let newest = AppcastFeed.newestRelease(in: data, publicKey: AppVersion.value("SUPublicEDKey", in: info),
+                                                 updateGroup: AppcastFeed.updateGroup(), userInitiated: userInitiated,
+                                                 hostBuild: AppVersion.build(info: info)),
+          newest.build > readyBuild, self.readyBuild == readyBuild else { return nil }
     // Restart's and Check for updates' replacement keeps the card to show the newer build downloading; the quiet hourly
     // read's takes it away until that one is ready.
-    return await replaceReady(with: newest, keepCard: asked != nil) ? newest : nil
+    guard await replaceReady(with: newest, keepCard: asked != nil) else { return nil }
+    if userInitiated { nextCheckUserInitiated = true }
+    return newest
+  }
+
+  /// Nightly updates was switched: Sparkle reads the other feed (`feedURLString(for:)`) from its next check. A ready
+  /// update is compared with that feed now; otherwise Sparkle checks it in a second (`resetUpdateCycleAfterShortDelay`
+  /// checks at once when the feed changed since its last check), or once its session ends.
+  private func nightlyChanged() {
+    Self.log.notice("nightly updates \(NightlyUpdates.isOn() ? "on" : "off", privacy: .public): \(self.updater?.feedURL?.absoluteString ?? "?", privacy: .public)")
+    guard let updater else { return }
+    if readyVersion != nil {
+      if !lookingForNewer { Task { await replacedByNewer(timeout: .seconds(30)) } }
+    } else if updater.sessionInProgress {
+      feedChanged = true
+    } else {
+      updater.resetUpdateCycleAfterShortDelay()
+    }
   }
 
   private static let feedSession = URLSession(configuration: .ephemeral)
@@ -497,6 +536,12 @@ final class AppUpdater: NSObject {
       return
     }
     cancelRetry()
+    if nextCheckUserInitiated {
+      nextCheckUserInitiated = false
+      Self.log.notice("checking for the newer build, as asked")
+      updater?.checkForUpdates()
+      return
+    }
     Self.log.notice("retrying the update check")
     updater?.checkForUpdatesInBackground()
   }
@@ -510,6 +555,10 @@ final class AppUpdater: NSObject {
 }
 
 extension AppUpdater: SPUUpdaterDelegate {
+  /// The beta feed while Nightly updates is on; nil reads Info.plist's `SUFeedURL`. `SPUUpdater.feedURL` asks this too
+  /// (`retrieveFeedURL:`), so the app's own feed read follows it.
+  func feedURLString(for updater: SPUUpdater) -> String? { NightlyUpdates.feedURL() }
+
   /// A downloaded update installs on quit. Taking it over (`true`) lets the app offer Restart now; quitting still
   /// installs it.
   func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
@@ -557,6 +606,11 @@ extension AppUpdater: SPUUpdaterDelegate {
       cycleEndedForCard(cancelled ? .cancelled : .nothingNew)
       retry.succeeded()
       cancelRetry()
+    }
+    if feedChanged {
+      // Nightly updates changed during this session: check the other feed once Sparkle has closed it.
+      feedChanged = false
+      if retryTask == nil { retryLater(after: .seconds(5)) }
     }
     if !recovering { userWaiting = false }
     if Self.gateMode { DispatchQueue.main.async { NSApp.terminate(nil) } }
