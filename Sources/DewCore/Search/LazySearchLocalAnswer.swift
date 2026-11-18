@@ -20,7 +20,7 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
   public var measure: Measure?
   /// What VoiceOver reads when it isn't the answer and its question: a conversion names its rates' source and day.
   public var spoken: String?
-  /// A conversion's rates, cited ("Rates from the European Central Bank, November 12, 2026"), as VoiceOver says it.
+  /// A conversion's rates, cited ("Converted with rates from the European Central Bank, November 12, 2026"), as VoiceOver says it.
   public var note: String?
   /// The same credit for the row's ⓘ, as plain words: `note`, or the words `creditLinks` link where a licence asks for
   /// one. Nothing in it is markdown, so the rates server's words are shown as they are.

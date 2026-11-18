@@ -14,5 +14,6 @@
       "until": "workspace.named"
     }
   ],
-  "done": "Switch workspaces with their icons on the sidebar's edge."
+  "done": "Switch workspaces with their icons on the sidebar's edge.",
+  "doItForMe": "Make a workspace"
 }

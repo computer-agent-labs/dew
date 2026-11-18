@@ -154,7 +154,10 @@ public final class LazySearchModel {
               suggestionsClient: any SearchSuggestionsFetching = NoSuggestionsClient(), snapshot: LazySearchSnapshot? = nil) {
     self.env = env
     self.suggestionsClient = suggestionsClient
-    self.snapshot = snapshot ?? LazySearchSnapshot.capture(env)
+    // An opening: the pages' search indexes after the card's first frame (`makeSnapshotIndexes`), or at the first read.
+    let captureStarted = DispatchTime.now().uptimeNanoseconds
+    self.snapshot = snapshot ?? LazySearchSnapshot.capture(env, tabIndexesLater: LazySearchSnapshot.buildsTabIndexesLater)
+    snapshotMs = Double(DispatchTime.now().uptimeNanoseconds - captureStarted) / 1e6
     self.text = request.text ?? ""
     self.textNotTypedByPerson = !(request.text ?? "").isEmpty
     self.filterValue = request.filter
@@ -257,6 +260,20 @@ public final class LazySearchModel {
     maxHistoryOptions += Self.historyPageSize
     recompute()
   }
+
+  /// Works out the snapshot's page indexes now, if no read did yet (`LazySearchSnapshot.makeTabIndexes`): right after the
+  /// card's first frame, so a key typed then doesn't wait for them.
+  public func makeSnapshotIndexes() {
+    guard !snapshot.tabIndexesMade else { return }
+    let started = DispatchTime.now().uptimeNanoseconds
+    snapshot.makeTabIndexes()
+    snapshotIndexesMs = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6
+  }
+
+  /// Main-thread time of the snapshot in `init` (an opening's own turn), and of `makeSnapshotIndexes` when it had them to
+  /// work out (E2E, perf).
+  @ObservationIgnored public private(set) var snapshotMs: Double = 0
+  @ObservationIgnored public private(set) var snapshotIndexesMs: Double?
 
   /// Re-reads the app state (e.g. after a tab finished loading while the bar is open).
   public func refreshSnapshot() {
@@ -1451,7 +1468,7 @@ extension LazySearchModel {
     let keyword = typed.lowercased()
     if keyword == "/" { return .filter(.command) }
     // ★ Bookmarks: on this Mac only, so in private browsing too (as Commands).
-    if ["*", "bookmarks", "shelves"].contains(keyword), env.context.shelfLibrary != nil { return .filter(.bookmarks(scopeID: nil, path: nil)) }
+    if ["*", "#", "bookmarks", "shelves"].contains(keyword), env.context.shelfLibrary != nil { return .filter(.bookmarks(scopeID: nil, path: nil)) }
     guard !isPrivate else { return nil }
     if let site = SiteSearch.match(keyword, custom: env.settings.settings.siteSearchShortcuts) { return .site(site) }
     if let site = learnedSiteSearches.first(where: { $0.keyword == keyword }) { return .site(site) }

@@ -135,6 +135,8 @@ final class AppState {
   @ObservationIgnored private(set) var isClosed = false
   /// The window (set by `MainWindowController`).
   @ObservationIgnored weak var window: NSWindow?
+  /// The window's command modal layer beside its root (`CommandLayer`); nil with `DEW_COMMAND_LAYER_IN_ROOT=1`.
+  @ObservationIgnored weak var commandLayerView: NSView?
 
   // Window state
   var isFullScreen = false
@@ -150,6 +152,11 @@ final class AppState {
   /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus
   /// mode and the mini-windows use the old material instead of glass, which this doesn't imitate).
   var forcesSolidFrame = false
+  #if DEW_MAX_GLASS
+  /// The window's wallpaper state (`maxGlassWallpaperWindow`, which the root sets) for the layers hosted beside the root
+  /// (the toast layer), which don't inherit the root's environment.
+  let maxGlassHost = MaxGlassHostState()
+  #endif
   /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): colour dots on Magic's HSLuv
   /// rails, for the Custom theme.
   var showsThemePicker = false
@@ -159,8 +166,9 @@ final class AppState {
   private(set) var displayedPrimaryTab: BrowserTab?
   private(set) var displayedSecondaryTab: BrowserTab?
   @ObservationIgnored private var displayDebounce: Task<Void, Never>?
-  /// `displayDebounce` is a next-turn refresh (`refreshDisplayedTabs(nextTurn:)`).
-  @ObservationIgnored private var nextTurnRefreshPending = false
+  /// `displayDebounce` is a next-turn refresh (`refreshDisplayedTabs(nextTurn:)`). The sidebar's list runs it sooner
+  /// when the shown page closed (`TabListController.showNextIfShownClosed`).
+  @ObservationIgnored private(set) var nextTurnRefreshPending = false
   /// When a next-turn refresh was last asked for: switches closer together than the debounce are a burst (a held j).
   @ObservationIgnored private var lastNextTurnRequest: TimeInterval = 0
   @ObservationIgnored private var focusTask: Task<Void, Never>?
@@ -177,6 +185,7 @@ final class AppState {
   init(services: AppServices, workspace: Workspace?, activeApplet: BrowserTab? = nil) {
     self.services = services
     let preferences = services.preferences
+    Palette.writesEqualUpdates = Self.paletteWritesAlways
     palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark)
     layout = LayoutState(defaults: services.defaults, autoHideTopBar: preferences.enableAutoHideTopBar)
     focus = AppFocusState(layout: layout, scheduler: services.scheduler)
@@ -191,6 +200,7 @@ final class AppState {
     self.activeApplet = activeApplet
 
     rightPanel.windowWidthProvider = { [weak self] in self?.windowWidth }
+    rightPanel.didOpenStep = { [weak self] in self?.showSidePageAtOpenStep() }
     effects = AppEffects(app: self)
     dragController = DragController(app: self)
     edgeReveal = EdgeRevealController(app: self)
@@ -457,6 +467,61 @@ final class AppState {
     }
   }
 
+  /// `DEW_SIDE_PAGE_DEBOUNCE=1` (read once): the side pane's refreshes wait the 100 ms debounce as before (perf
+  /// comparison).
+  static let sidePaneDebounces = ProcessInfo.processInfo.environment["DEW_SIDE_PAGE_DEBOUNCE"] == "1"
+  /// A side-pane refresh was asked for in drag "hover mode" and none since it ended.
+  @ObservationIgnored private var sideHoverSeen = false
+  /// When the first side-pane refresh after a hover mode was asked for (system uptime).
+  @ObservationIgnored private var sideHoverEndedAt: TimeInterval = -1
+
+  /// The split screen's side page or side view opened or changed (`DisplayedTabsTriggers`): shown on the next main-loop
+  /// turn, with the focus and the engine (the first key typed reaches the side page), not 100 ms later.
+  /// Requests under 0.1 s apart are still debounced (`refreshDisplayedTabs(nextTurn:)`), and drag "hover mode" keeps the
+  /// debounce: the drop target opening and closing during a drag, and the requests of its end (0.1 s), as before.
+  /// Only while the panel is showing: a close keeps the debounce (the page stays in the card as it slides shut, as
+  /// before), and so does a request during the open's 10 ms step (`toggleSplitScreen` setting the side view type first),
+  /// so the `showing` change that follows gets the next turn rather than the burst rule.
+  func refreshSidePane() {
+    let now = ProcessInfo.processInfo.systemUptime
+    if rightPanel.showHover {
+      sideHoverSeen = true
+    } else if sideHoverSeen {
+      sideHoverSeen = false
+      sideHoverEndedAt = now
+    }
+    let nearHover = rightPanel.showHover || now - sideHoverEndedAt < 0.1
+    // The open's own `showing` change, its side page already shown at the width step (`showSidePageAtOpenStep`):
+    // nothing left to show.
+    if sidePageShownAtOpenStep {
+      sidePageShownAtOpenStep = false
+      if !nearHover, rightPanel.showing, displayedSecondaryTab != nil, displayedSecondaryTab === currentWorkspace?.secondaryTab,
+         splitScreenShowsSideTab { return }
+    }
+    refreshDisplayedTabs(nextTurn: !Self.sidePaneDebounces && !nearHover && rightPanel.showing)
+  }
+
+  /// `DEW_SPLIT_OLD=1` (read at each open): the side page comes with the refresh after the open, as before (perf
+  /// comparison).
+  static var splitOpensOld: Bool { ProcessInfo.processInfo.environment["DEW_SPLIT_OLD"] == "1" }
+  /// The last open step showed the side page; its `showing` change has nothing left to refresh (`refreshSidePane`).
+  @ObservationIgnored private var sidePageShownAtOpenStep = false
+
+  /// The right panel's open has just set its width (`RightPanelState.didOpenStep`), before the side card is drawn:
+  /// opening on the split screen's side page, the page goes into the card in this same pass. The card is made once, as
+  /// the page's card (its band, its row in the top bar), instead of first as the side views' Home on glass, taken out a
+  /// turn later (100 ms before it) for the page's. Nothing else changes: the same pages are shown, the engine's
+  /// visibility, activation and focus come right after this pass's commit, as a ⌘T's do (`engineAfterCommit`). Not
+  /// during a swipe chain (it holds the panes) or drag "hover mode" (no side page shown), and only when the panel
+  /// opens: a side view, or a side page already shown, is left as it is.
+  func showSidePageAtOpenStep() {
+    sidePageShownAtOpenStep = false
+    guard !Self.splitOpensOld, !isClosed, presentationHold == nil, splitScreenShowsSideTab,
+          let side = currentWorkspace?.secondaryTab, displayedSecondaryTab !== side else { return }
+    refreshDisplayedTabs(immediately: true, engineAfterCommit: true)
+    sidePageShownAtOpenStep = displayedSecondaryTab === side
+  }
+
   /// Tab-change notifications follow the model at once (not the 100 ms display debounce): a key pressed right after
   /// switching (e.g. one opening an extension's popup) must not be undone by a late "active tab changed". The active
   /// window's only: the extensions are about its page.
@@ -487,25 +552,125 @@ final class AppState {
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
 
+  /// `DEW_SWITCH_SYNC_SAME_TURN=1` (read once): a workspace switch hides the pages left behind in its own turn, as
+  /// before (perf comparison). Also on with `DEW_SIDE_PAGE_DEBOUNCE=1`: a switch turned off turns off the later ones of
+  /// its lane.
+  static let switchSyncSameTurn = ProcessInfo.processInfo.environment["DEW_SWITCH_SYNC_SAME_TURN"] == "1" || sidePaneDebounces
+
+  /// `DEW_TOASTS_IN_ROOT=1` (read once): the main window's toast stack is drawn in the root view as before, not in its
+  /// own layer (`ToastLayer`), and a download's toast takes every progress tick, not at most 4 a second (perf
+  /// comparison). Also on with `DEW_SWITCH_SYNC_SAME_TURN=1` or `DEW_SIDE_PAGE_DEBOUNCE=1`.
+  static let toastsInRoot = ProcessInfo.processInfo.environment["DEW_TOASTS_IN_ROOT"] == "1" || switchSyncSameTurn
+
+  /// `DEW_COMMAND_LAYER_IN_ROOT=1` (read once): the main window's command modals (⌘K, Lazy Search, the ⌘T card) and the
+  /// inactive window's dim are drawn in the root view as before, the modals in a hosting view a representable makes
+  /// (`CommandModalLayerHost`), not in the layer the window's controller puts beside the root (`CommandLayer`) (perf
+  /// comparison). Also on with `DEW_TOASTS_IN_ROOT=1` and the switches that turn it on: the toasts' layer must stay
+  /// above this one.
+  static let commandLayerInRoot = ProcessInfo.processInfo.environment["DEW_COMMAND_LAYER_IN_ROOT"] == "1" || toastsInRoot
+
+  /// `DEW_ROOT_ANIMATIONS_WHOLE=1` (read once): the shell's animations sit on the whole root view as before
+  /// (`ShellAnimations`): a key-window change animates the whole root on its 0.2 s curve, not only the dim layer, the
+  /// custom stoplights and the toast layer (perf comparison). Also on with `DEW_TOASTS_IN_ROOT=1` and the switches below
+  /// it.
+  static let rootAnimationsWhole = ProcessInfo.processInfo.environment["DEW_ROOT_ANIMATIONS_WHOLE"] == "1" || toastsInRoot
+
+  /// `DEW_DROP_FRAMES_ALWAYS=1` (read once): the workspace column's drop targets (its tiles, its "+", its visible part)
+  /// follow every layout and scroll as before, not only during a drag that can use them (`SidebarUIState.dropFramesLive`;
+  /// perf comparison). Also on with `DEW_ROOT_ANIMATIONS_WHOLE=1` and the switches below it.
+  static let dropFramesAlways = ProcessInfo.processInfo.environment["DEW_DROP_FRAMES_ALWAYS"] == "1" || rootAnimationsWhole
+
+  /// `DEW_PEEK_IN_ROOT=1` (read once): Peek, the pages' questions and pop-ups (`ModalLayer`) are drawn in the root view as
+  /// before, not in their own layer (`ModalLayer.install`; perf comparison). Also on with `DEW_DROP_FRAMES_ALWAYS=1` and
+  /// the switches below it, and with `DEW_COMMAND_LAYER_IN_ROOT=1`: the command layer must stay above this one.
+  static let peekInRoot = ProcessInfo.processInfo.environment["DEW_PEEK_IN_ROOT"] == "1" || dropFramesAlways || commandLayerInRoot
+
+  /// `DEW_PALETTE_WRITE_ALWAYS=1` (read once): every palette update writes its inputs and outputs as before, even when
+  /// they come out the same as the current ones (`Palette.writesEqualUpdates`; perf comparison). Also on with
+  /// `DEW_PEEK_IN_ROOT=1` and the switches below it.
+  static let paletteWritesAlways = ProcessInfo.processInfo.environment["DEW_PALETTE_WRITE_ALWAYS"] == "1" || peekInRoot
+
+  /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
+  /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
+  @ObservationIgnored private var switchFinishPending = false
+
   func syncEngineVisibility() {
     // Held by a swipe chain: an engine sync already on its way (after a commit, a fullscreen change) waits for the
     // release, which syncs again (no page activated, notified or focused meanwhile).
     guard presentationHold == nil else { return }
+    // A workspace switch keeps what's drawn in its turn: the new pages are shown, activated and
+    // coloured, the extensions told, and the focus pass starts, as before; hiding the pages left behind
+    // (`setVisible(false)` on every hidden page) waits for the window's commit. The root's own refresh of the same switch
+    // (`DisplayedTabsTriggers`) comes before that commit: it only shows too.
+    let showOnly = !Self.switchSyncSameTurn && !requiresSignIn && onboarding == nil && !isClosed
+      && (switchFinishPending || (isActiveWindow && lastWorkspaceID != nil && currentWorkspace?.id != lastWorkspaceID))
     // Every window's pages and the mini-windows' are on screen (`BrowserWindows.syncVisibility`).
-    SwitchCost.measure("engine.syncVisibility") { services.windows.syncVisibility() }
+    SwitchCost.measure("engine.syncVisibility") { services.windows.syncVisibility(hidingOthers: !showOnly) }
     guard !requiresSignIn, onboarding == nil, !isClosed else {
       focusTask?.cancel()
       return
     }
-    SwitchCost.measure("engine.activate") { activateFocusedPage() }
-    if isActiveWindow, currentWorkspace?.id != lastWorkspaceID {
-      let first = lastWorkspaceID == nil
-      lastWorkspaceID = currentWorkspace?.id
-      if !first { SwitchCost.measure("extensions.workspaceDidChange") { extensions?.workspaceDidChange() } }
+    if showOnly {
+      releaseKeysFromPagesLeftBehind()
+      finishSwitchAfterCommit()
     }
+    SwitchCost.measure("engine.activate") { activateFocusedPage() }
+    // In the turn: a key queued behind the switch (one opening an extension's popup) isn't undone by a late notice.
+    noteWorkspaceChange()
     SwitchCost.measure("palette.update") { updatePalette() }
     updateMouseShield()
     focusDisplayedPage()
+  }
+
+  /// The active window shows another workspace: the extensions are told (not for the first one it shows).
+  private func noteWorkspaceChange() {
+    guard isActiveWindow, currentWorkspace?.id != lastWorkspaceID else { return }
+    let first = lastWorkspaceID == nil
+    lastWorkspaceID = currentWorkspace?.id
+    if !first { SwitchCost.measure("extensions.workspaceDidChange") { extensions?.workspaceDidChange() } }
+  }
+
+  /// A switch's show-only turn leaves the page left behind on screen until the commit, and with it the keyboard: a key
+  /// already queued behind the switch would reach it. The window takes the keyboard now, as that page's hide does
+  /// (`DewBrowser -setVisible:`); the new page gets it in the focus pass, 50 ms later, as always.
+  private func releaseKeysFromPagesLeftBehind() {
+    guard let window, let responder = window.firstResponder as? NSView else { return }
+    let shown = Set(windowVisibleTabs.map(\.id))
+    for id in runtime.visibleTabIDs where !shown.contains(id) {
+      guard let page = runtime.browser(forTabID: id)?.view, responder.isDescendant(of: page) else { continue }
+      window.makeFirstResponder(nil)
+      return
+    }
+  }
+
+  /// A switch's turn showed its pages: after the window's commit, with the observer ⌘T's engine sync uses
+  /// (`syncEngineVisibilityAfterCommit`, order 2,000,001 at `beforeWaiting`/`exit`, in the same run-loop pass, before
+  /// the main thread waits for the next event), the pages left behind are hidden. The activation, the extensions'
+  /// notice and the focus pass stay the turn's, and the page left behind lost the keyboard in it
+  /// (`releaseKeysFromPagesLeftBehind`). The sidebar's hover reconcile of the switch (`TabListController`'s rebuild,
+  /// queued with `DispatchQueue.main.async`) runs in a later pass, still after it.
+  private func finishSwitchAfterCommit() {
+    guard !switchFinishPending else { return }
+    switchFinishPending = true
+    SwitchCost.count("switch.hideAfterCommit")
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_001) { [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self, self.switchFinishPending else { return }
+        self.switchFinishPending = false
+        // Closed meanwhile: its pages are no one's (`windowVisibleTabs` is empty), hidden by the full sync.
+        guard !self.isClosed else {
+          self.services.windows.syncVisibility()
+          return
+        }
+        // Held by a swipe chain since: the release syncs in full, as it does today.
+        guard self.presentationHold == nil else { return }
+        SwitchCost.measure("engine.syncVisibility.afterCommit") { self.services.windows.syncVisibility() }
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    // Added inside a `beforeWaiting` callout, it would miss this pass and wait for the next event: wake the loop.
+    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 
   /// The pages this window has on screen: its panes' (not those popped out or in their fullscreen window), and those
@@ -604,9 +769,12 @@ final class AppState {
 
   func updatePalette() {
     enginePreferences.applyColorScheme()
-    palette.setting = preferences.colorScheme
-    palette.customTheme = preferences.customTheme
-    palette.includeFaviconColor = paletteIncludesFaviconColor
+    // Only on a change: an observed write re-renders its readers even when the value is the same, and this runs at
+    // every page switch and colour change (`DEW_PALETTE_WRITE_ALWAYS=1`: every input written, as before).
+    let always = Self.paletteWritesAlways
+    if always || palette.setting != preferences.colorScheme { palette.setting = preferences.colorScheme }
+    if always || palette.customTheme != preferences.customTheme { palette.customTheme = preferences.customTheme }
+    if always || palette.includeFaviconColor != paletteIncludesFaviconColor { palette.includeFaviconColor = paletteIncludesFaviconColor }
     // Only on a change: every sidebar row reads it, and this runs at every page switch.
     if palette.glassFrame != frameIsGlass { palette.glassFrame = frameIsGlass }
     if palette.incognito != showsIncognito { palette.incognito = showsIncognito }
@@ -772,6 +940,11 @@ final class SidebarUIState {
   var isDragging: Bool { tabDrag != nil || workspaceDrag != nil || appletDrag != nil }
   /// Frames (window top-left coordinates) of non-list drop targets, registered by their views.
   @ObservationIgnored var dropFrames = SidebarDropFrames()
+  /// The workspace column's drop targets (tiles, "+", its visible part) follow layout and scroll: only during a drag,
+  /// and once as it starts. Outside one they keep the frames they had (registered as
+  /// they appear, removed as they go), so scrolling the column runs none of their closures. Every drag, not only the
+  /// ones that can drop on a tile.
+  var dropFramesLive: Bool { AppState.dropFramesAlways || isDragging }
   /// The page row under the pointer (`TabListController.reconcileHover` writes it; rows read their page's live state).
   @ObservationIgnored let hover = SidebarHoverTracker()
 }
@@ -812,6 +985,18 @@ struct SidebarDropFrames {
     guard !newWorkspaceButtonPinned, let viewport = workspaceListViewport else { return frame }
     let visible = frame.intersection(viewport)
     return visible.isNull || visible.isEmpty ? nil : visible
+  }
+
+  /// A tile picked up at `actualMinY` (window top-left) where the column scrolled since the frames were last written
+  /// (no drag on: `SidebarUIState.dropFramesLive`): the scrolling tiles and the column's "+" move by the same scroll, so
+  /// the drag's first event finds the tile under the pointer. Less than `slack` is left alone: the pointer gives the
+  /// tile's place to within a press's bounce. The column only scrolls up and down.
+  mutating func realignScrolling(pickedUp id: UUID, actualMinY: CGFloat, slack: CGFloat = 4) {
+    guard scrollingWorkspaceIDs.contains(id), let registered = workspaces[id] else { return }
+    let dy = actualMinY - registered.minY
+    guard abs(dy) > slack else { return }
+    for tile in scrollingWorkspaceIDs { workspaces[tile] = workspaces[tile]?.offsetBy(dx: 0, dy: dy) }
+    if !newWorkspaceButtonPinned, let plus = newWorkspaceButton { newWorkspaceButton = plus.offsetBy(dx: 0, dy: dy) }
   }
 
   /// Tiles under `point`, only where they are visible.

@@ -85,6 +85,30 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertTrue(panel.showing)
   }
 
+  /// `didOpenStep` runs once per open, right after the width step (the panel already showing), and never for a close,
+  /// a cancelled open or a width set directly (a drag).
+  func testDidOpenStepRunsOnceAfterTheWidthStepOnly() {
+    let panel = makePanel(windowWidth: 1440)
+    var steps: [Bool] = []
+    panel.didOpenStep = { [unowned panel] in steps.append(panel.showing) }
+
+    panel.showing = true
+    XCTAssertEqual(steps, [], "not before the step")
+    scheduler.advance(by: .milliseconds(10))
+    XCTAssertEqual(steps, [true], "once, with the width set")
+
+    panel.showing = false
+    scheduler.advance(by: .milliseconds(100))
+    panel.width = 300
+    XCTAssertEqual(steps, [true], "not for a close or a width set directly")
+
+    panel.width = 0
+    panel.showing = true
+    panel.showing = false
+    scheduler.advance(by: .milliseconds(100))
+    XCTAssertEqual(steps, [true], "not for an open called off within its step")
+  }
+
   /// The app's runner (`ScheduledWork.afterCommit`) stands in for the 10 ms delay: the same two steps, the second when
   /// the runner says, none from the scheduler.
   func testOpenStepRunnerRunsTheSecondStepInsteadOfTheDelay() {
@@ -102,10 +126,13 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertEqual(scheduler.pendingCount, 0, "no delay scheduled")
     XCTAssertEqual(steps.count, 1)
 
+    var opened = 0
+    panel.didOpenStep = { opened += 1 }
     steps[0].action()
     XCTAssertEqual(panel.width, RightPanelState.initialWidth)
     XCTAssertTrue(panel.showing)
     XCTAssertNotNil(panel.openStepRanAt)
+    XCTAssertEqual(opened, 1, "the open step's hook runs on the runner's step too")
   }
 
   func testOpenStepRunnerCancelledByAClose() {

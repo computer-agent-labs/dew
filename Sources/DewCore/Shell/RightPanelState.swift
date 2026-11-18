@@ -57,6 +57,9 @@ public final class RightPanelState {
   @ObservationIgnored public var openStepRunner: (@MainActor (@escaping @MainActor () -> Void) -> ScheduledWork?)?
   /// When the open's second step last ran (`ProcessInfo.systemUptime`): for timing tests.
   @ObservationIgnored public private(set) var openStepRanAt: TimeInterval?
+  /// Called right after an open's width step (the card opens in this pass): what the card shows can be put in place
+  /// before it's drawn (`AppState.showSidePageAtOpenStep`).
+  @ObservationIgnored public var didOpenStep: (@MainActor () -> Void)?
   @ObservationIgnored private var contentCollapsePending = false
 
   /// - Parameters:
@@ -306,6 +309,7 @@ public final class RightPanelState {
         pendingOpen = nil
         openStepRanAt = ProcessInfo.processInfo.systemUptime
         applyWidth(savedWidth, updatesContent: false)
+        didOpenStep?()
       }
       pendingOpen = openStepRunner?(step) ?? scheduler.schedule(after: Self.openStepDelay, step)
     } else {
