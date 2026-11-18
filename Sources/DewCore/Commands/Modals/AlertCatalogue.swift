@@ -18,6 +18,18 @@ public enum AlertCatalogue {
     ])
   }
 
+  /// "Preferences changed", asked over Settings (`SettingsSheet`): Later just closes the question, Settings stays.
+  public static func preferencesChangedQuestion(env: CommandEnvironment) -> SensitiveOperation {
+    SensitiveOperation(title: "Preferences changed", message: "Restart Dew for your changes to take effect.", icon: .symbol("arrow.clockwise"),
+                       buttons: [
+                         ModalButton(title: "Restart now", style: .mainAction, shortcutEnabled: false) { [weak env] in
+                           env?.modals.dismiss()
+                           env?.relaunchApp()
+                         },
+                         ModalButton(title: "Later", style: .cancelAction) {},
+                       ])
+  }
+
   /// "Locked at the top" (Advanced › Auto-order locked pages; with Classic sidebar on).
   public static func lockedAtTheTop(context: any CommandContext) -> SensitiveOperation {
     SensitiveOperation(

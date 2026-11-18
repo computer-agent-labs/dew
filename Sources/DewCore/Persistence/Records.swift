@@ -152,6 +152,8 @@ public struct BookmarkRecord: Codable, Sendable, Equatable, FetchableRecord, Per
   public var source: String?
   /// `ShelfItem.sourceID` (`v13-bookmark-source-id`).
   public var sourceId: String? = nil
+  /// `ShelfItem.keepsTitle` (`v14-bookmark-keeps-title`).
+  public var keepsTitle: Bool = false
 }
 
 /// A setting the library keeps (`SettingKey`): its value as JSON.
@@ -416,7 +418,7 @@ public enum AppStateKey {
   public static let didSeedDefaultWorkspace = "didSeedDefaultWorkspace"
   /// Set once this Mac's data has been put right for the Locked section (`BrowserActions.repairLockedSections`).
   public static let didMigrateLockedSection = "didMigrateLockedSection"
-  /// Set once this Mac's tags have been put on Shelves.
+  /// Set once this Mac's tags have been put on Shelves (`TagShelves`, `AppServices.settleTagShelves`).
   public static let didShelveTags = "didShelveTags"
 }
 

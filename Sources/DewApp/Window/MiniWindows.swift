@@ -950,6 +950,16 @@ struct MiniWindowRootView: View {
             .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
             .offset(x: pageFrame.minX, y: pageFrame.minY)
         }
+        // A Chromium page Dew can't open (blocked, `DewBlockedPages.h`): Dew's card, as in a pane, over Chromium's error
+        // page and its "Your organization doesn't allow…". Other errors keep Chromium's page, which retries by itself.
+        if let error = tab.liveState.loadState.error, ErrorPageContent.showsInMiniWindow(code: error.code) {
+          ErrorPageView(tab: tab, error: error)
+            .id(error)
+            .frame(width: pageFrame.width, height: pageFrame.height)
+            .background(palette.background)
+            .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
+            .offset(x: pageFrame.minX, y: pageFrame.minY)
+        }
         // Stuck or crashed: only this page frosts over, with its card.
         PageTroubleOverlay(tab: tab, contentFrame: CGRect(origin: .zero, size: pageFrame.size))
           .frame(width: pageFrame.width, height: pageFrame.height)
@@ -1012,7 +1022,8 @@ struct MiniWindowRootView: View {
           PeekModalContainer(handle: peek.handle, sourceTabID: peek.sourceID, presenter: modals,
                              frames: ShellGeometry.peek(over: cardFrame, buttons: 2), inMiniWindow: true)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-            .id(peek.handle.id)
+            // The handle, not its id: a Peek made after its card shows changes id once Chromium makes its browser.
+            .id(ObjectIdentifier(peek.handle))
             .transition(.opacity)
         }
         // Command modals presented while this was the key mini-window (Save password?, credentials, …).

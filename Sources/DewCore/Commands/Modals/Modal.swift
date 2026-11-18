@@ -222,11 +222,19 @@ public struct ReportRequest: Equatable, Sendable {
   }
 }
 
-/// The page the shelf picker places (`Modal.shelfPicker`): the one a second ⌘S was pressed on.
+/// The pages the shelf picker places (`Modal.shelfPicker`): the one a second ⌘S was pressed on, or every page selected
+/// in the sidebar.
 public struct ShelfPickerRequest: Equatable, Sendable {
-  public var url: URL
-  public var title: String
-  public init(url: URL, title: String) { self.url = url; self.title = title }
+  public struct Page: Equatable, Sendable {
+    public var url: URL
+    public var title: String
+    public init(url: URL, title: String) { self.url = url; self.title = title }
+  }
+  public var pages: [Page]
+  /// The mini-window's page it was asked for (`b` there): the picker shows over that page (`Modal.canShowInMiniWindow`).
+  public var tabID: UUID?
+  public init(pages: [Page], tabID: UUID? = nil) { self.pages = pages; self.tabID = tabID }
+  public init(url: URL, title: String, tabID: UUID? = nil) { self.init(pages: [Page(url: url, title: title)], tabID: tabID) }
 }
 
 /// The single modal state. Tabs/workspaces are referenced by id.
@@ -294,7 +302,7 @@ public enum Modal: Equatable {
   /// (`BrowserActions.linkRuleGroups(movableTo:)`).
   case moveLinkRules(workspaceID: UUID)
   /// Organize, Tidy in Quick: Dew Agent's proposals for Quick's pages (done, a folder, a workspace, a new workspace), to tick
-  /// and apply.
+  /// and apply (`TidyTabs.proposals(for:)`).
   case organizeQuick
   /// Help's send sheet: a problem or an idea, and what goes with it.
   case report(ReportRequest)
@@ -414,8 +422,8 @@ public enum Modal: Equatable {
       return content.icon == .symbol("pip.exit") || content.icon == .symbol("mappin.and.ellipse")
     // Editing the mini-window's own page (its title pill, ⌥Space / ⌘L there): the bar shows over that page.
     case .lazySearch(let request): return request.tabID == tabID
-    // The shelf picker doesn't name a page's tab yet: it shows in the main window.
-    case .shelfPicker: return false
+    // The shelf picker for the mini-window's page (`b` pressed again there), as Tag page's picker showed.
+    case .shelfPicker(let request): return request.tabID == tabID
     case .popup, .openOtherApp, .viewCredentials, .savePassword, .saveCardDetails, .saveAddress, .sensitiveOperation, .extensionPopup,
          .extensionLauncher, .displayCapturePermissionPrompt, .quitting, .installExtensionPrompt, .extensionPermissionsPrompt,
          .extensionRequestPrompt, .spinner:
