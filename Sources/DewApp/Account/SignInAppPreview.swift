@@ -15,7 +15,7 @@ struct SignInAppPreview: View {
 /// own, as the approved mock did.
 struct SetupAppPreview: View {
   let spec: SetupPreviewSpec
-  @Environment(\.signInReveal) private var reveal
+  @Environment(\.signInIntroPlaying) private var introPlaying
 
   var body: some View {
     GeometryReader { proxy in
@@ -31,7 +31,7 @@ struct SetupAppPreview: View {
         .frame(width: size.width * scale, height: size.height * scale, alignment: .topLeading)
         // Cut to the window, so the zoomed window stays in its frame; not while the sign-in intro plays, whose page rises
         // from a little past the window's foot.
-        .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous).inset(by: reveal.isComplete ? 0 : -40 * scale))
+        .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous).inset(by: introPlaying ? -40 * scale : 0))
         .background {
           ZStack {
             SignInGlass(cornerRadius: 16 * scale, shadow: true)

@@ -27,6 +27,7 @@ struct SignInIntroScope<Content: View>: View {
 
   var body: some View {
     content.environment(\.signInReveal, model?.reveal ?? .shown).environment(\.signInIntroModel, model)
+      .environment(\.signInIntroPlaying, model.map { !$0.reveal.isComplete } ?? false)
   }
 }
 
