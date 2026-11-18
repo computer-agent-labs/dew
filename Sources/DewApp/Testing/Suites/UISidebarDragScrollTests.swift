@@ -166,6 +166,16 @@ extension UISuites {
       let end = try ctx.unwrap(mainOrder(long.ws).last, "last page")
       try await ctx.clickRow(d, w, end)
       await ctx.sleep(0.35)
+      // At its end. A click on the last row doesn't scroll while it's in view, and the list is where the drops above
+      // left it, which their edge scrolls' timing decides: one point short of its end on a test Mac's 1x screen, the
+      // last row cut by a point. The pick-up then lifts the list as far, and the drop puts it at its end, one point
+      // lower than before the drag. (A posted wheel scroll didn't move it that last point there.)
+      let endOffset = max(0, (list.table?.frame.height ?? 0) - container.main.scroll.frame.height)
+      ctx.log("the list \(endOffset - offset()) pt short of its end")
+      clip.scroll(to: NSPoint(x: clip.bounds.minX, y: endOffset))
+      container.main.scroll.reflectScrolledClipView(clip)
+      try await ctx.waitUntil("the list at its end", timeout: 2) { offset() >= endOffset - 0.01 }
+      await ctx.sleep(0.2)
       let endOrder = mainOrder(long.ws)
       let low = endOrder[endOrder.count - 2], target = endOrder[endOrder.count - 6]
       let endBefore = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: end), "last row")
