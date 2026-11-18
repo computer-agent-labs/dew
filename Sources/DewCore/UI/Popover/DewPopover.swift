@@ -105,7 +105,7 @@ public extension EnvironmentValues {
 /// Like AppKit's: `.transient` closes on a click anywhere outside it (in Dew or another app), on Esc and when Dew goes to
 /// the background; `.semitransient` on a click elsewhere in Dew and on Esc; `.applicationDefined` only when told. The
 /// click that closes it still goes on to what's under it, except a click on what it points at (its button): that one
-/// only closes it, as AppKit's did, so a second click on the button closes it and a third opens it again
+/// only closes it, so a second click on the button closes it and a third opens it again, as in Dew 0.0.102
 /// (`anchorClickOnlyCloses`). Its window
 /// takes the keyboard when it shows, VoiceOver reads it as a popover, and it goes with the window it was shown from.
 @MainActor
@@ -117,9 +117,9 @@ public final class DewPopover: NSObject {
 
   public var behavior: NSPopover.Behavior = .applicationDefined { didSet { if isShown, !closing { watch() } } }
   public var animates = true
-  /// A left click on what it points at only closes it (AppKit's way). Off for an anchor that holds other controls (a
-  /// workspace's whole title): that click closes it and goes on, and its caller keeps it from opening it again
-  /// (`dewPopover`'s `anchorClickPassesThrough`).
+  /// A left click on what it points at only closes it. Off for an anchor that is more than its button (a workspace's whole
+  /// title, a row, the top bar, a page's text): that click closes it and goes on (`dewPopover`'s
+  /// `anchorClickPassesThrough`); a button there keeps it from opening it again itself (`closedAt`).
   public var anchorClickOnlyCloses = true
   public weak var delegate: NSPopoverDelegate?
   public var contentViewController: NSViewController? {
@@ -389,9 +389,10 @@ public final class DewPopover: NSObject {
     return false
   }
 
-  /// A left press on the visible part of `positioningRect`, in its view's window.
+  /// A left press (not a control-click, the context menu's) on the visible part of `positioningRect`, in its view's window.
   private func isOnAnchor(_ event: NSEvent) -> Bool {
-    guard event.type == .leftMouseDown, let view = positioningView, let window = view.window, event.window === window
+    guard event.type == .leftMouseDown, !event.modifierFlags.contains(.control), let view = positioningView,
+          let window = view.window, event.window === window
     else { return false }
     let rect = positioningRect.intersection(view.visibleRect)
     return !rect.isEmpty && view.convert(rect, to: nil).contains(event.locationInWindow)
