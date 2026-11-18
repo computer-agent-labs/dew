@@ -528,6 +528,49 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expect(app.requiresSignIn, "logout returns to the sign-in card")
       }
 
+      // What a sign-out during the card's 0.5 s move back can leave: a frame on the way (under 1000 pt) turned small-window
+      // mode on, the card came back, the move ran on to the full frame, and the card went again from there, so its move
+      // back changes no frame and no resize turns the mode off: the sidebar stayed hidden in a full-size window.
+      s.test("welcome: the card going away from the full frame leaves no small-window mode from a frame on the way",
+             requires: ui) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+        let oldGate = app.enforcesAccountGate
+        let oldOnboarding = app.onboarding
+        await Self.waitForWindowToSettle(w, ctx)
+        let frame = w.frame
+        // Small-window mode gives back only a docked sidebar.
+        guard frame.width >= LayoutState.smallWindowWidthThreshold, !app.layout.isSmallWindow,
+              app.layout.showLeftPanel, !app.layout.leftPanelFloatingEnabled else {
+          try ctx.skip("the window is a small one already, or the sidebar isn't shown docked")
+        }
+        backend.account.logOut()
+        app.onboarding = nil
+        app.enforcesAccountGate = true
+        defer {
+          app.enforcesAccountGate = oldGate
+          app.onboarding = oldOnboarding
+          backend.account.logOut()
+          w.setFrame(frame, display: true)
+          app.layout.updateWindowWidth(frame.width)
+        }
+        ctx.onCleanup { await Self.waitForWindowToSettle(w, ctx) }
+        try await Self.waitForCard(w, controller, ctx)
+        // The frame on the way, then the move's end, both while the card shows.
+        app.layout.updateWindowWidth(Metrics.signInWindowSize.width + 20)
+        ctx.expect(app.layout.isSmallWindow, "a frame under 1000 pt turned small-window mode on")
+        w.setFrame(frame, display: true)
+        app.enforcesAccountGate = false
+        try await ctx.waitUntil("the card goes", timeout: 5) { !controller.showsSignInCard }
+        await Self.waitForWindowToSettle(w, ctx)
+        ctx.expectEqual(w.frame, frame, "the window is at its full frame")
+        ctx.expect(!app.layout.isSmallWindow, "not a small window at the full frame")
+        ctx.expect(app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled, "the sidebar is docked again, as before the card")
+      }
+
       // The order a sign-out can take: the card's task before the browser is taken out, its fig light still there.
       s.test("welcome: the stoplights change on the title bar while a fig light is in the window", requires: ui) { ctx in
         let (_, w) = try await ctx.shell()

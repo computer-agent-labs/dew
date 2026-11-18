@@ -71,11 +71,17 @@ public struct BrowserConfig: Sendable {
   public var backgroundColor: RGBA
   /// Create the underlying browser hidden (background tab restore).
   public var startsHidden: Bool
-  public init(initialURL: URL?, profile: ProfileKind = .shared, backgroundColor: RGBA = RGBA(r: 1, g: 1, b: 1), startsHidden: Bool = false) {
+  /// Make the engine's browser in the turn after the first commit that shows its view (at the latest 0.25 s after the ask), not
+  /// at once: the handle (its view, the background colour, `load`) is there at once, the page from then. For a page whose
+  /// first frame should not wait on making a browser (Peek: its card opens a turn sooner).
+  public var createsAfterCommit: Bool
+  public init(initialURL: URL?, profile: ProfileKind = .shared, backgroundColor: RGBA = RGBA(r: 1, g: 1, b: 1), startsHidden: Bool = false,
+              createsAfterCommit: Bool = false) {
     self.initialURL = initialURL
     self.profile = profile
     self.backgroundColor = backgroundColor
     self.startsHidden = startsHidden
+    self.createsAfterCommit = createsAfterCommit
   }
 }
 
