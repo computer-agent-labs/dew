@@ -297,9 +297,8 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     // The keyboard: the popover's window takes it as it shows (on the next turn, as Folder Peek's does).
     DispatchQueue.main.async { [weak menu] in
       guard let menu, let window = menu.window else { return }
-      // The menu first: it's what lets the popover's window be key (`needsPanelToBecomeKey`).
-      window.makeFirstResponder(menu)
       window.makeKey()
+      window.makeFirstResponder(menu)
     }
   }
 
@@ -564,14 +563,6 @@ final class SidebarCreateMenu: NSView {
   // MARK: Keys
 
   override var acceptsFirstResponder: Bool { true }
-
-  /// The popover's window really becomes the key one, as today's (its `.focusable()` content makes SwiftUI's popover
-  /// key). Without it AppKit's popover window takes the keys only through the main window (`_makeParentWindowHave
-  /// FirstResponder`), and the main window stays key: its cursor updates go on under the open menu, so the pointer off
-  /// the "×" onto Shared with me's bottom-bar button got its hand (ui/sidebar create menu "the arrow once the
-  /// pointer leaves it", only once a test before it had made Shared with me; the twin's input log showed no popover
-  /// window ever key).
-  override var needsPanelToBecomeKey: Bool { true }
 
   override func keyDown(with event: NSEvent) {
     switch event.keyCode {
