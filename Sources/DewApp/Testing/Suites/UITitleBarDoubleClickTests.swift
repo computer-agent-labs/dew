@@ -180,7 +180,8 @@ extension UISuites {
 
       // Esc (what it does), then at once, inside the fade: where the keyboard is, and a click on New Workspace.
       menu.cancelOperation(nil)
-      let fading = menu.isVisible && menu.alphaValue < 1
+      // Its alpha only starts going down on the next frame: still on screen is what says the close is under way.
+      let fading = menu.isVisible
       let keys = (menu: menu.isKeyWindow, window: w.isKeyWindow)
       let at = NSPoint(x: row.midX, y: row.midY)
       for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -188,8 +189,9 @@ extension UISuites {
         if type == .leftMouseDown { await ctx.sleep(0.01) }
       }
       let stillUp = menu.isVisible
-      ctx.log("closing: fading \(fading) (alpha \(menu.alphaValue)), menu key \(keys.menu), window key \(keys.window); still up after the click \(stillUp)")
-      ctx.expect(fading, "Esc starts its fade")
+      ctx.log("closing: on screen \(fading) (alpha \(menu.alphaValue)), menu key \(keys.menu), window key \(keys.window); still up after the click \(stillUp)")
+      ctx.expect(fading && stillUp, "Esc closes it, and the click lands while it's still on screen (its fade)",
+                 "on screen \(fading), after the click \(stillUp)")
       ctx.expect(!keys.menu && keys.window, "from the start of its fade the keyboard is the window's",
                  "menu key \(keys.menu), window key \(keys.window)")
       ctx.expect(await ctx.poll(timeout: 2) { windowShowing("sidebar.createMenu") == nil && !app.layout.showingSidebarCreateMenu },
