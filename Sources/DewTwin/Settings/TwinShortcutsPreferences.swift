@@ -27,8 +27,10 @@ final class TwinShortcutsPage: NSView {
   private let conflictButton = TwinStandardButton()
   private let conflictLabel = TwinLabel(labelWithString: "")
   private var filterConflicts = false
-  /// The command the pointer is on (or whose keys are being recorded).
-  private var activeCommand: CommandID?
+  /// The command whose row the pointer is on (`ShortcutRemapRow.hovered`): one row's own hover, kept here so the row made
+  /// again for a change (the page makes its rows again when the shortcuts or the recording change) keeps it, as today's
+  /// row keeps its `@State`. Only that row's exit clears it.
+  private var hoveredCommand: CommandID?
   private let recordingPopover = TwinRecordingPopover()
 
   private var store: ShortcutStore { env.shortcuts }
@@ -224,10 +226,10 @@ final class TwinShortcutsPage: NSView {
 
   // MARK: Rows' state
 
-  func isActive(_ id: CommandID) -> Bool { activeCommand == id }
+  func isHovered(_ id: CommandID) -> Bool { hoveredCommand == id }
 
-  func setActive(_ id: CommandID, _ on: Bool) {
-    if on { activeCommand = id } else if activeCommand == id { activeCommand = nil }
+  func setHovered(_ id: CommandID, _ on: Bool) {
+    if on { hoveredCommand = id } else if hoveredCommand == id { hoveredCommand = nil }
   }
 
   private func recordingAnchor() -> NSView? {
@@ -527,9 +529,14 @@ final class TwinBasicButton: NSView {
   }
 }
 
-/// One command (`ShortcutRemapRow`): 44 pt, its keys side by side at the end, each in a box; hovered, "Revert to Default"
-/// (when changed) and a remove ✕ before each key; a clash's warning sign before the name (medium when changed or
-/// clashing). Right-click: Duplicate.
+/// One command (`ShortcutRemapRow`): 44 pt, its keys side by side at the end, each in a box; hovered or while it records,
+/// "Revert to Default" (when changed) and a remove ✕ before each key; a clash's warning sign before the name (medium when
+/// changed or clashing). Right-click: Duplicate.
+///
+/// As today's (main 8b56fc882): its hover is its own (`TwinShortcutsPage.hoveredCommand`, set and cleared by this row's
+/// pointer only) and redraws this row only; while it records it stays active whatever the pointer does, so its buttons
+/// don't come and go and move the keys the popover hangs from; its title keeps to one line, cut off in a crowded row
+/// and shown whole in a tooltip on hover (`dewToolTipReveal`), so hover never changes the row's height.
 @MainActor
 final class TwinShortcutRemapRow: NSView {
   private weak var page: TwinShortcutsPage?
@@ -541,6 +548,8 @@ final class TwinShortcutRemapRow: NSView {
   private var boxes: [KeyBox] = []
   private var removes: [TwinBasicButton?] = []
   private var removeTips: [TwinToolTip] = []
+  /// The title's reveal (`dewToolTipReveal`), made on the row's first hover.
+  private var titleTip: TwinToolTip?
   private var tracking: NSTrackingArea?
   /// Read when the row is made (the page makes its rows again when the shortcuts or the recording change): layout and
   /// the boxes read these, not the `@Observable` store and keyboard.
@@ -573,10 +582,11 @@ final class TwinShortcutRemapRow: NSView {
     let store = env.shortcuts
     revert.action = { store.resetToDefault(command.id) }
     addSubview(revert)
-    for shortcut in slots(env) {
+    for (index, shortcut) in slots(env).enumerated() {
       let box = KeyBox(row: self, shortcut: shortcut, store: store, accent: page.palette.accent, palette: page.palette)
       boxes.append(box)
       addSubview(box)
+      E2EViewFramesTwin.tag(box, "preferences.shortcuts.keys.\(command.id.rawValue).\(index)")  // `.e2eFrame` on its keys
       if let shortcut {
         let remove = TwinBasicButton(symbol: "multiply.circle.fill", color: .secondaryLabelColor)
         remove.action = { store.clear(shortcut, for: command.id) }
@@ -602,7 +612,8 @@ final class TwinShortcutRemapRow: NSView {
     return shortcuts + (shortcuts.isEmpty || duplicating ? [nil] : [])
   }
 
-  var active: Bool { page?.isActive(command.id) ?? false }
+  /// Its buttons show: hovered, or while its keys are being recorded.
+  var active: Bool { (page?.isHovered(command.id) ?? false) || recording?.id == command.id }
 
   func box(for shortcut: Shortcut?) -> NSView? { boxes.first { $0.shortcut == shortcut } }
 
@@ -611,15 +622,21 @@ final class TwinShortcutRemapRow: NSView {
     return recording.id == command.id && recording.shortcut == shortcut
   }
 
+  /// The recording keeps the row active (`active`); the page makes its rows again for it.
   fileprivate func record(_ shortcut: Shortcut?) {
     env?.keyboard.recording = (command.id, shortcut)
-    if !active { setActive(true) }
   }
 
   fileprivate func isConflicting(_ shortcut: Shortcut?) -> Bool { shortcut.map(conflicting.contains) ?? false }
 
-  private func setActive(_ on: Bool) {
-    page?.setActive(command.id, on)
+  private func setHovered(_ on: Bool) {
+    guard let page, page.isHovered(command.id) != on else { return }
+    let was = active
+    page.setHovered(command.id, on)
+    if on, titleTip == nil {
+      titleTip = TwinToolTip.reveal(on: title, app: page.app, text: { [command] in command.row.title }, font: { [weak title] in title?.font })
+    }
+    guard active != was else { return }
     needsLayout = true
     for box in boxes { box.needsLayout = true }
   }
@@ -676,9 +693,9 @@ final class TwinShortcutRemapRow: NSView {
   }
 
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { setActive(true) }
+  override func mouseEntered(with event: NSEvent) { setHovered(true) }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { setActive(false) }
+  override func mouseExited(with event: NSEvent) { setHovered(false) }
 
   // Pointer action: shortcut-row-menu
   override func menu(for event: NSEvent) -> NSMenu? {
