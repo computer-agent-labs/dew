@@ -51,6 +51,14 @@ public final class PreviewCommandContext: CommandContext {
   public var preferredLanguage = "English (US)"
   public var languagesWithTranslationDisabled: [String] = []
   public var appsOpenedWithoutAsking: [String] = []
+  /// "Always open in" rules (Settings › Pages & Links renders and tests), kept in the order they're added.
+  public var linkRules: [LinkRule] = []
+  public func saveLinkRule(_ rule: LinkRule) { linkRules.append(rule); record("saveLinkRule(\(rule.text))") }
+  public func updateLinkRule(_ rule: LinkRule) {
+    if let i = linkRules.firstIndex(where: { $0.id == rule.id }) { linkRules[i] = rule }
+    record("updateLinkRule(\(rule.text))")
+  }
+  public func removeLinkRule(id: UUID) { linkRules.removeAll { $0.id == id }; record("removeLinkRule(\(id))") }
   public func makeDefaultBrowser() async -> Bool { defaultBrowserStatus = .dew; record("makeDefaultBrowser"); return true }
   public var boolPreferences: [AppPreference: Bool] = [.enableAutoHideTopbar: true, .enableAnimations: true, .enableNudges: true]
   public var websiteData: [WebsiteDataRecord] = []

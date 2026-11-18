@@ -39,10 +39,10 @@ extension UISuites {
         }
         // Faded in: the bubble under the header's button.
         await ctx.sleep(0.25)
-        if let mini, let tip = popover(of: mini),
-           let image = E2ECapture.screenImage(in: mini.convertToScreen(button).union(tip.frame).insetBy(dx: -70, dy: -40)),
-           let png = E2ECapture.pngData(image) {
-          ctx.attach(png, name: "tooltip-mini-window-\(label == "Done" ? "done" : "pop-in").png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+        // The tooltip's own window, drawn in-process (`E2ECapture.drawnWindowImage`): a screen-region capture raised macOS
+        // 27's Screen Recording prompt and sealed the run INVALID. Its pixels aren't read.
+        if let mini, let tip = popover(of: mini) {
+          ctx.capture(tip, "tooltip-mini-window-\(label == "Done" ? "done" : "pop-in")", drawn: true)
         }
         await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: try ctx.unwrap(mini, "mini-window"))
         try await ctx.waitUntil("\(label): the mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }

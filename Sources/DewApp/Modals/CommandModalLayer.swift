@@ -118,6 +118,18 @@ final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   private weak var scrollTarget: NSView?
   private var scrollLast: (time: TimeInterval, at: NSPoint)?
 
+  #if DEW_MAX_GLASS
+  /// The max glass twin: in a window lying opaque over its desktop picture, the bar's host reports itself opaque, so a
+  /// close's redraw stops at it instead of reaching the window frame; `nomodalopaque` turns it off,
+  /// the `modalopaque` measuring switch on everywhere. Asked of this host's own window (`liesOpaque`), never of another
+  /// window's. Its layer stays non-opaque, so nothing turns black.
+  override var isOpaque: Bool {
+    MaxGlass.tests.contains("modalopaque")
+      || (MaxGlassWallpaperView.liesOpaque(window) && !MaxGlass.tests.contains("nomodalopaque"))
+      || super.isOpaque
+  }
+  #endif
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard receivesEvents() else { return nil }
     // A scroll's later events go where its first went: SwiftUI's hit test of the Workspaces sheet (every page row a
@@ -306,7 +318,13 @@ struct CommandModalContent: View {
                            lookThumbnail: { look, width in
                              AnyView(SetupLookThumbnail(look: look, spec: .example, magicTint: SetupLookThumbnail.defaultMagicTint, width: width))
                            },
-                           appIcons: AppIconController.shared.choices)
+                           appIcons: AppIconController.shared.choices,
+                           // A confirmation over Settings (`SettingsSheet`): the alert look, Settings left open under it.
+                           dialog: { operation, close in
+                             AnyView(ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,
+                                                     buttons: operation.presentedButtons(dismiss: close),
+                                                     style: operation.large ? .wide : .skinny))
+                           })
 
     case .preferencesList:
       if let sites = system.sitePreferences {

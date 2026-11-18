@@ -9,6 +9,7 @@ import SwiftUI
 struct AdvancedPreferencesView: View {
   let env: CommandEnvironment
   @State private var revision = 0
+  @Environment(\.settingsSheets) private var sheets
 
   private func pref(_ key: AppPreference) -> Binding<Bool> {
     Binding(get: { _ = revision; return env.context.boolPreference(key) }, set: { env.context.setBoolPreference(key, $0); revision += 1 })
@@ -32,7 +33,11 @@ struct AdvancedPreferencesView: View {
                          let live = ctx.setHighRefreshRate(mode)
                          revision += 1
                          if !live {
-                           env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
+                           if let sheets {
+                             sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
+                           } else {
+                             env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
+                           }
                          }
                        }),
                        choices: HighRefreshRate.allCases.map { DewChoice($0.title, $0) })

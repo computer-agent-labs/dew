@@ -280,6 +280,13 @@ public enum DewEngineBootstrap {
     return out
   }
 
+  /// Tests: the engine's pages still open (not its own internal ones, not closed): a close leaves none behind. Nil when
+  /// the engine isn't CEF.
+  @MainActor public static func openPageCount(_ engine: any BrowserEngine) -> Int? {
+    guard let e = engine.underlying as? CEFBrowserEngine else { return nil }
+    return e.core.allBrowsers().filter { !$0.isInternal && !$0.isClosed }.count
+  }
+
   /// Test helper: runs `script` with a user gesture in the first page whose host is `host`; returns its result.
   @MainActor public static func evaluateInPage(_ engine: any BrowserEngine, host: String, script: String) async -> String? {
     guard let e = engine.underlying as? CEFBrowserEngine,
