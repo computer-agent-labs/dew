@@ -320,27 +320,29 @@ public enum PasswordsPageScript {
     }
     return null;
   }
-  var observe = function () {
-    try {
-      new MutationObserver(function (mutations) {
-        var gone = (watchedPass && !watchedPass.isConnected) || (watchedNew && !watchedNew.isConnected) ||
-                   (watchedUser && !watchedUser.isConnected && !watchedPass && !watchedNew);
-        if (gone) {
-          capture();
-          if (watchedPass && !watchedPass.isConnected) watchedPass = null;
-          if (watchedNew && !watchedNew.isConnected) watchedNew = null;
-          if (watchedUser && !watchedUser.isConnected) watchedUser = null;
-        }
-        if (!watchedPass && !watchedNew && document.querySelector('input[type=password]')) {
-          var c = firstLoginPassword();
-          if (c) watch(c);
-        }
-      }).observe(document.documentElement, { childList: true, subtree: true });
-    } catch (e) {}
-    var first = firstLoginPassword();
-    if (first) watch(first);
-  };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', observe, { once: true }); else observe();
+  // The page's changes come from the detector's shared watch (one for this script and the address / card one). This
+  // script is always eager: the watch hands it every change at once, with no rest, as its own observer did. A sign-in
+  // drawn late lights the key button as soon as it appears, even for a moment, and a form taken away counts as sent
+  // straight away, whether the person or the page filled it in.
+  function changed() {
+    var gone = (watchedPass && !watchedPass.isConnected) || (watchedNew && !watchedNew.isConnected) ||
+               (watchedUser && !watchedUser.isConnected && !watchedPass && !watchedNew);
+    if (gone) {
+      capture();
+      if (watchedPass && !watchedPass.isConnected) watchedPass = null;
+      if (watchedNew && !watchedNew.isConnected) watchedNew = null;
+      if (watchedUser && !watchedUser.isConnected) watchedUser = null;
+    }
+    if (!watchedPass && !watchedNew && document.querySelector('input[type=password]')) {
+      var c = firstLoginPassword();
+      if (c) watch(c);
+    }
+  }
+  if (typeof fields.watch === 'function') {
+    fields.watch({ tick: changed, eager: function () { return true; } });
+  }
+  var scanFirst = function () { var first = firstLoginPassword(); if (first) watch(first); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scanFirst, { once: true }); else scanFirst();
 
   Object.defineProperty(window, '__dewPasswords', {
     value: Object.freeze({
