@@ -2,10 +2,18 @@ import AppKit
 import DewCore
 import Foundation
 
-/// A launch's work that needs no main-actor state, started on another thread just before the engine starts (its
-/// framework's load and CefInitialize hold the main thread ~90 ms) instead of after it: the database's open (with its
-/// migrations), the library's rows read from it (`SessionStore.readLibraryRows`), the bundled fonts' registration and
-/// the default browser's lookup in LaunchServices. About 30 ms the main thread no longer spends before the window.
+/// A launch's work that needs no main-actor state, started on another thread while the engine starts (CefInitialize
+/// holds the main thread ~75 ms) instead of after it: the database's open (with its migrations), the library's rows read
+/// from it (`SessionStore.readLibraryRows`), the bundled fonts' registration and the default browser's lookup in
+/// LaunchServices. It saves the main thread about 30 ms before the window.
+///
+/// Started once the engine's framework is loaded (`EngineWiring.makeEngine`'s `afterFrameworkLoad`), never before. The
+/// framework's load makes PartitionAlloc's malloc zone the process's default (its static initializer). SQLite allocates
+/// through the default zone and asks that zone for a block's size: a block allocated before the switch and grown after it
+/// stays in the system's zone, and PartitionAlloc's zone answers 0 for its size. SQLite's statement compiler then grows
+/// its op array forever (`growOp3`, 99% CPU) and the launch waits for this work in `takeLibrary` for good (17 Nov:
+/// 4 hangs in 100 fresh-profile launches). `defaultZoneAtStart` records the zone the work started under: the
+/// launch stress checks it is the zone the app ends with.
 ///
 /// Nothing changes order. Each result is taken where the main thread did that work before (the database and the rows
 /// in `AppServices.init`, the default browser in `OnboardingSystem.refreshDefaultBrowser`, the fonts in
@@ -23,19 +31,14 @@ import Foundation
 /// A step that fails here isn't kept: the main thread does it again in its old place and meets the error there (the
 /// database alert), as before. Another data folder than the one read early (none at a launch today) is read in place too.
 ///
-/// Off by default since 17 Nov 2026: a 50-launch stress run hung once (launch 21) with this thread spinning inside the
-/// database's migration (SQLCipher's table creation) while the main thread waited in `takeLibrary`. Until that's
-/// understood, every launch runs each step in its old place on the main thread.
-/// `DEW_LAUNCH_PREFETCH=1`: the early start, opt-in (for the investigation). `DEW_LAUNCH_SERIAL=1` still means serial.
+/// Starts after the framework's load because starting it earlier hung a stress run: this thread spun inside the
+/// database's migration while the main thread waited in `takeLibrary` (the malloc zone switch above).
+///
+/// `DEW_LAUNCH_SERIAL=1`: nothing starts early; every step runs in its old place on the main thread.
 enum LaunchPrefetch {
-  /// The opt-in: `1` starts the work early on another thread.
-  static let prefetchVariable = "DEW_LAUNCH_PREFETCH"
-  /// The old kill switch, still honoured (it wins over the opt-in).
+  /// The kill switch: `1` keeps the old serial launch.
   static let serialVariable = "DEW_LAUNCH_SERIAL"
-  static var isSerial: Bool {
-    let environment = ProcessInfo.processInfo.environment
-    return environment[serialVariable] == "1" || environment[prefetchVariable] != "1"
-  }
+  static var isSerial: Bool { ProcessInfo.processInfo.environment[serialVariable] == "1" }
 
   /// Written by the work item only, read only after it has finished.
   private final class Results: @unchecked Sendable {
@@ -55,10 +58,24 @@ enum LaunchPrefetch {
   @MainActor private static var finished = false
   @MainActor private static var libraryTaken = false
   @MainActor private static var browserTaken = false
+  /// The process's default malloc zone's name when the work started (nil: not started at this launch).
+  @MainActor private(set) static var defaultZoneAtStart: String?
 
-  /// Starts the work on a background queue (once; only with `DEW_LAUNCH_PREFETCH=1`).
+  /// The work's start for `EngineWiring.makeEngine`'s `afterFrameworkLoad`. Nil (the launch reads in place, serially): an
+  /// engine-harness launch, which has no library, or a launch that doesn't own the profile's lock (`ProfileLock`
+  /// unavailable). Without the lock only CefInitialize's own check (exit 24) stops a second copy, after the framework's
+  /// load: the database's migrations must not have run in it by then, as in a serial launch.
+  @MainActor static func starter(for options: LaunchOptions, ownsProfile: Bool) -> (@MainActor () -> Void)? {
+    if options.engineHarness || !ownsProfile { return nil }
+    let dataDirectory = options.dataDirectory
+    return { start(dataDirectory: dataDirectory) }
+  }
+
+  /// Starts the work on a background queue (once; not with `DEW_LAUNCH_SERIAL=1`). Only after the engine's framework is
+  /// loaded (see above).
   @MainActor static func start(dataDirectory: URL) {
     guard !isSerial, pending == nil else { return }
+    defaultZoneAtStart = defaultZoneName()
     let databaseURL = AppServices.databaseURL(in: dataDirectory)
     let results = Results()
     // `@Sendable`: not isolated to the main actor (whose runtime check would stop the app on this queue).
@@ -109,6 +126,16 @@ enum LaunchPrefetch {
     guard !finished else { return }
     pending.work.wait()
     finished = true
+  }
+
+  /// The process's default malloc zone's name: the first registered zone, which `malloc` and `malloc_default_zone()` use.
+  nonisolated static func defaultZoneName() -> String? {
+    var addresses: UnsafeMutablePointer<vm_address_t>?
+    var count: UInt32 = 0
+    guard malloc_get_all_zones(mach_task_self_, nil, &addresses, &count) == KERN_SUCCESS, count > 0, let addresses,
+          let zone = UnsafeMutablePointer<malloc_zone_t>(bitPattern: UInt(addresses[0])),
+          let name = malloc_get_zone_name(zone) else { return nil }
+    return String(cString: name)
   }
 
   /// Both taken: nothing is kept.

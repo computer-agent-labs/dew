@@ -2,6 +2,7 @@ import AppKit
 import DewCore
 import Observation
 import QuartzCore
+import SwiftUI
 
 /// The Workspaces sheet's own state (`WorkspaceOverviewModalView`): its search, the card the keys are on, and the page
 /// being dragged. None of it is the sidebar's, and nothing in the model changes
@@ -61,8 +62,11 @@ final class WorkspaceOverviewState {
     /// pointer crossing the strip re-evaluates two cards, not every card (each read the pointer's card before).
     var raised = false
     var pointed = false
-    /// Hidden while the opening's fan slides its shape to the card's place (`WorkspaceOverviewFan`).
-    var fanned = false
+    /// The opening's fan (`WorkspaceOverviewFan`): how far the card is from its place along the strip, and its depth
+    /// among the cards (a nearer card over a farther one, all under this window's); 0 outside it. No fade: a card coming
+    /// out half see-through would show the names of the cards under it.
+    var fanOffset: CGFloat = 0
+    var fanDepth: Double = 0
   }
   @ObservationIgnored private var drawFlags: [UUID: DrawFlag] = [:]
   /// This window's workspace as the sheet opened.
@@ -78,7 +82,10 @@ final class WorkspaceOverviewState {
     let pointed = _dragging == nil ? _hoveredCard : nil
     flag.raised = id == ((pointed ?? _highlight) ?? openedOn)
     flag.pointed = id == pointed
-    flag.fanned = _fanning && fanCards.contains(id)
+    if fanning, let slide = fanSlides[id] {
+      flag.fanOffset = slide.dx
+      flag.fanDepth = -Double(slide.ring)
+    }
     drawFlags[id] = flag
     return flag
   }
@@ -94,52 +101,130 @@ final class WorkspaceOverviewState {
     }
   }
 
-  /// The opening's fan runs (`WorkspaceOverviewFan`): the cards in `fanCards` stay hidden under their shapes until it
-  /// ends.
-  private(set) var fanning = false
-  @ObservationIgnored private var fanCards: Set<UUID> = []
+  /// The opening's fan (`WorkspaceOverviewFan`): the sheet's first frame shows the other cards
+  /// in view right under this window's card; once that frame is on screen they slide out to their places. They're the
+  /// real cards (their names and page counts, built in that first frame anyway), so nothing is swapped when it ends.
+  /// No card draws its pages meanwhile, so the main thread has only the slide to do.
+  @ObservationIgnored private(set) var fanning = false
+  @ObservationIgnored private var fanSlides: [UUID: WorkspaceOverview.FanSlide] = [:]
+  /// The slide has started (`startFan`).
+  @ObservationIgnored private var fanStarted = false
   @ObservationIgnored private var fanMonitor: Any?
-  /// When the fan ended, for the speed test.
+  @ObservationIgnored private var fanObserver: CFRunLoopObserver?
+  /// When the slide started and when the fan ended, for the speed test.
+  @ObservationIgnored private(set) var fanStartedAt: TimeInterval?
   @ObservationIgnored private(set) var fanEnded: TimeInterval?
+  /// How many cards' pages glided in this showing (`WorkspaceOverviewCardView`), for the speed test.
+  @ObservationIgnored var rowGlides = 0
 
-  /// The sheet opens with the fan for `cards`: its first frame hides them under their shapes. Only this state's own
-  /// fields: SwiftUI makes a state each time the sheet's view is made again (any change its parent reads, a scroll
-  /// included) and keeps the first, so what runs or listens starts with the sheet's first frame (`armFan`). Started here,
-  /// each one made and dropped mid-scroll listened for 350 ms and laid the sheet out again for every scroll event: two
-  /// thirds of the main thread while the strip scrolled (wso-speed profile, 2026-11-16).
-  private func prepareFan(_ cards: Set<UUID>) {
-    guard !cards.isEmpty else { return }
-    fanCards = cards
+  /// Whether `id`'s card's pages glide in as it draws them (`WorkspaceOverviewFan`): not this window's card (its pages
+  /// are in the sheet's first frame), not while the strip moves under a still pointer (a card filled mid-scroll shows its
+  /// rows at once: a glide per card passing by would share the scroll's frames), and only with motion on. Read without
+  /// observing (the macro's storage), so the hold turning on and off makes no card again.
+  func glidesRows(_ id: UUID) -> Bool {
+    id != openedOn && !_pointerHeld && WorkspaceOverviewFan.isOn
+  }
+
+  /// The sheet opens with the fan for these cards: in its first frame they're under this window's card. Only this
+  /// state's own fields: what runs or listens starts with the sheet's first frame (`armFan`). Started here, each state
+  /// made and dropped mid-scroll listened for 350 ms and laid the sheet out again for every scroll event: two thirds of
+  /// the main thread while the strip scrolled (wso-speed profile, 2026-11-16).
+  private func prepareFan(_ slides: [UUID: WorkspaceOverview.FanSlide]) {
+    guard !slides.isEmpty else { return }
+    fanSlides = slides
     fanning = true
   }
 
-  /// The sheet is up with its fan: any key, click or scroll ends it at once (and is then handled as usual), and it ends
-  /// by `latestEnd` whatever its slide did.
+  /// The sheet's first frame is being laid out: the slide starts at the display's first frame after it is committed,
+  /// not in this pass, so the first frame on screen shows the slide's start (it timed from the layout, and the frame
+  /// reached the screen with the slide mostly over). A key, click or scroll while it runs puts the cards in their places
+  /// at once, and is then handled as usual: where a moving card takes a click isn't sure, and a search, the keys'
+  /// card or a scroll would move the strip under the slide.
   private func armFan() {
     guard fanning, fanMonitor == nil else { return }
-    // Pointer action: none — ends the opening's slide, then the click, key or scroll goes on as usual
+    // Pointer action: none — puts the sliding cards in their places; the click, key or scroll then goes on
     fanMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) {
       [weak self] event in
-      // The real cards show and are laid out before the event goes on, so it lands on them (a hidden view takes none).
       MainActor.assumeIsolated {
         guard let self, self.fanning else { return }
         self.endFan()
-        self.app.commandSystem?.modalHostingView?.layoutSubtreeIfNeeded()
+        // Laid out in their places before a click goes on, so it lands on them (a key needs no layout first: Esc
+        // closes at once).
+        if event.type != .keyDown { self.app.commandSystem?.modalHostingView?.layoutSubtreeIfNeeded() }
       }
       return event
     }
-    // However its slide goes (a window the render server doesn't animate: off screen, a hidden desktop), it ends by then.
-    DispatchQueue.main.asyncAfter(deadline: .now() + WorkspaceOverviewFan.latestEnd) { [weak self] in self?.endFan() }
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    guard let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_002, { [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.fanObserver = nil
+        guard let view = self.app.commandSystem?.modalHostingView, view.window != nil else { return self.startFan() }
+        let pacer = NextFrame()
+        self.fanPacer = pacer
+        pacer.run(on: view) { [weak self] in self?.startFan() }
+      }
+    }) else { return startFan() }
+    fanObserver = observer
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 
-  /// The slide ended or was cut short: the real cards show, in one commit with the shapes going.
-  func endFan() {
+  @ObservationIgnored private var fanPacer: NextFrame?
+  /// Where a card cut short mid-slide is set (`endFan`): its place, give or take a thousandth of a point.
+  private static let fanCutShort: CGFloat = 0.001
+
+  /// Each card slides out from under this window's card to its place, a ring of cards after the one inside it, the
+  /// further ones over longer (`WorkspaceOverview.fan`); SwiftUI moves them, on a main thread with nothing else to do.
+  private func startFan() {
+    guard fanning, !fanStarted else { return }
+    fanStarted = true
+    fanStartedAt = ProcessInfo.processInfo.systemUptime
+    // At the app's length (`Motion`), as every animation of the sheet.
+    let length = Motion.duration(WorkspaceOverview.fanLength(Array(fanSlides.values)))
+    WorkspaceOverviewFan.lastScheduled = []
+    for (id, slide) in fanSlides {
+      guard let flag = drawFlags[id] else { continue }
+      let duration = Motion.duration(slide.duration), delay = Motion.duration(slide.delay)
+      WorkspaceOverviewFan.lastScheduled.append((duration, delay))
+      let slideOut = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: duration).delay(delay)
+      if delay + duration >= length - 1e-9 {
+        withAnimation(slideOut, completionCriteria: .removed) { flag.fanOffset = 0 } completion: { [weak self] in self?.endFan(finished: true) } // motion: slideOut is at Motion.duration (above)
+      } else {
+        withAnimation(slideOut) { flag.fanOffset = 0 } // motion: slideOut is at Motion.duration (above)
+      }
+    }
+    // However the slide goes (a window not drawn: off screen, a hidden desktop), it ends by then.
+    DispatchQueue.main.asyncAfter(deadline: .now() + length + 0.1) { [weak self] in self?.endFan(finished: true) }
+  }
+
+  /// The fan is over, or cut short: every card is in its place, drawn at its usual depth, and the cards wanted draw
+  /// their pages again. Cut short mid-slide, each card is set a hair off its place without animation: setting 0 again
+  /// changes nothing (it's already the slide's end), so the slide would go on; a change without animation stops it
+  /// where the card lands.
+  func endFan(finished: Bool = false) {
     if let fanMonitor { NSEvent.removeMonitor(fanMonitor) }
     fanMonitor = nil
+    if let fanObserver { CFRunLoopObserverInvalidate(fanObserver) }
+    fanObserver = nil
+    fanPacer?.cancel()
     guard fanning else { return }
     fanning = false
     fanEnded = ProcessInfo.processInfo.systemUptime
-    for id in fanCards { drawFlags[id]?.fanned = false }
+    var still = Transaction()
+    still.disablesAnimations = true
+    withTransaction(still) {
+      for id in fanSlides.keys {
+        guard let flag = drawFlags[id] else { continue }
+        if !fanStarted {
+          flag.fanOffset = 0
+        } else if !finished {
+          flag.fanOffset = Self.fanCutShort
+        }
+        flag.fanDepth = 0
+      }
+    }
+    if drawing, nextCard() != nil { armDrawObserver() }
   }
 
   /// The cards the strip shows, in its order (a search hides some), and how it's laid out.
@@ -178,7 +263,7 @@ final class WorkspaceOverviewState {
     return frames
   }
   /// The highlighted card's place among the cards shown, for the search field's keys.
-  @ObservationIgnored private(set) var highlightIndex = 0
+  @ObservationIgnored private var highlightIndex = 0
   /// The field's ↑ / ↓ just moved the highlight (its ⇥ / ⇧⇥ come through the same binding and jump a card).
   @ObservationIgnored private var movedByArrow = false
   @ObservationIgnored private var edgeScroll: Task<Void, Never>?
@@ -201,7 +286,7 @@ final class WorkspaceOverviewState {
     return cardFrames.filter { $0.value.maxX > strip.minX + 1 && $0.value.minX < strip.maxX - 1 }.map(\.key)
   }
 
-  init(app: AppState, modals: ModalCenter, fan: Set<UUID> = []) {
+  init(app: AppState, modals: ModalCenter, fan: [UUID: WorkspaceOverview.FanSlide] = [:]) {
     self.app = app
     self.modals = modals
     restingPointer = NSEvent.mouseLocation
@@ -349,6 +434,8 @@ final class WorkspaceOverviewState {
   /// The next card to draw its pages: the highlighted one, then the ones in view nearest the strip's middle, then the
   /// ones ahead, then the one behind; nil when every wanted card has its pages.
   private func nextCard() -> UUID? {
+    // None while the fan slides: the frames are its (`startFan`).
+    guard !fanning else { return nil }
     func undrawn(_ index: Int) -> UUID? {
       guard stripOrder.indices.contains(index) else { return nil }
       let id = stripOrder[index]
@@ -612,14 +699,16 @@ final class WorkspaceOverviewState {
     return true
   }
 
-  /// The search field writes its highlighted option (`fieldHighlight`, WorkspaceOverviewState+SwiftUI.swift): ↑ / ↓
-  /// set it through `moveHighlight`; anything else it writes is ⇥ (one more) or ⇧⇥ (one less, or its wrap to the end).
-  func fieldSetHighlight(_ index: Int) {
-    if movedByArrow {
-      movedByArrow = false
-    } else {
-      step(forward: index == highlightIndex + 1)
-    }
+  /// The search field's highlighted option: ↑ / ↓ set it through `moveHighlight`; anything else it writes is ⇥ (one
+  /// more) or ⇧⇥ (one less, or its wrap to the end).
+  var fieldHighlight: Binding<Int> {
+    Binding(get: { self.highlightIndex }, set: { index in
+      if self.movedByArrow {
+        self.movedByArrow = false
+      } else {
+        self.step(forward: index == self.highlightIndex + 1)
+      }
+    })
   }
 
   /// ↩: the workspace of the card pointed at, else of the highlighted one: the raised one.

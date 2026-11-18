@@ -621,7 +621,7 @@ struct TitleBarPill: View {
         Toggle("Show website address", isOn: Binding(get: { app.preferences.showURLInTitleBar }, set: { app.preferences.showURLInTitleBar = $0 }))
       }
     }
-    .popover(isPresented: $showingSitePreferences, arrowEdge: .bottom) {
+    .dewPopover(isPresented: $showingSitePreferences, arrowEdge: .bottom) {
       if let host = tab.url?.host(), let commands = app.commandSystem {
         commands.sitePreferencesPopover(host: host, isSideTab: side, privateProfile: app.privateProfile(of: tab),
                                         pageProfile: app.pageProfile(of: tab), pageURL: tab.url, tabID: tab.id)

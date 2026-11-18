@@ -1,13 +1,14 @@
 import AppKit
 
-/// One item of a `.button`-style SwiftUI `Menu` that `dew ui` lists and picks from without opening it
-/// (`DewBackgroundMenus`). SwiftUI builds such a menu's items only as it opens, so the menu is drawn from these
-/// (`DewMenuContent`, DewMenuItem+SwiftUI.swift) and the same list goes to `.opensMenu(_:)`: what `dew` lists is what the menu shows.
 /// A menu item's role (SwiftUI's `ButtonRole` for the ones Dew's menus use; DewMenuItem+SwiftUI.swift maps it).
 public enum DewMenuRole: Sendable {
   case destructive, cancel
 }
 
+/// One item of a `.button`-style SwiftUI `Menu` that `dew ui` lists and picks from without opening it
+/// (`DewBackgroundMenus`). SwiftUI builds such a menu's items only as it opens, so the menu is drawn from these
+/// (`DewMenuContent`, DewMenuItem+SwiftUI.swift) and the same list goes to `.opensMenu(_:)`: what `dew` lists is
+/// what the menu shows.
 public struct DewMenuItem {
   public enum Kind {
     case action(@MainActor () -> Void)

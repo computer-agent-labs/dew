@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 import AppKit
 import AVFoundation
 import Foundation
@@ -8,7 +7,7 @@ import XCTest
 /// The desktop-picture glass on desktops macOS draws itself, such as a Mac's default desktop, the Golden Gate Aerial:
 /// an Aerial is its video's first frame, a dynamic or light/dark picture the image macOS shows now, and a rotating
 /// desktop stays live glass. Also the ⌃⌥⌘G toast's words
-/// and what a window does when its Space's desktop changes. Runs with `make test GLASS=max`.
+/// and what a window does when its Space's desktop changes. Runs with `make test` (and the lab's `make test GLASS=lab`).
 final class MaxGlassAerialTests: XCTestCase {
   private let display = "37D8832A-2D66-02CA-B9F7-8F30A301B230"
   private let space = "015891A8-EC9D-4A5D-9C2F-000000000001"
@@ -607,7 +606,7 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertEqual(writer.status, .completed, writer.error.map { "\($0)" } ?? "")
   }
 
-  // MARK: The toast (the lab's: GLASS=max)
+  // MARK: The toast (the lab's: GLASS=lab)
 
   #if DEW_MAX_GLASS_LAB
   func testTheToastSaysWhatItShowsInPlainWords() {
@@ -653,4 +652,3 @@ final class MaxGlassAerialTests: XCTestCase {
   }
   #endif
 }
-#endif

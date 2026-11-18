@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 // The AppKit twin's port of DewCore's MaxGlass/MaxGlassView.swift:
 // that file imports SwiftUI, so the twin leaves it out (scripts/twin-sources.py). Word for word but its SwiftUI side
 // (`MaxGlassBackground`, its representable, `MaxGlassOutline.init(_:)`): a free path is a closure giving a CGPath, and
@@ -64,8 +63,8 @@ public enum MaxGlassOutline {
 /// the same kind of layer with its `glassBackground` filter at half the window's resolution (probe, a development Mac
 /// macOS 27.0.1); ours is there to ask WindowServer for less.
 ///
-/// With Reduce Transparency on it draws no backdrop: the fills over it go opaque-looking on their own, as with the
-/// system's glass (`MaxGlassRecipe.reducedFill`).
+/// With Reduce Transparency on, or on a macOS without the private classes, it draws no backdrop: our flat colour
+/// (`MaxGlassRecipe.reducedFill`) in its place, never Apple's glass.
 ///
 /// Like Apple's, it changes colour when its window stops being key (`MaxGlassKeyLook`; a child panel's glass follows its
 /// owner window): the filter chain is set again then, and only then (no per-frame cost). Apple's thin edge line on the
@@ -121,7 +120,8 @@ public final class MaxGlassView: NSView {
   /// Transparency, the solid stand-in for the whole glass.
   private let tone = CALayer()
   private var shapeMask: CAShapeLayer?
-  private var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+  /// Our flat colour in place of the glass (`MaxGlassRecipe.drawsFlat`: Reduce Transparency, or no private classes).
+  private var reduceTransparency = MaxGlassRecipe.drawsFlat
 
   public override init(frame: NSRect) {
     super.init(frame: frame)
@@ -173,7 +173,7 @@ public final class MaxGlassView: NSView {
   @objc private func colourSetChanged() { applyRecipe() }
 
   @objc private func displayOptionsChanged() {
-    reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    reduceTransparency = MaxGlassRecipe.drawsFlat
     applyRecipe()
   }
 
@@ -283,4 +283,3 @@ final class MaxGlassObservers {
 
   deinit { for token in tokens { NotificationCenter.default.removeObserver(token) } }
 }
-#endif

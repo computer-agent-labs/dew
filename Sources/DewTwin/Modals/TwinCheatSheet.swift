@@ -9,8 +9,10 @@ import DewCore
 ///
 /// The switches take their tint (`TwinAccent`); Esc in the search field leaves it (`.onExitCommand`), as today's.
 ///
-/// From macOS 26 the list fades out under the search field once it's scrolled (`.softTopScrollEdge()`): a plain gradient
-/// mask on the scroll, the top `softEdgeHeight` clear to opaque, set only while it's scrolled (no blur, no filter).
+/// From macOS 26 the list fades out under the search field once it's scrolled (`.softTopScrollEdge()`, today's
+/// `SoftTopScrollEdge`, our own fade in place of Apple's scroll edge effect since main's d37e276d6): a plain gradient mask
+/// on the scroll, its top `softEdgeHeight` from clear to opaque, eased in over the first `softEdgeHeight` of scroll and
+/// set only while it's scrolled (no blur, no filter).
 ///
 /// Its search and Side Page switch are a `CheatSheetModel`: a kept sheet's (`KeptCheatSheet`), put back as a new
 /// one starts each time it leaves the panel, or its own.
@@ -34,9 +36,12 @@ final class TwinCheatSheet: NSView {
   private let search = NSTextField()
   private let scroll = NSScrollView()
   private let list = FlippedList()
-  /// The soft top edge (`scrollEdgeEffectStyle(.soft, for: .top)`), as a mask.
+  /// The soft top edge (`SoftTopScrollEdge`), as a mask.
   private let topEdge = TwinStillGradientLayer()
-  static let softEdgeHeight: CGFloat = 24
+  /// `SoftTopScrollEdge.height`.
+  static let softEdgeHeight: CGFloat = 16
+  /// How far the fade has come in, as last set on `topEdge` (`SoftTopScrollEdge.fade(scrolled:)`).
+  private var shownFade: CGFloat = 0
   private var observation: TwinObservation?
   /// What `layout()` shows, as `takeState()` last read it: the palette's colours, Expert Mode, the sections;
   /// and the width the list was last laid out at (it's laid out again only when they or the width change).
@@ -180,13 +185,20 @@ final class TwinCheatSheet: NSView {
   /// The soft top edge while the list is scrolled (macOS 26, as today's); none at its top.
   private func updateTopEdge() {
     guard #available(macOS 26, *), let layer = scroll.layer else { return }
-    let scrolled = scroll.contentView.bounds.minY > 0.5 && scroll.bounds.height > 0
+    // `SoftTopScrollEdge.fade(scrolled:)`: 0 at rest, `softEdgeHeight` from `softEdgeHeight` of scroll on; the top's
+    // alpha 1 − fade / height (none at rest, as Apple's soft edge).
+    let fade = min(max(scroll.contentView.bounds.minY, 0), Self.softEdgeHeight)
+    let scrolled = fade > 0.01 && scroll.bounds.height > 0
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     if scrolled {
       if topEdge.frame != scroll.bounds {
         topEdge.frame = scroll.bounds
         topEdge.locations = [0, NSNumber(value: Double(min(1, Self.softEdgeHeight / scroll.bounds.height)))]
+      }
+      if fade != shownFade {
+        shownFade = fade
+        topEdge.colors = [NSColor.black.withAlphaComponent(1 - fade / Self.softEdgeHeight).cgColor, NSColor.black.cgColor]
       }
       if layer.mask !== topEdge { layer.mask = topEdge }
     } else if layer.mask != nil {

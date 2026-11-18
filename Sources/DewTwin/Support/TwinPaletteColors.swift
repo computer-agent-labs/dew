@@ -31,9 +31,7 @@ struct TwinPaletteColors: Equatable {
 
   /// `Palette.frameGlassFillOpacity(dark:)`.
   @MainActor func frameGlassFillOpacity(dark: Bool) -> Double {
-    #if DEW_MAX_GLASS
     if !incognito, let fill = MaxGlass.fill { return fill.opacity(dark: dark) }
-    #endif
     return incognito ? InkGlass.glassFillOpacity : min(1, Palette.glassFillOpacity(dark: dark) + frameGlassBoost)
   }
 

@@ -485,11 +485,10 @@ final class UISuites: E2ESuiteProvider {
           let back = signInPopup.view.convert(signInPopup.view.bounds, to: nil), front = ext.view.convert(ext.view.bounds, to: nil)
           return back.maxY - front.maxY >= PopupModalContainer.behindOffset - 4
         }
-        // The card shows as soon as Chrome makes the window, before the engine reports its address: wait for it (an app
-        // that places the card at once gets here first; the check itself is the same).
-        _ = await waitUntil(3) { ext.state.url?.query?.contains("chrome-windows-create") == true }
-        ctx.expect(ext.state.url?.query?.contains("chrome-windows-create") == true, "it's the extension's window",
-                   ext.state.url?.absoluteString ?? "nil")
+        // Its address can come a moment after its card is hosted (CEF 158: nil when read at once).
+        try await ctx.waitUntil("it's the extension's window", timeout: 5) {
+          ext.state.url?.query?.contains("chrome-windows-create") == true
+        }
         ctx.expectEqual(ctx.order(d, ws), tabsBefore, "not a page in the sidebar")
         try await ctx.waitForJS(ext, "document.readyState === 'complete' && document.visibilityState === 'visible'", timeout: 10)
         try await Task.sleep(for: .milliseconds(300))
@@ -527,8 +526,10 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.waitUntil("the extension's window shows as a card", timeout: 15) { d.e2ePresentedPopupTabID() != nil }
         let ext = try ctx.unwrap(d.e2eBrowser(tabID: d.e2ePresentedPopupTabID()!), "extension window browser")
         try await ctx.waitUntil("hosted in the main window", timeout: 5) { ext.view.window === w }
-        ctx.expect(ext.state.url?.query?.contains("chrome-windows-create") == true, "it's the extension's window",
-                   ext.state.url?.absoluteString ?? "nil")
+        // Its address can come a moment after its card is hosted (CEF 158 reported it once only later: nil here).
+        try await ctx.waitUntil("it's the extension's window", timeout: 5) {
+          ext.state.url?.query?.contains("chrome-windows-create") == true
+        }
         ctx.expectEqual(ctx.order(d, ws), tabsBefore, "not a page in the sidebar")
         let asked = try ctx.unwrap(app.runtime.popupContentSize(of: ext), "the size the window asked for")
         ctx.expectEqual(asked.width, 400, "Chrome lays it out 400 wide")
@@ -1224,6 +1225,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The sidebar's corner "+" and its create menu, with the workspace row (UISidebarCreateMenuTests.swift)
       addSidebarCreateMenuTests(s)
 
+      // MARK: Dew's popovers over dense text, light and dark (UIPopoverGlassTests.swift)
+      addPopoverGlassTests(s)
+
       // MARK: Preferences rows take effect (UIPreferencesTests.swift)
       addPreferencesTests(s)
 
@@ -1274,6 +1278,8 @@ final class UISuites: E2ESuiteProvider {
       addClosedWindowMemoryTests(s)
       // MARK: Memory pressure frees hidden pages, iframe-heavy ones first (UIMemoryPressureTests.swift)
       addMemoryPressureTests(s)
+      // MARK: A freed page's row greys without its fade's frames while Dew is unseen and not in front (UIUnseenRowFadeTests.swift)
+      addUnseenRowFadeTests(s)
       // MARK: A page's dialog and a crashed page's reload (UIStabilityTests.swift)
       addStabilityTests(s)
       addPageTroubleTests(s)

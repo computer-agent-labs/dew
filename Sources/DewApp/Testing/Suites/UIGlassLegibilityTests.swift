@@ -137,19 +137,28 @@ extension UISuites {
     return NSRect(x: f.minX, y: h - f.maxY, width: f.width, height: f.height).insetBy(dx: 10, dy: 8)
   }
 
-  /// Our live backdrop in the main window, or back to the desktop picture (`MaxGlassBackdrop.showForTests`); skipped where
-  /// there's no such backdrop (Apple's glass in today's app).
+  /// Our live backdrop in the main window, or back to the desktop picture (`MaxGlassBackdrop.showForTests`); our flat colour
+  /// where ours can't draw; skipped where there's no such switch (a Release build).
   @MainActor static func showBackdrop(_ rig: GlassRig, live: Bool) async throws {
-    #if DEW_MAX_GLASS && DEBUG
+    #if DEBUG
     let want: MaxGlass.Backdrop = live ? .live : MaxGlass.initialBackdrop
     MaxGlassBackdrop.shared.showForTests(want)
+    if MaxGlass.drawsFlat {
+      // Where ours can't draw (Reduce Transparency, unsupported glass) every backdrop is our flat colour, live too: the
+      // window stays solid and opaque, and the row's glass draws the grey itself.
+      try await rig.ctx.waitUntil("the window shows our flat colour (asked: \(want.rawValue))", timeout: 5) {
+        MaxGlassWallpaperView.shown[rig.w.windowNumber]?.shows == "solid" && rig.w.isOpaque
+      }
+      await rig.ctx.sleep(0.8)
+      return
+    }
     try await rig.ctx.waitUntil("the window shows \(want.rawValue)", timeout: 5) {
       let shows = MaxGlassWallpaperView.shown[rig.w.windowNumber]?.shows
       return live ? shows == "live" && !rig.w.isOpaque : shows != "live" || want == .live
     }
     await rig.ctx.sleep(0.8)
     #else
-    if live { try rig.ctx.skip("no live backdrop of ours in this build (Apple's glass)") }
+    if live { try rig.ctx.skip("the E2E backdrop switch is Debug only") }
     #endif
   }
 
@@ -172,11 +181,7 @@ extension UISuites {
     try workspaceRowOn(ctx, app)
     let previousScheme = app.preferences.colorScheme
     ctx.onCleanup { app.colorScheme = previousScheme }
-    #if DEW_MAX_GLASS
     ctx.log("glass: \(MaxGlass.arm); this window shows \(MaxGlassWallpaperView.shown[w.windowNumber]?.shows ?? "-")")
-    #else
-    ctx.log("glass: Apple's Liquid Glass (today's app)")
-    #endif
 
     // Enough workspaces that the open row is three lines deep over the page rows (one line of two workspaces lies
     // over the hairline only).
@@ -409,7 +414,6 @@ extension UISuites {
         ctx.expect(gap(closing, restAgain) >= 0 && gap(closing, restAgain) <= tolerance, "closing, \(scheme.title): the moving row is the rest look's tint", cline)
         try await Self.closeRow(rig)
 
-        #if DEW_MAX_GLASS
         // The picture view hidden (as the twin's welcome card leaves it): the frame is the window's colour, and the
         // row at rest must be too, not the desktop. Frame patch: the strip between the window's left edge and the row.
         @MainActor func walls(_ v: NSView) -> [MaxGlassWallpaperView] {
@@ -438,10 +442,8 @@ extension UISuites {
         } else {
           lines.append("\(scheme.title): no picture view in this window")
         }
-        #endif
       }
 
-      #if DEW_MAX_GLASS
       // Reduce Motion fades the row in and out (no pour): the underlay (the frame's picture) fades with the tint, never
       // ahead of it opening or after it closing, which showed the bare picture for the fade.
       view.reduceMotionForTests = true
@@ -467,7 +469,6 @@ extension UISuites {
       ctx.expect(opening <= 0.05, "Reduce Motion, opening: the underlay never shows ahead of the tint", String(format: "%.3f", opening))
       ctx.expect(closing <= 0.05, "Reduce Motion, closing: the underlay never stays after the tint", String(format: "%.3f", closing))
       lines.append(String(format: "Reduce Motion: underlay ahead of the tint at most %.3f opening, %.3f closing", opening, closing))
-      #endif
       ctx.log("glass pour table:\n" + lines.joined(separator: "\n"))
       _ = ctx.attach(Data(lines.joined(separator: "\n").utf8), name: "glass-pour-table.txt", allowedWhenPrivate: true)
     }
@@ -551,7 +552,6 @@ extension UISuites {
             ctx.log(line)
             lines.append(line)
           }
-          #if DEW_MAX_GLASS
           let near = { (side: String) in depths(side).first ?? .nan }
           let summary = String(format: "%@, %@: 0-2 pt darker below %.1f, right %.1f, left %.1f, above %.1f", scheme.title, phase,
                                near("bottom"), near("right"), near("left"), near("top"))
@@ -571,7 +571,6 @@ extension UISuites {
                          String(format: "%@; 4-6 pt %@ %.1f", summary, side, far))
             }
           }
-          #endif
         }
         // The other glass on the frame with an emboss: the title's circle raised (the pointer on its icon) and the update
         // card docked: stills of each, for the side-by-side with today's app.

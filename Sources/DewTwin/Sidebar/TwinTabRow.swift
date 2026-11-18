@@ -1745,14 +1745,16 @@ final class TwinTabRow: NSView {
   static var rowFilters: Bool { TwinMeasure.coreImage }
 
   /// `TabRowIcon.showActive`: the Advanced setting fades the icons of pages that aren't loaded (and new pages), unless
-  /// the row is the shown page. Faded: 35 % and saturation 0.2, else 1.1; the change eases over 0.5 s.
+  /// the row is the shown page. Faded: 35 % and saturation 0.2, else 1.1; the change eases over 0.5 s, or comes at once
+  /// while Dew is unseen and not in front (`UnseenRowFade`).
   private func layoutFaviconLook() {
     SidebarRowRenderCounters.note(.icon, tab.id)   // today's `TabRowIcon` body
     let active = shown.faviconActive
     guard active != faviconActive, let layer = favicon.layer else { return }
     let first = faviconActive == nil
     faviconActive = active
-    let motion = first ? nil : AnimationPolicy.app(.easeInOut(duration: 0.5))
+    // No fade while Dew is unseen and not in front (`UnseenRowFade`): the row takes its new look at once.
+    let motion = first || !UnseenRowFade.plays ? nil : AnimationPolicy.app(.easeInOut(duration: 0.5))
     // Drawn into the icon's picture (`TwinFavicon.setSaturation`), not a filter on the layer.
     favicon.setSaturation(active ? 1.1 : 0.2, animation: motion)
     TwinLayerMotion.set(layer, "opacity", to: active ? 1 : 0.35, animation: motion)

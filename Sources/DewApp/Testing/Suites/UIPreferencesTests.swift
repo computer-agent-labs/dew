@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 
 /// Preferences: the Preferences modal's rows change what they say. Clicks
 /// the real switches, then checks the effect in the app and in a Chromium page. Every preference is restored.
@@ -228,6 +229,50 @@ extension UISuites {
       if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { env.modals.clickOut(keyboardShortcut: true) }
       try await ctx.waitUntil("Esc closed the sheet, not Settings", timeout: 2) {
         E2EViewFrames.frame("preferences.sheet.waypoints", in: w) == nil && env.modals.modal == .accountPreferences(.pagesAndLinks)
+      }
+    }
+
+    // Settings › Advanced "High refresh rate" (`HighRefreshRate`): a menu of Off, Always and When plugged in, When plugged
+    // in on a Mac that never chose. A pick that changes the rate switches open pages at once on an
+    // engine with Chromium patch 0027 and asks for a restart without it, as the switch did.
+    s.test("settings: High refresh rate offers Off, Always and When plugged in, When plugged in by default", requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.highRefreshRate
+      defer {
+        env.modals.dismiss()
+        app.setHighRefreshRate(saved)
+      }
+      ctx.expectEqual(saved, .pluggedIn, "a Mac that never chose: When plugged in")
+      ctx.expectEqual(HighRefreshRateWatch.shared?.mode, .pluggedIn, "…and the launch went by it")
+      env.modals.present(.accountPreferences(.advanced))
+      let row = try await ctx.visibleControl("settings.high-refresh-rate", in: w, "High refresh rate", scrollingIn: "preferences.advanced.list")
+      ctx.capture(w, "preferences-high-refresh-rate")
+      // The menu as a click on it lists it (`dew ui click`), read from the row's control without opening it.
+      var listed: [DewMenuEntry]?
+      for x in stride(from: row.maxX - 4, to: row.midX, by: -8) where listed == nil {
+        listed = DewBackgroundMenus.items(at: NSPoint(x: x, y: row.midY), in: w)
+      }
+      let menu = try ctx.unwrap(listed, "the High refresh rate menu in its row")
+      ctx.expectEqual(menu.map(\.title), ["Off", "Always", "When plugged in"], "its choices")
+      ctx.expectEqual(menu.map(\.checked), [false, false, true], "When plugged in is the one chosen")
+      // The choice that changes the rate pages started with (Always and When plugged in agree while plugged in).
+      let startedFull = HighRefreshRateWatch.shared?.pagesAtFullRate ?? true
+      let pick: HighRefreshRate = startedFull ? .off : .on
+      try ctx.unwrap(menu.first { $0.title == pick.title }, pick.title).pick()
+      try await ctx.waitUntil("\(pick.title) chosen", timeout: 2) { app.preferences.highRefreshRate == pick }
+      ctx.expectEqual(app.preferences.prefer60FPS, pick != .on, "the switch's key follows (what older builds read)")
+      // "Preferences changed" is asked over Settings (a sheet with Later), as for Third-party cookies.
+      if DewEngineBootstrap.mainFrameRateIsLive {
+        await ctx.sleep(0.5)
+        ctx.expect(E2EViewFrames.frame("modal.button.Later", in: w) == nil && env.modals.modal == .accountPreferences(.advanced),
+                   "patch 0027: no restart question, Settings stays")
+      } else {
+        try await ctx.waitUntil("no patch 0027: \"Preferences changed\" shows over Settings", timeout: 2) {
+          E2EViewFrames.frame("modal.button.Later", in: w) != nil && env.modals.modal == .accountPreferences(.advanced)
+        }
+        ctx.capture(w, "preferences-high-refresh-rate-restart")
       }
     }
 

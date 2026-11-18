@@ -857,7 +857,7 @@ final class TwinTitlePill: NSView {
 
   // MARK: The right-click menu and the site's settings (`.contextMenu`, `.popover(isPresented: $showingSitePreferences)`)
 
-  private var sitePopover: NSPopover?
+  private var sitePopover: DewPopover?
   /// The page and site the popover is about: another page or site closes it (`.onChange(of: tab.url?.host())`, `tab.id`).
   private var sitePopoverFor: (tab: UUID, host: String?)?
 
@@ -905,7 +905,7 @@ final class TwinTitlePill: NSView {
     content.frame = CGRect(origin: .zero, size: size)
     let controller = NSViewController()
     controller.view = content
-    let popover = NSPopover()
+    let popover = DewPopover()
     popover.behavior = .transient
     popover.contentViewController = controller
     popover.contentSize = size

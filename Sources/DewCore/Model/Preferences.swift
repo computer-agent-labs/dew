@@ -75,8 +75,27 @@ public final class Preferences {
   }
   /// "Third-party cookies" (Advanced). Off by default.
   public var allowThirdPartyCookies: Bool { didSet { defaults.set(allowThirdPartyCookies, forKey: Keys.allowThirdPartyCookies) } }
-  /// Stored inverted: "High refresh rate (120 FPS)" shows `!prefer60FPS` (default: prefer 60 FPS).
-  public var prefer60FPS: Bool { didSet { defaults.set(!prefer60FPS, forKey: Keys.highRefreshRate) } }
+  /// Stored inverted: "High refresh rate (120 FPS)" shows `!prefer60FPS`. False only for "Always" (`highRefreshRate`);
+  /// setting it moves `highRefreshRate` to Always (false) or Off (true, from Always), and otherwise keeps the choice (so
+  /// the default "When plugged in" is written too, never read back as Off from the switch's key alone).
+  public var prefer60FPS: Bool {
+    didSet {
+      defaults.set(!prefer60FPS, forKey: Keys.highRefreshRate)
+      let mode: HighRefreshRate = !prefer60FPS ? .on : highRefreshRate == .on ? .off : highRefreshRate
+      if mode != highRefreshRate { highRefreshRate = mode } else { defaults.set(mode.rawValue, forKey: Keys.highRefreshRateMode) }
+    }
+  }
+  /// Settings › Advanced "High refresh rate": Off, Always or When plugged in (the default for anyone who never chose,
+  /// `storedHighRefreshRate`). Kept beside the switch's own key (`Keys.highRefreshRate`, true only for Always), so a
+  /// build that knows only the switch reads "When plugged in" as off (60 FPS), and a switch changed by such a build wins
+  /// over a stale choice here.
+  public var highRefreshRate: HighRefreshRate {
+    didSet {
+      defaults.set(highRefreshRate.rawValue, forKey: Keys.highRefreshRateMode)
+      defaults.set(highRefreshRate == .on, forKey: Keys.highRefreshRate)  // written even when unset: what older builds read
+      if prefer60FPS != (highRefreshRate != .on) { prefer60FPS = highRefreshRate != .on }
+    }
+  }
   /// Tips ("Enable / Disable tips" command).
   public var enableNudges: Bool { didSet { defaults.set(enableNudges, forKey: Keys.enableNudges) } }
   /// "Notifications — From webpages" (default: show all).
@@ -128,6 +147,7 @@ public final class Preferences {
     classicSidebar = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? true
     allowThirdPartyCookies = defaults.object(forKey: Keys.allowThirdPartyCookies) as? Bool ?? false
     prefer60FPS = !(defaults.object(forKey: Keys.highRefreshRate) as? Bool ?? false)
+    highRefreshRate = Self.storedHighRefreshRate(defaults)
     enableNudges = defaults.object(forKey: Keys.enableNudges) as? Bool ?? true
     notificationSetting = defaults.string(forKey: Keys.notificationSetting).flatMap(WebNotificationSetting.init(rawValue:)) ?? .all
     glassBackground = defaults.object(forKey: Keys.glassBackground) as? Bool ?? false
@@ -192,7 +212,8 @@ public final class Preferences {
     case .pagePreviews: pagePreviews = value
     case .orderedLockedTabList: orderedLockedTabList = value
     case .showUrlInTitleBar: showURLInTitleBar = value
-    case .prefer60FPS: prefer60FPS = value
+    // The switch (`dew settings high-refresh-rate`) says Always (false) or Off (true), whatever the choice was.
+    case .prefer60FPS: highRefreshRate = value ? .off : .on
     case .enableNudges: enableNudges = value
     case .onlyColorLoadedTabIcons: onlyColorLoadedTabIcons = value
     case .glassBackground: glassBackground = value
@@ -212,6 +233,19 @@ public final class Preferences {
       // Dew Agent's (`DewAgentSettings`, the same defaults; moved here, before the backend reads them).
       (DewAgentSettings.Keys.model, "chatBotModel"),
   ]
+
+  /// "High refresh rate" as stored: the choice, if the switch's key still agrees with it (true only for Always), else
+  /// the switch's (on: Always; off: Off, kept for anyone who turned it off). Neither stored, so never chosen (a new
+  /// Mac, or the switch never touched in an earlier build): When plugged in.
+  public static func storedHighRefreshRate(_ defaults: UserDefaults) -> HighRefreshRate {
+    let switchOn = defaults.object(forKey: Keys.highRefreshRate) as? Bool
+    if let mode = defaults.string(forKey: Keys.highRefreshRateMode).flatMap(HighRefreshRate.init(rawValue:)),
+       (mode == .on) == (switchOn ?? false) {
+      return mode
+    }
+    guard let switchOn else { return .pluggedIn }
+    return switchOn ? .on : .off
+  }
 
   /// Earlier builds' values move to Dew's keys (once: the old keys go). "prefer60FPS" was stored inverted, and so is
   /// "enableWorkspaceRow" (its switch became Classic sidebar: the row on is Classic sidebar off).
@@ -250,6 +284,8 @@ public final class Preferences {
     public static let allowThirdPartyCookies = "allowThirdPartyCookies"
     /// Not inverted, unlike `prefer60FPS`: true is 120 FPS.
     public static let highRefreshRate = "highRefreshRate"
+    /// "High refresh rate"'s choice (`HighRefreshRate`'s raw value), beside the switch's key.
+    public static let highRefreshRateMode = "highRefreshRateMode"
     public static let enableNudges = "enableNudges"
     public static let notificationSetting = "notificationSetting"
     public static let glassBackground = "glassBackground"

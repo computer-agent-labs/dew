@@ -99,7 +99,6 @@ final class CommandLayerHostingView: NSHostingView<CommandLayerRoot> {
 
   private var scroll = ScrollHitMemory()
 
-  #if DEW_MAX_GLASS
   /// The max glass twin, as `CommandModalHostingView.isOpaque`: in a window lying opaque over its desktop picture, the
   /// command layer's host reports itself opaque, so a close's redraw stops at it instead of reaching the window frame;
   /// `nomodalopaque` turns it off, `modalopaque` on everywhere. Its layer stays non-opaque, so nothing turns black.
@@ -108,7 +107,6 @@ final class CommandLayerHostingView: NSHostingView<CommandLayerRoot> {
       || (MaxGlassWallpaperView.liesOpaque(window) && !MaxGlass.tests.contains("nomodalopaque"))
       || super.isOpaque
   }
-  #endif
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard receivesEvents() else { return nil }

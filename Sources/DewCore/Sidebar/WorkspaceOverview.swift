@@ -295,6 +295,47 @@ public enum WorkspaceOverview {
       : StripDemand(inView: shown, ahead: before, behind: Array(after.prefix(1)))
   }
 
+  // MARK: The opening's fan
+
+  /// One card's part in the opening's fan, the others sliding out from under the current card, in the middle, like a
+  /// hand of cards: it starts `dx` along the strip from its place (right under this window's card) and slides to its
+  /// place, `delay` after the slide's start, over `duration`. `ring` is how many cards it is from this window's card; a
+  /// nearer card is drawn over a farther one.
+  public struct FanSlide: Equatable, Sendable {
+    public var index: Int
+    public var dx: CGFloat
+    public var ring: Int
+    public var delay: Double
+    public var duration: Double
+  }
+
+  /// The slide's timing: the nearest ring over 240 ms, 30 ms more for each ring out (they travel
+  /// further) up to 320 ms, each ring starting 18 ms after the one inside it.
+  public static let fanDuration: Double = 0.24
+  public static let fanDurationPerRing: Double = 0.03
+  public static let fanLongestDuration: Double = 0.32
+  public static let fanRingDelay: Double = 0.018
+
+  /// The fan for a strip opening at `opening` on the card at `current`: the other cards it shows, each starting under
+  /// that card. The opening centres it unless that would scroll past an end, so at the strip's first card (or last) the
+  /// whole fan goes one way, and a card cut by the strip's edge comes out too. Nearest first.
+  public static func fan(opening: StripOpening, current: Int, cardWidth: CGFloat, spacing: CGFloat) -> [FanSlide] {
+    let pitch = cardWidth + spacing
+    return opening.inView.filter { $0 != current }
+      .map { index in
+        let ring = abs(index - current)
+        return FanSlide(index: index, dx: CGFloat(current - index) * pitch, ring: ring,
+                        delay: Double(ring - 1) * fanRingDelay,
+                        duration: min(fanLongestDuration, fanDuration + Double(ring - 1) * fanDurationPerRing))
+      }
+      .sorted { ($0.ring, $0.index) < ($1.ring, $1.index) }
+  }
+
+  /// When the whole fan has ended: its last card's delay and duration.
+  public static func fanLength(_ fan: [FanSlide]) -> Double {
+    fan.map { $0.delay + $0.duration }.max() ?? 0
+  }
+
   // MARK: The drag, in the sheet
 
   /// The card under the dragged page: the one whose frame holds `point` (frames and point in one coordinate space).

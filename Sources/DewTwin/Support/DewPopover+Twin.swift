@@ -1,0 +1,922 @@
+import AppKit
+import DewCore
+import QuartzCore
+
+// Dew's own popovers in the AppKit twin: DewCore's UI/Popover/DewPopover.swift and PopoverBubbleShape.swift (commits
+// 1b2e4c8ba … 9fe9ef41f), which import SwiftUI, so the twin leaves them out and builds this. The same calls
+// as `NSPopover` (behaviour, animation, delegate, content, show, close), so a caller only changes the type. From macOS
+// 26 AppKit draws a popover's frame and arrow as Apple's Liquid Glass; Dew's popovers show in a panel of our own
+// instead: our glass in a bubble with Apple's tip, the small glass's thin edge line, the page rows' emboss light on the
+// body (none where the tip joins), and the page rows' shadow (EmbossedEdges: black 11.5 % / 45 %, 1.5 pt blur, 0.75 pt
+// right and 1.25 pt down, outside the bubble only, 8 pt room) in a click-through window of its own (shadows go towards
+// the bottom; no contact line or lift round raised glass). One stays AppKit's: the mini-window's ⌄ list
+// (MiniWindowWorkspaceList, shared).
+//
+// It floats over Dew's moving content, so its glass is live glass, never the clear "over the desktop" glass. The
+// content's own popover fill (`popoverFill`, the twin's sites paint it on their content's superview: this bubble's clip)
+// lies on it, cut to the bubble, over the arrow too, as it did on Apple's. Every look is baked or static: the shadow and
+// the light are pictures drawn when the bubble's shape changes (port rule 3), the glass is `MaxGlassView`, its fades are
+// Core Animation on the windows' content layers (port rule 5), at the app's length.
+
+/// SwiftUI's `Edge` for the twin's bubbles (it has no SwiftUI): a side of the anchor, or of the bubble.
+enum PopoverEdge: Sendable, Equatable { case top, bottom, leading, trailing }
+
+/// The bubble's measurements.
+enum PopoverBubbleMetrics {
+  /// From the body's edge to the tip's point.
+  static let tipLength: CGFloat = 7
+  /// Half the tip's base, its soft feet included.
+  static let tipHalfWidth: CGFloat = 9
+  /// Along the edge, from where a corner tail leaves it to the corner (past the corner's curve).
+  static let tailLength: CGFloat = 22
+  /// Room around the bubble for its outline.
+  static let outline: CGFloat = 1
+  /// Closest the bubble comes to the screen's edge.
+  static let screenMargin: CGFloat = 4
+}
+
+/// The tip's own shape (`PopoverTipStyle`, word for word): the folder peek's soft one, or Apple's popover tip.
+enum PopoverTipStyle: Equatable, Sendable {
+  case soft
+  /// Apple's popover tip, measured on its create menu at 2x on macOS 27: straight sides at 46°, a round point and round
+  /// feet into the edge.
+  case apple
+
+  enum Apple {
+    static let length: CGFloat = 10.75
+    static let sideAngle: CGFloat = 46 * .pi / 180
+    static let pointRadius: CGFloat = 6
+    static let footRadius: CGFloat = 7.5
+    static var sideHalfWidth: CGFloat { (length + pointRadius * (1 / cos(sideAngle) - 1)) / tan(sideAngle) }
+    static var halfWidth: CGFloat { sideHalfWidth + footRadius * tan(sideAngle / 2) }
+  }
+
+  var length: CGFloat { self == .apple ? Apple.length : PopoverBubbleMetrics.tipLength }
+  var halfWidth: CGFloat { self == .apple ? Apple.halfWidth : PopoverBubbleMetrics.tipHalfWidth }
+}
+
+/// Where the tip sits on the bubble's edge facing what it points at (`PopoverBubbleTip`).
+enum PopoverBubbleTip: Equatable, Sendable {
+  /// At this distance from the edge's start (its left, or its top).
+  case centered(CGFloat)
+  /// The corner at the edge's end (right or bottom) or start becomes the point.
+  case corner(atEnd: Bool)
+}
+
+/// The bubble's outline (`PopoverBubbleShape`): a continuous rounded rectangle with the tip merged into the edge facing
+/// what it points at. Paths are top-down (y down), as SwiftUI's shapes and the twin's flipped views lay them out.
+struct PopoverBubbleShape: Equatable {
+  var side: PopoverEdge
+  var tip: PopoverBubbleTip
+  var cornerRadius: CGFloat
+  var style: PopoverTipStyle = .soft
+
+  /// The bubble in `rect`: its body with the tip (or tail) merged in, the tip reaching 2 pt into the body so the two
+  /// merge without a seam.
+  func path(in rect: CGRect) -> CGPath {
+    let m = PopoverBubbleMetrics.self
+    let along = side == .top || side == .bottom ? rect.width : rect.height
+    // Drawn as if the tip were on top (`u` along the edge, `v` down from the point), then mapped onto `side`.
+    func p(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
+      switch side {
+      case .top: CGPoint(x: rect.minX + u, y: rect.minY + v)
+      case .bottom: CGPoint(x: rect.minX + u, y: rect.maxY - v)
+      case .leading: CGPoint(x: rect.minX + v, y: rect.minY + u)
+      case .trailing: CGPoint(x: rect.maxX - v, y: rect.minY + u)
+      }
+    }
+    let t = style.length
+    let body = TwinShapes.continuous(Self.body(of: self, in: rect), radius: cornerRadius)
+    let extra = CGMutablePath()
+    switch tip {
+    case .centered(let c) where style == .apple:
+      let a = PopoverTipStyle.Apple.self
+      let hw = a.halfWidth, foot = a.sideHalfWidth
+      let point = t + a.pointRadius * (1 / cos(a.sideAngle) - 1)
+      extra.move(to: p(c - hw, t + 2))
+      extra.addLine(to: p(c - hw, t))
+      extra.addArc(tangent1End: p(c - foot, t), tangent2End: p(c, t - point), radius: a.footRadius)
+      extra.addArc(tangent1End: p(c, t - point), tangent2End: p(c + foot, t), radius: a.pointRadius)
+      extra.addArc(tangent1End: p(c + foot, t), tangent2End: p(c + hw, t), radius: a.footRadius)
+      extra.addLine(to: p(c + hw, t))
+      extra.addLine(to: p(c + hw, t + 2))
+    case .centered(let c):
+      let hw = m.tipHalfWidth
+      extra.move(to: p(c - hw, t + 2))
+      extra.addLine(to: p(c - hw, t))
+      extra.addCurve(to: p(c, 0), control1: p(c - hw * 0.5, t), control2: p(c - hw * 0.35, 0))
+      extra.addCurve(to: p(c + hw, t), control1: p(c + hw * 0.35, 0), control2: p(c + hw * 0.5, t))
+      extra.addLine(to: p(c + hw, t + 2))
+    case .corner(let atEnd):
+      let u = { (x: CGFloat) in atEnd ? along - x : x }
+      let tail = max(m.tailLength, cornerRadius * 2.2), square = cornerRadius * 2
+      extra.move(to: p(u(tail), t))
+      extra.addCurve(to: p(u(0), 0), control1: p(u(tail * 0.45), t), control2: p(u(1.5), t * 0.4))
+      extra.addLine(to: p(u(0), t + square))
+      extra.addLine(to: p(u(tail), t + square))
+    }
+    extra.closeSubpath()
+    return body.union(extra)
+  }
+
+  /// The bubble's body in `rect`: the bubble without its tip (`PopoverTipArea.body`).
+  static func body(of bubble: PopoverBubbleShape, in rect: CGRect) -> CGRect {
+    let t = bubble.style.length
+    return switch bubble.side {
+    case .top: CGRect(x: rect.minX, y: rect.minY + t, width: rect.width, height: rect.height - t)
+    case .bottom: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height - t)
+    case .leading: CGRect(x: rect.minX + t, y: rect.minY, width: rect.width - t, height: rect.height)
+    case .trailing: CGRect(x: rect.minX, y: rect.minY, width: rect.width - t, height: rect.height)
+    }
+  }
+
+  /// The part of the bubble that isn't its body: the tip, or the squared-off corner tail (`PopoverTipArea`).
+  func tipArea(in rect: CGRect) -> CGPath {
+    path(in: rect).subtracting(TwinShapes.continuous(Self.body(of: self, in: rect), radius: cornerRadius))
+  }
+}
+
+/// Where a `DewPopover` goes for a body of a given size, beside its anchor (all in screen points, y up): today's
+/// `DewPopoverLayout`, word for word.
+struct DewPopoverLayout: Equatable, Sendable {
+  /// The bubble's tip: Apple's popover tip.
+  static let tipStyle = PopoverTipStyle.apple
+
+  /// The bubble, its tip included.
+  var frame: CGRect
+  /// Where the bubble sits next to the anchor: the asked side, or the other one when only that one has room; with room
+  /// on neither, the roomier one, moved onto the screen (it may then cover part of its anchor).
+  var placement: PopoverEdge
+  /// The bubble's edge carrying the tip (the one facing the anchor).
+  var side: PopoverEdge
+  var tip: PopoverBubbleTip
+
+  /// Next to `anchor` on `preferred` (its tip at the anchor's middle), slid along to stay on `screen`.
+  static func place(body: CGSize, anchor a: CGRect, screen s: CGRect, preferred: PopoverEdge, cornerRadius: CGFloat) -> Self {
+    let style = tipStyle
+    let t = style.length, margin = PopoverBubbleMetrics.screenMargin
+    func opposite(_ e: PopoverEdge) -> PopoverEdge {
+      switch e {
+      case .top: .bottom
+      case .bottom: .top
+      case .leading: .trailing
+      case .trailing: .leading
+      }
+    }
+    func fits(_ e: PopoverEdge) -> Bool {
+      switch e {
+      case .bottom: a.minY - t - body.height >= s.minY + margin
+      case .top: a.maxY + t + body.height <= s.maxY - margin
+      case .leading: a.minX - t - body.width >= s.minX + margin
+      case .trailing: a.maxX + t + body.width <= s.maxX - margin
+      }
+    }
+    func room(_ e: PopoverEdge) -> CGFloat {
+      switch e {
+      case .bottom: a.minY - s.minY
+      case .top: s.maxY - a.maxY
+      case .leading: a.minX - s.minX
+      case .trailing: s.maxX - a.maxX
+      }
+    }
+    func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo, min(v, hi)) }
+    let flipped = opposite(preferred)
+    let placement = fits(preferred) ? preferred : fits(flipped) ? flipped : room(flipped) > room(preferred) ? flipped : preferred
+    let frame: CGRect, side: PopoverEdge, offset: CGFloat, along: CGFloat
+    switch placement {
+    case .bottom, .top:
+      let x = clamp(a.midX - body.width / 2, s.minX + margin, s.maxX - margin - body.width)
+      let natural = placement == .bottom ? a.minY - t - body.height : a.maxY
+      let y = fits(placement) ? natural : clamp(natural, s.minY + margin, s.maxY - margin - body.height - t)
+      frame = CGRect(x: x, y: y, width: body.width, height: body.height + t)
+      side = placement == .bottom ? .top : .bottom
+      offset = a.midX - x
+      along = body.width
+    case .leading, .trailing:
+      let y = clamp(a.midY - body.height / 2, s.minY + margin, s.maxY - margin - body.height)
+      let natural = placement == .trailing ? a.maxX : a.minX - t - body.width
+      let x = fits(placement) ? natural : clamp(natural, s.minX + margin, s.maxX - margin - body.width - t)
+      frame = CGRect(x: x, y: y, width: body.width + t, height: body.height)
+      side = placement == .trailing ? .leading : .trailing
+      offset = y + body.height - a.midY
+      along = body.height
+    }
+    // A soft tip needs the edge's flat part on both sides of its point (a continuous corner is flat from 0.8 radii in);
+    // off it, the nearer corner is the tip.
+    let flat = cornerRadius * 0.8 + style.halfWidth
+    let tip: PopoverBubbleTip = offset >= flat && offset <= along - flat ? .centered(offset) : .corner(atEnd: offset > along / 2)
+    return .init(frame: frame, placement: placement, side: side, tip: tip)
+  }
+}
+
+/// Dew's own popover (`DewPopover`): what `NSPopover` does for Dew, in our glass. Its delegate hears `popoverWillShow`,
+/// `popoverDidShow`, `popoverWillClose` and `popoverDidClose` as `NSPopover`'s would, with this popover as the
+/// notification's object.
+///
+/// Like AppKit's: `.transient` closes on a click anywhere outside it (in Dew or another app), on Esc and when Dew goes to
+/// the background; `.semitransient` on a click elsewhere in Dew and on Esc; `.applicationDefined` only when told. The
+/// click that closes it still goes on to what's under it. Its window takes the keyboard when it shows, VoiceOver reads
+/// it as a popover, and it goes with the window it was shown from.
+@MainActor
+final class DewPopover: NSObject {
+  /// The bubble's corners: the folder peek's (concentric with the sidebar's pills, 6 pt in).
+  static let cornerRadius: CGFloat = Metrics.tabRowCornerRadius + 6
+  /// Around the bubble in its shadow's window: as far as the page rows' shadow reaches (`EmbossedEdges.shadowMaskReach`).
+  static let margin: CGFloat = TwinEmboss.reach
+
+  var behavior: NSPopover.Behavior = .applicationDefined { didSet { if isShown, !closing { watch() } } }
+  var animates = true
+  weak var delegate: NSPopoverDelegate?
+  var contentViewController: NSViewController? {
+    didSet {
+      guard oldValue !== contentViewController else { return }
+      sizeObservation = nil
+      if isShown, !closing { install() }
+    }
+  }
+  /// Its content's size; zero takes the content's own (its preferred size, else what fits it).
+  var contentSize: NSSize = .zero { didSet { if isShown, contentSize != oldValue { place() } } }
+  /// Its window's look; nil takes the look of the view it points at.
+  var appearance: NSAppearance? {
+    didSet {
+      guard let panel, isShown else { return }
+      panel.appearance = appearance ?? positioningView?.effectiveAppearance
+      shadow?.appearance = panel.appearance
+      place()
+    }
+  }
+  /// From `show` until it has closed (through its closing fade).
+  private(set) var isShown = false
+  /// Its window while it shows.
+  var window: NSWindow? { isShown ? panel : nil }
+  /// What it points at, in the view it was shown from (`NSPopover`'s).
+  var positioningRect = NSRect.zero { didSet { if positioningRect != oldValue { reposition() } } }
+
+  private var panel: DewPopoverWindow?
+  /// The bubble's shadow, in a window of its own under the panel that takes no clicks: a click next to the bubble goes
+  /// to what's under it, as with AppKit's popover, whose shadow is the window server's.
+  private var shadow: DewBubbleShadowWindow?
+  private var frameView: DewPopoverFrameView?
+  private weak var positioningView: NSView?
+  private var preferredSide = PopoverEdge.bottom
+  private var closing = false
+  /// Bumped by each close, so an older close's fade ending doesn't end a later showing.
+  private var closeCount = 0
+  private var monitors: [Any] = []
+  private var observers: [NSObjectProtocol] = []
+  private var parentObserver: NSObjectProtocol?
+  private var sizeObservation: NSKeyValueObservation?
+
+  override init() { super.init() }
+
+  /// `NSPopover`'s: `edge` is an edge of `rect` in `view`'s own coordinates (`minY` is the top in a flipped view).
+  func show(relativeTo rect: NSRect, of view: NSView, preferredEdge edge: NSRectEdge) {
+    let side: PopoverEdge = switch edge {
+    case .minX: .leading
+    case .maxX: .trailing
+    case .minY: view.isFlipped ? .top : .bottom
+    case .maxY: view.isFlipped ? .bottom : .top
+    @unknown default: .bottom
+    }
+    show(relativeTo: rect, of: view, side: side)
+  }
+
+  /// Shows it on `side` of `rect` (in `view`), as on screen: `.bottom` hangs it below, `.trailing` puts it to the right.
+  func show(relativeTo rect: NSRect, of view: NSView, side: PopoverEdge) {
+    guard let parent = view.window, contentViewController != nil else { return }
+    if closing { finishClose() }
+    positioningView = view
+    positioningRect = rect
+    preferredSide = side
+    if isShown {
+      place()
+      return
+    }
+    isShown = true
+    delegate?.popoverWillShow?(note(NSPopover.willShowNotification))
+    let panel = self.panel ?? makePanel()
+    let shadow = self.shadow ?? DewBubbleShadowWindow()
+    self.shadow = shadow
+    panel.appearance = appearance ?? view.effectiveAppearance
+    shadow.appearance = panel.appearance
+    install()
+    place()
+    let fades = animates && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    for window in [shadow, panel] as [NSWindow] {
+      Self.setOpacity(window, fades ? 0 : 1)
+      window.level = parent.level
+      parent.addChildPanel(window, ordered: .above)
+    }
+    panel.order(.above, relativeTo: shadow.windowNumber)
+    panel.makeKeyAndOrderFront(nil)
+    watch()
+    parentObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: parent,
+                                                            queue: nil) { [weak self] _ in
+      MainActor.assumeIsolated { self?.closeNow() }
+    }
+    NSAccessibility.post(element: panel, notification: .created)
+    guard fades else {
+      delegate?.popoverDidShow?(note(NSPopover.didShowNotification))
+      return
+    }
+    let count = closeCount
+    Self.fade([panel, shadow], to: 1, duration: Motion.duration(0.12)) { [weak self] in
+      guard let self, self.isShown, !self.closing, self.closeCount == count else { return }
+      self.delegate?.popoverDidShow?(self.note(NSPopover.didShowNotification))
+    }
+  }
+
+  /// `NSPopover`'s `performClose`: no delegate here can refuse, so the same as `close`.
+  func performClose(_ sender: Any?) { close() }
+
+  /// Closes it (faded unless `animates` is off). Closing already: ends now if `animates` was turned off.
+  func close() {
+    guard isShown else { return }
+    if closing {
+      if !animates { finishClose() }
+      return
+    }
+    closing = true
+    closeCount &+= 1
+    unwatch()
+    delegate?.popoverWillClose?(note(NSPopover.willCloseNotification))
+    guard closing else { return }   // the delegate showed it again
+    guard let panel, animates, panel.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+      finishClose()
+      return
+    }
+    let count = closeCount
+    // Holds itself until it's out, even if its owner lets it go now.
+    Self.fade([panel, shadow].compactMap { $0 }, to: 0, duration: Motion.duration(0.1)) {
+      guard self.closing, self.closeCount == count else { return }
+      self.finishClose()
+    }
+  }
+
+  /// Closes it at once, with no fade.
+  func closeNow() {
+    let animated = animates
+    animates = false
+    close()
+    animates = animated
+  }
+
+  /// Places it again (the view it points at moved, or its content's size changed).
+  func reposition() { if isShown, !closing { place() } }
+
+  private func finishClose() {
+    guard closing else { return }
+    closing = false
+    isShown = false
+    if let parentObserver { NotificationCenter.default.removeObserver(parentObserver) }
+    parentObserver = nil
+    if let panel {
+      let parent = panel.parent
+      if panel.isKeyWindow, let parent, parent.isVisible { parent.makeKey() }
+      for window in [panel, shadow].compactMap({ $0 }) as [NSWindow] {
+        window.contentView?.layer?.removeAnimation(forKey: "dew.popover.fade")
+        parent?.removeChildWindow(window)
+        window.orderOut(nil)
+      }
+      // Its content leaves the window, as it leaves AppKit's popover's.
+      frameView?.setContent(nil)
+    }
+    sizeObservation = nil
+    delegate?.popoverDidClose?(note(NSPopover.didCloseNotification))
+  }
+
+  private func note(_ name: Notification.Name) -> Notification { Notification(name: name, object: self) }
+
+  /// A window's content layer opacity (the window itself stays opaque to the window server's ordering; its fade is Core
+  /// Animation on its content, port rule 5).
+  private static func setOpacity(_ window: NSWindow, _ opacity: Float) {
+    guard let layer = window.contentView?.layer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.removeAnimation(forKey: "dew.popover.fade")
+    layer.opacity = opacity
+    CATransaction.commit()
+  }
+
+  /// Fades the windows' content to `opacity` over `duration`, then `done` (`NSAnimationContext` on the windows' alpha in
+  /// today's).
+  private static func fade(_ windows: [NSWindow], to opacity: Float, duration: CFTimeInterval, done: @escaping @MainActor () -> Void) {
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { MainActor.assumeIsolated { done() } }
+    for window in windows {
+      guard let layer = window.contentView?.layer else { continue }
+      let from = layer.presentation()?.opacity ?? layer.opacity
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer.opacity = opacity
+      CATransaction.commit()
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = from
+      fade.toValue = opacity
+      fade.duration = duration  // motion: the callers pass Motion.duration
+      layer.add(fade, forKey: "dew.popover.fade")
+    }
+    CATransaction.commit()
+  }
+
+  // MARK: The window
+
+  private func makePanel() -> DewPopoverWindow {
+    let panel = DewPopoverWindow()
+    let frameView = DewPopoverFrameView(frame: .zero)
+    panel.contentView = frameView
+    panel.onCancel = { [weak self] in
+      guard let self, self.behavior != .applicationDefined else { return }
+      self.close()
+    }
+    self.panel = panel
+    self.frameView = frameView
+    return panel
+  }
+
+  private func install() {
+    guard let frameView, let controller = contentViewController else { return }
+    frameView.setContent(controller.view)
+    sizeObservation = controller.observe(\.preferredContentSize, options: [.new]) { [weak self] _, _ in
+      MainActor.assumeIsolated { self?.reposition() }
+    }
+  }
+
+  /// The content's size: `contentSize` when set, else its controller's preferred size, else what fits it.
+  private func bodySize() -> NSSize {
+    if contentSize.width > 0, contentSize.height > 0 { return contentSize }
+    guard let controller = contentViewController else { return .zero }
+    let preferred = controller.preferredContentSize
+    if preferred.width > 0, preferred.height > 0 { return preferred }
+    let fitting = controller.view.fittingSize
+    if fitting.width > 0, fitting.height > 0 { return fitting }
+    return controller.view.frame.size
+  }
+
+  private func place() {
+    guard let panel, let frameView, let view = positioningView, let parent = view.window else { return }
+    let anchor = parent.convertToScreen(view.convert(positioningRect, to: nil))
+    let screen = (parent.screen ?? NSScreen.main)?.visibleFrame ?? anchor.insetBy(dx: -2000, dy: -2000)
+    let body = bodySize()
+    let layout = DewPopoverLayout.place(body: body, anchor: anchor, screen: screen, preferred: preferredSide,
+                                        cornerRadius: Self.cornerRadius)
+    let shape = PopoverBubbleShape(side: layout.side, tip: layout.tip, cornerRadius: Self.cornerRadius, style: DewPopoverLayout.tipStyle)
+    let dark = ColorMath.isDark(panel.appearance ?? view.effectiveAppearance)
+    frameView.apply(layout, shape: shape, body: body, dark: dark)
+    if panel.frame != layout.frame { panel.setFrame(layout.frame, display: true) }
+    shadow?.show(shape, bubble: layout.frame, margin: Self.margin, dark: dark,
+                 scale: parent.backingScaleFactor)
+  }
+
+  // MARK: What closes it
+
+  private func watch() {
+    unwatch()
+    guard behavior != .applicationDefined else { return }
+    let downs: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    // Pointer action: none — a click outside a popover closes it
+    if let local = NSEvent.addLocalMonitorForEvents(matching: downs, handler: { [weak self] event in
+      MainActor.assumeIsolated { self?.mouseDown(event) }
+      return event
+    }) { monitors.append(local) }
+    guard behavior == .transient else { return }
+    // Pointer action: none — a click in another app closes a transient popover
+    if let global = NSEvent.addGlobalMonitorForEvents(matching: downs, handler: { [weak self] _ in
+      MainActor.assumeIsolated { self?.close() }
+    }) { monitors.append(global) }
+    observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil,
+                                                            queue: nil) { [weak self] _ in
+      MainActor.assumeIsolated { self?.close() }
+    })
+  }
+
+  private func unwatch() {
+    for monitor in monitors { NSEvent.removeMonitor(monitor) }
+    monitors = []
+    for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    observers = []
+  }
+
+  /// A press in Dew: outside the bubble (its shadow's room counts as outside) and outside any window it put up itself
+  /// (a popover from inside it, a child of its window) closes it.
+  func mouseDown(_ event: NSEvent) {
+    guard isShown, !closing, let panel else { return }
+    var window = event.window
+    while let w = window, w !== panel { window = w.parent }
+    if window == nil { close(); return }
+    if event.window === panel, frameView?.bubbleContains(event.locationInWindow) == false { close() }
+  }
+}
+
+/// A `DewPopover`'s window (`DewPopoverWindow`, word for word): borderless and see-through (the bubble draws its own
+/// glass, its shadow is a window of its own); it takes the keyboard without making Dew's window give up being the main
+/// one, and Esc asks it to close.
+final class DewPopoverWindow: NSPanel {
+  var onCancel: (() -> Void)?
+
+  init() {
+    super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    isOpaque = false
+    backgroundColor = .clear
+    hasShadow = false
+    isReleasedWhenClosed = false
+    hidesOnDeactivate = false
+    animationBehavior = .none
+    collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .transient]
+    setAccessibilityRole(.popover)
+  }
+
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { false }
+  /// Where it's placed, exactly: macOS keeps a window below the menu bar, and a bubble near the screen's top moved off
+  /// its tip.
+  override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+  override func cancelOperation(_ sender: Any?) { onCancel?() }
+
+  override func keyDown(with event: NSEvent) {
+    if event.keyCode == 53, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
+      onCancel?()
+    } else {
+      super.keyDown(with: event)
+    }
+  }
+}
+
+/// The window's view (`DewPopoverFrameView` + `DewPopoverChrome`'s glass and rim, in AppKit): our glass under the
+/// bubble, Increase Contrast's veil over it, the content cut to the bubble, then the thin edge line, the page rows' emboss
+/// light on the body (none where the tip joins) and Increase Contrast's edge over the content (`maxGlassContrastEdgeOver`:
+/// the glass would leave it under the content's fill, where it all but vanished).
+final class DewPopoverFrameView: NSView {
+  private let glass = MaxGlassView()
+  /// Increase Contrast's veil (`MaxGlassContrastLook.veil`): over the backdrop, under the content's fill.
+  private let veilView = DewPopoverLayerView()
+  private let veil = CAShapeLayer()
+  /// The bubble's rect: the content in it, cut to the bubble's shape.
+  private let clip = DewPopoverClipView()
+  private let mask = CAShapeLayer()
+  private let rim = MaxGlassRimView()
+  /// The emboss light and Increase Contrast's edge, over the content.
+  private let overlay = DewPopoverLayerView()
+  private let light = CALayer()
+  private let edge = CAShapeLayer()
+  private let edgeClip = CAShapeLayer()
+  private var content: NSView?
+  private var placed: DewPopoverLayout?
+  private var body = CGSize.zero
+  private var shape: PopoverBubbleShape?
+  private var dark = false
+  /// The bubble's outline in this view's (flipped) bounds.
+  private var bubblePath: CGPath?
+  /// `MaxGlassDisplay`'s two flags, read in `displayFlags` (port rule 1).
+  private var increaseContrast = false
+  private var reduceTransparency = false
+  private var displayFlags: TwinObservation?
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    let still: [String: CAAction] = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(),
+                                     "bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "hidden": NSNull(),
+                                     "contentsScale": NSNull()]
+    for layer in [veil, mask, light, edge, edgeClip] as [CALayer] { layer.actions = still }
+    veil.fillColor = nil
+    veilView.layer?.addSublayer(veil)
+    clip.wantsLayer = true
+    clip.layer?.mask = mask
+    edge.fillColor = nil
+    edge.mask = edgeClip
+    overlay.layer?.addSublayer(light)
+    overlay.layer?.addSublayer(edge)
+    for view in [glass, veilView, clip, rim, overlay] as [NSView] { addSubview(view) }
+    let flags = MaxGlassDisplay.shared
+    increaseContrast = flags.increaseContrast
+    reduceTransparency = flags.reduceTransparency
+    displayFlags = TwinObservation(value: { [flags.increaseContrast, flags.reduceTransparency] }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.increaseContrast = flags.increaseContrast
+      self.reduceTransparency = flags.reduceTransparency
+      self.applyContrast()
+    })
+  }
+
+  @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func setContent(_ view: NSView?) {
+    guard view !== content else { return }
+    content?.removeFromSuperview()
+    content = view
+    guard let view else { return }
+    view.autoresizingMask = []
+    clip.addSubview(view)
+    needsLayout = true
+  }
+
+  func apply(_ layout: DewPopoverLayout, shape: PopoverBubbleShape, body: CGSize, dark: Bool) {
+    guard layout != placed || body != self.body || shape != self.shape || dark != self.dark else { return }
+    let reshaped = layout.frame.size != placed?.frame.size || shape != self.shape || dark != self.dark
+    placed = layout
+    self.body = body
+    self.shape = shape
+    self.dark = dark
+    let size = layout.frame.size
+    let path = shape.path(in: CGRect(origin: .zero, size: size))
+    bubblePath = path
+    if reshaped {
+      glass.outline = .path { [shape] rect in shape.path(in: rect) }
+      glass.dark = dark
+      rim.shape = { [shape] rect in shape.path(in: rect) }
+      bakeLight(shape: shape, size: size)
+    }
+    applyContrast()
+    needsLayout = true
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    if let shape, let placed { bakeLight(shape: shape, size: placed.frame.size) }
+  }
+
+  /// The page rows' emboss light on the body (`EmbossedEdges.drawLight`, `TwinEmboss`'s picture), none where the tip
+  /// joins it: the tip's area and a 3 pt line round it taken out (a line across the tip's base, or a corner arc inside a
+  /// corner tail's glass). A picture, drawn when the bubble's shape changes.
+  private func bakeLight(shape: PopoverBubbleShape, size: CGSize) {
+    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    let rect = CGRect(origin: .zero, size: size)
+    let bodyRect = PopoverBubbleShape.body(of: shape, in: rect)
+    let pixelsW = Int((size.width * scale).rounded(.up)), pixelsH = Int((size.height * scale).rounded(.up))
+    guard pixelsW > 0, pixelsH > 0,
+          let image = TwinEmboss.lightImage(size: bodyRect.size, cornerRadius: shape.cornerRadius, dark: dark, scale: scale),
+          let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+      light.contents = nil
+      return
+    }
+    // Top-down points.
+    context.translateBy(x: 0, y: CGFloat(pixelsH))
+    context.scaleBy(x: scale, y: -scale)
+    // The light's picture is top-down already: drawn upright into the top-down space.
+    context.saveGState()
+    context.translateBy(x: bodyRect.minX, y: bodyRect.maxY)
+    context.scaleBy(x: 1, y: -1)
+    context.draw(image, in: CGRect(origin: .zero, size: bodyRect.size))
+    context.restoreGState()
+    context.setBlendMode(.clear)
+    let tip = shape.tipArea(in: rect)
+    context.addPath(tip)
+    context.fillPath()
+    context.addPath(tip)
+    context.setLineWidth(3)
+    context.strokePath()
+    light.contents = context.makeImage()
+    light.contentsScale = scale
+  }
+
+  /// Increase Contrast's veil and edge, on our glass (`MaxGlassRim.drawn`), in the look's colours.
+  private func applyContrast() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    let look = MaxGlassRimView.drawsNow
+      ? MaxGlassContrastLook.make(increase: increaseContrast, dark: dark, reduceTransparency: reduceTransparency) : nil
+    veil.fillColor = look?.veil
+    veil.isHidden = look?.veil == nil
+    edge.isHidden = look == nil
+    if let look {
+      edge.strokeColor = look.edge
+      // The inner half of a stroke twice as wide: the whole edge inside the bubble.
+      edge.lineWidth = look.edgeWidth * 2
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    let now = ColorMath.isDark(effectiveAppearance)
+    guard now != dark, let placed, let shape else { return }
+    apply(placed, shape: shape, body: body, dark: now)
+  }
+
+  override func layout() {
+    super.layout()
+    guard let layout = placed, let bubblePath else { return }
+    let size = layout.frame.size
+    let bounds = CGRect(origin: .zero, size: size)
+    let t = DewPopoverLayout.tipStyle.length
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for view in [glass, veilView, clip, rim, overlay] as [NSView] { view.frame = bounds }
+    veil.frame = bounds
+    veil.path = bubblePath
+    mask.frame = clip.bounds
+    mask.path = MaxGlassOutline.mask(bubblePath, in: bounds, for: clip.layer ?? mask)
+    light.frame = bounds
+    edge.frame = bounds
+    edge.path = bubblePath
+    edgeClip.frame = bounds
+    edgeClip.path = bubblePath
+    CATransaction.commit()
+    // The body is the bubble without its tip; the content's fill reaches into the tip (`popoverFill`'s bleed).
+    let origin: CGPoint = switch layout.side {
+    case .top: CGPoint(x: 0, y: t)
+    case .leading: CGPoint(x: t, y: 0)
+    case .bottom, .trailing: .zero
+    }
+    content?.frame = CGRect(origin: origin, size: body)
+  }
+
+  /// Whether `point` (in the window) is on the bubble.
+  func bubbleContains(_ point: NSPoint) -> Bool {
+    guard let bubblePath else { return false }
+    return bubblePath.contains(convert(point, from: nil))
+  }
+
+  /// Clicks in the room outside the bubble go nowhere (and close it, `DewPopover.mouseDown`).
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let superview else { return nil }
+    return bubbleContains(superview.convert(point, to: nil)) ? super.hitTest(point) : nil
+  }
+}
+
+/// The bubble's clip: flipped, as the twin's content views expect; its layer carries the content's popover fill.
+final class DewPopoverClipView: NSView {
+  override var isFlipped: Bool { true }
+}
+
+/// A layer-backed view for the bubble's own layers: flipped, never takes a click, nothing in VoiceOver's tree.
+final class DewPopoverLayerView: NSView {
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+  }
+
+  @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func isAccessibilityElement() -> Bool { false }
+}
+
+/// The bubble's shadow window (`DewBubbleShadowWindow`): borderless, see-through, under the bubble's own, never takes a
+/// click. Its picture is the page rows' shadow round the bubble (`EmbossedEdges`, `TwinEmboss`'s numbers), outside it
+/// only, baked when the bubble's shape, look or scale changes.
+final class DewBubbleShadowWindow: NSPanel {
+  private let host = DewPopoverLayerView()
+  private let picture = CALayer()
+  private struct Drawn: Equatable {
+    var shape: PopoverBubbleShape
+    var size: CGSize
+    var dark: Bool
+    var scale: CGFloat
+  }
+  private var drawn: Drawn?
+
+  init() {
+    super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    isOpaque = false
+    backgroundColor = .clear
+    hasShadow = false
+    ignoresMouseEvents = true
+    isReleasedWhenClosed = false
+    hidesOnDeactivate = false
+    animationBehavior = .none
+    collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .transient]
+    setAccessibilityElement(false)
+    picture.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "contentsScale": NSNull()]
+    host.layer?.addSublayer(picture)
+    contentView = host
+  }
+
+  override var canBecomeKey: Bool { false }
+  override var canBecomeMain: Bool { false }
+  /// Exactly round the bubble: macOS kept it below the menu bar, 20 pt off the bubble near the screen's top.
+  override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+  /// Round `bubble` (screen points), `margin` out on every side.
+  func show(_ shape: PopoverBubbleShape, bubble: CGRect, margin: CGFloat, dark: Bool, scale: CGFloat) {
+    let frame = bubble.insetBy(dx: -margin, dy: -margin)
+    if self.frame != frame { setFrame(frame, display: false) }
+    let now = Drawn(shape: shape, size: bubble.size, dark: dark, scale: scale)
+    if now != drawn {
+      drawn = now
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      picture.contents = Self.bake(shape: shape, size: bubble.size, margin: margin, dark: dark, scale: scale)
+      picture.contentsScale = scale
+      CATransaction.commit()
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    picture.frame = CGRect(origin: .zero, size: frame.size)
+    CATransaction.commit()
+  }
+
+  /// The bubble at the shadow's black, moved 0.75 pt right and 1.25 pt down, blurred 1.5 pt (a Gaussian, as
+  /// `TwinEmboss`'s), times what's outside the bubble; top-down, `margin` round it.
+  private static func bake(shape: PopoverBubbleShape, size: CGSize, margin: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
+    let pixelsW = Int(((size.width + 2 * margin) * scale).rounded(.up))
+    let pixelsH = Int(((size.height + 2 * margin) * scale).rounded(.up))
+    guard pixelsW > 0, pixelsH > 0, scale > 0 else { return nil }
+    let count = pixelsW * pixelsH
+    let bubble = CGRect(x: margin, y: margin, width: size.width, height: size.height)
+    func coverage(_ path: CGPath, alpha: CGFloat) -> [Float]? {
+      var plane = [UInt8](repeating: 0, count: count)
+      let drawn = plane.withUnsafeMutableBytes { bytes -> Bool in
+        guard let context = CGContext(data: bytes.baseAddress, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: pixelsW,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+        context.translateBy(x: 0, y: CGFloat(pixelsH))
+        context.scaleBy(x: scale, y: -scale)
+        context.setAlpha(alpha)
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.addPath(path)
+        context.fillPath()
+        return true
+      }
+      return drawn ? plane.map { Float($0) / 255 } : nil
+    }
+    let shifted = shape.path(in: bubble.offsetBy(dx: 0.75, dy: 1.25))
+    guard var plane = coverage(shifted, alpha: dark ? 0.45 : 0.115),
+          let inside = coverage(shape.path(in: bubble), alpha: 1) else { return nil }
+    TwinEmboss.gaussianBlur(&plane, width: pixelsW, height: pixelsH, sigma: Float(1.5 * scale))
+    var rgba = [UInt8](repeating: 0, count: count * 4)
+    for i in 0..<count { rgba[i * 4 + 3] = UInt8(max(0, min(255, (plane[i] * (1 - inside[i]) * 255).rounded()))) }
+    return rgba.withUnsafeMutableBytes { bytes in
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(data: bytes.baseAddress, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: pixelsW * 4,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+      return context.makeImage()
+    }
+  }
+}
+
+/// `dewPopoverFallbackFill()`: a popover's content that has no fill of its own (`popoverFill`) on the frame's frost in
+/// the theme's background colour, at the frame's glass fill, 60 pt past its edges (the bubble cuts it, over the tip too),
+/// as every Dew popover on our glass has one (the agents panel's).
+@MainActor
+final class DewPopoverFallbackFill: NSView {
+  let content: NSView
+  private let app: AppState
+  private let fill = CALayer()
+  private var observation: TwinObservation?
+  /// The theme's background and the frame's glass fill in each look, as the observation last read them (port rule 1:
+  /// `layout()` reads only these).
+  private struct Look: Equatable {
+    var background: NSColor
+    var light: Double
+    var dark: Double
+    @MainActor init(_ palette: Palette) {
+      background = palette.background
+      light = palette.frameGlassFillOpacity(dark: false)
+      dark = palette.frameGlassFillOpacity(dark: true)
+    }
+  }
+  private var look: Look
+
+  init(_ content: NSView, app: AppState) {
+    look = Look(app.palette)
+    self.content = content
+    self.app = app
+    super.init(frame: content.frame)
+    wantsLayer = true
+    layer?.masksToBounds = false
+    fill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+    layer?.addSublayer(fill)
+    addSubview(content)
+    observation = TwinObservation(value: { [weak app] in app.map { Look($0.palette) } }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.look = Look(self.app.palette)
+      self.needsLayout = true
+    })
+  }
+
+  @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var fittingSize: NSSize { content.fittingSize }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    content.frame = bounds
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    fill.frame = bounds.insetBy(dx: -60, dy: -60)
+    fill.backgroundColor = look.background.opacity(dark ? look.dark : look.light).cgColor(in: appearance)
+    fill.zPosition = -1
+    CATransaction.commit()
+  }
+}
+
+/// A view that takes no clicks (DewCore's `DewPassthroughView`, in DewToolTipWindow.swift, which imports SwiftUI): the
+/// shared tests' anchor spots.
+final class DewPassthroughView: NSView {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}

@@ -655,7 +655,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
   private var fieldTips: [TwinToolTip] = []
   private let generatorFill = TwinStillLayer()
   private var buttons: [TwinStandardButton] = []
-  private var popover: NSPopover?
+  private var popover: DewPopover?
   /// The theme's colours, set by the manager (the port rule: `layout()` reads no palette); Edit | Save takes the accent.
   var colors: TwinPaletteColors {
     didSet {
@@ -893,7 +893,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     let controller = NSViewController()
     controller.view = view
     view.frame = CGRect(origin: .zero, size: view.fittingSize)
-    let popover = NSPopover()
+    let popover = DewPopover()
     popover.contentViewController = controller
     popover.contentSize = view.frame.size
     popover.behavior = .transient

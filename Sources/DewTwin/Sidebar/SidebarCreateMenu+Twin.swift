@@ -22,7 +22,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   private let press = TwinPress.workspace
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
-  private var popover: NSPopover?
+  private var popover: DewPopover?
   private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
   /// The menu is out (`SidebarCreateMenuModel.isOpen`). Opening or closing under the pointer puts the hand back
   /// (`HeldPointingHand`'s `trigger`).
@@ -297,7 +297,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     let controller = NSViewController()
     controller.view = menu
     menu.frame = CGRect(origin: .zero, size: menu.fittingSize)
-    let popover = NSPopover()
+    let popover = DewPopover()
     popover.contentViewController = controller
     popover.contentSize = menu.fittingSize
     popover.behavior = .transient
@@ -335,7 +335,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   }
 
   func popoverDidClose(_ notification: Notification) {
-    guard let closing = notification.object as? NSPopover, closing === popover else { return }
+    guard let closing = notification.object as? DewPopover, closing === popover else { return }
     popover = nil
     closing.delegate = nil
     if isOpen {

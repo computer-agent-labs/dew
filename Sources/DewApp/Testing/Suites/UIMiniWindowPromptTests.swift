@@ -157,8 +157,10 @@ extension UISuites {
       try await ctx.waitUntil("the extension's window shows in the mini-window", timeout: 15) { questions.current?.isPopup == true }
       let ext = try ctx.unwrap(d.e2eBrowser(tabID: d.e2ePresentedPopupTabID() ?? ""), "extension window browser")
       try await ctx.waitUntil("it's hosted in the mini-window", timeout: 5) { ext.view.window === mini }
-      ctx.expect(ext.state.url?.query?.contains("chrome-windows-create") == true, "it's the extension's window",
-                 ext.state.url?.absoluteString ?? "nil")
+      // Its address can come a moment after its card is hosted (CEF 158: nil when read at once, as in ui/popup).
+      try await ctx.waitUntil("it's the extension's window", timeout: 5) {
+        ext.state.url?.query?.contains("chrome-windows-create") == true
+      }
       ctx.expectEqual(sidebarPages(), pagesBefore, "not a page in the sidebar")
       ctx.expectEqual(app.modals.stack.count, mainQuestions, "nothing in the main window")
       try await ctx.waitForJS(ext, "document.readyState === 'complete' && document.visibilityState === 'visible'", timeout: 10)

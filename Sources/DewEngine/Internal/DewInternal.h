@@ -41,6 +41,7 @@
 #define DEW_MSG_PROCESS "dew.pid"           // browser → frame [query]; frame → browser [query, renderer pid]
 #define DEW_MSG_CONTENT "dew.content"       // browser → main frame [generation] at its commit; frame → browser [generation, renderer pid] once that document reached DOMContentLoaded
 #define DEW_MSG_PING "dew.ping"             // browser → main frame [id] after a person's input; frame → browser [id, renderer pid] (its main thread is free)
+#define DEW_MSG_MAIN_FRAME_RATE "dew.hz"  // browser → frame [fullRate(bool)]: High refresh rate changed (patch 0027)
 #define DEW_MSG_SHOWN "dew.shown"           // browser → frame [shown(bool)]: Dew shows the page (`setVisible`); also at frame attach
 #define DEW_MSG_NATIVE_FORM_SIGNAL "dew.nfs"  // main frame → browser [state]: patch 0026's native path in its renderer, at each document of a page running the field scripts (diagnostics)
 
@@ -151,6 +152,10 @@ void SetExtensionPriorityMode(NSString* mode);
 // (<root>/<profile>/<name>) is a new off-the-record profile of that profile, not of the root's initial one, and nothing
 // is written at that path. Without it CEF makes an off-the-record profile of the initial profile and creates the folder.
 bool OffTheRecordOfProfileSupported();
+// Chromium patch 0027 is in the loaded CEF framework: it exports dew_main_frame_full_rate_v1, which the renderer-side
+// app calls to lift ThrottleMainFrameTo60Hz in its renderer ("High refresh rate", live). Never called in the browser
+// process: looked up to decide whether the switch is live (`DewEngineSettings.liveMainFrameRate`).
+bool MainFrameFullRateExported();
 // Chromium patch 0026 (docs/engine-cef-patches/pending/0026-COVERAGE.md) is in the loaded CEF framework: it exports
 // dew_native_form_signal_v1, which the renderer-side app (Sources/Helper) calls to have Blink's form signal wake the
 // field detector's watch. Looked up here only to report it (`debugInfo`); never called in the browser process.
@@ -330,6 +335,8 @@ void DewForgetProfileExtensionStates(void);
 - (nullable NSString*)accountFilesPath;
 - (CefRefPtr<CefDictionaryValue>)makeExtraInfo;
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame;
+// "High refresh rate" (patch 0027): the rate of now to a frame's renderer, while the switch is live.
+- (void)sendMainFrameRateToFrame:(CefRefPtr<CefFrame>)frame;
 /// Chrome's post-install New Tab (bubble anchor) opened within `seconds` is closed instead of adopted.
 - (void)registerBrowser:(DewBrowser*)browser;
 - (void)unregisterBrowser:(DewBrowser*)browser;

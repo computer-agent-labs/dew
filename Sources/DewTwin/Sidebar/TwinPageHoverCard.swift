@@ -178,10 +178,8 @@ final class TwinPageHoverCardView: NSView {
 @MainActor
 final class TwinPageHoverCardBackground: NSView {
   private var glass: NSView?
-  #if DEW_MAX_GLASS
   /// Apple's thin edge line over the glass's fill (`maxGlassRim`, the small glass); the max glass twin only.
   private var rim: MaxGlassRimView?
-  #endif
   private let fill = TwinStillLayer()
   private let hairline = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
@@ -240,19 +238,15 @@ final class TwinPageHoverCardBackground: NSView {
       }
       fill.removeFromSuperlayer()
       hairline.removeFromSuperlayer()
-      #if DEW_MAX_GLASS
       let rimView = rim ?? MaxGlassRimView()
       if rim == nil { addSubview(rimView, positioned: .above, relativeTo: glassView); rim = rimView }
       rimView.frame = card
       rimView.shape = { TwinShapes.continuous($0, radius: radius) }
-      #endif
     } else {
       glass?.removeFromSuperview()
       glass = nil
-      #if DEW_MAX_GLASS
       rim?.removeFromSuperview()
       rim = nil
-      #endif
       fill.frame = card
       fill.cornerRadius = radius
       fill.cornerCurve = .continuous

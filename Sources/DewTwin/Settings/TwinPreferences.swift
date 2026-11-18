@@ -692,7 +692,7 @@ enum TwinGeneralPreferences {
     return built
   }
 
-  /// Settings › Advanced (`AdvancedPreferencesView`): Performance (unloading pages, fading their icons, 120 FPS, hardware
+  /// Settings › Advanced (`AdvancedPreferencesView`): Performance (unloading pages, fading their icons, 120 FPS's menu, hardware
   /// video on YouTube) and Experimental (the workspace row).
   static func advanced(env: CommandEnvironment, app: AppState) -> NSView {
     let ctx = env.context
@@ -705,15 +705,21 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Unload unused pages", subtitle: "Pages you haven't used in a while unload to free up memory.",
                            control: pref(.enableAutomaticPageSuspension)),
           TwinSettings.Row(title: "Fade icons of unloaded pages", subtitle: "So you can see which pages are loaded.", control: pref(.onlyColorLoadedTabIcons)),
-          TwinSettings.Row(title: "High refresh rate (120 FPS)", subtitle: "On ProMotion displays. Takes effect after a restart.",
-                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { !ctx.boolPreference(.prefer60FPS) }, set: { value in
-                             ctx.setBoolPreference(.prefer60FPS, !value)
-                             if let sheets = TwinPreferences.sheets(for: env) {
-                               sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
-                             } else {
-                               env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
-                             }
-                           })),
+          // Off, Always or When plugged in (`HighRefreshRate`, main's 5122ec13a). It switches at once on an engine with
+          // Chromium patch 0027; otherwise it asks for a restart, as the switch did.
+          TwinSettings.Row(title: "High refresh rate (120 FPS)", subtitle: "On ProMotion displays. When plugged in uses 60 FPS on battery.",
+                           control: .picker(id: "High refresh rate (120 FPS)", titles: HighRefreshRate.allCases.map(\.title),
+                                            selected: { HighRefreshRate.allCases.firstIndex(of: ctx.highRefreshRate) ?? 0 },
+                                            pick: { index in
+                                              let mode = HighRefreshRate.allCases[index]
+                                              guard mode != ctx.highRefreshRate else { return }
+                                              guard !ctx.setHighRefreshRate(mode) else { return }
+                                              if let sheets = TwinPreferences.sheets(for: env) {
+                                                sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
+                                              } else {
+                                                env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
+                                              }
+                                            })),
           TwinSettings.Row(title: "Hardware video on YouTube",
                            subtitle: YouTubeVideoCodec.hardwareDecodesAV1 ? "This Mac already plays YouTube's AV1 in hardware."
                              : "Uses less battery. Reload YouTube to apply.",

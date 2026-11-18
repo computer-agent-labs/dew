@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 // The AppKit twin's port of DewCore's MaxGlass/MaxGlassWallpaper.swift (as it landed in
 // main 9224fc620, with its `MaxGlassFrameUnderlay`):
 // that file imports SwiftUI, so the twin leaves it out (scripts/twin-sources.py). Word for word but its SwiftUI side
@@ -200,8 +199,9 @@ public enum MaxGlassWallpaper {
   /// screen's most likely look goes before any screen's second one. Kept
   /// for the launch's first 10 s whether a window wants it yet or not. A screen with no window gets none.
   public static func prewarm(windowFrames: [NSRect], looks: [Bool]? = nil) {
-    guard MaxGlass.mode == .own, MaxGlassBackdrop.shared.backdrop == .wallpaper,
-          !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else { return }
+    // macOS 26 on only: before it there is no glass frame, so no window lays a picture (RootView).
+    guard #available(macOS 26, *) else { return }
+    guard MaxGlass.mode == .own, MaxGlassBackdrop.shared.backdrop == .wallpaper, !MaxGlassRecipe.drawsFlat else { return }
     let looks = looks ?? [NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua]
     var screens: [NSScreen] = []
     for frame in windowFrames.isEmpty ? [nil] : windowFrames.map(Optional.some) {
@@ -488,6 +488,10 @@ public enum MaxGlassWallpaper {
 
   /// The window lies over a picture (opaque) rather than see-through (live glass, Apple's).
   static func backed(shows: String) -> Bool { shows != "live" && shows != "apple" }
+
+  /// Glass over the desktop is clear (the picture under it is the glass) only over the picture or the plain frame; over
+  /// the flat colour (`solid`: Reduce Transparency, unsupported) each glass draws our flat colour, opaque, itself.
+  static func clearsOverDesktop(shows: String) -> Bool { backed(shows: shows) && shows != "solid" }
 
   /// A window stopped wanting a picture (it shows another backdrop, or left its window): its pictures may be evicted.
   static func unwant(_ viewer: AnyHashable) { book.unwant(viewer) }
@@ -1167,9 +1171,11 @@ public final class MaxGlassWallpaperView: NSView {
   private let picture = CALayer()
   /// Its notification observers, in three centres; removed when replaced and when the view goes (`Observers`).
   private let observers = Observers()
-  /// Told whether the window lies over the picture; on false the window is see-through and its glass live.
+  /// Told whether glass over the desktop may be clear: the window lies over the picture (or the plain frame). On false
+  /// its glass draws itself: live in a see-through window, our flat colour in a solid one (`clearsOverDesktop`).
   public var onBacked: (@MainActor (Bool) -> Void)?
   private var backed: Bool?
+  private var toldClear: Bool?
   /// The last proof line logged for this window (logged again only when what it shows, or why, changes).
   private var proof: String?
   /// What a main window shows now and why, short: the backdrop toast reads it (the proof line is built from it too).
@@ -1457,7 +1463,8 @@ public final class MaxGlassWallpaperView: NSView {
     guard let window, let screen = window.screen else { return }
     let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     let key = MaxGlassKeyLook.of(window)
-    let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    // Our flat colour: Reduce Transparency, or a macOS without the private classes (`MaxGlassRecipe.drawsFlat`).
+    let reduce = MaxGlassRecipe.drawsFlat
     let backdrop = MaxGlassBackdrop.shared.backdrop
     drawnBackdrop = backdrop
     retryWatch()   // its folder was missing or being replaced: try again
@@ -1485,15 +1492,18 @@ public final class MaxGlassWallpaperView: NSView {
     /// The time-of-day desktops it draws (its own, then its spans'): it draws again at the first one's next image.
     var timed: [MaxGlassDesktop.Source] = []
     if reduce {
-      (shows, why, brief) = ("solid", "Reduce Transparency", "Reduce Transparency is on")
+      (shows, why, brief) = MaxGlass.reducesTransparency ? ("solid", "Reduce Transparency", "Reduce Transparency is on")
+        : ("solid", "unsupported", "this macOS can't draw our glass")
     } else {
       switch backdrop {
       case .plain:
         (shows, why, brief) = ("plain", "chosen", "")
       case .live:
         (shows, why, brief) = ("live", "chosen", "")
+      #if DEW_MAX_GLASS_LAB   // APPLE-ARM
       case .apple:
         (shows, why, brief) = ("apple", "chosen", "")
+      #endif
       case .wallpaper:
         // The desktop of the Space this window is on (`MaxGlassDesktop.read`), not the one showing; where the window is,
         // asked of WindowServer once for this refresh.
@@ -1605,8 +1615,15 @@ public final class MaxGlassWallpaperView: NSView {
       // behind, the whole of the desktop picture's saving (measured 2026-11-14: WindowServer GPU on a workspace switch
       // 8/15 ms against 164/258 with a clear colour; Speedometer +1.1 to +1.8 at 60 Hz).
       window.backgroundColor = opaque ? .windowBackgroundColor : .clear
+    }
+    // What the glass is told (today's `maxGlassWallpaperWindow`; the twin: its root view, `TwinMaxGlass.backingDidChange`):
+    // glass over the desktop may go clear only over the picture (or the plain frame), never over our flat colour: there
+    // every glass draws the flat colour itself, opaque, so nothing under it reads through.
+    let nowClear = MaxGlassWallpaper.clearsOverDesktop(shows: shows)
+    if nowClear != toldClear {
+      toldClear = nowClear
       let tell = onBacked
-      DispatchQueue.main.async { tell?(nowBacked) }   // a SwiftUI state write (the twin: its root view), after this update
+      DispatchQueue.main.async { tell?(nowClear) }   // a SwiftUI state write (the twin: its root view), after this update
     }
     // The other displays the window lies across, each with its own picture (separate Spaces off; none otherwise); with
     // Reduce Transparency, the main layer's solid fill.
@@ -1630,9 +1647,10 @@ public final class MaxGlassWallpaperView: NSView {
   static func of(_ window: NSWindow) -> MaxGlassWallpaperView? { byWindow.object(forKey: window) }
   /// The layers it lays under the window (the picture, and a straddled display's): what an underlay mirrors.
   var pictureLayers: [CALayer] { layer?.sublayers ?? [] }
-  /// Whether the frame's glass is clear over this view now: the window lies over it (`backed`, the very answer the
-  /// frame's clear glass takes through `onBacked`), not the window's opacity (`liesOpaque`).
-  var frameIsClear: Bool { backed == true }
+  /// Whether the frame's glass is clear over this view now: the very answer the frame's clear glass takes through
+  /// `onBacked` (`toldClear`: over the picture or the plain frame, never over our flat colour, where every glass draws
+  /// the grey itself), not the window's opacity (`liesOpaque`).
+  var frameIsClear: Bool { toldClear == true }
   /// Whether the frame shows these layers now: clear, and this view on screen. A welcome card that hides it
   /// leaves the frame the window's plain colour, and an underlay mirroring the pictures then showed the desktop beside it.
   var frameShowsPictures: Bool { frameIsClear && !isHiddenOrHasHiddenAncestor && alphaValue > 0 }
@@ -2060,7 +2078,8 @@ public final class MaxGlassDisplay {
   /// `center` and `read` for the tests; the app's is NSWorkspace's. The observer lives as long as the app (`shared`).
   init(center: NotificationCenter = NSWorkspace.shared.notificationCenter,
        read: @escaping () -> (increaseContrast: Bool, reduceTransparency: Bool) = {
-         (NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast, NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+         // Reduce Transparency as our glass takes it: flat also where ours can't draw (`MaxGlassRecipe.drawsFlat`).
+         (MaxGlass.increasesContrast, MaxGlassRecipe.drawsFlat)
        }) {
     self.read = read
     refresh()
@@ -2110,4 +2129,3 @@ public final class MaxGlassHostState {
 private extension NSScreen {
   var displayID: UInt32 { (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0 }
 }
-#endif

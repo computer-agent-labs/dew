@@ -5,55 +5,8 @@ import DewCore
 // Group 3's frosted surfaces from before macOS 26, where today's draws them: the password and address
 // suggestion lists' accent panel (Passwords/Views/OldGlassPanel.swift's `OnboardingGlassPanel`) and the "New extension!"
 // popover's blur (Modals/Design/CommandSurfaces.swift's `GlassPanelSurface(blendingMode: .behindWindow)`). From macOS 26
-// both use Liquid Glass instead.
-
-/// `GlassEffectNSView`: the system's full-screen-UI material, its backdrop blurred `blurRadius` (no other backdrop
-/// filters), its tone a light grey at 30 % in lighten blend (or none), nothing else of the material's.
-@MainActor
-final class TwinG3GlassEffectView: NSVisualEffectView {
-  var toned = true
-  var blurRadius: CGFloat = 30
-
-  init(blendingMode: NSVisualEffectView.BlendingMode, toned: Bool, blurRadius: CGFloat) {
-    super.init(frame: .zero)
-    self.toned = toned
-    self.blurRadius = blurRadius
-    material = .fullScreenUI
-    self.blendingMode = blendingMode
-    state = .active
-    isEmphasized = false
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override func updateLayer() {
-    super.updateLayer()
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    defer { CATransaction.commit() }
-    guard let activeLayer = layer?.sublayers?.first, activeLayer.name?.hasPrefix("kCUIVariant") == true else { return }
-    for sublayer in activeLayer.sublayers ?? [] {
-      switch sublayer.name {
-      case "backdrop":
-        for filter in sublayer.filters ?? [] {
-          let object = filter as AnyObject
-          if object.value(forKey: "name") as? String == "gaussianBlur" {
-            object.setValue(blurRadius, forKey: "inputRadius")
-          } else {
-            sublayer.filters?.removeAll { ($0 as AnyObject).isEqual(object) }
-          }
-        }
-      case "tone":
-        guard toned else { activeLayer.sublayers?.removeAll { $0.name == "tone" }; continue }
-        sublayer.compositingFilter = CIFilter(name: "lightenBlendMode")
-        sublayer.backgroundColor = CGColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 0.3)
-      default:
-        activeLayer.sublayers?.removeAll { $0.name == sublayer.name }
-      }
-    }
-  }
-}
+// both use Liquid Glass instead. Their materials are ours (`MaxGlassMaterialView`), never the system's, as today's
+// (`OnboardingVisualEffect`, `GlassEffect`: main's d37e276d6).
 
 /// `OnboardingGlassPanel(overrideBackground:)`: the colour from 60 % at the bottom to 90 % at the top (all of it at 60 %
 /// with Magic), the full-screen-UI material in the window (saturated 1.8×), and the specular glass gradient at 33 %.
@@ -65,7 +18,7 @@ final class TwinG3OnboardingGlassPanel: NSView {
   /// The material, in a plain view that carries the saturation (a filter on the material's own layer could leave its
   /// backdrop nothing to sample).
   private let saturated = NSView()
-  private let effect = NSVisualEffectView()
+  private let effect = MaxGlassMaterialView(material: .fullScreenUI)
   private let shine = TwinStillGradientLayer()
 
   init(app: AppState, background: NSColor) {
@@ -74,9 +27,6 @@ final class TwinG3OnboardingGlassPanel: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     layer?.addSublayer(wash)
-    effect.material = .fullScreenUI
-    effect.blendingMode = .withinWindow
-    effect.state = .active
     // `.saturation(1.8)` on the material.
     saturated.wantsLayer = true
     saturated.layerUsesCoreImageFilters = true
@@ -123,7 +73,8 @@ final class TwinG3OnboardingGlassPanel: NSView {
 @MainActor
 final class TwinG3GlassPanelSurface: NSView {
   private let app: AppState
-  private let effect = TwinG3GlassEffectView(blendingMode: .behindWindow, toned: true, blurRadius: 30)
+  /// `GlassEffect(blendingMode: .behindWindow, toned: true, blurRadius: 30)`: our backdrop with the same blur and tone.
+  private let effect = MaxGlassMaterialView(material: .blurOnly(radius: 30, toned: true), behindWindow: true)
   private let luminosity = TwinStillLayer()
   private let hardLight = TwinStillLayer()
   private let colour = TwinStillLayer()

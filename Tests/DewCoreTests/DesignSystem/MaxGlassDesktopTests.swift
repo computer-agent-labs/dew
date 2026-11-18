@@ -1,11 +1,10 @@
-#if DEW_MAX_GLASS
 import Foundation
 import XCTest
 import DewCore
 
 /// Max glass's reading of the desktop (`MaxGlassDesktop.resolve`): only a solid colour or one still picture
 /// becomes wallpaper glass, and everything else falls back to live glass, never to a wrong picture (a solid
-/// Electric Blue desktop once showed as macOS's stock coast photo). Runs with `make test GLASS=max`.
+/// Electric Blue desktop once showed as macOS's stock coast photo). Runs with `make test` (and the lab's `make test GLASS=lab`).
 final class MaxGlassDesktopTests: XCTestCase {
   private let display = "37D8832A-2D66-02CA-B9F7-8F30A301B230"
   private let space = "015891A8-EC9D-4A5D-9C2F-000000000001"
@@ -267,4 +266,3 @@ final class MaxGlassDesktopTests: XCTestCase {
     XCTAssertEqual(MaxGlassDesktop.title("yellow"), "Yellow")
   }
 }
-#endif

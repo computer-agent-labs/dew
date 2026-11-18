@@ -5,23 +5,19 @@
 import AppKit
 
 public extension NSWindow {
-  /// `addChildWindow`, then, in the max glass twin, tells the child's glass at once that it has an owner
-  /// (`MaxGlassKeyLook.ownerDidChange`), so its first frame already has its owner's key look. Today's app: just
-  /// `addChildWindow`.
+  /// `addChildWindow`, then tells the child's glass at once that it has an owner (`MaxGlassKeyLook.ownerDidChange`), so
+  /// its first frame already has its owner's key look.
   func addChildPanel(_ child: NSWindow, ordered place: NSWindow.OrderingMode) {
     addChildWindow(child, ordered: place)
-    #if DEW_MAX_GLASS
     NotificationCenter.default.post(name: MaxGlassKeyLook.ownerDidChange, object: child)
-    #endif
   }
 }
 
-#if DEW_MAX_GLASS
-/// Apple's thin edge line on a small glass (`MaxGlassRim`: the tooltips, a page's hover card, a folder peek), over the
+/// The thin edge line on a small glass, as Apple's has (`MaxGlassRim`: the tooltips, a page's hover card, a folder peek), over the
 /// glass's fill so the fill can't wash it out: the twin's `MaxGlassRimOverlay`. A view the glass's size, laid over it
 /// (above the glass view, so the fill view's alpha never dims it), that strokes `shape` two device pixels wide and keeps
 /// the inner half, one device pixel on the shape's edge at any scale. Static: drawn again only when its size, look,
-/// scale or the backdrop (⌃⌥⌘G) changes. None over Apple's glass, which draws its own, nor in the other arms.
+/// scale or the backdrop (⌃⌥⌘G) changes. In the lab, none over Apple's glass, which draws its own, nor in the other arms.
 @MainActor
 public final class MaxGlassRimView: NSView {
   /// The glass's outline in this view's bounds (top-left, as the twin's flipped views draw it). nil: no line.
@@ -90,4 +86,9 @@ public final class MaxGlassRimView: NSView {
     line.strokeColor = CGColor(gray: white, alpha: alpha)
   }
 }
-#endif
+
+public extension MaxGlassRimView {
+  /// `MaxGlassRim.drawn` now (internal to DewCore), for the app's module: our glass's rim and Increase Contrast's edge
+  /// draw on our own glass only (always in the product; in the lab not over Apple's).
+  static var drawsNow: Bool { MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop) }
+}

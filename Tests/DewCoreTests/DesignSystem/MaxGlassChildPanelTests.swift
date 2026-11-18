@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 import AppKit
 import SwiftUI
 import XCTest
@@ -6,7 +5,7 @@ import XCTest
 
 /// Max glass's child panels (a tooltip, a page's hover card, a folder peek): their glass takes the look of the
 /// window they belong to (`MaxGlassKeyLook`), and our own glass on them gets Apple's thin edge line (`MaxGlassRim`).
-/// Runs with `make test GLASS=max`.
+/// Runs with `make test` (and the lab's `make test GLASS=lab`).
 @MainActor
 final class MaxGlassChildPanelTests: XCTestCase {
   private final class Node {
@@ -97,8 +96,12 @@ final class MaxGlassChildPanelTests: XCTestCase {
 
   func testOnlyOurOwnGlassGetsTheRim() {
     for backdrop in MaxGlass.Backdrop.allCases {
+      #if DEW_MAX_GLASS_LAB   // APPLE-ARM
       XCTAssertEqual(MaxGlassRim.drawn(mode: .own, backdrop: backdrop), backdrop != .apple, "\(backdrop)")   // Apple's has its own
       for mode in [MaxGlass.Mode.system, .off, .offAll] { XCTAssertFalse(MaxGlassRim.drawn(mode: mode, backdrop: backdrop)) }
+      #else
+      XCTAssertTrue(MaxGlassRim.drawn(mode: .own, backdrop: backdrop), "\(backdrop)")   // every glass in the product is ours
+      #endif
     }
   }
 
@@ -168,4 +171,3 @@ final class MaxGlassChildPanelTests: XCTestCase {
     }
   }
 }
-#endif

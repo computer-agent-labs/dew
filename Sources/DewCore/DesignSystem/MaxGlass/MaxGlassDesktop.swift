@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 import AppKit
 import ImageIO
 
@@ -54,7 +53,7 @@ public enum MaxGlassDesktop {
       }
     }
 
-    /// What a log line says of it: everything in the lab (`description`), the kind alone in the product (`GLASS=own`).
+    /// What a log line says of it: everything in the lab (`description`), the kind alone in the product (plain `make build`).
     public var logged: String {
       #if DEW_MAX_GLASS_LAB
       description
@@ -990,4 +989,3 @@ public enum MaxGlassDesktop {
       ?? displays.first { ($0["Display Identifier"] as? String) == "Main" }
   }
 }
-#endif

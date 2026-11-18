@@ -53,9 +53,7 @@ final class TwinEmbossedCard: NSView {
     if new.glassFrame, #available(macOS 26, *) {
       if !(glass is TwinGlassView) {
         let view = TwinGlassView()
-        #if DEW_MAX_GLASS
         view.overDesktop = true   // on the frame: clear over wallpaper glass
-        #endif
         view.contentView = fill
         addSubview(view, positioned: .below, relativeTo: nil)
         glass = view

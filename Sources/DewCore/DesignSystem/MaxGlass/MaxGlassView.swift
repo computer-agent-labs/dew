@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 import AppKit
 import QuartzCore
 import SwiftUI
@@ -21,11 +20,11 @@ struct MaxGlassBackground<S: Shape>: View {
   }
 }
 
-/// Apple's thin edge line on a small glass (`MaxGlassRim`: the tooltips, a page's hover card, a folder peek), over the
+/// The thin edge line on a small glass, as Apple's has, (`MaxGlassRim`: the tooltips, a page's hover card, a folder peek), over the
 /// glass's fill so the fill can't wash it out (under the 65 % / 85 % fill a line on the glass's own layer showed at a
 /// third of its strength in light and next to none in dark). The inner half of a stroke
-/// two device pixels wide, so one device pixel on the shape's edge at any scale; static, drawn once. None over Apple's glass (⌃⌥⌘G), which draws its
-/// own, nor in the other arms.
+/// two device pixels wide, so one device pixel on the shape's edge at any scale; static, drawn once. In the lab, none
+/// over Apple's glass (⌃⌥⌘G), which draws its own, nor in the other arms.
 public struct MaxGlassRimOverlay<S: Shape>: View {
   let shape: S
   @Environment(\.colorScheme) private var colorScheme
@@ -133,8 +132,8 @@ private struct MaxGlassRepresentable: NSViewRepresentable {
 /// the same kind of layer with its `glassBackground` filter at half the window's resolution (probe, a
 /// development Mac on macOS 27.0.1); ours is there to ask WindowServer for less.
 ///
-/// With Reduce Transparency on it draws no backdrop: the fills over it go opaque-looking on their own, as with the
-/// system's glass (`MaxGlassRecipe.reducedFill`).
+/// With Reduce Transparency on, or on a macOS without the private classes, it draws no backdrop: our flat colour
+/// (`MaxGlassRecipe.reducedFill`) in its place, never Apple's glass.
 ///
 /// Like Apple's, it changes colour when its window stops being key (`MaxGlassKeyLook`; a child panel's glass follows its
 /// owner window): the filter chain is set again then, and only then (no per-frame cost). Apple's thin edge line on the
@@ -190,7 +189,8 @@ final class MaxGlassView: NSView {
   /// Transparency, the solid stand-in for the whole glass.
   private let tone = CALayer()
   private var shapeMask: CAShapeLayer?
-  private var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+  /// Our flat colour in place of the glass (`MaxGlassRecipe.drawsFlat`: Reduce Transparency, or no private classes).
+  private var reduceTransparency = MaxGlassRecipe.drawsFlat
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -242,7 +242,7 @@ final class MaxGlassView: NSView {
   @objc private func colourSetChanged() { applyRecipe() }
 
   @objc private func displayOptionsChanged() {
-    reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    reduceTransparency = MaxGlassRecipe.drawsFlat
     applyRecipe()
   }
 
@@ -352,4 +352,3 @@ final class MaxGlassObservers {
 
   deinit { for token in tokens { NotificationCenter.default.removeObserver(token) } }
 }
-#endif

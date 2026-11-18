@@ -650,7 +650,7 @@ final class TwinExtensionGhost: NSView, NSPopoverDelegate {
   private let button: TwinExtensionIconButton
   /// Whether the sidebar is on screen (an observable read: the popover hides while it's away and comes back with it).
   var sidebarShown: () -> Bool = { true } { didSet { watchSidebar() } }
-  private var popover: NSPopover?
+  private var popover: DewPopover?
   private var timer: DispatchWorkItem?
   /// `presented`: the popover is wanted (shown while the sidebar is on screen).
   private var presented = false
@@ -731,7 +731,7 @@ final class TwinExtensionGhost: NSView, NSPopoverDelegate {
     let content = TwinNewExtensionPopover(app: app, system: system, info: info, workspaceID: workspaceID) { [weak self] in self?.close() }
     let controller = NSViewController()
     controller.view = content
-    let popover = NSPopover()
+    let popover = DewPopover()
     popover.behavior = .transient
     popover.contentViewController = controller
     popover.contentSize = content.fittingSize

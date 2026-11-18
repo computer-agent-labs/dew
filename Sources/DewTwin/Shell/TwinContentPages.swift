@@ -136,9 +136,7 @@ final class TwinIncognitoNewPage: NSView {
     fill.wantsLayer = true
     if #available(macOS 26, *), LiquidGlass.isAvailable {
       let view = TwinGlassView()
-      #if DEW_MAX_GLASS
       view.overDesktop = true   // the page card's glass shows the desktop (IncognitoNewPageView)
-      #endif
       view.contentView = fill
       addSubview(view)
       glass = view

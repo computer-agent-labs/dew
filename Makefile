@@ -1,13 +1,16 @@
 .PHONY: all app deps bootstrap gen build run try lint test test-changed e2e perf clean twin twin-gen
 CONFIG ?= Debug
-# `GLASS=max`: the "max glass" twin (our own glass in place of Liquid Glass; MaxGlass.swift), built beside today's app
-# in build/DerivedData-maxglass. Same commit, same engine; scripts/dev-app.sh --max-glass opens it. It is the lab:
-# `DEW_MAX_GLASS` and `DEW_MAX_GLASS_LAB` (the switches, keys, toasts, strict and proof).
-# `GLASS=own`: the product build of our glass, `DEW_MAX_GLASS` alone (our glass, desktop picture, colour c3, fixed; no
-# lab), in build/DerivedData-ownglass; scripts/dev-app.sh --own-glass opens it.
+# Dew's glass is our own in every build (MaxGlass.swift): plain `make build` is the product.
+# `GLASS=lab` (its old name `GLASS=max` still works): the developer-only lab build, `DEW_MAX_GLASS_LAB` (the switches,
+# keys, toasts, strict, proof and an Apple's-glass arm for benchmarks; never a build people get), beside the product in
+# build/DerivedData-maxglass. Same commit, same engine; scripts/dev-app.sh --glass-lab opens it.
 GLASS ?=
-DERIVED := build/DerivedData$(if $(filter max,$(GLASS)),-maxglass)$(if $(filter own,$(GLASS)),-ownglass)
-GLASS_FLAGS := $(if $(filter max,$(GLASS)),DEW_GLASS_CONDITION='DEW_MAX_GLASS DEW_MAX_GLASS_LAB')$(if $(filter own,$(GLASS)),DEW_GLASS_CONDITION=DEW_MAX_GLASS)
+ifneq ($(filter-out lab max,$(GLASS)),)
+$(error GLASS=$(GLASS): only GLASS=lab (or its old name max) is left; plain `make build` is Dew's own glass)
+endif
+GLASS_LAB := $(filter lab max,$(GLASS))
+DERIVED := build/DerivedData$(if $(GLASS_LAB),-maxglass)
+GLASS_FLAGS := $(if $(GLASS_LAB),DEW_GLASS_CONDITION=DEW_MAX_GLASS_LAB)
 # Extra xcodebuild options for build and test, for example a cap on parallel compile jobs on a shared Mac:
 # `make build XCODEBUILD_FLAGS='-jobs 3'`. Empty by default.
 XCODEBUILD_FLAGS ?=
@@ -44,7 +47,7 @@ run: build
 
 # This checkout's own instance: its profile in /tmp, a mock backend, signed in to a demo account (scripts/dev-app.sh).
 try: build
-	scripts/dev-app.sh $(if $(filter Release,$(CONFIG)),--release) $(if $(filter max,$(GLASS)),--max-glass)$(if $(filter own,$(GLASS)),--own-glass)
+	scripts/dev-app.sh $(if $(filter Release,$(CONFIG)),--release) $(if $(GLASS_LAB),--glass-lab)
 
 # `make test` runs the unit test classes the change can break (scripts/unit-tests-for-change.py; README.md, "Unit tests
 # for a change"), and everything when unsure. The change is the base to the working tree, plus every file a commit since
@@ -102,10 +105,10 @@ perf:
 
 # The AppKit twin: the same app with no SwiftUI, from twin.yml, into its own DerivedData. Its app
 # is $(TWIN_APP). TWIN_BUNDLE_ID=com.dewbrowser.macos for a build the measuring rig compares with today's app.
-# `make twin GLASS=max`: the AppKit twin with our own glass in place of Liquid Glass, the lab (the same DEW_MAX_GLASS and
-# DEW_MAX_GLASS_LAB conditions and launch arms as today's max-glass build); `make twin GLASS=own`: the product build of
-# our glass (DEW_MAX_GLASS alone, as today's GLASS=own). Each into its own DerivedData.
-TWIN_DERIVED := build/TwinDerivedData$(if $(filter max,$(GLASS)),-maxglass)$(if $(filter own,$(GLASS)),-ownglass)
+# Its glass is our own in every build, as today's: plain `make twin` is the product. `make twin GLASS=lab`
+# (or its old name `GLASS=max`): the lab, DEW_MAX_GLASS_LAB (the same switches and Apple's-glass arm as today's lab),
+# into its own DerivedData.
+TWIN_DERIVED := build/TwinDerivedData$(if $(GLASS_LAB),-maxglass)
 TWIN_APP := $(TWIN_DERIVED)/Build/Products/$(CONFIG)/Dew.app
 
 # A build checks sources and the ledger; the merge guard (--merges) runs before each share or push of the twin branch,

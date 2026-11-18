@@ -530,7 +530,7 @@ final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
   private let hover = TwinStillLayer()
   private var hovering = false
   private var tracking: NSTrackingArea?
-  private var popover: NSPopover?
+  private var popover: DewPopover?
   /// The popover is open (the rows under it don't light up).
   var isPresented: Bool { popover != nil }
   /// The palette it's drawn in, read through `colorsObservation` while it's in a window (layout reads only this).
@@ -633,7 +633,7 @@ final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
     let controller = NSViewController()
     controller.view = list
     list.frame = CGRect(origin: .zero, size: list.fittingSize)
-    let popover = NSPopover()
+    let popover = DewPopover()
     popover.contentViewController = controller
     popover.contentSize = list.frame.size
     popover.behavior = .transient
@@ -837,7 +837,7 @@ final class TwinTweakRow: NSView, TwinListRow, TwinAccentedRow, NSPopoverDelegat
   private let toggleSwitch = NSSwitch()
   private var hovering = false
   private var tracking: NSTrackingArea?
-  private var popover: NSPopover?
+  private var popover: DewPopover?
   /// The accent, from its page (`TwinAccentedRow`: set before the row is first laid out, and again when it changes):
   /// layout reads this, not the palette; its switch takes it where it is.
   var accent: NSColor = .controlAccentColor {
@@ -1017,7 +1017,7 @@ final class TwinTweakRow: NSView, TwinListRow, TwinAccentedRow, NSPopoverDelegat
     let controller = NSViewController()
     controller.view = list
     list.frame = CGRect(origin: .zero, size: list.fittingSize)
-    let popover = NSPopover()
+    let popover = DewPopover()
     popover.contentViewController = controller
     popover.contentSize = list.frame.size
     popover.behavior = .transient

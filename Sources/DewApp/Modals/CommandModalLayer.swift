@@ -24,7 +24,9 @@ struct CommandModalLayer: View {
     let modals = system.env.modals
     let shows = modals.modal != nil && Self.showsContent(modals, miniWindowTabID: miniWindowTabID)
     ZStack(alignment: .top) {
-      ModalBackdropLayer(shown: shows, blur: system.env.settings.settings.allowBlurBehindModals && modals.blurBackground) {
+      ModalBackdropLayer(shown: shows, presentation: shows ? modals.modalID : nil,
+                         blur: system.env.settings.settings.allowBlurBehindModals && modals.blurBackground,
+                         registerWith: miniWindowTabID == nil ? system : nil) {
         modals.clickOut(keyboardShortcut: false)
       }
       if miniWindowTabID == nil, system.env.recentPages.isVisible {
@@ -188,7 +190,6 @@ final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   /// Where a scroll's first event went, and when and where its last one came (weak: the view may go with its modal).
   private var scroll = ScrollHitMemory()
 
-  #if DEW_MAX_GLASS
   /// The max glass twin: in a window lying opaque over its desktop picture, the bar's host reports itself opaque, so a
   /// close's redraw stops at it instead of reaching the window frame; `nomodalopaque` turns it off,
   /// the `modalopaque` measuring switch on everywhere. Asked of this host's own window (`liesOpaque`), never of another
@@ -198,7 +199,6 @@ final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
       || (MaxGlassWallpaperView.liesOpaque(window) && !MaxGlass.tests.contains("nomodalopaque"))
       || super.isOpaque
   }
-  #endif
 
   /// Layout passes of the modal layer's host and their main-thread time (perf harness, E2E counters).
   static var layouts = 0
@@ -247,7 +247,12 @@ struct ScrollHitMemory {
 /// showing (its peek state starts over, as when the transition inserted it).
 struct ModalBackdropLayer: NSViewRepresentable {
   let shown: Bool
+  /// The modal it's behind (`ModalCenter.modalID`), while shown.
+  var presentation: UUID? = nil
   var blur: Bool
+  /// The command system the backdrop signs in with while it shows (`CommandSystem.modalBackdrop`): each window has its
+  /// own layer, and the one showing a modal is the one the Workspaces sheet's close takes down at once.
+  var registerWith: CommandSystem? = nil
   let tap: () -> Void
   @Environment(Palette.self) private var palette: Palette?
   @Environment(\.colorScheme) private var colorScheme
@@ -260,8 +265,9 @@ struct ModalBackdropLayer: NSViewRepresentable {
   }
 
   func updateNSView(_ view: ModalBackdropNSView, context: Context) {
+    if shown { registerWith?.modalBackdrop = view }
     let (blur, tap, palette, colorScheme, policy) = (blur, tap, palette, colorScheme, animationPolicy)
-    view.update(shown: shown) { showing in
+    view.update(shown: shown, presentation: presentation) { showing in
       AnyView(ModalBackdrop(blur: blur, tap: tap)
         .id(showing)
         .environment(palette)
@@ -302,7 +308,14 @@ final class ModalBackdropNSView: NSView {
   /// The backdrop's opacity on screen now (the render server's, mid-fade), for E2E.
   var e2eHostOpacity: Float? { host.isHidden ? 0 : host.layer.map { $0.presentation()?.opacity ?? $0.opacity } }
 
-  func update(shown: Bool, content: (Int) -> AnyView) {
+  func update(shown: Bool, presentation: UUID?, content: (Int) -> AnyView) {
+    // Gone ahead of its modal's clearing (`hideNow`): an update before the clear still says shown for that modal, and
+    // must not bring it back. Any other update ends the hold: the clear's, or a modal presented since.
+    if let faded = fadedPresentation {
+      if shown && presentation == faded { return }
+      fadedPresentation = nil
+    }
+    if shown { self.presentation = presentation }
     if shown, !self.shown { showing += 1 }
     host.rootView = content(showing)
     guard shown != self.shown else { return }
@@ -319,6 +332,23 @@ final class ModalBackdropNSView: NSView {
         host.isHidden = true
       }
     }
+  }
+
+  /// The modal it's behind, and the one it went early for, until an update for another (or none).
+  private var presentation: UUID?
+  private var fadedPresentation: UUID?
+
+  /// Gone now, with no fade, ahead of the update that clears the modal (`CommandSystem.hideModalLayerUntilCommitted`):
+  /// the layer it's in is hidden with the Workspaces sheet, and a fade out still running when the layer showed again a
+  /// frame or so later brought the dim back for a moment (the close's flicker, 2026-11-17).
+  func hideNow() {
+    guard shown else { return }
+    fadedPresentation = presentation
+    shown = false
+    fade += 1
+    host.layer?.removeAllAnimations()
+    host.alphaValue = 0
+    host.isHidden = true
   }
 }
 

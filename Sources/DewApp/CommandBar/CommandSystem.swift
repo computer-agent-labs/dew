@@ -30,6 +30,8 @@ final class CommandSystem {
   }
   /// `CommandModalLayerHost`'s hosting view (`DEW_COMMAND_LAYER_IN_ROOT=1`).
   weak var modalHostingViewInRoot: NSView?
+  /// The modal backdrop showing now (`ModalBackdropLayer`), which goes at once with the Workspaces sheet as it closes.
+  weak var modalBackdrop: ModalBackdropNSView?
 
   /// - Parameters:
   ///   - userDataDirectory: settings persist to `<dir>/commands.json` (isolated per `--user-data-dir`).
@@ -87,18 +89,20 @@ final class CommandSystem {
   }
 
   /// The Workspaces sheet leaves the screen in the frame of the key or click that closes it: the modal layer's view is
-  /// hidden and that sent to the screen at once, before SwiftUI takes the sheet's views down (on a big profile that took
+  /// hidden and that sent to the screen at once, before the sheet's views are taken down (on a big profile that took
   /// about 100 ms, during which the sheet stayed on screen). The empty layer shows again once the frame without the
-  /// sheet is committed (`modalLayerShowsAfterCommit`, from the sheet's `onDisappear`), or with the next modal
-  ///. It runs before the modal is cleared (`modalCenterWillChange`): the commit runs AppKit's
-  /// layout, and after the clear that layout took the sheet down inside it, so the hide waited for it (~80 ms, wso-speed
-  /// profile).
+  /// sheet is committed (`modalLayerShowsAfterCommit`, as the sheet goes), or with the next modal. The backdrop goes
+  /// at once with it: still fading out when the layer shows again, it would bring the dim back for a moment, a flicker
+  /// on close. It runs before the modal is cleared
+  /// (`modalCenterWillChange`): the commit runs AppKit's layout, and after the clear that layout took the sheet down
+  /// inside it, so the hide waited for it (~80 ms, wso-speed profile).
   private func hideModalLayerUntilCommitted() {
     guard let view = modalHostingView else { return }
     hiddenModalLayer = view
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     view.alphaValue = 0
+    modalBackdrop?.hideNow()
     CATransaction.commit()
     CATransaction.flush()
   }
