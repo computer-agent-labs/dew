@@ -129,7 +129,8 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   public var focus: CGRect?
 
   /// Pick your apps' `focus`: the sidebar's top, the applets across most of it, with the stoplights over them and the
-  /// workspace's title and first pages under them; the window's proportions, so it fills the frame.
+  /// workspace's title and first pages under them, the page's left edge beside them; the window's proportions, so it fills
+  /// the frame.
   public static let appletsFocus = CGRect(x: 0, y: 0, width: 372, height: 372 * windowSize.height / windowSize.width)
 
   public init(applets: [Icon?], workspaces: [String], title: String, titleIcon: String?, items: [Item], page: Page) {
