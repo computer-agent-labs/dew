@@ -24,16 +24,23 @@ struct AdvancedPreferencesView: View {
           .uiAnchor("settings.unload-unused-pages")
         SettingsToggle("Fade icons of unloaded pages", subtitle: "So you can see which pages are loaded.", isOn: pref(.onlyColorLoadedTabIcons))
           .uiAnchor("settings.fade-unloaded-icons")
-        SettingsToggle("High refresh rate (120 FPS)", subtitle: "On ProMotion displays. Takes effect after a restart.",
-                       isOn: Binding(get: { _ = revision; return !ctx.boolPreference(.prefer60FPS) }, set: { value in
-                         ctx.setBoolPreference(.prefer60FPS, !value)
+        // Off, Always or When plugged in (`HighRefreshRate`). It switches at once on an engine with Chromium patch 0027;
+        // otherwise it asks for a restart, as the switch did.
+        SettingsPicker("High refresh rate (120 FPS)", subtitle: "On ProMotion displays. When plugged in uses 60 FPS on battery.",
+                       id: "High refresh rate (120 FPS)",
+                       selection: Binding(get: { _ = revision; return ctx.highRefreshRate }, set: { mode in
+                         guard mode != ctx.highRefreshRate else { return }
+                         let live = ctx.setHighRefreshRate(mode)
                          revision += 1
-                         if let sheets {
-                           sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
-                         } else {
-                           env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
+                         if !live {
+                           if let sheets {
+                             sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
+                           } else {
+                             env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
+                           }
                          }
-                       }))
+                       }),
+                       choices: HighRefreshRate.allCases.map { DewChoice($0.title, $0) })
           .uiAnchor("settings.high-refresh-rate")
         SettingsToggle("Hardware video on YouTube",
                        subtitle: YouTubeVideoCodec.hardwareDecodesAV1 ? "This Mac already plays YouTube's AV1 in hardware."

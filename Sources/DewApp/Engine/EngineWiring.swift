@@ -8,7 +8,7 @@ enum EngineWiring {
   /// Launch flags consumed by the engine harness / self-tests; never forwarded to Chromium.
   static let harnessOnlySwitches: Set<String> = ["e2e-background", "e2e-space", "engine-selftest", "fixtures-dir", "engine-perf", "harness-url", "no-sandbox-helpers", "real-media",
                                                   "engine-quit-test", "engine-webstore-test", "system-notifications",
-                                                  NewerEngineGuard.forceSwitch]
+                                                  PowerSourceOverride.launchSwitch, NewerEngineGuard.forceSwitch]
 
   private static var liveEngine: (any BrowserEngine)?
   /// Pages' tools for agents (WebMCP) were turned on at this launch (`dew tools`).
@@ -64,7 +64,13 @@ enum EngineWiring {
     let defaults = AccountDataWiring.settings(options)
     // Dev instances and test runs take `dew` commands unless turned off (as `AppDelegate.openAccountData` registers later).
     if options.isDevOrTestLaunch { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
-    var features = EnginePreferences.launchFeatures(Preferences(defaults: defaults))
+    let preferences = Preferences(defaults: defaults)
+    // "High refresh rate": "When plugged in" goes by the power source of now (`--power-source` stands in for it in
+    // measurements), then switches live on an engine with patch 0027 (`HighRefreshRateWatch`).
+    let forcedOnBattery = PowerSourceOverride.onBattery(switchValue: options.passthroughSwitches[PowerSourceOverride.launchSwitch].flatMap { $0 },
+                                                        environment: ProcessInfo.processInfo.environment)
+    let refreshRate = HighRefreshRateWatch.start(mode: preferences.highRefreshRate, forcedOnBattery: forcedOnBattery)
+    var features = EnginePreferences.launchFeatures(preferences, onBattery: refreshRate.onBattery)
     // E2E runs and the harness turn the command line on after launch: they get pages' tools from the start.
     if options.e2eSuite != nil || options.engineHarness, !features.contains(EnginePreferences.webMCPFeature) {
       features.append(EnginePreferences.webMCPFeature)
@@ -74,7 +80,7 @@ enum EngineWiring {
       let passed = switches["enable-features"].flatMap { $0 }.map { [$0] } ?? []
       switches["enable-features"] = .some((passed + features).joined(separator: ","))
     }
-    let engineOptions = EngineOptions(
+    var engineOptions = EngineOptions(
       userDataDirectory: engineRoot(options),
       accountProfile: accountProfile(options),
       useMockKeychain: options.useMockKeychain,
@@ -83,6 +89,8 @@ enum EngineWiring {
       unpackedExtensions: options.unpackedExtensions,
       extraSwitches: switches,
       sandboxed: passthrough["no-sandbox-helpers"] == nil)
+    engineOptions.liveMainFrameRate = true
+    engineOptions.mainFrameFullRate = refreshRate.pagesAtFullRate
     // Chromium never brings Dew forward on its own: Dew's rules decide.
     DewEngineBootstrap.setAppActivationPolicy(mayActivate: { !AppActivation.suppressed },
                                               activate: { AppActivation.activate(ignoringOtherApps: true) })
@@ -93,6 +101,7 @@ enum EngineWiring {
     NewerEngineGuard.markBeforeStart(options)
     if let engine = DewEngineBootstrap.start(options: engineOptions, afterFrameworkLoad: afterFrameworkLoad) {
       LaunchMarks.mark("engine.bootstrapped")
+      refreshRate.watchPowerSource()
       // Safety net: Chromium must be shut down (CefShutdown) before the process exits, whoever owns quit. The app
       // delegate normally awaits `engine.shutdown()` (terminateLater); this synchronous pass is then a no-op.
       liveEngine = engine

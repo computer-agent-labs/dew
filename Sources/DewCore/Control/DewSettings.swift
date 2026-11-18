@@ -160,7 +160,7 @@ public enum DewSettings {
     // Advanced
     .bool("unload-unused-pages", section: "Advanced", title: "Unload unused pages", .enableAutomaticPageSuspension),
     .bool("fade-unloaded-icons", section: "Advanced", title: "Fade icons of unloaded pages", .onlyColorLoadedTabIcons),
-    .bool("high-refresh-rate", section: "Advanced", title: "High refresh rate (120 FPS; after a restart)", .prefer60FPS, inverted: true),
+    .bool("high-refresh-rate", section: "Advanced", title: "High refresh rate always (off: 60 FPS; Settings › Advanced also has When plugged in)", .prefer60FPS, inverted: true),
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
     .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row and the Locked section)", .classicSidebar),
     .bool("command-line", section: "AI", title: "Allow agents", .allowCommandLineControl),

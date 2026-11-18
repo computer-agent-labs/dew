@@ -37,6 +37,15 @@ public final class PreviewCommandContext: CommandContext {
     themePickerRequests += 1
   }
   public var notificationSetting: WebNotificationSetting = .all
+  public var highRefreshRate: HighRefreshRate = .pluggedIn
+  /// What `setHighRefreshRate` answers (tests: an engine without patch 0027 answers false).
+  public var highRefreshRateIsLive = true
+  @discardableResult
+  public func setHighRefreshRate(_ mode: HighRefreshRate) -> Bool {
+    highRefreshRate = mode
+    record("setHighRefreshRate(\(mode.rawValue))")
+    return highRefreshRateIsLive
+  }
   public var downloadsFolder: URL? = URL(fileURLWithPath: "/Users/preview/Downloads", isDirectory: true)
   public var defaultBrowserStatus: DefaultBrowserStatus = .dew
   public var preferredLanguage = "English (US)"
