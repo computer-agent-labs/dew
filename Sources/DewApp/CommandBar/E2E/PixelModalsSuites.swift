@@ -5,7 +5,7 @@ import DewCore
 /// ⌘, opening, Shelves and the other command modals and sheets, each state captured light and dark, so today's app and
 /// the AppKit twin (which runs this same suite) can be diffed exactly, capture by capture.
 ///
-/// Run by name only (`pixel-modals`, or one test: `pixel-modals/modals: bar*`). Every state is reached the same way in
+/// Run by name only (`pixel-modals`, or one test: `pixel-modals/modals-bar`). Every state is reached the same way in
 /// both apps: `CommandEnvironment.run` / `env.modals.present`, the bar's own model, `LazySearchRow.forceHover`, and
 /// in-window key events for ⇧ held. The modals open over a fixed empty workspace ("Pixel"), so no web content and no
 /// fixture address (the fixture server's port changes per run) shows behind them; a second workspace ("Pixel Two") holds
@@ -18,23 +18,23 @@ final class PixelModalsSuites: E2ESuiteProvider {
       s.summary = "Pixel sweep, modals: the command bar, Lazy Search, ⌘K, ⌘Y, ⌘, opening, Shelves and the command modals, light and dark."
       let ui: Set<E2ERequirement> = [.shellDriver, .commandDriver, .captures]
 
-      s.test("modals: bar", timeout: 900, requires: ui) { ctx in
+      s.test("modals-bar", timeout: 900, requires: ui) { ctx in
         let p = try await PixelModals(ctx)
         try await p.eachLook { try await p.bar() }
       }
-      s.test("modals: lazy search", timeout: 900, requires: ui) { ctx in
+      s.test("modals-lazysearch", timeout: 900, requires: ui) { ctx in
         let p = try await PixelModals(ctx)
         try await p.eachLook { try await p.lazySearch() }
       }
-      s.test("modals: command line history settings shelves", timeout: 900, requires: ui) { ctx in
+      s.test("modals-cmdk-history-settings-shelves", timeout: 900, requires: ui) { ctx in
         let p = try await PixelModals(ctx)
         try await p.eachLook { try await p.commandLineHistorySettingsShelves() }
       }
-      s.test("modals: dialogs", timeout: 900, requires: ui) { ctx in
+      s.test("modals-dialogs", timeout: 900, requires: ui) { ctx in
         let p = try await PixelModals(ctx)
         try await p.eachLook { try await p.dialogs() }
       }
-      s.test("modals: sheets", timeout: 900, requires: ui) { ctx in
+      s.test("modals-sheets", timeout: 900, requires: ui) { ctx in
         let p = try await PixelModals(ctx)
         try await p.eachLook { try await p.sheets() }
       }
