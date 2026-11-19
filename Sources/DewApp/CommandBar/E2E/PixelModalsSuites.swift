@@ -164,6 +164,23 @@ final class PixelModals {
     if ctx.capture(window, name) != nil { manifest.append((E2EContext.slug(name) + ".png", name)) }
     ctx.log("shot \(name): modal \(E2EDrivers.commands?.e2ePresentedModalID ?? "none")")
     logField(name)
+    logNamedLayers(name)
+  }
+
+  /// Layers an app names `pixel.*` (the twin's list highlight), as they are at the capture: where, shown, how opaque, on
+  /// what. Today's app names none.
+  private func logNamedLayers(_ name: String) {
+    guard let root = window.contentView?.superview?.layer else { return }
+    func walk(_ layer: CALayer) {
+      if let n = layer.name, n.hasPrefix("pixel.") {
+        let r = layer.convert(layer.bounds, to: root)
+        ctx.log("layer \(n) at \(name): frame \(r) hidden \(layer.isHidden) opacity \(layer.opacity) z \(layer.zPosition) "
+                + "sublayers \(layer.sublayers?.count ?? 0) super \(layer.superlayer.map { String(describing: type(of: $0)) } ?? "-") "
+                + "super hidden \(layer.superlayer?.isHidden ?? false) super opacity \(layer.superlayer?.opacity ?? -1)")
+      }
+      layer.sublayers?.forEach(walk)
+    }
+    walk(root)
   }
 
   /// The focused field's place, as each app lays it out (window points, top-left origin), next to its capture: a text

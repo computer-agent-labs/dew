@@ -228,6 +228,7 @@ final class TwinModalSearchList: NSView {
     scroll.documentView = list
     addSubview(scroll)
     glass.contentView.wantsLayer = true
+    highlightSurface.name = "pixel.list.highlight"
     glass.contentView.layer?.addSublayer(highlightSurface)
     scroll.contentView.postsBoundsChangedNotifications = true
     NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
