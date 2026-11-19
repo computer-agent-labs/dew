@@ -144,6 +144,7 @@ final class PixelModals {
     await ctx.sleep(0.05)
     let name = "pixel/modals/\(surface)/\(state)/\(look)"
     if ctx.capture(window, name) != nil { manifest.append((E2EContext.slug(name) + ".png", name)) }
+    ctx.log("shot \(name): modal \(E2EDrivers.commands?.e2ePresentedModalID ?? "none")")
     logField(name)
   }
 
