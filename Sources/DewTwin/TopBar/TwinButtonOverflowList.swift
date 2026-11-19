@@ -70,6 +70,19 @@ final class TwinButtonListRow: NSView {
   /// The whole row is the button: a click on its name is the row's (a label would take it and track it itself).
   override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
 
+  // A SwiftUI button: with Full Keyboard Access a row that runs something takes the keyboard (the "…" list's first one
+  // has it as the list opens) and wears AppKit's focus ring round its 6 pt corners; Space presses it.
+  override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled && hovers && !disabled && action != nil }
+  override var canBecomeKeyView: Bool { acceptsFirstResponder }
+  override var focusRingMaskBounds: NSRect { bounds }
+  override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill() }
+  override func keyDown(with event: NSEvent) {
+    guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " " else {
+      return super.keyDown(with: event)
+    }
+    if !disabled { action?() }
+  }
+
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     iconDrawnFor = nil
@@ -129,6 +142,7 @@ final class TwinButtonListRow: NSView {
     }
     let size = label.intrinsicContentSize
     label.frame = CGRect(x: x, y: (h - size.height) / 2, width: max(0, min(size.width, end - x)), height: size.height)
+    if window?.firstResponder === self { noteFocusRingMaskChanged() }
   }
 
   /// The keys in `palette()`'s colours, followed as they change (the port rule: a stored copy, never the palette in layout).
@@ -240,8 +254,8 @@ final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
     popover.contentSize = frame.size
     popover.show(relativeTo: anchor.bounds, of: anchor, side: .bottom)
     // The list's window takes the keyboard as it opens; with Full Keyboard Access its first button has it, ringed, as
-    // today's SwiftUI list's first − (while customizing) has.
-    if let first = rows.lazy.compactMap({ ($0 as? EditableRow)?.keyView }).first, first.acceptsFirstResponder {
+    // today's SwiftUI list's has: the first row, or while customizing the first row's −.
+    if let first = rows.lazy.map({ ($0 as? EditableRow)?.keyView ?? $0 }).first(where: \.acceptsFirstResponder) {
       window?.makeFirstResponder(first)
     }
     return popover
