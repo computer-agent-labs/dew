@@ -1459,9 +1459,10 @@ extension UISuites {
       items = listed(result)
       ctx.expectEqual(result.status, 0, "dew ui click on a row's … lists it: \(result.stderr)")
       ctx.expect(items.contains { $0["title"] as? String == "Close Folder" }, "its items", "\(items.compactMap { $0["title"] })")
-      // Listing asked SwiftUI to fill the menu as its click would: it mustn't think the menu is open, which keeps the …
-      // up after the pointer leaves.
-      await E2EInput.hover(to: NSPoint(x: w.frame.width - 40, y: w.frame.height / 2), in: w)
+      // Listing fills the menu as its click would: the row mustn't take the menu as open, which keeps the … up after
+      // the pointer leaves. Another point than where it rested at `dew ui click`: with Dew in the background the
+      // command's pointer is the hover's until the person's pointer moves over Dew's window (`AgentPointerState`).
+      await E2EInput.hover(to: NSPoint(x: w.frame.width - 60, y: w.frame.height / 2), in: w)
       try await ctx.waitUntil("the … goes with the pointer after listing", timeout: 3) {
         E2EViewFrames.frame("folderRow.options.\(folder.id.uuidString)", in: w) == nil
       }
