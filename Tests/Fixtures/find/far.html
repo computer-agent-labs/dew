@@ -1,0 +1,23 @@
+<!doctype html>
+<html data-fixture="find.far">
+<head>
+<meta charset="utf-8">
+<title>Find far apart</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>.gap { height: 1600px; }</style>
+</head>
+<body>
+<h1>Matches a screen or more apart</h1>
+<!-- "beacon" ×3, each well out of view of the others: where the page has scrolled says which match is active. -->
+<div class="gap"></div>
+<p id="m1">The first beacon.</p>
+<div class="gap"></div>
+<p id="m2">The second beacon.</p>
+<div class="gap"></div>
+<p id="m3">The third beacon.</p>
+<div class="gap"></div>
+<script>F.ready();</script>
+</body>
+</html>

@@ -1433,9 +1433,9 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   BOOL _fillScheduled;
   BOOL _geometrySyncScheduled;
   NSMutableArray* _fillObservers;
-  int _findCount, _findOrdinal;
-  BOOL _findIsNext, _findForward, _findFinalDelivered;
-  NSString* _findText;
+  /// The find session's text and case (`find:`), until `stopFinding`.
+  NSString* _findSession;
+  BOOL _findSessionMatchCase;
   BOOL _closeRequestedByApp;
   BOOL _pendingClose;
   BOOL _pendingCloseForce;
@@ -3578,55 +3578,31 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [self.delegate browser:self findResultCount:0 activeOrdinal:0 final:YES];
     return;
   }
-  _findFinalDelivered = NO;
-  _findIsNext = findNext && [text isEqualToString:_findText ?: @""] && _findOrdinal > 0;
-  _findForward = forward;
-  if (!_findIsNext) {
-    _findCount = 0;
-    _findOrdinal = 0;
+  // CEF's `findNext` is Chrome's `find_match` (`FindTabHelper::StartFinding`), not "step": false only highlights the
+  // matches and activates none, so the page had no current match, its first ordinal was 0, and the first step's request
+  // went to whatever frame the page had focused (Chrome's first search moves that focus to the active match's frame).
+  // Chrome's find bar always passes true: a text other than the session's starts a new session on its first match, the
+  // session's text steps. A new search (`findNext` false) for the session's own text is not a step: it changes
+  // nothing, as before, when Chromium didn't answer it (the bar's search as it opens can come twice).
+  if (!findNext && _findSession && [text isEqualToString:_findSession] && matchCase == _findSessionMatchCase) {
+    return;
   }
-  _findText = [text copy];
-  _cefBrowser->GetHost()->Find(ToStd(text), forward, matchCase, findNext);
+  _findSession = [text copy];
+  _findSessionMatchCase = matchCase;
+  _cefBrowser->GetHost()->Find(ToStd(text), forward, matchCase, true);
 }
 
 - (void)stopFindingClearSelection:(BOOL)clearSelection {
-  _findText = nil;
-  _findOrdinal = 0;
-  _findCount = 0;
+  _findSession = nil;
   if (_cefBrowser) {
     _cefBrowser->GetHost()->StopFinding(clearSelection);
   }
 }
 
-// CEF 154 (Chrome style) reports each find request's active match ordinal one request late (measured: first find
-// 0/0, then "next" reports 1, "next" 2, "previous" 1). The final result therefore carries an ordinal derived from
-// Chrome's own semantics: a new search activates the first match, next/previous step (wrapping) from the active one.
+// The engine's own count and active match ordinal (Chrome's find bar shows the same). Before the session's first
+// final result the ordinal can be 0 (no match active yet); the find bar shows that as the first.
 - (void)onFindResult:(int)count ordinal:(int)ordinal final:(BOOL)isFinal {
-  if (count >= 0) {
-    _findCount = count;
-  }
-  if (!isFinal) {
-    [self.delegate browser:self findResultCount:_findCount activeOrdinal:(_findCount > 0 ? MAX(_findOrdinal, 1) : 0) final:NO];
-    return;
-  }
-  int ord = 0;
-  if (_findCount > 0) {
-    if (_findIsNext && _findOrdinal > 0) {
-      ord = _findOrdinal + (_findForward ? 1 : -1);
-      if (ord > _findCount) {
-        ord = 1;
-      } else if (ord < 1) {
-        ord = _findCount;
-      }
-    } else {
-      ord = 1;
-    }
-  }
-  if (!_findFinalDelivered) {
-    _findFinalDelivered = YES;
-    _findOrdinal = ord;
-  }
-  [self.delegate browser:self findResultCount:_findCount activeOrdinal:_findOrdinal final:YES];
+  [self.delegate browser:self findResultCount:MAX(count, 0) activeOrdinal:MAX(ordinal, 0) final:isFinal];
 }
 
 - (void)setZoomLevel:(double)level {

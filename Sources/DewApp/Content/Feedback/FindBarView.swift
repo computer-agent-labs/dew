@@ -43,6 +43,10 @@ struct FindBarView: View {
     Binding(
       get: { find.findQuery },
       set: { newValue in
+        // Return ends the field's editing, which sets its text again: the same text is a step (`onSubmit`), not a new
+        // search. Taken for one, it held Return's step back as a search from the top, which the engine left unanswered:
+        // Return did nothing.
+        guard newValue != find.findQuery else { return }
         find.findQuery = newValue
         scheduleFind()
       })
@@ -97,6 +101,7 @@ struct FindBarView: View {
             .disabled(!canStep)
             .dewToolTip("Next match")
             .accessibilityIdentifier("findBar.next")
+            .e2eFrame("findBar.next.\(tab?.id.uuidString ?? "peek")")
           }
           .frame(height: 30)
         }
