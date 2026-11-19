@@ -750,6 +750,13 @@ public final class BrowserActions {
     recentlyClosed.removeAll { ids.contains($0.id) }
   }
 
+  /// Clear history: the pages closed lately leave Lazy Search's Recent Pages and its search, as browsers' closed-tabs
+  /// lists go with their history. Their closes' Undo stays: ⌘Z and Reopen closed page (⇧⌘T) still
+  /// bring them back (each Undo keeps its page).
+  public func historyCleared() {
+    recentlyClosed = []
+  }
+
   /// A private workspace closed: its closed pages leave Recent Pages with it (nothing of it is kept).
   private func forgetClosedPages(of workspace: Workspace) {
     guard workspace.isPrivate else { return }

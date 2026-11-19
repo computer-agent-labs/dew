@@ -806,6 +806,8 @@ extension AppState: CommandContext {
   }
 
   func clearHistory() {
+    // The pages closed lately go from Recent Pages with it (their Undo stays).
+    actions.historyCleared()
     Task { @MainActor in
       try? await history.clear()
       liveSync?.historyCleared(since: nil)

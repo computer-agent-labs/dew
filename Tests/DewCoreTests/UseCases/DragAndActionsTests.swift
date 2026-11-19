@@ -540,6 +540,21 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(ws.primaryTab === a)
   }
 
+  /// Clear history: the closed pages leave Recent Pages (their titles and addresses were still listed and searchable),
+  /// and their closes' Undo still brings them back.
+  func testClearingHistoryForgetsTheClosedPagesButNotTheirUndo() {
+    let a = tab("a"), b = tab("b")
+    actions.goToTab(a)
+    actions.removeTab(b)
+    XCTAssertTrue(actions.recentlyClosed.contains { $0 === b })
+    actions.historyCleared()
+    XCTAssertTrue(actions.recentlyClosed.isEmpty, "no longer listed or searchable")
+    XCTAssertFalse(actions.restoreClosedPage(b.id), "nor picked from Recent Pages")
+    effects.performUndo()
+    XCTAssertFalse(b.liveState.pendingDeletion, "⌘Z / ⇧⌘T still bring it back")
+    XCTAssertTrue(b.workspace === ws)
+  }
+
   /// A closed page picked from Recent Pages comes back where it was (here: the Side pane of a workspace the window has
   /// left) and is shown, whatever was done since; its Undo step then has nothing left to do.
   func testRestoringAClosedPagePutsItBackWhereItWasAndShowsIt() {
