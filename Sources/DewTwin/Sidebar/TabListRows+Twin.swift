@@ -221,7 +221,10 @@ final class HostingCellView: NSTableCellView, TwinPixelSnapped {
       let p = convert(NSPoint(x: 0, y: isFlipped ? bounds.minY : bounds.maxY), to: table)
       let top = table.isFlipped ? p.y : table.bounds.height - p.y
       let shift = TwinPixel.round(top, scale: window.backingScaleFactor) - top
-      let snap = abs(shift) > 0.001 ? shift : 0
+      // Not while a page is dragged: today's rows making room for it keep their unrounded places (snapped,
+      // every row of a drag sat a pixel below today's; measured, not explained).
+      let dragging = (NSApp.delegate as? AppDelegate)?.appState?.sidebar.tabDrag != nil
+      let snap = abs(shift) > 0.001 && !dragging ? shift : 0
       // Its shapes take the snap back (`TwinPixel.cellSnap`): laid out again when it changes.
       if snap != pixelSnap { pixelSnap = snap; content.needsLayout = true }
       frame.origin.y += isFlipped ? pixelSnap : -pixelSnap
