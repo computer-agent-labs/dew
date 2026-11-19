@@ -221,9 +221,13 @@ enum PixelExtra {
         await g.move(to: NSPoint(x: tile.midX + 30, y: tile.midY - 4), duration: 0.2)
         await g.hover(1.0)
         px.save("tile-drag", "placeholder", name)
-        for (i, panel) in NSApp.windows.filter({ $0 !== px.w && $0.isVisible && $0.frame.intersects(px.w.frame) }).enumerated() {
-          ctx.capture(panel, "pixel/extra/tile-drag/placeholder/\(name)-panel\(i)")
-        }
+        // The drag's preview (a small panel of ours over the window; the window list's order changed between the
+        // apps, so it's picked by size, not by place in the list).
+        let others = NSApp.windows.filter { $0 !== px.w && $0.isVisible && $0.frame.intersects(px.w.frame) }
+        for panel in others { ctx.log("over the window: \(type(of: panel)) \(panel.frame)") }
+        if let preview = others.filter({ $0.frame.width <= 300 && $0.frame.height <= 300 }).min(by: { $0.frame.width < $1.frame.width }) {
+          ctx.capture(preview, "pixel/extra/tile-drag/preview/\(name)")
+        } else { ctx.log("no drag preview panel") }
         await g.move(to: NSPoint(x: tile.midX, y: tile.midY), duration: 0.2)
         await g.hover(0.3)
         await g.release()
