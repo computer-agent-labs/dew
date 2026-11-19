@@ -256,18 +256,22 @@ enum PixelExtra {
         try await p.bar.type("reading")
         await p.shot("results", "folder")
         p.env.modals.dismiss()
-        await ctx.sleep(0.6)
-        // ⌥⌘N's bar (applets are offered only there), the window key again first (its field never took the keys
-        // right after ⌘T's closed).
-        try? await ctx.env.ensureForeground(p.window)
-        p.env.modals.present(.lazySearch(LazySearchRequest(opensInMiniWindow: true)))
-        try await ctx.waitUntil("⌥⌘N's bar open", timeout: 3) { p.bar.model != nil }
         await ctx.sleep(0.4)
-        if p.window.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) != true {
-          ctx.log("⌥⌘N's field not focused: first responder \(p.window.firstResponder.map { String(describing: type(of: $0)) } ?? "none"), "
-                  + "key window \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none")")
+      }
+      // ⌥⌘N's bar (applets are offered only there), in a pass of its own: right after ⌘T's bar closed, its field never
+      // took the keys (the window itself stayed first responder).
+      try await p.eachLook {
+        p.env.modals.present(.lazySearch(LazySearchRequest(opensInMiniWindow: true)))
+        try await ctx.waitUntil("⌥⌘N's bar open", timeout: 3) { p.bar.model?.opensInMiniWindow == true }
+        await ctx.sleep(0.6)
+        if p.window.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true {
+          try await p.bar.type("pixel cal")
+        } else if let model = p.bar.model {
+          ctx.log("⌥⌘N's field not focused (first responder \(p.window.firstResponder.map { String(describing: type(of: $0)) } ?? "none")): "
+                  + "the query set on its model")
+          model.searchText = "pixel cal"
+          await ctx.sleep(0.6)
         }
-        try await p.bar.type("pixel cal")
         await p.shot("results", "applet")
         p.env.modals.dismiss()
         await ctx.sleep(0.4)
