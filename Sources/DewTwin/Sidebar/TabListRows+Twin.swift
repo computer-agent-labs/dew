@@ -215,7 +215,9 @@ final class HostingCellView: NSTableCellView, TwinPixelSnapped {
     if let window, let height = window.contentView?.bounds.height {
       let top = height - convert(NSPoint(x: 0, y: isFlipped ? bounds.minY : bounds.maxY), to: nil).y
       let shift = TwinPixel.round(top, scale: window.backingScaleFactor) - top
-      pixelSnap = abs(shift) > 0.001 ? shift : 0
+      let snap = abs(shift) > 0.001 ? shift : 0
+      // Its shapes take the snap back (`TwinPixel.cellSnap`): laid out again when it changes.
+      if snap != pixelSnap { pixelSnap = snap; content.needsLayout = true }
       frame.origin.y += isFlipped ? pixelSnap : -pixelSnap
     }
     if content.frame != frame { content.frame = frame }
