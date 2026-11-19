@@ -151,9 +151,9 @@ final class TwinExtensionIcon: NSView {
       let k = min(size / max(s.width, 1), size / max(s.height, 1))
       let fit = CGSize(width: s.width * k, height: s.height * k)
       let pixels = CGSize(width: (fit.width * scale).rounded(), height: (fit.height * scale).rounded())
-      if amount > 0, let image = greyed(picture, pixels: pixels, amount: amount) {
-        // Drawn at its pixels first (`.interpolation(.high)`), then greyed: greying the image at its own size left the
-        // layer to shrink it, softer than today's.
+      // Drawn at its pixels (`.interpolation(.high)`), then greyed when it needs the person's OK: left to the layer to
+      // shrink (trilinear), the icon came out softer than today's, its ring blurred.
+      if let image = greyed(picture, pixels: pixels, amount: amount) {
         icon.contents = image
       } else {
         icon.contents = picture.layerContents(forContentsScale: scale)
@@ -161,13 +161,14 @@ final class TwinExtensionIcon: NSView {
       icon.contentsScale = scale
       icon.contentsGravity = .resizeAspect
       icon.minificationFilter = .trilinear
-      icon.frame = CGRect(x: box.midX - fit.width / 2, y: box.midY - fit.height / 2, width: fit.width, height: fit.height)
+      // Centred on whole pixels, as SwiftUI places it: it sat a pixel low, half a pixel blurred.
+      icon.frame = TwinPixel.centred(fit, on: CGPoint(x: box.midX, y: box.midY), scale: scale)
     } else if let glyph = TwinSymbols.image("puzzlepiece.extension.fill", pointSize: size * (showsApproval ? 0.85 : 1), weight: .semibold,
                                             color: fallbackColor ?? .labelColor, appearance: appearance, scale: scale) {
       icon.contents = amount > 0 ? greyed(glyph.image, id: ObjectIdentifier(glyph.image), amount: amount) : glyph.image
       icon.contentsScale = glyph.scale
       icon.contentsGravity = .resize
-      icon.frame = CGRect(x: box.midX - glyph.size.width / 2, y: box.midY - glyph.size.height / 2, width: glyph.size.width, height: glyph.size.height)
+      icon.frame = TwinPixel.centred(glyph.size, on: CGPoint(x: box.midX, y: box.midY), scale: scale)
     }
     icon.opacity = needsYou ? 0.6 : 1
     badge.isHidden = !needsYou
