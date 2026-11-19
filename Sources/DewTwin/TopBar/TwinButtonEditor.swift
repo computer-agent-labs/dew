@@ -721,19 +721,36 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     override var isFlipped: Bool { true }
   }
 
-  /// The search: a rounded field that says when it has the keyboard (`@FocusState searchFocused`).
+  /// The search: a rounded field that says when it has the keyboard (`@FocusState searchFocused`), with macOS's own focus
+  /// ring as today's `.roundedBorder` field has it.
   final class SearchField: NSTextField {
     var focusChanged: ((Bool) -> Void)?
 
     override func becomeFirstResponder() -> Bool {
       let became = super.becomeFirstResponder()
-      if became { focusChanged?(true) }
+      if became {
+        focusChanged?(true)
+        Self.turnRunLoop()
+      }
       return became
     }
 
     override func textDidEndEditing(_ notification: Notification) {
       super.textDidEndEditing(notification)
       focusChanged?(false)
+      Self.turnRunLoop()
+    }
+
+    /// On macOS 26 a rounded field's bezel, its focus ring (the wide light halo that settles into a ring round the field)
+    /// and its insertion point are drawn by AppKit's hosting of system-drawn controls (`_NSCoreHostingView`, the same in
+    /// both apps), which queues their updates on the main run loop without waking it. Today's SwiftUI keeps the loop
+    /// turning; with nothing else to do the twin's slept until the next event or timer, the cursor's blink about half a
+    /// second on (frames, 2 rounds each: today's halo shows 120-180 ms after the focus, the twin's 450-530 ms, with
+    /// its end ring shown first and no cursor until then). So the loop turns each frame for the ring's coming or going.
+    static func turnRunLoop() {
+      for frame in 0..<30 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(frame * 16)) { CFRunLoopWakeUp(CFRunLoopGetMain()) }
+      }
     }
   }
 
