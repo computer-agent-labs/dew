@@ -502,13 +502,15 @@ final class TwinPageCard: NSView {
     r.same(liveTab)
     // Dew's own page (unpacked extensions) needs the command system's extensions.
     r.same(app.commandSystem?.extensions)
+    // Incognito decides what an empty pane shows too (a new private workspace has no page: its New Page is the incognito
+    // one), so it's read before the page is: read after, a pane with no page never saw the palette turn incognito.
+    r.add(app.palette.incognito)
     guard let tab = liveTab else { return r }
     r.add(tab.isNewPage)
     r.add(tab.dewPage)
     // A settled page going to a native one (dew://…) changes nothing else here (its address alone, a pushState, isn't
     // read by `updatePage`).
     r.add(tab.isNativePage)
-    r.add(app.palette.incognito)
     r.add(tab.liveState.isFinding)
     r.add(tab.liveState.miniWindowID)
     r.add(tab.liveState.inFullscreenWindow)
