@@ -256,8 +256,7 @@ final class TwinAcknowledgementsPage: NSView, NSTextFieldDelegate {
                                      appearance: effectiveAppearance, scale: scale) {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      filterIcon.contents = glyph.image
-      filterIcon.contentsScale = glyph.scale
+      glyph.apply(to: filterIcon)
       filterIcon.frame = CGRect(x: 10, y: (box.height - glyph.size.height) / 2, width: glyph.size.width, height: glyph.size.height)
       CATransaction.commit()
       textX = 10 + glyph.size.width + 8
@@ -485,8 +484,7 @@ final class TwinAckDisclosure: TwinAckLine {
                                  appearance: effectiveAppearance, scale: scale) {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      chevron.contents = g.image
-      chevron.contentsScale = g.scale
+      g.apply(to: chevron)
       chevron.bounds = CGRect(origin: .zero, size: g.size)
       chevron.position = CGPoint(x: 14 + g.size.width / 2, y: bounds.midY)
       chevron.setAffineTransform(isOpen ? CGAffineTransform(rotationAngle: .pi / 2) : .identity)

@@ -145,8 +145,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     if let image = TwinSymbols.image("plus", pointSize: 14 * SidebarCornerButton.scale,
                                      weight: open || targeted ? .semibold : .medium, color: ink,
                                      appearance: appearance, scale: scale) {
-      plus.contents = image.image
-      plus.contentsScale = image.scale
+      image.apply(to: plus)
       plus.bounds = CGRect(origin: .zero, size: image.size)
       plus.position = CGPoint(x: cell.midX, y: cell.midY)
     }
@@ -690,8 +689,7 @@ final class SidebarCreateMenu: NSView {
       // The icon at 15 pt regular, primary, centred in its 20 pt frame, 8 pt in.
       let iconBox = CGRect(x: 8, y: (bounds.height - 20) / 2, width: 20, height: 20)
       if let image = TwinSymbols.image(item.symbol, pointSize: 15, weight: .regular, color: .labelColor, appearance: appearance, scale: scale) {
-        icon.contents = image.image
-        icon.contentsScale = image.scale
+        image.apply(to: icon)
         icon.bounds = CGRect(origin: .zero, size: image.size)
         icon.position = CGPoint(x: iconBox.midX, y: iconBox.midY)
       }

@@ -409,8 +409,7 @@ final class TwinPasswordManager: NSView {
       x -= 6
       if let glyph = button.content.layer?.sublayers?.first, let name = glyph.name,
          let g = TwinSymbols.image(name, pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        glyph.contents = g.image
-        glyph.contentsScale = g.scale
+        g.apply(to: glyph)
         glyph.frame = CGRect(x: (32 - g.size.width) / 2, y: (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
       }
     }
@@ -518,8 +517,7 @@ final class TwinPasswordsLock: NSView {
     layer?.backgroundColor = colors.background.cgColor(in: appearance)
     key.backgroundColor = colors.accent.cgColor(in: appearance)
     if let g = TwinSymbols.image(symbol, pointSize: symbolSize, color: colors.background, appearance: appearance, scale: scale) {
-      key.contents = g.image
-      key.contentsScale = g.scale
+      g.apply(to: key)
     }
     title.textColor = .labelColor
     text.textColor = .secondaryLabelColor
@@ -942,8 +940,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       let h = th + 12
       let sym = f.icon.name ?? ""
       if let g = TwinSymbols.image(sym, pointSize: 13, color: NSColor.secondaryLabelColor.opacity(0.7), appearance: appearance, scale: scale) {
-        f.icon.contents = g.image
-        f.icon.contentsScale = g.scale
+        g.apply(to: f.icon)
         f.icon.frame = CGRect(x: inner.minX + (20 - g.size.width) / 2, y: y + (h - g.size.height) / 2, width: g.size.width, height: g.size.height)
         iconHosts[f.key]?.frame = CGRect(x: inner.minX, y: y, width: 20, height: h)
       }

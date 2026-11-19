@@ -236,8 +236,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     searchBox.frame = box
     searchBox.backgroundColor = shown.background.highlighted(.low).cgColor(in: appearance)
     if let image = TwinSymbols.image("magnifyingglass", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      glass.contents = image.image
-      glass.contentsScale = image.scale
+      image.apply(to: glass)
       glass.frame = CGRect(x: box.minX + 6, y: box.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
     }
     // The ⓧ at the box's end (5 pt after the field), while there's something typed.
@@ -289,8 +288,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       super.layout()
       if let image = TwinSymbols.image("xmark.circle.fill", pointSize: 13, color: .secondaryLabelColor, appearance: effectiveAppearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                              width: image.size.width, height: image.size.height)
       }
@@ -648,8 +646,7 @@ final class TwinIconCustomDrop: NSView {
     let total = gs.height + 8 + lh
     var y = (bounds.height - total) / 2
     if let image {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.frame = CGRect(x: (bounds.width - gs.width) / 2, y: y, width: gs.width, height: gs.height)
     }
     y += gs.height + 8

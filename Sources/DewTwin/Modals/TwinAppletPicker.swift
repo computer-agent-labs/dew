@@ -115,8 +115,7 @@ final class TwinAppletPicker: NSView {
   private func drawTitle() {
     if let image = TwinSymbols.image("square.grid.3x2.fill", pointSize: 22, weight: .bold, color: accent, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      titleIcon.contents = image.image
-      titleIcon.contentsScale = image.scale
+      image.apply(to: titleIcon)
       titleIcon.bounds = CGRect(origin: .zero, size: image.size)
     }
     needsLayout = true
@@ -289,8 +288,7 @@ final class TwinAppletPicker: NSView {
     fieldBox.fillColor = NSColor.labelColor.opacity(ColorMath.isDark(appearance) ? 0.05 : 0.035).cgColor(in: appearance)
     fieldBox.strokeColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
     if let image = TwinSymbols.image("magnifyingglass", pointSize: 14, weight: .medium, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-      glassGlyph.contents = image.image
-      glassGlyph.contentsScale = image.scale
+      image.apply(to: glassGlyph)
       glassGlyph.frame = CGRect(x: box.minX + 12, y: box.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
     }
     let fx = glassGlyph.frame.maxX + 9
@@ -479,8 +477,7 @@ final class TwinAppletPicker: NSView {
         check.backgroundColor = accent.cgColor(in: appearance)
         if let mark = TwinSymbols.image("checkmark", pointSize: 7.5, weight: .heavy, color: NSColor.white.readable(on: accent, minimum: Contrast.icon),
                                         appearance: appearance, scale: scale) {
-          check.contents = mark.image
-          check.contentsScale = mark.scale
+          mark.apply(to: check)
           check.contentsGravity = .center
         }
       }

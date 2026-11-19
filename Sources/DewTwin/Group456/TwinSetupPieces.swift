@@ -328,8 +328,8 @@ final class TwinSetupSymbol: TwinSetupDecor {
 
   override func layout() {
     super.layout()
-    guard let g = render() else { glyph.contents = nil; return }
-    glyph.contents = g.image
+    guard let g = render() else { TwinSymbols.clear(glyph); glyph.contents = nil; return }
+    TwinSymbols.clear(glyph); glyph.contents = g.image
     glyph.contentsScale = g.scale
     glyph.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
   }
@@ -634,8 +634,7 @@ private final class TwinSetupBackButton: TwinSetupButton {
     disc.path = CGPath(ellipseIn: bounds, transform: nil)
     disc.fillColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
     if let g = TwinSymbols.image("chevron.left", pointSize: 13, weight: .semibold, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-      glyph.contents = g.image
-      glyph.contentsScale = g.scale
+      g.apply(to: glyph)
       glyph.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
   }
@@ -791,8 +790,7 @@ final class TwinSetupPrimaryButton: TwinSetupButton {
     label.textColor = ink
     var glyphSize = CGSize.zero
     if let icon, let g = TwinSymbols.image(icon, pointSize: 12, weight: .bold, color: ink, appearance: appearance, scale: scale) {
-      glyph.contents = g.image
-      glyph.contentsScale = g.scale
+      g.apply(to: glyph)
       glyphSize = g.size
       glyph.isHidden = false
     } else {
@@ -1223,8 +1221,7 @@ final class TwinSetupRadio: TwinSetupDecor {
     disc.isHidden = !on
     check.isHidden = !on
     if on, let g = TwinSymbols.image("checkmark", pointSize: size * 0.5, weight: .heavy, color: TwinSetupColors.onAccent, appearance: appearance, scale: scale) {
-      check.contents = g.image
-      check.contentsScale = g.scale
+      g.apply(to: check)
       check.frame = CGRect(x: box.midX - g.size.width / 2, y: box.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
     }
   }
@@ -1270,8 +1267,7 @@ final class TwinSetupCheckbox: TwinSetupDecor {
     }
     check.isHidden = !on
     if on, let g = TwinSymbols.image("checkmark", pointSize: size * 0.55, weight: .heavy, color: TwinSetupColors.onAccent, appearance: appearance, scale: scale) {
-      check.contents = g.image
-      check.contentsScale = g.scale
+      g.apply(to: check)
       check.frame = CGRect(x: rect.midX - g.size.width / 2, y: rect.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
     }
   }
@@ -1372,8 +1368,7 @@ final class TwinSetupRowBadge: TwinSetupDecor {
     disc.fillColor = (done ? NSColor.systemGreen.opacity(0.18) : TwinSetupColors.accent).cgColor(in: appearance)
     if let g = TwinSymbols.image(symbol, pointSize: 9.5, weight: .semibold, color: done ? .systemGreen : TwinSetupColors.onAccent,
                                  appearance: appearance, scale: scale) {
-      glyph.contents = g.image
-      glyph.contentsScale = g.scale
+      g.apply(to: glyph)
       glyph.frame = CGRect(x: box.midX - g.size.width / 2, y: box.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
     }
   }
@@ -1457,8 +1452,7 @@ final class TwinSetupPromptCallout: TwinSetupBox {
     disc.path = CGPath(ellipseIn: discRect, transform: nil)
     disc.fillColor = tint.cgColor(in: appearance)
     if let g = TwinSymbols.image(icon, pointSize: 12, weight: .bold, color: done ? .white : TwinSetupColors.onAccent, appearance: appearance, scale: scale) {
-      glyph.contents = g.image
-      glyph.contentsScale = g.scale
+      g.apply(to: glyph)
       glyph.frame = CGRect(x: discRect.midX - g.size.width / 2, y: discRect.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
     }
     let x: CGFloat = 8 + 22 + 7
@@ -1569,8 +1563,7 @@ final class TwinSetupAppIcon: TwinSetupDecor {
       well.path = TwinShapes.continuous(box, radius: size * 0.22)
       well.fillColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
       if let g = TwinSymbols.image(fallback, pointSize: size * 0.45, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        glyph.contents = g.image
-        glyph.contentsScale = g.scale
+        g.apply(to: glyph)
         glyph.frame = CGRect(x: box.midX - g.size.width / 2, y: box.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
       }
     }

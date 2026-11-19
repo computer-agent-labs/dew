@@ -535,8 +535,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       super.layout()
       if let image = TwinSymbols.image("questionmark.circle.fill", pointSize: 13, color: NSColor.secondaryLabelColor.opacity(0.5),
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = TwinPixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
       }
     }
@@ -590,8 +589,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       setAccessibilityLabel(profile.name)
       if let image = TwinSymbols.image("chevron.up.chevron.down", pointSize: 9, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
                                        scale: scale) {
-        chevron.contents = image.image
-        chevron.contentsScale = image.scale
+        image.apply(to: chevron)
         chevron.bounds = CGRect(origin: .zero, size: image.size)
       }
       needsLayout = true

@@ -356,8 +356,7 @@ final class TwinExtensionsManager: NSView {
       var y: CGFloat = 20
       if let g = TwinSymbols.image("lightbulb.fill", pointSize: 22, weight: .bold, color: .information, appearance: appearance,
                                    scale: window?.backingScaleFactor ?? 2) {
-        bulb.contents = g.image
-        bulb.contentsScale = g.scale
+        g.apply(to: bulb)
         bulb.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: y, width: g.size.width, height: g.size.height)
       }
       y += m.bulb.height + 10
@@ -689,15 +688,13 @@ final class TwinExtensionsManager: NSView {
       CATransaction.setDisableActions(true)
       var x: CGFloat = 12
       if let g = TwinSymbols.image("folder.fill", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        folder.contents = g.image
-        folder.contentsScale = g.scale
+        g.apply(to: folder)
         folder.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         x += g.size.width + 8
       }
       var right = bounds.width - 12
       if let g = TwinSymbols.image("chevron.right", pointSize: 10, weight: .bold, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        chevron.contents = g.image
-        chevron.contentsScale = g.scale
+        g.apply(to: chevron)
         chevron.frame = CGRect(x: right - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         right -= g.size.width + 8
       }

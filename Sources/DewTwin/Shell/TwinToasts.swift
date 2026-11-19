@@ -927,8 +927,7 @@ final class TwinToasts: NSView {
       case .accentAlt: palette.accentAlt
       }
       if let symbol = TwinSymbols.image(toast.icon, pointSize: 18, weight: .bold, color: iconColor, appearance: appearance, scale: scale) {
-        icon.contents = symbol.image
-        icon.contentsScale = symbol.scale
+        symbol.apply(to: icon)
         icon.bounds = CGRect(origin: .zero, size: symbol.size)
       }
       title.attributedStringValue = NSAttributedString(string: toast.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
@@ -1136,8 +1135,7 @@ final class TwinToasts: NSView {
       if let symbol, let image = TwinSymbols.image(symbol, pointSize: title == nil ? 13 : 12, weight: .semibold, color: color,
                                                    appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         glyph.isHidden = false
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyphSize = image.size
       } else {
         glyph.isHidden = true

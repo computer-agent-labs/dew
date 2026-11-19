@@ -349,8 +349,7 @@ final class TwinCreatePageRow: NSView {
     chip.backgroundColor = iconColor.opacity(on ? 0.1 : 0).cgColor(in: appearance)
     let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image("plus", pointSize: 15, weight: .medium, color: iconColor, appearance: appearance, scale: scale) {
-      plus.contents = image.image
-      plus.contentsScale = image.scale
+      image.apply(to: plus)
       // On whole pixels, as SwiftUI centres it (it was a pixel high).
       plus.frame = TwinPixel.centred(image.size, on: CGPoint(x: Metrics.tabContentInset + 7.5, y: pill.midY), scale: scale)
     }

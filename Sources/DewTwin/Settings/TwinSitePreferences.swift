@@ -362,7 +362,7 @@ final class TwinSitePreferenceRow: NSView {
     let spec: IconSpec = !host.isEmpty ? URL(string: "https://\(host)").map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe") : .symbol("globe")
     if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 15, height: 15), cache: app.commandSystem?.imageCache, offline: false,
                                       appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      TwinSymbols.clear(icon); icon.contents = drawn.image
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: 10, dy: box.minY + (box.height - 15) / 2)
     }
@@ -1011,8 +1011,7 @@ final class TwinSiteSuggestionCard: NSView {
     fill.fillColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     guard let suggestion else { return }
     if let drawn = TwinSymbols.image(suggestion.icon, pointSize: 13, color: accent, appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
-      icon.contentsScale = drawn.scale
+      drawn.apply(to: icon)
       icon.frame = CGRect(x: 10 + (16 - drawn.size.width) / 2, y: 10 + max(0, (title.font?.boundingRectForFont.height ?? 16) - drawn.size.height) / 2,
                           width: drawn.size.width, height: drawn.size.height)
     }

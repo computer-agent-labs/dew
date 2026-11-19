@@ -418,8 +418,7 @@ final class TwinG3GlyphButton: NSView {
     let appearance = effectiveAppearance
     if let image = TwinSymbols.image(symbol, pointSize: pointSize, weight: weight, color: color, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                            width: image.size.width, height: image.size.height)
     }
@@ -998,7 +997,7 @@ final class TwinG3TextButton: NSView {
     super.layout()
     var x: CGFloat = 0
     if let g = symbolImage() {
-      glyph.contents = g.image
+      TwinSymbols.clear(glyph); glyph.contents = g.image
       glyph.contentsScale = g.scale
       glyph.frame = CGRect(x: 0, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       x = g.size.width + spacing

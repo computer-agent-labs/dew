@@ -184,8 +184,7 @@ final class TwinButtonListRow: NSView {
        let image = TwinSymbols.image(symbol, pointSize: NSFont.systemFontSize, color: trailingTertiary ? .tertiaryLabelColor : .secondaryLabelColor,
                                      appearance: appearance, scale: scale) {
       trailing.isHidden = false
-      trailing.contents = image.image
-      trailing.contentsScale = image.scale
+      image.apply(to: trailing)
       trailing.frame = CGRect(x: end - image.size.width, y: (h - image.size.height) / 2, width: image.size.width, height: image.size.height)
       end -= image.size.width + 8
     } else {
@@ -635,8 +634,7 @@ final class TwinRemoveBadgeRow: NSView {
     super.layout()
     guard let image = TwinSymbols.image("minus.circle.fill", pointSize: 13, weight: .semibold, color: .secondaryLabelColor,
                                         appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) else { return }
-    glyph.contents = image.image
-    glyph.contentsScale = image.scale
+    image.apply(to: glyph)
     glyph.bounds = CGRect(origin: .zero, size: image.size)
     glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
     // Its ring follows its frame (it can take the keyboard before the list is first laid out).

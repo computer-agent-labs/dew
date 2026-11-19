@@ -704,8 +704,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     let captionColor = NSColor.secondaryLabelColor.opacity(0.5)
     if let image = TwinSymbols.image(isUnsorted ? "clock" : "doc.on.doc", pointSize: 10, weight: .semibold, color: captionColor,
                                      appearance: appearance, scale: scale) {
-      captionIcon.contents = image.image
-      captionIcon.contentsScale = image.scale
+      image.apply(to: captionIcon)
       let capMid = baseline - NSFont.systemFont(ofSize: 10, weight: .semibold).capHeight / 2
       captionIcon.frame = CGRect(x: 0, y: capMid - image.size.height / 2, width: image.size.width, height: image.size.height)
       x = image.size.width + 4
@@ -755,8 +754,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       let block = iconHeight + 6 + es.height
       let top = area.minY + (area.height - block) / 2
       if let symbol {
-        emptyIcon.contents = symbol.image
-        emptyIcon.contentsScale = symbol.scale
+        symbol.apply(to: emptyIcon)
         emptyIcon.frame = CGRect(x: area.midX - symbol.size.width / 2, y: top, width: symbol.size.width, height: symbol.size.height)
       }
       emptyText.frame = CGRect(x: area.minX + 10 - 2, y: top + iconHeight + 6, width: textWidth + 4, height: es.height)
@@ -1347,8 +1345,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       super.layout()
       guard let image = TwinSymbols.image(symbol, pointSize: 11, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
                                           scale: window?.backingScaleFactor ?? 2) else { return }
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
                            height: image.size.height)
     }
@@ -1416,7 +1413,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       drawn = TwinIconGlyph.draw(icon, .init(color: nil, fontSize: 15, weight: .medium, size: 18, height: 18),
                                  cache: app?.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale)
       if let drawn {
-        glyph.contents = drawn.image
+        TwinSymbols.clear(glyph); glyph.contents = drawn.image
         glyph.contentsScale = scale
       }
       layer?.backgroundColor = NSColor.accentComplement.opacity(0.15).cgColor(in: appearance)
@@ -1473,8 +1470,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       layer?.backgroundColor = NSColor.secondaryLabelColor.opacity(0.3).cgColor(in: appearance)
       if let image = TwinSymbols.image("ellipsis", pointSize: 16, weight: .semibold, color: ink,
                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
                              height: image.size.height)
       }
@@ -1616,8 +1612,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       let total = gw + 5 + (wordShown ? ws.width - 4 : 0)
       let x = (bounds.width - total) / 2
       if let image {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         let place = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         if glyph.frame != place { TwinLayerMotion.set(glyph, frame: place, animation: layoutMotion) }
       }
@@ -1735,8 +1730,7 @@ final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
     // `VStack(spacing: 12)` centred in the card.
     let top = (cardFrame.height - (plusHeight + 12 + textHeight)) / 2
     if let symbol {
-      plus.contents = symbol.image
-      plus.contentsScale = symbol.scale
+      symbol.apply(to: plus)
       plus.frame = CGRect(x: (cardFrame.width - symbol.size.width) / 2, y: top, width: symbol.size.width, height: symbol.size.height)
     }
     label.isHidden = field != nil

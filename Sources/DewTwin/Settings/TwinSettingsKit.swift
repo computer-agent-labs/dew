@@ -687,8 +687,7 @@ final class TwinSettingsRowView: NSView {
       layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.04 : 0).cgColor(in: appearance)
       if let image = TwinSymbols.image("chevron.right", pointSize: 11, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        chevron.contents = image.image
-        chevron.contentsScale = image.scale
+        image.apply(to: chevron)
         end -= image.size.width
         chevron.frame = CGRect(x: end, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         end -= 8

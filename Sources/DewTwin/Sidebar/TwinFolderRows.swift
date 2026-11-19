@@ -586,7 +586,7 @@ final class TwinFolderIcon: NSView {
       if let drawn = TwinIconGlyph.draw(.symbol(icon), .init(color: nil, fontSize: size - 1, size: size, height: size),
                                         cache: nil, offline: true, appearance: appearance, scale: scale) {
         glyph.isHidden = false
-        glyph.contents = drawn.image
+        TwinSymbols.clear(glyph); glyph.contents = drawn.image
         glyph.contentsScale = scale
         glyph.frame = drawn.frame
       }
@@ -600,8 +600,7 @@ final class TwinFolderIcon: NSView {
       outline.isHidden = true
       if let image = TwinSymbols.image(icon ?? fallback, pointSize: size - 2, weight: .medium, color: ink, appearance: appearance, scale: scale) {
         glyph.isHidden = false
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: image.size)
         glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
       }
@@ -1069,8 +1068,7 @@ class TwinTabActionButton: NSView {
   func drawGlyph(lit: Bool, appearance: NSAppearance, hoverMotion: Animation?) {
     if let image = TwinSymbols.image(shownSymbol, pointSize: pointSize, weight: .bold, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
       // Centred on whole pixels as SwiftUI places it: its frame (before any turn or squash, which SwiftUI applies about
       // the frame's centre afterwards) at a rounded origin; at a half pixel it drew a pixel off and blurred (seen on

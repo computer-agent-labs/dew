@@ -1481,8 +1481,7 @@ final class TwinLazySearch: NSView {
         action.frame = CGRect(x: ax - 2, y: (height - s.height) / 2, width: s.width, height: s.height)
         if let symbol = TwinSymbols.image("chevron.right", pointSize: 13, weight: .semibold, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
           chevron.isHidden = false
-          chevron.contents = symbol.image
-          chevron.contentsScale = symbol.scale
+          symbol.apply(to: chevron)
           let box = ax + s.width - 4 + 4
           chevron.frame = CGRect(x: box + (16 - symbol.size.width) / 2, y: (height - symbol.size.height) / 2,
                                  width: symbol.size.width, height: symbol.size.height)
@@ -1777,8 +1776,7 @@ final class TwinLazySearch: NSView {
       layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.12 : 0.07).cgColor(in: appearance)
       if let image = TwinSymbols.image("xmark", pointSize: 11, weight: .bold, color: NSColor.labelColor.opacity(hovering ? 0.7 : 0.45),
                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
                              height: image.size.height)
       }
@@ -1907,8 +1905,7 @@ final class TwinLazySearch: NSView {
       right.isHidden = highlighted || option.rightText == nil
       if highlighted {
         if let symbol = TwinSymbols.image("chevron.right", pointSize: 13, weight: .semibold, color: highlightColor, appearance: appearance, scale: scale) {
-          chevron.contents = symbol.image
-          chevron.contentsScale = symbol.scale
+          symbol.apply(to: chevron)
           end -= 16
           chevron.frame = CGRect(x: end + (16 - symbol.size.width) / 2, y: (height - symbol.size.height) / 2, width: symbol.size.width,
                                  height: symbol.size.height)
@@ -2093,8 +2090,7 @@ extension TwinLazySearch {
       if highlighted {
         if let symbol = TwinSymbols.image("chevron.right", pointSize: 13, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
                                           scale: scale) {
-          chevron.contents = symbol.image
-          chevron.contentsScale = symbol.scale
+          symbol.apply(to: chevron)
           chevron.frame = CGRect(x: end - 16 + (16 - symbol.size.width) / 2, y: (height - symbol.size.height) / 2, width: symbol.size.width,
                                  height: symbol.size.height)
         }
@@ -2229,8 +2225,7 @@ extension TwinLazySearch {
                                                          color: NSColor.secondaryLabelColor.opacity(open ? 1 : 0.8),
                                                          appearance: appearance, scale: scale) {
         drawnKey = key
-        glyph.contents = symbol.image
-        glyph.contentsScale = symbol.scale
+        symbol.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: symbol.size)
       }
       glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
@@ -2670,8 +2665,7 @@ extension TwinLazySearch {
                                        color: NSColor.labelColor.opacity(0.6), appearance: appearance, scale: scale) {
         icon.isHidden = true
         pickBox.isHidden = false
-        box.contents = image.image
-        box.contentsScale = image.scale
+        image.apply(to: box)
         box.bounds = CGRect(origin: .zero, size: image.size)
         let side = Metrics.leftIconWidth
         pickBox.frame = CGRect(x: slot.midX - side / 2, y: slot.midY - side / 2, width: side, height: side)
@@ -2699,8 +2693,7 @@ extension TwinLazySearch {
         if let symbol = TwinSymbols.image("chevron.right", pointSize: 13, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
                                           scale: scale) {
           chevron.isHidden = false
-          chevron.contents = symbol.image
-          chevron.contentsScale = symbol.scale
+          symbol.apply(to: chevron)
           end -= 16
           chevron.frame = CGRect(x: end + (16 - symbol.size.width) / 2, y: (height - symbol.size.height) / 2, width: symbol.size.width, height: symbol.size.height)
         }

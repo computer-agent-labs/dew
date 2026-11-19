@@ -62,8 +62,7 @@ final class TwinLockLineMark: NSView {
     super.layout()
     guard let image = TwinSymbols.image("lock.fill", pointSize: 11, weight: .medium, color: ink, appearance: effectiveAppearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
-    glyph.contents = image.image
-    glyph.contentsScale = image.scale
+    image.apply(to: glyph)
     glyph.bounds = CGRect(origin: .zero, size: image.size)
     glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
   }
@@ -161,8 +160,7 @@ final class TwinLockDropHint: NSView {
     var groupStart = end - textWidth
     if let image = TwinSymbols.image("lock.fill", pointSize: 11, weight: .medium, color: ink, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
       let x = groupStart - 4 - image.size.width
       glyph.position = CGPoint(x: x + image.size.width / 2, y: bounds.midY)
@@ -428,8 +426,7 @@ final class TwinLockDropArea: NSView {
     let textWidth = min(ceil(size.width) - 4, max(0, area.width - glyphWidth))
     let groupStart = (area.midX - (glyphWidth + textWidth) / 2).rounded()
     if let image {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
       glyph.position = CGPoint(x: groupStart + image.size.width / 2, y: area.midY)
     }

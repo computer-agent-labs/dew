@@ -838,8 +838,7 @@ final class TwinReportSheet: NSView {
     override func layout() {
       super.layout()
       if let image = TwinSymbols.image(name, pointSize: 12, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-        icon.contents = image.image
-        icon.contentsScale = image.scale
+        image.apply(to: icon)
         icon.frame = CGRect(x: 7 - image.size.width / 2, y: 8 - image.size.height / 2, width: image.size.width, height: image.size.height)
       }
       label.preferredMaxLayoutWidth = bounds.width - 22
@@ -1383,8 +1382,7 @@ final class TwinReports: NSView {
       var chevronWidth: CGFloat = 0
       if let image = TwinSymbols.image("chevron.right", pointSize: 10, weight: .semibold, color: .tertiaryLabelColor, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        chevron.contents = image.image
-        chevron.contentsScale = image.scale
+        image.apply(to: chevron)
         chevron.frame = CGRect(x: bounds.width - 8 - image.size.width, y: 7 + 4, width: image.size.width, height: image.size.height)
         chevronWidth = image.size.width + 10
       }
@@ -1752,8 +1750,7 @@ final class TwinReportThread: NSView {
       super.layout()
       var x: CGFloat = 0
       if let image = TwinSymbols.image("paperclip", pointSize: 12, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-        clip.contents = image.image
-        clip.contentsScale = image.scale
+        image.apply(to: clip)
         clip.frame = CGRect(x: 0, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         x = image.size.width + 8
       }

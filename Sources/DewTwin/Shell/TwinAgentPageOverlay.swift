@@ -797,11 +797,10 @@ final class TwinAgentMarkerLabel: NSView {
         if paused, let image = TwinSymbols.image("pause.fill", pointSize: 8, weight: .bold, color: colour, appearance: appearance, scale: scale) {
           dot.backgroundColor = nil
           dot.cornerRadius = 0
-          dot.contents = image.image
-          dot.contentsScale = image.scale
+          image.apply(to: dot)
           dot.contentsGravity = .center
         } else {
-          dot.contents = nil
+          TwinSymbols.clear(dot); dot.contents = nil
           dot.backgroundColor = colour.cgColor
           dot.cornerRadius = 3.5
         }
@@ -990,8 +989,7 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
     let headerH = ceil(header.intrinsicContentSize.height)
     var x: CGFloat = 16
     if let image = TwinSymbols.image("hand.raised.fill", pointSize: 12, weight: .semibold, color: colour, appearance: appearance, scale: scale) {
-      hand.contents = image.image
-      hand.contentsScale = image.scale
+      image.apply(to: hand)
       hand.frame = CGRect(x: x, y: y + (headerH - image.size.height) / 2, width: image.size.width, height: image.size.height)
       x += image.size.width + 7
     }

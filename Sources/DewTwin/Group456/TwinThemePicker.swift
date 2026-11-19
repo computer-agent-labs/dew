@@ -1271,8 +1271,7 @@ final class TwinThemePickerView: NSView {
       chipLayer.backgroundColor = (chip ?? .clear).cgColor(in: appearance)
       guard let image = TwinSymbols.image(symbol, pointSize: pointSize, weight: weight, color: color, appearance: appearance,
                                           scale: window?.backingScaleFactor ?? 2) else { return }
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
       glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
       setAccessibilityEnabled(isEnabled)

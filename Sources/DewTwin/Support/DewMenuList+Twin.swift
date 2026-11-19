@@ -313,19 +313,17 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
       var x: CGFloat = 8
       if leading {
         let scale = window?.backingScaleFactor ?? 2
-        glyph.contents = nil
+        TwinSymbols.clear(glyph); glyph.contents = nil
         if item.checked, let g = TwinSymbols.image("checkmark", pointSize: 12, weight: .semibold, color: ink, appearance: appearance, scale: scale) {
-          glyph.contents = g.image
-          glyph.contentsScale = g.scale
+          g.apply(to: glyph)
           glyph.frame = CGRect(x: x + (16 - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         } else if let image = item.image {
-          glyph.contents = image
+          TwinSymbols.clear(glyph); glyph.contents = image
           glyph.contentsGravity = .resizeAspect
           glyph.frame = CGRect(x: x, y: (bounds.height - 16) / 2, width: 16, height: 16)
         } else if let symbol = item.systemImage,
                   let g = TwinSymbols.image(symbol, pointSize: 13, color: ink, appearance: appearance, scale: scale) {
-          glyph.contents = g.image
-          glyph.contentsScale = g.scale
+          g.apply(to: glyph)
           glyph.frame = CGRect(x: x + (16 - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         }
         x += 16 + 8

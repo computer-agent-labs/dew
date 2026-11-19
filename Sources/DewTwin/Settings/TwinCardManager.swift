@@ -202,8 +202,7 @@ final class TwinCardManager: NSView {
     newButton.color = colors.background.highlighted(.low)
     newButton.radius = 5
     if let g = TwinSymbols.image("plus", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      newGlyph.contents = g.image
-      newGlyph.contentsScale = g.scale
+      g.apply(to: newGlyph)
       newGlyph.frame = CGRect(x: (32 - g.size.width) / 2, y: (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
     caption.textColor = .secondaryLabelColor
@@ -468,8 +467,7 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
     layer?.shadowColor = NSColor.black.opacity(0.15).cgColor
     let inner = bounds.insetBy(dx: 20, dy: 20)
     if let g = TwinSymbols.image("creditcard.fill", pointSize: 20, color: colors.accent, appearance: appearance, scale: scale) {
-      icon.contents = g.image
-      icon.contentsScale = g.scale
+      g.apply(to: icon)
       icon.frame = CGRect(x: inner.minX + (30 - g.size.width) / 2, y: inner.minY + (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
     heading.stringValue = value("Number").isEmpty ? "New card" : preview.displayName
@@ -485,8 +483,7 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
       for v in line {
         var fx = x
         if let symbol = v.field.icon, let g = TwinSymbols.image(symbol, pointSize: 13, color: NSColor.secondaryLabelColor.opacity(0.7), appearance: appearance, scale: scale) {
-          v.iconLayer.contents = g.image
-          v.iconLayer.contentsScale = g.scale
+          g.apply(to: v.iconLayer)
           v.iconLayer.frame = CGRect(x: x + (20 - g.size.width) / 2, y: y + 8, width: g.size.width, height: g.size.height)
           iconHosts.first { $0.identifier?.rawValue == "icon.\(v.field.title)" }?.frame = CGRect(x: x, y: y, width: 20, height: v.iconLayer.frame.maxY - y + 8)
           fx += 28

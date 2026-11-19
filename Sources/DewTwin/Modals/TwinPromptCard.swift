@@ -543,8 +543,7 @@ final class TwinPromptCard: NSView {
       if let symbol = spec.symbol, let g = TwinSymbols.image(symbol, pointSize: 12, weight: .semibold, color: hovering ? c.hoveredInk : c.ink,
                                                              appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         if glyph.superlayer == nil { layer?.addSublayer(glyph) }
-        glyph.contents = g.image
-        glyph.contentsScale = g.scale
+        g.apply(to: glyph)
         glyphWidth = g.size.width + 5
         let x = inRow ? 15 : (bounds.width - glyphWidth - (s.width - 4)) / 2
         glyph.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
@@ -553,7 +552,7 @@ final class TwinPromptCard: NSView {
                                            cache: nil, offline: true, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         // In its 20 × 15 frame, the title right after it (`HStack(spacing: 0)`), the two centred together.
         if glyph.superlayer == nil { layer?.addSublayer(glyph) }
-        glyph.contents = g.image
+        TwinSymbols.clear(glyph); glyph.contents = g.image
         glyph.contentsScale = window?.backingScaleFactor ?? 2
         glyphWidth = 20
         let box = CGRect(x: inRow ? 15 : (bounds.width - 20 - (s.width - 4)) / 2, y: (bounds.height - 15) / 2, width: 20, height: 15)
@@ -596,8 +595,7 @@ final class TwinPromptCard: NSView {
           if kind == .symbol,
              let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: color, appearance: effectiveAppearance, scale: scale) {
             let l = TwinStillLayer()
-            l.contents = image.image
-            l.contentsScale = image.scale
+            image.apply(to: l)
             l.frame = CGRect(x: x, y: (17 - image.size.height) / 2, width: image.size.width, height: image.size.height)
             caps.layer?.addSublayer(l)
             x += image.size.width

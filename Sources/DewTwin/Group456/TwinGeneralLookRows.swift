@@ -559,8 +559,7 @@ final class TwinSettingsChoiceCheck: NSView {
     disc.path = CGPath(ellipseIn: bounds, transform: nil)
     disc.fillColor = colors.accent.cgColor(in: appearance)
     if let image = TwinSymbols.image("checkmark", pointSize: 8, weight: .heavy, color: colors.background, appearance: appearance, scale: scale) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                            width: image.size.width, height: image.size.height)
     }
