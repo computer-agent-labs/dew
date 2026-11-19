@@ -2,12 +2,12 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// The strip docked along the bottom of System Settings' window (`PermissionGuide`), as Codex's: a ‹ back to Dew (only
-/// while guiding in System Settings), one line — "↑ Drag **Dew** to the list above to allow **Camera**" — and under it
-/// a row like the list's own, Dew's icon and name, which is what the user drags. A pane whose list only shows apps that
-/// asked (Camera, Microphone, Files & Folders) has the line alone, pointing at the switch next to Dew. Follows the
-/// Mac's appearance, as System Settings does; Dew's accent only on the arrow, the check and its burst, and the main
-/// button.
+/// The strip docked below System Settings' window (`PermissionGuide`; over its bottom when the screen is short of
+/// room), as Codex's: a ‹ back to Dew (only while guiding in System Settings), one line — "↑ Drag **Dew** to the list
+/// above to allow **Camera**" — and under it a row like the list's own, Dew's icon and name, which is what the user
+/// drags. A pane whose list only shows apps that asked (Camera, Microphone, Files & Folders) has the line alone,
+/// pointing at the switch next to Dew. Follows the Mac's appearance, as System Settings does; Dew's accent only on the
+/// arrow, the check and its burst, and the main button.
 ///
 /// Motion (none of it with Reduce Motion but the fades): the strip springs up into place, the arrow nudges up now and
 /// then, the row lifts to invite the drag (and under the pointer), and the grant turns the row's icon into a check with a
@@ -17,6 +17,8 @@ struct PermissionGuideView: View {
   @Environment(Palette.self) private var palette: Palette?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var docked = false
+  /// The arrow and Dew's icon in the row rise together, on one clock (`NudgingArrow.run`).
+  @State private var nudged = false
   @State private var waitedLong = false
 
   private var accent: Color { palette?.accent ?? .accentMain }
@@ -29,7 +31,8 @@ struct PermissionGuideView: View {
   var body: some View {
     if let request = guide.request {
       let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-      HStack(alignment: .center, spacing: 10) {
+      // The ‹ on the row's middle (Codex's); a strip without the row: on its own middle.
+      HStack(alignment: .dewRowMiddle, spacing: 10) {
         if showsBack { backButton }
         content(request)
       }
@@ -45,6 +48,10 @@ struct PermissionGuideView: View {
       .opacity(docked ? 1 : 0)
       .onAppear {
         withAnimation(Motion.scaled(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.72))) { docked = true }
+      }
+      .task {
+        guard !reduceMotion else { return }
+        await NudgingArrow.run { nudged = $0 }
       }
       .task(id: request.permission) {
         waitedLong = false
@@ -90,7 +97,8 @@ struct PermissionGuideView: View {
       case .granted:
         // macOS's own "Quit & Reopen" is up though Dew has it already: Later keeps the user where they were.
         line(icon: .check, text: guide.asksForLater ? "**\(permission.paneShortName)** is on. Click **Later**."
-                                                    : "**\(permission.paneShortName)** is on.", step: request.step)
+                                                    : "**\(permission.paneShortName)** is on.", step: request.step,
+             overRow: permission.acceptsDrop)
         if permission.acceptsDrop { DewRow(appName: appName, accent: accent, state: .done) }
       case .needsRelaunch:
         line(icon: .check, text: "**\(permission.paneShortName)** is on. Reopen **\(appName)** to use it.", step: request.step)
@@ -118,9 +126,10 @@ struct PermissionGuideView: View {
               .e2eFrame("permissionGuide.relaunchFallbackFrame")
           }
         } else if permission.acceptsDrop {
-          line(icon: .arrow, text: "Drag **\(appName)** to the list above to allow **\(permission.paneShortName)**", step: request.step)
-          DewRow(appName: appName, accent: accent, state: .draggable)
-          footnote(permission)
+          line(icon: .arrow, text: "Drag **\(appName)** to the list above to allow **\(permission.paneShortName)**", step: request.step,
+               overRow: true)
+          DewRow(appName: appName, accent: accent, state: .draggable, nudged: nudged)
+          reopenFallback(permission)
         } else if case .filesAndFolders(let app) = permission {
           HStack(spacing: 10) {
             line(icon: .arrow, text: "Turn on **\(app)** under **\(appName)** above", step: request.step)
@@ -136,32 +145,33 @@ struct PermissionGuideView: View {
     }
   }
 
-  @ViewBuilder private func footnote(_ permission: SystemPermission) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(permission.grantNeedsRelaunch ? "Already listed? Turn it on, then reopen \(appName)." : "Already listed? Just turn it on.")
-        .font(.system(size: 11.5))
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-      // A grant macOS hands over only after a restart may not show here at all (Full Disk Access now and then; Screen
-      // Recording where macOS reads it once per process): after a while, offer the reopen anyway.
-      if waitedLong && permission.macOSMayRelaunch {
-        Button("Already on? Reopen \(appName)") { guide.relaunch() }
-          .buttonStyle(.dewPlain)
-          .font(.system(size: 11.5, weight: .semibold))
-          .foregroundStyle(accent)
-          .accessibilityIdentifier("permissionGuide.relaunchFallback")
-      }
+  /// No line under the row, but a grant macOS hands over only after a restart may not show here at all (Full Disk
+  /// Access now and then; Screen Recording where macOS reads it once per process): after a while, the reopen, under the
+  /// row on its name's column.
+  @ViewBuilder private func reopenFallback(_ permission: SystemPermission) -> some View {
+    if waitedLong && permission.macOSMayRelaunch {
+      Button("Already on? Reopen \(appName)") { guide.relaunch() }
+        .buttonStyle(.dewPlain)
+        .font(.system(size: 11.5, weight: .semibold))
+        .foregroundStyle(accent)
+        .accessibilityIdentifier("permissionGuide.relaunchFallback")
+        .padding(.leading, DewRowLayout.nameLeading)
     }
   }
 
   private enum LineIcon { case arrow, check }
 
-  /// "↑ Drag **Dew** to the list above to allow **Camera**", its step ("1 of 2") at the end.
-  private func line(icon: LineIcon?, text: String, step: (index: Int, count: Int)?) -> some View {
-    HStack(alignment: .center, spacing: 9) {
+  /// The arrow's and the check's size in the line.
+  private static let lineIcon: CGFloat = 22
+
+  /// "↑ Drag **Dew** to the list above to allow **Camera**", its step ("1 of 2") at the end. `overRow`: above `DewRow`,
+  /// the arrow (or check) over the row's icon and the text on its name's column, as Codex's.
+  private func line(icon: LineIcon?, text: String, step: (index: Int, count: Int)?, overRow: Bool = false) -> some View {
+    let half = Self.lineIcon / 2
+    return HStack(alignment: .center, spacing: overRow ? DewRowLayout.nameLeading - DewRowLayout.iconCentre - half : 9) {
       switch icon {
-      case .arrow: NudgingArrow(accent: accent, reduceMotion: reduceMotion)
-      case .check: SuccessBadge(accent: accent, reduceMotion: reduceMotion, size: 22)
+      case .arrow: NudgingArrow(accent: accent, reduceMotion: reduceMotion, raised: nudged)
+      case .check: SuccessBadge(accent: accent, reduceMotion: reduceMotion, size: Self.lineIcon)
       case nil: EmptyView()
       }
       Text(.init(text))
@@ -174,6 +184,7 @@ struct PermissionGuideView: View {
         StepDots(index: step.index, count: step.count, accent: accent)
       }
     }
+    .padding(.leading, overRow ? DewRowLayout.iconCentre - half : 0)
   }
 
   @ViewBuilder private func relaunchActions(_ permission: SystemPermission) -> some View {
@@ -235,32 +246,48 @@ private extension SystemPermission {
   }
 }
 
-/// The arrow up at the list, nudging up now and then (down: at what's below it, nudging down). Also on Safari's folder
-/// panel (`ImportFolderGuideView`).
+/// The arrow pointing up at the list, a filled block arrow in Dew's accent as Codex's, rising toward it now and then to
+/// draw the eye there (down: at what's below it, sinking toward it). Also on Safari's folder panel
+/// (`ImportFolderGuideView`). 22 pt wide, as the strip's line places it.
 struct NudgingArrow: View {
   let accent: Color
   let reduceMotion: Bool
   var pointsDown = false
-  @State private var up = false
+  /// Risen, on a clock the caller shares with what rises with it (the strip: Dew's icon in the row); nil: its own.
+  var raised: Bool?
+  @State private var ownRaised = false
+
+  /// How far it rises (Dew's icon in the strip's row rises as far, as one motion), how long each way (eased, no
+  /// bounce), and the rest between: one rise every 3 s as it plays, calm. Each stroke plays at the app's animation
+  /// speed (`Motion.duration`: 0.45 s designed, about 0.34 s), the rest as is.
+  static let rise: CGFloat = 4
+  static let stroke: Double = 0.45
+  static let rest: Double = 2.3
 
   var body: some View {
-    Image(systemName: pointsDown ? "arrow.down" : "arrow.up")
-      .font(.system(size: 13, weight: .heavy))
-      .foregroundStyle(.white)
-      .frame(width: 22, height: 22)
-      .background(Circle().fill(accent))
+    Image(systemName: pointsDown ? "arrowshape.down.fill" : "arrowshape.up.fill")
+      .font(.system(size: 19, weight: .semibold))
+      .foregroundStyle(accent)
+      .frame(width: 22, height: 24)
       .accessibilityHidden(true)  // the line beside it says what to do
-      .offset(y: up ? (pointsDown ? 3 : -3) : 0)
+      .offset(y: (raised ?? ownRaised) ? (pointsDown ? Self.rise : -Self.rise) : 0)
       .task {
-        guard !reduceMotion else { return }
-        while !Task.isCancelled {
-          // motion: as designed — the 1.4 s between nudges is the loop's rest; the nudge itself is at the app's length
-          try? await Task.sleep(nanoseconds: 1_400_000_000)
-          withAnimation(Motion.scaled(.easeOut(duration: 0.22))) { up = true }
-          try? await Task.sleep(for: .seconds(Motion.duration(0.22)))
-          withAnimation(Motion.scaled(.spring(response: 0.32, dampingFraction: 0.5))) { up = false }
-        }
+        guard raised == nil, !reduceMotion else { return }
+        await Self.run { ownRaised = $0 }
       }
+  }
+
+  /// The clock: a rise and a fall, eased, after each rest, until cancelled; `set` moves what rises.
+  @MainActor
+  static func run(_ set: @escaping @MainActor (Bool) -> Void) async {
+    while !Task.isCancelled {
+      // motion: as designed — the rest between rises is the loop's; each rise and fall is at the app's length
+      try? await Task.sleep(for: .seconds(rest))
+      withAnimation(Motion.scaled(.easeInOut(duration: stroke))) { set(true) }
+      try? await Task.sleep(for: .seconds(Motion.duration(stroke)))
+      withAnimation(Motion.scaled(.easeInOut(duration: stroke))) { set(false) }
+      try? await Task.sleep(for: .seconds(Motion.duration(stroke)))
+    }
   }
 }
 
@@ -329,30 +356,64 @@ struct StepDots: View {
   }
 }
 
+/// `DewRow`'s layout, which the strip's line (and the reopen under the row) follow (`line(…overRow:)`): Codex's
+/// proportions, the icon filling most of the row's height near its leading edge. An app icon's artwork is about 80 % of
+/// its frame, so a 32 pt icon 6 pt in shows about 26 pt of it, from about 9 pt in, in the 42 pt row.
+enum DewRowLayout {
+  static let padding: CGFloat = 6
+  static let iconSize: CGFloat = 32
+  static let iconSpacing: CGFloat = 10
+  static let height: CGFloat = 42
+  /// The icon's centre and the name's leading edge, from the row's.
+  static var iconCentre: CGFloat { padding + iconSize / 2 }
+  static var nameLeading: CGFloat { padding + iconSize + iconSpacing }
+}
+
+extension VerticalAlignment {
+  /// The middle of the strip's `DewRow`, for the ‹ beside it; a strip without the row: its own middle.
+  private enum DewRowMiddle: AlignmentID {
+    static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] }
+  }
+  static let dewRowMiddle = VerticalAlignment(DewRowMiddle.self)
+}
+
 /// A row like System Settings' list rows — Dew's icon and name — which the user drags into the list above (Finder's
-/// drag of the app). It lifts now and then, and under the pointer, to invite the drag; with the grant its icon gets the
-/// check.
+/// drag of the app). Its icon rises with the strip's arrow (`nudged`), the row lifts under the pointer to invite the drag,
+/// and with the grant its icon gets the check.
 private struct DewRow: View {
   enum Mode { case draggable, done }
   let appName: String
   let accent: Color
   let state: Mode
+  /// Risen with the strip's arrow (the icon only, inside the row).
+  var nudged = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var hovering = false
-  @State private var inviting = false
   @State private var dragging = false
 
-  private var lifted: Bool { state == .draggable && !dragging && (hovering || inviting) }
+  private var lifted: Bool { state == .draggable && !dragging && hovering }
+
+  /// The bundle's icon, drawn once into a fixed bitmap at Retina size. To SwiftUI a new image is new content, which it
+  /// cross-fades inside an animation: an `NSImage` made at every update did that (the icon rising with the arrow
+  /// shimmered and jumped instead of moving), and so did, now and then, Launch Services' icon finishing loading its
+  /// sharper sizes after the first draw. A bitmap never changes.
+  private static let appIcon: Image = {
+    let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+    var rect = NSRect(x: 0, y: 0, width: DewRowLayout.iconSize * 2, height: DewRowLayout.iconSize * 2)
+    guard let bitmap = icon.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return Image(nsImage: icon) }
+    return Image(decorative: bitmap, scale: 2)
+  }()
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-    HStack(spacing: 10) {
+    HStack(spacing: DewRowLayout.iconSpacing) {
       ZStack(alignment: .bottomTrailing) {
         // The bundle's icon, as System Settings' list shows Dew (not an App icon alternate on the Dock).
-        Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+        Self.appIcon
           .resizable()
           .interpolation(.high)
-          .frame(width: 26, height: 26)
+          .frame(width: DewRowLayout.iconSize, height: DewRowLayout.iconSize)
+          .offset(y: nudged && state == .draggable ? -NudgingArrow.rise : 0)
         if state == .done {
           SuccessBadge(accent: accent, reduceMotion: reduceMotion, size: 14)
             .offset(x: 4, y: 4)
@@ -361,15 +422,11 @@ private struct DewRow: View {
       Text(appName)
         .font(.system(size: 13.5, weight: .medium))
       Spacer(minLength: 0)
-      if state == .draggable {
-        Image(systemName: "line.3.horizontal")
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(.tertiary)
-          .accessibilityHidden(true)
-      }
     }
-    .padding(.horizontal, 12)
-    .frame(height: 42)
+    .padding(.leading, DewRowLayout.padding)
+    .padding(.trailing, 12)
+    .frame(height: DewRowLayout.height)
+    .alignmentGuide(.dewRowMiddle) { $0[VerticalAlignment.center] }
     .background(shape.fill(Color(nsColor: .controlBackgroundColor)))
     .overlay(shape.strokeBorder(Color.primary.opacity(lifted ? 0.16 : 0.09), lineWidth: 1))
     .shadow(color: .black.opacity(lifted ? 0.16 : 0), radius: lifted ? 8 : 0, y: lifted ? 3 : 0)
@@ -386,15 +443,6 @@ private struct DewRow: View {
     }
     // Pointer action: none — the hover look
     .onHover { hovering = $0 }
-    .task(id: state == .draggable) {
-      guard state == .draggable, !reduceMotion else { return }
-      while !Task.isCancelled {
-        try? await Task.sleep(nanoseconds: 2_600_000_000)
-        inviting = true
-        try? await Task.sleep(nanoseconds: 650_000_000)
-        inviting = false
-      }
-    }
     .dewToolTip("Drag into the list in System Settings")
   }
 }
