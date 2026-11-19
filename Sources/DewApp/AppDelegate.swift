@@ -466,6 +466,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     onboarding.attach(to: app)
     self.onboarding = onboarding
     if onboarding.needsOnboarding && !Self.isAutomatedRun { app.onboarding = onboarding }
+    // A profile past setup whose ad blocker is Dew's and not in (the first launch of this build, or a try that failed),
+    // or with a pick still waiting for its install: it installs behind the window, once the engine has listed its
+    // extensions. Setup installs them itself.
+    if !onboarding.needsOnboarding { app.extensions?.installDefaultsAtLaunch() }
     if !Self.isAutomatedRun { onboarding.resumeWalkthroughIfWaiting() }
     commands.sitePreferences = SitePreferencesHost(
       store: LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
@@ -536,6 +540,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let extensions = ExtensionsSystem(commands: commands, controller: app.engine.extensions,
                                       userDataDirectory: options.dataDirectory)
     app.extensions = extensions
+    // Picked defaults' extensions (Dew's ad blocker, uBlock Origin Lite) install by themselves, never under automation
+    // (the ad blocker's E2E spec turns it on).
+    extensions.installsDefaultExtensions = !Self.isAutomatedRun
+    extensions.engineDescription = { [weak app] in app?.engine.versionDescription }
     // The popups hang from, dock in and act on the active window's pages and panels.
     extensions.activeBrowser = { [weak self] in
       guard let app = self?.appState, let id = app.activeTabID, let tab = app.findTab(id) else { return nil }

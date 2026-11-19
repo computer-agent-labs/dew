@@ -163,6 +163,7 @@ final class OnboardingSystem {
   private func canLeave(_ page: OnboardingPage) async -> Bool {
     switch page {
     case .apps: applyPickedApps()
+    case .browsing: installDewAdBlocker()
     case .defaultBrowser: return await makeDewDefault()
     case .welcome: keepInDockIfAsked()
     default: break
@@ -209,7 +210,8 @@ final class OnboardingSystem {
 
   private func finish() {
     store.markCompleted()
-    let setsUp = offersSetup && setUpWithDew
+    // The short setup has no Browse in peace: the pick (on by default) installs now.
+    installDewAdBlocker()
     onFinished()
     if startsWalkthroughOnCompletion { env.context.startWalkthrough() }
   }
@@ -589,9 +591,10 @@ final class OnboardingSystem {
   /// The ad blocker isn't off (Dew's own, or an extension).
   var adBlockerOn: Bool { (extensionDefaults?.currentAdBlocker ?? ExtensionDefaults.builtIn) != ExtensionDefaults.off }
 
-  /// The extension blocking ads, when it's one rather than Dew's own.
+  /// The extension blocking ads, when it's another than Dew's own (uBlock Origin Lite).
   var adBlockerExtensionName: String? {
-    guard let provider = extensionDefaults, adBlockerOn, provider.currentAdBlocker != ExtensionDefaults.builtIn else { return nil }
+    guard let provider = extensionDefaults, adBlockerOn,
+          provider.currentAdBlocker != ExtensionDefaults.builtIn, provider.currentAdBlocker != UBlockOriginLite.id else { return nil }
     return provider.adBlockerChoices.first { $0.id == provider.currentAdBlocker }?.title
   }
 
@@ -599,12 +602,18 @@ final class OnboardingSystem {
   /// extension), not Dew's own in its place.
   @ObservationIgnored private var adBlockerBeforeOff: String?
 
-  /// Browse in peace's switch: off, or back to what blocked ads before (Dew's own the first time).
+  /// Browse in peace's switch: off, or back to what blocked ads before (Dew's own the first time). Dew's own installs
+  /// once the person leaves the page with it on (`installDewAdBlocker`), not while they're deciding.
   func setAdBlocker(on: Bool) {
     guard let provider = extensionDefaults else { return }
     let (set, keep) = ExtensionDefaults.adBlocker(on: on, current: provider.currentAdBlocker, before: adBlockerBeforeOff)
     adBlockerBeforeOff = keep
-    provider.setDefaultAdBlocker(set)
+    provider.setDefaultInSetup(set, kind: .adBlocker)
+  }
+
+  /// Dew's ad blocker (uBlock Origin Lite) installs behind the next pages, quietly, when it's the pick.
+  private func installDewAdBlocker() {
+    commands.extensions?.installDewAdBlocker(announce: false)
   }
 
   func setSearchEngine(_ engine: SearchEngine) { env.settings.settings.preferredSearchEngine = engine }

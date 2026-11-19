@@ -203,7 +203,7 @@ extension DewAccountSuites {
         ctx.expect(SetupChip.fits(name), "\"\(name)\" fits its chip")
       }
       // And every row's line, at its size: none is cut (a long browser name says "imported" instead).
-      for line in ["Dew Agent, previews, smart names", "Blocks ads and trackers", "Shows ads"] {
+      for line in ["Dew Agent, previews, smart names", "Uses uBlock Origin Lite", "Ads show as websites send them"] {
         ctx.expect(SetupRowDetail.fits(line), "\"\(line)\" fits its row")
       }
       for line in ["Dew Keychain, synced", "Not filled in", "Dew Keychain · 214 from Arc", "Dew Keychain · 2,145 imported"] {
@@ -297,6 +297,37 @@ extension DewAccountSuites {
         windowShowing("setup.passwordsMenu") == nil && extensions.currentPasswordManager == ExtensionDefaults.off
       }
       extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+      // One not installed (Bitwarden): it installs behind the setup, no store page; Dew Keychain until it's in. The
+      // store here is slow and then unreachable: the row says it's installing, then that it isn't installed yet.
+      let bitwarden = ExtensionDefaults.passwordManagers[4].id
+      if extensions.model.info(bitwarden) == nil {
+        let tabsBefore = env.context.tabs.count
+        extensions.installsDefaultExtensions = true
+        extensions.defaultsStore = SetupSlowStore()
+        ctx.onCleanup {
+          extensions.installsDefaultExtensions = false
+          extensions.defaultsStore = nil
+          extensions.model.cancelExpectedInstall(bitwarden)
+        }
+        try await Self.click("setup.basics.passwords", "Passwords", in: w, ctx)
+        try await ctx.waitUntil("the password managers again", timeout: 3) { windowShowing("setup.passwordsMenu.\(bitwarden)") != nil }
+        let (bw, bitwardenRow) = try ctx.unwrap(windowShowing("setup.passwordsMenu.\(bitwarden)"), "Bitwarden is a choice")
+        await E2EInput.click(at: NSPoint(x: bitwardenRow.midX, y: bitwardenRow.midY), in: bw)
+        try await ctx.waitUntil("installing in the background", timeout: 3) {
+          extensions.defaultInstall(.passwordManager) == DefaultExtensionInstall(name: "Bitwarden", isInstalling: true)
+        }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "setup-browsing-passwords-installing")
+        ctx.expect(env.context.webStoreTabID(for: bitwarden) == nil && env.context.tabs.count == tabsBefore, "no store page behind the setup")
+        ctx.expectEqual(extensions.currentPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain until it's in")
+        try await ctx.waitUntil("the store unreachable: not installed yet", timeout: 10) {
+          extensions.defaultInstall(.passwordManager) == DefaultExtensionInstall(name: "Bitwarden", isInstalling: false)
+        }
+        await ctx.sleep(0.3)
+        ctx.capture(w, "setup-browsing-passwords-not-installed")
+        ctx.expectEqual(extensions.model.pendingDefaults[.passwordManager], bitwarden, "the pick stays for the next launch's try")
+        extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+      }
       try await Self.click("setup.shortcuts.traditional", "Traditional", in: w, ctx)
       ctx.expectEqual(env.settings.settings.shortcutMappingMode, .traditional, "shortcut mode")
       for look in [ColorSchemeSetting.light, .dark] {
@@ -906,4 +937,15 @@ extension DewAccountSuites {
       try await ctx.waitUntil("leaving the page stopped the wait", timeout: 3) { flow.access != .waitingForBrowserData }
     }
   }
+}
+
+/// The Chrome Web Store as Setup's test sees it: slow, then unreachable (nothing installs, nothing is fetched).
+@MainActor
+private final class SetupSlowStore: WebStoreInstalling {
+  func install(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String) { (false, "error:offline") }
+  func currentManifest(_ id: String) async -> WebStoreManifest.Lookup {
+    try? await Task.sleep(nanoseconds: 1_500_000_000)
+    return .unreachable
+  }
+  func permissionWarnings(forManifest manifest: String) async -> [String]? { nil }
 }

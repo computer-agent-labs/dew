@@ -254,7 +254,7 @@ final class ExtensionsModelTests: XCTestCase {
     try await model.uninstall(ubol)
     XCTAssertNil(model.info(onePassword))
     XCTAssertEqual(model.settings.defaultPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain takes over")
-    XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.builtIn, "Dew Ad Blocker takes over")
+    XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off, "Dew's own blocker removed: ads show, not a reinstall")
     XCTAssertFalse(model.settings.globalPinnedIDs.contains(onePassword))
     XCTAssertFalse(model.settings.knownIDs.contains(onePassword), "forgotten: installed again it's a new install")
   }
@@ -270,7 +270,13 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertNil(model.pendingDefaults[.passwordManager])
     XCTAssertEqual(model.settings.defaultPasswordManager, ExtensionDefaults.builtIn)
 
+    // Its install didn't finish before a quit: the pick is kept, and the next launch's install makes it the default.
+    let persistence = InMemoryExtensionSettingsPersistence()
+    model = ExtensionsModel(controller: controller, persistence: persistence)
     model.pickDefault(bitwarden, kind: .passwordManager)
+    model = ExtensionsModel(controller: controller, persistence: persistence)
+    XCTAssertEqual(model.pendingDefaults[.passwordManager], bitwarden, "still waiting at the next launch")
+    XCTAssertEqual(model.settings.defaultPasswordManager, ExtensionDefaults.builtIn)
     controller.installed.append(ExtensionInfo(id: bitwarden, name: "Bitwarden", version: "1", description: "", isEnabled: true, iconPNG: nil,
                                               hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: []))
     model.reloadInstalled()
@@ -311,7 +317,7 @@ final class ExtensionsModelTests: XCTestCase {
     model.reloadInstalled()
     XCTAssertFalse(model.settings.knownIDs.contains(ubol))
     XCTAssertTrue(model.settings.knownIDs.contains(onePassword))
-    XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.builtIn, "Dew Ad Blocker takes over")
+    XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off, "Dew's own blocker removed: ads show, not a reinstall")
     XCTAssertEqual(model.settings.defaultPasswordManager, bitwarden, "a pick waiting for its install stays")
   }
 

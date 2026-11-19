@@ -18,12 +18,15 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
   public var defaultAdBlocker: String = ExtensionDefaults.builtIn
   /// Extension ids seen so far: new ids that Dew didn't install itself are made active everywhere once.
   public var knownIDs: [String] = []
+  /// A password manager / ad blocker picked as the default and waiting for its install, by `ExtensionDefaultKind`'s raw
+  /// value: kept, so a launch tries an install that didn't finish again.
+  public var pendingDefaults: [String: String] = [:]
 
   public init() {}
 
   enum CodingKeys: String, CodingKey {
     case globalActiveIDs, globalPinnedIDs, workspaceActiveIDs, workspacePinnedIDs, defaultPasswordManager, defaultAdBlocker
-    case knownIDs
+    case knownIDs, pendingDefaults
   }
 
   public init(from decoder: any Decoder) throws {
@@ -35,6 +38,7 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
     defaultPasswordManager = ExtensionDefaults.normalizedBuiltIn(try c.decodeIfPresent(String.self, forKey: .defaultPasswordManager) ?? ExtensionDefaults.builtIn)
     defaultAdBlocker = ExtensionDefaults.normalizedBuiltIn(try c.decodeIfPresent(String.self, forKey: .defaultAdBlocker) ?? ExtensionDefaults.builtIn)
     knownIDs = try c.decodeIfPresent([String].self, forKey: .knownIDs) ?? []
+    pendingDefaults = try c.decodeIfPresent([String: String].self, forKey: .pendingDefaults) ?? [:]
   }
 }
 
@@ -67,7 +71,7 @@ public final class InMemoryExtensionSettingsPersistence: ExtensionSettingsPersis
 }
 
 /// Which default a password manager / ad blocker pick is for.
-public enum ExtensionDefaultKind: Sendable, Hashable { case passwordManager, adBlocker }
+public enum ExtensionDefaultKind: String, Sendable, Hashable, CaseIterable { case passwordManager, adBlocker }
 
 /// Built-in defaults and well-known extensions.
 public enum ExtensionDefaults {

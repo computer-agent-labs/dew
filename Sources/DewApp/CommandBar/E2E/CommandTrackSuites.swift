@@ -384,10 +384,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
           extensions.pendingDefaultIDs.remove(bitwarden)
           if let store = system.env.context.webStoreTabID(for: bitwarden) { await d.e2eCloseTab(id: store.uuidString) }
         }
+        // Under automation nothing installs (`installsDefaultExtensions`): the pick waits, as it does while its install runs.
         extensions.setDefaultPasswordManager(bitwarden)
-        try await ctx.waitUntil("its Web Store page opens", timeout: 10) { system.env.context.webStoreTabID(for: bitwarden) != nil }
+        await ctx.sleep(1)
+        ctx.expect(system.env.context.webStoreTabID(for: bitwarden) == nil, "no store page: Dew installs it in the background")
         ctx.expectEqual(extensions.currentPasswordManager, ExtensionDefaults.builtIn, "still Dew Keychain while it isn't installed")
-        await ctx.sleep(0.3)
         ctx.expect(passwords.controller.isActive, "Dew Keychain still fills and saves")
         ctx.expectEqual(extensions.model.pendingDefaults[.passwordManager], bitwarden, "waiting for its install")
       }

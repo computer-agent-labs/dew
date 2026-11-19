@@ -64,7 +64,28 @@ public protocol ExtensionDefaultsProviding: AnyObject {
   var adBlockerChoices: [ExtensionDefaultChoice] { get }
   /// Normalised id of the default password manager (`ExtensionDefaults.builtIn`, `.off` or an extension id).
   var currentPasswordManager: String { get }
+  /// `ExtensionDefaults.builtIn` (Dew's, uBlock Origin Lite, not installed yet), `.off`, or an extension id (uBlock
+  /// Origin Lite's once Dew installed it).
   var currentAdBlocker: String { get }
+  /// A pick in the app (Settings, the choosers): one not installed yet installs in the background, and says so once
+  /// it's in (or couldn't be).
   func setDefaultPasswordManager(_ id: String)
   func setDefaultAdBlocker(_ id: String)
+  /// Setup's pick: quiet. Dew's own ad blocker installs once the person leaves Browse in peace (`installDewAdBlocker`).
+  func setDefaultInSetup(_ id: String, kind: ExtensionDefaultKind)
+  /// The pick's extension while it isn't in (Settings' and Setup's rows): installing, or not installed yet (with Try
+  /// again); nil when nothing waits.
+  func defaultInstall(_ kind: ExtensionDefaultKind) -> DefaultExtensionInstall?
+  /// Try again.
+  func retryDefaultInstall(_ kind: ExtensionDefaultKind)
+}
+
+/// A default's extension still to come in, for Settings' and Setup's rows.
+public struct DefaultExtensionInstall: Equatable, Sendable {
+  public var name: String
+  public var isInstalling: Bool
+  public init(name: String, isInstalling: Bool) {
+    self.name = name
+    self.isInstalling = isInstalling
+  }
 }

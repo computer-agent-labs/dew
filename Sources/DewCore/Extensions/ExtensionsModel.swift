@@ -59,8 +59,16 @@ public final class ExtensionsModel {
   public var newlyInstalledID: String?
   /// Scope chosen in the install prompt, applied when the extension shows up in `installed`.
   @ObservationIgnored private var pendingScopes: [String: ExtensionScope] = [:]
-  /// A password manager / ad blocker picked as the default and waiting for its install (`pickDefault`); for this run only.
-  public private(set) var pendingDefaults: [ExtensionDefaultKind: String] = [:]
+  /// A password manager / ad blocker picked as the default and waiting for its install (`pickDefault`). Kept in the
+  /// settings: an install that didn't finish is tried again at the next launch (`DefaultExtensionInstalls`).
+  public private(set) var pendingDefaults: [ExtensionDefaultKind: String] {
+    get {
+      var picks: [ExtensionDefaultKind: String] = [:]
+      for (key, id) in settings.pendingDefaults { if let kind = ExtensionDefaultKind(rawValue: key) { picks[kind] = id } }
+      return picks
+    }
+    set { settings.pendingDefaults = Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.rawValue, $0.value) }) }
+  }
   /// Whether this run checked the saved defaults against Chrome's list (`reloadInstalled`).
   @ObservationIgnored private var checkedSavedDefaults = false
   /// Expected installs that don't become `newlyInstalledID` (an import's: no "New extension!" popover for each).
@@ -92,15 +100,15 @@ public final class ExtensionsModel {
       changed = true
       if let scope = pendingScopes.removeValue(forKey: info.id) {
         apply(scope, to: info.id)
-        // Picked as the default before it was installed: it takes over now.
-        for (kind, id) in pendingDefaults where id == info.id {
-          setDefault(id, kind: kind)
-          pendingDefaults[kind] = nil
-        }
         if quietInstalls.remove(info.id) == nil { newlyInstalledID = info.id }
       } else if info.isEnabled, scope(of: info.id, in: nil) == .disabled {
         // Installed outside Dew (first launch, import, engine default flow): active everywhere.
         settings.globalActiveIDs.append(info.id)
+      }
+      // Picked as the default before it was installed (this run or an earlier one): it takes over now.
+      for (kind, id) in pendingDefaults where id == info.id {
+        setDefault(id, kind: kind)
+        pendingDefaults[kind] = nil
       }
     }
     // Uninstalled extensions leave every list, judged on Chrome's list only: before the engine's first listing (the
@@ -129,7 +137,10 @@ public final class ExtensionsModel {
       if neverInstalled(settings.defaultAdBlocker, .adBlocker) { settings.defaultAdBlocker = ExtensionDefaults.builtIn }
     }
     if gone.contains(ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager)) { settings.defaultPasswordManager = ExtensionDefaults.builtIn }
-    if gone.contains(settings.defaultAdBlocker) { settings.defaultAdBlocker = ExtensionDefaults.builtIn }
+    if gone.contains(settings.defaultAdBlocker) {
+      // Dew's own (uBlock Origin Lite) removed: ads show, as after Dew's Uninstall (Dew's own would install it again).
+      settings.defaultAdBlocker = settings.defaultAdBlocker == ExtensionDefaults.recommendedAdBlockerID ? ExtensionDefaults.off : ExtensionDefaults.builtIn
+    }
     // An uninstalled extension is forgotten too: installed again, it's a new install (the prompt's choice applies;
     // otherwise a reinstalled extension would keep no scope at all and reach no workspace, nor any other profile).
     settings.knownIDs.removeAll { !ids.contains($0) }
@@ -301,7 +312,11 @@ public final class ExtensionsModel {
     settings.knownIDs.removeAll { $0 == id }
     Analytics.capture(.extensionRemoved)
     if ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager) == id { settings.defaultPasswordManager = ExtensionDefaults.builtIn }
-    if settings.defaultAdBlocker == id { settings.defaultAdBlocker = ExtensionDefaults.builtIn }
+    // Dew's own blocker (uBlock Origin Lite) removed: ads show (Dew's own again would install it again); another
+    // blocker: Dew's own takes over.
+    if settings.defaultAdBlocker == id {
+      settings.defaultAdBlocker = id == ExtensionDefaults.recommendedAdBlockerID ? ExtensionDefaults.off : ExtensionDefaults.builtIn
+    }
     pendingScopes[id] = nil
     if newlyInstalledID == id { newlyInstalledID = nil }
     save()
@@ -318,7 +333,9 @@ public final class ExtensionsModel {
   public func cancelExpectedInstall(_ id: String) {
     pendingScopes[id] = nil
     quietInstalls.remove(id)
+    guard pendingDefaults.values.contains(id) else { return }
     for (kind, pending) in pendingDefaults where pending == id { pendingDefaults[kind] = nil }
+    save()
   }
 
   /// A password manager / ad blocker picked as the default (Setup, Settings, the choosers). One that's installed (or
@@ -332,6 +349,7 @@ public final class ExtensionsModel {
     guard id == ExtensionDefaults.builtIn || id == ExtensionDefaults.off || info(id) != nil else {
       pendingDefaults[kind] = id
       expectInstall(id, scope: .global)
+      save()
       return false
     }
     setDefault(id, kind: kind)

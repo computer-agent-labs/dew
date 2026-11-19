@@ -60,8 +60,8 @@ struct BrowsingColumn: View {
 
   private var adBlocker: some View {
     let on = system.adBlockerOn
-    let detail = on ? system.adBlockerExtensionName ?? "Blocks ads and trackers" : "Shows ads"
-    return SetupSettingRow(id: "setup.basics.adBlocker", title: "Ad blocker", detail: detail, toggle: on,
+    let detail = on ? system.adBlockerExtensionName ?? "Uses uBlock Origin Lite" : "Ads show as websites send them"
+    return SetupSettingRow(id: "setup.basics.adBlocker", title: "Block ads", detail: detail, toggle: on,
                            action: { system.setAdBlocker(on: !on) }) {
       Image(systemName: on ? "checkmark.shield" : "shield.slash").font(.system(size: 17, weight: .medium))
         .foregroundStyle(on ? Color.green : .secondary)
@@ -94,7 +94,8 @@ struct BrowsingColumn: View {
 }
 
 /// Passwords: what fills them in now, and a click opens the choices in Dew's glass under the row. A choice runs once the
-/// glass has gone, so an extension's Web Store page (`ExtensionsSystem.adoptDefault`) opens with nothing over it.
+/// glass has gone. An extension not installed yet installs behind the setup, with no store page (`DefaultExtensionInstalls`);
+/// the row says so until it's in.
 private struct SetupPasswordsRow: View {
   let system: OnboardingSystem
   @State private var open = false
@@ -104,7 +105,10 @@ private struct SetupPasswordsRow: View {
     let provider = system.extensionDefaults
     let current = provider?.currentPasswordManager ?? ExtensionDefaults.builtIn
     let choice = provider?.passwordManagerChoices.first { $0.id == current }
-    SetupSettingRow(id: "setup.basics.passwords", title: "Passwords", detail: detail(current, name: choice?.title),
+    let installing = provider?.defaultInstall(.passwordManager)
+    SetupSettingRow(id: "setup.basics.passwords", title: "Passwords",
+                    detail: installing.map { $0.isInstalling ? "Installing \($0.name)…" : "\($0.name) not installed yet" }
+                      ?? detail(current, name: choice?.title),
                     chevron: true, action: { open.toggle() }) {
       // The rows' one icon style: an outline symbol whose colour follows the setting.
       Image(systemName: current == ExtensionDefaults.off ? "key.slash" : "key").font(.system(size: 17, weight: .medium))
@@ -128,7 +132,7 @@ private struct SetupPasswordsRow: View {
     return provider.passwordManagerChoices.map { choice in
       SetupMenuChoice(id: choice.id, title: choice.title, subtitle: choice.id == ExtensionDefaults.builtIn ? "Built in, synced with iCloud" : nil,
                       icon: choice.id == ExtensionDefaults.builtIn ? nil : choice.icon, logo: choice.id == ExtensionDefaults.builtIn,
-                      selected: choice.id == current) { provider.setDefaultPasswordManager(choice.id) }
+                      selected: choice.id == current) { provider.setDefaultInSetup(choice.id, kind: .passwordManager) }
     }
   }
 

@@ -1,0 +1,136 @@
+import Foundation
+import DewCore
+
+/// A picked default's extension installs in the background, with nothing opening (`DefaultExtensionInstaller`): Dew's
+/// ad blocker, uBlock Origin Lite, and a password manager or ad blocker picked before it's installed. No store page.
+///
+/// Dew's ad blocker: the setting reads `ExtensionDefaults.builtIn` ("dew") until uBO Lite is in, then uBO Lite's id, so
+/// the rest (pins, "Change ad blocker?", the uninstall question) treats it as the extension default it is. It installs
+/// when the person leaves Setup's Browse in peace with it on, at the launch of a profile past setup whose setting is
+/// "dew", and when someone picks it.
+///
+/// Another pick not installed yet waits for its install (`ExtensionsModel.pendingDefaults`, kept across launches): the
+/// default stays as it was until it's in (Dew Keychain keeps filling), then it takes over, on everywhere and pinned.
+///
+/// One that doesn't come in (offline, the store or Chrome refusing): the pick stays, Settings says "Not installed yet"
+/// with Try again, and the next launch tries once. Setup and the launch stay quiet; a pick in the app gets a toast once
+/// it's in, or says it couldn't be.
+extension ExtensionsSystem {
+  // MARK: Rows
+
+  func defaultInstall(_ kind: ExtensionDefaultKind) -> DefaultExtensionInstall? {
+    guard let id = waitingID(kind) else { return nil }
+    return DefaultExtensionInstall(name: Self.name(id, model: model), isInstalling: defaultInstallers[id]?.state == .installing)
+  }
+
+  func retryDefaultInstall(_ kind: ExtensionDefaultKind) {
+    guard let id = waitingID(kind) else { return }
+    installDefaultExtension(id, kind: kind, announce: true)
+  }
+
+  /// The extension a pick waits for: one picked before its install, or Dew's own ad blocker while the setting is it.
+  private func waitingID(_ kind: ExtensionDefaultKind) -> String? {
+    if let id = model.pendingDefaults[kind] { return id }
+    if kind == .adBlocker, currentAdBlocker == ExtensionDefaults.builtIn { return UBlockOriginLite.id }
+    return nil
+  }
+
+  // MARK: Installs
+
+  /// Dew's own ad blocker is the pick and isn't the extension yet: uBO Lite becomes it when it's in already (an import
+  /// brought it, say), else it installs. `announce`: someone turned it on in the app.
+  func installDewAdBlocker(announce: Bool) {
+    guard currentAdBlocker == ExtensionDefaults.builtIn, model.pendingDefaults[.adBlocker] == nil else { return }
+    installDefaultExtension(UBlockOriginLite.id, kind: .adBlocker, announce: announce)
+  }
+
+  /// Installs `id` for the `kind` pick, behind whatever is on screen: on in every workspace and profile, with no "New
+  /// extension!" popover.
+  func installDefaultExtension(_ id: String, kind: ExtensionDefaultKind, announce: Bool) {
+    guard installsDefaultExtensions else { return }
+    if model.info(id) != nil {
+      defaultExtensionIsIn(id, kind: kind, announce: false)
+      return
+    }
+    let installer = defaultInstallers[id] ?? makeInstaller(id)
+    guard installer.state != .installing else { return }
+    model.expectInstall(id, scope: .global, announce: false)
+    Task { @MainActor [weak self] in
+      let state = await installer.install()
+      self?.defaultInstallDidFinish(id, kind: kind, state: state, announce: announce)
+    }
+  }
+
+  /// The launch's look, once the engine has listed its extensions (`installedDidChange` runs it when it has): Dew's own
+  /// ad blocker, and picks still waiting for their install.
+  func installDefaultsAtLaunch() {
+    defaultsLaunchCheckWaits = true
+    runDefaultsLaunchCheckIfReady()
+  }
+
+  func runDefaultsLaunchCheckIfReady() {
+    guard defaultsLaunchCheckWaits, controller.isInstalledListCurrent else { return }
+    defaultsLaunchCheckWaits = false
+    installDewAdBlocker(announce: false)
+    for (kind, id) in model.pendingDefaults { installDefaultExtension(id, kind: kind, announce: false) }
+  }
+
+  private func makeInstaller(_ id: String) -> DefaultExtensionInstaller {
+    let store = defaultsStore ?? EngineWebStoreInstaller(controller: controller, engineDescription: engineDescription())
+    let installer = id == UBlockOriginLite.id ? DefaultExtensionInstaller.uBlockOriginLite(store: store)
+      : DefaultExtensionInstaller(id: id, name: Self.name(id, model: model), store: store)
+    // The store's current version asks for more than Dew expects (uBO Lite's): the import's "asks for more" prompt.
+    let ext = ImportedExtension(id: installer.id, name: installer.name)
+    installer.askApproval = { [weak self] lines in
+      guard let self else { return false }
+      return await withCheckedContinuation { continuation in
+        self.presentExtensionPrompt(ImportApprovalRequest(ext, lines: lines) { continuation.resume(returning: $0) })
+      }
+    }
+    defaultInstallers[id] = installer
+    return installer
+  }
+
+  private func defaultInstallDidFinish(_ id: String, kind: ExtensionDefaultKind, state: DefaultExtensionInstaller.State, announce: Bool) {
+    let name = Self.name(id, model: model)
+    switch state {
+    case .installed:
+      if model.info(id) == nil { model.reloadInstalled() }
+      guard model.info(id) != nil else { return }
+      defaultExtensionIsIn(id, kind: kind, announce: announce)
+    case .declined:
+      // The pick stops waiting: the default stays as it was; Dew's own ad blocker declined shows ads.
+      model.cancelExpectedInstall(id)
+      if kind == .adBlocker, id == UBlockOriginLite.id, currentAdBlocker == ExtensionDefaults.builtIn {
+        model.setDefaultAdBlocker(ExtensionDefaults.off)
+      }
+    case .failed:
+      // The pick stays (Settings: "Not installed yet", Try again); the next launch tries once more.
+      if announce {
+        context.showToast(ToastRequest(title: "Couldn't install \(name)", subtitle: "Try again in Settings.",
+                                       icon: "exclamationmark.triangle.fill", sentiment: .negative))
+      }
+    case .idle, .installing:
+      break
+    }
+  }
+
+  /// It's in: the default now, on everywhere and pinned, if it's still the pick (another picked meanwhile: it stays an
+  /// ordinary extension).
+  private func defaultExtensionIsIn(_ id: String, kind: ExtensionDefaultKind, announce: Bool) {
+    let current = kind == .adBlocker ? currentAdBlocker : currentPasswordManager
+    let dewsOwn = kind == .adBlocker && id == UBlockOriginLite.id && current == ExtensionDefaults.builtIn
+    guard model.pendingDefaults[kind] == id || dewsOwn || current == id else { return }
+    model.pickDefault(id, kind: kind)
+    adoptDefault(id)
+    guard announce else { return }
+    let name = Self.name(id, model: model)
+    context.showToast(kind == .adBlocker
+      ? ToastRequest(title: "Ad blocker on", subtitle: "\(name) blocks ads on every site.", icon: "checkmark.shield.fill", sentiment: .positive)
+      : ToastRequest(title: "\(name) is your password manager", icon: "checkmark.circle.fill", sentiment: .positive))
+  }
+
+  private static func name(_ id: String, model: ExtensionsModel) -> String {
+    model.info(id)?.name ?? ExtensionDefaults.catalogueNames[id] ?? "The extension"
+  }
+}

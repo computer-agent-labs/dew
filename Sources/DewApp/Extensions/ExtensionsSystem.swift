@@ -57,6 +57,17 @@ final class ExtensionsSystem {
   @ObservationIgnored private var popupMaxSize = CGSize(width: 800, height: 600)
   /// Defaults chosen before their extension was installed (adopted when the install completes).
   @ObservationIgnored var pendingDefaultIDs: Set<String> = []
+  /// The background installs of picked defaults' extensions this launch (uBlock Origin Lite, a password manager), by
+  /// extension id (`DefaultExtensionInstalls`).
+  var defaultInstallers: [String: DefaultExtensionInstaller] = [:]
+  /// Dew installs picked defaults' extensions by itself (off under automation: an E2E run turns it on for its spec).
+  @ObservationIgnored var installsDefaultExtensions = true
+  /// The launch's look waits for the engine's first list of extensions (`installDefaultsAtLaunch`).
+  @ObservationIgnored var defaultsLaunchCheckWaits = false
+  /// The engine's description ("Chromium 158…"): the store hands out the package for its version.
+  @ObservationIgnored var engineDescription: () -> String? = { nil }
+  /// Tests: the store defaults install from (else the engine and the Chrome Web Store).
+  @ObservationIgnored var defaultsStore: (any WebStoreInstalling)?
   /// The new-permissions prompt was opened from a Disabled tile (allowing turns it on in the workspace too).
   @ObservationIgnored private var permissionsPromptActivates = false
   /// "id@version" of extensions whose new permissions were announced this launch.
@@ -257,6 +268,7 @@ final class ExtensionsSystem {
     let previousNew = model.newlyInstalledID
     actionStateMayHaveReset()
     model.reloadInstalled()
+    runDefaultsLaunchCheckIfReady()
     unpackedInstalledDidChange()
     controller.isolatedProfileExtensionsDidChange()
     writeIcons()
