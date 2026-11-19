@@ -72,6 +72,8 @@ final class TwinRootView: NSView {
   /// sidebar, under the modals.
   private let extensionPopups: NSView?
   private let sidebarDivider: TwinSidebarDivider
+  /// "Customize Buttons…" (`ButtonEditing`): the pages' shields, the panel under the top bar and a dragged button.
+  private let buttonEditor: TwinButtonEditorLayer
   /// RootView's `WorkspaceSwitcherHUD`, over the sidebar's place while the sidebar is hidden.
   private let workspaceSwitcher: TwinWorkspaceSwitcherHUD
   private var observations: [TwinObservation] = []
@@ -94,6 +96,7 @@ final class TwinRootView: NSView {
     frameBackground = TwinFrameBackground(app: app)
     mainCard = TwinPageCard(app: app, pane: .main)
     topBar = TwinTopBar(app: app)
+    buttonEditor = TwinButtonEditorLayer(app: app)
     agentGlows = TwinAgentEdgeGlows(app: app)
     agentLabels = TwinAgentEdgeLabels(app: app)
     sidebar = TwinSidebar(app: app)
@@ -136,6 +139,7 @@ final class TwinRootView: NSView {
     addSubview(splitHandle)
     addSubview(sidebar)
     addSubview(sidebarDivider)
+    addSubview(buttonEditor)
     addSubview(workspaceSwitcher)
     if let extensionPopups { addSubview(extensionPopups) }
     addSubview(themePicker)
@@ -652,6 +656,9 @@ final class TwinRootView: NSView {
     if !sidebarDivider.isHidden {
       sidebarDivider.place(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: bounds.height - geo.topBar.maxY)
     }
+    // "Customize Buttons…": the pages' shields and the panel, centred on the main card under the top bar.
+    buttonEditor.frame = bounds
+    buttonEditor.place(geo)
     // The HUD lays itself out in its own layout(): no nested layout inside Root's.
     step("workspaceSwitcher") { workspaceSwitcher.place(frame: bounds, sidebarVisible: geo.input.sidebarVisible, motion: motion) }
     step("welcomeCard") { placeWelcomeCard() }

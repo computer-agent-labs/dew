@@ -92,6 +92,22 @@ final class TwinTitlePill: NSView {
   private var shown = Shown() { didSet { if shown != oldValue { minimumMayHaveChanged() } } }
   /// The side row's `.transition(.opacity)` (the top bar shows and hides the side page's pill with it).
   let rowFade = TwinOpacityTransition()
+  /// "Your buttons"' views beyond the pill's own: the top bar's built-ins moved here, the person's own commands, the spaces
+  /// and the "…" (made as they come, kept).
+  private var ownViews: [PillButton: NSView] = [:]
+  private var ownTips: [PillButton: TwinToolTip] = [:]
+  private var decors: [ButtonLayout.Item: TwinEditableDecor] = [:]
+  /// The variant last laid out (what folds into the "…").
+  private var laidFold: ButtonFold?
+  private var overflowPopover: DewPopover?
+  private var overflowList: TwinButtonOverflowList?
+  private let editOutline = TwinStillShapeLayer()
+  /// Back and forward together, editable as one while customizing (`BackForwardButtons.editableButton`).
+  private let navProbe = TwinAnchorHost()
+  private var registeredBar = false
+  private var overflowAnchors: [String] = []
+  private var overflowAnchorHosts: [NSView] = []
+  private var siteSettingsObserver: NSObjectProtocol?
 
   enum HoverZone { case left, center, right }
 
@@ -127,6 +143,19 @@ final class TwinTitlePill: NSView {
     var accent: NSColor = .accentMain
     var showsURL = false
     var crumb: Crumb?
+    /// "Your buttons": the title bar's buttons in the person's order (`ButtonLayout.titleBar`), the top bar's built-ins
+    /// moved here that apply now and the person's own commands that run here (the main row's pill only), what may fold
+    /// (`TitleBarPill.foldable`), back and forward's place, customizing (the main row's pill), and the one being dragged.
+    var titleBarItems: [ButtonLayout.Item] = []
+    var applying: Set<ButtonLayout.BuiltIn> = []
+    var running: Set<CommandID> = []
+    var looks: [ButtonLayout.Item: TwinButtonCluster.Look] = [:]
+    var foldable: [ButtonLayout.Item] = []
+    var hasBackForward = true
+    var editing = false
+    var dragged: ButtonLayout.Item?
+    /// Focus mode is on (focus mode's button moved here is lit then).
+    var focusModeOn = false
   }
 
   init(app: AppState, side: Bool) {
@@ -187,6 +216,108 @@ final class TwinTitlePill: NSView {
     }
     makeToolTips()
     retag()
+    addSubview(navProbe)
+    editOutline.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "strokeColor": NSNull()]
+    editOutline.isHidden = true
+    layer?.addSublayer(editOutline)
+    // "Settings for <site>…" without its menu, for E2E runs only: the main row's pill of the page the notification names.
+    siteSettingsObserver = NotificationCenter.default.addObserver(forName: TitleBarPill.showSiteSettings, object: nil, queue: .main) {
+      [weak self] note in
+      let id = note.object as? UUID
+      MainActor.assumeIsolated {
+        guard let self, UIAnchors.underE2E, self.showsOwnButtons, let id, self.tab?.id == id else { return }
+        self.showSitePreferences()
+      }
+    }
+  }
+
+  /// A view for one of "Your buttons"' pill buttons (`pillButton`): made once, kept.
+  private func ownView(_ button: PillButton) -> NSView {
+    if let view = ownViews[button] { return view }
+    let view: NSView
+    switch button {
+    case .other(let b):
+      let made = TwinPillIconButton(symbol: "command")
+      made.icon = BarButtons.liveIcon(b, app: app)
+      made.setAccessibilityLabel(b.title)
+      made.setAccessibilityIdentifier("topbar.button.\(b.rawValue)")
+      E2EViewFramesTwin.tag(made, "topbar.button.\(b.rawValue)")
+      made.action = { [weak app] in if let app { BarButtons.run(.builtIn(b), app: app) } }
+      ownTips[button] = TwinToolTip(on: made, app: app) { [weak app] in app.map { [BarButtons.toolTip(b, app: $0)] } ?? [] }
+      view = made
+    case .command(let id):
+      let made = TwinPillIconButton(symbol: "command")
+      made.setAccessibilityLabel(BarButtons.title(.command(id), app: app))
+      made.setAccessibilityIdentifier("topbar.button.own.\(id.rawValue)")
+      E2EViewFramesTwin.tag(made, "topbar.button.own.\(id.rawValue)")
+      made.action = { [weak app] in app?.commandSystem?.env.run(id) }
+      ownTips[button] = TwinToolTip(on: made, app: app) { [weak app] in
+        guard let app else { return [] }
+        let env = app.commandSystem?.env
+        return [DewToolTip(BarButtons.title(.command(id), app: app), shortcut: env?.row(id).flatMap { env?.rowShortcutStrings(id, row: $0) } ?? [])]
+      }
+      view = made
+    case .space:
+      view = TwinSpaceSlot(frame: CGRect(x: 0, y: 0, width: TwinSpaceSlot.pillWidth, height: 30))
+    default:
+      let made = TwinPillIconButton(symbol: "ellipsis")
+      made.setAccessibilityLabel("More buttons")
+      made.setAccessibilityIdentifier("topbar.overflow.titleBar")
+      E2EViewFramesTwin.tag(made, "topbar.overflow.titleBar")
+      made.action = { [weak self] in self?.toggleOverflow() }
+      ownTips[button] = TwinToolTip(on: made, app: app) { [DewToolTip("More buttons")] }
+      view = made
+    }
+    view.isHidden = true
+    addSubview(view)
+    ownViews[button] = view
+    return view
+  }
+
+  private func decor(_ item: ButtonLayout.Item, host: NSView) -> TwinEditableDecor {
+    if let decor = decors[item], decor.host === host { return decor }
+    decors[item]?.remove()
+    let decor = TwinEditableDecor(item: item, place: .titleBar, app: app, host: host, id: "titleBar.\(item.id)")
+    decors[item] = decor
+    return decor
+  }
+
+  /// While customizing (the main row's pill): back and forward editable as one, the pill's outline, where drops land in the
+  /// title bar; any time, the "…"'s guide anchors (the folded built-ins').
+  private func layoutYourButtons(_ s: Shown, fold: ButtonFold?, height: CGFloat) {
+    guard showsOwnButtons else { return }
+    let nav = [back, forward].filter { !$0.isHidden && $0.isShown }.map(\.frame)
+    if s.editing, s.hasBackForward, let first = nav.first {
+      let frame = nav.dropFirst().reduce(first) { $0.union($1) }
+      navProbe.frame = frame
+      decor(.builtIn(.backForward), host: navProbe).update(editing: true, dragged: s.dragged == .builtIn(.backForward), visible: true,
+                                                           frame: frame, in: self, motion: layoutMotion)
+    } else {
+      decors[.builtIn(.backForward)]?.update(editing: false, dragged: false, visible: false, frame: .zero, in: self, motion: nil)
+    }
+    TwinYourButtons.outline(editOutline, in: bounds, shown: s.editing, appearance: effectiveAppearance)
+    if s.editing != registeredBar || s.editing {
+      registeredBar = s.editing
+      app.buttonEditing.setBarProbe(self, present: s.editing, for: .titleBar)
+    }
+    overflowList?.items = fold?.folded ?? []
+    if fold?.folded.isEmpty != false { overflowPopover?.close() }
+  }
+
+  /// The "…"'s list of the folded buttons (`ButtonOverflowList` in `.dewPopover(arrowEdge: .bottom)`).
+  private func toggleOverflow() {
+    if let popover = overflowPopover, popover.isShown {
+      popover.close()
+      return
+    }
+    guard let anchor = ownViews[.overflow] else { return }
+    let list = TwinButtonOverflowList(app: app, place: .titleBar, items: laidFold?.folded ?? [])
+    overflowList = list
+    overflowPopover = list.present(from: anchor) { [weak self] in
+      self?.overflowList = nil
+      self?.needsLayout = true
+    }
+    needsLayout = true
   }
 
   @available(*, unavailable)
@@ -303,7 +434,160 @@ final class TwinTitlePill: NSView {
     if showsWorkspace, !side, miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true), let ws = tab.workspace {
       s.crumb = Shown.Crumb(id: ws.id, icon: ws.workspaceIcon, title: ws.title)
     }
+    let layout = app.preferences.buttonLayout
+    s.titleBarItems = layout.titleBar
+    s.hasBackForward = layout.contains(.backForward)
+    if showsOwnButtons {
+      let env = app.commandSystem?.env
+      for item in layout.titleBar {
+        switch item {
+        case .builtIn(.reload), .builtIn(.backForward), .builtIn(.copyLink): break
+        case .builtIn(let b):
+          if BarButtons.applies(b, app: app) {
+            s.applying.insert(b)
+            s.looks[item] = TwinButtonCluster.Look(icon: BarButtons.liveIcon(b, app: app), enabled: true)
+          }
+        case .command(let id):
+          if BarButtons.runs(id, app: app) {
+            s.running.insert(id)
+            let row = env?.row(id)
+            s.looks[item] = TwinButtonCluster.Look(icon: BarButtons.icon(id, row: row), enabled: !(row?.disabled ?? true))
+          }
+        default: break
+        }
+      }
+      s.foldable = Self.foldable(app)
+      if s.applying.contains(.focusMode) { s.focusModeOn = app.focus.focusMode }
+      s.editing = app.buttonEditing.isEditing
+      if let drag = app.buttonEditing.drag, drag.source == .titleBar { s.dragged = drag.item }
+    }
     return s
+  }
+
+  // MARK: "Your buttons" (TitleBarPill's `rightButtons`)
+
+  /// The main row's pill: the person's own buttons, and the editor's (`ButtonEditing`).
+  private var showsOwnButtons: Bool { !side && !miniWindow }
+
+  /// A built-in, one moved here from the top bar, one of the person's own, a space, or the "…" of the ones that folded.
+  enum PillButton: Hashable {
+    case reload, pip, passwords, translator, copyLink
+    case other(ButtonLayout.BuiltIn)
+    case command(CommandID)
+    case space(Int)
+    case overflow
+
+    var isSpace: Bool {
+      if case .space = self { return true }
+      return false
+    }
+
+    /// Its place in the layout; nil for the ones that only show when they apply, and the "…".
+    var item: ButtonLayout.Item? {
+      switch self {
+      case .reload: return .builtIn(.reload)
+      case .copyLink: return .builtIn(.copyLink)
+      case .other(let b): return .builtIn(b)
+      case .command(let id): return .command(id)
+      case .space(let n): return .space(n)
+      case .pip, .passwords, .translator, .overflow: return nil
+      }
+    }
+
+    /// A space 16 pt (`ButtonSpaceSlot.pillWidth`), a button 24 (`iconWidth`).
+    var width: CGFloat { isSpace ? 16 : 24 }
+  }
+
+  /// The title bar's buttons the main pill may fold, in the layout's order (`TitleBarPill.foldable`): copy link, the
+  /// person's own while they run, the top bar's built-ins moved here while they apply. Not reload: it shows only while the
+  /// pointer is on the title bar, taking its room from the title then, so nothing folds or comes back as it comes and goes.
+  static func foldable(_ app: AppState) -> [ButtonLayout.Item] {
+    ButtonLayout.spacedOut(app.preferences.buttonLayout.titleBar.filter { item in
+      switch item {
+      case .builtIn(.copyLink): return true
+      case .builtIn(.reload), .builtIn(.backForward): return false
+      case .builtIn(let b): return BarButtons.applies(b, app: app)
+      case .command(let id): return BarButtons.runs(id, app: app)
+      case .space: return true
+      case .unknown: return false
+      }
+    })
+  }
+
+  /// The pill's least width before the right-hand buttons beside it fold (`TitleBarPill.minimumWidth(tab:side:app:)`,
+  /// the top bar's `MainRowMinimum`): its controls, the title at its least, the buttons that never fold, and the "…" its
+  /// own fold into. From what it shows, never measured.
+  static func rowMinimum(tab: BrowserTab, app: AppState) -> CGFloat {
+    let navigation = !app.preferences.buttonLayout.contains(.backForward) ? 0
+      : CGFloat((app.runtime.canGoBack(tab) ? 1 : 0) + (tab.liveState.canGoForward ? 1 : 0)) * Metrics.topBarButtonMaxWidth
+    let live = tab.liveState
+    var focus = false
+    if let ws = tab.workspace, ws.liveState.focusedOn != .app, ws.liveState.focusedOn != .secondary {
+      focus = app.splitScreenShowsSideTab || (live.isEditableFocused && app.showsTypingIndicator)
+    }
+    let isPrivate = app.runtime.isPrivate(tab)
+    let summary = !isPrivate && (live.pageReport != nil || (!tab.isNativePage && app.backend?.ai.isOn(.summaries) != false))
+    let left = CGFloat(1 + (focus ? 1 : 0) + (summary ? 1 : 0)) * iconWidth
+      + (isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0) + navigation
+    let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
+    let situational = (live.hasVideo ? 1 : 0) + (app.passwords?.showsKeyButton(tabID: tab.id) == true ? 1 : 0)
+      + (AppExtras.topBar?.showsTranslator(on: tab, app: app) == true ? 1 : 0)
+    let right = CGFloat(situational + (foldable(app).isEmpty ? 0 : 1)) * iconWidth
+    return left + 10 + ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0) + right
+  }
+
+  /// The right-hand buttons with `fold`'s out (`TitleBarPill.rightButtons`): the title bar's in the person's order,
+  /// reload only while the pointer is on the pill (never while customizing), Picture in Picture, passwords and translate
+  /// while they apply just before copy link (or last without it); the person's own and the moved built-ins on the main
+  /// row's pill only; spaces only between two buttons; the "…" last when some folded.
+  private func rightButtons(_ fold: ButtonFold?, _ s: Shown, hovering: Bool) -> [PillButton] {
+    var situational: [PillButton] = []
+    if s.hasVideo { situational.append(.pip) }
+    if s.showsPasswords { situational.append(.passwords) }
+    if s.showsTranslator { situational.append(.translator) }
+    let shownSet = fold.map { Set($0.shown) }
+    var b: [PillButton] = []
+    for item in s.titleBarItems where shownSet?.contains(item) != false || item == .builtIn(.reload) {
+      switch item {
+      case .builtIn(.reload): if hovering, !s.editing { b.append(.reload) }
+      case .builtIn(.copyLink):
+        b += situational
+        situational = []
+        b.append(.copyLink)
+      case .builtIn(.backForward): break
+      case .builtIn(let other): if showsOwnButtons, s.applying.contains(other) { b.append(.other(other)) }
+      case .command(let id): if showsOwnButtons, s.running.contains(id) { b.append(.command(id)) }
+      case .space(let n): if showsOwnButtons { b.append(.space(n)) }
+      case .unknown: break
+      }
+    }
+    var out: [PillButton] = []
+    for button in b + situational {
+      if button.isSpace, out.last?.isSpace ?? true { continue }
+      out.append(button)
+    }
+    while out.last?.isSpace == true { out.removeLast() }
+    return out + (fold?.folded.isEmpty == false ? [.overflow] : [])
+  }
+
+  /// The left-hand controls' width (`leftControlsWidth`): the title keeps clear of them.
+  private func leftControlsWidth(_ s: Shown) -> CGFloat {
+    CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
+      + (s.isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0)
+      + (s.hasBackForward ? CGFloat([s.canBack, s.canForward].filter { $0 }.count) * 28 : 0)
+  }
+
+  /// The first variant that fits the pill's width, the most buttons first (`ViewThatFits` over `ButtonFold.variants`):
+  /// one fits when its buttons leave the title its least (`ButtonFit.titleMinimum`, and the breadcrumb's).
+  private func chosenFold(_ s: Shown, width: CGFloat) -> ButtonFold? {
+    guard showsOwnButtons else { return nil }
+    let variants = ButtonFold.variants(s.foldable)
+    let fixed = leftControlsWidth(s) + 10 + ButtonFit.titleMinimum + (s.crumb != nil ? ButtonFit.breadcrumbMinimum : 0)
+    for variant in variants {
+      let buttons = rightButtons(variant, s, hovering: false).reduce(0) { $0 + $1.width }
+      if fixed + buttons <= width { return variant }
+    }
+    return variants.last
   }
 
   /// What follows from what it shows, outside layout: the symbols and their ids, the site's popover going with another
@@ -351,6 +635,8 @@ final class TwinTitlePill: NSView {
       (passwords, ["\(prefix).button.key.fill"]),
       (self, [miniWindow ? "miniWindow.titleBar.\(id)" : side ? "topbar.side.titleBar" : "topbar.titleBar"]),
       (titleGroup, id.isEmpty ? [] : ["\(miniWindow ? "miniWindow" : "topbar").title.\(id)"]),
+      // The title's room ("Your buttons": it keeps `ButtonFit.titleMinimum` before buttons fold).
+      (titleArea, ["\(prefix).titleArea"]),
     ]
     // Only the views whose ids changed: a load starting or ending changes reload's symbol alone, and taking off and
     // putting back every view's probes made 19 or 20 cursor-rect invalidations each time (input logs: 138 in
@@ -427,11 +713,13 @@ final class TwinTitlePill: NSView {
   var minimumWidth: CGFloat {
     let s = shown
     let controls = CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
-      + CGFloat([s.canBack, s.canForward].filter { $0 }.count) * 28
+      + (s.hasBackForward ? CGFloat([s.canBack, s.canForward].filter { $0 }.count) * 28 : 0)
       + (s.isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0)
-    let rightCount = 1 + [s.showsTranslator, s.showsPasswords, s.hasVideo, hoveringPill].filter { $0 }.count
+    // The right-hand buttons with everything that may fold in the "…" (the main row's pill), reload while hovered.
+    let least = showsOwnButtons ? ButtonFold.variants(s.foldable).last : nil
+    let right = rightButtons(least, s, hovering: hoveringPill).reduce(0) { $0 + $1.width }
     let crumb = s.crumb.map { TwinBreadcrumb.fixedWidth(icon: $0.icon) + 5 } ?? 0
-    return controls + 5 + crumb + 15 + 4 + 5 + CGFloat(rightCount) * Self.iconWidth
+    return controls + 5 + crumb + 15 + 4 + 5 + right
   }
 
   private func minimumMayHaveChanged() {
@@ -464,7 +752,7 @@ final class TwinTitlePill: NSView {
     let scale = window?.backingScaleFactor ?? 2
     var left: CGFloat = 0
     // Back / forward, each 28 pt (its glyph's frame, at least 28).
-    for (button, shownNow) in [(back, s.canBack), (forward, s.canForward)] {
+    for (button, shownNow) in [(back, s.hasBackForward && s.canBack), (forward, s.hasBackForward && s.canForward)] {
       button.ink = ink
       if shownNow {
         let frame = CGRect(x: left, y: (height - Metrics.topBarButtonHeight) / 2, width: 28, height: Metrics.topBarButtonHeight)
@@ -523,18 +811,56 @@ final class TwinTitlePill: NSView {
     // From the right: copy link, the translator, the key, Picture in Picture, reload (`rightButtons`' order, reversed).
     // Each comes and goes on `.transition(.opacity)`, under the layout's curve (at once without one); one coming in is at
     // its place at once, the others move over for it.
-    for (button, shownNow) in [(copyLink, true), (translator, s.showsTranslator), (passwords, s.showsPasswords), (pip, s.hasVideo),
-                               (reload, hoveringPill)] {
+    // The buttons in the layout's order ("Your buttons", `rightButtons`), the main row's pill folding what has no room
+    // into a "…". Each built-in comes and goes on `.transition(.opacity)`, under the layout's curve (at once without one);
+    // one coming in is at its place at once, the others move over for it.
+    let fold = chosenFold(s, width: bounds.width)
+    let buttons = rightButtons(fold, s, hovering: hoveringPill)
+    laidFold = fold
+    let fixed: [PillButton: TwinPillIconButton] = [.reload: reload, .pip: pip, .passwords: passwords, .translator: translator, .copyLink: copyLink]
+    let wanted = Set(buttons)
+    for (key, button) in fixed {
       button.ink = ink
       button.accent = s.accent
-      let arriving = shownNow && !button.isShown
-      // Never laid out yet: it has no place to fade in or out at.
-      button.show(shownNow, animation: button.frame.isEmpty ? nil : layoutMotion)
-      guard shownNow else { continue }
-      right -= Self.iconWidth
-      let frame = CGRect(x: right, y: 0, width: Self.iconWidth, height: height)
-      if arriving { TwinLayerMotion.set(button, frame: frame, animation: nil) } else { put(button, frame) }
+      if !wanted.contains(key) { button.show(false, animation: button.frame.isEmpty ? nil : layoutMotion) }
     }
+    for (key, view) in ownViews where !wanted.contains(key) {
+      view.isHidden = true
+      if let item = key.item { decors[item]?.update(editing: false, dragged: false, visible: false, frame: .zero, in: self, motion: nil) }
+    }
+    for button in buttons.reversed() {
+      right -= button.width
+      let frame = CGRect(x: right, y: 0, width: button.width, height: height)
+      let view: NSView
+      if let own = fixed[button] {
+        let arriving = !own.isShown
+        own.show(true, animation: own.frame.isEmpty ? nil : layoutMotion)
+        if arriving { TwinLayerMotion.set(own, frame: frame, animation: nil) } else { put(own, frame) }
+        view = own
+      } else {
+        let made = ownView(button)
+        if let pillButton = made as? TwinPillIconButton {
+          pillButton.ink = ink
+          pillButton.accent = s.accent
+          if case .other(let b) = button { pillButton.highlighted = b == .focusMode && s.focusModeOn }
+          if case .overflow = button { pillButton.highlighted = overflowPopover?.isShown == true }
+          if let item = button.item, let look = s.looks[item] {
+            pillButton.icon = look.icon
+            pillButton.isEnabled = look.enabled
+          }
+        }
+        let arriving = made.isHidden || made.frame.isEmpty
+        made.isHidden = false
+        if arriving { TwinLayerMotion.set(made, frame: frame, animation: nil) } else { put(made, frame) }
+        view = made
+      }
+      // In the layout: editable while customizing (the main row's pill).
+      if showsOwnButtons, let item = button.item {
+        decor(item, host: view).update(editing: s.editing, dragged: s.dragged == item, visible: true, frame: frame, in: self,
+                                       motion: layoutMotion)
+      }
+    }
+    layoutYourButtons(s, fold: fold, height: height)
     // The title's zone (`titleClickArea`): between the left-hand controls and the right-hand buttons.
     let center = CGRect(x: left, y: 0, width: max(0, right - left), height: height)
     zones.center = center
@@ -882,7 +1208,7 @@ final class TwinTitlePill: NSView {
         },
         .button("Show website address", checked: app.preferences.showURLInTitleBar) { [weak app] in app?.preferences.showURLInTitleBar.toggle() },
       ]),
-    ])
+    ] + (showsOwnButtons ? [.divider, .button("Customize Buttons…") { [weak app] in app?.customizeButtons() }] : []))
   }
 
   /// `commands.sitePreferencesPopover(host:isSideTab:privateProfile:pageProfile:pageURL:tabID:)`: the site's settings with
@@ -901,12 +1227,19 @@ final class TwinTitlePill: NSView {
     sitePopover?.close()
     let content = TwinSitePreferencesView(editor: editor, env: commands.env, app: app, showsWebsiteData: true, tabID: tab.id)
     content.setAccessibilityIdentifier("topbar.sitePreferences")
+    E2EViewFramesTwin.tag(content, "topbar.sitePreferences")
     let size = CGSize(width: 350, height: content.height(width: 350))
     content.frame = CGRect(origin: .zero, size: size)
     let controller = NSViewController()
     controller.view = content
     let popover = DewPopover()
     popover.behavior = .transient
+    // In the window's light or dark, not the page band's (`inWindowAppearance`).
+    let dark = app.palette.resolvedColorScheme == .dark
+    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    popover.appearance = NSAppearance(named: contrast ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua)
+                                      : (dark ? .darkAqua : .aqua))
+    content.appearance = popover.appearance
     popover.contentViewController = controller
     popover.contentSize = size
     content.dismiss = { [weak popover] in popover?.close() }
@@ -1246,6 +1579,24 @@ final class TwinPillIconButton: NSView {
   var accent: NSColor = .accentMain { didSet { if accent != oldValue { needsLayout = true } } }
   /// In the accent at rest too (`TitleBarIconButton.highlighted`: the translator).
   var highlighted = false { didSet { if highlighted != oldValue { needsLayout = true } } }
+  /// Any icon instead of `symbol` (`TitleBarIconButton.glyph`: one of the person's own commands, or a top-bar built-in
+  /// moved here): `IconGlyph(icon:font: .body.bold(), size: isIconLike ? nil : 16, imageCornerRadius: 3)`.
+  var icon: IconSpec? { didSet { if icon != oldValue { needsLayout = true } } }
+  /// Can't run now (one of the person's own whose row is disabled): at half opacity, takes no click.
+  var isEnabled = true { didSet { if isEnabled != oldValue { alphaValue = isEnabled ? 1 : 0.5 } } }
+  /// "Your buttons" while customizing: the glyph at `ButtonEditing.glyphScale`.
+  private(set) var editScale: CGFloat = 1
+  /// Its own right-click menu ("Your buttons": Remove Button, Customize Buttons…); nil: the pill's.
+  var contextMenu: (() -> NSMenu?)?
+
+  func setEditScale(_ scale: CGFloat, animation: Animation?) {
+    guard scale != editScale else { return }
+    editScale = scale
+    TwinLayerMotion.set(glyph, "transform.scale", to: scale, animation: animation)
+  }
+
+  // Pointer action: button-right-click
+  override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() ?? super.menu(for: event) }
   private let glyph = TwinStillLayer()
   private var tracking: NSTrackingArea?
   private var hovering = false
@@ -1293,6 +1644,7 @@ final class TwinPillIconButton: NSView {
   }
 
   override func accessibilityPerformPress() -> Bool {
+    guard isEnabled else { return false }
     action?()
     return true
   }
@@ -1311,6 +1663,17 @@ final class TwinPillIconButton: NSView {
     let appearance = effectiveAppearance
     let color = hovering || highlighted ? TwinInk.accent(accent, on: ink, appearance: appearance, opacity: 0.8)
       : (ink?.strong == true ? NSColor.labelColor : .secondaryLabelColor)
+    if let icon {
+      let scale = window?.backingScaleFactor ?? 2
+      guard let drawn = TwinIconGlyph.draw(icon, .init(color: color, fontSize: 13, weight: .bold, size: icon.isIconLike ? 20 : 16,
+                                                       height: icon.isIconLike ? 20 : 16, imageCornerRadius: 3),
+                                           cache: nil, offline: true, appearance: appearance, scale: scale) else { return }
+      glyph.contents = drawn.image
+      glyph.contentsScale = scale
+      glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
+      glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      return
+    }
     guard let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: color, appearance: appearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
     glyph.contents = image.image
@@ -1339,7 +1702,7 @@ final class TwinPillIconButton: NSView {
   // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     press.up(self)
-    if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
 }
 

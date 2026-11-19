@@ -30,6 +30,23 @@ final class TwinTopBarButton: NSView {
   var tint: NSColor? { didSet { if tint != oldValue { updateLook(animated: true) } } }
   /// The curve a new symbol or ink moves on (LayerSymbol's: the change's own animation); nil: at once.
   var changeMotion: Animation?
+  /// Any icon instead of `symbol` ("Your buttons": one of the person's own commands, an emoji among them, or a built-in
+  /// moved here): `IconGlyph(icon:font: .system(size: 16), size: icon.isIconLike ? nil : 16, imageCornerRadius: 3)`.
+  var icon: IconSpec? { didSet { if icon != oldValue { updateImage(animated: true) } } }
+  /// "Your buttons" while customizing: the glyph a little smaller (`ButtonEditing.glyphScale`), so its − and the glyph
+  /// share the button's width. Composed with the hover's scale (on the content), set on the glyph.
+  private(set) var editScale: CGFloat = 1
+  /// The right-click menu ("Your buttons": Remove Button, Customize Buttons…); nil: none.
+  var contextMenu: (() -> NSMenu?)?
+
+  func setEditScale(_ scale: CGFloat, animation: Animation?) {
+    guard scale != editScale else { return }
+    editScale = scale
+    TwinLayerMotion.set(glyph, "transform.scale", to: scale, animation: animation)
+  }
+
+  // Pointer action: button-right-click
+  override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() ?? super.menu(for: event) }
 
   private let glyph = TwinStillLayer()
   /// The glyph and, under it, a progress bar (`DownloadsGlyph`): scaled together on hover.
@@ -106,6 +123,16 @@ final class TwinTopBarButton: NSView {
   /// The glyph, drawn in the ink resolved in this view's appearance (a layer's contents don't follow it by themselves).
   private func updateLook(animated: Bool) {
     let ink: NSColor = tint ?? (self.ink?.strong == true ? .labelColor : .secondaryLabelColor)
+    if let icon, let drawn = TwinIconGlyph.draw(icon, .init(color: ink, fontSize: Metrics.topBarSymbolSize, size: icon.isIconLike ? 20 : 16,
+                                                           height: icon.isIconLike ? 20 : 16, imageCornerRadius: 3),
+                                                cache: nil, offline: true, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+      glyph.removeAnimation(forKey: "twin.contents")
+      glyph.contents = drawn.image
+      glyph.contentsScale = window?.backingScaleFactor ?? 2
+      glyphSize = drawn.frame.size
+      alphaValue = isEnabled ? 1 : StandardButtonMetrics.disabledOpacity
+      return
+    }
     if let image = TwinSymbols.image(symbol, pointSize: Metrics.topBarSymbolSize, color: ink, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       // LayerSymbol: a new symbol or ink fades over on the change's curve, in the render server; else at once.

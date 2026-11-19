@@ -11,7 +11,7 @@ extension UISuites {
 }
 
 /// Today's title pill's test hook (TopBarView.swift's `TitleBarPill.showSiteSettings`): the site's settings shown from a
-/// test. The twin's pill (TwinTitlePill) doesn't answer it yet, so the spec posting it waits there.
+/// test. The twin's main row pill (TwinTitlePill) answers it under E2E.
 enum TitleBarPill {
   static let showSiteSettings = Notification.Name("dew.titleBar.showSiteSettings")
 }

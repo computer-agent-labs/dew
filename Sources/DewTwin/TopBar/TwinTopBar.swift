@@ -17,9 +17,15 @@ final class TwinTopBar: NSView {
   private let focusMode: TwinTopBarButton
   private let dewAgent: TwinTopBarButton
   private let splitScreen: TwinTopBarButton
-  /// While there are downloads: the Downloads side view's button (`DownloadsGlyph`) and a hairline before split screen.
+  /// While there are downloads: the Downloads side view's button (`DownloadsGlyph`); its hairline is the cluster's.
   private let downloads: TwinTopBarButton
-  private let downloadsDivider = TwinStillLayer()
+  /// "Your buttons": the right-hand buttons in the person's order with their own among them (`TopBarRightButtons`), the
+  /// four built-ins above drawn at home there; and the sidebar's row after the toggle (`TopBarLeftSegment.row`), Lazy
+  /// Search at home there.
+  private let rightCluster: TwinButtonCluster
+  private let sidebarRow: TwinButtonCluster
+  /// The left segment's buttons, the toggle and the row (`topbar.sidebarRow`): where drops land in the sidebar's row.
+  private let sidebarProbe = TwinAnchorHost()
   private let mainPill: TwinTitlePill
   /// Split screen: the side page's back / forward and title pill, before the right-hand buttons over the side card.
   private let sidePill: TwinTitlePill
@@ -70,12 +76,22 @@ final class TwinTopBar: NSView {
     downloads.progressFrameID = "topbar.downloads.progress"
     mainPill = TwinTitlePill(app: app, side: false)
     sidePill = TwinTitlePill(app: app, side: true)
+    rightCluster = TwinButtonCluster(place: .topBar, app: app, home: [.focusMode: focusMode, .dewAgent: dewAgent, .downloads: downloads,
+                                                                      .splitScreen: splitScreen])
+    sidebarRow = TwinButtonCluster(place: .sidebar, app: app, home: [.lazySearch: lazySearch])
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(mainSegment)
     addSubview(leftSegment)
-    for view in [leftChrome, lights, sidebarToggle, lazySearch] as [NSView] { leftSegment.addSubview(view) }
-    for view in [mainChrome, rightChrome, mainPill, sidePill, focusMode, dewAgent, downloads, splitScreen] as [NSView] { mainSegment.addSubview(view) }
+    for view in [leftChrome, lights, sidebarProbe, sidebarToggle, sidebarRow] as [NSView] { leftSegment.addSubview(view) }
+    for view in [mainChrome, rightChrome, mainPill, sidePill, rightCluster] as [NSView] { mainSegment.addSubview(view) }
+    E2EViewFramesTwin.tag(sidebarProbe, "topbar.sidebarRow")
+    sidebarRow.barProbe = sidebarProbe
+    for cluster in [rightCluster, sidebarRow] {
+      cluster.onChange = { [weak self] motion in self?.relayout(motion) }
+    }
+    rightCluster.tipsShowWhen = { [weak self] in self?.mainSegment.isLive ?? false }
+    sidebarRow.tipsShowWhen = { [weak self] in self?.leftSegment.isLive ?? false }
     // A card narrower than its row cuts the row off (`.frame(minWidth: 0, maxWidth: .infinity).clipped()`) rather than
     // drawing past it, over the stoplights or the right-hand buttons: each pill lays out at least its minimum wide and is
     // cut at its row's edge (`rowClip`, set in layout). Its minimum changing (reload on hover) lays the row out again.
@@ -86,8 +102,6 @@ final class TwinTopBar: NSView {
     sidePill.isHidden = true
     leftSegment.isHidden = true
     mainSegment.isHidden = true
-    downloadsDivider.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
-    mainSegment.content.layer?.addSublayer(downloadsDivider)
     for segment in [leftSegment, mainSegment] { segment.autoresizingMask = [.width, .height] }
     downloads.action = { [weak app] in app?.toggleSideView(.downloadManager) }
     leftChrome.setAccessibilityIdentifier("topbar.dragStrip.left")
@@ -98,6 +112,8 @@ final class TwinTopBar: NSView {
       app.layout.hoveringLeftPanel = inside && app.layout.showLeftPanel
     }
     for chrome in [leftChrome, mainChrome, rightChrome] {
+      // The right-click menu's "Customize Buttons…" ("Your buttons": the bar's empty space and the sidebar's row too).
+      chrome.customizeButtons = { [weak app] in app?.customizeButtons() }
       chrome.setAlwaysShowTopBar = { [weak app] on in
         guard let app else { return }
         app.preferences.enableAutoHideTopBar = !on
@@ -189,6 +205,16 @@ final class TwinTopBar: NSView {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// "Your buttons" changed what a place shows: the bar laid out again at once, its buttons gliding on `motion` (the
+  /// layout's `.animationWrapper(.fastSnap, value: buttonLayout)`).
+  private func relayout(_ motion: Animation?) {
+    let was = layoutMotion
+    layoutMotion = motion.flatMap { AnimationPolicy.app($0) }
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+    layoutMotion = was
+  }
 
   override var isFlipped: Bool { true }
 
@@ -292,6 +318,11 @@ final class TwinTopBar: NSView {
     var downloadsGlobe = false
     /// The downloads bar's tint (a Magic page's accent can change with the bands' ink the same).
     var accent: NSColor = .accentMain
+    /// The page's row's least width beside the right-hand buttons (`TopBarMainSegment`'s `MainRowMinimum`, without its
+    /// card inset and spacing): the main pill's (`TitleBarPill.minimumWidth`).
+    var mainPillMinimum: CGFloat = 0
+    /// The sidebar's saved width (the row's room on the band, `TopBarLeftSegment.bandRoom`).
+    var savedSidebarWidth: CGFloat = 0
   }
 
   private var shown = Shown()
@@ -370,6 +401,10 @@ final class TwinTopBar: NSView {
         && app.currentWorkspace?.secondaryTabs.isEmpty == false
     }
     s.accent = app.palette.accent
+    if let tab = s.focusedTab.tab {
+      s.mainPillMinimum = TwinTitlePill.rowMinimum(tab: tab, app: app)
+    }
+    s.savedSidebarWidth = app.layout.savedLeftPanelWidth
     return s
   }
 
@@ -447,24 +482,15 @@ final class TwinTopBar: NSView {
   /// The row's top in the strip (TopBarView's `rowTop`).
   /// `DownloadsGlyph`: arrow.down.circle (a globe while the downloads show beside side pages), a progress bar under it
   /// while downloads run, in the accent the band's ink allows.
-  private func placeDownloads(_ right: inout CGFloat, shown: Bool, ink: ToolbarInk?, look: NSAppearance?, rowTop: CGFloat) {
+  private func lookDownloads(shown: Bool, ink: ToolbarInk?, look: NSAppearance?) {
     let has = shown && self.shown.hasDownloads
-    downloads.isHidden = !has
-    downloadsDivider.isHidden = !has
     guard has else { return }
     // Today's `DownloadsGlyph` body runs (perf harness, UIDownloadsGlyphTests): the glyph placed from what the strip shows.
     DownloadsModel.glyphBodies += 1
-    let rowHeight = Metrics.topBarRowHeight
     downloads.symbol = self.shown.downloadsGlobe ? "globe" : "arrow.down.circle"
     downloads.ink = ink
     downloads.progress = self.shown.downloadsProgress
     downloads.progressTint = TwinInk.accent(self.shown.accent, on: ink, appearance: look ?? effectiveAppearance)
-    right -= 1
-    downloadsDivider.frame = CGRect(x: right, y: rowTop + 5, width: 1, height: rowHeight - 10)
-    downloadsDivider.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor(in: look ?? effectiveAppearance)
-    let size = Self.buttonSize(downloads)
-    right -= size.width
-    put(downloads, CGRect(x: right, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
   }
 
   /// A top bar button's laid-out size (here and the floating panel's header): its whole 35 pt
@@ -502,6 +528,54 @@ final class TwinTopBar: NSView {
     return LeftRow(toggleWidth: t, searchWidth: s, searchHidden: false,
                    searchX: max(x + t + leftRowGap, width - Metrics.appMargin - s))
   }
+
+  /// The left segment's buttons after the stoplights (TopBarLeftSegment's `buttons`, here and the floating panel's
+  /// header): the sidebar toggle at `x`, then the sidebar's row ("Your buttons", `TopBarLeftSegment.row`): over a sidebar
+  /// `width` wide at the segment's end (`HStack(spacing: 10) { toggle; Spacer(minLength: 0); row }`, the row offered all
+  /// the room after the toggle, so it folds only when short of it); on the band (`width` nil) just after the toggle, as
+  /// wide as it would be over the sidebar at its saved width (`bandRoom`). Left out when it has nothing to show (and
+  /// isn't being customized). Narrower than the narrowest sidebar, what has no room hides, with no "…". Returns where the
+  /// buttons end (the segment grows past `width` to keep them, `AtLeastWidthLayout`).
+  static func placeSidebarRow(toggle: TwinTopBarButton, row: TwinButtonCluster, probe: NSView, x: CGFloat, rowTop: CGFloat,
+                              width: CGFloat?, bandRoom: CGFloat, put: (NSView, CGRect) -> Void) -> CGFloat {
+    let rowHeight = Metrics.topBarRowHeight
+    let toggleSize = buttonSize(toggle)
+    put(toggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
+    var end = x + toggleSize.width
+    let showsRow = !row.state.items.isEmpty || row.state.editing
+    row.showsOverflow = (width ?? .infinity) >= Metrics.sidebarMinWidth
+    row.isHidden = !showsRow
+    if showsRow {
+      let rowX: CGFloat, rowWidth: CGFloat
+      if let width {
+        let room = width - Metrics.appMargin - end - leftRowGap
+        rowWidth = row.fit(room: max(0, room))
+        rowX = max(end + leftRowGap, width - Metrics.appMargin - rowWidth)
+      } else {
+        rowWidth = row.fit(room: bandRoom)
+        rowX = end + 10
+      }
+      put(row, CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight))
+      row.needsLayout = true
+      row.layoutSubtreeIfNeeded()
+      // On the band its frame is `.frame(maxWidth: bandRoom, alignment: .leading)`: it takes the band's room whatever its
+      // buttons need, so the page's row starts where it would beside the sidebar at its saved width.
+      end = rowX + (width == nil ? max(rowWidth, bandRoom) : rowWidth)
+    }
+    // The whole row takes drops while customizing (left of the first: before it).
+    probe.frame = CGRect(x: x, y: rowTop, width: max(0, end - x), height: rowHeight)
+    return end
+  }
+
+  /// The sidebar's row's room on the band (`TopBarLeftSegment.bandRoom`): what it would have over the sidebar at its saved
+  /// width, after the window's buttons, the toggle and their spacing.
+  static func bandRoom(savedWidth: CGFloat, fullScreen: Bool) -> CGFloat {
+    let lights = fullScreen ? 0 : CGFloat(3) * Metrics.stoplightSize + 2 * Metrics.stoplightSpacing + 5 + 10
+    return max(0, savedWidth - stoplightsInset - lights - Metrics.topBarButtonMaxWidth - 10 - Metrics.appMargin)
+  }
+
+  /// The side page's pill's least room in split screen, before the buttons after it fold (`TopBarView.sidePillReserve`).
+  static let sidePillReserve: CGFloat = 120
 
   static func rowTop(_ geometry: ShellGeometry) -> CGFloat {
     geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2
@@ -576,9 +650,12 @@ final class TwinTopBar: NSView {
     let showsLeft = geometry.showsTopBarLeftSegment
     let covered = geometry.sidebarPanelShown
     layoutMotion = leftArriving ? nil : motion
+    var rowEnd: CGFloat = 0
+    // Customized only while the segment shows and the floating panel (which has its own row) doesn't cover it: the two
+    // would register the same drop area.
+    sidebarRow.editable = showsLeft && !geometry.sidebarPanelShown
     if showsLeft {
       sidebarToggle.isHidden = false
-      lazySearch.isHidden = false
       let onFrame = sidebarVisible
       var x = onFrame || s.fullScreen ? Self.stoplightsInset : Self.cardStoplightsInset
       lights.isHidden = s.fullScreen
@@ -589,28 +666,16 @@ final class TwinTopBar: NSView {
       }
       let segmentInk = sidebarVisible ? nil : mainInk
       sidebarToggle.ink = segmentInk
+      sidebarRow.ink = segmentInk
       lazySearch.ink = segmentInk
-      for view in [lights, sidebarToggle, lazySearch] as [NSView] { Self.look(view, sidebarVisible ? nil : mainLook) }
-      var toggleSize = Self.buttonSize(sidebarToggle)
-      var searchSize = Self.buttonSize(lazySearch)
-      let searchX: CGFloat
-      if let width = geometry.topBarLeftSegmentWidth {
-        // Over a sidebar: today's ViewThatFits row (`leftRow`), search at the segment's end.
-        let row = Self.leftRow(toggle: sidebarToggle, search: lazySearch, x: x, width: width)
-        toggleSize.width = row.toggleWidth
-        searchSize.width = row.searchWidth
-        lazySearch.isHidden = row.searchHidden
-        searchX = row.searchX
-        put(sidebarToggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
-      } else {
-        put(sidebarToggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
-        searchX = sidebarToggle.frame.maxX + 10
-      }
-      put(lazySearch, CGRect(x: searchX, y: rowTop + (rowHeight - searchSize.height) / 2, width: searchSize.width, height: searchSize.height))
+      for view in [lights, sidebarToggle, sidebarRow, lazySearch] as [NSView] { Self.look(view, sidebarVisible ? nil : mainLook) }
+      sidebarRow.layoutMotion = layoutMotion
+      rowEnd = Self.placeSidebarRow(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, x: x, rowTop: rowTop,
+                                    width: geometry.topBarLeftSegmentWidth,
+                                    bandRoom: Self.bandRoom(savedWidth: s.savedSidebarWidth, fullScreen: s.fullScreen), put: put)
     }
 
-    let leftWidth = showsLeft ? max(geometry.topBarLeftSegmentWidth ?? 0, lazySearch.isHidden ? sidebarToggle.frame.maxX + Metrics.appMargin
-                                                                                          : lazySearch.frame.maxX + Metrics.appMargin) : 0
+    let leftWidth = showsLeft ? max(geometry.topBarLeftSegmentWidth ?? 0, rowEnd + Metrics.appMargin) : 0
     if showsLeft {
       put(leftChrome, CGRect(x: 0, y: 0, width: leftWidth, height: bounds.height))
       laidLeftWidth = leftWidth
@@ -660,31 +725,43 @@ final class TwinTopBar: NSView {
       button.changeMotion = layoutMotion
       Self.look(button, rightLook)
     }
+    Self.look(rightCluster, rightLook)
     // LayerSymbol: its symbol (focus mode) and ink (the band it's on) move on the shell's curve.
-    focusMode.changeMotion = layoutMotion
     focusMode.symbol = s.focusMode ? "target" : "circle.circle"
     focusMode.setAccessibilityLabel(s.focusMode ? "Leave focus mode" : "Enter focus mode")
     let dewAgentActive = s.dewAgentActive
     let rewording = s.rewording
-    let showsDewAgent = s.showsDewAgent
     // Dew's sparkle (`DewImage.symbol(.dewAgent)`); filled in Dew Agent's colour while the chat shows or a reword runs (then
     // it pulses).
-    dewAgent.changeMotion = layoutMotion
     dewAgent.symbol = (dewAgentActive || rewording ? DewSymbol.dewAgentFilled : DewSymbol.dewAgent).rawValue
     dewAgent.tint = dewAgentActive || rewording ? TwinInk.accent(BrandColor.fig.nsColor, on: rightInk, appearance: rightLook ?? effectiveAppearance) : nil
     splitScreen.isEnabled = s.hasWorkspace
-    var right = bounds.width - 15
-    for (button, shown) in [(splitScreen, true), (dewAgent, showsDewAgent), (focusMode, true)] {
-      button.ink = rightInk
-      button.isHidden = !showsMain || !shown
-      guard showsMain, shown else { continue }
-      let size = Self.buttonSize(button)
-      right -= size.width
-      put(button, CGRect(x: right, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
-      // Downloads and its hairline (`Divider`, 5 pt off the row's top and bottom, at 50 %) share split screen's group.
-      if button === splitScreen { placeDownloads(&right, shown: showsMain, ink: rightInk, look: rightLook, rowTop: rowTop) }
-      // The two groups (focus + Dew Agent, then split screen) are 8 pt apart (SwiftUI's HStack spacing).
-      if button === splitScreen { right -= 8 }
+    for button in [splitScreen, dewAgent, focusMode, downloads] { button.ink = rightInk }
+    rightCluster.ink = rightInk
+    lookDownloads(shown: showsMain, ink: rightInk, look: rightLook)
+    // "Your buttons" (`TopBarRightButtons`): the person's order, folded into a "…" when the row is short of room. Its room:
+    // what the page's row leaves at its least (`TopBarRowLayout`: the pill's least, the card's inset and the 30 pt before
+    // the buttons), or in split screen the side card's row less the side page's pill's least and the 30 pt between.
+    let splitRow = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+    let room: CGFloat
+    if splitRow {
+      let sideWidth = max(0, geometry.input.windowSize.width - geometry.mainCard.maxX)
+      room = sideWidth - ShellGeometry.handleColumn - Self.cardInset - 15 - 30 - (s.splitShowsSide ? Self.sidePillReserve : 0)
+    } else {
+      let start = showsLeft ? leftWidth : 0
+      let minimum = mainPill.tab == nil ? 0 : (sidebarVisible ? Self.cardInset : 0) + 30 + s.mainPillMinimum
+      room = bounds.width - 15 - start - minimum
+    }
+    rightCluster.layoutMotion = layoutMotion
+    let clusterWidth = rightCluster.fit(room: max(0, room))
+    rightCluster.isHidden = !showsMain
+    var right = bounds.width - 15 - clusterWidth
+    if showsMain {
+      put(rightCluster, CGRect(x: right, y: rowTop, width: clusterWidth, height: rowHeight))
+      rightCluster.needsLayout = true
+      rightCluster.layoutSubtreeIfNeeded()
+    } else {
+      right = bounds.width - 15
     }
     for button in [splitScreen, dewAgent, focusMode, downloads] { button.changeMotion = nil }
     dewAgent.pulsing = rewording
