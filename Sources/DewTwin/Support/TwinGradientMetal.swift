@@ -215,6 +215,11 @@ enum TwinGradientMetal {
       let props: [IOSurfacePropertyKey: Any] = [.width: draw.pixels.width, .height: draw.pixels.height, .bytesPerElement: 4,
                                                 .pixelFormat: UInt32(0x4247_5241)]  // 'BGRA'
       guard let padded, let surface = IOSurface(properties: props) else { return nil }
+      // Tagged sRGB, as RenderBox's own surface is: Core Animation then matches it to the display the same way (on a
+      // display that isn't sRGB, an untagged surface was 1-2 levels off everywhere: a test Mac, 2x).
+      if let space = CGColorSpace(name: TwinGradientMetal.surfaceSpace), let list = space.copyPropertyList() {
+        IOSurfaceSetValue(unsafeBitCast(surface, to: IOSurfaceRef.self), kIOSurfaceColorSpace, list)
+      }
       let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: draw.pixels.width, height: draw.pixels.height, mipmapped: false)
       td.usage = .shaderRead
       td.storageMode = .shared
@@ -251,6 +256,9 @@ enum TwinGradientMetal {
 
     private var padded: MTLTexture?
   }
+
+  /// The colour space the surface is tagged with (sRGB; a test harness tags it otherwise to see Core Animation read it).
+  nonisolated(unsafe) static var surfaceSpace: CFString = CGColorSpace.sRGB
 
   /// RenderBox's `primitive_gradient_vertex` and `primitive_gradient_fragment` for one plain gradient fill (pad, even
   /// stops, no clip, normal blend over a cleared surface), with the same operations in the same precision.
