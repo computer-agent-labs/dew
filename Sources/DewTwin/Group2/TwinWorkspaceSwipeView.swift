@@ -191,6 +191,7 @@ final class TwinWorkspaceSwipeView: NSView {
     // Built while a swipe is under way (the fingers head its way): on screen, so its rows observe.
     if displayLink != nil { preview.rowsLive = true }
     preview.layoutSubtreeIfNeeded()
+    if displayLink != nil { Self.drawNow(preview) }
     CATransaction.commit()
     previews[workspace.id] = preview
     offsets[workspace.id] = k
@@ -285,6 +286,7 @@ final class TwinWorkspaceSwipeView: NSView {
     for (id, preview) in previews where offsets[id] != 0 || cover?.id == id {
       preview.rowsLive = true
       preview.layoutSubtreeIfNeeded()
+      Self.drawNow(preview)
     }
     // A neighbour not built yet (a swipe right after a switch) is built once the fingers head its way, once (never per
     // packet), so a swipe the other way never pays for it.
@@ -309,6 +311,20 @@ final class TwinWorkspaceSwipeView: NSView {
 
   /// Neighbours this swipe still lacks, by side.
   private var pending: [Int: Workspace] = [:]
+
+  /// Draws what a view and its subviews draw (their text) into their layers now. A preview waits beside the viewport, clipped
+  /// away, and the swipe brings it in by the strip's transform alone, so AppKit, which draws only what's visible, never
+  /// drew its labels: the workspace's name, Clear, New Page and the pages' titles were missing from the incoming preview,
+  /// its icons there. Views already drawn and unchanged are left alone.
+  static func drawNow(_ view: NSView) {
+    guard !view.isHidden else { return }
+    // The labels (controls) and whatever is marked to draw; plain containers draw nothing and get no backing store.
+    if let layer = view.layer, view.needsDisplay || (view is NSControl && layer.contents == nil) {
+      layer.setNeedsDisplay()
+      layer.displayIfNeeded()
+    }
+    for subview in view.subviews { drawNow(subview) }
+  }
 
   func move(to x: CGFloat) {
     if x != 0, let workspace = pending.removeValue(forKey: x > 0 ? -1 : 1) { build(workspace, at: x > 0 ? -1 : 1) }
