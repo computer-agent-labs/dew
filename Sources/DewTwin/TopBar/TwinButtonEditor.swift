@@ -263,6 +263,9 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
   var leaving = false
   private let surface = TwinStillShapeLayer()
   private let border = TwinStillShapeLayer()
+  /// Reset's and Done's shadows (the panel's shadow under each part, `layout`), from their rounded rects: a shadow set on
+  /// their own layers never drew (in captures).
+  private let buttonShadows = [TwinStillShapeLayer(), TwinStillShapeLayer()]
   private let heading = TwinLabel(labelWithString: "Drag buttons into the bars and the sidebar, along them, or off them.")
   private let reset: TwinPromptCard.ActionButton
   private let done: TwinPromptCard.ActionButton
@@ -305,6 +308,12 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     wantsLayer = true
     layer?.addSublayer(surface)
     layer?.addSublayer(border)
+    for shadow in buttonShadows {
+      shadow.fillColor = nil
+      shadow.shadowColor = NSColor.black.cgColor
+      shadow.shadowRadius = 12
+      layer?.addSublayer(shadow)
+    }
     surface.shadowColor = NSColor.black.cgColor
     surface.shadowOpacity = 0.16
     surface.shadowRadius = 12
@@ -550,12 +559,19 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     // under each thing in the panel too, not only under the panel: Reset and Done, the words, the cards, the search field,
     // the Space and the results each cast it (measured under today's Done: 10.6 % darker 1 pt below it, fading to 3 % 17 pt
     // down, a 12 pt blur). One shadow per part, each part's own picture: as today's, a button's words cast none on it.
-    for part in [heading, reset, done, whenNeededGroup, hiddenSection, search, space, results] as [NSView] {
+    for part in [heading, whenNeededGroup, hiddenSection, search, space, results] as [NSView] {
       guard let partLayer = part.layer else { continue }
       partLayer.shadowColor = NSColor.black.cgColor
       partLayer.shadowOpacity = 0.16
       partLayer.shadowRadius = 12
       partLayer.shadowOffset = CGSize(width: 0, height: down)
+    }
+    // Reset and Done: their 8 pt continuous corners; Reset's at its 50 % while it's off, as its picture is.
+    for (shadow, button) in zip(buttonShadows, [reset, done]) {
+      shadow.frame = button.frame
+      shadow.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: button.frame.size), radius: 8)
+      shadow.shadowOpacity = Float(0.16 * button.alphaValue)
+      shadow.shadowOffset = CGSize(width: 0, height: down)
     }
     border.frame = bounds
     border.path = Self.shape(bounds.insetBy(dx: 0.25, dy: 0.25), radius: 13.75)
