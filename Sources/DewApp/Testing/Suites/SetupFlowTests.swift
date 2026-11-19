@@ -786,8 +786,12 @@ extension DewAccountSuites {
       try await Self.click("setup.primary", "Bring it over", in: w, ctx)
       try await ctx.waitUntil("waiting for the switch", timeout: 10) { flow.access == .waitingForBrowserData }
       _ = try await ctx.visibleControl("setup.importWaiting", in: w, "what to do while it waits")
-      _ = try await ctx.visibleControl("setup.callout.retry", in: w, "Try again")
-      _ = try await ctx.visibleControl("setup.callout.continue", in: w, "Continue without")
+      let settings = try await ctx.visibleControl("setup.callout.settings", in: w, "Open Settings")
+      let retry = try await ctx.visibleControl("setup.callout.retry", in: w, "Try again")
+      let skip = try await ctx.visibleControl("setup.callout.continue", in: w, "Skip")
+      // Three links crammed into one row would wrap "Continue without" onto a second line.
+      ctx.expect(abs(settings.midY - retry.midY) < 1 && abs(retry.midY - skip.midY) < 1 && skip.height <= settings.height,
+                 "the actions on one row, none wrapped", "\(settings) \(retry) \(skip)")
       try await ctx.waitUntil("the page waits on what comes over", timeout: 3) { setup.model.importStage == .what }
       ctx.expect(opened.last?.absoluteString.contains("Privacy_FilesAndFolders") == true, "Files & Folders opened", "\(opened)")
       ctx.capture(w, "setup-chrome-waiting")

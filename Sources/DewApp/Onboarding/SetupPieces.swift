@@ -290,10 +290,15 @@ struct SetupRowBadge: View {
   }
 }
 
-/// A small text button in a callout ("Try again", "Open Settings").
+/// An action in a callout ("Try again", "Open Settings").
 struct SetupCalloutAction: Identifiable {
+  /// `link`: mandarin text, side by side with the others. A wait's one row (three links crammed in one row would
+  /// wrap): `filled`, the step to take, and `tinted` beside it, as small buttons; `quiet`, grey text at the
+  /// row's end, the way out.
+  enum Kind { case link, filled, tinted, quiet }
   let title: String
   let id: String
+  var kind = Kind.link
   let run: () -> Void
 }
 
@@ -312,38 +317,77 @@ struct SetupPromptCallout: View {
     let dark = colorScheme == .dark
     let tint = done ? Color.green : SetupColors.accent
     let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-    HStack(alignment: .center, spacing: 7) {
+    HStack(alignment: .top, spacing: 9) {
+      // On the title's line, not floating in the middle of a tall callout.
       Image(systemName: icon)
-        .font(.system(size: 12, weight: .bold))
+        .font(.system(size: 9.5, weight: .bold))
         .foregroundStyle(done ? Color.white : SetupColors.onAccent)
-        .frame(width: 22, height: 22)
+        .frame(width: 18, height: 18)
         .background(Circle().fill(done ? Color.green : SetupColors.accent))
-      VStack(alignment: .leading, spacing: 1) {
+      VStack(alignment: .leading, spacing: 0) {
         Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
-        Text(LocalizedStringKey(detail)).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          .frame(minHeight: 18)
+        Text(LocalizedStringKey(detail)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineSpacing(2)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.top, 2)
         if !actions.isEmpty {
-          HStack(spacing: 14) {
-            ForEach(actions) { action in
-              Button(action.title) { if !SetupPress.isRepeatClick { action.run() } }
-                .buttonStyle(.dewPlain)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(SetupColors.accent)
-                .e2eFrame("setup.callout.\(action.id)")
+          let links = actions.allSatisfy { $0.kind == .link }
+          HStack(spacing: links ? 14 : 8) {
+            ForEach(actions.filter { $0.kind != .quiet }) { button($0) }
+            if actions.contains(where: { $0.kind == .quiet }) {
+              Spacer(minLength: 8)
+              ForEach(actions.filter { $0.kind == .quiet }) { button($0) }
             }
           }
-          .padding(.top, 5)
+          .padding(.top, links ? 5 : 10)
         }
       }
       Spacer(minLength: 0)
     }
     // The disc and the text on the lists' columns (disc centre 19 pt in, text 37 pt in).
-    .padding(.leading, 8)
-    .padding(.trailing, 11)
-    .padding(.vertical, 9)
+    .padding(.leading, 10)
+    .padding(.trailing, 12)
+    .padding(.vertical, 12)
     .background {
       // The list's own neutral glass, only its edge tinted: the colour is the disc's.
       shape.fill(dark ? Color.white.opacity(0.06) : Color.white.opacity(0.55))
         .overlay { shape.strokeBorder(tint.opacity(0.35), lineWidth: 1) }
+    }
+  }
+
+  @ViewBuilder private func button(_ action: SetupCalloutAction) -> some View {
+    let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+    switch action.kind {
+    case .link:
+      Button(action.title, action: action.run)
+        .buttonStyle(.dewPlain)
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(SetupColors.accent)
+        .e2eFrame("setup.callout.\(action.id)")
+    case .filled, .tinted:
+      let filled = action.kind == .filled
+      Button(action: action.run) {
+        Text(action.title)
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(filled ? SetupColors.onAccent : SetupColors.accent)
+          .lineLimit(1)
+          .fixedSize()
+          .padding(.horizontal, 10)
+          .frame(height: 24)
+          .background(shape.fill(filled ? SetupColors.accent : SetupColors.accent.opacity(0.16)))
+          .contentShape(shape)
+      }
+      .buttonStyle(SignInPressStyle())
+      .e2eFrame("setup.callout.\(action.id)")
+    case .quiet:
+      Button(action: action.run) {
+        Text(action.title).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+          .lineLimit(1).fixedSize()
+          .frame(height: 24)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(SignInPressStyle())
+      .e2eFrame("setup.callout.\(action.id)")
     }
   }
 }

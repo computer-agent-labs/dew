@@ -400,11 +400,13 @@ private struct ImportWhatColumn: View {
   }
 
   private func waitActions(_ flow: ImportFlow, settings: ImportPermission) -> [SetupCalloutAction] {
-    var actions = [SetupCalloutAction(title: "Try again", id: "retry") { system.retryImport() },
-                   SetupCalloutAction(title: "Open Settings", id: "settings") { system.openSettings(for: settings) }]
-    if flow.mayNeedRelaunch { actions.append(SetupCalloutAction(title: "Quit & Reopen", id: "relaunch") { system.relaunchToContinue() }) }
-    actions.append(SetupCalloutAction(title: "Continue without", id: "continue") { system.continueWithoutRest() })
-    return actions
+    // One row that never wraps: the step to take, the one beside it, and the way out. Once a retry still found it off
+    // (macOS may only tell a reopened Dew), Quit & Reopen takes Try again's place.
+    [SetupCalloutAction(title: "Open Settings", id: "settings", kind: .filled) { system.openSettings(for: settings) },
+     flow.mayNeedRelaunch
+       ? SetupCalloutAction(title: "Quit & Reopen", id: "relaunch", kind: .tinted) { system.relaunchToContinue() }
+       : SetupCalloutAction(title: "Try again", id: "retry", kind: .tinted) { system.retryImport() },
+     SetupCalloutAction(title: "Skip", id: "continue", kind: .quiet) { system.continueWithoutRest() }]
   }
 }
 
