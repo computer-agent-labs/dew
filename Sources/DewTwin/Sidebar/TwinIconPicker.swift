@@ -384,6 +384,9 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       var y: CGFloat = 0
       let wide = contentWidth > columnsWidth
       let inset = wide ? (contentWidth - columnsWidth) / 2 : 0
+      // Today's LazyVGrid: each row as tall as its 35 pt cells, 1 pt apart (36 pt), not the 33 pt column's 34 (measured
+      // 19 Nov: the rows drifted 2 px up each). The workspace editor's only (`wide`): the shelves' picker keeps its own.
+      let pitch = wide ? Self.cell + Self.spacing : Self.column + Self.spacing
       for section in sections {
         if let title = section.title {
           headers.append((CGRect(x: wide ? 0 : 1, y: y + 3, width: wide ? contentWidth : columnsWidth, height: 16), title))
@@ -392,10 +395,10 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
         for (i, value) in section.items.enumerated() {
           let col = i % 7, row = i / 7
           let x = inset + 1 + CGFloat(col) * (Self.column + Self.spacing) + (Self.column - Self.cell) / 2
-          cells.append((CGRect(x: x, y: y + CGFloat(row) * (Self.column + Self.spacing), width: Self.cell, height: Self.cell), value))
+          cells.append((CGRect(x: x, y: y + CGFloat(row) * pitch, width: Self.cell, height: Self.cell), value))
         }
         let rows = (section.items.count + 6) / 7
-        y += CGFloat(rows) * (Self.column + Self.spacing)
+        y += CGFloat(rows) * pitch
       }
       contentHeight = y + 2
       hovered = nil
@@ -496,7 +499,11 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
         if isEmoji {
           let text = cell.value as NSString
           let size = text.size(withAttributes: [.font: emojiFont])
-          text.draw(at: CGPoint(x: cell.rect.midX - size.width / 2, y: cell.rect.midY - size.height / 2), withAttributes: [.font: emojiFont])
+          // On a whole pixel, as SwiftUI places a Text: an emoji drawn between pixels was blurred and
+          // 0.65 px left of today's.
+          let scale = window?.backingScaleFactor ?? 2
+          let at = CGPoint(x: TwinPixel.round(cell.rect.midX - size.width / 2, scale: scale), y: TwinPixel.round(cell.rect.midY - size.height / 2, scale: scale))
+          text.draw(at: at, withAttributes: [.font: emojiFont])
         } else if let drawn = TwinSymbols.image(cell.value, pointSize: NSFont.preferredFont(forTextStyle: .title2).pointSize, color: .labelColor,
                                                 appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
           // Monochrome (its own picture, so the tint can't reach the cell's highlight): a one-colour palette filled cut-outs.
