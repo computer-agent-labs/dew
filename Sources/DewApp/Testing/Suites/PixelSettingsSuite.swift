@@ -333,6 +333,15 @@ final class PixelSettings {
     CATransaction.flush()
     await ctx.sleep(0.15)
     ctx.capture(w, "pixel/settings/\(name)")
+    // Where each tagged control is, to the hundredth of a point, so a difference can be told apart as layout (the
+    // frames differ) or drawing (the frames agree).
+    if name.hasSuffix("/light"), name.contains("top") || name.hasPrefix("signin") {
+      let frames = UIAnchors.ids(prefix: "preferences.", in: w).compactMap { id -> String? in
+        guard let f = UIAnchors.frame(id, in: w) else { return nil }
+        return String(format: "%@=%.2f,%.2f,%.2f,%.2f", id, f.minX, f.minY, f.width, f.height)
+      }
+      ctx.log("pixel frames \(name): " + frames.joined(separator: " | "))
+    }
   }
 
   /// The pointer over `id`'s middle; the still after it is taken with `park: false`.
