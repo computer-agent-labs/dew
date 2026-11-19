@@ -518,20 +518,23 @@ final class TwinPeek: NSView {
   private func updateFind(animated: Bool) {
     guard let find else { return }
     let motion = animated ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil
-    let shown = CGRect(x: 0, y: 0, width: findClip.bounds.width, height: TwinFindBar.height)
-    let above = shown.offsetBy(dx: 0, dy: -TwinFindBar.height)
+    // As tall as its row (`TwinFindBar.height`'s instance value: 47 pt open and empty, 50 with a result).
+    func frames(_ height: CGFloat) -> (shown: CGRect, above: CGRect) {
+      let shown = CGRect(x: 0, y: 0, width: findClip.bounds.width, height: height)
+      return (shown, shown.offsetBy(dx: 0, dy: -height))
+    }
     if finding {
       let bar = findBar ?? {
         let bar = TwinFindBar(app: app, peek: handle, find: find)
         findClip.addSubview(bar)
         findBar = bar
-        bar.frame = above
+        bar.frame = frames(bar.height).above
         return bar
       }()
-      TwinLayerMotion.set(bar, frame: shown, animation: motion)
+      TwinLayerMotion.set(bar, frame: frames(bar.height).shown, animation: motion)
     } else if let bar = findBar {
       findBar = nil
-      TwinLayerMotion.set(bar, frame: above, animation: motion)
+      TwinLayerMotion.set(bar, frame: frames(bar.frame.height).above, animation: motion)
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0)) { bar.removeFromSuperview() }
     }
     // With `AppState.peekInRoot` the bar's slide also lays out the root, as today's find bar drawn in the root re-renders
@@ -856,7 +859,10 @@ final class TwinPeekButtons: NSView {
         glyph.contents = image.image
         glyph.contentsScale = image.scale
         glyph.bounds = CGRect(origin: .zero, size: image.size)
-        glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        // Centred with its top-left on a whole pixel, as SwiftUI places an image in its frame (centred exactly,
+        // the glyph fell between pixels and came out soft, half a pixel off today's).
+        let frame = TwinPixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
+        glyph.position = CGPoint(x: frame.midX, y: frame.midY)
       }
     }
 

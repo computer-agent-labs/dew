@@ -9,7 +9,11 @@ import DewCore
 @MainActor
 final class TwinNewPage: NSView {
   private let app: AppState
-  private let gradient = TwinStillGradientLayer()
+  /// The gradient as a picture Core Graphics draws (today's `Canvas` fill): a `CAGradientLayer` dithers its colours ±1
+  /// level where today's bands are clean (measured: 1-2 level noise over the whole New Page and empty workspace).
+  private let gradient = TwinStillLayer()
+  /// What the picture was drawn for: drawn again only when one of these changes.
+  private var drawn: (look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat)?
   /// What it draws: read when it appears, on a theme change and each minute, never in layout or drawing (port rule 1).
   private var look: NewPageBackdrop.Look
   private var timer: Timer?
@@ -22,8 +26,8 @@ final class TwinNewPage: NSView {
     wantsLayer = true
     layer?.masksToBounds = true
     layer?.cornerCurve = .continuous
-    gradient.actions = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "locations": NSNull(),
-                        "startPoint": NSNull(), "endPoint": NSNull(), "type": NSNull()]
+    gradient.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "contentsScale": NSNull()]
+    gradient.contentsGravity = .resize
     layer?.addSublayer(gradient)
     setAccessibilityIdentifier("content.newPageBackground")
     E2EViewFramesTwin.tag(self, "content.newPageBackground")
@@ -134,25 +138,52 @@ final class TwinNewPage: NSView {
   private func draw(in size: CGSize) {
     guard size.width > 0, size.height > 0 else { return }
     let look = self.look
+    let scale = window?.backingScaleFactor ?? 2
+    if let drawn, drawn.look == look, drawn.size == size, drawn.scale == scale { return }
+    let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
+    // Drawn at half-float precision in extended sRGB, then rounded once into 8-bit sRGB: of the ways Core Graphics can
+    // draw it, the nearest to SwiftUI's Canvas (measured, 19 Nov: 68 % of pixels 1 level off, max 2; 8-bit sRGB
+    // drawing 72 %, max 2, and the CAGradientLayer's dither more). SwiftUI's own fill isn't reproducible exactly (its
+    // values aren't even mirror-symmetric where the gradient is), so a 1-level floor stays. Never a float picture on the
+    // layer itself (Core Animation dithers those).
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB), let wide = CGColorSpace(name: CGColorSpace.extendedSRGB),
+          let context = CGContext(data: nil, width: pixels.width, height: pixels.height, bitsPerComponent: 16, bytesPerRow: 0, space: wide,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue
+                                    | CGBitmapInfo.byteOrder16Little.rawValue) else { return }
+    // Top-left origin in points, as the Canvas draws.
+    context.translateBy(x: 0, y: CGFloat(pixels.height))
+    context.scaleBy(x: scale, y: -scale)
+    // `NewPageBackdropView.gradient`'s 33 samples over the ray, mixed in sRGB.
     let count = 33
-    let space = CGColorSpace(name: CGColorSpace.sRGB)!
-    gradient.colors = (0..<count).map { index -> CGColor in
+    let colors = (0..<count).map { index -> CGColor in
       let c = look.color(at: Double(index) / Double(count - 1))
       return CGColor(colorSpace: space, components: [CGFloat(c.r), CGFloat(c.g), CGFloat(c.b), CGFloat(c.a)]) ?? CGColor(gray: 0, alpha: 1)
     }
-    gradient.locations = (0..<count).map { NSNumber(value: Double($0) / Double(count - 1)) }
+    let locations = (0..<count).map { CGFloat($0) / CGFloat(count - 1) }
+    guard let cg = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: locations) else { return }
+    let past: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
     switch look.shape {
     case .linear(let degrees):
       let (ray, length) = NewPageBackdrop.Look.ray(degrees: degrees, in: size)
       let half = CGVector(dx: ray.dx * length / 2, dy: ray.dy * length / 2)
-      gradient.type = .axial
-      gradient.startPoint = CGPoint(x: (size.width / 2 - half.dx) / size.width, y: (size.height / 2 - half.dy) / size.height)
-      gradient.endPoint = CGPoint(x: (size.width / 2 + half.dx) / size.width, y: (size.height / 2 + half.dy) / size.height)
+      let center = CGPoint(x: size.width / 2, y: size.height / 2)
+      context.drawLinearGradient(cg, start: CGPoint(x: center.x - half.dx, y: center.y - half.dy),
+                                 end: CGPoint(x: center.x + half.dx, y: center.y + half.dy), options: past)
     case let .radial(center, radii):
-      // The ellipse's radii as fractions of the view, as the Canvas squashes a circle of radius rx.
-      gradient.type = .radial
-      gradient.startPoint = center
-      gradient.endPoint = CGPoint(x: center.x + radii.width, y: center.y + radii.height)
+      // A circle of radius rx squashed to the ellipse, as the Canvas draws it.
+      let rx = radii.width * size.width, ry = radii.height * size.height
+      guard rx > 0, ry > 0 else { return }
+      context.translateBy(x: center.x * size.width, y: center.y * size.height)
+      context.scaleBy(x: 1, y: ry / rx)
+      context.drawRadialGradient(cg, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: rx, options: past)
     }
+    guard let float = context.makeImage(),
+          let eight = CGContext(data: nil, width: pixels.width, height: pixels.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+    eight.draw(float, in: CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height))
+    guard let image = eight.makeImage() else { return }
+    gradient.contents = image
+    gradient.contentsScale = scale
+    drawn = (look, size, scale)
   }
 }

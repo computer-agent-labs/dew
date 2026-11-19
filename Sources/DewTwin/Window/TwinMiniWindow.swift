@@ -269,16 +269,18 @@ final class TwinMiniWindowRoot: NSView {
       }
       addSubview(bar, positioned: .above, relativeTo: host)
       findBar = bar
-      bar.frame = CGRect(x: host.frame.minX, y: host.frame.minY - TwinFindBar.height, width: host.frame.width, height: TwinFindBar.height)
+      bar.frame = CGRect(x: host.frame.minX, y: host.frame.minY - bar.height, width: host.frame.width, height: bar.height)
       TwinLayerMotion.set(bar, frame: findFrame, animation: motion)
     } else if !shows, let bar = findBar {
       findBar = nil
-      TwinLayerMotion.set(bar, frame: findFrame.offsetBy(dx: 0, dy: -TwinFindBar.height), animation: motion)
+      TwinLayerMotion.set(bar, frame: findFrame.offsetBy(dx: 0, dy: -findFrame.height), animation: motion)
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.25)) { [weak bar] in bar?.removeFromSuperview() }
     }
   }
 
-  private var findFrame: CGRect { CGRect(x: host.frame.minX, y: host.frame.minY, width: host.frame.width, height: TwinFindBar.height) }
+  private var findFrame: CGRect {
+    CGRect(x: host.frame.minX, y: host.frame.minY, width: host.frame.width, height: findBar?.height ?? TwinFindBar.height)
+  }
 
   /// What the page asks (open another app, JS dialogs, permissions, sign-in pop-ups…) shows here, where the page is; it
   /// covers the find bar too, not the header. A tap on the scrim answers no (or does what the main window's would).
@@ -652,6 +654,9 @@ final class TwinMiniWindowActions: NSView {
     addSubview(chevronSurface)
     for d in dividers {
       d.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+      // Over the card whatever order AppKit keeps its subviews' layers in (the hairline
+      // between ✓ and the pop-in didn't show; today's is there at rest).
+      d.zPosition = 1
       layer?.addSublayer(d)
     }
     done.action = { [weak self] in

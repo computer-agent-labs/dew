@@ -131,9 +131,27 @@ extension NSColor {
   }
 
   /// This colour as `appearance` draws it (a `CGColor` for a layer, which doesn't follow the appearance by itself).
+  ///
+  /// A colour outside sRGB (the brand's Display P3 swatches: raspberry, mandarin, fig, and the accents made from them)
+  /// comes back as a `CGColor` made from its extended-sRGB components. Core Animation clamps an NSColor's own `cgColor`
+  /// (and a Display P3 or `converted(to:)` one) to sRGB before blending it, while one made with
+  /// `CGColor(colorSpace: extendedSRGB, components:)` blends unclamped, as today's SwiftUI layers do (theirs are such
+  /// colours): raspberry at 25 % on the light frame is red 255 in both, not the twin's 249 (19 Nov 2026,
+  /// measured).
   public func cgColor(in appearance: NSAppearance) -> CGColor {
     var color = cgColor
     appearance.performAsCurrentDrawingAppearance { color = self.cgColor }
-    return color
+    return Self.composable(color)
+  }
+
+  private static let extendedSRGB = CGColorSpace(name: CGColorSpace.extendedSRGB)
+
+  /// `color` as Core Animation blends it unclamped: remade from its extended-sRGB components when they're outside sRGB.
+  public static func composable(_ color: CGColor) -> CGColor {
+    guard let space = color.colorSpace, space.model == .rgb, space.name != CGColorSpace.sRGB,
+          let ext = extendedSRGB,
+          let converted = space.name == CGColorSpace.extendedSRGB ? color : color.converted(to: ext, intent: .defaultIntent, options: nil),
+          let c = converted.components, c.count == 4, c[0..<3].contains(where: { $0 > 1 || $0 < 0 }) else { return color }
+    return CGColor(colorSpace: ext, components: c) ?? color
   }
 }

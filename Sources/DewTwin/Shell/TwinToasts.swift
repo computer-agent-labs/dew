@@ -882,10 +882,24 @@ final class TwinToasts: NSView {
 
     private var inner: CGFloat { TwinToasts.width - 36 - 30 }
 
+    /// Today's title row (an `HStack` of the icon, the title and the ✕): as tall as the tallest of them, on whole pixels
+    /// (today's row was 23 pt with the 18 pt bold icon; the twin's 22 pt floor put the card's
+    /// top and its icon 1 px off).
+    private var titleRowHeight: CGFloat {
+      let scale = window?.backingScaleFactor ?? 2
+      // The ✕ counts at its symbol's height (today's is a bare 13 pt semibold `multiply` in a plain button), not the pill
+      // view's fitting size (the key caps toast's row came out taller, its title 1-2 px low).
+      let cross = toast?.showsDismissButton == true
+        ? TwinSymbols.image("multiply", pointSize: 13, weight: .semibold, color: .labelColor, appearance: effectiveAppearance, scale: scale)?.size.height ?? 0
+        : 0
+      let tallest = max(icon.bounds.height, title.intrinsicContentSize.height, cross)
+      return (tallest * scale).rounded(.up) / scale
+    }
+
     /// Its height at `width`: its rows and its padding.
     func height(width: CGFloat) -> CGFloat {
       guard let toast else { return 0 }
-      var h: CGFloat = 15 + max(22, ceil(title.intrinsicContentSize.height))
+      var h: CGFloat = 15 + titleRowHeight
       if !toast.text.isEmpty { text.preferredMaxLayoutWidth = inner; h += 5 + ceil(text.intrinsicContentSize.height) }
       if let s = toast.struckText, !s.isEmpty { h += 5 + ceil(struck.intrinsicContentSize.height) }
       if !toast.keys.isEmpty { h += 5 + 20 }
@@ -1007,8 +1021,10 @@ final class TwinToasts: NSView {
       emboss.light.zPosition = 5
       let x: CGFloat = 18
       var y: CGFloat = 15
-      let rowHeight = max(22, ceil(title.intrinsicContentSize.height))
-      icon.position = CGPoint(x: x + icon.bounds.width / 2, y: y + rowHeight / 2)
+      let rowHeight = titleRowHeight
+      let iconFrame = TwinPixel.centred(icon.bounds.size, on: CGPoint(x: x + icon.bounds.width / 2, y: y + rowHeight / 2),
+                                        scale: window?.backingScaleFactor ?? 2)
+      icon.position = CGPoint(x: iconFrame.midX, y: iconFrame.midY)
       let ds = dismiss.fittingSize
       dismiss.frame = CGRect(x: bounds.width - 18 - ds.width, y: y + (rowHeight - ds.height) / 2, width: ds.width, height: ds.height)
       let ts = title.intrinsicContentSize
