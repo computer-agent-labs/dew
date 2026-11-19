@@ -296,6 +296,149 @@ extension UISuites {
       ctx.expect(app.layout.showLeftPanel, "the sidebar shows again")
     }
 
+    // A new workspace named with Return, then Lazy Search opened and typed into at once: each key goes to whichever
+    // window is key as it's pressed, as the keyboard's do; each round times every letter from its press to Lazy
+    // Search's field showing it.
+    s.test("lag: Lazy Search shows each letter at once right after a new workspace is named (⌘L, ⌘T)", timeout: 180,
+           requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
+      let restore = LagLayout.dock(app)
+      defer { restore() }
+      let start = try ctx.unwrap(app.currentWorkspace, "the current workspace")
+      await ctx.sleep(0.5)
+
+      @MainActor func keyWindow() -> NSWindow { NSApp.keyWindow ?? w }
+      @MainActor func windowName(_ window: NSWindow?) -> String {
+        guard let window else { return "none" }
+        return window === w ? "browser" : String(describing: type(of: window))
+      }
+
+      /// Types `text` a letter every 40 ms (a quick typist) into the key window, and times each letter from its press to
+      /// the field showing it. Returns the slowest letter's wait.
+      @MainActor func typeTimed(_ label: String, _ text: String, openedAt: Double, monitorBefore: (Int, Int)) async throws -> Double {
+        let letters = Array(text)
+        var pressed: [Double] = []
+        var shown = [Double?](repeating: nil, count: letters.count)
+        var windows: [String] = []
+        var trace: [String] = []
+        var longestGap = 0.0
+        @MainActor func look() -> Int {
+          let typed = system.currentLazySearchModel?.searchText ?? ""
+          let now = ProcessInfo.processInfo.systemUptime
+          var count = 0
+          while count < letters.count, typed.count > count, Array(typed)[count] == letters[count] { count += 1 }
+          for i in 0..<count where shown[i] == nil { shown[i] = now }
+          return count
+        }
+        var last = ProcessInfo.processInfo.systemUptime
+        for letter in letters {
+          windows.append(windowName(NSApp.keyWindow))
+          pressed.append(ProcessInfo.processInfo.systemUptime)
+          if let key = E2EInput.Key.character(letter) { await E2EInput.press(key, in: keyWindow(), hold: 0.008) }
+          trace.append(system.currentLazySearchModel?.searchText ?? "<closed>")
+          // 40 ms to the next letter, looking every 5 ms (a main thread that's busy shows as a long gap between looks).
+          let next = pressed.last! + 0.04
+          while ProcessInfo.processInfo.systemUptime < next {
+            _ = look()
+            try? await Task.sleep(for: .milliseconds(5))
+            let now = ProcessInfo.processInfo.systemUptime
+            longestGap = max(longestGap, now - last)
+            last = now
+          }
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        while look() < letters.count, ProcessInfo.processInfo.systemUptime < deadline {
+          try? await Task.sleep(for: .milliseconds(5))
+          let now = ProcessInfo.processInfo.systemUptime
+          longestGap = max(longestGap, now - last)
+          last = now
+        }
+        let waits = letters.indices.map { i in shown[i].map { ($0 - pressed[i]) * 1000 } }
+        let worst = waits.map { $0 ?? 5000 }.max() ?? 0
+        let monitor = system.monitor
+        if let o = monitor.lastCommandBarOpening {
+          func ms(_ t: Double?) -> String { t.map { String(Int((($0 - openedAt) * 1000).rounded())) } ?? "-" }
+          ctx.log("\(label): opening (ms after the shortcut's press) key \(ms(o.keyTimestamp)) handler \(ms(o.handlerStarted)) "
+                  + "focused \(ms(o.focused)) in handler \(o.focusedInHandler) first edit \(ms(o.firstEdit)); held for page "
+                  + "\(o.heldForPage), for field \(o.heldForField); key-downs seen \(monitor.observedKeyDowns - monitorBefore.0), "
+                  + "missed by monitors \(monitor.missedByMonitors - monitorBefore.1); app active \(NSApp.isActive)")
+        }
+        ctx.log("\(label): per-letter wait ms \(waits.map { $0.map { String(Int($0.rounded())) } ?? "never" }); key window "
+                + "\(Array(Set(windows)).sorted()); longest main-thread gap \(Int((longestGap * 1000).rounded())) ms; held "
+                + "\(monitor.heldForCommandBar), released \(monitor.releasedForCommandBar), dropped \(monitor.droppedForCommandBar); "
+                + "field \"\(system.currentLazySearchModel?.searchText ?? "<closed>")\"; after each press \(trace)")
+        ctx.expectEqual(system.currentLazySearchModel?.searchText ?? "", text, "\(label): every letter reached Lazy Search")
+        return worst
+      }
+
+      /// A new workspace named the way a person does it: made, its name field focused by itself, the name typed into the
+      /// key window, Return.
+      @MainActor func newNamedWorkspace(_ name: String) async throws -> Workspace {
+        let created = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
+        ctx.onCleanup { if app.library.workspaces.contains(created) { app.actions.deleteWorkspace(created, undoable: false) } }
+        try await ctx.waitUntil("its settings open with the name field focused", timeout: 4) {
+          guard let (pw, _) = windowShowing("workspaceSettings.name") else { return false }
+          return pw.isKeyWindow && (pw.firstResponder as? NSTextView)?.isFieldEditor == true
+        }
+        await E2EInput.type(name, in: keyWindow(), interval: 0.03)
+        await E2EInput.press(.returnKey, in: keyWindow())
+        return created
+      }
+
+      var results: [(String, Double)] = []
+      for load in ["bare", "21 workspaces, 1,900 pages"] {
+      if load != "bare" {
+        let seeded = try await WorkspaceOverviewSpeedSuites.seed(ctx, app)
+        ctx.onCleanup {
+          for id in seeded.ids { if let ws = app.library.workspace(withID: id) { app.actions.deleteWorkspace(ws, undoable: false) } }
+        }
+        app.actions.goToWorkspace(start)
+        await ctx.sleep(2)
+      }
+      for opener in ["l", "t"] {
+        try await ctx.step("⌘\(opener.uppercased()) in a workspace in use (\(load))") {
+          app.actions.goToWorkspace(start)
+          await ctx.sleep(0.5)
+          let monitorBefore = (system.monitor.observedKeyDowns, system.monitor.missedByMonitors)
+          ctx.log("⌘\(opener.uppercased()), workspace in use, \(load): before the shortcut the key window is \(windowName(NSApp.keyWindow)), its first responder "
+                  + "\(keyWindow().firstResponder.map { String(describing: type(of: $0)) } ?? "nil"), page \(app.currentWorkspace?.activeTab?.url.map { String($0.absoluteString.prefix(40)) } ?? "none")")
+          let openedAt = ProcessInfo.processInfo.systemUptime
+          await E2EInput.press(Character(opener), modifiers: .command, in: keyWindow())
+          let worst = try await typeTimed("⌘\(opener.uppercased()), workspace in use, \(load)", "hello world", openedAt: openedAt,
+                                          monitorBefore: monitorBefore)
+          results.append(("⌘\(opener.uppercased()), workspace in use, \(load)", worst))
+          await E2EInput.press(.escape, in: keyWindow())
+          try await ctx.waitUntil("Esc closes it", timeout: 3) { system.env.modals.modal == nil }
+          await ctx.sleep(0.4)
+        }
+        try await ctx.step("⌘\(opener.uppercased()) right after naming a new workspace (\(load))") {
+          let name = "Lag \(Int.random(in: 1000...9999))"
+          let created = try await newNamedWorkspace(name)
+          // At once, as a person goes on typing.
+          let monitorBefore = (system.monitor.observedKeyDowns, system.monitor.missedByMonitors)
+          ctx.log("⌘\(opener.uppercased()), new workspace, \(load): before the shortcut the key window is \(windowName(NSApp.keyWindow)), its first responder "
+                  + "\(keyWindow().firstResponder.map { String(describing: type(of: $0)) } ?? "nil"), page \(app.currentWorkspace?.activeTab?.url.map { String($0.absoluteString.prefix(40)) } ?? "none")")
+          let openedAt = ProcessInfo.processInfo.systemUptime
+          await E2EInput.press(Character(opener), modifiers: .command, in: keyWindow())
+          let worst = try await typeTimed("⌘\(opener.uppercased()), new workspace, \(load)", "hello world", openedAt: openedAt,
+                                          monitorBefore: monitorBefore)
+          results.append(("⌘\(opener.uppercased()), new workspace, \(load)", worst))
+          ctx.expectEqual(created.title, name, "the new workspace has its name")
+          await E2EInput.press(.escape, in: keyWindow())
+          try await ctx.waitUntil("Esc closes it", timeout: 3) { system.env.modals.modal == nil }
+          await ctx.sleep(0.4)
+        }
+      }
+      }
+      for (label, worst) in results {
+        ctx.expect(worst < 250, "\(label): every letter shows within 250 ms of its press", "slowest \(Int(worst.rounded())) ms")
+      }
+      app.actions.goToWorkspace(start)
+    }
+
     // Follow-up to the test above (2026-10-27): growing, the page is resized once at the start and Chromium paints the
     // strip it grows by a frame or two later; about 1 run in 15 on a large profile showed one white frame there. On a
     // dark page (kept busy, so its paints come late), what shows in that strip before the page paints it is the page's
