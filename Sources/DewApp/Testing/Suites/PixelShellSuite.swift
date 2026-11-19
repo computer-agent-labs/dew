@@ -37,7 +37,13 @@ enum PixelShell {
     ctx.onCleanup { app.colorScheme = rig.savedScheme }
     await dismissCommandBar(rig)
     ctx.onCleanup { await dismissCommandBar(rig) }
-    place(w)
+    // Placed, and still at that size a moment later: right after launch the window's own frame restore can land after
+    // the first place (the first test's window came out 680 or 682 pt tall).
+    for _ in 0..<10 {
+      let wanted = place(w)
+      await ctx.sleep(0.2)
+      if w.contentView?.frame.size == wanted { break }
+    }
     return rig
   }
 
@@ -52,13 +58,15 @@ enum PixelShell {
   /// The window at one size and place (glass shows what's behind it, so the place matters too). No taller than the
   /// screen leaves room for: a test Mac's screen is shorter than 760 pt, and a window macOS clamps came out 696 pt in
   /// one app and 698 in the other.
-  static func place(_ w: NSWindow, size: NSSize = size) {
-    guard let screen = w.screen ?? NSScreen.main else { return }
+  @discardableResult
+  static func place(_ w: NSWindow, size: NSSize = size) -> NSSize {
+    guard let screen = w.screen ?? NSScreen.main else { return size }
     let v = screen.visibleFrame
     let fitted = NSSize(width: min(size.width, (v.width - 16).rounded(.down)), height: min(size.height, (v.height - 16).rounded(.down)))
     let frame = w.frameRect(forContentRect: NSRect(origin: .zero, size: fitted))
     let origin = NSPoint(x: v.minX + max(0, (v.width - frame.width) / 2).rounded(.down), y: v.maxY - frame.height - 8)
     w.setFrame(NSRect(origin: origin, size: frame.size), display: true)
+    return fitted
   }
 
   /// A workspace with a fixed title and these pages, made current; deleted after the test.
