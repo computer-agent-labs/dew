@@ -261,22 +261,23 @@ enum PixelExtra {
       // ⌥⌘N's bar (applets are offered only there), in a pass of its own: right after ⌘T's bar closed, its field never
       // took the keys (the window itself stayed first responder).
       try await p.eachLook {
-        p.env.modals.present(.lazySearch(LazySearchRequest(opensInMiniWindow: true)))
-        try await ctx.waitUntil("⌥⌘N's bar open", timeout: 3) { p.bar.model?.opensInMiniWindow == true }
-        await ctx.sleep(0.6)
-        // Its own floating panel at the screen's top right (QuickSearchPanel), not the main window: the query set on its
-        // model, the panel captured (its field's caret hidden).
-        let model = try ctx.unwrap(p.bar.model, "⌥⌘N's bar")
-        model.searchText = "pixel cal"
-        @MainActor func panel() -> NSWindow? {
-          NSApp.windows.first { $0.isVisible && String(describing: type(of: $0)).contains("QuickSearch") }
+        // Its own floating panel at the screen's top right (QuickSearchPanel), opened as ⌥⌘N does (the mini-window suite's
+        // way): the query typed into its field, the panel captured, its caret hidden.
+        let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+        ctx.onCleanup { delegate.quickSearch.hide() }
+        delegate.showQuickSearch()
+        try await ctx.waitUntil("⌥⌘N's panel shows, its field typed in", timeout: 3) {
+          delegate.quickSearch.isShown && delegate.quickSearch.window?.firstResponder is NSTextView
         }
-        try await ctx.waitUntil("⌥⌘N's panel shows", timeout: 3) { panel() != nil }
-        await ctx.sleep(1.0)
-        let quick = try ctx.unwrap(panel(), "⌥⌘N's panel")
+        let quick = try ctx.unwrap(delegate.quickSearch.window, "⌥⌘N's panel")
+        ctx.env.registerOwnWindow(quick)
+        if let editor = quick.firstResponder as? NSTextView { editor.insertText("pixel cal", replacementRange: editor.selectedRange()) }
+        await ctx.sleep(1.2)
         PixelMotion.hideCaret(in: quick)
-        ctx.log("⌥⌘N's panel \(type(of: quick)) \(quick.frame), options \(model.flatOptions.count)")
+        ctx.log("⌥⌘N's panel \(type(of: quick)) \(quick.frame), options \(p.bar.model?.flatOptions.count ?? -1)")
         ctx.capture(quick, "pixel/modals/results/applet/\(p.look)")
+        delegate.quickSearch.hide()
+        await ctx.sleep(0.6)
         p.env.modals.dismiss()
         await ctx.sleep(0.4)
       }
