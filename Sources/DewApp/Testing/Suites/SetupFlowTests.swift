@@ -532,6 +532,22 @@ extension DewAccountSuites {
       ctx.expect(card.maxX < name.minX, "the card stands left of the groups", "card \(card), name \(name)")
       await ctx.sleep(0.4)
       ctx.capture(w, "account-mascot")
+      // Download: a click saves the card's picture where downloads go, as a 512 × 808 px PNG named for them.
+      let context = try ctx.unwrap(app.commandSystem?.env.context, "the command context")
+      let savedFolder = context.downloadsFolder
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent("card-download-\(UUID().uuidString)")
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      context.downloadsFolder = folder
+      ctx.onCleanup {
+        context.downloadsFolder = savedFolder
+        try? FileManager.default.removeItem(at: folder)
+      }
+      let download = try await ctx.visibleControl("account.card.download", in: w, "the card's download button")
+      await E2EInput.click(at: NSPoint(x: download.midX, y: download.midY), in: w)
+      let file = folder.appendingPathComponent(MemberCard.fileName(for: "Mascot Tester"))
+      try await ctx.waitUntil("the card saved", timeout: 5) { FileManager.default.fileExists(atPath: file.path) }
+      let picture = NSBitmapImageRep(data: (try? Data(contentsOf: file)) ?? Data())
+      ctx.expectEqual(picture.map { "\($0.pixelsWide)×\($0.pixelsHigh)" }, "512×808", "the saved card's size")
     }
 
     s.test("setup: opened again mid-setup, Pick your apps shows the apps it already added as picked and never adds one twice",

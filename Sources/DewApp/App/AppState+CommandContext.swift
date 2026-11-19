@@ -573,8 +573,11 @@ extension AppState: CommandContext {
     // a ✕ and never auto-dismissed.)
     // The request's key (the shortcut nudge's "Hit ⌥ N", "Shortcuts disabled"'s "Hold fn") was dropped here, so the
     // nudge said "try the Dew way" without naming the key.
+    let reveal = toast.revealURL.map { url in
+      Toast.Action(title: "Show in Finder", plain: true) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    }
     toasts.post(Toast(id: toast.id ?? UUID().uuidString, title: toast.title, text: toast.subtitle ?? "",
-                      icon: toast.icon ?? Toast.defaultIcon, iconColorRole: role,
+                      icon: toast.icon ?? Toast.defaultIcon, iconColorRole: role, action: reveal,
                       keys: toast.shortcut?.strings ?? [], keysLabel: toast.shortcutText))
   }
 

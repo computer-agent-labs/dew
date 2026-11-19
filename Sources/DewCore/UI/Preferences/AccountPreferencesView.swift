@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Settings › Account: avatar, name, email with "Signed in with …", "Log out" (with a confirmation); "Bring over your
 /// SigmaOS data" while SigmaOS is on this Mac and something of it hasn't come over (`SigmaOSOffer`); the check-in's last error
@@ -11,6 +12,10 @@ struct AccountPreferencesView: View {
   private var theme: CommandTheme { CommandTheme(palette) }
   let env: CommandEnvironment
   @Environment(\.settingsSheets) private var sheets
+  @Environment(\.memberCardLogo) private var cardLogo
+  @Environment(\.colorScheme) private var colorScheme
+  /// The Share button's own view, for the share menu to open from.
+  @State private var shareAnchor = ShareAnchor.Box()
 
   var body: some View {
     if let backend = env.backend {
@@ -110,12 +115,88 @@ struct AccountPreferencesView: View {
   /// Their member card (Welcome's, as in Arc's Settings): pinned at the top-left, level with the first group, while the
   /// groups scroll beside it. Its mascot is the account's own (`MemberMascot`).
   private func memberCard(_ profile: DewAccount.Profile, userID: String) -> some View {
-    MemberCard(name: MemberCard.name(for: profile), memberSince: profile.createdAt, mascot: MemberMascot.key(for: userID),
-               idPrefix: "account")
-      .frame(width: MemberCard.size.width, height: MemberCard.size.height)
-      .padding(.top, 4)
-      .frame(height: SettingsMetrics.pageHeight, alignment: .top)
-      .e2eFrame("account.memberCard")
+    let name = MemberCard.name(for: profile), mascot = MemberMascot.key(for: userID)
+    return VStack(spacing: 14) {
+      MemberCard(name: name, memberSince: profile.createdAt, mascot: mascot, idPrefix: "account")
+        .frame(width: MemberCard.size.width, height: MemberCard.size.height)
+        .e2eFrame("account.memberCard")
+      // Share and download, as under Arc's card: a picture of the card, in this window's look.
+      HStack(spacing: 12) {
+        cardButton("square.and.arrow.up", "Share your member card", id: "account.card.share") {
+          share(name: name, memberSince: profile.createdAt, mascot: mascot)
+        }
+        .background(ShareAnchor(box: shareAnchor))
+        cardButton("arrow.down.to.line", "Save your member card", id: "account.card.download") {
+          download(name: name, memberSince: profile.createdAt, mascot: mascot)
+        }
+      }
+    }
+    .padding(.top, 4)
+    .frame(height: SettingsMetrics.pageHeight, alignment: .top)
+  }
+
+  private func cardButton(_ symbol: String, _ label: String, id: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol)
+        .font(.system(size: 13, weight: .medium))
+        .foregroundStyle(SettingsMetrics.secondaryText)
+        .frame(width: 28, height: 28)
+        .background(Circle().fill(Color.primary.opacity(0.07)))
+        .contentShape(Circle())
+    }
+    .buttonStyle(.dewPlain)
+    .dewPointerStyle(.link)
+    .dewToolTip(label)
+    .accessibilityLabel(label)
+    .e2eFrame(id)
+  }
+
+  private func cardPNG(name: String, memberSince: Date?, mascot: String) -> Data? {
+    MemberCard.png(name: name, memberSince: memberSince, mascot: mascot, dark: colorScheme == .dark, logo: cardLogo)
+  }
+
+  /// The share menu from the Share button, with the card as a named PNG file.
+  private func share(name: String, memberSince: Date?, mascot: String) {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Dew member card", isDirectory: true)
+    let url = folder.appendingPathComponent(MemberCard.fileName(for: name))
+    do {
+      guard let png = cardPNG(name: name, memberSince: memberSince, mascot: mascot) else { throw CocoaError(.fileWriteUnknown) }
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try png.write(to: url, options: .atomic)
+    } catch {
+      return cardFailed(error)
+    }
+    guard let anchor = shareAnchor.view else { return }
+    NSSharingServicePicker(items: [url]).show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+  }
+
+  /// Saved where downloads go (Settings › General › Save downloads to); "Ask each time" asks where, starting in Downloads.
+  private func download(name: String, memberSince: Date?, mascot: String) {
+    guard let png = cardPNG(name: name, memberSince: memberSince, mascot: mascot) else { return cardFailed(CocoaError(.fileWriteUnknown)) }
+    let fileName = MemberCard.fileName(for: name)
+    let url: URL
+    if let folder = env.context.downloadsFolder {
+      url = MemberCard.freeURL(in: folder, fileName: fileName)
+    } else {
+      let panel = NSSavePanel()
+      panel.allowedContentTypes = [.png]
+      panel.nameFieldStringValue = fileName
+      panel.directoryURL = Preferences.defaultDownloadsFolder
+      guard panel.runModal() == .OK, let chosen = panel.url else { return }
+      url = chosen
+    }
+    do {
+      try png.write(to: url, options: .atomic)
+    } catch {
+      return cardFailed(error)
+    }
+    env.context.showToast(ToastRequest(title: "Saved your member card", subtitle: url.lastPathComponent, icon: "arrow.down.circle",
+                                       sentiment: .positive, revealURL: url))
+  }
+
+  private func cardFailed(_ error: Error) {
+    env.context.showToast(ToastRequest(title: "Couldn't save your member card", subtitle: error.localizedDescription,
+                                       icon: "exclamationmark.triangle.fill", sentiment: .negative))
   }
 
   /// From the card to the groups: a group's own spacing.
@@ -347,4 +428,18 @@ public struct AccountInfoRow: View {
     .accessibilityLabel("Copy \(text)")
     .animationWrapper(.fastSnap, value: hovered)
   }
+}
+
+/// A view behind a SwiftUI button that AppKit can open a menu from (the share menu needs a real view to point at).
+struct ShareAnchor: NSViewRepresentable {
+  final class Box { weak var view: NSView? }
+  let box: Box
+
+  func makeNSView(context: Context) -> NSView {
+    let view = NSView()
+    box.view = view
+    return view
+  }
+
+  func updateNSView(_ view: NSView, context: Context) { box.view = view }
 }

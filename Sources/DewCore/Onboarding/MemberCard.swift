@@ -27,6 +27,8 @@ public struct MemberCard: View {
   /// gets it from the environment (`memberCardLogo`); without either, the pick as last applied (`DewImage.logoChoice`)
   /// in the Mac's Light or Dark, as the app's own logo draws it.
   var logo: AnyView?
+  /// A picture of the card (share and download): flat, no shadow or tilt, a solid fill without grain, no E2E ids.
+  var still = false
   @Environment(\.memberCardLogo) private var environmentLogo
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -36,7 +38,7 @@ public struct MemberCard: View {
   @State private var lifted = false
 
   public init(name: String, memberSince: Date? = nil, mascot: String = MemberMascot.fallback, fixedTilt: CGPoint? = nil,
-              followsPointer: Bool = true, idPrefix: String = "setup", logo: AnyView? = nil) {
+              followsPointer: Bool = true, idPrefix: String = "setup", logo: AnyView? = nil, still: Bool = false) {
     self.name = name
     self.memberSince = memberSince
     self.mascot = mascot
@@ -44,6 +46,7 @@ public struct MemberCard: View {
     self.followsPointer = followsPointer
     self.idPrefix = idPrefix
     self.logo = logo
+    self.still = still
   }
 
   /// The name on the card: the profile's name, else the part of its email before "@", else "friend".
@@ -66,7 +69,11 @@ public struct MemberCard: View {
 
   private var tilts: Bool { Motion.animationsAllowed && !Motion.reduceMotion && !reduceMotion }
 
-  public var body: some View {
+  @ViewBuilder public var body: some View {
+    if still { card } else { live }
+  }
+
+  private var live: some View {
     GeometryReader { area in
       let tilt = fixedTilt ?? (tilts && lifted ? pointer : .zero)
       let lift: CGFloat = fixedTilt != nil || (tilts && lifted) ? 1 : 0
@@ -122,7 +129,7 @@ public struct MemberCard: View {
       // backdrop material in here: the window server lenses one flat, for the untilted frame, so under the tilt its
       // edges streaked and the card's parts outside it showed bare tint as bands. A flat, stronger tint with Reduce
       // Transparency.
-      if reduceTransparency {
+      if reduceTransparency || still {
         shape.fill(Swatch.peachCarbon.opacity(dark ? 0.9 : 0.92))
       } else {
         shape.fill(Swatch.peachCarbon.opacity(dark ? Self.frostTint.dark : Self.frostTint.light))
@@ -136,12 +143,12 @@ public struct MemberCard: View {
           .multilineTextAlignment(.leading)
           .lineLimit(2)
           .minimumScaleFactor(0.6)
-          .e2eFrame("\(idPrefix).memberName")
+          .modifier(CardID(id: still ? nil : "\(idPrefix).memberName"))
         // Pixel art, scaled without smoothing; the card's edge cuts its right side (and the raccoon's tail) off.
         DewImage.mascot(mascot)
           .resizable().interpolation(.none).aspectRatio(contentMode: .fit)
           .accessibilityLabel(Text(verbatim: MemberMascot.accessibilityLabel(mascot)))
-          .e2eFrame("\(idPrefix).mascot.\(mascot)")
+          .modifier(CardID(id: still ? nil : "\(idPrefix).mascot.\(mascot)"))
         MemberPetBox(name: MemberMascot.name(mascot))
       }
       if let memberSince {
@@ -167,14 +174,54 @@ public struct MemberCard: View {
     // In light, a hairline so the pale peach stands apart from the pale glass.
     .overlay { if !dark { shape.stroke(Color.black.opacity(0.08), lineWidth: 0.5) } }
     .background {
-      // The emboss's contact shadow, outside the ticket only.
-      shape.fill(Color.black.opacity(EmbossedEdges.shadowOpacity(dark: dark)))
-        .blur(radius: EmbossedEdges.shadowBlur)
-        .offset(EmbossedEdges.shadowOffset)
-        .maskedOutside(reach: EmbossedEdges.shadowMaskReach) { shape.fill(Color.black) }
-        .allowsHitTesting(false)
+      // The emboss's contact shadow, outside the ticket only (none on a picture of it).
+      if !still { contactShadow(shape, dark: dark) }
     }
     .accessibilityElement(children: .contain)
+  }
+
+  private func contactShadow(_ shape: TicketShape, dark: Bool) -> some View {
+    shape.fill(Color.black.opacity(EmbossedEdges.shadowOpacity(dark: dark)))
+      .blur(radius: EmbossedEdges.shadowBlur)
+      .offset(EmbossedEdges.shadowOffset)
+      .maskedOutside(reach: EmbossedEdges.shadowMaskReach) { shape.fill(Color.black) }
+      .allowsHitTesting(false)
+  }
+
+  /// The card as a PNG for sharing or saving (Arc's share and download): `still`, at 2x (512 × 808 px), its notches
+  /// transparent.
+  @MainActor public static func png(name: String, memberSince: Date?, mascot: String, dark: Bool, logo: AnyView?) -> Data? {
+    let renderer = ImageRenderer(content: MemberCard(name: name, memberSince: memberSince, mascot: mascot, logo: logo, still: true)
+      .environment(\.colorScheme, dark ? .dark : .light))
+    renderer.scale = 2
+    renderer.isOpaque = false
+    guard let image = renderer.cgImage else { return nil }
+    return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+  }
+
+  /// "<Name>'s Dew member card.png", with no "/" or ":" (they can't be in a file name).
+  public static func fileName(for name: String) -> String {
+    "\(name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-"))'s Dew member card.png"
+  }
+
+  /// `fileName` in `folder`, as "… (2).png", "… (3).png" when it's taken.
+  public static func freeURL(in folder: URL, fileName: String) -> URL {
+    let base = (fileName as NSString).deletingPathExtension
+    var url = folder.appendingPathComponent(fileName)
+    var n = 2
+    while FileManager.default.fileExists(atPath: url.path) {
+      url = folder.appendingPathComponent("\(base) (\(n)).png")
+      n += 1
+    }
+    return url
+  }
+}
+
+/// An E2E id where there is one (a picture of the card has none: `ImageRenderer` can't draw its probe).
+private struct CardID: ViewModifier {
+  let id: String?
+  func body(content: Content) -> some View {
+    if let id { content.e2eFrame(id) } else { content }
   }
 }
 

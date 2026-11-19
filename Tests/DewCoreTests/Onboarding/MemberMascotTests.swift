@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import DewCore
 
@@ -42,6 +43,31 @@ final class MemberMascotTests: XCTestCase {
       XCTAssert((0.6...1).contains(art.bottom), "\(key) bottom \(art.bottom)")
       XCTAssert((0..<0.9).contains(art.feetLeft), "\(key) feet from \(art.feetLeft)")
     }
+  }
+
+  /// Share and download's picture: 512 × 808 px in each look, the card itself solid, its notched corners clear.
+  @MainActor func testTheCardsPictureIsSolidWithClearNotches() throws {
+    for dark in [false, true] {
+      let png = try XCTUnwrap(MemberCard.png(name: "Ada", memberSince: Date(timeIntervalSince1970: 1_790_000_000),
+                                             mascot: "raccoon-cookie", dark: dark, logo: nil))
+      let rep = try XCTUnwrap(NSBitmapImageRep(data: png))
+      XCTAssertEqual(rep.pixelsWide, 512)
+      XCTAssertEqual(rep.pixelsHigh, 808)
+      XCTAssertEqual(rep.colorAt(x: 256, y: 404)?.alphaComponent ?? 0, 1, accuracy: 0.01, "solid, dark \(dark)")
+      XCTAssertEqual(rep.colorAt(x: 1, y: 1)?.alphaComponent ?? 1, 0, accuracy: 0.01, "a clear notch, dark \(dark)")
+    }
+  }
+
+  /// Its file: no "/" or ":" in the name, and a taken name gets " (2)".
+  func testTheCardsFileName() throws {
+    XCTAssertEqual(MemberCard.fileName(for: "Ana/Bo: C"), "Ana-Bo- C's Dew member card.png")
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let name = MemberCard.fileName(for: "Ana")
+    XCTAssertEqual(MemberCard.freeURL(in: folder, fileName: name).lastPathComponent, name)
+    try Data().write(to: folder.appendingPathComponent(name))
+    XCTAssertEqual(MemberCard.freeURL(in: folder, fileName: name).lastPathComponent, "Ana's Dew member card (2).png")
   }
 
   /// The card's name, on Welcome and in Settings › Account: the profile's name, else the email before "@", else "friend".
