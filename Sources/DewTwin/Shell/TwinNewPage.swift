@@ -37,8 +37,15 @@ final class TwinNewPage: NSView {
     layer?.masksToBounds = true
     layer?.cornerCurve = .continuous
     gradient.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "contentsScale": NSNull()]
-    if !drawsWithRenderBox { gradient.contentsGravity = .resize }
-    if TwinGradientPath.chosen == .public { TwinGradientMetal.warmUp() }
+    if TwinGradientPath.chosen == .public {
+      // As SwiftUI's drawing layer (and the RenderBox one, 13756541e): never opaque, its picture pinned top-left. An
+      // opaque layer is composited differently into a wide-gamut screen (1-level flips at 2x on a P3 display).
+      gradient.isOpaque = false
+      gradient.contentsGravity = .topLeft
+      TwinGradientMetal.warmUp()
+    } else if !drawsWithRenderBox {
+      gradient.contentsGravity = .resize
+    }
     layer?.addSublayer(gradient)
     setAccessibilityIdentifier("content.newPageBackground")
     E2EViewFramesTwin.tag(self, "content.newPageBackground")
