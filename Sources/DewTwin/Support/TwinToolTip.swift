@@ -678,7 +678,9 @@ final class TwinToolTipBubble: NSView {
                          palette: palette, appearance: appearance, scale: scale)
       }
       let capsWidth = caps.reduce(0) { $0 + $1.layout.width }
-      let width = (icon != nil ? 25 : 0) + textSize.width - 4 + capsWidth
+      // `Spacer()` between the title and the keys whenever a row has keys: its least length is 8 pt (the bubble was 8 pt
+      // narrow, its keys hard against the words).
+      let width = (icon != nil ? 25 : 0) + textSize.width - 4 + (withCaps ? 8 : 0) + capsWidth
       let height = max(textSize.height, caps.map(\.layout.height).max() ?? 0, withCaps ? 20 : 0) + 6
       rows.append(Row(icon: icon, title: label, caps: caps, size: CGSize(width: width, height: max(height, withCaps ? 26 : 0))))
     }
