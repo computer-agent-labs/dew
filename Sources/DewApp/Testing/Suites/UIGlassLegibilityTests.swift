@@ -186,7 +186,10 @@ extension UISuites {
     // Enough workspaces that the open row is three lines deep over the page rows (one line of two workspaces lies
     // over the hairline only).
     let icons = ["🎮", "🦅", "☀️", "🔥", "🧑‍💻", "📖", "🆕", "😈", "🤖", "🌿", "🛠️", "🌈", "🎨", "💬"]
-    for (i, icon) in icons.enumerated() { _ = await d.e2eCreateWorkspace(title: "\(icon) Glass \(i)") }
+    var made: [String] = []
+    for (i, icon) in icons.enumerated() { made.append(await d.e2eCreateWorkspace(title: "\(icon) Glass \(i)")) }
+    // Gone after the test: left there, they filled the workspace column for the tests after, its "+" and tiles out of view.
+    ctx.onCleanup { for id in made { await d.e2eDeleteWorkspace(id: id) } }
     let titles = Self.glassInkTitles
     let urls = try titles.map { try ctx.fixture("/glass/ink.html", ["t": $0]) }
     let tree = try await ctx.workspace(d, "Ink", tree: titles.indices.map { ("p\($0)", []) }, urls: urls)
@@ -496,7 +499,9 @@ extension UISuites {
         let height = w.contentView?.bounds.height ?? w.frame.height
         let scale = CGFloat(image.width) / w.frame.width
         func mean(_ strip: NSRect) -> Double {
-          guard let p = E2EGlassLegibility.Plane(image, strip, windowHeight: height, scale: scale), !p.values.isEmpty else { return .nan }
+          // 2 pt bands are 2 px on a 1x screen: a mean reads from 1 px.
+          guard let p = E2EGlassLegibility.Plane(image, strip, windowHeight: height, scale: scale, minPixels: 1),
+                !p.values.isEmpty else { return .nan }
           return p.values.reduce(0, +) / Double(p.values.count)
         }
         let v = r.insetBy(dx: 0, dy: r.height * 0.2), h = r.insetBy(dx: r.width * 0.2, dy: 0)
@@ -596,7 +601,10 @@ extension UISuites {
           // Below it the strongest side, the right one too (the shadow leans down, not right): mid-pour in dark
           // a light rim round the moving shape (its fill and the picture under it each half drawn on the edge) once took
           // the shadow below it to 5.2 against 8.5 on the right (a test Mac, 0.60 s).
-          ctx.expect(share("bottom") >= share("right"), "\(scheme.title), \(phase): the shadow below the row is its strongest, not the right one", summary)
+          // On a 1x screen the 0.75 pt right and 1.25 pt down offsets both land on the first pixel: the two read within a
+          // few % of each other there (the test Mac: 0.056 below, 0.057 right, light at rest).
+          let tie = w.backingScaleFactor < 2 ? 0.95 : 1.0
+          ctx.expect(share("bottom") >= share("right") * tie, "\(scheme.title), \(phase): the shadow below the row is its strongest, not the right one", summary)
           lines.append(summary)
           if held == nil {
             // Short, as the page rows' (1.5 pt blur): nothing 4-6 pt out on any side (the all-round lift had 7-9 there).

@@ -111,8 +111,8 @@ final class ActivationWatch {
   private var observer: NSObjectProtocol?
   private var restoreActive = false
 
-  /// Puts Dew where the watch wants it first: behind another app (deactivated, or the Finder given the front when
-  /// nothing else takes it, as on a test Mac), or in front. `stop()` puts it back.
+  /// Puts Dew where the watch wants it first: behind another app (the Finder given the front, `putBehind`), or in front.
+  /// `stop()` puts it back.
   static func start() async -> ActivationWatch {
     let watch = ActivationWatch()
     let startedActive = NSApp.isActive
@@ -132,14 +132,15 @@ final class ActivationWatch {
     return watch
   }
 
-  /// Puts Dew behind another app: deactivated, or the Finder given the front when `waiting` seconds of that leave Dew
-  /// active because nothing else takes it (a test Mac; a fresh macOS VM, where Dew stays in front otherwise). Returns
-  /// once Dew is inactive or about 3 s after the Finder was asked; callers check `NSApp.isActive`.
+  /// Puts Dew behind another app: the Finder, given the front, rather than whichever app macOS picks next after a plain
+  /// deactivate (on a test Mac that can be another run's Dew, which quits and hands the front straight back); a plain
+  /// deactivate when `waiting` seconds of that leave Dew active. Returns once Dew is inactive or about 3 s after the
+  /// deactivate; callers check `NSApp.isActive`.
   static func putBehind(waiting: TimeInterval = 3) async {
-    NSApp.deactivate()
+    NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
     _ = await waitUntil(waiting) { !NSApp.isActive }
     if NSApp.isActive {
-      NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
+      NSApp.deactivate()
       _ = await waitUntil(3) { !NSApp.isActive }
     }
   }
