@@ -212,8 +212,14 @@ final class HostingCellView: NSTableCellView, TwinPixelSnapped {
   private func placeContent() {
     guard let content else { return }
     var frame = bounds
-    if let window, let height = window.contentView?.bounds.height {
-      let top = height - convert(NSPoint(x: 0, y: isFlipped ? bounds.minY : bounds.maxY), to: nil).y
+    // Within its table: the half points come from the rows' heights (a section label's 24.5 / 32.5 pt). The list's own
+    // scroll isn't rounded again (today's rows keep the place they were laid out in as the list scrolls; measured: a
+    // drag's rows rounded in the window sat a pixel low).
+    var table: NSView? = superview
+    while let t = table, !(t is NSTableView) { table = t.superview }
+    if let window, let table {
+      let p = convert(NSPoint(x: 0, y: isFlipped ? bounds.minY : bounds.maxY), to: table)
+      let top = table.isFlipped ? p.y : table.bounds.height - p.y
       let shift = TwinPixel.round(top, scale: window.backingScaleFactor) - top
       let snap = abs(shift) > 0.001 ? shift : 0
       // Its shapes take the snap back (`TwinPixel.cellSnap`): laid out again when it changes.
