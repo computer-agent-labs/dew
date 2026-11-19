@@ -284,6 +284,11 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
   private let heading = TwinLabel(labelWithString: "Drag buttons into the bars and the sidebar, along them, or off them.")
   private let reset: TwinPromptCard.ActionButton
   private let done: TwinPromptCard.ActionButton
+  /// The words, the cards, the search, the Space and the results, in one view over the panel's surface that casts the
+  /// panel's shadow from its whole picture (`layout`). A shadow set on each part's own layer never drew (an
+  /// NSTextField's or a scroll view's layer has its shadow put back by AppKit; in an experiment, a label's own layer
+  /// shadow was 0 px, this holder's within 1 level of SwiftUI's on 6 of 40k px).
+  private let parts = FlippedView()
   private let whenNeededLabel = TwinLabel(labelWithString: "Shown when needed")
   private let whenNeededGroup = Group(label: "Shown when needed", identifier: nil)
   private var chips: [String: WhenNeededChip] = [:]
@@ -341,7 +346,10 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     whenNeededLabel.font = .systemFont(ofSize: 11)
     whenNeededLabel.textColor = .secondaryLabelColor
     for button in [reset, done] { button.showsKeys = false }
-    for view in [heading, reset, done, whenNeededGroup, hiddenSection, search, space, results] as [NSView] { addSubview(view) }
+    parts.wantsLayer = true
+    addSubview(parts)
+    for view in [reset, done] as [NSView] { addSubview(view) }
+    for view in [heading, whenNeededGroup, hiddenSection, search, space, results] as [NSView] { parts.addSubview(view) }
     whenNeededGroup.addSubview(whenNeededLabel)
     search.placeholderString = "Add a command"
     search.bezelStyle = .roundedBezel
@@ -588,13 +596,15 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     // The panel's `.shadow(color: .black.opacity(0.16), radius: 12, y: 6)` has no `compositingGroup()`, so SwiftUI draws it
     // under each thing in the panel too, not only under the panel: Reset and Done, the words, the cards, the search field,
     // the Space and the results each cast it (measured under today's Done: 10.6 % darker 1 pt below it, fading to 3 % 17 pt
-    // down, a 12 pt blur). One shadow per part, each part's own picture: as today's, a button's words cast none on it.
-    for part in [heading, whenNeededGroup, hiddenSection, search, space, results] as [NSView] {
-      guard let partLayer = part.layer else { continue }
-      partLayer.shadowColor = NSColor.black.cgColor
-      partLayer.shadowOpacity = 0.16
-      partLayer.shadowRadius = 12
-      partLayer.shadowOffset = CGSize(width: 0, height: down)
+    // down, a 12 pt blur). The parts cast it together from `parts`' picture; Reset and Done from their shapes (below): as
+    // today's, a button's words cast none on it.
+    parts.frame = bounds
+    if let partsLayer = parts.layer {
+      partsLayer.shadowColor = NSColor.black.cgColor
+      partsLayer.shadowOpacity = 0.16
+      partsLayer.shadowRadius = 12
+      // 6 pt down: a flipped view's layer draws a positive offset down (the capture above).
+      partsLayer.shadowOffset = CGSize(width: 0, height: 6)
     }
     // Reset and Done: their 8 pt continuous corners; Reset's at its 50 % while it's off, as its picture is.
     for (shadow, button) in zip(buttonShadows, [reset, done]) {
@@ -700,6 +710,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
 
   final class FlippedView: NSView {
     override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
   }
 
   /// A group of cards with its name for VoiceOver (`.accessibilityElement(children: .contain)`).
