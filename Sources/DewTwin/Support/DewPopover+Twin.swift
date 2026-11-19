@@ -464,6 +464,12 @@ final class DewPopover: NSObject {
       fade.fromValue = from
       fade.toValue = opacity
       fade.duration = duration  // motion: the callers pass Motion.duration
+      // As today's `NSAnimationContext` fade of the window's alpha runs: eased in and out, and counted from this call on
+      // the wall clock, not from Core Animation's commit (a popover whose content takes 100 ms to lay out is that far
+      // into its fade when it first draws, as today's is; it played its whole fade after, linear).
+      fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      fade.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil)
+      fade.fillMode = .backwards
       layer.add(fade, forKey: "dew.popover.fade")
     }
     CATransaction.commit()
