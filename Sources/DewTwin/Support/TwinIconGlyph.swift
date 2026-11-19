@@ -130,6 +130,8 @@ enum TwinIconGlyph {
                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: w * 4, bitsPerPixel: 32) else { return nil }
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    // Cleared first: a new rep's memory isn't promised to be zeroed (in the app it held old pixels, every one read as ink).
+    NSGraphicsContext.current?.cgContext.clear(CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
     image.draw(in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)), from: .zero, operation: .sourceOver, fraction: 1)
     NSGraphicsContext.restoreGraphicsState()
     guard let data = rep.bitmapData else { return nil }
