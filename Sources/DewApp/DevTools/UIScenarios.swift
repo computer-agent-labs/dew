@@ -249,7 +249,8 @@ enum UIScenarios {
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
       shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit, shelfnameedit, newshelfedit,
       visitnamehere, visitnameleft, visitnameback, hindsightread, hindsightaddress,
-      quickempty, quickemptyrebound, quickemptyunbound, quickemptylive, shelvesemptyunbound, bookmarksempty, bookmarksemptyunbound
+      quickempty, quickemptyrebound, quickemptyunbound, quickemptylive, quickemptynarrowed, quickemptywidened, shelvesemptyunbound,
+      bookmarksempty, bookmarksemptyunbound
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -1035,7 +1036,8 @@ enum UIScenarios {
           env.modals.present(.shelves)
         }
         try? await Task.sleep(for: .milliseconds(800))
-      case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .shelvesemptyunbound, .bookmarksempty,
+      case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened,
+           .shelvesemptyunbound, .bookmarksempty,
            .bookmarksemptyunbound:
         // Sentences that say what to press: with the default
         // key, a key of the person's own, and none bound. Empty Quick, empty Shelves, and Bookmarks with nothing saved.
@@ -1047,7 +1049,7 @@ enum UIScenarios {
         default: break
         }
         switch self {
-        case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive:
+        case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened:
           // A typical sidebar: the workspace row and the Locked section (Classic sidebar off), where empty Quick
           // says what it's for (the workspace column has no line there).
           app.preferences.enableWorkspaceRow = true
@@ -1057,11 +1059,33 @@ enum UIScenarios {
             app.layout.leftPanelWidth = 250
             try? await Task.sleep(for: .milliseconds(500))
           }
+          // Quick's rows made at one end of the sidebar's widths, then its edge dragged to the other, one width a frame,
+          // and let go there: the line takes its height at each width (`TabListController.tableWidthChanged`).
+          let resize: (from: CGFloat, to: CGFloat)? = switch self {
+          case .quickemptynarrowed: (LayoutState.maxLeftPanelWidth, LayoutState.minLeftPanelWidth)
+          case .quickemptywidened: (LayoutState.minLeftPanelWidth, LayoutState.maxLeftPanelWidth)
+          default: nil
+          }
+          if let resize {
+            UIScenarios.sidebarWidthBefore = app.layout.leftPanelWidth
+            app.layout.leftPanelWidth = resize.from
+            try? await Task.sleep(for: .milliseconds(500))
+          }
           let quick = app.actions.ensureQuick()
           app.actions.goToWorkspace(quick)
           for tab in quick.tabs { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
           app.refreshDisplayedTabs(immediately: true)
           try? await Task.sleep(for: .milliseconds(500))
+          if let resize {
+            let step: CGFloat = resize.to > resize.from ? 2 : -2
+            for x in stride(from: resize.from, through: resize.to, by: step) {
+              app.sidebar.liveResizeWidth = x
+              try? await Task.sleep(for: .milliseconds(16))
+            }
+            app.layout.leftPanelWidth = resize.to
+            app.sidebar.liveResizeWidth = nil
+            try? await Task.sleep(for: .milliseconds(500))
+          }
           if self == .quickemptylive {
             // Rebound while empty Quick shows: the row grows with the longer line (`TabListController.trackQuickKeys`).
             env.shortcuts.setShortcuts([Shortcut("k", [.command, .option])], for: .goToQuick)
@@ -1941,10 +1965,14 @@ enum UIScenarios {
         for tab in DemoContent.movedSidePages { tab.displayInSideView = true }
         DemoContent.movedSidePages = []
         DemoContent.clearLongList(app: app)
-      case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .shelvesemptyunbound, .bookmarksempty,
+      case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened,
+           .shelvesemptyunbound, .bookmarksempty,
            .bookmarksemptyunbound:
         app.commandSystem?.env.modals.dismiss()
-        if [.quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive].contains(self) { app.preferences.enableWorkspaceRow = false }
+        if [.quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened].contains(self) {
+          app.preferences.enableWorkspaceRow = false
+        }
+        app.sidebar.liveResizeWidth = nil
         if let width = UIScenarios.sidebarWidthBefore { app.layout.leftPanelWidth = width }
         UIScenarios.sidebarWidthBefore = nil
         for id in [CommandID.goToQuick, .savePage] { app.commandSystem?.env.shortcuts.resetToDefault(id) }

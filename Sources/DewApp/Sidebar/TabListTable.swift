@@ -106,7 +106,9 @@ final class TabListNSTableView: NSTableView {
   /// geometry in the window changed, so an unchanged size stops here.
   override func setFrameSize(_ newSize: NSSize) {
     guard newSize != frame.size else { return }
+    let widthChanged = newSize.width != frame.width
     super.setFrameSize(newSize)
+    if widthChanged { (delegate as? TabListController)?.tableWidthChanged(self) }
   }
   override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
 
@@ -437,6 +439,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       tabRowIndex = nil
       stickyAnchors = nil
       headerRows = nil
+      widthRows = nil
       rowsVersion &+= 1
       sideStart = SidebarRowsBuilder.sideSectionStart(in: rows) ?? rows.count
     }
@@ -1316,6 +1319,40 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       return section == .side ? max(natural, sideDropAreaHeight ?? 0) : natural
     }
   }
+
+  // MARK: Rows sized to the list's width
+
+  /// An empty area's text wraps to the list's width (`EmptyTabsDropAreaView.height`), and the tables keep the heights
+  /// they were given (no automatic row heights). When a table's width changes (the sidebar's edge dragged, its width
+  /// set), its empty and lock drop areas whose height at the new width isn't the one the table has take it, at once,
+  /// without animation. Only those rows, only when their height changed: their text takes another number of lines at a
+  /// few widths across 210–350 pt, and every other frame of a drag notes nothing. Hiding the sidebar doesn't change its
+  /// width (`ShellGeometry` moves it past the window's edge at its width).
+  func tableWidthChanged(_ table: NSTableView) {
+    // In the middle of a row change the table's rows aren't the controller's yet: the change measures its rows itself.
+    guard table.numberOfRows == numberOfRows(in: table) else { return }
+    let start = table === sideTable ? sideStart : 0
+    let found = widthRows ?? rows.indices.filter {
+      switch rows[$0].kind {
+      case .emptyDropArea, .lockDropArea: return true
+      default: return false
+      }
+    }
+    widthRows = found
+    var changed = IndexSet()
+    for i in found where i >= start && i - start < table.numberOfRows {
+      let index = i - start
+      if abs(rowHeight(rows[i], in: table, at: index) - table.rect(ofRow: index).height) >= 0.5 { changed.insert(index) }
+    }
+    guard !changed.isEmpty else { return }
+    // The Side section and the pinned New Page rows follow Main's new height in `onResize`, right after the container
+    // has placed both parts (a table's width changes only there, inside `place()`, which reads the pins as it goes).
+    Self.withoutAnimation { table.noteHeightOfRows(withIndexesChanged: changed) }
+  }
+
+  /// The rows (of `rows`) whose height follows the list's width: the empty and lock drop areas, found once per row
+  /// change, so a width change looks at those alone.
+  private var widthRows: [Int]?
 
   // MARK: The Side section's place
 
