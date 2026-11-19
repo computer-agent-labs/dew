@@ -304,8 +304,10 @@ final class PixelKit {
     // window constrains it its own way (the twin's first window came out 2 pt shorter).
     let frameBefore = w.frame
     let visible = w.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 760)
-    let height = min(760, visible.height)
+    // 680: under what either app's first window leaves (the visible height read 698 in today's, 696 in the twin's).
+    let height = min(680, visible.height)
     w.setFrame(NSRect(x: visible.minX + 20, y: visible.maxY - height, width: 1200, height: height), display: true)
+    ctx.log("pixel/kit window \(NSStringFromRect(w.frame)) on visible \(NSStringFromRect(visible))")
     try await ctx.env.ensureForeground(w)
     let before = schemeBefore
     ctx.onLateCleanup {
