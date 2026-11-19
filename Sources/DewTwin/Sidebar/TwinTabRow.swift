@@ -1808,7 +1808,11 @@ final class TwinTabRow: NSView {
     let appearing = subTabDots.isHidden || subTabDots.opacity == 0
     subTabDots.isHidden = false
     let active = shown.activeInList
-    let origin = CGPoint(x: Metrics.tabPadding + (Metrics.leftIconWidth - 18) / 2, y: (bounds.height - 18) / 2)
+    // The 18 pt grid centred in the icon slot, its origin on whole pixels as SwiftUI places it (at 8.5 pt every dot was
+    // drawn over two pixels).
+    let scale = window?.backingScaleFactor ?? 2
+    let origin = CGPoint(x: TwinPixel.round(Metrics.tabPadding + (Metrics.leftIconWidth - 18) / 2, scale: scale),
+                         y: TwinPixel.round((bounds.height - 18) / 2, scale: scale))
     let path = CGMutablePath()
     var cells = [(1, 2), (2, 2), (2, 3)]
     if active { cells.append((2, 4)) }
