@@ -40,7 +40,7 @@ struct AskColumn: View {
     SetupColumn(header: header, title: "AI features", subtitle: "Good to go as is. Change it in Settings.",
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
       SetupSettingRow(id: "setup.basics.ai", title: "AI features", detail: "Dew Agent, previews, smart names", toggle: system.aiOn,
-                      height: SetupWideTile.height, action: { system.setAI(!system.aiOn) }) {
+                      action: { system.setAI(!system.aiOn) }) {
         Image(systemName: "sparkles").font(.system(size: 17, weight: .medium))
           .foregroundStyle(system.aiOn ? SetupColors.grape : .secondary)
       }
