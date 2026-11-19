@@ -1283,6 +1283,8 @@ final class UISuites: E2ESuiteProvider {
       addWindowsTests(s)
       // MARK: A window takes its frame before its content is laid out (UILaunchFrameTests.swift)
       addLaunchFrameTests(s)
+      // MARK: The page is laid out at its card's inner size in every layout (UIPageViewportTests.swift)
+      addPageViewportTests(s)
       // MARK: Launch work the first picture doesn't need waits until it's drawn (UILaunchAfterShowTests.swift)
       addLaunchAfterShowTests(s)
       // MARK: Background services start after the window's first frame (UILaunchServicesTests.swift)
