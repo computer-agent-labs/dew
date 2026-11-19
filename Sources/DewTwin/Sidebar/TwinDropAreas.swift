@@ -127,11 +127,11 @@ final class TwinEmptyDropArea: NSView {
       ])
     }
     let inner = area.insetBy(dx: 18, dy: 18)
-    // The label keeps 2 pt either side of its text (`TwinLabel`): its wrapping width is 4 pt wider than the text's, as
-    // today's `Text` wraps at the inner width itself (Quick's line broke a word early).
-    // And half a point more: today's `Text` keeps a line that runs a fraction of a point past its width on one line
-    // (measured: Quick's first sentence is 210.33 pt in a 210 pt Text, one line there; AppKit wraps it).
-    let wrapWidth = max(0, inner.width + 4 + 0.5)
+    // A wrapping field keeps 4 pt either side of its text (its cell's inset and the line fragment's padding, measured:
+    // a 210.33 pt line fits from 218.5 pt), and today's `Text` keeps a line a fraction of a point past its width on one
+    // line (Quick's first sentence, 210.33 pt in a 210 pt Text): its wrapping width is the inner width + 8.5 (pixel
+    // sweep: Quick's "yet." went to the second line).
+    let wrapWidth = max(0, inner.width + 8.5)
     text.preferredMaxLayoutWidth = wrapWidth
     let ts = text.sizeThatFits(NSSize(width: wrapWidth, height: .greatestFiniteMagnitude))
     let scale = window?.backingScaleFactor ?? 2
@@ -154,7 +154,7 @@ final class TwinEmptyDropArea: NSView {
     }
     // The whole wrapping width (its lines centred in it): framed at the measured width, the cell wrapped its first line
     // again a hair narrower than today's (Quick's "yet." went to the second line).
-    text.frame = CGRect(x: inner.minX - 2 - 0.25, y: TwinPixel.round(stackTop + iconHeight, scale: scale), width: wrapWidth,
+    text.frame = CGRect(x: inner.minX - 4 - 0.25, y: TwinPixel.round(stackTop + iconHeight, scale: scale), width: wrapWidth,
                         height: ts.height)
   }
 
