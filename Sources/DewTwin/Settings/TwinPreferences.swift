@@ -489,7 +489,9 @@ final class TwinPreferences: NSView {
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         glyph.contents = drawn.image
         glyph.contentsScale = window?.backingScaleFactor ?? 2
-        glyph.frame = drawn.frame.offsetBy(dx: (bounds.width - 26) / 2, dy: 7)
+        // On the window's pixel grid as SwiftUI places the image (a half to the right and down; on a half it drew a pixel
+        // off and blurred).
+        glyph.frame = TwinTextPixels.snapped(drawn.frame.offsetBy(dx: (bounds.width - 26) / 2, dy: 7), in: self)
       }
       name.textColor = color
       let ns = name.intrinsicContentSize
