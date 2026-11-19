@@ -986,8 +986,10 @@ final class TwinToasts: NSView {
           return view
         }()
         view.cornerRadius = radius
-        view.contentView?.layer?.backgroundColor = palette.background.cgColor(in: appearance)
-        view.contentView?.alphaValue = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+        // The opacity in the colour, as today's `FrameGlass` fill.
+        let fillOpacity = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+        view.contentView?.layer?.backgroundColor = palette.background.opacity(fillOpacity).cgColor(in: appearance)
+        view.contentView?.alphaValue = 1
         fill.removeFromSuperlayer()
         hairline.removeFromSuperlayer()
         if emboss.shadow.superlayer == nil { content.layer?.insertSublayer(emboss.shadow, at: 0); content.layer?.addSublayer(emboss.light) }

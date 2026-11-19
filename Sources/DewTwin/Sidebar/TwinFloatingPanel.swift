@@ -44,14 +44,20 @@ final class TwinFloatingPanel: NSView {
         addSubview(view, positioned: .below, relativeTo: nil)
         glass = view
       }
-      fill.alphaValue = palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))
+      // A plain frame colour carries the glass's fill opacity in the colour, as SwiftUI draws `ThemeFrameFill().opacity(a)`
+      // over one colour (an opaque view faded by `alphaValue` is 1 level off). A gradient or
+      // grain fades as one picture, as today's ZStack.
+      let fillOpacity = palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))
+      let plain = (palette.frameGradient?.isEmpty ?? true) && palette.frameGrain <= 0
+      fill.alphaValue = plain ? 1 : fillOpacity
+      fill.layer?.backgroundColor = (plain ? palette.background.opacity(fillOpacity) : palette.background).cgColor(in: appearance)
     } else {
       glass?.removeFromSuperview()
       glass = nil
       if fill.superview !== self { addSubview(fill, positioned: .below, relativeTo: nil) }
       fill.alphaValue = 1
+      fill.layer?.backgroundColor = palette.background.cgColor(in: appearance)
     }
-    fill.layer?.backgroundColor = palette.background.cgColor(in: appearance)
     // The gradient and grain (they resize with the fill's layer).
     TwinThemeFrameFill.apply(palette, to: fill.layer, appearance: appearance)
     needsLayout = true

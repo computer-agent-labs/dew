@@ -15,6 +15,10 @@ final class TwinPreferences: NSView {
   private let app: AppState
   private var selected: PreferencesCategory
   private let glass: TwinPanelGlass
+  /// `panelOverlay`'s clip, 1 pt in (r17): the glass is cut there, so its rim's dark line lands on the panel's edge pixel
+  /// and the outline's outer half shows what's under the panel (the glass reached the bounds: a light edge where
+  /// today's is dark; as Lazy Search's `clip`).
+  private let glassClip = NSView()
   private let outline = TwinStillShapeLayer()
   private let close = CloseButton()
   private let title = TwinLabel(labelWithString: "Dew Settings")
@@ -45,7 +49,11 @@ final class TwinPreferences: NSView {
     wantsLayer = true
     glass.cornerRadius = SettingsMetrics.sheetRadius
     glass.rimInset = 1
-    addSubview(glass)
+    glassClip.wantsLayer = true
+    glassClip.layer?.masksToBounds = true
+    glassClip.layer?.cornerCurve = .continuous
+    glassClip.addSubview(glass)
+    addSubview(glassClip)
     outline.fillColor = nil
     outline.lineWidth = 1
     outline.zPosition = 5
@@ -182,7 +190,9 @@ final class TwinPreferences: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    glass.frame = bounds
+    glassClip.frame = bounds.insetBy(dx: 1, dy: 1)
+    glassClip.layer?.cornerRadius = SettingsMetrics.sheetRadius - 1
+    glass.frame = CGRect(x: -1, y: -1, width: bounds.width, height: bounds.height)
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: SettingsMetrics.sheetRadius - 0.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)

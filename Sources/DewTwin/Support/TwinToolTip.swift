@@ -710,8 +710,10 @@ final class TwinToolTipBubble: NSView {
       let fillView = glassView.contentView ?? TwinGlassFillView()
       fillView.wantsLayer = true
       glassView.contentView = fillView
-      fillView.layer?.backgroundColor = background.cgColor(in: appearance)
-      fillView.alphaValue = palette?.incognito == true ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      // The opacity in the colour, as today's `FrameGlass` fill.
+      let fillOpacity = palette?.incognito == true ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      fillView.layer?.backgroundColor = background.opacity(fillOpacity).cgColor(in: appearance)
+      fillView.alphaValue = 1
       fill.removeFromSuperlayer()
       hairline.removeFromSuperlayer()
       let rimView = rim ?? MaxGlassRimView()

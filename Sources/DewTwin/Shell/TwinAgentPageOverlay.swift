@@ -599,8 +599,9 @@ final class TwinAgentGlass: NSView {
     if #available(macOS 26, *), let glass = glass as? TwinGlassView {
       glass.frame = bounds
       glass.cornerRadius = cornerRadius
-      fill.layer?.backgroundColor = background
-      fill.alphaValue = Palette.glassFillOpacity(dark: dark)
+      // The opacity in the colour, as today's `FrameGlass` fill.
+      fill.layer?.backgroundColor = background.copy(alpha: background.alpha * Palette.glassFillOpacity(dark: dark))
+      fill.alphaValue = 1
     } else {
       fill.frame = bounds
       fill.layer?.cornerRadius = cornerRadius

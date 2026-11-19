@@ -205,12 +205,14 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     self.appearance = tint.colorScheme?.appearance
     glass.frame = bounds
     fill.frame = glass.bounds
-    fill.layer?.backgroundColor = tint.color.cgColor(in: appearance)
     if #available(macOS 26, *), glass is TwinGlassView {
-      fill.alphaValue = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
+      // The opacity in the colour, as today's `FrameGlass` fill.
+      let fillOpacity = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
+      fill.layer?.backgroundColor = tint.color.opacity(fillOpacity).cgColor(in: appearance)
     } else {
-      fill.alphaValue = 1
+      fill.layer?.backgroundColor = tint.color.cgColor(in: appearance)
     }
+    fill.alphaValue = 1
     var x = bounds.width - 10
     // Done.
     done.style = shown.followsBand ? .cancelOn(tint.color) : .cancel
