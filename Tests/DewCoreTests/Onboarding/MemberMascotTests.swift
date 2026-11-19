@@ -26,6 +26,10 @@ final class MemberMascotTests: XCTestCase {
     XCTAssertEqual(MemberMascot.name("raccoon-cookie"), "Nibbles")
     XCTAssertEqual(MemberMascot.accessibilityLabel("raccoon-cookie"), "Nibbles, raccoon with a cookie")
     XCTAssertEqual(MemberMascot.accessibilityLabel("ringed-planet"), "Bonbon, ringed planet")
+    // Settings › Account's sentence: its article too.
+    XCTAssertEqual(MemberMascot.whatItIs("raccoon-cookie"), "a raccoon with a cookie")
+    XCTAssertEqual(MemberMascot.whatItIs("eclipse"), "an eclipse")
+    XCTAssertEqual(MemberMascot.whatItIs("little-earth"), "a little Earth")
     XCTAssertFalse(MemberMascot.all.contains { $0.name.isEmpty || $0.description.isEmpty })
   }
 

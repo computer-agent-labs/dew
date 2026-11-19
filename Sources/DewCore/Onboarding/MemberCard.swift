@@ -4,7 +4,7 @@ import SwiftUI
 /// The member card (Welcome's right side, and Settings › Account's left; 2026-11-18 and 2026-11-19; in
 /// Settings, Arc-style, 2026-11-19): a ticket with its four corners notched, tinted Dew's peach in light and carbon in
 /// dark. The person's name leads, big, at the top-left; their pixel mascot sits large under it, cut off by the card's
-/// right edge; a rubber stamp of when they joined, and the
+/// right edge, with its pet name in a retro dialogue box on its lower left; a rubber stamp of when they joined, and the
 /// app icon they picked. It tilts toward the pointer anywhere over the right-hand side, the edge nearest the pointer
 /// coming forward, and settles flat when the pointer leaves (not under Reduce Motion or with animations off). The tint
 /// is translucent over the window's own glass, with a fine grain, a flat stronger tint with Reduce Transparency. The
@@ -138,6 +138,7 @@ public struct MemberCard: View {
           .resizable().interpolation(.none).aspectRatio(contentMode: .fit)
           .accessibilityLabel(Text(verbatim: MemberMascot.accessibilityLabel(mascot)))
           .e2eFrame("\(idPrefix).mascot.\(mascot)")
+        MemberPetBox(name: MemberMascot.name(mascot))
       }
       if let memberSince {
         MemberStamp(date: memberSince, ink: dark ? Color(red: 1, green: 180 / 255, blue: 114 / 255)
@@ -204,7 +205,7 @@ private struct MemberCardLayout: Layout {
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    guard subviews.count == 2 else { return }
+    guard subviews.count == 3 else { return }
     let line = Self.nameLine
     // Room for two lines, so a name too long for them scales down (`minimumScaleFactor`) rather than spilling.
     let name = subviews[0].sizeThatFits(ProposedViewSize(width: Self.nameWidth, height: line * 2))
@@ -218,6 +219,7 @@ private struct MemberCardLayout: Layout {
     // stay where they are, clear of the stamp.
     let side = Self.mascotSide - extra
     subviews[1].place(at: at(62 + extra, 72 + extra), anchor: .topLeading, proposal: ProposedViewSize(width: side, height: side))
+    subviews[2].place(at: at(20, min(262 + extra, 280)), anchor: .topLeading, proposal: .unspecified)
   }
 }
 

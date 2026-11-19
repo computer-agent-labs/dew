@@ -584,6 +584,25 @@ public final class DewAccount {
     accountData?.signedOut(byUser: reason == nil)
   }
 
+  #if DEBUG
+  /// Snapshots: `profile` shown as signed in (no session, nothing saved), and what was there before, put back by
+  /// `endSnapshotSignIn`.
+  @ObservationIgnored private var beforeSnapshotSignIn: (profile: Profile?, signedIn: Bool)?
+
+  public func showSignedInForSnapshots(_ profile: Profile) {
+    if beforeSnapshotSignIn == nil { beforeSnapshotSignIn = (self.profile, isSignedIn) }
+    self.profile = profile
+    isSignedIn = true
+  }
+
+  public func endSnapshotSignIn() {
+    guard let before = beforeSnapshotSignIn else { return }
+    profile = before.profile
+    isSignedIn = before.signedIn
+    beforeSnapshotSignIn = nil
+  }
+  #endif
+
   // MARK: Delete account
 
   /// The account is being deleted (Settings › Account's row shows its progress).

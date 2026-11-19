@@ -133,6 +133,14 @@ public enum MemberMascot {
     return "\(mascot.name), \(mascot.description.prefix(1).lowercased())\(mascot.description.dropFirst())"
   }
 
+  /// What `key` shows, lowercased, with its article, for a sentence: "a raccoon with a cookie", "an eclipse". The key
+  /// itself for one not in the list.
+  public static func whatItIs(_ key: String) -> String {
+    guard let mascot = all.first(where: { $0.key == key }) else { return key }
+    let words = "\(mascot.description.prefix(1).lowercased())\(mascot.description.dropFirst())"
+    return ("aeiou".contains(words.prefix(1)) ? "an " : "a ") + words
+  }
+
   /// The asset name for `key` (`mascot.raccoon-cookie`).
   public static func assetName(_ key: String) -> String { "mascot.\(key)" }
 }
