@@ -98,6 +98,70 @@ enum SetupSnapshots {
     }
   }
 
+  /// macOS 27's Authorize step for Chrome (light): the real folder panel and its guide strip over Setup's "What comes
+  /// over" (`setupchromeauthorize`) or the import window (`importchromeauthorize`), then the card that says the
+  /// panel was closed. The fixture's Chrome folder stands in for the kept one (locked until the panel is up); the
+  /// panel never authorizes. `<name>-panel.png`: the screen under the window, the panel and its strip (the panel's own
+  /// drawing is the panel service's, so a capture of Dew's windows gets it blank; this needs Screen Recording and a
+  /// shown desktop: a foreground run). `<name>.png` (the scenario's own capture): the card after it's closed.
+  static func runChromeAuthorize(app: AppState, window: NSWindow, inSetup: Bool, name: String) async {
+    guard let importer = (NSApp.delegate as? AppDelegate)?.importer else { return }
+    NSApp.appearance = NSAppearance(named: .aqua)
+    let system = inSetup ? makeSystem(app: app) : nil
+    if !inSetup, restore == nil, let home = try? FixtureChromeHome.make() {
+      let locator = importer.locator
+      importer.locator = BrowserImportLocator(homeDirectory: home)
+      restore = {
+        importer.locator = locator
+        try? FileManager.default.removeItem(at: home)
+      }
+    }
+    let protects = ImportBrowser.macOSProtectsBrowserData, authorize = importer.authorizeFolder
+    let chrome = importer.locator.dataDirectory(for: .chrome)
+    ImportBrowser.macOSProtectsBrowserData = true
+    importer.treatsFixtureHomeAsProtected = true
+    try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
+    importer.authorizeFolder = { folder, prompt in
+      // Readable again for the panel's own listing; closed below without Authorize.
+      try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+      return await ImportFolderPanel.authorize(folder, prompt: prompt)
+    }
+    defer {
+      ImportFolderPanel.cancel()
+      try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
+      ImportBrowser.macOSProtectsBrowserData = protects
+      importer.treatsFixtureHomeAsProtected = false
+      importer.authorizeFolder = authorize
+      NSApp.appearance = nil
+    }
+    let flow: ImportFlow?
+    if let system {
+      app.onboarding = system
+      await until { !system.sources.isEmpty }
+      system.chooseSource(.chrome)
+      await system.showWhatComesOver()
+      system.importFlow?.selectedTypes.subtract([.passwords, .cookies])
+      try? await Task.sleep(for: .milliseconds(800))
+      system.bringItOver()
+      flow = system.importFlow
+    } else {
+      importer.presentImport(browser: .chrome)
+      try? await Task.sleep(for: .milliseconds(800))
+      flow = importer.currentFlow
+      flow?.selectedTypes = [.history, .bookmarks]
+      if let flow { importer.startImport(flow) }
+    }
+    await until { NSApp.windows.contains { $0 is NSOpenPanel && $0.isVisible } }
+    try? await Task.sleep(for: .milliseconds(1500))
+    if let panel = NSApp.windows.first(where: { $0 is NSOpenPanel && $0.isVisible }) {
+      let area = ([window, panel] + (panel.childWindows ?? [])).map(\.frame).reduce(NSRect.null) { $0.union($1) }
+      WindowSnapshot.writeScreen(area.insetBy(dx: -24, dy: -24), to: UIScenarios.snapshotDir.appendingPathComponent("\(name)-panel.png"))
+    }
+    ImportFolderPanel.cancel()
+    await until { flow?.problem != nil }
+    try? await Task.sleep(for: .milliseconds(800))
+  }
+
   private static func withMagic(_ app: AppState, _ body: () async -> Void) async {
     let oldScheme = app.preferences.colorScheme
     app.colorScheme = .magic

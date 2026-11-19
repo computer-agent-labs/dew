@@ -374,8 +374,8 @@ private struct ImportWhatColumn: View {
                              detail: "The one you unlock it with. Then click **Allow**")
             .e2eFrame("setup.importHeadsUp")
         case .browserData:
-          SetupPromptCallout(icon: "lock.fill", title: "Your Mac will ask to share \(browser.displayName)’s data",
-                             detail: "In the settings that open, find Dew and turn on **\(app)**")
+          SetupPromptCallout(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data",
+                             detail: "Choose **Authorize** in the window that opens")
             .e2eFrame("setup.importHeadsUp")
         case .fullDiskAccess:
           SetupPromptCallout(icon: "lock.shield.fill", title: "Let Dew read \(browser.displayName)",

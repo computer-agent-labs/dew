@@ -244,7 +244,7 @@ struct MigrateBrowserView: View {
     case .fullDiskAccess:
       return "Choose **Authorize** in the window that opens, so Dew can read Safari."
     case .browserData:
-      return "macOS keeps \(browser.appName)'s data from other apps. To let Dew read it, Import opens Files & Folders in System Settings: find Dew there and turn on **\(browser.appName)**. The import goes on when you come back."
+      return "macOS keeps \(browser.appName)'s data from other apps. Choose **Authorize** in the window that opens, so Dew can read it."
     case .keychain:
       return "\(first ? "macOS" : "Then macOS") will ask for your Mac password to unlock \(browser.displayName)'s saved logins: enter it and choose **Allow**."
     }
@@ -342,7 +342,7 @@ struct MigrateBrowserView: View {
         if retryFirst { retryButton(problem, primary: true) }
         if let permission = problem.settingsPermission {
           Button("Open System Settings") {
-            if permission == .fullDiskAccess { importer.allowFullDiskAccess(flow) } else { importer.openSettings(for: permission) }
+            if permission == .keychain { importer.openSettings(for: permission) } else { importer.allowInSettings(flow) }
           }
           .buttonStyle(.simple(retryFirst ? secondaryButtonColor : theme.accent, slim: true))
         }

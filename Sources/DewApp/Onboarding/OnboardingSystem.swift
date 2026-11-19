@@ -209,6 +209,7 @@ final class OnboardingSystem {
 
   private func finish() {
     store.markCompleted()
+    let setsUp = offersSetup && setUpWithDew
     onFinished()
     if startsWalkthroughOnCompletion { env.context.startWalkthrough() }
   }
@@ -453,11 +454,12 @@ final class OnboardingSystem {
   /// Safari's data stays private (its folder wasn't authorized): Full Disk Access instead, and the import goes on once
   /// it's on. Otherwise just the pane.
   func openSettings(for permission: ImportPermission) {
-    guard permission == .fullDiskAccess, let importer, let flow = importFlow, flow.access == .needsFullDiskAccess else {
+    // A wait already has its pane open: just the pane again.
+    guard permission != .keychain, let importer, let flow = importFlow, [.needsFullDiskAccess, .denied].contains(flow.access) else {
       importer?.openSettings(for: permission)
       return
     }
-    importer.allowFullDiskAccess(flow)
+    importer.allowInSettings(flow)
     followImport()
   }
 

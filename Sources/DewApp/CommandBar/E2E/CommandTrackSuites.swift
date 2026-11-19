@@ -1373,7 +1373,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
-      s.test("import: Chrome's data kept by macOS → Files & Folders opens, the import goes on once Dew is back", timeout: 90,
+      s.test("import: Chrome's data kept by macOS → its folder's Authorize panel; closed, Files & Folders is the fallback and the import goes on once Dew is back", timeout: 90,
              requires: [.shellDriver, .commandDriver]) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -1384,22 +1384,29 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
         let originalLocator = importer.locator
         let originalOpener = importer.openSystemSettings
+        let originalAuthorize = importer.authorizeFolder
         var opened: [URL] = []
+        var asked: [(folder: URL, prompt: ImportFolderPanel.Prompt)] = []
         importer.locator = BrowserImportLocator(homeDirectory: home)
-        importer.forgetBrowserDataAllowed(.chrome)
         importer.treatsFixtureHomeAsProtected = true
         importer.openSystemSettings = { opened.append($0) }
+        // The user closes the panel without Authorize.
+        importer.authorizeFolder = { folder, prompt in
+          asked.append((folder, prompt))
+          await ctx.sleep(0.8)
+          return false
+        }
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
         ctx.onCleanup {
           try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
           importer.dismiss()
           importer.locator = originalLocator
           importer.openSystemSettings = originalOpener
+          importer.authorizeFolder = originalAuthorize
           importer.treatsFixtureHomeAsProtected = false
-          importer.forgetBrowserDataAllowed(.chrome)
           try? FileManager.default.removeItem(at: home)
         }
-        let flow = try await ctx.step("the heads-up names the switch before anything is read") { () -> ImportFlow in
+        let flow = try await ctx.step("the heads-up names the panel before anything is read") { () -> ImportFlow in
           importer.presentImport(browser: .chrome)
           try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
           let flow = try ctx.unwrap(importer.currentFlow, "import flow")
@@ -1411,8 +1418,22 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.capture(w, "import-chrome-heads-up")
           return flow
         }
-        try await ctx.step("Import: turned down → Files & Folders opens, the flow waits") {
+        try await ctx.step("Import: turned down → the panel on Chrome's folder, not System Settings; closed, it says so") {
           importer.startImport(flow)
+          try await ctx.waitUntil("the panel is up", timeout: 10) { flow.access == .authorizingFolder }
+          await ctx.sleep(0.3)
+          ctx.capture(w, "import-chrome-authorizing-folder")
+          try await ctx.waitUntil("stopped", timeout: 5) { flow.problem != nil }
+          ctx.expectEqual(flow.problem?.kind, .folderNotAuthorized, "says the folder wasn't authorized")
+          ctx.expectEqual(flow.problem?.settingsPermission, .browserData, "offers Files & Folders instead")
+          ctx.expectEqual(asked.map(\.folder.path), [chrome.path], "one panel, on Chrome's data folder")
+          ctx.expectEqual(asked.first?.prompt.line, "Click **Authorize** to import from Google Chrome", "the guide's line")
+          ctx.expect(opened.isEmpty, "System Settings stays shut", "\(opened)")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "import-chrome-folder-not-authorized")
+        }
+        try await ctx.step("Open System Settings: Files & Folders opens, the flow waits") {
+          importer.allowInSettings(flow)
           try await ctx.waitUntil("waiting for the switch", timeout: 10) { flow.access == .waitingForBrowserData }
           ctx.expectEqual(opened.count, 1, "System Settings opened once")
           ctx.expect(opened.last?.absoluteString.contains("Privacy_FilesAndFolders") == true, "on Files & Folders", "\(opened)")
@@ -1432,10 +1453,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
           // Read; on Shelves they may be there already (the fixture profile's spec brings the same ones, adding 0).
           ctx.expect(flow.summary?.succeeded.contains(.bookmarks) == true, "bookmarks")
           ctx.expectEqual(opened.count, 1, "System Settings not opened again")
+          ctx.expectEqual(asked.count, 1, "the panel not shown again")
         }
       }
 
-      s.test("import: Chrome's data kept by macOS, two profiles → once the switch is on, both profiles come over", timeout: 90,
+      s.test("import: Chrome's data kept by macOS, two profiles → Authorize on its folder, both profiles come over, no System Settings", timeout: 90,
              requires: [.shellDriver, .commandDriver]) { ctx in
         _ = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -1462,19 +1484,28 @@ final class CommandTrackSuites: E2ESuiteProvider {
           .write(to: chrome.appendingPathComponent("Local State"))
         let originalLocator = importer.locator
         let originalOpener = importer.openSystemSettings
+        let originalAuthorize = importer.authorizeFolder
         let profilesBefore = Set(app.library.profiles.map(\.id))
+        var opened: [URL] = []
+        var asked = 0
         importer.locator = BrowserImportLocator(homeDirectory: home)
-        importer.forgetBrowserDataAllowed(.chrome)
         importer.treatsFixtureHomeAsProtected = true
-        importer.openSystemSettings = { _ in }
+        importer.openSystemSettings = { opened.append($0) }
+        // Authorize: macOS then lets Dew read the folder (every profile in it).
+        importer.authorizeFolder = { folder, _ in
+          asked += 1
+          await ctx.sleep(0.5)
+          try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+          return true
+        }
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
         ctx.onCleanup {
           try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
           importer.dismiss()
           importer.locator = originalLocator
           importer.openSystemSettings = originalOpener
+          importer.authorizeFolder = originalAuthorize
           importer.treatsFixtureHomeAsProtected = false
-          importer.forgetBrowserDataAllowed(.chrome)
           for profile in app.library.profiles where !profilesBefore.contains(profile.id) { app.library.removeProfile(profile.id) }
           try? FileManager.default.removeItem(at: home)
         }
@@ -1484,10 +1515,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expectEqual(flow.access, .needsBrowserData, "nothing of Chrome's read yet")
         flow.selectedTypes = [.bookmarks]
         importer.startImport(flow)
-        try await ctx.waitUntil("waiting for the switch", timeout: 10) { flow.access == .waitingForBrowserData }
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
-        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         try await ctx.waitUntil("imported", timeout: 20) { flow.stage == .finished }
+        ctx.expectEqual(asked, 1, "one panel")
+        ctx.expect(opened.isEmpty, "never opened System Settings", "\(opened)")
         // Work's pages are its own (Personal's may be on Shelves already from another spec): only reading Work brings them.
         ctx.expect(app.library.isShelved(URL(string: "https://wiki.work-e2e.example.com/")!)
                      && app.library.isShelved(URL(string: "https://board.work-e2e.example.com/")!),
@@ -1505,19 +1535,21 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         let originalLocator = importer.locator
         let originalOpener = importer.openSystemSettings
+        let originalAuthorize = importer.authorizeFolder
         var opened: [URL] = []
+        var asked = 0
         importer.locator = BrowserImportLocator(homeDirectory: home)
-        importer.forgetBrowserDataAllowed(.chrome)
         importer.treatsFixtureHomeAsProtected = true
         ImportBrowser.macOSProtectsBrowserData = true
         importer.openSystemSettings = { opened.append($0) }
+        importer.authorizeFolder = { _, _ in asked += 1; return false }
         ctx.onCleanup {
           importer.dismiss()
           importer.locator = originalLocator
           importer.openSystemSettings = originalOpener
+          importer.authorizeFolder = originalAuthorize
           importer.treatsFixtureHomeAsProtected = false
           ImportBrowser.macOSProtectsBrowserData = protects
-          importer.forgetBrowserDataAllowed(.chrome)
           try? FileManager.default.removeItem(at: home)
         }
         importer.presentImport(browser: .chrome)
@@ -1530,6 +1562,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         importer.startImport(flow)
         try await ctx.waitUntil("an answer", timeout: 10) { flow.problem != nil || flow.access == .waitingForBrowserData }
         ctx.expectEqual(opened.count, 0, "System Settings not opened")
+        ctx.expectEqual(asked, 0, "no folder panel")
         ctx.expectEqual(flow.problem?.kind, .nothingFound, "it says there's nothing to import")
         await ctx.sleep(0.3)
         ctx.capture(w, "import-chrome-no-data")
@@ -1546,18 +1579,19 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
         let originalLocator = importer.locator
         let originalOpener = importer.openSystemSettings
+        let originalAuthorize = importer.authorizeFolder
         importer.locator = BrowserImportLocator(homeDirectory: home)
-        importer.forgetBrowserDataAllowed(.chrome)
         importer.treatsFixtureHomeAsProtected = true
         importer.openSystemSettings = { _ in }
+        importer.authorizeFolder = { _, _ in false }
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
         ctx.onCleanup {
           try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
           importer.dismiss()
           importer.locator = originalLocator
           importer.openSystemSettings = originalOpener
+          importer.authorizeFolder = originalAuthorize
           importer.treatsFixtureHomeAsProtected = false
-          importer.forgetBrowserDataAllowed(.chrome)
           try? FileManager.default.removeItem(at: home)
         }
         try await ctx.step("waiting, Esc: closed, and a toast says it stopped") {
@@ -1566,6 +1600,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let flow = try ctx.unwrap(importer.currentFlow, "import flow")
           flow.selectedTypes = [.history]
           importer.startImport(flow)
+          // The panel closed, then Files & Folders (the fallback).
+          try await ctx.waitUntil("the panel closed", timeout: 10) { flow.problem?.kind == .folderNotAuthorized }
+          importer.allowInSettings(flow)
           try await ctx.waitUntil("waiting for the switch", timeout: 10) { flow.access == .waitingForBrowserData }
           if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { system.env.modals.clickOut(keyboardShortcut: true) }
           try await ctx.waitUntil("closed", timeout: 3) { system.env.modals.modal == nil }

@@ -744,7 +744,7 @@ extension DewAccountSuites {
       ctx.expect(E2EViewFrames.frame("setup.importProblem", in: w) == nil, "nothing left to say")
     }
 
-    s.test("setup: Chrome's data kept by macOS → the page says which switch to turn on and waits, then goes on",
+    s.test("setup: Chrome's data kept by macOS → its folder's Authorize panel; closed, the page offers Files & Folders, waits, then goes on",
            requires: [.fixtures, .shellDriver, .foreground]) { ctx in
       guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
       let (_, w) = try await ctx.shell()
@@ -752,21 +752,28 @@ extension DewAccountSuites {
       let importer = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.importer, "importer")
       let restore = SetupRestore(app: app)
       let opener = importer.openSystemSettings
+      let authorize = importer.authorizeFolder
       var opened: [URL] = []
+      var asked: [URL] = []
       ctx.onCleanup {
         app.onboarding = nil
         restore.restore()
         importer.openSystemSettings = opener
+        importer.authorizeFolder = authorize
         importer.treatsFixtureHomeAsProtected = false
-        importer.forgetBrowserDataAllowed(.chrome)
         await Self.waitForWindowToSettle(w, ctx)
       }
       let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
       setup.allowsDockChange = false
       let appletsBefore = app.library.applets(for: app.currentWorkspace).count
-      importer.forgetBrowserDataAllowed(.chrome)
       importer.treatsFixtureHomeAsProtected = true
       importer.openSystemSettings = { opened.append($0) }
+      // The user closes the folder panel without Authorize.
+      importer.authorizeFolder = { folder, _ in
+        asked.append(folder)
+        await ctx.sleep(0.8)
+        return false
+      }
       let chrome = importer.locator.dataDirectory(for: .chrome)
       try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
       ctx.onCleanup { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path) }
@@ -780,10 +787,19 @@ extension DewAccountSuites {
       ctx.expectEqual(flow.access, .needsBrowserData, "nothing of Chrome's read before going on")
       await setup.showWhatComesOver()
       if flow.selectedTypes.contains(.passwords) { flow.selectedTypes.subtract([.passwords, .cookies]) }
-      ctx.expectEqual(flow.upcomingPrompts.first, .browserData, "the heads-up names the switch first")
+      ctx.expectEqual(flow.upcomingPrompts.first, .browserData, "the heads-up names the folder first")
       _ = try await ctx.visibleControl("setup.importHeadsUp", in: w, "the heads-up")
       ctx.capture(w, "setup-chrome-heads-up")
       try await Self.click("setup.primary", "Bring it over", in: w, ctx)
+      try await ctx.waitUntil("the panel is up", timeout: 10) { flow.access == .authorizingFolder }
+      ctx.capture(w, "setup-chrome-authorizing-folder")
+      try await ctx.waitUntil("the panel closed: the page says so", timeout: 5) { flow.problem?.kind == .folderNotAuthorized }
+      ctx.expectEqual(asked, [chrome], "one panel, on Chrome's data folder")
+      ctx.expect(opened.isEmpty, "System Settings stays shut until asked", "\(opened)")
+      _ = try await ctx.visibleControl("setup.importProblem", in: w, "what to do now")
+      _ = try await ctx.visibleControl("setup.callout.retry", in: w, "Try again")
+      ctx.capture(w, "setup-chrome-folder-not-authorized")
+      try await Self.click("setup.callout.settings", "Open Settings", in: w, ctx)
       try await ctx.waitUntil("waiting for the switch", timeout: 10) { flow.access == .waitingForBrowserData }
       _ = try await ctx.visibleControl("setup.importWaiting", in: w, "what to do while it waits")
       let settings = try await ctx.visibleControl("setup.callout.settings", in: w, "Open Settings")
@@ -819,21 +835,23 @@ extension DewAccountSuites {
       app.enforcesAccountGate = true
       let restore = SetupRestore(app: app)
       let opener = importer.openSystemSettings
+      let authorize = importer.authorizeFolder
       ctx.onCleanup {
         app.enforcesAccountGate = gate
         app.onboarding = nil
         restore.restore()
         importer.openSystemSettings = opener
+        importer.authorizeFolder = authorize
         importer.treatsFixtureHomeAsProtected = false
-        importer.forgetBrowserDataAllowed(.chrome)
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
       let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
       setup.allowsDockChange = false
-      importer.forgetBrowserDataAllowed(.chrome)
       importer.treatsFixtureHomeAsProtected = true
       importer.openSystemSettings = { _ in }
+      // The folder panel closed each time: the wait is the Files & Folders fallback's.
+      importer.authorizeFolder = { _, _ in false }
       let chrome = importer.locator.dataDirectory(for: .chrome)
       try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
       ctx.onCleanup { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path) }
@@ -846,10 +864,15 @@ extension DewAccountSuites {
       let flow = try ctx.unwrap(setup.importFlow, "flow")
       await setup.showWhatComesOver()
       if flow.selectedTypes.contains(.passwords) { flow.selectedTypes.subtract([.passwords, .cookies]) }
-      @MainActor func bringItOverAndWait() async throws {
-        try await Self.click("setup.primary", "Bring it over", in: w, ctx)
+      @MainActor func waitInSettings() async throws {
+        try await ctx.waitUntil("the panel closed", timeout: 10) { flow.problem?.kind == .folderNotAuthorized }
+        setup.openSettings(for: .browserData)
         try await ctx.waitUntil("waiting for the switch", timeout: 10) { flow.access == .waitingForBrowserData }
         try await ctx.waitUntil("the page waits on what comes over", timeout: 3) { setup.model.importStage == .what }
+      }
+      @MainActor func bringItOverAndWait() async throws {
+        try await Self.click("setup.primary", "Bring it over", in: w, ctx)
+        try await waitInSettings()
       }
       try await bringItOverAndWait()
 
@@ -877,7 +900,7 @@ extension DewAccountSuites {
       // Leaving the page forwards while it waits stopped nothing either.
       try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
       setup.retryImport()
-      try await ctx.waitUntil("waiting for the switch again", timeout: 10) { flow.access == .waitingForBrowserData }
+      try await waitInSettings()
       setup.leaveImport()
       try await ctx.waitUntil("on the next page", timeout: 5) { setup.model.page != .importData }
       try await ctx.waitUntil("leaving the page stopped the wait", timeout: 3) { flow.access != .waitingForBrowserData }

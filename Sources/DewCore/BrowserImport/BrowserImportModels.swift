@@ -151,11 +151,13 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
   /// Arc and Zen: spaces become workspaces one to one (pinned → locked pages, favorites / essentials → applets).
   public var importsSpaces: Bool { self == .arc || self == .zen }
 
-  /// macOS 27 keeps these browsers' data folders from other apps (`kTCCServiceSystemPolicyAppDataDetailed`). On 27.0.1
-  /// nothing asks: a read is turned down, macOS shows "… tried to access your data from other apps and was blocked",
-  /// and Dew gets a switch for the browser in System Settings › Privacy & Security › Files & Folders. Reading
-  /// anything inside (even listing the profiles) counts, so nothing is read before the user picks the browser and goes
-  /// on.
+  /// macOS 27 keeps these browsers' data folders from other apps (sandboxd's default rules; Arc, Zen and the other
+  /// Chromiums aren't on the list). Every read is turned down, listing the folder itself included, and adds a switch
+  /// for the browser under Dew in System Settings › Privacy & Security › Files & Folders. Choosing **Authorize** in an
+  /// open panel on the folder lets Dew read every profile in it (one made later too) through relaunches, rebuilds and
+  /// restarts (tried on a SIP-on 27.2); choosing it in code grants nothing. So the import shows that panel first, and
+  /// Files & Folders only when it's closed or its pick doesn't let Dew in. Nothing is read before the user picks the
+  /// browser and goes on.
   public var dataFolderIsProtected: Bool {
     guard Self.macOSProtectsBrowserData else { return false }
     switch self {
@@ -188,8 +190,8 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
 
 /// A macOS permission an import needs.
 public enum ImportPermission: String, Hashable, Sendable, CaseIterable {
-  /// macOS 27: the browser's switch under Dew in System Settings › Privacy & Security › Files & Folders (no prompt on
-  /// 27.0.1: the first read is turned down and adds the switch).
+  /// macOS 27: the browser's data folder, authorized in an open panel on it, else its switch under Dew in System
+  /// Settings › Privacy & Security › Files & Folders (no prompt: the first read is turned down and adds the switch).
   case browserData
   /// Safari's history, bookmarks, tabs and cookies: the user authorizes Safari's folders in an open panel
   /// (`BrowserImportLocator.safariFolders`), else turns Dew on in System Settings › Privacy & Security › Full Disk

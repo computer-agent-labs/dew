@@ -266,6 +266,7 @@ enum UIScenarios {
       guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed,
       guidedark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
+      setupchromeauthorize, importchromeauthorize,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       promptlocation, promptnotifications, promptclipboard, promptcamoldengine,
@@ -702,6 +703,8 @@ enum UIScenarios {
         await SetupSnapshots.run(app: app, window: window)
       case .setupapps:
         await SetupSnapshots.runApps(app: app, window: window)
+      case .setupchromeauthorize, .importchromeauthorize:
+        await SetupSnapshots.runChromeAuthorize(app: app, window: window, inSetup: self == .setupchromeauthorize, name: rawValue)
       case .emptyworkspace:
         app.actions.createWorkspace(title: "Empty", icon: "🌱", goTo: true)
         try? await Task.sleep(for: .milliseconds(600))  // the wallpaper cross-fade (0.3 s)
@@ -1906,8 +1909,9 @@ enum UIScenarios {
         let v = app.displayedPrimaryTab.flatMap { app.runtime.browser(for: $0)?.view }
         let log = "afterEsc fullscreenTab=\(!app.htmlFullscreenTabs.isEmpty) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.map { $0.convert($0.bounds, to: nil) } ?? .zero)\n"
         if let h = FileHandle(forWritingAtPath: "/tmp/dew-ui-htmlfs.txt") { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
-      case .onboarding, .setup, .setupapps:
+      case .onboarding, .setup, .setupapps, .setupchromeauthorize, .importchromeauthorize:
         app.onboarding = nil
+        app.commandSystem?.importer?.dismiss()
         SetupSnapshots.undo()
         NSApp.appearance = nil
       case .whatsnew, .whatsnewearlier:
@@ -2671,6 +2675,20 @@ enum WindowSnapshot {
     guard let cg = image(of: window) else { return false }
     let rep = NSBitmapImageRep(cgImage: cg)
     guard let data = rep.representation(using: .png, properties: [:]) else { return false }
+    return (try? data.write(to: url)) != nil
+  }
+
+  /// The screen in `rect` (AppKit coordinates), every window on it: what another process draws into one of ours (the
+  /// open panel's service) too. Needs Screen Recording.
+  @discardableResult
+  static func writeScreen(_ rect: NSRect, to url: URL) -> Bool {
+    guard let handle = dlopen(nil, RTLD_NOW), let sym = dlsym(handle, "CGWindowListCreateImage") else { return false }
+    let fn = unsafeBitCast(sym, to: CreateImage.self)
+    let top = NSScreen.screens.first?.frame.height ?? 0
+    let flipped = CGRect(x: rect.minX, y: top - rect.maxY, width: rect.width, height: rect.height)
+    // kCGWindowListOptionOnScreenOnly = 1 << 0, kCGNullWindowID, BestResolution = 1 << 3
+    guard let cg = fn(flipped, 1 << 0, 0, 1 << 3)?.takeRetainedValue(),
+          let data = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { return false }
     return (try? data.write(to: url)) != nil
   }
 }
