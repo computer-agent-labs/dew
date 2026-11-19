@@ -146,8 +146,10 @@ final class TwinEmptyDropArea: NSView {
     if showsIcon, let size = glyph.bounds.size as CGSize? {
       glyph.frame = TwinPixel.centred(size, on: CGPoint(x: area.midX, y: stackTop + (iconHeight - 10) / 2), scale: scale)
     }
-    text.frame = CGRect(x: TwinPixel.round(area.midX - (ts.width - 4) / 2, scale: scale) - 2,
-                        y: TwinPixel.round(stackTop + iconHeight, scale: scale), width: ts.width, height: ts.height)
+    // The whole wrapping width (its lines centred in it): framed at the measured width, the cell wrapped its first line
+    // again a hair narrower than today's (Quick's "yet." went to the second line).
+    text.frame = CGRect(x: inner.minX - 2, y: TwinPixel.round(stackTop + iconHeight, scale: scale), width: max(0, inner.width + 4),
+                        height: ts.height)
   }
 
   override func viewDidChangeEffectiveAppearance() {
