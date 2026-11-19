@@ -413,5 +413,8 @@ public enum DefaultShortcuts {
     .editMainPageLink, .editActivePageLink, .moveMainPage,
     // Picture in Picture of its page: an applet popped out plays its video there.
     .togglePipInMainPage,
+    // Close Window (⇧⌘W) closes the mini-window, as its close light does (`AppState.closeWindow`): the key did nothing
+    // there, and the menu's Close Window closed the browser window behind it.
+    .closeWindow,
   ]
 }

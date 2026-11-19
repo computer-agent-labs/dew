@@ -513,7 +513,19 @@ extension AppState: CommandContext {
 
   func openNewWindow() { services.windows.openNewWindow() }
 
-  func closeWindow() { services.windows.close(self) }
+  /// Close Window (⇧⌘W, File › Close Window) closes the key window, as in macOS: a mini-window as its close light does
+  /// (quietly, its page kept in its workspace); otherwise this browser window (the last one: everything, and the app
+  /// quits). It went to the browser window behind a key mini-window, and with only one browser window quit Dew.
+  func closeWindow() {
+    if var key = NSApp.keyWindow {
+      while let up = key.sheetParent ?? key.parent { key = up }
+      if let tabID = effects.miniWindows.tabID(for: key), let tab = findTab(tabID) {
+        effects.closeMiniWindow(tab)
+        return
+      }
+    }
+    services.windows.close(self)
+  }
 
   func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool) {
     guard let tab = findTab(tabID) else { return }
