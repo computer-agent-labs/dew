@@ -834,18 +834,20 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
                                         cache: nil, offline: true, appearance: appearance, scale: scale) {
         iconLayer.contents = drawn.image
         iconLayer.contentsScale = scale
-        iconLayer.frame = drawn.frame.offsetBy(dx: 10, dy: 6 + (17 - boxHeight) / 2)
+        // Its bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`).
+        TwinPixelSnap.place(iconLayer, drawn.frame.offsetBy(dx: 10, dy: 6 + (17 - boxHeight) / 2), in: self)
       }
       var y: CGFloat = 6
       let x: CGFloat = 10 + 20 + 8
       let width = max(0, bounds.width - x - 8)
       let th = ceil(title.intrinsicContentSize.height)
-      title.frame = CGRect(x: x, y: y, width: min(width, title.intrinsicContentSize.width), height: th)
+      // Framed by where their words go (framed at x, they drew 2 px right of today's).
+      title.place(text: CGRect(x: x, y: y, width: min(width, title.intrinsicContentSize.width - 4), height: th))
       y += th
       for line in lines {
         let h = ceil(line.intrinsicContentSize.height)
         y += 1
-        line.frame = CGRect(x: x, y: y, width: min(width, line.intrinsicContentSize.width), height: h)
+        line.place(text: CGRect(x: x, y: y, width: min(width, line.intrinsicContentSize.width - 4), height: h))
         y += h
       }
     }
@@ -868,6 +870,8 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       let moved = newOrigin != frame.origin
       super.setFrameOrigin(newOrigin)
       if moved, window != nil { hover.placed() }
+      // Moved, its glyph snaps to the pixels again (`TwinPixelSnap` depends on where it is).
+      if moved { needsLayout = true }
     }
 
     // Pointer action: none — the hover look
