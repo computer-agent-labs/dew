@@ -19,7 +19,7 @@ enum TwinKeycap {
   enum Style { case primary, secondary, plain, text }
 
   /// A drawn cap: `image` covers `layout` (the cap's layout box, its 2 pt sides included) and `margin` more on every
-  /// side, for the popped-out shadow.
+  /// side, for the popped-out shadow, in whole pixels (up to a pixel more at its right and bottom).
   struct Drawn {
     let image: CGImage
     let layout: CGSize
@@ -154,16 +154,23 @@ enum TwinKeycap {
     let layout = CGSize(width: capWidth + 2 * side, height: capHeight)
     let margin: CGFloat = poppedOut ? 6 : 0
     let canvas = CGSize(width: layout.width + 2 * margin, height: layout.height + 2 * margin)
-    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(canvas.width * scale)), pixelsHigh: Int(ceil(canvas.height * scale)),
+    // Whole pixels at exactly `scale`, the canvas at the picture's top left (the part of a pixel left over at its right
+    // and bottom): a canvas of a fractional height (`square.fill`'s is not a whole number) was squeezed into its pixels,
+    // and the cap's rect fell between pixels, blurred top and bottom where today's is sharp (SwiftUI puts each frame on
+    // a pixel).
+    let pixels = CGSize(width: ceil(canvas.width * scale), height: ceil(canvas.height * scale))
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pixels.width), pixelsHigh: Int(pixels.height),
                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                      bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-    rep.size = canvas
+    rep.size = CGSize(width: pixels.width / scale, height: pixels.height / scale)
+    let below = rep.size.height - canvas.height
+    func pixel(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     appearance.performAsCurrentDrawingAppearance {
       guard let cg = NSGraphicsContext.current?.cgContext else { return }
       // Drawn with y up: the cap's box, centred in the canvas.
-      let box = CGRect(x: margin + side, y: margin, width: capWidth, height: capHeight)
+      let box = CGRect(x: margin + side, y: margin + below, width: capWidth, height: capHeight)
       if poppedOut {
         // PoppedOutShadow: `compositingGroup().shadow(black 2 %, r2).shadow(primary 50 %, r1, 1 down).shadow(black 2 %, r2)`,
         // each shadow under everything before it: three groups, the outermost's shadow set first (a group's shadow falls
@@ -176,9 +183,10 @@ enum TwinKeycap {
         cg.setShadow(offset: .zero, blur: 2 * 2, color: faint)
         cg.beginTransparencyLayer(auxiliaryInfo: nil)
       }
-      // The rect: the cap's height, 1 pt in from top and bottom, centred.
+      // The rect: the cap's height, 1 pt in from top and bottom, centred, its frame's edges on pixels.
       let rectHeight = size
-      let rect = CGRect(x: box.minX, y: box.midY - rectHeight / 2 + 1, width: box.width, height: rectHeight - 2)
+      let frameTop = box.maxY - pixel((box.height - rectHeight) / 2)
+      let rect = CGRect(x: box.minX, y: frameTop - rectHeight + 1, width: pixel(box.maxX) - box.minX, height: rectHeight - 2)
       if style != .text {
         let path = TwinShapes.continuous(filled ? rect : rect.insetBy(dx: 0.75, dy: 0.75), radius: 3)
         cg.addPath(path)
@@ -198,12 +206,13 @@ enum TwinKeycap {
         let ink = NSMutableAttributedString(attributedString: text)
         ink.addAttribute(.foregroundColor, value: NSColor(cgColor: inkCG) ?? .labelColor, range: NSRange(location: 0, length: ink.length))
         let s = ink.size()
-        ink.draw(at: CGPoint(x: inner.midX - s.width / 2, y: inner.midY - s.height / 2))
+        ink.draw(at: CGPoint(x: pixel(inner.midX - s.width / 2), y: pixel(inner.midY - s.height / 2)))
       } else if let glyph {
         let tinted = glyph.withSymbolConfiguration(.init(paletteColors: [NSColor(cgColor: inkCG) ?? .labelColor])) ?? glyph
         let s = tinted.size
         cg.saveGState()
-        cg.translateBy(x: inner.midX, y: inner.midY)
+        // Its frame's origin on a pixel, as SwiftUI places the symbol's image.
+        cg.translateBy(x: pixel(inner.midX - s.width / 2) + s.width / 2, y: pixel(inner.midY - s.height / 2) + s.height / 2)
         // SwiftUI turns clockwise on screen; y is up here.
         cg.rotate(by: -rotation * .pi / 180)
         tinted.draw(in: CGRect(x: -s.width / 2, y: -s.height / 2, width: s.width, height: s.height))
@@ -385,8 +394,8 @@ enum TwinKeycap {
       layer.contentsScale = scale
       // Its origin on the pixel grid, as SwiftUI snaps a frame (a centred half-point height put it on a quarter point: blurred).
       let ox = (cx * scale).rounded() / scale, oy = ((midY - cap.layout.height / 2) * scale).rounded() / scale
-      layer.frame = CGRect(x: ox - cap.margin, y: oy - cap.margin,
-                           width: cap.layout.width + 2 * cap.margin, height: cap.layout.height + 2 * cap.margin)
+      // The picture at its own size (whole pixels: `image`), so it isn't resampled.
+      layer.frame = CGRect(x: ox - cap.margin, y: oy - cap.margin, width: CGFloat(cap.image.width) / scale, height: CGFloat(cap.image.height) / scale)
       parent.addSublayer(layer)
       layers.append(layer)
       cx += cap.layout.width
