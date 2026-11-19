@@ -66,7 +66,7 @@ enum UIScenarios {
   /// locator back and removes the home).
   static var importLocatorBefore: BrowserImportLocator?
   static var importHome: URL?
-  /// The page `visitname*` found the shown tab on, for after.
+  /// The page `visitname*` / `hindsight*` found the shown tab on, for after.
   static var visitNameTabURL: URL?
 
   static func run(app: AppState, window: NSWindow, options: LaunchOptions) {
@@ -248,7 +248,7 @@ enum UIScenarios {
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
       shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit, shelfnameedit, newshelfedit,
-      visitnamehere, visitnameleft, visitnameback,
+      visitnamehere, visitnameleft, visitnameback, hindsightread, hindsightaddress,
       quickempty, quickemptyrebound, quickemptyunbound, quickemptylive, shelvesemptyunbound, bookmarksempty, bookmarksemptyunbound
 
     @MainActor
@@ -877,6 +877,42 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(900))
       case .listmodal:
         app.commandSystem?.env.modals.present(.changePreferredColorScheme)
+      case .hindsightread, .hindsightaddress:
+        // Pages Hindsight kept as markdown, a shop's (light): "From pages you read" for a word, its passage the page's
+        // words, not its images' addresses (read); the bar opened on another page of the same shop, with nothing from what
+        // was kept (address).
+        guard let env = app.commandSystem?.env, let hindsight = app.services.hindsight,
+              let t = ws?.primaryTab else { return }
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        hindsight.turnOn()
+        guard let store = await hindsight.openedStore() else { return }
+        let cdn = "https://cdn.lanternshop.example/store_item_assets"
+        let pages = [
+          HindsightPage(url: URL(string: "https://lanternshop.example/app/4217/paper-lanterns")!, title: "Paper lanterns – Lantern Shop", text: """
+            [![](\(cdn)/4217/header.jpg?t=1731)](https://lanternshop.example/app/4217)
+            ![](\(cdn)/4217/ss_1.jpg) ![](\(cdn)/4217/ss_2.jpg) ![](\(cdn)/4217/ss_3.jpg)
+            # Paper **lanterns**
+            > Made by hand by [Lantern Works](https://lanternshop.example/developer/lanternworks)
+            Hang paper lanterns along the porch: each one glows for *six hours* on a single candle. Care tips at https://lanternshop.example/help.
+            """, capturedAt: Date().addingTimeInterval(-2 * 86_400)),
+          HindsightPage(url: URL(string: "https://lanternshop.example/app/5120/brass-lanterns")!, title: "Brass lanterns – Lantern Shop", text: """
+            ![](\(cdn)/5120/header.jpg?t=1729) ![](\(cdn)/5120/ss_1.jpg)
+            ## Brass lanterns
+            - [Storm-proof](https://lanternshop.example/tag/storm) brass lanterns keep a flame lit in wind and rain.
+            - Ships in a gift box.
+            """, capturedAt: Date().addingTimeInterval(-6 * 86_400)),
+        ]
+        for page in pages { _ = try? await store.keep(page) }
+        UIScenarios.visitNameTabURL = t.url
+        if self == .hindsightread {
+          env.modals.present(.lazySearch(LazySearchRequest(text: "lanterns")))
+        } else {
+          app.runtime.navigate(t, to: URL(string: "https://lanternshop.example/app/9001/glass-lanterns")!)
+          try? await Task.sleep(for: .milliseconds(900))
+          env.editTabURL(t.id)
+        }
+        try? await Task.sleep(for: .milliseconds(900))
       case .visitnamehere, .visitnameleft, .visitnameback:
         // A page kept on Shelves under a name of its own (light): the tab shows it there (here), the next page's own title
         // once a link leads on (left), and the name again back on the page (back).
@@ -1775,6 +1811,13 @@ enum UIScenarios {
           if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) } else { app.modals.dismiss() }
         }
         if let t = app.currentWorkspace?.primaryTab { t.locked = false }
+      case .hindsightread, .hindsightaddress:
+        while app.modals.current != nil { app.modals.dismiss() }
+        if let t = app.currentWorkspace?.primaryTab, let url = UIScenarios.visitNameTabURL, t.url != url { app.runtime.navigate(t, to: url) }
+        UIScenarios.visitNameTabURL = nil
+        await app.services.hindsight?.turnOff()
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .visitnamehere, .visitnameleft, .visitnameback:
         DemoContent.clearShelves(app: app)
         if let t = app.currentWorkspace?.primaryTab, let url = UIScenarios.visitNameTabURL {

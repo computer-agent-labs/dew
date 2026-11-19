@@ -1150,9 +1150,13 @@ public final class LazySearchModel {
 
   /// How many pages Hindsight should find for the text: History's 20; the default mode's 3, from two characters, not in
   /// ⌥⌘N's bar nor an extension's omnibox; nil when it shouldn't search. In private browsing too: what it kept never
-  /// leaves the Mac, and the pages open read only, as history does there (pick, 2026-11-10).
+  /// leaves the Mac, and the pages open read only, as history does there. Never for an address
+  /// (the page's own the bar opens with, one typed or pasted), as the bar tells one for Go to, with no spaces in it
+  /// (`URL(string:)` takes "Dune: Part Two" for a `dune:` address): its pieces (`https`, `com`, the site's name) are no
+  /// one's words, and found the addresses of images and links in other pages' text.
   var keptSearchLimit: Int? {
     let trimmed = text.trimmingCharacters(in: .whitespaces)
+    if !trimmed.contains(where: \.isWhitespace), URL.isWebsite(trimmed) || URL.isLocalPath(trimmed) { return nil }
     switch filterValue {
     case .history: return trimmed.isEmpty ? nil : 20
     case nil: return trimmed.count < 2 || opensInMiniWindow || omniboxExtension != nil ? nil : Self.readLimit

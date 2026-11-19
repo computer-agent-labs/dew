@@ -218,6 +218,28 @@ final class LazySearchHindsightTests: XCTestCase {
     await settle(model) { false }
     XCTAssertTrue(hindsight.searches.isEmpty, "Hindsight off")
     XCTAssertFalse(model.sections.contains { $0.title == LazySearchModel.readSectionTitle })
+
+    // An address: the page's own as the bar opens on it, one typed, a site's name with its domain, a host and port, in
+    // History too. Its pieces (https, com, the site) found image and link addresses in other pages' text.
+    hindsight.preferences.settings.isOn = true
+    var addresses: [LazySearchModel] = [barModel(LazySearchRequest(text: "https://shop.example/item/4217?ref=home", modifiers: .here))]
+    for (typed, filter) in [("https://shop.example/item/4217", nil), ("shop.example.com", nil), ("localhost:3000/notes", nil),
+                            ("shop.example.com/item/4217", LazySearchFilter.history)] {
+      model = filter == .history ? self.model() : barModel()
+      model.searchText = typed
+      addresses.append(model)
+    }
+    for model in addresses { XCTAssertNil(model.keptSearchLimit, "\(model.searchText): no page-text search for an address") }
+    // Words still search, one word too, and words with a colon after the first (`URL(string:)` reads a scheme in them).
+    for words in ["Dune: Part Two", "error: cannot find module", "Re: lantern order"] {
+      model = barModel()
+      model.searchText = words
+      XCTAssertEqual(model.keptSearchLimit, LazySearchModel.readLimit, "\(words): words, searched")
+    }
+    model = barModel()
+    model.searchText = "lanterns"
+    await settle(model) { hindsight.searches.contains("lanterns") }
+    XCTAssertFalse(hindsight.searches.contains { $0.contains("shop.example") || $0.contains("localhost") }, "no address was searched")
   }
 
   func testPrivateBrowsingListsPagesYouReadReadOnly() async {
