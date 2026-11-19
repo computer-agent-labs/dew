@@ -474,9 +474,10 @@ final class TwinModalSearchList: NSView {
   }
 
   private var listHeight: CGFloat {
-    let count = taskComplete == nil ? rows.count : 0
-    let content = count == 0 ? 0 : (rowTops.last ?? 0) + 8
-    return min(content, maxContentHeight)
+    // `ModalOptionList`'s `.padding(.bottom, 8)` is inside what it measures: an empty list is 8 pt, not nothing (the edit
+    // locked URL card, whose list is empty until the address changes, was 8 pt short).
+    guard taskComplete == nil else { return 0 }
+    return min((rowTops.last ?? 0) + 8, maxContentHeight)
   }
 
   private var hintHeight: CGFloat { hintView.map { $0.fittingSize.height + 6 } ?? 0 }
@@ -554,8 +555,7 @@ final class TwinModalSearchList: NSView {
     }
     scroll.isHidden = taskComplete != nil
     scroll.frame = CGRect(x: card.minX, y: card.minY + 60 + settingsHeight, width: card.width, height: listHeight)
-    let count = rows.count
-    list.frame = CGRect(x: 0, y: 0, width: card.width, height: count == 0 ? 0 : (rowTops.last ?? 0) + 8)
+    list.frame = CGRect(x: 0, y: 0, width: card.width, height: (rowTops.last ?? 0) + 8)
     for (k, row) in rows.enumerated() { row.frame = rowFrame(k, width: card.width) }
     // The scroll view's clip takes its frame in the scroll view's own layout: placed before it, the highlight's visible
     // part came out empty and the first row showed no highlight at rest.
