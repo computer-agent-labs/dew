@@ -72,6 +72,10 @@ struct SplitHandleView: View {
   @Environment(Palette.self) private var palette
   @State private var hovering = false
   @State private var dragStart: CGFloat?
+  /// Whether this press has moved past `clickSlop`: from then on the panel follows the pointer, back inside it too.
+  @State private var dragMoved = false
+  /// How far a press may move and still be a click (a trackpad click can drift a point or two).
+  private static let clickSlop: CGFloat = 3
 
   var body: some View {
     RoundedRectangle(cornerRadius: 5)
@@ -90,9 +94,12 @@ struct SplitHandleView: View {
           .onChanged { value in
             let start = dragStart ?? (app.rightPanel.showing ? app.rightPanel.width : 0)
             if dragStart == nil { dragStart = start }
-            // The press alone sets no width: it would save the width the window fitted the panel to as the one chosen
-            // (`RightPanelState.fitToWindow` gives the chosen one back in a wider window).
-            guard value.translation.width != 0 else { return }
+            // A press, or a click that drifts a point or two, sets no width: it would save the width the window fitted
+            // the panel to as the one chosen (`RightPanelState.fitToWindow` gives the chosen one back in a wider window).
+            if !dragMoved {
+              guard abs(value.translation.width) >= Self.clickSlop else { return }
+              dragMoved = true
+            }
             app.rightPanel.dividerDragging = true
             // The panel follows the pointer: `RootView` animates width changes, and a spring on every drag event re-laid
             // out the window and resized both pages on each of its frames (~1 s of layout for a 0.4 s drag, real pages).
@@ -104,6 +111,7 @@ struct SplitHandleView: View {
           }
           .onEnded { _ in
             dragStart = nil
+            dragMoved = false
             app.rightPanel.dividerDragging = false
             withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
               if app.rightPanel.width < Metrics.rightPanelMinWidth { app.rightPanel.showing = false }

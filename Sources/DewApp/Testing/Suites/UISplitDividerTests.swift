@@ -3,7 +3,8 @@ import DewCore
 
 /// Found in a bug sweep: a click on the split screen's divider, with no drag, took the width the window had fitted the
 /// panel to (`RightPanelState.fitToWindow`) as the width chosen, so widening the window no longer gave the chosen width
-/// back. The divider's drag starts at a press (`minimumDistance: 0`); it changes the width only once the pointer moves.
+/// back. The divider's drag starts at a press (`minimumDistance: 0`); it changes the width only once the pointer has moved
+/// past a few points (a click that drifts is still a click).
 extension UISuites {
   func addSplitDividerTests(_ s: E2ESuite) {
     s.test("split: a click on the divider keeps the width chosen for a wider window", timeout: 60,
@@ -42,10 +43,18 @@ extension UISuites {
       let fitted = panel.width
       let mainCard = try ctx.unwrap(main.view.superview, "main card").convert(main.view.superview!.bounds, to: nil)
       let sideCard = try ctx.unwrap(sideView.superview, "side card").convert(sideView.superview!.bounds, to: nil)
-      await E2EInput.click(at: NSPoint(x: (mainCard.maxX + sideCard.minX) / 2, y: sideCard.midY), in: w)
+      let handle = NSPoint(x: (mainCard.maxX + sideCard.minX) / 2, y: sideCard.midY)
+      await E2EInput.click(at: handle, in: w)
       await ctx.sleep(0.3)
       ctx.expectEqual(panel.width, fitted, "the click leaves the split as it is")
       ctx.expectEqual(panel.savedWidth, 600, "a click isn't a width chosen")
+      // A trackpad click can drift a point or two between press and release: still a click.
+      let drift = await E2EDragGesture.begin(at: handle, in: w)
+      await drift.move(to: NSPoint(x: handle.x - 2, y: handle.y), duration: 0.05)
+      await drift.release()
+      await ctx.sleep(0.3)
+      ctx.expectEqual(panel.width, fitted, "a click that drifts 2 pt leaves the split as it is")
+      ctx.expectEqual(panel.savedWidth, 600, "a click that drifts 2 pt isn't a width chosen")
 
       w.setFrame(NSRect(x: screen.minX, y: screen.maxY - height, width: 1500, height: height), display: true)
       let back = await ctx.poll(timeout: 3) { panel.width == 600 }
