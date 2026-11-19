@@ -71,7 +71,7 @@ final class TwinCardShadow: NSView {
   /// How long the cards stay put before the cut is baked (a split drag's pauses, a live resize's steps keep the mask).
   private static let settleQuiet: Double = 0.2
   /// `DEW_TWIN_SHADOW_TIMING=1`: a measuring switch. Each bake prints its main-thread time and size to
-  /// stderr as `twin.shadow.bake ms=… px=… cards=…`.
+  /// stderr as `twin.shadow.bake ms=… px=… cards=…`, and each new slice `twin.shadow.slice ms=… px=… route=…`.
   private static let bakeTiming = ProcessInfo.processInfo.environment["DEW_TWIN_SHADOW_TIMING"] == "1"
 
   init(style: Style = .levitation) {
@@ -523,6 +523,14 @@ final class TwinCardShadow: NSView {
     let key = SliceKey(style: style, cornerRadius: cornerRadius, coverRadius: coverRadius, dark: dark, scale: scale)
     if let slice = slices[key] { return slice }
     guard scale > 0 else { return nil }
+    let started = bakeTiming ? CACurrentMediaTime() : 0
+    defer {
+      if bakeTiming, let made = slices[key] {
+        let line = String(format: "twin.shadow.slice ms=%.3f px=%d route=%@\n", (CACurrentMediaTime() - started) * 1000, made.pixels * made.pixels,
+                          style == .levitation ? TwinRenderPath.chosen.rawValue : "own")
+        FileHandle.standardError.write(Data(line.utf8))
+      }
+    }
     let reach = (style.reach * scale).rounded(.up) / scale
     let extent = (max(style.cornerExtent(cornerRadius: cornerRadius), 1.52866483 * coverRadius) * scale).rounded(.up) / scale
     let inner = 2 * extent + 2
