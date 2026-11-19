@@ -41,7 +41,7 @@ final class E2EMotionClock {
   private var released = false
   /// The window's SwiftUI views (found again at each step: a motion can add some).
   private var views: [any E2EMotionRendering] = []
-  private var observer: CFRunLoopObserver?
+  private var observers: [CFRunLoopObserver] = []
 
   /// Holds `window`'s clocks at the present moment.
   init?(_ window: NSWindow) {
@@ -55,20 +55,23 @@ final class E2EMotionClock {
     for view in views { view._renderForTest(interval: Self.nudge) }
     CATransaction.flush()
     _ = drift()
-    // Each turn of the run loop, before AppKit's layout and display and SwiftUI's own updates: their real time kept out.
-    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true,
-                                                      Self.observerOrder) { [weak self] _, _ in
-      MainActor.assumeIsolated {
-        guard let self, !self.released else { return }
-        for view in self.views { view.e2eHoldsOwnTime(true) }
-      }
+    // Each turn of the run loop, before AppKit's layout and display, between them and the commit, and after it: the real
+    // time SwiftUI's own updates there would add kept out (one observer at the turn's start left ~2 ms a frame).
+    for order in Self.observerOrders {
+      guard let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true,
+                                                              order, { [weak self] _, _ in
+        MainActor.assumeIsolated {
+          guard let self, !self.released else { return }
+          for view in self.views { view.e2eHoldsOwnTime(true) }
+        }
+      }) else { continue }
+      CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+      observers.append(observer)
     }
-    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-    self.observer = observer
   }
 
-  /// Before AppKit's layout and display (order 1999000) and Core Animation's commit (2000000).
-  private static let observerOrder: CFIndex = -2_000_000
+  /// Before AppKit's layout and display (order 1999000), between them and Core Animation's commit (2000000), and after.
+  private static let observerOrders: [CFIndex] = [-2_000_000, 1_999_500, 2_000_500]
 
   /// The least a render by hand moves SwiftUI's clock on: one of 0 s left an animation SwiftUI's own render had taken up
   /// running on its display link; one of 1 µs stops it there. A few a capture add microseconds.
@@ -133,10 +136,8 @@ final class E2EMotionClock {
   func release() {
     guard !released else { return }
     released = true
-    if let observer {
-      CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
-      self.observer = nil
-    }
+    for observer in observers { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+    observers = []
     findViews()
     // motion: not an animation's length: renders far enough past every motion's end that SwiftUI's held ones finish
     let past = 10.0
