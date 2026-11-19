@@ -66,25 +66,16 @@ struct AccountPreferencesView: View {
             .lineLimit(1)
             .truncationMode(.middle)
             .e2eFrame("account.name")
-          // One line when it fits; beside the member card a long email takes its own line, the method under it.
-          ViewThatFits(in: .horizontal) {
-            HStack(spacing: 0) {
-              AccountInfoRow(title: "", text: profile.email, copyable: true, compact: true)
+          // Always one line, so the row keeps its height: a long email (beside the member card) loses its middle
+          // first; the sign-in method stays whole.
+          HStack(spacing: 0) {
+            AccountInfoRow(title: "", text: profile.email, copyable: true, compact: true)
+              .layoutPriority(-1)
+            if let method = profile.signInMethod {
+              Text(" · Signed in with \(method.displayName)")
+                .font(SettingsMetrics.subtitleFont)
+                .foregroundColor(SettingsMetrics.secondaryText)
                 .fixedSize()
-              if let method = profile.signInMethod {
-                Text(" · Signed in with \(method.displayName)")
-                  .font(SettingsMetrics.subtitleFont)
-                  .foregroundColor(SettingsMetrics.secondaryText)
-                  .fixedSize()
-              }
-            }
-            VStack(alignment: .leading, spacing: 1) {
-              AccountInfoRow(title: "", text: profile.email, copyable: true, compact: true)
-              if let method = profile.signInMethod {
-                Text("Signed in with \(method.displayName)")
-                  .font(SettingsMetrics.subtitleFont)
-                  .foregroundColor(SettingsMetrics.secondaryText)
-              }
             }
           }
         }

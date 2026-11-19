@@ -264,7 +264,8 @@ public struct PrefGridTile: View {
   }
 
   @ViewBuilder private var titleText: some View {
-    let text = Text(title).font(.system(size: 14, weight: .medium)).foregroundColor(.primary)
+    // Kept lines are the narrow tiles' (Account beside the card): a point smaller, so more titles take one line.
+    let text = Text(title).font(.system(size: titleLines == nil ? 14 : 13, weight: .medium)).foregroundColor(.primary)
     if let titleLines {
       text.multilineTextAlignment(.center).lineLimit(titleLines, reservesSpace: true)
     } else {
