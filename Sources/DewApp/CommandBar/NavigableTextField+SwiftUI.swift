@@ -21,6 +21,9 @@ struct NavigableTextField: NSViewRepresentable {
     /// ← / → for the options instead of the caret (the Workspaces sheet's cards, while nothing is typed): true when it
     /// took the key.
     var horizontalMove: ((_ right: Bool) -> Bool)?
+    /// The options' count as it is now, not as last rendered. Given (Lazy Search), keys typed while the app is behind go
+    /// into the field at once and `text` catches up when they stop (`Coordinator.keyIsBehind`).
+    var liveCount: (() -> Int)?
   }
 
   var isCommandBar = false
@@ -178,6 +181,8 @@ struct NavigableTextField: NSViewRepresentable {
       currentSuggestion = nil
       self.parent.onSuggestionChange = previous
       self.parent = parent
+      modelTextBehind = false
+      modelTextCatchUp.cancel()
       lastEditedText = parent.text
       lastRenderedText = parent.text
       lastTextRevision = parent.textRevision
@@ -246,26 +251,68 @@ struct NavigableTextField: NSViewRepresentable {
     }
 
     func controlTextDidChange(_ obj: Notification) {
-      textUpdated()
+      textUpdated(typed: true)
       if let field, CommandBarFieldRegistry.field === field { CommandBarFieldRegistry.fieldDidEdit?(field.commandBarSession) }
     }
 
-    func textUpdated() {
+    // MARK: Typing ahead of the options
+
+    /// report (2026-11-19): on a big history each letter's `text` rebuilt Lazy Search's rows (~30 ms) and redrew them
+    /// before the next key was read, so a burst typed behind the bar's opening came out one rebuild per letter (up to
+    /// ~0.5 s late). A key read this late after it was typed goes into the field alone; `text` follows once the keys
+    /// stop, or before a command key acts.
+    static let behindBy: TimeInterval = 0.05
+    /// How long after the last key read behind `text` catches up (E2E lengthens it, so only a command key catches up).
+    static var catchUpAfter: TimeInterval = 0.06
+
+    private var modelTextBehind = false
+    private let modelTextCatchUp = DelayedAction()
+
+    /// The key being handled was typed `behindBy` or more before it was read: more are likely waiting behind it.
+    static func keyIsBehind(_ event: NSEvent?, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+      guard let event, event.type == .keyDown, event.timestamp > 0 else { return false }
+      return now - event.timestamp >= behindBy
+    }
+
+    /// `text` takes what the field shows, if a key left it behind.
+    func catchUpModelText() {
+      modelTextCatchUp.cancel()
+      guard modelTextBehind, let field else { return }
+      guard !isComposing else {
+        modelTextCatchUp.schedule(after: Self.catchUpAfter) { [weak self] in self?.catchUpModelText() }
+        return
+      }
+      syncModelText(field)
+      lastEditedText = field.stringValue
+    }
+
+    private func syncModelText(_ field: NavigableNSTextField) {
+      modelTextBehind = false
+      modelTextCatchUp.cancel()
+      let newText = field.stringValue == currentSuggestion ? currentPrefix : field.stringValue
+      guard newText != parent.text else { return }
+      parent.text = newText
+      // The model rewrote what was typed ("/ " lists the commands and empties the field; an extension's keyword and
+      // a space switch to it): show that now. A render may never see the change: "/" and the space typed before
+      // one rendered "/" left the model at "" both times, and the field kept "/ ".
+      let kept = parent.text
+      if kept != newText, !isComposing {
+        field.stringValue = kept
+        currentPrefix = kept
+        currentSuggestion = nil
+        lastRenderedText = kept
+      }
+    }
+
+    /// `typed`: a key changed the text (not suggestions arriving), so it may be left behind (`keyIsBehind`).
+    func textUpdated(typed: Bool = false) {
       guard let field else { return }
       defer {
-        let newText = field.stringValue == currentSuggestion ? currentPrefix : field.stringValue
-        if newText != parent.text {
-          parent.text = newText
-          // The model rewrote what was typed ("/ " lists the commands and empties the field; an extension's keyword and
-          // a space switch to it): show that now. A render may never see the change: "/" and the space typed before
-          // one rendered "/" left the model at "" both times, and the field kept "/ ".
-          let kept = parent.text
-          if kept != newText, !isComposing {
-            field.stringValue = kept
-            currentPrefix = kept
-            currentSuggestion = nil
-            lastRenderedText = kept
-          }
+        if typed, parent.options.liveCount != nil, !isComposing, Self.keyIsBehind(NSApp.currentEvent) {
+          modelTextBehind = true
+          modelTextCatchUp.schedule(after: Self.catchUpAfter) { [weak self] in self?.catchUpModelText() }
+        } else {
+          syncModelText(field)
         }
         lastActionIsInsert = field.stringValue.count > lastEditedText.count || currentSuggestion != nil
         lastEditedText = field.stringValue
@@ -275,7 +322,7 @@ struct NavigableTextField: NSViewRepresentable {
       let value = field.stringValue
       guard value.hasPrefix(currentPrefix) else {
         updatePrefix(value)
-        textUpdated()
+        textUpdated(typed: typed)
         return
       }
       // A suggestion the text has left (typed in front of it, or past what it completes) goes before any early return:
@@ -310,8 +357,10 @@ struct NavigableTextField: NSViewRepresentable {
     func controlTextDidEndEditing(_ obj: Notification) {}
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+      // Every command key acts on what's typed: the rows catch up with keys typed ahead of them first.
+      catchUpModelText()
       let options = parent.options
-      let count = options.numberOfOptions
+      let count = options.liveCount?() ?? options.numberOfOptions
       func setIndex(_ index: Int) { options.highlightedIndex.wrappedValue = min(max(index, 0), max(count - 1, 0)) }
       switch selector {
       case #selector(NSResponder.moveUp(_:)):

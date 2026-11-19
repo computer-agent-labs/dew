@@ -296,9 +296,10 @@ extension UISuites {
       ctx.expect(app.layout.showLeftPanel, "the sidebar shows again")
     }
 
-    // A new workspace named with Return, then Lazy Search opened and typed into at once: each key goes to whichever
-    // window is key as it's pressed, as the keyboard's do; each round times every letter from its press to Lazy
-    // Search's field showing it.
+    // A new workspace named, Return, then Lazy Search right away: the letters typed showed up late. Each key goes
+    // to whichever window is key as it's pressed, as the keyboard's do; each round times every letter from its press
+    // to Lazy Search's field showing it. ⌘L's rounds are logged, not checked: with no page address to edit (a new
+    // workspace, an applet) ⌘L opens nothing.
     s.test("lag: Lazy Search shows each letter at once right after a new workspace is named (⌘L, ⌘T)", timeout: 180,
            requires: shell) { ctx in
       let (_, w) = try await ctx.shell()
@@ -317,16 +318,19 @@ extension UISuites {
       }
 
       /// Types `text` a letter every 40 ms (a quick typist) into the key window, and times each letter from its press to
-      /// the field showing it. Returns the slowest letter's wait.
-      @MainActor func typeTimed(_ label: String, _ text: String, openedAt: Double, monitorBefore: (Int, Int)) async throws -> Double {
+      /// the field showing it. Returns the slowest letter's wait. `checked` false: logged only (⌘L, below).
+      @MainActor func typeTimed(_ label: String, _ text: String, openedAt: Double, monitorBefore: (Int, Int),
+                                checked: Bool = true) async throws -> Double {
         let letters = Array(text)
         var pressed: [Double] = []
         var shown = [Double?](repeating: nil, count: letters.count)
         var windows: [String] = []
         var trace: [String] = []
         var longestGap = 0.0
+        // What the field shows (Lazy Search's rows catch up with keys typed ahead of them a moment later).
+        @MainActor func field() -> String? { system.currentLazySearchModel == nil ? nil : CommandBarFieldRegistry.field?.stringValue }
         @MainActor func look() -> Int {
-          let typed = system.currentLazySearchModel?.searchText ?? ""
+          let typed = field() ?? ""
           let now = ProcessInfo.processInfo.systemUptime
           var count = 0
           while count < letters.count, typed.count > count, Array(typed)[count] == letters[count] { count += 1 }
@@ -338,7 +342,7 @@ extension UISuites {
           windows.append(windowName(NSApp.keyWindow))
           pressed.append(ProcessInfo.processInfo.systemUptime)
           if let key = E2EInput.Key.character(letter) { await E2EInput.press(key, in: keyWindow(), hold: 0.008) }
-          trace.append(system.currentLazySearchModel?.searchText ?? "<closed>")
+          trace.append(field() ?? "<closed>")
           // 40 ms to the next letter, looking every 5 ms (a main thread that's busy shows as a long gap between looks).
           let next = pressed.last! + 0.04
           while ProcessInfo.processInfo.systemUptime < next {
@@ -369,8 +373,14 @@ extension UISuites {
         ctx.log("\(label): per-letter wait ms \(waits.map { $0.map { String(Int($0.rounded())) } ?? "never" }); key window "
                 + "\(Array(Set(windows)).sorted()); longest main-thread gap \(Int((longestGap * 1000).rounded())) ms; held "
                 + "\(monitor.heldForCommandBar), released \(monitor.releasedForCommandBar), dropped \(monitor.droppedForCommandBar); "
-                + "field \"\(system.currentLazySearchModel?.searchText ?? "<closed>")\"; after each press \(trace)")
-        ctx.expectEqual(system.currentLazySearchModel?.searchText ?? "", text, "\(label): every letter reached Lazy Search")
+                + "field \"\(field() ?? "<closed>")\"; after each press \(trace)")
+        guard checked else { return worst }
+        ctx.expectEqual(field() ?? "", text, "\(label): every letter shows in the field")
+        let caughtUpBy = ProcessInfo.processInfo.systemUptime + 2
+        while system.currentLazySearchModel.map({ $0.searchText != text }) == true, ProcessInfo.processInfo.systemUptime < caughtUpBy {
+          try? await Task.sleep(for: .milliseconds(10))
+        }
+        ctx.expectEqual(system.currentLazySearchModel?.searchText ?? "", text, "\(label): Lazy Search's rows catch up with every letter")
         return worst
       }
 
@@ -408,8 +418,8 @@ extension UISuites {
           let openedAt = ProcessInfo.processInfo.systemUptime
           await E2EInput.press(Character(opener), modifiers: .command, in: keyWindow())
           let worst = try await typeTimed("⌘\(opener.uppercased()), workspace in use, \(load)", "hello world", openedAt: openedAt,
-                                          monitorBefore: monitorBefore)
-          results.append(("⌘\(opener.uppercased()), workspace in use, \(load)", worst))
+                                          monitorBefore: monitorBefore, checked: opener == "t")
+          if opener == "t" { results.append(("⌘\(opener.uppercased()), workspace in use, \(load)", worst)) }
           await E2EInput.press(.escape, in: keyWindow())
           try await ctx.waitUntil("Esc closes it", timeout: 3) { system.env.modals.modal == nil }
           await ctx.sleep(0.4)
@@ -424,8 +434,8 @@ extension UISuites {
           let openedAt = ProcessInfo.processInfo.systemUptime
           await E2EInput.press(Character(opener), modifiers: .command, in: keyWindow())
           let worst = try await typeTimed("⌘\(opener.uppercased()), new workspace, \(load)", "hello world", openedAt: openedAt,
-                                          monitorBefore: monitorBefore)
-          results.append(("⌘\(opener.uppercased()), new workspace, \(load)", worst))
+                                          monitorBefore: monitorBefore, checked: opener == "t")
+          if opener == "t" { results.append(("⌘\(opener.uppercased()), new workspace, \(load)", worst)) }
           ctx.expectEqual(created.title, name, "the new workspace has its name")
           await E2EInput.press(.escape, in: keyWindow())
           try await ctx.waitUntil("Esc closes it", timeout: 3) { system.env.modals.modal == nil }
@@ -437,6 +447,65 @@ extension UISuites {
         ctx.expect(worst < 250, "\(label): every letter shows within 250 ms of its press", "slowest \(Int(worst.rounded())) ms")
       }
       app.actions.goToWorkspace(start)
+    }
+
+    // Follow-up to the test above (on a real profile): each letter rebuilt Lazy Search's rows (~30 ms
+    // there) and redrew them before the next key was read, so letters typed behind the bar's opening came out one rebuild
+    // apart, up to ~0.5 s late. Letters read late go into the field together; the rows catch up once, and a command key
+    // typed right behind them (↓ here) acts on everything typed.
+    s.test("lag: letters typed behind a busy main thread show together and rebuild Lazy Search's rows once", timeout: 60,
+           requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let text = "hello world"
+      @MainActor func open() async throws -> LazySearchModel {
+        await E2EInput.press(Character("t"), modifiers: .command, in: NSApp.keyWindow ?? w)
+        try await ctx.waitUntil("Lazy Search's field has the keyboard", timeout: 3) {
+          system.currentLazySearchModel != nil && CommandBarFieldRegistry.field?.currentEditor() != nil
+        }
+        return try ctx.unwrap(system.currentLazySearchModel, "Lazy Search")
+      }
+      /// Posts `keys` at once, then keeps the main thread busy for 0.3 s (as the bar's opening did on a real
+      /// profile), so every one of them is read late.
+      @MainActor func burst(_ keys: [E2EInput.Key]) {
+        let window = NSApp.keyWindow ?? w
+        for key in keys {
+          for type in [NSEvent.EventType.keyDown, .keyUp] {
+            if let event = E2EInput.keyEvent(type, key: key, modifiers: [], in: window) { E2EInput.dispatch(event, via: .post) }
+          }
+        }
+        Thread.sleep(forTimeInterval: 0.3)
+      }
+      let letters = text.compactMap { E2EInput.Key.character($0) }
+      try await ctx.step("a burst typed behind a busy main thread") {
+        let model = try await open()
+        let before = model.computeCount
+        burst(letters)
+        try await ctx.waitUntil("the field shows every letter", timeout: 3) { CommandBarFieldRegistry.field?.stringValue == text }
+        let rebuiltMeanwhile = model.computeCount - before
+        try await ctx.waitUntil("the rows catch up with every letter", timeout: 2) { model.searchText == text }
+        ctx.log("rows rebuilt \(rebuiltMeanwhile) times while \(letters.count) letters came in, \(model.computeCount - before) in all")
+        ctx.expect(rebuiltMeanwhile < letters.count / 2, "the rows aren't rebuilt for each letter read late",
+                   "\(rebuiltMeanwhile) rebuilds for \(letters.count) letters")
+        await E2EInput.press(.escape, in: NSApp.keyWindow ?? w)
+        try await ctx.waitUntil("Esc closes it", timeout: 3) { system.env.modals.modal == nil }
+        await ctx.sleep(0.4)
+      }
+      try await ctx.step("↓ right behind the burst acts on everything typed") {
+        // Only the command key can catch the rows up here.
+        let catchUp = NavigableTextField.Coordinator.catchUpAfter
+        NavigableTextField.Coordinator.catchUpAfter = 5
+        defer { NavigableTextField.Coordinator.catchUpAfter = catchUp }
+        let model = try await open()
+        burst(letters + [.downArrow])
+        try await ctx.waitUntil("the field shows every letter", timeout: 3) { CommandBarFieldRegistry.field?.stringValue == text }
+        try await ctx.waitUntil("↓ was read", timeout: 2) { model.highlightedIndex != 0 || model.searchText == text }
+        ctx.expectEqual(model.searchText, text, "the rows had every letter before ↓ acted")
+        await E2EInput.press(.escape, in: NSApp.keyWindow ?? w)
+        try await ctx.waitUntil("Esc closes it", timeout: 3) { system.env.modals.modal == nil }
+        await ctx.sleep(0.4)
+      }
     }
 
     // Follow-up to the test above (2026-10-27): growing, the page is resized once at the start and Chromium paints the
