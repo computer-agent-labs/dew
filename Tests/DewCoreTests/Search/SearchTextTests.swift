@@ -104,6 +104,41 @@ final class URLExtensionTests: XCTestCase {
     }
   }
 
+  /// A word and a colon isn't an address unless something opens it: "site:reddit.com" and "re: lunch" were Go to rows that
+  /// led the list, and Enter opened a blank page (Chromium found no app for `site:` and did nothing). Addresses with "://",
+  /// the browser's own schemes, and schemes an app opens still go.
+  func testAWordBeforeAColonIsSearchedUnlessSomethingOpensIt() {
+    // No app opens these words here, whatever this Mac has installed.
+    URL.appOpensScheme = { _ in false }
+    defer { URL.appOpensScheme = URL.launchServicesOpensScheme }
+    for text in ["site:reddit.com", "define:serendipity", "re: lunch on friday", "note: buy milk", "TODO:fix", "foo:bar",
+                 "mailto: someone"] {
+      XCTAssertFalse(URL.isWebsite(text), text)
+      XCTAssertEqual(SearchNavigation.url(for: text, engine: .google, forceSearch: false)?.host, "www.google.com", text)
+    }
+    for text in ["mailto:someone@example.com", "about:blank", "javascript:void(0)", "data:text/plain,hi", "view-source:https://example.com",
+                 "dew://settings", "file:///Users/me/a.pdf", "zoommtg://zoom.us/join?confno=1", "http://example.com/a b"] {
+      XCTAssertTrue(URL.isWebsite(text), text)
+    }
+    // A scheme an app on this Mac opens (Spotify's, Slack's) is an address: its page offers to open the app.
+    URL.appOpensScheme = { $0 == "spotify" }
+    XCTAssertTrue(URL.isWebsite("spotify:track:6rqhFgbbKwnb9MLmUQDhG6"))
+    XCTAssertFalse(URL.isWebsite("site:reddit.com"))
+  }
+
+  /// Hosts as people type them: an uppercase top-level domain ("Example.COM", a signature's "Dew.APP") and letters beyond
+  /// ASCII ("münchen.de") are addresses (both searched Google).
+  func testUppercaseAndInternationalHostsAreWebsites() {
+    let rows = [("Example.COM", "http://Example.COM"), ("EXAMPLE.COM/Path", "http://EXAMPLE.COM/Path"),
+                ("münchen.de", "http://xn--mnchen-3ya.de"), ("bücher.de/kontakt", "http://xn--bcher-kva.de/kontakt"),
+                ("café.fr", "http://xn--caf-dma.fr")]
+    for (text, address) in rows {
+      XCTAssertTrue(URL.isWebsite(text), text)
+      XCTAssertEqual(SearchNavigation.url(for: text, engine: .google, forceSearch: false)?.absoluteString, address, text)
+    }
+    XCTAssertFalse(URL.isWebsite("über.fake"))
+  }
+
   /// `host:port/` isn't a local path used as typed (as a scheme it would load a blank page).
   func testHostWithPortAndASlashIsntALocalPath() {
     XCTAssertFalse(URL.isLocalPath("tab127.0.0.1:8765/"))
