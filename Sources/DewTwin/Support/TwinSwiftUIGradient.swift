@@ -48,6 +48,9 @@ enum TwinSwiftUIGradient {
     guard let cls = layerClass else { return nil }
     let layer = cls.init()
     layer.needsDisplayOnBoundsChange = true
+    layer.isOpaque = false
+    // As SwiftUI's drawing layer: its pictures pinned top-left (the same frame either way).
+    layer.contentsGravity = .topLeft
     return layer
   }
 
@@ -112,6 +115,7 @@ enum TwinSwiftUIGradient {
     static let setCTM = NSSelectorFromString("setCTM:")
     static let drawShape = NSSelectorFromString("drawShape:fill:alpha:blendMode:")
     static let drawInDisplayList = NSSelectorFromString("drawInDisplayList:")
+    static let setOpaque = NSSelectorFromString("setOpaque:")
   }
 
   /// RenderBox's classes, each checked for the methods used; nil when any is missing.
@@ -136,6 +140,15 @@ enum TwinSwiftUIGradient {
       draw(box.fill, in: list, shapeClass: classes.shape, fillClass: classes.fill)
     }
     guard class_addMethod(cls, Sel.drawInDisplayList, imp_implementationWithBlock(drawList), "v@:@") else { return nil }
+    // Never opaque. RenderBox marks a layer opaque when its fill covers it; SwiftUI's drawing layer stays non-opaque.
+    // Core Animation then composites the two differently into a wide-gamut display (a test Mac's P3 screen at 2x: 1-level
+    // flips on 0.5 % of a Custom dark backdrop, with identical RenderBox output). sRGB screens never showed it.
+    if let method = class_getInstanceMethod(CALayer.self, Sel.setOpaque) {
+      typealias SetBool = @convention(c) (AnyObject, Selector, Bool) -> Void
+      let setOpaque = unsafeBitCast(method_getImplementation(method), to: SetBool.self)
+      let never: @convention(block) (CALayer, Bool) -> Void = { layer, _ in setOpaque(layer, Sel.setOpaque, false) }
+      class_addMethod(cls, Sel.setOpaque, imp_implementationWithBlock(never), method_getTypeEncoding(method))
+    }
     objc_registerClassPair(cls)
     return cls as? CALayer.Type
   }()
