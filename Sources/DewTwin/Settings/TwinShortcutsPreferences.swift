@@ -274,7 +274,9 @@ final class TwinShortcutsPage: NSView {
     fade.frame = scroll.bounds
     let h = max(1, listHeight)
     fade.locations = [0, NSNumber(value: Double((h - 24) / h)), 1]
-    let width = bounds.width
+    // Today's ScrollView keeps a legacy scroller's width (a Mac with a mouse) to the right of its rows even where none is
+    // drawn: its rows end 15 pt short of the page's edge there (measured 19 Nov, Settings › Shortcuts' key caps).
+    let width = bounds.width - (NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0)
     var y: CGFloat = 0
     for (k, part) in parts.enumerated() {
       let ph: CGFloat
