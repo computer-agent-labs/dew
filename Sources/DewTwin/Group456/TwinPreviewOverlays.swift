@@ -399,6 +399,8 @@ final class TwinMacOSAskingOverlay: NSView {
 final class TwinPreviewDock: NSView {
   private let panel = TwinPreviewGlassPane()
   private let label = TwinPreviewGlassPane(glass: false)
+  /// Over Dew's tile, for E2E (`setup.preview.dockIcon`), never hit.
+  private let iconProbe = TwinPreviewFlipped()
   /// Its neighbours, by bundle id.
   private static let neighbours = ["com.apple.finder", "com.apple.mail", "com.apple.MobileSMS", "com.apple.iCal", "com.apple.Notes"]
   private static let tile: CGFloat = 76
@@ -409,7 +411,9 @@ final class TwinPreviewDock: NSView {
     wantsLayer = true
     addSubview(panel)
     addSubview(label)
+    addSubview(iconProbe)
     E2EViewFramesTwin.tag(self, "setup.preview.dock")
+    E2EViewFramesTwin.tag(iconProbe, "setup.preview.dockIcon")
   }
 
   @available(*, unavailable)
@@ -433,6 +437,7 @@ final class TwinPreviewDock: NSView {
                 shadow: TwinPreviewGlassPane.Shadow(opacity: 0.25, radius: 24, y: 8))
     panel.place(rect, scale: scale, animation: animation)
     let dewX = 10 + CGFloat(apps.count) * (tile + gap) + 8 + 1 + 8 + gap
+    iconProbe.frame = CGRect(x: (rect.minX + dewX) * scale, y: (rect.minY + 6) * scale, width: tile * scale, height: tile * scale)
     panel.draw(ink: ink, appearance: appearance) { content, _ in
       let edge = TwinStillShapeLayer()
       edge.frame = CGRect(origin: .zero, size: rect.size)
