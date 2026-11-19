@@ -135,7 +135,10 @@ final class TwinTopBarButton: NSView {
     // 20 pt box made each of the person's own commands 30 pt or more, not today's 23 or so: at 760 pt the twin folded one
     // more of them).
     let box: CGFloat = icon?.isIconLike == true ? 0 : 16
-    if let icon, let drawn = TwinIconGlyph.draw(icon, .init(color: ink, fontSize: Metrics.topBarSymbolSize, size: box, height: box,
+    // In the primary ink, not the band's: today's `IconGlyph` sets `.foregroundColor(color)` with no colour, which puts
+    // the glyph back in the primary over the button style's secondary (the person's own Lock page glyph was near-black in
+    // today's, grey here). A built-in's own glyph keeps the band's ink.
+    if let icon, let drawn = TwinIconGlyph.draw(icon, .init(color: tint ?? .labelColor, fontSize: Metrics.topBarSymbolSize, size: box, height: box,
                                                            imageCornerRadius: 3),
                                                 cache: nil, offline: true, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
       glyph.removeAnimation(forKey: "twin.contents")
