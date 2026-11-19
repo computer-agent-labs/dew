@@ -175,6 +175,12 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     needsLayout = true
   }
 
+  /// What a SwiftUI `ScrollView` adds beside its content for its scroll bar: the legacy scroller's width when the Mac shows
+  /// scroll bars always (no trackpad, or the setting), else nothing (the overlay scroller lies over the content).
+  static var legacyScrollerWidth: CGFloat {
+    NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
@@ -243,8 +249,19 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     }
     field.frame = CGRect(x: glass.frame.maxX + 5 - 2, y: box.minY + 6, width: max(0, fieldEnd - glass.frame.maxX - 5 + 2), height: fh)
     y = box.maxY + 8
-    scroll.frame = CGRect(x: (bounds.width - grid.columnsWidth) / 2, y: y, width: grid.columnsWidth + 15, height: max(0, bounds.height - y - 12))
-    grid.frame = CGRect(x: 0, y: 0, width: grid.columnsWidth, height: max(grid.contentHeight, scroll.bounds.height))
+    if sections {
+      // The workspace editor: today's `ScrollView { LazyVGrid(…).frame(width: 280) }` across the editor, legacy scroll
+      // bars beside the grid (the editor is that much wider: `TwinIconPicker.legacyScrollerWidth`), the columns centred in
+      // the 280 pt and the sections' headers at its leading edge (measured 19 Nov: the grid and headers sat 8 and
+      // 30 px right of today's on a Mac without a trackpad).
+      let width = bounds.width - 24
+      scroll.frame = CGRect(x: 12, y: y, width: width, height: max(0, bounds.height - y - 12))
+      grid.contentWidth = width - Self.legacyScrollerWidth
+      grid.frame = CGRect(x: 0, y: 0, width: grid.contentWidth, height: max(grid.contentHeight, scroll.bounds.height))
+    } else {
+      scroll.frame = CGRect(x: (bounds.width - grid.columnsWidth) / 2, y: y, width: grid.columnsWidth + 15, height: max(0, bounds.height - y - 12))
+      grid.frame = CGRect(x: 0, y: 0, width: grid.columnsWidth, height: max(grid.contentHeight, scroll.bounds.height))
+    }
   }
 
   /// The search's ⓧ (`xmark.circle.fill`, secondary, at the field's size; `.dewPlain`: the pointing hand).
@@ -335,6 +352,9 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     static let spacing: CGFloat = 1
     static let cell: CGFloat = 35
     var columnsWidth: CGFloat { 7 * Self.column + 6 * Self.spacing + 2 }
+    /// The grid's own width when it's wider than its columns (today's `LazyVGrid(…).frame(width: 280)`): the columns centred
+    /// in it, a section's header across it from its leading edge. 0: just the columns.
+    var contentWidth: CGFloat = 0 { didSet { if contentWidth != oldValue { recompute(); needsDisplay = true } } }
 
     init(app: AppState) {
       self.app = app
@@ -360,14 +380,16 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       cells = []
       headers = []
       var y: CGFloat = 0
+      let wide = contentWidth > columnsWidth
+      let inset = wide ? (contentWidth - columnsWidth) / 2 : 0
       for section in sections {
         if let title = section.title {
-          headers.append((CGRect(x: 1, y: y + 3, width: columnsWidth, height: 16), title))
+          headers.append((CGRect(x: wide ? 0 : 1, y: y + 3, width: wide ? contentWidth : columnsWidth, height: 16), title))
           y += 22
         }
         for (i, value) in section.items.enumerated() {
           let col = i % 7, row = i / 7
-          let x = 1 + CGFloat(col) * (Self.column + Self.spacing) + (Self.column - Self.cell) / 2
+          let x = inset + 1 + CGFloat(col) * (Self.column + Self.spacing) + (Self.column - Self.cell) / 2
           cells.append((CGRect(x: x, y: y + CGFloat(row) * (Self.column + Self.spacing), width: Self.cell, height: Self.cell), value))
         }
         let rows = (section.items.count + 6) / 7
