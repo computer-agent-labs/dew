@@ -452,6 +452,17 @@ public enum LiveSyncRecords {
     p.buttonLayout = layout
   }
 
+  /// "Share usage stats" the same way: a build from before the switch kept another Mac's off in its copy of the
+  /// `preferences` row without applying it. Compared now, this Mac's never-set switch (it reads on) would look like its
+  /// own change and turn the account's sharing back on. So the copy's choice is taken first, while the switch was never
+  /// set here and no change of it waits to go up.
+  static func takeUsageStatsAnOlderBuildKept(_ state: LiveSyncState, into p: Preferences) {
+    let k = LiveRecordKey(settings, preferencesID).string, field = AppPreference.shareUsageStats.rawValue
+    guard !p.shareUsageStatsIsSet, !state.unapplied.contains(k), state.pending[k]?.fields[field] == nil,
+          let base = state.base[k], !base.isDeleted, let on = base.fields[field]?.bool else { return }
+    p.shareUsageStats = on
+  }
+
   /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain): never synced.
   nonisolated static let perMacSwitches: Set<AppPreference> = [.prefer60FPS, .enableAutomaticPageSuspension,
                                                                 .enableAutoHideTopbar, .preferHardwareVideoOnYouTube,

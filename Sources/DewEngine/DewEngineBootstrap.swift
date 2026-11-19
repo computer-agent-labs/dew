@@ -330,6 +330,12 @@ public enum DewEngineBootstrap {
 
   /// The engine's hidden ghost windows (tests: a ghost must never become key).
   @MainActor public static func isGhostWindow(_ window: NSWindow) -> Bool { DewEngineCore.isGhostWindow(window) }
+  /// Chrome asks Dew to confirm extension prompts (patch 0032) instead of making its dialogs.
+  @MainActor public static var asksExtensionPrompts: Bool { DewEngineCore.asksExtensionPrompts() }
+  /// Chrome Views windows made so far that could be a dialog.
+  @MainActor public static var viewsDialogWindowsMade: Int { DewEngineCore.viewsDialogWindowsMade() }
+  /// The hook counting them is installed (a count of 0 means nothing without it).
+  @MainActor public static var viewsDialogWatcherInstalled: Bool { DewEngineCore.viewsDialogWatcherInstalled() }
 
   /// The engine's Chrome Web Store label script ("Add to Chrome" → "Add to Dew"), for tests on a fixture page.
   @MainActor public static var webStoreLabelScript: String { DewEngineCore.webStoreLabelScript() }

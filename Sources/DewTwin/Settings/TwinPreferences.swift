@@ -657,6 +657,10 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Suggestions", subtitle: "Dew suggests a change when you repeat something.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.suggestions) },
                                             set: { ctx.setBoolPreference(.suggestions, $0) })),
+          // GeneralPreferencesView's "Share usage stats" (docs/analytics.md): the switch AppState hands to the analytics client.
+          TwinSettings.Row(title: "Share usage stats", subtitle: "Tells the Dew team which features you use. Never your pages, sites or typing.",
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.shareUsageStats) },
+                                            set: { ctx.setBoolPreference(.shareUsageStats, $0) })),
         ] + nightlyUpdatesRows()),
         TwinSettings.Group(title: "Search", footer: nil, rows: [
           TwinSettings.Row(title: "Search engine", subtitle: "Where Lazy Search sends a search.", control: .picker(id: nil, titles: engines.map(\.displayTitle),

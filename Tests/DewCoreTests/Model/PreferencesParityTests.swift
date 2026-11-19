@@ -41,6 +41,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.peekLockedPageLinks)
     XCTAssertFalse(prefs.allowCommandLineControl, "the dew command line tool is off until turned on")
     XCTAssertTrue(prefs.suggestions, "suggestions are on until turned off")
+    XCTAssertTrue(prefs.shareUsageStats, "usage stats are on until turned off")
     XCTAssertEqual(prefs.downloadsFolder, Preferences.defaultDownloadsFolder, "earlier default: the Downloads folder")
     XCTAssertEqual(prefs.preferredLanguage, TranslationLanguage.defaultPreferred())
   }
@@ -58,7 +59,7 @@ final class PreferencesParityTests: XCTestCase {
       .enableNudges: K.enableNudges, .onlyColorLoadedTabIcons: K.onlyColorLoadedTabIcons,
       .glassBackground: K.glassBackground, .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
       .peekAppletLinks: K.peekAppletLinks, .peekLockedPageLinks: K.peekLockedPageLinks,
-      .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions,
+      .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")
     // camelCase, one key each, none of the system's, and none the name a moved value comes from.

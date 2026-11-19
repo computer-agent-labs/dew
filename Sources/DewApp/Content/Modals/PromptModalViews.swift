@@ -28,6 +28,9 @@ struct PromptModalView: View {
       DeviceChooserModalView(request: request, onDismiss: dismiss)
     case .fileAccess(let question):
       FileAccessModalView(question: question, onDismiss: dismiss)
+    case .passkey(let request):
+      PasskeyModalView(request: request, onDismiss: dismiss)
+        .id(ObjectIdentifier(request))
     case .popup:
       EmptyView()
     case .whatsNew(let card):

@@ -22,6 +22,7 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, requestsExternalProtocol request: any ExternalProtocolRequest) { request.respond(open: false, remember: false) }
   func browser(_ browser: any BrowserHandle, requestsDeviceChooser request: any DeviceChooserRequest) { request.dismiss() }
   func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion) { question.respond(.dismiss) }
+  func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest) { request.perform(.cancel) }
   func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) {}
   func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {}
   func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) {}

@@ -609,6 +609,7 @@ extension BrowserWindows: TabRuntimeHost {
     effects(for: tab).present(deviceChooser: deviceChooser, for: tab)
   }
   func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?) { effects(for: tab).present(fileAccess: fileAccess, for: tab) }
+  func present(passkey: any PasskeyRequest, for tab: BrowserTab?) { effects(for: tab).present(passkey: passkey, for: tab) }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
     effects(for: tab).present(externalProtocol: externalProtocol, for: tab)
   }

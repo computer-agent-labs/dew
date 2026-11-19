@@ -54,7 +54,7 @@ final class RunCommandScriptCommand: NSScriptCommand {
         let id = try DewCommands.$forAgentTool.withValue(true) { try commands.runnableCommand(text) }
         // Titles change with the state ("Open split screen" / "Close split screen"): the one that ran.
         let title = env.row(id)?.title ?? id.rawValue
-        env.run(id)
+        env.run(id, source: .agent)
         return (title, nil)
       } catch let failure as DewCommands.Failure {
         return (nil, failure.message)

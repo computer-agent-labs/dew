@@ -77,6 +77,7 @@ public final class ReportsStore {
   public func send(_ submission: DewReportSubmission) async throws -> DewReport {
     guard let token = token() else { throw DewAPIError.http(status: 401, message: "Sign in to send a report.") }
     let report = try await api.sendReport(submission, token: token)
+    Analytics.capture(.reportSent(kind: submission.kind.rawValue))
     drafts[submission.kind] = nil
     noticed[report.key] = report.updatedAt
     apply([report] + reports.filter { $0.key != report.key })

@@ -94,6 +94,9 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   /// Device choosers and file access questions (patch 0018) are handed here; unset → dismissed.
   var onDeviceChooser: ((any DeviceChooserRequest) -> Void)?
   var onFileAccess: ((any FileAccessQuestion) -> Void)?
+  /// Passkey requests (patch 0029) are handed here; unset → cancelled.
+  var onPasskey: ((any PasskeyRequest) -> Void)?
+  private(set) var passkeyRequests: [any PasskeyRequest] = []
   private(set) var deviceChoosers: [any DeviceChooserRequest] = []
   private(set) var fileAccessQuestions: [any FileAccessQuestion] = []
   var handleKeys: (KeyRecord) -> Bool = { _ in false }
@@ -154,6 +157,10 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion) {
     fileAccessQuestions.append(question)
     if let onFileAccess { onFileAccess(question) } else { question.respond(.dismiss) }
+  }
+  func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest) {
+    passkeyRequests.append(request)
+    if let onPasskey { onPasskey(request) } else { request.perform(.cancel) }
   }
   func browser(_ browser: any BrowserHandle, requestsExternalProtocol request: any ExternalProtocolRequest) {
     externalProtocolRequests.append(request.url)

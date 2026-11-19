@@ -124,6 +124,15 @@ final class SelfTestRunner {
     return img
   }
 
+  /// `capture`, with the window's child windows and every visible Chromium widget window (dropdowns, dialogs) over it.
+  func captureWithChildren(_ label: String, window: NSWindow? = nil) {
+    let url = output.appendingPathComponent("engine-\(currentSuite)-\(label).png")
+    let widgets = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidget") }
+    if WindowCapture.write(WindowCapture.captureWithChildren(window ?? harness.window!, over: widgets), to: url) {
+      artifacts.append(url.lastPathComponent)
+    }
+  }
+
   func eval(_ h: any BrowserHandle, _ js: String, gesture: Bool = false) async -> String? {
     do { return try await h.evaluateJavaScript(js, userGesture: gesture) } catch { return "ERROR: \(error)" }
   }

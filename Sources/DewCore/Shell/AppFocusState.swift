@@ -91,6 +91,7 @@ public final class AppFocusState {
 
   private func applyFocusMode(_ enabled: Bool, paletteShowsBackground: Bool) -> Toast {
     focusMode = enabled
+    Analytics.capture(.focusModeChanged(on: enabled))
     focusModeAnimating = true
 
     if enabled {

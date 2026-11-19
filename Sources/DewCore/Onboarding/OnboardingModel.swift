@@ -124,9 +124,11 @@ public final class OnboardingModel {
     page = path[index - 1]
   }
 
-  public func complete() {
+  /// `skipped`: nothing was gone through (an account that finished setup on another Mac), so it isn't reported as done.
+  public func complete(skipped: Bool = false) {
     guard !completed else { return }
     completed = true
+    if !skipped { Analytics.capture(.setupFinished(short: isShort)) }
     onComplete()
   }
 }

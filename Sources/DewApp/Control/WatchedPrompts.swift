@@ -89,7 +89,7 @@ extension ModalPresenter.Modal {
   /// person's files) is the person's to give.
   var isPermissionPrompt: Bool {
     switch self {
-    case .permission, .mediaCapture, .deviceChooser, .fileAccess: return true
+    case .permission, .mediaCapture, .deviceChooser, .fileAccess, .passkey: return true
     default: return false
     }
   }
@@ -101,6 +101,7 @@ extension ModalPresenter.Modal {
     case .mediaCapture(let r, _, _): return DewPermissionPrompts.wants(r.kinds)
     case .deviceChooser: return "to connect to a device (USB, HID, serial or Bluetooth)"
     case .fileAccess(let r): return DewPermissionPrompts.wants(fileAccess: r)
+    case .passkey(let r): return r.state.isCreate ? "to create a passkey" : "to sign in with a passkey"
     default: return nil
     }
   }
