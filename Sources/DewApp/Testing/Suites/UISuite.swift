@@ -1976,6 +1976,20 @@ final class QuitSuites: E2ESuiteProvider {
         ctx.runner.requestRealQuit(.systemClose)
       }
     },
+    E2ESuite("quit-system-close-fullscreen", explicitOnly: true) { s in
+      s.summary = "quit-system-close with the last browser window in full screen, where Dew's close light is hidden and the system's close button is the one shown: live pages and a mini-window, then that window's own close request goes as the close light does (the mini-window closes, the app quits). The script asserts exit ≤ 10 s, CefShutdown, no crash report, and nothing of Dew left on screen once the quit starts."
+      s.test("prepare pages + mini-window, full screen, then the last window's system close", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+        let (_, w) = try await ctx.shell()
+        try await Self.preparePagesForQuit(ctx, "System close full screen")
+        ctx.expect(ctx.runner.appDelegate?.services?.windows.open.filter { !$0.isClosed }.count == 1, "one browser window: the last one")
+        try await ctx.env.ensureForeground(w)
+        if !w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
+        try await ctx.waitUntil("the last window is in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) }
+        await ctx.sleep(1.5) // Finish entering, so the close comes from full screen and not mid-animation.
+        ctx.expect(w.styleMask.contains(.fullScreen), "the close starts in full screen")
+        ctx.runner.requestRealQuit(.systemClose)
+      }
+    },
     E2ESuite("quit-two-windows", explicitOnly: true) { s in
       s.summary = "Two browser windows on two workspaces, the first in front, then the real ⌘Q (double tap). As the quit starts the windows leave the screen one by one: the script asserts the one behind didn't become the active window, so the current workspace the session saves last (the next launch's first window) is the one at the quit, plus the quit-clean checks."
       s.test("two windows on two workspaces, the first in front, then ⌘Q", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
