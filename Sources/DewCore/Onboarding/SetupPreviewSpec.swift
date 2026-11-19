@@ -21,10 +21,12 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     case newPage
   }
 
-  /// The page area: a site's picture (the example's, a render at this size), or Dew's new page.
+  /// The page area: a site's picture (the example's, a render at this size), Dew's new page, or Browse in peace's
+  /// made-up article with its spam ad (drawn, nothing loaded).
   public enum Page: Hashable, Sendable {
     case image(asset: String, icon: Icon, title: String)
     case newPage
+    case adDemo
   }
 
   /// An accent ring around a part of the app a step sets up, with a badge matching its row on the left.
@@ -81,6 +83,9 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     /// macOS's real prompt is up (Default browser): the preview dims and blurs under "Answer macOS's prompt", rather
     /// than leaving a bare window, which is confusing.
     case macOSAsking
+    /// The Mac's Dock along the window's foot, Dew's icon in it as picked (`AppIconController.Choice` raw value; Pick
+    /// your icon).
+    case dock(icon: String)
   }
 
   /// What Lazy Search shows over the page on The basics: a search in the engine picked, and Dew Agent's while AI is on.
@@ -97,6 +102,17 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
   /// The app window the preview draws, in points, before it's scaled to fit.
   public static let windowSize = CGSize(width: 880, height: 860)
+
+  /// Where Lazy Search opens in the preview's window: where the app opens it in a window that size, not over the page
+  /// alone near its top. Centred on the whole window, sidebar too, as wide as the app makes it, its top 26 % down plus
+  /// the top bar (`ModalLayout`, `CommandModalLayer`); the height is the card's own.
+  public static var lazySearchFrame: CGRect {
+    let modal = Modal.lazySearch(LazySearchRequest())
+    let width = min(ModalLayout.dimensions(for: modal).width ?? windowSize.width, windowSize.width)
+    let top = ModalLayout.topOffset(for: modal, windowHeight: windowSize.height)
+      + (ModalLayout.addsTopBarHeight(modal) ? ShellGeometry.topBarHeight : 0)
+    return CGRect(x: (windowSize.width - width) / 2, y: top, width: width, height: 0)
+  }
 
   /// Six applet places; nil: an empty place.
   public var applets: [Icon?]
@@ -122,8 +138,23 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   public var accentDark: SetupPreviewColor?
   /// Magic: the window's glass takes the page's colour.
   public var frameTint: SetupPreviewColor?
+  /// Custom: the window's frame is the theme's (its gradient and grain), and the new page its backdrop.
+  public var customTheme: CustomTheme?
   /// A glass note over the top of the page ("Imported from Arc").
   public var toast: String?
+  /// The part of the window the preview fills its frame with, larger (Pick your apps: the applets); nil: the whole window.
+  /// The frame keeps its place and size.
+  public var focus: CGRect?
+
+  /// Pick your apps' `focus`: the sidebar's top, the applets across most of it, with the stoplights over them and the
+  /// workspace's title and first pages under them, the page's left edge beside them; the window's proportions, so it fills
+  /// the frame.
+  public static let appletsFocus = CGRect(x: 0, y: 0, width: 372, height: 372 * windowSize.height / windowSize.width)
+
+  /// The ad blocker is on: the article's spam ad is gone (`Page.adDemo`).
+  public var adBlocked = false
+  /// The New Page row's key, as keycaps (Browse in peace: the shortcut mode picked); nil: none shown.
+  public var newPageKeys: [String]?
 
   public init(applets: [Icon?], workspaces: [String], title: String, titleIcon: String?, items: [Item], page: Page) {
     self.applets = applets
@@ -292,6 +323,25 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     return out
   }
 
+  /// Browse in peace's made-up article on the page (`Page.adDemo`), and its row the selected one in the list, just above
+  /// New Page; the other rows stay as on the other steps: the sidebar and the page name the same page. Only the picture:
+  /// no tab is made.
+  public func showingArticle(title: String, icon: Icon) -> SetupPreviewSpec {
+    func deselected(_ item: Item) -> Item {
+      switch item {
+      case let .page(icon, title, locked, _, child): return .page(icon: icon, title: title, locked: locked, selected: false, child: child)
+      case let .folder(icon, name, pages): return .folder(icon: icon, name: name, pages: pages.map(deselected))
+      case .newPage: return .newPage
+      }
+    }
+    var spec = self
+    spec.page = .adDemo
+    spec.items = items.map(deselected)
+    let article = Item.page(icon: icon, title: title, selected: true)
+    spec.items.insert(article, at: spec.items.firstIndex(of: .newPage) ?? 0)
+    return spec
+  }
+
   /// The applets with `picks` filling the empty places after the ones already there (Pick your apps).
   public func withApplets(adding picks: [Icon]) -> SetupPreviewSpec {
     var spec = self
@@ -299,5 +349,26 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     let all = (existing + picks).prefix(BrowserLibrary.maxApplets).map { Icon?.some($0) }
     spec.applets = all + Array(repeating: nil, count: max(0, BrowserLibrary.maxApplets - all.count))
     return spec
+  }
+}
+
+/// Browse in peace's shortcut cards: a new page is Space in Modern (Lazy Search, which opens it) and ⌘T in Traditional,
+/// each the key that mode's hints show (`ShortcutStore.hintShortcut`).
+public enum SetupShortcutExample {
+  public static let does = "New page"
+
+  /// The command whose key the card shows in `mode`.
+  public static func command(_ mode: ShortcutMappingMode) -> CommandID {
+    mode == .modern ? .lazySearch : .newPage
+  }
+
+  /// The example's key in `mode`.
+  public static func shortcut(_ mode: ShortcutMappingMode) -> Shortcut {
+    mode == .modern ? Shortcut(.space) : Shortcut("t", .command)
+  }
+
+  /// Its keycaps, as the card shows them.
+  public static func keys(_ mode: ShortcutMappingMode) -> [String] {
+    mode == .modern ? ["space"] : ["⌘", "T"]
   }
 }

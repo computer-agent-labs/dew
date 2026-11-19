@@ -239,23 +239,49 @@ extension UISuites {
       try await ctx.clickRow(d, w, id)
       await d.e2eOpenMiniWindow(tabID: id)
       try await ctx.waitUntil("mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: id) != nil }
-      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "mini-window")
-      ctx.onCleanup {
-        for tab in app.effects.miniWindows.tabs { app.effects.miniWindows.close(tabID: tab.id) }
+      // Held weakly past the close: a closed one must be freed, not only kept off screen.
+      weak var closedMini: NSWindow?
+      weak var closedController: NSWindowController?
+      do {
+        let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "mini-window")
+        closedMini = mini
+        closedController = mini.windowController
+        ctx.onCleanup {
+          for tab in app.effects.miniWindows.tabs { app.effects.miniWindows.close(tabID: tab.id) }
+        }
+        ctx.expectEqual(mini.frame.size, windowed, "it opens at the kept size")
+        try await ctx.env.ensureForeground(mini)
+        mini.toggleFullScreen(nil)
+        try await ctx.waitUntil("the mini-window is in full screen", timeout: 8) {
+          mini.styleMask.contains(.fullScreen) && mini.frame.width > windowed.width
+        }
+        await ctx.sleep(0.5)
+        ctx.expectEqual(app.defaults.string(forKey: MiniWindowRegistry.sizeKey), NSStringFromSize(windowed),
+                        "in full screen the size new ones take is still the windowed one")
+        // Closed as the close light closes it, while it is still going into full screen (before `didEnterFullScreen`).
+        app.effects.miniWindows.close(tabID: try ctx.unwrap(UUID(uuidString: id), "page id"))
       }
-      ctx.expectEqual(mini.frame.size, windowed, "it opens at the kept size")
-      try await ctx.env.ensureForeground(mini)
-      mini.toggleFullScreen(nil)
-      try await ctx.waitUntil("the mini-window is in full screen", timeout: 8) {
-        mini.styleMask.contains(.fullScreen) && mini.frame.width > windowed.width
-      }
-      await ctx.sleep(0.5)
-      ctx.expectEqual(app.defaults.string(forKey: MiniWindowRegistry.sizeKey), NSStringFromSize(windowed),
-                      "in full screen the size new ones take is still the windowed one")
-      // Closed in full screen (its close button there), as the close light closes it.
-      app.effects.miniWindows.close(tabID: try ctx.unwrap(UUID(uuidString: id), "page id"))
       try await ctx.waitUntil("its window closes", timeout: 8) { d.e2eMiniWindow(tabID: id) == nil }
       try await ctx.waitUntil("out of its full-screen Space", timeout: 8) { !NSApp.windows.contains { $0.styleMask.contains(.fullScreen) } }
+      // And it stays closed: closed while still going into full screen, AppKit finished the entry, took it back out and
+      // ordered it back in as the exit ended and again on the Space change after, empty, and a Dock click then brought
+      // nothing back (`BrowserWindows.hasWindowOnScreen`).
+      @MainActor func miniOnScreen() -> [String] {
+        NSApp.windows.filter { $0 is MiniWindow && $0.isVisible }.map { "\(NSStringFromRect($0.frame)) delegate \($0.delegate != nil)" }
+      }
+      let gone = await ctx.poll(timeout: 4) { miniOnScreen().isEmpty }
+      await ctx.sleep(1.5)
+      ctx.expect(gone && miniOnScreen().isEmpty, "no mini-window is left on screen after it closed in full screen",
+                 miniOnScreen().joined(separator: "; "))
+      ctx.expect(w.isVisible && !w.isMiniaturized, "the browser window is still on screen")
+      if let screen = w.screen { ctx.captureScreen(screen, "mini-window-closed-in-full-screen-desktop") }
+      // And freed once it's out: its controller let go at the close; Dew's observer and timer hold it weakly.
+      let freed = await ctx.poll(timeout: 10) { closedMini == nil }
+      let held = closedMini.map { window in
+        "still held: visible \(window.isVisible), in the app's windows \(NSApp.windows.contains(window)), retain count "
+          + "\(CFGetRetainCount(window)), its controller \(closedController == nil ? "freed" : "still held")"
+      }
+      ctx.expect(freed, "the closed mini-window is freed", held ?? "")
       try await ctx.clickRow(d, w, next)
       await d.e2eOpenMiniWindow(tabID: next)
       try await ctx.waitUntil("the next mini-window opens", timeout: 3) { d.e2eMiniWindow(tabID: next) != nil }

@@ -12,6 +12,9 @@ extension UISuites {
     let frame = visible.insetBy(dx: 120, dy: 90)
     guard w.frame != frame else { return }
     w.setFrame(frame, display: true)
+    // The pointer to the page, away from where the window's stoplights are now: left resting on the green button, it
+    // opened macOS's window menu (ThemeWidgetControlViewService) over the sidebar, and later hovers went to the menu.
+    await E2EInput.hover(to: NSPoint(x: frame.width * 0.6, y: frame.height * 0.5), in: w)
     await ctx.sleep(0.4)
   }
 }

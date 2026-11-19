@@ -390,3 +390,13 @@ final class TwinAnchoredCopy: NSView {
     create?.frame = CGRect(x: 0, y: y, width: bounds.width, height: Metrics.tabRowPitch)
   }
 }
+
+/// Today's empty drop area's height (`EmptyTabsDropAreaView.height`, a SwiftUI view's static): the twin's rows take the
+/// same `TabListRowMetrics.emptyDropAreaHeight` through `TabListController`; shared E2E suites name it by today's view.
+enum EmptyTabsDropAreaView {
+  @MainActor
+  static func height(for section: TabListSection, width: CGFloat, icon: Bool = false, quick: Bool = false,
+                     quickKeys: String? = nil) -> CGFloat {
+    TabListRowMetrics.emptyDropAreaHeight(for: section, width: width, icon: icon, quick: quick, quickKeys: quickKeys)
+  }
+}

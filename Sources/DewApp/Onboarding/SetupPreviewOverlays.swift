@@ -2,10 +2,13 @@ import AppKit
 import DewCore
 import SwiftUI
 
-// What a setup step puts on or beside the app preview: Lazy Search over the page (The basics), macOS's default-browser
-// prompt (Default browser), the app in each look (Look's tiles) and the member card (Welcome).
+// What a setup step puts on or beside the app preview: Lazy Search over the page (The basics), the Dock (Pick your
+// icon), macOS's default-browser prompt (Default browser), the app in each look (Look's tiles) and the member card
+// (Welcome).
 
-/// Lazy Search over the page, showing the search engine picked, and Dew Agent while AI is on.
+/// Lazy Search over the window, where and as big as the app opens it (`SetupPreviewSpec.lazySearchFrame`;
+/// 2026-11-18: it sat over the page alone, near its top): the search engine picked, and Dew Agent's row
+/// while AI is on. The card's own sizes (`LazySearchView`): a 60 pt field with an 18 pt query, 45 pt rows.
 struct PreviewLazySearch: View {
   let search: SetupPreviewSpec.LazySearch
   let theme: PreviewTheme
@@ -14,51 +17,129 @@ struct PreviewLazySearch: View {
   static let query = "best pastel de nata in lisbon"
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-    ZStack(alignment: .top) {
-      Color.black.opacity(theme.dark ? 0.3 : 0.12)
+    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+    let frame = SetupPreviewSpec.lazySearchFrame
+    ZStack(alignment: .topLeading) {
+      // The whole window dims under it, as the app's backdrop does.
+      Color.black.opacity(theme.dark ? 0.3 : 0.14)
       VStack(alignment: .leading, spacing: 0) {
-        HStack(spacing: 10) {
-          Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(theme.muted)
-          Text(verbatim: Self.query).font(.system(size: 17)).foregroundStyle(theme.text)
+        HStack(spacing: 12) {
+          Image(systemName: "magnifyingglass").font(.system(size: 20, weight: .medium)).foregroundStyle(theme.text)
+          Text(verbatim: Self.query).font(.system(size: 18)).foregroundStyle(theme.text)
           Spacer()
         }
-        .padding(.horizontal, 18)
-        .frame(height: 54)
+        .padding(.leading, 20.5)
+        .frame(height: 60)
         Divider().opacity(0.5)
-        VStack(spacing: 2) {
+        VStack(spacing: 0) {
           row(.icon(search.searchIcon), title: Self.query, hint: search.search, selected: true)
-          if search.ai { row(.symbol("sparkles"), title: "Ask AI about this page", hint: "Tab") }
+          if search.ai {
+            row(.symbol("sparkles"), title: "Ask AI about this page", hint: "Tab")
+              .transition(.opacity.combined(with: .move(edge: .top)))
+          }
           row(.icon(.asset("nytcooking")), title: "Pastéis de nata · NYT Cooking", hint: "Open page")
         }
-        .padding(8)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .animationWrapper(.easeInOut(duration: 0.22), value: search.ai)
       }
-      .frame(width: 508)
+      .frame(width: frame.width)
       .background {
-        shape.fill((theme.dark ? SetupColors.ink : SetupColors.paper).opacity(theme.dark ? 0.92 : 0.9))
+        shape.fill(theme.dark ? Color(white: 0.17).opacity(0.96) : Color(white: 0.957).opacity(0.96))
           .liquidGlass(in: shape)
+          .overlay { shape.strokeBorder(theme.dark ? Color.white.opacity(0.1) : Color.black.opacity(0.06), lineWidth: 0.5) }
           .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
       }
-      // Floating 20 pt under the page's top bar.
-      .padding(.top, 60)
+      .offset(x: frame.minX, y: frame.minY)
     }
   }
 
   private enum RowIcon { case icon(SetupPreviewSpec.Icon), symbol(String) }
 
   private func row(_ icon: RowIcon, title: String, hint: String, selected: Bool = false) -> some View {
-    HStack(spacing: 10) {
+    HStack(spacing: 12) {
       switch icon {
-      case .icon(let icon): PreviewFavicon(icon, size: 16)
-      case .symbol(let name): Image(systemName: name).font(.system(size: 14)).foregroundStyle(SetupColors.grape).frame(width: 16)
+      case .icon(let icon): PreviewFavicon(icon, size: 18)
+      case .symbol(let name): Image(systemName: name).font(.system(size: 16)).foregroundStyle(SetupColors.grape).frame(width: 18)
       }
-      Text(verbatim: title).font(.system(size: 14)).foregroundStyle(theme.text).lineLimit(1)
+      Text(verbatim: title).font(.system(size: 15)).foregroundStyle(theme.text).lineLimit(1)
       Spacer()
       Text(verbatim: hint).font(.system(size: 14)).foregroundStyle(theme.text.opacity(0.6))
     }
-    .padding(.horizontal, 10)
-    .frame(height: 38)
-    .background { if selected { PreviewEmbossed(fill: selection, cornerRadius: 9) } }
+    .padding(.horizontal, 14)
+    .frame(height: 45)
+    .background { if selected { PreviewEmbossed(fill: selection, cornerRadius: 10) } }
+  }
+}
+
+/// The Mac's Dock along the window's foot (Pick your icon): a few of the Mac's own apps, then Dew in the icon picked,
+/// running, with its name over it as the Dock shows it under the pointer. Light or dark with the preview (the look
+/// picked), the icon's Dark picture in Dark (2026-11-18). Drawn in the preview window's points
+/// (`SetupPreviewSpec.windowSize`), scaled with it.
+struct PreviewDock: View {
+  /// `AppIconController.Choice`'s raw value.
+  let icon: String
+  @Environment(\.colorScheme) private var colorScheme
+
+  /// Its neighbours, by bundle id; the ones this Mac doesn't have are left out.
+  private static let neighbours = ["com.apple.finder", "com.apple.mail", "com.apple.MobileSMS", "com.apple.iCal", "com.apple.Notes"]
+  /// A tile's picture (the icon's 1024 grid, its art 824 of it) and the gap between tiles.
+  private static let tile: CGFloat = 76
+  private static let gap: CGFloat = 2
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    let choice = AppIconController.Choice(rawValue: icon) ?? .dew
+    let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+    VStack(spacing: 0) {
+      Spacer(minLength: 0)
+      HStack(spacing: Self.gap) {
+        ForEach(Self.neighbours, id: \.self) { id in
+          if let image = SetupIconCache.image(at: NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)) {
+            picture(image)
+          }
+        }
+        Rectangle().fill((dark ? Color.white : Color.black).opacity(0.18)).frame(width: 1, height: 52).padding(.horizontal, 8)
+        picture(choice.image(dark: dark))
+          .overlay(alignment: .bottom) {
+            Circle().fill(dark ? Color.white.opacity(0.85) : Color.black.opacity(0.7)).frame(width: 5, height: 5).offset(y: 7)
+          }
+          .overlay(alignment: .top) { label(dark: dark).fixedSize().offset(y: -40) }
+          .e2eFrame("setup.preview.dockIcon")
+      }
+      .padding(.horizontal, 10)
+      .padding(.top, 6)
+      .padding(.bottom, 12)
+      .background {
+        shape.fill((dark ? Color(white: 0.12) : Color(white: 0.98)).opacity(0.55))
+          .liquidGlass(in: shape)
+          .overlay { shape.strokeBorder((dark ? Color.white : Color.black).opacity(0.12), lineWidth: 1) }
+          .shadow(color: .black.opacity(0.25), radius: 24, y: 8)
+      }
+      .padding(.bottom, 18)
+    }
+    .animation(Motion.scaled(.easeInOut(duration: 0.2)), value: icon)
+  }
+
+  private func picture(_ image: NSImage?) -> some View {
+    Group {
+      if let image { Image(nsImage: image).resizable().interpolation(.high) } else { Color.clear }
+    }
+    .frame(width: Self.tile, height: Self.tile)
+  }
+
+  /// "Dew" over its tile, in the Dock's name bubble.
+  private func label(dark: Bool) -> some View {
+    Text(verbatim: "Dew")
+      .font(.system(size: 17, weight: .medium))
+      .foregroundStyle(dark ? Color.white.opacity(0.92) : Color.black.opacity(0.85))
+      .padding(.horizontal, 14)
+      .frame(height: 30)
+      .background {
+        Capsule().fill((dark ? Color(white: 0.16) : Color(white: 0.97)).opacity(0.9))
+          .overlay { Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 1) }
+          .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
+      }
   }
 }
 
@@ -234,6 +315,7 @@ struct SetupLookThumbnail: View {
     let scale = appScale(width: width)
     var spec = spec
     spec.frameTint = face.tint
+    spec.customTheme = face.custom
     spec.highlights = []
     spec.overlay = nil
     spec.toast = nil

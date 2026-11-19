@@ -646,6 +646,7 @@ final class TwinPreviewWindow: NSView {
     let (icon, title): (SetupPreviewSpec.Icon, String) = switch spec.page {
     case let .image(_, pageIcon, pageTitle): (pageIcon, pageTitle)
     case .newPage: (.dew, "New Page")
+    case .adDemo: (.asset("crumb"), PreviewAdPage.pageTitle)
     }
     let label = d.text(title, size: 13, color: t.icon, maxWidth: width - 100 - 14 - 6)
     let middleWidth = 14 + 6 + (label?.size.width ?? 0)
@@ -685,6 +686,8 @@ final class TwinPreviewWindow: NSView {
     case .newPage:
       let backdrop = d.layers.layer("page.new", in: card, frame: area) { TwinStillGradientLayer() }
       TwinPreviewNewPage.paint(backdrop, look: NewPageBackdrop.pick(on: Date()).look(dark: t.dark), size: area.size)
+    case .adDemo:
+      break
     }
   }
 

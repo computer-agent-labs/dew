@@ -241,15 +241,20 @@ public struct PrefGridTile: View {
   public var help: String?
   /// Inline secondary text under the title (e.g. Syncing).
   public var text: String?
+  /// Set: every tile is the same size whatever its text. It fills its grid column, the title takes one line and the
+  /// text this many (kept free when there is none, longer text ends in "…"), so a row of tiles lines up (import grid).
+  public var textLines: Int?
   public let selected: Bool
   public let action: () -> Void
   @State private var hovered = false
 
-  public init(icon: IconSpec, title: String, help: String? = nil, text: String? = nil, selected: Bool, action: @escaping () -> Void) {
+  public init(icon: IconSpec, title: String, help: String? = nil, text: String? = nil, textLines: Int? = nil,
+              selected: Bool, action: @escaping () -> Void) {
     self.icon = icon
     self.title = title
     self.help = help
     self.text = text
+    self.textLines = textLines
     self.selected = selected
     self.action = action
   }
@@ -270,14 +275,23 @@ public struct PrefGridTile: View {
         Text(title)
           .font(.system(size: 14, weight: .medium))
           .multilineTextAlignment(.center)
+          .lineLimit(textLines == nil ? nil : 1)
           .foregroundColor(.primary)
-        if let text, !text.isEmpty {
+        if let textLines {
+          // An empty Text takes no height even with reservesSpace, so a tile without text keeps its lines with a space.
+          Text(text.flatMap { $0.isEmpty ? nil : $0 } ?? " ")
+            .fontWeight(.light)
+            .multilineTextAlignment(.center)
+            .lineLimit(textLines, reservesSpace: true)
+            .foregroundColor(.secondary)
+        } else if let text, !text.isEmpty {
           Text(text)
             .fontWeight(.light)
             .multilineTextAlignment(.center)
             .foregroundColor(.secondary)
         }
       }
+      .frame(maxWidth: textLines == nil ? nil : .infinity)
       .overlay(alignment: .topTrailing) {
         if let help, !help.isEmpty {
           Image(systemName: "questionmark.circle")

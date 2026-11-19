@@ -647,6 +647,9 @@ public enum ActivationReason: Sendable, Equatable {
   func setIgnoresMouseMoves(_ ignore: Bool)
   func exitFullscreen()
 
+  /// Find in page, as Chrome's find bar does: a new search (`findNext` false) starts on its first match, a step
+  /// (`findNext` true) goes to the next (`forward`) or previous match, a step with another text is a new search, and a
+  /// new search for the current search's text changes nothing until `stopFinding`. Results arrive as `findResult`.
   func find(_ text: String, forward: Bool, matchCase: Bool, findNext: Bool)
   func stopFinding(clearSelection: Bool)
 

@@ -25,12 +25,14 @@ extension UISuites {
       @MainActor func mainRows() -> [String] {
         list.rows.prefix(list.sideStart).compactMap { $0.tab.map(\.id.uuidString) }.filter { ctx.tab(d, $0)?.area == .main }
       }
-      // The list at its top: the first page is the active one.
+      // The list at its top, the second page the active one.
       let order = mainOrder()
       try ctx.require(order.count == 50, "50 pages in Main", "\(order.count)")
-      try await ctx.clickRow(d, w, order[0])
+      try await ctx.clickRow(d, w, order[1])
       await ctx.sleep(0.35)
-      let picked = order[2], target = order[12]
+      // The first page down to the 11th: while a page is dragged "Drop here to lock" and the Side drop area show too, and
+      // a lower target is out of view in an 892 pt window (the 13th page's row was).
+      let picked = order[0], target = order[10]
 
       // Picked up, and held while the drag's rows come in and settle.
       try await ctx.env.ensureForeground(w)

@@ -1203,6 +1203,24 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expectEqual(try await find("zebra").matchCount, 1, "zebra ×1")
         ctx.expectEqual(try await find("dew-absent").matchCount, 0, "no matches")
         br.handle.stopFinding(clearSelection: true)
+
+        // The count is the page's: the match it names is the one the page shows. A search activated nothing (CEF's
+        // `findNext: false` is Chrome's `find_match`), so the count said 1 with no match current, every step showed the
+        // match before the one counted, and the first step went to whichever frame the page had focused.
+        br.handle.load(try ctx.fixture("/find/far.html"))
+        try await ctx.waitForLoad(br, url: try ctx.fixture("/find/far.html"))
+        for (step, (forward, next, ordinal)) in [(true, false, 1), (true, true, 2), (true, true, 3), (true, true, 1), (false, true, 3)].enumerated() {
+          let r = try await find("beacon", forward: forward, next: next)
+          ctx.expectEqual(r.matchCount, 3, "beacon ×3")
+          ctx.expectEqual(r.activeMatchOrdinal, ordinal, "step \(step): the count")
+          let shown = await ctx.poll(timeout: 3, interval: 0.1) {
+            (try? await ctx.js(br.handle, "(r => r.top >= 0 && r.bottom <= innerHeight)(document.getElementById('m\(ordinal)').getBoundingClientRect())").bool) == true
+          }
+          let scrollY = (try? await ctx.js(br.handle, "scrollY").double) ?? -1
+          ctx.expect(shown, "step \(step): the page shows match \(ordinal), the one counted", "scrollY \(scrollY)")
+        }
+        br.handle.stopFinding(clearSelection: true)
+
         br.handle.load(try ctx.fixture("/find/many.html"))
         try await ctx.waitForLoad(br, url: try ctx.fixture("/find/many.html"))
         ctx.expectEqual(try await find("match").matchCount, 1500, "1500 matches")

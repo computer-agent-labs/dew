@@ -7,7 +7,7 @@ import SwiftUI
 // compiles the rest without SwiftUI.
 
 /// The header's ⌄: an AppKit surface takes its clicks (`WorkspaceListChevronNSView`), so a click that closes the open
-/// list (NSPopover closes on that mouse-down) doesn't reopen it on mouse-up, as a SwiftUI button would.
+/// list (the popover closes on that mouse-down) doesn't reopen it on mouse-up, as a SwiftUI button would.
 struct WorkspaceListChevron: View {
   let list: MiniWindowWorkspaceList
   /// `MiniWindowState.showWorkspaceList`.

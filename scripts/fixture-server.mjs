@@ -40,6 +40,7 @@
 //   /echo/headers                JSON of request headers
 //   /cookie/set?name=n&value=v&maxAge=s   sets a persistent cookie; /cookie/get → JSON of cookies
 //   /theme?meta=RRGGBB&top=RRGGBB&bg=RRGGBB&title=t  page with theme-color meta and coloured top band
+//   /favicon.svg?shape=comment   the Discussion fixture's speech bubble (dewAgent/agent-comment-icon.svg)
 //   /favicon.svg?color=RRGGBB    SVG favicon;  /favicon.png?color=RRGGBB  16x16 PNG favicon
 //   /favicon/page?mode=drawn|session&color=RRGGBB  page whose icon it draws itself (a data: URL, like Slack's badge) or
 //                                one only its own session can fetch: /favicon/session.png?color=RRGGBB (32x32 PNG,
@@ -435,6 +436,10 @@ async function route(req, res, url, isAlt) {
       head + `<style>html,body{margin:0;background:${bg}}</style>`));
   }
   if (p === '/favicon.svg') {
+    // A drawn mark like a real site's, at the root as sites keep theirs (Dew Agent's site card draws only root icons).
+    if (q.get('shape') === 'comment') {
+      return send(res, 200, fs.readFileSync(fixtureLocation('dew-agent/agent-comment-icon.svg')), {'Content-Type': 'image/svg+xml'});
+    }
     const c = hex(q.get('color'), '#6b4eff');
     return send(res, 200, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="${c}"/></svg>`, {'Content-Type': 'image/svg+xml'});
   }

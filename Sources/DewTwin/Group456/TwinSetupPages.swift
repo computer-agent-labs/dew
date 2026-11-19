@@ -48,7 +48,7 @@ extension OnboardingSystem {
       spec.highlights = [.applets]
       // The page quieter, so the applets' ring reads first.
       spec.pageVeil = 0.2
-    case .look, .basics, .defaultBrowser, .welcome:
+    case .look, .appIcon, .basics, .browsing, .defaultBrowser, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = twinMagicTint.opacity(0.15) }
@@ -223,6 +223,7 @@ final class TwinSetupView: NSView {
     case .apps: return TwinPickAppsColumn(app: app, system: system)
     case .look: return TwinLookColumn(app: app, system: system)
     case .basics: return TwinBasicsColumn(app: app, system: system)
+    case .appIcon, .browsing: return NSView()
     case .defaultBrowser: return TwinDefaultBrowserColumn(app: app, system: system)
     case .welcome: return TwinWelcomeColumn(app: app, system: system)
     }
