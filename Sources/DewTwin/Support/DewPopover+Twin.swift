@@ -1028,8 +1028,9 @@ final class DewPassthroughView: NSView {
 
 /// SwiftUI's `popoverFill(color)` for a twin popover's content: the colour on the popover's frame view (the bubble's clip,
 /// the content's superview), so it covers the tip too, as today's fill bleeds into it. Painted on the content alone, the
-/// tip showed only its outline (the New extension! popover, the "…" list). Before the content is in a popover, it goes on
-/// the content itself.
+/// tip showed only its outline (the New extension! popover). Before the content is in a popover, it goes on the content
+/// itself. `frost(_:)`: the colour today's `dewPopover` gives content with no `popoverFill` of its own
+/// (`DewPopoverFallbackFill`: the theme's background at the frame's glass fill), as the "…" list has under its own body.
 @MainActor
 enum TwinPopoverFill {
   static func apply(_ color: CGColor?, to content: NSView) {
@@ -1041,5 +1042,15 @@ enum TwinPopoverFill {
     frameView.wantsLayer = true
     if frameView.layer?.backgroundColor != color { frameView.layer?.backgroundColor = color }
     if content.layer?.backgroundColor != nil { content.layer?.backgroundColor = nil }
+  }
+
+  /// The frame's frost under `content` (on the frame view, over the tip), its own fill left as it is.
+  static func frost(_ palette: Palette, under content: NSView) {
+    guard let frameView = content.superview else { return }
+    let appearance = frameView.effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let color = palette.background.opacity(palette.frameGlassFillOpacity(dark: dark)).cgColor(in: appearance)
+    frameView.wantsLayer = true
+    if frameView.layer?.backgroundColor != color { frameView.layer?.backgroundColor = color }
   }
 }
