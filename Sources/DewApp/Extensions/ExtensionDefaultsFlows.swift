@@ -58,14 +58,25 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
     case later
   }
 
-  /// Dew's own ad blocker is uBlock Origin Lite once it's in (`DefaultExtensionInstalls`). Another pick (None too) turns
-  /// the blocker extension it replaces off, kept installed, so ads really show; picked again, the same one comes back on.
+  /// Dew's own ad blocker is uBlock Origin Lite once it's in (`DefaultExtensionInstalls`); not installed (or on its way
+  /// out), picking it is picking Dew's own, which installs it. Another pick turns the blocker extension it replaces off,
+  /// so two blockers never run at once. None (show ads) uninstalls uBlock Origin Lite, whoever installed it: picked
+  /// again, Dew installs it again.
   private func pickDefault(_ id: String, kind: ExtensionDefaultKind, install: DefaultInstallTiming) {
     let before = kind == .adBlocker ? currentAdBlocker : currentPasswordManager
-    let id = kind == .adBlocker && id == ExtensionDefaults.builtIn && model.info(UBlockOriginLite.id) != nil ? UBlockOriginLite.id : id
+    let uBOL = UBlockOriginLite.id
+    let id = kind == .adBlocker && id == uBOL && (model.info(uBOL) == nil || model.adBlockerRemoval != nil) ? ExtensionDefaults.builtIn : id
     if let waiting = model.pendingDefaults[kind], waiting != id { pendingDefaultIDs.remove(waiting) }
     if model.pickDefault(id, kind: kind) {
-      // The blocker it replaces goes off (kept installed): None really shows ads, and two blockers never run at once.
+      // None: uBlock Origin Lite is on its way out (`ExtensionsModel.pickDefault`); its popup closes, its icons go after.
+      if kind == .adBlocker, id == ExtensionDefaults.off, let removal = model.adBlockerRemoval {
+        if popup?.extensionID == uBOL { closePopup() }
+        Task { @MainActor [weak self] in
+          await removal.value
+          if let self, model.info(uBOL) == nil { removeIconFiles(uBOL) }
+        }
+      }
+      // The blocker it replaces goes off: two blockers never run at once.
       if kind == .adBlocker, before != id, model.info(before) != nil {
         model.move(before, to: .disabled, from: currentWorkspaceID)
         Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }

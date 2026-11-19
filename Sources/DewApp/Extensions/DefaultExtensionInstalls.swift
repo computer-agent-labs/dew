@@ -47,6 +47,14 @@ extension ExtensionsSystem {
   /// brought it, say), else it installs. `announce`: someone turned it on in the app.
   func installDewAdBlocker(announce: Bool) {
     guard currentAdBlocker == ExtensionDefaults.builtIn, model.pendingDefaults[.adBlocker] == nil else { return }
+    // None's uninstall still running: it installs again once that's done.
+    if let removal = model.adBlockerRemoval {
+      Task { @MainActor [weak self] in
+        await removal.value
+        self?.installDewAdBlocker(announce: announce)
+      }
+      return
+    }
     installDefaultExtension(UBlockOriginLite.id, kind: .adBlocker, forPick: ExtensionDefaults.builtIn, announce: announce)
   }
 

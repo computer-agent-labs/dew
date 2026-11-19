@@ -77,6 +77,8 @@ public final class ExtensionsModel {
   @ObservationIgnored private var withdrawnInstalls: Set<String> = []
   /// The uninstall of withdrawn installs that landed (tests wait on it).
   public private(set) var withdrawnUninstall: Task<Void, Never>?
+  /// None's uninstall of uBlock Origin Lite while it runs (`pickDefault`).
+  public private(set) var adBlockerRemoval: Task<Void, Never>?
   /// Whether this run checked the saved defaults against Chrome's list (`reloadInstalled`).
   @ObservationIgnored private var checkedSavedDefaults = false
   /// Expected installs that don't become `newlyInstalledID` (an import's: no "New extension!" popover for each).
@@ -412,7 +414,26 @@ public final class ExtensionsModel {
       return false
     }
     setDefault(id, kind: kind)
+    if kind == .adBlocker, id == ExtensionDefaults.off { removeDewAdBlocker() }
     return true
+  }
+
+  /// None (show ads): uBlock Origin Lite goes, whoever installed it (Dew, an import, the store); picked again, Dew installs
+  /// it again. Off first, so ads show at once, and stay shown if Chrome refuses the uninstall (None again tries again).
+  /// One still on its way in lands off and goes (withdrawn above).
+  private func removeDewAdBlocker() {
+    let id = ExtensionDefaults.recommendedAdBlockerID
+    guard adBlockerRemoval == nil, info(id) != nil else { return }
+    apply(.disabled, to: id)
+    adBlockerRemoval = Task { [weak self] in
+      guard let self else { return }
+      do {
+        try await uninstall(id)
+      } catch {
+        Self.log.error("extensions: None couldn't uninstall uBlock Origin Lite: \(String(describing: error), privacy: .public)")
+      }
+      adBlockerRemoval = nil
+    }
   }
 
   private func setDefault(_ id: String, kind: ExtensionDefaultKind) {

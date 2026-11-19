@@ -363,6 +363,31 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertFalse(controller.installed.contains { $0.id == ubol })
   }
 
+  /// None uninstalls uBlock Origin Lite, whoever installed it, rather than keeping it off for "on again".
+  func testNoneUninstallsUBlockOriginLiteWhoeverInstalledIt() async throws {
+    let ubolInfo = try XCTUnwrap(controller.installed.first { $0.id == ubol })
+    let rows: [(name: String, pickBefore: String)] = [
+      ("the blocker", ubol),
+      ("the person's own copy, Dew's own the setting", ExtensionDefaults.builtIn),
+    ]
+    for row in rows {
+      if model.info(ubol) == nil {
+        controller.installed.append(ubolInfo)
+        model.reloadInstalled()
+      }
+      XCTAssertTrue(model.pickDefault(row.pickBefore, kind: .adBlocker), row.name)
+      XCTAssertTrue(model.pickDefault(ExtensionDefaults.off, kind: .adBlocker), row.name)
+      XCTAssertEqual(model.scope(of: ubol, in: work), .disabled, "\(row.name): off at once")
+      let removal = try XCTUnwrap(model.adBlockerRemoval, "\(row.name): uninstalling")
+      await removal.value
+      XCTAssertFalse(controller.installed.contains { $0.id == ubol }, "\(row.name): uninstalled")
+      XCTAssertNil(model.adBlockerRemoval)
+      XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off, "\(row.name): ads show")
+    }
+    XCTAssertTrue(model.pickDefault(ExtensionDefaults.off, kind: .adBlocker))
+    XCTAssertNil(model.adBlockerRemoval, "nothing to uninstall")
+  }
+
   func testReinstalledAfterAnUninstallItIsANewInstallAgain() async throws {
     // Uninstalled, then chosen again as the default password manager (Settings › Passwords): the install that follows
     // gets the prompt's scope and is reported new (the default's pin). A remembered id made it come back unpinned and

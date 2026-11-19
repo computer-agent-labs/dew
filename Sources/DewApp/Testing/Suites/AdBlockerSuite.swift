@@ -5,8 +5,8 @@ import DewCore
 ///
 /// Real shell, real engine, the Chrome Web Store and two ad networks (network): with uBO Lite not installed and the
 /// setting on Dew's own, the launch's look installs it with nothing opening (no store page, no prompt, no modal), on
-/// everywhere and pinned; a page's ad-network scripts are then blocked. "None (show ads)" turns it off (kept
-/// installed) and they load; Dew's own again turns the same one back on and they're blocked. Explicit only (network;
+/// everywhere and pinned; a page's ad-network scripts are then blocked. "None (show ads)" uninstalls it and they load;
+/// Dew's own again installs it again, by itself, and they're blocked. Explicit only (network;
 /// it uninstalls the profile's uBO Lite first and puts things back after): `scripts/run-e2e.sh adblock`.
 final class AdBlockerSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
@@ -14,7 +14,7 @@ final class AdBlockerSuites: E2ESuiteProvider {
       s.summary = "Dew's ad blocker: uBlock Origin Lite installs by itself and blocks ads; None shows them."
       let req: Set<E2ERequirement> = [.shellDriver, .commandDriver, .realEngine, .fixtures]
 
-      s.test("Dew's ad blocker: uBlock Origin Lite installs by itself with nothing opening and blocks a page's ads; None (show ads) lets them through, on again blocks",
+      s.test("Dew's ad blocker: uBlock Origin Lite installs by itself with nothing opening and blocks a page's ads; None (show ads) uninstalls it and lets them through, on again installs it and blocks",
              timeout: 300, requires: req) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -88,17 +88,22 @@ final class AdBlockerSuites: E2ESuiteProvider {
           await captureSettings("settings-websites-adblocker-on")
         }
 
-        try await ctx.step("None (show ads) turns it off, kept installed: ads load") {
+        try await ctx.step("None (show ads) uninstalls it: ads load") {
           extensions.setDefaultAdBlocker(ExtensionDefaults.off)
-          try await ctx.waitUntil("off in Chrome", timeout: 10) { await chromeEnabled() == false }
-          ctx.expect(model.info(id) != nil, "still installed")
+          try await ctx.waitUntil("uninstalled", timeout: 15) { model.info(id) == nil && model.adBlockerRemoval == nil }
+          try await ctx.waitUntil("gone from Chrome", timeout: 10) { await chromeEnabled() == nil }
+          ctx.expectEqual(extensions.currentAdBlocker, ExtensionDefaults.off, "None")
           let shown = try await ads("None")
           ctx.expectEqual(shown, ["adsense": "loaded", "gpt": "loaded"], "ads show")
         }
 
-        try await ctx.step("Dew's own again: the same one back on, ads blocked") {
+        try await ctx.step("Dew's own again: installed again by itself, ads blocked") {
+          let tabsBefore = env.context.tabs.count
           extensions.setDefaultAdBlocker(ExtensionDefaults.builtIn)
-          ctx.expectEqual(extensions.currentAdBlocker, id, "uBlock Origin Lite, not another install")
+          try await ctx.waitUntil("uBlock Origin Lite installed again and the default", timeout: 180, poll: 0.5) {
+            extensions.currentAdBlocker == id && model.info(id) != nil
+          }
+          ctx.expect(env.context.webStoreTabID(for: id) == nil && env.context.tabs.count == tabsBefore, "no store page")
           try await ctx.waitUntil("on in Chrome again", timeout: 10) { await chromeEnabled() == true }
           let again = try await ads("on again")
           ctx.expectEqual(again, ["adsense": "blocked", "gpt": "blocked"], "blocked again")

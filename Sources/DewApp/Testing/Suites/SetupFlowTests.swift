@@ -203,7 +203,7 @@ extension DewAccountSuites {
         ctx.expect(SetupChip.fits(name), "\"\(name)\" fits its chip")
       }
       // And every row's line, at its size: none is cut (a long browser name says "imported" instead).
-      for line in ["Dew Agent, previews, smart names", "Uses uBlock Origin Lite", "Ads show as websites send them"] {
+      for line in ["Dew Agent, previews, smart names", "Blocks ads and trackers", "Shows ads"] {
         ctx.expect(SetupRowDetail.fits(line), "\"\(line)\" fits its row")
       }
       for line in ["Dew Keychain, synced", "Not filled in", "Dew Keychain · 214 from Arc", "Dew Keychain · 2,145 imported"] {
@@ -297,8 +297,8 @@ extension DewAccountSuites {
         windowShowing("setup.passwordsMenu") == nil && extensions.currentPasswordManager == ExtensionDefaults.off
       }
       extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
-      // One not installed (Bitwarden): it installs behind the setup, no store page; Dew Keychain until it's in. The
-      // store here is slow and then unreachable: the row says it's installing, then that it isn't installed yet.
+      // One not installed (Bitwarden): it installs quietly behind the setup, no store page; Dew Keychain until it's in,
+      // and the row reads as before. The store here is slow and then unreachable: the pick stays for the next launch.
       let bitwarden = ExtensionDefaults.passwordManagers[4].id
       if extensions.model.info(bitwarden) == nil {
         let tabsBefore = env.context.tabs.count
@@ -317,14 +317,12 @@ extension DewAccountSuites {
           extensions.defaultInstall(.passwordManager) == DefaultExtensionInstall(name: "Bitwarden", isInstalling: true)
         }
         await ctx.sleep(0.4)
-        ctx.capture(w, "setup-browsing-passwords-installing")
+        ctx.capture(w, "setup-browsing-passwords-bitwarden-picked")
         ctx.expect(env.context.webStoreTabID(for: bitwarden) == nil && env.context.tabs.count == tabsBefore, "no store page behind the setup")
         ctx.expectEqual(extensions.currentPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain until it's in")
         try await ctx.waitUntil("the store unreachable: not installed yet", timeout: 10) {
           extensions.defaultInstall(.passwordManager) == DefaultExtensionInstall(name: "Bitwarden", isInstalling: false)
         }
-        await ctx.sleep(0.3)
-        ctx.capture(w, "setup-browsing-passwords-not-installed")
         ctx.expectEqual(extensions.model.pendingDefaults[.passwordManager], bitwarden, "the pick stays for the next launch's try")
         extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
       }
