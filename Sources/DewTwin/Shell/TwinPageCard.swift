@@ -1022,7 +1022,7 @@ final class TwinPoppedOutPlaceholder: NSView {
     let size = CGSize(width: max(iconSize.width + 20, ls.width), height: iconSize.height + 20 + 5 + ls.height)
     // Centred on whole pixels, as SwiftUI places the stack and each of its children.
     let scale = window?.backingScaleFactor ?? 2
-    func pixel(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
+    func pixel(_ v: CGFloat) -> CGFloat { TwinPixel.round(v, scale: scale) }
     stack.frame = CGRect(x: pixel((bounds.width - size.width) / 2), y: pixel((bounds.height - size.height) / 2), width: size.width, height: size.height)
     icon.position = CGPoint(x: pixel((size.width - iconSize.width) / 2) + iconSize.width / 2, y: 10 + iconSize.height / 2)
     label.frame = CGRect(x: pixel((size.width - ls.width) / 2), y: pixel(iconSize.height + 20 + 5), width: ls.width, height: ls.height)
