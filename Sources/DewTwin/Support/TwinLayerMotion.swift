@@ -11,6 +11,9 @@ import QuartzCore
 /// (`Animation.caAnimation`). With no animation a changed value changes at once, and any motion of it stops; an
 /// unchanged one leaves its motion running.
 ///
+/// Every motion it adds shows its start until it begins (`startsShown`): the model is already at the end, and a frame the
+/// render server drew before the motion's begin time showed that end for a frame or two, then jumped back to the start.
+///
 /// `gated`: whether "Enable animations" off makes the change instant. Today's `animationWrapper` reads the policy, but a raw
 /// `withAnimation`, `.animation(_:value:)` or a transition's own animation never does, and a root without the policy in its
 /// environment (the permission guide's hosting view) has it on: those sites pass `gated: false` to keep moving with
@@ -20,6 +23,16 @@ enum TwinLayerMotion {
   private static func runs(_ animation: Animation?, gated: Bool) -> Animation? {
     guard let animation else { return nil }
     return !gated || AnimationPolicy.app.enabled ? animation : nil
+  }
+
+  /// `animation` with its start held before it begins (`fillMode` backwards). Added in the turn the model took its end
+  /// value, it begins when that transaction commits, and the window server's first frame after the change can be drawn
+  /// for a time before that: with the default fill (removed) that frame showed the model, the end state, for a frame or
+  /// two before every glide and slide ("Your buttons"' glide and the editor panel's slide). Held, it shows its
+  /// from-value (an additive motion's whole delta: the start) until then. A fill the curve already set (a delay's) stays.
+  private static func startsShown(_ animation: CAAnimation) {
+    if animation.fillMode == .removed { animation.fillMode = .backwards }
+    if animation.fillMode == .forwards { animation.fillMode = .both }
   }
 
   /// The layer's frame (in its superlayer's coordinates): bounds size and position, each animated.
@@ -109,6 +122,7 @@ enum TwinLayerMotion {
       basic.fromValue = from
       basic.toValue = path
     }
+    startsShown(motion)
     layer.add(motion, forKey: "twin.path")
   }
 
@@ -147,6 +161,7 @@ enum TwinLayerMotion {
     guard let basic = motion as? CABasicAnimation else { return }
     basic.fromValue = shown
     basic.toValue = value
+    startsShown(basic)
     layer.add(basic, forKey: "twin.\(keyPath)")
     ShellPerfCounters.motion(basic.duration / Double(basic.speed == 0 ? 1 : basic.speed))
   }
@@ -206,6 +221,7 @@ enum TwinLayerMotion {
     basic.fromValue = delta
     basic.toValue = zero
     basic.isAdditive = true
+    startsShown(basic)
     // A key of its own each time, so an overlapping change adds instead of replacing (`TwinMotion` sums them).
     serial &+= 1
     layer.add(basic, forKey: "twin.\(keyPath).\(serial)")
