@@ -322,7 +322,10 @@ final class TwinWorkspaceTitle: NSView {
       more.setAffineTransform(CGAffineTransform(rotationAngle: .pi / 2))
     }
     let motion = moreShown == nil ? nil : AnimationPolicy.app(.easeInOut(duration: 0.12))
-    moreSlide.frame = bounds
+    // Bounds and position, not `frame`: set while the slide's 6 pt translation is on, `frame` moves the layer's position
+    // to make up for it, and the ⋯ ended 6 pt left once the slide came back to 0 (measured on a hovered title).
+    moreSlide.bounds = CGRect(origin: .zero, size: bounds.size)
+    moreSlide.position = CGPoint(x: bounds.midX, y: bounds.midY)
     // `.transition(.opacity.combined(with: .offset(x: 6)))`: in from 6 pt to the right, out to there.
     TwinLayerMotion.set(moreSlide, "transform.translation.x", to: showsMore ? 0 : 6, animation: motion)
     moreShown = showsMore
