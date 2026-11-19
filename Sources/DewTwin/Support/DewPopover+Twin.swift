@@ -451,6 +451,10 @@ final class DewPopover: NSObject {
   /// Fades the windows' content to `opacity` over `duration`, then `done` (`NSAnimationContext` on the windows' alpha in
   /// today's).
   private static func fade(_ windows: [NSWindow], to opacity: Float, duration: CFTimeInterval, done: @escaping @MainActor () -> Void) {
+    // The event being handled, when it's this one (a click, a key: its time is on the same clock as Core Animation's);
+    // else now.
+    let now = CACurrentMediaTime()
+    let start = NSApp.currentEvent.map { now - $0.timestamp < 0.5 && $0.timestamp <= now ? $0.timestamp : now } ?? now
     CATransaction.begin()
     CATransaction.setCompletionBlock { MainActor.assumeIsolated { done() } }
     for window in windows {
@@ -464,11 +468,13 @@ final class DewPopover: NSObject {
       fade.fromValue = from
       fade.toValue = opacity
       fade.duration = duration  // motion: the callers pass Motion.duration
-      // As today's `NSAnimationContext` fade of the window's alpha runs: eased in and out, and counted from this call on
-      // the wall clock, not from Core Animation's commit (a popover whose content takes 100 ms to lay out is that far
-      // into its fade when it first draws, as today's is; it played its whole fade after, linear).
+      // As today's `NSAnimationContext` fade of the window's alpha runs: eased in and out, and counted on the wall clock
+      // from the press or key that asked for it, not from Core Animation's commit. Today shows its popover as the event
+      // is handled and lays its content out after, so a popover whose content takes 100 ms is that far into its fade
+      // when it first draws (the "…" list: no fade seen); the twin lays its content out first and played the whole fade
+      // after it, linear.
       fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-      fade.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil)
+      fade.beginTime = layer.convertTime(start, from: nil)
       fade.fillMode = .backwards
       layer.add(fade, forKey: "dew.popover.fade")
     }
