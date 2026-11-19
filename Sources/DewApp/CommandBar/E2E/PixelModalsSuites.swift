@@ -78,9 +78,16 @@ final class PixelModals {
       NSApp.appearance = appearance
       attachManifest()
     }
-    if w.contentLayoutRect.size != Self.contentSize {
-      w.setContentSize(Self.contentSize)
-      await ctx.sleep(0.5)
+    // One fixed content rect inside the screen's visible part in both apps (a 1280x800 screen has no room for 760
+    // pt under the menu bar, and each app clamped the asked-for size its own way: 698 vs 696 pt).
+    if let visible = (w.screen ?? NSScreen.main)?.visibleFrame {
+      let size = NSSize(width: min(Self.contentSize.width, visible.width - 40), height: min(Self.contentSize.height, visible.height - 40))
+      let content = NSRect(x: visible.minX + 20, y: visible.maxY - 20 - size.height, width: size.width, height: size.height)
+      let frame = w.frameRect(forContentRect: content)
+      if w.frame != frame {
+        w.setFrame(frame, display: true)
+        await ctx.sleep(0.5)
+      }
     }
     ctx.log("window content \(Int(w.contentLayoutRect.width))x\(Int(w.contentLayoutRect.height)), backing \(w.backingScaleFactor)x")
     try await fixtures()
