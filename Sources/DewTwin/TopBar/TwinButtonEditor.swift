@@ -1116,7 +1116,10 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
         if apply {
           emptyHost.frame = CGRect(x: 0, y: y, width: width, height: 44)
           let h = ceil(empty.intrinsicContentSize.height)
-          empty.frame = CGRect(x: 0, y: (44 - h) / 2, width: width, height: h)
+          // A `Text` centred in the row: as wide as its words up to the next whole point, its origin on
+          // a pixel (TwinLabel snaps it), not the words centred by the cell in the whole row (they fell between pixels).
+          let words = min(width, ceil(empty.intrinsicContentSize.width - 4))
+          empty.place(text: CGRect(x: (width - words) / 2, y: (44 - h) / 2, width: words, height: h))
         }
         return y + 44
       }
