@@ -215,7 +215,11 @@ enum PixelShell {
       DispatchQueue.main.asyncAfter(deadline: .now() + 3) { once.finish(nil) }
     }
     guard let image, let png = E2ECapture.pngData(image) else { ctx.log("rb backdrop \(what): no image"); return }
-    ctx.log("rb backdrop \(what): \(type(of: layer)) \(image.width)x\(image.height) scale \(layer.contentsScale)")
+    let layerSpace = layer.responds(to: NSSelectorFromString("colorspace")) ? layer.value(forKey: "colorspace").map { "\($0)" } ?? "nil" : "-"
+    ctx.log("rb backdrop \(what): \(type(of: layer)) \(image.width)x\(image.height) scale \(layer.contentsScale) image space "
+            + "\(image.colorSpace?.name.map { $0 as String } ?? "unnamed") layer colorspace \(layerSpace) window space "
+            + "\(window.colorSpace?.localizedName ?? "-") screen \(window.screen?.colorSpace?.localizedName ?? "-") "
+            + "(\(window.screen?.colorSpace?.cgColorSpace?.name.map { $0 as String } ?? "unnamed"))")
     ctx.attach(png, name: "rb-backdrop-\(E2EContext.slug(what)).png")
   }
 
