@@ -60,7 +60,11 @@ struct TabRowView: View {
 
   private var workspace: Workspace? { tab.workspace }
   private var shown: RowShownFields? { feedShown?.tabID == tab.id ? feedShown : nil }
-  private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
+  /// Only the list's own row renames its page, as folders' and dividers' rows (`FolderRowView`). A workspace's column
+  /// preview draws the same pages (`WorkspaceColumnPreview`: the swipe's, and the current workspace's own, parked
+  /// hidden behind the real column): its rename field took the keys from the row's as it opened, so a double-click's
+  /// rename closed at once, in every workspace the row keeps a preview of.
+  private var isRenaming: Bool { !preview && app.sidebar.renamingTabID == tab.id }
   private var isSelectMode: Bool { workspace?.isSelectMode ?? false }
   private var isHighlighted: Bool { (tab.isPrimary && !appletOpen) || (tab.isSecondary && sideShown) }
   /// An applet is open over this (current) workspace's main page: that page shows no selection (the applet's tile does),
