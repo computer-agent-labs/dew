@@ -90,7 +90,6 @@ class TwinSetupAppPreview: NSView {
     edge.lineWidth = 1
     holder.addSubview(overGlass)
     zoomClip.wantsLayer = true
-    zoomClip.layer?.masksToBounds = true
     zoomClip.layer?.cornerCurve = .continuous
     holder.addSubview(zoomClip)
     zoomClip.addSubview(windowView)
@@ -136,6 +135,8 @@ class TwinSetupAppPreview: NSView {
     let focus = spec.focus ?? CGRect(origin: .zero, size: size)
     let zoom = min(size.width / focus.width, size.height / focus.height)
     zoomClip.frame = local
+    // Cut only while zoomed: the sign-in intro's page rises from a little past the window's foot (main's 274a270d5).
+    zoomClip.layer?.masksToBounds = spec.focus != nil
     zoomClip.layer?.cornerRadius = spec.focus == nil ? 0 : radius
     windowView.frame = CGRect(x: -focus.minX * scale * zoom, y: -focus.minY * scale * zoom, width: w * zoom, height: h * zoom)
     windowView.scale = scale * zoom
