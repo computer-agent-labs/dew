@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Synchronization
 
 /// The member card (Welcome's right side, and Settings › Account's left; 2026-11-18 and 2026-11-19; in
 /// Settings, Arc-style, 2026-11-19): a ticket with its four corners notched, tinted Dew's peach in light and carbon in
@@ -127,7 +128,7 @@ public struct MemberCard: View {
         shape.fill(Swatch.peachCarbon.opacity(dark ? Self.frostTint.dark : Self.frostTint.light))
         FrostGrain(dark: dark)
       }
-      MemberCardLayout {
+      MemberCardLayout(art: MemberMascotArt.geometry(mascot)) {
         Text(verbatim: name)
           .font(DewFont.display(MemberCardLayout.nameSize, weight: .heavy))
           .tracking(-0.8)
@@ -192,11 +193,45 @@ extension MemberCard {
   }
 }
 
-/// The member card's name, mascot and pet-name box: the name at (20, 22) in a 46 pt line box, up to 220 pt
-/// wide; the mascot 236 pt square at (62, 72), running past the card's right edge; the box at (20, 262), on the name's edge. A second line of
-/// name shrinks the mascot by what it adds (its bottom-right corner stays put, clear of the stamp) and moves the box down
-/// with it, but no lower than 280.
+/// Where a mascot's art actually is in its square canvas (fractions of the side, y down): its lowest opaque row, and
+/// its left edge along the bottom eighth (its feet), read once from its pixels at 128 px and kept.
+enum MemberMascotArt {
+  struct Geometry: Sendable, Equatable { var bottom: CGFloat; var feetLeft: CGFloat }
+  static let whole = Geometry(bottom: 1, feetLeft: 0)
+  private static let cache = Mutex<[String: Geometry]>([:])
+
+  static func geometry(_ key: String) -> Geometry {
+    if let known = cache.withLock({ $0[key] }) { return known }
+    let found = measure(key) ?? whole
+    cache.withLock { $0[key] = found }
+    return found
+  }
+
+  private static func measure(_ key: String) -> Geometry? {
+    let n = 128
+    guard let image = Bundle.dewCore.image(forResource: MemberMascot.assetName(key)),
+          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: n, pixelsHigh: n, bitsPerSample: 8, samplesPerPixel: 4,
+                                     hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: n * 4, bitsPerPixel: 32),
+          let context = NSGraphicsContext(bitmapImageRep: rep), let data = rep.bitmapData else { return nil }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = context
+    image.draw(in: NSRect(x: 0, y: 0, width: n, height: n))
+    NSGraphicsContext.restoreGraphicsState()
+    func opaque(_ x: Int, _ y: Int) -> Bool { data[(y * n + x) * 4 + 3] > 40 }
+    guard let bottom = (0..<n).reversed().first(where: { y in (0..<n).contains { opaque($0, y) } }) else { return nil }
+    let band = max(0, bottom - n / 8)...bottom
+    let xs = band.flatMap { y in (0..<n).filter { opaque($0, y) } }
+    guard let left = xs.min() else { return nil }
+    return Geometry(bottom: CGFloat(bottom + 1) / CGFloat(n), feetLeft: CGFloat(left) / CGFloat(n))
+  }
+}
+
+/// The member card's name, mascot and pet-name box: the name at (20, 22) in a 46 pt line box, up
+/// to 220 pt wide; the mascot 236 pt square at (62, 72), running past the card's right edge; the box just left of the
+/// mascot's feet, its bottom on theirs. A second line of name shrinks the mascot by what it adds (its bottom-right corner
+/// stays put, clear of the stamp).
 private struct MemberCardLayout: Layout {
+  var art = MemberMascotArt.whole
   static let nameSize: CGFloat = 48
   static let nameWidth: CGFloat = 220
   static let mascotSide: CGFloat = 236
@@ -226,8 +261,14 @@ private struct MemberCardLayout: Layout {
     // A second line takes its height off the mascot, from its top-left: its bottom and the part the card's edge cuts
     // stay where they are, clear of the stamp.
     let side = Self.mascotSide - extra
-    subviews[1].place(at: at(62 + extra, 72 + extra), anchor: .topLeading, proposal: ProposedViewSize(width: side, height: side))
-    subviews[2].place(at: at(20, min(262 + extra, 280)), anchor: .topLeading, proposal: .unspecified)
+    let mascot = CGRect(x: 62 + extra, y: 72 + extra, width: side, height: side)
+    subviews[1].place(at: at(mascot.minX, mascot.minY), anchor: .topLeading, proposal: ProposedViewSize(width: side, height: side))
+    let box = subviews[2].sizeThatFits(.unspecified)
+    // The pet name beside the mascot: 8 pt left of its feet, the box's bottom on the art's own bottom, never
+    // past the name's 20 pt edge.
+    let feet = mascot.minY + side * art.bottom
+    let feetLeft = mascot.minX + side * art.feetLeft
+    subviews[2].place(at: at(max(20, feetLeft - 8 - box.width), feet - box.height), anchor: .topLeading, proposal: .unspecified)
   }
 }
 

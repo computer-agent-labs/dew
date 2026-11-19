@@ -33,6 +33,17 @@ final class MemberMascotTests: XCTestCase {
     XCTAssertFalse(MemberMascot.all.contains { $0.name.isEmpty || $0.description.isEmpty })
   }
 
+  /// The pet-name box lines up with each mascot's own feet: every art is found in its pixels, its bottom low in its
+  /// canvas and its feet inside it (a failed read would put the box at the canvas's corner).
+  func testEveryMascotsFeetAreFound() {
+    for key in MemberMascot.keys {
+      let art = MemberMascotArt.geometry(key)
+      XCTAssertNotEqual(art, MemberMascotArt.whole, key)
+      XCTAssert((0.8...1).contains(art.bottom), "\(key) bottom \(art.bottom)")
+      XCTAssert((0..<0.9).contains(art.feetLeft), "\(key) feet from \(art.feetLeft)")
+    }
+  }
+
   /// The card's name, on Welcome and in Settings › Account: the profile's name, else the email before "@", else "friend".
   func testTheCardsName() {
     let rows: [(profile: DewAccount.Profile?, name: String)] = [
