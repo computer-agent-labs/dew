@@ -111,6 +111,9 @@ final class TwinSettingsPage: NSView {
   /// What the groups were built from: a change to it builds them again (SwiftUI's body re-reading what it shows).
   private var observation: TwinObservation?
   private var built: [TwinSettings.Group] = []
+  /// The group (by title) the page opens scrolled to, at the top, on its first layout with a width; then `done`
+  /// (today's `SettingsScrollMark`: the theme alert's Change Theme opens General at Look, the Theme row first).
+  var opensScrolledTo: (group: String, done: () -> Void)?
 
   init(app: AppState, id: String?, build: @escaping () -> [TwinSettings.Group]) {
     self.app = app
@@ -219,6 +222,14 @@ final class TwinSettingsPage: NSView {
       y += gh + built[k].bottom + (k + 1 < groups.count ? 24 : 0)
     }
     column.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, y + 24))
+    if bounds.width > 0, let mark = opensScrolledTo,
+       let index = built.firstIndex(where: { $0.title == mark.group }), index < groups.count {
+      opensScrolledTo = nil
+      let top = min(groups[index].frame.minY, max(0, column.frame.height - bounds.height))
+      scroll.contentView.scroll(to: NSPoint(x: 0, y: top))
+      scroll.reflectScrolledClipView(scroll.contentView)
+      mark.done()
+    }
   }
 
   final class Flipped: NSView { override var isFlipped: Bool { true } }
