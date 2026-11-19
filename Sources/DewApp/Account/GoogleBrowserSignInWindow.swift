@@ -14,8 +14,8 @@ final class GoogleBrowserSignInWindow: NSObject, NSWindowDelegate, BrowserHandle
 
   func start(url: URL, over parent: NSWindow?, completion: @escaping (Result<URL, any Error>) -> Void) {
     self.completion = completion
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 700),
-                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    let window = StaysClosedWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 700),
+                                   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     window.title = "Sign in with Google — \(url.host ?? "Google")"
     window.isReleasedWhenClosed = false
     window.delegate = self

@@ -300,6 +300,73 @@ extension UISuites {
                  "\(NSStringFromRect(opened.frame)) in \(NSStringFromRect(visible))")
     }
 
+    // The same AppKit path for a browser window: a second one closed while it was still going into full
+    // screen (⇧⌘W or its close light within about half a second of ⌃⌘F) came back as the exit ended, with its old
+    // contents and no controller, became key, and was never freed. The last one's close quits Dew, so it takes two.
+    s.test("window full screen: a second browser window closed while going into full screen stays closed and is freed",
+           timeout: 60, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      /// Browser windows on screen that Dew no longer has (closed ones).
+      @MainActor func closedOnScreen() -> [NSWindow] {
+        NSApp.windows.filter { win in win is MainWindow && win.isVisible && !windows.open.contains { $0.window === win } }
+      }
+      ctx.onCleanup {
+        for other in windows.open where other !== first { other.window?.close() }
+        for ghost in closedOnScreen() { ghost.orderOut(nil) }   // without the guard, so the specs after aren't hit
+        try? await ctx.env.ensureForeground(w)
+      }
+      // Held weakly past the close: a closed one must be freed, not only kept off screen.
+      weak var closed: NSWindow?
+      weak var closedController: NSWindowController?
+      do {
+        let second = try ctx.unwrap(windows.openNewWindow(presentsSearch: false), "a second browser window")
+        try await ctx.waitUntil("the second window opens", timeout: 4) { windows.open.count == 2 && second.window?.isVisible == true }
+        let w2 = try ctx.unwrap(second.window, "the second window")
+        closed = w2
+        closedController = w2.windowController
+        try await ctx.env.ensureForeground(w2)
+        @MainActor final class Entry { var started = false; var ended = false }
+        let entry = Entry()
+        let center = NotificationCenter.default
+        let tokens = [
+          center.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: w2, queue: .main) { _ in
+            MainActor.assumeIsolated { entry.started = true }
+          },
+          center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: w2, queue: .main) { _ in
+            MainActor.assumeIsolated { entry.ended = true }
+          },
+        ]
+        defer { tokens.forEach(center.removeObserver) }
+        w2.toggleFullScreen(nil)
+        try await ctx.waitUntil("it starts going into full screen", timeout: 8) { entry.started }
+        await ctx.sleep(0.05)
+        // Closed as ⇧⌘W and its close light close it with another window open, before `didEnterFullScreen`.
+        ctx.expect(!entry.ended, "it's closed while still going into full screen (the case this checks)")
+        windows.close(second)
+        try await ctx.waitUntil("the browser window closes", timeout: 8) { second.isClosed }
+      }
+      try await ctx.waitUntil("out of its full-screen Space", timeout: 8) { !NSApp.windows.contains { $0.styleMask.contains(.fullScreen) } }
+      // And it stays closed: past the exit's end and the Space change after, AppKit's two order-ins.
+      @MainActor func describe() -> String {
+        closedOnScreen().map { "\(NSStringFromRect($0.frame)) key \($0.isKeyWindow) alpha \($0.alphaValue)" }.joined(separator: "; ")
+      }
+      let gone = await ctx.poll(timeout: 4) { closedOnScreen().isEmpty }
+      await ctx.sleep(1.5)
+      ctx.expect(gone && closedOnScreen().isEmpty, "no closed browser window is left on screen", describe())
+      ctx.expect(!(NSApp.keyWindow.map { win in win is MainWindow && !windows.open.contains { $0.window === win } } ?? false),
+                 "the closed browser window isn't key")
+      ctx.expect(w.isVisible && !w.isMiniaturized, "the first browser window is still on screen")
+      if let screen = w.screen { ctx.captureScreen(screen, "browser-window-closed-going-into-full-screen-desktop") }
+      let freed = await ctx.poll(timeout: 10) { closed == nil }
+      let held = closed.map { window in
+        "still held: visible \(window.isVisible), in the app's windows \(NSApp.windows.contains(window)), retain count "
+          + "\(CFGetRetainCount(window)), its controller \(closedController == nil ? "freed" : "still held")"
+      }
+      ctx.expect(freed, "the closed browser window is freed", held ?? "")
+    }
+
     // Typing in the mini-window while it leaves full screen is the user going on with it, not choosing
     // another window: macOS's handoff to the browser window is still undone, and ⌃⌘F pressed next (to the real key
     // window) puts the mini-window back in full screen.
