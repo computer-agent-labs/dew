@@ -18,6 +18,7 @@
 #import "DewPersonInput.h"
 #import "DewPumpActivity.h"
 #import "DewScrollInput.h"
+#include "DewExtensionPromptMatch.h"
 #include "DewTopSampleBackoff.h"
 #include <dlfcn.h>
 #include <libproc.h>
@@ -307,9 +308,9 @@ static BOOL IsSuppressedOverlay(NSWindow* w) {
 
 // An adopted Chrome window's tab strip, toolbar and location bar sit above the host view, out of sight (the ghost is
 // extended by the web contents' insets). A child widget window reaching into that band was placed from there:
-//  - a dialog centred over the web contents: tab- and browser-modal dialogs (print preview, passkeys, Chrome's
-//    confirmations) are placed at the middle of the contents with their top 3 px above the toolbar's bottom
-//    (kConstrainedWindowOverlap). Kept: the page needs its answer.
+//  - a dialog centred over the web contents: tab- and browser-modal dialogs (print preview, Chrome's confirmations;
+//    its passkey dialogs too, which Dew doesn't let show) are placed at the middle of the contents with their
+//    top 3 px above the toolbar's bottom (kConstrainedWindowOverlap). Kept: the page needs its answer.
 //  - a bubble anchored at the location bar's left icon (TOP_LEFT arrow: device choosers, FedCM, site info). Kept as
 //    before: a page's request waits on it (Dew's own choosers aren't there yet).
 //  - anything else is anchored further right in the toolbar: the app menu and extension buttons ("<extension> is
@@ -330,8 +331,8 @@ static DewChromeUIPlacement ChromeUIPlacement(NSWindow* child, NSWindow* parent)
   if (NSIsEmptyRect(web)) {
     // No Chrome UI above the web contents (Chromium patch 0019 gives Chrome's own windows none; or nothing measured
     // yet): no band. A window centred over the page is the page's: a tab-modal dialog, which fades in click-through (and
-    // may first show short: Chrome's security key dialog at 56 pt, then 300), or Chrome's "Press Esc to exit full screen"
-    // bubble, which Dew's own pages show too. Kept, so F29's overlay rule doesn't take them.
+    // may first show short: Chrome's security key dialog did at 56 pt, then 300), or Chrome's "Press Esc to exit full
+    // screen" bubble, which Dew's own pages show too. Kept, so the non-interactive overlay rule doesn't take them.
     const NSRect content = [parent contentRectForFrameRect:parent.frame];
     return fabs(NSMidX(f) - NSMidX(content)) <= 2 ? DewChromeUIKept : DewChromeUIOutside;
   }
@@ -1321,6 +1322,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSView* _webContentsView;
   NSColor* _backgroundColor;
   BOOL _internal;
+  // Web Store installs whose call went on to Chrome, which asks Dew itself (patch 0032): id → the page's icon and manifest.
+  NSMutableDictionary<NSString*, NSDictionary*>* _storeInstallsAsked;
   BOOL _active;   // visible (contract setVisible)
   BOOL _current;  // activate()d: Chrome's last-active browser
   BOOL _ignoresMouseMoves;
@@ -1611,6 +1614,13 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 }
 - (BOOL)isInternal {
   return _internal;
+}
+- (NSString*)requestContextPath {
+  if (!_cefBrowser) {
+    return nil;
+  }
+  CefRefPtr<CefRequestContext> context = _cefBrowser->GetHost()->GetRequestContext();
+  return context ? ToNS(context->GetCachePath()) : nil;
 }
 - (CefRefPtr<Client>)client {
   return _client;
@@ -3266,6 +3276,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   [self setPopupsInPage:NO];
   [self failPageContent];
+  DewEndChromeExtensionPromptsOfBrowser(self.cefIdentifier);  // before _closed: the id is still the page's
   _closed = YES;
   Log("browser %ld closed (requestedByApp=%d)", (long)_handleIdentifier, _closeRequestedByApp);
   _pingID = 0;
@@ -6394,14 +6405,56 @@ static NSString* DewAXString(id node, NSString* attribute);
                   }
                 }];
   };
+  id manifestObject = manifest.length ? [NSJSONSerialization JSONObjectWithData:[manifest dataUsingEncoding:NSUTF8StringEncoding]
+                                                                       options:0
+                                                                         error:nil]
+                                       : nil;
+  const BOOL manifestRead = [manifestObject isKindOfClass:NSDictionary.class];
+  if (dew::extprompts::StoreCallGoesToChrome(DewEngineAsksExtensionPrompts(), manifestRead,
+                                            manifestRead && manifestObject[@"theme"] != nil,
+                                            [manifest containsString:@"\"theme\""]) &&
+      !(_profileKind == DewProfileKindIncognito && !_autoApproveStoreInstalls && manifest.length)) {
+    // Chromium asks Dew itself once its own checks pass (patch 0032, -chromeAsksInstall:), with what it will grant, and
+    // makes no dialog: the page's call goes on now. An engine-internal store page's installs are answered by what the
+    // engine expected (DewExpectChromeExtensionPrompt). A private page keeps the path above: Chrome can't install there.
+    // So does a theme (Chrome installs a store theme without asking anyone; a manifest Dew can't read is one when its
+    // text has the key): Dew asks first, as without the patch.
+    if (!_autoApproveStoreInstalls) {
+      if (!_storeInstallsAsked) {
+        _storeInstallsAsked = [NSMutableDictionary dictionary];
+      }
+      _storeInstallsAsked[identifier] = @{ @"icon" : iconString, @"manifest" : manifest ?: @"" };
+    }
+    NSString* script = [NSString stringWithFormat:@"window.__dewInstallResume && window.__dewInstallResume(%@, true)", seq];
+    [self evaluateJavaScript:script
+                 userGesture:YES
+                  completion:^(NSString* json, NSString* error) {
+                    if (![json isEqualToString:@"true"]) {
+                      Log("webstore: the page's install call couldn't resume (%s)", (json ?: error ?: @"no result").UTF8String);
+                    }
+                  }];
+    return;
+  }
   if (_autoApproveStoreInstalls) {
     // Engine-internal store page (extension sync): no Dew prompt, the app already chose these extensions.
     respond(YES);
     return;
   }
+  [self deliverInstallRequest:identifier name:name permissions:permissions icon:iconString final:NO respond:respond];
+}
+
+/// The app's install prompt for `identifier`, with the store's icon (`iconString`: a data: or https: URL, or empty).
+- (void)deliverInstallRequest:(NSString*)identifier
+                         name:(NSString*)name
+                  permissions:(NSArray<NSString*>*)permissions
+                         icon:(NSString*)iconString
+                        final:(BOOL)final
+                      respond:(void (^)(BOOL))respond {
+  __weak DewBrowser* weakSelf = self;
   void (^deliver)(NSData*) = ^(NSData* icon) {
     DewBrowser* s = weakSelf;
     if (!s || s->_closed) {
+      respond(NO);
       return;
     }
     DewExtensionInstallRequest* request = [[DewExtensionInstallRequest alloc] initWithID:identifier
@@ -6409,6 +6462,7 @@ static NSString* DewAXString(id node, NSString* attribute);
                                                                                   icon:icon
                                                                            permissions:permissions
                                                                                handler:respond];
+    request.finalConfirmation = final;
     [s->_engine.delegate engine:s->_engine extensionInstallRequest:request];
   };
   NSData* inlineIcon = nil;
@@ -6430,6 +6484,41 @@ static NSString* DewAXString(id node, NSString* attribute);
                                      deliver(DewPNGData(data));
                                    });
                                  }] resume];
+}
+
+- (void)chromeAsksInstall:(DewChromeExtensionPrompt*)prompt {
+  NSString* identifier = prompt.extensionID;
+  NSDictionary* asked = identifier.length ? _storeInstallsAsked[identifier] : nil;
+  if (identifier.length) {
+    [_storeInstallsAsked removeObjectForKey:identifier];
+  }
+  Log("webstore: Chrome asks to confirm the install of %s (%lu permission line(s); %s)", identifier.UTF8String,
+      (unsigned long)prompt.lines.count, asked ? "the page's call" : "no call of the store's seen");
+  NSString* manifest = asked[@"manifest"];
+  __weak DewBrowser* weakSelf = self;
+  void (^respond)(BOOL) = ^(BOOL install) {
+    DewBrowser* s = weakSelf;
+    if (!install || !s || s->_closed) {
+      [prompt answer:NO];
+      return;
+    }
+    [prompt answer:YES];
+    [s->_engine suppressPostInstallTabsFor:60];
+    // Approved in a workspace with separate cookies: the shared profile (the source for every profile) gets it too, so
+    // Dew lists it and the extension sync applies its workspace scope.
+    if (s->_profileKind == DewProfileKindIsolated && manifest.length) {
+      [s->_engine mirrorWebStoreInstallToSharedProfile:identifier
+                                              manifest:manifest
+                                                  name:prompt.name
+                                           fromProfile:s->_profileIdentifier ?: @"default"];
+    }
+  };
+  [self deliverInstallRequest:identifier
+                         name:prompt.name
+                  permissions:prompt.lines
+                         icon:asked[@"icon"] ?: @""
+                        final:YES
+                      respond:respond];
 }
 
 static NSData* DewPNGData(NSData* data) {
@@ -6861,6 +6950,8 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"discarded"] = @(_discarded);
   d[@"awaitingDocument"] = @(_awaitingDocument);
   d[@"lastInstallDialogResult"] = _lastInstallDialogResult ?: @"";
+  d[@"chromeAsksExtensionPrompts"] = @(DewEngineAsksExtensionPrompts());
+  d[@"viewsDialogWindowsMade"] = @(DewViewsDialogWindowsMade());
   d[@"nativeFormSignalRenderer"] = _nativeFormSignalRenderer ?: @"";
   d[@"lastInstallDialogClickThrough"] = @(_lastInstallDialogClickThrough);
   d[@"cefId"] = @(self.cefIdentifier);

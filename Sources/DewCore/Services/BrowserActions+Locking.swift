@@ -84,6 +84,8 @@ extension BrowserActions {
     // (Not in Quick, Classic sidebar or not.)
     let changing = tabs.filter { $0.locked != locked && !(locked && $0.workspace?.isQuick == true) }
     guard !changing.isEmpty else { return false }
+    // Lock, Lock all and the lock commands all come here (docs/analytics.md).
+    if changing.contains(where: { $0.workspace?.isPrivate != true }) { Analytics.capture(.pageLockChanged(locked: locked, pages: changing.count)) }
     guard LockedSection.isEnabled else {
       // Classic sidebar: as before the Locked section, the lock alone (and "Keep locked pages on top"'s order), no Undo.
       for tab in changing {
@@ -225,6 +227,7 @@ extension BrowserActions {
     let snapshot = LockSnapshot(workspace)
     FolderLayout.normalize(workspace)
     let count = workspace.tabs.filter { $0.folderID == folder.id && FolderLayout.isMain($0) && $0.parent == nil }.count
+    if !workspace.isPrivate { Analytics.capture(.pageLockChanged(locked: locked, pages: count, folder: true)) }
     moveAcrossHairline(folder, locked: locked, in: workspace)
     fx.registerUndo(title: locked ? "Folder locked" : "Folder unlocked", stack: false,
                     undo: { snapshot.restore(keepingAdditions: true) }, cleanup: nil)

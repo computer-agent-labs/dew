@@ -568,8 +568,11 @@ extension AppState: CommandContext {
   func boolPreference(_ key: AppPreference) -> Bool { preferences.bool(key) }
 
   func setBoolPreference(_ key: AppPreference, _ value: Bool) {
+    let changed = preferences.bool(key) != value
     preferences.setBool(key, value)
     preferenceDidChange(key)
+    // A switch flipped (docs/analytics.md). Not its own (its off is `analytics_turned_off`).
+    if changed, key != .shareUsageStats { Analytics.capture(.settingChanged(key.rawValue, on: value)) }
   }
 
   var colorScheme: ColorSchemeSetting {
@@ -732,7 +735,12 @@ extension AppState: CommandContext {
     AppExtras.appChat?.startPick(tab, hiding: true, in: self)
   }
 
-  func makeDefaultBrowser() async -> Bool { await DefaultBrowser.makeDewDefault() }
+  func makeDefaultBrowser() async -> Bool {
+    let was = DefaultBrowser.isDew
+    let made = await DefaultBrowser.makeDewDefault()
+    if made, !was { Analytics.capture(.defaultBrowserSet(from: "settings")) }
+    return made
+  }
 
   // MARK: Optional
 

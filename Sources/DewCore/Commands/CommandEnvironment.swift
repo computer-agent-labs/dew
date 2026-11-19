@@ -186,9 +186,11 @@ public final class CommandEnvironment {
   /// or the copy came from Dew itself (Copy link): then it isn't offered again.
   public var copySeen: (count: Int, at: Date, done: Bool)?
 
-  public func run(_ id: CommandID, keyboardShortcut: Bool = false, eventCharacters: String? = nil) {
+  /// `source`: how it was run, for analytics (`command_used`); nil: its keys, else a button or another control.
+  public func run(_ id: CommandID, keyboardShortcut: Bool = false, eventCharacters: String? = nil, source: AnalyticsCommandSource? = nil) {
     guard allowsBrowserCommands() || [.showEmojiPicker, .windowFullscreen].contains(id) else { return }
     lastExecutedCommandID = id
+    noteRun(id, source: source ?? (keyboardShortcut ? .shortcut : .button))
     if let definition = definition(id) {
       definition.perform(CommandInvocation(env: self, keyboardShortcut: keyboardShortcut, eventCharacters: eventCharacters))
     } else if let classic = DefaultShortcuts.classic.first(where: { $0.trapID == id }) {
@@ -200,14 +202,22 @@ public final class CommandEnvironment {
   /// one (the window that shows the target), then acts on the active window again. The same `perform` the command bar
   /// runs. False when the command doesn't exist or browser commands are held.
   @discardableResult
-  public func run(_ id: CommandID, target: CommandInvocationTarget, in window: (any CommandContext)? = nil) -> Bool {
+  public func run(_ id: CommandID, target: CommandInvocationTarget, in window: (any CommandContext)? = nil,
+                  source: AnalyticsCommandSource = .agent) -> Bool {
     guard allowsBrowserCommands(), let definition = definition(id) else { return false }
     lastExecutedCommandID = id
+    noteRun(id, source: source)
     let active = context
     if let window, window !== active { context = window }
     defer { if context !== active { context = active } }
     definition.perform(CommandInvocation(env: self, keyboardShortcut: false, target: target))
     return true
+  }
+
+  /// `command_used` (docs/analytics.md): Dew's own id for the command; one the person made is "custom", so nothing of
+  /// theirs is in it. Input another agent delivers (`dew ui`, `dew press`) counts as the agent's.
+  private func noteRun(_ id: CommandID, source: AnalyticsCommandSource) {
+    Analytics.capture(.commandUsed(id, source: AgentInput.isActive ? .agent : source))
   }
 
   /// `global` commands run even when Dew shortcuts are blocked. Focus mode is global iff "Enter and Leave Focus

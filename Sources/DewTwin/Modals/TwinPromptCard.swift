@@ -28,6 +28,18 @@ final class TwinPromptCard: NSView {
     var icon: IconSpec? = nil
     /// A second E2E frame on the button: a command dialog's `modal.button.<title>` (`ModalActionButtonView`'s `e2eFrame`).
     var alsoTagged: String? = nil
+    /// More ways to answer, in Dew's list (`TwinDewMenuList`) under an arrow joined to the button (a split button:
+    /// Dew Agent's site card's Allow, with "Allow once"; `ContentModalButton.more`).
+    var more: [DewMenuItem] = []
+    /// What VoiceOver calls the arrow.
+    var moreLabel = "More options"
+    /// The answers are the person's alone: the arrow refuses to open for input another agent delivers (`AgentInput`),
+    /// saying this, and its list is hidden from `dew ui state`. Its rows' actions refuse on their own.
+    var morePersonOnly: String? = nil
+    /// Dew's tooltip above it, which VoiceOver hears as its hint unless it has its own.
+    var toolTip: String? = nil
+    /// What VoiceOver adds after the title ("for the rest of this chat").
+    var hint: String? = nil
     var action: () -> Void
 
     /// `ContentModalButton.triggerShortcuts`.
@@ -464,10 +476,12 @@ final class TwinPromptCard: NSView {
     /// not the title centred with the caps' room mirrored (the skinny style's).
     var inRow = false { didSet { if inRow != oldValue { needsLayout = true } } }
 
-    /// Its width at its ideal size: the title whole, 15 pt in, and its key caps after it mirrored before it.
+    /// Its width at its ideal size: the title whole, 15 pt in, and its key caps after it. The caps' mirror before the
+    /// title only centres it (`.frame(minWidth: 0, idealWidth: 0)`): not part of what the button needs, so two buttons
+    /// sit side by side wherever today's do (Dew Agent's site card's Allow and Don't allow).
     var idealWidth: CGFloat {
       let capsWidth = layoutCaps(ink: colors().ink)
-      return label.intrinsicContentSize.width - 4 + iconWidth + 30 + (capsWidth > 0 ? 2 * (capsWidth + 5) : 0)
+      return label.intrinsicContentSize.width - 4 + iconWidth + 30 + (capsWidth > 0 ? capsWidth + 5 : 0)
     }
 
     init(app: AppState, spec: Button) {

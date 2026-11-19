@@ -311,6 +311,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case allowCommandLineControl
   /// Settings › General "Suggestions" (`Suggestions`): Dew offers a change when the person repeats something.
   case suggestions
+  /// Settings › General "Share usage stats" (`AnalyticsClient`, docs/analytics.md): which features are used goes to PostHog.
+  case shareUsageStats
 }
 
 /// Web notification preference.

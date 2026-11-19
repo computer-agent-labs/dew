@@ -40,6 +40,8 @@ extension BrowserLibrary {
                       sortKey: SortKey.between(tweaks.last?.sortKey, nil) ?? 0)
     tweaks.append(tweak)
     changeLog.touchTweak(tweak.id)
+    // One of Dew's three kinds, never the recipe's own word for it (an agent wrote that).
+    Analytics.capture(.tweakAdded(kind: checked.recipe.knownKind?.rawValue ?? "other"))
     return .success(tweak)
   }
 

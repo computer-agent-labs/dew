@@ -193,6 +193,8 @@ final class PasswordsSystem {
       guard await authenticate(reason: "fill your credentials from keychain on \(credential.prettyHost)") else { return }
       do {
         try controller.fill(tabID: tabID, credential: credential)
+        // That a password was filled, never where (docs/analytics.md).
+        Analytics.capture(.passwordFilled)
       } catch PasswordsController.FillError.noLoginField {
         context.showToast(ToastRequest(title: "No login form found", subtitle: "Click in the page's username or password field, then try again.",
                                        icon: "key.fill", sentiment: .negative))
@@ -246,6 +248,7 @@ final class PasswordsSystem {
         try controller.savePrompted(host: host, username: username, password: password)
         controller.storeDidChange()
       }
+      Analytics.capture(.passwordSaved)
     } catch {
       context.showToast(ToastRequest(title: "Couldn't save the password", subtitle: String(describing: error), icon: "key.fill", sentiment: .negative))
     }

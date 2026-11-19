@@ -31,9 +31,18 @@ class TwinSetupAppPreview: NSView {
       let animation = TwinMotion.current
       windowView.spec = spec
       updateTint(animation)
-      if spec.focus != oldValue.focus { needsLayout = true }
+      if spec.focus != oldValue.focus {
+        // The zoom moves with the page's change, as the window's other parts do (today's `scaleEffect` and `offset`).
+        zoomMotion = (animation, true)
+        needsLayout = true
+      }
     }
   }
+
+  /// A change of `spec.focus` still to be laid out, and its animation (nil: at once).
+  private var zoomMotion: (animation: Animation?, pending: Bool) = (nil, false)
+  /// Bumped by each zoom, so an older zoom's end doesn't take the cut off a later one.
+  private var zoomCount = 0
 
   /// Where the sign-in card's intro has brought the picture (`.shown` on the setup; the sign-in's picture follows the
   /// intro, `TwinSignInAppPreview`).
@@ -135,11 +144,16 @@ class TwinSetupAppPreview: NSView {
     let focus = spec.focus ?? CGRect(origin: .zero, size: size)
     let zoom = min(size.width / focus.width, size.height / focus.height)
     zoomClip.frame = local
-    // Cut only while zoomed: the sign-in intro's page rises from a little past the window's foot (main's 274a270d5).
-    zoomClip.layer?.masksToBounds = spec.focus != nil
-    zoomClip.layer?.cornerRadius = spec.focus == nil ? 0 : radius
+    let shownFrame = windowView.layer?.frame
     windowView.frame = CGRect(x: -focus.minX * scale * zoom, y: -focus.minY * scale * zoom, width: w * zoom, height: h * zoom)
     windowView.scale = scale * zoom
+    // Cut only while zoomed (and while a zoom moves): the sign-in intro's page rises from a little past the window's foot
+    // (main's 274a270d5).
+    let zoomAnimation = zoomMotion.pending ? zoomMotion.animation : nil
+    let zooming = animateZoom(from: shownFrame, animation: zoomAnimation)
+    zoomMotion = (nil, false)
+    zoomClip.layer?.masksToBounds = spec.focus != nil || zooming
+    zoomClip.layer?.cornerRadius = spec.focus == nil && !zooming ? 0 : radius
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     let path = TwinShapes.continuous(local, radius: radius)
@@ -153,6 +167,45 @@ class TwinSetupAppPreview: NSView {
     updateTint(nil)
     applied = nil
     applyReveal()
+  }
+
+  /// The zoom's change on `animation` (`scaleEffect(scale × zoom, anchor: .topLeading)` with its `offset`): the window,
+  /// drawn at its new size, starts transformed to where it showed (`from`, its layer's frame then) and moves to its place.
+  /// True while it moves; the cut comes off (unzoomed) when it ends.
+  private func animateZoom(from shown: CGRect?, animation: Animation?) -> Bool {
+    guard let layer = windowView.layer else { return false }
+    let identity = NSValue(caTransform3D: CATransform3DIdentity)
+    let to = layer.frame
+    guard let animation, AnimationPolicy.app.enabled, let shown, shown.width > 0, to.width > 0, shown != to else {
+      TwinLayerMotion.replace(layer, "transform", to: identity, animation: nil)
+      return false
+    }
+    // Where it shows now (a zoom under way: its presentation), as a frame in the clip's layer.
+    let current = layer.presentation().map { $0.frame } ?? shown
+    let from = current.width > 0 ? current : shown
+    let k = from.width / to.width
+    // Each point x of the new frame shows at from.min + k (x - to.min); as a transform about the layer's anchor point.
+    let anchor = CGPoint(x: layer.anchorPoint.x * to.width, y: layer.anchorPoint.y * to.height)
+    let position = CGPoint(x: to.minX + anchor.x, y: to.minY + anchor.y)
+    let tx = from.minX + k * anchor.x - position.x, ty = from.minY + k * anchor.y - position.y
+    let start = CATransform3DConcat(CATransform3DMakeScale(k, k, 1), CATransform3DMakeTranslation(tx, ty, 0))
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.removeAnimation(forKey: "twin.transform")
+    layer.transform = start
+    CATransaction.commit()
+    TwinLayerMotion.replace(layer, "transform", to: identity, animation: animation)
+    zoomCount &+= 1
+    let count = zoomCount
+    // motion: the cut stays on until the zoom has settled (its own curve's length)
+    DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.zoomCount == count, self.spec.focus == nil else { return }
+        self.zoomClip.layer?.masksToBounds = false
+        self.zoomClip.layer?.cornerRadius = 0
+      }
+    }
+    return true
   }
 
   /// Magic: the window's glass takes the page's colour (faded in and out, recoloured, on the spec's animation).

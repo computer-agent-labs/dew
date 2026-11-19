@@ -76,6 +76,7 @@ extension AppState {
       return
     }
     let live = tab.liveState
+    if !live.isInPictureInPicture, tab.workspace?.isPrivate != true { Analytics.capture(.pictureInPictureUsed) }
     guard !live.isInPictureInPicture, live.isFullscreen || live.inFullscreenWindow else {
       browser.togglePictureInPicture()
       return

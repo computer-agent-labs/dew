@@ -101,13 +101,15 @@ extension DewCommands {
     case .fileAccess(let r): origin = r.origin
     // Picking a device gives the page's site the device.
     case .deviceChooser: origin = nil
+    // Cancelling a site's passkey request acts on the page it's over.
+    case .passkey: origin = nil
     case .confirmation, .popup, .whatsNew: return
     case .agentPermission, .agentSwitch, .agentFiles: throw agentQuestionIsOpen()
     case .setupPreview: throw setupPreviewIsOpen()
     }
     let asksForItsPage: Bool
     switch modal {
-    case .externalProtocol, .deviceChooser: asksForItsPage = true
+    case .externalProtocol, .deviceChooser, .passkey: asksForItsPage = true
     default: asksForItsPage = false
     }
     if case .deviceChooser = modal, presenter.asker(of: modal).flatMap({ try? app.tab($0) }) == nil {
