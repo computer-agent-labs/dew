@@ -58,8 +58,9 @@ final class PixelModals {
   private(set) var pages: [String: UUID] = [:]
   private(set) var mainWorkspace: UUID?
   private(set) var otherWorkspace: UUID?
-  /// The window's frame every capture is taken at (`shot` puts it back if the app moved it since).
-  private var targetFrame: NSRect?
+  /// The window's content rect every capture is taken at (`shot` puts the window back if it moved since, from the frame
+  /// for that content worked out then: a run's first test saw the title bar settle after the frame was set).
+  private var targetContent: NSRect?
 
   static let contentSize = NSSize(width: 1200, height: 760)
 
@@ -86,7 +87,7 @@ final class PixelModals {
       let size = NSSize(width: min(Self.contentSize.width, visible.width - 40), height: min(Self.contentSize.height, visible.height - 40))
       let content = NSRect(x: visible.minX + 20, y: visible.maxY - 20 - size.height, width: size.width, height: size.height)
       let frame = w.frameRect(forContentRect: content)
-      targetFrame = frame
+      targetContent = content
       // Set until it holds: in a run's first test the twin's window was 2 pt shorter after one set (624 vs 626 pt).
       for _ in 0..<5 where w.frame != frame {
         w.setFrame(frame, display: true)
@@ -151,10 +152,13 @@ final class PixelModals {
     await ctx.sleep(settle)
     // Each app's window settled a moment after a run's first test began (its height 2 pt short then, one app or the
     // other): put it back before the capture, so both are taken at one size.
-    if let targetFrame, window.frame != targetFrame {
-      ctx.log("window frame \(window.frame) put back to \(targetFrame) for \(surface)/\(state)")
-      window.setFrame(targetFrame, display: true)
-      await ctx.sleep(0.4)
+    if let targetContent {
+      let targetFrame = window.frameRect(forContentRect: targetContent)
+      if window.frame != targetFrame {
+        ctx.log("window frame \(window.frame) put back to \(targetFrame) for \(surface)/\(state)")
+        window.setFrame(targetFrame, display: true)
+        await ctx.sleep(0.4)
+      }
     }
     hideCaret()
     window.contentView?.superview?.layoutSubtreeIfNeeded()
