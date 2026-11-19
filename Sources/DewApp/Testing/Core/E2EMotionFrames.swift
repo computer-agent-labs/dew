@@ -1,0 +1,164 @@
+import AppKit
+import QuartzCore
+
+/// A window's animation clocks held still and moved on by hand, so a motion can be captured frame by frame at fixed
+/// animation times, the same in today's app and the AppKit twin: frame N of one
+/// is the same moment of the motion as frame N of the other, however long a capture takes.
+///
+/// What it steps, together, from one clock:
+/// - **Core Animation**: the window's root layer (its frame view's, so the title bar and every modal over the content
+///   too) at speed 0, its `timeOffset` moved on by hand, as the typing-look clip does (KeyboardTypingSuites). Every layer
+///   animation in the window follows: implicit and explicit, springs, and delays given in a layer's own time
+///   (`layer.convertTime(CACurrentMediaTime(), from: nil) + delay`). The window server draws the held moment.
+/// - **SwiftUI** (today's app): every `NSHostingView` in the window rendered by hand by the same step
+///   (`_renderForTest(interval:)`, SwiftUI's own test hook), which moves its animation clock on by exactly that much
+///   and holds it there between steps (`E2EMotionFrames.hostingViews`; the twin has none).
+/// - **Other clocks** a surface runs on (a display link with its own timeline, e.g. the workspace row's drip): `also`,
+///   told the clock's time at every step, through the surface's own hold hook.
+///
+/// What it can't step: a layer animation whose `beginTime` is an absolute `CACurrentMediaTime()` (it starts late by the
+/// real time since the hold), timers and `asyncAfter` delays, child windows and popovers (their own root layers), the
+/// page's own content (the engine's compositor), and the text caret's blink. Keep those out of a motion's frames, or
+/// hide them in `before`.
+@MainActor
+final class E2EMotionClock {
+  let window: NSWindow
+  private let root: CALayer
+  private let held: CFTimeInterval
+  /// The clock's time now: seconds of animation since the hold.
+  private(set) var seconds: Double = 0
+  /// Told the clock's time at every step (and 0 when the hold starts).
+  var also: [(Double) -> Void] = []
+  private var released = false
+
+  /// Holds `window`'s clocks at the present moment.
+  init?(_ window: NSWindow) {
+    guard let root = window.contentView?.superview?.layer ?? window.contentView?.layer else { return nil }
+    self.window = window
+    self.root = root
+    held = root.convertTime(CACurrentMediaTime(), from: nil)
+    root.speed = 0
+    root.timeOffset = held
+    // SwiftUI's clocks held too: from its first render by hand it stays at its time until told to move on.
+    for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: 0) }
+    CATransaction.flush()
+  }
+
+  /// After the motion's action: lets every part take the change up at time 0 (SwiftUI takes a state change up on its
+  /// next render, so render at 0 s a few turns), with the clock still at 0.
+  func settle(_ ctx: E2EContext) async {
+    for _ in 0..<4 {
+      await Task.yield()
+      step(by: 0)
+      await ctx.sleep(0.02)
+    }
+  }
+
+  /// Moves the clock on to `seconds` (never back).
+  func advance(to target: Double) {
+    let delta = max(0, target - seconds)
+    seconds += delta
+    step(by: delta)
+  }
+
+  private func step(by delta: Double) {
+    root.timeOffset = held + seconds
+    for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: delta) }
+    for clock in also { clock(seconds) }
+    CATransaction.flush()
+  }
+
+  /// Lets the clocks go: SwiftUI's run their animations to the end (and then follow the display again, as before the
+  /// hold), Core Animation's go on from the held moment. `also` clocks are the caller's to let go.
+  func release() {
+    guard !released else { return }
+    released = true
+    // motion: not an animation's length: renders far enough past every motion's end that SwiftUI's held ones finish
+    let past = 10.0
+    for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: past) }
+    let reached = root.timeOffset
+    root.speed = 1
+    root.timeOffset = 0
+    root.beginTime = 0
+    // motion: resumes the window's held clock where the frames left it; not an animation's length
+    root.beginTime = root.convertTime(CACurrentMediaTime(), from: nil) - reached
+    CATransaction.flush()
+  }
+}
+
+/// What can render a SwiftUI hierarchy by hand: `NSHostingView` (E2EMotionFrames+SwiftUI.swift).
+@MainActor
+protocol E2EMotionRendering: AnyObject {
+  func _renderForTest(interval: Double)
+}
+
+@MainActor
+enum E2EMotionFrames {
+  /// Frame times every `step` ms from 0 to `through` ms (included).
+  static func every(_ step: Int = 15, through: Int) -> [Int] { Array(stride(from: 0, through: through, by: step)) }
+
+  /// The capture name of frame `index` of a motion: `<name>/f<NN>-<appearance>`.
+  static func frameName(_ name: String, _ index: Int, _ appearance: String) -> String {
+    String(format: "%@/f%02d-%@", name, index, appearance)
+  }
+}
+
+extension E2EContext {
+  /// A motion captured frame by frame at fixed animation times (`E2EMotionClock`): the window's clocks held, `action`
+  /// run, then at each of `frames` (ms of animation from the action) the clock moved on and the window (or `rect` of it,
+  /// window points, origin bottom left) written to `artifacts/<name>/f<NN>-<appearance>.png`, where `name` is
+  /// `pixel/<area>/<surface>/<state>`. `also`: other clocks the motion runs on (told the time in seconds at each step);
+  /// `before`: run before each capture (e.g. the caret hidden). The clocks are let go after the last frame (also when it
+  /// throws). Returns the names written.
+  @discardableResult
+  func captureMotion(_ window: NSWindow, _ name: String, appearance: String, frames: [Int], rect: NSRect? = nil,
+                     also: [(Double) -> Void] = [], before: (() -> Void)? = nil,
+                     action: () async throws -> Void) async throws -> [String] {
+    let clock = try unwrap(E2EMotionClock(window), "the window's animation clock held")
+    clock.also = also
+    defer { clock.release() }
+    for c in also { c(0) }
+    try await action()
+    await clock.settle(self)
+    var written: [String] = []
+    for (i, ms) in frames.sorted().enumerated() {
+      clock.advance(to: Double(ms) / 1000)
+      before?()
+      window.displayIfNeeded()
+      CATransaction.flush()
+      // The window server draws the held moment (the clock doesn't move while it waits).
+      await sleep(0.05)
+      let frame = E2EMotionFrames.frameName(name, i, appearance)
+      if writeMotionFrame(window, frame, rect: rect) { written.append(frame) }
+    }
+    log("motion \(name) \(appearance): \(written.count) frames at " + frames.sorted().map(String.init).joined(separator: " ") + " ms")
+    return written
+  }
+
+  /// `window` (or `rect` of it) at `artifacts/<name>.png`.
+  private func writeMotionFrame(_ window: NSWindow, _ name: String, rect: NSRect?) -> Bool {
+    if E2EPrivacy.enabled && !E2EPrivacy.keepsCaptures { log("\(name): not kept (private run)"); return false }
+    guard let image = E2ECapture.windowImage(window) else { log("\(name): no image"); return false }
+    var out = image
+    if let rect {
+      // A titled window's image has its title bar above the content: measure from the image's bottom.
+      let scale = CGFloat(image.width) / window.frame.width
+      let height = CGFloat(image.height) / scale
+      let px = CGRect(x: rect.minX * scale, y: (height - rect.maxY) * scale, width: rect.width * scale,
+                      height: rect.height * scale).integral
+        .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+      guard let cut = image.cropping(to: px) else { log("\(name): no crop"); return false }
+      out = cut
+    }
+    guard let png = E2ECapture.pngData(out) else { return false }
+    let url = runner.outputDirectory.appendingPathComponent("artifacts", isDirectory: true).appendingPathComponent(name + ".png")
+    do {
+      try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try png.write(to: url)
+      return true
+    } catch {
+      log("\(name): \(error)")
+      return false
+    }
+  }
+}
