@@ -856,7 +856,8 @@ final class DewAccountSuites: E2ESuiteProvider {
         try await E2EDew.signIn(ctx, email: "delete@example.com", name: "Delete Me")
         let workspaces = app.library.workspaces.count, pages = app.library.allTabs.count
         env.modals.present(.accountPreferences(.account))
-        let delete = try await ctx.visibleControl("account.delete", in: w, "Delete account")
+        // Beside the member card the groups are narrower: it can be below the fold.
+        let delete = try await ctx.visibleControl("account.delete", in: w, "Delete account", scrollingIn: "preferences.account.list")
         await E2EInput.click(at: NSPoint(x: delete.midX, y: delete.midY), in: w)
         try await ctx.waitUntil("the confirmation shows over Settings", timeout: 3) {
           E2EViewFrames.frame("modal.button.Delete account", in: w) != nil && env.modals.modal == .accountPreferences(.account)

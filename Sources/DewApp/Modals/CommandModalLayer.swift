@@ -451,6 +451,8 @@ struct CommandModalContent: View {
                            },
                            // Sign in over Settings, which stays on Account (2026-11-18).
                            signIn: { close in AnyView(SignInModalView(close: close)) })
+        // Account's member card: the app icon they picked, kept current as the Dock's is (pick and Mac mode).
+        .environment(\.memberCardLogo, AnyView(DewLogoImage()))
 
     case .preferencesList:
       if let sites = system.sitePreferences {

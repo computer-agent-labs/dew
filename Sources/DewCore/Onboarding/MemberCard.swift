@@ -21,9 +21,11 @@ public struct MemberCard: View {
   var followsPointer = true
   /// Its E2E ids' first word: `<idPrefix>.memberName`, `<idPrefix>.mascot.<key>` ("setup" on Welcome, "account" in Settings).
   var idPrefix = "setup"
-  /// The app icon in the corner. Welcome passes the app's live one (the icon pick is the step before it); without it, the
-  /// pick as last applied (`DewImage.logoChoice`) in the Mac's Light or Dark, as the app's own logo draws it.
+  /// The app icon in the corner. Welcome passes the app's live one (the icon pick is the step before it), and Settings
+  /// gets it from the environment (`memberCardLogo`); without either, the pick as last applied (`DewImage.logoChoice`)
+  /// in the Mac's Light or Dark, as the app's own logo draws it.
   var logo: AnyView?
+  @Environment(\.memberCardLogo) private var environmentLogo
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -147,7 +149,7 @@ public struct MemberCard: View {
           .frame(width: Self.size.width, height: Self.size.height, alignment: .bottomLeading)
       }
       HStack(spacing: 6) {
-        (logo ?? AnyView(Self.pickedLogo)).frame(width: 24, height: 24)
+        (logo ?? environmentLogo ?? AnyView(Self.pickedLogo)).frame(width: 24, height: 24)
           // In light its pale tile needs an edge on the peach (dark shows its own).
           .shadow(color: .black.opacity(dark ? 0 : 0.14), radius: 1, y: 0.5)
         Text(verbatim: "Dew").font(DewFont.display(15, weight: .bold)).foregroundStyle(ink)
@@ -172,6 +174,11 @@ public struct MemberCard: View {
     }
     .accessibilityElement(children: .contain)
   }
+}
+
+extension EnvironmentValues {
+  /// The member card's corner logo where the app can give its live one (Settings, over the app's modal layer).
+  @Entry public var memberCardLogo: AnyView? = nil
 }
 
 extension MemberCard {
