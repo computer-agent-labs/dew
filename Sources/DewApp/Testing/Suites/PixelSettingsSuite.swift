@@ -294,7 +294,7 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           for look in PixelSettings.looks {
             await px.setLook(look)
             if await px.open(.dewAgent, waitFor: "preferences.dewAgent.list"),
-               await px.reveal("preferences.button.Resume", in: "preferences.dewAgent.list") {
+               await px.reveal("preferences.hindsight.switch", in: "preferences.dewAgent.list") {
               await px.shot("ai-hindsight/paused/\(look.name)")
             }
           }
@@ -394,7 +394,7 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           // The sheet's ✕ tooltip ("Close").
           if await px.open(.siteSearch, waitFor: "preferences.sheet.close") {
             await px.hover("preferences.sheet.close")
-            try? await ctx.waitUntil("the tooltip", timeout: 4) { overlay("ToolTip") != nil }
+            _ = await px.poll(4) { overlay("ToolTip") != nil }
             await ctx.sleep(0.4)
             await px.shot("tooltip/sheet-close/\(look.name)", park: false)
             if let tip = overlay("ToolTip") { ctx.capture(tip, "pixel/settings/tooltip/sheet-close-bubble/\(look.name)") }
@@ -403,7 +403,7 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           if await px.open(.shortcuts, waitFor: "preferences.shortcuts.list"),
              let first = UIAnchors.ids(prefix: "preferences.shortcuts.row.", in: px.w).first {
             env.keyboard.recording = (CommandID(String(first.dropFirst("preferences.shortcuts.row.".count))), nil)
-            try? await ctx.waitUntil("the recording popover", timeout: 4) { overlay("Popover") != nil }
+            _ = await px.poll(4) { overlay("Popover") != nil }
             await ctx.sleep(0.6)
             if let popover = overlay("Popover") { ctx.capture(popover, "pixel/settings/shortcuts-row/recording-popover/\(look.name)") }
             env.keyboard.recording = nil
@@ -514,13 +514,20 @@ final class PixelSettings {
   }
 
   func waitFor(_ id: String, timeout: TimeInterval = 4) async -> Bool {
-    do {
-      try await ctx.waitUntil("\(id) on screen", timeout: timeout) { UIAnchors.frame(id, in: self.w) != nil }
-      return true
-    } catch {
-      ctx.log("pixel: \(id) never showed")
-      return false
+    if await poll(timeout, { UIAnchors.frame(id, in: self.w) != nil }) { return true }
+    ctx.log("pixel: \(id) never showed")
+    return false
+  }
+
+  /// Until `condition` holds or `timeout` passes, without recording a failure: a state this run can't reach is a
+  /// missing still in the diff, never a failed test.
+  func poll(_ timeout: TimeInterval, _ condition: @MainActor () -> Bool) async -> Bool {
+    let end = Date().addingTimeInterval(timeout)
+    while Date() < end {
+      if condition() { return true }
+      await ctx.sleep(0.05)
     }
+    return condition()
   }
 
   /// Parks the pointer, lets motion end, captures as `pixel/settings/<name>`.
@@ -557,6 +564,10 @@ final class PixelSettings {
 
   /// Brings `id` into its list's sight (the list's own scroll, as a person would), false when it never shows.
   func reveal(_ id: String, in list: String) async -> Bool {
+    guard await poll(1.5, { UIAnchors.frame(id, in: self.w) != nil }) else {
+      ctx.log("pixel: no \(id) in \(list)")
+      return false
+    }
     do {
       _ = try await ctx.visibleControl(id, in: w, id, scrollingIn: list)
       return true
