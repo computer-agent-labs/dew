@@ -83,10 +83,16 @@ public enum UIAnchors {
   /// the window's left edge (a hidden sidebar stays mounted there) unless `pastLeftEdge`. Above or below the window
   /// counts: a control scrolled out of its list is scrolled back into sight from there.
   public static func frame(_ id: String, in window: NSWindow, pastLeftEdge: Bool = false) -> NSRect? {
+    tagged(id, in: window, pastLeftEdge: pastLeftEdge)?.frame
+  }
+
+  /// `frame(_:in:pastLeftEdge:)` with the view it was read from (a test that reads where that view is shown now, its
+  /// layers mid-animation).
+  public static func tagged(_ id: String, in window: NSWindow, pastLeftEdge: Bool = false) -> (view: NSView, frame: NSRect)? {
     for (view, local) in targets(id, in: window) {
       guard view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
       let rect = view.convert(local, to: nil)
-      if rect.width > 0, rect.height > 0, pastLeftEdge || rect.maxX > 0 { return rect }
+      if rect.width > 0, rect.height > 0, pastLeftEdge || rect.maxX > 0 { return (view, rect) }
     }
     return nil
   }

@@ -16,6 +16,18 @@ when it's set). The patch passes `scroll_to_match` true, as Chrome's find bar do
 `cef/libcef/browser/browser_host_base.cc`, which 0009 also touches (at its top; this applies after it). No export:
 without it, find still steps and counts, it just doesn't scroll.
 
+Waiting too: `0032-extension-prompts-in-embedder.patch`: Chrome confirms extension installs (the Web
+Store's, a dropped .crx), re-enables with new permissions, an extension's `permissions.request` and removals by asking
+Dew instead of making its dialogs. Two hook points, `ExtensionInstallPrompt::ShowConfirmation()` (after Chrome's test
+auto-confirm) and `ExtensionUninstallDialogImpl::Show()` / `Close()`, plus a new CEF file
+`cef/libcef/browser/chrome/extensions/dew_extension_prompts.{h,cc}` (in `cef/BUILD.gn` after the views files, clear
+of 0014's and 0016's lines, so each patch reverse-checks on its own) with the exports
+`dew_extension_prompts_set_handler`, `dew_extension_prompts_answer` and `dew_extension_prompts_v1`. A prompt
+the app can't ask is aborted, never accepted; an answer reaches Chrome only while it still waits, and a profile's
+prompts end with it (installs aborted, removals left to the dialog's own report); without a handler Chrome's dialogs
+show as in Chrome. The app keeps the acceptor for an engine without it. Built as a dev engine (with
+0028); not in a release engine yet.
+
 0022 (external message pump), 0026 (native form signal) and 0027
 (main frames at 60 Hz switched live, for High refresh rate; written for 158) went straight to the top level with the
 move to CEF 158 (see `../REFIT.md`).

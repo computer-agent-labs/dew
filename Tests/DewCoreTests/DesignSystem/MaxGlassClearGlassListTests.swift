@@ -55,6 +55,7 @@ final class MaxGlassClearGlassListTests: XCTestCase {
     for file in files where file.pathExtension == "swift" {
       let text = try String(contentsOf: file, encoding: .utf8)
       let name = file.standardizedFileURL.path.replacingOccurrences(of: root, with: "")
+      if name.hasPrefix("DewTwin") { continue }   // the AppKit twin's sites have their own list (MaxGlassClearGlassListTwinTests)
       texts[name] = text
       for site in ClearGlassScan.sites(in: text) { found[Place(file: name, anchor: site.anchor), default: 0] += 1 }
     }

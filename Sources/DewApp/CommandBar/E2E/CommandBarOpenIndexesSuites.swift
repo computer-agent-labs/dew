@@ -8,7 +8,9 @@ import DewCore
 /// switch flipped in process). Per arm and opener:
 /// - the card's commit (the main run loop's first commit with the opening's field in its window) has them not yet worked
 ///   out (new) / worked out (old); new: they're worked out before the next pass;
-/// - the bar lists the same rows, empty and typed, in both arms;
+/// - the bar lists the same rows, empty and typed, in both arms. The bar's clock (`env.now`) stays at one time while they
+///   are taken: they are ~18 s apart, and a row's "done … ago" label or Paste and go's 5 minutes would otherwise turn
+///   between them;
 /// - logs the snapshot's main-thread time in the opening's own turn, the indexes' time after the commit, the commit point
 ///   and the first window capture that has the card, from the key. Not a timing score: a reading for timing work.
 extension CommandTrackSuites {
@@ -22,6 +24,7 @@ extension CommandTrackSuites {
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let laterWas = LazySearchSnapshot.buildsTabIndexesLater
       let historyWas = system.env.syntheticHistory
+      let nowWas = system.env.now
       var made: [String] = []
       for i in 0..<20 {
         let ws = await d.e2eCreateWorkspace(title: "E2E Open \(i)")
@@ -36,6 +39,7 @@ extension CommandTrackSuites {
       ctx.onCleanup {
         LazySearchSnapshot.buildsTabIndexesLater = laterWas
         system.env.syntheticHistory = historyWas
+        system.env.now = nowWas
         for id in workspacesMade { await d.e2eDeleteWorkspace(id: id) }
       }
       await d.e2eSelectWorkspace(id: front)
@@ -74,6 +78,10 @@ extension CommandTrackSuites {
       struct Reading { var snapshotMs: Double; var indexesMs: Double?; var commit: Double?; var frame: Double?; var madeAtCommit: Bool?; var madeNextPass: Bool? }
       var readings: [String: [Reading]] = [:]
       var lists: [String: [String]] = [:]
+      // One time for every list: rows' ages ("done a few seconds ago" / "1 minute ago") and Paste and go (a copy seen in
+      // the last 5 minutes) read the bar's clock, so both arms' lists read the same one.
+      let pinned = system.env.now()
+      system.env.now = { pinned }
 
       for later in [true, false] {
         LazySearchSnapshot.buildsTabIndexesLater = later
@@ -145,6 +153,10 @@ extension CommandTrackSuites {
                        median(new.compactMap(\.indexesMs)), median(new.compactMap(\.frame)), median(old.compactMap(\.frame)),
                        median(new.compactMap(\.commit)), median(old.compactMap(\.commit))))
         for kind in ["empty", "typed"] {
+          // Paste and go is listed when the Mac's clipboard changed in the 5 minutes before the pinned time (an earlier
+          // case copied something): in both arms or in neither.
+          ctx.log("\(opener), \(kind): Paste and go listed: card first \((lists["true \(opener) \(kind)"] ?? []).contains { $0.hasPrefix("Paste|go|") }), "
+                  + "old \((lists["false \(opener) \(kind)"] ?? []).contains { $0.hasPrefix("Paste|go|") })")
           ctx.expectEqual(lists["true \(opener) \(kind)"] ?? [], lists["false \(opener) \(kind)"] ?? [], "\(opener), \(kind): the same rows in both arms")
         }
       }

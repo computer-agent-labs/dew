@@ -159,7 +159,13 @@ extension CommandTrackSuites {
       }
       let new = rowsBy[false] ?? .nan, old = rowsBy[true] ?? .nan
       ctx.expect(new <= 6, "the closing lays out only the rows whose page changed", "median \(new) row layouts")
-      ctx.expect(old >= new + 6, "every row in view laid out before (DEW_COMMAND_CLOSE_OLD=1)", "old \(old), new \(new)")
+      if Self.closeOldArmLaysOutEveryRow {
+        ctx.expect(old >= new + 6, "every row in view laid out before (DEW_COMMAND_CLOSE_OLD=1)", "old \(old), new \(new)")
+      } else {
+        // The twin's rows read their own page's facts (value-compared), so even the old arm lays out only the changed
+        // rows: nothing to compare against there (KeyboardTypingSuites+Twin).
+        ctx.log("old arm not compared in this renderer (its rows never laid out every row): old \(old), new \(new)")
+      }
       if let a = stills[false], let b = stills[true] {
         let open = a.open.fractionDiffering(from: b.open, by: 8), closed = a.closed.fractionDiffering(from: b.closed, by: 8)
         ctx.log(String(format: "stills new vs old: bar up %.3f %%, closed %.3f %%", open * 100, closed * 100))

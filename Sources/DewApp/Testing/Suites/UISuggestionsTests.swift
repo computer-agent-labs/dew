@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Suggestions: the command bar's one quiet row (⏎ takes it, its ✕ is Not now, ⌘⏎ Never), a site's in its site menu,
 /// one a day, and Settings' switch. A test maker offers them here, worded as the real makers' are
@@ -80,8 +79,7 @@ extension UISuites {
       ctx.env.registerOwnWindow(menu)
       ctx.onCleanup { menu.orderOut(nil) }
       let url = try ctx.unwrap(URL(string: "https://example.com/"), "url")
-      menu.contentView = NSHostingView(rootView: commands.sitePreferencesPopover(host: url.host(), pageURL: url, tabID: nil)
-        .environment(app.palette).background(Color(nsColor: .windowBackgroundColor)))
+      menu.contentView = Self.siteMenuView(app: app, commands: commands, host: url.host(), pageURL: url, tabID: nil)
       menu.orderFront(nil)
       _ = try await ctx.visibleControl("sitePreferences.suggestion.take", in: menu, "the site's suggestion")
       ctx.expectEqual(suggestions.memory.shownID, "site-notifications|example.com", "the site menu's is the day's one")

@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// A page shown on a workspace switch is framed before it joins its pane (`BrowserContainerView.show`). The engine
 /// syncs a page's surface as it enters the window, there and then: a page that came in at the frame its last pane gave
@@ -96,9 +95,9 @@ extension UISuites {
         ShellPerfCounters.enabled = false
         ShellPerfCounters.reset()
       }
-      var plain = Transaction()
-      plain.disablesAnimations = true
-      withTransaction(plain) {
+      // A plain switch, no animation (`E2EStill.run`: SwiftUI's `withTransaction` with `disablesAnimations` in today's
+      // app, the twin's `TwinMotion.withoutAnimations`), so the suite builds in both.
+      E2EStill.run {
         app.layout.autoHideTopBar = true
         app.goToWorkspace(wsA)
       }

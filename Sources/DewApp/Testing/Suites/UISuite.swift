@@ -1203,6 +1203,10 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A palette update with the same outputs writes nothing (UIPaletteEqualUpdatesTests.swift)
       addPaletteEqualUpdatesTests(s)
 
+      // MARK: The twin's labels keep their size, and showing a page wakes only two rows (UIRowWakeTests+Twin.swift; none
+      // in today's app, UIRowWakeTests+SwiftUI.swift)
+      addRowWakeTests(s)
+
       // MARK: ⌘K, Lazy Search and the ⌘T card drawn in a layer beside the root (UICommandLayerTests.swift)
       addCommandLayerTests(s)
 
@@ -1729,6 +1733,28 @@ extension E2EContext {
     await E2EInput.click(at: p, in: w, modifiers: modifiers)
   }
 
+  /// Mouse-down on row `id` at `press` (inside `src`, its frame as read), to start a drag. The row's frame is read again
+  /// right before the mouse-down, with no await between them (`E2EDragGesture.begin(onlyIf:)`): a list that scrolled
+  /// after the first read (the slide back to the active page's row, `TabListTable.trackActiveTab`) moved the row from
+  /// under the pointer, and the press then hit another row or none and started no drag. That fails here,
+  /// saying where the row went. `pressed` gets the view AppKit gives the mouse-down, read at the press.
+  func pressRow(_ d: any E2EShellDriving, _ w: NSWindow, _ id: String, at press: NSPoint, readAt src: NSRect,
+                pressed: ((String) -> Void)? = nil) async throws -> E2EDragGesture {
+    var now: NSRect?
+    let g = await E2EDragGesture.begin(at: press, in: w, onlyIf: {
+      now = d.e2eSidebarRowFrame(tabID: id)
+      guard let now, abs(now.minY - src.minY) < 0.5, abs(now.minX - src.minX) < 0.5, now.contains(press) else { return false }
+      pressed?(w.contentView?.superview?.hitTest(press).map { String(describing: type(of: $0)) } ?? "nothing")
+      return true
+    })
+    guard let g else {
+      let scroll = d.e2eSidebarScrollView()?.contentView.bounds.origin
+      try fail("row \(name(d, id)) moved before the press: read at \(src), at the press \(now.map { "\($0)" } ?? "out of view") "
+               + "(the list scrolled; its offset now \(scroll.map { "\($0)" } ?? "nil")); no press made")
+    }
+    return g
+  }
+
   /// Real posted-event drag of row `id` onto row `target`: upper/lower quarter → above/below; x at 25 % / 75 % of the
   /// row → top level / sub-page (`indent: nil` leaves x at `indentX`). Adjusts like a user until
   /// the projection shows the intended slot (rows move as the placeholder moves), then releases.
@@ -1738,12 +1764,17 @@ extension E2EContext {
     try await env.ensureForeground(w)
     let before = d.e2eWorkspaces()
     let src = try unwrap(await rowFrame(d, id), "source row frame")
-    let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
+    let press = NSPoint(x: src.minX + src.width * 0.3, y: src.midY)
+    // What the press lands on (the view AppKit gives the mouse-down), said only when the drag doesn't start.
+    var pressedView = "nothing"
+    let g = try await pressRow(d, w, id, at: press, readAt: src) { pressedView = $0 }
     let dstGuess = d.e2eSidebarRowFrame(tabID: target) ?? src
     await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y + (dstGuess.midY > src.midY ? 14 : -14)), duration: 0.06)
     let started = await poll(timeout: 1.0, interval: 0.01) { d.e2eDragProjection() != nil }
     if !started {
       await g.release()
+      log("drag not started: the press at \(press) hit \(pressedView); the row now at \(String(describing: d.e2eSidebarRowFrame(tabID: id))) "
+          + "(was \(src)); key=\(w.isKeyWindow) active=\(NSApp.isActive)")
       try fail("posted mouse drag of row \(name(d, id)) did not start a sidebar drag")
     }
     var matched = false
@@ -1775,7 +1806,7 @@ extension E2EContext {
     try await env.ensureForeground(w)
     let before = d.e2eWorkspaces()
     let src = try unwrap(await rowFrame(d, id), "source row frame")
-    let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
+    let g = try await pressRow(d, w, id, at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), readAt: src)
     await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y + 14), duration: 0.06)
     let started = await poll(timeout: 1.0, interval: 0.01) { d.e2eDragProjection() != nil }
     if !started { await g.release(); try fail("posted mouse drag of row \(name(d, id)) did not start a sidebar drag") }

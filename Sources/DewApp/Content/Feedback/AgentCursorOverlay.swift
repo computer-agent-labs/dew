@@ -101,12 +101,6 @@ enum AgentLightEdge {
   }
 }
 
-/// The box round what the agent acts on: the pointing box's outset and corner.
-enum AgentCursorBox {
-  static func frame(_ box: CGRect) -> CGRect { AgentPointingLayout.box(box) }
-  static func radius(_ frame: CGRect) -> CGFloat { min(8, frame.height / 2, frame.width / 2) }
-}
-
 /// The agent's pointer: a paper dart in the session's colour with a white edge, its tip on the point, and the agent's name in
 /// a small tag below it. It moves like a hand (pick, 2026-11-10): it glides to a new point on a soft spring, leans
 /// into the move and settles with a small wobble, gives a little press when it clicks, and sways gently while it waits

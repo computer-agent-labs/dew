@@ -540,11 +540,17 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
 // MARK: Enable / disable / uninstall / load unpacked
 
 - (void)runManagement:(NSString*)script completion:(void (^)(NSString*))completion {
-  [self runManagement:script acceptDialog:NO completion:completion];
+  [self runManagement:script acceptingPrompt:nil extension:nil completion:completion];
 }
 
-- (void)runManagement:(NSString*)script acceptDialog:(BOOL)acceptDialog completion:(void (^)(NSString*))completion {
+/// `promptKind`: Chrome confirms this call (patch 0032's kind: "reenable", "uninstall") and Dew already decided yes for
+/// `identifier`: Chrome's question is answered (patch 0032), or its dialog accepted.
+- (void)runManagement:(NSString*)script
+      acceptingPrompt:(NSString*)promptKind
+            extension:(NSString*)identifier
+           completion:(void (^)(NSString*))completion {
   __weak DewEngineCore* weakSelf = self;
+  const BOOL acceptDialog = promptKind != nil;
   [self withManagementPage:^(DewBrowser* page) {
     if (!page) {
       completion(@"extension management unavailable");
@@ -552,7 +558,11 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     }
     if (acceptDialog) {
       [page setGhostOnScreenForDialogs:YES];
-      [page acceptChromeDialogWithin:10];
+      if (DewEngineAsksExtensionPrompts()) {
+        DewExpectChromeExtensionPrompt(page, promptKind, identifier, 15);
+      } else {
+        [page acceptChromeDialogWithin:10];
+      }
     }
     [page evaluateJavaScript:script
                  userGesture:YES
@@ -619,7 +629,8 @@ NSString* DewLoadUnpackedScript(NSString* path) {
   void (^done)(NSString*) = [completion copy];
   __weak DewEngineCore* weakSelf = self;
   [self runManagement:[NSString stringWithFormat:@"chrome.management.setEnabled(%@, true).then(() => true)", idJS]
-         acceptDialog:YES
+      acceptingPrompt:@"reenable"
+            extension:identifier
            completion:^(NSString* error) {
              DewExtensionInfo* info = [weakSelf extensionWithIdentifier:identifier];
              NSString* result = error ?: (info.enabled ? nil : @"still disabled");
@@ -636,7 +647,8 @@ NSString* DewLoadUnpackedScript(NSString* path) {
   double t0 = NowMs();
   void (^done)(NSString*) = [completion copy];
   [self runManagement:[NSString stringWithFormat:@"chrome.management.uninstall(%@, {showConfirmDialog: true}).then(() => true)", idJS]
-         acceptDialog:YES
+      acceptingPrompt:@"uninstall"
+            extension:identifier
            completion:^(NSString* error) {
              Log("extensions: uninstall %s from the shared profile: %s (%.0f ms)", identifier.UTF8String,
                  error ? error.UTF8String : "ok", NowMs() - t0);
@@ -707,7 +719,12 @@ NSString* DewLoadUnpackedScript(NSString* path) {
                     }
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
                       [page setGhostOnScreenForDialogs:YES];
-                      [page acceptChromeDialogWithin:15];
+                      if (DewEngineAsksExtensionPrompts()) {
+                        // Test only: the dropped file's id isn't known yet; yes for one install from this page.
+                        DewExpectChromeExtensionPrompt(page, @"install", nil, 15);
+                      } else {
+                        [page acceptChromeDialogWithin:15];
+                      }
                       NSString* js = [NSString stringWithFormat:
                           @"(async () => { await chrome.developerPrivate.notifyDragInstallInProgress(); await "
                            "chrome.developerPrivate.installDroppedFile(); const before = new Set(%@.split(',')); const t0 = Date.now(); "

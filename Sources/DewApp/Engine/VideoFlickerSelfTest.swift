@@ -1,7 +1,6 @@
 import AppKit
 import DewCore
 import DewEngine
-import SwiftUI
 
 // MARK: videoflicker — Widevine video, playing and paused, captured every ~16 ms (network, named only)
 
@@ -131,7 +130,7 @@ extension SelfTestRunner {
       w.title = "Self-test video flicker host \(name)"
       let h = engine.createBrowser(BrowserConfig(initialURL: nil, profile: .shared))
       h.delegate = probe
-      w.contentView = NSHostingView(rootView: SelfTestHostedBrowser(view: h.view))
+      w.contentView = selfTestHostView(h.view)
       w.makeKeyAndOrderFront(nil)
       h.setVisible(true)
       h.activate()

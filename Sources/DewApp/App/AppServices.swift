@@ -1,7 +1,6 @@
 import AppKit
 import Observation
 import DewCore
-import SwiftUI
 
 /// What every browser window shares (one session can have several windows): the engine, the model and its
 /// persistence, the runtime, preferences, downloads, undo and the app-wide systems (commands, extensions, passwords,

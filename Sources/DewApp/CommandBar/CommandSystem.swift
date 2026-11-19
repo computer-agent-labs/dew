@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Entry point the shell uses to host the command system: keyboard pipeline + monitors, modals (incl. Lazy Search),
 /// menus. Create one per app with the active window's `CommandContext` (`retarget(to:)` when another browser window
@@ -197,11 +196,7 @@ final class CommandSystem {
     guard !lazySearchViewsWarm, env.modals.modal == nil else { return }
     lazySearchViewsWarm = true
     let model = LazySearchModel(env: env, request: LazySearchRequest())
-    let host = NSHostingView(rootView: LazySearchView(model: model, isWarmUp: true)
-      .environment(\.commandImageCache, imageCache)
-      .frame(width: ModalLayout.dimensions(for: .lazySearch(LazySearchRequest())).width ?? 822))
-    host.frame = CGRect(x: 0, y: 0, width: 822, height: 600)
-    host.layoutSubtreeIfNeeded()
+    layOutLazySearchOnce(model)
     // Its page indexes too: the first opening starts from their tokens (`LazySearchIndexCache.tabTokenSource`).
     model.makeSnapshotIndexes()
   }
@@ -233,19 +228,6 @@ final class CommandSystem {
   }
 
   // MARK: Modals
-
-  /// Put above the window content (below toasts): backdrop + current modal (Lazy Search, alerts, …), in its own hosting
-  /// view (`CommandModalLayerHost`). Only with `DEW_COMMAND_LAYER_IN_ROOT=1`: the main window's controller makes the
-  /// layer beside the root otherwise (`CommandLayer`).
-  func modalLayer(windowSize: CGSize, topBarHeight: CGFloat) -> some View {
-    CommandModalLayerHost(system: self, windowSize: windowSize, topBarHeight: topBarHeight)
-  }
-
-  /// Right-panel "Shortcuts cheat sheet" (`SideViewKind.cheatSheet`); needs `Palette` in the environment.
-  /// - Parameter kept: a kept cheat sheet's choices (`KeptCheatSheet`); nil: a new sheet's own.
-  func cheatSheetView(kept: CheatSheetModel? = nil) -> some View {
-    CommandCheatSheetView(env: env, kept: kept).environment(\.commandImageCache, imageCache)
-  }
 
   private var lazySearchSession: (modalID: UUID, model: LazySearchModel)?
 

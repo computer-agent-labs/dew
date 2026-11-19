@@ -182,6 +182,20 @@ final class E2EDragGesture {
   /// Mouse-down at `point` (after a move there) and a short human hold.
   static func begin(at point: NSPoint, in window: NSWindow, hold: TimeInterval = 0.12, modifiers: NSEvent.ModifierFlags = []) async -> E2EDragGesture {
     await E2EInput.move(to: point, in: window, modifiers: modifiers)
+    return await press(at: point, in: window, hold: hold, modifiers: modifiers)
+  }
+
+  /// `begin`, but `ready` is asked after the move there and right before the mouse-down, with no await between them:
+  /// false presses nothing and returns nil. For a press on something that can move under a still pointer (a list row
+  /// while the list scrolls): the move's turn lets the app run, so what was read before it can be stale.
+  static func begin(at point: NSPoint, in window: NSWindow, hold: TimeInterval = 0.12, modifiers: NSEvent.ModifierFlags = [],
+                    onlyIf ready: @MainActor () -> Bool) async -> E2EDragGesture? {
+    await E2EInput.move(to: point, in: window, modifiers: modifiers)
+    guard ready() else { return nil }
+    return await press(at: point, in: window, hold: hold, modifiers: modifiers)
+  }
+
+  private static func press(at point: NSPoint, in window: NSWindow, hold: TimeInterval, modifiers: NSEvent.ModifierFlags) async -> E2EDragGesture {
     let gesture = E2EDragGesture(window: window, position: point)
     if let e = E2EInput.mouseEvent(.leftMouseDown, at: point, in: window, modifiers: modifiers) { E2EInput.dispatch(e) }
     down.append(gesture)

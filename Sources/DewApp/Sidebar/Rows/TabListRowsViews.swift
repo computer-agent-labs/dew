@@ -80,7 +80,7 @@ struct TabListDividerView: View {
   /// first page's text 25 pt under the label's baseline either way.
   /// At 12 pt semibold (was 14 medium) the cap height sits 0.5 pt lower in its line and the baseline 1.9 pt higher: the
   /// text starts 0.5 pt lower and the row is 1.5 pt shorter, keeping both distances (to the half point).
-  static func height(atTop: Bool) -> CGFloat { atTop ? 24.5 : 32.5 }
+  static func height(atTop: Bool) -> CGFloat { TabListRowMetrics.dividerHeight(atTop: atTop) }
 }
 
 /// The dashed outline of a place a dragged page can go: a section's "Drop a page here" area and the placeholder where
@@ -113,16 +113,13 @@ struct EmptyTabsDropAreaView: View {
   @Environment(Palette.self) private var palette
 
   /// The room above and below the outline in its row.
-  static let verticalInset: CGFloat = 5
+  static let verticalInset = TabListRowMetrics.emptyDropAreaVerticalInset
 
   /// The row's height in a row `width` wide: its text, the padding around it and the room above and below, and with
   /// `icon` the split screen's icon above the text (`SideSectionPlacement.dropAreaIconRoom`).
   static func height(for section: TabListSection, width: CGFloat, icon: Bool = false, quick: Bool = false,
                      quickKeys: String? = nil) -> CGFloat {
-    let text = EmptyAreaCopy.text(for: section, quick: quick, quickKeys: quickKeys) as NSString
-    let h = text.boundingRect(with: NSSize(width: max(100, width - 36), height: 200), options: [.usesLineFragmentOrigin],
-                              attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).height
-    return ceil(h) + 36 + 2 * verticalInset + (icon ? SideSectionPlacement.dropAreaIconRoom : 0)
+    TabListRowMetrics.emptyDropAreaHeight(for: section, width: width, icon: icon, quick: quick, quickKeys: quickKeys)
   }
 
   var body: some View {

@@ -1,4 +1,4 @@
-.PHONY: all app deps bootstrap gen build run try lint test test-changed e2e perf clean
+.PHONY: all app deps bootstrap gen build run try lint test test-changed e2e perf clean twin twin-gen
 CONFIG ?= Debug
 # Dew's glass is our own in every build (MaxGlass.swift): plain `make build` is the product.
 # `GLASS=lab` (its old name `GLASS=max` still works): the developer-only lab build, `DEW_MAX_GLASS_LAB` (the switches,
@@ -103,6 +103,27 @@ e2e: build
 perf:
 	CONFIG=Release scripts/run-perf.sh
 
+# The AppKit twin: the same app with no SwiftUI, from twin.yml, into its own DerivedData. Its app
+# is $(TWIN_APP). TWIN_BUNDLE_ID=com.dewbrowser.macos for a build the measuring rig compares with today's app.
+# Its glass is our own in every build, as today's: plain `make twin` is the product. `make twin GLASS=lab`
+# (or its old name `GLASS=max`): the lab, DEW_MAX_GLASS_LAB (the same switches and Apple's-glass arm as today's lab),
+# into its own DerivedData.
+TWIN_DERIVED := build/TwinDerivedData$(if $(GLASS_LAB),-maxglass)
+TWIN_APP := $(TWIN_DERIVED)/Build/Products/$(CONFIG)/Dew.app
+
+# A build checks sources and the ledger; the merge guard (--merges) runs before each share or push of the twin branch,
+# not in a build, so a shallow build clone without the merges' history still builds (TWIN_CHECK_FLAGS= runs it all).
+TWIN_CHECK_FLAGS ?= --no-merges
+
+twin-gen:
+	python3 scripts/twin-sources.py --check $(TWIN_CHECK_FLAGS)
+	xcodegen generate --quiet --spec twin.yml
+
+twin: twin-gen
+	xcodebuild -project DewTwin.xcodeproj -scheme Dew -configuration $(CONFIG) -derivedDataPath $(TWIN_DERIVED) -quiet \
+	  $(if $(TWIN_BUNDLE_ID),DEW_BUNDLE_ID=$(TWIN_BUNDLE_ID)) $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) build
+	scripts/twin-no-swiftui.sh "$(TWIN_APP)"
+
 clean:
 	scripts/dev-app.sh stop --all
-	rm -rf build Dew.xcodeproj
+	rm -rf build Dew.xcodeproj DewTwin.xcodeproj

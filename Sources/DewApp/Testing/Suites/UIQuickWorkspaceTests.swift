@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Quick, the one inbox Q goes to: one workspace, kept when empty, never a new one for each Q.
 extension UISuites {
@@ -187,40 +186,38 @@ extension UISuites {
       defer { runtime.unload(old); runtime.unload(current) }
       let browser = try ctx.unwrap(runtime.ensureBrowser(for: current), "current browser")
       let frame = CGRect(x: 0, y: 0, width: 600, height: 400)
-      let view = BrowserContainerView(frame: frame)
-      let coordinator = BrowserHostView.Coordinator()
-      let oldHost = BrowserHostView(tab: old, runtime: runtime, contentFrame: frame, cornerRadius: 0)
-      let currentHost = BrowserHostView(tab: current, runtime: runtime, contentFrame: frame, cornerRadius: 0)
+      let host = self.pageHostRace(runtime: runtime, frame: frame)
+      let view = host.view
 
       // The container is reused for B before A's deferred browser creation runs.
-      oldHost.updateBrowser(in: view, coordinator: coordinator)
-      currentHost.updateBrowser(in: view, coordinator: coordinator)
+      host.update(old)
+      host.update(current)
       await ctx.sleep(0.05)
       ctx.expect(runtime.browser(for: old) == nil, "superseded request never creates its browser")
       ctx.expect(view.subviews.first === browser.view, "the newer page stays in the pane")
 
-      oldHost.updateBrowser(in: view, coordinator: coordinator)
-      BrowserHostView.dismantleNSView(view, coordinator: coordinator)
+      host.update(old)
+      host.dismantle()
       await ctx.sleep(0.05)
       ctx.expect(runtime.browser(for: old) == nil && view.subviews.isEmpty, "dismantle invalidates queued creation")
 
-      oldHost.updateBrowser(in: view, coordinator: coordinator)
+      host.update(old)
       old.liveState.pendingDeletion = true
       await ctx.sleep(0.05)
       ctx.expect(runtime.browser(for: old) == nil && view.subviews.isEmpty, "Done invalidates queued creation")
 
       old.liveState.pendingDeletion = false
-      oldHost.updateBrowser(in: view, coordinator: coordinator)
+      host.update(old)
       old.liveState.miniWindowID = UUID()
       await ctx.sleep(0.05)
       ctx.expect(runtime.browser(for: old) == nil && view.subviews.isEmpty, "a popped-out page is not created by the main pane")
 
       old.liveState.miniWindowID = nil
-      oldHost.updateBrowser(in: view, coordinator: coordinator)
+      host.update(old)
       await ctx.sleep(0.05)
       let created = try ctx.unwrap(runtime.browser(for: old), "browser from the current request")
       ctx.expect(created.view === view.subviews.first, "the current request still creates and hosts its page")
-      BrowserHostView.dismantleNSView(view, coordinator: coordinator)
+      host.dismantle()
     }
 
     s.test("Quick: marking its last page done closes Quick back to where you were, and the previous page comes back whole", timeout: 90,
@@ -265,4 +262,14 @@ extension UISuites {
       ctx.checkTree(d, "after emptying Quick")
     }
   }
+}
+
+/// A pane's page host driven by hand ("browser host: queued creation…"): `update(tab)` is a host's update for `tab` into
+/// the one container (`view`), as a pane's host is reused for another page; `dismantle()` the container going. Today's is
+/// `BrowserHostView` (UIQuickWorkspaceTests+SwiftUI.swift), the twin's its page hosts' `TwinPageAttach`
+/// (Sources/DewTwin/Testing/UIQuickWorkspaceTests+Twin.swift).
+struct E2EPageHostRace {
+  let view: BrowserContainerView
+  let update: @MainActor (BrowserTab) -> Void
+  let dismantle: @MainActor () -> Void
 }

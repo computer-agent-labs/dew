@@ -31,7 +31,7 @@ enum LaunchMarks {
   }()
 
   /// Milliseconds since the process started.
-  private static var sinceStart: Double { Date().timeIntervalSince(processStart) * 1000 }
+  static var sinceStart: Double { Date().timeIntervalSince(processStart) * 1000 }
 
   static func mark(_ name: StaticString) {
     guard isOn else { return }
@@ -44,6 +44,23 @@ enum LaunchMarks {
     write(LaunchMarkLines.mark(key, ms: sinceStart))
   }
 
+  /// Whether marks print (`DEW_LAUNCH_MARKS=1`): a caller can time finer steps then (the twin's root and sidebar).
+  static var printing: Bool { isOn }
+
+  /// A step's own length (only while printing): `dew launch: <name> took <ms> ms`.
+  static func took(_ name: String, ms: Double) {
+    guard isOn else { return }
+    write("dew launch: \(name) took \(String(format: "%.1f", ms)) ms\n")
+  }
+
+  /// `mark` for a caller on the main thread that runs again and again after launch (a sidebar cell's configure): after
+  /// its first call it costs one Bool, not a lock and a string.
+  @MainActor static func markOnce(_ name: StaticString, _ done: inout Bool) {
+    guard !done else { return }
+    done = true
+    mark(name)
+  }
+
   /// Set at the first root layout (main thread, as every layout): later layouts skip both root marks without a lock.
   nonisolated(unsafe) static var rootDone = false
 
@@ -53,7 +70,9 @@ enum LaunchMarks {
   static func rootLaidOut() {
     guard isOn, !rootDone else { return }
     rootDone = true
+    // The twin printed its launch tally just before; today's app only stops it (`TwinLaunchTally`, main thread only).
     mark("root.firstLayout")
+    TwinLaunchTally.stop()
     DispatchQueue.main.async {
       LaunchMarks.mark("root.firstTurnDone")
       MainActor.assumeIsolated { LaunchMarks.stepTotals("atFirstTurnDone") }

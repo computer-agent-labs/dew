@@ -24,30 +24,6 @@ nonisolated struct ToastSlideProbe: ViewModifier, Animatable {
     return content.opacity(progress > 10 ? 0.99 : 1)
   }
 
-  /// Samples kept while armed, one per frame, from any thread.
-  final class ProbeLog: @unchecked Sendable {
-    private let lock = NSLock()
-    private var isArmed = false
-    private var kept: [(t: CFTimeInterval, value: Double)] = []
-
-    var armed: Bool {
-      get { lock.withLock { isArmed } }
-      set { lock.withLock { isArmed = newValue } }
-    }
-
-    var samples: [(t: CFTimeInterval, value: Double)] {
-      get { lock.withLock { kept } }
-      set { lock.withLock { kept = newValue } }
-    }
-
-    func note(_ value: Double) {
-      lock.withLock {
-        guard isArmed else { return }
-        let now = CACurrentMediaTime()
-        // One sample per frame: the setter and the body of the same frame give the same value.
-        if let last = kept.last, now - last.t < 0.004, last.value == value { return }
-        kept.append((now, value))
-      }
-    }
-  }
+  /// Samples kept while armed, one per frame, from any thread (`MotionProbeLog`, SwiftUI-free for the AppKit twin).
+  typealias ProbeLog = MotionProbeLog
 }

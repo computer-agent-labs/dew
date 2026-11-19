@@ -23,13 +23,9 @@ extension UISuites {
       try await ctx.env.ensureForeground(w)
       let content = try ctx.unwrap(w.contentView, "the window's content view")
       let frameView = try ctx.unwrap(content.superview, "the window's frame view")
-      let layer = frameView.subviews.first { $0 is CommandLayerHostingView }
-      ctx.expect(inRoot ? layer == nil : layer != nil, inRoot ? "no command layer beside the root" : "the command modals have their own layer beside the root")
-      if let layer, let toasts = frameView.subviews.first(where: { $0 is ToastHostingView }),
-         let l = frameView.subviews.firstIndex(of: layer), let t = frameView.subviews.firstIndex(of: toasts) {
-        ctx.expect(l < t, "the command layer is under the toasts' layer")
-      }
-      if !inRoot { ctx.expect(system.modalHostingView === layer, "the bar's layout-at-once goes to this window's layer") }
+      // Where the layer is: today's beside the root (UICommandLayerTests+SwiftUI.swift), the twin's in its root
+      // (Sources/DewTwin/Testing/UICommandLayerTests+Twin.swift).
+      Self.expectCommandLayerPlaced(ctx, content: content, frameView: frameView, system: system, inRoot: inRoot)
 
       let t = try await ctx.workspace(d, "Command layer", tree: [("page", [])])
       let page = t["page"]

@@ -38,6 +38,7 @@ extension UISuites {
         } catch {
           // A tooltip shows only while Dew is the active app: say whether it was.
           ctx.log("no tooltip: app active \(NSApp.isActive), window key \(w.isKeyWindow), front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"); last refusal: \(DewToolTipCenter.shared.lastRefusal)")
+          if let other = UISuites.otherWindowTakingPointer(w, control) { throw E2EEnvBlocked(description: "\(label): \(other)") }
           throw error
         }
         await ctx.sleep(0.2)
@@ -367,6 +368,7 @@ extension UISuites {
         } catch {
           // A tooltip shows only while Dew is the active app: say whether it was.
           ctx.log("no tooltip: app active \(NSApp.isActive), window key \(w.isKeyWindow), front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"); last refusal: \(DewToolTipCenter.shared.lastRefusal)")
+          if let other = UISuites.otherWindowTakingPointer(w, control) { throw E2EEnvBlocked(description: "\(label): \(other)") }
           throw error
         }
         await ctx.sleep(0.3)
@@ -458,18 +460,20 @@ extension UISuites {
       ctx.expectEqual(try await backKeys("unbound"), [], "an unbound command shows no keys")
     }
   }
+}
 
-  /// Puts the window clear of the screen's edges. A dev copy can come up filling the screen (its frame is restored
-  /// from whichever copy ran last), and with the top bar's last button in the screen's top right corner the hover
-  /// didn't reach it on the test Mac (2026-11-11), though the same hover did with the window 120 pt in.
-  @MainActor static func keepOffScreenEdges(_ w: NSWindow, _ ctx: E2EContext) async {
-    guard let visible = w.screen?.visibleFrame else { return }
-    let frame = visible.insetBy(dx: 120, dy: 90)
-    guard w.frame != frame else { return }
-    w.setFrame(frame, display: true)
-    // The pointer to the page, away from where the window's stoplights are now: left resting on the green button, it
-    // opened macOS's window menu (ThemeWidgetControlViewService) over the sidebar, and later hovers went to the menu.
-    await E2EInput.hover(to: NSPoint(x: frame.width * 0.6, y: frame.height * 0.5), in: w)
-    await ctx.sleep(0.4)
+extension UISuites {
+  /// On a real screen, another process's window takes the pointer over `control` (window points): the hover never reaches
+  /// Dew, so a tooltip that didn't show says nothing about Dew. A test Mac, 2026-11-16: a Notification Center banner
+  /// 344 × 248 pt in the screen's top-right corner took it over the top bar's split screen button (both apps). Nil when
+  /// the pointer reaches Dew, or in a background run (its pointer is the tests' own).
+  @MainActor static func otherWindowTakingPointer(_ w: NSWindow, _ control: NSRect) -> String? {
+    guard !E2EBackground.enabled else { return nil }
+    let point = w.convertPoint(toScreen: NSPoint(x: control.midX, y: control.midY))
+    let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+    guard number > 0, NSApp.window(withWindowNumber: number) == nil else { return nil }
+    let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(number)) as? [[String: Any]])?.first
+    let owner = info?[kCGWindowOwnerName as String] as? String ?? "another app"
+    return "\(owner)'s window (#\(number)) takes the pointer at \(point), over the control: the Mac's screen, not Dew"
   }
 }
