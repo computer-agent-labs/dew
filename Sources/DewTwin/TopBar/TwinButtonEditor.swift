@@ -638,13 +638,14 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     let doneWidth = ceil(done.idealWidth), resetWidth = ceil(reset.idealWidth)
     // The words wrap in what the buttons leave them (`Spacer(minLength: 8)` before the buttons).
     let headingWidth = max(0, inner - doneWidth - 8 - resetWidth - 8)
-    let headingHeight = ceil(heading.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: headingWidth, height: 1000)).height
+    let headingHeight = ceil(heading.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: headingWidth + 4, height: 1000)).height
                              ?? heading.intrinsicContentSize.height)
     let rowHeight = max(buttonHeight, headingHeight)
     if apply {
       done.frame = CGRect(x: 14 + inner - doneWidth, y: y + (rowHeight - buttonHeight) / 2, width: doneWidth, height: buttonHeight)
       reset.frame = CGRect(x: done.frame.minX - 8 - resetWidth, y: done.frame.minY, width: resetWidth, height: buttonHeight)
-      heading.frame = CGRect(x: 14, y: y + (rowHeight - headingHeight) / 2, width: headingWidth, height: headingHeight)
+      // Framed by where its words go (framed at 14 they drew 2 px right of today's).
+      heading.place(text: CGRect(x: 14, y: y + (rowHeight - headingHeight) / 2, width: headingWidth, height: headingHeight))
     }
     y += rowHeight
     let columns = max(1, Int((inner + 8) / (Self.cardMinimum + 8)))
@@ -665,7 +666,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       }
       gy = rowTop + rowMax
       if apply {
-        whenNeededLabel.frame = CGRect(x: 0, y: 0, width: inner, height: labelHeight)
+        whenNeededLabel.place(text: CGRect(x: 0, y: 0, width: inner, height: labelHeight))
         whenNeededGroup.frame = CGRect(x: 14, y: y, width: inner, height: gy)
       }
       y += gy
@@ -1108,7 +1109,8 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     /// Lays it out (or measures) in `width`; returns its height.
     func arrange(width: CGFloat, columns: Int, cardWidth: CGFloat, apply: Bool) -> CGFloat {
       let labelHeight = ceil(label.intrinsicContentSize.height)
-      if apply { label.frame = CGRect(x: 0, y: 0, width: width, height: labelHeight) }
+      // By where its words go, as Shown when needed's.
+      if apply { label.place(text: CGRect(x: 0, y: 0, width: width, height: labelHeight)) }
       var y = labelHeight + 6
       if builtIns.isEmpty {
         if apply {
