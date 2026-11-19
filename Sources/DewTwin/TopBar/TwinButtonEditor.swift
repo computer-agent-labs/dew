@@ -450,6 +450,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     let id = option.commandID
     let row = TwinButtonListRow(icon: option.icon, title: option.title, shortcut: option.shortcut)
     row.hoverOpacity = 0.07
+    row.followPalette { [weak app] in app?.palette }
     row.action = { [weak app] in
       guard let app else { return }
       app.buttonEditing.add(id, app: app)

@@ -69,7 +69,7 @@ enum TwinIconGlyph {
       guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return nil }
       let tint = style.color ?? .labelColor
       if style.templateRendering {
-        return fitted(image, in: box, tint: tint, appearance: appearance, scale: scale)
+        return fitted(image, in: box, tint: tint, appearance: appearance, scale: scale, glyph: image.alignmentRect)
       }
       return natural(image, box: box, tint: tint, appearance: appearance, scale: scale)
     }
@@ -96,14 +96,22 @@ enum TwinIconGlyph {
     }
   }
 
-  /// `.resizable().aspectRatio(.fit)` in the box.
-  private static func fitted(_ image: NSImage, in box: CGSize, tint: NSColor?, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+  /// `.resizable().aspectRatio(.fit)` in the box. `glyph`: the part of the image that fits (a symbol's alignment rect, in
+  /// the image's points): SwiftUI fits a resizable SF Symbol's glyph to the box, not its image with the padding round it
+  /// (a command row's `arrow.down.circle` is 17 pt tall in its 20 × 17 box, not 15); the padding overflows the box.
+  private static func fitted(_ image: NSImage, in box: CGSize, tint: NSColor?, appearance: NSAppearance, scale: CGFloat,
+                             glyph: CGRect? = nil) -> Drawn? {
     let s = image.size
+    let g = glyph.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } ?? CGRect(origin: .zero, size: s)
     guard s.width > 0, s.height > 0 else { return nil }
-    let k = min(box.width / s.width, box.height / s.height)
-    let w = s.width * k, h = s.height * k
-    return render(box, box: box, appearance: appearance, scale: scale) { rect in
-      draw(image, in: CGRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h), tint: tint)
+    let k = min(box.width / g.width, box.height / g.height)
+    // The whole image, placed so its glyph is centred in the box; the canvas grows evenly round the box to hold it.
+    let fit = CGRect(x: (box.width - g.width * k) / 2, y: (box.height - g.height * k) / 2, width: g.width * k, height: g.height * k)
+    let whole = CGRect(x: fit.minX - g.minX * k, y: fit.minY - g.minY * k, width: s.width * k, height: s.height * k)
+    let dx = max(0, -whole.minX, whole.maxX - box.width), dy = max(0, -whole.minY, whole.maxY - box.height)
+    let canvas = CGSize(width: box.width + 2 * ceil(dx), height: box.height + 2 * ceil(dy))
+    return render(canvas, box: box, appearance: appearance, scale: scale) { rect in
+      draw(image, in: whole.offsetBy(dx: rect.minX, dy: rect.minY), tint: tint)
     }
   }
 

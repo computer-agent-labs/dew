@@ -19,6 +19,10 @@ final class TwinButtonListRow: NSView {
   /// Where the glyph starts (8; 26 for an editable row, its − before it).
   var leading: CGFloat = 8 { didSet { needsLayout = true } }
   var hoverOpacity: CGFloat = 0.08
+  /// The keys' colours: the window's palette's once `followPalette` is called (`KeycapView` reads `Palette` from its
+  /// environment), else the static ones.
+  private var keyColors = TwinPaletteColors() { didSet { if keyColors != oldValue { needsLayout = true } } }
+  private var paletteObservation: TwinObservation?
   /// The row's hover look on or off (an editable row has none).
   var hovers = true
   var action: (() -> Void)?
@@ -118,13 +122,19 @@ final class TwinButtonListRow: NSView {
     caps.forEach { $0.removeFromSuperlayer() }
     caps.removeAll()
     if !shortcut.isEmpty, let root = layer {
-      let drawn = TwinKeycap.row(shortcut, size: 18, style: TwinKeycap.style(for: shortcut), palette: nil, appearance: appearance, scale: scale)
+      let drawn = TwinKeycap.row(shortcut, size: 18, style: TwinKeycap.style(for: shortcut), colors: keyColors, appearance: appearance, scale: scale)
       let width = drawn.reduce(0) { $0 + $1.layout.width }
       TwinKeycap.place(drawn, in: &caps, parent: root, x: end - width, midY: h / 2, scale: scale)
       end -= width + 8
     }
     let size = label.intrinsicContentSize
     label.frame = CGRect(x: x, y: (h - size.height) / 2, width: max(0, min(size.width, end - x)), height: size.height)
+  }
+
+  /// The keys in `palette()`'s colours, followed as they change (the port rule: a stored copy, never the palette in layout).
+  func followPalette(_ palette: @escaping @MainActor () -> Palette?) {
+    keyColors = TwinPaletteColors(palette())
+    paletteObservation = TwinPaletteColors.observe(palette) { [weak self] in self?.keyColors = $0 }
   }
 
   override func updateTrackingAreas() {
@@ -270,6 +280,7 @@ final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
         rows.append(EditableRow(app: app, item: item, place: place, title: info.title, icon: info.icon) { [weak self] in self?.close() })
       } else {
         let row = TwinButtonListRow(icon: info.icon, title: info.title, shortcut: info.shortcut)
+        row.followPalette { [weak app] in app?.palette }
         row.disabled = BarButtons.isDisabled(item, env: env)
         row.setAccessibilityIdentifier("buttonOverflow.\(item.token)")
         E2EViewFramesTwin.tag(row, "buttonOverflow.\(item.token)")
