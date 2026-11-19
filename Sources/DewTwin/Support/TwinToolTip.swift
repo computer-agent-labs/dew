@@ -603,7 +603,9 @@ final class TwinToolTipBubble: NSView {
   private let fill = TwinStillLayer()
   private let hairline = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
-  private let content = NSView()
+  /// Flipped: its rows are laid out top-down (a plain view put a single row 2.5 pt low and would list several
+  /// bottom-up).
+  private let content = TwinPasswordsFlipped()
   private static let fontSize: CGFloat = 13
 
   init() {
@@ -741,7 +743,9 @@ final class TwinToolTipBubble: NSView {
     if content.superview == nil { addSubview(content) }
     emboss.light.zPosition = 5
     let (rows, size, withCaps) = Self.layOut(tips, lines: lines, palette: palette, appearance: appearance, scale: scale)
-    var y = (bubble.height - (size.height - (withCaps ? 4 : 12))) / 2
+    // The rows centred in the bubble, as SwiftUI centres the body in its 35 pt least height (the rows' own height, not
+    // the clamped size less the padding: one row with keys sat 2.5 pt off).
+    var y = (bubble.height - rows.reduce(0) { $0 + $1.size.height }) / 2
     var capLayers: [CALayer] = []
     for row in rows {
       var x: CGFloat = 10
