@@ -130,7 +130,8 @@ public struct MemberCard: View {
       // edges streaked and the card's parts outside it showed bare tint as bands. A flat, stronger tint with Reduce
       // Transparency.
       if reduceTransparency || still {
-        shape.fill(Swatch.peachCarbon.opacity(dark ? 0.9 : 0.92))
+        // A picture of it is fully solid (it's seen on anything); on screen, Reduce Transparency's stronger tint.
+        shape.fill(Swatch.peachCarbon.opacity(still ? 1 : dark ? 0.9 : 0.92))
       } else {
         shape.fill(Swatch.peachCarbon.opacity(dark ? Self.frostTint.dark : Self.frostTint.light))
         FrostGrain(dark: dark)
@@ -201,7 +202,11 @@ public struct MemberCard: View {
 
   /// "<Name>'s Dew member card.png", with no "/" or ":" (they can't be in a file name).
   public static func fileName(for name: String) -> String {
-    "\(name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-"))'s Dew member card.png"
+    var safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+    // Never a hidden file, and within a file name's length.
+    while safe.hasPrefix(".") { safe.removeFirst() }
+    safe = String(safe.prefix(100)).trimmingCharacters(in: .whitespaces)
+    return "\(safe.isEmpty ? "My" : safe)'s Dew member card.png"
   }
 
   /// `fileName` in `folder`, as "… (2).png", "… (3).png" when it's taken.
@@ -241,10 +246,23 @@ extension MemberCard {
 }
 
 /// Where a mascot's art actually is in its square canvas (fractions of the side, y down): its lowest opaque row, and
-/// its left edge along the bottom eighth (its feet), read once from its pixels at 128 px and kept.
+/// each row's leftmost opaque pixel, read once from its pixels at 128 px (unsmoothed) and kept.
 enum MemberMascotArt {
-  struct Geometry: Sendable, Equatable { var bottom: CGFloat; var feetLeft: CGFloat }
-  static let whole = Geometry(bottom: 1, feetLeft: 0)
+  struct Geometry: Sendable, Equatable {
+    var bottom: CGFloat
+    /// Per row, top to bottom: where its art starts (1 for an empty row).
+    var lefts: [CGFloat]
+
+    /// Where the art starts across the rows from `top` to `bottom` (fractions): the leftmost of them.
+    func left(from top: CGFloat, to bottom: CGFloat) -> CGFloat {
+      guard !lefts.isEmpty else { return 0 }
+      let n = CGFloat(lefts.count)
+      let first = min(lefts.count - 1, max(0, Int((top * n).rounded(.down))))
+      let last = min(lefts.count - 1, max(first, Int((bottom * n).rounded(.up)) - 1))
+      return lefts[first...last].min() ?? 0
+    }
+  }
+  static let whole = Geometry(bottom: 1, lefts: [0])
   private static let cache = Mutex<[String: Geometry]>([:])
 
   static func geometry(_ key: String) -> Geometry {
@@ -262,14 +280,14 @@ enum MemberMascotArt {
           let context = NSGraphicsContext(bitmapImageRep: rep), let data = rep.bitmapData else { return nil }
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = context
+    // Pixel art: no smoothing, so no soft fringe past its real edges.
+    context.imageInterpolation = .none
     image.draw(in: NSRect(x: 0, y: 0, width: n, height: n))
     NSGraphicsContext.restoreGraphicsState()
     func opaque(_ x: Int, _ y: Int) -> Bool { data[(y * n + x) * 4 + 3] > 40 }
     guard let bottom = (0..<n).reversed().first(where: { y in (0..<n).contains { opaque($0, y) } }) else { return nil }
-    let band = max(0, bottom - n / 8)...bottom
-    let xs = band.flatMap { y in (0..<n).filter { opaque($0, y) } }
-    guard let left = xs.min() else { return nil }
-    return Geometry(bottom: CGFloat(bottom + 1) / CGFloat(n), feetLeft: CGFloat(left) / CGFloat(n))
+    let lefts = (0..<n).map { y in CGFloat((0..<n).first { opaque($0, y) } ?? n) / CGFloat(n) }
+    return Geometry(bottom: CGFloat(bottom + 1) / CGFloat(n), lefts: lefts)
   }
 }
 
@@ -314,7 +332,8 @@ private struct MemberCardLayout: Layout {
     // The pet name beside the mascot: 8 pt left of its feet, the box's bottom on the art's own bottom, never
     // past the name's 20 pt edge.
     let feet = mascot.minY + side * art.bottom
-    let feetLeft = mascot.minX + side * art.feetLeft
+    // Clear of the art over the box's whole height, not only its feet.
+    let feetLeft = mascot.minX + side * art.left(from: (feet - box.height - mascot.minY) / side, to: art.bottom)
     subviews[2].place(at: at(max(20, feetLeft - 8 - box.width), feet - box.height), anchor: .topLeading, proposal: .unspecified)
   }
 }

@@ -164,7 +164,7 @@ struct AccountPreferencesView: View {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       try png.write(to: url, options: .atomic)
     } catch {
-      return cardFailed(error)
+      return cardFailed(error, sharing: true)
     }
     guard let anchor = shareAnchor.view else { return }
     NSSharingServicePicker(items: [url]).show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
@@ -175,7 +175,8 @@ struct AccountPreferencesView: View {
     guard let png = cardPNG(name: name, memberSince: memberSince, mascot: mascot) else { return cardFailed(CocoaError(.fileWriteUnknown)) }
     let fileName = MemberCard.fileName(for: name)
     let url: URL
-    if let folder = env.context.downloadsFolder {
+    // A folder that's gone (moved, an unplugged drive) asks too.
+    if let folder = env.context.downloadsFolder, FileManager.default.fileExists(atPath: folder.path) {
       url = MemberCard.freeURL(in: folder, fileName: fileName)
     } else {
       let panel = NSSavePanel()
@@ -194,8 +195,9 @@ struct AccountPreferencesView: View {
                                        sentiment: .positive, revealURL: url))
   }
 
-  private func cardFailed(_ error: Error) {
-    env.context.showToast(ToastRequest(title: "Couldn't save your member card", subtitle: error.localizedDescription,
+  private func cardFailed(_ error: Error, sharing: Bool = false) {
+    env.context.showToast(ToastRequest(title: sharing ? "Couldn't share your member card" : "Couldn't save your member card",
+                                       subtitle: error.localizedDescription,
                                        icon: "exclamationmark.triangle.fill", sentiment: .negative))
   }
 

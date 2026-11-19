@@ -41,7 +41,8 @@ final class MemberMascotTests: XCTestCase {
       let art = MemberMascotArt.geometry(key)
       XCTAssertNotEqual(art, MemberMascotArt.whole, key)
       XCTAssert((0.6...1).contains(art.bottom), "\(key) bottom \(art.bottom)")
-      XCTAssert((0..<0.9).contains(art.feetLeft), "\(key) feet from \(art.feetLeft)")
+      let feet = art.left(from: art.bottom - 0.13, to: art.bottom)
+      XCTAssert((0..<0.9).contains(feet), "\(key) feet from \(feet)")
     }
   }
 
@@ -53,7 +54,8 @@ final class MemberMascotTests: XCTestCase {
       let rep = try XCTUnwrap(NSBitmapImageRep(data: png))
       XCTAssertEqual(rep.pixelsWide, 512)
       XCTAssertEqual(rep.pixelsHigh, 808)
-      XCTAssertEqual(rep.colorAt(x: 256, y: 404)?.alphaComponent ?? 0, 1, accuracy: 0.01, "solid, dark \(dark)")
+      // The card's fill itself (top right, clear of the name and the mascot), not something drawn on it.
+      XCTAssertEqual(rep.colorAt(x: 470, y: 40)?.alphaComponent ?? 0, 1, accuracy: 0.01, "solid, dark \(dark)")
       XCTAssertEqual(rep.colorAt(x: 1, y: 1)?.alphaComponent ?? 1, 0, accuracy: 0.01, "a clear notch, dark \(dark)")
     }
   }
@@ -61,6 +63,8 @@ final class MemberMascotTests: XCTestCase {
   /// Its file: no "/" or ":" in the name, and a taken name gets " (2)".
   func testTheCardsFileName() throws {
     XCTAssertEqual(MemberCard.fileName(for: "Ana/Bo: C"), "Ana-Bo- C's Dew member card.png")
+    XCTAssertEqual(MemberCard.fileName(for: "..hidden"), "hidden's Dew member card.png")
+    XCTAssertEqual(MemberCard.fileName(for: String(repeating: "a", count: 300)).count, 100 + "'s Dew member card.png".count)
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
