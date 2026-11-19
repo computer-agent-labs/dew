@@ -136,4 +136,21 @@ extension NSColor {
     appearance.performAsCurrentDrawingAppearance { color = self.cgColor }
     return color
   }
+
+  private static let extendedSRGB = CGColorSpace(name: CGColorSpace.extendedSRGB)!
+
+  /// This colour as SwiftUI hands it to its layer (`cgColor(in:)` otherwise): a `CGColor` made from its extended sRGB
+  /// components. A Display P3 brand colour (mandarin, raspberry, fig) has components past 1 there; at part opacity
+  /// SwiftUI's layer keeps them and blends unclamped, while `NSColor.cgColor`'s colour is clamped to 1 when it's drawn
+  /// (measured, 19 Nov: the selected page's pill, mandarin at 25 % over the frame, was (249, 220, 184) against
+  /// today's (253, 220, 184); a test drew SwiftUI's red only from a `CGColor` built this way). For layers that
+  /// stand in for a SwiftUI view of today's.
+  public func swiftUICGColor(in appearance: NSAppearance) -> CGColor {
+    var color: CGColor?
+    appearance.performAsCurrentDrawingAppearance {
+      guard let e = self.usingColorSpace(.extendedSRGB) else { return }
+      color = CGColor(colorSpace: Self.extendedSRGB, components: [e.redComponent, e.greenComponent, e.blueComponent, e.alphaComponent])
+    }
+    return color ?? cgColor(in: appearance)
+  }
 }
