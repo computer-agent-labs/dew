@@ -24,6 +24,13 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
         lockedURL = url
       }
       dropVisitNameIfLeft()
+      // A page's summary is about the address it was made at: it goes when the page moves to another, however it moves
+      // (a link, a route, the address typed, a bookmark, `dew navigate`, back to a locked address, another Mac), not
+      // only when a commit reports it (`PageReport.isAbout`).
+      if let url, oldValue != url, let report = liveState.pageReport, !report.isAbout(url) {
+        report.cancelAll()
+        liveState.pageReport = nil
+      }
     }
   }
   public var title: String? { didSet { if oldValue != title { touch() } } }
