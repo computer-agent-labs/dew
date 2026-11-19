@@ -451,7 +451,10 @@ final class AppState {
       let ws = self.currentWorkspace
       // Observation notifies on every write: re-writing the same tabs re-rendered the panes on every refresh
       // (e.g. twice per sidebar drag, when the split-screen drop target opens and closes).
-      let primary = self.mainPaneTab, secondary = self.splitScreenShowsSideTab ? ws?.secondaryTab : nil
+      // The side card sliding out (⌘→ closing, `SideCardHost`) keeps the page it shows until it has gone past the window's
+      // edge: let go after the close's 100 ms debounce, it left the card with part of its slide still to go.
+      let primary = self.mainPaneTab
+      let secondary = self.splitScreenShowsSideTab ? ws?.secondaryTab : self.sideCardSlidingOut ? self.displayedSecondaryTab : nil
       let left = Set([self.displayedPrimaryTab, self.displayedSecondaryTab].compactMap { $0?.id })
         .subtracting([primary, secondary].compactMap { $0?.id })
       if self.displayedPrimaryTab !== primary || self.displayedSecondaryTab !== secondary { SwitchCost.count("refresh.changedPanes") }
@@ -509,6 +512,18 @@ final class AppState {
   static let sidePaneDebounces = ProcessInfo.processInfo.environment["DEW_SIDE_PAGE_DEBOUNCE"] == "1"
   /// A side-pane refresh was asked for in drag "hover mode" and none since it ended.
   @ObservationIgnored private var sideHoverSeen = false
+  /// The side card is sliding out (`SideCardHostView`): the side pane's refresh keeps its page until it has gone, then
+  /// lets it go (`sideCardSlidOut`).
+  @ObservationIgnored private(set) var sideCardSlidingOut = false
+
+  /// The side card started sliding out (`true`) or has gone or come back (`false`): its page is kept while it slides,
+  /// and the side pane is refreshed once it has gone.
+  func sideCardSliding(out: Bool, gone: Bool = false) {
+    guard out != sideCardSlidingOut else { return }
+    sideCardSlidingOut = out
+    // Its page is let go on the next turn (not the close's 100 ms debounce: the slide is over).
+    if gone { refreshDisplayedTabs(nextTurn: true) }
+  }
   /// When the first side-pane refresh after a hover mode was asked for (system uptime).
   @ObservationIgnored private var sideHoverEndedAt: TimeInterval = -1
 

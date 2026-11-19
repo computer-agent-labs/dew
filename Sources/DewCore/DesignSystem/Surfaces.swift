@@ -302,18 +302,22 @@ public struct CardLevitationShadow: View {
   static let contact = Layer(lightOpacity: 0.04, darkOpacity: 0.14, blur: 1.5, y: 0.5)
   private static let layers = [lift, contact]
   /// How far past a card its shadow reaches: an offset plus three blur radii, where a Gaussian is all but gone.
-  static let reach = (layers.map { $0.y + 3 * $0.blur }.max() ?? 0).rounded(.up)
+  public static let reach = (layers.map { $0.y + 3 * $0.blur }.max() ?? 0).rounded(.up)
   /// How far into a card from its corner the shadow's edges change along the edge (the corner's curve, blurred and
   /// offset): the slice's caps, and half the smallest card drawn.
-  static func cornerExtent(cornerRadius: CGFloat) -> CGFloat { cornerRadius + reach }
+  public static func cornerExtent(cornerRadius: CGFloat) -> CGFloat { cornerRadius + reach }
 
   let cards: [Card]
+  /// Cards that cut the shadow out but cast none here (theirs is drawn in another layer: the sliding side card's, in its
+  /// own host).
+  let cutouts: [Card]
   let style: RoundedCornerStyle
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.displayScale) private var displayScale
 
-  public init(cards: [Card], style: RoundedCornerStyle = .continuous) {
+  public init(cards: [Card], cutouts: [Card] = [], style: RoundedCornerStyle = .continuous) {
     self.cards = cards.filter { $0.cornerRadius > 0 }
+    self.cutouts = cutouts.filter { $0.cornerRadius > 0 }
     self.style = style
   }
 
@@ -327,7 +331,7 @@ public struct CardLevitationShadow: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .maskedOutside(reach: Self.reach) {
         ZStack(alignment: .topLeading) {
-          ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
+          ForEach(Array((cards + cutouts).enumerated()), id: \.offset) { _, card in
             RoundedRectangle(cornerRadius: card.coverRadius, style: style)
               .frame(width: card.rect.width, height: card.rect.height)
               .offset(x: card.rect.minX, y: card.rect.minY)
@@ -362,7 +366,7 @@ public struct CardLevitationShadow: View {
   @MainActor private static var slices: [SliceKey: CGImage] = [:]
 
   /// The blurred shapes of a card just big enough for both corners, with `reach` around it.
-  @MainActor static func slice(cornerRadius: CGFloat, style: RoundedCornerStyle, dark: Bool, scale: CGFloat) -> CGImage? {
+  @MainActor public static func slice(cornerRadius: CGFloat, style: RoundedCornerStyle, dark: Bool, scale: CGFloat) -> CGImage? {
     let key = SliceKey(cornerRadius: cornerRadius, continuous: style == .continuous, dark: dark, scale: scale)
     if let image = slices[key] { return image }
     let side = 2 * cornerExtent(cornerRadius: cornerRadius) + 2

@@ -34,7 +34,9 @@ final class CardLevitationShadowRenderTests: XCTestCase {
 
   /// Split screen: two page cards with the 8 pt gutter between them, the page clipped a touch sharper than the outline.
   /// Neither card's shadow shows on either card (the side card's lift reaches past the gutter onto the main page when
-  /// each card cuts out only its own shadow), and both shadows fill the gutter.
+  /// each card cuts out only its own shadow), and both shadows fill the gutter. A card's shadow cut out by the other card
+  /// too (`cutouts`: how the root draws the main card's, the side card's being on its host's layers) draws its share of
+  /// the one layer for both: two such layers match it.
   func testTheShadowIsOutsideTheCardsOnly() throws {
     let left = CGRect(x: margin, y: margin, width: 200, height: cardSize.height)
     let right = CGRect(x: left.maxX + ShellGeometry.handleColumn, y: margin, width: 160, height: cardSize.height)
@@ -56,6 +58,15 @@ final class CardLevitationShadowRenderTests: XCTestCase {
         XCTAssertGreaterThan(image.pixel(at: CGPoint(x: card.rect.maxX - 1, y: card.rect.maxY - 1)).alpha, 0.01, "\(scheme): corner")
       }
       XCTAssertGreaterThan(image.pixel(at: CGPoint(x: left.maxX + 4, y: left.midY)).alpha, 0.02, "\(scheme): gutter")
+      let layered = try render(view: ZStack(alignment: .topLeading) {
+        CardLevitationShadow(cards: [cards[0]], cutouts: [cards[1]])
+        CardLevitationShadow(cards: [cards[1]], cutouts: [cards[0]])
+      }.environment(\.colorScheme, scheme), size: size)
+      var worst = 0.0
+      for y in 0..<image.height {
+        for x in 0..<image.width { worst = max(worst, abs(image.alpha(x: x, y: y) - layered.alpha(x: x, y: y))) }
+      }
+      XCTAssertLessThanOrEqual(worst, 2.0 / 255, "\(scheme): two layers differ from one by \(worst * 255) / 255")
     }
   }
 

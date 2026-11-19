@@ -7,8 +7,11 @@ struct OverrideDimView: View {
   typealias Area = OverrideDim.Area
   let env: CommandEnvironment
   let area: Area
+  /// The side card's (`SideCardHost`): it dims only once the card has landed, read only while it would dim, so a landing
+  /// re-renders nothing here otherwise.
+  var sideMotion: SideCardMotion?
 
-  private var dimmed: Bool { OverrideDim.dimmed(area, env: env) }
+  private var dimmed: Bool { OverrideDim.dimmed(area, env: env) && (sideMotion?.landed ?? true) }
 
   var body: some View {
     if dimmed {

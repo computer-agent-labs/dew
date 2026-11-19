@@ -80,12 +80,15 @@ struct AgentEdgeGlows: View {
   let geometry: ShellGeometry
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  /// The side card's own: only once it has landed (it slides in its own host, `SideCardHost`), read only while there's
+  /// one to draw, so a landing re-renders nothing here otherwise.
+  @Environment(SideCardMotion.self) private var sideMotion: SideCardMotion?
 
   var body: some View {
     ZStack(alignment: .topLeading) {
       if !ModalLayer.peekShown(app) {
         glow(for: app.displayedPrimaryTab, card: geometry.mainCard)
-        if let side = geometry.sideCard { glow(for: app.displayedSecondaryTab, card: side) }
+        if let side = geometry.sideCard { glow(for: app.displayedSecondaryTab, card: side, side: true) }
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -93,10 +96,11 @@ struct AgentEdgeGlows: View {
   }
 
   @ViewBuilder
-  private func glow(for tab: BrowserTab?, card: CGRect) -> some View {
+  private func glow(for tab: BrowserTab?, card: CGRect, side: Bool = false) -> some View {
     let presence = AgentPresence.shared
     if let tab, let mark = presence.marks[tab.id], presence.questions[tab.id] == nil, presence.pauses[tab.id] == nil,
-       presence.markersHidden == 0, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow {
+       presence.markersHidden == 0, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow,
+       !side || sideMotion?.landed ?? true {
       let colour = AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent)
       Group {
         if AgentGlowDrawing.swiftUI {
@@ -162,25 +166,29 @@ struct AgentEdgeLabels: View {
   let geometry: ShellGeometry
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  /// The side card's own: only once it has landed (it slides in its own host, `SideCardHost`), read only while there's
+  /// one to draw, so a landing re-renders nothing here otherwise.
+  @Environment(SideCardMotion.self) private var sideMotion: SideCardMotion?
 
   var body: some View {
     ZStack(alignment: .topLeading) {
       if !ModalLayer.peekShown(app) {
         label(for: app.displayedPrimaryTab, card: geometry.mainCard)
-        if let side = geometry.sideCard { label(for: app.displayedSecondaryTab, card: side) }
+        if let side = geometry.sideCard { label(for: app.displayedSecondaryTab, card: side, side: true) }
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
   }
 
   @ViewBuilder
-  private func label(for tab: BrowserTab?, card: CGRect) -> some View {
+  private func label(for tab: BrowserTab?, card: CGRect, side: Bool = false) -> some View {
     let presence = AgentPresence.shared
     if let tab, presence.markersHidden == 0 {
       let notice = presence.questions[tab.id].flatMap { $0.isNotice ? $0 : nil }
       let mark = presence.questions[tab.id] == nil || notice != nil ? presence.marks[tab.id] : nil
       // The mark or notice first: `room` reads the title's gap, which moves on every frame the title does.
-      if mark != nil || notice != nil, let room = AgentEdgeLabel.room(for: tab.id, card: card, band: geometry.toolbarBand) {
+      if mark != nil || notice != nil, !side || sideMotion?.landed ?? true,
+         let room = AgentEdgeLabel.room(for: tab.id, card: card, band: geometry.toolbarBand) {
         HStack(spacing: 6) {
           if let mark {
             let colour = AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent)

@@ -11,6 +11,9 @@ final class E2EWindowStream: NSObject, SCStreamOutput, @unchecked Sendable {
     /// `ProcessInfo.systemUptime` clock (host time).
     let time: TimeInterval
     let image: CGImage
+    /// How much ScreenCaptureKit scaled the window down to fit the frame (1: not at all). It scales when the window's
+    /// bounds take in a child window reaching past it (the engine's, which is the held page's size mid-slide).
+    var contentScale: CGFloat = 1
   }
 
   private let stream: SCStream
@@ -58,10 +61,11 @@ final class E2EWindowStream: NSObject, SCStreamOutput, @unchecked Sendable {
   func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
     guard type == .screen, sampleBuffer.isValid,
           let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-          let raw = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
+          let info = attachments.first, let raw = info[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
           let buffer = sampleBuffer.imageBuffer, let image = Self.image(buffer) else { return }
     let time = CMTimeGetSeconds(sampleBuffer.presentationTimeStamp)
-    lock.withLock { if frames.count < maxFrames { frames.append(Frame(time: time, image: image)) } }
+    let contentScale = (info[.contentScale] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 1
+    lock.withLock { if frames.count < maxFrames { frames.append(Frame(time: time, image: image, contentScale: contentScale)) } }
   }
 
   private static func image(_ buffer: CVPixelBuffer) -> CGImage? {

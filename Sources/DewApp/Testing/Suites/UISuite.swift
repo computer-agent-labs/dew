@@ -1220,8 +1220,11 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The band crossfades only a colour change that can be seen (UIBandFadeTests.swift)
       addBandFadeTests(s)
 
-      // MARK: ⌘→ slides the page and its card's top bar as one piece (UISidebarPageClipTests.swift)
+      // MARK: ⌘← slides the page and its card's top bar as one piece (UISidebarPageClipTests.swift)
       addSidebarPageClipTests(s)
+
+      // MARK: ⌘→ opening and closing the right panel, frame by frame (UIRightPanelClipTests.swift)
+      addRightPanelClipTests(s)
 
       // MARK: ⌃⌘F pressed again while the window leaves full screen (UIWindowFullScreenTests.swift)
       addWindowFullScreenTests(s)

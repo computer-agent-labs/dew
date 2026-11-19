@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Found (2026-11-11): opening or closing the sidebar with ⌘→, the page didn't look masked to its card: it reached
+/// Found: opening or closing the sidebar with ⌘←, the page didn't look masked to its card: it reached
 /// past the top bar until the slide ended. The page's own clip was right; the card's toolbar band was cut back by a mask
 /// the size of the card's END layout, so while the card narrowed (the sidebar opening) the band stopped short of the
 /// card's right edge and the frame showed past it, over the page (`ToolbarBandFillView.cutBack`, since fixed).
@@ -20,7 +20,7 @@ import DewCore
 /// few frames drawn (3 in one background slot), too few to see a slide.
 extension UISuites {
   func addSidebarPageClipTests(_ s: E2ESuite) {
-    s.test("sidebar: opening and closing it with ⌘→, the page and its card's top bar move as one piece on every frame",
+    s.test("sidebar: opening and closing it, the page and its card's top bar move as one piece on every frame",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
       let recording = !ctx.runner.options.inProcessGPU
       if recording ? !E2EWindowStream.isAvailable : !E2ECapture.isAvailable {
@@ -148,7 +148,7 @@ extension UISuites {
                    String(format: "%.1f pt", worstLeft))
       }
 
-      // ⌘→ (`toggleLeftPanel`): a docked sidebar hides and shows; a floating one shown as a panel over the page docks.
+      // ⌘← (`toggleLeftPanel`): a docked sidebar hides and shows; a floating one shown as a panel over the page docks.
       try await measure("closing") { app.setLeftPanel(showing: false, floating: false) }
       try await measure("opening") { app.setLeftPanel(showing: true, floating: false) }
       app.setLeftPanel(showing: true, floating: true)

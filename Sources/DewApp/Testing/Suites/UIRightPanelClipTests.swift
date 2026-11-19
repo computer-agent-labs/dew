@@ -1,0 +1,694 @@
+import AppKit
+import DewCore
+import Darwin
+
+/// ⌘→ (`toggleRightPanel`, the split screen / right sidebar): the main card's top bar and page once slid under the
+/// right panel while it opened (the panel appeared at its end place and faded in over them, glass or a side page) and
+/// while it closed (it faded out in place as the main card grew under it). The panel slides beside the main card: its
+/// left edge on the main card's right edge plus the handle's gutter on every frame, moved, never resized
+/// (`ShellGeometry.Input.rightPanelCardWidth`, `RightPanelState.contentWidth`).
+///
+/// The main page is red (`theme/red.html`: a red band at its top, `theme-color` red, so its card's toolbar band is red
+/// too), the side page blue; light mode. Opened and closed with a side page, then with the glass side view (no side page).
+/// On every frame the window server shows (a screen recording without `--in-process-gpu`, the page as people see it;
+/// window captures with it), along the toolbar band's row:
+/// - no red seen through the panel: past the main card's own red, no tinted red (red under glass or a part-transparent
+///   card) wider than its edge's antialiasing;
+/// - with a side page, its blue starts where it starts at rest from the main card's red (the gutter), within 1.5 pt.
+/// At every run-loop activity, with a side page: its view's left edge stays where it is at rest from the main page's
+/// right edge, within 1 pt. Per toggle: the main page resized once (`ShellPerfCounters.pageResizes`), the side page not
+/// at all. The main thread's CPU time over each toggle is logged (for before/after; not checked).
+extension UISuites {
+  func addRightPanelClipTests(_ s: E2ESuite) {
+    s.test("right panel: cmd-right opening and closing, the side card slides beside the main card, never over it", timeout: 120,
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+      let recording = !ctx.runner.options.inProcessGPU
+      if recording ? !E2EWindowStream.isAvailable : !E2ECapture.isAvailable {
+        try ctx.skip(recording ? "no Screen Recording permission (needed without --in-process-gpu)" : "window capture unavailable")
+      }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let scheme = app.colorScheme
+      app.colorScheme = .light
+      let countersWere = ShellPerfCounters.enabled
+      ShellPerfCounters.enabled = true
+      let sideViewWas = app.rightPanel.sideViewType  // saved: the glass cases set it
+      defer {
+        ShellPerfCounters.enabled = countersWere
+        if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+        app.rightPanel.sideViewType = sideViewWas
+        app.colorScheme = scheme
+      }
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      let t = try await ctx.workspace(d, "Slide", tree: [("m", []), ("s", [])],
+                                      urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
+      try await ctx.clickRow(d, w, t["m"])
+      try await ctx.waitUntil("main page displayed", timeout: 10) { ctx.isDisplayed(d, w, t["m"]) }
+      let main = try ctx.unwrap(d.e2eBrowser(tabID: t["m"]), "main browser")
+      let sideTab = try ctx.unwrap(app.library.workspaces.flatMap(\.tabs).first { $0.id.uuidString == t["s"] }, "side page")
+      app.actions.toggleTabInSideView(sideTab)
+      if !app.rightPanel.showing { app.effects.setSplitScreen(open: true) }
+      try await ctx.waitUntil("the side page shows", timeout: 10) {
+        app.displayedSecondaryTab === sideTab && app.runtime.browser(for: sideTab)?.view.window === w
+      }
+      await ctx.sleep(1.2)
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let mainContainer = try ctx.unwrap(main.view.superview, "main page container")
+      let sideHost = RightPanelFrames.sideCardHost(in: content)
+      @MainActor func windowFrame(_ v: NSView) -> NSRect { v.convert(v.bounds, to: nil) }
+      @MainActor func sidePageView() -> NSView? { app.runtime.browser(for: sideTab)?.view }
+      // The main card's band: the band view whose left edge is nearest the main page container's.
+      var bands: [NSView] = []
+      func walk(_ v: NSView) {
+        if v is ToolbarBandFillView { bands.append(v) }
+        for sub in v.subviews { walk(sub) }
+      }
+      walk(content)
+      let band = try ctx.unwrap(bands.min { abs(windowFrame($0).minX - windowFrame(mainContainer).minX)
+        < abs(windowFrame($1).minX - windowFrame(mainContainer).minX) }, "main band")
+      // The band's row, under its controls (they'd hide its colour); the gutter between the pages at rest, open.
+      let bandRow = w.frame.height - windowFrame(band).minY - 4
+      let restGap = try ctx.unwrap(sidePageView().map { windowFrame($0).minX - windowFrame(mainContainer).maxX }, "side page at rest")
+      ctx.log(String(format: "at rest: main page %@, side page gap %.1f pt", NSStringFromRect(windowFrame(main.view)), restGap))
+
+      typealias Row = RightPanelFrames.Row
+      func scan(_ image: CGImage, row: CGFloat, scale: CGFloat) -> Row { RightPanelFrames.scan(image, row: row, scale: scale) }
+      func text(_ r: ClosedRange<CGFloat>?) -> String { RightPanelFrames.text(r) }
+      func mainThreadCPU() -> Double { RightPanelFrames.mainThreadCPU() }
+
+      @MainActor func measure(_ what: String, sidePage: Bool) async throws {
+        final class Log {
+          var lines: [String] = []; var worstGapOff: CGFloat = 0; var sideWidths = Set<Int>()
+          var mainWidth: CGFloat?; var mainResizes = 0; var mainSettles = 0
+          /// At each activity: the main card's right edge, whether the side page is in the window, and whether the side card
+          /// is (its view in its host).
+          var edges: [(edge: CGFloat, sideIn: Bool, cardIn: Bool)] = []
+        }
+        let log = Log()
+        let t0 = ProcessInfo.processInfo.systemUptime
+        var last = ""
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true, 0) { _, _ in
+          MainActor.assumeIsolated {
+            let m = windowFrame(main.view), c = windowFrame(mainContainer)
+            // A resize, or the sub-point refit as the spring settles (`BrowserContainerView.placePage`, as on main).
+            if let width = log.mainWidth, abs(width - m.width) > 1 { log.mainResizes += 1 }
+            else if let width = log.mainWidth, abs(width - m.width) > 0.01 { log.mainSettles += 1 }
+            log.mainWidth = m.width
+            log.edges.append((c.maxX, sidePageView()?.window != nil, E2EViewFrames.frame("rightPanel.sideCard", in: w) != nil))
+            // Its view stays where it rests; the side card's host slides it (`SideCardHostView`): where it shows.
+            let slide = sideHost?.shownTranslation ?? 0
+            let side = sidePageView().flatMap { $0.window == nil ? nil : windowFrame($0).offsetBy(dx: slide, dy: 0) }
+            if sidePage, let side {
+              log.sideWidths.insert(Int(side.width.rounded()))
+              // The main page is held larger while its card moves (the card clips it): the gutter is from the card's edge.
+              let gap = side.minX - c.maxX
+              log.worstGapOff = max(log.worstGapOff, abs(gap - restGap))
+            }
+            var containers: [String] = []
+            @MainActor func find(_ v: NSView) {
+              if v is BrowserContainerView, v !== mainContainer {
+                let f = windowFrame(v)
+                containers.append(String(format: "%.0f…%.0f%@", f.minX, f.maxX, v.subviews.isEmpty ? " empty" : ""))
+              }
+              for sub in v.subviews { find(sub) }
+            }
+            find(content)
+            let line = String(format: "main card %.1f…%.1f page width %.1f | side page %@ | panel %@ | content %.0f | side shown %@, browser %@, containers %@",
+                              c.minX, c.maxX, m.width, side.map { String(format: "%.1f…%.1f", $0.minX, $0.maxX) } ?? "none",
+                              app.rightPanel.showing ? "open" : "closed", app.rightPanel.contentWidth,
+                              app.displayedSecondaryTab === sideTab ? "yes" : "no", app.runtime.browser(for: sideTab) == nil ? "none" : "made",
+                              containers.joined(separator: ", "))
+            guard line != last else { return }
+            last = line
+            log.lines.append(String(format: "%6.1fms ", (ProcessInfo.processInfo.systemUptime - t0) * 1000) + line)
+          }
+        }
+        let stream = recording ? try await E2EWindowStream.start(w) : nil
+        let sampler = recording ? nil : try ctx.unwrap(E2EScreenSampler(window: w, rect: content.bounds, keepsImages: true), "screen sampler")
+        await ctx.sleep(0.15)
+        ShellPerfCounters.reset()
+        log.mainWidth = windowFrame(main.view).width
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        let cpu0 = mainThreadCPU()
+        app.toggleSplitScreen()  // what ⌘→ runs (`toggleRightPanel`)
+        await ctx.sleep(1.0)
+        let cpu = mainThreadCPU() - cpu0
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+        let resizes = ShellPerfCounters.pageResizes
+        let samples: [(time: TimeInterval, image: CGImage?, contentScale: CGFloat)] = if let stream {
+          await stream.stop().map { ($0.time, $0.image, $0.contentScale) }
+        } else {
+          sampler?.stop().map { ($0.time, $0.image, 1) } ?? []
+        }
+        ctx.attach(Data(log.lines.joined(separator: "\n").utf8), name: "\(what)-views.txt", allowedWhenPrivate: true)
+        var lines: [String] = []
+        var frames = 0, moving = 0, worstTinted: CGFloat = 0, worstGap: CGFloat = 0, worstIndex = -1, kept = 0, missing = 0
+        var previous: ClosedRange<CGFloat>?
+        let rows = samples.map { sample in sample.image.map { scan($0, row: bandRow, scale: w.backingScaleFactor * sample.contentScale) } }
+        // The gutter as it shows at rest, open: before a close, or once an open has settled.
+        let opened = what.hasSuffix("closing") ? rows.compactMap { $0 }.first : rows.compactMap { $0 }.last
+        let pixelGap = opened.flatMap { row in row.red.flatMap { red in row.blue.map { $0.lowerBound - red.upperBound } } }
+        // Where the main card's edge is with the panel closed: after a close, or before an open.
+        let closedEdge = (what.hasSuffix("closing") ? rows.compactMap { $0 }.last : rows.compactMap { $0 }.first)?.red?.upperBound
+        for (i, sample) in samples.enumerated() {
+          guard let image = sample.image, let row = rows[i] else { continue }
+          let ms = (sample.time - t0) * 1000
+          lines.append(String(format: "%6.1fms red %@ (tinted past it %.0f pt) | blue %@", ms, text(row.red), row.tintedPastRed, text(row.blue)))
+          kept += 1
+          if kept < 60, let png = E2ECapture.pngData(image) { ctx.attach(png, name: String(format: "%@-%02d-%.0fms.png", what, kept, ms)) }
+          guard let red = row.red else { continue }
+          frames += 1
+          if let previous, previous != red { moving += 1 }
+          previous = red
+          var off = row.tintedPastRed
+          // The main card short of its closed place, the side card's place beside it still inside the window: the side page
+          // shows there (not gone ahead of its slide).
+          if sidePage, row.blue == nil, let closedEdge, let pixelGap, red.upperBound < closedEdge - 1.5,
+             red.upperBound + pixelGap < content.bounds.width - 1 { missing += 1 }
+          if sidePage, let blue = row.blue, let pixelGap {
+            let gapOff = abs((blue.lowerBound - red.upperBound) - pixelGap)
+            worstGap = max(worstGap, gapOff)
+            off = max(off, gapOff)
+          }
+          if off > max(worstTinted, worstGap - 0.001) { worstIndex = i }
+          worstTinted = max(worstTinted, row.tintedPastRed)
+        }
+        ctx.attach(Data(lines.joined(separator: "\n").utf8), name: "\(what)-frames.txt", allowedWhenPrivate: true)
+        ctx.log(String(format: "%@: gutter at rest %@ pt; %d frames (%d moving); tinted red past the main card's up to %.0f pt; side page gap off by up to %.1f pt on screen, %.1f pt in its view; main page resized %d times (and %d sub-point settles; all pages' frame size changes %d); side page widths %@; main thread %.0f ms CPU over the toggle (worst frame #%d)",
+                       what, pixelGap.map { String(format: "%.0f", $0) } ?? "-", frames, moving, worstTinted, worstGap, log.worstGapOff, log.mainResizes, log.mainSettles, resizes,
+                       log.sideWidths.sorted().map(String.init).joined(separator: ","), cpu, worstIndex))
+        ctx.expect(moving >= 3, "\(what): frames recorded while the card moves", "\(moving) of \(frames)")
+        ctx.expect(worstTinted <= 3, "\(what): nothing of the main card shows through the panel on any frame",
+                   String(format: "%.0f pt of tinted red", worstTinted))
+        if sidePage {
+          ctx.expect(worstGap <= 1.5, "\(what): the side page starts at the gutter past the main card on every frame",
+                     String(format: "off by %.1f pt", worstGap))
+          ctx.expect(log.worstGapOff <= 1, "\(what): the side page's view keeps beside the main card at every run-loop activity",
+                     String(format: "off by %.1f pt", log.worstGapOff))
+          ctx.expect(missing == 0, "\(what): the side page shows on every frame until the main card has reached its closed place",
+                     "\(missing) frames without it")
+          let closedView = what.hasSuffix("closing") ? log.edges.last?.edge : log.edges.first?.edge
+          let leftEarly = closedView.map { closed in log.edges.filter { $0.edge < closed - 1 && !$0.sideIn }.count } ?? 0
+          ctx.expect(leftEarly == 0, "\(what): the side page stays in the window until the main card has reached its closed place",
+                     "\(leftEarly) run-loop activities without it")
+          ctx.expect(log.sideWidths.count <= 1, "\(what): the side page isn't resized", log.sideWidths.sorted().map(String.init).joined(separator: ","))
+        }
+        // The side card (a side page's, or the glass side view's) is there until the main card has reached its closed
+        // place: it slides out, not gone at the close's start.
+        let closedPlace = what.hasSuffix("closing") ? log.edges.last?.edge : log.edges.first?.edge
+        let cardGone = closedPlace.map { closed in log.edges.filter { $0.edge < closed - 1 && !$0.cardIn }.count } ?? 0
+        ctx.expect(cardGone == 0, "\(what): the side card is there until the main card has reached its closed place",
+                   "\(cardGone) run-loop activities without it (side view \(app.rightPanel.sideViewType))")
+        ctx.expect(log.mainResizes == 1, "\(what): the main page is resized once", "\(log.mainResizes) times (all pages' frame size changes: \(resizes))")
+        // The side card has landed (what's drawn round it in the root shows: shadow, agents' glows, dims) or gone.
+        if let sideHost {
+          let opening = what.hasSuffix("opening")
+          ctx.expect(sideHost.phase == (opening ? .shown : .hidden), "\(what): the side card has \(opening ? "landed" : "gone past the edge")",
+                     "\(sideHost.phase)")
+          ctx.expect(!opening || sideHost.shownTranslation < 0.5, "\(what): at rest at its place",
+                     String(format: "translation %.1f", sideHost.shownTranslation))
+        }
+      }
+
+      // A side page: close, then open.
+      try await measure("page-closing", sidePage: true)
+      await ctx.sleep(0.5)
+      try await measure("page-opening", sidePage: true)
+      await ctx.sleep(0.5)
+      // ⌘→ twice quickly, the open reversing the close before the main card has moved: the side card ends at rest, and
+      // its shown translation never gets near past the window's edge on the way.
+      if let sideHost, let restSide = sidePageView().map(windowFrame) {
+        let away = content.bounds.width - restSide.minX
+        let edgeAtRest = windowFrame(mainContainer).maxX
+        app.toggleSplitScreen()
+        // Right as the close starts, before the main card's first move (tens of ms later).
+        let started = ProcessInfo.processInfo.systemUptime
+        while sideHost.phase != .leaving, ProcessInfo.processInfo.systemUptime - started < 1 { await ctx.sleep(0.001) }
+        let moved = windowFrame(mainContainer).maxX - edgeAtRest
+        app.toggleSplitScreen()
+        ctx.log(String(format: "⌘→ twice: reversed %.0f ms after the close, the main card moved %.1f pt by then, side card at %.1f pt",
+                       (ProcessInfo.processInfo.systemUptime - started) * 1000, moved, sideHost.shownTranslation))
+        var farthest: CGFloat = 0
+        let until = ProcessInfo.processInfo.systemUptime + 0.8
+        while ProcessInfo.processInfo.systemUptime < until {
+          farthest = max(farthest, sideHost.shownTranslation)
+          await ctx.sleep(0.004)
+        }
+        ctx.expect(sideHost.phase == .shown && sideHost.shownTranslation < 0.5, "⌘→ twice: the side card is back at rest", "\(sideHost.phase)")
+        ctx.expect(farthest < away * 0.75, "⌘→ twice: the side card doesn't jump past the window's edge",
+                   String(format: "%.0f pt at most (past the edge: %.0f)", farthest, away))
+        await ctx.sleep(0.5)
+      }
+      // The window resized with the panel closed (where the card rests moves; while it's away its host isn't given that),
+      // then ⌘→: the side card opens at the new place, the side page beside the main card on every frame, sized once.
+      if sideHost != nil {
+        app.toggleSplitScreen()
+        await ctx.sleep(1.0)
+        let frameWas = w.frame
+        defer { w.setFrame(frameWas, display: true) }
+        let givenWas = sideHost?.given.place?.card
+        for step in 1...6 {
+          var f = frameWas
+          f.size.width -= CGFloat(step) * 20
+          w.setFrame(f, display: true)
+          await ctx.sleep(0.03)
+        }
+        await ctx.sleep(0.3)
+        ctx.log("resized closed: the hosted card's place \(sideHost?.given.place?.card == givenWas ? "waited" : "was given") meanwhile")
+        try await measure("resized-page-opening", sidePage: true)
+        await ctx.sleep(0.5)
+      }
+      // No side page: ⌘→ shows the glass side view.
+      app.actions.toggleTabInSideView(sideTab)
+      await ctx.sleep(0.5)
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      try await ctx.clickRow(d, w, t["m"])
+      await ctx.sleep(1.2)
+      // The panel's side view left at "side page" with none to show (as a side page in another workspace leaves it): the
+      // glass Home shows under that type, and slides out like any side card.
+      app.rightPanel.sideViewType = .sideWebView
+      try await measure("glass-opening", sidePage: false)
+      await ctx.sleep(0.5)
+      try await measure("glass-closing", sidePage: false)
+      // Animations off (Preferences): ⌘→ shows and hides the side card at once, no slide.
+      let animations = app.preferences.enableAnimations
+      app.setBoolPreference(.enableAnimations, false)
+      defer { app.setBoolPreference(.enableAnimations, animations) }
+      try await ctx.waitUntil("animations off", timeout: 2) { !AnimationPolicy.app.enabled }
+      for opening in [true, false] {
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("⌘→ \(opening ? "opened" : "closed")", timeout: 2) { app.rightPanel.showing == opening }
+        await ctx.sleep(0.05)
+        if let sideHost {
+          ctx.expect(sideHost.phase == (opening ? .shown : .hidden), "animations off: the side card is \(opening ? "there" : "gone") at once",
+                     "\(sideHost.phase)")
+          ctx.expect(!opening || sideHost.shownTranslation < 0.5, "animations off: no slide",
+                     String(format: "translation %.1f", sideHost.shownTranslation))
+        }
+        await ctx.sleep(0.3)
+      }
+    }
+    // ⌘→ over and over: a close pressed soon after the side card has landed slides it out, and the next open
+    // brings it back. Each round: open, wait for the main card at its open place and the side card landed, wait 35 to
+    // 160 ms, close, and check the main card gets back to its closed place and the side card past the window's edge.
+    s.test("right panel: cmd-right over and over, every close soon after the side card lands slides it out", timeout: 90,
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let sideViewWas = app.rightPanel.sideViewType
+      defer {
+        if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+        app.rightPanel.sideViewType = sideViewWas
+      }
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      let t = try await ctx.workspace(d, "Over and over", tree: [("m", []), ("s", [])],
+                                      urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
+      try await ctx.clickRow(d, w, t["m"])
+      try await ctx.waitUntil("main page displayed", timeout: 10) { ctx.isDisplayed(d, w, t["m"]) }
+      let main = try ctx.unwrap(d.e2eBrowser(tabID: t["m"]), "main browser")
+      let mainContainer = try ctx.unwrap(main.view.superview, "main page container")
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let sideHost = try ctx.unwrap(RightPanelFrames.sideCardHost(in: content), "the side card's host")
+      app.rightPanel.sideViewType = .home
+      await ctx.sleep(1.0)
+      @MainActor func edge() -> CGFloat { mainContainer.convert(mainContainer.bounds, to: nil).maxX }
+      @MainActor func poll(_ seconds: Double, _ done: () -> Bool) async -> Bool {
+        let end = ProcessInfo.processInfo.systemUptime + seconds
+        while !done() {
+          if ProcessInfo.processInfo.systemUptime > end { return false }
+          await ctx.sleep(0.004)
+        }
+        return true
+      }
+      let closedPlace = edge()
+      var missed: [String] = []
+      for (round, delay) in [0.035, 0.05, 0.07, 0.09, 0.11, 0.13, 0.16, 0.04, 0.06, 0.08, 0.1, 0.12].enumerated() {
+        app.toggleSplitScreen()
+        var last = edge(), still = 0
+        let opened = await poll(1.5) {
+          let now = edge()
+          still = abs(now - last) < 0.25 && now < closedPlace - 50 ? still + 1 : 0
+          last = now
+          return still >= 3 && sideHost.phase == .shown
+        }
+        guard opened else {
+          missed.append("round \(round): the open didn't land (main card at \(Int(last)), side card \(sideHost.phase))")
+          break
+        }
+        await ctx.sleep(delay)
+        app.toggleSplitScreen()
+        let closed = await poll(1.5) { abs(edge() - closedPlace) < 1 && sideHost.phase == .hidden }
+        if !closed {
+          missed.append(String(format: "round %d: a close %.0f ms after landing left the main card at %.0f (closed: %.0f), the side card %@",
+                               round, delay * 1000, edge(), closedPlace, "\(sideHost.phase)"))
+          break
+        }
+        await ctx.sleep(0.1)
+      }
+      ctx.expect(missed.isEmpty, "⌘→ over and over: every close soon after the side card lands slides it out, every open brings it back",
+                 missed.joined(separator: "; "))
+      guard missed.isEmpty else { return }
+      // The card rests at the panel's open width: a divider drag (which sets the width, `ShellChrome`) moves it with the
+      // main card, and a window resized while it's closed opens it at the new place. Read on a side page's view (where
+      // the card lays it out; the slide is on its layer).
+      let sideTab = try ctx.unwrap(app.library.workspaces.flatMap(\.tabs).first { $0.id.uuidString == t["s"] }, "side page")
+      @MainActor func sidePage() -> NSRect? {
+        app.runtime.browser(for: sideTab)?.view.window === w ? app.runtime.browser(for: sideTab).map { $0.view.convert($0.view.bounds, to: nil) } : nil
+      }
+      @MainActor func landed() async -> Bool { await poll(3) { sideHost.phase == .shown && sidePage() != nil } }
+      app.actions.toggleTabInSideView(sideTab)
+      if !app.rightPanel.showing { app.effects.setSplitScreen(open: true) }
+      guard await landed(), let rest = sidePage() else { ctx.expect(false, "the side page lands", "\(sideHost.phase)"); return }
+      await ctx.sleep(0.3)
+      let gap = rest.minX - edge(), widthWas = app.rightPanel.width, frameWas = w.frame
+      defer {
+        if app.rightPanel.isShowingOrOpening { app.rightPanel.width = widthWas }
+        w.setFrame(frameWas, display: true)
+      }
+      app.rightPanel.width = widthWas - 80
+      await ctx.sleep(0.6)
+      let dragged = sidePage()
+      ctx.expect(dragged.map { abs($0.minX - edge() - gap) < 1 && abs($0.minX - (rest.minX + 80)) < 1 } ?? false,
+                 "a divider drag moves the side card with the main card",
+                 "side page at \(dragged.map { "\($0.minX)" } ?? "-") (was \(rest.minX)), main card's edge \(edge()), gap \(gap)")
+      app.rightPanel.width = widthWas
+      await ctx.sleep(0.6)
+      app.toggleSplitScreen()
+      _ = await poll(1.5) { sideHost.phase == .hidden }
+      await ctx.sleep(0.3)
+      var narrower = frameWas
+      narrower.size.width -= 160
+      w.setFrame(narrower, display: true)
+      await ctx.sleep(0.6)
+      app.toggleSplitScreen()
+      let reopened = await landed() ? sidePage() : nil
+      ctx.expect(reopened.map { abs($0.minX - edge() - gap) < 1 && $0.maxX <= content.bounds.width } ?? false,
+                 "opened after the window was resized closed, the side card rests at its new place",
+                 "side page at \(reopened.map { "\($0.minX)…\($0.maxX)" } ?? "-") in \(content.bounds.width), main card's edge \(edge()), gap \(gap)")
+    }
+    // ⌘← and focus mode over and over (the same hazard as ⌘→: the root, laid out inside the change, missed it). Each
+    // round toggles, waits for the cards to settle, waits 35 to 160 ms, toggles back and checks the cards get back
+    // where they were: the main card, and with a side page open its page too. With the panel closed, then with a side
+    // page open.
+    s.test("right panel: cmd-left and focus mode over and over, panel closed and a side page open, the cards follow every time",
+           timeout: 150, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      defer {
+        if app.focus.focusMode { app.setFocusMode(false) }
+        if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+      }
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      let t = try await ctx.workspace(d, "Shell over and over", tree: [("m", []), ("s", [])],
+                                      urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
+      try await ctx.clickRow(d, w, t["m"])
+      try await ctx.waitUntil("main page displayed", timeout: 10) { ctx.isDisplayed(d, w, t["m"]) }
+      let main = try ctx.unwrap(d.e2eBrowser(tabID: t["m"]), "main browser")
+      let mainContainer = try ctx.unwrap(main.view.superview, "main page container")
+      let sideTab = try ctx.unwrap(app.library.workspaces.flatMap(\.tabs).first { $0.id.uuidString == t["s"] }, "side page")
+      await ctx.sleep(1.0)
+      @MainActor func frames(_ side: Bool) -> [NSRect] {
+        var out = [mainContainer.convert(mainContainer.bounds, to: nil)]
+        if side, let v = app.runtime.browser(for: sideTab)?.view, v.window === w { out.append(v.convert(v.bounds, to: nil)) }
+        return out
+      }
+      @MainActor func same(_ a: [NSRect], _ b: [NSRect]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy {
+          abs($0.minX - $1.minX) < 1 && abs($0.maxX - $1.maxX) < 1 && abs($0.minY - $1.minY) < 1 && abs($0.maxY - $1.maxY) < 1
+        }
+      }
+      @MainActor func poll(_ seconds: Double, _ done: () -> Bool) async -> Bool {
+        let end = ProcessInfo.processInfo.systemUptime + seconds
+        while !done() { if ProcessInfo.processInfo.systemUptime > end { return false }; await ctx.sleep(0.004) }
+        return true
+      }
+      /// Settled: the same frames on 3 polls in a row, not `from`.
+      @MainActor func settle(from: [NSRect], side: Bool) async -> [NSRect]? {
+        var last = frames(side), still = 0
+        let ok = await poll(2.0) {
+          let now = frames(side)
+          still = same(now, last) && !same(now, from) ? still + 1 : 0
+          last = now
+          return still >= 3
+        }
+        return ok ? last : nil
+      }
+      var missed: [String] = []
+      var done = 0
+      @MainActor func run(_ label: String, side: Bool, _ toggle: @MainActor () -> Void) async {
+        let start = frames(side)
+        for (round, delay) in [0.035, 0.05, 0.07, 0.09, 0.11, 0.13, 0.16, 0.04, 0.06, 0.08, 0.1, 0.12].enumerated() {
+          toggle()
+          guard await settle(from: start, side: side) != nil else {
+            missed.append("\(label) round \(round): the toggle didn't move the cards (\(frames(side)))"); return
+          }
+          await ctx.sleep(delay)
+          toggle()
+          done += 1
+          if !(await poll(2.0) { same(frames(side), start) }) {
+            missed.append(String(format: "%@ round %d: undone %.0f ms after it settled, the cards stayed at %@ (were %@)",
+                                 label, round, delay * 1000, "\(frames(side))", "\(start)"))
+            // Back to the start for the next round, if the state can get there.
+            toggle(); _ = await poll(2.0) { same(frames(side), start) }
+            if !same(frames(side), start) { return }
+          }
+          await ctx.sleep(0.1)
+        }
+      }
+      let sidebar: @MainActor () -> Void = { delegate.toggleSidebar(nil) }
+      let focus: @MainActor () -> Void = { app.setFocusMode(!app.focus.focusMode) }
+      // Panel closed.
+      await run("⌘← panel closed", side: false, sidebar)
+      await run("focus panel closed", side: false, focus)
+      // A side page open.
+      app.actions.toggleTabInSideView(sideTab)
+      if !app.rightPanel.showing { app.effects.setSplitScreen(open: true) }
+      try await ctx.waitUntil("the side page shows", timeout: 10) { app.runtime.browser(for: sideTab)?.view.window === w }
+      await ctx.sleep(1.0)
+      await run("⌘← side page open", side: true, sidebar)
+      await run("focus side page open", side: true, focus)
+      ctx.log("\(done) undone, \(missed.count) missed")
+      ctx.expect(missed.isEmpty, "⌘← and focus mode over and over: every toggle back takes the cards back", missed.joined(separator: "; "))
+    }
+  }
+}
+
+/// How ⌘→ performs: 10 opens and closes with a side page, then 10
+/// with the glass side view, recorded (a screen recording without `--in-process-gpu`; window captures with it). Per toggle:
+/// the time from the ⌘→ to the first frame that moves (the main card's red edge), the frames over the slide that came late
+/// (more than 1.5 display frames after the last) and the longest gap, the main thread's CPU from the ⌘→ to the slide's end
+/// (its time per frame of the slide too), the root's SwiftUI layouts, and the pages' Chromium resizes. Logged as medians and
+/// worst cases for before / after comparisons; checks only that frames were recorded. Its own suite, run only when named
+/// (`uiperf-right-panel`): about two minutes, for comparisons, not in every `ui` run.
+final class UIRightPanelPerfSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("uiperf-right-panel", explicitOnly: true) { s in
+      s.summary = "⌘→ opening and closing the right panel, 10 times each: first moving frame, late frames, main-thread CPU (comparisons)."
+      UISuites().addRightPanelPerfTests(s)
+    }]
+  }
+}
+
+extension UISuites {
+  func addRightPanelPerfTests(_ s: E2ESuite) {
+    s.test("right panel perf: cmd-right opening and closing, 10 times each with a side page and the glass side view", timeout: 420,
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+      let recording = !ctx.runner.options.inProcessGPU
+      if recording ? !E2EWindowStream.isAvailable : !E2ECapture.isAvailable {
+        try ctx.skip(recording ? "no Screen Recording permission (needed without --in-process-gpu)" : "window capture unavailable")
+      }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let scheme = app.colorScheme
+      app.colorScheme = .light
+      let countersWere = ShellPerfCounters.enabled
+      ShellPerfCounters.enabled = true
+      defer {
+        ShellPerfCounters.enabled = countersWere
+        if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+        app.colorScheme = scheme
+      }
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      let t = try await ctx.workspace(d, "Perf", tree: [("m", []), ("s", [])],
+                                      urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
+      try await ctx.clickRow(d, w, t["m"])
+      try await ctx.waitUntil("main page displayed", timeout: 10) { ctx.isDisplayed(d, w, t["m"]) }
+      let main = try ctx.unwrap(d.e2eBrowser(tabID: t["m"]), "main browser")
+      let sideTab = try ctx.unwrap(app.library.workspaces.flatMap(\.tabs).first { $0.id.uuidString == t["s"] }, "side page")
+      await ctx.sleep(1.2)
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let mainContainer = try ctx.unwrap(main.view.superview, "main page container")
+      @MainActor func windowFrame(_ v: NSView) -> NSRect { v.convert(v.bounds, to: nil) }
+      var bands: [NSView] = []
+      func walk(_ v: NSView) {
+        if v is ToolbarBandFillView { bands.append(v) }
+        for sub in v.subviews { walk(sub) }
+      }
+      walk(content)
+      let band = try ctx.unwrap(bands.min { abs(windowFrame($0).minX - windowFrame(mainContainer).minX)
+        < abs(windowFrame($1).minX - windowFrame(mainContainer).minX) }, "main band")
+      let bandRow = w.frame.height - windowFrame(band).minY - 4
+      let frameInterval = 1.0 / Double(w.screen?.maximumFramesPerSecond ?? 60)
+
+      struct Toggle {
+        var kind: String; var firstMove, late, worstGap, cpu, cpuPerFrame: Double
+        var layouts, resizes, mainResizes, mainSettles, sideWidths: Int
+      }
+      var toggles: [Toggle] = []
+
+      @MainActor func toggle(_ kind: String) async throws {
+        final class Samples {
+          var cpu: [(time: TimeInterval, ms: Double)] = []; var sideWidths = Set<Int>()
+          var mainWidth: CGFloat = 0; var mainResizes = 0; var mainSettles = 0
+        }
+        let samples = Samples()
+        samples.mainWidth = main.view.frame.width
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in
+          MainActor.assumeIsolated {
+            samples.cpu.append((ProcessInfo.processInfo.systemUptime, RightPanelFrames.mainThreadCPU()))
+            let width = main.view.frame.width
+            if abs(width - samples.mainWidth) > 1 { samples.mainResizes += 1 } else if abs(width - samples.mainWidth) > 0.01 { samples.mainSettles += 1 }
+            samples.mainWidth = width
+            if let side = app.runtime.browser(for: sideTab)?.view, side.window != nil { samples.sideWidths.insert(Int(side.frame.width.rounded())) }
+          }
+        }
+        let stream = recording ? try await E2EWindowStream.start(w) : nil
+        let sampler = recording ? nil : try ctx.unwrap(E2EScreenSampler(window: w, rect: content.bounds, keepsImages: true), "screen sampler")
+        await ctx.sleep(0.2)
+        ShellPerfCounters.reset()
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        let key = ProcessInfo.processInfo.systemUptime
+        let cpuAtKey = RightPanelFrames.mainThreadCPU()
+        app.toggleSplitScreen()  // what ⌘→ runs (`toggleRightPanel`)
+        await ctx.sleep(1.0)
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+        let layouts = ShellPerfCounters.rootContents, resizes = ShellPerfCounters.pageResizes
+        let frames: [(time: TimeInterval, image: CGImage?, contentScale: CGFloat)] = if let stream {
+          await stream.stop().map { ($0.time, $0.image, $0.contentScale) }
+        } else {
+          sampler?.stop().map { ($0.time, $0.image, 1) } ?? []
+        }
+        // The main card's visible right edge on each frame (its band's red).
+        let edges: [(time: TimeInterval, x: CGFloat)] = frames.compactMap { f in
+          guard let image = f.image, let red = RightPanelFrames.scan(image, row: bandRow, scale: w.backingScaleFactor * f.contentScale).red
+          else { return nil }
+          return (f.time, red.upperBound)
+        }
+        guard let before = edges.last(where: { $0.time < key })?.x ?? edges.first?.x,
+              let firstMove = edges.first(where: { $0.time >= key && abs($0.x - before) > 1 }) else {
+          ctx.log("\(kind): no frame moved"); return
+        }
+        let settledAt = edges.last(where: { $0.time >= firstMove.time && abs($0.x - (edges.last?.x ?? $0.x)) > 0.5 })?.time ?? firstMove.time
+        let end = edges.first(where: { $0.time > settledAt })?.time ?? settledAt
+        let slide = edges.filter { $0.time >= firstMove.time && $0.time <= end }
+        let gaps = zip(slide.dropFirst(), slide).map { $0.time - $1.time }
+        let late = gaps.filter { $0 > 1.5 * frameInterval }.count
+        let cpuAtEnd = samples.cpu.first(where: { $0.time >= end })?.ms ?? samples.cpu.last?.ms ?? cpuAtKey
+        let slideFrames = max(1, Int(((end - firstMove.time) / frameInterval).rounded()))
+        let one = Toggle(kind: kind, firstMove: (firstMove.time - key) * 1000, late: Double(late), worstGap: (gaps.max() ?? 0) * 1000,
+                         cpu: cpuAtEnd - cpuAtKey, cpuPerFrame: (cpuAtEnd - cpuAtKey) / Double(slideFrames), layouts: layouts,
+                         resizes: resizes, mainResizes: samples.mainResizes, mainSettles: samples.mainSettles,
+                         sideWidths: samples.sideWidths.count)
+        toggles.append(one)
+        ctx.log(String(format: "%@: first move %.0f ms after the key, slide %.0f ms (%d frames, %d late, longest gap %.0f ms), main thread %.1f ms CPU (%.2f ms per frame), %d root layouts, main page resized %d (+%d sub-point settles), all pages' frame size changes %d, side page widths %d",
+                       kind, one.firstMove, (end - firstMove.time) * 1000, slide.count, late, one.worstGap, one.cpu, one.cpuPerFrame,
+                       layouts, one.mainResizes, one.mainSettles, resizes, one.sideWidths))
+      }
+
+      // With a side page.
+      app.actions.toggleTabInSideView(sideTab)
+      if !app.rightPanel.showing { app.effects.setSplitScreen(open: true) }
+      try await ctx.waitUntil("the side page shows", timeout: 10) {
+        app.displayedSecondaryTab === sideTab && app.runtime.browser(for: sideTab)?.view.window === w
+      }
+      await ctx.sleep(1.0)
+      for _ in 0..<10 {
+        try await toggle("page close"); await ctx.sleep(0.6)
+        try await toggle("page open"); await ctx.sleep(0.6)
+      }
+      // The glass side view.
+      app.actions.toggleTabInSideView(sideTab)
+      await ctx.sleep(0.5)
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      try await ctx.clickRow(d, w, t["m"])
+      await ctx.sleep(1.0)
+      for _ in 0..<10 {
+        try await toggle("glass open"); await ctx.sleep(0.6)
+        try await toggle("glass close"); await ctx.sleep(0.6)
+      }
+      for kind in ["page open", "page close", "glass open", "glass close"] {
+        let some = toggles.filter { $0.kind == kind }
+        func stat(_ key: KeyPath<Toggle, Double>, _ worst: ([Double]) -> Double? = { $0.max() }) -> String {
+          let values = some.map { $0[keyPath: key] }
+          return String(format: "%.1f / %.1f", RightPanelFrames.median(values), worst(values) ?? 0)
+        }
+        ctx.log("summary \(kind) (\(some.count) runs, median / worst): first move ms \(stat(\.firstMove)); late frames \(stat(\.late)); "
+                + "longest gap ms \(stat(\.worstGap)); main thread CPU ms \(stat(\.cpu)); per frame ms \(stat(\.cpuPerFrame)); "
+                + "root layouts \(some.map(\.layouts).sorted()); main page resizes \(some.map(\.mainResizes).sorted()) "
+                + "(+ settles \(some.map(\.mainSettles).sorted())); all frame size changes \(some.map(\.resizes).sorted()); "
+                + "side page widths \(some.map(\.sideWidths).sorted())")
+      }
+      ctx.expect(toggles.count >= 32, "toggles measured", "\(toggles.count) of 40")
+    }
+  }
+}
+
+/// What the right panel's tests read from a frame and from the main thread.
+enum RightPanelFrames {
+  struct Row { var red: ClosedRange<CGFloat>?; var tintedPastRed: CGFloat; var blue: ClosedRange<CGFloat>? }
+
+  /// Along a row (points from the window's left): the main card's solid red, how much tinted red (red seen through
+  /// something) lies past it, and the side page's solid blue.
+  static func scan(_ image: CGImage, row: CGFloat, scale: CGFloat) -> Row {
+    let y = Int((row * scale).rounded(.down))
+    guard y >= 0, y < image.height, let line = image.cropping(to: CGRect(x: 0, y: y, width: image.width, height: 1)),
+          let space = CGColorSpace(name: CGColorSpace.sRGB) else { return Row(tintedPastRed: 0) }
+    let n = line.width
+    var buf = [UInt8](repeating: 0, count: n * 4)
+    guard let c = CGContext(data: &buf, width: n, height: 1, bitsPerComponent: 8, bytesPerRow: n * 4, space: space,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return Row(tintedPastRed: 0) }
+    c.draw(line, in: CGRect(x: 0, y: 0, width: n, height: 1))
+    func px(_ x: Int) -> (Int, Int, Int) { (Int(buf[x * 4]), Int(buf[x * 4 + 1]), Int(buf[x * 4 + 2])) }
+    func red(_ x: Int) -> Bool { let (r, g, b) = px(x); return r > 200 && g < 70 && b < 70 }
+    func tinted(_ x: Int) -> Bool { let (r, g, b) = px(x); return !red(x) && r > g + 50 && r > b + 50 }
+    func blue(_ x: Int) -> Bool { let (r, g, b) = px(x); return b > 200 && r < 70 && g < 70 }
+    func span(_ test: (Int) -> Bool) -> ClosedRange<CGFloat>? {
+      guard let first = (0..<n).first(where: test), let last = (0..<n).last(where: test) else { return nil }
+      return CGFloat(first) / scale...CGFloat(last + 1) / scale
+    }
+    let redSpan = span(red)
+    let from = redSpan.map { Int(($0.upperBound * scale).rounded(.up)) } ?? 0
+    let tintedCount = from < n ? (from..<n).filter(tinted).count : 0
+    return Row(red: redSpan, tintedPastRed: CGFloat(tintedCount) / scale, blue: span(blue))
+  }
+
+  /// The right panel's side card host in a window's view tree (`SideCardHostView`).
+  @MainActor static func sideCardHost(in view: NSView) -> SideCardHostView? {
+    if let host = view as? SideCardHostView { return host }
+    for sub in view.subviews { if let host = sideCardHost(in: sub) { return host } }
+    return nil
+  }
+
+  static func text(_ r: ClosedRange<CGFloat>?) -> String { r.map { String(format: "%.0f…%.0f", $0.lowerBound, $0.upperBound) } ?? "-" }
+
+  /// The calling thread's CPU time so far (user + system), in ms: the main thread's, called there.
+  static func mainThreadCPU() -> Double {
+    var info = thread_basic_info()
+    var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<natural_t>.size)
+    let port = mach_thread_self()
+    defer { mach_port_deallocate(mach_task_self_, port) }
+    let kr = withUnsafeMutablePointer(to: &info) {
+      $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { thread_info(port, thread_flavor_t(THREAD_BASIC_INFO), $0, &count) }
+    }
+    guard kr == KERN_SUCCESS else { return 0 }
+    return Double(info.user_time.seconds + info.system_time.seconds) * 1000
+      + Double(info.user_time.microseconds + info.system_time.microseconds) / 1000
+  }
+
+  static func median(_ values: [Double]) -> Double {
+    let sorted = values.sorted()
+    guard !sorted.isEmpty else { return 0 }
+    return sorted.count % 2 == 1 ? sorted[sorted.count / 2] : (sorted[sorted.count / 2 - 1] + sorted[sorted.count / 2]) / 2
+  }
+}
