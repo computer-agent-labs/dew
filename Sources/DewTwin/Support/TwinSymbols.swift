@@ -51,7 +51,7 @@ enum TwinSymbols {
   }
 
   /// Takes a symbol `apply(to:)` gave `layer` off it.
-  static func clear(_ layer: CALayer) {
+  nonisolated static func clear(_ layer: CALayer) {
     layer.sublayers?.first { $0 is Shape }?.removeFromSuperlayer()
   }
 
@@ -113,7 +113,7 @@ enum TwinSymbols {
 
   /// Where a layer draws contents of `content` points in `bounds` for `gravity` (Core Animation's rule; `flipped`: the
   /// layer's y runs down, so "top" is its minY).
-  static func gravityRect(_ gravity: CALayerContentsGravity, content: CGSize, in bounds: CGRect, flipped: Bool) -> CGRect {
+  nonisolated static func gravityRect(_ gravity: CALayerContentsGravity, content: CGSize, in bounds: CGRect, flipped: Bool) -> CGRect {
     let w = content.width, h = content.height
     switch gravity {
     case .resize: return bounds
