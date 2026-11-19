@@ -6,9 +6,10 @@ import Observation
 /// blocker and the rest of the basics, the default browser, then the welcome card. Sign-in itself is the card's first
 /// state, before these. The basics were one page until 2026-11-18 (it was cluttered): `basics` is now Search
 /// your way, keeping its raw value so a setup saved on it picks up there; `browsing` is Browse in peace, after it.
-/// `appIcon` (2026-11-18): Settings' App icon choices, after the look.
+/// `appIcon` (2026-11-18): Settings' App icon choices, after the look. `ask` (Search your
+/// way was cramped): Ask your way, what ⌥ Return asks and AI, out of Search your way into a step of its own.
 public enum OnboardingPage: String, CaseIterable, Sendable {
-  case importData = "import", apps, look, appIcon, basics, browsing, defaultBrowser, welcome
+  case importData = "import", apps, look, appIcon, basics, ask, browsing, defaultBrowser, welcome
 }
 
 /// Where the import page is: picking a browser, what comes over, bringing it over, then what landed.
@@ -17,7 +18,7 @@ public enum OnboardingImportStage: String, Sendable {
 }
 
 /// The setup's pages and where it is among them. The path skips Pick your apps when the import brought applets (Arc's
-/// favorites, Zen's essentials), so the step dots count 7 there and 8 when apps show. Continue runs the page's gate (the
+/// favorites, Zen's essentials), so the step dots count 8 there and 9 when apps show. Continue runs the page's gate (the
 /// default-browser prompt) and moves on; back is the header's chevron; the last page completes.
 @MainActor
 @Observable

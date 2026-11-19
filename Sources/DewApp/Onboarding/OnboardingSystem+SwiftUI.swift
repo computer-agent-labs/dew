@@ -54,7 +54,7 @@ extension OnboardingSystem {
     case .appIcon:
       // The Dock under the window, the icon picked in it.
       spec.overlay = .dock(icon: appIcon.rawValue)
-    case .look, .basics, .defaultBrowser, .welcome:
+    case .look, .basics, .ask, .defaultBrowser, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = magicTint.opacity(0.15) }
@@ -67,7 +67,7 @@ extension OnboardingSystem {
         spec.accentDark = Color(rgba: dark).opacity(0.45)
       }
     }
-    if model.page == .basics {
+    if model.page == .basics || model.page == .ask {
       spec.overlay = .lazySearch(lazySearchLook)
     }
     // macOS's prompt, until Dew is the default (then there's nothing to confirm). While the real one is up, not the

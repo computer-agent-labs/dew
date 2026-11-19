@@ -16,7 +16,6 @@ struct SetupView: View {
   private var columnKey: String {
     if model.page == .importData { return "import.\(model.importStage == .pick ? "pick" : "what")" }
     if model.page == .look, system.editingCustomTheme { return "look.custom" }
-    if model.page == .basics, system.asking { return "basics.ask" }
     return model.page.rawValue
   }
 
@@ -68,6 +67,7 @@ struct SetupView: View {
       if system.editingCustomTheme { PersonalLookColumn(system: system, header: header) } else { LookColumn(system: system, header: header) }
     case .appIcon: AppIconColumn(system: system, header: header)
     case .basics: SearchColumn(system: system, header: header)
+    case .ask: AskColumn(system: system, header: header)
     case .browsing: BrowsingColumn(system: system, header: header)
     case .defaultBrowser: DefaultBrowserColumn(system: system, header: header)
     case .welcome: WelcomeColumn(system: system)
