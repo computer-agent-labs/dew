@@ -161,15 +161,20 @@ struct RootView: View {
     // doesn't fall on the main page (none edge to edge: radius 0).
     CardLevitationShadow(cards: shadowCards(geo), style: WindowCorners.style)
       .animation(AnimationPolicy.app(PeekModalContainer.openSpring), value: ModalLayer.peekShown(app))
+    // Each card's typing halo is cut out over the other card only when they sit side by side (docked split). A side card
+    // over the main one (hover mode, `rightPanelOverlay`) would cut away nearly all of a halo; there, a glow may fall on
+    // the other card as its levitation shadow does.
+    let sideBySide = geo.sideCard.map { !$0.intersects(geo.mainCard) } ?? false
     PaneCard(pane: .main, card: geo.mainCard, band: geo.toolbarBand, content: geo.mainContent, cornerRadius: geo.cornerRadius,
-             neighbour: geo.sideCard)
+             neighbour: sideBySide ? geo.sideCard : nil)
       .dewToolTipUnderPanel()
     // Shown, or the cheat sheet kept closed (`sidePlace`): one place in the tree either way, so closing and opening
     // it again never takes its views out of the window.
     let side = sidePlace(geo, size: size)
     if let side {
       SidePaneCard(card: side.card, band: side.band, content: side.content, cornerRadius: geo.cornerRadius,
-                   isOverlay: !side.parked && app.rightPanel.showHover, neighbour: geo.mainCard, parked: side.parked)
+                   isOverlay: !side.parked && app.rightPanel.showHover, neighbour: sideBySide ? geo.mainCard : nil,
+                   parked: side.parked)
         .dewToolTipUnderPanel()
         // Kept closed, it goes at once when another side view takes the panel (nothing of it is drawn to fade out).
         .transition(side.parked ? .identity : .opacity)
