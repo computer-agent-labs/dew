@@ -1128,19 +1128,25 @@ final class TwinPasswordGenerator: NSView {
     y += ls.height + 5
     let mins = minLabel.intrinsicContentSize, maxs = maxLabel.intrinsicContentSize
     let sh = slider.intrinsicContentSize.height
-    place(minLabel, CGRect(x: 15 - 2, y: y + (sh - mins.height) / 2, width: mins.width, height: mins.height))
-    place(maxLabel, CGRect(x: 15 + inner - maxs.width + 2, y: y + (sh - maxs.height) / 2, width: maxs.width, height: maxs.height))
-    let sx = 15 + mins.width - 4 + 8
-    place(slider, CGRect(x: sx, y: y, width: max(0, 15 + inner - maxs.width + 4 - 8 - sx), height: sh))
-    y += sh + 5 + 5
+    // SwiftUI's `Slider` with its end labels, as today's draws it at 1x: the row 3 pt taller than AppKit's slider, the track
+    // 1 pt down in it, 3 pt from each label's text (an NSSlider frame keeps 5 pt either side of its track), the labels'
+    // middles 1.5 pt below the track's.
+    let sy = y + 1
+    place(minLabel, CGRect(x: 15 - 3, y: sy + (sh - mins.height) / 2 + 1.5, width: mins.width, height: mins.height))
+    place(maxLabel, CGRect(x: 15 + inner - maxs.width + 2, y: sy + (sh - maxs.height) / 2 + 1.5, width: maxs.width, height: maxs.height))
+    let sx = 15 + mins.width - 4 + 3
+    place(slider, CGRect(x: sx, y: sy, width: max(0, 15 + inner - maxs.width + 4 - 3 - sx), height: sh))
+    y += sh + 3 + 5 + 5
     for (label, toggle, _) in toggles {
-      // The switch laid out by its track (its alignment rect), as SwiftUI's `Toggle` is: the frame's room for the focus
-      // ring stays outside the row, so rows are the track's height apart and the track ends at the column's edge.
-      let ss = toggle.intrinsicContentSize, r = toggle.alignmentRectInsets
-      let track = CGSize(width: ss.width - r.left - r.right, height: ss.height - r.top - r.bottom)
+      // The switch laid out by its track, as SwiftUI's `Toggle` is: a small NSSwitch's frame keeps 2 pt above and below
+      // its 20 pt track and 5 pt right of it (its alignment rect says none), so rows are the track's height apart and the
+      // track ends at the column's edge.
+      let ss = toggle.intrinsicContentSize
+      let room = (vertical: max(0, (ss.height - 20) / 2), right: CGFloat(5))
+      let trackHeight = ss.height - 2 * room.vertical
       let lh = label.intrinsicContentSize
-      let rowHeight = max(track.height, lh.height)
-      place(toggle, CGRect(x: 15 + inner - track.width - r.left, y: y + (rowHeight - track.height) / 2 - r.top,
+      let rowHeight = max(trackHeight, lh.height)
+      place(toggle, CGRect(x: 15 + inner - ss.width + room.right, y: y + (rowHeight - trackHeight) / 2 - room.vertical,
                            width: ss.width, height: ss.height))
       place(label, CGRect(x: 15 - 2, y: y + (rowHeight - lh.height) / 2, width: lh.width, height: lh.height))
       if apply { label.textColor = .labelColor }
