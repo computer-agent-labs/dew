@@ -346,7 +346,7 @@ final class TwinModalLayer: NSView {
     // A wide dialog is 590 pt (`ModalDialogStyle.wide`), centred on its modal's box, which may be narrower.
     let wide = content is TwinWideDialog || content is TwinAutoSyncModal || content is TwinMoveLinkRulesModal
     let width = content is TwinPromptCard ? TwinPromptCard.width : wide ? TwinWideDialog.width : content is TwinAppletPicker ? TwinAppletPicker.width
-      : content is TwinPreferences || content is TwinG3Modal ? content.fittingSize.width
+      : content is TwinPreferences || content is TwinG3Modal || content is TwinSyncBrowserModalView ? content.fittingSize.width
       : dimensions.width.map { min($0, bounds.width) } ?? 480
     let height: CGFloat
     if let search = content as? TwinLazySearch {
