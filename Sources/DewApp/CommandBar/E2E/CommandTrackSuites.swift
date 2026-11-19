@@ -392,6 +392,33 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expectEqual(extensions.model.pendingDefaults[.passwordManager], bitwarden, "waiting for its install")
       }
 
+      // A link from another app opens in a mini-window, where people sign in too: the saved logins list under the field
+      // there, as over a pane's page (before, the list was up in the page's state but nothing drew it).
+      s.test("passwords: a login field in a mini-window lists the saved logins under it", timeout: 60, requires: web) { ctx in
+        let (d, _, _) = try await ctx.commandTrackShell()
+        let (_, passwords) = try await builtInPasswords(ctx)
+        let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/passwords/login.html")
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true && !!document.getElementById('p')", timeout: 15)
+        try await ctx.waitUntil("the content script reports the login form", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab.id) }
+        let host = try ctx.unwrap(tab.url?.host(), "fixture host")
+        try passwords.controller.store.save(host: host, username: "e2e-mini-list", password: "e2e-mini-list-pass", label: "")
+        passwords.controller.storeDidChange()
+        ctx.onCleanup {
+          try? passwords.controller.store.delete(host: host, username: "e2e-mini-list")
+          passwords.controller.storeDidChange()
+        }
+        _ = try await ctx.js(browser, "(function(){ var p = document.getElementById('p'); p.focus(); p.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
+        try await ctx.waitUntil("suggestions up for the mini-window's page", timeout: 5) { passwords.controller.suggestions[tab.id]?.visible == true }
+        ctx.expectEqual(passwords.controller.suggestions[tab.id]?.credentials.map(\.username), ["e2e-mini-list"], "the site's saved login")
+        await ctx.sleep(0.5)
+        ctx.capture(mini, "mini-window-login-list")
+        passwords.controller.selectRow(tabID: tab.id, index: 0)
+        let filled = try await ctx.waitForJS(browser,
+          "document.getElementById('u').value === 'e2e-mini-list' && document.getElementById('p').value === 'e2e-mini-list-pass'", timeout: 10)
+        ctx.expect(filled.truthy, "the pick fills the mini-window's form")
+      }
+
       /// Dew Keychain as the default password manager for a save-prompt test (the state restore puts the profile's back).
       @MainActor func builtInPasswords(_ ctx: E2EContext) async throws -> (CommandSystem, PasswordsSystem) {
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")

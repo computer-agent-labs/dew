@@ -68,6 +68,18 @@ struct MiniWindowRootView: View {
           }
           .withElevation(fullscreen ? .base : .low)
           .offset(x: pageFrame.minX, y: pageFrame.minY)
+        // Saved logins and addresses under the focused field (page coordinates → the page's frame, top-left), as over a
+        // pane's page (`PaneCard.pageOverlays`).
+        if let passwords = app.passwords {
+          passwords.suggestionsOverlay(tabID: tab.id)
+            .frame(width: pageFrame.width, height: pageFrame.height)
+            .offset(x: pageFrame.minX, y: pageFrame.minY)
+          if let autofill = passwords.autofill {
+            autofill.suggestionsOverlay(tabID: tab.id)
+              .frame(width: pageFrame.width, height: pageFrame.height)
+              .offset(x: pageFrame.minX, y: pageFrame.minY)
+          }
+        }
         // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift). Not while
         // the page is stuck or crashed: that card says what's wrong (its toast goes with the view, back after).
         if tab.liveState.trouble == nil {
