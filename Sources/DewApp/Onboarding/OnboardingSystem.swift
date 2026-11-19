@@ -76,10 +76,11 @@ final class OnboardingSystem {
   /// The "Set Up with Dew" tick: on by default when it shows (`offersSetup`). Set Up with Dew starts
   /// once the card gives way, after the SigmaOS offer, and the walkthrough waits for it.
   var setUpWithDew = true
-  /// Pages an import must bring for the welcome card to offer Set Up with Dew.
-  static let setupMinimumPages = 15
+  /// Pages an import must bring for the welcome card to offer Set Up with Dew: any (it was 15, which hid it
+  /// after an 8-page Arc import).
+  static let setupMinimumPages = 1
 
-  /// The welcome card offers Set Up with Dew: an import from any browser landed with enough pages. With AI off too
+  /// The welcome card offers Set Up with Dew: an import from any browser brought pages. With AI off too
   /// (2026-11-19): the walkthrough's card asks for AI to be turned on when it comes to it.
   var offersSetup: Bool {
     guard let summary = importSummary, summary.tabs >= Self.setupMinimumPages, let app else { return false }
