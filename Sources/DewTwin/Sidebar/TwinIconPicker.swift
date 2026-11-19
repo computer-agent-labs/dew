@@ -255,7 +255,9 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       // the 280 pt and the sections' headers at its leading edge (measured 19 Nov: the grid and headers sat 8 and
       // 30 px right of today's on a Mac without a trackpad).
       let width = bounds.width - 24
-      scroll.frame = CGRect(x: 12, y: y, width: width, height: max(0, bounds.height - y - 12))
+      // Down to the editor's bottom: today's VStack has no room under its ScrollView (the twin's stopped 12 pt short and
+      // cut the next section's header).
+      scroll.frame = CGRect(x: 12, y: y, width: width, height: max(0, bounds.height - y))
       grid.contentWidth = width - Self.legacyScrollerWidth
       grid.frame = CGRect(x: 0, y: 0, width: grid.contentWidth, height: max(grid.contentHeight, scroll.bounds.height))
     } else {
