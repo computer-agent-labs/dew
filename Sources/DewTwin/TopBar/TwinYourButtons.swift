@@ -200,7 +200,7 @@ final class TwinSpaceSlot: NSView {
     dash.frame = bounds
     // `.strokeBorder` inside the slot's frame less 4 pt top and bottom.
     dash.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 4.5), radius: 4.5)
-    dash.strokeColor = NSColor.labelColor.withAlphaComponent(0.35).cgColor(in: effectiveAppearance)
+    dash.strokeColor = NSColor.labelColor.opacity(0.35).cgColor(in: effectiveAppearance)
   }
 }
 
@@ -221,7 +221,7 @@ enum TwinYourButtons {
     TwinLayerMotion.set(layer, frame: rect, animation: move)
     TwinLayerMotion.set(layer, path: TwinShapes.continuous(CGRect(origin: .zero, size: rect.size).insetBy(dx: 0.5, dy: 0.5), radius: 7.5),
                         animation: move)
-    layer.strokeColor = NSColor.labelColor.withAlphaComponent(0.3).cgColor(in: appearance)
+    layer.strokeColor = NSColor.labelColor.opacity(0.3).cgColor(in: appearance)
   }
 
   /// A button's right-click (`EditableButton`'s `.contextMenu`): Remove Button (Remove Space), then Customize Buttons….
@@ -741,7 +741,7 @@ final class TwinButtonCluster: NSView {
             // `Divider().padding(.vertical, 5).opacity(0.5)`.
             downloadsDivider.isHidden = false
             downloadsDivider.frame = CGRect(x: x, y: 5, width: 1, height: height - 10)
-            downloadsDivider.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor(in: appearance)
+            downloadsDivider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
             x += 1
           }
         }

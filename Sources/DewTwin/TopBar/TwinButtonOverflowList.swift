@@ -153,14 +153,14 @@ final class TwinButtonListRow: NSView {
     let h = bounds.height
     fill.frame = bounds
     fill.path = TwinShapes.continuous(bounds, radius: 6)
-    fill.fillColor = NSColor.labelColor.withAlphaComponent(hovers && hovering && !disabled ? hoverOpacity : 0).cgColor(in: appearance)
+    fill.fillColor = NSColor.labelColor.opacity(hovers && hovering && !disabled ? hoverOpacity : 0).cgColor(in: appearance)
     var x = leading
     // `CommandRowIcon`: a glyph 17 pt high, an image 20, in a 20 pt box.
     let boxHeight: CGFloat = icon.isIconLike ? 17 : 20
     if iconDrawnFor.map({ $0.0 != icon || $0.1 != appearance.name || $0.2 != scale }) ?? true {
       iconDrawnFor = (icon, appearance.name, scale)
       iconFrame = nil
-      if let drawn = TwinIconGlyph.draw(icon, .init(color: NSColor.labelColor.withAlphaComponent(0.8), fontSize: 16, size: 20, height: boxHeight,
+      if let drawn = TwinIconGlyph.draw(icon, .init(color: NSColor.labelColor.opacity(0.8), fontSize: 16, size: 20, height: boxHeight,
                                                     imageCornerRadius: 3, templateRendering: true),
                                         cache: nil, offline: true, appearance: appearance, scale: scale) {
         iconLayer.contents = drawn.image

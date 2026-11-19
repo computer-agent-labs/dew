@@ -555,7 +555,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     }
     border.frame = bounds
     border.path = Self.shape(bounds.insetBy(dx: 0.25, dy: 0.25), radius: 13.75)
-    border.strokeColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor(in: appearance)
+    border.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
   }
 
   /// Square at the top, `radius` continuous corners below (`UnevenRoundedRectangle(bottomLeadingRadius: 14, …)`).
@@ -746,9 +746,9 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       let scale = window?.backingScaleFactor ?? 2
       fill.frame = bounds
       fill.path = TwinShapes.continuous(bounds, radius: 8)
-      fill.fillColor = NSColor.labelColor.withAlphaComponent(hoverable && hovering ? 0.08 : 0.05).cgColor(in: appearance)
+      fill.fillColor = NSColor.labelColor.opacity(hoverable && hovering ? 0.08 : 0.05).cgColor(in: appearance)
       let boxHeight: CGFloat = icon.isIconLike ? 17 : 20
-      if let drawn = TwinIconGlyph.draw(icon, .init(color: NSColor.labelColor.withAlphaComponent(0.8), fontSize: 16, size: 20, height: boxHeight,
+      if let drawn = TwinIconGlyph.draw(icon, .init(color: NSColor.labelColor.opacity(0.8), fontSize: 16, size: 20, height: boxHeight,
                                                     imageCornerRadius: 3, templateRendering: true),
                                         cache: nil, offline: true, appearance: appearance, scale: scale) {
         iconLayer.contents = drawn.image
@@ -1059,7 +1059,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       let accent = app.palette.accent.cgColor(in: appearance)
       dash.frame = emptyHost.bounds
       dash.path = TwinShapes.continuous(emptyHost.bounds.insetBy(dx: 0.5, dy: 0.5), radius: 7.5)
-      dash.strokeColor = over ? accent : NSColor.labelColor.withAlphaComponent(0.18).cgColor(in: appearance)
+      dash.strokeColor = over ? accent : NSColor.labelColor.opacity(0.18).cgColor(in: appearance)
       lit.strokeColor = accent
       if builtIns.isEmpty { lit.isHidden = true }
     }
@@ -1086,7 +1086,8 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       layer?.addSublayer(fill)
       layer?.addSublayer(glyph)
       label.font = .systemFont(ofSize: 12)
-      label.textColor = NSColor.labelColor.withAlphaComponent(0.8)
+      // `.foregroundStyle(.primary.opacity(0.8))`: the primary's own alpha times 0.8, in the chip's light or dark.
+      label.textColor = NSColor.labelColor.opacity(0.8)
       label.setAccessibilityElement(false)
       addSubview(label)
       setAccessibilityElement(true)
@@ -1130,9 +1131,9 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       let appearance = effectiveAppearance
       fill.frame = bounds
       fill.path = TwinShapes.continuous(bounds, radius: 6)
-      fill.fillColor = NSColor.labelColor.withAlphaComponent(hover.hovering ? 0.09 : 0.05).cgColor(in: appearance)
+      fill.fillColor = NSColor.labelColor.opacity(hover.hovering ? 0.09 : 0.05).cgColor(in: appearance)
       var x: CGFloat = 9
-      if let image = TwinSymbols.image("square.dashed", pointSize: 12, color: NSColor.labelColor.withAlphaComponent(0.8), appearance: appearance,
+      if let image = TwinSymbols.image("square.dashed", pointSize: 12, color: NSColor.labelColor.opacity(0.8), appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
         glyph.contents = image.image
         glyph.contentsScale = image.scale
