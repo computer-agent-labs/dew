@@ -196,7 +196,9 @@ class TwinWorkspaceRowTileBase: NSView {
     let mirrored = layer.contentsAreFlipped() != isFlipped
     let corner = CGPoint(x: rect.minX, y: mirrored ? bounds.height - rect.maxY : rect.minY)
     let p = window.convertPointToBacking(convert(corner, to: nil))
-    let snapped = convert(window.convertPointFromBacking(CGPoint(x: p.x.rounded(), y: p.y.rounded())), from: nil)
+    // A half pixel goes right and down the screen, as SwiftUI rounds (the backing's y runs up: down is the lower pixel;
+    // 19 Nov: `.rounded()` took it up, every tile's glyph a pixel above today's at 1x).
+    let snapped = convert(window.convertPointFromBacking(CGPoint(x: (p.x + 0.5).rounded(.down), y: (p.y - 0.5).rounded(.up))), from: nil)
     return CGRect(origin: CGPoint(x: snapped.x, y: mirrored ? bounds.height - snapped.y - rect.height : snapped.y), size: rect.size)
   }
 
