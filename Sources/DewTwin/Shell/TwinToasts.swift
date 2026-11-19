@@ -887,7 +887,12 @@ final class TwinToasts: NSView {
     /// top and its icon 1 px off).
     private var titleRowHeight: CGFloat {
       let scale = window?.backingScaleFactor ?? 2
-      let tallest = max(icon.bounds.height, title.intrinsicContentSize.height, toast?.showsDismissButton == true ? dismiss.fittingSize.height : 0)
+      // The ✕ counts at its symbol's height (today's is a bare 13 pt semibold `multiply` in a plain button), not the pill
+      // view's fitting size (the key caps toast's row came out taller, its title 1-2 px low).
+      let cross = toast?.showsDismissButton == true
+        ? TwinSymbols.image("multiply", pointSize: 13, weight: .semibold, color: .labelColor, appearance: effectiveAppearance, scale: scale)?.size.height ?? 0
+        : 0
+      let tallest = max(icon.bounds.height, title.intrinsicContentSize.height, cross)
       return (tallest * scale).rounded(.up) / scale
     }
 
