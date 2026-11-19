@@ -107,11 +107,43 @@ final class TwinModalSearchList: NSView {
 
   /// A row's height (`ModalOptionRow`: 15 pt above and below the taller of the 30 pt icon and the text, the 14 pt title and
   /// its subtitle 2 pt under it): 60 for one line, 66 with a subtitle.
-  static func optionRowHeight(_ option: TwinModalOption) -> CGFloat {
+  static func optionRowHeight(_ option: TwinModalOption, textWidth: CGFloat = .greatestFiniteMagnitude) -> CGFloat {
+    let title = textHeight(option.title, width: textWidth)
+    let text = option.subtitle.map { title + 2 + textHeight($0, width: textWidth) } ?? title
+    return 15 + max(30, text) + 15
+  }
+
+  /// A 14 pt text's height wrapped at `width`, as SwiftUI's `Text` with no line limit lays it out (one line: the font's
+  /// line height, rounded up).
+  static func textHeight(_ string: String, width: CGFloat) -> CGFloat {
     let font = NSFont.systemFont(ofSize: 14)
     let line = ceil(font.ascender - font.descender + font.leading)
-    let text = option.subtitle == nil ? line : line + 2 + line
-    return 15 + max(30, text) + 15
+    guard width < .greatestFiniteMagnitude / 2, !string.isEmpty else { return line }
+    let bounds = NSAttributedString(string: string, attributes: [.font: font])
+      .boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
+    return max(line, ceil(bounds.height))
+  }
+
+  /// The width `ModalOptionRow`'s title and subtitle wrap at in a row `rowWidth` wide: its 20 pt sides, the 30 pt icon,
+  /// the HStack's 10 pt spacings (after the icon, before the Spacer) and the text's own 10 pt leading padding; a right
+  /// text adds its second Spacer's 10 pt, its 10 pt and its 10 pt padding, the key caps 10 pt and their width.
+  static func textWidth(rowWidth: CGFloat, rightTextWidth: CGFloat?, capsWidth: CGFloat) -> CGFloat {
+    var w = rowWidth - 40 - 30 - 10 - 10 - 10
+    if let rightTextWidth { w -= 30 + rightTextWidth }
+    if capsWidth > 0 { w -= 10 + capsWidth }
+    return max(0, w)
+  }
+
+  /// A right text's width as SwiftUI lays it (`Text`, 14 pt, one line).
+  static func rightTextWidth(_ string: String) -> CGFloat {
+    ceil(NSAttributedString(string: string, attributes: [.font: NSFont.systemFont(ofSize: 14)]).size().width)
+  }
+
+  /// The option's key caps' width (`KeycapView`s side by side).
+  static func capsWidth(_ option: TwinModalOption, colors: TwinPaletteColors, appearance: NSAppearance, scale: CGFloat) -> CGFloat {
+    guard let labels = option.shortcutLabels else { return 0 }
+    let style: TwinKeycap.Style = labels.contains("shift") || labels.contains("arrow.right") ? .secondary : .primary
+    return TwinKeycap.row(labels, style: style, colors: colors, appearance: appearance, scale: scale).reduce(0) { $0 + $1.layout.width }
   }
 
   /// Each shown row's top, and the rows' end last (`rows.count + 1` values), from `rebuild()`.
@@ -387,7 +419,13 @@ final class TwinModalSearchList: NSView {
     }
     while rows.count > options.count { rows.removeLast().removeFromSuperview() }
     var tops: [CGFloat] = [0]
-    for option in options { tops.append(tops[tops.count - 1] + Self.optionRowHeight(option)) }
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    for option in options {
+      let width = Self.textWidth(rowWidth: Self.width, rightTextWidth: option.rightText.map(Self.rightTextWidth),
+                                 capsWidth: Self.capsWidth(option, colors: colors, appearance: appearance, scale: scale))
+      tops.append(tops[tops.count - 1] + Self.optionRowHeight(option, textWidth: width))
+    }
     rowTops = tops
     let cache = app.commandSystem?.imageCache
     for (k, (row, option)) in zip(rows, options).enumerated() {
@@ -551,6 +589,11 @@ final class TwinModalSearchList: NSView {
         label.maximumNumberOfLines = 1
         addSubview(label)
       }
+      // `Text` with no line limit: the title and subtitle wrap at the row's text width (they were cut with "…").
+      for label in [title, subtitle] {
+        label.lineBreakMode = .byWordWrapping
+        label.maximumNumberOfLines = 0
+      }
       subtitle.textColor = .secondaryLabelColor
       right.textColor = .secondaryLabelColor
     }
@@ -657,14 +700,18 @@ final class TwinModalSearchList: NSView {
       }
       title.stringValue = option.title
       title.textColor = .labelColor
-      let ts = title.intrinsicContentSize
       subtitle.isHidden = option.subtitle == nil
       subtitle.stringValue = option.subtitle ?? ""
-      let ss = subtitle.intrinsicContentSize
-      let textHeight = ts.height + (option.subtitle == nil ? 0 : 2 + ss.height)
+      let wrap = TwinModalSearchList.textWidth(rowWidth: bounds.width, rightTextWidth: option.rightText.map(TwinModalSearchList.rightTextWidth),
+                                               capsWidth: TwinModalSearchList.capsWidth(option, colors: colors, appearance: appearance, scale: scale))
+      let th = TwinModalSearchList.textHeight(option.title, width: wrap)
+      let sh = option.subtitle.map { TwinModalSearchList.textHeight($0, width: wrap) } ?? 0
+      let tw = min(ceil(title.intrinsicContentSize.width) - 4, wrap)
+      let sw = min(ceil(subtitle.intrinsicContentSize.width) - 4, wrap)
+      let textHeight = th + (option.subtitle == nil ? 0 : 2 + sh)
       let top = (bounds.height - textHeight) / 2
-      title.frame = CGRect(x: x - 2, y: top, width: max(0, min(ts.width, end - x + 4)), height: ts.height)
-      subtitle.frame = CGRect(x: x - 2, y: top + ts.height + 2, width: max(0, min(ss.width, end - x + 4)), height: ss.height)
+      title.frame = CGRect(x: x - 2, y: top, width: max(0, tw + 4), height: th)
+      subtitle.frame = CGRect(x: x - 2, y: top + th + 2, width: max(0, sw + 4), height: sh)
       for label in [title, subtitle] { label.alphaValue = highlighted ? 1 : 0.7 }
     }
 
