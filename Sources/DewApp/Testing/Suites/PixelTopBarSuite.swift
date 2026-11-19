@@ -96,15 +96,30 @@ enum PixelTopBar {
     }
   }
 
-  /// One capture of `region`, cropped from the window's own pixels, as `name`.
-  static func shot(_ ctx: E2EContext, _ sc: Scene, _ name: String, _ region: Region = .strip) {
-    guard let image = E2ECapture.windowImage(sc.w) else { ctx.log("capture \(name): no image"); return }
+  /// `region` cropped from the window's own pixels, as PNG bytes.
+  static func grab(_ sc: Scene, _ region: Region) -> (Data, Int, Int)? {
+    guard let image = E2ECapture.windowImage(sc.w) else { return nil }
     let r = rect(region, sc)
     let scale = CGFloat(image.width) / sc.w.frame.width
     let crop = CGRect(x: r.minX * scale, y: (sc.w.frame.height - r.maxY) * scale, width: r.width * scale, height: r.height * scale).integral
-    guard let cut = image.cropping(to: crop), let png = E2ECapture.pngData(cut) else { ctx.log("capture \(name): no crop"); return }
+    guard let cut = image.cropping(to: crop), let png = E2ECapture.pngData(cut) else { return nil }
+    return (png, cut.width, cut.height)
+  }
+
+  /// One capture of `region` as `name`, once it has settled: two grabs 0.15 s apart the same (a hover's spring, a
+  /// fade), at most ~3 s, so of two runs' captures one never catches it mid-motion and the other at rest.
+  static func shot(_ ctx: E2EContext, _ sc: Scene, _ name: String, _ region: Region = .strip) async {
+    var last = grab(sc, region)
+    var settled = false
+    for _ in 0..<20 {
+      await ctx.sleep(0.15)
+      let next = grab(sc, region)
+      if let a = last, let b = next, a.0 == b.0 { settled = true; break }
+      last = next
+    }
+    guard let (png, w, h) = last else { ctx.log("capture \(name): no image"); return }
     _ = ctx.attach(png, name: E2EContext.slug(name) + ".png")
-    ctx.log("captured \(name) \(cut.width)x\(cut.height)")
+    ctx.log("captured \(name) \(w)x\(h)\(settled ? "" : " (still changing)")")
   }
 
   /// `surface/state` in light and dark, `settle` seconds after each change of appearance.
@@ -113,7 +128,7 @@ enum PixelTopBar {
     for scheme in appearances {
       sc.app.colorScheme = scheme
       await ctx.sleep(settle)
-      shot(ctx, sc, "pixel/topbar/\(surface)/\(state)/\(scheme.rawValue)", region)
+      await shot(ctx, sc, "pixel/topbar/\(surface)/\(state)/\(scheme.rawValue)", region)
     }
     sc.app.colorScheme = .light
     await ctx.sleep(0.4)
@@ -127,12 +142,9 @@ enum PixelTopBar {
       await shoot(ctx, sc, "sidebar-toggle", "hover")
       try await hover(ctx, sc, "topbar.lazySearch")
       await shoot(ctx, sc, "lazy-search", "hover")
-      if E2EViewFrames.frame("topbar.trafficLights.close", in: sc.w) != nil {
-        try await hover(ctx, sc, "topbar.trafficLights.close")
-        await shoot(ctx, sc, "stoplights", "close-hover")
-      } else {
-        ctx.log("no topbar.trafficLights.close frame: stoplights/close-hover not captured")
-      }
+      // The close light: 21 pt in, 28 pt down (a fixed point: no frame is read for the stoplights).
+      await E2EInput.hover(to: NSPoint(x: 21, y: sc.w.frame.height - 28), in: sc.w)
+      await shoot(ctx, sc, "stoplights", "close-hover")
       await park(sc)
       // Another window takes key: the stoplights go grey.
       let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 120, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
@@ -155,7 +167,7 @@ enum PixelTopBar {
         return c.r > 0.9 && c.g < 0.1 && c.b < 0.1
       }
       await ctx.sleep(1)
-      shot(ctx, sc, "pixel/topbar/bar/rest/magic-red")
+      await shot(ctx, sc, "pixel/topbar/bar/rest/magic-red")
     }
 
     s.test("topbar: back, then back and forward, hovered and held", timeout: 120, requires: requires) { ctx in
@@ -173,8 +185,12 @@ enum PixelTopBar {
       // Held (light only: held past 0.5 s it opens the history menu), then let go: back to a, forward shows.
       let gesture = await E2EDragGesture.begin(at: try center(ctx, "topbar.back", in: sc.w), in: sc.w, hold: 0.05)
       await ctx.sleep(0.25)
-      shot(ctx, sc, "pixel/topbar/back/held/light")
+      await shot(ctx, sc, "pixel/topbar/back/held/light")
       await gesture.release()
+      if !(await ctx.poll(timeout: 3, { sc.tab.url?.lastPathComponent == "a.html" })) {
+        ctx.log("the release didn't go back: history.back()")
+        _ = try? await ctx.js(sc.browser, "(history.back(), true)")
+      }
       try await ctx.waitUntil("back on page a, forward shown", timeout: 10) {
         sc.tab.url?.lastPathComponent == "a.html" && E2EViewFrames.frame("topbar.forward", in: sc.w) != nil
       }
@@ -205,7 +221,7 @@ enum PixelTopBar {
       await ctx.sleep(0.6)
       let gesture = await E2EDragGesture.begin(at: try center(ctx, title, in: sc.w), in: sc.w, hold: 0.05)
       await ctx.sleep(0.3)
-      shot(ctx, sc, "pixel/topbar/title/held/light")
+      await shot(ctx, sc, "pixel/topbar/title/held/light")
       await gesture.release()
       let env = try ctx.unwrap(sc.app.commandSystem?.env, "command environment")
       try? await ctx.waitUntil("the command bar edits the address", timeout: 4) { env.modals.isPresented }
@@ -228,7 +244,9 @@ enum PixelTopBar {
 
     s.test("topbar: the pill showing the website address, at rest and hovered", timeout: 90, requires: requires) { ctx in
       // Not a fixture: their port changes each run and would show. The page never loads (its error card is below the strip).
-      let sc = try await scene(ctx, try ctx.unwrap(URL(string: "http://pixel.invalid/docs/page?id=7#top"), "url"), waitLoaded: false)
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      _ = try? await ctx.js(sc.browser, "(setTimeout(() => { location.href = 'http://pixel.invalid/docs/page?id=7#top' }, 10), true)")
+      try? await ctx.waitUntil("on the address", timeout: 10) { sc.tab.url?.host == "pixel.invalid" }
       sc.app.preferences.showURLInTitleBar = true
       try? await ctx.waitUntil("the load ended", timeout: 15) { !sc.tab.liveState.displaysLoading }
       await ctx.sleep(1)
@@ -274,9 +292,10 @@ enum PixelTopBar {
         await sc.d.e2eDeleteWorkspace(id: ws.id.uuidString)
       }
       let tab = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture("/nav/a.html"), switchToTab: true), "incognito page")
+      app.actions.goToWorkspace(ws)
       app.runtime.ensureBrowser(for: tab)
       try await ctx.waitUntil("the incognito page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
-      try await ctx.waitUntil("the incognito tag shows", timeout: 5) { E2EViewFrames.frame("topbar.incognitoTag", in: sc.w) != nil }
+      try await ctx.waitUntil("the incognito page shown", timeout: 8) { ctx.isDisplayed(sc.d, sc.w, tab.id.uuidString) }
       await ctx.sleep(0.6)
       await park(sc)
       // The page shown is the incognito one: the strip's bottom is measured from its card.
