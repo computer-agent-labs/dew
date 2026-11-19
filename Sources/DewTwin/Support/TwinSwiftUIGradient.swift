@@ -30,6 +30,10 @@ enum TwinSwiftUIGradient {
       case radial(center: CGPoint, startRadius: CGFloat, endRadius: CGFloat)
     }
 
+    /// Where the drawing's origin is in the layer: a `Canvas` whose view reaches past the layer (`ignoresSafeArea`, clipped
+    /// to the layer) is drawn moved by this, which SwiftUI concatenates on its own before the drawing's transform. The
+    /// dither stays anchored at the layer's origin.
+    var origin: CGPoint = .zero
     /// The rect filled, in the drawing's own space (before `transform`).
     var rect: CGRect
     /// The drawing's transform (a `GraphicsContext`'s after its `translateBy` / `scaleBy`), on the rect and the shading.
@@ -162,6 +166,9 @@ enum TwinSwiftUIGradient {
       }
     }
     unsafeBitCast(list.method(for: Sel.save), to: Plain.self)(list, Sel.save)
+    if fill.origin != .zero {
+      unsafeBitCast(list.method(for: Sel.concat), to: Concat.self)(list, Sel.concat, CGAffineTransform(translationX: fill.origin.x, y: fill.origin.y))
+    }
     unsafeBitCast(list.method(for: Sel.concat), to: Concat.self)(list, Sel.concat, fill.transform)
     unsafeBitCast(list.method(for: Sel.drawShape), to: DrawShape.self)(list, Sel.drawShape, shape, rbFill, 1, 0)
     unsafeBitCast(list.method(for: Sel.restore), to: Plain.self)(list, Sel.restore)

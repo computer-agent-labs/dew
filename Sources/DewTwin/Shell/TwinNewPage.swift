@@ -17,7 +17,7 @@ final class TwinNewPage: NSView {
   private let gradient: CALayer = TwinSwiftUIGradient.layer() ?? TwinStillLayer()
   private var drawsWithRenderBox: Bool { !(gradient is TwinStillLayer) }
   /// What the picture was drawn for: drawn again only when one of these changes.
-  private var drawn: (look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat)?
+  private var drawn: (look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat, reach: CGFloat)?
   /// What it draws: read when it appears, on a theme change and each minute, never in layout or drawing (port rule 1).
   private var look: NewPageBackdrop.Look
   private var timer: Timer?
@@ -143,11 +143,17 @@ final class TwinNewPage: NSView {
     guard size.width > 0, size.height > 0 else { return }
     let look = self.look
     let scale = window?.backingScaleFactor ?? 2
-    if let drawn, drawn.look == look, drawn.size == size, drawn.scale == scale { return }
+    let reach = drawsWithRenderBox ? reachUp : 0
+    if let drawn, drawn.look == look, drawn.size == size, drawn.scale == scale, drawn.reach == reach { return }
     if drawsWithRenderBox {
       gradient.contentsScale = scale
-      TwinSwiftUIGradient.set(Self.fill(look, in: size), on: gradient)
-      drawn = (look, size, scale)
+      // Today's `NewPageBackgroundView` ignores the safe area: its Canvas reaches up past the card to the window's top
+      // (through the title bar's safe area) and is clipped to the card, so its gradient is laid out over that taller box
+      // and drawn moved up by `reach` (seen in RenderBox: the display list's (0, -9) under a card 9 pt down).
+      var fill = Self.fill(look, in: CGSize(width: size.width, height: size.height + reach))
+      fill.origin = CGPoint(x: 0, y: -reach)
+      TwinSwiftUIGradient.set(fill, on: gradient)
+      drawn = (look, size, scale, reach)
       return
     }
     let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
@@ -192,7 +198,18 @@ final class TwinNewPage: NSView {
     guard let image = eight.makeImage() else { return }
     gradient.contents = image
     gradient.contentsScale = scale
-    drawn = (look, size, scale)
+    drawn = (look, size, scale, 0)
+  }
+
+  /// How far today's Canvas reaches above this view: up to the window's top, within the title bar's height (the safe
+  /// area SwiftUI's `ignoresSafeArea` extends it into); 0 outside a window.
+  private var reachUp: CGFloat {
+    guard let window, let content = window.contentView else { return 0 }
+    let rect = content.convert(bounds, from: self)
+    let gap = content.isFlipped ? rect.minY : content.bounds.height - rect.maxY
+    // `contentLayoutRect` is in the window's own space (y up), as the content view's bounds are under a full-size one.
+    let titleBar = content.bounds.height - window.contentLayoutRect.maxY
+    return max(0, min(gap, titleBar)).rounded()
   }
 
   /// `NewPageBackdropView`'s fill for `look` in a `size` box, as its `Canvas` records it: 33 samples over the ray, mixed in
