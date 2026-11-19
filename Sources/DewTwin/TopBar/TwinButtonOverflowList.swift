@@ -239,6 +239,11 @@ final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
     frame.size = CGSize(width: Self.width, height: fittingHeight)
     popover.contentSize = frame.size
     popover.show(relativeTo: anchor.bounds, of: anchor, side: .bottom)
+    // The list's window takes the keyboard as it opens; with Full Keyboard Access its first button has it, ringed, as
+    // today's SwiftUI list's first − (while customizing) has.
+    if let first = rows.lazy.compactMap({ ($0 as? EditableRow)?.keyView }).first, first.acceptsFirstResponder {
+      window?.makeFirstResponder(first)
+    }
     return popover
   }
 
@@ -406,6 +411,9 @@ final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
 
     override var isFlipped: Bool { true }
 
+    /// Its control that takes the keyboard: the −.
+    var keyView: NSView { minus }
+
     override func layout() {
       super.layout()
       row.frame = bounds
@@ -506,6 +514,19 @@ final class TwinRemoveBadgeRow: NSView {
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+  // A SwiftUI button: with Full Keyboard Access it takes the keyboard (the list's first one has it as the list opens,
+  // `TwinButtonOverflowList.present`) and wears AppKit's focus ring round its 22 × 30 frame; Space presses it.
+  override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled }
+  override var canBecomeKeyView: Bool { acceptsFirstResponder }
+  override var focusRingMaskBounds: NSRect { bounds }
+  override func drawFocusRingMask() { NSBezierPath(rect: bounds).fill() }
+  override func keyDown(with event: NSEvent) {
+    guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " " else {
+      return super.keyDown(with: event)
+    }
+    action?()
+  }
+
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true
@@ -519,6 +540,8 @@ final class TwinRemoveBadgeRow: NSView {
     glyph.contentsScale = image.scale
     glyph.bounds = CGRect(origin: .zero, size: image.size)
     glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    // Its ring follows its frame (it can take the keyboard before the list is first laid out).
+    if window?.firstResponder === self { noteFocusRingMaskChanged() }
   }
 
   // Pointer action: none — a button
