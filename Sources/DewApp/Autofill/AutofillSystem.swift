@@ -136,6 +136,7 @@ final class AutofillSystem {
       do {
         guard let target else { throw AutofillController.FillError.noField }
         try controller.fill(tabID: tabID, card: card, target: target)
+        Analytics.capture(.cardFilled)
       } catch AutofillController.FillError.missingCard {
         passwords.context.showToast(ToastRequest(title: "Card not found", icon: "creditcard.fill", sentiment: .negative))
       } catch {

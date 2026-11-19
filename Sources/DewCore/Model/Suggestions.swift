@@ -276,6 +276,8 @@ public final class Suggestions {
   public func take(_ s: Suggestion) {
     memory.done.insert(s.id)
     save()
+    // Its kind (Dew's own word for it), never its id, which can hold a site (docs/analytics.md).
+    Analytics.capture(.suggestionAnswered(kind: s.kind, answer: "taken"))
     s.perform()
   }
 
@@ -283,6 +285,7 @@ public final class Suggestions {
   public func dismiss(_ s: Suggestion) {
     memory.done.insert(s.id)
     save()
+    Analytics.capture(.suggestionAnswered(kind: s.kind, answer: "not_now"))
   }
 
   /// Never: no suggestion of its kind again.
@@ -290,6 +293,7 @@ public final class Suggestions {
     memory.neverKinds.insert(s.kind)
     memory.done.insert(s.id)
     save()
+    Analytics.capture(.suggestionAnswered(kind: s.kind, answer: "never"))
   }
 
   /// The suggestion `id` if it's on offer (the command bar acts on its row by id).

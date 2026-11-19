@@ -564,6 +564,199 @@ const char kPrintHold[] = R"JS((function (dewShown, onShown) {
   return print;
 }))JS";
 
+// Dew shows none of Chromium's own passkey UI: not its autofill dropdown's
+// passkey entries ("Use a passkey from another device", saved passkeys), not its "Use your security key" dialog, its
+// phone / tablet QR dialog, PIN or account sheets. No pref or feature switch of Chromium 154 / 156 stops them short of
+// removing the API (blink's WebAuth: no PublicKeyCredential at all, which password managers' page scripts read), and
+// desktop Chrome always reports a security key or phone as possible, so its dropdown offers one whenever a page has a
+// conditional request pending. So WebAuthn requests stop in the page, before they reach Chromium: each main world gets,
+// before the page's scripts run (at its document's commit, OnLoadStart: see there), stand-ins for
+// CredentialsContainer.prototype.get / create and PublicKeyCredential's isConditionalMediationAvailable,
+// isUserVerifyingPlatformAuthenticatorAvailable and getClientCapabilities. Each is a Proxy of the original (name,
+// length, no prototype, "[native code]", `new` a TypeError), and calls that aren't WebAuthn (no `publicKey`: passwords,
+// FedCM, OTP; not an immediate one, below) go to the original unchanged. The API stays, so sites see a browser with no
+// passkeys, security keys or phones to offer:
+//   - a conditional get (passkey autofill) stays pending until the page aborts it (its signal's reason), as in a browser
+//     with nothing to suggest; it never rejects on its own: a password manager's page script races its own answer
+//     against the browser's (Bitwarden's Promise.race), and a rejection would end the race before its answer;
+//   - a modal get (a "Sign in with a passkey" button, a security key prompt) and a create (also conditional create)
+//     reject at once with NotAllowedError, Chromium's own error for a request that ends without a credential, so sites
+//     fall back to passwords; an aborted signal rejects with its reason, as Chromium does;
+//   - isConditionalMediationAvailable() is false, so sites don't start passkey autofill; true once something in the page
+//     has taken over navigator.credentials.get (a password manager's page script, which wraps it on the instance and
+//     answers conditional requests itself), so its passkey suggestions still come;
+//   - an immediate get (`uiMode: 'immediate'`, new in Chromium 158 and on by default: with `password: true` and no
+//     `publicKey` too, it goes to Chromium's authenticator and its sign-in sheet) rejects at once with NotAllowedError,
+//     Chromium's own answer when it has nothing to offer at once (a flow of its own, `immediate`: Dew's security key
+//     and phone UI lifting `get` doesn't bring Chromium's immediate sheet back);
+//   - isUserVerifyingPlatformAuthenticatorAvailable() is false (no platform passkeys: sites don't offer to create one),
+//     and getClientCapabilities() says the same (conditionalGet, conditionalCreate, hybridTransport, immediateGet,
+//     passkeyPlatformAuthenticator, userVerifyingPlatformAuthenticator false; the rest as Chromium says).
+// Every main world, web pages' and the rest (an extension's own pages, a popup's about:blank): a fresh frame a page
+// makes to reach an untouched original gets its own stand-ins as its about:blank commits (inside the page's appendChild).
+// A password manager's page script (MAIN world, after this) wraps the stand-ins: what it answers itself is unchanged,
+// and what it hands back to the browser ends here. Also stopped: Digital Credentials (`navigator.credentials.get /
+// create({digital})`: Chromium's phone dialog), rejected with NotAllowedError, as when the person cancels. Not Secure
+// Payment Confirmation: with no passkey of Dew's to match it ends with AbortError and no window.
+// What a request asks is read once and Blink gets a view of the options that answers the same (a getter that answers
+// differently the second time can't slip past). `flows` lets a flow through to Chromium as before, one by one
+// (`conditional`, `get`, `create`, `digital`, `immediate`: see kChromiumPasskeyFlows), for system passkeys and
+// Dew's own security key and phone UI later. The originals are taken here, so a page changing them later changes
+// nothing. Not covered: a page reaching, in the same script, into a window whose document hasn't committed yet (an
+// iframe on its way to its src, `window.open` before its first commit), before that script ends: Blink adds the
+// interfaces after CEF's OnContextCreated, and the stand-ins come in a microtask there.
+const char kPasskeyGate[] = R"JS((function (flows, state) {
+  const win = window, later = win.queueMicrotask, timer = win.setTimeout;
+  let tries = 0;
+  const install = () => {
+    if (state(false)) return true;  // this document has them already
+    const Creds = win.CredentialsContainer, PKC = win.PublicKeyCredential;
+    if (typeof Creds !== 'function' || typeof PKC !== 'function') {
+      // A window whose document hasn't committed (an iframe's or a popup's initial empty document) gets the interfaces
+      // just after its context is made: again in a microtask (a page script that reached into the window has them
+      // once that script ends), then in a task. An insecure context never has them.
+      if (tries === 0 && typeof later === 'function') { tries = 1; Reflect.apply(later, win, [install]); }
+      else if (tries === 1 && typeof timer === 'function') { tries = 2; Reflect.apply(timer, win, [install, 0]); }
+      return false;
+    }
+    const apply = Reflect.apply, reflectGet = Reflect.get;
+    const define = Object.defineProperty, describe = Object.getOwnPropertyDescriptor;
+    const P = Promise, then = P.prototype.then, rejected = P.reject, resolved = P.resolve, DE = win.DOMException;
+    const add = EventTarget.prototype.addEventListener;
+    const aborted = describe(AbortSignal.prototype, 'aborted').get, reason = describe(AbortSignal.prototype, 'reason').get;
+    const credsOf = describe(Navigator.prototype, 'credentials').get;
+    const notAllowed = () => new DE('The operation either timed out or was not allowed. See: ' +
+        'https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.', 'NotAllowedError');
+    const isObject = v => (typeof v === 'object' && v !== null) || typeof v === 'function';
+    // What a request asks, read once (a getter can answer differently the next time); Blink is given a view of the
+    // options that answers the same (`view`). Reading may throw: the call rejects with it, as Blink's would.
+    const read = options => {
+      if (!isObject(options)) return { kind: null };
+      const publicKey = options.publicKey, digital = options.digital, mediation = options.mediation;
+      // uiMode as Blink reads it (an enum: ToString once; a Symbol throws, as in Blink). password is read once and Blink
+      // gets that value: a boolean to get, a PasswordCredential's data or form to create (a boolean there is a TypeError).
+      let uiMode = options.uiMode;
+      if (uiMode !== undefined) uiMode = `${uiMode}`;
+      const passwordOption = options.password, password = !!passwordOption;
+      const kind = publicKey !== undefined ? 'webauthn' : digital !== undefined ? 'digital'
+                 : uiMode === 'immediate' && password ? 'immediate' : null;
+      // An immediate sign-in, with a passkey or passwords only: a flow of its own (Chromium's immediate sheet).
+      const immediate = uiMode === 'immediate' && (kind === 'webauthn' || kind === 'immediate');
+      let signal = null;  // an AbortSignal of any frame (its brand, not instanceof)
+      if (kind !== null) {
+        const s = options.signal;
+        try { if (s !== undefined && s !== null) { apply(aborted, s, []); signal = s; } } catch (e) {}
+      }
+      return { kind, immediate, publicKey, digital, mediation, uiMode, passwordOption, signal, options };
+    };
+    const view = (args, r) => {
+      if (!isObject(r.options)) return args;
+      const pinned = new Proxy(r.options, { get: (target, key, receiver) =>
+        key === 'publicKey' ? r.publicKey : key === 'digital' ? r.digital : key === 'mediation' ? r.mediation
+          : key === 'uiMode' ? r.uiMode : key === 'password' ? r.passwordOption : reflectGet(target, key, receiver) });
+      const out = [pinned];
+      for (let i = 1; i < args.length; i++) out[i] = args[i];
+      return out;
+    };
+    const cancelled = signal => signal !== null && apply(aborted, signal, []);
+    const refuse = signal => new P((_, reject) => reject(cancelled(signal) ? apply(reason, signal, []) : notAllowed()));
+    const hold = signal => new P((_, reject) => {
+      if (signal === null) return;
+      if (cancelled(signal)) { reject(apply(reason, signal, [])); return; }
+      apply(add, signal, ['abort', () => reject(apply(reason, signal, [])), { once: true }]);
+    });
+    const replace = (target, name, handler) => {
+      const d = describe(target, name);
+      if (!d || typeof d.value !== 'function') return null;
+      const proxy = new Proxy(d.value, { apply: handler });
+      define(target, name, { value: proxy, writable: d.writable, enumerable: d.enumerable, configurable: d.configurable });
+      return proxy;
+    };
+    // Whatever `this` is: a CredentialsContainer of another frame is one too, and a wrong one would only be refused by
+    // Blink (its TypeError becomes NotAllowedError here).
+    const request = (r, flow, original, self, args) => flows[flow] ? apply(original, self, view(args, r)) : refuse(r.signal);
+    const get = replace(Creds.prototype, 'get', (original, self, args) => {
+      let r;
+      try { r = read(args[0]); } catch (e) { return apply(rejected, P, [e]); }
+      if (r.kind === 'digital') return request(r, 'digital', original, self, args);
+      if (r.immediate) return request(r, 'immediate', original, self, args);
+      if (r.kind === 'webauthn' && r.mediation === 'conditional') {
+        return flows.conditional ? apply(original, self, view(args, r)) : hold(r.signal);
+      }
+      if (r.kind === 'webauthn') return request(r, 'get', original, self, args);
+      return apply(original, self, view(args, r));
+    });
+    replace(Creds.prototype, 'create', (original, self, args) => {
+      let r;
+      try { r = read(args[0]); } catch (e) { return apply(rejected, P, [e]); }
+      if (r.kind === 'digital') return request(r, 'digital', original, self, args);
+      // A conditional create (a password manager's passkey upgrade) is a conditional flow, not a dialog.
+      if (r.kind === 'webauthn') return request(r, r.mediation === 'conditional' ? 'conditional' : 'create', original, self, args);
+      return apply(original, self, view(args, r));
+    });
+    // Something in the page answers conditional requests itself: navigator.credentials.get isn't this stand-in any more.
+    const takenOver = () => {
+      try { return apply(credsOf, navigator, []).get !== get; } catch (e) { return false; }
+    };
+    replace(PKC, 'isConditionalMediationAvailable', (original, self, args) =>
+      flows.conditional ? apply(original, self, args) : apply(resolved, P, [takenOver()]));
+    replace(PKC, 'isUserVerifyingPlatformAuthenticatorAvailable', (original, self, args) =>
+      flows.create ? apply(original, self, args) : apply(resolved, P, [false]));
+    replace(PKC, 'getClientCapabilities', (original, self, args) => apply(then, apply(original, self, args), [caps => {
+      if (caps !== null && typeof caps === 'object') {
+        if (!flows.conditional) {
+          caps.conditionalGet = takenOver();
+          caps.conditionalCreate = false;
+        }
+        if (!flows.create) {
+          caps.passkeyPlatformAuthenticator = false;
+          caps.userVerifyingPlatformAuthenticator = false;
+        }
+        if (!flows.get) caps.hybridTransport = false;
+        if (!flows.immediate) caps.immediateGet = false;
+      }
+      return caps;
+    }]));
+    state(true);
+    return true;
+  };
+  return install();
+}))JS";
+
+// Which WebAuthn flows go to Chromium (kPasskeyGate). DEW_ENGINE_PASSKEY_DIALOG (the app sets it before Chromium
+// starts when the engine has Chromium patch 0029, whose passkey dialog the app shows as its own card) lets modal
+// sign-ins (`get`) and creates through: their security key, phone and account steps are Dew's then. Passkey autofill,
+// immediate sign-ins and Digital Credentials stay off (Chromium's dropdown, its immediate sign-in sheet, which offers
+// only what Chromium itself holds, and its phone dialog). DEW_ENGINE_CHROMIUM_PASSKEYS (renderers get the app's
+// environment) lets flows through for tests' positive controls and measurements: `conditional` (passkey autofill:
+// Chromium's dropdown entries), `get` (modal sign-in: its security key, phone and account dialogs), `create` (its
+// create dialogs; also says platform passkeys are there when they are), `digital` (Digital Credentials: its phone
+// dialog), `immediate` (an immediate sign-in, `uiMode: 'immediate'` with a passkey or passwords only: its immediate
+// sheet; also says immediateGet), or `all`.
+struct PasskeyFlows {
+  bool conditional = false;
+  bool get = false;
+  bool create = false;
+  bool digital = false;
+  bool immediate = false;
+  bool all() const { return conditional && get && create && digital && immediate; }
+};
+const PasskeyFlows kChromiumPasskeyFlows = [] {
+  PasskeyFlows flows;
+  const char* env = getenv("DEW_ENGINE_CHROMIUM_PASSKEYS");
+  const std::string list = env ? "," + std::string(env) + "," : "";
+  auto listed = [&](const char* name) {
+    return list.find(",all,") != std::string::npos || list.find("," + std::string(name) + ",") != std::string::npos;
+  };
+  const bool dialog = getenv("DEW_ENGINE_PASSKEY_DIALOG") != nullptr;
+  flows.conditional = listed("conditional");
+  flows.get = dialog || listed("get");
+  flows.create = dialog || listed("create");
+  flows.digital = listed("digital");
+  flows.immediate = listed("immediate");
+  return flows;
+}();
+
 // A native function the print hold calls (`dewShown`, `onShown`).
 class PrintHoldNative : public CefV8Handler {
  public:
@@ -1747,6 +1940,17 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   // forgotten (a document that replaced another in a new frame, one left in the back-forward cache: the engine takes the
   // load end of a page that comes back from it, whose DOMContentLoaded doesn't come again).
   void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, TransitionType transition_type) override {
+    // Every frame's new document, before its parser runs a page script: the passkey stand-ins. Blink tells CEF of
+    // a new main world (OnContextCreated) before it installs the secure-context interfaces (PublicKeyCredential,
+    // navigator.credentials: LocalWindowProxy::Initialize, DidCreateScriptContext then InstallConditionalFeatures),
+    // so they're added here, at commit, where the document's context is whole (made now if it wasn't yet).
+    if (frame && !kChromiumPasskeyFlows.all()) {
+      CefRefPtr<CefV8Context> context = frame->GetV8Context();
+      if (context && context->IsValid() && context->Enter()) {
+        InstallPasskeyGate(frame, context);
+        context->Exit();
+      }
+    }
     if (!browser || !frame || !frame->IsMain()) {
       return;
     }
@@ -1800,6 +2004,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (it != print_holds_.end() && it->second.context->IsSame(context)) {
       print_holds_.erase(it);
     }
+    auto gate = frame ? passkey_gates_.find(frame->GetIdentifier().ToString()) : passkey_gates_.end();
+    if (gate != passkey_gates_.end() && gate->second->IsSame(context)) {
+      passkey_gates_.erase(gate);
+    }
     // The document's media control goes with it too: a button pressed for a page that just left does nothing.
     auto control = frame ? media_controls_.find(frame->GetIdentifier().ToString()) : media_controls_.end();
     if (control != media_controls_.end() && control->second.context->IsSame(context)) {
@@ -1831,6 +2039,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (!IsMainWorld(frame, context)) {
       return;
     }
+    InstallPasskeyGate(frame, context);  // when the interfaces are already there; else at commit (OnLoadStart)
     CefRefPtr<CefV8Value> global = context->GetGlobal();
     const std::string url = frame->GetURL().ToString();
     const bool is_main = frame->IsMain();
@@ -2188,6 +2397,49 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
   }
 
+  // kPasskeyGate in this main world, once per document. Compiled without a script name, as the print hold: a
+  // page's stack through a stand-in shows "<anonymous>" frames, not a Dew address.
+  void InstallPasskeyGate(CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
+    if (kChromiumPasskeyFlows.all()) {
+      return;  // everything goes to Chromium
+    }
+    const std::string key = frame->GetIdentifier().ToString();
+    if (HasPasskeyGate(key, context)) {
+      return;
+    }
+    CefRefPtr<CefV8Value> factory;
+    CefRefPtr<CefV8Exception> exc;
+    if (!context->Eval(kPasskeyGate, "", 1, factory, exc) || !factory || !factory->IsFunction()) {
+      return;
+    }
+    const PasskeyFlows& flows = kChromiumPasskeyFlows;
+    CefRefPtr<CefV8Value> config = CefV8Value::CreateObject(nullptr, nullptr);
+    config->SetValue("conditional", CefV8Value::CreateBool(flows.conditional), V8_PROPERTY_ATTRIBUTE_NONE);
+    config->SetValue("get", CefV8Value::CreateBool(flows.get), V8_PROPERTY_ATTRIBUTE_NONE);
+    config->SetValue("create", CefV8Value::CreateBool(flows.create), V8_PROPERTY_ATTRIBUTE_NONE);
+    config->SetValue("digital", CefV8Value::CreateBool(flows.digital), V8_PROPERTY_ATTRIBUTE_NONE);
+    config->SetValue("immediate", CefV8Value::CreateBool(flows.immediate), V8_PROPERTY_ATTRIBUTE_NONE);
+    // state(false): does the document the stand-in runs in have them already? state(true): it has them now. The
+    // context is the one current when it's called (a retry runs later, in its own task or microtask).
+    CefRefPtr<CefV8Value> state = CefV8Value::CreateFunction("state", new PrintHoldNative([this, key](const CefV8ValueList& args) {
+      CefRefPtr<CefV8Context> current = CefV8Context::GetCurrentContext();
+      if (!current) {
+        return CefV8Value::CreateBool(false);
+      }
+      if (!args.empty() && args[0] && args[0]->IsBool() && args[0]->GetBoolValue()) {
+        passkey_gates_[key] = current;
+        return CefV8Value::CreateBool(true);
+      }
+      return CefV8Value::CreateBool(HasPasskeyGate(key, current));
+    }));
+    factory->ExecuteFunction(nullptr, {config, state});
+  }
+
+  bool HasPasskeyGate(const std::string& key, CefRefPtr<CefV8Context> context) const {
+    auto it = passkey_gates_.find(key);
+    return it != passkey_gates_.end() && it->second->IsSame(context);
+  }
+
   // "dew.shown" for `frame`: a print held there (its current document's) goes ahead once the page is shown.
   void PageShownChanged(CefRefPtr<CefFrame> frame) {
     auto it = print_holds_.find(frame->GetIdentifier().ToString());
@@ -2226,6 +2478,8 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     CefRefPtr<CefV8Value> release;
   };
   std::map<std::string, PrintHoldWait> print_holds_;
+  // Per frame, the document (context) that has the passkey stand-ins (kPasskeyGate).
+  std::map<std::string, CefRefPtr<CefV8Context>> passkey_gates_;
   // Per frame, its document's media control (kMediaObserver): that document's context and the function to call.
   struct MediaControl {
     CefRefPtr<CefV8Context> context;

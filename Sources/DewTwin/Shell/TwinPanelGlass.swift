@@ -162,8 +162,10 @@ final class TwinPanelGlass: NSView {
       fill.layer?.cornerRadius = cornerRadius
       fill.layer?.cornerCurve = .continuous
       let opacity = incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
-      fill.layer?.backgroundColor = (fillColor ?? background).cgColor(in: appearance)
-      fill.alphaValue = opacity
+      // The opacity in the colour, as today's `FrameGlass` (`shape.fill(fill.opacity(a))`): a view faded by `alphaValue`
+      // rounds its premultiplied channels the other way at a half (1 level off).
+      fill.layer?.backgroundColor = (fillColor ?? background).opacity(opacity).cgColor(in: appearance)
+      fill.alphaValue = 1
       darkRim.isHidden = !showsRim
       lightRim.isHidden = !showsRim
     } else {

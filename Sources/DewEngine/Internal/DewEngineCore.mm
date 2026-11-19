@@ -593,13 +593,15 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // and while that request is open (up to 30 s); at background priority otherwise, so an idle password manager no
     // longer competes with the page. DEW_ENGINE_EXTENSION_BROAD_VOTER=1 keeps the voter (a fallback);
     // DEW_ENGINE_EXTENSION_LEASE_SECONDS sets the lease (1–60; test arms 3, 10, 30).
-    // Measurement switches: each leaves one
-    // piece of Dew's own work on pages out, for speed and power arms. None is set in normal use; each is logged.
+    // Measurement switches: each leaves one piece of Dew's own work on pages out, for speed and
+    // power arms. None is set in normal use; each is logged.
+    // DEW_ENGINE_CHROMIUM_PASSKEYS (tests' positive control) lets WebAuthn flows through to Chromium's own UI.
     for (const char* arm : {"DEW_ENGINE_NO_PAGE_SCRIPTS", "DEW_ENGINE_NO_COLOR_OBSERVER", "DEW_ENGINE_NO_EDIT_OBSERVER",
                             "DEW_ENGINE_NO_MEDIA_OBSERVER", "DEW_ENGINE_NO_FOCUS_REPORTS", "DEW_ENGINE_SKIP_SCRIPTS",
                             "DEW_ENGINE_NO_TOP_SAMPLE", "DEW_ENGINE_NO_PAGE_PICTURE", "DEW_ENGINE_NO_EXTENSION_SW_VOTER",
                             "DEW_ENGINE_KEY_SEARCH_ON_HIDE", "DEW_ENGINE_NO_157_DEFAULTS", "DEW_ENGINE_NO_157_V8",
-                            "DEW_ENGINE_NO_157_FEATURES", "DEW_ENGINE_NO_NATIVE_FORM_SIGNAL"}) {
+                            "DEW_ENGINE_NO_157_FEATURES", "DEW_ENGINE_NO_NATIVE_FORM_SIGNAL",
+                            "DEW_ENGINE_CHROMIUM_PASSKEYS"}) {
       if (const char* v = getenv(arm)) {
         Log("engine: measurement switch %s=%s", arm, v);
       }
@@ -1239,6 +1241,7 @@ void DewActivateApp(void) {
   if (!dew::PageDiscard().discard) {
     dew::Log("page discard: no patch 0009 exports; hidden pages are freed by closing their browser (they reopen at their URL)");
   }
+  dew::PreparePasskeyDialog();
   dew::PumpInstall();
   engine->_app = new dew::App(settings);
   const double t0 = dew::NowMs();
@@ -1257,6 +1260,7 @@ void DewActivateApp(void) {
   dew::PumpSetRunning(true);
   dew::InstallExtensionPopupHandler();
   dew::InstallSiteQuestionHandlers();
+  dew::InstallPasskeyDialogHandler();
   dew::Log("CefInitialize ok in %.1f ms (sandbox=%d pipe=%d)", dew::NowMs() - t0, settings.sandboxed,
           dew::BrowserPipe::Get()->IsReady());
   dew::LaunchMark("engine.coreStarted");
@@ -2426,9 +2430,11 @@ static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until,
 // Engine-internal scripts, injected before the app's scripts.
 // Chrome Web Store: webstorePrivate.beginInstallWithManifest3 first asks Dew (ExtensionsController.onInstallRequest,
 // with the manifest's permissions); on approval the engine resumes the call with a user gesture and Chrome's own
-// install flow runs (its confirmation dialog is accepted by the engine, see DewBrowser -acceptChromeInstallDialog).
-// Once Chrome's call answers (after its dialog, or refusing before showing one) the page says so (`__dew.installEnded`),
-// so the engine stops waiting for a dialog that isn't coming.
+// install flow runs. With engine patch 0032 Chrome then asks Dew for its confirmation instead of making a dialog
+// (DewBrowser -chromeAsksInstall:), and the call goes on at once without Dew asking first, except for a theme, which
+// Chrome installs without asking. Without the patch Chrome's confirmation dialog is accepted by the engine (DewBrowser
+// -acceptChromeInstallDialog). Once Chrome's call answers (after its dialog, or refusing before showing one) the page
+// says so (`__dew.installEnded`), so the engine stops waiting for a dialog that isn't coming.
 // A private page (off the record: Chrome refuses installs there) gets `__dewInstallResume(n, 'handled')` once the engine
 // installed the extension into the shared profile itself; its completeInstall then succeeds without Chrome, and the
 // store never reports "incognito" (it would hide "Add to Chrome").
@@ -3199,6 +3205,8 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   if (!_quitting) {
     _quitting = YES;
     _quitStartedMs = now;
+    // Chrome's extension dialogs would close with their browsers: the prompts it asked Dew instead end now.
+    DewEndAllChromeExtensionPrompts();
     _quiescentSinceMs = 0;
     if (!dew::QuitFixedWaits()) {
       dew::PumpWatchQuit();
@@ -3743,6 +3751,7 @@ static NSInteger DewFileDescriptorLimit() {
     // read by the renderers, which get the app's environment).
     @"nativeFormSignal" : @(dew::NativeFormSignalExported()),
     @"nativeFormSignalOff" : @(getenv("DEW_ENGINE_NO_NATIVE_FORM_SIGNAL") != nullptr),
+    @"passkeyDialog" : @(dew::PasskeyDialogSupported()),
   };
 }
 

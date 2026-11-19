@@ -392,6 +392,8 @@ static NSString* StoreInstallScript(NSString* identifier, NSString* manifest, NS
                completion:(void (^)(NSString* result))completion {
   WhenNoDialog(^{
     [store setGhostOnScreenForDialogs:YES];
+    // With patch 0032 Chrome asks Dew instead of its dialog: yes for exactly this extension from this page.
+    DewExpectChromeExtensionPrompt(store, @"install", identifier, 120);
     Eval(store, StoreInstallScript(identifier, manifest, name), YES, ^(id value, NSString* error) {
       [store setGhostOnScreenForDialogs:NO];
       completion([value isKindOfClass:NSString.class] ? value : (error ?: @"no result"));
@@ -528,7 +530,10 @@ static BOOL StoreResultMayInstall(NSString* result) {
                           return;
                         }
                         void (^run)(void) = ^{
-                          if (accepting) {
+                          if (accepting && DewEngineAsksExtensionPrompts()) {
+                            // Chrome asks Dew instead of its dialog (patch 0032): yes for exactly this re-enable.
+                            DewExpectChromeExtensionPrompt(page, @"reenable", identifier, 15);
+                          } else if (accepting) {
                             [page setGhostOnScreenForDialogs:YES];
                             [page acceptChromeDialogWithin:10];
                           }
@@ -563,9 +568,14 @@ static BOOL StoreResultMayInstall(NSString* result) {
                           return;
                         }
                         WhenNoDialog(^{
-                          // Chrome confirms uninstalls from its WebUI; Dew already decided: accept it (invisible).
+                          // Chrome confirms uninstalls from its WebUI; Dew already decided: accept it (invisible), or
+                          // with patch 0032, answer Chrome's question for exactly this removal.
                           [page setGhostOnScreenForDialogs:YES];
-                          [page acceptChromeDialogWithin:10];
+                          if (DewEngineAsksExtensionPrompts()) {
+                            DewExpectChromeExtensionPrompt(page, @"uninstall", identifier, 15);
+                          } else {
+                            [page acceptChromeDialogWithin:10];
+                          }
                           NSString* js = [NSString stringWithFormat:@"chrome.management.uninstall(%@, {showConfirmDialog: true}).then(() => "
                                                                      "'ok', e => 'error:' + e.message)",
                                                                     DewJSONStringLiteral(identifier)];

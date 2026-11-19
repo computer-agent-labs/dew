@@ -67,6 +67,7 @@ final class MiniWindowRegistry {
     // (BrowserHostView only takes a popped-out page when it is the mini-window's).
     let id = UUID()
     tab.liveState.miniWindowID = id
+    if tab.workspace?.isPrivate != true { Analytics.capture(.miniWindowOpened(fromOtherApp: external)) }
     // On screen as it opens (macOS tells when it's covered): no player card shows for the moment it takes.
     tab.liveState.miniWindowOnScreen = true
     let screen = screen ?? Self.screenInUse

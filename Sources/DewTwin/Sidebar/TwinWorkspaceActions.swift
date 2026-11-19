@@ -319,7 +319,8 @@ final class TwinWorkspaceActions: NSView {
         chip.backgroundColor = NSColor.mildDanger.opacity(hovering ? 0.12 : 0).cgColor(in: appearance)
       } else {
         chip.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)
-        let box = CGRect(x: (bounds.width - 15) / 2, y: (bounds.height - 15) / 2, width: 15, height: 15)
+        // On whole pixels as SwiftUI centres it (at 5.5, 3.5 pt the broom was blurred).
+        let box = TwinPixel.centred(CGSize(width: 15, height: 15), on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
         glyph.isHidden = sweeping
         if sweeping {
           sweep.show(frame: box) { [weak self] image in self?.tinted(image, NSColor.labelColor.opacity(0.9), size: 15) }

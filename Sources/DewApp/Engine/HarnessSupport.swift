@@ -32,6 +32,26 @@ enum WindowCapture {
     return fn(.null, 1 << 3, UInt32(window.windowNumber), 1)?.takeRetainedValue()
   }
 
+  private typealias CreateImageFromArray = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+  private static let fromArray: CreateImageFromArray? = {
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray") else { return nil }
+    return unsafeBitCast(sym, to: CreateImageFromArray.self)
+  }()
+
+  /// `window` with its visible child windows and `over` on top (Chromium's dropdowns, bubbles and dialogs are windows
+  /// of their own), as they are composed on screen: the union of their frames.
+  static func captureWithChildren(_ window: NSWindow, over: [NSWindow] = []) -> CGImage? {
+    guard let fromArray else { return capture(window) }
+    func tree(_ w: NSWindow) -> [NSWindow] { [w] + (w.childWindows ?? []).filter(\.isVisible).flatMap(tree) }
+    var windows = tree(window)
+    for w in over where !windows.contains(where: { $0 === w }) { windows.append(w) }
+    // Front to back: the last ones over the first.
+    var ids = windows.reversed().map { UnsafeRawPointer(bitPattern: UInt($0.windowNumber)) }
+    guard let array = CFArrayCreate(nil, &ids, ids.count, nil) else { return nil }
+    // kCGWindowImageBoundsIgnoreFraming = 1, kCGWindowImageBestResolution = 1 << 3
+    return fromArray(.null, array, 1 | (1 << 3))?.takeRetainedValue()
+  }
+
   @discardableResult
   static func write(_ image: CGImage?, to url: URL) -> Bool {
     guard let image else { return false }

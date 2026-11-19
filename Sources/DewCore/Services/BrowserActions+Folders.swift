@@ -23,6 +23,7 @@ extension BrowserActions {
     let entries = FolderLayout.entries(of: workspace).filter { !$0.families.isEmpty && (!locked || LockedSection.holds($0)) }
     folder.anchor = FolderAnchor(after: entries.last?.families.last?.root.id)
     workspace.insertFolder(folder)
+    if !workspace.isPrivate { Analytics.capture(.folderCreated(divider: false)) }
     return folder
   }
 
@@ -64,6 +65,7 @@ extension BrowserActions {
     matchLock(of: roots, to: folder)
     FolderLayout.normalize(workspace)
     workspace.liveState.selection = []
+    if !workspace.isPrivate { Analytics.capture(.folderCreated(divider: false)) }
     return .folder(folder)
   }
 
@@ -75,6 +77,7 @@ extension BrowserActions {
     let divider = PageDivider(anchor: FolderAnchor(after: FolderLayout.rootPages(in: folder).last?.id))
     folder.insertDivider(divider, at: folder.dividers.count)
     if folder.isCollapsed { folder.isCollapsed = false }
+    if folder.workspace?.isPrivate != true { Analytics.capture(.folderCreated(divider: true)) }
     return divider
   }
 
@@ -94,6 +97,7 @@ extension BrowserActions {
     if let source, FolderLayout.pages(under: source).allSatisfy({ excluded($0) }) { source.setAnchor(FolderAnchor(before: first.id)) }
     let divider = PageDivider()
     folder.insertDivider(divider, at: folder.dividers.count)
+    if !workspace.isPrivate { Analytics.capture(.folderCreated(divider: true)) }
     place(roots, at: gap, in: workspace)
     for root in roots { root.setMembership(FolderMembership(folderID: folder.id, dividerID: divider.id)) }
     FolderLayout.normalize(workspace)
@@ -476,6 +480,7 @@ extension BrowserActions {
       removingTab(page, userInitiated: false, canUndo: true, stackUndo: stacked)
       stacked = true
     }
+    if !closed.isEmpty, !workspace.isPrivate { Analytics.capture(.folderMarkedDone(pages: closed.count)) }
     // Locked subpages of a closed page stay, out of their page: they keep the folder too.
     if FolderLayout.pages(in: folder).isEmpty, workspace.folders.contains(folder) {
       workspace.removeFolder(folder)

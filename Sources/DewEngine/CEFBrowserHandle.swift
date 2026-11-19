@@ -363,6 +363,12 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     delegate.browser(self, requestsDeviceChooser: CEFDeviceChooserRequest(core: request))
   }
 
+  @objc(browser:requestsPasskey:)
+  func browser(_ browser: DewBrowser, requestsPasskey request: DewPasskeyRequest) {
+    guard let delegate else { request.performAction(0, index: 0); return }
+    delegate.browser(self, requestsPasskey: CEFPasskeyRequest(core: request))
+  }
+
   @objc(browser:asksSiteQuestion:)
   func browser(_ browser: DewBrowser, asksSiteQuestion question: DewSiteQuestion) {
     guard let delegate, let fileAccess = CEFFileAccessQuestion(core: question) else { question.answer(-1); return }

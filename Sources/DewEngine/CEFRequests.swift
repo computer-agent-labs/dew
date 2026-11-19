@@ -379,6 +379,30 @@ final class CEFDeviceChooserRequest: DeviceChooserRequest {
   func rescan() { core.rescan() }
 }
 
+/// A passkey request with a phone or a security key, shown by the app instead of Chromium's dialog (patch 0029).
+@MainActor
+final class CEFPasskeyRequest: PasskeyRequest {
+  let core: DewPasskeyRequest
+  init(core: DewPasskeyRequest) {
+    self.core = core
+    core.onChange = { [weak self] in self?.onChange?() }
+    core.onClose = { [weak self] succeeded in self?.onClose?(succeeded) }
+  }
+  var onChange: (@MainActor () -> Void)?
+  var onClose: (@MainActor (_ succeeded: Bool) -> Void)?
+
+  var state: PasskeyState { PasskeyState.parse(core.state) }
+  var isClosed: Bool { core.isClosed }
+  var didSucceed: Bool { core.didSucceed }
+
+  @discardableResult func perform(_ action: PasskeyAction) -> Bool {
+    let code = action.engineCode
+    return core.performAction(code.action, index: code.index)
+  }
+
+  @discardableResult func enterPIN(_ pin: String) -> Bool { core.enterPIN(pin) }
+}
+
 /// A File System Access question Chromium would ask in its own dialog, asked by the app (patch 0018).
 @MainActor
 final class CEFFileAccessQuestion: FileAccessQuestion {

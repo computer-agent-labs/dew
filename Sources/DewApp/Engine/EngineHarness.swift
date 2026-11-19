@@ -385,6 +385,14 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
     onEvent?("closed", browser)
   }
 
+  /// Passkey requests the app was handed (Chromium patch 0029): cancelled, as an app with no card for them would.
+  private(set) var passkeyRequests = 0
+  func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest) {
+    passkeyRequests += 1
+    record("passkey \(request.state.step.rawValue) \(request.state.rpID)")
+    request.perform(.cancel)
+  }
+
   func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) {
     permissionLog.append("permission \(request.kinds.map(\.rawValue).sorted())")
     record("permission \(request.kinds) \(request.origin?.absoluteString ?? "")")

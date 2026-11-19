@@ -481,6 +481,8 @@ final class ExtensionsSystem {
       // Installing the chosen default password manager / ad blocker: active everywhere, whichever button.
       model.expectInstall(request.extensionID, scope: pendingDefaultIDs.contains(request.extensionID) ? .global : scope)
       request.respond(install: true)
+      // That one was installed, never which (docs/analytics.md).
+      Analytics.capture(.extensionInstalled)
     } else {
       request.respond(install: false)
     }

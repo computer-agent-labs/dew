@@ -134,6 +134,10 @@ extension SelfTestRunner {
     check("enable-refused-without-approval", refused && still?.isEnabled == false && still?.needsPermissionApproval == true && shownAfterRefusal.isEmpty,
           "refused=\(refused) enabled=\(String(describing: still?.isEnabled)) chromeUI=\(shownAfterRefusal)")
 
+    // With patch 0032 Chrome makes no dialog from here on (re-enable, permissions.request, removal): it asks Dew.
+    let asks = DewEngineBootstrap.asksExtensionPrompts
+    let madeBefore = DewEngineBootstrap.viewsDialogWindowsMade
+
     // 4. The user accepts in Dew: Chrome's re-enable path, its dialog answered by the engine and never seen.
     final class Seen { var windows: [String] = []; var watching = true }
     let seen = Seen()
@@ -223,6 +227,12 @@ extension SelfTestRunner {
     }
     harness.closeTab(page)
     ext.onExtensionPrompt = nil
+    let made = DewEngineBootstrap.viewsDialogWindowsMade - madeBefore
+    let watcher = DewEngineBootstrap.viewsDialogWatcherInstalled  // without it, 0 means nothing
+    metrics["extperm.chromeDialogWindowsMade"] = Double(made)
+    if asks {
+      check("no-chrome-dialog-made", watcher && made == 0, "Chrome Views dialog windows made for re-enable, permissions.request and removal: \(made) (counted: \(watcher))")
+    }
 
     if ext.installed.contains(where: { $0.id == id }) { try? await ext.uninstall(id) }
     check("packed-uninstall", !ext.installed.contains { $0.id == id }, "installed=\(ext.installed.map(\.name))")
