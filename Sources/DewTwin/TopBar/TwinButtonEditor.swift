@@ -78,6 +78,8 @@ final class TwinButtonEditorLayer: NSView {
     let motion = panelMotion.flatMap { AnimationPolicy.app($0) }
     panelMotion = nil
     if editing {
+      // A new panel arrives too (one is made each time customizing starts: the last went when it ended).
+      let made = self.panel == nil
       let panel = self.panel ?? {
         let made = TwinButtonEditorPanel(app: app)
         addSubview(made, positioned: .below, relativeTo: preview)
@@ -89,7 +91,7 @@ final class TwinButtonEditorLayer: NSView {
       let mid = min(max(geometry.mainMidX, width / 2 + 8), bounds.width - width / 2 - 8)
       let height = panel.height(width: width)
       let frame = CGRect(x: mid - width / 2, y: geometry.top, width: width, height: height)
-      let arriving = panel.isHidden || panel.leaving
+      let arriving = made || panel.isHidden || panel.leaving
       panel.isHidden = false
       panel.leaving = false
       if arriving, let layer = panel.layer {
