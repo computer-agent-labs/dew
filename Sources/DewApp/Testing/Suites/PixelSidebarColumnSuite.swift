@@ -520,9 +520,10 @@ final class PixelSidebar {
     guard let image = E2ECapture.windowImage(w) else { ctx.log("\(name): no image"); return }
     let scale = CGFloat(image.width) / w.frame.width
     let sidebar = E2EViewFrames.frame("sidebar", in: w) ?? NSRect(x: 0, y: 0, width: 260, height: w.frame.height)
-    // Window coordinates (bottom-left) to the image's (top-left): the sidebar's whole height, 12 pt past its edge.
+    // Window coordinates (bottom-left) to the image's (top-left): the sidebar's whole height, 1 pt past its edge (the page
+    // card beside it is the shell area's).
     let area = CGRect(x: 0, y: (w.frame.height - sidebar.maxY) * scale,
-                      width: (sidebar.maxX + 12) * scale, height: sidebar.height * scale).integral
+                      width: (sidebar.maxX + 1) * scale, height: sidebar.height * scale).integral
       .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
     guard let crop = image.cropping(to: area), let png = E2ECapture.pngData(crop) else { ctx.log("\(name): no crop"); return }
     let url = ctx.runner.outputDirectory.appendingPathComponent("artifacts", isDirectory: true)
