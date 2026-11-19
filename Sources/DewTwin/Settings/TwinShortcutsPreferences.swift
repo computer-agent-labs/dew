@@ -1089,14 +1089,23 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       guard window != nil else { return }
+      frost()
       redraw()
       needsLayout = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
       super.viewDidChangeEffectiveAppearance()
+      frost()
       redraw()
       needsLayout = true
+    }
+
+    /// `dewPopover`'s fallback fill (today's `RecordingShortcutPopover` has no `popoverFill` of its own): the theme's
+    /// background at the frame's glass fill under it, over the tip too. Without it the twin's bubble was bare glass, its
+    /// window all but clear (alpha 11 in a capture of its window, today's 141).
+    private func frost() {
+      if LiquidGlass.isAvailable { TwinPopoverFill.frost(app.palette, under: self) }
     }
 
     override var fittingSize: NSSize {
