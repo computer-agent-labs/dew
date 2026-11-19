@@ -794,8 +794,11 @@ final class TwinReportSheet: NSView {
       super.layout()
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+      // The link's text ends at the row's end, as today's `.link` button's: the button's intrinsic width came out narrower
+      // than its 12 pt title and cut it ("See everythi"); its title is centred, so 10 pt each side of the text's own width.
       let b = seeAll.intrinsicContentSize
-      seeAll.frame = CGRect(x: bounds.width - b.width, y: (bounds.height - b.height) / 2, width: b.width, height: b.height)
+      let tw = ceil(seeAll.attributedTitle.size().width)
+      seeAll.frame = CGRect(x: bounds.width - tw - 10, y: (bounds.height - b.height) / 2, width: tw + 20, height: b.height)
     }
   }
 
