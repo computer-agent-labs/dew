@@ -307,7 +307,10 @@ final class TwinPromptCard: NSView {
     // Filling its width, a stack's content is measured at that width (it has no fitting size of its own).
     let contentHeight = fillsWidth ? ((content as? TwinListRow)?.height(width: inner) ?? content?.fittingSize.height ?? 0) : (content?.fittingSize.height ?? 0)
     let h = ActionButton.height
-    let buttonsHeight: CGFloat = buttons.isEmpty ? 0 : buttonRow(inner).row ? h : CGFloat(buttons.count) * h + CGFloat(buttons.count - 1) * 8
+    // Stacked, the next-to-last of three or more takes 7 pt more under it unless it's a cancel (`ModalDialogView`'s
+    // `.padding(.bottom, 7)`, as `layout()` places them): measured without it, Your new setup's card was 7 pt short.
+    let lastGap: CGFloat = buttons.count > 2 && specs[buttons.count - 2].role != .cancelAction ? 7 : 0
+    let buttonsHeight: CGFloat = buttons.isEmpty ? 0 : buttonRow(inner).row ? h : CGFloat(buttons.count) * h + CGFloat(buttons.count - 1) * 8 + lastGap
     return (iconSize, title.isHidden ? 0 : ceil(title.intrinsicContentSize.height), text.isHidden ? 0 : ceil(text.intrinsicContentSize.height),
             contentHeight, buttonsHeight)
   }
