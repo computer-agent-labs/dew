@@ -238,9 +238,6 @@ final class TwinWorkspaceActions: NSView {
     let busy = shown.tidying
     hairline.isHidden = true
     wave.layer.isHidden = tooNarrow
-    // SwiftUI's thin-line rounding (TwinPixel.edges): at 1x the 0.5 pt line rounds to nothing.
-    let scale = window?.backingScaleFactor ?? 2
-    wave.snap = { [weak wave] rect in TwinPixel.edges(rect, in: wave?.layer, scale: scale) ?? CGRect(x: rect.minX, y: rect.midY, width: rect.width, height: 0) }
     wave.place(frame: lineFrame, accent: shown.accent, appearance: effectiveAppearance)
     if waveWorkspaceID != wsID {
       waveWorkspaceID = wsID

@@ -39,17 +39,12 @@ final class TwinTidyWave {
     ahead.isHidden = true
   }
 
-  /// The rest hairline's rect on the window's pixels (its owner sets it): SwiftUI rounds a view's edges to the display's
-  /// pixels, so today's 0.5 pt line is 1 px at 2x and nothing at 1x (measured 19 Nov: the twin's lay across two
-  /// rows at half ink at 1x, where today's draws none).
-  var snap: (CGRect) -> CGRect = { $0 }
-
   /// The trace across `width` at `mid` height (the hairline's place), in `accent` and the row's ink.
   func place(frame: CGRect, accent: NSColor, appearance: NSAppearance) {
     layer.frame = frame
     width = frame.width
     let mid = frame.height / 2
-    rest.frame = snap(CGRect(x: 0, y: mid - 0.25, width: width, height: 0.5))
+    rest.frame = CGRect(x: 0, y: mid - 0.25, width: width, height: 0.5)
     rest.backgroundColor = NSColor.labelColor.opacity(Self.restInk).cgColor(in: appearance)
     ahead.backgroundColor = rest.backgroundColor
     glow.frame = layer.bounds
