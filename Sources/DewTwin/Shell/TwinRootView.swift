@@ -1163,8 +1163,22 @@ final class TwinRootView: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     applyAppearance()
+    copyTodaysMinimumSize()
     installMaxGlassWallpaperSoon()
     followIntroForWallpaper()
+  }
+
+  /// Today's window has no least size: its root `NSHostingView` (`sizingOptions = []`) sets the window's
+  /// `contentMinSize` to 0 × 0 once it's in the window, over the controller's `Metrics.windowMinSize` (700 × 400), so
+  /// today's window goes narrower than 700 pt (a person's drag too, and the pixel suite's 640 pt top bar). The twin's
+  /// root keeps no such floor either (an experiment: a hosting view as the content
+  /// 640, a plain view 700). Today's look by default; `DEW_TWIN_WINDOW_MIN=1` keeps the 700 × 400 the controller asks for.
+  /// Today's bug, not fixed here.
+  static let keepsWindowMinimum = ProcessInfo.processInfo.environment["DEW_TWIN_WINDOW_MIN"] == "1"
+
+  private func copyTodaysMinimumSize() {
+    guard let window, !Self.keepsWindowMinimum else { return }
+    window.contentMinSize = .zero
   }
 
   /// The desktop picture left out while the first-launch intro plays and back as it ends (RootView's
