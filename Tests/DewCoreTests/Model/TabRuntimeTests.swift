@@ -23,6 +23,8 @@ final class TabRuntimeTests: XCTestCase {
     func pageInFocusedMiniWindow() -> BrowserTab? { focusedMiniWindowPage }
     var focusedWindowPage: BrowserTab?
     func pageInFocusedWindow() -> BrowserTab? { focusedWindowPage }
+    var questionsEnded: [UUID] = []
+    func pageQuestionsEnded(of tab: BrowserTab) { questionsEnded.append(tab.id) }
   }
 
   var engine: MockBrowserEngine!
@@ -774,6 +776,25 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(ws.primaryTab === kept)
     XCTAssertFalse(runtime.isPeek(peek))
     XCTAssertNil(source.liveState.popupBrowserID)
+  }
+
+  /// A site's question (a permission, the camera) is its document's: Chromium drops it when another document commits
+  /// (a reload, a link) or the browser goes, and its card goes then too (it stayed, its Allow answering nothing).
+  func testAPagesQuestionsEndWithTheDocumentThatAsked() async {
+    let tab = openTab("https://asks.test/")
+    let other = openTab("https://quiet.test/")
+    let browser = mock(tab)
+    await nextTurn()
+    host.questionsEnded = []
+    runtime.reload(tab)
+    await nextTurn()
+    XCTAssertEqual(host.questionsEnded, [tab.id], "a reload")
+    browser.load(URL(string: "https://asks.test/next")!)
+    await nextTurn()
+    XCTAssertEqual(host.questionsEnded, [tab.id, tab.id], "a link")
+    runtime.unload(tab)
+    XCTAssertEqual(host.questionsEnded, [tab.id, tab.id, tab.id], "its browser closed")
+    XCTAssertFalse(host.questionsEnded.contains(other.id), "not another page's")
   }
 
   /// A Peek's page has no tab: its find results go to the Peek's own find, which ends once it is kept as a page.

@@ -627,4 +627,9 @@ extension BrowserWindows: TabRuntimeHost {
   func linkHovered(_ url: URL?, in tab: BrowserTab?) { effects(for: tab).linkHovered(url, in: tab) }
   func externalLinkDidRedirect(_ tab: BrowserTab) { activeEffects.externalLinkDidRedirect(tab) }
   func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL) { activeEffects.miniWindowPageDidNavigate(tab, clicked: clicked) }
+  /// From whichever window's questions (or its mini-window's) they're in now.
+  func pageQuestionsEnded(of tab: BrowserTab) {
+    if entries.isEmpty { activeEffects.pageQuestionsEnded(of: tab) }
+    for entry in entries { entry.app.effects.pageQuestionsEnded(of: tab) }
+  }
 }

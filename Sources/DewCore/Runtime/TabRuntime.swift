@@ -49,6 +49,9 @@ public protocol TabRuntimeHost: AnyObject {
   func externalLinkDidRedirect(_ tab: BrowserTab)
   /// A click on a page in a mini-window took it to `clicked` (`TabLiveState.miniWindowClickedURL`).
   func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL)
+  /// The page's document that asked its questions (a site permission, the camera) is gone: another document committed
+  /// (a reload, a link), or its browser closed or was freed. Its questions go, answered as a click beside them is.
+  func pageQuestionsEnded(of tab: BrowserTab)
 }
 
 public extension TabRuntimeHost {
@@ -76,6 +79,7 @@ public extension TabRuntimeHost {
   func linkHovered(_ url: URL?, in tab: BrowserTab?) {}
   func externalLinkDidRedirect(_ tab: BrowserTab) {}
   func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL) {}
+  func pageQuestionsEnded(of tab: BrowserTab) {}
 }
 
 /// Binds model tabs to engine browsers: lazy creation, visibility/activation, state mirroring
@@ -397,6 +401,7 @@ public final class TabRuntime {
     toolbarLookSerials[tab.id] = nil
     appliedUserAgents[tab.id] = nil
     errorRetry.forget(tab.id)
+    host?.pageQuestionsEnded(of: tab)
     onBrowserGone?(tab.id)
     tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
     pendingTabs[tab.id] = nil
@@ -524,6 +529,7 @@ public final class TabRuntime {
     typedTabs.remove(tab.id)
     hiddenSince[tab.id] = nil
     toolbarHolds[tab.id] = nil
+    host?.pageQuestionsEnded(of: tab)
     onBrowserGone?(tab.id)
     let live = tab.liveState
     live.isDiscarded = true
@@ -2563,6 +2569,7 @@ public final class TabRuntime {
       runtime?.leavingPages.remove(id)
       guard let runtime, let tab = runtime.tab(for: browser) else { return }
       tab.liveState.documentGeneration &+= 1
+      runtime.host?.pageQuestionsEnded(of: tab)  // the last document's: Chromium dropped them (its card's Allow did nothing)
       tab.liveState.mediaDismissed = false  // another document: its media is something else
       if tab.liveState.mediaSession == nil { tab.liveState.mediaPausedAt = nil }  // kept for the ✕ only
       runtime.holdToolbar(of: tab)

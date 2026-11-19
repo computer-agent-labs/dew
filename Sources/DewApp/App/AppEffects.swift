@@ -809,6 +809,14 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     }
     modals(for: tab).present(.httpAuth(httpAuth), for: tab?.id)
   }
+
+  /// The page's site permission and camera questions go with the document that asked (a reload, a link, its browser
+  /// closed): Chromium no longer waits on them, and a card left up answered nothing. Not while a pop-up of the page is up
+  /// (`isPageQuestion`: its questions are the pop-up's).
+  func pageQuestionsEnded(of tab: BrowserTab) {
+    app.modals.dismissQuestions(of: [tab.id])
+    miniWindows.modals(for: tab.id)?.dismissQuestions(of: [tab.id])
+  }
   func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) {
     if let tab, turnedDownForJob(tab, "untrusted certificate") { certificateError.respond(proceed: false); return }
     modals(for: tab).present(.certificate(certificateError), for: tab?.id)
