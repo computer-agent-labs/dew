@@ -139,7 +139,7 @@ struct AccountPreferencesView: View {
     Button(action: action) {
       Image(systemName: symbol)
         .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(SettingsMetrics.secondaryText)
+        .foregroundStyle(Color.primary.opacity(0.75))
         .frame(width: 28, height: 28)
         .background(Circle().fill(Color.primary.opacity(0.07)))
         .contentShape(Circle())
