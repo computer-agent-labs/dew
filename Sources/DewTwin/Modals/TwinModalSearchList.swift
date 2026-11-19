@@ -1051,7 +1051,9 @@ final class TwinRenameTabModal: NSView {
     let tab = env.context.tab(tabID)
     let spec: IconSpec = tab?.faviconURL.map { .image($0, fallback: "safari") } ?? .symbol("safari")
     let scale = window?.backingScaleFactor ?? 2
-    iconDrawn = TwinIconGlyph.draw(spec, .init(color: text.isEmpty ? .secondaryLabelColor : .labelColor, fontSize: 25, size: 25, height: 25),
+    // A symbol (Safari's, or a favicon's fallback) at the body size: today's `IconGlyph` gets no font here, so the symbol
+    // takes the environment's 13 pt, centred in the 25 pt box (it was drawn at 25 pt).
+    iconDrawn = TwinIconGlyph.draw(spec, .init(color: text.isEmpty ? .secondaryLabelColor : .labelColor, fontSize: NSFont.systemFontSize, size: 25, height: 25),
                                    cache: app.commandSystem?.imageCache, offline: tab?.isPrivate == true, appearance: effectiveAppearance, scale: scale)
       .map { ($0.image, scale, $0.frame) }
     needsLayout = true
