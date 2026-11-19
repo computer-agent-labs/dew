@@ -1336,6 +1336,18 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(model.autoCompleteSuggestions.contains("swi suggestion"))
   }
 
+  /// The bar asks for the engine searches go to (a DuckDuckGo user's typing went to Google).
+  func testSuggestionsAreAskedOfTheSearchEngine() async throws {
+    env.settings.settings.preferredSearchEngine = .duckDuckGo
+    let client = FakeEngineSuggestions()
+    let model = makeModel(suggestions: client)
+    model.suggestionsDebounce = 0
+    model.searchText = "swi"
+    for _ in 0..<200 where client.asked.value.isEmpty { await Task.yield() }
+    XCTAssertEqual(client.asked.value.map(\.engine), [.duckDuckGo])
+    XCTAssertEqual(client.asked.value.map(\.query), ["swi"])
+  }
+
   func testNoSuggestionsInPrivateWorkspacesOrFilters() async throws {
     context.workspaces[0].isPrivate = true
     let client = FakeSuggestions()
@@ -1655,6 +1667,18 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(rows(model, "Folders").map(\.title), ["Trip to Rome"])
     model.searchText = "rome paris"
     XCTAssertTrue(rows(model, "Folders").isEmpty)
+  }
+}
+
+private final class FakeEngineSuggestions: EngineSuggestionsFetching, @unchecked Sendable {
+  let asked = LockedBox<[(query: String, engine: SearchEngine)]>([])
+  func suggestions(for query: String, engine: SearchEngine) async throws -> [String] {
+    asked.value.append((query, engine))
+    return []
+  }
+  func suggestions(for query: String) async throws -> [String] {
+    XCTFail("the bar names its engine")
+    return []
   }
 }
 

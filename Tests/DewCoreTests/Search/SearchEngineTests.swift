@@ -113,10 +113,47 @@ final class SearchSuggestionsTests: XCTestCase {
     let url = try XCTUnwrap(seen.value)
     XCTAssertEqual(url.host, "suggestqueries.google.com")
     let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-    XCTAssertEqual(items.first { $0.name == "output" }?.value, "firefox")
+    // `client` names the answer's shape; `output=firefox` alone gets a 400 (the bar had no Google suggestions).
+    XCTAssertEqual(items.first { $0.name == "client" }?.value, "firefox")
     XCTAssertEqual(items.first { $0.name == "hl" }?.value, "en")
     XCTAssertEqual(items.first { $0.name == "gl" }?.value, "fr")
     XCTAssertEqual(items.first { $0.name == "q" }?.value, "swi ft&")
+  }
+
+  /// What's typed goes to the engine's own suggestion service, never to Google for another engine; engines without one
+  /// send nothing.
+  func testEachEngineAsksItsOwnSuggestionsOrNone() async throws {
+    let rows: [(engine: SearchEngine, host: String?, query: String?)] = [
+      (.google, "suggestqueries.google.com", "q"),
+      (.duckDuckGo, "duckduckgo.com", "q"),
+      (.bing, "www.bing.com", "query"),
+      (.ecosia, "ac.ecosia.org", "q"),
+      (.perplexity, nil, nil),
+      (.chatGPT, nil, nil),
+      (.custom("https://kagi.com/search?q=[searchTerms]"), nil, nil),
+      (.youtube, nil, nil),
+    ]
+    for row in rows {
+      let seen = LockedBox<[URL]>([])
+      let client = WebSuggestionsClient(loader: FakeLoader(body: #"["swi",["swift","swiftui"]]"#, status: 200) { seen.value.append($0) },
+                                        countryCode: "fr")
+      let suggestions = try await client.suggestions(for: "swi ft&", engine: row.engine)
+      XCTAssertEqual(seen.value.compactMap(\.host), row.host.map { [$0] } ?? [], row.engine.rawValue)
+      XCTAssertEqual(suggestions, row.host == nil ? [] : ["swift", "swiftui"], row.engine.rawValue)
+      if let url = seen.value.first, let name = row.query {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.first { $0.name == name }?.value, "swi ft&", row.engine.rawValue)
+      }
+    }
+    // No engine named: nothing is sent.
+    let seen = LockedBox<[URL]>([])
+    let client = WebSuggestionsClient(loader: FakeLoader(body: "[]", status: 200) { seen.value.append($0) })
+    let unnamed = try await client.suggestions(for: "x")
+    XCTAssertEqual(unnamed, [])
+    XCTAssertEqual(seen.value, [])
+    // Bing answers 204 to some clients: no suggestions, not a crash.
+    let empty = WebSuggestionsClient(loader: FakeLoader(body: "", status: 204) { _ in })
+    do { _ = try await empty.suggestions(for: "x", engine: .bing); XCTFail("expected throw") } catch {}
   }
 
   func testHTTPErrorsAndGarbageThrow() async {

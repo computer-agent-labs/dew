@@ -35,7 +35,7 @@ final class CommandSystem {
 
   /// - Parameters:
   ///   - userDataDirectory: settings persist to `<dir>/commands.json` (isolated per `--user-data-dir`).
-  ///   - networkSuggestions: fetch Google suggestions (disabled for tests/snapshots).
+  ///   - networkSuggestions: fetch the search engine's own suggestions (disabled for tests/snapshots).
   init(context: any CommandContext, userDataDirectory: URL, networkSuggestions: Bool = true) {
     let translator = SystemKeyTranslator()
     let env = CommandEnvironment(context: context,
@@ -66,7 +66,8 @@ final class CommandSystem {
     // Whatever view shows it (Rename, a modal's list): a private page's icon never goes to the network, not even through
     // the cache's own fallback.
     imageCache.isOfflineOnly = { [weak env] url in (env?.context as? AppState)?.isPrivateIcon(url) ?? false }
-    self.suggestionsClient = networkSuggestions ? GoogleSuggestionsClient() : NoSuggestionsClient()
+    // Each engine's own suggestions (none for most), never Google's for another engine.
+    self.suggestionsClient = networkSuggestions ? WebSuggestionsClient() : NoSuggestionsClient()
     env.focusSnapshotProvider = { [weak resolver] in
       resolver?.snapshot(for: NSApp.keyWindow) ?? KeyboardFocusSnapshot()
     }

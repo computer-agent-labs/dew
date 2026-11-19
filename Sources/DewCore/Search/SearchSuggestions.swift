@@ -16,8 +16,9 @@ public struct URLSessionLoader: HTTPDataLoading {
   public func data(from url: URL) async throws -> (Data, URLResponse) { try await session.data(from: url) }
 }
 
-/// Google Suggest (`output=firefox` → `[query, [suggestions]]`), country from the time zone.
-/// Uses HTTPS (App Transport Security would block plain HTTP).
+/// Google Suggest (`client=firefox` → `[query, [suggestions]]`), country from the time zone.
+/// Uses HTTPS: App Transport Security would block plain HTTP. `client` names the answer's shape:
+/// `output=firefox` alone gets a 400, and the bar then has no Google suggestions.
 public struct GoogleSuggestionsClient: SearchSuggestionsFetching {
   public let loader: any HTTPDataLoading
   public let countryCode: String
@@ -32,7 +33,7 @@ public struct GoogleSuggestionsClient: SearchSuggestionsFetching {
   public func url(for query: String) -> URL {
     var components = URLComponents(string: "https://suggestqueries.google.com/complete/search")!
     components.queryItems = [
-      URLQueryItem(name: "output", value: "firefox"),
+      URLQueryItem(name: "client", value: "firefox"),
       URLQueryItem(name: "hl", value: language),
       URLQueryItem(name: "q", value: query),
       URLQueryItem(name: "gl", value: countryCode),

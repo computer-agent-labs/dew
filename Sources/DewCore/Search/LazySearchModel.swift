@@ -354,7 +354,7 @@ public final class LazySearchModel {
   /// ⌘ held or the pill hovered.
   public var useSecondaryAction: Bool { env.keyboard.currentModifiers.contains(.command) || manualUseSecondaryAction }
 
-  /// Inline-completion candidates: ranked domains, then Google suggestions (disabled under filters).
+  /// Inline-completion candidates: ranked domains, then the search engine's suggestions (disabled under filters).
   public var autoCompleteSuggestions: [String] {
     // Site Search and Ask take what's typed as it is: no site to complete.
     filterValue?.hasSeparateStructure == true || siteSearch != nil ? [] : snapshot.domains + searchSuggestions
@@ -1136,13 +1136,20 @@ public final class LazySearchModel {
     suggestionsTask?.cancel()
     suggestionsTask = nil
     let query = text
-    // Not in Site Search either: what's typed there is for that site, not for Google's suggestions.
+    // Not in Site Search either: what's typed there is for that site, not for the engine's suggestions.
     guard filterValue == nil, siteSearch == nil, !query.trimmingCharacters(in: .whitespaces).isEmpty, !isPrivate else { return }
     let client = suggestionsClient
     let delay = suggestionsDebounce
+    // The engine searches go to: what's typed goes to its own suggestion service only (none for most).
+    let engine = snapshot.searchEngine
     suggestionsTask = Task { [weak self] in
       do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
-      guard let suggestions = try? await client.suggestions(for: query), !Task.isCancelled else { return }
+      let asked = if let client = client as? any EngineSuggestionsFetching {
+        try? await client.suggestions(for: query, engine: engine)
+      } else {
+        try? await client.suggestions(for: query)
+      }
+      guard let suggestions = asked, !Task.isCancelled else { return }
       guard let self, self.text == query else { return }
       self.searchSuggestions = suggestions
     }
