@@ -269,7 +269,7 @@ public final class PreviewCommandContext: CommandContext {
     record("askDewFromSearch(\(text),tab:\(tabID.map { "\($0)" } ?? "nil")\(byAgent ? ",byAgent" : notTyped ? ",notTyped" : ""))")
     return acceptsDewAgentQuestions
   }
-  public func askHelpFromSearch(_ text: String, byAgent: Bool) -> Bool {
+  public func askHelpFromSearch(_ text: String, byAgent: Bool, notTyped: Bool) -> Bool {
     record("askHelpFromSearch(\(text)\(byAgent ? ",byAgent" : ""))")
     return acceptsDewAgentQuestions
   }

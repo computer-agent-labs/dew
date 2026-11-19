@@ -536,7 +536,7 @@ public final class LazySearchModel {
     let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
     let byAgent = AgentInput.isActive || textByAgent || textAsOpened
     // How to do something in Dew: Dew Agent's Help mode (it knows Dew's commands and settings, and changes them on a card).
-    let taken = help ? env.context.askHelpFromSearch(question, byAgent: byAgent)
+    let taken = help ? env.context.askHelpFromSearch(question, byAgent: byAgent, notTyped: textNotTypedByPerson)
       : env.context.askDewFromSearch(question, tabID: askDewTabID, byAgent: byAgent, notTyped: textNotTypedByPerson)
     guard taken else { return true }
     disabled = true
