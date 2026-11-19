@@ -15,24 +15,20 @@ struct AccountPreferencesView: View {
   var body: some View {
     if let backend = env.backend {
       let account = backend.account
-      if account.isSignedIn, let profile = account.profile, let userID = profile.userID, !userID.isEmpty {
-        HStack(alignment: .top, spacing: Self.cardGap) {
-          memberCard(profile, userID: userID)
-          SettingsPage(id: "account") {
-            signedIn(profile, account: account, backend: backend)
-            if let sync = backend.sync {
-              SyncSettingsGroups(backend: backend, sync: sync, minimumTileWidth: Self.narrowTileWidth)
-            }
-            deleteAccountGroup(profile, account: account)
-          }
+      let profile = account.isSignedIn ? account.profile : nil
+      // The card only with a user id: before the check-in brings it (an old cached profile), none, so never a
+      // stand-in mascot. One page either way, so its scroll position survives the card arriving.
+      let cardFor = profile.flatMap { profile in profile.userID.flatMap { $0.isEmpty ? nil : (profile, $0) } }
+      HStack(alignment: .top, spacing: cardFor == nil ? 0 : Self.cardGap) {
+        if let card = cardFor {
+          memberCard(card.0, userID: card.1)
         }
-      } else {
         SettingsPage(id: "account") {
-          if account.isSignedIn, let profile = account.profile {
-            // Before the check-in brings the user id (an old cached profile): no card yet, so never a stand-in mascot.
+          if let profile {
             signedIn(profile, account: account, backend: backend)
             if let sync = backend.sync {
-              SyncSettingsGroups(backend: backend, sync: sync)
+              SyncSettingsGroups(backend: backend, sync: sync,
+                                 minimumTileWidth: cardFor == nil ? AutoSyncGrid.defaultMinimumTileWidth : Self.narrowTileWidth)
             }
             deleteAccountGroup(profile, account: account)
           } else {
@@ -60,7 +56,7 @@ struct AccountPreferencesView: View {
       HStack(spacing: 12) {
         AccountAvatar(profile: profile, size: Self.avatarSize)
         VStack(alignment: .leading, spacing: 3) {
-          Text(profile.name.isEmpty ? profile.email : profile.name)
+          Text(profile.name.trimmingCharacters(in: .whitespaces).isEmpty ? profile.email : profile.name)
             .font(.system(size: 15, weight: .semibold))
             // One line beside the card: a long email loses its middle, not its end.
             .lineLimit(1)
@@ -309,7 +305,8 @@ public struct AccountInfoRow: View {
     if compact, let at = text.lastIndex(of: "@"), at != text.startIndex {
       HStack(spacing: 0) {
         Text(verbatim: String(text[..<at])).lineLimit(1).truncationMode(.tail)
-        Text(verbatim: String(text[at...])).lineLimit(1).fixedSize()
+        // Shortened last, but still able to (a very long domain).
+        Text(verbatim: String(text[at...])).lineLimit(1).truncationMode(.tail).layoutPriority(1)
       }
     } else {
       Text(text)
@@ -328,7 +325,8 @@ public struct AccountInfoRow: View {
           .font(compact ? SettingsMetrics.subtitleFont : .system(.body, design: .rounded))
           .foregroundColor(compact ? SettingsMetrics.secondaryText : .primary.opacity(0.8))
         if !compact || hovered || copied {
-          Spacer(minLength: 0)
+          // Compact (Account's line): no spacer, so hovering never widens the field past its icon.
+          if !compact { Spacer(minLength: 0) }
           Image(systemName: copied ? "checkmark" : hovered ? "clipboard.fill" : "clipboard")
             .font(compact ? .system(size: 10, weight: .medium) : .body.weight(.medium))
             .foregroundColor(.secondary)
