@@ -468,6 +468,12 @@ final class TwinCopyField: NSView {
 final class TwinAutoSyncGrid: NSView {
   private let app: AppState
   private var tiles: [Tile] = []
+  /// Round the grid: Settings' row padding (14 × 10) by default. The auto-sync modal's `AutoSyncGrid` has none, only its
+  /// 1 pt inset (`.padding(1)`).
+  var padding = NSSize(width: 14, height: 10)
+  /// Between the tiles: 10 by default; the modal's `LazyVGrid(spacing: 10)` sets the ROW spacing, its columns keep
+  /// `GridItem`'s default 8 (its tiles were 166 pt for today's 177).
+  var columnSpacing: CGFloat = 10
 
   init(app: AppState, selection: AutoSyncOptions, idPrefix: String, select: @escaping (AutoSyncOptions) -> Void) {
     self.app = app
@@ -497,11 +503,11 @@ final class TwinAutoSyncGrid: NSView {
   /// The row's height at `width` (the row padding, 14 × 10, and the grid's 1 pt inset).
   func height(width: CGFloat) -> CGFloat {
     let w = tileWidth(width)
-    return 10 + 1 + (tiles.map { $0.height(width: w) }.max() ?? 0) + 1 + 10
+    return padding.height + 1 + (tiles.map { $0.height(width: w) }.max() ?? 0) + 1 + padding.height
   }
 
   private func tileWidth(_ width: CGFloat) -> CGFloat {
-    max(150, (width - 28 - 2 - CGFloat(tiles.count - 1) * 10) / CGFloat(tiles.count))
+    max(150, (width - 2 * padding.width - 2 - CGFloat(tiles.count - 1) * columnSpacing) / CGFloat(tiles.count))
   }
 
   override func layout() {
@@ -509,7 +515,7 @@ final class TwinAutoSyncGrid: NSView {
     let w = tileWidth(bounds.width)
     let h = tiles.map { $0.height(width: w) }.max() ?? 0
     for (k, t) in tiles.enumerated() {
-      t.frame = CGRect(x: 14 + 1 + CGFloat(k) * (w + 10), y: 10 + 1, width: w, height: h)
+      t.frame = CGRect(x: padding.width + 1 + CGFloat(k) * (w + columnSpacing), y: padding.height + 1, width: w, height: h)
     }
   }
 
