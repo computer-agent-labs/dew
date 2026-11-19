@@ -49,11 +49,14 @@ enum PixelShell {
     }
   }
 
-  /// The window at one size and place (glass shows what's behind it, so the place matters too).
+  /// The window at one size and place (glass shows what's behind it, so the place matters too). No taller than the
+  /// screen leaves room for: a test Mac's screen is shorter than 760 pt, and a window macOS clamps came out 696 pt in
+  /// one app and 698 in the other.
   static func place(_ w: NSWindow, size: NSSize = size) {
     guard let screen = w.screen ?? NSScreen.main else { return }
-    let frame = w.frameRect(forContentRect: NSRect(origin: .zero, size: size))
     let v = screen.visibleFrame
+    let fitted = NSSize(width: min(size.width, (v.width - 16).rounded(.down)), height: min(size.height, (v.height - 16).rounded(.down)))
+    let frame = w.frameRect(forContentRect: NSRect(origin: .zero, size: fitted))
     let origin = NSPoint(x: v.minX + max(0, (v.width - frame.width) / 2).rounded(.down), y: v.maxY - frame.height - 8)
     w.setFrame(NSRect(origin: origin, size: frame.size), display: true)
   }
@@ -122,9 +125,12 @@ enum PixelShell {
   /// each change of look. Other windows of ours that are up over it (a drag's preview panel) are captured beside it as
   /// `.../<look>-panel<N>`.
   static func snap(_ r: Rig, _ surface: String, _ state: String, looks: [Look] = [.light, .dark], window: NSWindow? = nil,
-                   hover: NSPoint? = nil, settle: TimeInterval = 0.9, panels: Bool = false) async {
+                   hover: NSPoint? = nil, settle: TimeInterval = 0.9, panels: Bool = false, key: Bool = true) async {
     let w = window ?? r.w
     for look in looks {
+      // Key and in front, unless the state is the window not being key (a stray system window can take the focus on a
+      // test Mac: a Peek was once captured with its window not key, greyed).
+      if key { try? await r.ctx.env.ensureForeground(w) }
       let scheme: ColorSchemeSetting = look == .light ? .light : look == .dark ? .dark : .magic
       if r.app.colorScheme != scheme { r.app.colorScheme = scheme }
       if let hover { await E2EInput.hover(to: hover, in: w) } else { await park(r, in: w) }
@@ -331,7 +337,8 @@ enum PixelShell {
       if let done = E2EViewFrames.frame("miniWindow.done.\(tabs[1])", in: mini) {
         await snap(r, "mini-window", "done-hover", window: mini, hover: NSPoint(x: done.midX, y: done.midY), settle: 0.6)
       } else { ctx.log("no miniWindow.done frame") }
-      await snap(r, "frame", "not-key", looks: [.light, .dark, .magic])
+      mini.makeKeyAndOrderFront(nil)
+      await snap(r, "frame", "not-key", looks: [.light, .dark, .magic], key: false)
       await r.d.e2eSelectTab(id: tabs[1])
       mini.makeKeyAndOrderFront(nil)
       await ctx.sleep(0.8)
