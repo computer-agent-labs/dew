@@ -222,6 +222,7 @@ enum PixelSidebarRow {
     for scheme in schemes {
       await setScheme(rig, scheme)
       let look = scheme.rawValue
+      logTitleGlyph(rig)
       shoot(rig, "title", "rest", look, rect: titleRect())
       let t = try ctx.unwrap(frame(rig, "sidebar.workspaceTitle"), "the title")
       // Its end: the fill and the ⋯, the row not dropped (off the workspaces button).
@@ -249,6 +250,22 @@ enum PixelSidebarRow {
     try await ink(rig) {
       shoot(rig, "title", "rest", "ink", rect: titleRect())
     }
+  }
+
+  /// Diagnosis (the twin's title glyph sat half a pixel high): the title's view under its icon and any raised sublayer
+  /// with a picture (the twin's glyph layer, zPosition 5), in window points. Today's title is SwiftUI (none listed).
+  static func logTitleGlyph(_ rig: Rig) {
+    guard let t = frame(rig, "sidebar.workspaceTitle"), let root = rig.w.contentView?.superview ?? rig.w.contentView else { return }
+    var view = root.hitTest(root.convert(NSPoint(x: t.minX + 24, y: t.midY), from: nil))
+    while let v = view {
+      if let layer = v.layer, let glyph = layer.sublayers?.first(where: { $0.zPosition == 5 && $0.contents != nil && !$0.isHidden }) {
+        let inWindow = v.convert(glyph.frame, to: nil)
+        rig.ctx.log("title glyph: \(type(of: v)) layer frame \(NSStringFromRect(glyph.frame)) in window \(NSStringFromRect(inWindow)) title view frame \(NSStringFromRect(v.convert(v.bounds, to: nil)))")
+        return
+      }
+      view = v.superview
+    }
+    rig.ctx.log("title glyph: no raised layer found")
   }
 
   /// An incognito workspace current (the Ink glass look), `body`, then back home.

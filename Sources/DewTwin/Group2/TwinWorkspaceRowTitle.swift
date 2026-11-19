@@ -105,17 +105,26 @@ final class TwinWorkspaceRowTitle: NSView {
   override var isFlipped: Bool { true }
 
   /// `rect` (this view's, top-down) moved so its top-left corner is on the window's pixels, as SwiftUI places an image: a
-  /// half-pixel rounds down the screen (19 Nov: the 21 × 17 house centred in the 16 pt box sat at −0.5 pt, half
-  /// a pixel above today's at 1x).
+  /// half-pixel goes right and down the screen (19 Nov: the 21 × 17 house centred in the 16 pt box sat at
+  /// −0.5 pt, half a pixel above today's at 1x). In the window's backing pixels, as the row's tiles do it
+  /// (`TwinWorkspaceRowTileBase.onWindowPixels`).
   private func onWindowPixels(_ rect: CGRect) -> CGRect {
     guard let window else { return rect }
-    let scale = window.backingScaleFactor
-    let height = window.contentView?.bounds.height ?? window.frame.height
-    let corner = convert(rect.origin, to: nil)
-    let x = corner.x, top = height - corner.y
-    let dx = (floor(x * scale + 0.5) / scale) - x
-    let dy = (floor(top * scale + 0.5) / scale) - top
-    return rect.offsetBy(dx: dx, dy: dy)
+    let p = window.convertPointToBacking(convert(rect.origin, to: nil))
+    let snapped = convert(window.convertPointFromBacking(CGPoint(x: (p.x + 0.5).rounded(.down), y: (p.y - 0.5).rounded(.up))), from: nil)
+    return CGRect(origin: snapped, size: rect.size)
+  }
+
+  /// The icon's place before its snap, so a move of the title snaps it again without a layout.
+  private var iconUnsnapped: CGRect?
+
+  /// The title moved (not resized): its icon back onto the window's pixels.
+  private func resnapIcon() {
+    guard let iconUnsnapped else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    icon.frame = onWindowPixels(iconUnsnapped)
+    CATransaction.commit()
   }
 
   /// What the title shows (WorkspaceRowTitleView's inputs), read in its observation and kept: `layout()` reads only this.
@@ -329,7 +338,9 @@ final class TwinWorkspaceRowTitle: NSView {
       // The glyph's box, centred in the column (a wider glyph takes its own width).
       let w = max(box, drawn.frame.width)
       glyph = CGRect(x: column.midX - w / 2, y: (bounds.height - box) / 2, width: w, height: box)
-      icon.frame = onWindowPixels(drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY))
+      let place = drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY)
+      iconUnsnapped = place
+      icon.frame = onWindowPixels(place)
     }
     icon.isHidden = drawn == nil
     // The bubble: a 30 pt circle centred on the glyph itself.
@@ -402,6 +413,7 @@ final class TwinWorkspaceRowTitle: NSView {
     // The popover shows only beside a title in a window.
     if window != nil { sync() }
     needsLayout = true
+    resnapIcon()
   }
 
   // MARK: Keyboard (the workspaces button is a Button: Full Keyboard Access tabs to it, Space presses it)
@@ -427,6 +439,7 @@ final class TwinWorkspaceRowTitle: NSView {
     super.setFrameOrigin(newOrigin)
     // Moved without resizing (the applets above changed): the controller hears the new place.
     needsLayout = true
+    resnapIcon()
   }
 
   // MARK: Pointer
