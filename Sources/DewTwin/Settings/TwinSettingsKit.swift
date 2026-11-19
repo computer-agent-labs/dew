@@ -382,7 +382,7 @@ final class TwinSettingsRowView: NSView {
     switch newRow.control {
     case let .toggle(_, disabled, disabledValue, get, set):
       guard let toggle = control as? NSSwitch else { return }
-      TwinAccent.apply(disabled || newRow.unavailable ? .secondaryLabelColor : app.palette.accent, to: toggle)
+      TwinSettingsSwitch.tint(disabled || newRow.unavailable ? .secondaryLabelColor : app.palette.accent, toggle)
       let on: NSControl.StateValue = (disabled ? disabledValue : get()) ? .on : .off
       if toggle.state != on { toggle.state = on }
       // A row that can't be used keeps its switch greyed (`disable` at its making), now that an accent change refreshes it
@@ -479,7 +479,7 @@ final class TwinSettingsRowView: NSView {
       toggle.controlSize = .small
       // `SettingsToggle`'s `.tint(disabled || !isEnabled ? .secondary : CommandTheme(palette).accent)`: a row that can't
       // be used (`settingsUnavailable`'s `.disabled`) is `!isEnabled` too.
-      TwinAccent.apply(disabled || row.unavailable ? .secondaryLabelColor : app.palette.accent, to: toggle)
+      TwinSettingsSwitch.tint(disabled || row.unavailable ? .secondaryLabelColor : app.palette.accent, toggle)
       toggle.state = (disabled ? disabledValue : get()) ? .on : .off
       toggle.isEnabled = !disabled
       let target = ActionTarget { [weak toggle] in
@@ -781,4 +781,29 @@ final class TwinSettingsRowView: NSView {
 final class TwinSettingsSwitch: NSSwitch {
   override func accessibilityRole() -> NSAccessibility.Role? { .checkBox }
   override func accessibilitySubrole() -> NSAccessibility.Subrole? { .toggle }
+
+  /// The tint while its window is key. SwiftUI's `.tint` reaches the NSSwitch only while the window is key (the control
+  /// is active): in an inactive window, as while Settings › Shortcuts' recording popover has the keys, today's switches
+  /// draw the Mac's grey track (measured 19 Nov: ~430k px over 2/255 on that still).
+  var activeTint: NSColor? { didSet { applyTint() } }
+  private var keyObservers: [NSObjectProtocol] = []
+
+  static func tint(_ color: NSColor?, _ toggle: NSSwitch) {
+    if let toggle = toggle as? TwinSettingsSwitch { toggle.activeTint = color } else { TwinAccent.apply(color, to: toggle) }
+  }
+
+  private func applyTint() { TwinAccent.apply(window?.isKeyWindow == false ? nil : activeTint, to: self) }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    for o in keyObservers { NotificationCenter.default.removeObserver(o) }
+    keyObservers = []
+    guard let window else { return }
+    for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+      keyObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.applyTint() }
+      })
+    }
+    applyTint()
+  }
 }
