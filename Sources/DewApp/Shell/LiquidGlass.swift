@@ -1,25 +1,6 @@
 import DewCore
 import SwiftUI
 
-/// Liquid Glass for the window's frame (request, 2026-09-30): the frame behind the page cards and the
-/// sidebar drawn on it are one sheet of glass showing what's behind the window, filled with the theme's frame colour
-/// (`Palette.glassFillOpacity`: 85 % in a dark window, 65 % in a light one). Whenever the OS has it, with no setting
-/// (2026-10-01): macOS 26+, and not in full screen (`AppState.frameIsGlass`). The revealed floating sidebar is a
-/// panel of its own over the page since 2026-10-02 (`FloatingSidebarBackground`): glass with the same fill, over the page
-/// (before, the page was clipped at its edge and it was drawn on the frame's glass).
-///
-/// Focus mode's accent-tinted frame and the mini-windows' frosted background (`MiniWindowBackground`, with the
-/// frame's fill) are Liquid Glass from macOS 26 too (2026-09-30). Before macOS 26 they keep a behind-window material.
-///
-/// The tint is a translucent fill inside the glass, not the glass's `tint`: Liquid Glass makes its tint colour vivid, so
-/// the near-white frame colour came out orange.
-enum LiquidGlass {
-  static var isAvailable: Bool {
-    if #available(macOS 26, *) { return true }
-    return false
-  }
-}
-
 /// The window's frame, behind the cards, the sidebar and the top bar: glass (`Palette.glassFrame`), or the solid frame
 /// colour; the Custom theme's gradient and grain either way (`ThemeFrameFill`). In Magic + focus mode with the chrome
 /// hidden it fades (slowSmooth) to an accent-tinted glass:

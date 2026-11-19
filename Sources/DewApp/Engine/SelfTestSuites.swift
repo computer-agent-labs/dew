@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import DewCore
 import DewEngine
 
@@ -2720,7 +2719,7 @@ extension SelfTestRunner {
         let t0 = Date()
         let sampler = HostLoopSampler(handle: handle)
         sampler.start()
-        let hosting = { w.contentView = NSHostingView(rootView: SelfTestHostedBrowser(view: handle.view)) }
+        let hosting = { w.contentView = selfTestHostView(handle.view) }
         var lateCheck: Double?
         switch variant {
         case "load-first":
@@ -3477,7 +3476,7 @@ extension SelfTestRunner {
     for i in 0..<n {
       let h = engine.createBrowser(BrowserConfig(initialURL: nil, profile: .shared))
       h.delegate = probe
-      let hosting = NSHostingView(rootView: SelfTestHostedBrowser(view: h.view))
+      let hosting = selfTestHostView(h.view)
       let r = await observe("open-\(i)", h, seconds: 2.0) {
         if let last = pages.last { last.handle.setVisible(false) }
         w.contentView = hosting

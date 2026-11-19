@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Tweak records: Settings › Tweaks shows once there's a tweak, lists each with its
 /// switch and versions, removes what's picked, and turns them all off and back on (the ⌥ start too); the command bar's
@@ -193,8 +192,7 @@ extension UISuites {
       ctx.onCleanup { menu.orderOut(nil) }
       let pageTab = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap(library.tab(withID:)), "the page")
       let commands = try ctx.unwrap(app.commandSystem, "commands")
-      menu.contentView = NSHostingView(rootView: commands.sitePreferencesPopover(host: url.host(), pageURL: url, tabID: pageTab.id)
-        .environment(app.palette).background(Color(nsColor: .windowBackgroundColor)))
+      menu.contentView = Self.siteMenuView(app: app, commands: commands, host: url.host(), pageURL: url, tabID: pageTab.id)
       menu.orderFront(nil)
       try await ctx.waitUntil("the site menu shows both tweaks", timeout: 5) {
         E2EViewFrames.frame("sitePreferences.tweak.\(shorts.id.uuidString)", in: menu) != nil
@@ -227,9 +225,8 @@ extension UISuites {
       ctx.env.registerOwnWindow(privateMenu)
       ctx.onCleanup { privateMenu.orderOut(nil) }
       let privateTab = try ctx.unwrap(library.tab(withID: privatePage), "the incognito page")
-      privateMenu.contentView = NSHostingView(rootView: commands.sitePreferencesPopover(host: url.host(), privateProfile: app.privateProfile(of: privateTab),
-                                                                                        pageURL: url, tabID: privatePage)
-        .environment(app.palette).background(Color(nsColor: .windowBackgroundColor)))
+      privateMenu.contentView = Self.siteMenuView(app: app, commands: commands, host: url.host(), privateProfile: app.privateProfile(of: privateTab),
+                                                  pageURL: url, tabID: privatePage)
       privateMenu.orderFront(nil)
       try await ctx.waitUntil("the incognito page's site menu says tweaks are off", timeout: 5) {
         E2EViewFrames.frame("sitePreferences.tweaks.incognito", in: privateMenu) != nil

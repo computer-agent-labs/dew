@@ -1,0 +1,402 @@
+import AppKit
+import DewCore
+import ObjectiveC
+
+/// Main window subclass: Esc must not leave full screen.
+final class MainWindow: NSWindow {
+  override func cancelOperation(_ sender: Any?) {}
+
+  // MARK: Cursor rects through a shell motion
+
+  /// What holds the window's cursor rects (AppKit's switch is one bit: one owner keeps it, so a motion's hold ending can't
+  /// turn them back on in the middle of a page drag).
+  enum CursorRectsHold: Hashable { case motion, drag, strip }
+
+  /// Turns `reason`'s hold on or off: cursor rects go off with the first hold (if they were on) and come back, rebuilt once,
+  /// with the last.
+  func setCursorRectsHold(_ reason: CursorRectsHold, _ on: Bool) {
+    if on { cursorRectsHolds.insert(reason) } else { cursorRectsHolds.remove(reason) }
+    if !cursorRectsHolds.isEmpty, !cursorRectsOffByHold, areCursorRectsEnabled {
+      disableCursorRects()
+      cursorRectsOffByHold = true
+    } else if cursorRectsHolds.isEmpty, cursorRectsOffByHold {
+      cursorRectsOffByHold = false
+      enableCursorRects()
+      resetCursorRects()
+      if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
+    }
+  }
+
+  private var cursorRectsHolds: Set<CursorRectsHold> = []
+  private var cursorRectsOffByHold = false
+
+  /// While the shell moves (sidebar, focus mode, split screen, side panel), cursor rects stay as they were and are
+  /// rebuilt once it has settled. Every frame of a motion rebuilt the window's cursor rects (the views' pointer shapes,
+  /// `TopBarTrackingNSView`'s pointing hand, the page's own) under a still pointer, and AppKit posted itself a cursor
+  /// update each time, whose routing asks WindowServer which window is under the pointer: a quarter to a third of the
+  /// main thread's time in split screen, side panel and sidebar toggles (a profile, 2026-11-09).
+  /// Only the pointer's shape waits, and only while the pointer stays still: a real move or click ends the hold at once
+  /// (`DewApplication.sendEvent`).
+  /// `tail`: how long after a root layout the motion still counts as moving (`noteShellLayout`); with several motions
+  /// at once, the longest one's.
+  func holdCursorRects(for seconds: TimeInterval, tail: TimeInterval = MainWindow.motionHoldTail) {
+    let now = CACurrentMediaTime()
+    let until = now + seconds
+    shellMotionTail = now >= shellMotionUntil ? tail : max(shellMotionTail, tail)
+    // The shell's motion (`isShellMoving`): pointer input doesn't end it, only its settling does.
+    if until > shellMotionUntil {
+      let starting = now >= shellMotionUntil
+      shellMotionStarted = now
+      shellMotionUntil = until
+      scheduleShellMotionCheck(in: seconds)
+      // A new motion holds the drag regions again, also one that extends a motion a click released them in.
+      dragRegionHoldReleased = false
+      if starting { shellMotionChanged?(true) }
+    }
+    guard until > motionHoldUntil else { return }
+    motionHoldStarted = now   // each new motion starts its own cap (else back-to-back toggles keep the first start)
+    motionHoldUntil = until
+    setCursorRectsHold(.motion, true)
+    ShellPerfCounters.motion(seconds)   // perf runs wait for the rebuild too
+    scheduleMotionHoldCheck(in: seconds)
+  }
+
+  /// The shell is moving while it lays out: on a busy Mac slow frames can push a motion past the first guess, so each
+  /// root layout during a motion keeps it, and its cursor-rect hold, a little longer (at most `motionHoldCap` from the
+  /// motion's start).
+  func noteShellLayout() {
+    let now = CACurrentMediaTime()
+    let tail = shellMotionTail
+    if now < shellMotionUntil {
+      shellMotionUntil = min(max(shellMotionUntil, now + tail), shellMotionStarted + Self.motionHoldCap)
+      ShellPerfCounters.motion(tail)
+    }
+    guard motionHoldTimer != nil else { return }
+    motionHoldUntil = min(max(motionHoldUntil, now + tail), motionHoldStarted + Self.motionHoldCap)
+  }
+
+  /// A focus-mode toggle's hold: slowSmooth's own end (0.6 s, as `RootView` says), then as long as the shell lays out,
+  /// with a short tail after each layout. The motion's last frame ends it, not a guess: the old first guess, 1.4 s,
+  /// came before the hold followed the layouts and kept the shell "moving" ~0.8 s after the screen had
+  /// stopped (nothing changes on screen then; the pointer's shape, the title bar's drag regions, the pages' hidden
+  /// engine windows and their top-colour capture all waited for it). A 0.1 s tail lets a frame up to 0.1 s late through
+  /// on a busy Mac; a later one only rebuilds the cursor rects early (a cost, never a look). `DEW_FOCUS_SETTLE_OLD=1`:
+  /// the old 1.4 s guess and 0.25 s tail.
+  static let focusSettlesOld = ProcessInfo.processInfo.environment["DEW_FOCUS_SETTLE_OLD"] == "1"
+  static let focusMotionHold: TimeInterval = focusSettlesOld ? 1.4 : 0.6
+  static let focusMotionTail: TimeInterval = focusSettlesOld ? motionHoldTail : 0.1
+
+  /// The shell is in a motion (from `holdCursorRects` until its layouts stop): `RootHostingView` answers AppKit's
+  /// questions from what it last knew. A pointer move or click ends the cursor-rect hold, not this (a pointer move
+  /// can't change who takes the keyboard; a click bumps `focusEpoch`).
+  var isShellMoving: Bool { CACurrentMediaTime() < shellMotionUntil }
+  private var shellMotionUntil: CFTimeInterval = 0
+  private var shellMotionStarted: CFTimeInterval = 0
+  private var shellMotionTail: TimeInterval = MainWindow.motionHoldTail
+  private var shellMotionTimer: Timer?
+
+  /// The shell started (true) or stopped (false) moving: the controller holds the pages' engine windows still for it
+  /// (`BrowserEngine.setPageWindowMovesHeld`).
+  var shellMotionChanged: ((Bool) -> Void)?
+
+  private func scheduleShellMotionCheck(in seconds: TimeInterval) {
+    shellMotionTimer?.invalidate()
+    let timer = Timer(timeInterval: max(0.01, seconds), repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        let left = self.shellMotionUntil - CACurrentMediaTime()
+        if left > 0.01 { self.scheduleShellMotionCheck(in: left) } else { self.endShellMotion() }
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    shellMotionTimer = timer
+  }
+
+  private func endShellMotion() {
+    guard shellMotionTimer != nil else { return }
+    shellMotionTimer?.invalidate()
+    shellMotionTimer = nil
+    shellMotionUntil = 0
+    flushDragRegions()
+    shellMotionChanged?(false)
+  }
+
+  // MARK: Drag regions held through a motion, and coalesced at rest
+
+  /// AppKit rebuilds the window's drag regions (`-[NSWindow _resetDragMargins]`: which parts of the title-bar strip move
+  /// the window) whenever the views there change, so on every frame of a shell motion, and each rebuild left the frame's
+  /// commit waiting on WindowServer: 116 / 107 ms a side-panel toggle, 46 / 37 a split one.
+  /// While the shell moves they're rebuilt once, when it settles, as the cursor rects are. At rest a rebuild asked for in a
+  /// turn runs once, after that turn's Core Animation commit (`scheduleDragRegionFlush`): a workspace switch asked ~1.8
+  /// times inside its turn, ~15 ms before its first frame (perf-sidebar-switch `drag.regions`). Either way a mouse-down
+  /// rebuilds them at once first (`DewApplication.sendEvent`),
+  /// so a click or a window drag meets the current shape. Installed for `MainWindow` only, and only if AppKit's method is
+  /// there and takes nothing; else nothing changes. `--drag-regions-sync` rebuilds at rest at once.
+  static func installDragRegionHold() {
+    _ = dragRegionHook
+  }
+
+  private static let dragRegionHook: Void = {
+    let selector = NSSelectorFromString("_resetDragMargins")
+    guard let method = class_getInstanceMethod(NSWindow.self, selector), method_getNumberOfArguments(method) == 2,
+          let types = method_getTypeEncoding(method), types.pointee == CChar(UInt8(ascii: "v")) else { return }
+    typealias Reset = @convention(c) (NSWindow, Selector) -> Void
+    let original = unsafeBitCast(method_getImplementation(method), to: Reset.self)
+    let block: @convention(block) (NSWindow) -> Void = { window in
+      let held = MainActor.assumeIsolated { () -> Bool in
+        guard let main = window as? MainWindow else { return false }
+        if main.holdsDragRegions {
+          main.dragRegionsStale = true
+          return true
+        }
+        guard !MainWindow.dragRegionsSyncAtRest else { return false }
+        main.dragRegionsStale = true
+        main.scheduleDragRegionFlush()
+        return true
+      }
+      if !held { MainActor.assumeIsolated { MainWindow.timedDragRegionReset(window, atOnce: true) } }
+    }
+    class_addMethod(MainWindow.self, selector, imp_implementationWithBlock(block), types)
+    resetDragRegions = { original($0, selector) }
+  }()
+
+  private static var resetDragRegions: ((NSWindow) -> Void)?
+  /// At rest, rebuild the drag regions at once when AppKit asks, as before (`--drag-regions-sync` or
+  /// `DEW_DRAG_REGIONS_SYNC=1`; measuring arms and the E2E A/B).
+  static var dragRegionsSyncAtRest: Bool = {
+    let info = ProcessInfo.processInfo
+    if info.arguments.contains("--drag-regions-sync") { return true }
+    let env = info.environment["DEW_DRAG_REGIONS_SYNC"]?.lowercased()
+    return env == "1" || env == "true" || env == "yes"
+  }()
+  private var dragRegionsStale = false
+  /// Asked for and not rebuilt yet (E2E).
+  var dragRegionsAreStale: Bool { dragRegionsStale }
+  /// AppKit's own rebuilds of the drag regions so far, and those done at once when AppKit asked (E2E).
+  private(set) static var dragRegionRebuilds = 0
+  private(set) static var dragRegionRebuildsAtOnce = 0
+  private var dragRegionHoldReleased = false
+  private var holdsDragRegions: Bool { (isShellMoving && !dragRegionHoldReleased) || sheetHoldsDragRegions }
+
+  /// The Workspaces sheet is up over the window: its drag regions are rebuilt when it goes, not on each frame its strip
+  /// scrolls. Each rebuild asks the root view whether it takes the keyboard; rebuilt each frame, they took about a
+  /// quarter of the main thread while the strip scrolled on 21 workspaces and 1,714 pages (wso-speed profile,
+  /// 2026-11-16). A mouse-down still rebuilds them first, so a click or a window drag meets the current shape. When it
+  /// goes they're rebuilt after that turn's commit, not in its frame.
+  var sheetHoldsDragRegions = false {
+    didSet { if oldValue, !sheetHoldsDragRegions, dragRegionsStale { scheduleDragRegionFlush() } }
+  }
+  private var dragRegionFlush: CFRunLoopObserver?
+
+  /// One AppKit rebuild, timed as a switch part (`drag.regions`).
+  private static func timedDragRegionReset(_ window: NSWindow, atOnce: Bool = false) {
+    guard let reset = resetDragRegions else { return }
+    let t0 = CACurrentMediaTime()
+    reset(window)
+    dragRegionRebuilds += 1
+    if atOnce { dragRegionRebuildsAtOnce += 1 }
+    // Before the frame (`drag.regions`), or after it, at a motion's end or on a click (`drag.regions.after`).
+    SwitchCost.add(atOnce ? "drag.regions" : "drag.regions.after", ms: (CACurrentMediaTime() - t0) * 1000)
+  }
+
+  /// At rest: the stale regions are rebuilt once, when the main run loop is about to wait after this turn's Core Animation
+  /// commit (2,000,000), the after-commit engine sync (2,000,001) and a switch's timing (`SwitchCost`, 3,000,000), so not
+  /// before the turn's frame. Asked for inside that pass (AppKit's layout in the commit), the observer misses it: the run
+  /// loop is woken so the next pass rebuilds them, rather than whenever something else wakes it (an arm made before the
+  /// loop waits costs one empty pass more, accepted). A motion starting meanwhile keeps them held until it settles.
+  private func scheduleDragRegionFlush() {
+    guard dragRegionFlush == nil else { return }
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 4_000_000) {
+      [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.dragRegionFlush = nil
+        if !self.holdsDragRegions { self.flushDragRegions() }
+      }
+    }
+    guard let observer else {
+      flushDragRegions()
+      return
+    }
+    dragRegionFlush = observer
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+
+  /// A mouse-down: the drag regions are rebuilt now if they're stale (held by a motion, or waiting for the turn's end at
+  /// rest), and a motion's hold doesn't take them again until the next motion.
+  func releaseDragRegionHold() {
+    if isShellMoving { dragRegionHoldReleased = true }
+    flushDragRegions()
+  }
+
+  private func flushDragRegions() {
+    guard dragRegionsStale else { return }
+    dragRegionsStale = false
+    Self.timedDragRegionReset(self)
+  }
+
+  static let motionHoldTail: TimeInterval = 0.25
+  private static let motionHoldCap: TimeInterval = 3
+  private var motionHoldStarted: CFTimeInterval = 0
+
+  private func scheduleMotionHoldCheck(in seconds: TimeInterval) {
+    motionHoldTimer?.invalidate()
+    let timer = Timer(timeInterval: max(0.01, seconds), repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        let left = self.motionHoldUntil - CACurrentMediaTime()
+        if left > 0.01 { self.scheduleMotionHoldCheck(in: left) } else { self.endMotionCursorHold() }
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    motionHoldTimer = timer
+  }
+
+  /// The motion's hold ends now (its time is up, or the person moved the pointer or clicked).
+  func endMotionCursorHold() {
+    guard motionHoldTimer != nil else { return }
+    motionHoldTimer?.invalidate()
+    motionHoldTimer = nil
+    motionHoldUntil = 0
+    setCursorRectsHold(.motion, false)
+  }
+
+  private var motionHoldUntil: CFTimeInterval = 0
+  private var motionHoldTimer: Timer?
+
+  override func close() {
+    endMotionCursorHold()
+    endShellMotion()
+    super.close()
+  }
+
+  /// In a switch's turn, the window's layout and display passes are its parts `window.layout` and `window.display`
+  /// (`SwitchCost`), beside what the turn's observers spend.
+  override func layoutIfNeeded() {
+    guard SwitchCost.isTurnOpen else { return super.layoutIfNeeded() }
+    let timing = SwitchCost.start("window.layout")
+    super.layoutIfNeeded()
+    timing.finish()
+  }
+
+  override func displayIfNeeded() {
+    guard SwitchCost.isTurnOpen else { return super.displayIfNeeded() }
+    let timing = SwitchCost.start("window.display")
+    super.displayIfNeeded()
+    timing.finish()
+  }
+
+  override func invalidateCursorRects(for view: NSView) {
+    if ShellPerfCounters.enabled { ShellPerfCounters.cursorRectInvalidations += 1 }
+    super.invalidateCursorRects(for: view)
+  }
+
+  var acceptsResponder: ((NSResponder?) -> Bool)?
+
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    guard acceptsResponder?(responder) != false else { return false }
+    noteFocusInput()
+    return super.makeFirstResponder(responder)
+  }
+
+  /// Bumped by each key press, click and first-responder change: what can take the keyboard may differ after one, so an
+  /// answer kept from before it is asked again.
+  private(set) var focusEpoch = 0
+  func noteFocusInput() { focusEpoch &+= 1 }
+
+  /// Key events the local monitors missed go through the keyboard pipeline here (`KeyboardMonitor.handleWindowKeyEvent`);
+  /// returns the event to deliver, nil = consumed.
+  var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
+
+  // Pointer action: none — a right-click makes its window key first, for its menu; its mouse moves skip another window's view
+  override func sendEvent(_ event: NSEvent) {
+    ExitKeyKeeper.noteInput(event, in: self)
+    // An AppKit popover's focused view (a text field's editor) is this window's first responder too, and with mouse
+    // moves on (`EdgeReveal.install`) this window sends its own moves there, in its coordinates. The popover's content
+    // reads them as its own window's: in the sidebar's "+" menu, then such a popover, hover landed 43 pt above the
+    // pointer (the popover's window 43 pt above this one's bottom; 2026-11-17). DewPopover's panels don't lend
+    // their first responder; this keeps any view that does safe. For such a move, mouse moves are off while it's
+    // handled: this window's tracking areas still get it (its own hover, the "+"'s held hand), the first responder in
+    // the other window doesn't. Dropping the move instead took the hand away (real cursor, 2026-11-17).
+    if event.type == .mouseMoved, acceptsMouseMovedEvents, let responder = firstResponder,
+       let elsewhere = (responder as? NSView)?.window ?? responder as? NSWindow, elsewhere !== self {
+      acceptsMouseMovedEvents = false
+      defer { acceptsMouseMovedEvents = true }
+      return super.sendEvent(event)
+    }
+    // More windows: a right-click here (a page's or a row's menu) while another browser window is key (or a mini-window,
+    // and this one isn't the active one) makes this one key and active first (a right-click alone doesn't), so what the
+    // menu does acts on this window.
+    if !isKeyWindow, NSApp.keyWindow is MainWindow || (windowController as? MainWindowController)?.isActiveWindow == false,
+       event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+      makeKeyAndOrderFront(nil)
+    }
+    guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }
+    if let event = fallback(event) { super.sendEvent(event) }
+  }
+
+  /// Edit ▸ Undo / ⌘Z: text views and web content earlier in the responder chain keep their own undo; past them the
+  /// action must reach `AppDelegate.undo(_:)` (Dew undo stack) instead of NSWindow's empty undo manager.
+  override func responds(to aSelector: Selector!) -> Bool {
+    if aSelector == Selector(("undo:")) || aSelector == Selector(("redo:")) { return false }
+    return super.responds(to: aSelector)
+  }
+  override var canBecomeKey: Bool { true }
+
+  /// The root's layout passes up to the window's first frame, with the size each ran at and its time (E2E: one pass, at
+  /// the frame it opens at; `MainWindowController.init`). The frame comes first and the content after, so nothing lays
+  /// the root out before the window is ordered in: its first pass is in the display of the turn it is ordered in. Passes
+  /// are counted until that turn's Core Animation commit (2,000,000) is done. Ordered in inside a pass's waiting callouts
+  /// (no caller does: the first window shows in `didFinishLaunching`, others from events or tasks), the next pass's commit
+  /// would end the count, taking in that frame too.
+  private(set) var rootLayoutsToFirstFrame: [(size: CGSize, ms: Double)] = []
+  /// The turn the window was first ordered in has committed its frame (E2E waits for it).
+  private(set) var firstFrameCommitted = false
+  private var firstFrameObserver: CFRunLoopObserver?
+
+  func noteRootLayoutToFirstFrame(size: CGSize, ms: Double) {
+    guard !firstFrameCommitted else { return }
+    rootLayoutsToFirstFrame.append((size, ms))
+    if isVisible { armFirstFrameEnd() }
+  }
+
+  override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+    super.order(place, relativeTo: otherWin)
+    if place != .out, isVisible { armFirstFrameEnd() }
+  }
+
+  private func armFirstFrameEnd() {
+    guard !firstFrameCommitted, firstFrameObserver == nil else { return }
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_000_100) {
+      [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.firstFrameCommitted = true
+        self.firstFrameObserver = nil
+      }
+    }
+    guard let observer else { return }
+    firstFrameObserver = observer
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+  }
+
+  /// Held back while a mini-window from ⌥⌘N's bar comes forward (`MiniWindowRegistry.requestActivation(on:)`).
+  var heldForMiniWindow = false
+  override var canBecomeMain: Bool { !heldForMiniWindow }
+}
+
+extension NSWindow {
+  /// The title bar's zoom button. While a fig light's button is in the window (`NativeZoomButtonNSView`),
+  /// `standardWindowButton(.zoomButton)` answers with that one instead.
+  var titleBarZoomButton: NSButton? {
+    guard let zoom = standardWindowButton(.zoomButton) else { return nil }
+    return standardWindowButton(.closeButton)?.superview?.subviews.first { type(of: $0) == type(of: zoom) } as? NSButton ?? zoom
+  }
+
+  func setStandardButtonsHidden(_ hidden: Bool) {
+    for button in [standardWindowButton(.closeButton), standardWindowButton(.miniaturizeButton), titleBarZoomButton] {
+      button?.isHidden = hidden
+    }
+  }
+}

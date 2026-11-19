@@ -12,6 +12,33 @@ import DewCore
 /// same events go straight to the main window while it reports itself key, so Chromium re-dispatches exactly as it
 /// does in the foreground; the log says which path ran.
 extension CommandTrackSuites {
+  /// What the app recorded of a command bar opening's first Core Animation commit (each renderer's
+  /// `commandBarFirstCommit(session:)`: KeyboardTypingSuites+Twin / +SwiftUI).
+  enum CommandBarFirstCommit: Equatable {
+    /// Not recorded in this run (why): today's app (one SwiftUI transaction; the screen check "⌘T's first frame has the
+    /// New Page" covers it), or the twin with its trace off (a perf run's `--e2e-frames=off`).
+    case unavailable(String)
+    /// Recorded, but that opening's first commit hasn't come yet.
+    case pending
+    /// That opening's first commit: nil when it held the bar and its New Page together, else what it held.
+    case recorded(problem: String?)
+    /// Recorded, but it can't tell (why, with what it held): keys typed after ⌘T reached the bar before its first commit,
+    /// and the bar was left for layout. Their edits mark the bar too, so the record can't say whether the opening's own
+    /// layout was done. That round isn't checked; the rounds whose typing comes after the commit are.
+    case unattributable(String)
+  }
+
+  /// The opening `session`'s first commit, waited for (up to 1 s, a run-loop turn between looks): the keys can all be
+  /// handled before the commit's observer runs (`--e2e-delivery=send` delivers them at once, and the bar's text is then
+  /// whole at the first look). The first record is the one judged, never a later commit.
+  @MainActor
+  static func awaitCommandBarFirstCommit(session: UUID, ctx: E2EContext) async -> CommandBarFirstCommit {
+    let first = commandBarFirstCommit(session: session)
+    guard first == .pending else { return first }
+    _ = await ctx.poll(timeout: 1) { commandBarFirstCommit(session: session) != .pending }
+    return commandBarFirstCommit(session: session)
+  }
+
   static func keyboardTests(_ s: E2ESuite) {
     let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
 
@@ -843,6 +870,7 @@ extension CommandTrackSuites {
       let (d, w, _) = try await ctx.commandTrackShell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let savedMode = system.env.settings.settings.shortcutMappingMode
       defer { system.env.setMappingMode(savedMode) }
       await c.e2eSeedHistory(count: 300)
@@ -861,7 +889,11 @@ extension CommandTrackSuites {
       }
       ctx.onCleanup { if let logger { NSEvent.removeMonitor(logger) } }
 
-      var dropped: [String] = [], notDirect: [String] = []
+      var dropped: [String] = [], notDirect: [String] = [], split: [String] = []
+      // Why the first-commit check can't tell in this run, if it can't (`CommandBarFirstCommit.unavailable`).
+      var firstCommitOff: String?
+      // Rounds whose first commit was judged, and those it couldn't judge (keys typed before it, `.unattributable`).
+      var checkedRounds = 0, notAttributable: [String] = []
       let heldBefore = system.monitor.heldForCommandBar, handedBefore = system.monitor.releasedForCommandBar
       for round in 0..<16 {
         // Even rounds from the web page, odd ones from the fresh New Page ⌘T left open. The first key right after ⌘T's
@@ -888,6 +920,8 @@ extension CommandTrackSuites {
         }
         let mode = delay.map { "\(Int($0 * 1000)) ms after the release" } ?? "queued"
         let complete = await ctx.poll(timeout: 3) { c.e2eCommandBarText == typed }
+        // This opening, before anything else can open another.
+        let session = system.env.modals.modalID
         if !complete {
           ctx.log("round \(round) (\(mapping), \(fromPage ? "page" : "new page"), \(mode)): bar has \"\(c.e2eCommandBarText)\", modal \(system.env.modals.modal?.screenName ?? "none"); keys: \(landed.joined(separator: ", "))")
           dropped.append("\(mapping) \(mode): \(c.e2eCommandBarText)")
@@ -900,15 +934,313 @@ extension CommandTrackSuites {
         } else {
           notDirect.append("\(mapping) \(mode): no opening recorded")
         }
+        // The bar and the New Page it opened with went out in one commit (from inside the app, where it's recorded).
+        switch await Self.awaitCommandBarFirstCommit(session: session, ctx: ctx) {
+        case .unavailable(let why): firstCommitOff = why
+        case .pending: split.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): no commit recorded for the opening within 1 s")
+        case .recorded(problem: .none): checkedRounds += 1
+        case .recorded(problem: let problem?): checkedRounds += 1; split.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): \(problem)")
+        case .unattributable(let why): notAttributable.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): \(why)")
+        }
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
         await ctx.sleep(0.2)
       }
       ctx.expect(dropped.isEmpty, "every round kept every typed letter", dropped.joined(separator: " | "))
       ctx.expect(notDirect.isEmpty, "⌘T's handler focused the field: typed keys went straight in", notDirect.joined(separator: " | "))
+      if let firstCommitOff {
+        ctx.log("⌘T's first commit not checked: \(firstCommitOff)")
+      } else {
+        if !notAttributable.isEmpty {
+          ctx.log("⌘T's first commit not checked in \(notAttributable.count) round(s), keys typed before it: \(notAttributable.joined(separator: " | "))")
+        }
+        ctx.expect(checkedRounds > 0, "⌘T's first commit was checked in at least one round", "every round's typing came before its first commit")
+        ctx.expect(split.isEmpty, "⌘T's first commit had the bar and its New Page together", split.joined(separator: " | "))
+      }
       let held = system.monitor.heldForCommandBar - heldBefore, handed = system.monitor.releasedForCommandBar - handedBefore
       ctx.expectEqual(held, 0, "no key typed after ⌘T had to wait")
       ctx.expectEqual(handed, held, "every held key went to the bar's field")
+
+      // ⌘T with a blank New Page already in the list reuses it (`newPageCommand`, through `goToTab`), where the rounds
+      // above each made a new one (Esc gives an unused one up). One the person locked stays when left, so it's there to
+      // reuse. `goToTab` shows it on the turn after the key (its panes' refresh), not at once as a new one is: the
+      // opening must still put that New Page in the bar's first commit. In a workspace of the test's
+      // own, regular or incognito as the one it ran in, so ⌘T can't reuse (and the cleanup unlock and close) a blank New
+      // Page the person kept.
+      try await ctx.step("⌘T reusing a blank New Page the list kept: every letter lands, and the first commit has the bar and that New Page") {
+        let home = try ctx.unwrap(app.currentWorkspace, "the test's workspace")
+        let own = app.actions.createWorkspace(title: "E2E ⌘T reuse", icon: "star", isPrivate: home.isPrivate, goTo: false)
+        // Before any lock changes: every page in it is the test's, so unlocking and closing them all loses nothing.
+        ctx.onCleanup {
+          if app.currentWorkspace === own, app.library.workspace(withID: home.id) != nil {
+            app.actions.goToWorkspace(home, userInitiated: false)
+          }
+          guard app.library.workspace(withID: own.id) === own else { return }
+          for tab in own.tabs where tab.locked { app.actions.toggleLock(tab, notify: false) }
+          app.actions.deleteWorkspace(own, undoable: false, userInitiated: false)
+        }
+        let ownPageID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: own.id.uuidString, parentID: nil,
+                                             select: true)
+        await d.e2eSelectWorkspace(id: own.id.uuidString)
+        try ctx.require(app.currentWorkspace === own && app.showsIncognito == home.isPrivate,
+                        "the test's own workspace is shown, \(home.isPrivate ? "incognito" : "regular") as the one before")
+        await d.e2eSelectTab(id: ownPageID)
+        try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, ownPageID) }
+        await ctx.sleep(0.3)
+        await E2EInput.press("t", modifiers: .command, in: w)
+        try await ctx.waitUntil("⌘T opened its bar on a New Page", timeout: 3) {
+          c.e2eIsCommandBarOpen && own.primaryTab?.isFreshNewPage == true
+        }
+        let kept = try ctx.unwrap(own.primaryTab, "⌘T's New Page")
+        try ctx.require(kept.workspace === own, "⌘T's New Page is in the test's own workspace")
+        if !kept.locked { app.actions.toggleLock(kept, notify: false) }
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+
+        var problems: [String] = []
+        var checkedCommits = false
+        for round in 0..<4 {
+          await d.e2eSelectTab(id: ownPageID)
+          try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, ownPageID) }
+          try ctx.require(kept.workspace === own && !kept.liveState.pendingDeletion && kept.isFreshNewPage,
+                          "the locked New Page stayed in the list, blank")
+          await ctx.sleep(0.3)
+          let typed = "https://e2e-reuse-\(round).test/first-letter"
+          let mode = round % 2 == 0 ? "right after the release" : "queued"
+          if round % 2 == 0 {
+            await E2EInput.press("t", modifiers: .command, in: w)
+            await E2EInput.type(typed, in: w)
+          } else {
+            for event in Self.keyEvents("t", modifiers: .command, in: w) + typed.flatMap({ Self.keyEvents($0, in: w) }) {
+              E2EInput.dispatch(event)
+            }
+          }
+          let complete = await ctx.poll(timeout: 3) { c.e2eCommandBarText == typed }
+          let session = system.env.modals.modalID
+          if !complete { problems.append("\(mode): the bar has \"\(c.e2eCommandBarText)\"") }
+          if own.primaryTab !== kept { problems.append("\(mode): ⌘T didn't show the kept New Page") }
+          if let opening = system.monitor.lastCommandBarOpening, opening.session == session {
+            if !opening.focusedInHandler || opening.heldForField > 0 || opening.heldForPage > 0 {
+              problems.append("\(mode): focused in handler \(opening.focusedInHandler), held for the page \(opening.heldForPage), for the field \(opening.heldForField)")
+            }
+          } else {
+            problems.append("\(mode): no opening recorded")
+          }
+          switch await Self.awaitCommandBarFirstCommit(session: session, ctx: ctx) {
+          case .unavailable(let why): firstCommitOff = why
+          case .pending: checkedCommits = true; problems.append("\(mode): no commit recorded for the opening within 1 s")
+          case .recorded(problem: .none): checkedCommits = true
+          case .recorded(problem: let problem?): checkedCommits = true; problems.append("\(mode) first commit: \(problem)")
+          case .unattributable(let why): ctx.log("\(mode): the reused New Page's first commit not checked, keys typed before it: \(why)")
+          }
+          await E2EInput.press(.escape, in: w)
+          try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+          await ctx.sleep(0.2)
+        }
+        if !checkedCommits, let firstCommitOff { ctx.log("the reused New Page's first commit not checked: \(firstCommitOff)") }
+        ctx.expect(problems.isEmpty, "⌘T reused the kept New Page, every letter landed in its bar, and its first commit had both",
+                   problems.joined(separator: " | "))
+        // Back where the steps below run (the cleanup closes the test's workspace).
+        await d.e2eSelectWorkspace(id: home.id.uuidString)
+      }
+
+      // ⌘T reusing the kept New Page less than 0.1 s after a page switch (a held j, then ⌘T): `goToTab`'s next-turn
+      // request becomes the 100 ms wait (`refreshDisplayedTabs`), as for any switch that close to the last. Today's shows
+      // the page j went to under the bar until that wait ends, then the New Page, with the bar and what was typed in it
+      // kept. The twin settles a reused New Page in the bar's first commit only when its refresh is due next turn
+      // (`AppState.twinFreshNewPageBehind`): it must wait here too. The reuse step above covers
+      // ⌘T after the quiet interval. The first-commit check isn't made here: this bar's first commit has j's page under
+      // it on purpose (the twin's record says the page is behind), so only its record is logged, whichever case of
+      // `CommandBarFirstCommit` it is (the strict check of the steps above isn't applied).
+      //
+      // Conclusive only when the bar is seen open (and the page shown read) under 95 ms after `asked`, which is taken
+      // before j's switch: ⌘T's request then came under 0.1 s after j's (the 100 ms path, whatever ⌘T's handler did), and
+      // that wait, started after `asked`, can't have ended. Slower attempts (and any whose preconditions didn't hold) are
+      // noted and tried again, up to 6; none fast enough logs "not checked".
+      try await ctx.step("⌘T reusing the kept New Page under 0.1 s after a page switch: the page switched to stays under the bar until the 100 ms refresh, then the New Page, the bar and its text kept") {
+        system.env.setMappingMode(.modern)
+        let home = try ctx.unwrap(app.currentWorkspace, "the test's workspace")
+        let own = app.actions.createWorkspace(title: "E2E ⌘T rapid reuse", icon: "star", isPrivate: home.isPrivate, goTo: false)
+        // Before any lock changes: every page in it is the test's, so unlocking and closing them all loses nothing.
+        ctx.onCleanup {
+          if app.currentWorkspace === own, app.library.workspace(withID: home.id) != nil {
+            app.actions.goToWorkspace(home, userInitiated: false)
+          }
+          guard app.library.workspace(withID: own.id) === own else { return }
+          for tab in own.tabs where tab.locked { app.actions.toggleLock(tab, notify: false) }
+          app.actions.deleteWorkspace(own, undoable: false, userInitiated: false)
+        }
+        let startID = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "rapid reuse start"]), workspaceID: own.id.uuidString,
+                                           parentID: nil, select: true)
+        let jumpID = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "rapid reuse j"]), workspaceID: own.id.uuidString,
+                                          parentID: nil, select: false)
+        await d.e2eSelectWorkspace(id: own.id.uuidString)
+        try ctx.require(app.currentWorkspace === own && app.showsIncognito == home.isPrivate,
+                        "the test's own workspace is shown, \(home.isPrivate ? "incognito" : "regular") as the one before")
+        let jump = try ctx.unwrap(UUID(uuidString: jumpID).flatMap { app.library.tab(withID: $0) }, "the page j switches to")
+        await d.e2eSelectTab(id: startID)
+        try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, startID) }
+        await ctx.sleep(0.3)
+        await E2EInput.press("t", modifiers: .command, in: w)
+        try await ctx.waitUntil("⌘T opened its bar on a New Page", timeout: 3) {
+          c.e2eIsCommandBarOpen && own.primaryTab?.isFreshNewPage == true
+        }
+        let kept = try ctx.unwrap(own.primaryTab, "⌘T's New Page")
+        try ctx.require(kept.workspace === own, "⌘T's New Page is in the test's own workspace")
+        if !kept.locked { app.actions.toggleLock(kept, notify: false) }
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+
+        // What ⌘T's key-down found, before its handler ran: j's switch applied, no next-turn refresh pending, and the
+        // refresh requests counted so far (`SwitchCost`'s refresh.ask.*).
+        let asks = { (kind: String) in SwitchCost.stats["refresh.ask.\(kind)"]?.count ?? 0 }
+        var armed = false
+        var atKey: (jApplied: Bool, debounced: Int, immediate: Int)?
+        let watch = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+          guard armed, event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "t" else { return event }
+          armed = false
+          atKey = (app.displayedPrimaryTab === jump && app.mainPaneTab === jump && !app.nextTurnRefreshPending,
+                   asks("debounced"), asks("immediate"))
+          return event
+        }
+        defer { if let watch { NSEvent.removeMonitor(watch) } }
+
+        var verdict: (shownBefore: Bool, ms: Double, shown: String)?
+        var tries: [String] = []
+        var problems: [String] = []
+        for attempt in 0..<6 where verdict == nil {
+          await d.e2eSelectTab(id: startID)
+          try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, startID) }
+          try ctx.require(kept.workspace === own && !kept.liveState.pendingDeletion && kept.isFreshNewPage && own.primaryTab !== kept,
+                          "the locked New Page stayed in the list, blank, and isn't the page shown")
+          await ctx.sleep(0.3)  // past the quiet interval: j's switch is shown next turn
+          atKey = nil
+          let asked = ProcessInfo.processInfo.systemUptime
+          app.actions.goToTab(jump)  // j's path: its refresh is asked for after `asked`
+          try await ctx.waitUntil("j's switch shown", timeout: 1, poll: 0.001) { app.displayedPrimaryTab === jump }
+          armed = true
+          for event in Self.keyEvents("t", modifiers: .command, in: w) { E2EInput.dispatch(event) }
+          let opened = await ctx.poll(timeout: 1, interval: 0.001) { c.e2eIsCommandBarOpen }
+          let ms = (ProcessInfo.processInfo.systemUptime - asked) * 1000
+          let shown = app.displayedPrimaryTab
+          let pendingAfter = app.nextTurnRefreshPending
+          let debouncedAsks = asks("debounced") - (atKey?.debounced ?? 0), immediateAsks = asks("immediate") - (atKey?.immediate ?? 0)
+          armed = false
+          let shownName = shown === jump ? "j's page" : shown === kept ? "the New Page" : "another page"
+          let facts = "\(Int(ms)) ms after j, \(shownName) shown, refresh asks since ⌘T's key: \(debouncedAsks) debounced, \(immediateAsks) immediate"
+          if !opened {
+            // A ⌘T that opens nothing is a failure, not a timing miss (review): a shortcut lost after a rapid switch.
+            problems.append("\(attempt): ⌘T opened no bar")
+            await ctx.sleep(0.3)
+            continue
+          }
+          let session = system.env.modals.modalID  // this opening's, before any key reaches its bar
+          if app.mainPaneTab !== kept { problems.append("\(attempt): ⌘T didn't go to the kept New Page (\(facts))") }
+          if atKey == nil {
+            tries.append("\(attempt): ⌘T's key-down not seen")
+          } else if atKey?.jApplied != true {
+            tries.append("\(attempt): j's switch wasn't settled when ⌘T came")
+          } else if pendingAfter || debouncedAsks < 1 {
+            tries.append("\(attempt): ⌘T's switch wasn't left to the 100 ms refresh (next turn pending \(pendingAfter); \(facts))")
+          } else if ms >= 95 {
+            tries.append("\(attempt): the bar seen open \(Int(ms)) ms after j")
+          } else {
+            verdict = (shown === jump, ms, facts)
+          }
+
+          // Typed while the wait runs: the New Page comes under the bar, which stays open with the text.
+          let typed = "https://e2e-rapid-\(attempt).test/x"
+          for event in typed.flatMap({ Self.keyEvents($0, in: w) }) { E2EInput.dispatch(event) }
+          try await ctx.waitUntil("the waiting refresh shows the kept New Page", timeout: 1) { app.displayedPrimaryTab === kept }
+          if !(await ctx.poll(timeout: 3) { c.e2eCommandBarText == typed }) {
+            problems.append("\(attempt): the bar has \"\(c.e2eCommandBarText)\" (\(facts))")
+          }
+          await ctx.sleep(0.2)
+          if !c.e2eIsCommandBarOpen || c.e2eCommandBarText != typed || app.displayedPrimaryTab !== kept || own.primaryTab !== kept {
+            problems.append("\(attempt): after the refresh, bar open \(c.e2eIsCommandBarOpen) with \"\(c.e2eCommandBarText)\", New Page shown \(app.displayedPrimaryTab === kept)")
+          }
+          // Logged, never judged (see above): whatever the record says, including `.unattributable` (keys typed before
+          // the commit) and `.pending`, which the strict steps above count as problems.
+          switch await Self.awaitCommandBarFirstCommit(session: session, ctx: ctx) {
+          case .unavailable(let why): ctx.log("rapid reuse \(attempt), first commit not recorded: \(why)")
+          case .pending: ctx.log("rapid reuse \(attempt), no first commit recorded for the opening within 1 s (not judged here)")
+          case .recorded(problem: .none): ctx.log("rapid reuse \(attempt), first commit (not judged here): whole, with the New Page")
+          case .recorded(problem: let problem?): ctx.log("rapid reuse \(attempt), first commit (not judged here): \(problem)")
+          case .unattributable(let why): ctx.log("rapid reuse \(attempt), first commit (not judged here), keys typed before it: \(why)")
+          }
+          await E2EInput.press(.escape, in: w)
+          try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+          await ctx.sleep(0.2)
+        }
+        if let verdict {
+          ctx.expect(verdict.shownBefore, "⌘T's bar opened over the page j switched to; its New Page waited for the 100 ms refresh",
+                     "seen \(verdict.shown): the New Page was shown before its refresh")
+          if !tries.isEmpty { ctx.log("⌘T rapid reuse, attempts before the one checked: \(tries.joined(separator: " | "))") }
+        } else {
+          ctx.log("⌘T reusing the kept New Page within 0.1 s of a switch not checked: \(tries.joined(separator: " | "))")
+        }
+        ctx.expect(problems.isEmpty, "every rapid ⌘T reused the kept New Page, showed it after the refresh, and kept its bar and text",
+                   problems.joined(separator: " | "))
+        // Back where the steps below run (the cleanup closes the test's workspace).
+        await d.e2eSelectWorkspace(id: home.id.uuidString)
+      }
+
+      // A switch made under 0.1 s after the last one (a held j) waits for the 100 ms refresh. A bar opened meanwhile
+      // (⌘K) lays out only itself, as today's lays out only its modal host: the page shown under it stays the one
+      // before until that refresh. Only ⌘T's own New Page is shown at once. An attempt where the bar
+      // was seen open only after 95 ms tells nothing (the refresh may have run) and is tried again.
+      try await ctx.step("⌘K while a page switch waits for its 100 ms refresh: the page under the bar stays the one before until it runs") {
+        system.env.setMappingMode(.modern)
+        let firstID = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "debounce one"]), workspaceID: d.e2eCurrentWorkspaceID(),
+                                           parentID: nil, select: false)
+        let secondID = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "debounce two"]), workspaceID: d.e2eCurrentWorkspaceID(),
+                                            parentID: nil, select: false)
+        let first = try ctx.unwrap(UUID(uuidString: firstID).flatMap { app.library.tab(withID: $0) }, "the first page switched to")
+        let second = try ctx.unwrap(UUID(uuidString: secondID).flatMap { app.library.tab(withID: $0) }, "the second page switched to")
+        var verdict: (shownBefore: Bool, ms: Double)?
+        var tries: [String] = []
+        var noBar = 0
+        for _ in 0..<6 where verdict == nil {
+          await d.e2eSelectTab(id: pageID)
+          try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+          await ctx.sleep(0.3)
+          app.actions.goToTab(first)  // shown on the next turn
+          try await ctx.waitUntil("the first switch shown", timeout: 1) { app.displayedPrimaryTab === first }
+          let asked = ProcessInfo.processInfo.systemUptime
+          app.actions.goToTab(second)  // under 0.1 s after the first: the 100 ms refresh, started after `asked`
+          guard !app.nextTurnRefreshPending, app.displayedPrimaryTab === first, app.mainPaneTab === second else {
+            tries.append("the second switch wasn't left to the 100 ms refresh")
+            try await ctx.waitUntil("the second switch shown", timeout: 1) { app.displayedPrimaryTab === second }
+            continue
+          }
+          for event in Self.keyEvents("k", modifiers: .command, in: w) { E2EInput.dispatch(event) }
+          let opened = await ctx.poll(timeout: 1) { c.e2eIsCommandBarOpen }
+          let ms = (ProcessInfo.processInfo.systemUptime - asked) * 1000
+          let shownBefore = app.displayedPrimaryTab === first
+          if !opened {
+            noBar += 1
+            tries.append("⌘K opened no bar")
+          } else if ms < 95 {
+            verdict = (shownBefore, ms)
+          } else {
+            tries.append("the bar seen open \(Int(ms)) ms after the switch")
+          }
+          try await ctx.waitUntil("the waiting refresh shows the page switched to", timeout: 1) { app.displayedPrimaryTab === second }
+          if opened {
+            await E2EInput.press(.escape, in: w)
+            try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+          }
+          await ctx.sleep(0.2)
+        }
+        if let verdict {
+          ctx.expect(verdict.shownBefore, "⌘K's bar opened over the page shown before; the switch waited for its refresh",
+                     "seen \(Int(verdict.ms)) ms after the switch: the page switched to was already shown")
+        } else {
+          ctx.log("⌘K over a waiting switch not checked: \(tries.joined(separator: " | "))")
+        }
+        // A ⌘K that opens nothing is a failure, not a timing miss (review): a shortcut lost after a rapid switch.
+        ctx.expect(noBar == 0, "every ⌘K over a waiting switch opened the bar", "\(noBar) opened none: \(tries.joined(separator: " | "))")
+      }
 
       for mapping in [ShortcutMappingMode.modern, .traditional] {
         try await ctx.step("\(mapping), ⌘L, typing at once: the keys wait for the page, then replace the address, and it stays so") {
@@ -1134,64 +1466,5 @@ extension CommandTrackSuites {
             E2EInput.keyEvent(.keyDown, key: key, modifiers: modifiers, in: w),
             E2EInput.keyEvent(.keyUp, key: key, modifiers: modifiers, in: w),
             command ? E2EInput.flagsChanged([], keyCode: UInt16(kVK_Command), in: w) : nil].compactMap { $0 }
-  }
-}
-
-extension E2EContext {
-  /// The page's `RenderWidgetHostViewCocoa` inside a browser's view.
-  func pageView(in view: NSView) -> NSView? {
-    if NSStringFromClass(type(of: view)).contains("RenderWidgetHostViewCocoa") { return view }
-    for sub in view.subviews { if let found = pageView(in: sub) { return found } }
-    return nil
-  }
-
-  /// Focuses a field of a page / popup and makes its view the window's first responder.
-  func focusField(_ id: String, in browser: any BrowserHandle, window w: NSWindow) async throws {
-    _ = try await js(browser, "(function(){ var el = document.getElementById('\(id)'); el.focus(); return document.activeElement === el; })()")
-    if let view = pageView(in: browser.view), w.firstResponder !== view { w.makeFirstResponder(view) }
-    await sleep(0.15)
-  }
-
-  /// Types `text`: real posted key events when the app is in front; otherwise straight to the window while it reports
-  /// itself key (so Chromium handles and re-dispatches the keys as in the foreground).
-  func typeKeys(_ text: String, in w: NSWindow) async {
-    if NSApp.isActive && w.isKeyWindow {
-      await E2EInput.type(text, in: w, interval: 0.03)
-      await sleep(0.2)
-      return
-    }
-    log("app not frontmost: keys sent to the window directly (window reports key)")
-    E2EKeyWindowOverride.install()
-    E2EKeyWindowOverride.forced = w
-    defer { E2EKeyWindowOverride.forced = nil }
-    for character in text {
-      guard let key = E2EInput.Key.character(character) else { continue }
-      if let e = E2EInput.keyEvent(.keyDown, key: key, modifiers: [], in: w) { w.sendEvent(e) }
-      await sleep(0.03)
-      if let e = E2EInput.keyEvent(.keyUp, key: key, modifiers: [], in: w) { w.sendEvent(e) }
-      await sleep(0.04)
-    }
-    await sleep(0.2)
-  }
-}
-
-/// Test-only: makes one window answer `isKeyWindow == true` while keys are sent to it in background runs (Chromium only
-/// re-dispatches unhandled keys of a key window).
-@MainActor
-enum E2EKeyWindowOverride {
-  static weak var forced: NSWindow?
-  private static var installed = false
-
-  static func install() {
-    guard !installed else { return }
-    installed = true
-    let selector = #selector(getter: NSWindow.isKeyWindow)
-    guard let method = class_getInstanceMethod(NSWindow.self, selector) else { return }
-    typealias Getter = @convention(c) (NSWindow, Selector) -> Bool
-    let original = unsafeBitCast(method_getImplementation(method), to: Getter.self)
-    let replacement: @convention(block) (NSWindow) -> Bool = { window in
-      MainActor.assumeIsolated { window === forced } || original(window, selector)
-    }
-    method_setImplementation(method, imp_implementationWithBlock(replacement))
   }
 }

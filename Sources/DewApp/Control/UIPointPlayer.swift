@@ -1,6 +1,6 @@
 import AppKit
 import DewCore
-import SwiftUI
+import Observation
 
 /// What agents point out in Dew's own UI (`dew point --ui`, Dew Agent's `point` with `ui`): the guide player's box on the
 /// control, in the agent's colour, with its name and a label or a note on the guide's notched card, and no buttons. It
@@ -19,7 +19,7 @@ final class UIPointPlayer {
   typealias Book = UIPointBook<AgentCallerKey, ObjectIdentifier>
 
   private(set) var book = Book()
-  private struct Look { var agent: String; var colour: Color }
+  private struct Look { var agent: String; var colour: NSColor }
   private var looks: [AgentCallerKey: Look] = [:]
   private final class WeakApp { weak var app: AppState?; init(_ app: AppState) { self.app = app } }
   private var apps: [ObjectIdentifier: WeakApp] = [:]
@@ -47,7 +47,7 @@ final class UIPointPlayer {
   // MARK: Up and down
 
   /// Puts `key`'s point up in `app`'s window, in place of its last.
-  func put(_ key: AgentCallerKey, in app: AppState, anchor: String, text: String?, note: Bool, agent: String, colour: Color,
+  func put(_ key: AgentCallerKey, in app: AppState, anchor: String, text: String?, note: Bool, agent: String, colour: NSColor,
            life: TimeInterval) -> Book.Put {
     let window = ObjectIdentifier(app)
     let result = book.put(Book.Entry(key: key, window: window, anchor: anchor, text: text, note: note, until: Date().addingTimeInterval(life)))
@@ -221,7 +221,7 @@ final class UIPointPlayer {
   }
 
   private func draw(_ entry: Book.Entry, at box: NSRect, over window: NSWindow, in main: NSWindow) {
-    let look = looks[entry.key] ?? Look(agent: "An agent", colour: Color(nsColor: UIPointing.colour(nil).color))
+    let look = looks[entry.key] ?? Look(agent: "An agent", colour: UIPointing.colour(nil).color)
     guard let app = apps[entry.window]?.app else { return }
     let drawing: Drawing
     if let existing = drawings[entry.key] {
@@ -267,7 +267,8 @@ final class UIPointCardPanel: NSPanel {
     hidesOnDeactivate = false
     animationBehavior = .none
     collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .transient]
-    contentView = NSHostingView(rootView: AnyView(UIPointCardView(model: model).environment(palette)))
+    // Today's SwiftUI view (UIPointPlayer+SwiftUI.swift) or the twin's AppKit one (UIPointPlayer+Twin.swift).
+    contentView = Self.makeContent(model, palette: palette)
   }
 
   override var canBecomeKey: Bool { false }
@@ -281,41 +282,14 @@ final class UIPointCardModel {
   var agent = ""
   var text: String?
   var note = false
-  var colour: Color = Color(nsColor: UIPointing.colour(nil).color)
+  /// The card's colour (`UIPointing.colour`).
+  var colour: NSColor = UIPointing.colour(nil).color
   var notch: (edge: GuideCardPlacement.Edge, offset: CGFloat)?
 
-  func update(agent: String, text: String?, note: Bool, colour: Color) {
+  func update(agent: String, text: String?, note: Bool, colour: NSColor) {
     if self.agent != agent { self.agent = agent }
     if self.text != text { self.text = text }
     if self.note != note { self.note = note }
     if self.colour != colour { self.colour = colour }
-  }
-}
-
-private struct UIPointCardView: View {
-  let model: UIPointCardModel
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      HStack(spacing: 6) {
-        Circle().fill(model.colour).frame(width: 7, height: 7)
-        // A tag: "Dew Agent · Side page". A note: the name, then the note under it.
-        Text(verbatim: model.note || model.text == nil ? model.agent : "\(model.agent) · \(model.text ?? "")")
-          .font(.system(size: model.note ? 11 : 12, weight: .semibold))
-          .foregroundStyle(model.colour)
-          .lineLimit(1)
-      }
-      if model.note, let text = model.text {
-        Text(verbatim: text).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
-      }
-    }
-    .padding(.horizontal, model.note ? 12 : 10)
-    .padding(.vertical, model.note ? 10 : 6)
-    .frame(width: model.note ? 280 : nil, alignment: .leading)
-    .fixedSize(horizontal: !model.note, vertical: true)
-    .background(GuideCardGlass(colour: model.colour, notch: model.notch).padding(-GuideCardShape.depth))
-    .padding(GuideCardPanel.inset)
-    .e2eFrame("uiPoint.card")
-    .accessibilityHidden(true)
   }
 }

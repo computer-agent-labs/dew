@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Folders: a right-click on the list's empty space makes one; pages dragged onto it go in and
 /// sit on its card, indented so their icons line up with the folder's; a closed folder shows only the page shown; its ✓
@@ -29,7 +28,12 @@ extension UISuites {
       let folder = try ctx.unwrap(workspace.folders.first, "a folder")
       ctx.expectEqual(app.sidebar.renamingFolderItemID, folder.id, "its name ready to type")
       try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil }
-      await E2EInput.type("Reading\n", in: w)
+      // Typed as soon as its row shows: every letter is the name's, none a Dew shortcut. The twin's field once took the
+      // keys a turn after its row showed: a letter ran its shortcut and Return went to what that opened.
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      await E2EInput.type("Reading", in: w)
+      ctx.expect(env.modals.modal == nil, "no shortcut ran while the name was typed", "\(env.modals.modal.map(\.screenName) ?? "")")
+      await E2EInput.press(.returnKey, in: w)
       try await ctx.waitUntil("renamed", timeout: 2) { folder.name == "Reading" }
       ctx.expect(FolderLayout.pages(in: folder).isEmpty, "empty at first")
 
@@ -409,11 +413,16 @@ extension UISuites {
         try await ctx.waitUntil("the row on screen", timeout: 3) { E2EViewFrames.frame(tag, in: w) != nil }
         await ctx.sleep(0.3)
         let row = try ctx.unwrap(E2EViewFrames.frame(tag, in: w), "the row")
+        @MainActor func collapsed() -> Bool { id == folder.id ? folder.isCollapsed : divider.isCollapsed }
+        let before = collapsed()
         await E2EInput.click(at: NSPoint(x: row.minX + 85, y: row.midY), in: w, clickCount: 2)
         try await ctx.waitUntil("the rename field has the keys", timeout: 3) { editing() }
         await E2EInput.press("a", modifiers: .command, in: w)
         await E2EInput.type(text, in: w)
         await ctx.sleep(0.2)
+        // The row's button opens or closes it on each click's release, so the double-click's two cancel out: it stays as
+        // open or closed as it was, and only the rename starts.
+        ctx.expectEqual(collapsed(), before, "a double-click on the name leaves it \(before ? "closed" : "open")")
       }
       for (id, name, old) in [(folder.id, "Reading list", "Work"), (divider.id, "Someday", "Later")] {
         try await rename(id, to: name)
@@ -581,7 +590,7 @@ extension UISuites {
       try await ctx.waitUntil("the peek", timeout: 2) { app.sidebar.peekItemID == folder.id && peekWindow() != nil }
       let peek = try ctx.unwrap(peekWindow(), "the peek's window")
       // The bubble, in its window's room for its shadow.
-      ctx.expect(peek.frame.minX + FolderPeekBubble.margin >= w.frame.minX + (E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w)?.maxX ?? 0) - 4,
+      ctx.expect(peek.frame.minX + Self.peekMargin >= w.frame.minX + (E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w)?.maxX ?? 0) - 4,
                  "beside the row", "peek \(peek.frame), window \(w.frame)")
       await ctx.sleep(0.3)
       ctx.capture(peek, "folder-peek")
@@ -591,7 +600,7 @@ extension UISuites {
       // A name of its own: the fixture pages are all "Tab 0" once loaded and the server's address before, so typing one
       // matched the others too, and Return showed the first.
       target.overriddenTitle = "Lighthouse notes"
-      let name = FolderPeekView.title(of: target)
+      let name = Self.peekTitle(of: target)
       try await ctx.waitUntil("its field has the keys", timeout: 3) { peek.firstResponder is NSTextView }
       await E2EInput.type(name, in: peek)
       try await ctx.waitUntil("typed", timeout: 3) { app.sidebar.peekEngaged }
@@ -813,25 +822,6 @@ extension UISuites {
     }
     guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else { return nil }
     return CGSize(width: CGFloat(right - left + 1) / scale, height: CGFloat(bottom - top + 1) / scale)
-  }
-
-  /// The ink size of `emoji` at `size` pt drawn in a window with room all around it, on `background`.
-  @MainActor
-  static func wholeEmojiInkSize(_ emoji: String, size: CGFloat, background: E2ECapture.Pixel) -> CGSize? {
-    let canvas = CGSize(width: size + 30, height: size + 30)
-    let color = Color(.sRGB, red: Double(background.r) / 255, green: Double(background.g) / 255, blue: Double(background.b) / 255)
-    let host = NSHostingView(rootView: Text(verbatim: emoji).font(.system(size: size)).frame(width: canvas.width, height: canvas.height)
-      .background(color))
-    let window = NSWindow(contentRect: CGRect(origin: .zero, size: canvas), styleMask: .borderless, backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = host
-    defer { window.close() }
-    host.layoutSubtreeIfNeeded()
-    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
-    host.cacheDisplay(in: host.bounds, to: rep)
-    guard let image = rep.cgImage else { return nil }
-    let repScale = CGFloat(rep.pixelsWide) / canvas.width
-    return inkSize(image, area: CGRect(origin: .zero, size: canvas), scale: repScale, background: background)
   }
 
   /// The menu a right-click at `point` (window coordinates) would show: the first view from the one under the point up

@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 import UniformTypeIdentifiers
 
 /// `CommandContext` conformance (the command system's protocol): value snapshots of the live model, actions routed to

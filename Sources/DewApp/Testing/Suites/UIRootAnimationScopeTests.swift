@@ -34,6 +34,7 @@ extension UISuites {
       for (name, key) in [("resign", false), ("become", true)] {
         let (bodies, layouts, layoutMs, toastLayouts) =
           (RootView.bodies, SidebarCellCounters.rootLayouts, SidebarCellCounters.rootLayoutMs, ToastHostingView.layouts)
+        let dimMark = Self.keyDimFadeMark()
         if key { other.orderOut(nil); w.makeKeyAndOrderFront(nil) } else { other.makeKeyAndOrderFront(nil) }
         try await ctx.waitUntil("the window is \(key ? "key" : "not key") (\(name))", timeout: 3) { app.isKeyWindow == key }
         await ctx.sleep(0.5)   // the 0.2 s fade and its last frames
@@ -51,8 +52,9 @@ extension UISuites {
                      "\(rootBodies) root bodies")
         } else {
           ctx.expect(rootBodies <= 1, "a key change doesn't re-render the root (\(name))", "\(rootBodies) root bodies")
-          // The dim still changes in the root's hosting view: it lays out, on the dim's frames only.
-          ctx.expect(rootLayouts >= 1, "the dim still fades in the window's root host (\(name))", "\(rootLayouts) root layouts")
+          // The dim still fades: today in the root's hosting view (it lays out, on the dim's frames only), the twin's on
+          // its own layer (UIRootAnimationScopeTests+SwiftUI.swift / +Twin.swift).
+          Self.expectKeyDimFaded(ctx, since: dimMark, rootLayouts: rootLayouts, name: name)
         }
         if !AppState.toastsInRoot {
           ctx.expect(toastLayerLayouts >= 1, "the toast layer fades with the key change (\(name))",
@@ -91,14 +93,19 @@ extension UISuites {
   /// (inside its card), the side page's container while it shows, and the main page's title on the top bar's URL row.
   static func parts(_ rig: ShellPerf.Rig) -> [Part] {
     let app = rig.app, w = rig.w, main = rig.main, side = rig.side, mainID = rig.mainID
+    // Each frame as shown on this turn (`shown`, +SwiftUI / +Twin): today's SwiftUI writes the views' frames on every
+    // frame of a motion; the twin's motions run in Core Animation, whose views take their end frames at once.
     func container(_ tab: BrowserTab) -> NSRect? {
       guard let page = app.runtime.browser(for: tab)?.view, page.window === w, let box = page.superview else { return nil }
-      return box.convert(box.bounds, to: nil)
+      return shown(box.convert(box.bounds, to: nil), of: box)
+    }
+    func tagged(_ id: String, pastLeftEdge: Bool = false) -> NSRect? {
+      E2EViewFrames.tagged(id, in: w, pastLeftEdge: pastLeftEdge).map { shown($0.frame, of: $0.view) }
     }
     return [
       Part(name: "card", frame: { container(main) }),
-      Part(name: "sidebar", frame: { E2EViewFrames.frame("sidebar", in: w, pastLeftEdge: true) }),
-      Part(name: "top_bar", frame: { E2EViewFrames.frame("topbar.title.\(mainID)", in: w) }),
+      Part(name: "sidebar", frame: { tagged("sidebar", pastLeftEdge: true) }),
+      Part(name: "top_bar", frame: { tagged("topbar.title.\(mainID)") }),
       Part(name: "side_card", frame: { container(side) }),
     ]
   }

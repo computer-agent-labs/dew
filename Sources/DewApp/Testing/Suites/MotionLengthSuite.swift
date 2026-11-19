@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Every animation 25 % shorter (`Motion`, 17 Nov 2026). Measured on screen, per display frame, against the same
 /// build with `Motion.factor` at 1 (the unscaled lengths): each move is fitted to the spring or curve it runs on, and
@@ -25,84 +24,6 @@ final class MotionLengthSuites: E2ESuiteProvider {
   }
 }
 
-/// Fitting per-frame samples of a move (shared by the motion-length specs).
-@MainActor
-enum MotionMeasure {
-  /// One sampled quantity per display frame while armed.
-  @MainActor final class Track {
-    var sample: (@MainActor () -> Double?)?
-    private(set) var points: [(t: CFTimeInterval, v: Double)] = []
-    var armed = false
-    func tick(_ t: CFTimeInterval) {
-      guard armed, let v = sample?(), points.count < 4000 else { return }
-      points.append((t, v))
-    }
-    func start() { points.removeAll(keepingCapacity: true); armed = true }
-    func stop() { armed = false }
-  }
-
-  /// The critically damped spring's progress at ωt = τ.
-  nonisolated static func progress(_ tau: Double) -> Double { 1 - (1 + tau) * exp(-tau) }
-
-  nonisolated static func tau(for p: Double) -> Double {
-    var lo = 0.0, hi = 30.0
-    for _ in 0..<60 {
-      let mid = (lo + hi) / 2
-      if progress(mid) < p { lo = mid } else { hi = mid }
-    }
-    return (lo + hi) / 2
-  }
-
-  /// The response (s) of the critically damped spring the samples follow, from first to last value; nil with too few
-  /// frames in flight. Least squares of t against τ(p): slope 1 / ω, response 2π / ω.
-  nonisolated static func fittedResponse(_ points: [(t: CFTimeInterval, v: Double)]) -> (response: Double, frames: Int)? {
-    guard let a = points.first?.v, let b = points.last?.v, abs(b - a) > 1e-3 else { return nil }
-    let pairs = points.compactMap { pt -> (Double, Double)? in
-      let p = (pt.v - a) / (b - a)
-      return p > 0.03 && p < 0.97 ? (tau(for: p), pt.t) : nil
-    }
-    guard pairs.count >= 2 else { return nil }
-    let n = Double(pairs.count)
-    let mx = pairs.map(\.0).reduce(0, +) / n, my = pairs.map(\.1).reduce(0, +) / n
-    let sxx = pairs.map { ($0.0 - mx) * ($0.0 - mx) }.reduce(0, +)
-    let sxy = pairs.map { ($0.0 - mx) * ($0.1 - my) }.reduce(0, +)
-    guard sxx > 0 else { return nil }
-    return (2 * .pi * sxy / sxx, pairs.count)
-  }
-
-  /// A curve's length whatever its shape: from the first frame past 5 % of the way to the last before 95 % (s). For
-  /// timed curves (ease, linear), whose length scales with the duration however they ease.
-  nonisolated static func span(_ points: [(t: CFTimeInterval, v: Double)]) -> (seconds: Double, frames: Int)? {
-    guard let a = points.first?.v, let b = points.last?.v, abs(b - a) > 1e-3 else { return nil }
-    let inFlight = points.filter { let p = ($0.v - a) / (b - a); return p > 0.05 && p < 0.95 }
-    guard let first = inFlight.first, let last = inFlight.last, inFlight.count >= 2 else { return nil }
-    return (last.t - first.t, inFlight.count)
-  }
-
-  /// Frames between the start and the end value, more than 2 % of the way from either (an instant change has none):
-  /// as a share of the move, so a 0…1 opacity counts as a 300 pt slide does.
-  nonisolated static func framesInBetween(_ points: [(t: CFTimeInterval, v: Double)]) -> Int {
-    guard let a = points.first?.v, let b = points.last?.v, abs(b - a) > 1e-3 else { return 0 }
-    return points.filter { let p = ($0.v - a) / (b - a); return p > 0.02 && p < 0.98 }.count
-  }
-
-  static func find<T: NSView>(_ type: T.Type, in view: NSView?) -> T? {
-    guard let view else { return nil }
-    if let match = view as? T { return match }
-    for sub in view.subviews { if let found = find(type, in: sub) { return found } }
-    return nil
-  }
-
-  /// Sets `Motion` for the test and puts it back after.
-  static func takeMotion(_ ctx: E2EContext) {
-    let saved = (Motion.factor, Motion.reduceMotionOverride)
-    ctx.onCleanup { (Motion.factor, Motion.reduceMotionOverride) = saved }
-    Motion.reduceMotionOverride = false
-  }
-
-  static func median(_ values: [Double]) -> Double? { values.isEmpty ? nil : values.sorted()[values.count / 2] }
-}
-
 @MainActor
 enum MotionLengthChecks {
   typealias Track = MotionMeasure.Track
@@ -121,22 +42,20 @@ enum MotionLengthChecks {
   static func moves(_ rig: ShellPerf.Rig, _ ctx: E2EContext) throws -> [Move] {
     let w = rig.w, app = rig.app, env = rig.env
     let list = try ctx.unwrap(MotionMeasure.find(TabListNSTableView.self, in: w.contentView)?.enclosingScrollView, "the sidebar's list")
-    let sidebarX: @MainActor () -> Double? = { Double(list.convert(list.bounds, to: nil).minX) }
-    let backdropAlpha: @MainActor () -> Double? = {
-      (MotionMeasure.find(ModalBackdropNSView.self, in: w.contentView?.superview)?.e2eHostOpacity).map { Double($0) }
-    }
+    let sidebarX: @MainActor () -> Double? = { MotionMeasure.onScreenMinX(of: list) }
+    let backdropAlpha: @MainActor () -> Double? = { MotionMeasure.backdropOpacity(in: w) }
     return [
-      Move(name: "sidebar.hide", token: Animation.fastSnapResponse, sample: sidebarX, act: { rig.press(.toggleLeftPanel) },
+      Move(name: "sidebar.hide", token: MotionMeasure.fastSnapResponse, sample: sidebarX, act: { rig.press(.toggleLeftPanel) },
            reached: { !app.layout.showLeftPanel }),
-      Move(name: "sidebar.show", token: Animation.fastSnapResponse, sample: sidebarX, act: { rig.press(.toggleLeftPanel) },
+      Move(name: "sidebar.show", token: MotionMeasure.fastSnapResponse, sample: sidebarX, act: { rig.press(.toggleLeftPanel) },
            reached: { app.layout.showLeftPanel }),
-      Move(name: "focus.on", token: Animation.slowSmoothResponse, sample: sidebarX, act: { rig.press(.focusMode) },
+      Move(name: "focus.on", token: MotionMeasure.slowSmoothResponse, sample: sidebarX, act: { rig.press(.focusMode) },
            reached: { app.focus.focusMode }),
-      Move(name: "focus.off", token: Animation.slowSmoothResponse, sample: sidebarX, act: { rig.press(.focusMode) },
+      Move(name: "focus.off", token: MotionMeasure.slowSmoothResponse, sample: sidebarX, act: { rig.press(.focusMode) },
            reached: { !app.focus.focusMode }),
-      Move(name: "cmdT.open", token: Animation.slowSmoothResponse, sample: backdropAlpha,
+      Move(name: "cmdT.open", token: MotionMeasure.slowSmoothResponse, sample: backdropAlpha,
            act: { rig.pressKey(.character("t")!, .command) }, reached: { env.modals.modal?.isLazySearch == true }),
-      Move(name: "cmdT.close", token: Animation.fastSnapResponse, sample: backdropAlpha, act: { rig.pressKey(.escape) },
+      Move(name: "cmdT.close", token: MotionMeasure.fastSnapResponse, sample: backdropAlpha, act: { rig.pressKey(.escape) },
            reached: { env.modals.modal == nil }, clearsFocus: false),
     ]
   }
@@ -241,8 +160,8 @@ enum MotionLengthChecks {
     app.setBoolPreference(.enableAnimations, true)
     ctx.onCleanup {
       app.setBoolPreference(.enableAnimations, animations)
-      ToastSlideProbe.log.armed = false
-      ToastSlideProbe.log.samples = []
+      MotionMeasure.toastSlide.armed = false
+      MotionMeasure.toastSlide.samples = []
     }
     w.makeFirstResponder(nil)
     app.toasts.clearAll()
@@ -253,14 +172,14 @@ enum MotionLengthChecks {
       Motion.factor = factor
       var peaks: [Double] = [], settles: [Double] = [], ends: [Double] = []
       for _ in 0..<3 {
-        ToastSlideProbe.log.samples = []
-        ToastSlideProbe.log.armed = true
+        MotionMeasure.toastSlide.samples = []
+        MotionMeasure.toastSlide.armed = true
         let posted = CACurrentMediaTime()
         let id = "motion-length.check"
         app.toasts.post(Toast(id: id, title: "Motion check", text: "", icon: "checkmark.circle.fill", iconColorRole: .success))
         await ctx.sleep(1.2)
-        ToastSlideProbe.log.armed = false
-        let samples = ToastSlideProbe.log.samples
+        MotionMeasure.toastSlide.armed = false
+        let samples = MotionMeasure.toastSlide.samples
         app.toasts.dismiss(id: id)
         try await ctx.waitUntil("the toast went", timeout: 5) { app.toasts.visibleToasts.isEmpty }
         await ctx.sleep(1.0)

@@ -94,3 +94,11 @@ public func withAppAnimation<Result>(_ animation: Animation? = .default, _ body:
 public func withAnimationWrapper<Result>(_ policy: AnimationPolicy, _ animation: Animation? = .default, _ body: () throws -> Result) rethrows -> Result {
   try withAnimation(policy(animation), body)
 }
+
+/// `withAnimation` that calls `completion` once the change is logically complete (SwiftUI's `.logicallyComplete`): for
+/// state that waits for a motion (the AppKit twin has the same function, TwinAnimation.swift).
+@MainActor
+public func withAnimationCompletion(_ animation: Animation?, _ body: () -> Void, completion: @escaping @Sendable () -> Void) {
+  // motion: the caller's animation, as given (EdgeReveal passes Motion.scaled(.fastSnap))
+  withAnimation(animation, completionCriteria: .logicallyComplete, body, completion: completion)
+}

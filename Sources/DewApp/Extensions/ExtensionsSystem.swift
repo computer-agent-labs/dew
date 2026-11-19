@@ -1,7 +1,6 @@
 import AppKit
 import Observation
 import DewCore
-import SwiftUI
 
 /// The extensions UX on top of the engine's `ExtensionsController`: activation/pin model, title-row
 /// cluster, manager side view, launcher, popup presentation and the Web Store install prompt.

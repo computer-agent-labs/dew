@@ -94,7 +94,7 @@ extension UISuites {
       // On the top-left bracket's top arm, above the button.
       let frame = AgentCursorBox.frame(box), drawn = frame.insetBy(dx: 1.25, dy: 1.25)
       let curve = min(AgentCursorBox.radius(frame), drawn.width / 4, drawn.height / 4)
-      let along = (curve + AgentCornerBrackets.arm(side: drawn.width, radius: curve)) / 2
+      let along = (curve + AgentBrackets.arm(side: drawn.width, radius: curve)) / 2
       let edge = CGPoint(x: (drawn.minX + along) * scale, y: drawn.minY * scale)
       let far = CGPoint(x: Double(plainImage.width) - 20, y: Double(plainImage.height) - 20)
       ctx.expect(Self.pixel(plainImage, at: edge) != Self.pixel(withImage, at: edge), "the box is drawn in with --cursor",
