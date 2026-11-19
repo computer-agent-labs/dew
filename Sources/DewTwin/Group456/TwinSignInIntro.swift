@@ -208,7 +208,13 @@ enum TwinSignInReveal {
     let g = glide(word, reveal: reveal, frame: frame, titleFrame: titleFrame)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer.transform = transform(scale: g.scale, dx: g.offset.dx, dy: g.offset.dy, of: layer, pixel: view.window?.backingScaleFactor)
+    let pixel = view.window?.backingScaleFactor ?? 2
+    layer.transform = transform(scale: g.scale, dx: g.offset.dx, dy: g.offset.dy, of: layer, pixel: pixel)
+    // Drawn at its own size and the picture enlarged, as SwiftUI's `.scaleEffect` enlarges the shadowed words it drew
+    // (measured: today's name, mark and line on the glass are soft, the twin's vector letters were sharp).
+    let enlarged = abs(g.scale - 1) > 0.0001
+    if layer.shouldRasterize != enlarged { layer.shouldRasterize = enlarged }
+    if enlarged, layer.rasterizationScale != pixel { layer.rasterizationScale = pixel }
     if word == .name { ringMask(on: layer, reveal: reveal, model: model, frame: frame, center: g.center, scale: g.scale) }
     CATransaction.commit()
   }
