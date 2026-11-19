@@ -176,6 +176,49 @@ enum PixelShell {
     }
   }
 
+  /// The backdrop's RenderBox layer's own pixels (`RBLayer copyImageInRect:`), before anything is composited over
+  /// it, attached as `rb-backdrop-<what>.png`, so two runs' RenderBox output can be diffed apart from dims and glass.
+  static func attachRenderBoxBackdrop(_ ctx: E2EContext, _ window: NSWindow, _ what: String) async {
+    guard let frame = E2EViewFrames.frame("content.newPageBackground", in: window), let rbLayer = NSClassFromString("RBLayer"),
+          let root = window.contentView?.superview?.layer ?? window.contentView?.layer else { return }
+    var target: CALayer?
+    func walk(_ l: CALayer) {
+      guard target == nil else { return }
+      if l.isKind(of: rbLayer), !l.isHidden {
+        let f = l.convert(l.bounds, to: root)
+        if abs(f.minX - frame.minX) <= 1, abs(f.width - frame.width) <= 1 { target = l; return }
+      }
+      for s in l.sublayers ?? [] { walk(s) }
+    }
+    walk(root)
+    let sel = NSSelectorFromString("copyImageInRect:options:completionQueue:handler:")
+    guard let layer = target, layer.responds(to: sel) else { ctx.log("rb backdrop \(what): no RenderBox layer"); return }
+    typealias CopyImage = @convention(c) (AnyObject, Selector, CGRect, AnyObject?, AnyObject, AnyObject) -> Void
+    final class Once: @unchecked Sendable {
+      private let lock = NSLock()
+      private var continuation: CheckedContinuation<CGImage?, Never>?
+      init(_ continuation: CheckedContinuation<CGImage?, Never>) { self.continuation = continuation }
+      func finish(_ image: CGImage?) {
+        lock.lock()
+        let c = continuation
+        continuation = nil
+        lock.unlock()
+        c?.resume(returning: image)
+      }
+    }
+    let image: CGImage? = await withCheckedContinuation { (done: CheckedContinuation<CGImage?, Never>) in
+      let once = Once(done)
+      let handler: @convention(block) (AnyObject?) -> Void = { object in
+        once.finish(object.flatMap { CFGetTypeID($0 as CFTypeRef) == CGImage.typeID ? unsafeBitCast($0 as CFTypeRef, to: CGImage.self) : nil })
+      }
+      unsafeBitCast(layer.method(for: sel), to: CopyImage.self)(layer, sel, layer.bounds, nil, DispatchQueue.main, handler as AnyObject)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 3) { once.finish(nil) }
+    }
+    guard let image, let png = E2ECapture.pngData(image) else { ctx.log("rb backdrop \(what): no image"); return }
+    ctx.log("rb backdrop \(what): \(type(of: layer)) \(image.width)x\(image.height) scale \(layer.contentsScale)")
+    ctx.attach(png, name: "rb-backdrop-\(E2EContext.slug(what)).png")
+  }
+
   /// Guard: the New Page / empty workspace backdrop must be drawn by RenderBox in both apps (today's Canvas through
   /// SwiftUI's RBDrawingLayer, the twin's `TwinSwiftUIGradient`, an RBLayer too). A macOS that drops a RenderBox class or
   /// method sends the twin to its Core Graphics fallback (1-2 levels off everywhere): this fails the test and says so.

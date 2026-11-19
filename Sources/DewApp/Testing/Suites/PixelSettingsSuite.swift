@@ -272,6 +272,7 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           for line in PixelShell.renderBoxLines { ctx.log("renderbox custom \(look.name): \(line)") }
           PixelShell.logGradientLayers(ctx, px.w, "custom \(look.name)")
           PixelShell.expectRenderBoxBackdrop(ctx, px.w, "custom \(look.name)")
+          await PixelShell.attachRenderBoxBackdrop(ctx, px.w, "custom \(look.name)")
           await px.setLook(look)
           library.setAllTweaksOff(true)
           if await px.open(.tweaks, waitFor: "preferences.category.Tweaks") { await px.shot("tweaks-all-off/top/\(look.name)") }
