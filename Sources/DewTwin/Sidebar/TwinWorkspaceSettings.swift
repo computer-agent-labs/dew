@@ -16,7 +16,7 @@ import DewCore
 final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   private let app: AppState
   let workspace: Workspace
-  private let iconButton = TwinStandardButton()
+  private let iconButton = FocusableButton()
   private let iconLayer = TwinStillLayer()
   private let nameBox = TwinStillLayer()
   private let field: SidebarNSTextField
@@ -182,6 +182,36 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// The icon button as today's SwiftUI Button is with keyboard navigation on: a key view, the system's focus ring round
+  /// its 10 pt corners, Space presses it. SwiftUI focuses a popover's first focusable as it opens, so it has the ring then
+  /// (19 Nov: with keyboard navigation on, today's Workspace Settings showed the ring round
+  /// the icon in every capture).
+  final class FocusableButton: TwinStandardButton {
+    override var acceptsFirstResponder: Bool { FullKeyboardAccess.shared.isOn && isEnabled }
+    override var canBecomeKeyView: Bool { FullKeyboardAccess.shared.isOn && isEnabled }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill() }
+    override func keyDown(with event: NSEvent) {
+      if event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " " {
+        action?()
+        return
+      }
+      super.keyDown(with: event)
+    }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    // As it opens, the first key view takes the focus (today's popover focuses the icon button), unless the name is
+    // being typed (`editing == .title` gives the field the keyboard).
+    guard window != nil else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let window = self.window, FullKeyboardAccess.shared.isOn, self.editing != .title,
+            window.firstResponder === window || window.firstResponder == nil else { return }
+      window.makeFirstResponder(self.iconButton)
+    }
+  }
 
   private var editing: WorkspaceLiveState.EditingAttribute? { shown.editing }
   private var showCancel: Bool { newTitle.trimmingCharacters(in: .whitespaces).isEmpty }
