@@ -289,7 +289,9 @@ final class TwinAgentPageOverlay: NSView {
       banner.pointsOut = shown.questionPointed
       let width = min(440, max(0, bounds.width - 32))
       let size = banner.fittingSize(width: width)
-      banner.frame = CGRect(x: (bounds.width - size.width) / 2, y: topInset + 12, width: size.width, height: size.height)
+      // Centred on a whole pixel, a half going right, as SwiftUI places it (measured: 533.5 for today's 534).
+      banner.frame = CGRect(x: TwinPixel.round((bounds.width - size.width) / 2, scale: window?.backingScaleFactor ?? 2), y: topInset + 12,
+                            width: size.width, height: size.height)
       bannerPointed = false
     }
     report("question", banner.frame)
@@ -965,14 +967,31 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
     AgentPresence.shared.answerByPerson(question.id, main ? .done(text) : .cant(text))
   }
 
+  /// The message's height as today's `Text` takes it: a line as tall as a label's in that font (19 pt for one line
+  /// where the measured text is 18), the rest of the lines as measured.
   private func messageHeight(width: CGFloat) -> CGFloat {
-    AgentPointingText.height(question.message, Self.messageFont, width: width, lines: 1000)
+    let measured = AgentPointingText.height(question.message, Self.messageFont, width: width, lines: 1000)
+    let font = Self.messageFont
+    return measured + max(0, Self.messageLabelLine - ceil(font.ascender - font.descender + font.leading))
+  }
+
+  /// A one-line label's height in the message's font.
+  private static let messageLabelLine: CGFloat = {
+    let label = NSTextField(labelWithString: "Ag")
+    label.font = messageFont
+    return ceil(label.intrinsicContentSize.height)
+  }()
+
+  /// The header row's height: today's HStack of the hand (12 pt semibold) and the label, as tall as the taller.
+  private func headerHeight(scale: CGFloat) -> CGFloat {
+    let hand = TwinSymbols.image("hand.raised.fill", pointSize: 12, weight: .semibold, color: colour, appearance: effectiveAppearance, scale: scale)
+    return max(ceil(header.intrinsicContentSize.height), hand?.size.height ?? 0)
   }
 
   /// Its size at `width`: 16 pt in, the header, 10, the message, (10, the field,) 10, the buttons' row.
   func fittingSize(width: CGFloat) -> NSSize {
     let inner = max(0, width - 32)
-    let headerH = ceil(header.intrinsicContentSize.height)
+    let headerH = TwinPixel.round(16 + headerHeight(scale: window?.backingScaleFactor ?? 2), scale: window?.backingScaleFactor ?? 2) - 16
     let messageH = min(messageHeight(width: inner), Self.messageMaxHeight)
     let replyH = reply.map { ceil($0.intrinsicContentSize.height) + 10 } ?? 0
     return NSSize(width: width, height: 16 + headerH + 10 + messageH + replyH + 10 + TwinAgentBannerButton.height + 16)
@@ -987,16 +1006,19 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
     glass.frame = bounds
     let inner = max(0, bounds.width - 32)
     var y: CGFloat = 16
-    let headerH = ceil(header.intrinsicContentSize.height)
+    // The row as tall as the taller of the hand and the label; what comes under it on a whole pixel (SwiftUI's VStack).
+    let rowH = headerHeight(scale: scale)
+    let headerH = TwinPixel.round(y + rowH, scale: scale) - y
     var x: CGFloat = 16
     if let image = TwinSymbols.image("hand.raised.fill", pointSize: 12, weight: .semibold, color: colour, appearance: appearance, scale: scale) {
       hand.contents = image.image
       hand.contentsScale = image.scale
-      hand.frame = CGRect(x: x, y: y + (headerH - image.size.height) / 2, width: image.size.width, height: image.size.height)
+      hand.frame = CGRect(x: x, y: TwinPixel.round(y + (rowH - image.size.height) / 2, scale: scale), width: image.size.width, height: image.size.height)
       x += image.size.width + 7
     }
     header.textColor = .secondaryLabelColor
-    header.frame = CGRect(x: x - 2, y: y, width: max(0, bounds.width - 16 - x + 4), height: headerH)
+    let labelH = ceil(header.intrinsicContentSize.height)
+    header.frame = CGRect(x: x - 2, y: TwinPixel.round(y + (rowH - labelH) / 2, scale: scale), width: max(0, bounds.width - 16 - x + 4), height: labelH)
     y += headerH + 10
     let full = messageHeight(width: inner)
     let shown = min(full, Self.messageMaxHeight)
