@@ -93,6 +93,8 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     public var search: String
     public var searchIcon: Icon
     public var ai: Bool
+    /// The AI step: Dew Agent's row is the lit one (while AI is on), not the search's.
+    public var aiLit = false
     public init(search: String, searchIcon: Icon, ai: Bool) {
       self.search = search
       self.searchIcon = searchIcon

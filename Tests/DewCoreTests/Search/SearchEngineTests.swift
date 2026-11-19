@@ -4,13 +4,18 @@ import XCTest
 /// Search engines, plus the suggestion client.
 final class SearchEngineTests: XCTestCase {
   func testRawValueRoundTrip() {
-    let known: [SearchEngine] = [.google, .chatGPT, .perplexity, .duckDuckGo, .ecosia, .bing, .youtube, .googleImages, .googleMaps, .wikipedia,
+    let known: [SearchEngine] = [.google, .chatGPT, .perplexity, .duckDuckGo, .brave, .ecosia, .bing, .youtube, .googleImages, .googleMaps, .wikipedia,
                                  .amazon, .twitter, .gmail, .exa]
     for engine in known { XCTAssertEqual(SearchEngine(rawValue: engine.rawValue), engine) }
     for custom in ["https://example.com/search?q=%s", "https://example.com/search?q=[searchTerms]"] {
       XCTAssertEqual(SearchEngine(rawValue: SearchEngine.custom(custom).rawValue), .custom(custom), "saved as it was: \(custom)")
     }
     XCTAssertEqual(SearchEngine(rawValue: "https://unknown-engine.com/search"), .custom("https://unknown-engine.com/search"))
+    // Brave Search is saved as its address: an older Dew reads that as a custom engine that still searches Brave, and a
+    // custom Brave engine saved before becomes Brave Search.
+    XCTAssertEqual(SearchEngine.brave.rawValue, "https://search.brave.com/search?q=[searchTerms]")
+    XCTAssertEqual(SearchEngine.custom(SearchEngine.brave.rawValue).searchURL(for: "a b"), SearchEngine.brave.searchURL(for: "a b"))
+    XCTAssertEqual(SearchEngine(rawValue: "https://search.brave.com/search?q=[searchTerms]"), .brave)
   }
 
   func testNames() {
@@ -18,6 +23,7 @@ final class SearchEngineTests: XCTestCase {
     XCTAssertEqual(SearchEngine.google.name, "Google")
     XCTAssertEqual(SearchEngine.bing.name, "Bing")
     XCTAssertEqual(SearchEngine.ecosia.name, "Ecosia")
+    XCTAssertEqual(SearchEngine.brave.name, "Brave Search")
     XCTAssertEqual(SearchEngine.wikipedia.name, "Wikipedia")
     XCTAssertEqual(SearchEngine.custom("not-a-url [searchTerms]").name, "Custom")
     XCTAssertEqual(SearchEngine.custom("https://search.brave.com/search?q=[searchTerms]").name, "Brave")
@@ -26,12 +32,13 @@ final class SearchEngineTests: XCTestCase {
   func testTemplates() {
     XCTAssertEqual(SearchEngine.google.searchURLTemplate, "https://www.google.com/search?q=[searchTerms]")
     XCTAssertEqual(SearchEngine.duckDuckGo.searchURLTemplate, "https://duckduckgo.com/?q=[searchTerms]")
-    XCTAssertEqual(SearchEngine.chatGPT.searchURLTemplate, "https://chatgpt.com/?hints=search&q=[searchTerms]")
+    XCTAssertEqual(SearchEngine.chatGPT.searchURLTemplate, "https://chatgpt.com/?q=[searchTerms]&hints=search")
+    XCTAssertEqual(SearchEngine.perplexity.searchURLTemplate, "https://www.perplexity.ai/search/new?q=[searchTerms]")
     XCTAssertEqual(SearchEngine.custom("https://my-engine.com/?q=[searchTerms]").searchURLTemplate, "https://my-engine.com/?q=[searchTerms]")
   }
 
   func testDefaultEligibility() {
-    for engine in [SearchEngine.google, .chatGPT, .perplexity, .duckDuckGo, .ecosia, .bing] {
+    for engine in [SearchEngine.google, .chatGPT, .perplexity, .duckDuckGo, .brave, .ecosia, .bing] {
       XCTAssertTrue(engine.usableAsDefault)
       XCTAssertTrue(engine.usableAsInitialDefault)
     }

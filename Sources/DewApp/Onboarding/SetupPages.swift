@@ -67,6 +67,7 @@ struct SetupView: View {
       if system.editingCustomTheme { PersonalLookColumn(system: system, header: header) } else { LookColumn(system: system, header: header) }
     case .appIcon: AppIconColumn(system: system, header: header)
     case .basics: SearchColumn(system: system, header: header)
+    case .ai: AIColumn(system: system, header: header)
     case .browsing: BrowsingColumn(system: system, header: header)
     case .defaultBrowser: DefaultBrowserColumn(system: system, header: header)
     case .welcome: WelcomeColumn(system: system)

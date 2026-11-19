@@ -2,12 +2,13 @@ import AppKit
 import DewCore
 import SwiftUI
 
-// The basics, in two steps (the one page of six tiles was cluttered, its menus were Apple's, not
-// our glass; 2026-11-19: Search your way still cramped, the preview's size kept): Search your way (the
-// search engine and AI, with Lazy Search on the right where the app opens it) and Browse in peace (the ad blocker,
-// passwords, shortcuts, with the spam ad that pops). No research engine: Look it up is off the bar (2026-11-12),
-// so nothing would use it. Every choice shows on the page, as cards to click, except the password managers, whose list
-// can be long: those open in Dew's glass (`SetupGlassMenu`).
+// The basics, in three steps (the one page of six tiles was cluttered, its menus were Apple's,
+// not our glass; 2026-11-19: Search your way still cramped, the preview's size kept, and the AI switch
+// a view of its own): Search your way (the search engine, with Lazy Search on the right where the app opens it), AI (on
+// or off, and what it does) and Browse in peace (the ad blocker, passwords, shortcuts, with the spam ad that pops). No
+// research engine: Look it up is off the bar (2026-11-12), so nothing would use it. Every choice shows on the
+// page, as cards to click, except the password managers, whose list can be long: those open in Dew's glass
+// (`SetupGlassMenu`).
 
 // MARK: Search your way
 
@@ -15,23 +16,69 @@ struct SearchColumn: View {
   let system: OnboardingSystem
   let header: SetupStepHeader
 
+  /// A tile's test id: the engine's saved value, or its name for Brave Search (saved as its address).
+  static func id(_ engine: SearchEngine) -> String { engine == .brave ? "brave" : engine.rawValue }
+
   var body: some View {
     let settings = system.settings
     SetupColumn(header: header, title: "Search your way", subtitle: "What you type in Lazy Search goes here.",
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
-      VStack(alignment: .leading, spacing: 16) {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(SetupWideTile.width), spacing: SetupWideTile.spacing), count: 2),
-                  spacing: SetupWideTile.spacing) {
-          ForEach(SearchEngine.allCases.filter(\.usableAsInitialDefault), id: \.rawValue) { engine in
-            SetupWideTile(id: "setup.search.\(engine.rawValue)", title: engine.displayTitle, icon: OnboardingSystem.icon(for: engine),
-                          selected: settings.preferredSearchEngine == engine) { system.setSearchEngine(engine) }
+      LazyVGrid(columns: Array(repeating: GridItem(.fixed(SetupWideTile.width), spacing: SetupWideTile.spacing), count: 2),
+                spacing: SetupWideTile.spacing) {
+        ForEach(SearchEngine.setupChoices, id: \.rawValue) { engine in
+          SetupWideTile(id: "setup.search.\(Self.id(engine))", title: engine.displayTitle, icon: OnboardingSystem.icon(for: engine),
+                        selected: settings.preferredSearchEngine == engine) { system.setSearchEngine(engine) }
+        }
+      }
+    }
+  }
+}
+
+// MARK: AI
+
+/// AI on or off: the one switch Settings › AI has above every feature's, then what it turns on, in Settings' groups,
+/// dimmed while it's off.
+struct AIColumn: View {
+  let system: OnboardingSystem
+  let header: SetupStepHeader
+
+  /// What each of Settings › AI's groups does, in a line.
+  static let groups: [(symbol: String, title: String, detail: String)] = [
+    ("bubble.left.and.text.bubble.right", "Dew Agent", "Chat about a page or selection"),
+    ("text.magnifyingglass", "Reading", "Previews, summaries, rewording"),
+    ("folder", "Organizing", "Names and tidies your pages"),
+  ]
+
+  var body: some View {
+    let on = system.aiOn
+    SetupColumn(header: header, title: "AI, your call", subtitle: "Each feature has its own switch in Settings.",
+                primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
+      VStack(alignment: .leading, spacing: 0) {
+        SetupSettingRow(id: "setup.basics.ai", title: "AI features", detail: on ? "On" : "Off", toggle: on,
+                        action: { system.setAI(!on) }) {
+          Image(systemName: "sparkles").font(.system(size: 17, weight: .medium))
+            .foregroundStyle(on ? SetupColors.grape : .secondary)
+        }
+        SetupSectionLabel(text: "What it does").padding(.top, 20)
+        VStack(alignment: .leading, spacing: 8) {
+          ForEach(Self.groups, id: \.title) { group in
+            HStack(spacing: 11) {
+              Image(systemName: group.symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: 24, height: 24)
+              VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: group.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.primary)
+                Text(verbatim: group.detail).font(.system(size: SetupRowDetail.size)).foregroundStyle(.secondary).lineLimit(1)
+              }
+              Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(width: SetupMetrics.columnWidth, height: 44)
+            .background { SetupSelectableCard(selected: false, cornerRadius: 12) }
+            .accessibilityElement(children: .combine)
           }
         }
-        SetupSettingRow(id: "setup.basics.ai", title: "AI features", detail: "Dew Agent, previews, smart names", toggle: system.aiOn,
-                        action: { system.setAI(!system.aiOn) }) {
-          Image(systemName: "sparkles").font(.system(size: 17, weight: .medium))
-            .foregroundStyle(system.aiOn ? SetupColors.grape : .secondary)
-        }
+        .opacity(on ? 1 : 0.45)
+        .animation(Motion.scaled(.easeInOut(duration: 0.2)), value: on)
       }
     }
   }
@@ -48,8 +95,7 @@ struct SetupWideTile: View {
 
   static let spacing: CGFloat = 10
   static let width: CGFloat = (SetupMetrics.columnWidth - spacing) / 2
-  /// Three rows of tiles and the AI row fit the column's room above Continue (about 264 pt).
-  static let height: CGFloat = 58
+  static let height: CGFloat = 64
   static let fontSize: CGFloat = 13.5
   /// The room for a name: the tile less its 14 pt inset, the 22 pt icon and its 10 pt gap, and 10 pt at its end (the check
   /// sits in the corner, above the name's line).

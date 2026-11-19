@@ -422,7 +422,7 @@ extension AppScopes {
   /// Perplexity: threads (`perplexity.ai/search/<words>-<id>`, titled by the question), Spaces (`/spaces/<name>-<id>`,
   /// `/collections/` before) and pages (`/page/<name>-<id>`).
   private static let perplexity = AppScope(
-    "perplexity", kinds: ["Thread", "Space", "Page"], search: "https://www.perplexity.ai/search?q=[searchTerms]",
+    "perplexity", kinds: ["Thread", "Space", "Page"], search: "https://www.perplexity.ai/search/new?q=[searchTerms]",
     actions: [AppAction("New thread", "https://www.perplexity.ai/", symbol: "square.and.pencil"),
               AppAction("Library", "https://www.perplexity.ai/library", symbol: "books.vertical"),
               AppAction("Spaces", "https://www.perplexity.ai/spaces", symbol: "square.grid.2x2")]
