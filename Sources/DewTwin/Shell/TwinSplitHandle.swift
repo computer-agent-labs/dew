@@ -54,6 +54,12 @@ final class TwinSplitHandle: NSView {
     let area = CGRect(x: frame.minX - (gutterWidth - 4) / 2, y: frame.minY - 20, width: gutterWidth, height: 80)
     TwinLayerMotion.set(self, frame: area, animation: motion)
     pill.position = CGPoint(x: gutterWidth / 2, y: 40)
+    // Moved out from under the pointer (the split closed, the window resized): no longer hovered, as SwiftUI's `onHover`
+    // drops it when its view moves away. A tracking area only says so on the next mouse move, so the handle stayed in
+    // its hover look at the window's edge (accent and 1.15 tall behind a Peek).
+    if hovering, dragStart == nil, let window, !area.contains(superview?.convert(window.mouseLocationOutsideOfEventStream, from: nil) ?? .zero) {
+      hovering = false
+    }
     update(animated: false)
   }
 
