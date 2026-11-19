@@ -260,6 +260,7 @@ final class TwinPreviewWindow: NSView {
   var spec: SetupPreviewSpec {
     didSet {
       guard spec != oldValue else { return }
+      followAdDemo(from: oldValue)
       observe()
       if window != nil, bounds.width > 0 { build(TwinMotion.current) } else { needsBuild = true; needsLayout = true }
     }
@@ -324,10 +325,104 @@ final class TwinPreviewWindow: NSView {
     stage.layerUsesCoreImageFilters = true
     addSubview(stage)
     for canvas in [base, veil, marks] { stage.addSubview(canvas) }
+    addSubview(adProbe)
+    addSubview(notePort)
+    adProbe.isHidden = true
+    notePort.isHidden = true
+    E2EViewFramesTwin.tag(adProbe, "setup.adDemo.ad")
+    E2EViewFramesTwin.tag(notePort, "setup.adDemo.note")
+    if spec.page == .adDemo { enterAdDemo() }
+  }
+
+  /// A probe over `rect` (in the page card's area, window points), shown or not.
+  private func placeProbe(_ probe: NSView, _ rect: CGRect?, area: CGRect) {
+    guard let rect else { probe.isHidden = true; return }
+    let page = Self.pageFrame
+    let r = rect.offsetBy(dx: page.minX + area.minX, dy: page.minY + area.minY)
+    probe.frame = CGRect(x: r.minX * scale, y: r.minY * scale, width: r.width * scale, height: r.height * scale)
+    probe.isHidden = false
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  // MARK: Browse in peace's ad (SetupAdDemoPage.swift's `PreviewAdPage`)
+
+  /// What shows of the ad (`SetupAdDemo`: on the page, resting before the blocker that's on pops it, bursting, gone).
+  private var adDemo = SetupAdDemo()
+  /// "Ad blocked", for a moment where the ad was.
+  private var adNoteShown = false
+  /// The ad's layer as last drawn, for the burst's motion.
+  private weak var adBanner: CALayer?
+  /// Where the ad and the note are, for E2E (`setup.adDemo.ad`, `setup.adDemo.note`): views over their places, never hit.
+  private let adProbe = TwinPreviewFlipped()
+  private let notePort = TwinPreviewFlipped()
+
+  /// The burst plays: animations on and Reduce Motion off (else the ad fades).
+  private var adBursts: Bool { Motion.animationsAllowed && !Motion.reduceMotion }
+
+  private func enterAdDemo() {
+    adDemo = SetupAdDemo(played: PreviewAdPage.popped)
+    adDemo.enter(blocked: spec.adBlocked)
+    adNoteShown = false
+    if adDemo.phase == .resting { adRest() }
+  }
+
+  /// The step shows its article, goes, or its switch moved.
+  private func followAdDemo(from old: SetupPreviewSpec) {
+    let was = old.page == .adDemo, now = spec.page == .adDemo
+    if now, !was {
+      enterAdDemo()
+    } else if was, !now {
+      adDemo.leave()
+      adNoteShown = false
+    } else if now, spec.adBlocked != old.adBlocked {
+      adDemo.switched(on: spec.adBlocked)
+      adNoteShown = false
+      if adDemo.phase == .bursting { adBurst() }
+    }
+  }
+
+  private func rebuildForAd(_ animation: Animation?) {
+    if window != nil, bounds.width > 0 { build(animation) } else { needsBuild = true; needsLayout = true }
+  }
+
+  /// The first visit's rest, then the pop.
+  private func adRest() {
+    let generation = adDemo.generation
+    Task { @MainActor [weak self] in
+      // motion: a rest, not a move (the ad on the page for a moment before it pops)
+      try? await Task.sleep(for: PreviewAdPage.restBeforePop)
+      guard let self, self.adDemo.generation == generation else { return }
+      self.adDemo.restEnded(generation)
+      if self.adDemo.phase == .bursting { self.adBurst() }
+    }
+  }
+
+  /// The pop: it blows up and bursts (its bits fly), then it's gone, the text closing up on a spring, and the note for a
+  /// moment. With Reduce Motion or animations off it fades, no burst.
+  private func adBurst() {
+    PreviewAdPage.popped = true
+    let generation = adDemo.generation
+    let bursts = adBursts
+    if bursts, let banner = adBanner { TwinPreviewAdBurst.play(on: banner) }
+    Task { @MainActor [weak self] in
+      if bursts { try? await Task.sleep(for: .seconds(Motion.duration(PreviewAdPage.inflate + PreviewAdPage.pop))) }
+      guard let self else { return }
+      self.adDemo.burstEnded(generation)
+      guard self.adDemo.phase == .blocked, self.adDemo.generation == generation else { return }
+      self.rebuildForAd(bursts ? .spring(response: 0.35, dampingFraction: 0.7) : .easeOut(duration: 0.2))
+      try? await Task.sleep(for: .seconds(Motion.duration(PreviewAdPage.settle)))
+      guard self.adDemo.generation == generation else { return }
+      self.adNoteShown = true
+      self.rebuildForAd(.easeOut(duration: 0.2))
+      // motion: a rest, not a move (how long the note stays)
+      try? await Task.sleep(for: PreviewAdPage.noteStays)
+      guard self.adDemo.generation == generation else { return }
+      self.adNoteShown = false
+      self.rebuildForAd(.easeOut(duration: 0.2))
+    }
+  }
 
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -720,14 +815,18 @@ final class TwinPreviewWindow: NSView {
       TwinPreviewNewPage.paint(backdrop, look: spec.customTheme?.newPageLook(dark: t.dark) ?? NewPageBackdrop.pick(on: Date()).look(dark: t.dark),
                                size: area.size)
     case .adDemo:
-      drawAdDemo(area: area, in: card, blocked: spec.adBlocked, t: t, d: d)
+      drawAdDemo(area: area, in: card, t: t, d: d)
+    }
+    if spec.page != .adDemo {
+      adProbe.isHidden = true
+      notePort.isHidden = true
     }
   }
 
   /// Browse in peace's made-up recipe blog (SetupAdDemoPage.swift's `PreviewAdPage`): the site's bar, the post's title and
   /// byline, the loud spam ad between them and the text while the blocker is off (gone with it on), the tarts' picture and
   /// the first paragraphs. Drawn, nothing loaded.
-  private func drawAdDemo(area: CGRect, in card: CALayer, blocked: Bool, t: TwinPreviewTheme, d: TwinPreviewDraw) {
+  private func drawAdDemo(area: CGRect, in card: CALayer, t: TwinPreviewTheme, d: TwinPreviewDraw) {
     let page = d.group("page.ad", in: card, frame: area)
     page.masksToBounds = true
     let margin: CGFloat = 28
@@ -756,28 +855,58 @@ final class TwinPreviewWindow: NSView {
     let byline = d.text("By Inês Duarte · 6 min read", size: 12.5, color: t.muted)
     d.ink("page.ad.byline", byline, in: page, origin: CGPoint(x: margin, y: y))
     y += (byline?.size.height ?? 0) + 20
-    let ad = d.group("page.ad.banner", in: page, frame: CGRect(x: margin, y: y, width: width, height: 96), opacity: blocked ? 0 : 1)
-    ad.cornerRadius = 12
-    ad.backgroundColor = d.cg(NSColor(srgbRed: 1, green: 0.86, blue: 0.1, alpha: 1))
-    ad.borderColor = d.cg(NSColor(srgbRed: 0.9, green: 0.1, blue: 0.3, alpha: 1))
-    ad.borderWidth = 3
-    let shout = TwinPreviewInk.text("ONE WEIRD TRICK DOCTORS HATE!", font: .systemFont(ofSize: 18, weight: .black),
-                                    color: NSColor(srgbRed: 0.85, green: 0.05, blue: 0.25, alpha: 1), maxWidth: width - 24,
-                                    appearance: d.appearance, scale: d.ink)
-    d.ink("page.ad.banner.text", shout, in: ad, center: CGPoint(x: width / 2, y: 48))
-    if !blocked { y += 96 + 22 }
+    let adTop = y
+    if adDemo.showsAd {
+      let size = TwinPreviewAdBurst.size
+      let ad = d.layers.layer("page.ad.banner", in: page, frame: CGRect(x: margin, y: y, width: size.width, height: size.height)) { TwinStillLayer() }
+      d.layers.contents(ad, TwinPreviewAdBurst.banner(scale: d.ink))
+      ad.contentsScale = d.ink
+      ad.contentsGravity = .resize
+      adBanner = ad
+      placeProbe(adProbe, ad.frame, area: area)
+      y += size.height + 22
+    } else {
+      placeProbe(adProbe, nil, area: area)
+    }
     let hero = d.layers.layer("page.ad.hero", in: page, frame: CGRect(x: margin, y: y, width: width, height: 176)) { TwinStillGradientLayer() }
     hero.cornerRadius = 14
     hero.cornerCurve = .continuous
     hero.colors = [d.cg(NSColor(srgbRed: 0.96, green: 0.86, blue: 0.7, alpha: 1)), d.cg(NSColor(srgbRed: 0.87, green: 0.66, blue: 0.45, alpha: 1))]
     hero.startPoint = CGPoint(x: 0, y: 0)
     hero.endPoint = CGPoint(x: 1, y: 1)
+    // Three tarts on the board (`PreviewTart`), 26 apart, centred.
+    let tart = TwinPreviewAdBurst.tart(scale: d.ink)
+    for k in 0..<3 {
+      let x = margin + (width - (3 * 92 + 2 * 26)) / 2 + CGFloat(k) * (92 + 26)
+      let layer = d.layers.layer("page.ad.tart\(k)", in: page, frame: CGRect(x: x, y: y + (176 - 92) / 2, width: 92, height: 92)) { TwinStillLayer() }
+      d.layers.contents(layer, tart)
+      layer.contentsScale = d.ink
+      layer.contentsGravity = .resize
+    }
     y += 176 + 20
     for (k, text) in PreviewAdPage.copy.enumerated() {
       let drawn = TwinPreviewInk.text(text, font: serif(15, .regular), color: t.text.withAlphaComponent(0.78), maxWidth: width,
                                       multiline: true, appearance: d.appearance, scale: d.ink)
       d.ink("page.ad.copy\(k)", drawn, in: page, origin: CGPoint(x: margin, y: y))
       y += (drawn?.size.height ?? 0) + 12
+    }
+    // "Ad blocked" on the byline's line at the page's right edge, for a moment after the pop.
+    if adNoteShown {
+      let check = TwinPreviewInk.symbol("checkmark.shield.fill", pointSize: 13, weight: .semibold, color: .systemGreen, appearance: d.appearance, scale: d.ink)
+      let label = TwinPreviewInk.text("Ad blocked", font: .systemFont(ofSize: 13, weight: .semibold), color: t.text, appearance: d.appearance, scale: d.ink)
+      let w = 12 + (check?.size.width ?? 0) + 6 + (label?.size.width ?? 0) + 12
+      let note = d.group("page.ad.note", in: page, frame: CGRect(x: margin + width - w, y: adTop - 58 - 15, width: w, height: 30))
+      note.cornerRadius = 15
+      note.backgroundColor = d.cg(t.dark ? NSColor(white: 0.22, alpha: 1) : .white)
+      note.shadowColor = NSColor.black.cgColor
+      note.shadowOpacity = 0.16
+      note.shadowRadius = 8
+      note.shadowOffset = CGSize(width: 0, height: 3 * TwinPreviewShadow.down)
+      d.ink("page.ad.note.check", check, in: note, origin: CGPoint(x: 12, y: 15 - (check?.size.height ?? 0) / 2))
+      d.ink("page.ad.note.label", label, in: note, origin: CGPoint(x: 12 + (check?.size.width ?? 0) + 6, y: 15 - (label?.size.height ?? 0) / 2))
+      placeProbe(notePort, note.frame, area: area)
+    } else {
+      placeProbe(notePort, nil, area: area)
     }
   }
 

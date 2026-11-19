@@ -480,3 +480,193 @@ final class TwinPreviewDock: NSView {
     return layer
   }
 }
+
+/// Browse in peace's spam ad (SetupAdDemoPage.swift's `PreviewAdBanner`, `PreviewAdSpray`, `PreviewTart`): its picture,
+/// the tarts', and the burst on Core Animation: it blows up like a balloon (wider and taller in turn, faster as it fills,
+/// a strain before it goes), pops, and its bits fly from its outline with a ring swelling out, fading.
+@MainActor
+enum TwinPreviewAdBurst {
+  static let size = CGSize(width: 556 - 2 * 28, height: 150)
+  private static let red = NSColor(srgbRed: 0.86, green: 0.1, blue: 0.12, alpha: 1)
+  private static var banners: [CGFloat: CGImage] = [:]
+  private static var tarts: [CGFloat: CGImage] = [:]
+
+  private static func image(_ size: CGSize, scale: CGFloat, _ draw: @escaping (CGRect) -> Void) -> CGImage? {
+    let image = NSImage(size: size, flipped: true) { rect in draw(rect); return true }
+    var rect = CGRect(origin: .zero, size: CGSize(width: size.width * scale, height: size.height * scale))
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(rect.width), pixelsHigh: Int(rect.height), bitsPerSample: 8,
+                               samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+    guard let rep else { return image.cgImage(forProposedRect: &rect, context: nil, hints: nil) }
+    rep.size = size
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    image.draw(in: CGRect(origin: .zero, size: size))
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.cgImage
+  }
+
+  /// The banner: yellow, a dashed red edge, the aubergine, the shouting and the fine print that says it's fake.
+  static func banner(scale: CGFloat) -> CGImage? {
+    if let cached = banners[scale] { return cached }
+    let made = image(size, scale: scale) { rect in
+      let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 1.5, dy: 1.5), xRadius: 10, yRadius: 10)
+      NSGradient(colors: [NSColor(srgbRed: 1, green: 0.93, blue: 0.2, alpha: 1), NSColor(srgbRed: 1, green: 0.8, blue: 0.1, alpha: 1)])?
+        .draw(in: shape, angle: 90)
+      red.setStroke()
+      shape.lineWidth = 3
+      shape.setLineDash([9, 5], count: 2, phase: 0)
+      shape.stroke()
+      func text(_ string: String, _ font: NSFont, _ color: NSColor, at point: CGPoint) -> CGFloat {
+        let attributed = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
+        attributed.draw(at: point)
+        return attributed.size().height
+      }
+      NSGraphicsContext.saveGraphicsState()
+      let transform = NSAffineTransform()
+      transform.translateX(by: 18 + 40, yBy: rect.midY)
+      transform.rotate(byDegrees: -14)
+      transform.concat()
+      _ = text("🍆", .systemFont(ofSize: 62), .black, at: CGPoint(x: -40, y: -40))
+      NSGraphicsContext.restoreGraphicsState()
+      var y: CGFloat = 20
+      let x: CGFloat = 18 + 80 + 16
+      y += text("MIRACLE ENLARGEMENT", .systemFont(ofSize: 21, weight: .black), red, at: CGPoint(x: x, y: y)) + 3
+      y += text("Doctors HATE this one weird trick", .systemFont(ofSize: 13.5, weight: .semibold), NSColor.black.withAlphaComponent(0.8),
+                at: CGPoint(x: x, y: y)) + 5
+      y += text("+3 inches in 7 days!*", .systemFont(ofSize: 16, weight: .heavy), .black, at: CGPoint(x: x, y: y)) + 5
+      let claim = NSAttributedString(string: "CLAIM NOW »", attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .black),
+                                                                         .foregroundColor: NSColor.white])
+      let capsule = CGRect(x: x, y: y, width: claim.size().width + 24, height: 26)
+      red.setFill()
+      NSBezierPath(roundedRect: capsule, xRadius: 13, yRadius: 13).fill()
+      claim.draw(at: CGPoint(x: capsule.minX + 12, y: capsule.midY - claim.size().height / 2))
+      _ = text("*of screen. This ad is fake.", .systemFont(ofSize: 9.5), NSColor.black.withAlphaComponent(0.55),
+               at: CGPoint(x: capsule.maxX + 10, y: capsule.midY - 6))
+      let ad = NSAttributedString(string: "AD", attributes: [.font: NSFont.systemFont(ofSize: 8.5, weight: .bold),
+                                                            .foregroundColor: NSColor.black.withAlphaComponent(0.5)])
+      let tag = CGRect(x: rect.maxX - 6 - ad.size().width - 8, y: 6, width: ad.size().width + 8, height: ad.size().height + 2)
+      NSColor.white.withAlphaComponent(0.7).setFill()
+      NSBezierPath(roundedRect: tag, xRadius: 3, yRadius: 3).fill()
+      ad.draw(at: CGPoint(x: tag.minX + 4, y: tag.minY + 1))
+    }
+    banners[scale] = made
+    return made
+  }
+
+  /// A pastel de nata from above: the crust's ring, the custard and its scorched spots.
+  static func tart(scale: CGFloat) -> CGImage? {
+    if let cached = tarts[scale] { return cached }
+    let made = image(CGSize(width: 92, height: 92), scale: scale) { rect in
+      NSColor(srgbRed: 0.78, green: 0.5, blue: 0.24, alpha: 1).setFill()
+      NSBezierPath(ovalIn: rect).fill()
+      NSColor(srgbRed: 0.99, green: 0.84, blue: 0.42, alpha: 1).setFill()
+      NSBezierPath(ovalIn: rect.insetBy(dx: 9, dy: 9)).fill()
+      NSColor(srgbRed: 0.42, green: 0.22, blue: 0.08, alpha: 0.55).setFill()
+      for (dx, dy, d) in [(-10.0, -8.0, 16.0), (12, 4, 12), (-2, 14, 10), (9, -14, 8)] {
+        NSBezierPath(ovalIn: CGRect(x: rect.midX + dx - d / 2, y: rect.midY + dy - d / 2, width: d, height: d)).fill()
+      }
+    }
+    tarts[scale] = made
+    return made
+  }
+
+  /// The burst on `banner`, at the app's lengths (`Motion.duration`): swell, strain, pop; then the spray.
+  static func play(on banner: CALayer) {
+    let inflate = PreviewAdPage.inflate, pop = PreviewAdPage.pop
+    let total = inflate + pop + 0.2
+    func times(_ parts: [Double]) -> [NSNumber] {
+      var t = 0.0
+      return [0] + parts.map { t += $0; return NSNumber(value: t / total) }
+    }
+    let scaleX = CAKeyframeAnimation(keyPath: "transform.scale.x")
+    scaleX.values = [1, 1.08, 1.05, 1.11, 1.16, 1.2, 1.2]
+    scaleX.keyTimes = times([inflate * 0.25, inflate * 0.15, inflate * 0.25, inflate * 0.35, pop, 0.2])
+    let scaleY = CAKeyframeAnimation(keyPath: "transform.scale.y")
+    scaleY.values = [1, 1.05, 1.11, 1.14, 1.3, 1.42, 1.42]
+    scaleY.keyTimes = scaleX.keyTimes
+    // It strains just before it goes.
+    let tilt = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+    tilt.values = [0, 0, -1.6, 1.6, -1.2, 0.6, 0.6].map { $0 * .pi / 180 }
+    tilt.keyTimes = times([inflate * 0.6, inflate * 0.1, inflate * 0.1, inflate * 0.1, inflate * 0.1, pop + 0.2])
+    let fade = CAKeyframeAnimation(keyPath: "opacity")
+    fade.values = [1, 1, 0, 0]
+    fade.keyTimes = times([inflate, pop, 0.2])
+    let group = CAAnimationGroup()
+    group.animations = [scaleX, scaleY, tilt, fade]
+    group.duration = Motion.duration(total)
+    group.fillMode = .forwards
+    group.isRemovedOnCompletion = false
+    group.timingFunction = CAMediaTimingFunction(name: .easeIn)
+    banner.add(group, forKey: "dew.setup.adBurst")
+    spray(from: banner, after: Motion.duration(inflate + pop / 2))
+  }
+
+  /// The ring and sixteen drops in fixed directions from the popped balloon's outline, fading as they spread.
+  private static func spray(from banner: CALayer, after delay: Double) {
+    guard let parent = banner.superlayer else { return }
+    let center = CGPoint(x: banner.frame.midX, y: banner.frame.midY)
+    let edge = CGSize(width: size.width * 1.16 / 2, height: size.height * 1.3 / 2)
+    let colors = [NSColor(srgbRed: 1, green: 0.86, blue: 0.15, alpha: 1), red, .white, NSColor(srgbRed: 1, green: 0.75, blue: 0.1, alpha: 1),
+                  NSColor(srgbRed: 0.55, green: 0.3, blue: 0.75, alpha: 1)]
+    let spray = Motion.duration(PreviewAdPage.spray)
+    let begin = CACurrentMediaTime() + delay
+    var layers: [CALayer] = []
+    let ring = CAShapeLayer()
+    ring.frame = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
+    ring.path = CGPath(ellipseIn: CGRect(origin: .zero, size: size).insetBy(dx: 1.5, dy: 1.5), transform: nil)
+    ring.fillColor = nil
+    ring.strokeColor = NSColor.white.withAlphaComponent(0.9).cgColor
+    ring.lineWidth = 3
+    ring.opacity = 0
+    let ringScale = CABasicAnimation(keyPath: "transform.scale")
+    ringScale.fromValue = 1.3
+    ringScale.toValue = 2.2
+    let ringFade = CABasicAnimation(keyPath: "opacity")
+    ringFade.fromValue = 1
+    ringFade.toValue = 0
+    let ringGroup = CAAnimationGroup()
+    ringGroup.animations = [ringScale, ringFade]
+    ringGroup.beginTime = begin
+    ringGroup.duration = spray
+    ringGroup.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    ring.add(ringGroup, forKey: "spray")
+    parent.addSublayer(ring)
+    layers.append(ring)
+    for index in 0..<16 {
+      let angle = (Double(index) * 22.5 + (index.isMultiple(of: 2) ? 7 : -5)) * .pi / 180
+      let distance: CGFloat = index.isMultiple(of: 3) ? 90 : 60
+      let d: CGFloat = index.isMultiple(of: 2) ? 20 : 14
+      let drop = CALayer()
+      drop.bounds = CGRect(x: 0, y: 0, width: d, height: d)
+      drop.cornerRadius = d / 2
+      drop.backgroundColor = colors[index % colors.count].cgColor
+      drop.borderColor = NSColor.black.withAlphaComponent(0.12).cgColor
+      drop.borderWidth = 0.5
+      drop.opacity = 0
+      let start = CGPoint(x: center.x + cos(angle) * edge.width, y: center.y + sin(angle) * edge.height)
+      let end = CGPoint(x: center.x + cos(angle) * (edge.width + distance * 1.4), y: center.y + sin(angle) * (edge.height + distance))
+      drop.position = end
+      let move = CABasicAnimation(keyPath: "position")
+      move.fromValue = NSValue(point: start)
+      move.toValue = NSValue(point: end)
+      let shrink = CABasicAnimation(keyPath: "transform.scale")
+      shrink.fromValue = 1
+      shrink.toValue = 0.5
+      let fade = CAKeyframeAnimation(keyPath: "opacity")
+      fade.values = [1, 0.75, 0]
+      fade.keyTimes = [0, 0.5, 1]
+      let group = CAAnimationGroup()
+      group.animations = [move, shrink, fade]
+      group.beginTime = begin
+      group.duration = spray
+      group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      drop.add(group, forKey: "spray")
+      parent.addSublayer(drop)
+      layers.append(drop)
+    }
+    // Gone with the spray.
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay + spray + 0.05) {
+      for layer in layers { layer.removeFromSuperlayer() }
+    }
+  }
+}
