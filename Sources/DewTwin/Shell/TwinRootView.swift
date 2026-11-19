@@ -477,13 +477,16 @@ final class TwinRootView: NSView {
   private func installMaxGlassWallpaperSoon() {
     // macOS 26 on (`LiquidGlass.isAvailable`, today's RootView, main's d37e276d6): before it the frame is solid, as it
     // always was there, so no picture is laid and the window stays as it was.
-    guard MaxGlass.mode == .own, LiquidGlass.isAvailable, maxGlassWallpaper == nil, !maxGlassWallpaperPending, window != nil
+    // Not while the first-launch intro plays (`app.signInIntro`, main's c4961f13d): the card lies on the intro's glass, not
+    // the desktop, and its own glass takes the ripple's light live; the picture comes back as the intro ends.
+    guard MaxGlass.mode == .own, LiquidGlass.isAvailable, maxGlassWallpaper == nil, !maxGlassWallpaperPending, window != nil,
+          app.signInIntro == nil
     else { return }
     maxGlassWallpaperPending = true
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.maxGlassWallpaperPending = false
-      guard self.maxGlassWallpaper == nil, self.window != nil else { return }
+      guard self.maxGlassWallpaper == nil, self.window != nil, self.app.signInIntro == nil else { return }
       let wallpaper = MaxGlassWallpaperView(frame: self.bounds)
       wallpaper.onBacked = { [weak self] _ in
         guard let window = self?.window else { return }
@@ -1158,6 +1161,27 @@ final class TwinRootView: NSView {
     super.viewDidMoveToWindow()
     applyAppearance()
     installMaxGlassWallpaperSoon()
+    followIntroForWallpaper()
+  }
+
+  /// The desktop picture left out while the first-launch intro plays and back as it ends (RootView's
+  /// `app.signInIntro == nil` on `MaxGlassWallpaperBackground` and `maxGlassWallpaperWindow`, main's c4961f13d): the
+  /// window stays see-through (the intro makes it so) and the glass is live; the glass views arrange again.
+  private var introWallpaperObservation: TwinObservation?
+  private func followIntroForWallpaper() {
+    guard introWallpaperObservation == nil, window != nil else { return }
+    let app = self.app
+    introWallpaperObservation = TwinObservation(value: { app.signInIntro != nil }, changed: { [weak self] _ in
+      guard let self else { return }
+      if app.signInIntro != nil {
+        guard let wallpaper = self.maxGlassWallpaper else { return }
+        wallpaper.removeFromSuperview()
+        self.maxGlassWallpaper = nil
+        if let window = self.window { NotificationCenter.default.post(name: TwinMaxGlass.backingDidChange, object: window) }
+      } else {
+        self.installMaxGlassWallpaperSoon()
+      }
+    })
   }
 }
 
