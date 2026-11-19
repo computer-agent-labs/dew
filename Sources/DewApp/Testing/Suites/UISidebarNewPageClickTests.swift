@@ -35,6 +35,9 @@ extension UISuites {
     return count
   }
 
+  /// The AppKit twin runs this test (its sidebar is `TwinSidebar`), as `AXDumpSuite.appKind` tells the apps apart.
+  private static var newPageClickInTwin: Bool { NSClassFromString("Dew.TwinSidebar") != nil }
+
   private static func median(_ xs: [Double]) -> Double {
     let s = xs.filter { !$0.isNaN }.sorted()
     guard !s.isEmpty else { return .nan }
@@ -198,9 +201,16 @@ extension UISuites {
         ctx.expect(new.allSatisfy(\.oneFrame), "\(tag): every click's card came in the same commit as the New Page and its row",
                    "\(new.filter(\.oneFrame).count) of \(new.count)")
         // The probe tells the arms apart: before, the card's commit had neither (the row and the pane came a commit later).
-        ctx.expect(!old.isEmpty && old.filter(\.oneFrame).count < old.count,
-                   "\(tag): with DEW_NEWPAGE_OLD=1 the card's commit came without the New Page or its row",
-                   "\(old.filter(\.oneFrame).count) of \(old.count) had both")
+        // Today's app only. The AppKit twin's old arm comes in one commit too: its views update in its update cycle's
+        // flush, just before the run loop waits (TwinUpdateCycle), after the click's next-turn refresh and row pass, so
+        // the bar's card never went out alone there. Logged for the twin, not checked.
+        if Self.newPageClickInTwin {
+          ctx.log("\(tag): twin, DEW_NEWPAGE_OLD=1: \(old.filter(\.oneFrame).count) of \(old.count) in one commit too (its update cycle runs after the next turn's refresh)")
+        } else {
+          ctx.expect(!old.isEmpty && old.filter(\.oneFrame).count < old.count,
+                     "\(tag): with DEW_NEWPAGE_OLD=1 the card's commit came without the New Page or its row",
+                     "\(old.filter(\.oneFrame).count) of \(old.count) had both")
+        }
         let (nFirst, oFirst) = (Self.median(new.map(\.first)), Self.median(old.map(\.first)))
         let (nStill, oStill) = (Self.median(new.map(\.still)), Self.median(old.map(\.still)))
         ctx.log(String(format: "%@ medians (n %d / %d): first change %.1f vs old %.1f ms; still %.1f vs old %.1f ms (%+.1f)",
