@@ -1240,12 +1240,15 @@ final class TwinLazySearch: NSView {
     let fieldRect = CGRect(x: fieldX, y: headerY + (Self.headerHeight - fieldHeight) / 2, width: max(0, trailing - fieldX), height: fieldHeight)
     // By its alignment rect, as SwiftUI places the representable's text field (and as the list modals' field is): its
     // cell's own inset falls outside it. Framed directly, the typed text sat 2 px right of today's.
-    TwinLayerMotion.set(field.field, frame: field.field.frame(forAlignmentRect: fieldRect), animation: motion, gated: false)
+    // On the pixel grid as SwiftUI puts it (a half down and right: logged today 244.0/207.0, here 243.5/206.5 before);
+    // the clip sits on whole pixels in the card, the card on the window's.
+    TwinLayerMotion.set(field.field, frame: TwinPixel.origin(field.field.frame(forAlignmentRect: fieldRect), scale: scale), animation: motion,
+                        gated: false)
     // The ghost completion behind the field (`shown.ghost`: empty when there's nothing to complete): today's `Text`
     // in the field's background starts at the field's alignment rect; the label's own 2 pt inset comes off.
     ghost.setIfChanged(shown.ghost)
     ghost.isHidden = shown.ghost.length == 0
-    TwinLayerMotion.set(ghost, frame: fieldRect.offsetBy(dx: -2, dy: 0), animation: motion, gated: false)
+    TwinLayerMotion.set(ghost, frame: TwinPixel.origin(fieldRect, scale: scale).offsetBy(dx: -2, dy: 0), animation: motion, gated: false)
     // The list under the header; a capped list keeps 8 pt under it.
     TwinLayerMotion.set(scroll, frame: CGRect(x: -1, y: headerY + Self.headerHeight, width: size.width, height: listHeight), animation: cardMotion)
     let listBottom = scroll.frame.maxY + (listCapped ? 8 : 0)
