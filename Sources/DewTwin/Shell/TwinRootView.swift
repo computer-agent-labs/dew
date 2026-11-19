@@ -218,6 +218,12 @@ final class TwinRootView: NSView {
     if app.displayedSecondaryTab !== side || app.displayedPrimaryTab !== app.mainPaneTab { app.refreshSidePane() }
   }
 
+  /// What decides whether the floating sidebar covers the pages (`AppState.updateMouseShield`).
+  private struct SidebarShieldKey: Equatable {
+    var shown: Bool
+    var floating: Bool
+  }
+
   private struct PaletteWatch: Equatable {
     var pageColors: PageColors?
     var includesFavicon: Bool
@@ -1021,6 +1027,11 @@ final class TwinRootView: NSView {
     // its rows out again and committed them (a trace: 22 % more commits, each 3× as heavy). Value-compared: a
     // write of the same inputs (a load end clearing a clear accent, a favicon or focus written again) does nothing.
     observations.append(TwinObservation(value: { PaletteWatch(app) }, changed: { _ in app.updatePalette() }))
+    // The floating sidebar's panel covers the pages while it's out (`updateMouseShield`), however it came or went: the
+    // edge, ⌘S, the toolbar's button, the resize handle's double-click, an extension or a rename revealing it (RootView's
+    // `SidebarShieldKey` onChange, d31986241). A path that changed it without asking left the pages ignoring the pointer.
+    observations.append(TwinObservation(value: { SidebarShieldKey(shown: app.layout.showLeftPanel, floating: app.layout.leftPanelFloatingEnabled) },
+                                        changed: { _ in app.updateMouseShield() }))
     // DisplayedTabsTriggers.
     observations.append(TwinObservation(read: {
       _ = app.currentWorkspace?.primaryTab?.id
