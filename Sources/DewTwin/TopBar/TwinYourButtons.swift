@@ -485,6 +485,7 @@ final class TwinButtonCluster: NSView {
   }
 
   /// Right-click on the top bar's buttons' empty part: "Customize Buttons…" (`TopBarRightButtons.contextMenu`).
+  // Pointer action: button-right-click
   override func menu(for event: NSEvent) -> NSMenu? {
     guard place == .topBar else { return nil }
     return TwinMenus.menu([.button("Customize Buttons…") { [weak app] in app?.customizeButtons() }])
