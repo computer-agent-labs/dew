@@ -137,6 +137,17 @@ final class TwinExtensionIcon: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override var fittingSize: NSSize { NSSize(width: size, height: size) }
 
+  // Its picture's place is rounded in the window (`layout()`): a new window or a move lays it out again.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    needsLayout = true
+  }
+
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    super.setFrameOrigin(newOrigin)
+    needsLayout = true
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
@@ -161,14 +172,16 @@ final class TwinExtensionIcon: NSView {
       icon.contentsScale = scale
       icon.contentsGravity = .resizeAspect
       icon.minificationFilter = .trilinear
-      // Centred on whole pixels, as SwiftUI places it: it sat a pixel low, half a pixel blurred.
-      icon.frame = TwinPixel.centred(fit, on: CGPoint(x: box.midX, y: box.midY), scale: scale)
+      // Centred on whole pixels of the WINDOW, as SwiftUI places it (shared causes 2 and 23): rounded in this view's own
+      // space, an icon in a view on a half point (the manager's tiles) sat half a pixel right, both its sides blended
+      // (read as ~2 px bigger and softer than today's), and a pixel low.
+      icon.frame = TwinTextPixels.snapped(TwinPixel.centred(fit, on: CGPoint(x: box.midX, y: box.midY), scale: scale), in: self)
     } else if let glyph = TwinSymbols.image("puzzlepiece.extension.fill", pointSize: size * (showsApproval ? 0.85 : 1), weight: .semibold,
                                             color: fallbackColor ?? .labelColor, appearance: appearance, scale: scale) {
       icon.contents = amount > 0 ? greyed(glyph.image, id: ObjectIdentifier(glyph.image), amount: amount) : glyph.image
       icon.contentsScale = glyph.scale
       icon.contentsGravity = .resize
-      icon.frame = TwinPixel.centred(glyph.size, on: CGPoint(x: box.midX, y: box.midY), scale: scale)
+      icon.frame = TwinTextPixels.snapped(TwinPixel.centred(glyph.size, on: CGPoint(x: box.midX, y: box.midY), scale: scale), in: self)
     }
     icon.opacity = needsYou ? 0.6 : 1
     badge.isHidden = !needsYou
