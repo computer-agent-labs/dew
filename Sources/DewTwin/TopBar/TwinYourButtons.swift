@@ -421,6 +421,7 @@ final class TwinButtonCluster: NSView {
 
   private let overflow: TwinTopBarButton
   private var overflowPopover: DewPopover?
+  private var overflowList: TwinButtonOverflowList?
   private let outline = TwinStillShapeLayer()
   private let downloadsDivider = TwinStillLayer()
   private var views: [ButtonLayout.Item: NSView] = [:]
@@ -571,6 +572,8 @@ final class TwinButtonCluster: NSView {
       decors[.builtIn(b)]?.remove()
       decors[.builtIn(b)] = nil
     }
+    // A folded list open shows what folds now.
+    overflowList?.items = fitted?.fold.folded ?? []
   }
 
   /// `TopBarItemButton`: a built-in moved here (it runs its command), one of the person's own, or a space.
@@ -665,6 +668,7 @@ final class TwinButtonCluster: NSView {
     let foldChanged = fitted.map { $0.fold.folded != chosen.folded || $0.fold.shown != chosen.shown } ?? true
     fitted = (chosen, w)
     if foldChanged {
+      overflowList?.items = chosen.folded
       if chosen.folded.isEmpty { overflowPopover?.close() }
       needsLayout = true
     }
@@ -760,7 +764,11 @@ final class TwinButtonCluster: NSView {
       popover.close()
       return
     }
-    // The folded buttons' list (`TwinButtonOverflowList`) comes later.
+    let list = TwinButtonOverflowList(app: app, place: place, items: fitted?.fold.folded ?? [])
+    overflowList = list
+    overflowPopover = list.present(from: overflow) { [weak self] in
+      self?.overflowList = nil
+    }
   }
 }
 

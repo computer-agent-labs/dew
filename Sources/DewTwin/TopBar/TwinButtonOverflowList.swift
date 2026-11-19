@@ -1,0 +1,525 @@
+import AppKit
+import DewCore
+
+/// A row of a "Your buttons" list (`OverflowRow`, the editor panel's `PanelRow`, `EditableOverflowRow`): its glyph
+/// (`CommandRowIcon`: 16 pt in a 20 pt box, the primary at 80 %), its name on one line, and at its end the command's keys
+/// (`KeycapRow`, 18 pt) and a trailing glyph (the panel's + or ✓, the editable row's ≡). 30 pt tall, 8 pt in; hovered, the
+/// primary at `hoverOpacity` behind it in a 6 pt continuous corner. A click runs `action`.
+@MainActor
+final class TwinButtonListRow: NSView {
+  static let height: CGFloat = 30
+  var icon: IconSpec { didSet { if icon != oldValue { iconDrawnFor = nil; needsLayout = true } } }
+  var title: String { didSet { if title != oldValue { label.stringValue = title; setAccessibilityLabel(title); needsLayout = true } } }
+  var shortcut: [String] { didSet { if shortcut != oldValue { needsLayout = true } } }
+  /// After the keys, in the secondary (or `trailingTertiary`) ink.
+  var trailingSymbol: String? { didSet { if trailingSymbol != oldValue { needsLayout = true } } }
+  var trailingTertiary = false
+  /// Dimmed to 45 %, no hover, no click.
+  var disabled = false { didSet { if disabled != oldValue { alphaValue = disabled ? 0.45 : 1; TwinPointer.refresh(self) } } }
+  /// Where the glyph starts (8; 26 for an editable row, its − before it).
+  var leading: CGFloat = 8 { didSet { needsLayout = true } }
+  var hoverOpacity: CGFloat = 0.08
+  /// The row's hover look on or off (an editable row has none).
+  var hovers = true
+  var action: (() -> Void)?
+  var contextMenu: (() -> NSMenu?)?
+  private(set) var hovering = false
+
+  private let fill = TwinStillShapeLayer()
+  private let iconLayer = TwinStillLayer()
+  private let trailing = TwinStillLayer()
+  private let label = TwinLabel(labelWithString: "")
+  private var caps: [CALayer] = []
+  private var tracking: NSTrackingArea?
+  private var iconDrawnFor: (IconSpec, NSAppearance.Name, CGFloat)?
+  /// The drawn glyph's frame in its 20 pt box.
+  private var iconFrame: CGRect?
+
+  init(icon: IconSpec, title: String, shortcut: [String] = []) {
+    self.icon = icon
+    self.title = title
+    self.shortcut = shortcut
+    super.init(frame: CGRect(x: 0, y: 0, width: 200, height: Self.height))
+    wantsLayer = true
+    layer?.addSublayer(fill)
+    layer?.addSublayer(iconLayer)
+    layer?.addSublayer(trailing)
+    label.font = .systemFont(ofSize: NSFont.systemFontSize)
+    label.lineBreakMode = .byTruncatingTail
+    label.maximumNumberOfLines = 1
+    label.stringValue = title
+    addSubview(label)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(title)
+    TwinPointer.button(self) { [weak self] in !(self?.disabled ?? true) && self?.action != nil }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  // Pointer action: button-right-click
+  override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() }
+  /// The whole row is the button: a click on its name is the row's (a label would take it and track it itself).
+  override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    iconDrawnFor = nil
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    let h = bounds.height
+    fill.frame = bounds
+    fill.path = TwinShapes.continuous(bounds, radius: 6)
+    fill.fillColor = NSColor.labelColor.withAlphaComponent(hovers && hovering && !disabled ? hoverOpacity : 0).cgColor(in: appearance)
+    var x = leading
+    // `CommandRowIcon`: a glyph 17 pt high, an image 20, in a 20 pt box.
+    let boxHeight: CGFloat = icon.isIconLike ? 17 : 20
+    if iconDrawnFor.map({ $0.0 != icon || $0.1 != appearance.name || $0.2 != scale }) ?? true {
+      iconDrawnFor = (icon, appearance.name, scale)
+      iconFrame = nil
+      if let drawn = TwinIconGlyph.draw(icon, .init(color: NSColor.labelColor.withAlphaComponent(0.8), fontSize: 16, size: 20, height: boxHeight,
+                                                    imageCornerRadius: 3, templateRendering: true),
+                                        cache: nil, offline: true, appearance: appearance, scale: scale) {
+        iconLayer.contents = drawn.image
+        iconLayer.contentsScale = scale
+        iconFrame = drawn.frame
+      } else {
+        iconLayer.contents = nil
+      }
+    }
+    if let frame = iconFrame {
+      iconLayer.setAffineTransform(.identity)
+      iconLayer.frame = frame.offsetBy(dx: x, dy: (h - boxHeight) / 2)
+      if icon == .symbol("safari") { iconLayer.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
+    }
+    x += 20 + 8
+    // From the end: the trailing glyph, then the keys 8 pt before it.
+    var end = bounds.width - 8
+    if let symbol = trailingSymbol,
+       let image = TwinSymbols.image(symbol, pointSize: NSFont.systemFontSize, color: trailingTertiary ? .tertiaryLabelColor : .secondaryLabelColor,
+                                     appearance: appearance, scale: scale) {
+      trailing.isHidden = false
+      trailing.contents = image.image
+      trailing.contentsScale = image.scale
+      trailing.frame = CGRect(x: end - image.size.width, y: (h - image.size.height) / 2, width: image.size.width, height: image.size.height)
+      end -= image.size.width + 8
+    } else {
+      trailing.isHidden = true
+    }
+    caps.forEach { $0.removeFromSuperlayer() }
+    caps.removeAll()
+    if !shortcut.isEmpty, let root = layer {
+      let drawn = TwinKeycap.row(shortcut, size: 18, style: TwinKeycap.style(for: shortcut), palette: nil, appearance: appearance, scale: scale)
+      let width = drawn.reduce(0) { $0 + $1.layout.width }
+      TwinKeycap.place(drawn, in: &caps, parent: root, x: end - width, midY: h / 2, scale: scale)
+      end -= width + 8
+    }
+    let size = label.intrinsicContentSize
+    label.frame = CGRect(x: x, y: (h - size.height) / 2, width: max(0, min(size.width, end - x)), height: size.height)
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  // Pointer action: none — the hover look
+  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  // Pointer action: none — the hover look
+  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  // Pointer action: none — a button
+  override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    guard !disabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    action?()
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    guard !disabled, let action else { return false }
+    action()
+    return true
+  }
+}
+
+/// The "…" of a place whose buttons don't all fit (`ButtonOverflowList`): the folded buttons one per row, each its icon,
+/// name and shortcut, dimmed while its command can't run; a click runs it and closes the list. "Customize Buttons…" at
+/// the bottom, after a divider. In Dew's own popover (`DewPopover`), on Dew's own surface (the palette's background), in
+/// the window's light or dark. 260 pt wide, 6 pt in, rows 2 pt apart.
+///
+/// While customizing, its rows are that place's buttons to edit: each wears a − (at its start), drags out into a bar (or
+/// off them, removed; let go over the list, nothing changes), and offers VoiceOver's Move to and Remove; a click runs
+/// nothing.
+@MainActor
+final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
+  private unowned let app: AppState
+  let place: ButtonLayout.Place
+  var items: [ButtonLayout.Item] { didSet { if items != oldValue { rebuild() } } }
+  private var rows: [NSView] = []
+  private let divider = TwinStillLayer()
+  private weak var popover: DewPopover?
+  private var onClose: (() -> Void)?
+  private var observation: TwinObservation?
+  private var editing = false
+  private var colorTag: String?
+
+  static let width: CGFloat = 260
+
+  init(app: AppState, place: ButtonLayout.Place, items: [ButtonLayout.Item]) {
+    self.app = app
+    self.place = place
+    self.items = items
+    super.init(frame: CGRect(x: 0, y: 0, width: Self.width, height: 40))
+    wantsLayer = true
+    layer?.addSublayer(divider)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityIdentifier("buttonOverflow")
+    E2EViewFramesTwin.tag(self, "buttonOverflow")
+    editing = app.buttonEditing.isEditing
+    observation = TwinObservation(value: { [weak self] in
+      guard let self else { return [Bool]() }
+      return [self.app.buttonEditing.isEditing, self.app.palette.resolvedColorScheme == .dark]
+    }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.editing = self.app.buttonEditing.isEditing
+      self.rebuild()
+      self.applyAppearance()
+    })
+    rebuild()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// Its height for what it lists.
+  var fittingHeight: CGFloat {
+    let n = CGFloat(items.count) + (editing ? 0 : 1)
+    let gaps = CGFloat(max(0, rows.count - 1)) * 2 + (editing ? 0 : 9 + 2)
+    return 6 + n * TwinButtonListRow.height + gaps + 6
+  }
+
+  /// Shows it under `anchor` (`.dewPopover(isPresented:arrowEdge: .bottom)`), in the window's light or dark
+  /// (`inWindowAppearance`); `closed` runs once it has closed.
+  func present(from anchor: NSView, closed: @escaping () -> Void) -> DewPopover {
+    let controller = NSViewController()
+    controller.view = self
+    let popover = DewPopover()
+    popover.behavior = .transient
+    popover.contentViewController = controller
+    popover.delegate = self
+    self.popover = popover
+    onClose = closed
+    applyAppearance()
+    frame.size = CGSize(width: Self.width, height: fittingHeight)
+    popover.contentSize = frame.size
+    popover.show(relativeTo: anchor.bounds, of: anchor, side: .bottom)
+    return popover
+  }
+
+  func close() { popover?.close() }
+
+  nonisolated func popoverDidClose(_ notification: Notification) {
+    MainActor.assumeIsolated {
+      onClose?()
+      onClose = nil
+    }
+  }
+
+  /// The window's light or dark, high contrast with Increase Contrast (`PopoverWindowAppearance`).
+  private func applyAppearance() {
+    let dark = app.palette.resolvedColorScheme == .dark
+    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    let name: NSAppearance.Name = contrast ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua) : (dark ? .darkAqua : .aqua)
+    popover?.appearance = NSAppearance(named: name)
+    appearance = NSAppearance(named: name)
+    let tag = "buttonOverflow.\(dark ? "dark" : "light")"
+    if tag != colorTag {
+      colorTag = tag
+      for probe in subviews where probe is TwinAnchorHost { probe.removeFromSuperview() }
+      let host = TwinAnchorHost(frame: bounds)
+      host.autoresizingMask = [.width, .height]
+      addSubview(host)
+      E2EViewFramesTwin.tag(host, tag)
+    }
+    needsLayout = true
+  }
+
+  private func rebuild() {
+    rows.forEach { $0.removeFromSuperview() }
+    rows.removeAll()
+    let env = app.commandSystem?.env
+    for item in items {
+      let info = BarButtons.describe(item, env: env, library: app.library)
+      if editing {
+        rows.append(EditableRow(app: app, item: item, place: place, title: info.title, icon: info.icon) { [weak self] in self?.close() })
+      } else {
+        let row = TwinButtonListRow(icon: info.icon, title: info.title, shortcut: info.shortcut)
+        row.disabled = BarButtons.isDisabled(item, env: env)
+        row.setAccessibilityIdentifier("buttonOverflow.\(item.token)")
+        E2EViewFramesTwin.tag(row, "buttonOverflow.\(item.token)")
+        row.action = { [weak self] in
+          guard let self else { return }
+          let app = self.app
+          self.close()
+          BarButtons.giveKeyBack(app)
+          BarButtons.run(item, app: app)
+        }
+        rows.append(row)
+      }
+    }
+    if !editing {
+      let row = TwinButtonListRow(icon: .symbol("slider.horizontal.below.rectangle"), title: "Customize Buttons…")
+      row.setAccessibilityIdentifier("buttonOverflow.editButtons")
+      E2EViewFramesTwin.tag(row, "buttonOverflow.editButtons")
+      row.action = { [weak self] in
+        guard let self else { return }
+        let app = self.app
+        self.close()
+        BarButtons.giveKeyBack(app)
+        app.customizeButtons()
+      }
+      rows.append(row)
+    }
+    rows.forEach { addSubview($0) }
+    let size = CGSize(width: Self.width, height: fittingHeight)
+    if frame.size != size {
+      frame.size = size
+      if popover?.isShown == true { popover?.contentSize = size }
+    }
+    needsLayout = true
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    // Dew's own surface, as its modals and the command bar have, not the popover's see-through one.
+    layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    var y: CGFloat = 6
+    divider.isHidden = editing
+    for (i, row) in rows.enumerated() {
+      if i > 0 { y += 2 }
+      if !editing, i == rows.count - 1 {
+        // `Divider().padding(.vertical, 4)`.
+        divider.frame = CGRect(x: 6, y: y + 4, width: bounds.width - 12, height: 1)
+        divider.backgroundColor = NSColor.separatorColor.cgColor(in: appearance)
+        y += 9 + 2
+      }
+      row.frame = CGRect(x: 6, y: y, width: bounds.width - 12, height: TwinButtonListRow.height)
+      y += TwinButtonListRow.height
+    }
+  }
+
+  /// A folded button while customizing (`EditableOverflowRow`): its −, its glyph and name, ≡ at its end; dragged out of
+  /// the list it's the bars' drag (`ButtonEditing`), the list staying open under it until it's let go.
+  private final class EditableRow: NSView {
+    private let row: TwinButtonListRow
+    private let minus: TwinRemoveBadgeRow
+    private let surface: OverflowDragSurface
+    private var observation: TwinObservation?
+
+    init(app: AppState, item: ButtonLayout.Item, place: ButtonLayout.Place, title: String, icon: IconSpec, close: @escaping () -> Void) {
+      row = TwinButtonListRow(icon: icon, title: title)
+      row.leading = 26
+      row.hovers = false
+      row.trailingSymbol = "line.3.horizontal"
+      row.trailingTertiary = true
+      row.setAccessibilityElement(false)
+      minus = TwinRemoveBadgeRow(identifier: "buttonOverflow.remove.\(item.token)")
+      surface = OverflowDragSurface(owner: app.window)
+      super.init(frame: .zero)
+      for view in [row, surface, minus] as [NSView] { addSubview(view) }
+      setAccessibilityElement(true)
+      setAccessibilityRole(.group)
+      setAccessibilityLabel(title)
+      setAccessibilityIdentifier("buttonOverflow.\(item.token)")
+      E2EViewFramesTwin.tag(self, "buttonOverflow.\(item.token)")
+      minus.action = { [weak app] in if let app { ButtonEditing.remove(item, from: place, app: app) } }
+      surface.onDrag = { [weak app] p in app?.buttonEditing.dragChanged(item, from: place, at: p) }
+      surface.onEnd = { [weak app] p, overList in
+        guard let app else { return }
+        if overList {
+          app.buttonEditing.cancelDrag()
+        } else {
+          close()
+          app.buttonEditing.dragEnded(at: p, app: app)
+        }
+      }
+      surface.onCancel = { [weak app] in app?.buttonEditing.cancelDrag() }
+      var actions: [NSAccessibilityCustomAction] = []
+      if !item.isSpace {
+        for other in ButtonLayout.Place.allCases where other != place {
+          actions.append(TwinYourButtons.action("Move to the \(other.title.lowercased())") { [weak app] in
+            guard let app else { return }
+            TwinYourButtons.move(item, from: place, to: other, app: app)
+          })
+        }
+      }
+      actions.append(TwinYourButtons.action("Remove") { [weak app] in
+        guard let app else { return }
+        ButtonEditing.remove(item, from: place, app: app)
+      })
+      setAccessibilityCustomActions(actions)
+      wantsLayer = true
+      // At 30 % while it's the one dragged.
+      observation = TwinObservation(value: { [weak app] in
+        app?.buttonEditing.drag.map { $0.item == item && $0.source == place } ?? false
+      }, changed: { [weak self, weak app] _ in
+        let dragged = app?.buttonEditing.drag.map { $0.item == item && $0.source == place } ?? false
+        self?.alphaValue = dragged ? 0.3 : 1
+      })
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      row.frame = bounds
+      surface.frame = bounds
+      minus.frame = CGRect(x: 2, y: 0, width: 22, height: bounds.height)
+    }
+  }
+
+  /// Over a folded button's row while customizing (`OverflowDragSurface`): a drag past 3 pt moves it as the bars' buttons
+  /// move, its points in the owner window's content, from the top left. `onEnd`'s flag: let go over the list itself. Its
+  /// first 26 pt are the −'s.
+  private final class OverflowDragSurface: NSView {
+    weak var owner: NSWindow?
+    var onDrag: ((CGPoint) -> Void)?
+    var onEnd: ((CGPoint, Bool) -> Void)?
+    var onCancel: (() -> Void)?
+    private var start: NSPoint?
+    private var dragging = false
+
+    init(owner: NSWindow?) {
+      self.owner = owner
+      super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      guard window == nil, dragging else { return }
+      start = nil
+      dragging = false
+      onCancel?()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      let local = convert(point, from: superview)
+      guard bounds.contains(local), local.x >= 26 else { return nil }
+      return self
+    }
+
+    // Pointer action: button-overflow-drag
+    override func mouseDown(with event: NSEvent) {
+      start = event.locationInWindow
+      dragging = false
+    }
+
+    // Pointer action: button-overflow-drag
+    override func mouseDragged(with event: NSEvent) {
+      guard let start, let p = ownerPoint(event) else { return }
+      if !dragging, hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) < 3 { return }
+      dragging = true
+      onDrag?(p)
+    }
+
+    // Pointer action: button-overflow-drag
+    override func mouseUp(with event: NSEvent) {
+      defer { start = nil; dragging = false }
+      guard dragging, let p = ownerPoint(event), let window else { return }
+      let overList = window.frame.contains(window.convertPoint(toScreen: event.locationInWindow))
+      onEnd?(p, overList)
+    }
+
+    private func ownerPoint(_ event: NSEvent) -> CGPoint? {
+      guard let window, let owner, let content = owner.contentView else { return nil }
+      let p = owner.convertPoint(fromScreen: window.convertPoint(toScreen: event.locationInWindow))
+      return CGPoint(x: p.x, y: content.bounds.height - p.y)
+    }
+  }
+}
+
+/// An editable "…" row's − (`EditableOverflowRow`'s): `minus.circle.fill` at 13 pt semibold in the secondary ink, in a
+/// 22 × 30 pt frame that takes the click. "Remove" to VoiceOver.
+@MainActor
+final class TwinRemoveBadgeRow: NSView {
+  var action: (() -> Void)?
+  private let glyph = TwinStillLayer()
+
+  init(identifier: String) {
+    super.init(frame: CGRect(x: 0, y: 0, width: 22, height: 30))
+    wantsLayer = true
+    layer?.addSublayer(glyph)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel("Remove")
+    setAccessibilityIdentifier(identifier)
+    E2EViewFramesTwin.tag(self, identifier)
+    TwinPointer.button(self)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    guard let image = TwinSymbols.image("minus.circle.fill", pointSize: 13, weight: .semibold, color: .secondaryLabelColor,
+                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) else { return }
+    glyph.contents = image.image
+    glyph.contentsScale = image.scale
+    glyph.bounds = CGRect(origin: .zero, size: image.size)
+    glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+  }
+
+  // Pointer action: none — a button
+  override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    action?()
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    action?()
+    return true
+  }
+}
