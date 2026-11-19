@@ -649,6 +649,9 @@ final class ImportSystem {
       }
       return
     }
+    // The profiles' count hasn't landed (the import goes on the moment macOS lets Dew in, or a click came first): every
+    // profile, as the count ticks them all, not the first alone.
+    if flow.profiles.isEmpty { flow.profiles = locator.profiles(for: browser) }
     flow.stage = .importing
     flow.problem = nil
     flow.cancelFlag = ImportCancelFlag()

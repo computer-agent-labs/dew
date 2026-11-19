@@ -1434,6 +1434,61 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      s.test("import: Chrome's data kept by macOS, two profiles → once the switch is on, both profiles come over", timeout: 90,
+             requires: [.shellDriver, .commandDriver]) { ctx in
+        _ = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
+        ctx.givingBackEmptyHome(app: app)
+        let home = try FixtureChromeHome.make()
+        let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
+        // A second profile, "Work", with two bookmarks of its own.
+        let work = chrome.appendingPathComponent("Profile 1")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: ["roots": [
+          "bookmark_bar": ["type": "folder", "name": "Bookmarks bar", "children": [
+            ["type": "url", "name": "Work wiki", "url": "https://wiki.work-e2e.example.com/"],
+            ["type": "url", "name": "Work board", "url": "https://board.work-e2e.example.com/"],
+          ]],
+        ]]).write(to: work.appendingPathComponent("Bookmarks"))
+        try JSONSerialization.data(withJSONObject: ["profile": ["info_cache": ["Default": ["name": "Personal"], "Profile 1": ["name": "Work"]],
+                                                                "profiles_order": ["Default", "Profile 1"]]])
+          .write(to: chrome.appendingPathComponent("Local State"))
+        let originalLocator = importer.locator
+        let originalOpener = importer.openSystemSettings
+        let profilesBefore = Set(app.library.profiles.map(\.id))
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.forgetBrowserDataAllowed(.chrome)
+        importer.treatsFixtureHomeAsProtected = true
+        importer.openSystemSettings = { _ in }
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
+        ctx.onCleanup {
+          try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
+          importer.dismiss()
+          importer.locator = originalLocator
+          importer.openSystemSettings = originalOpener
+          importer.treatsFixtureHomeAsProtected = false
+          importer.forgetBrowserDataAllowed(.chrome)
+          for profile in app.library.profiles where !profilesBefore.contains(profile.id) { app.library.removeProfile(profile.id) }
+          try? FileManager.default.removeItem(at: home)
+        }
+        importer.presentImport(browser: .chrome)
+        try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+        let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+        ctx.expectEqual(flow.access, .needsBrowserData, "nothing of Chrome's read yet")
+        flow.selectedTypes = [.bookmarks]
+        importer.startImport(flow)
+        try await ctx.waitUntil("waiting for the switch", timeout: 10) { flow.access == .waitingForBrowserData }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        try await ctx.waitUntil("imported", timeout: 20) { flow.stage == .finished }
+        ctx.expectEqual(flow.profiles.count, 2, "both of Chrome's profiles listed")
+        // Personal's 3 may be in already (the spec before brings the same ones); Work's 2 are its own.
+        ctx.expect((flow.summary?.bookmarks ?? 0) >= 2, "Work's bookmarks came over too", "\(flow.summary?.bookmarks ?? 0) new")
+      }
+
       s.test("import: closing the import while it waits for a System Settings switch says it stopped", timeout: 60,
              requires: [.shellDriver, .commandDriver]) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()
