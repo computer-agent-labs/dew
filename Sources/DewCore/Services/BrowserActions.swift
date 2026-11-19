@@ -1410,6 +1410,16 @@ public final class BrowserActions {
     onWorkspaceEdited?(ws)
   }
 
+  /// Esc on a workspace's name field: it closes, and a new workspace (never named, nothing in it but a fresh New Page) is
+  /// cancelled: deleted, with no Undo, as nothing was put in it. An unnamed workspace that holds pages (a new window's
+  /// whose name field a click closed, the one Dew makes for a window left without one) keeps them: Esc only closes the
+  /// field. It took the workspace and every page in it, with no Undo.
+  public func cancelNaming(_ ws: Workspace) {
+    ws.liveState.editingAttribute = nil
+    guard ws.title?.isEmpty != false, ws.onlyContainsFreshNewPage, ws.folders.isEmpty else { return }
+    deleteWorkspace(ws, undoable: false)
+  }
+
   /// Puts a workspace on a profile (nil or `BrowserProfile.personalID`: Personal). Its open pages move to it at once; an
   /// incognito workspace goes there when Incognito is turned off.
   public func setProfile(_ profileID: UUID?, for ws: Workspace) {

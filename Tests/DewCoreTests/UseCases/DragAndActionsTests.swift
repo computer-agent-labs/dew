@@ -1039,6 +1039,20 @@ final class BrowserActionsTests: XCTestCase {
                    "the delete's Undo brings it back too")
   }
 
+  /// Esc on a workspace's name field cancels a new one; one that holds pages, never named, keeps them.
+  func testEscOnAnUnnamedWorkspacesNameCancelsItOnlyWhileNothingIsInIt() {
+    let fresh = actions.createUntitledWorkspace()
+    actions.cancelNaming(fresh)
+    XCTAssertFalse(library.workspaces.contains(fresh), "a new workspace is cancelled")
+
+    let used = actions.createUntitledWorkspace()
+    Fixture.tab("https://kept.com", in: used)
+    actions.cancelNaming(used)
+    XCTAssertTrue(library.workspaces.contains(used), "an unnamed workspace with a page stays")
+    XCTAssertEqual(used.tabs.count, 1)
+    XCTAssertNil(used.liveState.editingAttribute, "its name field closes")
+  }
+
   func testCommandClickSelectionAddsActiveTabFirst() {
     let a = tab("a"); let b = tab("b"); tab("b1", parent: b)
     actions.goToTab(a)
