@@ -1557,7 +1557,8 @@ final class TwinTabRow: NSView {
     if lastPill != pillRect, window?.firstResponder === self { noteFocusRingMaskChanged() }  // the ring follows the pill
     lastPill = pillRect
     let shown = self.shown
-    let fillColor = (pressed && shown.pill.fill == .none ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
+    // As today's SwiftUI fill draws it: mandarin's red past 1 at 25 % (`swiftUICGColor`).
+    let fillColor = (pressed && shown.pill.fill == .none ? shown.frameHighlight : shown.tabColor(opaque: false)).swiftUICGColor(in: appearance)
     if fill.backgroundColor != fillColor { fill.backgroundColor = fillColor }
     emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: shown.pill.isEmbossed && !pressed)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot.
@@ -1626,8 +1627,10 @@ final class TwinTabRow: NSView {
     let dim: CGFloat = loaded && !shown.highlighted ? 0.7 : 1
     let textHeight = ceil(title.intrinsicContentSize.height)
     let textX = slot.maxX + Metrics.tabPadding + afterWidth
-    title.frame = CGRect(x: textX, y: pillRect.midY - textHeight / 2,
-                         width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX), height: textHeight)
+    // The label draws its text 2 pt in from its frame (NSTextField's inset): its frame starts 2 pt early, so the text
+    // starts where the SwiftUI Text's does, 5 pt after the slot (measured, 19 Nov: it was 2 px to the right).
+    title.frame = CGRect(x: textX - 2, y: pillRect.midY - textHeight / 2,
+                         width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX + 2), height: textHeight)
     TwinLaunchTally.end("tabRow.text", textTally)
     // Renaming: Save / Cancel at the end (`SaveFromTextFieldButton`), the field up to it.
     var renameWidth = max(0, pillRect.maxX - Metrics.tabPadding - textX)
