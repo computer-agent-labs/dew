@@ -271,6 +271,8 @@ final class ExtensionsSystem {
     actionStateMayHaveReset()
     model.reloadInstalled()
     runDefaultsLaunchCheckIfReady()
+    // Dew's own ad blocker landed after its install reported a failure: it's the blocker now.
+    if defaultInstallers[UBlockOriginLite.id] != nil, model.info(UBlockOriginLite.id) != nil { installDewAdBlocker(announce: false) }
     unpackedInstalledDidChange()
     controller.isolatedProfileExtensionsDidChange()
     writeIcons()

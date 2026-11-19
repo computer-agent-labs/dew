@@ -348,7 +348,15 @@ public final class ExtensionsModel {
 
   /// Scope to apply once an install approved in the Dew prompt completes. `announce`: it becomes `newlyInstalledID` (the
   /// "New extension!" popover, a default's setup); an import's extensions come in quietly.
+  /// An install the person asked for (the install prompt, an import) is theirs: a silent install of the same extension
+  /// whose pick moved on no longer decides where it lands, and it isn't uninstalled.
   public func expectInstall(_ id: String, scope: ExtensionScope, announce: Bool = true) {
+    silentInstalls[id] = nil
+    withdrawnInstalls.remove(id)
+    setExpected(id, scope: scope, announce: announce)
+  }
+
+  private func setExpected(_ id: String, scope: ExtensionScope, announce: Bool) {
     pendingScopes[id] = scope
     if announce { quietInstalls.remove(id) } else { quietInstalls.insert(id) }
   }
@@ -356,13 +364,18 @@ public final class ExtensionsModel {
   /// Dew installs `id` by itself for the `kind` pick `pick`: on everywhere when it lands, with no "New extension!"
   /// popover, unless the pick moves on first (`pickDefault`).
   public func beginSilentInstall(_ id: String, kind: ExtensionDefaultKind, forPick pick: String) {
-    silentInstalls[id] = (kind, pick)
     withdrawnInstalls.remove(id)
-    expectInstall(id, scope: .global, announce: false)
+    setExpected(id, scope: .global, announce: false)
+    silentInstalls[id] = (kind, pick)
   }
 
-  /// A silent install that ended without landing (failed, declined): forgotten.
-  public func endSilentInstall(_ id: String) {
+  /// A silent install whose pick moved on (it would land off and go).
+  public func isWithdrawn(_ id: String) -> Bool { withdrawnInstalls.contains(id) }
+
+  /// A silent install that reported it didn't come in. Declined ("Don't allow"): forgotten. Failed: kept, since the
+  /// engine can still finish it (`DefaultExtensionInstaller`'s late landing), and then it still follows the pick.
+  public func silentInstallDidNotLand(_ id: String, declined: Bool) {
+    guard declined else { return }
     silentInstalls[id] = nil
     if withdrawnInstalls.remove(id) != nil { cancelExpectedInstall(id) }
   }

@@ -93,8 +93,11 @@ extension ExtensionsSystem {
     installer.askApproval = { [weak self] lines in
       guard let self else { return nil }
       while self.env.modals.modal != nil || self.isSetupShowing() {
+        if self.model.isWithdrawn(ext.id) { return nil }
         try? await Task.sleep(for: .milliseconds(300))
       }
+      // The pick moved on meanwhile: nothing to ask about (it wouldn't stay).
+      if self.model.isWithdrawn(ext.id) { return nil }
       return await withCheckedContinuation { continuation in
         self.presentExtensionPrompt(DefaultInstallApprovalRequest(ext, lines: lines) { continuation.resume(returning: $0) })
       }
@@ -112,14 +115,15 @@ extension ExtensionsSystem {
       defaultExtensionIsIn(id, kind: kind, announce: announce)
     case .declined:
       // "Don't allow": the pick stops waiting, the default stays as it was; Dew's own ad blocker declined shows ads.
-      model.endSilentInstall(id)
+      model.silentInstallDidNotLand(id, declined: true)
       model.cancelExpectedInstall(id)
       if kind == .adBlocker, id == UBlockOriginLite.id, currentAdBlocker == ExtensionDefaults.builtIn {
         model.setDefaultAdBlocker(ExtensionDefaults.off)
       }
     case .failed:
-      // The pick stays (Settings: "Not installed yet", Try again); the next launch tries once more.
-      model.endSilentInstall(id)
+      // The pick stays (Settings: "Not installed yet", Try again); the next launch tries once more. A late landing still
+      // follows the pick.
+      model.silentInstallDidNotLand(id, declined: false)
       if announce {
         context.showToast(ToastRequest(title: "Couldn't install \(name)", subtitle: "Try again in Settings.",
                                        icon: "exclamationmark.triangle.fill", sentiment: .negative))

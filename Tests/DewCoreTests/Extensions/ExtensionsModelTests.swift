@@ -333,6 +333,34 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(model.scope(of: bitwarden, in: work), .global)
     XCTAssertEqual(model.settings.defaultPasswordManager, bitwarden)
     XCTAssertTrue(controller.installed.contains { $0.id == bitwarden })
+
+    // The person's own copy (an import's, or their "Add to Dew") arriving while a withdrawn silent install is out: it's
+    // theirs, so it lands where they asked and stays (before, it was switched off and uninstalled).
+    try await model.uninstall(bitwarden)
+    XCTAssertTrue(model.pickDefault(onePassword, kind: .passwordManager))
+    XCTAssertFalse(model.pickDefault(bitwarden, kind: .passwordManager))
+    model.beginSilentInstall(bitwarden, kind: .passwordManager, forPick: bitwarden)
+    XCTAssertTrue(model.pickDefault(ExtensionDefaults.builtIn, kind: .passwordManager))
+    XCTAssertTrue(model.isWithdrawn(bitwarden))
+    model.expectInstall(bitwarden, scope: .global, announce: false)  // the import's
+    controller.installed.append(bitwardenInfo)
+    model.reloadInstalled()
+    await model.withdrawnUninstall?.value
+    XCTAssertEqual(model.scope(of: bitwarden, in: work), .global, "the import's: on everywhere")
+    XCTAssertTrue(controller.installed.contains { $0.id == bitwarden }, "and kept")
+
+    // A silent install that reported a failure and then landed late still follows the pick: None picked meanwhile, it
+    // lands off and goes (before, it came on everywhere).
+    try await model.uninstall(ubol)
+    model.pickDefault(ExtensionDefaults.builtIn, kind: .adBlocker)
+    model.beginSilentInstall(ubol, kind: .adBlocker, forPick: ExtensionDefaults.builtIn)
+    model.silentInstallDidNotLand(ubol, declined: false)
+    model.pickDefault(ExtensionDefaults.off, kind: .adBlocker)
+    controller.installed.append(ubolInfo)
+    model.reloadInstalled()
+    XCTAssertEqual(model.scope(of: ubol, in: work), .disabled)
+    await model.withdrawnUninstall?.value
+    XCTAssertFalse(controller.installed.contains { $0.id == ubol })
   }
 
   func testReinstalledAfterAnUninstallItIsANewInstallAgain() async throws {
