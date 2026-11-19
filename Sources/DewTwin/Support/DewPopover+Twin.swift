@@ -645,6 +645,8 @@ final class DewPopoverFrameView: NSView {
   private var increaseContrast = false
   private var reduceTransparency = false
   private var displayFlags: TwinObservation?
+  /// Layouts left to try again on the next turn while the clip's layer isn't in the window's layer tree yet (`layout`).
+  private var chainRetries = 0
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -704,6 +706,7 @@ final class DewPopoverFrameView: NSView {
       bakeLight(shape: shape, size: size)
     }
     applyContrast()
+    chainRetries = 10
     needsLayout = true
   }
 
@@ -785,6 +788,17 @@ final class DewPopoverFrameView: NSView {
     veil.path = bubblePath
     mask.frame = clip.bounds
     mask.path = MaxGlassOutline.mask(bubblePath, in: bounds, for: clip.layer ?? mask)
+    // Until the window's layer tree takes the clip's layer in, `liesTopDown` counts a short chain and the cut comes out
+    // upside down (measured: the first layouts, even just after the panel is ordered in, see the clip's layer
+    // with no superlayer; the whole chain only about 0.2 s later, when some later layout ran). The "…" list's fill showed
+    // its tip at the bottom until then, and a capture as it opened caught it so. Laid out again on the next turn while
+    // the chain stops short of the window.
+    if let clipLayer = clip.layer, !Self.reachesWindow(clipLayer), chainRetries > 0 {
+      chainRetries -= 1
+      DispatchQueue.main.async { [weak self] in
+        MainActor.assumeIsolated { self?.needsLayout = true }
+      }
+    }
     light.frame = bounds
     edge.frame = bounds
     edge.path = bubblePath
@@ -798,6 +812,14 @@ final class DewPopoverFrameView: NSView {
     case .bottom, .trailing: .zero
     }
     content?.frame = CGRect(origin: origin, size: body)
+  }
+
+  /// Whether `layer`'s superlayers reach the window's own root layer: the top of a chain that stops short is a view's
+  /// backing layer (the clip's own, before the window has taken it in).
+  private static func reachesWindow(_ layer: CALayer) -> Bool {
+    var top = layer
+    while let above = top.superlayer { top = above }
+    return !(top.delegate is NSView)
   }
 
   /// Whether `point` (in the window) is on the bubble.
