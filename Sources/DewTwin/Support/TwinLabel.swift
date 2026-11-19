@@ -318,3 +318,17 @@ final class TwinLabelCell: NSTextFieldCell {
     accessibilityRole() == NSAccessibility.Role(rawValue: "AXHeading") ? nil : super.accessibilityValue()
   }
 }
+
+// MARK: The cell's 2 pt inset
+
+extension NSTextField {
+  /// Frames a label (a `TwinLabel`, `TwinWrapLabel` or any borderless field) by where its TEXT goes: the cell draws its
+  /// text 2 pt in from the frame on each side, so the frame starts 2 pt left of `text` and is 4 pt wider. A label framed
+  /// at the text's own x drew its words 2 pt right of today's `Text`.
+  func place(text: CGRect) {
+    frame = CGRect(x: text.minX - 2, y: text.minY, width: text.width + 4, height: text.height)
+  }
+
+  /// The rect its text takes inside its frame (the inverse of `place(text:)`).
+  var textRect: CGRect { frame.insetBy(dx: 2, dy: 0) }
+}
