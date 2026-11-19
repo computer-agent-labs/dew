@@ -609,7 +609,7 @@ final class TwinAgentGlass: NSView {
     }
     tint.frame = bounds
     tint.cornerRadius = cornerRadius
-    tint.backgroundColor = colour.withAlphaComponent(colour.alphaComponent * 0.25).cgColor
+    tint.backgroundColor = colour.withAlphaComponent(colour.alphaComponent * 0.25).cgColor(in: appearance)
     emboss.update(rect: bounds, cornerRadius: cornerRadius, dark: dark, isOn: true)
     emboss.light.zPosition = 5
   }
@@ -802,7 +802,7 @@ final class TwinAgentMarkerLabel: NSView {
           dot.contentsGravity = .center
         } else {
           dot.contents = nil
-          dot.backgroundColor = colour.cgColor
+          dot.backgroundColor = colour.cgColor(in: appearance)
           dot.cornerRadius = 3.5
         }
         dot.frame = CGRect(x: x, y: mid - 3.5, width: 7, height: 7)
@@ -1081,7 +1081,7 @@ final class TwinAgentBannerButton: NSView {
     super.layout()
     let appearance = effectiveAppearance
     fill.frame = bounds
-    fill.backgroundColor = main ? colour.withAlphaComponent(hovering ? 1 : 0.92).cgColor
+    fill.backgroundColor = main ? colour.withAlphaComponent(hovering ? 1 : 0.92).cgColor(in: appearance)
       : NSColor.labelColor.withAlphaComponent(hovering ? 0.12 : 0.08).cgColor(in: appearance)
     label.textColor = main ? ink : NSColor.labelColor.withAlphaComponent(0.8)
     let s = label.intrinsicContentSize
