@@ -96,6 +96,7 @@ enum TwinSwiftUIGradient {
   private typealias SetRect = @convention(c) (AnyObject, Selector, CGRect) -> Void
   private typealias Concat = @convention(c) (AnyObject, Selector, CGAffineTransform) -> Void
   private typealias Plain = @convention(c) (AnyObject, Selector) -> Void
+  private typealias GetCTM = @convention(c) (AnyObject, Selector) -> CGAffineTransform
   private typealias Axial = @convention(c) (AnyObject, Selector, CGPoint, CGPoint, Int, UnsafeRawPointer, UnsafePointer<Double>, UInt32) -> Void
   private typealias Radial = @convention(c) (AnyObject, Selector, CGPoint, Double, Double, Int, UnsafeRawPointer, UnsafePointer<Double>, UInt32) -> Void
   private typealias DrawShape = @convention(c) (AnyObject, Selector, AnyObject, AnyObject, Float, Int32) -> Void
@@ -107,6 +108,8 @@ enum TwinSwiftUIGradient {
     static let save = NSSelectorFromString("save")
     static let restore = NSSelectorFromString("restore")
     static let concat = NSSelectorFromString("concat:")
+    static let ctm = NSSelectorFromString("CTM")
+    static let setCTM = NSSelectorFromString("setCTM:")
     static let drawShape = NSSelectorFromString("drawShape:fill:alpha:blendMode:")
     static let drawInDisplayList = NSSelectorFromString("drawInDisplayList:")
   }
@@ -117,7 +120,7 @@ enum TwinSwiftUIGradient {
     guard let shape = NSClassFromString("RBShape") as? NSObject.Type, let fill = NSClassFromString("RBFill") as? NSObject.Type,
           let list = NSClassFromString("RBDisplayList"), let layer = NSClassFromString("RBLayer"), layer is CALayer.Type,
           shape.instancesRespond(to: Sel.setRect), fill.instancesRespond(to: Sel.axial), fill.instancesRespond(to: Sel.radial),
-          [Sel.save, Sel.restore, Sel.concat, Sel.drawShape].allSatisfy({ class_getInstanceMethod(list, $0) != nil }),
+          [Sel.save, Sel.restore, Sel.concat, Sel.ctm, Sel.setCTM, Sel.drawShape].allSatisfy({ class_getInstanceMethod(list, $0) != nil }),
           class_getInstanceMethod(layer, Sel.drawInDisplayList) != nil else { return nil }
     return (shape, fill, layer)
   }()
@@ -166,10 +169,17 @@ enum TwinSwiftUIGradient {
       }
     }
     unsafeBitCast(list.method(for: Sel.save), to: Plain.self)(list, Sel.save)
-    if fill.origin != .zero {
-      unsafeBitCast(list.method(for: Sel.concat), to: Concat.self)(list, Sel.concat, CGAffineTransform(translationX: fill.origin.x, y: fill.origin.y))
+    // SwiftUI's sequence (logged in both apps at 2x): the list starts at identity and gets ONE pixel-space matrix, the
+    // drawing's origin and the device scale together ((2, 0, 0, 2, 0, -18) for a 9 pt reach at 2x). The RBLayer's list
+    // starts at the device scale instead; the same final matrix built in two steps left 1-2 level dither flips on a
+    // Custom dark ramp at 2x (0 at 1x). So: take the starting CTM, reset to identity, concat the product once.
+    let device = unsafeBitCast(list.method(for: Sel.ctm), to: GetCTM.self)(list, Sel.ctm)
+    let start = CGAffineTransform(translationX: fill.origin.x, y: fill.origin.y).concatenating(device)
+    unsafeBitCast(list.method(for: Sel.setCTM), to: Concat.self)(list, Sel.setCTM, .identity)
+    unsafeBitCast(list.method(for: Sel.concat), to: Concat.self)(list, Sel.concat, start)
+    if fill.transform != .identity {
+      unsafeBitCast(list.method(for: Sel.concat), to: Concat.self)(list, Sel.concat, fill.transform)
     }
-    unsafeBitCast(list.method(for: Sel.concat), to: Concat.self)(list, Sel.concat, fill.transform)
     unsafeBitCast(list.method(for: Sel.drawShape), to: DrawShape.self)(list, Sel.drawShape, shape, rbFill, 1, 0)
     unsafeBitCast(list.method(for: Sel.restore), to: Plain.self)(list, Sel.restore)
   }
