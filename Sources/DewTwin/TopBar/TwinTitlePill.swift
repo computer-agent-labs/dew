@@ -975,7 +975,8 @@ final class TwinTitlePill: NSView {
     var x = (bounds.width - groupWidth) / 2
     x = max(x, leftMin + 5)
     x = min(x, bounds.width - rightMin - 5 - groupWidth)
-    put(titleGroup, CGRect(x: x, y: 0, width: groupWidth, height: height))
+    // On whole pixels, as SwiftUI rounds the centred group's origin: at x.5 its words were drawn half a pixel left.
+    put(titleGroup, TwinPixelSnap.snap(CGRect(x: x, y: 0, width: groupWidth, height: height), in: self))
     publishTitleGap(titleX: x, s)
     if shownCrumb > 0 { put(breadcrumb, CGRect(x: 0, y: 0, width: max(0, shownCrumb - 5), height: height)) }
     // On the pixels SwiftUI puts today's favicon on (`TwinPixelSnap`): centred in the 30 pt row, a 7.5 pt inset rounds.
