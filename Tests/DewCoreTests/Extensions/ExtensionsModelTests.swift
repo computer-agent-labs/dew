@@ -274,11 +274,17 @@ final class ExtensionsModelTests: XCTestCase {
 
   func testUninstalledOutsideDewItIsForgottenToo() {
     // Gone from Chrome's list without Dew's Uninstall (dew://extensions, a copied profile without its files): installed
-    // again, it's a new install.
+    // again, it's a new install. A default gone that way hands back to Dew's own, as Dew's Uninstall does (before, the
+    // removed extension stayed the default: no password manager at all); one picked but not installed yet stays.
+    model.setDefaultAdBlocker(ubol)
+    let bitwarden = ExtensionDefaults.passwordManagers[4].id
+    model.setDefaultPasswordManager(bitwarden)
     controller.installed.removeAll { $0.id == ubol }
     model.reloadInstalled()
     XCTAssertFalse(model.settings.knownIDs.contains(ubol))
     XCTAssertTrue(model.settings.knownIDs.contains(onePassword))
+    XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.builtIn, "Dew Ad Blocker takes over")
+    XCTAssertEqual(model.settings.defaultPasswordManager, bitwarden, "a pick waiting for its install stays")
   }
 
   func testARefusedUninstallChangesNothing() async {

@@ -103,6 +103,11 @@ public final class ExtensionsModel {
     }
     let ids = Set(installed.map(\.id))
     let before = settings
+    // A default removed outside Dew (dew://extensions) hands back to Dew's own, as `uninstall` does; a pick not
+    // installed yet (never known) waits for its install.
+    let gone = Set(settings.knownIDs.filter { !ids.contains($0) })
+    if gone.contains(ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager)) { settings.defaultPasswordManager = ExtensionDefaults.builtIn }
+    if gone.contains(settings.defaultAdBlocker) { settings.defaultAdBlocker = ExtensionDefaults.builtIn }
     // An uninstalled extension is forgotten too: installed again, it's a new install (the prompt's choice applies;
     // otherwise a reinstalled extension would keep no scope at all and reach no workspace, nor any other profile).
     settings.knownIDs.removeAll { !ids.contains($0) }
