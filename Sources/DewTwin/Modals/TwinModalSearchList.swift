@@ -227,9 +227,14 @@ final class TwinModalSearchList: NSView {
     scroll.hasVerticalScroller = false
     scroll.documentView = list
     addSubview(scroll)
-    glass.contentView.wantsLayer = true
+    // The highlighted row's ground on this view's own layer, over the glass (z 1) and under the rows (the scroll view at
+    // z 2), so its blend layers blend with the drawn glass. Inside the glass's fill it took the fill's 65 % / 85 % and was
+    // placed in the fill's space, below the rows: no row-1 highlight in any list (logged frame).
     highlightSurface.name = "pixel.list.highlight"
-    glass.contentView.layer?.addSublayer(highlightSurface)
+    highlightSurface.zPosition = 1
+    scroll.wantsLayer = true
+    scroll.layer?.zPosition = 2
+    layer?.addSublayer(highlightSurface)
     scroll.contentView.postsBoundsChangedNotifications = true
     NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.placeHighlight() }
@@ -570,7 +575,7 @@ final class TwinModalSearchList: NSView {
       highlightSurface.show(layers)
     }
     let row = rowFrame(highlight, width: list.bounds.width).insetBy(dx: 8, dy: 0)
-    let visible = list.convert(row, to: glass.contentView).intersection(scroll.contentView.convert(scroll.contentView.bounds, to: glass.contentView))
+    let visible = list.convert(row, to: self).intersection(scroll.frame)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     highlightSurface.frame = visible.isNull ? .zero : visible
