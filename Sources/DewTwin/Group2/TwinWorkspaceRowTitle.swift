@@ -255,7 +255,8 @@ final class TwinWorkspaceRowTitle: NSView {
     // The ⋯ (a page row's action: its whole box the button), the extensions moving over for it.
     let showsMore = settingsShown
     let moreFrame = CGRect(x: bounds.width - Metrics.tabPadding - Self.moreWidth, y: 0, width: Self.moreWidth, height: bounds.height)
-    more.frame = moreFrame
+    // `.padding(.vertical, Metrics.tabPadding)` round the button: its chip and its clicks inside that.
+    more.frame = moreFrame.insetBy(dx: 0, dy: Metrics.tabPadding)
     more.editing = editing != nil
     if shownSettings != showsMore {
       let animated = shownSettings != nil
@@ -495,34 +496,25 @@ final class TwinWorkspaceRowTitle: NSView {
   }
 
   /// The ⋯ (`.buttonStyle(.tabIcon)`: a page row's ⋯, bold 13, upright dots), its tooltip "Workspace settings" while
-  /// hovered and the settings closed.
-  final class MoreButton: NSView {
+  /// hovered and the settings closed. The page rows' action button (`TwinTabActionButton`, today's `tabActionStyle(.icon)`):
+  /// primary 60 % at 85 % until hovered, on primary 8 % when hovered (19 Nov: it drew label / secondary dots
+  /// with no hover chip).
+  final class MoreButton: TwinTabActionButton {
     weak var app: AppState?
-    var action: (() -> Void)?
-    var isEnabledButton = false { didSet { if isEnabledButton != oldValue { TwinPointer.refresh(self) } } }
+    var isEnabledButton = false { didSet { isEnabled = isEnabledButton } }
     var editing = false { didSet { if editing != oldValue { tooltip?.dismiss() } } }
-    private let dots = TwinStillLayer()
-    private var tracking: NSTrackingArea?
-    private(set) var hovering = false
     private var tooltip: TwinToolTip?
 
-    override init(frame: NSRect) {
-      super.init(frame: frame)
-      wantsLayer = true
-      dots.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-      layer?.addSublayer(dots)
-      setAccessibilityElement(true)
-      setAccessibilityRole(.button)
+    init() {
+      super.init(symbol: "ellipsis", rotation: -.pi / 2)
+      isEnabled = false
       setAccessibilityLabel("Workspace settings")
       setAccessibilityIdentifier("workspaceTitle.settings")
       E2EViewFramesTwin.tag(self, "workspaceRow.settings")
-      TwinPointer.button(self) { [weak self] in self?.isEnabledButton ?? false }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
@@ -535,46 +527,12 @@ final class TwinWorkspaceRowTitle: NSView {
       }
     }
 
-    override func layout() {
-      super.layout()
-      let appearance = effectiveAppearance
-      if let image = TwinSymbols.image("ellipsis", pointSize: 13, weight: .bold, color: hovering ? .labelColor : .secondaryLabelColor,
-                                       appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-        dots.contents = image.image
-        dots.contentsScale = image.scale
-        dots.bounds = CGRect(origin: .zero, size: image.size)
-        dots.position = CGPoint(x: bounds.midX, y: bounds.midY)
-        dots.setAffineTransform(CGAffineTransform(rotationAngle: .pi / 2))
-      }
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { isEnabledButton ? super.hitTest(point) : nil }
-
-    override func updateTrackingAreas() {
-      super.updateTrackingAreas()
-      if let tracking { removeTrackingArea(tracking) }
-      // Pointer action: none — the hover look
-      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-      addTrackingArea(area)
-      tracking = area
-    }
-
-    // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
-    // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
       super.viewWillMove(toWindow: newWindow)
       // Gone from under the pointer (the settings closed with the title unhovered): no exit comes.
-      if newWindow == nil { hovering = false }
+      if newWindow == nil { resetHover() }
     }
-    // Pointer action: none — a button
-    override func mouseDown(with event: NSEvent) {}
-    // Pointer action: none — a button
-    override func mouseUp(with event: NSEvent) {
-      guard isEnabledButton, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-      action?()
-    }
+
     override func accessibilityPerformPress() -> Bool { action?(); return true }
   }
 
