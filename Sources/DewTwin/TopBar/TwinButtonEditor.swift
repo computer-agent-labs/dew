@@ -20,7 +20,8 @@ final class TwinButtonEditorLayer: NSView {
   private var dragObservation: TwinObservation?
   private var editing = false
   private var geometry: (mainHole: CGRect, sideHole: CGRect?, mainMidX: CGFloat, top: CGFloat)?
-  /// The panel's coming (`.transition(.move(edge: .top).combined(with: .opacity))`) runs on this; its going is at once.
+  /// The panel's and the shields' coming runs on this; their going is at once (today's removal never plays: frames on a
+  /// test Mac, Done 3 times, the panel and the dimming are gone in the first frame that changes).
   private var panelMotion: Animation?
 
   init(app: AppState) {
@@ -69,14 +70,22 @@ final class TwinButtonEditorLayer: NSView {
     super.layout()
     preview.frame = bounds
     guard let geometry else { return }
-    mainShield.isHidden = !editing
-    sideShield.isHidden = !editing || geometry.sideHole == nil
+    let motion = panelMotion.flatMap { AnimationPolicy.app($0) }
+    panelMotion = nil
+    for (shield, shown) in [(mainShield, editing), (sideShield, editing && geometry.sideHole != nil)] {
+      let arriving = shown && shield.isHidden
+      shield.isHidden = !shown
+      // `ButtonEditingShield()` in an `if`: the default `.opacity` insertion, on the change's curve (the page dims as the
+      // panel comes: 255 → 224 over the slide's own frames).
+      if arriving, let layer = shield.layer {
+        if motion != nil { TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil) }
+        TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
+      }
+    }
     if editing {
       mainShield.frame = geometry.mainHole
       if let hole = geometry.sideHole { sideShield.frame = hole }
     }
-    let motion = panelMotion.flatMap { AnimationPolicy.app($0) }
-    panelMotion = nil
     if editing {
       // A new panel arrives too (one is made each time customizing starts: the last went when it ended).
       let made = self.panel == nil
@@ -101,10 +110,16 @@ final class TwinButtonEditorLayer: NSView {
       if arriving, let layer = panel.layer {
         TwinLayerMotion.set(panel, frame: frame, animation: nil)
         if let motion {
+          // `.transition(.move(edge: .top).combined(with: .opacity))` on a view framed to the whole root
+          // (`.frame(width: size.width, height: size.height, alignment: .top)`): the move is that frame's height, the
+          // window's, not the panel's own (frames: the panel shows only once the slide is past about 60 %, as the
+          // dimming says, and its bottom is where a move of the root's height on fastSnap puts it).
+          let rise = bounds.height
           TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil)
-          TwinLayerMotion.set(layer, "sublayerTransform.translation.y", to: -(geometry.top + height), animation: nil)
+          TwinLayerMotion.set(layer, "sublayerTransform.translation.y", to: -rise, animation: nil)
           TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
           TwinLayerMotion.set(layer, "sublayerTransform.translation.y", to: 0, animation: motion)
+          panel.holdLazyCards(rise: rise, motion: motion)
         }
       } else {
         TwinLayerMotion.set(panel, frame: frame, animation: nil)
@@ -373,6 +388,21 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     registerPanel(window != nil && !leaving)
+  }
+
+  /// The panel slides in from `rise` above: the cards of its two `LazyVGrid`s (Shown when needed's and Hidden's) don't
+  /// move with it. A lazy grid makes its cells after the panel's first layout, so they come in where they land, fading
+  /// with the panel, while the rest of it (the words, the section names, the field, the results) slides past them (
+  /// frames, 3 rounds: the Downloads and Reload cards sit at their place from the first frame that changes, and the panel's
+  /// heading moves down over them). Each card is placed `rise` lower at once and moved up on the panel's own curve, so the
+  /// two cancel on screen.
+  func holdLazyCards(rise: CGFloat, motion: Animation) {
+    layoutSubtreeIfNeeded()
+    for card in chips.values.map({ $0 as NSView }) + hiddenSection.cardViews {
+      let frame = card.frame
+      TwinLayerMotion.set(card, frame: frame.offsetBy(dx: 0, dy: rise), animation: nil)
+      TwinLayerMotion.set(card, frame: frame, animation: motion)
+    }
   }
 
   /// Customizing ended: it stops being where drops land, and the search no longer has the keyboard (`.onDisappear`).
@@ -965,6 +995,8 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     private let dash = TwinStillShapeLayer()
     private let lit = TwinStillShapeLayer()
     private var cards: [ButtonLayout.BuiltIn: HiddenCard] = [:]
+    /// Its cards (its `LazyVGrid`'s cells), for the panel's arrival (`holdLazyCards`).
+    var cardViews: [NSView] { cards.values.map { $0 as NSView } }
     private var builtIns: [ButtonLayout.BuiltIn] = []
     private var over = false
     private var registered = false
