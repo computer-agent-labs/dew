@@ -238,6 +238,7 @@ final class TwinWorkspaceActions: NSView {
     let busy = shown.tidying
     hairline.isHidden = true
     wave.layer.isHidden = tooNarrow
+    wave.snap = { [weak self] rect in self?.onWindowPixels(rect, of: lineFrame.origin) ?? rect }
     wave.place(frame: lineFrame, accent: shown.accent, appearance: effectiveAppearance)
     if waveWorkspaceID != wsID {
       waveWorkspaceID = wsID
@@ -248,6 +249,17 @@ final class TwinWorkspaceActions: NSView {
     } else if !busy, wave.isRunning {
       wave.settle()
     }
+  }
+
+  /// `rect` (in a sublayer placed at `origin` of this view) with its edges on the window's pixels, as SwiftUI rounds a
+  /// view's frame: a line thinner than a pixel can round to nothing.
+  private func onWindowPixels(_ rect: CGRect, of origin: CGPoint) -> CGRect {
+    guard let window else { return rect }
+    let inView = rect.offsetBy(dx: origin.x, dy: origin.y)
+    let px = window.convertToBacking(convert(inView, to: nil))
+    let snapped = CGRect(x: px.minX.rounded(), y: px.minY.rounded(), width: px.maxX.rounded() - px.minX.rounded(),
+                         height: px.maxY.rounded() - px.minY.rounded())
+    return convert(window.convertFromBacking(snapped), from: nil).offsetBy(dx: -origin.x, dy: -origin.y)
   }
 
   /// The broom or Clear: a chip that fills while hovered.
