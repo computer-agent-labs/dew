@@ -211,6 +211,9 @@ class TwinShellModalLayer: NSView {
           },
           .init(title: "Cancel", style: .cancel) { [weak presenter] in presenter?.remove(id: "confirm.Close pop-up?") },
         ])))
+    } else if case .passkey = modal {
+      // A click beside a passkey card doesn't cancel the sign-in (a phone or a key may be mid-way): Cancel or Esc does.
+      return
     } else {
       presenter.dismiss()
     }
