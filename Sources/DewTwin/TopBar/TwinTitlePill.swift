@@ -607,7 +607,7 @@ final class TwinTitlePill: NSView {
   private func leftControlsWidth(_ s: Shown) -> CGFloat {
     CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
       + (s.isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0)
-      + (s.hasBackForward ? CGFloat([s.canBack, s.canForward].filter { $0 }.count) * 28 : 0)
+      + (s.hasBackForward ? CGFloat([s.canBack, s.canForward].filter { $0 }.count) * Self.navigationWidth : 0)
   }
 
   /// The first variant that fits the pill's width, the most buttons first (`ViewThatFits` over `ButtonFold.variants`):
@@ -746,7 +746,7 @@ final class TwinTitlePill: NSView {
   var minimumWidth: CGFloat {
     let s = shown
     let controls = CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
-      + (s.hasBackForward ? CGFloat([s.canBack, s.canForward].filter { $0 }.count) * 28 : 0)
+      + (s.hasBackForward ? CGFloat([s.canBack, s.canForward].filter { $0 }.count) * Self.navigationWidth : 0)
       + (s.isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0)
     // The right-hand buttons with everything that may fold in the "…" (the main row's pill), reload while hovered.
     let least = showsOwnButtons ? ButtonFold.variants(s.foldable).last : nil
@@ -775,6 +775,9 @@ final class TwinTitlePill: NSView {
     TwinLayerMotion.set(view, frame: frame, animation: layoutMotion)
   }
 
+  /// Back's and forward's width each (`TopBarGlyph`: `.frame(maxWidth: Metrics.topBarButtonMaxWidth)`).
+  static let navigationWidth = Metrics.topBarButtonMaxWidth
+
   /// A label's inset before and after its words (NSTextField's cell): SwiftUI's `Text` has none.
   static let textInset: CGFloat = 2
 
@@ -794,11 +797,12 @@ final class TwinTitlePill: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     var left: CGFloat = 0
-    // Back / forward, each 28 pt (its glyph's frame, at least 28).
+    // Back / forward, each 35 pt: `TopBarGlyph`'s frame (at most 35, at least 28) takes its most beside the title's
+    // flexible zone, as today's minimum width counts it (it was 28 here: the glyphs and all after them sat 7 pt left).
     for (button, shownNow) in [(back, s.hasBackForward && s.canBack), (forward, s.hasBackForward && s.canForward)] {
       button.ink = ink
       if shownNow {
-        let frame = CGRect(x: left, y: (height - Metrics.topBarButtonHeight) / 2, width: 28, height: Metrics.topBarButtonHeight)
+        let frame = CGRect(x: left, y: (height - Metrics.topBarButtonHeight) / 2, width: Self.navigationWidth, height: Metrics.topBarButtonHeight)
         if !button.isShown {
           // `.transition(.scale.combined(with: .opacity))`: in at its place, not from where it last was.
           TwinLayerMotion.set(button, frame: frame, animation: nil)
@@ -806,7 +810,7 @@ final class TwinTitlePill: NSView {
         } else {
           put(button, frame)
         }
-        left += 28
+        left += Self.navigationWidth
       } else if button.isShown {
         // Out the same way, where it was.
         button.disappear(animation: layoutMotion)
@@ -1115,7 +1119,7 @@ final class TwinTitlePill: NSView {
     let pillMinX = convert(CGPoint.zero, to: nil).x
     // `leftControlsWidth`: one icon's width, the focus indicator's, the summary's, the incognito tag's, and back / forward.
     let controls = CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
-      + CGFloat([s.canBack, s.canForward].filter { $0 }.count) * 28
+      + CGFloat([s.canBack, s.canForward].filter { $0 }.count) * Self.navigationWidth
       + (s.isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0)
     let leading = pillMinX + controls + 5, titleMinX = pillMinX + titleX
     return (tabID, titleMinX > leading ? leading...titleMinX : nil)
@@ -1779,7 +1783,9 @@ final class TwinPillIconButton: NSView {
       : (ink?.strong == true ? NSColor.labelColor : .secondaryLabelColor)
     if let icon {
       let scale = window?.backingScaleFactor ?? 2
-      guard let drawn = TwinIconGlyph.draw(icon, .init(color: color, fontSize: 13, weight: .bold, size: icon.isIconLike ? 20 : 16,
+      // `.body.bold()`: SwiftUI draws a symbol in it at 13 pt semibold, not bold (measured: bold's ink
+      // is 11 % heavier; semibold's matches to 0.5 %).
+      guard let drawn = TwinIconGlyph.draw(icon, .init(color: color, fontSize: 13, weight: .semibold, size: icon.isIconLike ? 20 : 16,
                                                        height: icon.isIconLike ? 20 : 16, imageCornerRadius: 3),
                                            cache: nil, offline: true, appearance: appearance, scale: scale) else { return }
       glyph.contents = drawn.image
@@ -1789,7 +1795,8 @@ final class TwinPillIconButton: NSView {
                                         width: size.width, height: size.height), in: self)
       return
     }
-    guard let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: color, appearance: appearance,
+    // `.body.bold()` is 13 pt semibold for a symbol (above).
+    guard let image = TwinSymbols.image(symbol, pointSize: 13, weight: .semibold, color: color, appearance: appearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
     glyph.contents = image.image
     glyph.contentsScale = image.scale
