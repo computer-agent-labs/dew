@@ -2347,9 +2347,11 @@ static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until,
 // Engine-internal scripts, injected before the app's scripts.
 // Chrome Web Store: webstorePrivate.beginInstallWithManifest3 first asks Dew (ExtensionsController.onInstallRequest,
 // with the manifest's permissions); on approval the engine resumes the call with a user gesture and Chrome's own
-// install flow runs (its confirmation dialog is accepted by the engine, see DewBrowser -acceptChromeInstallDialog).
-// Once Chrome's call answers (after its dialog, or refusing before showing one) the page says so (`__dew.installEnded`),
-// so the engine stops waiting for a dialog that isn't coming.
+// install flow runs. With engine patch 0032 Chrome then asks Dew for its confirmation instead of making a dialog
+// (DewBrowser -chromeAsksInstall:), and the call goes on at once without Dew asking first, except for a theme, which
+// Chrome installs without asking. Without the patch Chrome's confirmation dialog is accepted by the engine (DewBrowser
+// -acceptChromeInstallDialog). Once Chrome's call answers (after its dialog, or refusing before showing one) the page
+// says so (`__dew.installEnded`), so the engine stops waiting for a dialog that isn't coming.
 // A private page (off the record: Chrome refuses installs there) gets `__dewInstallResume(n, 'handled')` once the engine
 // installed the extension into the shared profile itself; its completeInstall then succeeds without Chrome, and the
 // store never reports "incognito" (it would hide "Add to Chrome").
@@ -3120,6 +3122,8 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   if (!_quitting) {
     _quitting = YES;
     _quitStartedMs = now;
+    // Chrome's extension dialogs would close with their browsers: the prompts it asked Dew instead end now.
+    DewEndAllChromeExtensionPrompts();
     _quiescentSinceMs = 0;
     if (!dew::QuitFixedWaits()) {
       dew::PumpWatchQuit();

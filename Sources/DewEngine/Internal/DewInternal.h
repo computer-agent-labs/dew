@@ -438,6 +438,8 @@ BOOL DewIsGhostWindow(NSWindow* window);
 /// Internal browsers are created Alloy-style unless that failed once (then Chrome style; see DewExtensions.mm).
 extern BOOL DewInternalBrowsersUseAlloy;
 
+@class DewChromeExtensionPrompt;
+
 @interface DewBrowser ()
 - (instancetype)initWithEngine:(DewEngineCore*)engine
                    profileKind:(DewProfileKind)kind
@@ -495,6 +497,11 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)testEndFileDrag;
 /// Engine-internal Web Store page (extension sync): webstorePrivate installs proceed without asking the app.
 @property(nonatomic) BOOL autoApproveStoreInstalls;
+/// The folder of the page's profile (its request context's cache path); nil before Chromium made the page.
+@property(nonatomic, readonly, nullable) NSString* requestContextPath;
+/// Chromium asks Dew to confirm an install from this page (patch 0032): the Web Store's, after the page's call went on
+/// (-webStoreInstallRequested:), or a dropped .crx.
+- (void)chromeAsksInstall:(DewChromeExtensionPrompt*)prompt;
 @property(nonatomic, weak, nullable) DewBrowser* opener;
 
 // Called by dew::Client (UI thread).
@@ -626,12 +633,57 @@ BOOL DewTakeExtensionPromptBeforeShow(NSWindow* window);
 /// The same as Chrome attaches `window` to `parent` (a sheet or child, before AppKit records the parent).
 BOOL DewTakeExtensionPromptAttaching(NSWindow* window, NSWindow* parent);
 
+/// A confirmation Chromium asks Dew instead of making its dialog (patch 0032, DewExtensionPrompts.mm): an install
+/// ("install", or "external", "repair", "other"), a re-enable with new permissions ("reenable"), an extension's
+/// permissions.request ("permissions") or a removal ("uninstall"), with what Chrome's dialog would say.
+@interface DewChromeExtensionPrompt : NSObject
+@property(nonatomic, readonly) int promptID;
+@property(nonatomic, readonly, copy) NSString* kind;
+/// The CefBrowser id of the page it's for; 0: none (an extension's worker, a removal).
+@property(nonatomic, readonly) int browserID;
+@property(nonatomic, readonly, copy) NSString* extensionID;
+@property(nonatomic, readonly, copy) NSString* name;
+/// Chrome's lines: the permissions it grants, in its words.
+@property(nonatomic, readonly, copy) NSArray<NSString*>* lines;
+/// A removal asked by an extension (management.uninstall, uninstallSelf); nil: by the person, from chrome://extensions.
+@property(nonatomic, readonly, copy, nullable) NSString* triggeringExtensionID;
+@property(nonatomic, readonly, copy, nullable) NSString* triggeringExtensionName;
+@property(nonatomic, readonly, copy, nullable) NSString* profilePath;
+/// Answered, or withdrawn by Chrome: nothing more to do.
+@property(nonatomic, readonly) BOOL done;
+/// Runs once, on a later turn of the main queue, if Chrome stops waiting before it's answered (the extension went
+/// another way, its page or profile closed).
+@property(nonatomic, copy, nullable) void (^withdrawnHandler)(void);
+/// Chrome's answer, once: YES installs / enables / grants / removes; NO is the person's no.
+- (void)answer:(BOOL)yes;
+/// The page or the app went away: Chrome hears "aborted" (never a yes).
+- (void)abort;
+@end
+
+/// YES when the engine has patch 0032 and Dew answers Chrome's extension confirmations itself (none of Chrome's
+/// dialogs is made). Set once the handler is registered (DewInstallExtensionPromptWatcher).
+BOOL DewEngineAsksExtensionPrompts(void);
+/// Chrome Views windows made so far that could be a dialog (self-tests: none with patch 0032 during an install).
+NSInteger DewViewsDialogWindowsMade(void);
+/// YES once the Views window hook that counts them (and that the acceptor relies on) is installed: without it, a count
+/// of 0 means nothing.
+BOOL DewViewsDialogWatcherInstalled(void);
+/// Dew already decided `kind` for `extensionID` on its internal page `page` (store sync installs, the management
+/// page's re-enable and removal): Chrome's prompt for exactly that, from that page (a removal: from its profile), is
+/// answered yes at once, without asking anyone. Holds for one prompt, or until `seconds` pass.
+void DewExpectChromeExtensionPrompt(DewBrowser* page, NSString* kind, NSString* _Nullable extensionID, NSTimeInterval seconds);
+/// The page `cefIdentifier` closed: Chrome's prompts for it are aborted and the app's go.
+void DewEndChromeExtensionPromptsOfBrowser(NSInteger cefIdentifier);
+/// Dew is quitting: every prompt Chrome asked is aborted and the app's go, as Chrome's dialogs close with their browsers.
+void DewEndAllChromeExtensionPrompts(void);
+
 @interface DewExtensionInstallRequest ()
 - (instancetype)initWithID:(NSString*)identifier
                       name:(NSString*)name
                       icon:(NSData* _Nullable)icon
                permissions:(NSArray<NSString*>*)permissions
                    handler:(void (^)(BOOL))handler;
+@property(nonatomic, readwrite) BOOL finalConfirmation;
 @end
 
 // MARK: - Request objects
