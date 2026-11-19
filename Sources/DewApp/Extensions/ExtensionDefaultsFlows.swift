@@ -68,9 +68,11 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
     let id = kind == .adBlocker && id == uBOL && (model.info(uBOL) == nil || model.adBlockerRemoval != nil) ? ExtensionDefaults.builtIn : id
     if let waiting = model.pendingDefaults[kind], waiting != id { pendingDefaultIDs.remove(waiting) }
     if model.pickDefault(id, kind: kind) {
-      // None: uBlock Origin Lite is on its way out (`ExtensionsModel.pickDefault`); its popup closes, its icons go after.
+      // None: uBlock Origin Lite is on its way out (`ExtensionsModel.pickDefault`), off in Chrome first (it stays off if
+      // the uninstall fails, whatever the blocker was before); its popup closes, its icons go after.
       if kind == .adBlocker, id == ExtensionDefaults.off, let removal = model.adBlockerRemoval {
         if popup?.extensionID == uBOL { closePopup() }
+        Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
         Task { @MainActor [weak self] in
           await removal.value
           if let self, model.info(uBOL) == nil { removeIconFiles(uBOL) }

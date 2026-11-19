@@ -109,7 +109,12 @@ public final class ExtensionsModel {
     for info in installed where !settings.knownIDs.contains(info.id) {
       settings.knownIDs.append(info.id)
       changed = true
-      if withdrawnInstalls.remove(info.id) != nil {
+      // An import's uBlock Origin Lite landing while the ad blocker is None (switched off in Setup while the import
+      // downloaded, say): None holds, as for a copy that was there first (`removeDewAdBlocker`). The person's own Add
+      // (announced) stays.
+      let importedAfterNone = info.id == ExtensionDefaults.recommendedAdBlockerID && settings.defaultAdBlocker == ExtensionDefaults.off
+        && pendingScopes[info.id] != nil && quietInstalls.contains(info.id)
+      if withdrawnInstalls.remove(info.id) != nil || importedAfterNone {
         // Its pick moved on while it installed: it lands off, and goes.
         silentInstalls[info.id] = nil
         pendingScopes[info.id] = nil

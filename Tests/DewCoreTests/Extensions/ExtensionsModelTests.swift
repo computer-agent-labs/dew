@@ -386,6 +386,22 @@ final class ExtensionsModelTests: XCTestCase {
     }
     XCTAssertTrue(model.pickDefault(ExtensionDefaults.off, kind: .adBlocker))
     XCTAssertNil(model.adBlockerRemoval, "nothing to uninstall")
+
+    // An import's copy landing after None (switched off in Setup while the import downloaded): None holds, it lands off
+    // and goes (before, it came on everywhere with the setting at None). The person's own Add (announced) stays.
+    let landings: [(name: String, announce: Bool, stays: Bool)] = [
+      ("the import's", false, false),
+      ("the person's own Add", true, true),
+    ]
+    for landing in landings {
+      model.expectInstall(ubol, scope: .global, announce: landing.announce)
+      controller.installed.append(ubolInfo)
+      model.reloadInstalled()
+      await model.withdrawnUninstall?.value
+      XCTAssertEqual(controller.installed.contains { $0.id == ubol }, landing.stays, landing.name)
+      XCTAssertEqual(model.scope(of: ubol, in: work), landing.stays ? .global : .disabled, landing.name)
+      XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off, "\(landing.name): still None")
+    }
   }
 
   func testReinstalledAfterAnUninstallItIsANewInstallAgain() async throws {

@@ -31,6 +31,8 @@ extension ExtensionsSystem {
 
   func retryDefaultInstall(_ kind: ExtensionDefaultKind) {
     guard let id = waitingID(kind) else { return }
+    // Dew's own ad blocker: through its own path, which waits for None's uninstall if one still runs.
+    if kind == .adBlocker, model.pendingDefaults[.adBlocker] == nil { return installDewAdBlocker(announce: true) }
     installDefaultExtension(id, kind: kind, announce: true)
   }
 
