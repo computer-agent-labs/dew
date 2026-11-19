@@ -1096,9 +1096,17 @@ final class TwinWorkspaceColumnPreview: NSView {
         left = box.minX
       }
       // `TidyWaveLine`'s resting hairline: primary at 14 %, 0.5 pt, 7 pt in from the row's start, 8 pt before the buttons.
+      // Its edges on whole window pixels as SwiftUI frames a `Rectangle`: at 1x the half point rounds to
+      // nothing and today's preview shows no line (the twin's drew a faint line over two pixel rows), at 2x one pixel.
       let start = Metrics.tabContentInset - 7 + 7
       hairline.backgroundColor = NSColor.labelColor.opacity(0.14).cgColor(in: appearance)
-      hairline.frame = CGRect(x: start, y: (bounds.height - 0.5) / 2, width: max(0, left - 8 - start), height: 0.5)
+      let line = CGRect(x: start, y: (bounds.height - 0.5) / 2, width: max(0, left - 8 - start), height: 0.5)
+      if let edges = TwinPixel.swiftUIEdges(line, in: self) {
+        hairline.isHidden = false
+        hairline.frame = edges
+      } else {
+        hairline.isHidden = true
+      }
     }
   }
 }
