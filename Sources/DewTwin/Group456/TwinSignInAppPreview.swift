@@ -548,10 +548,9 @@ final class TwinPreviewWindow: NSView {
       let local = CGRect(origin: .zero, size: frame.size)
       let icon = spec.applets.indices.contains(index) ? spec.applets[index] : nil
       if let icon {
-        TwinPreviewEmbossed.draw("\(key).tile", in: g, frame: local, fill: t.tile, d: d)
-        if let tint = spec.frameTint {
-          d.shape("\(key).tint", in: g, frame: local, path: TwinShapes.continuous(local, radius: radius), fill: tint.nsColor)
-        }
+        // The app's own tile (`AppletTileSurface`, main's b457d072f): the light chip over the sidebar's glass (white 6 %
+        // dark, 42 % light), in the applets' emboss.
+        TwinPreviewEmbossed.draw("\(key).tile", in: g, frame: local, fill: NSColor.white.withAlphaComponent(t.dark ? 0.06 : 0.42), d: d)
         TwinPreviewFavicon.draw("\(key).icon", icon, size: 18, in: g, origin: CGPoint(x: (width - 18) / 2, y: (height - 18) / 2), d: d)
       } else {
         TwinPreviewCarvedCard.draw("\(key).well", in: g, frame: local, fill: t.folderCard, cornerRadius: radius, d: d)
