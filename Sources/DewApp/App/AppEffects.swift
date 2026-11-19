@@ -556,7 +556,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
                                actionTitle: "Change", action: { [weak self, weak tab] in
       guard let self, let tab, tab.workspace != nil, !tab.liveState.pendingDeletion else { return }
       self.openLinkMiniWindow(for: tab, alreadyOpen: alreadyOpen)
-      Task { @MainActor [weak self] in self?.miniWindows.toggleWorkspaceList(tabID: tab.id) }
+      // At once: the list waits for its ⌄ to be in the new window (a Task's turn could still come before it).
+      self.miniWindows.showWorkspaceList(tabID: tab.id)
     }))
   }
 

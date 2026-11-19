@@ -160,6 +160,11 @@ final class MiniWindowRegistry {
     controllers[tabID]?.workspaceList?.toggle()
   }
 
+  /// "Change" on a link's toast: the mini-window's "Keep in" list shows, once its ⌄ is in the window that just opened.
+  func showWorkspaceList(tabID: UUID) {
+    controllers[tabID]?.workspaceList?.showWhenReady()
+  }
+
   /// Every mini-window closes (another account's data opens in this process).
   func closeAll() {
     for id in Array(controllers.keys) { close(tabID: id) }
