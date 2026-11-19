@@ -77,6 +77,8 @@ final class TwinRootView: NSView {
   /// RootView's `WorkspaceSwitcherHUD`, over the sidebar's place while the sidebar is hidden.
   private let workspaceSwitcher: TwinWorkspaceSwitcherHUD
   private var observations: [TwinObservation] = []
+  /// A page switch's own commit ahead of its page refresh (`TwinPageSwitchCommit`).
+  private var pageSwitchCommit: TwinPageSwitchCommit?
   /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
   private var geometry: ShellGeometry?
   private var nextMotion: Animation?
@@ -165,6 +167,7 @@ final class TwinRootView: NSView {
     // earlier.
     if AppState.peekInRoot { shellModals.asksForLayout = { [weak self] in self?.needsLayout = true } }
     observeState()
+    pageSwitchCommit = TwinPageSwitchCommit(app: app, host: self)
     // What's in the shell's place, made here and on each change, never in a layout pass (a view made there starts its
     // observations inside it, and their reads join the root's).
     updateStandInDesktops()
