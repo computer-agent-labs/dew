@@ -586,7 +586,7 @@ final class ExtensionsSystem {
     guard let request = pendingPrompt else { return }
     if allow, Date().timeIntervalSince(promptShownAt) < max(0.5, NSEvent.doubleClickInterval) { return }
     // Removing: Dew's own uninstall when Dew lists it, so it leaves every profile's workspaces too (Chrome's would remove
-    // only this profile's copy, which the profile sync installs again). Chrome's dialog is cancelled.
+    // only this profile's copy, which the profile sync installs again). Chrome hears no.
     if allow, request.kind == .removal, let id = request.extensionID, let info = model.info(id) {
       request.respond(allow: false)
       finishExtensionPrompt()

@@ -163,9 +163,9 @@ final class CEFExtensionsController: ExtensionsController {
     if let onInstallRequest {
       onInstallRequest(CEFExtensionInstallRequest(core: request))
     } else {
-      // Engine default: Chrome's own install dialog decides; when Chrome asked Dew instead (patch 0032), nobody to ask is a
-      // no.
-      request.respondInstall(!request.finalConfirmation)
+      // Nobody to ask is a no: Chrome's own confirmation (patch 0032) and a private page's install, which Chrome never
+      // confirms (the engine installs it into the shared profile itself), both come here.
+      request.respondInstall(false)
     }
   }
 

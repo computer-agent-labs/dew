@@ -433,8 +433,6 @@ NSString* DewProfileContextKey(DewProfileKind kind, NSString* _Nullable profileI
 BOOL DewBrowserIsInProfile(DewBrowser* browser, DewProfileKind kind, NSString* _Nullable profileID);
 cef_content_setting_types_t DewCefContentSettingType(DewContentSetting setting);
 cef_content_setting_values_t DewCefContentSettingValue(DewContentSettingValue value);
-/// Number of -acceptChromeDialogWithin: runs in progress (dialog operations are serialized against them).
-extern NSInteger DewActiveDialogAcceptors;
 /// The app's rule (DewEngineCore +setAppActivationPolicyMayActivate:activate:): whether Dew may make itself active now.
 BOOL DewAppMayActivate(void);
 /// Brings Dew forward through the app's rules (NSApp directly before the app set them).
@@ -503,12 +501,6 @@ extern BOOL DewInternalBrowsersUseAlloy;
 @property(nonatomic) NSInteger extensionTargetTabId;  // hosted extension popup target
 /// Makes this browser's window Chrome's last-active one (extension "current window") without AppKit key changes.
 - (void)makeChromeLastActive;
-/// The next Chrome Views dialog (install / uninstall confirmation) that appears within `budget` seconds is kept
-/// invisible and accepted (Dew already asked the user); shown to the user if that fails.
-- (void)acceptChromeDialogWithin:(NSTimeInterval)budget;
-/// Orders the page's Chrome window (ghost) in, invisible, when the page isn't on screen, so Chrome shows its install
-/// dialog (a sheet of that window) for the acceptor; ordered out again once the dialog is gone.
-- (void)showGhostForInstallDialogIfNeeded;
 /// Orders the (invisible) ghost in so Chrome can show dialogs parented to it (internal browsers).
 - (void)setGhostOnScreenForDialogs:(BOOL)on;
 /// Tests: a drag of the file at `path` enters the page (AppKit's path, so the web contents has it as its drop data);
@@ -635,23 +627,9 @@ extern BOOL DewInternalBrowsersUseAlloy;
                                granted:(void (^)(DewMediaKinds))granted;
 @end
 
-/// An extension's own confirmation Dew took: held click-through, nearly invisible, never key, out of the acceptors'
-/// sweep and search (DewBrowser.mm).
-void DewHoldExtensionPrompt(NSWindow* window);
-BOOL DewIsHeldExtensionPrompt(NSWindow* _Nullable window);
-/// A Views window not on a Chrome window that is an extension's own confirmation, by its buttons (DewExtensionPrompts.mm).
-BOOL DewLooksLikeExtensionPrompt(NSWindow* window);
-/// The ghost of one of the engine's internal pages (extension management, store pages): its dialogs are the engine's.
-BOOL DewIsInternalPageWindow(NSWindow* _Nullable window);
-/// Acceptors still waiting for their dialog to appear (DewBrowser.mm).
-NSInteger DewDialogAcceptorsSearching(void);
-/// Watches Chrome's Views windows for confirmations an extension asked for (DewExtensionPrompts.mm). Once per process.
-void DewInstallExtensionPromptWatcher(DewEngineCore* engine);
-/// Called by the Views window hooks as Chrome is about to show `window`: YES when it's an extension's own confirmation
-/// (handed to the app, kept off screen: don't show it).
-BOOL DewTakeExtensionPromptBeforeShow(NSWindow* window);
-/// The same as Chrome attaches `window` to `parent` (a sheet or child, before AppKit records the parent).
-BOOL DewTakeExtensionPromptAttaching(NSWindow* window, NSWindow* parent);
+/// Registers Dew's handler for Chrome's extension confirmations when the engine has patch 0032, and counts Chrome's
+/// Views windows that could be a dialog (self-tests) (DewExtensionPrompts.mm). Called once, right after CefInitialize.
+void DewInstallExtensionPromptHandler(DewEngineCore* engine);
 
 /// A confirmation Chromium asks Dew instead of making its dialog (patch 0032, DewExtensionPrompts.mm): an install
 /// ("install", or "external", "repair", "other"), a re-enable with new permissions ("reenable"), an extension's
@@ -681,12 +659,11 @@ BOOL DewTakeExtensionPromptAttaching(NSWindow* window, NSWindow* parent);
 @end
 
 /// YES when the engine has patch 0032 and Dew answers Chrome's extension confirmations itself (none of Chrome's
-/// dialogs is made). Set once the handler is registered (DewInstallExtensionPromptWatcher).
+/// dialogs is made). Set once the handler is registered (DewInstallExtensionPromptHandler).
 BOOL DewEngineAsksExtensionPrompts(void);
 /// Chrome Views windows made so far that could be a dialog (self-tests: none with patch 0032 during an install).
 NSInteger DewViewsDialogWindowsMade(void);
-/// YES once the Views window hook that counts them (and that the acceptor relies on) is installed: without it, a count
-/// of 0 means nothing.
+/// YES once the Views window hook that counts them is installed: without it, a count of 0 means nothing.
 BOOL DewViewsDialogWatcherInstalled(void);
 /// Dew already decided `kind` for `extensionID` on its internal page `page` (store sync installs, the management
 /// page's re-enable and removal): Chrome's prompt for exactly that, from that page (a removal: from its profile), is

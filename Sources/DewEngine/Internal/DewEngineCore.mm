@@ -1182,6 +1182,9 @@ void DewActivateApp(void) {
   dew::InstallExtensionPopupHandler();
   dew::InstallSiteQuestionHandlers();
   dew::InstallPasskeyDialogHandler();
+  // Before any page or extension can ask: with patch 0032 Chrome's extension confirmations come to Dew from the start
+  // (the extension system itself warms up a moment later; nothing presses Chrome's dialogs).
+  DewInstallExtensionPromptHandler(engine);
   dew::Log("CefInitialize ok in %.1f ms (sandbox=%d pipe=%d)", dew::NowMs() - t0, settings.sandboxed,
           dew::BrowserPipe::Get()->IsReady());
   dew::LaunchMark("engine.coreStarted");
@@ -2349,13 +2352,11 @@ static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until,
 }
 
 // Engine-internal scripts, injected before the app's scripts.
-// Chrome Web Store: webstorePrivate.beginInstallWithManifest3 first asks Dew (ExtensionsController.onInstallRequest,
-// with the manifest's permissions); on approval the engine resumes the call with a user gesture and Chrome's own
-// install flow runs. With engine patch 0032 Chrome then asks Dew for its confirmation instead of making a dialog
-// (DewBrowser -chromeAsksInstall:), and the call goes on at once without Dew asking first. Without the patch Chrome's
-// confirmation dialog is accepted by the engine (DewBrowser -acceptChromeInstallDialog). A theme is declined on either
-// (Chrome would install it without asking): its call ends as cancelled, and the app says themes aren't supported. Once Chrome's call answers (after its dialog, or refusing before showing one) the page
-// says so (`__dew.installEnded`), so the engine stops waiting for a dialog that isn't coming.
+// Chrome Web Store: webstorePrivate.beginInstallWithManifest3 goes to the engine first (`__dew.install`), which resumes
+// the call with a user gesture, and Chrome's own install flow runs. With engine patch 0032 Chrome then asks Dew for its
+// confirmation instead of making a dialog (DewBrowser -chromeAsksInstall:); an engine without the patch shows Chrome's
+// own dialog. A theme is declined on either (Chrome would install it without asking): its call ends as cancelled, and
+// the app says themes aren't supported.
 // A private page (off the record: Chrome refuses installs there) gets `__dewInstallResume(n, 'handled')` once the engine
 // installed the extension into the shared profile itself; its completeInstall then succeeds without Chrome, and the
 // store never reports "incognito" (it would hide "Add to Chrome").
@@ -2371,10 +2372,9 @@ static NSString* const kWebStoreInterceptScript =
      "Object.defineProperty(window, '__dewInstallResume', { value: (n, ok) => { const p = pending.get(n); if (!p) return false;"
      "  pending.delete(n); const cb = p.args.find(a => typeof a === 'function');"
      "  if (ok === 'handled') { handled.add(p.args[0] && p.args[0].id); if (cb) cb('success'); p.resolve('success'); }"
-     "  else if (ok) { const ended = (o) => { try { window.dew.postMessage('__dew.installEnded', String(o)); } catch (e) {} };"
-     "    try { const r = orig.apply(wp, p.args);"
-     "      if (r && typeof r.then === 'function') r.then(v => { ended(v); p.resolve(v); }, e => { ended('error'); p.reject(e); }); else p.resolve(r); }"
-     "    catch (e) { ended('error'); p.reject(e); } }"
+     "  else if (ok) { try { const r = orig.apply(wp, p.args);"
+     "      if (r && typeof r.then === 'function') r.then(p.resolve, p.reject); else p.resolve(r); }"
+     "    catch (e) { p.reject(e); } }"
      "  else if (cb) { cb('user_cancelled'); p.resolve(); } else { p.reject(new Error('User cancelled install')); }"
      "  return true; } });"
      "if (typeof wp.completeInstall === 'function') { const complete = wp.completeInstall;"

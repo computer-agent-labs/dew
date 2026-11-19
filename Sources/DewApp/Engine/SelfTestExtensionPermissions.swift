@@ -7,7 +7,9 @@ import DewEngine
 // Chrome checks an update for new permissions only for packed extensions (Web Store ones and CRXs, location kInternal;
 // an unpacked extension gets its new permissions on reload). The suite packs a probe as a CRX with a key of its own and
 // an update URL on the fixture server, installs it as a file dropped on chrome://extensions, then serves version 2,
-// which adds a host permission for every site, and has Chrome check for updates.
+// which adds a host permission for every site, and has Chrome check for updates. Every confirmation on the way (the
+// drop install, the re-enable, the extension's own requests, removals) is Chrome asking Dew (patch 0032); on an engine
+// without the patch Chrome's own dialogs ask a person, so the suite is ENV there.
 extension SelfTestRunner {
   /// Chrome Views windows a person could see (dialogs, bubbles): visible, not nearly transparent, not a ghost.
   func visibleChromeWindowList() -> [NSWindow] {
@@ -23,8 +25,7 @@ extension SelfTestRunner {
     "\(Int(w.frame.width))x\(Int(w.frame.height)) alpha=\(w.alphaValue) \"\(Self.axTexts(w).prefix(4).joined(separator: " | ").prefix(160))\""
   }
 
-  // Chromium's AX objects implement only part of NSAccessibility: the legacy attribute API is the common ground (as the
-  // engine's acceptor).
+  // Chromium's AX objects implement only part of NSAccessibility: the legacy attribute API is the common ground.
   private static func ax(_ node: NSObject, _ attribute: NSAccessibility.Attribute) -> Any? {
     node.accessibilityAttributeValue(attribute)
   }
@@ -50,17 +51,12 @@ extension SelfTestRunner {
     }
   }
 
-  /// Presses the button titled `title` in a Chrome Views window (accessibility).
-  static func axPress(_ w: NSWindow, _ title: String) -> Bool {
-    guard let button = axNodes(w).dropFirst().first(where: {
-      ax($0, .role) as? String == NSAccessibility.Role.button.rawValue && ax($0, .title) as? String == title
-    }) else { return false }
-    button.accessibilityPerformAction(.press)
-    return true
-  }
-
   func suiteExtensionPermissions() async {
     let ext = engine.extensions
+    guard DewEngineBootstrap.asksExtensionPrompts else {
+      envBlocked("extpermissions", "engine without patch 0032: Chrome's own dialogs ask, and a person answers them")
+      return
+    }
     guard let server = harness.fixtures else {
       check("crx-fixture", false, "no fixture server")
       return
@@ -135,10 +131,9 @@ extension SelfTestRunner {
           "refused=\(refused) enabled=\(String(describing: still?.isEnabled)) chromeUI=\(shownAfterRefusal)")
 
     // With patch 0032 Chrome makes no dialog from here on (re-enable, permissions.request, removal): it asks Dew.
-    let asks = DewEngineBootstrap.asksExtensionPrompts
     let madeBefore = DewEngineBootstrap.viewsDialogWindowsMade
 
-    // 4. The user accepts in Dew: Chrome's re-enable path, its dialog answered by the engine and never seen.
+    // 4. The user accepts in Dew: Chrome's re-enable path, its question answered by the engine, nothing seen.
     final class Seen { var windows: [String] = []; var watching = true }
     let seen = Seen()
     Task { @MainActor in
@@ -166,8 +161,7 @@ extension SelfTestRunner {
     check("accepted-stays-accepted", reenableError == nil && again?.isEnabled == true && again?.needsPermissionApproval == false,
           "err=\(reenableError ?? "nil") enabled=\(String(describing: again?.isEnabled))")
 
-    // 6. The extension's own requests from its popup: Chrome's dialog (never shown in Dew: it has no parent window, and
-    // the call used to wait forever) is kept off screen, Dew gets the request, and its answer is Chrome's.
+    // 6. The extension's own requests from its popup: Dew gets the request, and its answer is Chrome's.
     final class Prompts { var got: [any ExtensionPromptRequest] = [] }
     let prompts = Prompts()
     ext.onExtensionPrompt = { prompts.got.append($0) }
@@ -179,7 +173,7 @@ extension SelfTestRunner {
       for (label, call, allow, want) in [
         ("permissions-request", "chrome.permissions.request({permissions: ['bookmarks']})", true, "\"resolved:true\""),
         ("uninstall-self", "chrome.management.uninstallSelf({showConfirmDialog: true})", false, "rejected:"),
-        // Chrome's Remove, answered by the engine (the app routes a known extension's Remove through Dew's own
+        // Remove, answered through Chrome's question (the app routes a known extension's Remove through Dew's own
         // uninstall instead: E2E): the extension goes, and its popup with it.
         ("uninstall-self-remove", "chrome.management.uninstallSelf({showConfirmDialog: true})", true, ""),
       ] {
@@ -230,9 +224,7 @@ extension SelfTestRunner {
     let made = DewEngineBootstrap.viewsDialogWindowsMade - madeBefore
     let watcher = DewEngineBootstrap.viewsDialogWatcherInstalled  // without it, 0 means nothing
     metrics["extperm.chromeDialogWindowsMade"] = Double(made)
-    if asks {
-      check("no-chrome-dialog-made", watcher && made == 0, "Chrome Views dialog windows made for re-enable, permissions.request and removal: \(made) (counted: \(watcher))")
-    }
+    check("no-chrome-dialog-made", watcher && made == 0, "Chrome Views dialog windows made for re-enable, permissions.request and removal: \(made) (counted: \(watcher))")
 
     if ext.installed.contains(where: { $0.id == id }) { try? await ext.uninstall(id) }
     check("packed-uninstall", !ext.installed.contains { $0.id == id }, "installed=\(ext.installed.map(\.name))")

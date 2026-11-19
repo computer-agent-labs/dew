@@ -102,13 +102,13 @@ Prompt Ask(const char* kind, int browser_id, const char* extension_id = kExt) {
   XCTAssertFalse(IsPossibleTheme(false, false, false), @"a manifest Dew can't read, without it");
 }
 
-// Chrome installs a Web Store theme without asking anyone: Dew declines one on every engine, before it could reach
-// Chrome; an extension goes to Chrome only when Chrome will ask Dew (patch 0032).
-- (void)testStoreCallDeclinesThemesOnEveryEngine {
-  XCTAssertTrue(StoreCallOf(true, true) == StoreCall::kDeclineTheme, @"a theme, patch 0032");
-  XCTAssertTrue(StoreCallOf(false, true) == StoreCall::kDeclineTheme, @"a theme, an engine without patch 0032");
-  XCTAssertTrue(StoreCallOf(true, false) == StoreCall::kToChrome, @"an extension, patch 0032");
-  XCTAssertTrue(StoreCallOf(false, false) == StoreCall::kAskFirst, @"an extension, an engine without patch 0032");
+// Chrome installs a Web Store theme without asking anyone: Dew declines one, also on a private page, before it could
+// reach Chrome. A private page's extension is Dew's to ask (Chrome can't install there); any other goes on to Chrome.
+- (void)testStoreCallDeclinesThemesAndKeepsPrivatePagesFromChrome {
+  XCTAssertTrue(StoreCallOf(true, false) == StoreCall::kDeclineTheme, @"a theme");
+  XCTAssertTrue(StoreCallOf(true, true) == StoreCall::kDeclineTheme, @"a theme, on a private page");
+  XCTAssertTrue(StoreCallOf(false, false) == StoreCall::kToChrome, @"an extension");
+  XCTAssertTrue(StoreCallOf(false, true) == StoreCall::kAskFirst, @"an extension, on a private page");
 }
 
 @end

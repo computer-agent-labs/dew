@@ -1,6 +1,6 @@
 // Who answers an extension prompt Chromium asks Dew (engine patch 0032), as pure decisions: which of Dew's own
-// expectations a prompt fulfils, where an unexpected one goes, and whether a Web Store install call may go on to Chrome
-// before Dew asks. CEF-free, for DewExtensionPrompts.mm, DewBrowser.mm and DewEngineTests.
+// expectations a prompt fulfils, where an unexpected one goes, and whether a Web Store install call goes on to Chrome.
+// CEF-free, for DewExtensionPrompts.mm, DewBrowser.mm and DewEngineTests.
 #pragma once
 
 #include <string>
@@ -88,18 +88,18 @@ inline bool IsPossibleTheme(bool manifest_read, bool manifest_has_theme, bool ma
 
 enum class StoreCall {
   kDeclineTheme,  // a theme, or possibly one: never installed, and the store's call ends as cancelled
-  kToChrome,      // goes on to Chrome at once, for Chrome to ask Dew (patch 0032)
-  kAskFirst,      // Dew asks first, then lets it go on (an engine without patch 0032)
+  kToChrome,      // goes on to Chrome at once: with patch 0032 Chrome asks Dew, without it Chrome's own dialog asks
+  kAskFirst,      // a private page, where Chrome can't install: Dew asks, then installs into the shared profile itself
 };
 
 // What a Web Store page's install call does. A theme is declined on every engine, before anything else: Chrome
 // installs a store theme without asking anyone (ExtensionInstallPrompt::ShowDialog), so letting it go on would install
-// it. The rest go to Chrome when it asks Dew itself.
-inline StoreCall StoreCallOf(bool chrome_asks, bool possible_theme) {
+// it. A private page's call never reaches Chrome; the rest go on to Chrome.
+inline StoreCall StoreCallOf(bool possible_theme, bool private_page) {
   if (possible_theme) {
     return StoreCall::kDeclineTheme;
   }
-  return chrome_asks ? StoreCall::kToChrome : StoreCall::kAskFirst;
+  return private_page ? StoreCall::kAskFirst : StoreCall::kToChrome;
 }
 
 }  // namespace dew::extprompts

@@ -1875,18 +1875,22 @@ extension SelfTestRunner {
     try? await ext.setEnabled(probeID, enabled: true)
     let enabled = ext.installed.first { $0.id == probeID }?.isEnabled == true
     check("disable-enable", disabled && enabled && changes > c0, "disabled=\(disabled) enabled=\(enabled) changes=\(changes - c0)")
+    // Chrome confirms a removal from its WebUI: with patch 0032 it asks Dew, which expected it, and makes no dialog.
+    // Without the patch Chrome's own dialog asks, and a person answers it.
+    guard DewEngineBootstrap.asksExtensionPrompts else {
+      envBlocked("uninstall", "engine without patch 0032: Chrome's own dialog asks, and a person answers it")
+      ext.onChange = nil
+      return
+    }
     var uninstallError = ""
     let madeBefore = DewEngineBootstrap.viewsDialogWindowsMade
     do { try await ext.uninstall(probeID) } catch { uninstallError = "\(error)" }
     let gone = await waitUntil(4) { !ext.installed.contains { $0.id == probeID } }
     check("uninstall", gone, "installed=\(ext.installed.map(\.id)) error=\(uninstallError)")
-    // Chrome confirms a removal from its WebUI: with patch 0032 it asks Dew, which expected it, and makes no dialog.
     let madeRemoving = DewEngineBootstrap.viewsDialogWindowsMade - madeBefore
     let watcher = DewEngineBootstrap.viewsDialogWatcherInstalled  // without it, 0 means nothing
     metrics["extensions.uninstallChromeDialogWindowsMade"] = Double(madeRemoving)
-    if DewEngineBootstrap.asksExtensionPrompts {
-      check("uninstall-no-chrome-dialog-made", watcher && madeRemoving == 0, "Chrome Views dialog windows made: \(madeRemoving) (counted: \(watcher))")
-    }
+    check("uninstall-no-chrome-dialog-made", watcher && madeRemoving == 0, "Chrome Views dialog windows made: \(madeRemoving) (counted: \(watcher))")
     ext.onChange = nil
   }
 
@@ -2022,8 +2026,9 @@ extension SelfTestRunner {
   // MARK: Chrome Web Store install (network)
 
   /// uBlock Origin Lite through the real Chrome Web Store: "Add to Dew" (the store's "Add to Chrome", renamed by the
-  /// engine) → onInstallRequest (decline, then approve)
-  /// → Chrome's install flow (its dialog accepted by the engine) → listed in `installed`.
+  /// engine) → Chrome's install flow, which asks Dew (patch 0032: onInstallRequest, declined, then approved; Chrome makes
+  /// no dialog) → listed in `installed`. On an engine without the patch Chrome's own dialog asks a person: the install
+  /// checks are ENV there.
   func suiteWebStore() async {
     let ext = engine.extensions
     let uBOL = "ddkjiahejlhfcafbddmgiahcphecmpfh"
@@ -2056,7 +2061,10 @@ extension SelfTestRunner {
     // The store's button can be there before its handler is: click again until it asks (at most 3 times). A slow
     // handler can then ask twice: the first request is the one answered, the others are declined.
     // With patch 0032 Chrome asks Dew and makes no dialog at all, declined or approved.
-    let asks = DewEngineBootstrap.asksExtensionPrompts
+    guard DewEngineBootstrap.asksExtensionPrompts else {
+      envBlocked("webstore-install", "engine without patch 0032: Chrome's own dialog asks, and a person answers it")
+      return
+    }
     let madeBefore = DewEngineBootstrap.viewsDialogWindowsMade
     var click1: String?
     var got1 = false
@@ -2075,53 +2083,35 @@ extension SelfTestRunner {
     let notInstalled = !ext.installed.contains { $0.id == uBOL }
     let hasButtonAgain = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 10)
     check("webstore-decline", notInstalled && hasButtonAgain == "true", "installed=\(!notInstalled) button=\(hasButtonAgain ?? "nil")")
-    // Approve: Chrome downloads and installs; the engine accepts Chrome's own dialog.
+    // Approve: Chrome downloads and installs.
     let t0 = Date()
     let base2 = requests.count
     let click2 = await eval(tab.handle, clickJS, gesture: true)
     let got2 = await waitUntil(15) { requests.count > base2 }
     let activation = await ActivationWatch.start()
-    // Chrome's dialog for a page in Dew's window is a window of its own: held nearly invisible from its first frame
-    // until it's pressed. Sampled every millisecond, so a dialog seen for a moment fails too (the end-of-install look
-    // below never sees one already pressed).
+    // No Chrome window on screen meanwhile: sampled every millisecond (the window server's alpha too), so one seen for a
+    // moment fails.
     let dialogSampler = ForeignWindowSampler(exclude: [harness.window], seenOnly: true)
     dialogSampler.start()
     if got2 { requests[base2].respond(install: true) }
-    // The screen while Chrome's dialog is up (it shows about 0.2 s after the approval and is pressed 0.8 s after that):
-    // the artifact a failure is read by.
-    Task { @MainActor in
-      try? await Task.sleep(nanoseconds: 650_000_000)
-      let url = output.appendingPathComponent("engine-webstore-install-dialog-held.png")
-      if WindowCapture.write(WindowCapture.captureOwnWindows(over: harness.window), to: url) { artifacts.append(url.lastPathComponent) }
-    }
     let installed = await waitUntil(60) { ext.installed.contains { $0.id == uBOL } }
     for extra in requests.dropFirst(base2 + 1) { extra.respond(install: false) }
     await sleepSeconds(1)
     dialogSampler.stop()
     activation.stop()
-    // Without 0032 the window server's alpha of Chrome's held dialog must have been read (else a pass is hollow); with
-    // it there is no dialog to read, and webstore-no-chrome-dialog-made checks that none was made.
-    check("webstore-install-dialog-never-shown", got2 && dialogSampler.problems.isEmpty && (asks || dialogSampler.serverReads > 0),
-          "seen=\(dialogSampler.problems.prefix(6)) samples=\(dialogSampler.samples) windowServerReads=\(dialogSampler.serverReads)")
-    // Approving in Dew's prompt must not bring a Dew in the background forward: Chrome's dialog for a page in Dew's
-    // window is a window of its own, and Chromium activated the app to show it.
+    check("webstore-install-dialog-never-shown", got2 && dialogSampler.problems.isEmpty,
+          "seen=\(dialogSampler.problems.prefix(6)) samples=\(dialogSampler.samples)")
+    // Approving in Dew's prompt must not bring a Dew in the background forward.
     checkActivation("webstore-install", activation)
     metrics["webstore.installMs"] = Date().timeIntervalSince(t0) * 1000
     let info = ext.installed.first { $0.id == uBOL }
-    let d = DewEngineBootstrap.diagnostics(tab.handle)
     let strayDialogs = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") }
     let madeInStore = DewEngineBootstrap.viewsDialogWindowsMade - madeBefore
     let watcher = DewEngineBootstrap.viewsDialogWatcherInstalled  // without it, 0 means nothing
-    metrics["webstore.chromeDialogWindowsMade"] = Double(madeInStore)  // before 0032: Chrome's dialog, held and pressed
-    if asks {
-      check("webstore-no-chrome-dialog-made", watcher && madeInStore == 0, "Chrome Views dialog windows made while declining and installing: \(madeInStore) (counted: \(watcher))")
-    } else {
-      // Nearly invisible and click-through until pressed: a click at its place goes to what's behind.
-      check("webstore-install-dialog-click-through", d["lastInstallDialogClickThrough"] as? Bool == true,
-            "clickThrough=\(d["lastInstallDialogClickThrough"] ?? "?") dialog=\(d["lastInstallDialogResult"] ?? "?")")
-    }
+    metrics["webstore.chromeDialogWindowsMade"] = Double(madeInStore)
+    check("webstore-no-chrome-dialog-made", watcher && madeInStore == 0, "Chrome Views dialog windows made while declining and installing: \(madeInStore) (counted: \(watcher))")
     check("webstore-install", got2 && installed && info?.isEnabled == true && (info?.iconPNG?.count ?? 0) > 100,
-          "click=\(click2 ?? "nil") installed=\(installed) info=\(info.map { "\($0.name)@\($0.version) en=\($0.isEnabled) icon=\($0.iconPNG?.count ?? 0)" } ?? "nil") dialog=\(d["lastInstallDialogResult"] ?? "?") stray=\(strayDialogs.map { $0.className }) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+          "click=\(click2 ?? "nil") installed=\(installed) info=\(info.map { "\($0.name)@\($0.version) en=\($0.isEnabled) icon=\($0.iconPNG?.count ?? 0)" } ?? "nil") stray=\(strayDialogs.map { $0.className }) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
     await sleepSeconds(1.5)
     let alive = await eval(tab.handle, "document.readyState")
     check("webstore-no-crash", alive != nil && !tab.handle.state.isCrashed, "readyState=\(alive ?? "nil") key=\(NSApp.keyWindow?.className ?? "nil")")
@@ -2138,11 +2128,13 @@ extension SelfTestRunner {
   }
 
   /// "Add to Dew" on a store page behind another (`dew open --background`, then `dew click --tab`): the page has no
-  /// window, so Chrome's dialog is a sheet of the page's own Chrome window (the ghost), and Chrome kept it hidden while
-  /// that window was off screen: never accepted, the store's button spinning, the dialog shown whenever the page was.
-  /// Checks the install completes unattended, the dialog never shows, the app isn't activated, and the page's Chrome
-  /// window goes back off screen.
+  /// window. Checks Chrome asks Dew (patch 0032) and the install completes with no Chrome dialog made or shown and the
+  /// app not activated. ENV on an engine without the patch, where Chrome's own dialog asks a person.
   func installFromStorePageBehind(_ id: String, profile: ProfileKind, prefix: String) async {
+    guard DewEngineBootstrap.asksExtensionPrompts else {
+      envBlocked("\(prefix)-install-from-page-behind", "engine without patch 0032: Chrome's own dialog asks, and a person answers it")
+      return
+    }
     let ext = engine.extensions
     var requests: [any ExtensionInstallRequest] = []
     ext.onInstallRequest = { requests.append($0) }
@@ -2168,7 +2160,6 @@ extension SelfTestRunner {
     var shown: [String] = []
     let dialogSampler = ForeignWindowSampler(exclude: [harness.window], seenOnly: true)  // the window server's alpha too
     dialogSampler.start()
-    let asks = DewEngineBootstrap.asksExtensionPrompts
     let madeBefore = DewEngineBootstrap.viewsDialogWindowsMade
     let t0 = Date()
     requests.first?.respond(install: true)
@@ -2185,24 +2176,14 @@ extension SelfTestRunner {
     dialogSampler.stop()
     shown += dialogSampler.problems.prefix(6)
     activation.stop()
-    let d = DewEngineBootstrap.diagnostics(tab.handle)
     let button = await eval(tab.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(t => /Dew|Chrome/.test(t)).join('|')")
-    // With patch 0032 there is no dialog to accept: Chrome asked Dew.
-    check("\(prefix)-install-from-page-behind", loaded && asked && !inWindow && installed && (asks || "\(d["lastInstallDialogResult"] ?? "")" == "accepted"),
-          "loaded=\(loaded) click=\(click ?? "nil") asked=\(asked) inWindow=\(inWindow) installed=\(installed) dialog=\(d["lastInstallDialogResult"] ?? "?") button=\(button ?? "nil") ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
-    check("\(prefix)-page-behind-dialog-never-shown", shown.isEmpty && (asks || dialogSampler.serverReads > 0),
-          "shown=\(shown) samples=\(dialogSampler.samples) windowServerReads=\(dialogSampler.serverReads)")
+    check("\(prefix)-install-from-page-behind", loaded && asked && !inWindow && installed,
+          "loaded=\(loaded) click=\(click ?? "nil") asked=\(asked) inWindow=\(inWindow) installed=\(installed) button=\(button ?? "nil") ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+    check("\(prefix)-page-behind-dialog-never-shown", shown.isEmpty, "shown=\(shown) samples=\(dialogSampler.samples)")
     let madeBehind = DewEngineBootstrap.viewsDialogWindowsMade - madeBefore
     let watcher = DewEngineBootstrap.viewsDialogWatcherInstalled  // without it, 0 means nothing
     metrics["\(prefix).behindChromeDialogWindowsMade"] = Double(madeBehind)
-    if asks {
-      check("\(prefix)-page-behind-no-chrome-dialog-made", watcher && madeBehind == 0, "Chrome Views dialog windows made: \(madeBehind) (counted: \(watcher))")
-    } else {
-      check("\(prefix)-page-behind-dialog-click-through", d["lastInstallDialogClickThrough"] as? Bool == true,
-            "clickThrough=\(d["lastInstallDialogClickThrough"] ?? "?")")
-    }
-    let ghostOff = await waitUntil(3) { DewEngineBootstrap.diagnostics(tab.handle)["ghostWindowVisible"] as? Bool == false }
-    check("\(prefix)-page-behind-chrome-window-back-off-screen", ghostOff, "ghostWindowVisible=\(DewEngineBootstrap.diagnostics(tab.handle)["ghostWindowVisible"] ?? "?")")
+    check("\(prefix)-page-behind-no-chrome-dialog-made", watcher && madeBehind == 0, "Chrome Views dialog windows made: \(madeBehind) (counted: \(watcher))")
     checkActivation("\(prefix)-page-behind", activation)
   }
 
@@ -2959,16 +2940,13 @@ extension SelfTestRunner {
 @MainActor
 final class ForeignWindowSampler {
   private let exclude: [NSWindow]
-  /// Only what a person would see: for a window the engine takes on purpose, key and click-through by design (Chrome's
-  /// install dialog an acceptor presses, held at alpha 0.02, which nobody sees), only an alpha above 0.05 counts.
+  /// Only what a person would see: a window's alpha above 0.05, in AppKit or the window server (Chromium's modal
+  /// animations set the window server's directly); key and mouse aren't sampled.
   private let seenOnly: Bool
   private var timer: Timer?
   private var observers: [NSObjectProtocol] = []
   private(set) var problems: [String] = []
   private(set) var samples = 0
-  /// Seen-only: how often the window server's alpha of a visible Chromium window other than a ghost was read: the
-  /// dialog, ghosts being on screen at alpha 0 during an install (0: it never saw the dialog, so a pass would be hollow).
-  private(set) var serverReads = 0
   private let t0 = Date()
   init(exclude: [NSWindow], seenOnly: Bool = false) {
     self.exclude = exclude
@@ -3013,7 +2991,6 @@ final class ForeignWindowSampler {
         // The window server's own alpha for it, which is what's on screen: checked every 10 samples (the list costs more).
         if samples % 10 == 0, let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(w.windowNumber)) as? [[String: Any]])?.first,
            let a = info[kCGWindowAlpha as String] as? Double {
-          if !DewEngineBootstrap.isGhostWindow(w) { serverReads += 1 }
           if a > 0.05 { note("window server alpha=\(a) (window \(w.alphaValue)) \(w.className) frame=\(w.frame)") }
         }
         continue
@@ -3430,22 +3407,6 @@ extension SelfTestRunner {
             "setZoom=\(res ?? "nil") \(noTopUI ? "no top UI (0019): " : "")bubble=\(shown) \(chromeUIWindowCounts(bu)) hostKey=\(harness.window.isKeyWindow) samples=\(bubbleSampler.samples) chromeWindow=\(bubbleSampler.problems.prefix(4))")
       _ = await eval(control.handle, "zoomTab(\(id), 1)", gesture: true)
 
-      // While an acceptor looks for Chrome's install dialog (after an approved store install), a toolbar bubble of a
-      // Chrome-created tab is not taken for it: never pressed, never "shown to the user" when the time is up.
-      // (with patch 0019 Chrome makes no zoom bubble there, so there is nothing to skip; the check still holds.)
-      await sleepSeconds(2.5)  // the zoom bubble above has closed
-      let pickSampler = ForeignWindowSampler(exclude: [harness.window])
-      DewEngineBootstrap.testAcceptChromeDialog(control.handle, within: 2.5)
-      pickSampler.start()
-      let zoomed = await eval(control.handle, "zoomTab(\(id), 1.25)", gesture: true)
-      _ = await waitUntil(5) { (DewEngineBootstrap.diagnostics(control.handle)["lastInstallDialogResult"] as? String ?? "").isEmpty == false }
-      await sleepSeconds(0.5)
-      pickSampler.stop()
-      let pickResult = DewEngineBootstrap.diagnostics(control.handle)["lastInstallDialogResult"] as? String ?? "?"
-      check("chrometab-acceptor-skips-toolbar-bubble", zoomed == "\"1.25\"" && pickResult == "no-dialog" && pickSampler.problems.isEmpty,
-            "setZoom=\(zoomed ?? "nil") acceptor=\(pickResult) \(chromeUIWindowCounts(bu)) chromeWindow=\(pickSampler.problems.prefix(4))")
-      _ = await eval(control.handle, "zoomTab(\(id), 1)", gesture: true)
-
       // Chrome's UI changing after adoption stays out of the page: the insets follow Chromium's layout. HTML full screen
       // in a Chrome-created tab: Chrome hides its toolbar there and shows it again on the way out, so the top inset goes
       // down and back up.
@@ -3541,7 +3502,7 @@ extension SelfTestRunner {
       }
       _ = await closeChromeTab(br, control: control)
     } else {
-      for name in ["chrometab-extension-apis", "chrometab-toolbar-bubble-hidden", "chrometab-acceptor-skips-toolbar-bubble", "chrometab-chrome-ui-fullscreen", "chrometab-chrome-ui-settles", "chrometab-no-passkey-ui", "chrometab-tab-modal-dialog-shown"] {
+      for name in ["chrometab-extension-apis", "chrometab-toolbar-bubble-hidden", "chrometab-chrome-ui-fullscreen", "chrometab-chrome-ui-settles", "chrometab-no-passkey-ui", "chrometab-tab-modal-dialog-shown"] {
         check(name, false, "no Chrome-created tab: " + br.detail.joined(separator: " | "))
       }
     }
