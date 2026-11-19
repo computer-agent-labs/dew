@@ -837,6 +837,11 @@ extension SelfTestRunner {
     check("cef-disabled-features-kept",
           !cefOwn.isEmpty && features.isSuperset(of: cefOwn) && !features.contains("KillOnInvalidNavigationHeaders"),
           "cef=\(DewEngineBootstrap.cefOwnDisabledFeatures) disable-features=\(disabled)")
+    // AI Mode's eligibility check (www.google.com/async/folae) and the search preconnect are off, on the list
+    // Chromium uses (the last --disable-features).
+    let googleOff = ["AimEnabled", "PreconnectToSearch"]
+    check("google-features-off", features.isSuperset(of: googleOff),
+          "missing=\(googleOff.filter { !features.contains($0) }) disable-features=\(disabled)")
     // Chromium never asks accounts.google.com/ListAccounts which Google accounts the cookie jar holds: the switch
     // is on its command line, and the framework has patch 0020, without which the switch does nothing.
     if !noListAccountsPatchApplied {
