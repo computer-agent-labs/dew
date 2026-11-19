@@ -404,6 +404,23 @@ enum PixelShell {
       await snap(r, "toasts", "keys")
     }
 
+    // 13. The menu bar item (agents): their tests.
+    s.addTests(at: "shell.menuBarItem")
+
+    // 14 (real screen only: a virtual Mac refuses full screen). The main window in macOS full screen, a page in it.
+    s.test("shell 2x: full screen", timeout: 90, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let r = try await rig(ctx)
+      let (_, tabs) = try await workspace(r, "Pixel full screen", [try tabPage(r, 16)])
+      try await show(r, tabs[0])
+      r.w.toggleFullScreen(nil)
+      ctx.onCleanup {
+        if r.w.styleMask.contains(.fullScreen) { r.w.toggleFullScreen(nil); await ctx.sleep(1.5) }
+      }
+      try await ctx.waitUntil("full screen", timeout: 6) { r.w.styleMask.contains(.fullScreen) }
+      await ctx.sleep(1.5)
+      await snap(r, "frame", "full-screen", looks: [.light, .dark, .magic])
+    }
+
     // 12. Drag previews: a page row mid-drag over the page, and over the split drop target; one drag per look, the look set
     // before it starts (a preview takes its look as it opens).
     s.test("shell: drag previews", timeout: 150, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
