@@ -669,8 +669,11 @@ enum TwinPreviewAdBurst {
       layers.append(drop)
     }
     // Gone with the spray.
-    DispatchQueue.main.asyncAfter(deadline: .now() + delay + spray + 0.05) {
-      for layer in layers { layer.removeFromSuperlayer() }
+    let made = layers
+    Task { @MainActor in
+      // motion: not a move: the spray's layers go once it has played (its Motion lengths, above)
+      try? await Task.sleep(for: .seconds(delay + spray + 0.05))
+      for layer in made { layer.removeFromSuperlayer() }
     }
   }
 }

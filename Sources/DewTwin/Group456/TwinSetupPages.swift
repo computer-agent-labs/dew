@@ -243,7 +243,8 @@ final class TwinSetupView: NSView {
     case .apps: return TwinPickAppsColumn(app: app, system: system)
     case .look:
       // Personal picked: the theme picker in the column (`PersonalLookColumn`).
-      return system.editingCustomTheme ? TwinPersonalLookColumn(app: app, system: system) : TwinLookColumn(app: app, system: system)
+      if system.editingCustomTheme { return TwinPersonalLookColumn(app: app, system: system) }
+      return TwinLookColumn(app: app, system: system)
     case .appIcon: return TwinAppIconColumn(app: app, system: system)
     case .basics: return TwinSearchColumn(app: app, system: system)
     case .browsing: return TwinBrowsingColumn(app: app, system: system)

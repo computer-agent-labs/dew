@@ -296,7 +296,7 @@ final class TwinSearchColumn: TwinSetupPageColumn {
       (engine, TwinSetupChip(id: "setup.search.\(engine.rawValue)", title: engine.displayTitle, icon: OnboardingSystem.twinIcon(for: engine),
                              selected: settings.preferredSearchEngine == engine) { [weak system] in system?.setSearchEngine(engine) })
     }
-    ai = TwinSetupSettingRow(id: "setup.basics.ai", title: "AI features", state: Self.aiState(system)) { [weak system] in
+    ai = TwinSetupSettingRow(id: "setup.basics.ai", title: "AI features", state: TwinSearchColumn.aiState(system)) { [weak system] in
       guard let system else { return }
       system.setAI(!system.aiOn)
     }
@@ -364,11 +364,11 @@ final class TwinBrowsingColumn: TwinSetupPageColumn {
   private let passwordsMenu = TwinSetupGlassMenuPresenter()
 
   init(app: AppState, system: OnboardingSystem) {
-    adBlocker = TwinSetupSettingRow(id: "setup.basics.adBlocker", title: "Ad blocker", state: Self.adBlockerState(system)) { [weak system] in
+    adBlocker = TwinSetupSettingRow(id: "setup.basics.adBlocker", title: "Ad blocker", state: TwinBrowsingColumn.adBlockerState(system)) { [weak system] in
       guard let system else { return }
       system.setAdBlocker(on: !system.adBlockerOn)
     }
-    passwords = TwinSetupSettingRow(id: "setup.basics.passwords", title: "Passwords", state: Self.passwordsState(system), chevron: true) {}
+    passwords = TwinSetupSettingRow(id: "setup.basics.passwords", title: "Passwords", state: TwinBrowsingColumn.passwordsState(system), chevron: true) {}
     cards = [ShortcutMappingMode.modern, .traditional].map { mode in
       (mode, TwinSetupShortcutCard(mode: mode, line: mode == .modern ? "Single keys, no ⌘" : "Same as other browsers",
                                    on: system.settings.shortcutMappingMode == mode) { [weak system] in system?.setShortcutMode(mode) })
