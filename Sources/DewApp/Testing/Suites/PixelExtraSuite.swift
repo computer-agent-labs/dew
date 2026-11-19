@@ -278,6 +278,94 @@ enum PixelExtra {
       }
     }
 
+    // Modals' motion (⌘T's open is `pixel-motion`'s): frames every 15 ms of animation
+    // time with the window's clocks held and stepped (`captureMotion`), light and dark, at one fixed 1200 × 600 window.
+    s.test("extra motion: modals open and close, every 15 ms", timeout: 900,
+           requires: [.shellDriver, .commandDriver, .captures, .realEngine]) { ctx in
+      let p = try await PixelModals(ctx)
+      let w = p.window
+      let saved = NSApp.appearance
+      ctx.onCleanup { NSApp.appearance = saved }
+      let note = try ctx.unwrap(p.pages["notes"], "the notes page")
+      @MainActor func settle() async {
+        p.env.modals.dismiss()
+        await ctx.sleep(0.8)
+      }
+      for (look, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        await settle()
+        NSApp.appearance = NSAppearance(named: name)
+        await ctx.sleep(1.5)
+        let visible = (w.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 700)
+        let content = NSRect(x: visible.minX + 20, y: visible.minY + 20, width: 1200, height: 600)
+        for _ in 0..<5 where w.frame != w.frameRect(forContentRect: content) {
+          w.setFrame(w.frameRect(forContentRect: content), display: true)
+          await ctx.sleep(0.4)
+        }
+        let hide = { PixelMotion.hideCaret(in: w) }
+        // ⌘T's bar closing.
+        p.env.modals.present(.lazySearch(LazySearchRequest(createLastTab: true)))
+        try await p.bar.open()
+        await ctx.sleep(0.8)
+        try await ctx.captureMotion(w, "pixel/modals/bar/close-15ms", appearance: look, frames: E2EMotionFrames.every(through: 450), before: hide) {
+          p.env.modals.dismiss()
+        }
+        await settle()
+        // ⌘K opening.
+        try await ctx.captureMotion(w, "pixel/modals/cmdk/open-15ms", appearance: look, frames: E2EMotionFrames.every(through: 450), before: hide) {
+          p.env.run(.lazySearchCommands)
+        }
+        await settle()
+        // ⌘, (Settings) opening.
+        try await ctx.captureMotion(w, "pixel/modals/settings-open/open-15ms", appearance: look, frames: E2EMotionFrames.every(through: 450),
+                                    before: hide) {
+          p.env.run(.accountPreferences)
+        }
+        await settle()
+        // A dialog (Rename) opening, then closing.
+        try await ctx.captureMotion(w, "pixel/modals/rename-tab/open-15ms", appearance: look, frames: E2EMotionFrames.every(through: 450),
+                                    before: hide) {
+          p.env.modals.present(.renameTab(tabID: note))
+        }
+        await ctx.sleep(0.6)
+        try await ctx.captureMotion(w, "pixel/modals/rename-tab/close-15ms", appearance: look, frames: E2EMotionFrames.every(through: 450),
+                                    before: hide) {
+          p.env.modals.dismiss()
+        }
+        await settle()
+      }
+    }
+
+    // The tile drag's placeholder coming in (sidebar-row's motion row): a workspace tile picked up, every 15 ms of animation
+    // time from the drag's start, the sidebar only.
+    s.test("extra motion: workspace tile drag, every 15 ms", timeout: 300, requires: [.shellDriver, .fixtures, .captures]) { ctx in
+      let px = try await PixelSidebar(ctx)
+      let first = try await px.workspace([("a", [])])
+      let second = try await ctx.workspace(px.d, "Pixel", tree: [("b", [])])
+      if let ws = px.app.library.workspaces.first(where: { $0.id.uuidString == second.ws }) { ws.title = "Pixel two" }
+      await px.d.e2eSelectWorkspace(id: first.ws)
+      try await px.select(first["a"])
+      for (look, setting) in [("light", ColorSchemeSetting.light), ("dark", .dark)] {
+        px.app.colorScheme = setting
+        await px.rest(0.9)
+        let sidebar = E2EViewFrames.frame("sidebar", in: px.w) ?? NSRect(x: 0, y: 0, width: 260, height: px.w.frame.height)
+        let rect = NSRect(x: 0, y: sidebar.minY, width: sidebar.maxX + 1, height: sidebar.height)
+        let tile = try ctx.unwrap(px.d.e2eWorkspaceTileFrame(workspaceID: second.ws), "the second tile")
+        var gesture: E2EDragGesture?
+        try await ctx.captureMotion(px.w, "pixel/extra/tile-drag/pick-up-15ms", appearance: look, frames: E2EMotionFrames.every(through: 300),
+                                    rect: rect) {
+          let g = await E2EDragGesture.begin(at: NSPoint(x: tile.midX, y: tile.midY), in: px.w)
+          await g.move(to: NSPoint(x: tile.midX, y: tile.midY - 12), duration: 0.001)
+          gesture = g
+        }
+        if let g = gesture {
+          await g.move(to: NSPoint(x: tile.midX, y: tile.midY), duration: 0.2)
+          await g.release()
+        }
+        await ctx.sleep(0.8)
+      }
+      px.app.colorScheme = .light
+    }
+
     // Sidebar-column's Magic rows (its inventory: colorScheme .magic on /theme/night.html, the frame taking the page's
     // dark colour): page rows at rest and selected, the title, New Page, the Main/Side section headers.
     s.test("extra: sidebar-column magic night", timeout: 180, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
