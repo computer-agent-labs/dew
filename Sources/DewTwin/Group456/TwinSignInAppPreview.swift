@@ -56,6 +56,8 @@ class TwinSetupAppPreview: NSView {
   /// Magic's tint over the glass, and before macOS 26 the solid glass's 8 % edge.
   private let overGlass = TwinPreviewFlipped()
   private let tint = TwinStillShapeLayer()
+  /// Personal: the Custom theme's own frame (its gradient), as the window draws it (today's `CustomThemeSwatch`).
+  private let customFrame = TwinStillGradientLayer()
   private let edge = TwinStillShapeLayer()
   private let windowView: TwinPreviewWindow
   /// The window's frame, cut to its rounded corners: the window drawn larger inside it when the spec has a `focus`.
@@ -81,6 +83,10 @@ class TwinSetupAppPreview: NSView {
       overGlass.layer?.addSublayer(layer)
     }
     tint.opacity = spec.frameTint == nil ? 0 : 1
+    customFrame.opacity = spec.customTheme == nil ? 0 : 1
+    customFrame.masksToBounds = true
+    customFrame.cornerCurve = .continuous
+    overGlass.layer?.insertSublayer(customFrame, below: tint)
     edge.lineWidth = 1
     holder.addSubview(overGlass)
     zoomClip.wantsLayer = true
@@ -138,6 +144,8 @@ class TwinSetupAppPreview: NSView {
     let path = TwinShapes.continuous(local, radius: radius)
     tint.frame = local
     tint.path = path
+    customFrame.frame = local
+    customFrame.cornerRadius = radius
     edge.frame = local
     edge.path = TwinShapes.continuous(local.insetBy(dx: 0.5, dy: 0.5), radius: max(0, radius - 0.5))
     CATransaction.commit()
@@ -160,6 +168,14 @@ class TwinSetupAppPreview: NSView {
     }
     let shown: Float = spec.frameTint == nil ? 0 : 1
     if tint.opacity != shown { TwinLayerMotion.set(tint, "opacity", to: CGFloat(shown), animation: animation) }
+    if let theme = spec.customTheme {
+      let dark = ColorMath.isDark(appearance)
+      let themeDark = theme.appearance == .auto ? dark : theme.appearance == .dark
+      let colors = (theme.frameGradient(dark: themeDark) ?? [theme.frameColor(dark: themeDark)]).map { NSColor.theme($0).cgColor }
+      customFrame.colors = colors.count > 1 ? colors : colors + colors
+    }
+    let custom: Float = spec.customTheme == nil ? 0 : 1
+    if customFrame.opacity != custom { TwinLayerMotion.set(customFrame, "opacity", to: CGFloat(custom), animation: animation) }
     // `SignInGlass` before macOS 26: the solid background with a primary-at-8 % edge (from 26 the glass's rim).
     if #available(macOS 26, *) {
       edge.isHidden = true
@@ -699,7 +715,9 @@ final class TwinPreviewWindow: NSView {
       }
     case .newPage:
       let backdrop = d.layers.layer("page.new", in: card, frame: area) { TwinStillGradientLayer() }
-      TwinPreviewNewPage.paint(backdrop, look: NewPageBackdrop.pick(on: Date()).look(dark: t.dark), size: area.size)
+      // Personal: the Custom theme's backdrop in place of the day's.
+      TwinPreviewNewPage.paint(backdrop, look: spec.customTheme?.newPageLook(dark: t.dark) ?? NewPageBackdrop.pick(on: Date()).look(dark: t.dark),
+                               size: area.size)
     case .adDemo:
       drawAdDemo(area: area, in: card, blocked: spec.adBlocked, t: t, d: d)
     }

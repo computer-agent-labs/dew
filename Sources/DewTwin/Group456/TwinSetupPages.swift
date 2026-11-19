@@ -176,7 +176,8 @@ final class TwinSetupView: NSView {
 
   /// The column shown: the page, and on the import page its stage.
   private var currentColumnKey: String {
-    model.page == .importData ? "import.\(model.importStage == .pick ? "pick" : "what")" : model.page.rawValue
+    if model.page == .look, system.editingCustomTheme { return "look.personal" }
+    return model.page == .importData ? "import.\(model.importStage == .pick ? "pick" : "what")" : model.page.rawValue
   }
 
   private func update(_ motion: Animation?) {
@@ -240,7 +241,9 @@ final class TwinSetupView: NSView {
     case .importData:
       return model.importStage == .pick ? TwinImportPickColumn(app: app, system: system) : TwinImportWhatColumn(app: app, system: system)
     case .apps: return TwinPickAppsColumn(app: app, system: system)
-    case .look: return TwinLookColumn(app: app, system: system)
+    case .look:
+      // Personal picked: the theme picker in the column (`PersonalLookColumn`).
+      return system.editingCustomTheme ? TwinPersonalLookColumn(app: app, system: system) : TwinLookColumn(app: app, system: system)
     case .appIcon: return TwinAppIconColumn(app: app, system: system)
     case .basics: return TwinSearchColumn(app: app, system: system)
     case .browsing: return TwinBrowsingColumn(app: app, system: system)
@@ -1259,23 +1262,32 @@ private final class TwinLookColumn: TwinSetupPageColumn {
       Task { await system.model.next() }
     }
     super.init(app: app, system: system, title: "Pick your look", subtitle: "Change it any time in Settings.", primary: primary)
-    let looks: [(ColorSchemeSetting, String)] = [(.magic, "Tinted by each site"), (.light, "Always light"), (.dark, "Always dark"),
-                                                 (.system, "Follows your Mac")]
+    // Magic and System side by side, Personal under them (main's 900f2d86e: Light and Dark are the picker's sun and moon).
+    let looks: [(ColorSchemeSetting, String)] = [(.magic, "Tinted by each site"), (.system, "Follows your Mac")]
     tiles = looks.map { look, detail in
       TwinSetupLookTile(app: app, look: look, detail: detail, spec: tileSpec, magicTint: TwinSetupLookThumbnail.defaultMagicTint) { [weak system] in
         system?.colorScheme = look
       }
     }
-    setContent(TwinSetupLookGrid(tiles: tiles), animation: nil)
+    personal = TwinSetupPersonalTile(app: app, spec: tileSpec, magicTint: TwinSetupLookThumbnail.defaultMagicTint) { [weak system] in
+      system?.editCustomTheme()
+    }
+    setContent(TwinSetupLookGrid(tiles: tiles, personal: personal), animation: nil)
     start()
   }
+
+  private var personal: TwinSetupPersonalTile?
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// The little app in a look: the preview's, without what the page marks on it.
   private var tileSpec: SetupPreviewSpec {
     var spec = system.twinPreviewSpec
     spec.frameTint = nil
+    spec.customTheme = nil
+    spec.accent = nil
+    spec.accentDark = nil
     return spec
   }
 
@@ -1283,6 +1295,7 @@ private final class TwinLookColumn: TwinSetupPageColumn {
     super.readState()
     _ = system.colorScheme
     _ = tileSpec
+    _ = system.editingCustomTheme
   }
 
   override func refresh(animation: Animation?) {
@@ -1290,30 +1303,35 @@ private final class TwinLookColumn: TwinSetupPageColumn {
     let spec = tileSpec
     let scheme = system.colorScheme
     for tile in tiles { tile.update(on: scheme == tile.look, spec: spec, magicTint: system.twinMagicTint.nsColor) }
+    personal?.update(on: scheme == .custom, spec: spec, magicTint: system.twinMagicTint.nsColor)
   }
 }
 
-/// The looks two by two, 10 apart.
+/// Magic and System side by side, 10 apart, and Personal across under them.
 @MainActor
 private final class TwinSetupLookGrid: TwinSetupBox {
   private let tiles: [TwinSetupLookTile]
+  private let personal: TwinSetupPersonalTile?
 
-  init(tiles: [TwinSetupLookTile]) {
+  init(tiles: [TwinSetupLookTile], personal: TwinSetupPersonalTile?) {
     self.tiles = tiles
+    self.personal = personal
     super.init(frame: .zero)
     for tile in tiles { addSubview(tile) }
+    if let personal { addSubview(personal) }
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  override func height(width: CGFloat) -> CGFloat { 2 * 125 + 10 }
+  override func height(width: CGFloat) -> CGFloat { 125 + (personal == nil ? 0 : 10 + 89) }
 
   override func layout() {
     super.layout()
     for (k, tile) in tiles.enumerated() {
       tile.frame = CGRect(x: CGFloat(k % 2) * 160, y: CGFloat(k / 2) * 135, width: 150, height: 125)
     }
+    personal?.frame = CGRect(x: 0, y: 135, width: 310, height: 89)
   }
 }
 

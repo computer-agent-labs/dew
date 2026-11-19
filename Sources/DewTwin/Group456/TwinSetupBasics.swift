@@ -870,3 +870,168 @@ final class TwinSetupAppIconTile: TwinSetupButton {
   }
 }
 
+// MARK: - Look: Personal
+
+/// Personal's tile on Pick your look (SetupPages.swift's `LookColumn.personalTile`): the app small in the Custom theme's
+/// colours, its name with the tick when it's the one, a line under it, and a chevron, as it opens the picker; 310 × 89,
+/// 10 pt in, 14 apart, on a choice's card.
+@MainActor
+final class TwinSetupPersonalTile: TwinSetupButton {
+  private var on = false
+  private let card = TwinSetupSelectableCard(selected: false, cornerRadius: 12)
+  let thumbnail: TwinSetupLookThumbnail
+  private let titleLabel: NSTextField
+  private let detailLabel: NSTextField
+  private let radio = TwinSetupRadio(on: true, size: 16)
+  private let chevron = TwinSetupSymbol("chevron.right", pointSize: 12, weight: .semibold, color: .secondaryLabelColor)
+
+  init(app: AppState, spec: SetupPreviewSpec, magicTint: NSColor, action: @escaping () -> Void) {
+    thumbnail = TwinSetupLookThumbnail(app: app, look: .custom, spec: spec, magicTint: magicTint)
+    titleLabel = TwinSetupText.line(ColorSchemeSetting.custom.title, font: .systemFont(ofSize: 13.5, weight: .semibold))
+    detailLabel = TwinSetupText.wrapping("Your own colours and light", font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
+    super.init(press: .signIn, action: action)
+    addSubview(card)
+    addSubview(thumbnail)
+    addSubview(titleLabel)
+    addSubview(detailLabel)
+    addSubview(radio)
+    addSubview(chevron)
+    radio.isHidden = true
+    setAccessibilityLabel(ColorSchemeSetting.custom.title)
+    E2EViewFramesTwin.tag(self, "setup.look.custom")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  func update(on: Bool, spec: SetupPreviewSpec, magicTint: NSColor) {
+    if on != self.on {
+      self.on = on
+      card.selected = on
+      radio.isHidden = !on
+      detailLabel.stringValue = on ? "Your colours. Click to change them" : "Your own colours and light"
+      setAccessibilitySelected(on)
+      needsLayout = true
+    }
+    if thumbnail.spec != spec { thumbnail.spec = spec }
+    if thumbnail.magicTint != magicTint { thumbnail.magicTint = magicTint }
+  }
+
+  override func layout() {
+    super.layout()
+    card.frame = bounds
+    let inner = bounds.insetBy(dx: 10, dy: 10)
+    let ts = thumbnail.intrinsicContentSize
+    thumbnail.frame = CGRect(x: inner.minX, y: (bounds.height - ts.height) / 2, width: ts.width, height: ts.height)
+    let cs = chevron.intrinsicContentSize
+    chevron.frame = CGRect(x: inner.maxX - cs.width, y: (bounds.height - cs.height) / 2, width: cs.width, height: cs.height)
+    let x = thumbnail.frame.maxX + 14
+    let room = max(0, chevron.frame.minX - 8 - x)
+    titleLabel.textColor = .labelColor
+    let tsz = TwinSetupText.size(titleLabel)
+    let dh = TwinSetupText.height(detailLabel, width: room)
+    let rowH = max(tsz.height, on ? 16 : 0)
+    let top = (bounds.height - (rowH + 2 + dh)) / 2
+    TwinSetupText.place(titleLabel, x: x, y: top + (rowH - tsz.height) / 2, width: min(tsz.width, room))
+    radio.frame = CGRect(x: x + min(tsz.width, room) + 6, y: top + (rowH - 16) / 2, width: 16, height: 16)
+    TwinSetupText.place(detailLabel, x: x, y: top + rowH + 2, width: room, height: dh)
+  }
+}
+
+/// Personal picked (SetupPages.swift's `PersonalLookColumn`): the theme picker in the column on its own glass, scaled to
+/// fit the room, the app on the right in the colours as they
+/// change; Continue, and See the other looks back to the tiles.
+@MainActor
+final class TwinPersonalLookColumn: TwinSetupBox, TwinSetupLeavable {
+  private let system: OnboardingSystem
+  private let header: TwinSetupStepHeader
+  private let panelShadow = TwinCardShadow(style: .glassPanel)
+  private let panel = TwinSetupClip()
+  private let glass: TwinPanelGlass
+  private let picker: TwinThemePickerView
+  private let primary: TwinSetupPrimaryButton
+  private let secondary: TwinSetupSecondaryButton
+  private var observation: TwinObservation?
+  var isLeaving = false
+
+  init(app: AppState, system: OnboardingSystem) {
+    self.system = system
+    let model = system.model
+    header = TwinSetupStepHeader(step: model.step, count: model.stepCount, canGoBack: model.canGoBack && !system.askingForDefault,
+                                 showsBack: model.showsBack) { [weak system] in system?.goBack() }
+    glass = TwinPanelGlass(app: app)
+    picker = TwinThemePickerView(app: app)
+    primary = TwinSetupPrimaryButton(title: "Continue") { [weak system] in
+      guard let system else { return }
+      Task { await system.model.next() }
+    }
+    secondary = TwinSetupSecondaryButton(title: "See the other looks", id: "setup.look.others") { [weak system] in system?.closeCustomTheme() }
+    super.init(frame: .zero)
+    addSubview(header)
+    addSubview(panelShadow)
+    glass.cornerRadius = TwinThemePickerPanel.cornerRadius
+    glass.rimInset = 0
+    panel.wantsLayer = true
+    panel.layer?.cornerRadius = TwinThemePickerPanel.cornerRadius
+    panel.layer?.cornerCurve = .continuous
+    panel.layer?.masksToBounds = true
+    panel.addSubview(glass)
+    panel.addSubview(picker)
+    addSubview(panel)
+    addSubview(primary)
+    addSubview(secondary)
+    E2EViewFramesTwin.tag(panel, "setup.look.picker")
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      let model = self.system.model
+      _ = model.step
+      _ = model.stepCount
+      _ = model.canGoBack
+      _ = model.showsBack
+    }, changed: { [weak self] motion in
+      guard let self else { return }
+      let model = self.system.model
+      self.header.update(step: model.step, count: model.stepCount, canGoBack: model.canGoBack && !self.system.askingForDefault,
+                         showsBack: model.showsBack, animation: motion)
+    })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { isLeaving ? nil : super.hitTest(point) }
+
+  override func removeFromSuperview() {
+    observation?.cancel()
+    super.removeFromSuperview()
+  }
+
+  override func layout() {
+    super.layout()
+    let x: CGFloat = 34, w = TwinSetupMetrics.columnWidth
+    header.frame = CGRect(x: x, y: 30 + 26, width: w, height: 26)
+    let secondaryY = bounds.height - 24 - 30
+    secondary.frame = CGRect(x: x, y: secondaryY, width: w, height: 30)
+    primary.frame = CGRect(x: x, y: secondaryY - 4 - 40, width: w, height: 40)
+    // The room between the header and Continue (16 pt under the header, 14 over Continue).
+    let room = CGRect(x: x, y: header.frame.maxY + 16, width: w, height: max(0, primary.frame.minY - 14 - header.frame.maxY - 16))
+    // The picker with its own margins (`TwinThemePickerView.size`), scaled down as a whole to fit the room, as the
+    // window's panel scales it in a short window.
+    let natural = TwinThemePickerView.size
+    let scale = min(1, room.height / natural.height, room.width / natural.width)
+    let frame = CGRect(x: room.minX + (room.width - natural.width * scale) / 2, y: room.minY, width: natural.width * scale,
+                       height: natural.height * scale)
+    panel.frame = frame
+    panel.bounds = CGRect(origin: .zero, size: natural)
+    glass.frame = panel.bounds
+    picker.frame = panel.bounds
+    panelShadow.frame = frame
+    panelShadow.show([TwinCardShadow.Card(rect: CGRect(origin: .zero, size: frame.size), cornerRadius: TwinThemePickerPanel.cornerRadius,
+                                     coverRadius: TwinThemePickerPanel.cornerRadius)], animation: nil)
+  }
+}
+
+/// A flipped view that clips (the Personal picker's glass panel).
+final class TwinSetupClip: NSView {
+  override var isFlipped: Bool { true }
+}
