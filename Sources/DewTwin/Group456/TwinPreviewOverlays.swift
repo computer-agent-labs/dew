@@ -390,3 +390,93 @@ final class TwinMacOSAskingOverlay: NSView {
     spinner.add(turn, forKey: "spin")
   }
 }
+
+/// The Mac's Dock along the preview window's foot (SetupPreviewOverlays.swift's `PreviewDock`, Pick your icon): a few of
+/// the Mac's own apps (the ones it has), a divider, then Dew in the icon picked, running (its dot), with its name over it in
+/// the Dock's bubble; on our glass (30 pt corners, the frame's fill at 55 %, a 1 pt edge, a soft shadow), 18 pt above the
+/// window's foot. Light or dark with the preview, the icon's Dark picture in Dark. In window points, scaled with it.
+@MainActor
+final class TwinPreviewDock: NSView {
+  private let panel = TwinPreviewGlassPane()
+  private let label = TwinPreviewGlassPane(glass: false)
+  /// Its neighbours, by bundle id.
+  private static let neighbours = ["com.apple.finder", "com.apple.mail", "com.apple.MobileSMS", "com.apple.iCal", "com.apple.Notes"]
+  private static let tile: CGFloat = 76
+  private static let gap: CGFloat = 2
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    addSubview(panel)
+    addSubview(label)
+    E2EViewFramesTwin.tag(self, "setup.preview.dock")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  func update(icon: String, scale: CGFloat, ink: CGFloat, animation: Animation?) {
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let choice = AppIconController.Choice(rawValue: icon) ?? .dew
+    let apps = Self.neighbours.compactMap { TwinSetupAppIcon.image(at: NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)) }
+    let tile = Self.tile, gap = Self.gap
+    // The tiles, then the divider (1 pt, 8 pt either side) and Dew's.
+    let tilesWidth = CGFloat(apps.count) * (tile + gap) + 8 + 1 + 8 + gap + tile
+    let width = 10 + tilesWidth + 10, height = 6 + tile + 12
+    let window = SetupPreviewSpec.windowSize
+    let rect = CGRect(x: (window.width - width) / 2, y: window.height - 18 - height, width: width, height: height)
+    panel.style(cornerRadius: 30, fill: (dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.98, alpha: 1)).withAlphaComponent(0.55),
+                shadow: TwinPreviewGlassPane.Shadow(opacity: 0.25, radius: 24, y: 8))
+    panel.place(rect, scale: scale, animation: animation)
+    let dewX = 10 + CGFloat(apps.count) * (tile + gap) + 8 + 1 + 8 + gap
+    panel.draw(ink: ink, appearance: appearance) { content, _ in
+      let edge = TwinStillShapeLayer()
+      edge.frame = CGRect(origin: .zero, size: rect.size)
+      edge.path = TwinSetupLayers.border(CGRect(origin: .zero, size: rect.size), radius: 30, lineWidth: 1)
+      edge.fillColor = nil
+      edge.strokeColor = (dark ? NSColor.white : NSColor.black).withAlphaComponent(0.12).cgColor
+      edge.lineWidth = 1
+      content.addSublayer(edge)
+      for (k, image) in apps.enumerated() {
+        content.addSublayer(Self.picture(image, frame: CGRect(x: 10 + CGFloat(k) * (tile + gap), y: 6, width: tile, height: tile)))
+      }
+      let divider = TwinStillLayer()
+      divider.frame = CGRect(x: 10 + CGFloat(apps.count) * (tile + gap) + 8, y: 6 + (tile - 52) / 2, width: 1, height: 52)
+      divider.backgroundColor = (dark ? NSColor.white : NSColor.black).withAlphaComponent(0.18).cgColor
+      content.addSublayer(divider)
+      if let image = choice.image(dark: dark) {
+        content.addSublayer(Self.picture(image, frame: CGRect(x: dewX, y: 6, width: tile, height: tile)))
+      }
+      let dot = TwinStillShapeLayer()
+      dot.frame = CGRect(x: dewX + tile / 2 - 2.5, y: 6 + tile + 7 - 2.5, width: 5, height: 5)
+      dot.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 5, height: 5), transform: nil)
+      dot.fillColor = (dark ? NSColor.white.withAlphaComponent(0.85) : NSColor.black.withAlphaComponent(0.7)).cgColor
+      content.addSublayer(dot)
+    }
+    // "Dew" over its tile, in the Dock's name bubble (17 pt medium, 14 pt in, 30 tall), 40 pt above the tile's top.
+    let name = TwinPreviewInk.text("Dew", font: .systemFont(ofSize: 17, weight: .medium),
+                                   color: dark ? NSColor.white.withAlphaComponent(0.92) : NSColor.black.withAlphaComponent(0.85),
+                                   appearance: appearance, scale: ink)
+    let labelWidth = 14 + (name?.size.width ?? 0) + 14
+    label.style(cornerRadius: 15, fill: (dark ? NSColor(white: 0.16, alpha: 1) : NSColor(white: 0.97, alpha: 1)).withAlphaComponent(0.9),
+                shadow: TwinPreviewGlassPane.Shadow(opacity: 0.2, radius: 8, y: 3))
+    label.place(CGRect(x: rect.minX + dewX + tile / 2 - labelWidth / 2, y: rect.minY + 6 - 40, width: labelWidth, height: 30), scale: scale,
+                animation: animation)
+    label.draw(ink: ink, appearance: appearance) { content, _ in
+      if let name { content.addSublayer(name.layer(origin: CGPoint(x: 14, y: 15 - name.size.height / 2))) }
+    }
+  }
+
+  private static func picture(_ image: NSImage, frame: CGRect) -> CALayer {
+    let layer = TwinStillLayer()
+    layer.frame = frame
+    layer.contents = image
+    layer.contentsGravity = .resize
+    layer.minificationFilter = .trilinear
+    return layer
+  }
+}

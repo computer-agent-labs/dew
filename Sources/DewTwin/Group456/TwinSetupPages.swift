@@ -45,13 +45,32 @@ extension OnboardingSystem {
       let picks = pickedApps.compactMap { id in Self.appChoices.first { $0.id == id } }
       spec = spec.withApplets(adding: picks.map { .asset($0.icon) })
       spec.dashedEmpty = true
-      spec.highlights = [.applets]
-      // The page quieter, so the applets' ring reads first.
+      // The page quieter, so the applets read first.
       spec.pageVeil = 0.2
-    case .look, .appIcon, .basics, .browsing, .defaultBrowser, .welcome:
+      // Zoomed in on the applets, no ring round them (2026-11-18): the frame stays, the sidebar's top fills it.
+      spec.focus = SetupPreviewSpec.appletsFocus
+    case .browsing:
+      // The made-up article with its spam ad, which the ad blocker pops.
+      spec = spec.showingArticle(title: PreviewAdPage.pageTitle, icon: .asset("crumb"))
+      spec.adBlocked = adBlockerOn
+      // New Page's key in the shortcut mode picked.
+      spec.newPageKeys = SetupShortcutExample.keys(settings.shortcutMappingMode)
+    case .appIcon:
+      // The Dock under the window, the icon picked in it.
+      spec.overlay = .dock(icon: appIcon.rawValue)
+    case .look, .basics, .defaultBrowser, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = twinMagicTint.opacity(0.15) }
+    if model.page != .importData, colorScheme == .custom {
+      let theme = customTheme
+      spec.customTheme = theme
+      // The lit workspace in the theme's accent (none when its main colour is near grey: the example's rose stays).
+      if let light = theme.accent(dark: false), let dark = theme.accent(dark: true) {
+        spec.accent = SetupPreviewColor(red: light.r, green: light.g, blue: light.b, opacity: light.a).opacity(0.45)
+        spec.accentDark = SetupPreviewColor(red: dark.r, green: dark.g, blue: dark.b, opacity: dark.a).opacity(0.45)
+      }
+    }
     if model.page == .basics {
       spec.overlay = .lazySearch(twinLazySearchLook)
     }
@@ -222,8 +241,9 @@ final class TwinSetupView: NSView {
       return model.importStage == .pick ? TwinImportPickColumn(app: app, system: system) : TwinImportWhatColumn(app: app, system: system)
     case .apps: return TwinPickAppsColumn(app: app, system: system)
     case .look: return TwinLookColumn(app: app, system: system)
-    case .basics: return TwinBasicsColumn(app: app, system: system)
-    case .appIcon, .browsing: return NSView()
+    case .appIcon: return TwinAppIconColumn(app: app, system: system)
+    case .basics: return TwinSearchColumn(app: app, system: system)
+    case .browsing: return TwinBrowsingColumn(app: app, system: system)
     case .defaultBrowser: return TwinDefaultBrowserColumn(app: app, system: system)
     case .welcome: return TwinWelcomeColumn(app: app, system: system)
     }
@@ -275,7 +295,7 @@ final class TwinSetupView: NSView {
 /// A step's column with its header, following the setup's state (the header's step, count and chevron, and what the
 /// step's own column reads): `readState` reads it, `refresh` shows it (under the change's animation).
 @MainActor
-private class TwinSetupPageColumn: TwinSetupColumn {
+class TwinSetupPageColumn: TwinSetupColumn {
   let app: AppState
   let system: OnboardingSystem
   private var observation: TwinObservation?

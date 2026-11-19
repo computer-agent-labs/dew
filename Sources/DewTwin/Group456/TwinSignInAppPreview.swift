@@ -268,6 +268,8 @@ final class TwinPreviewWindow: NSView {
   private var toast: TwinPreviewGlassPane?
   private let marks = TwinPreviewCanvas()
   private var alert: TwinDefaultBrowserAlert?
+  /// Pick your icon's Dock along the window's foot (`Overlay.dock`).
+  private var dock: TwinPreviewDock?
   private var asking: TwinMacOSAskingOverlay?
   /// The stage is the blurred copy (`PreviewBlur` on), and the old copy fading out over it in a swap.
   private var blurred = false
@@ -687,7 +689,64 @@ final class TwinPreviewWindow: NSView {
       let backdrop = d.layers.layer("page.new", in: card, frame: area) { TwinStillGradientLayer() }
       TwinPreviewNewPage.paint(backdrop, look: NewPageBackdrop.pick(on: Date()).look(dark: t.dark), size: area.size)
     case .adDemo:
-      break
+      drawAdDemo(area: area, in: card, blocked: spec.adBlocked, t: t, d: d)
+    }
+  }
+
+  /// Browse in peace's made-up recipe blog (SetupAdDemoPage.swift's `PreviewAdPage`): the site's bar, the post's title and
+  /// byline, the loud spam ad between them and the text while the blocker is off (gone with it on), the tarts' picture and
+  /// the first paragraphs. Drawn, nothing loaded.
+  private func drawAdDemo(area: CGRect, in card: CALayer, blocked: Bool, t: TwinPreviewTheme, d: TwinPreviewDraw) {
+    let page = d.group("page.ad", in: card, frame: area)
+    page.masksToBounds = true
+    let margin: CGFloat = 28
+    let width = area.width - 2 * margin
+    d.shape("page.ad.dot", in: page, frame: CGRect(x: margin, y: (52 - 14) / 2, width: 14, height: 14),
+            path: CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 14, height: 14), transform: nil),
+            fill: NSColor(srgbRed: 0.93, green: 0.66, blue: 0.24, alpha: 1))
+    let serif = { (size: CGFloat, weight: NSFont.Weight) -> NSFont in
+      let font = NSFont.systemFont(ofSize: size, weight: weight)
+      return font.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? font
+    }
+    let site = TwinPreviewInk.text("Crumb & Custard", font: serif(15, .bold), color: t.text, appearance: d.appearance, scale: d.ink)
+    d.ink("page.ad.site", site, in: page, origin: CGPoint(x: margin + 14 + 8, y: (52 - (site?.size.height ?? 0)) / 2))
+    var x = area.width - margin
+    for (k, link) in ["About", "Travel", "Recipes"].enumerated() {
+      guard let drawn = d.text(link, size: 12, weight: .medium, color: t.muted) else { continue }
+      x -= drawn.size.width
+      d.ink("page.ad.link\(k)", drawn, in: page, origin: CGPoint(x: x, y: (52 - drawn.size.height) / 2))
+      x -= 8
+    }
+    d.group("page.ad.rule", in: page, frame: CGRect(x: margin, y: 52, width: width, height: 1)).backgroundColor = d.cg(t.text.withAlphaComponent(0.08))
+    var y: CGFloat = 53 + 26
+    let title = TwinPreviewInk.text(PreviewAdPage.pageTitle, font: serif(31, .bold), color: t.text, maxWidth: width, appearance: d.appearance, scale: d.ink)
+    d.ink("page.ad.title", title, in: page, origin: CGPoint(x: margin, y: y))
+    y += (title?.size.height ?? 0) + 8
+    let byline = d.text("By Inês Duarte · 6 min read", size: 12.5, color: t.muted)
+    d.ink("page.ad.byline", byline, in: page, origin: CGPoint(x: margin, y: y))
+    y += (byline?.size.height ?? 0) + 20
+    let ad = d.group("page.ad.banner", in: page, frame: CGRect(x: margin, y: y, width: width, height: 96), opacity: blocked ? 0 : 1)
+    ad.cornerRadius = 12
+    ad.backgroundColor = d.cg(NSColor(srgbRed: 1, green: 0.86, blue: 0.1, alpha: 1))
+    ad.borderColor = d.cg(NSColor(srgbRed: 0.9, green: 0.1, blue: 0.3, alpha: 1))
+    ad.borderWidth = 3
+    let shout = TwinPreviewInk.text("ONE WEIRD TRICK DOCTORS HATE!", font: .systemFont(ofSize: 18, weight: .black),
+                                    color: NSColor(srgbRed: 0.85, green: 0.05, blue: 0.25, alpha: 1), maxWidth: width - 24,
+                                    appearance: d.appearance, scale: d.ink)
+    d.ink("page.ad.banner.text", shout, in: ad, center: CGPoint(x: width / 2, y: 48))
+    if !blocked { y += 96 + 22 }
+    let hero = d.layers.layer("page.ad.hero", in: page, frame: CGRect(x: margin, y: y, width: width, height: 176)) { TwinStillGradientLayer() }
+    hero.cornerRadius = 14
+    hero.cornerCurve = .continuous
+    hero.colors = [d.cg(NSColor(srgbRed: 0.96, green: 0.86, blue: 0.7, alpha: 1)), d.cg(NSColor(srgbRed: 0.87, green: 0.66, blue: 0.45, alpha: 1))]
+    hero.startPoint = CGPoint(x: 0, y: 0)
+    hero.endPoint = CGPoint(x: 1, y: 1)
+    y += 176 + 20
+    for (k, text) in PreviewAdPage.copy.enumerated() {
+      let drawn = TwinPreviewInk.text(text, font: serif(15, .regular), color: t.text.withAlphaComponent(0.78), maxWidth: width,
+                                      multiline: true, appearance: d.appearance, scale: d.ink)
+      d.ink("page.ad.copy\(k)", drawn, in: page, origin: CGPoint(x: margin, y: y))
+      y += (drawn?.size.height ?? 0) + 12
     }
   }
 
@@ -801,6 +860,17 @@ final class TwinPreviewWindow: NSView {
     } else if let pane = toast {
       remove(pane, animation: motion)
       toast = nil
+    }
+
+    // The Mac's Dock along the window's foot, Dew's icon in it as picked (Pick your icon).
+    if case .dock(let icon) = spec.overlay {
+      let view = dock ?? insert(TwinPreviewDock(), above: marks, animation: motion)
+      dock = view
+      view.frame = bounds
+      view.update(icon: icon, scale: scale, ink: inkScale, animation: motion)
+    } else if let view = dock {
+      remove(view, animation: motion)
+      dock = nil
     }
 
     // macOS's prompt over the whole window, in its corners.
