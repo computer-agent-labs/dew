@@ -651,22 +651,28 @@ final class ImportSystem {
       }
       return
     }
-    // The profiles' count hasn't landed (the import goes on the moment macOS lets Dew in, or a click came first): every
-    // profile, as the count ticks them all, not the first alone.
-    if flow.profiles.isEmpty { flow.profiles = locator.profiles(for: browser) }
     flow.stage = .importing
     flow.problem = nil
     flow.cancelFlag = ImportCancelFlag()
     flow.progress = ImportProgress(total: types.count)
-    // Every ticked profile (all of them by default; a browser with one, or none listed, reads its only one). The
-    // browser's default profile goes into Personal (unticked: nothing does); each other into a Dew profile of its name.
-    let profiles: [ImportProfile?] = flow.includedProfiles.isEmpty ? [flow.profile] : flow.includedProfiles
-    let targets = profiles.map { profile in BrowserImportTarget(profileName: flow.goesToPersonal(profile) ? nil : profile?.name) }
-    flow.progress = ImportProgress(total: types.count * profiles.count)
     let cancel = flow.cancelFlag!
+    let locator = locator
     let importer = BrowserImporter(locator: locator, keyProvider: keys)
     let modalID: UUID? = if case .syncBrowserView = env.modals.modal { env.modals.modalID } else { nil }
+    // The profiles' count hasn't landed (the import goes on the moment macOS lets Dew in, or a click came first): every
+    // profile, as the count ticks them all, not the first alone. Listed off the main actor: listing a folder macOS
+    // protects can bring up its prompt, which holds the call until it's answered.
+    let listsProfiles = flow.profiles.isEmpty
     Task { @MainActor [weak self] in
+      if listsProfiles {
+        let listed = await Task.detached(priority: .userInitiated) { locator.profiles(for: browser) }.value
+        if flow.profiles.isEmpty { flow.profiles = listed }
+      }
+      // Every ticked profile (all of them by default; a browser with one, or none listed, reads its only one). The
+      // browser's default profile goes into Personal (unticked: nothing does); each other into a Dew profile of its name.
+      let profiles: [ImportProfile?] = flow.includedProfiles.isEmpty ? [flow.profile] : flow.includedProfiles
+      let targets = profiles.map { profile in BrowserImportTarget(profileName: flow.goesToPersonal(profile) ? nil : profile?.name) }
+      flow.progress?.total = types.count * profiles.count
       let payloads = await Task.detached(priority: .userInitiated) { () -> [BrowserImportPayload] in
         var payloads: [BrowserImportPayload] = []
         var kinds = types
