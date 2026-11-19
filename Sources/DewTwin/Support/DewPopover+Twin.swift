@@ -215,8 +215,9 @@ struct DewPopoverLayout: Equatable, Sendable {
 ///
 /// Like AppKit's: `.transient` closes on a click anywhere outside it (in Dew or another app), on Esc and when Dew goes to
 /// the background; `.semitransient` on a click elsewhere in Dew and on Esc; `.applicationDefined` only when told. The
-/// click that closes it still goes on to what's under it. Its window takes the keyboard when it shows, VoiceOver reads
-/// it as a popover, and it goes with the window it was shown from.
+/// click that closes it still goes on to what's under it, except a click on what it points at (its button): that one
+/// only closes it, so a second click on the button closes it and a third opens it again (`anchorClickOnlyCloses`). Its
+/// window takes the keyboard when it shows, VoiceOver reads it as a popover, and it goes with the window it was shown from.
 @MainActor
 final class DewPopover: NSObject {
   /// The bubble's corners: the folder peek's (concentric with the sidebar's pills, 6 pt in).
@@ -226,6 +227,9 @@ final class DewPopover: NSObject {
 
   var behavior: NSPopover.Behavior = .applicationDefined { didSet { if isShown, !closing { watch() } } }
   var animates = true
+  /// A left click on what it points at only closes it. Off for an anchor that is more than its button (a workspace's whole
+  /// title, a row, the top bar, a page's text): that click closes it and goes on (today's `anchorClickPassesThrough`).
+  var anchorClickOnlyCloses = true
   weak var delegate: NSPopoverDelegate?
   var contentViewController: NSViewController? {
     didSet {
@@ -316,6 +320,7 @@ final class DewPopover: NSObject {
       parent.addChildPanel(window, ordered: .above)
     }
     panel.order(.above, relativeTo: shadow.windowNumber)
+    panel.fading = false
     panel.makeKeyAndOrderFront(nil)
     watch()
     parentObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: parent,
@@ -349,6 +354,14 @@ final class DewPopover: NSObject {
     unwatch()
     delegate?.popoverWillClose?(note(NSPopover.willCloseNotification))
     guard closing else { return }   // the delegate showed it again
+    // Gone for the person from here, through its fade: no new click on it, the keyboard to its window (past a popover
+    // fading out too). Not `ignoresMouseEvents`: set at all, it stops clicks on its clear parts going through for good.
+    if let panel {
+      panel.fading = true
+      var parent = panel.parent
+      while let fadingToo = parent as? DewPopoverWindow, fadingToo.fading { parent = fadingToo.parent }
+      if panel.isKeyWindow, let parent, parent.isVisible { parent.makeKey() }
+    }
     guard let panel, animates, panel.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
       finishClose()
       return
@@ -526,8 +539,8 @@ final class DewPopover: NSObject {
     let downs: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
     // Pointer action: none — a click outside a popover closes it
     if let local = NSEvent.addLocalMonitorForEvents(matching: downs, handler: { [weak self] event in
-      MainActor.assumeIsolated { self?.mouseDown(event) }
-      return event
+      let onAnchor = MainActor.assumeIsolated { self?.mouseDown(event) ?? false }
+      return onAnchor ? nil : event
     }) { monitors.append(local) }
     guard behavior == .transient else { return }
     // Pointer action: none — a click in another app closes a transient popover
@@ -548,13 +561,49 @@ final class DewPopover: NSObject {
   }
 
   /// A press in Dew: outside the bubble (its shadow's room counts as outside) and outside any window it put up itself
-  /// (a popover from inside it, a child of its window) closes it.
-  func mouseDown(_ event: NSEvent) {
-    guard isShown, !closing, let panel else { return }
+  /// (a popover from inside it, a child of its window) closes it. True: the press was a left click on what it points at,
+  /// which only closes it (dropped, with its drags and release), so the button's action doesn't open it again. Opening
+  /// still (its fade), it closes the same.
+  @discardableResult
+  func mouseDown(_ event: NSEvent) -> Bool {
+    guard isShown, !closing, let panel else { return false }
     var window = event.window
     while let w = window, w !== panel { window = w.parent }
-    if window == nil { close(); return }
+    if window == nil {
+      let onAnchor = anchorClickOnlyCloses && isOnAnchor(event)
+      close()
+      if onAnchor { Self.dropRelease() }
+      return onAnchor
+    }
     if event.window === panel, frameView?.bubbleContains(event.locationInWindow) == false { close() }
+    return false
+  }
+
+  /// A left press (not a control-click, the context menu's) on the visible part of `positioningRect`, in its view's window.
+  private func isOnAnchor(_ event: NSEvent) -> Bool {
+    guard event.type == .leftMouseDown, !event.modifierFlags.contains(.control), let view = positioningView,
+          let window = view.window, event.window === window
+    else { return false }
+    let rect = positioningRect.intersection(view.visibleRect)
+    return !rect.isEmpty && view.convert(rect, to: nil).contains(event.locationInWindow)
+  }
+
+  /// The dropped press's drags and release go nowhere either (a release alone could still reach the button). Ends at that
+  /// release, or at the next press should the release never come here.
+  private static func dropRelease() {
+    @MainActor final class Monitor { var token: Any? }
+    let monitor = Monitor()
+    let type = (drag: NSEvent.EventType.leftMouseDragged, up: NSEvent.EventType.leftMouseUp)
+    // Pointer action: none — the closing click's drags and release go nowhere
+    monitor.token = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { event in
+      let kind = event.type
+      if kind == type.drag { return nil }
+      MainActor.assumeIsolated {
+        if let token = monitor.token { NSEvent.removeMonitor(token) }
+        monitor.token = nil
+      }
+      return kind == type.up ? nil : event
+    }
   }
 }
 
@@ -606,6 +655,29 @@ final class DewPopoverWindow: NSPanel {
   override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
   override func cancelOperation(_ sender: Any?) { onCancel?() }
+
+  /// Closing (its fade, `DewPopover.close`): it takes no new click.
+  var fading = false { didSet { if !fading { pressing = false } } }
+  /// A press on it is under way (its release still to come).
+  private var pressing = false
+
+  // Pointer action: none — closing (its fade), it takes no new click; a press begun before still gets its release
+  override func sendEvent(_ event: NSEvent) {
+    switch event.type {
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+      if fading { return }
+      pressing = true
+    case .leftMouseUp, .rightMouseUp, .otherMouseUp:
+      if fading, !pressing { return }
+      pressing = false
+    case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+      if fading, !pressing { return }
+    case .scrollWheel, .mouseMoved:
+      if fading { return }
+    default: break
+    }
+    super.sendEvent(event)
+  }
 
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 53, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {

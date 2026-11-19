@@ -748,6 +748,8 @@ final class TwinExtensionGhost: NSView, NSPopoverDelegate {
     let controller = NSViewController()
     controller.view = content
     let popover = DewPopover()
+    // the new-extension ghost holds other controls: its click closes it and goes on (today's anchorClickPassesThrough).
+    popover.anchorClickOnlyCloses = false
     popover.behavior = .transient
     popover.contentViewController = controller
     popover.contentSize = content.fittingSize
