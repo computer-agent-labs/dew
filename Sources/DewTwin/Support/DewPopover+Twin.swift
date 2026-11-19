@@ -811,7 +811,11 @@ final class DewPopoverFrameView: NSView {
     case .leading: CGPoint(x: t, y: 0)
     case .bottom, .trailing: .zero
     }
-    content?.frame = CGRect(origin: origin, size: body)
+    // On whole pixels, as SwiftUI lays today's content out: the tip is 10.75 pt long, and content 10.75 pt in drew every
+    // glyph and line of an AppKit popover over two pixels, lighter (the "…" list's icons and divider).
+    let scale = window?.backingScaleFactor ?? 2
+    content?.frame = CGRect(origin: CGPoint(x: TwinPixel.round(origin.x, scale: scale), y: TwinPixel.round(origin.y, scale: scale)),
+                            size: body)
   }
 
   /// Whether `layer`'s superlayers reach the window's own root layer: the top of a chain that stops short is a view's
