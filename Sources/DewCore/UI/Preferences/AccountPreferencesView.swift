@@ -116,17 +116,21 @@ struct AccountPreferencesView: View {
   /// groups scroll beside it. Its mascot is the account's own (`MemberMascot`).
   private func memberCard(_ profile: DewAccount.Profile, userID: String) -> some View {
     let name = MemberCard.name(for: profile), mascot = MemberMascot.key(for: userID)
-    return VStack(spacing: 14) {
+    return VStack(spacing: 16) {
       MemberCard(name: name, memberSince: profile.createdAt, mascot: mascot, idPrefix: "account")
         .frame(width: MemberCard.size.width, height: MemberCard.size.height)
         .e2eFrame("account.memberCard")
       // Share and download, as under Arc's card: a picture of the card, in this window's look.
-      HStack(spacing: 12) {
-        cardButton("square.and.arrow.up", "Share your member card", id: "account.card.share") {
+      // The Settings rows' own buttons (Log out, Delete account): the same bordered look, padding and type.
+      HStack(spacing: 8) {
+        cardButton("Share", "square.and.arrow.up", "Share your member card", id: "account.card.share") {
           share(name: name, memberSince: profile.createdAt, mascot: mascot)
         }
         .background(ShareAnchor(box: shareAnchor))
-        cardButton("arrow.down.to.line", "Save your member card", id: "account.card.download") {
+        cardButton("Copy", "doc.on.doc", "Copy your member card", id: "account.card.copy") {
+          copy(name: name, memberSince: profile.createdAt, mascot: mascot)
+        }
+        cardButton("Save", "arrow.down.to.line", "Save your member card", id: "account.card.download") {
           download(name: name, memberSince: profile.createdAt, mascot: mascot)
         }
       }
@@ -135,20 +139,32 @@ struct AccountPreferencesView: View {
     .frame(height: SettingsMetrics.pageHeight, alignment: .top)
   }
 
-  private func cardButton(_ symbol: String, _ label: String, id: String, action: @escaping () -> Void) -> some View {
+  private func cardButton(_ title: String, _ symbol: String, _ label: String, id: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
-      Image(systemName: symbol)
-        .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(Color.primary.opacity(0.75))
-        .frame(width: 28, height: 28)
-        .background(Circle().fill(Color.primary.opacity(0.07)))
-        .contentShape(Circle())
+      // Icon and word 4 pt apart, so all three fit the card's 256 pt.
+      HStack(spacing: 4) {
+        Image(systemName: symbol).font(.system(size: 12, weight: .medium))
+        Text(title)
+      }
+      .font(SettingsMetrics.titleFont)
+      .padding(.horizontal, 4)
     }
-    .buttonStyle(.dewPlain)
-    .dewPointerStyle(.link)
-    .dewToolTip(label)
+    .buttonStyle(.simple(.secondary, slim: true))
+    .fixedSize()
     .accessibilityLabel(label)
     .e2eFrame(id)
+  }
+
+  /// The picture on the clipboard, as a PNG and an image, for pasting into a message or a doc.
+  private func copy(name: String, memberSince: Date?, mascot: String) {
+    guard let png = cardPNG(name: name, memberSince: memberSince, mascot: mascot), let image = NSImage(data: png) else {
+      return cardFailed(CocoaError(.fileWriteUnknown), verb: "copy")
+    }
+    let board = NSPasteboard.general
+    board.clearContents()
+    board.writeObjects([image])
+    board.setData(png, forType: .png)
+    env.context.showToast(ToastRequest(title: "Copied your member card", icon: "doc.on.doc", sentiment: .positive))
   }
 
   private func cardPNG(name: String, memberSince: Date?, mascot: String) -> Data? {
@@ -164,7 +180,7 @@ struct AccountPreferencesView: View {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       try png.write(to: url, options: .atomic)
     } catch {
-      return cardFailed(error, sharing: true)
+      return cardFailed(error, verb: "share")
     }
     guard let anchor = shareAnchor.view else { return }
     NSSharingServicePicker(items: [url]).show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
@@ -195,8 +211,8 @@ struct AccountPreferencesView: View {
                                        sentiment: .positive, revealURL: url))
   }
 
-  private func cardFailed(_ error: Error, sharing: Bool = false) {
-    env.context.showToast(ToastRequest(title: sharing ? "Couldn't share your member card" : "Couldn't save your member card",
+  private func cardFailed(_ error: Error, verb: String = "save") {
+    env.context.showToast(ToastRequest(title: "Couldn't \(verb) your member card",
                                        subtitle: error.localizedDescription,
                                        icon: "exclamationmark.triangle.fill", sentiment: .negative))
   }
