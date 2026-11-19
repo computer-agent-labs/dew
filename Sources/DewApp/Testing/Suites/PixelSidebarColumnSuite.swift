@@ -424,10 +424,13 @@ final class PixelSidebar {
       w.setFrameOrigin(NSPoint(x: v.minX + (v.width - w.frame.width) / 2, y: v.minY + (v.height - w.frame.height) / 2))
     }
     app.colorScheme = .light
+    // Again once laid out: the twin's first resize of a run left its content 2 pt short.
+    await ctx.sleep(0.3)
+    w.setContentSize(NSSize(width: 1200, height: 760))
     // The window's new size laid out: the sidebar's frame the same three looks in a row (the twin's first test once
     // captured it 2 pt short).
     var last: NSRect?, same = 0
-    for _ in 0..<40 where same < 3 {
+    for _ in 0..<40 where same < 3 || (w.contentView?.bounds.size ?? .zero) != NSSize(width: 1200, height: 760) {
       await ctx.sleep(0.1)
       let now = E2EViewFrames.frame("sidebar", in: w)
       same = now != nil && now == last ? same + 1 : 0
