@@ -1,0 +1,289 @@
+import AppKit
+import DewCore
+
+/// Pixel captures, the surfaces first left out of the runs that a test Mac can take.
+/// The same spec runs in today's
+/// app and the AppKit twin, and every capture is diffed exactly. Each test drives its surface through the app's own model
+/// and in-window input, as the area suites do, and captures each state light and dark. It checks nothing about the look:
+/// a capture that didn't come is a "missing" row in the diff.
+///
+/// Names: `pixel/extra/<surface>/<state>/<look>`, except the rows that belong to an area's own list, which keep that
+/// area's names: the folder and applet result rows (`pixel/modals/results/…`), the Magic theme rows
+/// (`pixel/sidebar-column/<surface>/<state>/magic-night`). The first-launch intro isn't here: automation's switches turn
+/// it off, so it's captured by both apps' own `--intro-frames` launch switch.
+final class PixelExtraSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("pixel-extra", explicitOnly: true) { s in
+      s.summary = "Pixel sweep: find bars in a mini-window and Peek, Peek in a mini-window, agent notices, HTML full screen, folder/applet rows, Magic rows, the tile drag"
+      PixelExtra.add(s)
+    }]
+  }
+}
+
+@MainActor
+enum PixelExtra {
+  typealias Rig = PixelShell.Rig
+
+  /// Captures `window` light and dark as `pixel/extra/<surface>/<state>/<look>` (the main window unless given), the
+  /// pointer parked on `window`'s page (or at `hover`).
+  static func snap(_ r: Rig, _ surface: String, _ state: String, window: NSWindow? = nil, hover: NSPoint? = nil,
+                   looks: [PixelShell.Look] = [.light, .dark], settle: TimeInterval = 0.9, key: Bool = true) async {
+    let w = window ?? r.w
+    for look in looks {
+      if key { try? await r.ctx.env.ensureForeground(w) }
+      let scheme: ColorSchemeSetting = look == .light ? .light : look == .dark ? .dark : .magic
+      if r.app.colorScheme != scheme { r.app.colorScheme = scheme }
+      if let hover { await E2EInput.hover(to: hover, in: w) } else { await PixelShell.park(r, in: w) }
+      await r.ctx.sleep(settle)
+      let name = "pixel/extra/\(surface)/\(state)/\(look.rawValue)"
+      r.ctx.log("snap \(name): window \(w.frame) content \(w.contentView?.frame ?? .zero)")
+      if r.ctx.capture(w, name) == nil { r.ctx.log("no capture: \(name)") }
+    }
+    r.app.colorScheme = r.savedScheme
+  }
+
+  /// A mini-window for `id`, at one place and size (640×520, as the shell suite's), key, its page loaded.
+  static func mini(_ r: Rig, _ id: String) async throws -> NSWindow {
+    await r.d.e2eOpenMiniWindow(tabID: id)
+    try await r.ctx.waitUntil("the mini-window is up", timeout: 5) { r.d.e2eMiniWindow(tabID: id) != nil }
+    let mini = try r.ctx.unwrap(r.d.e2eMiniWindow(tabID: id), "mini-window")
+    r.ctx.onCleanup { mini.close() }
+    if let v = (mini.screen ?? NSScreen.main)?.visibleFrame {
+      mini.setFrame(NSRect(x: v.minX + 380, y: v.minY + 60, width: 640, height: 520), display: true)
+    }
+    mini.makeKeyAndOrderFront(nil)
+    try await r.ctx.waitUntil("its page loaded", timeout: 10) { r.d.e2eBrowser(tabID: id)?.state.isLoading == false }
+    await r.ctx.sleep(0.8)
+    return mini
+  }
+
+  /// Steps a find (a page's or a Peek's) through open-empty, matches (3 of "lantern") and no matches, capturing each.
+  static func findStates(_ r: Rig, _ surface: String, window: NSWindow, _ target: any FindInPageState) async throws {
+    target.isFinding = false
+    target.findQuery = ""
+    target.findResult = nil
+    await r.ctx.sleep(0.3)
+    target.isFinding = true
+    await r.ctx.sleep(0.8)
+    await snap(r, surface, "open-empty", window: window)
+    target.isFinding = false
+    await r.ctx.sleep(0.4)
+    target.findQuery = "lantern"
+    target.isFinding = true
+    try await r.ctx.waitUntil("3 matches", timeout: 5) { target.findResult?.isFinal == true && target.findResult?.matchCount == 3 }
+    await snap(r, surface, "matches", window: window)
+    target.isFinding = false
+    await r.ctx.sleep(0.4)
+    // No count kept from the last search (the shell suite's find bar: a closed bar's count isn't the next query's).
+    target.findResult = nil
+    target.findQuery = "qzxjv"
+    target.isFinding = true
+    try await r.ctx.waitUntil("no matches", timeout: 5) { target.findResult?.isFinal == true && target.findResult?.matchCount == 0 }
+    await snap(r, surface, "no-matches", window: window)
+    target.isFinding = false
+    target.findQuery = ""
+    await r.ctx.sleep(0.4)
+  }
+
+  /// The Peek's page as still text with three "lantern"s (the fixture's own page logs times).
+  static func stillPeekPage(_ r: Rig, _ p: any BrowserHandle) async {
+    _ = try? await r.ctx.js(p, """
+      (() => { const s = document.createElement('style'); s.textContent = '*{caret-color:transparent !important}'; document.documentElement.appendChild(s);
+      document.body.innerHTML = '<h1 style="font:600 24px system-ui;margin:24px">Peek</h1><p style="font:16px system-ui;margin:24px">A lantern, a second lantern and a third lantern.</p>';
+      document.body.style.background = '#f4f0e8'; return true })()
+      """)
+  }
+
+  static func add(_ s: E2ESuite) {
+    let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine, .captures]
+
+    // The find bar in a mini-window: open and empty, with matches, with none.
+    s.test("extra: mini-window find bar", timeout: 120, requires: web) { ctx in
+      let r = try await PixelShell.rig(ctx)
+      let (_, tabs) = try await PixelShell.workspace(r, "Pixel mini find", [try PixelShell.tabPage(r, 2), try ctx.fixture("/find/words.html")])
+      try await PixelShell.show(r, tabs[0])
+      let w = try await mini(r, tabs[1])
+      let live = try PixelShell.tab(r, tabs[1]).liveState
+      ctx.onCleanup { live.isFinding = false; live.findQuery = "" }
+      try await findStates(r, "mini-window-find", window: w, live)
+    }
+
+    // The find bar in Peek: open and empty, with matches, with none.
+    s.test("extra: peek find bar", timeout: 120, requires: web.union([.foreground])) { ctx in
+      let r = try await PixelShell.rig(ctx)
+      let system = try ctx.unwrap(r.app.commandSystem, "command system")
+      let (_, tabs) = try await PixelShell.workspace(r, "Pixel peek find", [try PixelShell.tabPage(r, 6)])
+      let page = try PixelShell.tab(r, tabs[0])
+      let b = try await PixelShell.show(r, tabs[0])
+      try await ctx.loadFixture(b, "/popup/links.html")
+      page.locked = true
+      page.lockedURL = page.url
+      let mode = system.env.shortcuts.mappingMode
+      ctx.onCleanup {
+        system.env.setMappingMode(mode)
+        page.locked = false
+        if case .popup(let handle, _)? = r.app.modals.current { r.app.runtime.closePopup(handle); r.app.modals.dismissPopup(browserID: handle.id) }
+      }
+      system.env.setMappingMode(.modern)
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: b), in: r.w)
+      @MainActor func peek() -> (any BrowserHandle)? {
+        guard case .popup(let handle, _)? = r.app.modals.current, r.app.runtime.isPeek(handle) else { return nil }
+        return handle
+      }
+      try await ctx.waitUntil("Peek shows, loaded", timeout: 10) { peek().map { !$0.state.isLoading && $0.state.url != nil } ?? false }
+      try await ctx.waitUntil("its buttons show", timeout: 3) { E2EViewFrames.frame("peek.close", in: r.w) != nil }
+      let p = try ctx.unwrap(peek(), "peek")
+      await stillPeekPage(r, p)
+      let find = try ctx.unwrap(r.app.runtime.peekFind(for: p), "the Peek's find")
+      ctx.onCleanup { find.isFinding = false; find.findQuery = "" }
+      try await findStates(r, "peek-find", window: r.w, find)
+    }
+
+    // Peek over a mini-window's page (⌘⌥-click a link in it): at rest, and its find bar open.
+    s.test("extra: peek in a mini-window", timeout: 120, requires: web.union([.foreground])) { ctx in
+      let r = try await PixelShell.rig(ctx)
+      let system = try ctx.unwrap(r.app.commandSystem, "command system")
+      let (_, tabs) = try await PixelShell.workspace(r, "Pixel mini peek", [try PixelShell.tabPage(r, 3), try ctx.fixture("/popup/links.html")])
+      try await PixelShell.show(r, tabs[1])
+      try await PixelShell.show(r, tabs[0])
+      let miniTab = try PixelShell.tab(r, tabs[1])
+      let mode = system.env.shortcuts.mappingMode
+      ctx.onCleanup {
+        system.env.setMappingMode(mode)
+        if let modals = r.app.effects.miniWindows.modals(for: miniTab.id), case .popup(let handle, _)? = modals.current {
+          r.app.runtime.closePopup(handle)
+          modals.dismissPopup(browserID: handle.id)
+        }
+      }
+      system.env.setMappingMode(.modern)
+      let w = try await mini(r, tabs[1])
+      let b = try ctx.unwrap(r.d.e2eBrowser(tabID: tabs[1]), "the mini-window's page")
+      try await ctx.waitUntil("its page is in the mini-window", timeout: 3) { b.view.window === w }
+      let miniModals = try ctx.unwrap(r.app.effects.miniWindows.modals(for: miniTab.id), "the mini-window's questions")
+      @MainActor func peek() -> (any BrowserHandle)? {
+        guard case .popup(let handle, _)? = miniModals.current, r.app.runtime.isPeek(handle) else { return nil }
+        return handle
+      }
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#plain", handle: b), in: w, modifiers: [.command, .option])
+      try await ctx.waitUntil("Peek shows in the mini-window", timeout: 6) { peek() != nil }
+      let p = try ctx.unwrap(peek(), "peek")
+      try await ctx.waitUntil("its page loads", timeout: 10) { !p.state.isLoading && p.state.url != nil }
+      try await ctx.waitUntil("its buttons show", timeout: 3) { E2EViewFrames.frame("peek.close", in: w) != nil }
+      await stillPeekPage(r, p)
+      await snap(r, "mini-window-peek", "rest", window: w)
+      if let find = r.app.runtime.peekFind(for: p) {
+        ctx.onCleanup { find.isFinding = false; find.findQuery = "" }
+        find.findQuery = "lantern"
+        find.isFinding = true
+        try? await ctx.waitUntil("3 matches", timeout: 5) { find.findResult?.isFinal == true && find.findResult?.matchCount == 3 }
+        await snap(r, "mini-window-peek", "find-matches", window: w)
+        find.isFinding = false
+      } else { ctx.log("no find state for the mini-window's Peek") }
+    }
+
+    // The agents' in-window notices: their tests.
+    s.addTests(at: "extra.agentNotices")
+
+    // A page's own HTML full screen (element.requestFullscreen, a posted click on the page's button): its full-screen
+    // window. A virtual test Mac may refuse the full-screen Space: then the row goes to a physical one.
+    s.test("extra: html full screen", timeout: 120, requires: web.union([.foreground])) { ctx in
+      let r = try await PixelShell.rig(ctx)
+      let (_, tabs) = try await PixelShell.workspace(r, "Pixel html full screen", [try PixelShell.tabPage(r, 9)])
+      let b = try await PixelShell.show(r, tabs[0])
+      let fw = try await ctx.enterHTMLFullscreen(r.d, r.w, tabs[0], b)
+      ctx.onCleanup {
+        _ = try? await ctx.js(b, "document.fullscreenElement && document.exitFullscreen(); true")
+        await ctx.sleep(1.5)
+      }
+      // The page's moving parts still: its video paused at its start, the size line it writes kept.
+      _ = try? await ctx.js(b, "(() => { const v = document.getElementById('v'); if (v) { v.pause(); v.currentTime = 0 } return true })()")
+      await ctx.sleep(1.0)
+      await snap(r, "html-full-screen", "rest", window: fw, key: false)
+    }
+
+    // The tile drag's placeholder (sidebar-row's row; the column's tiles): a workspace tile picked up and held over its
+    // own place, the hole it leaves and the preview beside it.
+    s.test("extra: workspace tile drag", timeout: 120, requires: [.shellDriver, .fixtures, .captures]) { ctx in
+      let px = try await PixelSidebar(ctx)
+      let first = try await px.workspace([("a", [])])
+      let second = try await ctx.workspace(px.d, "Pixel", tree: [("b", [])])
+      if let ws = px.app.library.workspaces.first(where: { $0.id.uuidString == second.ws }) { ws.title = "Pixel two" }
+      await px.d.e2eSelectWorkspace(id: first.ws)
+      try await px.select(first["a"])
+      await px.rest()
+      for (name, setting) in [("light", ColorSchemeSetting.light), ("dark", .dark)] {
+        px.app.colorScheme = setting
+        await px.rest(0.9)
+        let tile = try ctx.unwrap(px.d.e2eWorkspaceTileFrame(workspaceID: second.ws), "the second tile")
+        let g = await E2EDragGesture.begin(at: NSPoint(x: tile.midX, y: tile.midY), in: px.w)
+        await g.move(to: NSPoint(x: tile.midX, y: tile.midY - 12), duration: 0.001)
+        try await ctx.waitUntil("the tile drag started", timeout: 3) { px.app.sidebar.workspaceDrag != nil }
+        await g.move(to: NSPoint(x: tile.midX + 30, y: tile.midY - 4), duration: 0.2)
+        await g.hover(1.0)
+        px.save("tile-drag", "placeholder", name)
+        for (i, panel) in NSApp.windows.filter({ $0 !== px.w && $0.isVisible && $0.frame.intersects(px.w.frame) }).enumerated() {
+          ctx.capture(panel, "pixel/extra/tile-drag/placeholder/\(name)-panel\(i)")
+        }
+        await g.move(to: NSPoint(x: tile.midX, y: tile.midY), duration: 0.2)
+        await g.hover(0.3)
+        await g.release()
+        await ctx.sleep(0.8)
+      }
+      px.app.colorScheme = .light
+    }
+
+    // A folder's result row (its name typed, in ⌘T's bar) and an applet's (its title typed, in ⌥⌘N's
+    // bar, where applets are offered), light and dark, as `pixel/modals/results/{folder,applet}/<look>`. The folder is in
+    // "Pixel Two" (never shown), the applet in "Pixel" (the current workspace: ⌥⌘N offers its applets), at a fixed address.
+    s.test("extra: modals folder and applet rows", timeout: 300, requires: [.shellDriver, .commandDriver, .captures, .realEngine]) { ctx in
+      let p = try await PixelModals(ctx)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let other = try ctx.unwrap(p.otherWorkspace.flatMap { id in app.library.workspaces.first { $0.id == id } }, "Pixel Two")
+      let folder = try ctx.unwrap(app.actions.createFolder(in: other, name: "Reading list"), "a folder")
+      let inFolder = ["notes", "roadmap"].compactMap { name in p.pages[name].flatMap { id in other.tabs.first { $0.id == id } } }
+      app.actions.move(inFolder, into: folder)
+      let applet = try ctx.unwrap(app.actions.addApplet(url: URL(string: "https://example.com/pixel/calendar")!, title: "Pixel Calendar", open: false),
+                                  "an applet")
+      ctx.onLateCleanup { app.library.removeApplet(applet) }
+      await ctx.sleep(0.8)
+      try await p.eachLook {
+        p.env.modals.present(.lazySearch(LazySearchRequest(createLastTab: true)))
+        try await p.bar.open()
+        try await p.bar.type("reading")
+        await p.shot("results", "folder")
+        p.env.modals.dismiss()
+        await ctx.sleep(0.4)
+        p.env.modals.present(.lazySearch(LazySearchRequest(opensInMiniWindow: true)))
+        try await p.bar.open()
+        try await p.bar.type("pixel cal")
+        await p.shot("results", "applet")
+        p.env.modals.dismiss()
+        await ctx.sleep(0.4)
+      }
+    }
+
+    // Sidebar-column's Magic rows (its inventory: colorScheme .magic on /theme/night.html, the frame taking the page's
+    // dark colour): page rows at rest and selected, the title, New Page, the Main/Side section headers.
+    s.test("extra: sidebar-column magic night", timeout: 180, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let px = try await PixelSidebar(ctx)
+      let t = try await px.workspace([("a", []), ("b", ["b1"]), ("c", []), ("s1", []), ("s2", [])])
+      try await px.select(t["a"])
+      let b = try await ctx.readyBrowser(px.d, px.w, t["a"], fixtureReady: false)
+      try await ctx.loadFixture(b, "/theme/night.html")
+      px.app.colorScheme = .magic
+      ctx.onCleanup { px.app.colorScheme = .light }
+      try await ctx.waitUntil("the palette takes the page's dark colour", timeout: 8) {
+        guard let top = px.app.palette.appliedPage?.sampledTop ?? px.app.palette.appliedPage?.themeColor else { return false }
+        return top.r < 0.15 && top.g < 0.15 && top.b < 0.15 && px.app.palette.preferredColorScheme == .dark
+      }
+      await px.rest(1.2)
+      px.save("page-row", "rest", "magic-night")
+      px.save("page-row", "selected", "magic-night")
+      px.save("title", "rest", "magic-night")
+      px.save("new-page", "rest", "magic-night")
+      for name in ["s1", "s2"] { px.app.actions.toggleTabInSideView(try px.tab(t[name])) }
+      await px.rest(1.2)
+      px.save("section-headers", "main-side", "magic-night")
+    }
+  }
+}
