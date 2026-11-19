@@ -263,9 +263,11 @@ enum PixelShell {
       var shown: String?
       func find(_ l: CALayer) {
         guard shown == nil else { return }
-        if let root, l.contents != nil, !l.isHidden {
+        if let root, l.contents != nil || l is CAMetalLayer, !l.isHidden {
           let f = l.convert(l.bounds, to: root)
-          if abs(f.minX - frame.minX) <= 1, abs(f.width - frame.width) <= 1, abs(f.height - frame.height) <= 1 { shown = String(describing: type(of: l.contents!)) }
+          if abs(f.minX - frame.minX) <= 1, abs(f.width - frame.width) <= 1, abs(f.height - frame.height) <= 1 {
+            shown = l is CAMetalLayer ? "CAMetalLayer" : String(describing: type(of: l.contents!))
+          }
         }
         for s in l.sublayers ?? [] { find(s) }
       }

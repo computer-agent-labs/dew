@@ -10,6 +10,10 @@ enum TwinGradientPath: String {
 
   static let chosen: TwinGradientPath = TwinGradientPath(rawValue: ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT"] ?? "") ?? .renderbox
 
+  /// `DEW_TWIN_GRADIENT_METAL_LAYER=1`: the public route presents through a `CAMetalLayer` (Core Animation's image-queue
+  /// path, as RenderBox's own layer) rather than a surface set as `contents`.
+  static let metalLayer = ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT_METAL_LAYER"] == "1"
+
   /// `DEW_TWIN_GRADIENT_TIMING=1`: every redraw's time on stderr (`twin.gradient draw …`), plus a signpost interval
   /// ("Gradient draw", subsystem com.dewbrowser.twin) either way.
   static let timesDraws = ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT_TIMING"] == "1"
