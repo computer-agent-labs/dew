@@ -446,10 +446,12 @@ final class TwinPromptCard: NSView {
     /// Its key caps (off where there's no room: `ContentModalActionButton(showsShortcuts: false)`).
     var showsKeys = true { didSet { if showsKeys != oldValue { shownCaps = nil; needsLayout = true } } }
 
-    /// Its width at its ideal size: the title whole, 15 pt in, and its key caps after it mirrored before it.
+    /// Its width at its ideal size: the title whole, 15 pt in, and its key caps after it. The caps' mirror before the
+    /// title only centres it (`.frame(minWidth: 0, idealWidth: 0)`): not part of what the button needs, so two buttons
+    /// sit side by side wherever today's do (Dew Agent's site card's Allow and Don't allow).
     var idealWidth: CGFloat {
       let capsWidth = layoutCaps(ink: colors().ink)
-      return label.intrinsicContentSize.width - 4 + iconWidth + 30 + (capsWidth > 0 ? 2 * (capsWidth + 5) : 0)
+      return label.intrinsicContentSize.width - 4 + iconWidth + 30 + (capsWidth > 0 ? capsWidth + 5 : 0)
     }
 
     init(app: AppState, spec: Button) {
