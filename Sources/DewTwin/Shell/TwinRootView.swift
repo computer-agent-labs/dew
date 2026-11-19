@@ -455,8 +455,6 @@ final class TwinRootView: NSView {
     MaxGlassCloseTrace.layout(ms: ms)
     #endif
     if launchFirst { LaunchMarks.rootLaidOut() }
-    // The system controls' renderer, warmed at idle once the launch is over (`TwinControlWarmUp`; one Bool after the first).
-    if !TwinControlWarmUp.scheduled, window != nil { TwinControlWarmUp.schedule() }
     // RootHostingView.layout's: each pass up to the window's first frame, with its size (UILaunchFrameTests).
     (window as? MainWindow)?.noteRootLayoutToFirstFrame(size: bounds.size, ms: ms)
   }
