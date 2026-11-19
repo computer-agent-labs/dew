@@ -40,6 +40,10 @@ final class TwinEmbossedCard: NSView {
     layer?.addSublayer(chip)
     layer?.addSublayer(wash)
     layer?.addSublayer(emboss.light)
+    // The wash goes over the glass (`EmbossedGlassCircle`: the accent's circle over `FrameGlass`): the glass is a subview,
+    // and its layer landed above the wash, which then barely tinted the restart button (253,241,225 against
+    // today's 255,226,190). Only the restart button sets a wash.
+    wash.zPosition = 1
     sync(Shown(app.palette))
     observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app.palette) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
@@ -387,6 +391,7 @@ final class TwinUpdateReadyCard: NSView {
       super.layout()
       let size = indicator.intrinsicContentSize
       let scale = window?.backingScaleFactor ?? 2
+      // Centred on whole device pixels.
       indicator.frame = CGRect(x: ((bounds.width - size.width) / 2 * scale).rounded() / scale,
                                y: ((bounds.height - size.height) / 2 * scale).rounded() / scale, width: size.width, height: size.height)
     }
@@ -414,6 +419,9 @@ final class TwinUpdateReadyCard: NSView {
       addSubview(circle)
       arrow.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(arrow)
+      // Over the circle: the circle is a subview, and its glass's layer covered the arrow (the arrow 255,215,165
+      // through it, today's 255,143,0).
+      arrow.zPosition = 1
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityLabel("Restart now")
