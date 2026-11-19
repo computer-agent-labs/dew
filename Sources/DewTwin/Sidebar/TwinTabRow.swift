@@ -1558,8 +1558,7 @@ final class TwinTabRow: NSView {
     lastPill = pillRect
     let shown = self.shown
     let fillColor = (pressed && shown.pill.fill == .none ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
-    // The accent at 25 % is a Display P3 colour past sRGB: drawn unclamped, as today's SwiftUI blends it (`TwinWideFill`).
-    TwinWideFill.apply(fillColor, to: fill, radius: Metrics.tabRowCornerRadius, continuous: true, scale: window?.backingScaleFactor ?? 2)
+    if fill.backgroundColor != fillColor { fill.backgroundColor = fillColor }
     emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: shown.pill.isEmbossed && !pressed)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot.
     let dragged = shown.dragged

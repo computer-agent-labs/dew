@@ -528,16 +528,7 @@ final class TwinWorkspaceColumn: NSView {
       let color = selected || dropTarget || isPlaceholder ? shown.tile : shown.frameHighlight
       fill.frame = bounds
       fill.path = TwinShapes.continuous(bounds, radius: 10)
-      // Raspberry at 25 % is a Display P3 colour past sRGB: drawn unclamped, as today's SwiftUI blends it (`TwinWideFill`;
-      // measured: the current tile was 249 red where today's is 255).
-      let fillColor = (isPlaceholder ? color.opacity(0.4) : color).cgColor(in: appearance)
-      if TwinWideFill.wide(fillColor) != nil {
-        fill.fillColor = nil
-        TwinWideFill.apply(fillColor, to: fill, radius: 10, continuous: true, scale: window?.backingScaleFactor ?? 2)
-      } else {
-        if fill.contents != nil { fill.contents = nil }
-        fill.fillColor = fillColor
-      }
+      fill.fillColor = (isPlaceholder ? color.opacity(0.4) : color).cgColor(in: appearance)
       fill.opacity = selected || dropTarget || hovered || isPlaceholder ? 1 : 0
       // An unread workspace's tile glows in the accent (50 %, r4).
       fill.shadowColor = shown.accent.cgColor(in: appearance)
