@@ -108,6 +108,7 @@ final class TwinModalLayer: NSView {
       r.add(modals.blurBackground)
       r.add(self.system.env.settings.settings.allowBlurBehindModals)
       r.add(self.profileSignedIn(modals.modal))
+      r.add(self.isActiveWindowsLayer)
       return r
     }, changed: { [weak self] _ in self?.sync() })
   }
@@ -117,10 +118,27 @@ final class TwinModalLayer: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// A main window's layer shows the command modals only while its window is the active one (today's `CommandLayerRoot`
+  /// has `CommandModalLayer` only then). The root takes this layer out when its window stops being active, but on its
+  /// own observation's turn: a bar presented in the same turn as another window became active (the window opened, the
+  /// bar at once: ui/your buttons' second-window ⏎) was built here too, in the window left behind, and its field took
+  /// the command bar's place (`CommandBarFieldRegistry.field`) from the active window's, which then never took the
+  /// keyboard. A mini-window's layer is its own.
+  private var isActiveWindowsLayer: Bool { miniWindowTabID != nil || app.isActiveWindow }
+
+  /// Shows the modal already up as it goes into its window, as today's layer does when it appears: this layer is made
+  /// when its window becomes the active one, and a modal presented before that (in the same turn: the observation's
+  /// first reading already had it) was never shown here, nor its bar's field given the keyboard.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { sync() }
+  }
+
   /// `CommandModalHostingView.hitTest`: only while a command modal or the recent pages show.
   override func hitTest(_ point: NSPoint) -> NSView? {
     let recent = miniWindowTabID == nil && system.env.recentPages.isVisible
-    return recent || CommandModalLayer.showsContent(system.env.modals, miniWindowTabID: miniWindowTabID) ? super.hitTest(point) : nil
+    return recent || isActiveWindowsLayer && CommandModalLayer.showsContent(system.env.modals, miniWindowTabID: miniWindowTabID)
+      ? super.hitTest(point) : nil
   }
 
   /// The key that opened the command bar lays it out at once (`KeyboardMonitor.layOutCommandBar`), so its field takes the
@@ -197,7 +215,7 @@ final class TwinModalLayer: NSView {
 
   private func sync() {
     let modals = system.env.modals
-    let shows = modals.modal != nil && CommandModalLayer.showsContent(modals, miniWindowTabID: miniWindowTabID)
+    let shows = isActiveWindowsLayer && modals.modal != nil && CommandModalLayer.showsContent(modals, miniWindowTabID: miniWindowTabID)
     shownModal = shows ? modals.modal : nil
     // The main window's backdrop signs in with the command system while it shows (today's `registerWith`): the one the
     // Workspaces sheet's close takes down at once (`hideNow`).
