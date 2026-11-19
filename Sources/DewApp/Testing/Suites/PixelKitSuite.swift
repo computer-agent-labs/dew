@@ -237,8 +237,8 @@ final class PixelKitSuites: E2ESuiteProvider {
 
       s.test("kit tooltips", timeout: 300, requires: needs) { ctx in
         let k = try await PixelKit(ctx)
-        // A tooltip: the top bar's split screen button under the pointer (posted to the window), its bubble after the
-        // wait, on glass and on the solid frame.
+        // A tooltip: the top bar's sidebar button under the pointer (posted to the window), its bubble after the wait, on
+        // glass and on the solid frame. At the window's top left: Notification Center's banners cover its top right.
         @MainActor func tip() -> NSWindow? { k.w.childWindows?.first { $0 is DewToolTipWindow && $0.isVisible && $0.alphaValue > 0.9 } }
         for look in PixelKit.looks {
           for solid in [false, true] {
@@ -247,15 +247,15 @@ final class PixelKitSuites: E2ESuiteProvider {
             await ctx.sleep(0.8)
             await E2EInput.hover(to: NSPoint(x: k.w.frame.width * 0.6, y: k.w.frame.height * 0.5), in: k.w)
             try? await ctx.waitUntil("\(look.name): no tooltip before", timeout: 3) { tip() == nil }
-            await k.before("tooltip/split-screen/shown/\(look.name)\(solid ? "-solid" : "")-before")
-            guard let split = E2EViewFrames.frame("topbar.splitScreen", in: k.w) else {
-              ctx.log("\(look.name): no split screen button")
+            await k.before("tooltip/sidebar-toggle/shown/\(look.name)\(solid ? "-solid" : "")-before")
+            guard let control = E2EViewFrames.frame("topbar.sidebarToggle", in: k.w) else {
+              ctx.log("\(look.name): no sidebar button")
               continue
             }
-            await E2EInput.hover(to: NSPoint(x: split.midX, y: split.midY), in: k.w)
-            try? await ctx.waitUntil("\(look.name): the split screen tooltip", timeout: 4) { tip() != nil }
+            await E2EInput.hover(to: NSPoint(x: control.midX, y: control.midY), in: k.w)
+            try? await ctx.waitUntil("\(look.name): the sidebar button's tooltip", timeout: 4) { tip() != nil }
             await ctx.sleep(0.4)
-            await k.shoot("tooltip/split-screen/shown/\(look.name)\(solid ? "-solid" : "")")
+            await k.shoot("tooltip/sidebar-toggle/shown/\(look.name)\(solid ? "-solid" : "")")
           }
         }
         k.app.forcesSolidFrame = false
