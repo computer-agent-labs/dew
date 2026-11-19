@@ -491,7 +491,11 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: 15 - 2, y: y + (height - ls.height) / 2, width: ls.width, height: ls.height)
       Self.fade(label, to: showsPicker ? 0 : (dimmed ? 0.5 : 1), motion: fadeMotion)
-      help.frame = CGRect(x: label.frame.maxX - 2 + 8, y: y + (height - 16) / 2, width: 16, height: 16)
+      // 8 pt after the label's words at their own width (the label's frame is that rounded up), the origin on a pixel as
+      // SwiftUI's HStack places it (19 Nov: the "?" sat 0.74 px right and half a pixel high).
+      let words = label.attributedStringValue.length > 0 ? label.attributedStringValue.size().width
+        : (label.stringValue as NSString).size(withAttributes: [.font: label.font as Any]).width
+      help.frame = TwinPixel.origin(CGRect(x: 15 + words + 8, y: y + (height - 16) / 2, width: 16, height: 16), scale: window?.backingScaleFactor ?? 2)
       trailing.frame = CGRect(x: Self.width - 15 - size.width, y: y + (height - size.height) / 2, width: size.width, height: size.height)
       y += height + 12
     }
@@ -532,8 +536,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         glyph.contents = image.image
         glyph.contentsScale = image.scale
-        glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
-                             height: image.size.height)
+        glyph.frame = TwinPixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
       }
     }
   }
