@@ -1938,15 +1938,15 @@ final class TwinShelfPlaceholder: NSView {
   override func isAccessibilityElement() -> Bool { false }
   override func accessibilityChildren() -> [Any]? { [] }
 
-  /// `color` with Core Image's `CIColorControls` brightness `-amount` applied (in its linear working space: each channel
-  /// less `amount`, clamped at 0), alpha kept, resolved in `appearance`.
+  /// `color` with SwiftUI's `.brightness(-amount)` applied (each encoded sRGB channel less `amount`, clamped at 0; it was
+  /// worked in linear light, as Core Image's working space), alpha kept, resolved in `appearance`.
   static func dimmed(_ color: NSColor, by amount: CGFloat, in appearance: NSAppearance) -> NSColor {
     var rgb: NSColor?
     appearance.performAsCurrentDrawingAppearance { rgb = color.usingColorSpace(.sRGB) }
     guard let rgb else { return color }
-    func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-    func encoded(_ c: CGFloat) -> CGFloat { c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055 }
-    func shift(_ c: CGFloat) -> CGFloat { encoded(max(0, linear(c) - amount)) }
+    // In the encoded sRGB values, as today's pixels show: the placeholder is 5 levels under Unsorted's card in light
+    // (255 → 250) and dark (29 → 24); in linear light a dark card went to black and a light one moved 2.
+    func shift(_ c: CGFloat) -> CGFloat { max(0, c - amount) }
     return NSColor(srgbRed: shift(rgb.redComponent), green: shift(rgb.greenComponent), blue: shift(rgb.blueComponent), alpha: rgb.alphaComponent)
   }
 }

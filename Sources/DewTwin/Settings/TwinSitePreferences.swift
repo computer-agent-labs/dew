@@ -75,7 +75,9 @@ final class TwinSitePreferencesList: NSView {
   private let env: CommandEnvironment
   private let app: AppState
   private let showsTitle: Bool
-  private let side = NSView()
+  /// Flipped: its title, rows and hairline are laid out from the top (a plain NSView put the title at the bottom and
+  /// "Default" at the top in the Website settings modal).
+  private let side = TwinSettingsPage.Flipped()
   private let title = TwinLabel(labelWithString: "All websites")
   private let divider = TwinStillLayer()
   private let listScroll = NSScrollView()
@@ -85,6 +87,9 @@ final class TwinSitePreferencesList: NSView {
   /// The column's background colour, read while in a window (layout reads only this).
   private let colorFeed = TwinPaletteFeed()
   private let editorScroll = NSScrollView()
+  /// The scroll view's document: the editor 4 pt down in it (`.padding(.vertical, 4)` inside today's ScrollView; it was
+  /// at the top, 4 px high, in the Website settings modal and Settings › Websites alike).
+  private let editorHost = TwinSettingsPage.Flipped()
   private var editorView: TwinSitePreferencesView?
   /// Selected host ("" = Default).
   private var selected: String?
@@ -117,6 +122,7 @@ final class TwinSitePreferencesList: NSView {
     side.addSubview(listScroll)
     editorScroll.drawsBackground = false
     editorScroll.hasVerticalScroller = false
+    editorScroll.documentView = editorHost
     addSubview(editorScroll)
     let hosts = self.hosts
     lastHosts = hosts
@@ -163,7 +169,7 @@ final class TwinSitePreferencesList: NSView {
       let store = TwinSitePreferenceStoreObserver(sites.store) { [weak self] in self?.edited() }
       let editor = SitePreferenceEditor(host: selected.isEmpty ? nil : selected, store: store, engine: sites.engine)
       let view = TwinSitePreferencesView(editor: editor, env: env, app: app)
-      editorScroll.documentView = view
+      editorHost.addSubview(view)
       editorView = view
     }
     needsLayout = true
@@ -228,8 +234,9 @@ final class TwinSitePreferencesList: NSView {
     editorScroll.frame = CGRect(x: ex, y: 0, width: max(0, bounds.width - ex), height: bounds.height)
     lastEditorWidth = editorScroll.frame.width
     if let editorView {
-      let h = editorView.height(width: editorScroll.frame.width) + 8
-      editorView.frame = CGRect(x: 0, y: 0, width: editorScroll.frame.width, height: max(h, bounds.height))
+      let h = editorView.height(width: editorScroll.frame.width)
+      editorHost.frame = CGRect(x: 0, y: 0, width: editorScroll.frame.width, height: max(h + 8, bounds.height))
+      editorView.frame = CGRect(x: 0, y: 4, width: editorScroll.frame.width, height: max(h, bounds.height - 8))
     }
   }
 }

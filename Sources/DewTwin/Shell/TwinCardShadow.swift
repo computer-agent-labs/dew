@@ -121,7 +121,16 @@ final class TwinCardShadow: NSView {
     for (layers, card) in zip(pieceLayers, cards) {
       guard let slice = Self.slice(style, cornerRadius: card.cornerRadius, coverRadius: card.coverRadius, dark: dark, scale: scale),
             card.rect.width >= 2 * slice.extent, card.rect.height >= 2 * slice.extent else {
+        // A card smaller than two corners (a Lazy Search with one or two rows: 107 pt for the 128 the slices need) had no
+        // shadow at all: its whole shadow drawn at its own size, on the first piece.
         layers.forEach { $0.isHidden = true }
+        if let whole = Self.whole(style, size: card.rect.size, cornerRadius: card.cornerRadius, coverRadius: card.coverRadius, dark: dark,
+                                  scale: scale), let piece = layers.first {
+          piece.isHidden = false
+          piece.contents = whole.image
+          piece.contentsScale = scale
+          TwinLayerMotion.set(piece, frame: card.rect.insetBy(dx: -whole.reach, dy: -whole.reach), animation: animation, gated: gated)
+        }
         continue
       }
       let frames = Self.pieceFrames(card.rect, reach: slice.reach, cap: slice.reach + slice.extent)
@@ -444,6 +453,62 @@ final class TwinCardShadow: NSView {
   }
 
   private static var slices: [SliceKey: Slice] = [:]
+
+  private struct WholeKey: Hashable {
+    var slice: SliceKey
+    var width: Int
+    var height: Int
+  }
+  private static var wholes: [WholeKey: (image: CGImage, reach: CGFloat)] = [:]
+
+  /// A card's whole shadow at its own size, for a card too small to slice: the same layers, blur and cut-out as `slice`,
+  /// on a square plane (the blur's) of the card's longer side, cropped to the card plus `reach` all round.
+  static func whole(_ style: Style, size: CGSize, cornerRadius: CGFloat, coverRadius: CGFloat, dark: Bool,
+                    scale: CGFloat) -> (image: CGImage, reach: CGFloat)? {
+    guard scale > 0, size.width > 0, size.height > 0 else { return nil }
+    let w = Int((size.width * scale).rounded()), h = Int((size.height * scale).rounded())
+    let key = WholeKey(slice: SliceKey(style: style, cornerRadius: cornerRadius, coverRadius: coverRadius, dark: dark, scale: scale),
+                       width: w, height: h)
+    if let made = wholes[key] { return made }
+    let reach = (style.reach * scale).rounded(.up) / scale
+    let r = Int((reach * scale).rounded())
+    let pixels = max(w, h) + 2 * r
+    let count = pixels * pixels
+    let side = CGFloat(pixels) / scale
+    let cardW = CGFloat(w) / scale, cardH = CGFloat(h) / scale
+    // The card at the plane's top left, `reach` in (Core Graphics' origin is at the bottom: its y from there).
+    let cardY = side - reach - cardH
+    func coverage(_ path: CGPath, alpha: Double) -> [Float]? {
+      var mask = [UInt8](repeating: 0, count: count)
+      let drawn = mask.withUnsafeMutableBytes { bytes -> Bool in
+        guard let context = CGContext(data: bytes.baseAddress, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+        context.scaleBy(x: scale, y: scale)
+        context.setAlpha(alpha)
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.addPath(path)
+        context.fillPath()
+        return true
+      }
+      return drawn ? mask.map { Float($0) / 255 } : nil
+    }
+    var total = [Float](repeating: 0, count: count)
+    for layer in style.layers {
+      let rect = CGRect(x: reach, y: cardY - layer.y, width: cardW, height: cardH)
+      guard var plane = coverage(TwinShapes.roundedRect(rect, radius: cornerRadius), alpha: dark ? layer.darkOpacity : layer.lightOpacity)
+      else { return nil }
+      gaussianBlur(&plane, side: pixels, sigma: Float(layer.blur * scale))
+      for i in 0..<count { total[i] = plane[i] + total[i] * (1 - plane[i]) }
+    }
+    guard let cover = coverage(TwinShapes.roundedRect(CGRect(x: reach, y: cardY, width: cardW, height: cardH), radius: coverRadius), alpha: 1)
+    else { return nil }
+    for i in 0..<count { total[i] *= 1 - cover[i] }
+    let alpha = total.map { UInt8(max(0, min(255, ($0 * 255).rounded()))) }
+    guard let image = blackImage(alpha: alpha, width: pixels, height: pixels)?
+      .cropping(to: CGRect(x: 0, y: 0, width: w + 2 * r, height: h + 2 * r)) else { return nil }
+    wholes[key] = (image, reach)
+    return (image, reach)
+  }
 
   /// The blurred shapes of a card just big enough for both corners, with `reach` around it (today's `Cast`), with the
   /// card's cover shape cut out (what the mask did), cut into its corners and edges. Blurred on the CPU by Accelerate, a

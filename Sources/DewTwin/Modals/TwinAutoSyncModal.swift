@@ -40,10 +40,15 @@ final class TwinAutoSyncModal: NSView {
     let current = sync?.autoSync ?? []
     let value = selection ?? (current.isEmpty ? [.session, .cookies] : current)
     let env = self.env
-    let grid = GridContent(grid: TwinAutoSyncGrid(app: app, selection: value, idPrefix: "autoSync.tile") { [weak self] picked in
+    let tiles = TwinAutoSyncGrid(app: app, selection: value, idPrefix: "autoSync.tile") { [weak self] picked in
       self?.selection = picked
       self?.rebuild()
-    })
+    }
+    // `AutoSyncGrid` itself: no row padding (only `.padding(1)`), columns `GridItem`'s 8 pt apart (`spacing: 10` is the
+    // rows'): the tiles were 166 pt for today's 177 and the card 20 pt taller.
+    tiles.padding = .zero
+    tiles.columnSpacing = 8
+    let grid = GridContent(grid: tiles)
     let buttons = [
       TwinPromptCard.Button(title: Self.mainButtonTitle(value, current: current), role: value == current ? .cancelAction : .mainAction) {
         sync?.setAutoSync(value, showNotification: true)

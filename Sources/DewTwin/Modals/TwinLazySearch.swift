@@ -121,6 +121,9 @@ final class TwinLazySearch: NSView {
     glass.rimInset = 1
     clip.addSubview(glass)
     headerIcon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
+    // Over the glass: AppKit keeps the clip's subviews' layers in their order and a sublayer of its own can end up under
+    // them, where the card's glass hid the magnifier (and a mode's or site's icon) in every capture.
+    headerIcon.zPosition = 1
     clip.layer?.addSublayer(headerIcon)
     ghost.font = .systemFont(ofSize: 18)
     ghost.lineBreakMode = .byClipping
@@ -1141,7 +1144,8 @@ final class TwinLazySearch: NSView {
       // Leading in its 25 pt frame, centred on the 60 pt header.
       let box = CGRect(x: iconX, y: headerY + (Self.headerHeight - 20) / 2, width: 20, height: 20)
       headerIcon.setAffineTransform(.identity)
-      headerIcon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
+      // On a pixel as SwiftUI places the 25 pt icon frame (20.5 + 4: a half, rounded right).
+      headerIcon.frame = drawn.frame.offsetBy(dx: TwinPixel.round(box.minX, scale: scale), dy: TwinPixel.round(box.minY, scale: scale))
       if drawn.safari { headerIcon.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
     }
     // The key chips at the trailing end, 20 pt in, 8 apart: what Tab does ("⇥ Search YouTube") first, when Tab opens
@@ -1154,10 +1158,13 @@ final class TwinLazySearch: NSView {
     let showsChips = showsTab || showsModifiers
     tabChip.isHidden = !showsTab
     for (_, chip) in modifierChips { chip.isHidden = !showsModifiers }
-    var trailing = clip.bounds.width + 1 - 20 - 1
+    // 20 pt in from the card's edge (`clip.bounds.width + 1` in the clip's coordinates): today's header is laid out on
+    // the whole card and only clipped 1 pt in, so its `.padding(.trailing, 20)` counts from the edge (the chips sat 1 px
+    // left of today's).
+    var trailing = clip.bounds.width + 1 - 20
     // ⌥⌘N's bar floats alone over another app: an × at its end, 16 pt in, 10 after the field or the chips' 20 pt.
     if let closeButton {
-      let end = clip.bounds.width + 1 - 16 - 1
+      let end = clip.bounds.width + 1 - 16
       closeButton.frame = CGRect(x: end - 24, y: headerY + (Self.headerHeight - 24) / 2, width: 24, height: 24)
       trailing = closeButton.frame.minX - 10 - (showsChips || picking ? 20 : 0)
     }
@@ -1192,7 +1199,7 @@ final class TwinLazySearch: NSView {
       for chip in laidOut.reversed() {
         let s = chip.fittingSize
         trailing -= s.width
-        chip.frame = CGRect(x: trailing, y: headerY + (Self.headerHeight - s.height) / 2, width: s.width, height: s.height)
+        chip.frame = TwinPixel.origin(CGRect(x: trailing, y: headerY + (Self.headerHeight - s.height) / 2, width: s.width, height: s.height), scale: scale)
         trailing -= 8
       }
       trailing += 8 - 10
@@ -1232,12 +1239,18 @@ final class TwinLazySearch: NSView {
     }
     fieldX -= 5
     let fieldHeight = ceil(field.field.intrinsicContentSize.height)
-    let fieldFrame = CGRect(x: fieldX, y: headerY + (Self.headerHeight - fieldHeight) / 2, width: max(0, trailing - fieldX), height: fieldHeight)
-    TwinLayerMotion.set(field.field, frame: fieldFrame, animation: motion, gated: false)
-    // The ghost completion behind the field (`shown.ghost`: empty when there's nothing to complete).
+    let fieldRect = CGRect(x: fieldX, y: headerY + (Self.headerHeight - fieldHeight) / 2, width: max(0, trailing - fieldX), height: fieldHeight)
+    // By its alignment rect, as SwiftUI places the representable's text field (and as the list modals' field is): its
+    // cell's own inset falls outside it. Framed directly, the typed text sat 2 px right of today's.
+    // On the pixel grid as SwiftUI puts it (a half down and right: logged today 244.0/207.0, here 243.5/206.5 before);
+    // the clip sits on whole pixels in the card, the card on the window's.
+    TwinLayerMotion.set(field.field, frame: TwinPixel.origin(field.field.frame(forAlignmentRect: fieldRect), scale: scale), animation: motion,
+                        gated: false)
+    // The ghost completion behind the field (`shown.ghost`: empty when there's nothing to complete): today's `Text`
+    // in the field's background starts at the field's alignment rect; the label's own 2 pt inset comes off.
     ghost.setIfChanged(shown.ghost)
     ghost.isHidden = shown.ghost.length == 0
-    TwinLayerMotion.set(ghost, frame: fieldFrame, animation: motion, gated: false)
+    TwinLayerMotion.set(ghost, frame: TwinPixel.origin(fieldRect, scale: scale).offsetBy(dx: -2, dy: 0), animation: motion, gated: false)
     // The list under the header; a capped list keeps 8 pt under it.
     TwinLayerMotion.set(scroll, frame: CGRect(x: -1, y: headerY + Self.headerHeight, width: size.width, height: listHeight), animation: cardMotion)
     let listBottom = scroll.frame.maxY + (listCapped ? 8 : 0)
@@ -1686,7 +1699,17 @@ final class TwinLazySearch: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
-    override var fittingSize: NSSize { NSSize(width: 0, height: ceil(max(name.intrinsicContentSize.height, 13)) + 16) }
+    /// The hat and glasses as `DewImage.symbol(.incognito).font(.system(size: 13))` draws them: the custom symbol at its own
+    /// size for a 13 pt font (not squeezed to 13 pt tall), which makes the HStack, and so the banner, 4 pt taller than
+    /// its text (the card was 4 pt short in private browsing).
+    private var hatImage: NSImage? {
+      guard let image = DewImage.nsImage(named: DewSymbol.incognito.rawValue) else { return nil }
+      return image.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)) ?? image
+    }
+
+    override var fittingSize: NSSize {
+      NSSize(width: 0, height: ceil(max(name.intrinsicContentSize.height, hatImage?.size.height ?? 13)) + 16)
+    }
 
     override func layout() {
       super.layout()
@@ -1694,10 +1717,9 @@ final class TwinLazySearch: NSView {
       fill.frame = bounds
       fill.backgroundColor = InkGlass.searchBanner.cgColor(in: appearance)
       var x: CGFloat = 16
-      if let image = DewImage.nsImage(named: DewSymbol.incognito.rawValue) {
+      if let image = hatImage {
         let scale = window?.backingScaleFactor ?? 2
-        let aspect = image.size.width / max(1, image.size.height)
-        let size = CGSize(width: 13 * aspect, height: 13)
+        let size = image.size
         if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8,
                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
           rep.size = size
@@ -1709,7 +1731,7 @@ final class TwinLazySearch: NSView {
           NSGraphicsContext.restoreGraphicsState()
           hat.contents = rep.cgImage
           hat.contentsScale = scale
-          hat.frame = CGRect(x: x, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+          hat.frame = TwinPixel.origin(CGRect(x: x, y: (bounds.height - size.height) / 2, width: size.width, height: size.height), scale: scale)
           x += size.width + 8
         }
       }
