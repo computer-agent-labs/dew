@@ -158,11 +158,17 @@ class TwinLabel: NSTextField {
   // Every setter that can change the size clears it, whether or not AppKit invalidates the size for it.
   override var stringValue: String {
     get { super.stringValue }
-    set { forgetSize(); super.stringValue = newValue }
+    set { forgetSize(); if !settingString { store.setPlainString() }; super.stringValue = newValue }
   }
   override var attributedStringValue: NSAttributedString {
     get { super.attributedStringValue }
-    set { forgetSize(); super.attributedStringValue = newValue }
+    set {
+      forgetSize()
+      store.set(string: newValue)
+      settingString = true
+      defer { settingString = false }
+      super.attributedStringValue = newValue
+    }
   }
   override var objectValue: Any? {
     get { super.objectValue }
@@ -216,6 +222,93 @@ class TwinLabel: NSTextField {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     forgetSize()
+  }
+
+  // MARK: Its words drawn as today's `Text` (TwinTextStore)
+
+  private var store = TwinTextStore()
+  /// An attributed string being set (AppKit may pass it through `stringValue`, which isn't a plain string then).
+  private var settingString = false
+  override func viewWillDraw() {
+    store.willDraw(self)
+    super.viewWillDraw()
+  }
+  override var textColor: NSColor? {
+    get { super.textColor }
+    set { store.set(textColor: newValue); super.textColor = newValue }
+  }
+}
+
+/// What a label's words are drawn into: a fresh backing store each time their colour changes, as today's `Text` draws them.
+///
+/// Core Animation keeps an AppKit view's drawing in a backing store whose format it picks from the first drawing: words in
+/// one colour (black or white, at any alpha) go into an alpha-only store (A8) with the colour put on when composited, which
+/// is byte for byte what SwiftUI's `Text` draws. A later drawing in another colour (the window going dark or light, a
+/// hovered or dimmed label, a new colour in its string) turns that store into a colour one (BGRA8888) for good, and words
+/// drawn there come out a level lighter at their edges: about half the glyph edge pixels of every label once the app had
+/// gone dark and back. So
+/// before a drawing whose colours aren't the last drawing's, the label lets its store go and Core Animation makes a new
+/// one from that drawing, the same as for a label just made.
+struct TwinTextStore {
+  /// What the words were last drawn in: the appearance (a dynamic colour's look), the colours set, enabled (a disabled
+  /// label's colour), the cell's background style (an emphasized one's colour).
+  private struct Ink: Equatable {
+    var appearance: NSAppearance.Name
+    var colors: Int
+    var enabled: Bool
+    var style: Int
+  }
+  private var drawn: Ink?
+  /// Counts the changes of the colours set: the text colour, and the colours an attributed string carries.
+  private var colors = 0
+  private var textColor: NSColor?
+  private var stringColors: [NSColor] = []
+
+  /// The text colour set (`textColor`): a change only if it isn't the same colour.
+  mutating func set(textColor color: NSColor?) {
+    if color != textColor { colors &+= 1 }
+    textColor = color
+  }
+
+  /// A string set with its own attributes: a change if its colours aren't the last string's.
+  mutating func set(string: NSAttributedString) {
+    var found: [NSColor] = []
+    string.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: string.length)) { value, _, _ in
+      if let color = value as? NSColor { found.append(color) }
+    }
+    if found != stringColors { colors &+= 1 }
+    stringColors = found
+  }
+
+  /// A plain string set: drawn in the text colour again, a change if the last string had colours of its own.
+  mutating func setPlainString() {
+    if !stringColors.isEmpty { colors &+= 1 }
+    stringColors = []
+  }
+
+  /// Before a drawing: a new store when the colours aren't the last drawing's.
+  @MainActor mutating func willDraw(_ field: NSTextField) {
+    let ink = Ink(appearance: field.effectiveAppearance.name, colors: colors, enabled: field.isEnabled,
+                  style: field.cell?.backgroundStyle.rawValue ?? 0)
+    defer { drawn = ink }
+    guard let drawn, drawn != ink, field.currentEditor() == nil, let layer = field.layer else { return }
+    Self.renew(layer, of: field)
+  }
+
+  /// Lets the view's drawn contents go (every backing store in its layer tree, never an image someone set) and asks for a
+  /// drawing, which makes the store anew. The tree includes the text field's own inner views (on macOS 26 its words are in
+  /// a layer AppKit's inner view owns): a walk that stopped at another view's layer left the store as it was in the app.
+  @MainActor static func renew(_ layer: CALayer, of view: NSView) {
+    func walk(_ l: CALayer) {
+      if let contents = l.contents, CFGetTypeID(contents as CFTypeRef) != CGImage.typeID {
+        l.contents = nil
+        l.setNeedsDisplay()
+      }
+      for sub in l.sublayers ?? [] { walk(sub) }
+    }
+    walk(layer)
+    func mark(_ v: NSView) { v.needsDisplay = true; v.subviews.forEach(mark) }
+    mark(view)
   }
 }
 
@@ -337,8 +430,27 @@ final class TwinWrapLabel: NSTextField {
         copy.lineBreakStrategy = .standard
         m.addAttribute(.paragraphStyle, value: copy, range: range)
       }
+      store.set(string: m)
+      settingString = true
+      defer { settingString = false }
       super.attributedStringValue = m
     }
+  }
+
+  // Its words drawn as today's `Text` (`TwinTextStore`, as `TwinLabel`'s).
+  private var store = TwinTextStore()
+  private var settingString = false
+  override func viewWillDraw() {
+    store.willDraw(self)
+    super.viewWillDraw()
+  }
+  override var textColor: NSColor? {
+    get { super.textColor }
+    set { store.set(textColor: newValue); super.textColor = newValue }
+  }
+  override var stringValue: String {
+    get { super.stringValue }
+    set { if !settingString { store.setPlainString() }; super.stringValue = newValue }
   }
 }
 
