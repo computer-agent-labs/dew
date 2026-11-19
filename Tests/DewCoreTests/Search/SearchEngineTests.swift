@@ -7,8 +7,9 @@ final class SearchEngineTests: XCTestCase {
     let known: [SearchEngine] = [.google, .chatGPT, .perplexity, .duckDuckGo, .ecosia, .bing, .youtube, .googleImages, .googleMaps, .wikipedia,
                                  .amazon, .twitter, .gmail, .exa]
     for engine in known { XCTAssertEqual(SearchEngine(rawValue: engine.rawValue), engine) }
-    let custom = "https://example.com/search?q=[searchTerms]"
-    XCTAssertEqual(SearchEngine.custom(custom).rawValue, custom)
+    for custom in ["https://example.com/search?q=%s", "https://example.com/search?q=[searchTerms]"] {
+      XCTAssertEqual(SearchEngine(rawValue: SearchEngine.custom(custom).rawValue), .custom(custom), "saved as it was: \(custom)")
+    }
     XCTAssertEqual(SearchEngine(rawValue: "https://unknown-engine.com/search"), .custom("https://unknown-engine.com/search"))
   }
 
@@ -53,15 +54,17 @@ final class SearchEngineTests: XCTestCase {
     XCTAssertEqual(kagi.displayTitle, "Kagi (custom)")
   }
 
-  /// "Edit custom search engine": an address as typed becomes the template; Chrome's and Firefox's `%s` is where the words
-  /// go (saved as "q=%s[searchTerms]", every search went to "%s" and the words).
+  /// "Edit custom search engine": an address as typed becomes the template, saved and shown with `%s` (Chrome's way)
+  /// where the words go; `[searchTerms]`, which Dew saved before, is read as it, and so is the two run
+  /// together (`q=%s[searchTerms]`, how a pasted `%s` was saved before it was read).
   func testCustomTemplateFromWhatsTyped() {
     let rows: [(typed: String, template: String?)] = [
-      ("kagi.com/search?q=", "https://kagi.com/search?q=[searchTerms]"),
-      ("https://kagi.com/search?q=%s", "https://kagi.com/search?q=[searchTerms]"),
-      ("https://kagi.com/search?q=%s[searchTerms]", "https://kagi.com/search?q=[searchTerms]"),
-      (" https://search.example.org/?q=%s&lang=en\n", "https://search.example.org/?q=[searchTerms]&lang=en"),
-      ("https://example.org/search/[searchTerms]", "https://example.org/search/[searchTerms]"),
+      ("kagi.com/search?q=", "https://kagi.com/search?q=%s"),
+      ("https://kagi.com/search?q=%s", "https://kagi.com/search?q=%s"),
+      ("https://kagi.com/search?q=[searchTerms]", "https://kagi.com/search?q=%s"),
+      ("https://kagi.com/search?q=%s[searchTerms]", "https://kagi.com/search?q=%s"),
+      (" https://search.example.org/?q=%s&lang=en\n", "https://search.example.org/?q=%s&lang=en"),
+      ("https://example.org/search/[searchTerms]", "https://example.org/search/%s"),
       ("https://example.org/search", "https://example.org/search"),
       ("hello", nil),
       ("ftp://example.org/?q=", nil),
@@ -69,11 +72,17 @@ final class SearchEngineTests: XCTestCase {
     for row in rows {
       XCTAssertEqual(SearchEngine.customTemplate(typed: row.typed)?.template, row.template, row.typed)
     }
-    let engine = SearchEngine.custom(SearchEngine.customTemplate(typed: "https://kagi.com/search?q=%s")!.template)
-    XCTAssertEqual(engine.searchURL(for: "swift actors")?.absoluteString, "https://kagi.com/search?q=swift%20actors")
-    // One saved before `%s` was read searches with the words in its place.
-    let saved = SearchEngine.custom("https://kagi.com/search?q=%s[searchTerms]")
-    XCTAssertEqual(saved.searchURL(for: "swift actors")?.absoluteString, "https://kagi.com/search?q=swift%20actors")
+    XCTAssertEqual(SearchEngine.customTemplate(typed: "https://kagi.com/search?q=%s")?.url.host(), "kagi.com")
+    // Saved with %s, before with [searchTerms], or the two run together: each searches with the words in their place,
+    // is named and shown with %s, and reads its own result pages.
+    for saved in ["https://kagi.com/search?q=%s", "https://kagi.com/search?q=[searchTerms]", "https://kagi.com/search?q=%s[searchTerms]"] {
+      let engine = SearchEngine.custom(saved)
+      XCTAssertEqual(engine.searchURL(for: "swift actors")?.absoluteString, "https://kagi.com/search?q=swift%20actors", saved)
+      XCTAssertEqual(engine.name, "Kagi", saved)
+      XCTAssertEqual(engine.displaySubtitle, "https://kagi.com/search?q=%s", saved)
+      XCTAssertEqual(engine.searchTerms(in: "https://kagi.com/search?q=swift%20actors"), "swift actors", saved)
+    }
+    XCTAssertEqual(SearchEngine.custom("https://kagi.com/search?q=%s[searchTerms]").rawValue, "https://kagi.com/search?q=%s")
   }
 
   func testSearchTermsRoundTrip() {

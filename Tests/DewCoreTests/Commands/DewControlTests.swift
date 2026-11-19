@@ -129,11 +129,11 @@ final class DewControlTests: XCTestCase {
   func testSearchEngineMustBeAnEngineOrATemplate() throws {
     let (env, _) = environment()
     XCTAssertEqual(try DewSettings.set("search-engine", to: "Google", env: env), "google", "a name in any case")
-    let template = "https://example.com/s?q=[searchTerms]"
-    XCTAssertEqual(try DewSettings.set("search-engine", to: template, env: env), template)
+    let template = "https://example.com/s?q=%s"
+    XCTAssertEqual(try DewSettings.set("search-engine", to: template, env: env), template, "saved with %s, as other browsers write it")
     XCTAssertEqual(try DewSettings.set("search-engine", to: "https://example.com/s?q=", env: env), template, "added after a trailing =")
-    XCTAssertEqual(try DewSettings.set("search-engine", to: "https://example.com/s?q=%s", env: env), template, "%s is what other browsers write")
-    XCTAssertEqual(try DewSettings.set("search-engine", to: "https://example.com/s?q=%s&hl=en", env: env), "https://example.com/s?q=[searchTerms]&hl=en")
+    XCTAssertEqual(try DewSettings.set("search-engine", to: "https://example.com/s?q=[searchTerms]", env: env), template, "[searchTerms] read as %s")
+    XCTAssertEqual(try DewSettings.set("search-engine", to: "https://example.com/s?q=[searchTerms]&hl=en", env: env), "https://example.com/s?q=%s&hl=en")
     _ = try DewSettings.set("search-engine", to: template, env: env)
     for bad in ["Goggle", "https://example.com/", "https://example.com/s?q=x", "example.com/s?q=[searchTerms]", "file:///x?q=[searchTerms]"] {
       XCTAssertThrowsError(try DewSettings.set("search-engine", to: bad, env: env), bad)

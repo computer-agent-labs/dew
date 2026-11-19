@@ -126,7 +126,7 @@ public enum DewSettings {
     .bool("peek-applet-links", section: "Websites", title: "Peek links from applets", .peekAppletLinks),
     .bool("peek-locked-page-links", section: "Websites", title: "Peek links from locked pages", .peekLockedPageLinks),
     // Search
-    DewSetting("search-engine", section: "Search", title: "Search engine (a name, or a URL with [searchTerms])",
+    DewSetting("search-engine", section: "Search", title: "Search engine (a name, or a URL with %s)",
                kind: .text,
                get: { $0.settings.settings.preferredSearchEngine.rawValue },
                set: { env, value in env.settings.settings.preferredSearchEngine = try searchEngine(from: value) }),
@@ -197,18 +197,19 @@ public enum DewSettings {
     }
   }
 
-  /// A built-in engine by name, or a web address with `[searchTerms]` in it. `%s`, which other browsers write, means the
-  /// same, and an address ending in `=` gets it added. (Settings adds it to any query, but `?q=x` would search for `x` and
-  /// the terms run together.) `SearchEngine(rawValue:)` takes any text as a template, and a search with that one goes
-  /// nowhere.
+  /// A built-in engine by name, or a web address with `%s` where the words go, saved so (`[searchTerms]`, which Dew
+  /// wrote before, means the same), and an address ending in `=` gets it added. (Settings adds it to any query, but `?q=x`
+  /// would search for `x` and the terms run together.) `SearchEngine(rawValue:)` takes any text as a template, and a
+  /// search with that one goes nowhere.
   static func searchEngine(from text: String) throws -> SearchEngine {
     let builtIn = SearchEngine.allCases.first { engine in
       if case .custom = engine { return false }
       return engine.rawValue.caseInsensitiveCompare(text) == .orderedSame
     }
     if let builtIn { return builtIn }
-    let placeholder = "[searchTerms]"
-    var template = text.replacingOccurrences(of: "%s", with: placeholder)
+    let placeholder = SearchEngine.placeholder
+    var template = text.replacingOccurrences(of: placeholder + SearchEngine.legacyPlaceholder, with: placeholder)
+      .replacingOccurrences(of: SearchEngine.legacyPlaceholder, with: placeholder)
     let invalid = DewSettingError.invalidValue(key: "search-engine", value: text, expected: "an engine's name (google, duckDuckGo…) or a web address with \(placeholder) in it")
     guard let url = URL(string: template.replacingOccurrences(of: placeholder, with: "x")), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
           url.host != nil else { throw invalid }
