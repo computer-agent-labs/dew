@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import IOSurface
 
 /// Pixel captures, area "shell" (19 Nov 2026): the same spec runs in today's app and
 /// the AppKit twin, and every capture is diffed exactly. Each test drives one surface through the app's own actions and
@@ -191,6 +192,10 @@ enum PixelShell {
       for s in l.sublayers ?? [] { walk(s) }
     }
     walk(root)
+    if target == nil, ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT"] == "public" {
+      attachPublicBackdrop(ctx, root, frame, what)
+      return
+    }
     let sel = NSSelectorFromString("copyImageInRect:options:completionQueue:handler:")
     guard let layer = target, layer.responds(to: sel) else { ctx.log("rb backdrop \(what): no RenderBox layer"); return }
     typealias CopyImage = @convention(c) (AnyObject, Selector, CGRect, AnyObject?, AnyObject, AnyObject) -> Void
@@ -284,6 +289,41 @@ enum PixelShell {
     ctx.log("backdrop path \(what): \(found.map { "RenderBox (\($0))" } ?? "NOT RenderBox (fallback)") frame \(frame)")
     return ctx.expect(found != nil, "the New Page backdrop (\(what)) is drawn by RenderBox",
                       "no RBLayer at the backdrop's frame \(frame): the twin fell back to Core Graphics (a RenderBox class or method missing?)")
+  }
+
+  /// The twin's public gradient route's own bytes (its layer's IOSurface, sRGB), attached under the same name as
+  /// today's RenderBox pixels (`rb-backdrop-<what>.png`) so the two shaders' output can be diffed apart from Core
+  /// Animation's compositing. `DEW_W178_DIAG_CADITHER=1` (diagnostic only, test code): also turns on Core Animation's
+  /// undocumented `contentsDither` on that layer, as RenderBox's image-queue layer has it, to see whether that is all a
+  /// wide-gamut screen's difference is.
+  static func attachPublicBackdrop(_ ctx: E2EContext, _ root: CALayer, _ frame: CGRect, _ what: String) {
+    var found: CALayer?
+    func walk(_ l: CALayer) {
+      guard found == nil else { return }
+      if l.contents != nil, !l.isHidden {
+        let f = l.convert(l.bounds, to: root)
+        if abs(f.minX - frame.minX) <= 1, abs(f.width - frame.width) <= 1 { found = l; return }
+      }
+      for s in l.sublayers ?? [] { walk(s) }
+    }
+    walk(root)
+    guard let layer = found, let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == IOSurfaceGetTypeID() else {
+      ctx.log("public backdrop \(what): no surface"); return
+    }
+    if ProcessInfo.processInfo.environment["DEW_W178_DIAG_CADITHER"] == "1" {
+      layer.setValue(true, forKey: "contentsDither")
+      ctx.log("public backdrop \(what): diagnostic contentsDither on")
+    }
+    let surface = unsafeBitCast(contents as CFTypeRef, to: IOSurfaceRef.self)
+    IOSurfaceLock(surface, .readOnly, nil)
+    defer { IOSurfaceUnlock(surface, .readOnly, nil) }
+    let w = IOSurfaceGetWidth(surface), h = IOSurfaceGetHeight(surface), bpr = IOSurfaceGetBytesPerRow(surface)
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let ctxImage = CGContext(data: IOSurfaceGetBaseAddress(surface), width: w, height: h, bitsPerComponent: 8, bytesPerRow: bpr, space: space,
+                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+          let image = ctxImage.makeImage(), let png = E2ECapture.pngData(image) else { ctx.log("public backdrop \(what): no image"); return }
+    ctx.log("public backdrop \(what): \(w)x\(h) scale \(layer.contentsScale) opaque \(layer.isOpaque) gravity \(layer.contentsGravity.rawValue)")
+    ctx.attach(png, name: "rb-backdrop-\(E2EContext.slug(what)).png")
   }
 
   /// Whether an RBLayer sits at `frame` in `window`.
