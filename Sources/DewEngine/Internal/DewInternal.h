@@ -432,6 +432,8 @@ NSString* DewJSONStringLiteral(NSString* s);
 /// chrome://extensions script: loads the unpacked extension at `path` (file chooser answered by the engine),
 /// returns JSON {id, err}.
 NSString* DewLoadUnpackedScript(NSString* path);
+/// Whether a manifest's text is a Chrome theme, or possibly one (dew::extprompts::IsPossibleTheme): Dew installs none.
+BOOL DewManifestIsPossibleTheme(NSString* _Nullable manifest);
 
 /// Number of times a ghost window became key outside DewBrowser.activate (must stay 0).
 NSInteger DewUnintendedGhostKeyCount(void);
@@ -690,6 +692,7 @@ void DewEndAllChromeExtensionPrompts(void);
                permissions:(NSArray<NSString*>*)permissions
                    handler:(void (^)(BOOL))handler;
 @property(nonatomic, readwrite) BOOL finalConfirmation;
+@property(nonatomic, readwrite) BOOL declinedTheme;
 @end
 
 // MARK: - Request objects

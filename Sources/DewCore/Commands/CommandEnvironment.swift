@@ -65,6 +65,8 @@ public final class CommandEnvironment {
   public var backend: DewBackend?
   /// The tab Settings › Passwords & AutoFill opens on ("Show saved addresses", the suggestions' "Manage addresses…").
   public var autofillSection: AutofillSection = .passwords
+  /// Where Settings › General opens scrolled to, once (`SettingsScrollMark`): the theme alert's Change Theme ("settings.theme").
+  public var settingsScrollTarget: String?
   /// The flight recorder and the files a report can carry (Help's send sheet).
   public var diagnostics: (any ReportDiagnosticsSource)?
   public var timing = Timing()

@@ -233,6 +233,7 @@ final class CEFExtensionsController: ExtensionsController {
     let (id, error): (String?, String?) = await withCheckedContinuation { c in
       core.loadUnpackedExtension(atPath: url.path) { i, e in c.resume(returning: (i, e)) }
     }
+    if id == nil, error == DewThemesNotSupported { throw ThemeNotSupportedError() }
     guard let id else { throw EngineError.failed(error ?? "load failed") }
     await refresh()
     onChange?()

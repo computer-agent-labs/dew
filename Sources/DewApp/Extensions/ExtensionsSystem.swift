@@ -455,6 +455,12 @@ final class ExtensionsSystem {
   // MARK: Install prompt (Web Store "Add to Dew")
 
   private func presentInstallPrompt(_ request: any ExtensionInstallRequest) {
+    if request.isDeclinedTheme {
+      // The engine already declined it (the store's button is back as it was): just say so. A prompt it replaces is
+      // answered no as it goes (`modalDidChange`).
+      presentThemeNotSupported()
+      return
+    }
     pendingInstall?.respond(install: false)
     pendingInstall = nil
     let icon: IconSpec
@@ -470,6 +476,18 @@ final class ExtensionsSystem {
     // install prompt go when this one replaces it) doesn't answer this request.
     env.modals.present(.installExtensionPrompt(extensionName: request.name, icon: icon, isTest: false))
     pendingInstall = request
+  }
+
+  /// Dew installs no Chrome themes: said for a Web Store theme the engine declined and for a theme's
+  /// folder Load unpacked refused. "Change Theme" opens Settings › General scrolled to Dew's Theme row.
+  func presentThemeNotSupported() {
+    env.modals.present(.modalAlert(ModalContent(
+      title: "Not supported", icon: .symbol("paintpalette.fill"), text: "Try Dew's own themes instead.",
+      buttons: [ModalButton(title: "Change Theme", style: .mainAction) { [env] in
+        env.settingsScrollTarget = "settings.theme"
+        env.modals.present(.accountPreferences(.general))
+      },
+                ModalButton(title: "OK", style: .cancelAction) { [env] in env.modals.dismiss() }]), large: false))
   }
 
   /// "Only add to <workspace>" / "Add to all workspaces" / "Cancel".
@@ -613,6 +631,8 @@ final class ExtensionsSystem {
       model.reloadInstalled()
       model.newlyInstalledID = id
       installedDidChange()
+    } catch is ThemeNotSupportedError {
+      presentThemeNotSupported()
     } catch {
       env.modals.present(.modalAlert(ModalContent(title: "Couldn't load the extension", icon: .symbol("exclamationmark.triangle.fill"),
                                                   text: Self.unpackedLoadFailure(error)), large: false))
