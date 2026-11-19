@@ -304,11 +304,10 @@ final class TwinWorkspaceTitle: NSView {
     // does (it was 2 px right).
     title.frame = CGRect(x: leading - 2, y: (bounds.height - textSize.height) / 2, width: textWidth, height: ceil(textSize.height))
     if let iconFrame {
-      // 5 pt after the name's own text (its advance, as today's `Text` frame ends there; the label's frame doesn't),
-      // cut short to the room it has, its origin on whole pixels as SwiftUI places it (it was a pixel or two off).
+      // 5 pt after the name's own frame (the label's is 1 pt past where today's `Text` ends: measured), its
+      // origin on whole pixels as SwiftUI places it (it was a pixel high).
       let scale = window?.backingScaleFactor ?? 2
-      let advance = min(title.attributedStringValue.size().width, max(0, title.frame.width - 4))
-      let origin = CGPoint(x: TwinPixel.round(leading + advance + 5, scale: scale), y: TwinPixel.round((bounds.height - box) / 2, scale: scale))
+      let origin = CGPoint(x: title.frame.maxX + 2 - 1 + 5, y: TwinPixel.round((bounds.height - box) / 2, scale: scale))
       icon.frame = TwinPixel.origin(iconFrame.offsetBy(dx: origin.x, dy: origin.y), scale: scale)
     }
     // The title's button: the hat, the name and the icon, up to the extensions.
