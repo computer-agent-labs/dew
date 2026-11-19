@@ -273,7 +273,7 @@ final class TwinExtensionsManager: NSView {
     private let bulb = TwinStillLayer()
     private let heading = twinG3Label("Extensions in Dew", font: TwinG3Fonts.rounded(17, .bold), alignment: .center, lines: 1)
     private var rows: [(NSTextField, NSTextField)] = []
-    private let button = NSTextField(labelWithString: "Got it!")
+    private let button = TwinLabel(labelWithString: "Got it!")
     private let buttonPlate = NSView()
     /// The theme's background (the port rule: read by `paletteObservation`, not in `layout()`).
     private var background: NSColor

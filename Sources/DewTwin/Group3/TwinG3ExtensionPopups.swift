@@ -952,7 +952,8 @@ final class TwinExtensionSidePanelTitle: NSView {
 @MainActor
 final class TwinG3TextButton: NSView {
   var action: (() -> Void)?
-  private let label = NSTextField(labelWithString: "")
+  /// A `TwinLabel`: its natural width holds the cell's 2 pt either side (a plain label cut "Back" short on macOS 26).
+  private let label = TwinLabel(labelWithString: "")
   private let glyph = TwinStillLayer()
   private let symbol: String?
   private let spacing: CGFloat
