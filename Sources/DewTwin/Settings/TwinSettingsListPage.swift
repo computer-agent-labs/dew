@@ -79,6 +79,8 @@ final class TwinSettingsListPage: NSView {
     search = TwinPrefSearchField(app: app, placeholder: placeholder)
     menuButton = TwinSettingsMenuButton(app: app)
     super.init(frame: .zero)
+    search.compact = inSheet
+    menuButton.inSheet = inSheet
     wantsLayer = true
     if let b = self.back { addSubview(b) }
     intro.font = TwinSettings.subtitleFont
@@ -96,6 +98,8 @@ final class TwinSettingsListPage: NSView {
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
+    // SwiftUI's ScrollView: overlay scrollers, hidden at rest, whatever the Mac's "Show scroll bars" says.
+    scroll.scrollerStyle = .overlay
     scroll.documentView = column
     scroll.wantsLayer = true
     scroll.layer?.cornerRadius = 10
@@ -569,12 +573,22 @@ final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
 
   override var isFlipped: Bool { true }
 
+  /// In a sheet (`settingsInSheet`): 24 pt high on the primary at 7 %, r6, as the sheet's search field.
+  var inSheet = false {
+    didSet {
+      layer?.cornerRadius = inSheet ? 6 : 5
+      needsLayout = true
+    }
+  }
+
+  /// The up-down arrows every other menu in Settings has: `chevron.up.chevron.down`, 9 pt semibold, grey.
   private var glyph: TwinSymbols.Rendered? {
-    TwinSymbols.image("chevron.down", pointSize: 13, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+    TwinSymbols.image("chevron.up.chevron.down", pointSize: 9, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
+                      scale: window?.backingScaleFactor ?? 2)
   }
 
   override var fittingSize: NSSize {
-    NSSize(width: 10 + label.intrinsicContentSize.width - 4 + 5 + (glyph?.size.width ?? 0) + 10, height: 32)
+    NSSize(width: 10 + label.intrinsicContentSize.width - 4 + 6 + (glyph?.size.width ?? 0) + 10, height: inSheet ? 24 : 32)
   }
 
   override func viewDidMoveToWindow() {
@@ -594,16 +608,16 @@ final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance)
+    layer?.backgroundColor = (inSheet ? NSColor.labelColor.opacity(0.07) : colors.background.highlighted(.low)).cgColor(in: appearance)
     hover.frame = bounds
     hover.backgroundColor = colors.accent.opacity(hovering ? 0.1 : 0).cgColor(in: appearance)
-    label.textColor = .secondaryLabelColor
+    label.textColor = .labelColor
     let ls = label.intrinsicContentSize
     label.frame = CGRect(x: 10 - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
     if let g = glyph {
       chevron.contents = g.image
       chevron.contentsScale = g.scale
-      chevron.frame = CGRect(x: label.frame.maxX - 2 + 5, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+      chevron.frame = CGRect(x: label.frame.maxX - 2 + 6, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
   }
 

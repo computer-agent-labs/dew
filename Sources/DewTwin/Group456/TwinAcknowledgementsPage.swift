@@ -430,7 +430,9 @@ class TwinAckLine: NSView {
 /// and a quiet subtitle on the right (12 pt grey, one line). A plain button, Expanded or Collapsed to VoiceOver.
 @MainActor
 final class TwinAckDisclosure: TwinAckLine {
-  static let height: CGFloat = 9 + 17 + 9
+  /// 9 + the name's line (13.5 pt medium: 16.1 pt, laid out by SwiftUI at 16 on the pixel grid; 17 made every row 1 pt
+  /// taller than today's, 34 pt apart there, measured 19 Nov) + 9.
+  static let height: CGFloat = 9 + 16 + 9
   private let chevron = TwinStillLayer()
   private let name: NSTextField
   private let subtitle: NSTextField

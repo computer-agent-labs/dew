@@ -634,17 +634,38 @@ final class TwinSettingsRowView: NSView {
       let s = label.intrinsicContentSize
       return CGSize(width: s.width - 4 + 8 + 20, height: s.height + 4)
     }
-    if control is NSPopUpButton { return CGSize(width: row.controlWidth ?? 180, height: control.intrinsicContentSize.height) }
+    // `.fixedSize()` in a `.frame(width: 180, alignment: .trailing)` slot: as wide as the chosen title, on the slot's right.
+    if let popup = control as? NSPopUpButton { return CGSize(width: Self.chosenWidth(popup), height: popup.intrinsicContentSize.height) }
     if control is NSProgressIndicator { return CGSize(width: 16, height: 16) }
     return control.intrinsicContentSize
   }
 
+  /// The control's slot: a picker keeps its 180 pt (`SettingsPicker`'s frame) whatever its title's width.
+  private var slotWidth: CGFloat {
+    if control is NSPopUpButton { return row.controlWidth ?? 180 }
+    return controlSize.width
+  }
+
   func height(width: CGFloat) -> CGFloat {
     if let make = row.custom { return make(width - row.indent).height }
-    let textWidth = max(0, width - 28 - row.indent - controlSize.width - 12)
+    let textWidth = max(0, width - 28 - row.indent - slotWidth - 12)
     var h = ceil(title.intrinsicContentSize.height)
     if !subtitle.isHidden { h += 3 + ceil(subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude)).height) }
+    // A picker taller than the text sets the row's height (`settingsRowPadding`: 10 pt above and below the HStack).
+    if control is NSPopUpButton { h = max(h, controlSize.height) }
     return max(40, h + 20)
+  }
+
+  /// A pop-up's width for its chosen title alone (SwiftUI's menu picker sizes to what it shows, not its widest choice).
+  static func chosenWidth(_ popup: NSPopUpButton) -> CGFloat {
+    guard let item = popup.selectedItem else { return popup.intrinsicContentSize.width }
+    let probe = NSPopUpButton(frame: .zero, pullsDown: false)
+    probe.isBordered = popup.isBordered
+    probe.controlSize = popup.controlSize
+    probe.font = popup.font
+    probe.addItem(withTitle: item.title)
+    probe.lastItem?.image = item.image
+    return ceil(probe.intrinsicContentSize.width)
   }
 
   override func layout() {
@@ -679,7 +700,7 @@ final class TwinSettingsRowView: NSView {
         let ls = label.intrinsicContentSize
         label.frame = CGRect(x: (s.width - ls.width) / 2, y: (s.height - ls.height) / 2, width: ls.width, height: ls.height)
       }
-      end = control.frame.minX - 12
+      end = (control is NSPopUpButton ? control.frame.maxX - slotWidth : control.frame.minX) - 12
       if case .button = row.control, value.superview === self {
         let vs = value.intrinsicContentSize
         end -= vs.width - 4

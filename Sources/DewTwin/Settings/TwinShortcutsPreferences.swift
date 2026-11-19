@@ -44,6 +44,8 @@ final class TwinShortcutsPage: NSView {
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
+    // SwiftUI's ScrollView: overlay scrollers, hidden at rest, whatever the Mac's "Show scroll bars" says.
+    scroll.scrollerStyle = .overlay
     scroll.documentView = column
     addSubview(scroll)
     fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
@@ -346,6 +348,15 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 
   var text: String { field.stringValue }
 
+  /// `PrefSearchField(compact: true)` (a list page in a sheet): 24 pt high on the primary at 7 %, r6, a 12 pt grey glass
+  /// 8 pt in, 6 pt to the text, the ✕ beside the text.
+  var compact = false {
+    didSet {
+      layer?.cornerRadius = compact ? 6 : 5
+      needsLayout = true
+    }
+  }
+
   /// Empties the field (its ✕), as typing would.
   func clearText() {
     guard !field.stringValue.isEmpty else { return }
@@ -387,7 +398,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 
   override var isFlipped: Bool { true }
 
-  override var fittingSize: NSSize { NSSize(width: 200, height: ceil(field.intrinsicContentSize.height) + 16) }
+  override var fittingSize: NSSize { NSSize(width: 200, height: compact ? 24 : ceil(field.intrinsicContentSize.height) + 16) }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -405,6 +416,10 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
+    if compact {
+      layoutCompact(appearance: appearance, scale: scale)
+      return
+    }
     layer?.backgroundColor = colorFeed.colors.background.highlighted(.low).cgColor(in: appearance)
     var x: CGFloat = 8
     if let g = TwinSymbols.image("magnifyingglass", pointSize: 13, color: .labelColor, appearance: appearance, scale: scale) {
@@ -418,6 +433,27 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
     clear.isHidden = field.stringValue.isEmpty
     let fh = field.intrinsicContentSize.height
     field.frame = CGRect(x: x - 2, y: (bounds.height - fh) / 2, width: max(0, bounds.width - 5 - x + 2), height: fh)
+  }
+
+  /// `compactBody`: `HStack(spacing: 6)` of the glass, the field and (with text) the ✕, 8 pt in on both sides.
+  private func layoutCompact(appearance: NSAppearance, scale: CGFloat) {
+    layer?.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+    var x: CGFloat = 8
+    if let g = TwinSymbols.image("magnifyingglass", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      glass.contents = g.image
+      glass.contentsScale = g.scale
+      glass.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+      x += g.size.width + 6
+    }
+    var end = bounds.width - 8
+    clear.isHidden = field.stringValue.isEmpty
+    if !clear.isHidden {
+      let cs = clear.fittingSize
+      clear.frame = CGRect(x: end - cs.width, y: (bounds.height - cs.height) / 2, width: cs.width, height: cs.height)
+      end = clear.frame.minX - 6
+    }
+    let fh = field.intrinsicContentSize.height
+    field.frame = CGRect(x: x - 2, y: (bounds.height - fh) / 2, width: max(0, end - x + 4), height: fh)
   }
 }
 
