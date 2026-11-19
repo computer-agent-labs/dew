@@ -555,6 +555,9 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       badge.layer?.sublayerTransform = t
       badge.frame.origin.x += 6
       badge.frame.origin.y += 5
+      // On the window's pixels, as SwiftUI places the overlay (the tile sits at a fraction of a point; 19 Nov:
+      // the numbers were half a pixel left and up of today's).
+      if let layer { badge.frame = onWindowPixels(badge.frame, in: layer) }
     }
   }
 
