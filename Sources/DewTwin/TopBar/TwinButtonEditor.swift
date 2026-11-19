@@ -591,7 +591,10 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     surface.path = shape
     surface.fillColor = app.palette.background.cgColor(in: appearance)
     surface.shadowPath = shape
-    let down: CGFloat = (layer?.contentsAreFlipped() ?? true) ? 6 : -6
+    // 6 pt down. The panel's view is flipped, so its sublayers' y runs down: a positive offset is down
+    // (`contentsAreFlipped()` said no, and the -6 drew the shadow up over the top bar: in a capture, the band over the
+    // panel 15 levels darker than today's and the one under it 13 lighter, the sides equal).
+    let down: CGFloat = 6
     surface.shadowOffset = CGSize(width: 0, height: down)
     // The panel's `.shadow(color: .black.opacity(0.16), radius: 12, y: 6)` has no `compositingGroup()`, so SwiftUI draws it
     // under each thing in the panel too, not only under the panel: Reset and Done, the words, the cards, the search field,
