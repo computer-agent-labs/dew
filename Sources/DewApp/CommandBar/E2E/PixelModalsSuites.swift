@@ -60,7 +60,7 @@ final class PixelModals {
   private(set) var otherWorkspace: UUID?
   /// The window's content rect every capture is taken at (`shot` puts the window back if it moved since, from the frame
   /// for that content worked out then: a run's first test saw the title bar settle after the frame was set).
-  private var targetContent: NSRect?
+  private(set) var targetContent: NSRect?
 
   static let contentSize = NSSize(width: 1200, height: 760)
 

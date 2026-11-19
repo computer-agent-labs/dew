@@ -12,7 +12,8 @@ import QuartzCore
 ///   (`layer.convertTime(CACurrentMediaTime(), from: nil) + delay`). The window server draws the held moment.
 /// - **SwiftUI** (today's app): every `NSHostingView` in the window rendered by hand by the same step
 ///   (`_renderForTest(interval:)`, SwiftUI's own test hook), which moves its animation clock on by exactly that much
-///   and holds it there between steps (`E2EMotionFrames.hostingViews`; the twin has none).
+///   and holds it there between steps (`E2EMotionFrames.hostingViews`; the twin has none). The change is taken up by
+///   such a render right after the action; `drift()` reports any view whose own renders ran it on in real time first.
 /// - **Other clocks** a surface runs on (a display link with its own timeline, e.g. the workspace row's drip): `also`,
 ///   told the clock's time at every step, through the surface's own hold hook.
 ///
@@ -42,17 +43,37 @@ final class E2EMotionClock {
     // SwiftUI's clocks held too: from its first render by hand it stays at its time until told to move on.
     for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: 0) }
     CATransaction.flush()
+    _ = drift()
   }
 
-  /// After the motion's action: lets every part take the change up at time 0 (SwiftUI takes a state change up on its
-  /// next render, so render at 0 s a few turns), with the clock still at 0.
+  /// Right after the motion's action, before the run loop turns: SwiftUI's views take the change up in a render by hand at
+  /// time 0. (A change the run loop's own render takes up first starts at that render and runs in real time until the
+  /// next render by hand: measured. `drift` shows it.)
+  func pickUp() { step(by: 0) }
+
+  /// Then a few turns of the run loop for what the action changes later (each followed by a render by hand at 0 s).
   func settle(_ ctx: E2EContext) async {
-    for _ in 0..<4 {
+    for _ in 0..<3 {
       await Task.yield()
       step(by: 0)
-      await ctx.sleep(0.02)
     }
   }
+
+  /// How far (s) the SwiftUI view furthest ahead has run past the clock: time its own renders added (real time), which
+  /// the frames would show as a motion started early. 0 when every view's clock moved only by the steps (nil: no
+  /// SwiftUI view, or its clock can't be read).
+  func drift() -> Double? {
+    var worst: Double?
+    for view in E2EMotionFrames.hostingViews(in: window) {
+      guard let now = view.e2eMotionClock else { continue }
+      let key = ObjectIdentifier(view)
+      let base = bases[key] ?? (now - seconds)
+      bases[key] = base
+      worst = max(worst ?? 0, now - (base + seconds))
+    }
+    return worst
+  }
+  private var bases: [ObjectIdentifier: Double] = [:]
 
   /// Moves the clock on to `seconds` (never back).
   func advance(to target: Double) {
@@ -90,6 +111,8 @@ final class E2EMotionClock {
 @MainActor
 protocol E2EMotionRendering: AnyObject {
   func _renderForTest(interval: Double)
+  /// The view's own animation clock now (s), for `E2EMotionClock.drift`; nil when it can't be read.
+  var e2eMotionClock: Double? { get }
 }
 
 @MainActor
@@ -119,19 +142,25 @@ extension E2EContext {
     defer { clock.release() }
     for c in also { c(0) }
     try await action()
+    clock.pickUp()
     await clock.settle(self)
     var written: [String] = []
+    var drifts: [String] = []
     for (i, ms) in frames.sorted().enumerated() {
       clock.advance(to: Double(ms) / 1000)
       before?()
+      window.contentView?.superview?.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
       CATransaction.flush()
       // The window server draws the held moment (the clock doesn't move while it waits).
       await sleep(0.05)
+      if let d = clock.drift() { drifts.append(String(format: "%.1f", d * 1000)) }
       let frame = E2EMotionFrames.frameName(name, i, appearance)
       if writeMotionFrame(window, frame, rect: rect) { written.append(frame) }
     }
-    log("motion \(name) \(appearance): \(written.count) frames at " + frames.sorted().map(String.init).joined(separator: " ") + " ms")
+    log("motion \(name) \(appearance): \(written.count) frames at " + frames.sorted().map(String.init).joined(separator: " ") + " ms; "
+        + "\(E2EMotionFrames.hostingViews(in: window).count) SwiftUI views, their drift (ms) "
+        + (drifts.isEmpty ? "none" : drifts.joined(separator: " ")))
     return written
   }
 

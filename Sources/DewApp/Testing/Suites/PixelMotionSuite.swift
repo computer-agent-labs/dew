@@ -25,6 +25,11 @@ final class PixelMotionSuites: E2ESuiteProvider {
           p.env.modals.dismiss()
           NSApp.appearance = NSAppearance(named: name)
           await ctx.sleep(1.5)
+          // Each app's window settles a moment after a run's first test began: put it back at the suite's one size.
+          if let content = p.targetContent, w.frame != w.frameRect(forContentRect: content) {
+            w.setFrame(w.frameRect(forContentRect: content), display: true)
+            await ctx.sleep(0.4)
+          }
           try await ctx.captureMotion(w, "pixel/modals/bar/open-15ms", appearance: look,
                                       frames: E2EMotionFrames.every(through: 450), before: { PixelMotion.hideCaret(in: w) }) {
             // ⌘T's bar (`newPageCommand`'s request) without the New Page it makes first: the white page stays behind it.
