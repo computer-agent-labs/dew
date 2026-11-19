@@ -544,11 +544,7 @@ final class TwinPeek: NSView {
 
   func place(_ frames: (card: CGRect, buttons: CGRect), cornerRadius: CGFloat) {
     let card = frames.card
-    // The find bar's clip on a whole pixel where today's `.offset(x: card.minX, y: card.minY)` draws it (a half going up
-    // and left, measured): on a fraction the field (an AppKit view) sat a pixel low at 1x, Done didn't.
-    let scale = window?.backingScaleFactor ?? 2
-    func pixel(_ v: CGFloat) -> CGFloat { (v * scale - 0.5).rounded(.up) / scale }
-    findClip.frame = CGRect(x: pixel(card.minX), y: pixel(card.minY), width: card.width, height: card.height)
+    findClip.frame = card
     findClip.layer?.cornerRadius = cornerRadius
     findBar?.frame.size.width = card.width
     let appearance = effectiveAppearance
