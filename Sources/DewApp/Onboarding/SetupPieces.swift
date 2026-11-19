@@ -173,7 +173,32 @@ struct SetupCard<Column: View, Right: View>: View {
     .background {
       SignInGlass(cornerRadius: cornerRadius)
         .environment(\.maxGlassOverDesktop, true)   // the setup card is the window, right on the desktop
+        .overlay {
+          // To compare: `-setupGlass neutral` frosts the desktop's colour out of the card.
+          if SetupGlassLook.neutral { SetupNeutralFrost(cornerRadius: cornerRadius) }
+        }
     }
+  }
+}
+
+/// Which glass the setup card has: the desktop's colour through it (today's), or neutral (`-setupGlass neutral`), to
+/// compare.
+enum SetupGlassLook {
+  static let neutral = UserDefaults.standard.string(forKey: "setupGlass") == "neutral"
+}
+
+/// The neutral glass: the card's own paper or ink over its glass, so only a breath of the desktop shows, as the intro's
+/// card is over its sheet. The rim stays the glass's.
+struct SetupNeutralFrost: View {
+  let cornerRadius: CGFloat
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+      .fill(dark ? Color(white: 0.13) : Color(white: 0.97))
+      .opacity(dark ? 0.86 : 0.82)
+      .allowsHitTesting(false)
   }
 }
 
