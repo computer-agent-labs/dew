@@ -97,6 +97,13 @@ final class TwinTopBarButton: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// Moved without a new size, its glyph snaps to the pixels again (`TwinPixelSnap` depends on where it is).
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let moved = newOrigin != frame.origin
+    super.setFrameOrigin(newOrigin)
+    if moved { needsLayout = true }
+  }
+
   /// Its width: the glyph's plus 5 pt on each side, at most 35 pt.
   override var intrinsicContentSize: NSSize {
     let width = min(Metrics.topBarButtonMaxWidth, glyphSize.width + 10)
@@ -173,8 +180,10 @@ final class TwinTopBarButton: NSView {
     let size = CGSize(width: showsBar ? max(glyphSize.width, 25) : glyphSize.width, height: glyphSize.height + (showsBar ? 4 : 0))
     content.bounds = CGRect(origin: .zero, size: size)
     content.position = CGPoint(x: bounds.midX, y: bounds.midY)
-    glyph.bounds = CGRect(origin: .zero, size: glyphSize)
-    glyph.position = CGPoint(x: size.width / 2, y: glyphSize.height / 2)
+    // The glyph's bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`), not resampled half a pixel over.
+    let contentOrigin = CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2)
+    TwinPixelSnap.place(glyph, CGRect(x: contentOrigin.x + (size.width - glyphSize.width) / 2, y: contentOrigin.y,
+                                      width: glyphSize.width, height: glyphSize.height), in: self, offset: contentOrigin)
     track.isHidden = !showsBar
     bar.isHidden = !showsBar
     if let progress {
