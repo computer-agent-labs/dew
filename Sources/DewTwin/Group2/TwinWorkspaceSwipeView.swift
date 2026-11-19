@@ -5,6 +5,8 @@ import DewCore
 /// and `WorkspaceSwipeView`, in AppKit): the current column is the real one (`live`: the sidebar puts the column's views,
 /// applets to the list, in it; its table never laid out again while it moves); the neighbours (two each way) are live,
 /// read-only previews (`TwinWorkspaceColumnPreview`) that wait just outside the column, laid out and drawn, clipped away.
+/// Each waits in a `Slot` over the column, moved aside by its layer only (AppKit never draws a view it counts as outside
+/// its ancestors).
 /// A swipe only moves two layers (Core Animation transforms): nothing is built, laid out or drawn per trackpad packet, and
 /// nothing is ever rendered into a bitmap. A missing preview is built at idle, one per run-loop turn, never during a press,
 /// a drag, a swipe or the row's drip.
@@ -143,16 +145,15 @@ final class TwinWorkspaceSwipeView: NSView {
     for (k, workspace) in wanted { next[workspace.id] = k }
     if let cover { next[cover.id] = 0 }
     for (id, preview) in previews where next[id] == nil {
-      preview.removeFromSuperview()
+      Slot.remove(preview)
       previews[id] = nil
     }
     offsets = next
-    let pitch = bounds.width + 8
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     for (id, preview) in previews {
       let k = offsets[id] ?? 0
-      preview.frame = bounds.offsetBy(dx: CGFloat(k) * pitch, dy: 0)
+      place(preview, at: k)
       preview.isHidden = k == 0 && cover?.id != id
     }
     CATransaction.commit()
@@ -185,9 +186,10 @@ final class TwinWorkspaceSwipeView: NSView {
     let preview = TwinWorkspaceColumnPreview(app: app, workspace: workspace, size: bounds.size)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    preview.frame = bounds.offsetBy(dx: CGFloat(k) * (bounds.width + 8), dy: 0)
+    let slot = Slot(preview)
+    strip.addSubview(slot)
+    place(preview, at: k)
     preview.isHidden = k == 0 && cover?.id != workspace.id
-    strip.addSubview(preview)
     // Built while a swipe is under way (the fingers head its way): on screen, so its rows observe.
     if displayLink != nil { preview.rowsLive = true }
     preview.layoutSubtreeIfNeeded()
@@ -377,10 +379,10 @@ final class TwinWorkspaceSwipeView: NSView {
     live.isHidden = false
     if let k {
       offsets[id] = k
-      cover.host.frame = bounds.offsetBy(dx: CGFloat(k) * (bounds.width + 8), dy: 0)
+      place(cover.host, at: k)
       cover.host.isHidden = k == 0
     } else {
-      cover.host.removeFromSuperview()
+      Slot.remove(cover.host)
       previews[id] = nil
       offsets[id] = nil
     }
@@ -416,6 +418,14 @@ final class TwinWorkspaceSwipeView: NSView {
     if offsets.contains(where: { previews[$0.key] == nil }) { scheduleWarmup(after: 0.25) }
   }
 
+  /// A preview `k` columns from the current one (the swipe's pitch, `WorkspaceSwipeState.pitch`, is the column's width + 8).
+  private func place(_ preview: TwinWorkspaceColumnPreview, at k: Int) {
+    guard let slot = preview.superview as? Slot else { return }
+    slot.frame = strip.bounds
+    preview.frame = slot.bounds
+    slot.offset = CGFloat(k) * (bounds.width + 8)
+  }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     if swipe?.isActive == true, bounds.contains(convert(point, from: superview)) { return self }
     let hit = super.hitTest(point)
@@ -446,6 +456,58 @@ final class TwinWorkspaceSwipeView: NSView {
   final class Viewport: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
+
+  /// Where a preview waits: framed over the column, and moved `offset` points aside by its layer's `sublayerTransform`
+  /// alone. AppKit draws only views it counts as visible, from their frames: a preview framed beside the column (outside
+  /// its ancestors' bounds) and brought in by the strip's transform was never drawn, so its labels (the workspace's name,
+  /// Clear, New Page, the pages' titles) were blank while its icons (layer contents) showed (measured 19 Nov).
+  /// Framed in the column, AppKit draws it, text and all, and keeps it drawn as it changes; Core
+  /// Animation shows it aside, cut by the viewport. A view's own `transform` AppKit resets (to place its layer), its
+  /// `sublayerTransform` it leaves.
+  final class Slot: NSView {
+    var offset: CGFloat = 0 { didSet { apply() } }
+
+    init(_ preview: TwinWorkspaceColumnPreview) {
+      super.init(frame: .zero)
+      wantsLayer = true
+      clipsToBounds = false
+      setAccessibilityElement(false)
+      addSubview(preview)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func accessibilityChildren() -> [Any]? { [] }
+
+    /// Again after AppKit placed the layer (a new frame, a new window), in case it set its transforms back.
+    override func layout() {
+      super.layout()
+      apply()
+    }
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      apply()
+    }
+
+    private func apply() {
+      let moved = CATransform3DMakeTranslation(offset, 0, 0)
+      guard let layer, !CATransform3DEqualToTransform(layer.sublayerTransform, moved) else { return }
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer.sublayerTransform = moved
+      CATransaction.commit()
+    }
+
+    /// The preview goes, and its slot with it.
+    static func remove(_ preview: TwinWorkspaceColumnPreview) {
+      let slot = preview.superview as? Slot
+      preview.removeFromSuperview()
+      slot?.removeFromSuperview()
+    }
   }
 }
 
