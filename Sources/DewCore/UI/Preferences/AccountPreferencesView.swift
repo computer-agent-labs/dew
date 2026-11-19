@@ -117,8 +117,8 @@ struct AccountPreferencesView: View {
   /// The letter avatar or picture, at the size of the row's two lines of text.
   static let avatarSize: CGFloat = 40
 
-  /// Their member card (Welcome's): pinned at the top-left, level with the first group, while the groups scroll beside
-  /// it. Its mascot is the account's own (`MemberMascot`).
+  /// Their member card (Welcome's, as in Arc's Settings): pinned at the top-left, level with the first group, while the
+  /// groups scroll beside it. Its mascot is the account's own (`MemberMascot`).
   private func memberCard(_ profile: DewAccount.Profile, userID: String) -> some View {
     MemberCard(name: MemberCard.name(for: profile), memberSince: profile.createdAt, mascot: MemberMascot.key(for: userID),
                idPrefix: "account")
@@ -128,12 +128,10 @@ struct AccountPreferencesView: View {
       .e2eFrame("account.memberCard")
   }
 
-
   /// From the card to the groups: a group's own spacing.
   static let cardGap = SettingsMetrics.groupSpacing
   /// Sync's tiles beside the card: three across the narrower column (744 − 256 − 24 = 464 pt; 436 inside the row).
   static let narrowTileWidth: CGFloat = 130
-
   private func confirmLogOut(_ account: DewAccount) {
     let modals = env.modals
     // Over Settings: Settings stays, on Account, signed out or not (it closed, and Cancel opened it again).

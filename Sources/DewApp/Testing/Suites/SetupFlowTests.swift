@@ -515,35 +515,40 @@ extension DewAccountSuites {
       try await Self.waitForSetupCard(w, app, ctx)
       setup.model.go(to: .welcome)
       _ = try await ctx.visibleControl("setup.memberName", in: w, "the member card's name")
-      ctx.expectEqual(setup.memberMascot, mascot, "the Welcome card shows the account's mascot (\(MemberMascot.name(mascot)))")
-      // The card in each look, flat and tilted as the pointer leaves its top-right corner, and with a two-line name.
-      for look in [ColorSchemeSetting.light, .dark] {
-        setup.colorScheme = look
-        try await Task.sleep(for: .milliseconds(500))
-        ctx.capture(w, "setup-welcome-mascot-\(look.rawValue)")
-        setup.memberCardTiltForSnapshots = CGPoint(x: 1, y: -1)
-        try await Task.sleep(for: .milliseconds(600))
-        ctx.capture(w, "setup-welcome-mascot-tilt-\(look.rawValue)")
-        setup.memberCardTiltForSnapshots = nil
-        setup.memberNameForSnapshots = "Alexandria Montgomery"
-        try await Task.sleep(for: .milliseconds(400))
-        ctx.capture(w, "setup-welcome-mascot-longname-\(look.rawValue)")
-        setup.memberNameForSnapshots = nil
-      }
-      setup.colorScheme = .light
+      // The art drawn is the account's own (by its key), on the card and then in Settings.
+      _ = try await ctx.visibleControl("setup.mascot.\(mascot)", in: w, "the account's mascot (\(MemberMascot.name(mascot))) on the card")
+      ctx.capture(w, "setup-welcome-mascot")
       setup.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
       await Self.waitForWindowToSettle(w, ctx)
 
       // Settings › Account: their member card on the left, with the same mascot, and who they are beside it.
       app.commandSystem?.env.modals.present(.accountPreferences(.account))
-      _ = try await ctx.visibleControl("account.mascot", in: w, "the mascot's row in Settings › Account", timeout: 5)
-      ctx.expect(MemberMascot.keys.contains(mascot), "one of the 94", mascot)
-      for look in [ColorSchemeSetting.light, .dark] {
-        app.preferences.colorScheme = look
-        app.updatePalette()
-        await ctx.sleep(0.5)
-        ctx.capture(w, "account-mascot-\(look.rawValue)")
+      _ = try await ctx.visibleControl("account.mascot.\(mascot)", in: w, "the same mascot in Settings › Account", timeout: 5)
+      ctx.capture(w, "account-mascot")
+      // Hill climb only (DEW_MASCOT_CLIMB): each look, scrolled to the last group, and a long name and email.
+      if ProcessInfo.processInfo.environment["DEW_MASCOT_CLIMB"] != nil {
+        @MainActor func looks(_ tag: String) async {
+          for look in [ColorSchemeSetting.light, .dark] {
+            app.preferences.colorScheme = look
+            app.updatePalette()
+            await ctx.sleep(0.5)
+            ctx.capture(w, "account-card-\(tag)-\(look.rawValue)")
+          }
+          app.preferences.colorScheme = .light
+          app.updatePalette()
+        }
+        await looks("top")
+        _ = try await ctx.visibleControl("account.delete", in: w, "Delete account", scrollingIn: "preferences.account.list")
+        await ctx.sleep(0.4)
+        ctx.capture(w, "account-card-scrolled-light")
+        app.commandSystem?.env.modals.dismiss()
+        backend.account.logOut()
+        try await E2EDew.signIn(ctx, email: "alexandria.montgomery-whitfield@example-company.com", name: "Alexandria Montgomery",
+                                newAccount: true)
+        app.commandSystem?.env.modals.present(.accountPreferences(.account))
+        _ = try await ctx.visibleControl("account.memberCard", in: w, "the long name's card", timeout: 5)
+        await looks("longname")
       }
     }
 
