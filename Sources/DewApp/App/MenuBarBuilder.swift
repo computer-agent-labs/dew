@@ -15,6 +15,8 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
   private var built: (model: MenuBarModel, hasWhatsNew: Bool, menu: NSMenu)?
   /// The last build's command and standard-action items, by model item id.
   private var modelItems: [String: NSMenuItem] = [:]
+  /// The keys of the standard items inside system groups for the build under way (`MenuBarModel.systemKeys`).
+  private var systemKeys: [String: Shortcut] = [:]
 
   static let rebuildAlways = ProcessInfo.processInfo.environment["DEW_MENU_REBUILD_ALWAYS"] == "1"
 
@@ -65,6 +67,7 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
   private func build(_ model: MenuBarModel) -> NSMenu {
     let main = NSMenu()
     modelItems = [:]
+    systemKeys = model.systemKeys
     let hasWhatsNew = appTarget?.hasWhatsNew == true
     for menu in model.menus {
       let item = NSMenuItem()
@@ -133,11 +136,32 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
 
   // MARK: System groups
 
+  /// A shortcut's modifiers as a key equivalent's.
+  private static func mask(_ modifiers: ShortcutModifiers) -> NSEvent.ModifierFlags {
+    var mask: NSEvent.ModifierFlags = []
+    if modifiers.contains(.command) { mask.insert(.command) }
+    if modifiers.contains(.shift) { mask.insert(.shift) }
+    if modifiers.contains(.option) { mask.insert(.option) }
+    if modifiers.contains(.control) { mask.insert(.control) }
+    if modifiers.contains(.function) { mask.insert(.function) }
+    return mask
+  }
+
   private func addSystem(_ name: String, entry: MenuBarModel.Item, to menu: NSMenu) {
     func item(_ title: String, _ action: Selector?, _ key: String = "", _ mask: NSEvent.ModifierFlags = [.command], target: AnyObject? = nil) {
       let i = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
       if !key.isEmpty { i.keyEquivalentModifierMask = mask }
       i.target = target
+    }
+    /// A standard item on the model's key for it (none when the person gave that key to a command).
+    func keyed(_ title: String, _ action: Selector?, _ shortcut: Shortcut?, in menu: NSMenu, target: AnyObject? = nil) -> NSMenuItem {
+      let i = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+      if let shortcut, !shortcut.isFake {
+        i.keyEquivalent = String(shortcut.key.character).lowercased()
+        i.keyEquivalentModifierMask = Self.mask(shortcut.modifiers)
+      }
+      i.target = target
+      return i
     }
     func submenu(_ title: String, _ items: [(String, Selector, String, NSEvent.ModifierFlags)]) {
       let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -159,9 +183,9 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       NSApp.servicesMenu = services
       menu.addItem(parent)
     case "hide":
-      item(entry.title, #selector(NSApplication.hide(_:)), "h")
+      _ = keyed(entry.title, #selector(NSApplication.hide(_:)), entry.shortcut, in: menu)
     case "hideOthers":
-      item(entry.title, #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
+      _ = keyed(entry.title, #selector(NSApplication.hideOtherApplications(_:)), entry.shortcut, in: menu)
     case "showAll":
       item(entry.title, #selector(NSApplication.unhideAllApplications(_:)))
     case "quit":
@@ -177,13 +201,13 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
     case "find":
       let parent = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
       let sub = NSMenu(title: "Find")
-      for (title, action, key, mask) in [("Find…", #selector(AppDelegate.findInPage(_:)), "f", NSEvent.ModifierFlags.command),
-                                         ("Find Next", #selector(AppDelegate.findNext(_:)), "g", .command),
-                                         ("Find Previous", #selector(AppDelegate.findPrevious(_:)), "g", [.command, .shift])] {
-        let i = sub.addItem(withTitle: title, action: action, keyEquivalent: key)
-        i.keyEquivalentModifierMask = mask
-        i.target = appTarget
-      }
+      // Find… on Find in page's keys, as the person's layout shows them (already the key pressed there, as a command
+      // item's): AppKit mustn't move it again. Find Next / Previous on ⌘G / ⇧⌘G unless those are a command's.
+      let find = keyed("Find…", #selector(AppDelegate.findInPage(_:)), entry.shortcut, in: sub, target: appTarget)
+      if entry.shortcut != nil { find.allowsAutomaticKeyEquivalentLocalization = false }
+      _ = keyed("Find Next", #selector(AppDelegate.findNext(_:)), systemKeys["findNext"],
+                in: sub, target: appTarget)
+      _ = keyed("Find Previous", #selector(AppDelegate.findPrevious(_:)), systemKeys["findPrevious"], in: sub, target: appTarget)
       parent.submenu = sub
       menu.addItem(parent)
     case "spelling":
