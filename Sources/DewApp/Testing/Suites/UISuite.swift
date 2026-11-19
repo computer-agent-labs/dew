@@ -999,6 +999,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: New Page row pinned to the bottom of a long list (UISidebarNewPagePinTests.swift)
       addNewPagePinTests(s)
+      // A click on New Page: card, page and row in one frame (UISidebarNewPageClickTests.swift)
+      addNewPageClickTests(s)
 
       // MARK: The Side section follows Main and grows with its pages up to 70 % of the window (UISidebarSideSectionTests.swift)
       addSideSectionTests(s)
