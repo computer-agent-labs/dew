@@ -58,6 +58,9 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     var hasPages = false
     var accent = NSColor.clear
     var background = NSColor.clear
+    /// The name being typed (`WorkspaceLiveState.typedTitle`): today's field is bound to it, so a write from elsewhere
+    /// shows in the field.
+    var typedTitle = ""
 
     init() {}
 
@@ -72,6 +75,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       hasPages = !workspace.tabs.isEmpty
       accent = app.palette.accent
       background = app.palette.background
+      typedTitle = workspace.liveState.typedTitle
     }
   }
 
@@ -125,7 +129,9 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     field.usesSingleLineMode = true
     field.cell?.isScrollable = true
     field.placeholderString = "Enter title…"
-    field.stringValue = newTitle
+    // Today's `SidebarTextField(…, kerning: 0.1)`: the name as kerned text the field keeps while typing.
+    field.allowsEditingTextAttributes = true
+    setField(newTitle)
     field.delegate = self
     field.setAccessibilityIdentifier("workspaceTitle.rename")
     E2EViewFramesTwin.tag(field, "workspaceSettings.name")
@@ -156,6 +162,11 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
       self.shown = Shown(self)
+      // Today's `Bindable(workspace.liveState).typedTitle`: a name written elsewhere shows in the field.
+      if self.shown.typedTitle != self.newTitle {
+        self.newTitle = self.shown.typedTitle
+        self.setField(self.newTitle)
+      }
       self.update()
       self.fittingSizeChanged?()
     })
@@ -294,6 +305,12 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     return items
   }
 
+  /// The field's text as today's `SidebarTextField.apply` sets it: kerned 0.1, in its font, in the label colour.
+  private func setField(_ value: String) {
+    let font = field.font ?? .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .medium)
+    field.attributedStringValue = NSAttributedString(string: value, attributes: [.kern: 0.1, .font: font, .foregroundColor: NSColor.labelColor])
+  }
+
   func controlTextDidBeginEditing(_ notification: Notification) { field.configureEditor() }
   func controlTextDidChange(_ notification: Notification) {
     newTitle = field.stringValue
@@ -323,11 +340,11 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     if showSurpriseMe {
       let pick = RandomWorkspaceNames.all.randomElement() ?? ("…", "circle.fill")
       newTitle = pick.title
-      field.stringValue = newTitle
+      setField(newTitle)
       icon = pick.icon
     } else if showCancel {
       newTitle = workspace.title ?? ""
-      field.stringValue = newTitle
+      setField(newTitle)
       needsLayout = true
       return
     }
@@ -434,7 +451,9 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     }
     // The profile's button: under the picker 0, else its own (50 % while Incognito is on, `isEnabledButton`).
     Self.fade(profileButton, to: showsPicker ? 0 : (profileButton.isEnabledButton ? 1 : 0.5), motion: fadeMotion)
-    picker?.frame = CGRect(x: 15 - 12, y: y - 12, width: Self.width - 30 + 24, height: max(settingsHeight, 220) + 12)
+    // Today's editor is as wide as its ScrollView (280 pt and a legacy scroll bar), centred over the 280 pt section.
+    let scroller = TwinIconPicker.legacyScrollerWidth
+    picker?.frame = CGRect(x: 15 - 12 - scroller / 2, y: y - 12, width: Self.width - 30 + 24 + scroller, height: max(settingsHeight, 220) + 12)
     let ps = preferences.intrinsicContentSize
     preferences.frame = CGRect(x: 15 - 2, y: y, width: ps.width, height: ps.height)
     y += preferencesHeight + 12
