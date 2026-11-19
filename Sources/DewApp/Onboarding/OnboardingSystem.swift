@@ -113,6 +113,8 @@ final class OnboardingSystem {
   @ObservationIgnored var accountForSnapshots: (name: String, memberSince: Date?, userID: String?)?
   /// Snapshots: the member card held tilted toward this point (−1…1, y down), as if the pointer were there.
   var memberCardTiltForSnapshots: CGPoint?
+  /// Snapshots: another name on the member card (a long one, to show two lines).
+  var memberNameForSnapshots: String?
   /// Snapshots: the member card doesn't follow the Mac's pointer.
   @ObservationIgnored var memberCardFollowsPointer = true
   /// Completing starts the walkthrough (off for a returning account, and in tests).
@@ -688,6 +690,7 @@ final class OnboardingSystem {
 
   /// The account's name for the card ("you're in, Ada"): the first name.
   var memberName: String {
+    if let name = memberNameForSnapshots { return name }
     if let account = accountForSnapshots { return account.name }
     return MemberCard.name(for: env.backend?.account.profile)
   }

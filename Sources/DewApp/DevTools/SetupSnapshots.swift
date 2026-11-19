@@ -88,6 +88,10 @@ enum SetupSnapshots {
       system.memberCardTiltForSnapshots = CGPoint(x: 1, y: -1)
       await shot("S7-welcome-tilt", window)
       system.memberCardTiltForSnapshots = nil
+      // A name that takes two lines, pushing the mascot down.
+      system.memberNameForSnapshots = "Alexandria Montgomery"
+      await shot("S7-welcome-longname", window)
+      system.memberNameForSnapshots = nil
       // Every member-card mascot as the app draws it, with its words, light and dark.
       for dark in [false, true] { MascotSheet.write(dark: dark) }
       #endif
@@ -241,20 +245,18 @@ enum SetupSnapshots {
 }
 
 #if DEBUG
-/// Snapshots: the 94 member-card mascots (`MemberMascot.all`, in order) on a sheet, each in the card's window with its
-/// pet name and what it shows under it (`mascots-light.png`, `mascots-dark.png`).
+/// Snapshots: the 94 member-card mascots (`MemberMascot.all`, in order) on a sheet, each drawn as the card draws it
+/// (pixel art, no smoothing, on the card's tint) with its pet name and what it shows under it (`mascots-light.png`,
+/// `mascots-dark.png`).
 private struct MascotSheet: View {
   let dark: Bool
 
   var body: some View {
-    let window = RoundedRectangle(cornerRadius: 22, style: .continuous)
     LazyVGrid(columns: Array(repeating: GridItem(.fixed(118), spacing: 8), count: 10), spacing: 10) {
       ForEach(Array(MemberMascot.all.enumerated()), id: \.offset) { index, mascot in
         VStack(spacing: 4) {
-          DewImage.mascot(mascot.key).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-            .frame(width: 80, height: 80)
-            .padding(10)
-            .background { window.fill(dark ? Color.black.opacity(0.3) : Color.white.opacity(0.5)) }
+          DewImage.mascot(mascot.key).resizable().interpolation(.none).aspectRatio(contentMode: .fit)
+            .frame(width: 100, height: 100)
           Text(verbatim: "\(index + 1). \(mascot.name)\n\(mascot.description)")
             .font(.system(size: 10, weight: .medium)).lineLimit(2).truncationMode(.tail)
             .multilineTextAlignment(.center).frame(width: 118, height: 28, alignment: .top)
