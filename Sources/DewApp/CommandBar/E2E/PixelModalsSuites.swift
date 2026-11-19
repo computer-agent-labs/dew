@@ -16,7 +16,7 @@ final class PixelModalsSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel-modals", explicitOnly: true) { s in
       s.summary = "Pixel sweep, modals: the command bar, Lazy Search, ⌘K, ⌘Y, ⌘, opening, Shelves and the command modals, light and dark."
-      let ui: Set<E2ERequirement> = [.shellDriver, .commandDriver, .captures]
+      let ui: Set<E2ERequirement> = [.shellDriver, .commandDriver, .captures, .realEngine]
 
       s.test("modals-bar", timeout: 900, requires: ui) { ctx in
         let p = try await PixelModals(ctx)
@@ -84,10 +84,12 @@ final class PixelModals {
       let size = NSSize(width: min(Self.contentSize.width, visible.width - 40), height: min(Self.contentSize.height, visible.height - 40))
       let content = NSRect(x: visible.minX + 20, y: visible.maxY - 20 - size.height, width: size.width, height: size.height)
       let frame = w.frameRect(forContentRect: content)
-      if w.frame != frame {
+      // Set until it holds: in a run's first test the twin's window was 2 pt shorter after one set (624 vs 626 pt).
+      for _ in 0..<5 where w.frame != frame {
         w.setFrame(frame, display: true)
         await ctx.sleep(0.5)
       }
+      if w.frame != frame { ctx.log("window frame \(w.frame) not \(frame)") }
     }
     ctx.log("window content \(Int(w.contentLayoutRect.width))x\(Int(w.contentLayoutRect.height)), backing \(w.backingScaleFactor)x")
     try await fixtures()
@@ -111,6 +113,12 @@ final class PixelModals {
     try await ctx.waitUntil("Pixel current", timeout: 5) { d.e2eCurrentWorkspaceID() == main }
     // A fresh workspace may carry a seed page, or open the bar for its first page.
     for tab in d.e2eWorkspaces().first(where: { $0.id == main })?.tabs ?? [] { await d.e2eCloseTab(id: tab.id) }
+    env.modals.dismiss()
+    // One plain white page behind every modal, drawn by the engine both apps share: the empty workspace's warm glow is the
+    // shell's own and differed by 1-2 levels over most of the window, which drowned the modals'.
+    let blank = URL(string: "data:text/html,%3Ctitle%3EPixel%3C/title%3E%3Cbody%20style=%22margin:0;background:%23fff%22%3E%3C/body%3E")!
+    let page = await d.e2eCreateTab(url: blank, workspaceID: main, parentID: nil, select: true)
+    _ = try await ctx.readyBrowser(d, window, page, fixtureReady: false)
     env.modals.dismiss()
     mainWorkspace = UUID(uuidString: main)
     otherWorkspace = UUID(uuidString: other)
@@ -202,7 +210,8 @@ final class PixelModals {
     if let request {
       await present(.lazySearch(request))
     } else if bar.model == nil {
-      env.run(.newPage)
+      // ⌘T's bar (`newPageCommand`'s request), without the New Page it makes first: the white page stays behind it.
+      await present(.lazySearch(LazySearchRequest(createLastTab: true)))
     }
     try await bar.open()
   }
