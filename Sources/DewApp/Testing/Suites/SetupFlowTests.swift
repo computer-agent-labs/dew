@@ -517,6 +517,8 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.memberName", in: w, "the member card's name")
       // The art drawn is the account's own (by its key), on the card and then in Settings.
       _ = try await ctx.visibleControl("setup.mascot.\(mascot)", in: w, "the account's mascot (\(MemberMascot.name(mascot))) on the card")
+      // The page's slide in settled, so the capture shows Welcome, not the page it left.
+      await ctx.sleep(0.6)
       ctx.capture(w, "setup-welcome-mascot")
       setup.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
@@ -524,7 +526,11 @@ extension DewAccountSuites {
 
       // Settings › Account: their member card on the left, with the same mascot, and who they are beside it.
       app.commandSystem?.env.modals.present(.accountPreferences(.account))
-      _ = try await ctx.visibleControl("account.mascot.\(mascot)", in: w, "the same mascot in Settings › Account", timeout: 5)
+      _ = try await ctx.visibleControl("account.mascot.\(mascot)", in: w, "the same mascot on the member card in Settings › Account", timeout: 5)
+      let card = try await ctx.visibleControl("account.memberCard", in: w, "the member card in Settings › Account")
+      let name = try await ctx.visibleControl("account.name", in: w, "who they are")
+      ctx.expect(card.maxX < name.minX, "the card stands left of the groups", "card \(card), name \(name)")
+      await ctx.sleep(0.4)
       ctx.capture(w, "account-mascot")
       // Hill climb only (DEW_MASCOT_CLIMB): each look, scrolled to the last group, and a long name and email.
       if ProcessInfo.processInfo.environment["DEW_MASCOT_CLIMB"] != nil {
