@@ -177,6 +177,9 @@ enum TwinRenderBoxShadow {
 
   /// RenderBox's classes, each checked for every method used; nil when any is missing.
   private static let classes: (list: NSObject.Type, shape: NSObject.Type, fill: NSObject.Type, device: NSObject.Type)? = {
+    // The one way into RenderBox: marked, so the pixel suite can prove the default never comes here ("twin: no RenderBox
+    // by default"; macOS loads RenderBox into every AppKit process itself, so "loaded" proves nothing).
+    TwinRenderPath.markTouched("shadow")
     _ = dlopen("/System/Library/PrivateFrameworks/RenderBox.framework/RenderBox", RTLD_NOW)
     guard let list = NSClassFromString("RBDisplayList") as? NSObject.Type, let shape = NSClassFromString("RBShape") as? NSObject.Type,
           let fill = NSClassFromString("RBFill") as? NSObject.Type, let device = NSClassFromString("RBDevice") as? NSObject.Type,

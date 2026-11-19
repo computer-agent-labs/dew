@@ -537,8 +537,9 @@ enum PixelShell {
 
     // The twin draws with public API only unless a run asks for RenderBox
     // (`DEW_TWIN_RENDER=renderbox`, `TwinRenderPath`). After a New Page (its gradient) and the page cards (their shadow
-    // slices) have drawn, RenderBox's framework isn't among the process's loaded images. Today's app loads it through
-    // SwiftUI: logged, not checked.
+    // slices) have drawn, the twin hasn't touched RenderBox: its two ways in mark the process (`DEW_TWIN_RENDERBOX_TOUCHED`)
+    // and the gradient's runtime RBLayer class doesn't exist. Whether RenderBox is loaded is only logged: macOS 26.6.2 loads
+    // it into every AppKit process (a 10-line AppKit app included). Today's app draws with it through SwiftUI: logged.
     s.test("twin: no RenderBox by default", timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let r = try await rig(ctx)
       let env = try ctx.unwrap(r.app.commandSystem?.env, "command environment")
@@ -548,18 +549,20 @@ enum PixelShell {
       try await ctx.waitUntil("New Page shows", timeout: 5) { E2EViewFrames.frame("content.newPageBackground", in: r.w) != nil }
       await ctx.sleep(1.0)
       let images = (0..<_dyld_image_count()).map { String(cString: _dyld_get_image_name($0)) }
-      let renderBox = images.filter { $0.contains("/RenderBox.framework/") }
+      let loaded = images.contains { $0.contains("/RenderBox.framework/") }
       let module = String(reflecting: PixelShellSuites.self).split(separator: ".").first.map(String.init) ?? ""
       let isTwin = NSClassFromString("\(module).TwinRootView") != nil
-      let vars = ProcessInfo.processInfo.environment
+      let touched = ProcessInfo.processInfo.environment["DEW_TWIN_RENDERBOX_TOUCHED"] ?? getenv("DEW_TWIN_RENDERBOX_TOUCHED").map { String(cString: $0) }
+      let gradientLayerClass = NSClassFromString("TwinSwiftUIGradientLayer") != nil
       let asked = twinRoute
-      ctx.log("render: \(isTwin ? "twin" : "today's app"), DEW_TWIN_RENDER \(vars["DEW_TWIN_RENDER"] ?? "unset") (route \(asked)), "
-              + "\(images.count) images, RenderBox \(renderBox.isEmpty ? "not loaded" : "loaded: \(renderBox.joined(separator: ", "))")")
+      ctx.log("render: \(isTwin ? "twin" : "today's app"), route \(asked), RenderBox \(loaded ? "loaded (by macOS)" : "not loaded"), "
+              + "twin touched it: \(touched ?? "no"), runtime RBLayer class \(gradientLayerClass ? "made" : "not made")")
       if isTwin {
         if asked == "renderbox" {
-          ctx.expect(!renderBox.isEmpty, "the twin's renderbox arm loaded RenderBox")
+          ctx.expect(touched != nil, "the twin's renderbox arm went through RenderBox")
         } else {
-          ctx.expect(renderBox.isEmpty, "the twin hasn't loaded RenderBox (DEW_TWIN_RENDER \(asked))", renderBox.joined(separator: ", "))
+          ctx.expect(touched == nil, "the twin never touched RenderBox (route \(asked))", touched ?? "")
+          ctx.expect(!gradientLayerClass, "the twin made no RenderBox layer class (route \(asked))")
         }
       }
       await dismissCommandBar(r)
