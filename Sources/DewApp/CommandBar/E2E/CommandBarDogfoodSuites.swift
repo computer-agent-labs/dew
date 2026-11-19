@@ -73,6 +73,23 @@ extension CommandTrackSuites {
         guard case .search = model.flatOptions.first?.action else { try ctx.fail("Search is the first row") }
       }
 
+      // Bug sweep: "site:reddit.com" led as Go to and opened a blank page; "example.com " searched Google.
+      // (Expectations, not failures: the captures are the before/after pair.)
+      try await ctx.step("a word and a colon: Search first, no Go to") {
+        let model = try await typeInBar("site:reddit.com")
+        ctx.expect(!model.flatOptions.contains { if case .goTo = $0.action { return true } else { return false } }, "no Go to row")
+        if case .search = model.flatOptions.first?.action {} else { ctx.expect(false, "Search is the first row") }
+        await ctx.sleep(0.3)
+        ctx.capture(w, "word-colon-searches")
+      }
+
+      try await ctx.step("an address with a space after it: Go to first") {
+        let model = try await typeInBar("example.com ")
+        if case .goTo = model.flatOptions.first?.action {} else { ctx.expect(false, "Go to is the first row") }
+        await ctx.sleep(0.3)
+        ctx.capture(w, "address-space-goes-to")
+      }
+
       try await ctx.step("a host that doesn't resolve, with a port: Go to, and the error card") {
         let host = "dew-e2e-does-not-exist.invalid:\(port)/find/many.html"
         let tab = try await goTo(host)

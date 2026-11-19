@@ -658,6 +658,24 @@ final class LazySearchModelTests: XCTestCase {
     }
   }
 
+  /// An address typed or pasted with a space after it is still Go to (it searched Google for "example.com"); a word and a
+  /// colon nothing opens is a search (Go to "site:reddit.com" led, and Enter opened a blank page).
+  func testAddressWithASpaceGoesToAndAWordWithAColonSearches() {
+    let model = makeModel()
+    model.searchText = "example.com "
+    XCTAssertTrue(isGoTo(model.flatOptions.first), "\(model.flatOptions.map(\.title))")
+    XCTAssertEqual(model.flatOptions.first?.title, "example.com")
+    model.choose(at: 0)
+    XCTAssertEqual(lastAction, "createTab(http://example.com,side:false,last:false)")
+
+    let search = makeModel()
+    search.searchText = "site:reddit.com"
+    XCTAssertFalse(search.flatOptions.contains { isGoTo($0) }, "\(search.flatOptions.map(\.title))")
+    XCTAssertTrue(isSearch(search.flatOptions.first))
+    search.choose(at: 0)
+    XCTAssertEqual(lastAction, "createTab(https://www.google.com/search?q=site:reddit.com,side:false,last:false)")
+  }
+
   func testReplaceAndSplitLocks() {
     let primary = context.primaryTabID!
     var model = makeModel(LazySearchRequest(modifiers: .here))

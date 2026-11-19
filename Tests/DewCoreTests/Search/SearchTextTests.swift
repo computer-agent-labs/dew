@@ -184,6 +184,14 @@ final class SearchNavigationTests: XCTestCase {
                    "https://duckduckgo.com/?q=example.com")
   }
 
+  /// Spaces and line breaks around a pasted or typed address: it's still the address ("example.com " searched Google).
+  func testAnAddressWithSpaceAroundItGoesThere() {
+    for (typed, url) in [("example.com ", "http://example.com"), ("  https://example.com/a\n", "https://example.com/a"),
+                         ("\tlocalhost:3000 ", "http://localhost:3000")] {
+      XCTAssertEqual(SearchNavigation.url(for: typed, engine: .google, forceSearch: false)?.absoluteString, url, typed)
+    }
+  }
+
   func testLocalPathsEndingInSlashAreUsedAsIs() {
     XCTAssertEqual(SearchNavigation.url(for: "file:///Users/", engine: .google, forceSearch: false)?.absoluteString, "file:///Users/")
   }
