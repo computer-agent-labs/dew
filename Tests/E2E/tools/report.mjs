@@ -30,7 +30,7 @@ for (const run of runs) {
 const width = Math.min(90, Math.max(20, ...rows.map((r) => r.name.length)));
 const lines = [];
 for (const run of runs) {
-  lines.push(`# ${run.requested} — engine: ${run.environment.engine}${run.environment.engineIsMock ? ' (MOCK)' : ''} — ${run.complete ? 'complete' : 'INCOMPLETE (crash/timeout?)'} — exit ${run.exitCode}`);
+  lines.push(`# ${run.requested} — engine: ${run.environment.engine}${run.environment.engineIsMock ? ' (MOCK)' : ''}${run.environment.backdrop ? ` — backdrop: ${run.environment.backdrop}` : ''} — ${run.complete ? 'complete' : 'INCOMPLETE (crash/timeout?)'} — exit ${run.exitCode}`);
 }
 for (const r of rows) {
   const name = r.name.length > width ? r.name.slice(0, width - 1) + '…' : r.name.padEnd(width);
@@ -47,7 +47,7 @@ if (!quiet) console.log(lines.join('\n'));
 const md = [];
 md.push(`# E2E results — ${new Date().toISOString()}`, '');
 for (const run of runs) {
-  md.push(`- **${run.requested}**: engine \`${run.environment.engine}\`${run.environment.engineIsMock ? ' (mock)' : ''}, macOS ${run.environment.macOS}, ${run.environment.hardware}, in-process GPU: ${run.environment.inProcessGPU}, ${run.complete ? 'complete' : '**incomplete**'}, exit ${run.exitCode}`);
+  md.push(`- **${run.requested}**: engine \`${run.environment.engine}\`${run.environment.engineIsMock ? ' (mock)' : ''}, macOS ${run.environment.macOS}, ${run.environment.hardware}, in-process GPU: ${run.environment.inProcessGPU}${run.environment.backdrop ? `, backdrop: ${run.environment.backdrop}` : ''}, ${run.complete ? 'complete' : '**incomplete**'}, exit ${run.exitCode}`);
 }
 md.push('', `**${total} tests:** ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}`, '');
 md.push('| Status | Test | ms | Notes |', '|---|---|---:|---|');

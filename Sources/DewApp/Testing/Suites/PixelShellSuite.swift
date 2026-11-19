@@ -264,9 +264,13 @@ enum PixelShell {
       for s in l.sublayers ?? [] { walk(s) }
     }
     if let root { walk(root) }
-    ctx.log("backdrop path \(what): \(found.map { "RenderBox (\($0))" } ?? "NOT RenderBox (fallback)") frame \(frame)")
-    return ctx.expect(found != nil, "the New Page backdrop (\(what)) is drawn by RenderBox",
-                      "no RBLayer at the backdrop's frame \(frame): the twin fell back to Core Graphics (a RenderBox class or method missing?)")
+    // `DEW_TWIN_GRADIENT_PUBLIC=1` asks the twin for its public Core Graphics path: no RBLayer is
+    // then expected there. Without it, a missing RBLayer is the silent fallback this guard exists to catch.
+    let publicAsked = ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT_PUBLIC"] == "1"
+    let path = found.map { "RenderBox (\($0))" } ?? (publicAsked ? "public (DEW_TWIN_GRADIENT_PUBLIC=1)" : "fallback (NOT RenderBox)")
+    ctx.log("backdrop path \(what): \(path) frame \(frame); app reports \(E2EBackdropPath.current)")
+    return ctx.expect(found != nil || publicAsked, "the New Page backdrop (\(what)) is drawn by RenderBox or the asked-for public path",
+                      "no RBLayer at the backdrop's frame \(frame) and DEW_TWIN_GRADIENT_PUBLIC unset: the twin fell back to Core Graphics (a RenderBox class or method missing?)")
   }
 
   /// Every RenderBox / gradient layer in `window` with its frame in the window, scale, colour mode and pixel format,
