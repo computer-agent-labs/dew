@@ -35,6 +35,28 @@ final class PasswordCSVTests: XCTestCase {
     XCTAssertThrowsError(try PasswordCSV.credentials(fromCSV: "")) { XCTAssertEqual($0 as? PasswordCSV.ParseError, .empty) }
   }
 
+  /// Another browser's logins never replace one saved here (a password changed in Dew since stays), the first copy within
+  /// an import wins, and only what was added counts; a file's rows replace what's there, as before.
+  func testABrowserImportKeepsLoginsSavedHereAndCountsWhatItAdded() throws {
+    let rows = [
+      PasswordCSV.Row(host: "https://github.com/login", username: "me", password: "old"),
+      PasswordCSV.Row(host: "linear.app", username: "a@b.c", password: "first"),
+      PasswordCSV.Row(host: "linear.app", username: "a@b.c", password: "second"),
+    ]
+    let seed = [(SavedCredential(host: "github.com", username: "me", label: "work"), "changed in Dew")]
+
+    let browser = InMemoryPasswordStore(seed)
+    XCTAssertEqual(browser.importLogins(rows, keepingSaved: true), PasswordImportResult(saved: 1, kept: 2))
+    XCTAssertEqual(try browser.password(host: "github.com", username: "me"), "changed in Dew")
+    XCTAssertEqual(try browser.password(host: "linear.app", username: "a@b.c"), "first")
+    XCTAssertEqual(browser.importLogins(rows, keepingSaved: true), PasswordImportResult(saved: 0, kept: 3), "again: nothing new")
+
+    let file = InMemoryPasswordStore(seed)
+    XCTAssertEqual(file.importLogins(rows, keepingSaved: false), PasswordImportResult(saved: 3))
+    XCTAssertEqual(try file.password(host: "github.com", username: "me"), "old")
+    XCTAssertEqual(try file.credentials().first { $0.host == "github.com" }?.label, "work", "a saved login keeps its label")
+  }
+
   func testExportRoundTrips() throws {
     let entries: [(credential: SavedCredential, password: String)] = [
       (SavedCredential(host: "www.github.com", username: "octo", label: "work"), "a\"b,c"),

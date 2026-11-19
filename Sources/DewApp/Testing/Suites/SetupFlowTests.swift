@@ -735,8 +735,9 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.callout.continue", in: w, "Continue without")
       ctx.capture(w, "setup-keychain-declined")
       try await Self.click("setup.callout.retry", "Try again", in: w, ctx)
+      // Read and saved, or already saved here by an earlier import (a browser's import keeps those, adding 0).
       try await ctx.waitUntil("passwords came over on a retry", timeout: 30) {
-        flow.stage != .importing && flow.problem == nil && (flow.summary?.passwords ?? 0) == 1
+        flow.stage != .importing && flow.problem == nil && flow.summary?.succeeded.contains(.passwords) == true
       }
       ctx.expectEqual(keychain.asked, 2, "asked once more for the retry")
       ctx.expectEqual(flow.summary?.workspaces, 3, "the sidebar landed once, not again on the retry")

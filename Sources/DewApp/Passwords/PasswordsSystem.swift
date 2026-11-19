@@ -271,36 +271,14 @@ final class PasswordsSystem {
     }
   }
 
-  /// What an import saved, and why the first row that didn't save failed.
-  struct ImportResult: Sendable {
-    var saved = 0
-    var failed = 0
-    var firstFailure: String?
-  }
+  /// Another browser's logins (the import's): a login already saved here stays as it is; returns how many were added.
+  func importRows(_ rows: [PasswordCSV.Row]) async -> Int { await importLogins(rows, keepingSaved: true).saved }
 
-  /// Imports parsed rows off the main actor; returns how many were saved.
-  func importRows(_ rows: [PasswordCSV.Row]) async -> Int { await importLogins(rows).saved }
-
-  /// Imports parsed rows off the main actor. Passwords count as imported (no more "From Safari, Chrome…" row) once
-  /// one was saved.
-  func importLogins(_ rows: [PasswordCSV.Row]) async -> ImportResult {
+  /// Imports parsed rows off the main actor (`PasswordStore.importLogins`). Passwords count as imported (no more "From
+  /// Safari, Chrome…" row) once one was saved.
+  func importLogins(_ rows: [PasswordCSV.Row], keepingSaved: Bool = false) async -> PasswordImportResult {
     let store = controller.store
-    let result = await Task.detached(priority: .userInitiated) { () -> ImportResult in
-      // A login saved before keeps its label (a CSV has none).
-      let labels = Dictionary(((try? store.credentials()) ?? []).map { ($0.id, $0.label) }) { first, _ in first }
-      var result = ImportResult()
-      for row in rows {
-        let id = SavedCredential(host: SiteMatching.normalizedHost(row.host) ?? row.host, username: row.username).id
-        do {
-          try store.upsert(host: row.host, username: row.username, password: row.password, label: labels[id] ?? "")
-          result.saved += 1
-        } catch {
-          result.failed += 1
-          if result.firstFailure == nil { result.firstFailure = String(describing: error) }
-        }
-      }
-      return result
-    }.value
+    let result = await Task.detached(priority: .userInitiated) { store.importLogins(rows, keepingSaved: keepingSaved) }.value
     if result.saved > 0 { importedPasswords = true }
     controller.storeDidChange()
     return result
