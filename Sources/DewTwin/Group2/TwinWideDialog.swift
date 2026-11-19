@@ -147,6 +147,7 @@ final class TwinWideDialog: NSView {
     let out = NSMutableAttributedString(attributedString: string)
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = .left
+    paragraph.lineBreakStrategy = .standard
     out.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: out.length))
     return out
   }

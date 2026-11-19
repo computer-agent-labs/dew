@@ -226,6 +226,8 @@ final class TwinPromptCard: NSView {
   static func markdown(_ text: String, link: NSColor? = nil, strong: NSFont.Weight = .bold) -> NSAttributedString {
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = .center
+    // SwiftUI's `Text` line breaking: the standard strategy (no word left alone on the last line).
+    paragraph.lineBreakStrategy = .standard
     let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor,
                                                .paragraphStyle: paragraph]
     let out = NSMutableAttributedString()
