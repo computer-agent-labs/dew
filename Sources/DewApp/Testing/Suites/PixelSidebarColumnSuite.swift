@@ -333,6 +333,38 @@ final class PixelSidebarColumnSuites: E2ESuiteProvider {
         }
       }
 
+      // Motion: on a page switch (j / k or a click: `setPrimary`, here `goToTab`) the two rows'
+      // favicons animate, about 90 ms. Frames of the sidebar from the switch on, light: at the app's own length
+      // (`motion`, a frame about every 12 ms, real time) and with the app's motion 8× as long (`motion-slow`, every
+      // 50 ms), where frames at the same moment line up between runs.
+      s.test("sidebar-column: page switch motion", timeout: 240, requires: needs) { ctx in
+        let px = try await PixelSidebar(ctx)
+        let t = try await px.workspace([("a", []), ("b", []), ("c", []), ("d", [])])
+        // Every page loaded once, so the switch itself is what moves (no first load).
+        for name in ["d", "c", "b", "a"] { try await px.select(t[name]); await ctx.sleep(0.4) }
+        await px.rest(1.0)
+        let factor = Motion.factor
+        ctx.onCleanup { Motion.factor = factor }
+        for (state, scale, step, count) in [("motion", 1.0, 0.012, 30), ("motion-slow", 8.0, 0.05, 30)] {
+          Motion.factor = factor * scale
+          for (i, (from, to)) in [("a", "b"), ("b", "a")].enumerated() {
+            try await px.select(t[from])
+            await px.rest(1.2)
+            let target = try px.tab(t[to])
+            let start = CACurrentMediaTime()
+            px.app.actions.goToTab(target)
+            var times: [String] = []
+            for f in 0..<count {
+              await ctx.sleep(f == 0 ? 0.001 : step)
+              times.append(String(format: "%.0f", (CACurrentMediaTime() - start) * 1000))
+              px.save("page-switch", "\(state)-\(i == 0 ? "down" : "up")", String(format: "f%02d-light", f))
+            }
+            ctx.log("page switch \(state) \(from)→\(to): frames at " + times.joined(separator: " ") + " ms")
+          }
+        }
+        Motion.factor = factor
+      }
+
       s.test("sidebar-column: full (1700 pages), scroll edges", timeout: 600, requires: needs) { ctx in
         let px = try await PixelSidebar(ctx)
         let names = (0..<1700).map { ("p\($0)", [String]()) }
@@ -479,7 +511,7 @@ final class PixelSidebar {
     await ctx.sleep(0.5)
   }
 
-  private func save(_ surface: String, _ state: String, _ appearance: String) {
+  func save(_ surface: String, _ state: String, _ appearance: String) {
     let name = "pixel/sidebar-column/\(surface)/\(state)/\(appearance)"
     guard !E2EPrivacy.enabled else { ctx.log("\(name): not kept (private run)"); return }
     guard let image = E2ECapture.windowImage(w) else { ctx.log("\(name): no image"); return }
