@@ -54,7 +54,10 @@ struct JSDialogModalView: View {
 }
 
 /// `getUserMedia`/notification/etc. permission prompt (old notification-permission copy):
-/// site name as the title, requested kinds listed with their icons, Allow / Don't allow, "Remember for this site".
+/// site name as the title, requested kinds listed with their icons. Kinds Chrome can grant once (location): Allow /
+/// Don't allow and "Remember for this site" — off, the answer lasts this visit (an Allow is Chrome's "Allow this time",
+/// a Don't allow asks again next time). Kinds it can't (notifications, clipboard): an Allow is the site's for good, so
+/// the buttons say so — "Always allow" / "Not now" (asked again; Website settings › Never blocks the site).
 struct PermissionModalView: View {
   let request: any PermissionRequest
   let onDismiss: () -> Void
@@ -63,20 +66,22 @@ struct PermissionModalView: View {
 
   private var rows: [PromptCopy.Row] { PromptCopy.rows(for: request.kinds) }
 
-  private func respond(_ decision: PermissionDecision) {
-    request.respond(decision, remember: remember)
+  private var answers: PromptCopy.Answers { PromptCopy.permissionAnswers(canAllowOnce: request.canAllowOnce) }
+
+  private func respond(allow: Bool) {
+    request.respond(allow ? .allow : answers.refusal, remember: answers.remember(allow: allow, toggle: remember))
     onDismiss()
   }
 
   private var buttons: [ContentModalButton] {
-    [ContentModalButton(title: "Allow", role: .mainAction) { respond(.allow) },
-     ContentModalButton(title: "Don't allow", role: .cancelAction) { respond(.deny) }]
+    [ContentModalButton(title: answers.allowTitle, role: .mainAction) { respond(allow: true) },
+     ContentModalButton(title: answers.refuseTitle, role: .cancelAction) { respond(allow: false) }]
   }
 
   var body: some View {
     ContentModalCard(title: PromptCopy.host(request.origin), icon: .icon(PromptCopy.permissionIcon(for: request.kinds)),
                      text: PromptCopy.permissionText(for: request.kinds), buttons: buttons, contentSpacing: 12) {
-      PermissionRowsView(rows: rows, remember: $remember)
+      PermissionRowsView(rows: rows, remember: answers.asksRemember ? $remember : nil)
     }
     .modalKeyHandling(buttons)
     .accessibilityIdentifier("modal.permission")
@@ -84,9 +89,12 @@ struct PermissionModalView: View {
 }
 
 /// `getDisplayMedia`/camera/microphone capture prompt — same shape as `PermissionModalView`. Camera and
-/// microphone: an Allow stays the site's (what pages read as their permission: device names, a call's next request), so
-/// the buttons say so — "Always allow" (on a private page "Allow": it lasts as long as the page) / "Not now" (asked again
-/// next time; Website settings › Never blocks the site). Screen sharing is asked every time.
+/// microphone, as screen sharing: Allow / Don't allow and "Remember for this site" — off, the answer lasts this visit
+/// (Chrome's "Allow this time": the page reads it as its permission — device names, a call's next request — until the
+/// site's last page closes or goes elsewhere; a Don't allow asks again next time); on, the site keeps it (Allow, or
+/// Never). On an engine that can't grant once, an Allow stays the site's, so the buttons say so — "Always allow" (on a
+/// private page "Allow": it lasts as long as the page) / "Not now" (asked again next time; Website settings › Never
+/// blocks the site). Screen sharing is asked every time; its "Remember" keeps the choice of what to share.
 struct MediaCaptureModalView: View {
   let request: any MediaCaptureRequest
   let isPrivate: Bool
@@ -97,18 +105,18 @@ struct MediaCaptureModalView: View {
   private var rows: [PromptCopy.Row] { PromptCopy.rows(for: request.kinds) }
   private var isScreenShare: Bool { PromptCopy.isScreenShare(request.kinds) }
 
+  private var answers: PromptCopy.Answers {
+    PromptCopy.mediaAnswers(screenShare: isScreenShare, canAllowOnce: request.canAllowOnce, isPrivate: isPrivate)
+  }
+
   private func respond(allow: Bool) {
-    request.respond(allowed: allow ? request.kinds : [], remember: isScreenShare && remember)
+    request.respond(allowed: allow ? request.kinds : [], remember: answers.remember(allow: allow, toggle: remember))
     onDismiss()
   }
 
   private var buttons: [ContentModalButton] {
-    if isScreenShare {
-      return [ContentModalButton(title: "Allow", role: .mainAction) { respond(allow: true) },
-              ContentModalButton(title: "Don't allow", role: .cancelAction) { respond(allow: false) }]
-    }
-    return [ContentModalButton(title: isPrivate ? "Allow" : "Always allow", role: .mainAction) { respond(allow: true) },
-            ContentModalButton(title: "Not now", role: .cancelAction) { respond(allow: false) }]
+    [ContentModalButton(title: answers.allowTitle, role: .mainAction) { respond(allow: true) },
+     ContentModalButton(title: answers.refuseTitle, role: .cancelAction) { respond(allow: false) }]
   }
 
   /// What macOS keeps from Dew of this request, said under the list: an Allow then opens System Settings on that switch
@@ -134,7 +142,7 @@ struct MediaCaptureModalView: View {
   var body: some View {
     ContentModalCard(title: PromptCopy.host(request.origin), icon: .icon(PromptCopy.mediaCaptureIcon(for: request.kinds)),
                      text: "This website would like to:", buttons: buttons, contentSpacing: 12) {
-      PermissionRowsView(rows: rows, remember: isScreenShare ? $remember : nil, note: macOSNote)
+      PermissionRowsView(rows: rows, remember: answers.asksRemember ? $remember : nil, note: macOSNote)
     }
     .modalKeyHandling(buttons)
     .accessibilityIdentifier("modal.mediaCapture")

@@ -78,6 +78,65 @@ bool MainFrameFullRateExported() {
   return exported;
 }
 
+// Chromium patch 0033: Chrome's "Allow this time" (dew::AllowOnceSupported).
+struct AllowOnceExports {
+  int (*prompt)(uint64_t promptID) = nullptr;
+  int (*mediaGrant)(int browserID, const char* siteURL, uint32_t kinds) = nullptr;
+  int (*mediaGranted)(int browserID, const char* siteURL) = nullptr;
+};
+
+static const AllowOnceExports& AllowOnce() {
+  static const AllowOnceExports exports = [] {
+    AllowOnceExports e;
+    if (void* handle = FrameworkHandle()) {
+      e.prompt = (int (*)(uint64_t))dlsym(handle, "dew_permission_prompt_allow_once_v1");
+      e.mediaGrant = (int (*)(int, const char*, uint32_t))dlsym(handle, "dew_media_allow_once_v1");
+      e.mediaGranted = (int (*)(int, const char*))dlsym(handle, "dew_media_allowed_once_v1");
+    }
+    if (!e.prompt || !e.mediaGrant || !e.mediaGranted) {
+      e = AllowOnceExports();
+    }
+    return e;
+  }();
+  return exports;
+}
+
+static uint32_t CefMediaPermissions(DewMediaKinds kinds) {
+  return ((kinds & DewMediaMicrophone) ? CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE : 0) |
+         ((kinds & DewMediaCamera) ? CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE : 0);
+}
+
+static DewMediaKinds MediaKindsFromCef(int permissions) {
+  if (permissions <= 0) {
+    return 0;
+  }
+  return ((permissions & CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE) ? DewMediaMicrophone : 0) |
+         ((permissions & CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE) ? DewMediaCamera : 0);
+}
+
+bool AllowOnceSupported() {
+  return AllowOnce().prompt != nullptr;
+}
+
+bool ArmPromptAllowOnce(uint64_t promptId) {
+  return AllowOnce().prompt && AllowOnce().prompt(promptId) == 1;
+}
+
+DewMediaKinds MediaAllowOnce(CefRefPtr<CefBrowser> browser, const std::string& siteURL, DewMediaKinds kinds) {
+  uint32_t permissions = CefMediaPermissions(kinds);
+  if (!AllowOnce().mediaGrant || !browser || siteURL.empty() || !permissions) {
+    return 0;
+  }
+  return MediaKindsFromCef(AllowOnce().mediaGrant(browser->GetIdentifier(), siteURL.c_str(), permissions));
+}
+
+DewMediaKinds MediaAllowedOnce(CefRefPtr<CefBrowser> browser, const std::string& siteURL) {
+  if (!AllowOnce().mediaGranted || !browser || siteURL.empty()) {
+    return 0;
+  }
+  return MediaKindsFromCef(AllowOnce().mediaGranted(browser->GetIdentifier(), siteURL.c_str()));
+}
+
 bool NativeFormSignalExported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();
@@ -304,6 +363,13 @@ const ExtensionActionExports& ExtensionAction() {
   return self;
 }
 
+// The kinds Chrome can grant this time only that Dew's prompt asks about (its temporary grants; patch 0033 checks again).
+static const DewPermissionKinds kAllowOnceKinds = DewPermissionGeolocation | DewPermissionCamera | DewPermissionMicrophone;
+
+- (BOOL)canAllowOnce {
+  return _prompt && _kinds != 0 && (_kinds & ~kAllowOnceKinds) == 0 && AllowOnceSupported();
+}
+
 - (void)respondWithDecision:(DewPermissionDecision)decision remember:(BOOL)remember {
   if (_hasResponded) {
     return;
@@ -315,11 +381,17 @@ const ExtensionActionExports& ExtensionAction() {
   }
   if (_prompt) {
     // Chrome keeps ACCEPT and DENY for the site (ALLOW / BLOCK in its content settings); DISMISS keeps nothing, so a
-    // Don't allow without "Remember for this site" asks again next time. Allow is kept either way: Chrome has no
-    // one-time grant here ("allow once").
+    // Don't allow without "Remember for this site" asks again next time.
     cef_permission_request_result_t r = decision == DewPermissionDecisionAllow                ? CEF_PERMISSION_RESULT_ACCEPT
                                         : decision == DewPermissionDecisionDeny && remember ? CEF_PERMISSION_RESULT_DENY
                                                                                              : CEF_PERMISSION_RESULT_DISMISS;
+    // An Allow without "Remember for this site": this time only (Chrome's in-memory grant, ended by Chrome).
+    // If the engine won't (the prompt went, or holds a kind Chrome can't grant once), nothing is kept: an Allow the
+    // person didn't ask to keep must never be saved. Kinds it can't grant once ask "Always allow" (`canAllowOnce`).
+    if (r == CEF_PERMISSION_RESULT_ACCEPT && !remember && self.canAllowOnce && !ArmPromptAllowOnce(_promptId)) {
+      Log("permission prompt %llu: allow once refused by the engine; dismissed", (unsigned long long)_promptId);
+      r = CEF_PERMISSION_RESULT_DISMISS;
+    }
     _prompt->Continue(r);
     _prompt = nullptr;
   }
@@ -568,6 +640,13 @@ const ExtensionActionExports& ExtensionAction() {
   return _kind == DewPromptKindMediaCapture && _mediaKinds && !_mediaAskKinds && !_mediaBlocked;
 }
 
+// Only when the site is asked something (`mediaAskKinds`): a prompt about kinds the site already has, which macOS keeps
+// from the app (`askAboutTurnedOff`), keeps nothing either way, so it says "Always allow" / "Not now" as before.
+- (BOOL)mediaCanAllowOnce {
+  return _kind == DewPromptKindMediaCapture && !_mediaSiteURL.empty() && _mediaAskKinds != 0 &&
+         (_mediaKinds & ~(DewMediaCamera | DewMediaMicrophone)) == 0 && AllowOnceSupported();
+}
+
 - (void)refreshMediaFromSettings {
   DewBrowser* browser = _mediaBrowser;
   CefRefPtr<CefBrowser> cef = browser && !browser.isClosed ? browser.cefBrowser : nullptr;
@@ -692,6 +771,19 @@ const ExtensionActionExports& ExtensionAction() {
                                                        profile:browser.profileKind
                                                      profileID:browser.profileIdentifier] != _mediaRevision)) {
       all = NO;
+    } else if (!self.mediaPreapproved && all && !remember && self.mediaCanAllowOnce) {
+      // "Remember for this site" off: this visit only. Chrome's own one-time grant (patch 0033), so the page sees it
+      // allowed as below, but in memory only, never in prefs, and ended by Chrome (the site's last page closed or gone
+      // elsewhere). If the engine couldn't grant it, the request is refused: an Allow must not be kept unasked.
+      DewMediaKinds asked = _mediaAskKinds & (DewMediaCamera | DewMediaMicrophone);
+      DewMediaKinds granted = MediaAllowOnce(cef, _mediaSiteURL, asked);
+      if (granted != asked) {
+        all = NO;
+      }
+      bool offTheRecord = !context->IsGlobal() && IsOffTheRecordCachePath(context->GetCachePath());
+      Log("media permission %s: camera=%d microphone=%d allowed this time%s",
+          LogAddress(offTheRecord, _mediaSiteURL).c_str(), (asked & DewMediaCamera) != 0, (asked & DewMediaMicrophone) != 0,
+          granted == asked ? "" : " (refused: the engine didn't grant it)");
     } else if (!self.mediaPreapproved) {
       // Chrome must know before the page does: CEF's answer alone leaves its camera / microphone permission at "ask",
       // so the page sees no devices (enumerateDevices without ids or names: Meet's "Mic not found"), and

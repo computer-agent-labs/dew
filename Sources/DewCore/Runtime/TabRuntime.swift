@@ -1290,7 +1290,8 @@ public final class TabRuntime {
       request.respond(allowed: [], remember: false)
     } else if kinds.allSatisfy({ rowValue($0) == .always }), request.macOSTurnedOff.isEmpty {
       // (macOS keeping one from the app: the engine asks in the app's prompt instead, now that the row is written.)
-      request.respond(allowed: kinds, remember: false)
+      // Kept, as the row says (not "this time only").
+      request.respond(allowed: kinds, remember: true)
     } else {
       return false
     }

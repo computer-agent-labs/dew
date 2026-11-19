@@ -267,6 +267,7 @@ enum UIScenarios {
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
+      promptlocation, promptnotifications, promptclipboard, promptcamoldengine,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       extlaunch, extlaunchdark, swipechain,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
@@ -396,8 +397,19 @@ enum UIScenarios {
         app.updatePalette()
         PermissionGuide.shared.onOpening?(true)
         try? await Task.sleep(for: .milliseconds(700))
+      case .promptlocation, .promptnotifications, .promptclipboard:
+        // A site's location / notifications / clipboard prompt: location can be allowed this visit only (its "Remember for
+        // this site"), the others only for good ("Always allow").
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        let kind: PermissionKind = self == .promptlocation ? .geolocation : self == .promptnotifications ? .notifications : .clipboard
+        let request = MockPermissionRequest.make(origin: URL(string: "https://maps.example"), kinds: [kind])
+        request.canAllowOnce = kind == .geolocation
+        app.modals.present(.permission(request, tabTitle: "Maps"))
+        try? await Task.sleep(for: .milliseconds(500))
       case .promptcam, .promptcamdark, .promptcammic, .promptcammicdark, .promptscreen, .promptscreendark,
-           .promptnotescreen, .promptnotecammic, .promptnotemiconly, .promptnotescreendark, .promptnotecammicdark, .promptnotemiconlydark:
+           .promptnotescreen, .promptnotecammic, .promptnotemiconly, .promptnotescreendark, .promptnotecammicdark, .promptnotemiconlydark,
+           .promptcamoldengine:
         // A site's camera / microphone / screen prompt, with and without macOS's note under the list (`PermissionRowsView`).
         app.preferences.colorScheme = rawValue.hasSuffix("dark") ? .dark : .light
         app.updatePalette()
@@ -406,7 +418,7 @@ enum UIScenarios {
         var kinds: Set<MediaCaptureKind> = [.camera]
         var turnedOff: Set<MediaCaptureKind> = []
         switch name {
-        case "promptcam": SystemPermission.statusOverride = [.camera: .granted]
+        case "promptcam", "promptcamoldengine": SystemPermission.statusOverride = [.camera: .granted]
         case "promptcammic":
           kinds = [.camera, .microphone]
           SystemPermission.statusOverride = [.camera: .granted, .microphone: .granted]
@@ -427,6 +439,8 @@ enum UIScenarios {
         }
         let request = MockMediaCaptureRequest(origin: site, kinds: kinds, site: kinds.contains(.screenVideo) ? nil : site)
         request.macOSTurnedOff = turnedOff
+        // An engine with Chromium patch 0033 grants camera / microphone this visit only; "promptcamoldengine" is one without.
+        request.canAllowOnce = !kinds.contains(.screenVideo) && self != .promptcamoldengine
         app.modals.present(.mediaCapture(request, tabTitle: "Meet", isPrivate: false))
         try? await Task.sleep(for: .milliseconds(500))
       case .main:
@@ -1843,7 +1857,8 @@ enum UIScenarios {
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .promptcam, .promptcamdark, .promptcammic, .promptcammicdark, .promptscreen, .promptscreendark,
-           .promptnotescreen, .promptnotecammic, .promptnotemiconly, .promptnotescreendark, .promptnotecammicdark, .promptnotemiconlydark:
+           .promptnotescreen, .promptnotecammic, .promptnotemiconly, .promptnotescreendark, .promptnotecammicdark, .promptnotemiconlydark,
+           .promptcamoldengine, .promptlocation, .promptnotifications, .promptclipboard:
         while app.modals.current != nil { app.modals.dismiss() }
         SystemPermission.statusOverride = [:]
         app.preferences.colorScheme = .magic

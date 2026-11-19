@@ -445,11 +445,17 @@ extension SelfTestRunner {
     t.handle.load(fixture("permissions.html"))
     _ = await waitLoaded(t.handle)
     harness.permissionLog.removeAll()
-    harness.permissionHandler = { r in r.respond(r.kinds.contains(.notifications) ? .allow : .deny, remember: false) }
+    // Notifications can't be granted once in Chrome: its prompt offers only "Always allow" (canAllowOnce false).
+    var notifOnce: [Bool] = []
+    harness.permissionHandler = { r in
+      if r.kinds.contains(.notifications) { notifOnce.append(r.canAllowOnce) }
+      r.respond(r.kinds.contains(.notifications) ? .allow : .deny, remember: true)
+    }
     let geo = await eval(t.handle, "geo()")
     check("geolocation-denied", geo == "\"err:1\"" && harness.permissionLog.contains { $0.contains("geolocation") }, "geo=\(geo ?? "nil") log=\(harness.permissionLog)")
     let notif = await eval(t.handle, "notif()", gesture: true)
-    check("notifications-allowed", notif == "\"granted\"", "result=\(notif ?? "nil") log=\(harness.permissionLog)")
+    check("notifications-allowed", notif == "\"granted\"" && notifOnce == [false],
+          "result=\(notif ?? "nil") canAllowOnce=\(notifOnce) log=\(harness.permissionLog)")
     // Chrome's permission page buttons are off (Google Meet's <usermedia>): an Allow through the CEF prompt aborted the app.
     let elements = await eval(t.handle, "['usermedia', 'camera', 'microphone', 'geolocation'].map(n => document.createElement(n).constructor.name).join()")
     check("permission-elements-off", elements == "\"HTMLUnknownElement,HTMLUnknownElement,HTMLUnknownElement,HTMLUnknownElement\"",
@@ -464,7 +470,7 @@ extension SelfTestRunner {
     forgetMediaPermission(t.handle)
     var asked: [String] = []
     func kindList(_ kinds: Set<MediaCaptureKind>) -> String { kinds.map { "\($0)" }.sorted().joined(separator: "+") }
-    harness.mediaHandler = { r in asked.append(kindList(r.kinds)); r.respond(allowed: r.kinds, remember: false) }
+    harness.mediaHandler = { r in asked.append(kindList(r.kinds)); r.respond(allowed: r.kinds, remember: true) }
     let v0 = Date()
     let videoOnly = await eval(t.handle, "cam(true, false)", gesture: true)
     notes.append("gUM video-only=\(videoOnly ?? "nil") in \(Int(Date().timeIntervalSince(v0) * 1000)) ms")
@@ -478,7 +484,8 @@ extension SelfTestRunner {
     micCheck("getusermedia-allowed", cam == "\"ok:audio,video\"", "result=\(cam ?? "nil") log=\(harness.permissionLog)")
     micCheck("capture-state", capturing, "camera=\(t.handle.state.isCapturingCamera) mic=\(t.handle.state.isCapturingMicrophone)")
     _ = await eval(t.handle, "stopCam()")
-    // An Allow is the site's: the camera + microphone request after the two single ones is answered without asking.
+    // An Allow with "Remember for this site" is the site's: the camera + microphone request after the two single ones is
+    // answered without asking.
     micCheck("getusermedia-allowed-asks-once", asked == ["camera", "microphone"], "prompts=\(asked)")
     // Chrome knows it too (Meet's flow, "Mic not found" without): with the stream stopped, the page lists each device
     // with an id and gets those exact devices without a prompt; navigator.permissions says granted.
@@ -527,7 +534,7 @@ extension SelfTestRunner {
     check("getusermedia-frame-names-page", askedBy == [fixtures.host() ?? ""] && framed == "\"err:NotAllowedError\"",
           "prompt for \(askedBy), frame result=\(framed ?? "nil")")
     // Mixed: the camera is the site's already, only the microphone is asked; "Don't allow" + remember blocks just it.
-    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
+    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: true) }
     _ = await eval(t.handle, "cam(true, false)", gesture: true)
     _ = await eval(t.handle, "stopCam()")
     asked = []
@@ -582,6 +589,7 @@ extension SelfTestRunner {
     DewEngineBootstrap.fakeDeviceAnswerDelay = 0
     check("getusermedia-late-answer-loses-to-edit", edited == "\"err:NotAllowedError\"" && elsewhere == "\"ok:video\"",
           "edited here → \(edited ?? "nil"); edited in another profile → \(elsewhere ?? "nil")")
+    await checkAllowOnce(t)
     forgetMediaPermission(t.handle)
     var screenKinds: Set<MediaCaptureKind> = []
     harness.mediaHandler = { r in screenKinds = r.kinds; r.respond(allowed: r.kinds, remember: false) }
@@ -3908,6 +3916,89 @@ extension SelfTestRunner {
     await sleepSeconds(120)
   }
 
+  /// "Allow this time" across a crash (`Tests/Fixtures/engine/run-allowonce-relaunch.sh`), phase 1: the camera and
+  /// location allowed once on one site, the camera kept ("Remember for this site") on another as the control. Once Chrome
+  /// has written its preferences (it does within 10 s of a change), they hold the kept one and never the one-time ones;
+  /// then the script kills the app (SIGKILL) and `allowonce-verify` relaunches on the same profile.
+  func suiteAllowOnceWrite() async {
+    let kept = harness.newTab(url: altFixture("permissions.html"))
+    _ = await waitLoaded(kept.handle)
+    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: true) }
+    let keptResult = await eval(kept.handle, "cam(true, false)", gesture: true)
+    _ = await eval(kept.handle, "stopCam()")
+    let t = harness.newTab(url: fixture("permissions.html"))
+    _ = await waitLoaded(t.handle)
+    var offered: [Bool] = []
+    harness.mediaHandler = { r in offered.append(r.canAllowOnce); r.respond(allowed: r.kinds, remember: false) }
+    let onceResult = await eval(t.handle, "cam(true, false)", gesture: true)
+    _ = await eval(t.handle, "stopCam()")
+    harness.permissionHandler = { r in offered.append(r.canAllowOnce); r.respond(.allow, remember: false) }
+    _ = await eval(t.handle, "geo()")
+    let media = await eval(t.handle, Self.mediaPermissionStateJS)
+    // Chrome's setting, not navigator.permissions: that says "prompt" while macOS keeps Location from the app.
+    let geo = mediaSite(t.handle).map { engine.contentSetting(.geolocation, origin: $0, profile: t.handle.profile) }
+    harness.mediaHandler = nil
+    harness.permissionHandler = nil
+    guard let onceSite = mediaSite(t.handle), let keptSite = mediaSite(kept.handle) else {
+      return check("allow-once-write", false, "no sites: \(String(describing: t.handle.state.url)) \(String(describing: kept.handle.state.url))")
+    }
+    guard offered == [true, true] else {
+      return envBlocked("allow-once-write", "engine without Chromium patch 0033 (canAllowOnce \(offered))")
+    }
+    check("allow-once-write", keptResult == "\"ok:video\"" && onceResult == "\"ok:video\""
+          && (media ?? "").hasPrefix("\"granted,") && geo == .allow,
+          "kept \(keptSite): \(keptResult ?? "nil"); once \(onceSite): \(onceResult ?? "nil"), \(media ?? "nil"), location \(String(describing: geo))")
+    let sites = ["once": onceSite.absoluteString, "kept": keptSite.absoluteString]
+    try? JSONSerialization.data(withJSONObject: sites).write(to: allowOnceSitesFile)
+    await sleepSeconds(14)
+    // Chrome's preferences on disk: camera / location exceptions with an Allow (1), by host and port.
+    let root = harness.options.dataDirectory.appendingPathComponent("Chromium", isDirectory: true)
+    var allowed: [String: Set<String>] = [:]
+    let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }
+      .filter { $0.lastPathComponent == "Preferences" } ?? []
+    for file in files {
+      guard let data = try? Data(contentsOf: file),
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let exceptions = ((json["profile"] as? [String: Any])?["content_settings"] as? [String: Any])?["exceptions"] as? [String: Any]
+      else { continue }
+      for type in ["media_stream_camera", "media_stream_mic", "geolocation", "geolocation_with_options"] {
+        for (pattern, value) in exceptions[type] as? [String: Any] ?? [:] where (value as? [String: Any])?["setting"] as? Int == 1 {
+          allowed[type, default: []].insert(pattern)
+        }
+      }
+    }
+    func hostPort(_ url: URL) -> String { "\(url.host() ?? "?"):\(url.port ?? 0)" }
+    let keptOnDisk = allowed["media_stream_camera", default: []].contains { $0.contains(hostPort(keptSite)) }
+    let onceOnDisk = allowed.values.flatMap { $0 }.filter { $0.contains(hostPort(onceSite)) }
+    check("allow-once-not-in-preferences", keptOnDisk && onceOnDisk.isEmpty,
+          "\(files.count) Preferences files; kept \(hostPort(keptSite)) on disk: \(keptOnDisk); one-time on disk: \(onceOnDisk)")
+    try? "ready".write(to: output.appendingPathComponent("allowonce-write-ready"), atomically: true, encoding: .utf8)
+    // Written early so the killed run still leaves a report.
+    try? JSONSerialization.data(withJSONObject: ["checks": checks.map { ["name": $0.name, "status": $0.status, "detail": $0.detail] }])
+      .write(to: output.appendingPathComponent("engine-selftest-allowonce-write-partial.json"))
+    await sleepSeconds(120)
+  }
+
+  /// Phase 2 of `allowonce-write`, on the same profile after the kill: the one-time camera and location are gone, the
+  /// kept camera is still allowed.
+  func suiteAllowOnceVerify() async {
+    let t = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(t.handle)
+    guard let data = try? Data(contentsOf: allowOnceSitesFile),
+          let sites = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+          let once = sites["once"].flatMap(URL.init(string:)), let kept = sites["kept"].flatMap(URL.init(string:)) else {
+      return check("allow-once-gone-after-relaunch", false, "phase 1 left no sites (\(allowOnceSitesFile.path))")
+    }
+    let profile = t.handle.profile
+    let camera = engine.contentSetting(.camera, origin: once, profile: profile)
+    let location = engine.contentSetting(.geolocation, origin: once, profile: profile)
+    let keptCamera = engine.contentSetting(.camera, origin: kept, profile: profile)
+    check("allow-once-gone-after-relaunch", camera != .allow && location != .allow && keptCamera == .allow,
+          "one-time \(once): camera \(camera), location \(location); kept \(kept): camera \(keptCamera)")
+  }
+
+  var allowOnceSitesFile: URL { harness.options.dataDirectory.appendingPathComponent("allowonce-sites.json") }
+
   /// Phase 2: relaunch on the same profile. Chromium must not create any browser by itself — neither at startup nor
   /// when the first page opens (that is when Chrome's SessionService used to restore its last session).
   func suiteRestoreVerify() async {
@@ -3935,6 +4026,117 @@ extension SelfTestRunner {
 extension SelfTestRunner {
   /// "<camera>,<microphone>,<cameras with an id>,<microphones with an id>" as the page sees them (navigator.permissions,
   /// enumerateDevices): "granted,granted,1,1" once allowed, "prompt,prompt,0,0" before.
+  static let geolocationStateJS = "navigator.permissions.query({name: 'geolocation'}).then(p => p.state)"
+
+  /// "Remember for this site" off: an Allow is Chrome's "Allow this time" (Chromium patch 0033), kept in memory only. The
+  /// page reads it as allowed while the visit lasts (permissions, device ids, the next request without a prompt), a site
+  /// row's "Ask me first" doesn't end it, and it ends when the visit does (the tab goes to another site) or with a
+  /// Website settings edit, never coming back. Camera and location; an engine without the patch reports ENV.
+  func checkAllowOnce(_ t: HarnessTab) async {
+    let home = t.handle.state.url ?? fixture("permissions.html")
+    func arrive(_ h: any BrowserHandle, _ url: URL) async {
+      h.load(url)
+      _ = await evalWait(h, "location.host + ':' + (typeof cam)",
+                         equals: "\"\(url.host() ?? ""):\(url.port ?? 0):function\"", timeout: 8)
+    }
+    func leaveAndReturn(_ h: (any BrowserHandle)? = nil) async {
+      for url in [altFixture("permissions.html"), home] { await arrive(h ?? t.handle, url) }
+    }
+    func fields(_ state: String?) -> [String] { (state ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\"")).components(separatedBy: ",") }
+    guard let site = mediaSite(t.handle) else { return check("allow-once-site", false, "no site for \(home)") }
+    forgetMediaPermission(t.handle)
+    var asked: [String] = []
+    var offered: [Bool] = []
+    harness.mediaHandler = { r in
+      asked.append(r.kinds.map { "\($0)" }.sorted().joined(separator: "+"))
+      offered.append(r.canAllowOnce)
+      r.respond(allowed: r.kinds, remember: false)
+    }
+    let first = await eval(t.handle, "cam(true, false)", gesture: true)
+    _ = await eval(t.handle, "stopCam()")
+    guard offered.first == true else {
+      harness.mediaHandler = nil
+      return envBlocked("getusermedia-allow-once", "engine without Chromium patch 0033: an Allow is kept (\"Always allow\"); offered=\(offered)")
+    }
+    let during = await eval(t.handle, Self.mediaPermissionStateJS)
+    let again = await eval(t.handle, "cam(true, false)", gesture: true)
+    _ = await eval(t.handle, "stopCam()")
+    // The site's own row says "Ask me first": not an edit, so the newer one-time Allow stands (asked once only).
+    engine.reconcileContentSetting(.camera, origin: site, value: .ask, profile: t.handle.profile)
+    let afterRow = await eval(t.handle, Self.mediaPermissionStateJS)
+    let d = fields(during)
+    check("getusermedia-allow-once", first == "\"ok:video\"" && again == "\"ok:video\"" && asked == ["camera"]
+          && d.count == 4 && d[0] == "granted" && d[2] != "0" && fields(afterRow).first == "granted",
+          "first=\(first ?? "nil") again=\(again ?? "nil") prompts=\(asked) during=\(during ?? "nil") after row Ask=\(afterRow ?? "nil")")
+    // The visit ends (the tab goes to another site and back): asked again, as a new visit.
+    await leaveAndReturn()
+    let after = await eval(t.handle, Self.mediaPermissionStateJS)
+    asked = []
+    harness.mediaHandler = { r in asked.append(r.kinds.map { "\($0)" }.sorted().joined(separator: "+")); r.respond(allowed: [], remember: false) }
+    let next = await eval(t.handle, "cam(true, false)", gesture: true)
+    check("getusermedia-allow-once-ends-with-visit", fields(after).first == "prompt" && next == "\"err:NotAllowedError\"" && asked == ["camera"],
+          "after leaving: \(after ?? "nil"); next request \(next ?? "nil") prompts=\(asked)")
+    // A Website settings edit made while it lasts wins, and the one-time Allow doesn't come back when the edit is undone.
+    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
+    _ = await eval(t.handle, "cam(true, false)", gesture: true)
+    _ = await eval(t.handle, "stopCam()")
+    let granted = await eval(t.handle, Self.mediaPermissionStateJS)
+    engine.setContentSetting(.camera, origin: site, value: .block, profile: t.handle.profile)
+    let never = await eval(t.handle, Self.mediaPermissionStateJS)
+    engine.setContentSetting(.camera, origin: site, value: .default, profile: t.handle.profile)
+    let reset = await eval(t.handle, Self.mediaPermissionStateJS)
+    check("getusermedia-allow-once-loses-to-edit", fields(granted).first == "granted" && fields(never).first == "denied"
+          && fields(reset).first == "prompt", "once \(granted ?? "nil") → Never \(never ?? "nil") → Ask \(reset ?? "nil")")
+    harness.mediaHandler = nil
+
+    // Location: the prompt's Allow without "Remember" (Chrome's AcceptThisTime through the CEF prompt).
+    engine.setContentSetting(.geolocation, origin: site, value: .default, profile: t.handle.profile)
+    var geoOffered: [Bool] = []
+    harness.permissionHandler = { r in
+      if r.kinds.contains(.geolocation) { geoOffered.append(r.canAllowOnce) }
+      r.respond(.allow, remember: false)
+    }
+    // What the page gets depends on the Mac: with macOS Location undecided for the app, navigator.permissions says
+    // "prompt" for an allowed site and geo() finds no position (err:3); with it off, "denied" and err:1
+    // (GeolocationPermissionContextSystem). So Chrome's own setting for the site, one-time grants included, is checked.
+    let geo = await eval(t.handle, "geo()")
+    let geoDuring = engine.contentSetting(.geolocation, origin: site, profile: t.handle.profile)
+    let geoPage = await eval(t.handle, Self.geolocationStateJS)
+    await leaveAndReturn()
+    let geoAfter = engine.contentSetting(.geolocation, origin: site, profile: t.handle.profile)
+    check("geolocation-allow-once", geoOffered == [true] && geoDuring == .allow && geoAfter != .allow,
+          "offered=\(geoOffered) geo()=\(geo ?? "nil") during=\(geoDuring) (page: \(geoPage ?? "nil")) after leaving=\(geoAfter)")
+    harness.permissionHandler = nil
+
+    // A private page: its own off-the-record profile ends the one-time grant with the visit too, and the regular profile
+    // never sees it.
+    let p = harness.newTab(url: home, profile: .incognito(id: "selftest-allow-once"))
+    _ = await evalWait(p.handle, "location.host + ':' + (typeof cam)",
+                       equals: "\"\(home.host() ?? ""):\(home.port ?? 0):function\"", timeout: 8)
+    var privateAsked = 0
+    var privateOffered: [Bool] = []
+    harness.mediaHandler = { r in privateAsked += 1; privateOffered.append(r.canAllowOnce); r.respond(allowed: r.kinds, remember: false) }
+    let privateFirst = await eval(p.handle, "cam(true, false)", gesture: true)
+    _ = await eval(p.handle, "stopCam()")
+    let privateDuring = await eval(p.handle, Self.mediaPermissionStateJS)
+    let privateSetting = engine.contentSetting(.camera, origin: site, profile: p.handle.profile)
+    let privateOnce = engine.contentSettingIsAllowedOnce(.camera, origin: site, profile: p.handle.profile)
+    let regular = engine.contentSetting(.camera, origin: site, profile: t.handle.profile)
+    let regularPage = await eval(t.handle, Self.mediaPermissionStateJS)
+    await leaveAndReturn(p.handle)
+    let privateAfter = await eval(p.handle, Self.mediaPermissionStateJS)
+    harness.mediaHandler = { r in privateAsked += 1; r.respond(allowed: [], remember: false) }
+    let privateNext = await eval(p.handle, "cam(true, false)", gesture: true)
+    check("getusermedia-allow-once-private", privateOffered == [true] && privateFirst == "\"ok:video\""
+          && fields(privateDuring).first == "granted" && privateSetting == .allow && privateOnce
+          && regular != .allow && fields(regularPage).first == "prompt"
+          && fields(privateAfter).first == "prompt" && privateNext == "\"err:NotAllowedError\"" && privateAsked == 2,
+          "private: \(privateFirst ?? "nil") \(privateDuring ?? "nil") setting=\(privateSetting) once=\(privateOnce); regular \(regular), "
+            + "page \(regularPage ?? "nil"); private after leaving \(privateAfter ?? "nil"), next \(privateNext ?? "nil"), asked \(privateAsked)")
+    harness.mediaHandler = nil
+    harness.closeTab(p)
+  }
+
   static let mediaPermissionStateJS = """
     Promise.all([navigator.permissions.query({name: 'camera'}), navigator.permissions.query({name: 'microphone'}),
                  navigator.mediaDevices.enumerateDevices()])

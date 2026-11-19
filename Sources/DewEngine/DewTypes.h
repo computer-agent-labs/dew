@@ -251,6 +251,10 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) DewPermissionKinds kinds;
 @property(nonatomic, readonly) BOOL isMediaRequest;
 @property(nonatomic, readonly) BOOL hasResponded;
+/// An Allow without `remember` grants this time only (Chrome's "Allow this time", Chromium patch 0033): every kind asked
+/// can be granted once (location; not notifications or clipboard) and the engine has the patch. NO: an Allow is kept.
+@property(nonatomic, readonly) BOOL canAllowOnce;
+/// Allow: with `remember`, or when `canAllowOnce` is NO, kept for the site; otherwise for this visit only.
 - (void)respondWithDecision:(DewPermissionDecision)decision remember:(BOOL)remember;
 @end
 
@@ -306,6 +310,10 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL mediaBlocked;
 /// The top-level site the answer is kept for (nil: unknown, e.g. an about:blank page — asked every time).
 @property(nonatomic, readonly, nullable) NSURL* mediaSite;
+/// Camera / microphone only, for a known site that is asked something (`mediaAskKinds`), and the engine has Chromium
+/// patch 0033: an Allow without `remember` grants this visit only (Chrome's in-memory "Allow this time"). NO: an Allow
+/// is kept for the site (or, the site already allowing it, nothing is asked of it).
+@property(nonatomic, readonly) BOOL mediaCanAllowOnce;
 /// Reads the site's camera / microphone settings again (`mediaBlocked`, `mediaAskKinds`, `mediaPreapproved`): the app
 /// may have just written some (its own settings for the site).
 - (void)refreshMediaFromSettings;

@@ -160,6 +160,20 @@ final class SitePreferenceEditorTests: XCTestCase {
     XCTAssertEqual(engine.contentSettings["camera|https://meet.example"], .allow)
   }
 
+  func testAnAllowForThisVisitOnlyIsntShownAsKept() {
+    // The page's prompt allowed the camera for this visit only (Chrome's "Allow this time"): Chrome reads it as allowed,
+    // but nothing keeps it, so the site menu shows what stays (Ask me first), and choosing Allow keeps one.
+    let site = URL(string: "https://meet.example")!
+    engine.simulateAllowOnce(.camera, origin: site, profile: .shared)
+    let editor = SitePreferenceEditor(host: "meet.example", store: store, engine: engine)
+    XCTAssertEqual(editor.permission(.camera), .ask, "not shown as the site's Allow")
+    XCTAssertFalse(editor.canReset, "nothing kept to reset")
+    editor.setPermission(.camera, .always)
+    XCTAssertEqual(editor.permission(.camera), .always)
+    XCTAssertEqual(engine.contentSettings["camera|https://meet.example"], .allow)
+    XCTAssertFalse(engine.contentSettingIsAllowedOnce(.camera, origin: site, profile: .shared), "kept now")
+  }
+
   func testARemovedRowTakesItsOwnNeverAlong() {
     // Camera Never + zoom; the default becomes Never; the zoom back to 100 % removes the row (it matches the default).
     // Its block must go with it, or the site stays blocked when the default changes back with nothing saying so.

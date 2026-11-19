@@ -166,6 +166,18 @@ bool MainFrameFullRateExported();
 // dew_native_form_signal_v1, which the renderer-side app (Sources/Helper) calls to have Blink's form signal wake the
 // field detector's watch. Looked up here only to report it (`debugInfo`); never called in the browser process.
 bool NativeFormSignalExported();
+// Chromium patch 0033 (docs/engine-cef-patches/pending) is in the loaded CEF framework: Chrome's "Allow this time".
+// dew_permission_prompt_allow_once_v1 makes a prompt's next ACCEPT AcceptThisTime (its kinds permitting);
+// dew_media_allow_once_v1 / dew_media_allowed_once_v1 grant and read camera / microphone one-time grants
+// (OneTimePermissionProvider: in memory, never in prefs, ended by Chrome). All three, or none (an older engine).
+bool AllowOnceSupported();
+// Arms prompt `promptId`'s next ACCEPT as this time only; false (nothing changed) without the patch, for a prompt gone,
+// or one with a kind Chrome can't grant once.
+bool ArmPromptAllowOnce(uint64_t promptId);
+// Grants `kinds` (camera / microphone) once for `siteURL` in `browser`'s profile; the kinds granted (none on failure).
+DewMediaKinds MediaAllowOnce(CefRefPtr<CefBrowser> browser, const std::string& siteURL, DewMediaKinds kinds);
+// The camera / microphone `siteURL` has as a one-time grant now in `browser`'s profile (none without the patch).
+DewMediaKinds MediaAllowedOnce(CefRefPtr<CefBrowser> browser, const std::string& siteURL);
 // The name of a private page's context's cache_path, in its profile's folder (`kOffTheRecordFolderPrefix` + serial).
 extern NSString* const kOffTheRecordFolderPrefix;
 // A context's cache_path is an off-the-record profile's: empty (a child of the initial profile), or a private page's

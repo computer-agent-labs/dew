@@ -226,9 +226,34 @@ std::string dew::MediaSiteURL(NSURL* url) {
   }
   std::string url = ToStd(origin.absoluteString);
   cef_content_setting_types_t type = DewCefContentSettingType(setting);
-  if (context && context->GetContentSetting(url, url, type) != DewCefContentSettingValue(value)) {
-    context->SetContentSetting(url, url, type, DewCefContentSettingValue(value));
+  if (!context || context->GetContentSetting(url, url, type) == DewCefContentSettingValue(value)) {
+    return;
   }
+  // A site row's "Ask me first" doesn't take back an Allow this time only (patch 0033): that answer is newer than the row
+  // (an edit of the row ends it, through the editor), and writing "ask" would end it mid-visit, asking again on a call's
+  // next getUserMedia. Allow and Never still go through (Never: Chrome ends the one-time grant).
+  if ((value == DewContentSettingValueAsk || value == DewContentSettingValueDefault) &&
+      [self contentSettingIsAllowedOnce:setting origin:origin profile:kind profileID:profileID]) {
+    return;
+  }
+  context->SetContentSetting(url, url, type, DewCefContentSettingValue(value));
+}
+
+- (BOOL)contentSettingIsAllowedOnce:(DewContentSetting)setting
+                             origin:(NSURL*)origin
+                            profile:(DewProfileKind)kind
+                          profileID:(NSString*)profileID {
+  if ((setting != DewContentSettingCamera && setting != DewContentSettingMicrophone) || !AllowOnceSupported()) {
+    return NO;
+  }
+  DewMediaKinds media = setting == DewContentSettingCamera ? DewMediaCamera : DewMediaMicrophone;
+  for (DewBrowser* b in [self allBrowsers]) {
+    // Any page of the profile reaches its settings.
+    if (!b.isClosed && DewBrowserIsInProfile(b, kind, profileID)) {
+      return (MediaAllowedOnce(b.cefBrowser, ToStd(origin.absoluteString)) & media) != 0;
+    }
+  }
+  return NO;
 }
 
 - (NSUInteger)mediaSettingRevisionForSite:(const std::string&)siteURL
