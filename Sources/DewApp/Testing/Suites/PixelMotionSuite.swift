@@ -25,8 +25,11 @@ final class PixelMotionSuites: E2ESuiteProvider {
           p.env.modals.dismiss()
           NSApp.appearance = NSAppearance(named: name)
           await ctx.sleep(1.5)
-          // Each app's window settles a moment after a run's first test began: put it back at the suite's one size.
-          if let content = p.targetContent, w.frame != w.frameRect(forContentRect: content) {
+          // One fixed content size in every run (the modals fixture's comes from the screen's visible frame, which in a
+          // run's first test was once 2 pt shorter): 1200 × 600 at the visible frame's bottom left.
+          let visible = (w.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 700)
+          let content = NSRect(x: visible.minX + 20, y: visible.minY + 20, width: 1200, height: 600)
+          for _ in 0..<5 where w.frame != w.frameRect(forContentRect: content) {
             w.setFrame(w.frameRect(forContentRect: content), display: true)
             await ctx.sleep(0.4)
           }
