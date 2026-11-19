@@ -500,8 +500,11 @@ final class TwinAutoSyncGrid: NSView {
     return 10 + 1 + (tiles.map { $0.height(width: w) }.max() ?? 0) + 1 + 10
   }
 
+  /// `GridItem`'s default spacing between columns, 8 pt (the grid's `spacing: 10` is between rows).
+  static let columnSpacing: CGFloat = 8
+
   private func tileWidth(_ width: CGFloat) -> CGFloat {
-    max(150, (width - 28 - 2 - CGFloat(tiles.count - 1) * 10) / CGFloat(tiles.count))
+    max(150, (width - 28 - 2 - CGFloat(tiles.count - 1) * Self.columnSpacing) / CGFloat(tiles.count))
   }
 
   override func layout() {
@@ -509,7 +512,11 @@ final class TwinAutoSyncGrid: NSView {
     let w = tileWidth(bounds.width)
     let h = tiles.map { $0.height(width: w) }.max() ?? 0
     for (k, t) in tiles.enumerated() {
-      t.frame = CGRect(x: 14 + 1 + CGFloat(k) * (w + 10), y: 10 + 1, width: w, height: h)
+      // Each tile's edges on the pixel grid, as SwiftUI's flexible columns land (233, 232, 233 pt where the share is 232.67).
+      let scale = window?.backingScaleFactor ?? 2
+      let minX = 14 + 1 + CGFloat(k) * (w + Self.columnSpacing)
+      let left = (minX * scale).rounded() / scale, right = ((minX + w) * scale).rounded() / scale
+      t.frame = CGRect(x: left, y: 10 + 1, width: right - left, height: h)
     }
   }
 
