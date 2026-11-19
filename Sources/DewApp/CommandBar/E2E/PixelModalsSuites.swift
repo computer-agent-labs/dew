@@ -1,0 +1,409 @@
+import AppKit
+import DewCore
+
+/// Pixel captures, area "modals": the command bar (⌘T), Lazy Search, ⌘K, ⌘Y,
+/// ⌘, opening, Shelves and the other command modals and sheets, each state captured light and dark, so today's app and
+/// the AppKit twin (which runs this same suite) can be diffed exactly, capture by capture.
+///
+/// Run by name only (`pixel-modals`, or one test: `pixel-modals/modals: bar*`). Every state is reached the same way in
+/// both apps: `CommandEnvironment.run` / `env.modals.present`, the bar's own model, `LazySearchRow.forceHover`, and
+/// in-window key events for ⇧ held. The modals open over a fixed empty workspace ("Pixel"), so no web content and no
+/// fixture address (the fixture server's port changes per run) shows behind them; a second workspace ("Pixel Two") holds
+/// pages at fixed addresses for the open-page rows, and history is the driver's synthetic one. The field's caret is
+/// hidden in every capture (it blinks on its own clock). Captures are named `pixel/modals/<surface>/<state>/<look>`; the
+/// slugged file names are listed in each test's `pixel-manifest.tsv` (slug → name).
+final class PixelModalsSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("pixel-modals", explicitOnly: true) { s in
+      s.summary = "Pixel sweep, modals: the command bar, Lazy Search, ⌘K, ⌘Y, ⌘, opening, Shelves and the command modals, light and dark."
+      let ui: Set<E2ERequirement> = [.shellDriver, .commandDriver, .captures]
+
+      s.test("modals: bar", timeout: 900, requires: ui) { ctx in
+        let p = try await PixelModals(ctx)
+        try await p.eachLook { try await p.bar() }
+      }
+      s.test("modals: lazy search", timeout: 900, requires: ui) { ctx in
+        let p = try await PixelModals(ctx)
+        try await p.eachLook { try await p.lazySearch() }
+      }
+      s.test("modals: command line history settings shelves", timeout: 900, requires: ui) { ctx in
+        let p = try await PixelModals(ctx)
+        try await p.eachLook { try await p.commandLineHistorySettingsShelves() }
+      }
+      s.test("modals: dialogs", timeout: 900, requires: ui) { ctx in
+        let p = try await PixelModals(ctx)
+        try await p.eachLook { try await p.dialogs() }
+      }
+      s.test("modals: sheets", timeout: 900, requires: ui) { ctx in
+        let p = try await PixelModals(ctx)
+        try await p.eachLook { try await p.sheets() }
+      }
+    }]
+  }
+}
+
+@MainActor
+final class PixelModals {
+  let ctx: E2EContext
+  let window: NSWindow
+  let shell: any E2EShellDriving
+  let bar: LazySearchClimbBar
+  var env: CommandEnvironment { bar.system.env }
+  /// The look being captured ("light", "dark").
+  private(set) var look = "light"
+  /// Organize's sheet, captured among the sheets in a build with Dew Agent (`PixelModalsOrganizeParts`).
+  static var organizeSheets: (@MainActor (PixelModals) async throws -> Void)?
+  private var manifest: [(file: String, name: String)] = []
+  /// The fixed pages of "Pixel Two" (unloaded: never shown), by name.
+  private(set) var pages: [String: UUID] = [:]
+  private(set) var mainWorkspace: UUID?
+  private(set) var otherWorkspace: UUID?
+
+  static let contentSize = NSSize(width: 1200, height: 760)
+
+  init(_ ctx: E2EContext) async throws {
+    self.ctx = ctx
+    let (d, w, _) = try await ctx.commandTrackShell()
+    shell = d
+    window = w
+    bar = try LazySearchClimbBar(ctx: ctx, window: w)
+    let appearance = NSApp.appearance
+    let agents = bar.system.env.lazySearchAgents
+    let copySeen = bar.system.env.copySeen
+    ctx.onCleanup { [self] in
+      env.modals.dismiss()
+      LazySearchRow.forceHover = false
+      env.lazySearchAgents = agents
+      env.copySeen = copySeen
+      NSApp.appearance = appearance
+      attachManifest()
+    }
+    if w.contentLayoutRect.size != Self.contentSize {
+      w.setContentSize(Self.contentSize)
+      await ctx.sleep(0.5)
+    }
+    ctx.log("window content \(Int(w.contentLayoutRect.width))x\(Int(w.contentLayoutRect.height)), backing \(w.backingScaleFactor)x")
+    try await fixtures()
+  }
+
+  // MARK: Fixtures
+
+  /// "Pixel Two" with four pages at fixed addresses (never selected, so never loaded), then "Pixel", empty, current.
+  /// Both go when the test ends. History: the driver's synthetic visits (fixed titles and hosts).
+  private func fixtures() async throws {
+    let d = shell
+    let other = await d.e2eCreateWorkspace(title: "Pixel Two")
+    ctx.onLateCleanup { await d.e2eDeleteWorkspace(id: other) }
+    let names = ["notes", "roadmap", "recipes", "weather"]
+    let urls = names.map { URL(string: "https://example.com/pixel/\($0)")! }
+    let ids = await d.e2eCreateTabs(urls: urls, parents: names.map { _ in nil }, workspaceID: other)
+    for (name, id) in zip(names, ids) { pages[name] = UUID(uuidString: id) }
+    let main = await d.e2eCreateWorkspace(title: "Pixel")
+    ctx.onLateCleanup { await d.e2eDeleteWorkspace(id: main) }
+    await d.e2eSelectWorkspace(id: main)
+    try await ctx.waitUntil("Pixel current", timeout: 5) { d.e2eCurrentWorkspaceID() == main }
+    // A fresh workspace may carry a seed page, or open the bar for its first page.
+    for tab in d.e2eWorkspaces().first(where: { $0.id == main })?.tabs ?? [] { await d.e2eCloseTab(id: tab.id) }
+    env.modals.dismiss()
+    mainWorkspace = UUID(uuidString: main)
+    otherWorkspace = UUID(uuidString: other)
+    if let c = E2EDrivers.commands { await c.e2eSeedHistory(count: 40) }
+    await ctx.sleep(0.8)
+  }
+
+  // MARK: Looks and captures
+
+  /// Runs `body` light, then dark.
+  func eachLook(_ body: () async throws -> Void) async throws {
+    for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+      env.modals.dismiss()
+      NSApp.appearance = NSAppearance(named: look)
+      self.look = name
+      // The window and the modals redraw in the new look (lsclimb: 0.4 s caught some light shots still dark).
+      await ctx.sleep(1.5)
+      try await ctx.step("modals, \(name)") { try await body() }
+    }
+    env.modals.dismiss()
+  }
+
+  /// Captures the window as `pixel/modals/<surface>/<state>/<look>`.
+  func shot(_ surface: String, _ state: String, settle: TimeInterval = 0.9) async {
+    await ctx.sleep(settle)
+    hideCaret()
+    window.contentView?.superview?.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+    await ctx.sleep(0.05)
+    let name = "pixel/modals/\(surface)/\(state)/\(look)"
+    if ctx.capture(window, name) != nil { manifest.append((E2EContext.slug(name) + ".png", name)) }
+  }
+
+  /// The field's caret off (it blinks on its own clock, so two runs would catch it in different phases).
+  private func hideCaret() {
+    guard let editor = window.firstResponder as? NSTextView else { return }
+    editor.insertionPointColor = .clear
+    if #available(macOS 14.0, *) {
+      func walk(_ view: NSView) {
+        if let indicator = view as? NSTextInsertionIndicator { indicator.displayMode = .hidden }
+        view.subviews.forEach(walk)
+      }
+      walk(editor)
+    }
+  }
+
+  private func attachManifest() {
+    let text = manifest.map { "\($0.file)\t\($0.name)" }.joined(separator: "\n") + "\n"
+    ctx.attach(Data(text.utf8), name: "pixel-manifest.tsv", allowedWhenPrivate: true)
+    ctx.log("pixel captures: \(manifest.count)")
+  }
+
+  func close() async {
+    env.modals.dismiss()
+    await ctx.sleep(0.4)
+  }
+
+  func present(_ modal: Modal) async {
+    if env.modals.modal != nil { await close() }
+    env.modals.present(modal)
+  }
+
+  /// Holds ⇧ (or ⌥) in the window while `body` runs.
+  private func holding(_ flags: NSEvent.ModifierFlags, keyCode: UInt16, _ body: () async -> Void) async {
+    if let e = E2EInput.flagsChanged(flags, keyCode: keyCode, in: window) { E2EInput.dispatch(e) }
+    await body()
+    if let e = E2EInput.flagsChanged([], keyCode: keyCode, in: window) { E2EInput.dispatch(e) }
+    await ctx.sleep(0.2)
+  }
+
+  private func openBar(_ request: LazySearchRequest? = nil) async throws {
+    if let request {
+      await present(.lazySearch(request))
+    } else if bar.model == nil {
+      env.run(.newPage)
+    }
+    try await bar.open()
+  }
+
+  private func highlight(_ where: (LazySearchOption) -> Bool) -> Bool {
+    guard let model = bar.model, let i = model.flatOptions.firstIndex(where: `where`) else { return false }
+    model.highlightedIndex = i
+    return true
+  }
+
+  // MARK: A. The command bar (⌘T)
+
+  func bar() async throws {
+    NSPasteboard.general.clearContents()
+    env.copySeen = (NSPasteboard.general.changeCount, Date(), true)
+    try await openBar()
+    await shot("newpage", "empty")
+    try await bar.type("g"); await shot("newpage", "typing-1")
+    try await bar.type("githu"); await shot("newpage", "typing-word")
+    try await bar.type("example.org/pixel"); await shot("results", "goto-address")
+    try await bar.type("weather tomorrow"); await shot("results", "search")
+    try await bar.type("swift concurrency"); await shot("results", "history-visit")
+    try await bar.type("roadmap"); await shot("results", "open-tab")
+    try await bar.type("pixel tw"); await shot("results", "workspace")
+    try await bar.type("pin"); await shot("results", "command")
+    try await bar.type("youtube"); await shot("results", "mode-row-youtube")
+    try await bar.type("agents"); await shot("results", "mode-row-agents")
+    try await bar.type("dark mode"); await shot("results", "setting")
+    try await bar.type("what does this page say about pricing"); await shot("results", "ask-dew")
+    try await bar.type("summ"); await shot("results", "ai-command")
+    try await bar.type("report"); await shot("results", "report")
+    try await bar.type("help"); await shot("results", "help")
+    try await bar.type("define ephemeral"); await shot("results", "question")
+    try await bar.type("the"); await shot("results", "many")
+    try await bar.type("zqxj vkq"); await shot("results", "none")
+    try await bar.type("s")
+    if let model = bar.model, model.flatOptions.count > 2 {
+      model.highlightedIndex = 2
+      await shot("row", "highlight-3")
+    }
+    try await bar.type("swift")
+    if highlight({ $0.isRemovablePage }) {
+      LazySearchRow.forceHover = true
+      await shot("row", "hover-remove")
+      LazySearchRow.forceHover = false
+    }
+    try await bar.type("")
+    _ = bar.model?.handleTab(); await shot("results", "all-commands")
+    await close()
+    try await openBar(); try await bar.type("#"); await shot("results", "tags")
+    await close()
+    try await openBar(); try await bar.type("/ tid"); await shot("results", "slash")
+    await close()
+    try await openBar(); try await bar.type("yt"); _ = bar.model?.handleTab()
+    try await bar.type("lofi beats"); await shot("results", "site-search")
+    await close()
+    // Paste and Go: an address just copied.
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString("https://www.example.com/pixel/pasted", forType: .string)
+    env.copySeen = nil
+    try await openBar(); await shot("paste-and-go", "rest")
+    await close()
+    env.copySeen = (NSPasteboard.general.changeCount, Date(), true)
+    // The bar on a private page: the Incognito banner.
+    try await openBar(LazySearchRequest(isPrivate: true)); await shot("incognito", "banner")
+    try await bar.type("pixel"); await shot("incognito", "typed")
+    await close()
+    // ⌘L on a page: its address prefilled, Replace locked.
+    try await openBar(LazySearchRequest(text: "https://example.com/pixel/notes", modifiers: .here, tabID: pages["notes"],
+                                        workspaceID: otherWorkspace))
+    await shot("edit-address", "rest")
+    await close()
+  }
+
+  // MARK: B. Lazy Search (Space over a page): chips, key caps, Ask, agents, an app's scope
+
+  func lazySearch() async throws {
+    try await openBar(LazySearchRequest())
+    await shot("lazysearch", "empty")
+    try await bar.type("roadmap"); await shot("lazysearch", "typed")
+    await holding(.shift, keyCode: 56) { await shot("keycaps", "shift-held", settle: 0.5) }
+    await holding(.option, keyCode: 58) { await shot("keycaps", "option-held", settle: 0.5) }
+    await shot("keycaps", "rest", settle: 0.3)
+    bar.model?.toggleLock(.here); await shot("chips", "replace")
+    bar.model?.toggleLock(.here)
+    await close()
+    try await openBar(LazySearchRequest(modifiers: .side)); try await bar.type("roadmap"); await shot("chips", "split")
+    await close()
+    try await openBar(LazySearchRequest(modifiers: [.here, .side])); try await bar.type("roadmap"); await shot("chips", "replace-split")
+    await close()
+    try await openBar(LazySearchRequest())
+    bar.model?.enterMode(.filter(.askDew)); await shot("ask", "mode")
+    try await bar.type("is this worth reading"); await shot("ask", "typed")
+    await close()
+    // Agents as `AgentPresence` lists them (lsclimb's set): one asking on a page of another workspace, one at work.
+    let tab = pages["roadmap"]
+    let agents = [
+      LazySearchAgent(id: "a1", name: "Claude Code", status: "asks: Which card should I pay with?", tabID: tab, isAsking: true, allowsReply: true),
+      LazySearchAgent(id: "a2", name: "Codex", status: "working on a page", tabID: tab, isAsking: false),
+      LazySearchAgent(id: "a3", name: "Hermes Agent", status: "active 4 minutes ago", tabID: nil, isAsking: false, isWorking: false),
+      LazySearchAgent(id: "a5", name: "Grok Bot", status: "stopped", tabID: nil, isAsking: false, isWorking: false, isStopped: true),
+    ]
+    let before = env.lazySearchAgents
+    env.lazySearchAgents = { agents }
+    try await openBar(LazySearchRequest()); await shot("agents", "rows")
+    try await bar.type("cla"); await shot("agents", "typed")
+    bar.model?.enterMode(.filter(.agents)); await shot("agents", "mode")
+    if highlight({ $0.agentID == "a1" }) {
+      _ = bar.model?.handleTab(); await ctx.sleep(0.4)
+      try await bar.type("the blue one"); await shot("agents", "scope-typed")
+    }
+    await close()
+    env.lazySearchAgents = before
+    // An app's scope: YouTube (a catalogue app; its places come from the synthetic history when it has them).
+    if let app = AppletCatalog.all.first(where: { $0.id == "youtube" }) ?? AppletCatalog.all.first {
+      try await openBar(LazySearchRequest())
+      try await bar.type(String(app.name.lowercased().prefix(3))); await shot("app-scope", "row")
+      bar.model?.enterMode(.filter(.app(id: app.id, name: app.name))); await shot("app-scope", "scope")
+      await close()
+    }
+  }
+
+  // MARK: C, D, E, F. ⌘K, ⌘Y, ⌘, opening, Shelves
+
+  func commandLineHistorySettingsShelves() async throws {
+    env.run(.lazySearchCommands); try await bar.open(); await shot("cmdk", "empty")
+    try await bar.type("tab"); await shot("cmdk", "typed")
+    if let model = bar.model, model.flatOptions.count > 2 { model.highlightedIndex = 2; await shot("cmdk", "highlight-3") }
+    await holding(.shift, keyCode: 56) { await shot("cmdk", "shift-held", settle: 0.5) }
+    await close()
+    env.run(.lazySearchHistory); try await bar.open(); await shot("history", "list")
+    try await bar.type("github"); await shot("history", "typed")
+    if highlight({ $0.isRemovablePage }) {
+      LazySearchRow.forceHover = true
+      await shot("history", "row-hover")
+      LazySearchRow.forceHover = false
+    }
+    try await bar.type("zqxj vkq"); await shot("history", "none")
+    await close()
+    env.run(.accountPreferences); await shot("settings-open", "rest", settle: 1.2)
+    await close()
+    env.run(.showShelves); await shot("shelves", "rest", settle: 1.0)
+    await close()
+    await present(.shelfPicker(ShelfPickerRequest(url: URL(string: "https://example.com/pixel/recipes")!, title: "Recipes")))
+    await shot("shelf-picker", "list", settle: 1.0)
+    await close()
+  }
+
+  // MARK: G. Confirmations and dialogs
+
+  func dialogs() async throws {
+    let noop: @MainActor () -> Void = {}
+    let buttons = [ModalButton(title: "Delete", style: .mildDanger, action: noop), ModalButton(title: "Cancel", style: .cancelAction, action: noop)]
+    await present(.sensitiveOperation(SensitiveOperation(title: "Delete 3 pages?", message: "They go to **Recently closed** for 7 days.",
+                                                         icon: .symbol("trash.fill"), buttons: buttons)))
+    await shot("confirm", "sensitive")
+    await present(.sensitiveOperation(SensitiveOperation(title: "Delete 3 pages?", message: "They go to **Recently closed** for 7 days.",
+                                                         icon: .symbol("trash.fill"), buttons: buttons, large: true)))
+    await shot("confirm", "sensitive-large")
+    let alertButtons = [ModalButton(title: "Got it!", style: .mainAction, action: noop), ModalButton(title: "Later", style: .cancelAction, action: noop)]
+    await present(.modalAlert(ModalContent(title: "Pages moved", icon: .symbol("arrow.right.circle.fill"),
+                                           text: "Your 4 pages are in **Pixel Two** now.", buttons: alertButtons), large: false))
+    await shot("alert", "modal-alert")
+    await present(.modalAlert(ModalContent(title: "Pages moved", icon: .symbol("arrow.right.circle.fill"),
+                                           text: "Your 4 pages are in **Pixel Two** now.", buttons: alertButtons), large: true))
+    await shot("alert", "modal-alert-large")
+    if let other = otherWorkspace {
+      await present(.deleteWorkspace(.single(workspaceID: other))); await shot("confirm", "delete-workspace")
+    }
+    await present(.setSearchEngine(.duckDuckGo)); await shot("confirm", "set-search-engine")
+    await present(.quitting); await shot("quitting", "rest")
+    await present(.displayCapturePermissionPrompt(host: "example.com", share: ModalButton(title: "Share", style: .mainAction, action: noop),
+                                                  deny: ModalButton(title: "Don't share", style: .cancelAction, action: noop)))
+    await shot("confirm", "display-capture")
+    await present(.clearTabs); await shot("confirm", "clear-tabs")
+    await close()
+  }
+
+  // MARK: H. Other command modals and sheets
+
+  func sheets() async throws {
+    let notes = pages["notes"].map(ModalTarget.tab)
+    if let id = pages["notes"] {
+      await present(.renameTab(tabID: id)); await shot("rename-tab", "rest")
+      await present(.editLockedUrl(tabID: id)); await shot("edit-locked-url", "rest")
+    }
+    if let notes {
+      await present(.workspaceMoveView(notes)); await shot("workspace-move", "rest")
+    }
+    if let other = otherWorkspace {
+      await present(.moveLinkRules(workspaceID: other)); await shot("move-link-rules", "rest")
+      await present(.workspaceInvite(workspaceID: other)); await shot("share", "workspace-invite")
+    }
+    let rest: [(String, String, Modal)] = [
+      ("change-search-engine", "rest", .changeSearchEngine),
+      ("change-color-scheme", "rest", .changePreferredColorScheme),
+      ("change-notification-setting", "rest", .changeNotificationSetting),
+      ("help", "rest", .help),
+      ("spinner", "syncing", .spinner(.syncing)),
+      ("extension-launcher", "rest", .extensionLauncher),
+      ("organize-quick", "rest", .organizeQuick),
+      ("auto-sync-preferences", "rest", .autoSyncPreferences),
+      ("website-settings", "rest", .preferencesList),
+      ("applet-picker", "rest", .appletPicker),
+      ("archived-workspaces", "empty", .archivedWorkspaces),
+      ("report", "problem", .report(ReportRequest(kind: .problem))),
+      ("report", "idea", .report(ReportRequest(kind: .idea))),
+      ("reports", "list", .reports(code: nil)),
+      ("stub", "ask-for-name", .askForName),
+      ("workspace-overview", "rest", .workspaceOverview),
+    ]
+    for (surface, state, modal) in rest {
+      await present(modal)
+      await shot(surface, state, settle: 1.0)
+    }
+    await close()
+    // The recent pages switcher (⌃⇥ held): the card shows while Control stays down.
+    if let e = E2EInput.flagsChanged(.control, keyCode: 59, in: window) { E2EInput.dispatch(e) }
+    if let e = E2EInput.keyEvent(.keyDown, key: .tab, modifiers: .control, in: window) { E2EInput.dispatch(e) }
+    if let e = E2EInput.keyEvent(.keyUp, key: .tab, modifiers: .control, in: window) { E2EInput.dispatch(e) }
+    await shot("recent-pages", "held", settle: 0.6)
+    if let e = E2EInput.keyEvent(.keyDown, key: .escape, modifiers: .control, in: window) { E2EInput.dispatch(e) }
+    if let e = E2EInput.keyEvent(.keyUp, key: .escape, modifiers: .control, in: window) { E2EInput.dispatch(e) }
+    if let e = E2EInput.flagsChanged([], keyCode: 59, in: window) { E2EInput.dispatch(e) }
+    env.recentPages.cancel()
+    await ctx.sleep(0.3)
+  }
+}
