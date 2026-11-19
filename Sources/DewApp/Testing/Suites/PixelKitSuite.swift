@@ -407,22 +407,10 @@ final class PixelKit {
     NSApp.appearance = nil
   }
 
-  /// The window's largest scroll view that can scroll (a Settings page) scrolled to its end, the same way in both apps
-  /// (the dev scenarios' helper looks for one exactly a page high, which today's isn't in this window).
+  /// Settings' page scrolled to its end: every scroll view taller than 200 pt right of the sidebar moved down (the dev
+  /// scenarios' `scrollDown`; their `scrollToBottom` needs one exactly a page high).
   func scrollLargestToEnd() {
-    var found: [NSScrollView] = []
-    func walk(_ view: NSView) {
-      if let scroll = view as? NSScrollView, let doc = scroll.documentView, doc.frame.height > scroll.contentView.bounds.height + 1 {
-        found.append(scroll)
-      }
-      for sub in view.subviews { walk(sub) }
-    }
-    if let content = w.contentView { walk(content) }
-    guard let scroll = found.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
-          let doc = scroll.documentView else { return }
-    let end = doc.isFlipped ? doc.frame.height - scroll.contentView.bounds.height : 0
-    scroll.contentView.scroll(to: NSPoint(x: 0, y: end))
-    scroll.reflectScrolledClipView(scroll.contentView)
+    UIScenarios.scrollDown(in: w.contentView, by: 5000, rightOf: 300)
   }
 
   /// Presents `modal` in `look`, captures it at `<state>/<look>`, then closes it.
