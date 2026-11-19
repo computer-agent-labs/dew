@@ -41,13 +41,32 @@ extension OnboardingSystem {
       let picks = pickedApps.compactMap { id in Self.appChoices.first { $0.id == id } }
       spec = spec.withApplets(adding: picks.map { .asset($0.icon) })
       spec.dashedEmpty = true
-      spec.highlights = [.applets]
-      // The page quieter, so the applets' ring reads first.
+      // The page quieter, so the applets read first.
       spec.pageVeil = 0.2
+      // Zoomed in on the applets, no ring round them (2026-11-18): the frame stays, the sidebar's top fills it.
+      spec.focus = SetupPreviewSpec.appletsFocus
+    case .browsing:
+      // The made-up article with its spam ad, which the ad blocker pops.
+      spec = spec.showingArticle(title: PreviewAdPage.pageTitle, icon: .asset("crumb"))
+      spec.adBlocked = adBlockerOn
+      // New Page's key in the shortcut mode picked.
+      spec.newPageKeys = SetupShortcutExample.keys(settings.shortcutMappingMode)
+    case .appIcon:
+      // The Dock under the window, the icon picked in it.
+      spec.overlay = .dock(icon: appIcon.rawValue)
     case .look, .basics, .defaultBrowser, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = magicTint.opacity(0.15) }
+    if model.page != .importData, colorScheme == .custom {
+      let theme = customTheme
+      spec.customTheme = theme
+      // The lit workspace in the theme's accent (none when its main colour is near grey: the example's rose stays).
+      if let light = theme.accent(dark: false), let dark = theme.accent(dark: true) {
+        spec.accent = Color(rgba: light).opacity(0.45)
+        spec.accentDark = Color(rgba: dark).opacity(0.45)
+      }
+    }
     if model.page == .basics {
       spec.overlay = .lazySearch(lazySearchLook)
     }

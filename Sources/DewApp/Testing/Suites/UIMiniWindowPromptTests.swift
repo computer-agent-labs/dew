@@ -118,8 +118,8 @@ extension UISuites {
           app.effects.miniWindows.modals(for: tab.id)?.current?.isPopup == true && popup.view.window === again
         }
         ctx.expect(app.modals.current == nil, "nothing is left in the main window")
-        // The native close button (shown in full screen) is the close light: the questions follow the page too.
-        again.performClose(nil)
+        // pip.exit again (the close light leaves it with its page, unseen: the next test).
+        app.effects.returnFromMiniWindow(tab)
         try await ctx.waitUntil("the mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
         try await ctx.waitUntil("the pop-up shows in the main window again", timeout: 3) {
           app.modals.current?.isPopup == true && popup.view.window === w
@@ -136,6 +136,69 @@ extension UISuites {
         try await ctx.waitUntil("the pop-up closes", timeout: 4) { d.e2ePresentedPopupTabID() == nil }
       }
       ctx.checkTree(d, "after the mini-window's questions")
+    }
+
+    // Found hand-testing: the close light put the page back in its workspace unseen, but its sign-in pop-up
+    // was left over the main window, on top of another page.
+    s.test("mini-window: the close light leaves its page's pop-up with the page, unseen; it shows again with the page",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let main = try ctx.unwrap(delegate.appState, "app state")
+      // A page of its own in the main window, as in the report.
+      let home = try await AccountDataSuites.openPage(ctx, main, try ctx.fixture("/popup/links.html", ["via": "main-page"]))
+      let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/opener.html")
+      let id = tab.id.uuidString
+      let questions = try ctx.unwrap(app.effects.miniWindows.modals(for: tab.id), "the mini-window's questions")
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: id), "page browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      ctx.onCleanup { if let popup = app.runtime.popupHandle(for: tab) { app.runtime.closePopup(popup); app.modals.dismissPopup(popup) } }
+
+      _ = try await ctx.js(b, "(document.getElementById('open-manual').click(), true)", userGesture: true)
+      try await ctx.waitUntil("the pop-up shows in the mini-window", timeout: 5) { questions.current?.isPopup == true }
+      let popup = try ctx.unwrap(d.e2eBrowser(tabID: try ctx.unwrap(d.e2ePresentedPopupTabID(), "pop-up")), "pop-up browser")
+      try await ctx.waitUntil("the pop-up page is hosted in the mini-window", timeout: 3) { popup.view.window === mini }
+
+      try await ctx.step("the close light: no pop-up over the main window's page; it stays open with its page") {
+        let light = try ctx.unwrap(E2EViewFrames.frame("miniWindow.trafficLights.close", in: mini), "close light")
+        await E2EInput.hover(to: NSPoint(x: light.midX, y: light.midY), in: mini)
+        await E2EInput.click(at: NSPoint(x: light.midX, y: light.midY), in: mini)
+        try await ctx.waitUntil("the mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "main-window-after-close-light")
+        ctx.expect(app.modals.current?.isPopup != true, "no pop-up over the main window's page")
+        ctx.expect(popup.view.window == nil, "the pop-up isn't on screen")
+        ctx.expect(app.runtime.popupHandle(for: tab) === popup, "the pop-up stays open with its page")
+        ctx.expect(home.view.window === w, "the main window still shows its page")
+      }
+
+      try await ctx.step("popped out again, the page has its pop-up back in its mini-window") {
+        app.effects.openMiniWindows(for: [tab])
+        let again = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "the page's mini-window, popped out again")
+        ctx.env.registerOwnWindow(again)
+        try await ctx.waitUntil("the pop-up is back in the mini-window", timeout: 3) {
+          app.effects.miniWindows.modals(for: tab.id)?.current?.isPopup == true && popup.view.window === again
+        }
+        ctx.expect(app.modals.current?.isPopup != true, "nothing in the main window")
+        // The native close button (shown in full screen) is the close light too.
+        again.performClose(nil)
+        try await ctx.waitUntil("the mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
+        ctx.expect(app.modals.current?.isPopup != true, "no pop-up over the main window's page (native close)")
+        ctx.expect(app.runtime.popupHandle(for: tab) === popup, "still open with its page")
+      }
+
+      try await ctx.step("shown in the main window, the page has its pop-up over it there") {
+        app.actions.goToTab(tab)
+        try await ctx.waitUntil("the pop-up shows over its page in the main window", timeout: 3) {
+          app.modals.current?.isPopup == true && popup.view.window === w
+        }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "main-window-page-shown-with-its-popup")
+        _ = try await ctx.js(popup, "(document.getElementById('authorize').click(), true)", userGesture: true)
+        try await ctx.waitForJS(b, "window.__result.pass === true", timeout: 15)
+        try await ctx.waitUntil("the pop-up closes", timeout: 4) { d.e2ePresentedPopupTabID() == nil }
+      }
+      ctx.checkTree(d, "after the close light with a pop-up")
     }
 
     // A link's page in a mini-window asked for a passkey and Bitwarden's window went to the main window's sidebar,

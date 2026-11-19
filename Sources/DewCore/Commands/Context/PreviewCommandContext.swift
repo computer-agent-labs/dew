@@ -265,11 +265,11 @@ public final class PreviewCommandContext: CommandContext {
   public func runAICommand(_ prompt: String, tabID: UUID?) { record("runAICommand(\(prompt))") }
   /// Whether the app takes a question from Lazy Search (tests: false is a refusal, signed out or the like).
   public var acceptsDewAgentQuestions = true
-  public func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool) -> Bool {
-    record("askDewFromSearch(\(text),tab:\(tabID.map { "\($0)" } ?? "nil")\(byAgent ? ",byAgent" : ""))")
+  public func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool, notTyped: Bool) -> Bool {
+    record("askDewFromSearch(\(text),tab:\(tabID.map { "\($0)" } ?? "nil")\(byAgent ? ",byAgent" : notTyped ? ",notTyped" : ""))")
     return acceptsDewAgentQuestions
   }
-  public func askHelpFromSearch(_ text: String, byAgent: Bool) -> Bool {
+  public func askHelpFromSearch(_ text: String, byAgent: Bool, notTyped: Bool) -> Bool {
     record("askHelpFromSearch(\(text)\(byAgent ? ",byAgent" : ""))")
     return acceptsDewAgentQuestions
   }

@@ -801,12 +801,19 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(model.textNotTypedByPerson)
     model.askDew()
     XCTAssertEqual(lastAction, "askDewFromSearch(summarize this,tab:\(context.primaryTabID!),byAgent)", "typed by an agent")
-    // The person's own edit makes it theirs.
+    // The person adding to its end, or taking from it, doesn't make it theirs; typing over it does.
     model = makeModel()
     await AgentInput.during { model.searchText = "summarize this" }
     model.searchText = "summarize this page"
+    model.searchText = "summarize this pag"
     model.askDew()
-    XCTAssertEqual(lastAction, "askDewFromSearch(summarize this page,tab:\(context.primaryTabID!))")
+    XCTAssertEqual(lastAction, "askDewFromSearch(summarize this pag,tab:\(context.primaryTabID!),byAgent)", "still the agent's words")
+    model = makeModel()
+    await AgentInput.during { model.searchText = "summarize this" }
+    model.searchText = "c"
+    model.searchText = "compare"
+    model.askDew()
+    XCTAssertEqual(lastAction, "askDewFromSearch(compare,tab:\(context.primaryTabID!))", "typed over: the person's")
     // The person's text, another agent's key.
     model = makeModel()
     model.searchText = "summarize"
@@ -823,7 +830,12 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(lastAction, "askDewFromSearch(github stars,tab:\(edited),byAgent)", "not the person's words")
     let edit = makeModel(LazySearchRequest(text: "github stars", tabID: edited))
     edit.searchText = "github stars this week"
-    XCTAssertFalse(edit.textNotTypedByPerson, "the person's edit makes it theirs")
+    XCTAssertTrue(edit.textNotTypedByPerson, "adding to it doesn't make it the person's")
+    edit.askDew()
+    XCTAssertEqual(lastAction, "askDewFromSearch(github stars this week,tab:\(edited),notTyped)", "the person's question, not all typed")
+    edit.searchText = ""
+    edit.searchText = "my own question"
+    XCTAssertFalse(edit.textNotTypedByPerson, "cleared and typed: the person's")
   }
 
   func testARefusedQuestionKeepsTheBarAndTheText() {
@@ -926,7 +938,10 @@ final class LazySearchModelTests: XCTestCase {
     let row = rows(model, "Settings").first
     XCTAssertEqual(row?.action, .setting(key: "theme", value: nil, verb: "Open"), "another agent's words: Settings opens, nothing changes")
     model.searchText = "dark mode "
-    XCTAssertEqual(rows(model, "Settings").first?.action, .setting(key: "theme", value: "dark", verb: "Switch to Dark"), "the person's edit")
+    XCTAssertEqual(rows(model, "Settings").first?.action, .setting(key: "theme", value: nil, verb: "Open"), "adding to it keeps it the agent's")
+    model.searchText = ""
+    model.searchText = "dark mode"
+    XCTAssertEqual(rows(model, "Settings").first?.action, .setting(key: "theme", value: "dark", verb: "Switch to Dark"), "typed by the person")
   }
 
   func testTidysInstructionsShowCutShortOnOneLine() {

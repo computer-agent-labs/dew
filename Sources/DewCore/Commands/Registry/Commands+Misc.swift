@@ -335,7 +335,7 @@ extension Commands {
 
       CommandDefinition(.changeColorScheme, persistedID: false, row: { env in
         CommandRow(title: "Change color scheme", subtitle: env.context.colorScheme.rawValue.lowercased(), icon: .symbol("sparkles"),
-                   category: .settingsPrivacy, keywords: "settings preferences light dark system magic custom mode edit", priority: .low)
+                   category: .settingsPrivacy, keywords: "settings preferences light dark system magic custom personal mode edit", priority: .low)
       }) { inv in inv.modals.present(.changePreferredColorScheme, keyboardShortcut: inv.keyboardShortcut) },
 
       // The theme picker, on Magic's HSLuv rails; switches to the Custom theme.

@@ -110,4 +110,7 @@ public struct LiveChange: Encodable, Sendable, Equatable {
   /// A site's cookie set: the time of the set this one replaces, as this Mac last saw it (0: none). The server refuses
   /// the set when it has a newer one (`rejected`, "stale"), and this Mac takes that one.
   public var base: Double?
+  /// An empty cookie set the person cleared on purpose (Clear data): the server lets it through a wipe's refusal. Never
+  /// sent otherwise (an older app's push has none).
+  public var cleared: Bool?
 }

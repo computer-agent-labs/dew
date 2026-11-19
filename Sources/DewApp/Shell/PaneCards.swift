@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The main content card: the displayed page (browser view, error page, new-page gradient or mini-window
 /// placeholder) clipped to the rounded card (concentric with the window's corners, 1 pt inset), 1 pt primary@5 %
-/// outline, typing ring; `RootView` draws the cards' levitation shadow under it (`shadowCard`). While the top bar shows,
+/// outline, the typing halo under it (`TypingLook`; the held typing ring with `DEW_TYPING_LOOK=ring`); `RootView` draws
+/// the cards' levitation shadow under it (`shadowCard`). While the top bar shows,
 /// the card's top is the toolbar band the URL row sits on.
 struct PaneCard: View {
   enum Pane { case main, side }
@@ -15,6 +16,9 @@ struct PaneCard: View {
   let band: CGFloat
   let content: CGRect
   let cornerRadius: CGFloat
+  /// The other card in split screen (the same space as `card`): the typing halo is cut out over it, so it never falls on
+  /// the other page (as `RootView`'s levitation shadow is).
+  var neighbour: CGRect? = nil
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -32,8 +36,9 @@ struct PaneCard: View {
                                width: content.width - 2 * inset, height: content.height - 2 * inset)
     // The page sits 1 pt inside the card's outline: concentric with it (radius − inset), same curve as the window.
     let contentRadius = max(0, cornerRadius - inset)
-    // Not in Traditional with single keys off (`CommandSettings.showsTypingIndicator`).
-    let typing = tab?.liveState.isEditableFocused == true && isFocusedPane(tab) && app.showsTypingIndicator
+    // The held typing ring only with `DEW_TYPING_LOOK=ring` (`TypingLook`): by default the card's body doesn't read the
+    // focus at all (a focus change runs only `PaneTypingHalo`), and its outline stays at rest.
+    let typing = TypingLook.current == .ring && Self.showsTyping(tab, app)
     // Behind a Peek its edges close in on the Peek's spring, each part run by Core Animation (the same
     // look and motion, "AppKit for the animation, so it is more optimized"): SwiftUI animating one clip over the whole
     // card, the page's view in it, cost about 300 ms of dropped frames per Peek on a real profile. The page's own
@@ -41,6 +46,12 @@ struct PaneCard: View {
     // (`PeekCardEdges`) each have a mask or layer on the same spring; only the SwiftUI drawn over the page (find bar,
     // overlays) or instead of it (new page, error page) is still clipped by SwiftUI, in `PaneContent`.
     ZStack(alignment: .topLeading) {
+      // The typing halo: one soft glow out from under the card as typing starts, below everything in it (`TypingLook`).
+      if TypingLook.current == .halo {
+        PaneTypingHalo(tab: tab, cornerRadius: cornerRadius, inset: peekInset,
+                       avoid: neighbour.map { $0.offsetBy(dx: -clip.minX, dy: -clip.minY) })
+          .frame(width: max(0, clip.width), height: max(0, clip.height))
+      }
       // No shadow of its own: the cards' levitation shadow replaces the ported resting shadow (white 0.1 at 3 %, r3, y1),
       // which, cast by this 3 % fill, came out at about 0.1 %.
       PeekCardEdges(role: .fill, color: Color(white: 0.1).opacity(0.03), cornerRadius: cornerRadius, inset: peekInset)
@@ -86,9 +97,55 @@ struct PaneCard: View {
                                      coverRadius: max(0, cornerRadius - inset))
   }
 
-  private func isFocusedPane(_ tab: BrowserTab?) -> Bool {
+  /// A field in `tab` is being typed in and its pane is the focused one; not in Traditional with single keys off
+  /// (`CommandSettings.showsTypingIndicator`). Read in this order, the look's own setting and pane first.
+  @MainActor static func showsTyping(_ tab: BrowserTab?, _ app: AppState) -> Bool {
+    app.showsTypingIndicator && isFocusedPane(tab) && tab?.liveState.isEditableFocused == true
+  }
+
+  @MainActor static func isFocusedPane(_ tab: BrowserTab?) -> Bool {
     guard let tab, let ws = tab.workspace else { return false }
     return (ws.liveState.focusedOn == .secondary) == tab.displayInSideView
+  }
+}
+
+/// The default typing look (`TypingLook.halo`): its own small view, so a focus change runs only this body, not the card's.
+struct PaneTypingHalo: View {
+  let tab: BrowserTab?
+  let cornerRadius: CGFloat
+  let inset: CGFloat
+  /// The other card, in this card's space (`PaneCard.neighbour`).
+  let avoid: CGRect?
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    TypingHaloLayer(tabID: tab?.id, shows: app.showsTypingIndicator && PaneCard.isFocusedPane(tab),
+                    fieldFocused: tab?.liveState.isEditableFocused == true, color: palette.accent,
+                    look: TypingHaloLook.look(for: palette.resolvedColorScheme),
+                    cornerRadius: cornerRadius, inset: inset, avoid: avoid)
+  }
+}
+
+struct TypingHaloLayer: NSViewRepresentable {
+  let tabID: UUID?
+  let shows: Bool
+  let fieldFocused: Bool
+  let color: Color
+  let look: TypingHaloLook
+  let cornerRadius: CGFloat
+  let inset: CGFloat
+  let avoid: CGRect?
+
+  func makeNSView(context: Context) -> TypingHaloView { TypingHaloView() }
+
+  func updateNSView(_ view: TypingHaloView, context: Context) {
+    view.update(tabID: tabID, shows: shows, fieldFocused: fieldFocused, color: color.resolve(in: context.environment).cgColor,
+                look: look, cornerRadius: cornerRadius, inset: inset, avoid: avoid)
+  }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: TypingHaloView, context: Context) -> CGSize? {
+    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
   }
 }
 
@@ -140,6 +197,8 @@ struct SidePaneCard: View {
   let content: CGRect
   let cornerRadius: CGFloat
   let isOverlay: Bool
+  /// The main card: the side page's typing halo is cut out over it (`PaneCard.neighbour`).
+  var neighbour: CGRect? = nil
   /// The closed cheat sheet kept in the window (`RootView.sidePlace`), at the place it opens at: not drawn, no clicks; its
   /// kept sheet out of the accessibility tree from the close's first frame and its hosting view hidden after a moment
   /// (`KeptCheatSheetSlotView.hideDelay`).
@@ -205,7 +264,7 @@ struct SidePaneCard: View {
   @ViewBuilder
   private var sideContent: some View {
     if PaneToolbarTint.sideShowsPage(app) {
-      PaneCard(pane: .side, card: card, band: band, content: content, cornerRadius: cornerRadius)
+      PaneCard(pane: .side, card: card, band: band, content: content, cornerRadius: cornerRadius, neighbour: neighbour)
     } else {
       ZStack {
         switch app.rightPanel.sideViewType {

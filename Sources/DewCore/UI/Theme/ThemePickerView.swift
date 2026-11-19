@@ -27,8 +27,12 @@ public struct ThemePickerView: View {
   public static let width: CGFloat = 300
   static let canvasSize = CGSize(width: 272, height: 272)
 
-  public init(theme: Binding<CustomTheme>) {
+  /// Its own margins, for the glass it sits on; setup's Look draws its glass round a scaled-down picker without them.
+  let padded: Bool
+
+  public init(theme: Binding<CustomTheme>, padded: Bool = true) {
     _theme = theme
+    self.padded = padded
     _presetPage = State(initialValue: CustomTheme.presetPage(for: theme.wrappedValue))
   }
 
@@ -45,10 +49,9 @@ public struct ThemePickerView: View {
       }
       .frame(height: GrainKnob.size)
     }
-    .padding(.horizontal, 14)
-    .padding(.top, 12)
-    .padding(.bottom, 12)
-    .frame(width: Self.width)
+    .padding(.horizontal, padded ? 14 : 0)
+    .padding(.vertical, padded ? 12 : 0)
+    .frame(width: padded ? Self.width : Self.canvasSize.width)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("themePicker")
     // Put away mid-drag (Esc, the window closing): a step still waiting is saved, not lost with the picker.

@@ -45,13 +45,32 @@ extension OnboardingSystem {
       let picks = pickedApps.compactMap { id in Self.appChoices.first { $0.id == id } }
       spec = spec.withApplets(adding: picks.map { .asset($0.icon) })
       spec.dashedEmpty = true
-      spec.highlights = [.applets]
-      // The page quieter, so the applets' ring reads first.
+      // The page quieter, so the applets read first.
       spec.pageVeil = 0.2
+      // Zoomed in on the applets, no ring round them (2026-11-18): the frame stays, the sidebar's top fills it.
+      spec.focus = SetupPreviewSpec.appletsFocus
+    case .browsing:
+      // The made-up article with its spam ad, which the ad blocker pops.
+      spec = spec.showingArticle(title: PreviewAdPage.pageTitle, icon: .asset("crumb"))
+      spec.adBlocked = adBlockerOn
+      // New Page's key in the shortcut mode picked.
+      spec.newPageKeys = SetupShortcutExample.keys(settings.shortcutMappingMode)
+    case .appIcon:
+      // The Dock under the window, the icon picked in it.
+      spec.overlay = .dock(icon: appIcon.rawValue)
     case .look, .basics, .defaultBrowser, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = twinMagicTint.opacity(0.15) }
+    if model.page != .importData, colorScheme == .custom {
+      let theme = customTheme
+      spec.customTheme = theme
+      // The lit workspace in the theme's accent (none when its main colour is near grey: the example's rose stays).
+      if let light = theme.accent(dark: false), let dark = theme.accent(dark: true) {
+        spec.accent = SetupPreviewColor(red: light.r, green: light.g, blue: light.b, opacity: light.a).opacity(0.45)
+        spec.accentDark = SetupPreviewColor(red: dark.r, green: dark.g, blue: dark.b, opacity: dark.a).opacity(0.45)
+      }
+    }
     if model.page == .basics {
       spec.overlay = .lazySearch(twinLazySearchLook)
     }
@@ -157,7 +176,8 @@ final class TwinSetupView: NSView {
 
   /// The column shown: the page, and on the import page its stage.
   private var currentColumnKey: String {
-    model.page == .importData ? "import.\(model.importStage == .pick ? "pick" : "what")" : model.page.rawValue
+    if model.page == .look, system.editingCustomTheme { return "look.custom" }
+    return model.page == .importData ? "import.\(model.importStage == .pick ? "pick" : "what")" : model.page.rawValue
   }
 
   private func update(_ motion: Animation?) {
@@ -221,8 +241,13 @@ final class TwinSetupView: NSView {
     case .importData:
       return model.importStage == .pick ? TwinImportPickColumn(app: app, system: system) : TwinImportWhatColumn(app: app, system: system)
     case .apps: return TwinPickAppsColumn(app: app, system: system)
-    case .look: return TwinLookColumn(app: app, system: system)
-    case .basics: return TwinBasicsColumn(app: app, system: system)
+    case .look:
+      // Personal picked: the theme picker in the column (`PersonalLookColumn`).
+      if system.editingCustomTheme { return TwinPersonalLookColumn(app: app, system: system) }
+      return TwinLookColumn(app: app, system: system)
+    case .appIcon: return TwinAppIconColumn(app: app, system: system)
+    case .basics: return TwinSearchColumn(app: app, system: system)
+    case .browsing: return TwinBrowsingColumn(app: app, system: system)
     case .defaultBrowser: return TwinDefaultBrowserColumn(app: app, system: system)
     case .welcome: return TwinWelcomeColumn(app: app, system: system)
     }
@@ -274,7 +299,7 @@ final class TwinSetupView: NSView {
 /// A step's column with its header, following the setup's state (the header's step, count and chevron, and what the
 /// step's own column reads): `readState` reads it, `refresh` shows it (under the change's animation).
 @MainActor
-private class TwinSetupPageColumn: TwinSetupColumn {
+class TwinSetupPageColumn: TwinSetupColumn {
   let app: AppState
   let system: OnboardingSystem
   private var observation: TwinObservation?
@@ -1238,23 +1263,32 @@ private final class TwinLookColumn: TwinSetupPageColumn {
       Task { await system.model.next() }
     }
     super.init(app: app, system: system, title: "Pick your look", subtitle: "Change it any time in Settings.", primary: primary)
-    let looks: [(ColorSchemeSetting, String)] = [(.magic, "Tinted by each site"), (.light, "Always light"), (.dark, "Always dark"),
-                                                 (.system, "Follows your Mac")]
+    // Magic and System side by side, Personal under them (main's 900f2d86e: Light and Dark are the picker's sun and moon).
+    let looks: [(ColorSchemeSetting, String)] = [(.magic, "Tinted by each site"), (.system, "Follows your Mac")]
     tiles = looks.map { look, detail in
       TwinSetupLookTile(app: app, look: look, detail: detail, spec: tileSpec, magicTint: TwinSetupLookThumbnail.defaultMagicTint) { [weak system] in
         system?.colorScheme = look
       }
     }
-    setContent(TwinSetupLookGrid(tiles: tiles), animation: nil)
+    personal = TwinSetupPersonalTile(app: app, spec: tileSpec, magicTint: TwinSetupLookThumbnail.defaultMagicTint) { [weak system] in
+      system?.editCustomTheme()
+    }
+    setContent(TwinSetupLookGrid(tiles: tiles, personal: personal), animation: nil)
     start()
   }
+
+  private var personal: TwinSetupPersonalTile?
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// The little app in a look: the preview's, without what the page marks on it.
   private var tileSpec: SetupPreviewSpec {
     var spec = system.twinPreviewSpec
     spec.frameTint = nil
+    spec.customTheme = nil
+    spec.accent = nil
+    spec.accentDark = nil
     return spec
   }
 
@@ -1262,6 +1296,7 @@ private final class TwinLookColumn: TwinSetupPageColumn {
     super.readState()
     _ = system.colorScheme
     _ = tileSpec
+    _ = system.editingCustomTheme
   }
 
   override func refresh(animation: Animation?) {
@@ -1269,30 +1304,35 @@ private final class TwinLookColumn: TwinSetupPageColumn {
     let spec = tileSpec
     let scheme = system.colorScheme
     for tile in tiles { tile.update(on: scheme == tile.look, spec: spec, magicTint: system.twinMagicTint.nsColor) }
+    personal?.update(on: scheme == .custom, spec: spec, magicTint: system.twinMagicTint.nsColor)
   }
 }
 
-/// The looks two by two, 10 apart.
+/// Magic and System side by side, 10 apart, and Personal across under them.
 @MainActor
 private final class TwinSetupLookGrid: TwinSetupBox {
   private let tiles: [TwinSetupLookTile]
+  private let personal: TwinSetupPersonalTile?
 
-  init(tiles: [TwinSetupLookTile]) {
+  init(tiles: [TwinSetupLookTile], personal: TwinSetupPersonalTile?) {
     self.tiles = tiles
+    self.personal = personal
     super.init(frame: .zero)
     for tile in tiles { addSubview(tile) }
+    if let personal { addSubview(personal) }
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  override func height(width: CGFloat) -> CGFloat { 2 * 125 + 10 }
+  override func height(width: CGFloat) -> CGFloat { 125 + (personal == nil ? 0 : 10 + 89) }
 
   override func layout() {
     super.layout()
     for (k, tile) in tiles.enumerated() {
       tile.frame = CGRect(x: CGFloat(k % 2) * 160, y: CGFloat(k / 2) * 135, width: 150, height: 125)
     }
+    personal?.frame = CGRect(x: 0, y: 135, width: 310, height: 89)
   }
 }
 

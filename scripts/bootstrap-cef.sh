@@ -63,7 +63,11 @@ DIST=""
 # docs/engine-cef-patches), else the older unpatched codec build, else the pinned stock build.
 CODEC_DIST="$CEF_DIR/${CEF_DIST_NAME}_codecs"
 PATCHED_DIST="${CODEC_DIST}_patched"
-if [[ "${1:-}" == "--dist" ]]; then DIST="${2:?dist dir}"; fi
+# An absolute path: ThirdParty/cef/current links to it, and a relative one would resolve from ThirdParty/cef.
+if [[ "${1:-}" == "--dist" ]]; then
+  DIST="${${2:?dist dir}:A}"
+  [[ -d "$DIST" ]] || { echo "no CEF distribution at $DIST" >&2; exit 1; }
+fi
 
 if [[ -z "$DIST" && -d "$PATCHED_DIST" ]]; then DIST="$PATCHED_DIST"; fi
 if [[ -z "$DIST" && -d "$CODEC_DIST" ]]; then DIST="$CODEC_DIST"; fi

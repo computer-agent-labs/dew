@@ -312,13 +312,13 @@ final class TwinImportChooser: TwinImportStage {
     for tile in tiles { tile.removeFromSuperview() }
     tiles = options.map { option in
       TwinPrefGridTile(app: app, icon: importer.icon(for: option.browser), title: option.browser.displayName, text: tileText(option),
-                       selected: flow.browser == option.browser, cache: importer.commands.imageCache) { [weak self] in
+                       textLines: 2, selected: flow.browser == option.browser, cache: importer.commands.imageCache) { [weak self] in
         guard let self else { return }
         self.importer.select(option.browser, in: self.flow)
       }
     }
     if legacy {
-      tiles.append(TwinPrefGridTile(app: app, icon: .symbol("sum"), title: "SigmaOS", text: nil, selected: false,
+      tiles.append(TwinPrefGridTile(app: app, icon: .symbol("sum"), title: "SigmaOS", text: nil, textLines: 2, selected: false,
                                     cache: importer.commands.imageCache) { [weak self] in self?.importer.importLegacy() })
     }
     for tile in tiles { addSubview(tile) }
@@ -387,19 +387,24 @@ final class TwinPrefGridTile: NSView {
   private let title = NSTextField(wrappingLabelWithString: "")
   private let text = NSTextField(wrappingLabelWithString: "")
   private let hasText: Bool
+  /// Set (the import picker's 2): every tile the same size whatever its text, as today's `PrefGridTile(textLines:)`: the
+  /// title on one line, the text this many (kept free when there is none, longer text ending in "…").
+  private let textLines: Int?
   private var hovering = false
   private var tracking: NSTrackingArea?
   /// The theme's colours (the port rule: read by `paletteObservation`, not in `layout()`).
   private var colors: TwinPaletteColors
   private var paletteObservation: TwinObservation?
 
-  init(app: AppState, icon: IconSpec, title: String, text: String?, selected: Bool, cache: CommandImageCache?, action: @escaping () -> Void) {
+  init(app: AppState, icon: IconSpec, title: String, text: String?, textLines: Int? = nil, selected: Bool, cache: CommandImageCache?,
+       action: @escaping () -> Void) {
     self.app = app
     iconSpec = icon
     self.selected = selected
     self.cache = cache
     self.action = action
-    hasText = !(text ?? "").isEmpty
+    self.textLines = textLines
+    hasText = textLines != nil || !(text ?? "").isEmpty
     colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
@@ -422,6 +427,14 @@ final class TwinPrefGridTile: NSView {
     self.text.textColor = .secondaryLabelColor
     self.text.isSelectable = false
     self.text.isHidden = !hasText
+    if let textLines {
+      self.title.maximumNumberOfLines = 1
+      self.title.lineBreakMode = .byTruncatingTail
+      self.title.cell?.truncatesLastVisibleLine = true
+      self.text.maximumNumberOfLines = textLines
+      self.text.lineBreakMode = .byTruncatingTail
+      self.text.cell?.truncatesLastVisibleLine = true
+    }
     addSubview(self.text)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
@@ -441,9 +454,20 @@ final class TwinPrefGridTile: NSView {
 
   func height(width: CGFloat) -> CGFloat {
     let inner = width - 20
-    let th = TwinPermissionGuideContent.height(title, width: inner)
-    let xh = hasText ? 8 + TwinPermissionGuideContent.height(text, width: inner) : 0
-    return 15 + 28 + 8 + th + xh + 15
+    return 15 + 28 + 8 + titleHeight(inner) + (hasText ? 8 + textHeight(inner) : 0) + 15
+  }
+
+  /// A line of `field`'s font (SwiftUI's `lineLimit(_, reservesSpace: true)` keeps whole lines).
+  private static func lineHeight(_ field: NSTextField) -> CGFloat {
+    ceil(NSLayoutManager().defaultLineHeight(for: field.font ?? .systemFont(ofSize: 13)))
+  }
+
+  private func titleHeight(_ inner: CGFloat) -> CGFloat {
+    textLines == nil ? TwinPermissionGuideContent.height(title, width: inner) : Self.lineHeight(title)
+  }
+
+  private func textHeight(_ inner: CGFloat) -> CGFloat {
+    textLines.map { CGFloat($0) * Self.lineHeight(text) } ?? TwinPermissionGuideContent.height(text, width: inner)
   }
 
   override func layout() {
@@ -465,12 +489,12 @@ final class TwinPrefGridTile: NSView {
     if iconSpec == .symbol("safari") { icon.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
     let inner = bounds.width - 20
     var y = box.maxY + 8
-    let th = TwinPermissionGuideContent.height(title, width: inner)
+    let th = titleHeight(inner)
     title.frame = CGRect(x: 10 - 2, y: y, width: inner + 4, height: th)
     y += th
     if hasText {
       y += 8
-      let xh = TwinPermissionGuideContent.height(text, width: inner)
+      let xh = textHeight(inner)
       text.frame = CGRect(x: 10 - 2, y: y, width: inner + 4, height: xh)
     }
   }

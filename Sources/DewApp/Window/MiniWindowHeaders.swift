@@ -69,7 +69,7 @@ private struct MiniWindowActions: View {
         }
         .buttonStyle(MiniWindowActionButtonStyle(hovering: $hoveringLock))
         .frame(width: Metrics.leftIconWidth)
-        .dewToolTip([DewToolTip("Locked: back to the main window", shortcut: app.keycaps(.doneMainPage))])
+        .dewToolTip([DewToolTip("Locked: back to the main window", shortcut: app.keycaps(.doneMainPage))], externalHover: hoveringLock)
         .accessibilityIdentifier("miniWindow.done")
         .e2eFrame("miniWindow.done.\(tab.id.uuidString)")
       } else {
@@ -92,7 +92,7 @@ private struct MiniWindowActions: View {
         }
         .buttonStyle(MiniWindowActionButtonStyle(hovering: $hoveringExit))
         .frame(width: Metrics.leftIconWidth)
-        .dewToolTip([DewToolTip("Back to the main window", shortcut: app.keycaps(.toggleMainPagePopOut))])
+        .dewToolTip([DewToolTip("Back to the main window", shortcut: app.keycaps(.toggleMainPagePopOut))], externalHover: hoveringExit)
         .accessibilityIdentifier("miniWindow.popOutExit")
         .e2eFrame("miniWindow.popOutExit.\(tab.id.uuidString)")
       }
@@ -126,7 +126,7 @@ private struct MiniWindowActions: View {
     }
     // A page row's text action (13 pt, primary 50 % → 60 % hovered, the same hover fill as the icons).
     .buttonStyle(MiniWindowActionButtonStyle(style: .text, hovering: $hoveringKeep))
-    .dewToolTip([DewToolTip("Keep it in the main window", shortcut: app.keycaps(.toggleMainPagePopOut))])
+    .dewToolTip([DewToolTip("Keep it in the main window", shortcut: app.keycaps(.toggleMainPagePopOut))], externalHover: hoveringKeep)
     .accessibilityIdentifier("miniWindow.openIn")
     .e2eFrame("miniWindow.openIn.\(tab.id.uuidString)")
   }
@@ -149,7 +149,8 @@ private struct MiniWindowDoneButton: View {
     .buttonStyle(MiniWindowActionButtonStyle(hovering: $hovering))
     // Its own width: in the header's fixed-size group the style's flexible 25 pt would shrink to the glyph.
     .frame(width: Metrics.leftIconWidth)
-    .dewToolTip([DewToolTip(tab.isApplet ? "Done: back to the main window" : "Mark as done", shortcut: app.keycaps(.doneMainPage))])
+    .dewToolTip([DewToolTip(tab.isApplet ? "Done: back to the main window" : "Mark as done", shortcut: app.keycaps(.doneMainPage))],
+                externalHover: hovering)
     .accessibilityIdentifier("miniWindow.done")
     .e2eFrame("miniWindow.done.\(tab.id.uuidString)")
     // Gone under the pointer (the page locked): no "exited" may come.
@@ -158,7 +159,8 @@ private struct MiniWindowDoneButton: View {
 }
 
 /// A header button: a page row's action look (`tabActionStyle`: hover fill, pointing hand), its glyph or words
-/// shrinking while held and springing back.
+/// shrinking while held and springing back. Its hover (the fill, and
+/// the tooltip through `externalHover`) also comes from an AppKit tracking area (`MiniWindowHoverSurface`).
 struct MiniWindowActionButtonStyle: ButtonStyle {
   var style: TabActionStyle = .icon
   @Binding var hovering: Bool
@@ -173,7 +175,32 @@ struct MiniWindowActionButtonStyle: ButtonStyle {
       // The click area stays the button's full size while its label shrinks.
       .contentShape(Rectangle())
       .dewButtonPointer()
+      .overlay(MiniWindowHoverSurface(onHover: { hovering = $0 }))
   }
+}
+
+/// The header button's hover from AppKit, as the ⌄ beside it and the title pill's back and forward have it: SwiftUI's
+/// own hover (`onHover`, `pointerStyle`) can go dead for a whole mini-window while AppKit's tracking areas in it still
+/// hear the pointer (measured on macOS 27.2: after a link's mini-window closed with the close light and typing in a
+/// sign-in pop-up, a link that reached Dew without activating it — `open -g`, a launcher — opened one whose header showed
+/// no hover fill, tooltip or pointing hand until the pointer left the window; AppKit areas over the same button, key-only
+/// ones included, got every enter and move). Activating Dew or moving the keyboard away and back revived it only
+/// sometimes, and would take focus; this changes nothing about focus. Hover only: clicks pass through to the button.
+private struct MiniWindowHoverSurface: NSViewRepresentable {
+  var onHover: @MainActor (Bool) -> Void
+
+  func makeNSView(context: Context) -> MiniWindowHoverNSView {
+    let view = MiniWindowHoverNSView()
+    // Over the glyph, it keeps its pointing hand (SwiftUI's goes with its hover).
+    view.pointer = true
+    return view
+  }
+
+  func updateNSView(_ view: MiniWindowHoverNSView, context: Context) { view.onHover = onHover }
+}
+
+final class MiniWindowHoverNSView: TopBarTrackingNSView {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// A link from another app's first mini-window (once): where links open and the two ways out.

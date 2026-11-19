@@ -135,6 +135,57 @@ extension UISuites {
       }
     }
 
+    // Return in the field did nothing (found on Steam's account preferences, any page did it): ending the field's
+    // editing set its text again, which started the debounced search from the top, so Return searched again (left
+    // unanswered for the same text) instead of stepping. The count is the page's: the match it names is the one shown.
+    s.test("find bar: Return and › step to the next match, ⇧Return to the previous; the page shows the match counted", timeout: 60,
+           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Find steps", tree: [("t", [])], urls: [try ctx.fixture("/find/far.html")])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      let live = tab.liveState
+      // The bar opens on the Find pasteboard's words: none, so the field holds only what's typed.
+      let pasteboard = NSPasteboard(name: .find), saved = pasteboard.string(forType: .string)
+      ctx.onCleanup {
+        live.isFinding = false
+        live.findQuery = ""
+        pasteboard.clearContents()
+        if let saved { pasteboard.setString(saved, forType: .string) }
+      }
+      pasteboard.clearContents()
+      live.findQuery = ""
+      browser.focusContent()
+      await E2EInput.press("f", modifiers: .command, in: w)
+      try await ctx.waitUntil("the bar opened", timeout: 3) { live.isFinding }
+      await ctx.sleep(0.3)
+      await E2EInput.type("beacon", in: w)
+
+      @MainActor func on(_ ordinal: Int, _ what: String, shot: String) async throws {
+        try await ctx.waitUntil("\(what): \(ordinal) of 3", timeout: 3) {
+          live.findResult?.isFinal == true && live.findResult?.matchCount == 3 && live.findResult?.activeMatchOrdinal == ordinal
+        }
+        let shown = await ctx.poll(timeout: 3, interval: 0.1) {
+          (try? await ctx.js(browser, "(r => r.top >= 0 && r.bottom <= innerHeight)(document.getElementById('m\(ordinal)').getBoundingClientRect())").bool) == true
+        }
+        ctx.expect(shown, "\(what): the page shows match \(ordinal)")
+        _ = ctx.capture(w, "find-bar-\(shot)")
+      }
+      try await on(1, "typed", shot: "typed")
+      await E2EInput.press(.returnKey, in: w)
+      try await on(2, "Return", shot: "return")
+      await E2EInput.press(.returnKey, in: w)
+      try await on(3, "Return again", shot: "return-again")
+      await E2EInput.press(.returnKey, modifiers: .shift, in: w)
+      try await on(2, "⇧Return", shot: "shift-return")
+      let next = try ctx.unwrap(E2EViewFrames.frame("findBar.next.\(tab.id.uuidString)", in: w), "the › button")
+      await E2EInput.click(at: NSPoint(x: next.midX, y: next.midY), in: w)
+      try await on(3, "›", shot: "next-button")
+    }
+
     s.test("find bar: ⇧⌘G with the bar closed goes to the previous match, the last", requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")

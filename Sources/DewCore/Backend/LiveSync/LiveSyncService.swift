@@ -92,6 +92,11 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var pushDue: ContinuousClock.Instant?
   @ObservationIgnored private var pollTask: Task<Void, Never>?
   @ObservationIgnored private var cookieTask: Task<Void, Never>?
+  /// Sites whose cookies the person cleared on purpose in this run (Preferences › Websites › Clear data), by cookie record
+  /// key, with the number of that clear (`clears`). The first cookie check that starts reading after it marks the site's
+  /// empty set `cleared` (`websiteDataCleared`). Never kept: a relaunch, or another account, starts with none.
+  @ObservationIgnored private var clearedHere: [String: Int] = [:]
+  @ObservationIgnored private var clears = 0
   @ObservationIgnored private var doorbell: ConvexDoorbell?
   /// Visits waiting to go up (the next push sends them).
   @ObservationIgnored private var visitsPending = true
@@ -186,6 +191,7 @@ public final class LiveSyncService: LiveSyncTap {
     pushDue = nil
     pollTask = nil
     cookieTask = nil
+    clearedHere = [:]
     doorbell?.stop()
     doorbell = nil
     isDoorbellConnected = false
@@ -589,12 +595,13 @@ public final class LiveSyncService: LiveSyncTap {
       // At most 500 changes and about 3 MB a push (the server takes 4).
       var budget = Self.pushBytes
       let changes = Self.within(&budget, LiveSyncEngine.changes(ledger.state))
+      // What the changes were made from (a cookie check may note more while the visits are read).
+      let sent = ledger.state.pending
       let fetched = try await pendingVisits(limit: 500 - changes.count)
       guard same() else { return }
       let visits = Self.within(&budget, fetched.map(Self.change))
       if visits.count < fetched.count { visitsPending = true }
       guard !changes.isEmpty || !visits.isEmpty else { break }
-      let sent = ledger.state.pending
       // Caught up again only once this push's answer, and any pull after it, reach the end (a later pull cut off must
       // not leave an earlier one's word standing).
       caughtUp = false
@@ -605,7 +612,7 @@ public final class LiveSyncService: LiveSyncTap {
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       if page.reset == true { try await redownload(token: token, same: same); return }
       try await history?.markSynced(visits.map(\.id))
-      let refused = refuse(page.rejected ?? [])
+      let refused = refuse(page.rejected ?? [], sent: sent)
       var answered = try await take(page.records, cursor: page.more ? nil : page.cursor)
       if page.more { answered.formUnion(try await pullPages(after: page.cursor, token: token, same: same).keys) }
       guard same() else { return }
@@ -650,7 +657,10 @@ public final class LiveSyncService: LiveSyncTap {
   /// sync, while this Mac's cookies were being read), when this Mac's pending set was newer and kept it from being
   /// applied. So a stale set's record waits to be applied (`unapplied`, with what the engine shows now), and the
   /// server's set replaces this Mac's either way.
-  private func refuse(_ rejected: [DewAPIClient.LivePage.Rejected]) -> Set<String> {
+  ///
+  /// A set the person cleared on purpose while it was on its way up unmarked (`sent`: the pending changes the push sent)
+  /// stays: the refusal was of what was sent, and the marked clear goes in the next push.
+  private func refuse(_ rejected: [DewAPIClient.LivePage.Rejected], sent: [String: LiveSyncState.Pending]) -> Set<String> {
     guard let ledger, !rejected.isEmpty else { return [] }
     let keys = Set(rejected.compactMap { r -> String? in
       guard let collection = r.collection, let id = r.id else { return nil }
@@ -662,6 +672,7 @@ public final class LiveSyncService: LiveSyncTap {
     })
     ledger.mutate { state -> Set<String> in
       for k in keys {
+        if stale.contains(k), state.pending[k]?.cleared == true, sent[k]?.cleared != true { continue }
         if stale.contains(k), state.base[k]?.isDeleted == false, state.unapplied.insert(k).inserted {
           state.shown[k] = LiveSyncEngine.expectedFields(k, state)
         }
@@ -1157,11 +1168,31 @@ public final class LiveSyncService: LiveSyncTap {
     }
   }
 
+  /// The person cleared a profile's website data on purpose (Preferences › Websites › Clear data: `sites`, or every
+  /// site when nil), after the engine did: the sites it emptied go up marked `cleared`, so the server takes them even
+  /// when they're many (`live.ts` `cookieWipe` refuses 5 or more unmarked empty sets as a wipe). Only this act marks: an
+  /// empty set the cookie check finds on its own (a site's sign-out, or the engine losing them) never is. Checks the
+  /// cookies at once.
+  public func websiteDataCleared(profile: BrowserProfile, sites: [String]?) {
+    guard isActive, let ledger else { return }
+    let prefix = LiveSyncRecords.cookies + "/" + LiveCookies.profileKey(profile) + "/"
+    let keys = sites.map { $0.map { prefix + (WebsiteDataCatalog.site(ofCookieDomain: $0) ?? $0.lowercased()) } }
+      ?? ledger.state.base.keys.filter { $0.hasPrefix(prefix) }
+    guard !keys.isEmpty else { return }
+    clears += 1
+    for k in keys { clearedHere[k] = clears }
+    Task { [weak self] in await self?.checkCookies() }
+  }
+
   /// Reads the cookies and notes how they differ from the server's.
   public func checkCookies() async {
     guard isActive, let cookies, sync?.autoSync.contains(.cookies) == true, let seen = ledger?.state.base else { return }
+    // Clears made before this read began: what it finds of their sites is after them.
+    let clearedBefore = clears
     let records = await cookies.records(profiles: library.profiles)
-    guard isActive, let ledger else { return }
+    // The person cleared website data during this read: it may be from before the clear, and would take back the empty
+    // sets the clear's own check notes (that check, which follows every clear, reads it whole).
+    guard isActive, let ledger, clears == clearedBefore else { return }
     // A site the server has cookies for and this Mac has none: an empty set.
     var local: [LiveRecordKey: LiveFields?] = records.mapValues { .some($0) }
     for k in ledger.state.base.keys where k.hasPrefix(LiveSyncRecords.cookies + "/") {
@@ -1170,8 +1201,29 @@ public final class LiveSyncService: LiveSyncTap {
     // A site whose set changed while the cookies were read (another Mac's, applied meanwhile): read again next time.
     local = local.filter { key, _ in seen[key.string]?.times[LiveCookies.field] == ledger.state.base[key.string]?.times[LiveCookies.field] }
     ledger.mutate { LiveSyncEngine.diff(local, state: &$0, now: nowMS) }
+    markCleared(read: Set(local.keys.map(\.string)), before: clearedBefore)
     if ledger.state.hasPending { schedulePush(urgent: false) }
     writeState()
+  }
+
+  /// After a cookie check that read the sites cleared before it (`clearedHere`, number up to `before`): each one it found
+  /// empty is marked `cleared`, and each is done with (found with cookies again, it's no longer the clear's). A site the
+  /// check left out (`read`: another Mac's set applied meanwhile) keeps its mark for the next one.
+  private func markCleared(read: Set<String>, before: Int) {
+    guard let ledger, !clearedHere.isEmpty else { return }
+    let done = clearedHere.filter { $0.value <= before && (read.contains($0.key) || ledger.state.base[$0.key] == nil) }.map(\.key)
+    guard !done.isEmpty else { return }
+    for k in done { clearedHere[k] = nil }
+    ledger.mutate { state -> Set<String> in
+      var marked = Set<String>()
+      for k in done {
+        guard var pending = state.pending[k], LiveSyncEngine.isEmptyCookieSet(pending), pending.cleared != true else { continue }
+        pending.cleared = true
+        state.pending[k] = pending
+        marked.insert(k)
+      }
+      return marked
+    }
   }
 
   // MARK: Doorbell and polling

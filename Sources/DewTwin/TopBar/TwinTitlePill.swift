@@ -1284,6 +1284,8 @@ final class TwinTitlePill: NSView {
     let controller = NSViewController()
     controller.view = content
     let popover = DewPopover()
+    // the top bar's site settings: a click on its anchor closes it and goes on (today's anchorClickPassesThrough).
+    popover.anchorClickOnlyCloses = false
     popover.behavior = .transient
     // In the window's light or dark, not the page band's (`inWindowAppearance`).
     let dark = app.palette.resolvedColorScheme == .dark

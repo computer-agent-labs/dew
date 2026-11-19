@@ -14,7 +14,9 @@ struct SetupView: View {
 
   /// The column shown: the page, and on the import page its stage.
   private var columnKey: String {
-    model.page == .importData ? "import.\(model.importStage == .pick ? "pick" : "what")" : model.page.rawValue
+    if model.page == .importData { return "import.\(model.importStage == .pick ? "pick" : "what")" }
+    if model.page == .look, system.editingCustomTheme { return "look.custom" }
+    return model.page.rawValue
   }
 
   var body: some View {
@@ -53,8 +55,11 @@ struct SetupView: View {
     case .importData:
       if model.importStage == .pick { ImportPickColumn(system: system, header: header) } else { ImportWhatColumn(system: system, header: header) }
     case .apps: PickAppsColumn(system: system, header: header)
-    case .look: LookColumn(system: system, header: header)
-    case .basics: BasicsColumn(system: system, header: header)
+    case .look:
+      if system.editingCustomTheme { PersonalLookColumn(system: system, header: header) } else { LookColumn(system: system, header: header) }
+    case .appIcon: AppIconColumn(system: system, header: header)
+    case .basics: SearchColumn(system: system, header: header)
+    case .browsing: BrowsingColumn(system: system, header: header)
     case .defaultBrowser: DefaultBrowserColumn(system: system, header: header)
     case .welcome: WelcomeColumn(system: system)
     }
@@ -461,6 +466,8 @@ private struct PickAppsColumn: View {
 
 // MARK: Look
 
+/// Three looks (2026-11-18): Magic and System as tiles, Personal under them as a wide one that opens the theme
+/// picker (`PersonalLookColumn`). Light and Dark are the picker's ☀️ and 🌙; Settings keeps all five.
 private struct LookColumn: View {
   let system: OnboardingSystem
   let header: SetupStepHeader
@@ -471,23 +478,28 @@ private struct LookColumn: View {
       VStack(spacing: 10) {
         HStack(spacing: 10) {
           tile(.magic, "Tinted by each site")
-          tile(.light, "Always light")
-        }
-        HStack(spacing: 10) {
-          tile(.dark, "Always dark")
           tile(.system, "Follows your Mac")
         }
+        personalTile
       }
     }
   }
 
-  private func tile(_ look: ColorSchemeSetting, _ detail: String) -> some View {
-    let on = system.colorScheme == look
+  /// The little app in a look: the preview's, without what the page marks on it.
+  private var thumbnailSpec: SetupPreviewSpec {
     var spec = system.previewSpec
     spec.frameTint = nil
+    spec.customTheme = nil
+    spec.accent = nil
+    spec.accentDark = nil
+    return spec
+  }
+
+  private func tile(_ look: ColorSchemeSetting, _ detail: String) -> some View {
+    let on = system.colorScheme == look
     return Button { system.colorScheme = look } label: {
       VStack(alignment: .leading, spacing: 2) {
-        SetupLookThumbnail(look: look, spec: spec, magicTint: system.magicTint)
+        SetupLookThumbnail(look: look, spec: thumbnailSpec, magicTint: system.magicTint)
         Spacer(minLength: 0)
         HStack(spacing: 0) {
           Text(look.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.primary)
@@ -505,246 +517,117 @@ private struct LookColumn: View {
     .accessibilityAddTraits(on ? .isSelected : [])
     .e2eFrame("setup.look.\(look.rawValue)")
   }
-}
 
-// MARK: The basics
-
-private struct BasicsColumn: View {
-  let system: OnboardingSystem
-  let header: SetupStepHeader
-
-  var body: some View {
-    let settings = system.settings
-    SetupColumn(header: header, title: "The basics", subtitle: "Good to go as is. Change them in Settings.",
-                primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
-      VStack(spacing: 10) {
-        HStack(spacing: 10) {
-          SetupBasicsTile(id: "search", label: "Search", detail: "From the address bar", choices: searchChoices) {
-            SetupBasicsValue(text: settings.preferredSearchEngine.displayTitle, icon: OnboardingSystem.icon(for: settings.preferredSearchEngine))
+  /// Personal (the Custom theme): the app in its colours, and a chevron, as it opens the picker.
+  private var personalTile: some View {
+    let on = system.colorScheme == .custom
+    return Button { system.editCustomTheme() } label: {
+      HStack(spacing: 14) {
+        SetupLookThumbnail(look: .custom, spec: thumbnailSpec, magicTint: system.magicTint)
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 6) {
+            Text(ColorSchemeSetting.custom.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.primary)
+            if on { SetupRadio(on: true, size: 16) }
           }
+          Text(on ? "Your colours. Click to change them" : "Your own colours and light")
+            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        // The two switches share a row.
-        HStack(spacing: 10) {
-          adBlockerTile
-          SetupBasicsTile(id: "ai", label: "AI", detail: "Dew Agent, previews, names", toggle: system.aiOn, flip: { system.setAI(!system.aiOn) }) {
-            SetupBasicsValue(text: system.aiOn ? "On" : "Off", symbol: "sparkles", color: system.aiOn ? SetupColors.grape : .secondary)
-          }
-        }
-        HStack(spacing: 10) {
-          passwordsTile
-          SetupBasicsTile(id: "shortcuts", label: "Shortcuts",
-                          detail: settings.shortcutMappingMode == .modern ? "Single keys, no ⌘" : "Like other browsers",
-                          choices: shortcutChoices) {
-            SetupBasicsValue(text: settings.shortcutMappingMode.title, symbol: "keyboard", color: .primary)
-          }
-        }
+        Spacer(minLength: 0)
+        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
       }
-    }
-  }
-
-  @ViewBuilder private var passwordsTile: some View {
-    let provider = system.extensionDefaults
-    let current = provider?.currentPasswordManager ?? ExtensionDefaults.builtIn
-    let choice = provider?.passwordManagerChoices.first { $0.id == current }
-    SetupBasicsTile(id: "passwords", label: "Passwords", detail: passwordsDetail(current), choices: passwordChoices) {
-      if current == ExtensionDefaults.builtIn {
-        SetupBasicsValue(text: "Dew", logo: true)
-      } else {
-        SetupBasicsValue(text: current == ExtensionDefaults.off ? "None" : choice?.title ?? "Extension", symbol: "key.fill", color: .secondary)
-      }
-    }
-  }
-
-  /// "214 from Arc" when the import brought passwords, else what the built-in one is.
-  private func passwordsDetail(_ current: String) -> String {
-    switch current {
-    case ExtensionDefaults.builtIn:
-      // "2,145 from Chrome"; with a browser's name too long for the line ("ChatGPT Atlas"), "2,145 imported".
-      if let imported = system.importedPasswords {
-        let from = "\(imported.count) from \(imported.source)"
-        return SetupBasicsDetail.fits(from) ? from : "\(imported.count) imported"
-      }
-      return "Built in, synced"
-    case ExtensionDefaults.off: return "Not filled in"
-    default: return "An extension"
-    }
-  }
-
-  @ViewBuilder private var adBlockerTile: some View {
-    let provider = system.extensionDefaults
-    let current = provider?.currentAdBlocker ?? ExtensionDefaults.builtIn
-    let on = current != ExtensionDefaults.off
-    let extensionName = current == ExtensionDefaults.builtIn || !on ? nil : provider?.adBlockerChoices.first { $0.id == current }?.title
-    SetupBasicsTile(id: "adBlocker", label: "Ad blocker", detail: on ? extensionName ?? "Blocks ads and trackers" : "Shows ads",
-                    toggle: on, flip: { provider?.setDefaultAdBlocker(on ? ExtensionDefaults.off : ExtensionDefaults.builtIn) }) {
-      SetupBasicsValue(text: on ? "On" : "Off", symbol: on ? "checkmark.shield.fill" : "shield.slash", color: on ? .green : .secondary)
-    }
-  }
-
-  // The menus: the real choices, the current one ticked.
-
-  private func searchChoices() -> [SetupMenuChoice] {
-    SearchEngine.allCases.filter(\.usableAsInitialDefault).map { engine in
-      SetupMenuChoice(title: engine.displayTitle, icon: OnboardingSystem.icon(for: engine),
-                      selected: system.settings.preferredSearchEngine == engine) { system.setSearchEngine(engine) }
-    }
-  }
-
-  private func passwordChoices() -> [SetupMenuChoice] {
-    guard let provider = system.extensionDefaults else { return [] }
-    let current = provider.currentPasswordManager
-    return provider.passwordManagerChoices.map { choice in
-      SetupMenuChoice(title: choice.title, selected: choice.id == current) { provider.setDefaultPasswordManager(choice.id) }
-    }
-  }
-
-  private func shortcutChoices() -> [SetupMenuChoice] {
-    [SetupMenuChoice(title: "Modern: single keys, no ⌘", selected: system.settings.shortcutMappingMode == .modern) {
-      system.setShortcutMode(.modern)
-    },
-     SetupMenuChoice(title: "Traditional: ⌘ keys, as in other browsers", selected: system.settings.shortcutMappingMode == .traditional) {
-       system.setShortcutMode(.traditional)
-     }]
-  }
-}
-
-/// A basic's value: its icon (a favicon, a symbol or the logo) and its name, the tile's biggest text.
-private struct SetupBasicsValue: View {
-  let text: String
-  var icon: SetupPreviewSpec.Icon?
-  var symbol: String?
-  var color: Color = .secondary
-  var logo = false
-
-  var body: some View {
-    HStack(spacing: 6) {
-      // A solid square mark (Perplexity) inset a little, so it weighs the same as the airy ones.
-      if let icon { PreviewFavicon(icon, size: icon == .asset("perplexity") ? 14 : 16).frame(width: 16, height: 16) }
-      if let symbol { Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(color).frame(width: 16) }
-      if logo { DewLogoImage().frame(width: 16, height: 16) }
-      Text(verbatim: text).font(.system(size: 16, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
-    }
-  }
-}
-
-/// One of the basics, three levels of type: the setting, its value (a menu of the choices, or a switch) and what it
-/// means. The whole tile opens the menu or flips the switch.
-private struct SetupBasicsTile<Value: View>: View {
-  let id: String
-  let label: String
-  let detail: String
-  var choices: (() -> [SetupMenuChoice])?
-  /// A switch instead of a menu: its state, and flipping it.
-  var toggle: Bool?
-  var flip: (() -> Void)?
-  @ViewBuilder let value: Value
-  @State private var anchor = SetupMenuAnchor.Box()
-
-  var body: some View {
-    Button {
-      if let flip { flip() } else if let choices { SetupMenu.show(choices(), under: anchor.view) }
-    } label: {
-      VStack(alignment: .leading, spacing: 4) {
-        Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-        HStack(spacing: 6) {
-          value
-          Spacer(minLength: 0)
-          if let toggle {
-            SetupSwitch(on: toggle)
-          } else {
-            Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
-          }
-        }
-        .frame(height: 24)
-        .background { SetupMenuAnchor(box: anchor) }
-        // One size for every tile's line (a shrunk one read as inconsistent): the words fit instead
-        // (`fits`).
-        Text(detail).font(.system(size: SetupBasicsDetail.size)).foregroundStyle(.secondary).lineLimit(1)
-      }
-      .padding(.horizontal, 10)
-      .padding(.vertical, 9)
-      .frame(width: 150, height: 80, alignment: .topLeading)
-      .background { SetupSelectableCard(selected: false, cornerRadius: 12) }
+      .padding(10)
+      .frame(width: 310, height: 89)
+      .background { SetupSelectableCard(selected: on, cornerRadius: 12) }
       .contentShape(Rectangle())
     }
     .buttonStyle(SignInPressStyle())
-    .e2eFrame("setup.basics.\(id)")
+    .accessibilityAddTraits(on ? .isSelected : [])
+    .e2eFrame("setup.look.custom")
   }
 }
 
-/// The tiles' line under the value: one size, and the room it has (the tile's 150 pt less its 10 pt sides).
-enum SetupBasicsDetail {
-  static let size: CGFloat = 11.5
-  static let width: CGFloat = 130
+/// Personal picked: the theme picker in the column on its own glass, as the window shows it over its corner, the app on
+/// the right in the colours as they change. Back, or See the other looks, goes back to the tiles.
+private struct PersonalLookColumn: View {
+  let system: OnboardingSystem
+  let header: SetupStepHeader
+  /// The picker's own size, to fit it in the column (it's taller than the room there).
+  @State private var natural: CGSize = .zero
 
-  /// `text` fits the line at its size (no tile's line shrinks or is cut off).
-  static func fits(_ text: String) -> Bool {
-    (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width <= width
-  }
-}
+  /// The panel's margins round the picker, at full size (only the picker is scaled, not its glass).
+  private static let inset = EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)
 
-/// A choice in a basic's menu.
-struct SetupMenuChoice {
-  let title: String
-  var icon: SetupPreviewSpec.Icon?
-  let selected: Bool
-  let pick: () -> Void
-}
-
-/// The view a menu hangs from.
-struct SetupMenuAnchor: NSViewRepresentable {
-  @MainActor final class Box { weak var view: NSView? }
-  let box: Box
-
-  func makeNSView(context: Context) -> NSView {
-    let view = NSView()
-    box.view = view
-    return view
-  }
-
-  func updateNSView(_ nsView: NSView, context: Context) { box.view = nsView }
-}
-
-/// A basic's menu, under its pill (an AppKit menu: the system's look, keys and checkmarks).
-@MainActor
-enum SetupMenu {
-  static func show(_ choices: [SetupMenuChoice], under view: NSView?) {
-    guard let view, !choices.isEmpty else { return }
-    let menu = NSMenu()
-    let target = Target(choices: choices)
-    for (index, choice) in choices.enumerated() {
-      let item = NSMenuItem(title: choice.title, action: #selector(Target.pick(_:)), keyEquivalent: "")
-      item.target = target
-      item.tag = index
-      item.state = choice.selected ? .on : .off
-      item.image = choice.icon.flatMap(image(for:))
-      menu.addItem(item)
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      header.padding(.top, 26)
+      GeometryReader { proxy in
+        let room = CGSize(width: proxy.size.width - Self.inset.leading - Self.inset.trailing,
+                          height: proxy.size.height - Self.inset.top - Self.inset.bottom)
+        let scale = natural.height > 0 ? min(1, room.height / natural.height, room.width / natural.width) : 1
+        ThemePickerView(theme: Binding(get: { system.customTheme }, set: { system.customTheme = $0 }), padded: false)
+          .fixedSize()
+          .onGeometryChange(for: CGSize.self) { $0.size } action: { natural = $0 }
+          .scaleEffect(scale, anchor: .topLeading)
+          .frame(width: natural.width * scale, height: natural.height * scale, alignment: .topLeading)
+          .padding(Self.inset)
+          .background { PanelGlass(cornerRadius: ThemePickerPanel.cornerRadius) }
+          .clipShape(RoundedRectangle(cornerRadius: ThemePickerPanel.cornerRadius, style: .continuous))
+          .glassPanelShadow()
+          .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+          .e2eFrame("setup.look.picker")
+      }
+      .padding(.top, 16)
+      .padding(.bottom, 14)
+      SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }
+      SetupSecondaryButton(title: "See the other looks", id: "setup.look.others") { system.closeCustomTheme() }.padding(.top, 4)
     }
-    // AppKit views aren't flipped: just under the pill is below its bottom edge.
-    withExtendedLifetime(target) {
-      _ = menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 4 : -4), in: view)
+    .frame(width: SetupMetrics.columnWidth)
+    .padding(.horizontal, 34)
+    .padding(.top, 30)
+    .padding(.bottom, 24)
+  }
+}
+
+// MARK: App icon
+
+/// Pick your icon (2026-11-18): Settings › General › Look's App icon choices, three across. Each shows the icon
+/// in the look picked for Dew, its Dark one in Dark;
+/// picked, it's on the Dock at once, and in the preview's Dock.
+private struct AppIconColumn: View {
+  let system: OnboardingSystem
+  let header: SetupStepHeader
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    SetupColumn(header: header, title: "Pick your icon", subtitle: "How Dew looks in your Dock. Change it any time in Settings.",
+                primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
+      LazyVGrid(columns: Array(repeating: GridItem(.fixed(96), spacing: 11), count: 3), alignment: .leading, spacing: 11) {
+        ForEach(AppIconController.Choice.allCases, id: \.self) { tile($0) }
+      }
     }
   }
 
-  private static func image(for icon: SetupPreviewSpec.Icon) -> NSImage? {
-    let image: NSImage?
-    switch icon {
-    case .asset(let name): image = NSImage(named: "signin-fav-\(name)")
-    case .dew: image = NSApp.applicationIconImage
-    case let .site(page, favicon):
-      // A site's icon not fetched yet (Ecosia's, the first time the menu opens): a magnifier, so the row lines up.
-      image = FaviconLoader.shared.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: false)
-        ?? NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+  private func tile(_ choice: AppIconController.Choice) -> some View {
+    let on = system.appIcon == choice
+    return Button { system.appIcon = choice } label: {
+      VStack(spacing: 1) {
+        if let image = choice.image(dark: colorScheme == .dark) {
+          // The Dock's picture: the icon's 1024 grid, its art 824 of it, so the art is about 48 pt.
+          Image(nsImage: image).resizable().interpolation(.high).frame(width: 58, height: 58)
+        }
+        Text(verbatim: choice.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
+        Text(verbatim: choice.detail).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+      }
+      .frame(width: 96, height: 108)
+      .background { SetupSelectableCard(selected: on, cornerRadius: 12) }
+      // Clear of the icon: 14 pt, 5 pt in.
+      .overlay(alignment: .topTrailing) { if on { SetupRadio(on: true, size: 14).padding(5) } }
+      .contentShape(Rectangle())
     }
-    guard let copy = image?.copy() as? NSImage else { return nil }
-    copy.size = NSSize(width: 16, height: 16)
-    return copy
-  }
-
-  @MainActor final class Target: NSObject {
-    let choices: [SetupMenuChoice]
-    init(choices: [SetupMenuChoice]) { self.choices = choices }
-    @objc func pick(_ sender: NSMenuItem) { choices[sender.tag].pick() }
+    .buttonStyle(SignInPressStyle())
+    .accessibilityLabel("\(choice.title) app icon")
+    .accessibilityAddTraits(on ? .isSelected : [])
+    .e2eFrame("setup.appIcon.\(choice.rawValue)")
   }
 }
 

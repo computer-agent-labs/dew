@@ -24,6 +24,8 @@ struct SignInCardReveal: Equatable {
 
 extension EnvironmentValues {
   @Entry var signInReveal = SignInCardReveal.shown
+  /// The intro is still playing on the card: for a view that needs only that, not each frame (`SetupAppPreview`'s clip).
+  @Entry var signInIntroPlaying = false
   /// The line's place in the card ("welcome home", unmoved): the name lines up with it on the ripple's glass.
   @Entry var signInIntroTitleFrame = CGRect.zero
   /// The intro playing on the card, if one is: its Get started (`SignInWelcomeButton`).

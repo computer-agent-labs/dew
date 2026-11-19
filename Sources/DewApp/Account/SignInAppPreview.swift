@@ -15,19 +15,32 @@ struct SignInAppPreview: View {
 /// own, as the approved mock did.
 struct SetupAppPreview: View {
   let spec: SetupPreviewSpec
+  @Environment(\.signInIntroPlaying) private var introPlaying
 
   var body: some View {
     GeometryReader { proxy in
       let size = SetupPreviewSpec.windowSize
       let scale = min(proxy.size.width / size.width, proxy.size.height / size.height)
+      // Zoomed on `spec.focus` (Pick your apps): the window drawn larger, moved so the focus fills the same frame. Animated
+      // with the page's change, as the window's other parts are.
+      let focus = spec.focus ?? CGRect(origin: .zero, size: size)
+      let zoom = min(size.width / focus.width, size.height / focus.height)
       PreviewWindow(spec: spec)
-        .scaleEffect(scale, anchor: .topLeading)
+        .scaleEffect(scale * zoom, anchor: .topLeading)
+        .offset(x: -focus.minX * scale * zoom, y: -focus.minY * scale * zoom)
         .frame(width: size.width * scale, height: size.height * scale, alignment: .topLeading)
+        // Cut to the window, so the zoomed window stays in its frame; not while the sign-in intro plays, whose page rises
+        // from a little past the window's foot.
+        .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous).inset(by: introPlaying ? -40 * scale : 0))
         .background {
           ZStack {
             SignInGlass(cornerRadius: 16 * scale, shadow: true)
             // Magic: the window's glass takes the page's colour.
             if let tint = spec.frameTint { RoundedRectangle(cornerRadius: 16 * scale, style: .continuous).fill(tint) }
+            // Custom: the theme's own frame, as the window draws it.
+            if let theme = spec.customTheme {
+              CustomThemeSwatch(theme: theme).clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous))
+            }
           }
         }
         .signInReveal(.preview)
@@ -46,7 +59,6 @@ struct PreviewTheme {
   var icon: Color { dark ? .white.opacity(0.6) : .black.opacity(0.55) }
   /// The selected page's embossed pill and the lit workspace (the accent from the page: Airbnb's rose).
   var selected: Color { dark ? Color(red: 0.36, green: 0.19, blue: 0.23) : Color(red: 0.98, green: 0.84, blue: 0.86) }
-  var tile: Color { dark ? Color(red: 37 / 255, green: 38 / 255, blue: 44 / 255) : .white.opacity(0.72) }
   var folderCard: Color { dark ? .white.opacity(0.05) : .black.opacity(0.045) }
   var page: Color { dark ? Color(red: 0.12, green: 0.12, blue: 0.14) : .white }
   var pageBar: Color { dark ? Color(red: 0.16, green: 0.16, blue: 0.18) : Color(red: 0.965, green: 0.96, blue: 0.955) }
@@ -111,7 +123,7 @@ struct PreviewFavicon: View {
   }
 }
 
-/// The selected page and the applet tiles: light just inside the top edge, a shadow past the bottom and right edges.
+/// The selected page: light just inside the top edge, a shadow past the bottom and right edges.
 struct PreviewEmbossed: View {
   let fill: Color
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius
@@ -226,6 +238,17 @@ struct PreviewWindow: View {
       page(t).signInReveal(.page).offset(x: 316, y: 9)
       if let toast = spec.toast { self.toast(toast, t) }
       highlights
+      // Over the whole window, sidebar too, where the app opens it (`SetupPreviewSpec.lazySearchFrame`).
+      if case .lazySearch(let search) = spec.overlay {
+        PreviewLazySearch(search: search, theme: t, selection: accent(t))
+          .frame(width: size.width, height: size.height)
+          .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+      }
+      if case .dock(let icon) = spec.overlay {
+        PreviewDock(icon: icon)
+          .frame(width: size.width, height: size.height)
+          .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+      }
       if case .defaultBrowserAlert(let current) = spec.overlay {
         DefaultBrowserAlert(current: current)
           .frame(width: size.width, height: size.height)
@@ -300,9 +323,11 @@ struct PreviewWindow: View {
             let icon = spec.applets.indices.contains(index) ? spec.applets[index] : nil
             Group {
               if let icon {
+                // The app's own tile (`AppletTileSurface`): the light chip over the sidebar's glass, in the applets' emboss.
                 ZStack {
-                  PreviewEmbossed(fill: t.tile)
-                  if let tint = spec.frameTint { RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).fill(tint) }
+                  RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+                    .fill(Color.white.opacity(t.dark ? 0.06 : 0.42))
+                    .embossed()
                   PreviewFavicon(icon, size: 18)
                 }
               } else if spec.dashedEmpty {
@@ -366,6 +391,19 @@ struct PreviewWindow: View {
           HStack(spacing: 0) {
             Image(systemName: "plus").font(.system(size: 15)).foregroundStyle(t.muted).frame(width: 15).padding(.leading, 10)
             Text(verbatim: "New Page").font(.system(size: 15)).foregroundStyle(t.muted).padding(.leading, 10)
+            Spacer(minLength: 6)
+            // Its key, in the shortcut mode Browse in peace has picked.
+            if let keys = spec.newPageKeys {
+              HStack(spacing: 3) {
+                ForEach(keys, id: \.self) { key in
+                  Text(verbatim: key).font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(t.muted)
+                    .padding(.horizontal, 5).frame(minWidth: 22, minHeight: 22)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(t.text.opacity(0.07)))
+                }
+              }
+              .padding(.trailing, 10)
+              .transition(.opacity)
+            }
           }
           .frame(height: Metrics.tabRowPitch)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -375,12 +413,14 @@ struct PreviewWindow: View {
     }
   }
 
-  /// The page: its card, its top bar, and the site (or Dew's new page), Lazy Search over it on The basics.
+  /// The page: its card, its top bar, and the site (or Dew's new page, or Browse in peace's article).
   private func page(_ t: PreviewTheme) -> some View {
     let width: CGFloat = 556, height: CGFloat = 843, bar: CGFloat = 40
     let (icon, title): (SetupPreviewSpec.Icon, String) = switch spec.page {
     case let .image(_, pageIcon, pageTitle): (pageIcon, pageTitle)
     case .newPage: (.dew, "New Page")
+    // A made-up blog's own mark (no real publisher's on a page with a spam ad).
+    case .adDemo: (.asset("crumb"), PreviewAdPage.pageTitle)
     }
     return VStack(spacing: 0) {
       ZStack {
@@ -410,15 +450,17 @@ struct PreviewWindow: View {
           .frame(width: width, height: height - bar, alignment: .top)
           .clipped()
       case .newPage:
-        PreviewNewPage(theme: t)
+        PreviewNewPage(theme: t, custom: spec.customTheme)
           .frame(width: width, height: height - bar)
-          // Light only: the page quieter (its search bar too), so the step's ring reads first.
+          // Light only: the page quieter, so the step's ring reads first.
           .overlay { if spec.pageVeil > 0 && !t.dark { Color.white.opacity(spec.pageVeil) } }
+      case .adDemo:
+        PreviewAdPage(theme: t, blocked: spec.adBlocked)
+          .frame(width: width, height: height - bar)
       }
     }
     .frame(width: width, height: height, alignment: .top)
     .background(t.page)
-    .overlay { if case .lazySearch(let search) = spec.overlay { PreviewLazySearch(search: search, theme: t, selection: accent(t)) } }
     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
   }
@@ -482,30 +524,16 @@ private struct PreviewHighlightRing: View {
   }
 }
 
-/// Dew's new page: today's gradient (the new page's own, `NewPageBackdrop`) and the search bar.
+/// Dew's new page: today's gradient (the new page's own, `NewPageBackdrop`), and nothing on it, as in the app
+/// (a search box drawn in its middle doesn't exist there, and confused).
 private struct PreviewNewPage: View {
   let theme: PreviewTheme
+  /// The Custom theme's backdrop in place of the day's.
+  var custom: CustomTheme?
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-    ZStack {
-      NewPageBackdropView(look: NewPageBackdrop.pick(on: Date()).look(dark: theme.dark))
-      HStack(spacing: 12) {
-        Image(systemName: "magnifyingglass").font(.system(size: 20)).foregroundStyle(theme.muted)
-        Text("Search or ask a question…").font(.system(size: 20)).foregroundStyle(theme.muted)
-        Spacer()
-      }
-      .padding(.horizontal, 22)
-      .frame(width: 440, height: 60)
-      // Drawn, not Liquid Glass: the glass followed a switch between light and dark on its own clock, 0.23–0.35 s after
-      // the rest of the preview (2026-11-12). At rest the glass under the old fill read as the fill's colour,
-      // opaque, with a soft shadow; this is that.
-      .background {
-        shape.fill(theme.dark ? SetupColors.ink : SetupColors.paper)
-          .shadow(color: .black.opacity(theme.dark ? 0.3 : 0.1), radius: 10, y: 3)
-      }
-    }
-    .clipped()
+    NewPageBackdropView(look: custom?.newPageLook(dark: theme.dark) ?? NewPageBackdrop.pick(on: Date()).look(dark: theme.dark))
+      .clipped()
   }
 }
 
