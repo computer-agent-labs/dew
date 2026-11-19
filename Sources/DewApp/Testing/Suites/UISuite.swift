@@ -1968,6 +1968,14 @@ final class QuitSuites: E2ESuiteProvider {
         ctx.runner.requestRealQuit(.closeLight)
       }
     },
+    E2ESuite("quit-system-close", explicitOnly: true) { s in
+      s.summary = "Live pages and a mini-window, then the only browser window's own close request (performClose: the system's close button shown in full screen, a script's close window): it goes as the close light does, the mini-window closes too and the app quits. The script asserts exit ≤ 10 s, CefShutdown, no crash report, and nothing of Dew left on screen once the quit starts."
+      s.test("prepare pages + mini-window, then the last window's system close", requires: [.shellDriver, .fixtures]) { ctx in
+        try await Self.preparePagesForQuit(ctx, "System close")
+        ctx.expect(ctx.runner.appDelegate?.services?.windows.open.filter { !$0.isClosed }.count == 1, "one browser window: the last one")
+        ctx.runner.requestRealQuit(.systemClose)
+      }
+    },
     E2ESuite("quit-two-windows", explicitOnly: true) { s in
       s.summary = "Two browser windows on two workspaces, the first in front, then the real ⌘Q (double tap). As the quit starts the windows leave the screen one by one: the script asserts the one behind didn't become the active window, so the current workspace the session saves last (the next launch's first window) is the one at the quit, plus the quit-clean checks."
       s.test("two windows on two workspaces, the first in front, then ⌘Q", requires: [.shellDriver, .foreground, .fixtures]) { ctx in

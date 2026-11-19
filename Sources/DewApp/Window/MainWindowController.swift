@@ -367,6 +367,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     if leavingFullScreenForSignIn { updateSignInCard() }
   }
 
+  /// The system's close button (full screen) and a script's `close window` close the last browser window as its close
+  /// light does (`BrowserWindows.shouldClose`).
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    app.services.windows.shouldClose(app)
+  }
+
   func windowWillClose(_ notification: Notification) {
     // Its views hold the window's state, as the content view's do (`AccountSwitch`).
     toastLayer?.removeFromSuperview()

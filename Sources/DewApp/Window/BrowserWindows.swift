@@ -43,6 +43,8 @@ final class BrowserWindows {
   private var lastClosed: AppState?
   /// The window whose workspace is being left as it closes: its split-screen effects stay in it.
   private var closing: AppState?
+  /// `close` is closing the last window (`shouldClose` lets it).
+  private var closingLast = false
   /// Side effects before any window's state exists (none in practice: `AppDelegate` adds the first one at once).
   private lazy var detached: AppState = {
     let app = AppState(services: services, workspace: nil)
@@ -409,6 +411,21 @@ final class BrowserWindows {
     saveWindows()
   }
 
+  /// Whether `app`'s window may close as asked from outside Dew's own close (the system's close button, shown in full
+  /// screen; a script's `close window`): the last browser window goes the way its close light does (`close`), its
+  /// mini-windows and every other window with it, so the app quits. Closed on its own, it left the mini-windows open and
+  /// Dew running with no browser window.
+  func shouldClose(_ app: AppState) -> Bool {
+    guard !quitting, !closingLast, entries.contains(where: { $0.app === app }),
+          entries.filter({ !$0.app.isClosed }).count == 1 else { return true }
+    // After this close request has returned: `close` asks the window to close again.
+    Task { @MainActor [weak self, weak app] in
+      guard let self, let app, !app.isClosed else { return }
+      self.close(app)
+    }
+    return false
+  }
+
   /// The open window nearest the front.
   private func frontmostWindow() -> AppState? {
     for window in NSApp.orderedWindows {
@@ -424,6 +441,8 @@ final class BrowserWindows {
       window.performClose(nil)
       return
     }
+    closingLast = true
+    defer { closingLast = false }
     for tab in services.miniWindows.tabs { services.miniWindows.close(tabID: tab.id) }
     for other in NSApp.windows where other !== window && other.isVisible && !(other is NSPanel) {
       other.close()
