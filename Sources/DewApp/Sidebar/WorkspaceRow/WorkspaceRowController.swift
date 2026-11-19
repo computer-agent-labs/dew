@@ -290,7 +290,7 @@ final class WorkspaceRowController {
   private func observeLiveState() {
     guard observing else { return }
     withObservationTracking {
-      _ = app.isAnyModalShowing
+      _ = app.isSidebarUnderModal
       _ = app.currentWorkspace?.liveState.editingAttribute
       _ = app.sidebar.renamingTabID
       _ = app.sidebar.renamingFolderItemID
@@ -335,7 +335,7 @@ final class WorkspaceRowController {
     func set(_ s: WorkspaceRowState.Suppression, _ on: Bool) { if on { state.suppress(s) } else { state.unsuppress(s) } }
     set(.editor, app.currentWorkspace?.liveState.editingAttribute != nil)
     set(.rename, app.sidebar.renamingTabID != nil || app.sidebar.renamingFolderItemID != nil)
-    set(.modal, app.isAnyModalShowing)
+    set(.modal, app.isSidebarUnderModal)
     // Hidden with nothing holding it out (a drag keeps a hidden floating sidebar laid out).
     set(.unavailable, !app.layout.sidebarVisible && heldLeases.isEmpty)
   }

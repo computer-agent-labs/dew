@@ -97,8 +97,10 @@ class TopBarTrackingNSView: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let trackingArea { removeTrackingArea(trackingArea) }
+    var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect]
+    if tracksMoves { options.insert(.mouseMoved) }
     // Pointer action: none — the buttons' hover look
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    let area = NSTrackingArea(rect: .zero, options: options, owner: self)
     addTrackingArea(area)
     trackingArea = area
   }
@@ -129,13 +131,19 @@ class TopBarTrackingNSView: NSView {
   final func reportHoverUnderPointer() {
     Task { @MainActor [weak self] in
       guard let self, let window = self.window, !self.isHiddenOrHasHiddenAncestor else { return }
-      let point = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-      if self.bounds.contains(point) { self.setHovering(true) }
+      let location = window.mouseLocationOutsideOfEventStream
+      if self.bounds.contains(self.convert(location, from: nil)), self.takesHover { self.setHovering(true) }
     }
   }
 
+  /// Whether the pointer inside the view hovers it. Yes here; the back and forward buttons say no under a modal.
+  var takesHover: Bool { true }
+  /// Moves inside the view come too, for a view whose `takesHover` can change while the pointer is in it (a modal
+  /// opening over it, or closing).
+  var tracksMoves: Bool { false }
+
   // Pointer action: none — the buttons' hover look
-  override func mouseEntered(with event: NSEvent) { setHovering(true) }
+  override func mouseEntered(with event: NSEvent) { setHovering(takesHover) }
   // Pointer action: none — the buttons' hover look
   override func mouseExited(with event: NSEvent) { setHovering(false) }
 
@@ -148,6 +156,26 @@ class TopBarTrackingNSView: NSView {
 
 final class TopBarHistoryButtonNSView: TopBarTrackingNSView {
   var onClick: (@MainActor () -> Void)?
+  /// A modal was up when the pointer was last seen over it (Settings, Lazy Search, a question): no hover look, tooltip
+  /// or pointing hand, as for the buttons beside it.
+  private var covered = false {
+    didSet { if covered != oldValue { window?.invalidateCursorRects(for: self) } }
+  }
+
+  /// A modal opening or closing with the pointer still on the button shows on the next move inside it.
+  override var tracksMoves: Bool { true }
+
+  override var takesHover: Bool {
+    covered = isUnderDewModal
+    return !covered
+  }
+
+  // Pointer action: none — the buttons' hover look
+  override func mouseMoved(with event: NSEvent) { setHovering(takesHover) }
+
+  override func resetCursorRects() {
+    if !covered { super.resetCursorRects() }
+  }
   var onLongPress: (@MainActor (NSView, NSEvent) -> Void)?
   private var pressTask: Task<Void, Never>?
   private var pressEvent: NSEvent?

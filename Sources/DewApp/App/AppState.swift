@@ -731,10 +731,25 @@ final class AppState {
   }
 
   /// Any modal (a page prompt or popup, or a command-bar modal) is up in the main window.
-  var isAnyModalShowing: Bool {
-    if modals.current != nil { return true }
+  var isAnyModalShowing: Bool { modals.current != nil || isCommandModalShowing }
+
+  /// A command modal (Settings, Lazy Search, ⌘K, the command system's alerts) is up in this window: only the active one,
+  /// and not while it shows in a mini-window.
+  var isCommandModalShowing: Bool {
     guard isActiveWindow, let commandModals = commandSystem?.env.modals else { return false }
     return commandModals.modal != nil && !commandModals.showingInMiniWindow
+  }
+
+  /// `modal` (the shell's) leaves the shown sidebar usable: a page's question, with the sidebar shown. Clicks there go
+  /// through its backdrop (`ModalLayer.clickThrough`), and the sidebar's hover with them.
+  func leavesSidebarOpen(_ modal: ModalPresenter.Modal) -> Bool { modals.isPageQuestion(modal) && layout.sidebarVisible }
+
+  /// A modal covers the sidebar, so its rows don't hover: any modal, except a page's question alone (no command modal over
+  /// it) that leaves the shown sidebar usable (`leavesSidebarOpen`).
+  var isSidebarUnderModal: Bool {
+    if isCommandModalShowing { return true }
+    guard let modal = modals.current else { return false }
+    return !leavesSidebarOpen(modal)
   }
 
   /// After a switch the page becomes first responder (50 ms, cancellable) unless the user is typing in our chrome
