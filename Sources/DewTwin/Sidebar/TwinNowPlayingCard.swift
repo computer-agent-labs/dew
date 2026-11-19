@@ -263,8 +263,10 @@ final class TwinNowPlayingCard: NSView {
       put(view, bounds)
       view.cornerRadius = radius
       glassFill.frame = view.bounds
-      glassFill.layer?.backgroundColor = shown.background.cgColor(in: appearance)
-      glassFill.alphaValue = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      // The opacity in the colour, as today's `FrameGlass`.
+      let fillOpacity = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      glassFill.layer?.backgroundColor = shown.background.opacity(fillOpacity).cgColor(in: appearance)
+      glassFill.alphaValue = 1
       chip.isHidden = true
     } else {
       glass?.removeFromSuperview()

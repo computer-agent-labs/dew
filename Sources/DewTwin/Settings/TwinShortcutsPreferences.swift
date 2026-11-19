@@ -1089,23 +1089,34 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       guard window != nil else { return }
+      frost()
       redraw()
       needsLayout = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
       super.viewDidChangeEffectiveAppearance()
+      frost()
       redraw()
       needsLayout = true
     }
 
+    /// `dewPopover`'s fallback fill (today's `RecordingShortcutPopover` has no `popoverFill` of its own): the theme's
+    /// background at the frame's glass fill under it, over the tip too. Without it the twin's bubble was bare glass, its
+    /// window all but clear (alpha 11 in a capture of its window, today's 141).
+    private func frost() {
+      if LiquidGlass.isAvailable { TwinPopoverFill.frost(app.palette, under: self) }
+    }
+
     override var fittingSize: NSSize {
       let ls = label.intrinsicContentSize
-      // The caps' line keeps its height while no key is held (an empty HStack has none, so the popover grows: as today).
+      // The caps' line is as tall as its caps (none while no key is held: the popover grows as keys come, as today), and
+      // the VStack's 8 pt above it stays even while it's empty: SwiftUI keeps a stack's spacing beside an empty HStack
+      // (measured: today's popover is 54 pt with no key held, the twin's was 46).
       let d = drawn()
       let capsHeight = d.map(\.layout.height).max() ?? 0
       let w = max(ls.width - 4, d.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, d.count - 1)) * 2)
-      return NSSize(width: w + 40, height: 15 + ls.height + (d.isEmpty ? 0 : 8 + capsHeight) + 15)
+      return NSSize(width: w + 40, height: 15 + ls.height + 8 + capsHeight + 15)
     }
 
     override func layout() {

@@ -1316,8 +1316,9 @@ final class TwinSpinner: NSView {
     glass?.frame = bounds
     fill.frame = glass?.bounds ?? bounds
     if glass != nil {
-      fill.layer?.backgroundColor = colors.background.cgColor(in: appearance)
-      fill.alphaValue = colors.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))
+      // The opacity in the colour, as today's `FrameGlass`.
+      fill.layer?.backgroundColor = colors.background.opacity(colors.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))).cgColor(in: appearance)
+      fill.alphaValue = 1
     } else {
       fill.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.2).cgColor
     }

@@ -1066,9 +1066,12 @@ private final class TwinSignInModalButton: NSView, TwinSignInModalPiece {
     shownPressed = pressed
     let fillMotion: Animation? = hoverChanged ? .interactiveSpring()
       : pressChanged ? (pressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)) : nil
-    TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
+    // `StandardButtonStyle.disabledOpacity` as SwiftUI's `.opacity` draws it: on the fill and on the title each (not the
+    // button as one group: the cream title then stayed whiter than today's, which shows the orange through it).
+    let dim: CGFloat = isEnabledButton ? 1 : 0.5
+    TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.opacity(dim).cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
     let ink = hovered ? c.hoveredInk : c.ink
-    label.textColor = ink
+    label.textColor = ink.opacity(dim)
     let ls = label.intrinsicContentSize
     let g = glyphImage(ink)
     let glyphWidth = g.map { $0.size.width + Self.gap } ?? 0
@@ -1081,8 +1084,7 @@ private final class TwinSignInModalButton: NSView, TwinSignInModalPiece {
       x += glyphWidth
     }
     label.frame = CGRect(x: x - 2, y: (bounds.height - ls.height) / 2, width: textWidth + 4, height: ls.height)
-    // `StandardButtonStyle.disabledOpacity`.
-    alphaValue = isEnabledButton ? 1 : 0.5
+    glyph.opacity = Float(dim)
   }
 
   override func viewDidChangeEffectiveAppearance() {

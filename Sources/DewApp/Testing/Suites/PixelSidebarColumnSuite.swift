@@ -49,6 +49,8 @@ final class PixelSidebarColumnSuites: E2ESuiteProvider {
         if let title = E2EViewFrames.frame("sidebar.workspaceTitle", in: px.w) {
           await px.hover(NSPoint(x: title.minX + 30, y: title.midY))
           await px.snap("title", "hover")
+          // Where the title and its ⋯ are, to the hundredth (the twin's ⋯ drew ~6 pt left of today's).
+          ctx.log("pixel frames title/hover: title \(title) settings \(E2EViewFrames.frame("workspaceRow.settings", in: px.w).map { "\($0)" } ?? "none")")
           if let down = E2EInput.mouseEvent(.leftMouseDown, at: NSPoint(x: title.minX + 30, y: title.midY), in: px.w) {
             E2EInput.dispatch(down)
             await ctx.sleep(0.3)

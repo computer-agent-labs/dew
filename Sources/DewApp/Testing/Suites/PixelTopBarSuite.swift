@@ -413,7 +413,60 @@ enum PixelTopBar {
       sc.app.colorScheme = .light
     }
 
-    // Your buttons: captured and listed only, not fixed here.
+    // Your buttons' area: captured and listed, not fixed here. The first rounded field this process
+    // focuses: macOS draws its focus ring (a wide light halo settling into a ring) through AppKit's renderer for
+    // system-drawn controls, which loads with the first one shown. Run as its own spec, so nothing before it in the
+    // process has focused a rounded field. Logs when the field's surroundings first change after the click, frame by
+    // frame, and keeps a few frames.
+    s.test("topbar: the editor's search on its first focus after launch (the halo's timing)", timeout: 90, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      // Past the launch's idle: the window has drawn and the launch's later steps have run.
+      await ctx.sleep(3)
+      let env = try ctx.unwrap(sc.app.commandSystem?.env, "command environment")
+      env.run(.editButtons)
+      try await ctx.waitUntil("the editor's search", timeout: 3) { E2EViewFrames.frame("buttonEditor.search", in: sc.w) != nil }
+      await ctx.sleep(1.0)
+      let field = try ctx.unwrap(E2EViewFrames.frame("buttonEditor.search", in: sc.w), "the search's frame")
+      let area = field.insetBy(dx: -10, dy: -10)
+      @MainActor func pixels() -> (CGImage, [UInt8])? {
+        guard let image = E2ECapture.windowImage(sc.w) else { return nil }
+        let scale = CGFloat(image.width) / sc.w.frame.width
+        let crop = CGRect(x: area.minX * scale, y: (sc.w.frame.height - area.maxY) * scale, width: area.width * scale,
+                          height: area.height * scale).integral
+        guard let cut = image.cropping(to: crop), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var bytes = [UInt8](repeating: 0, count: cut.width * cut.height * 4)
+        guard let context = CGContext(data: &bytes, width: cut.width, height: cut.height, bitsPerComponent: 8, bytesPerRow: cut.width * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(cut, in: CGRect(x: 0, y: 0, width: cut.width, height: cut.height))
+        return (cut, bytes)
+      }
+      let base = try ctx.unwrap(pixels(), "the search before the click")
+      await E2EInput.click(at: NSPoint(x: field.midX, y: field.midY), in: sc.w)
+      let t0 = CACurrentMediaTime()
+      var firstChange: Double?
+      var line: [String] = []
+      var kept = 0
+      while CACurrentMediaTime() - t0 < 1.2 {
+        await ctx.sleep(0.008)
+        guard let (image, bytes) = pixels(), bytes.count == base.1.count else { continue }
+        let ms = (CACurrentMediaTime() - t0) * 1000
+        var changed = 0
+        for i in stride(from: 0, to: bytes.count, by: 4) where abs(Int(bytes[i]) - Int(base.1[i])) > 6 || abs(Int(bytes[i + 2]) - Int(base.1[i + 2])) > 6 {
+          changed += 1
+        }
+        line.append(String(format: "%.0f:%d", ms, changed))
+        if changed > 0, firstChange == nil { firstChange = ms }
+        if kept < 16, Int(ms) / 75 >= kept, let png = E2ECapture.pngData(image) {
+          _ = ctx.attach(png, name: E2EContext.slug(String(format: "pixel/topbar/first-focus/f%02d-%04.0fms", kept, ms)) + ".png")
+          kept += 1
+        }
+      }
+      ctx.log("first focus: frames (ms:changed px) " + line.joined(separator: " "))
+      ctx.log("first focus: the field's surroundings first changed \(firstChange.map { String(format: "%.0f", $0) } ?? "never") ms after the click")
+      if let firstChange { ctx.metric("firstFocus.firstChange", firstChange) }
+      sc.app.buttonEditing.done()
+    }
+
     s.test("topbar: Your buttons: an own button on the pill, the editor, the top bar's … on a narrow window", timeout: 120, requires: requires) { ctx in
       let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
       let app = sc.app

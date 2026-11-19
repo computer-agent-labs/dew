@@ -258,7 +258,13 @@ final class TwinWorkspaceActions: NSView {
     var onHover: ((Bool) -> Void)?
     /// Whether the pointer may light it now.
     var canHover: (() -> Bool)?
-    var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.45; if !isEnabled { setHover(false) }; if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+    var isEnabled = true {
+      didSet {
+        alphaValue = isEnabled ? 1 : 0.45
+        if !isEnabled { setHover(false) }
+        if isEnabled != oldValue { TwinPointer.refresh(self); needsLayout = true }
+      }
+    }
     private let chip = TwinStillLayer()
     private let glyph = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "Clear")
@@ -324,6 +330,9 @@ final class TwinWorkspaceActions: NSView {
           if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue) {
             glyph.contents = tinted(image, NSColor.labelColor.opacity(hovering ? 0.9 : 0.65), size: 15)
             glyph.frame = box
+            // Disabled, today's broom (a `.disabled` plain button's template image) draws at half its ink on top of the
+            // button's 45 %: measured (1x: 1,337 levels of ink for the twin's 2,654); Clear's words don't.
+            glyph.opacity = isEnabled ? 1 : 0.5
           }
         }
       }

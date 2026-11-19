@@ -863,10 +863,19 @@ final class TwinPreviewWindow: NSView {
         picture.minificationFilter = .trilinear
       }
     case .newPage:
-      let backdrop = d.layers.layer("page.new", in: card, frame: area) { TwinStillGradientLayer() }
       // Personal: the Custom theme's backdrop in place of the day's.
-      TwinPreviewNewPage.paint(backdrop, look: spec.customTheme?.newPageLook(dark: t.dark) ?? NewPageBackdrop.pick(on: Date()).look(dark: t.dark),
-                               size: area.size)
+      let look = spec.customTheme?.newPageLook(dark: t.dark) ?? NewPageBackdrop.pick(on: Date()).look(dark: t.dark)
+      // Today's `NewPageBackdropView` in the page's frame, clipped: its Canvas fill through RenderBox, as the New Page draws
+      // it (`TwinSwiftUIGradient`: the dither anchored at this layer's origin), in the preview's own frame and at the
+      // preview's pixel scale; Core Animation's gradient only where RenderBox can't be reached.
+      let backdrop = d.layers.layer("page.new", in: card, frame: area) { TwinSwiftUIGradient.layer() ?? TwinStillGradientLayer() }
+      if let gradient = backdrop as? CAGradientLayer {
+        TwinPreviewNewPage.paint(gradient, look: look, size: area.size)
+      } else {
+        backdrop.masksToBounds = true
+        if backdrop.contentsScale != d.ink { backdrop.contentsScale = d.ink; backdrop.setNeedsDisplay() }
+        TwinSwiftUIGradient.set(TwinNewPage.fill(look, in: area.size), on: backdrop)
+      }
     case .adDemo:
       drawAdDemo(area: area, in: card, t: t, d: d)
     }

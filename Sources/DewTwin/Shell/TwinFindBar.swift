@@ -205,12 +205,13 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     self.appearance = tint.colorScheme?.appearance
     glass.frame = bounds
     fill.frame = glass.bounds
-    fill.layer?.backgroundColor = tint.color.cgColor(in: appearance)
+    // On glass, the opacity in the colour, as today's `FrameGlass`.
+    var fillOpacity: Double = 1
     if #available(macOS 26, *), glass is TwinGlassView {
-      fill.alphaValue = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
-    } else {
-      fill.alphaValue = 1
+      fillOpacity = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
     }
+    fill.layer?.backgroundColor = tint.color.opacity(fillOpacity).cgColor(in: appearance)
+    fill.alphaValue = 1
     var x = bounds.width - 10
     // Done.
     done.style = shown.followsBand ? .cancelOn(tint.color) : .cancel
@@ -246,7 +247,12 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     let fieldHeight = field.intrinsicContentSize.height
     let fieldWidth = min(200, max(0, x - 10))
     x -= fieldWidth
-    field.frame = CGRect(x: x, y: TwinPixel.round((bounds.height - fieldHeight) / 2, scale: scale) + (arrowRow ? 1 : 0), width: fieldWidth, height: fieldHeight)
+    // With no result the bar is 47 pt and the field's centred place a half pixel at 1x: today's (an NSViewRepresentable
+    // SwiftUI places) takes the pixel above it there, where SwiftUI's views take the one below (at 1x: the empty
+    // bar's field a pixel low, its ring and placeholder; with a result both agree).
+    let fieldY = arrowRow ? TwinPixel.round((bounds.height - fieldHeight) / 2, scale: scale) + 1
+      : (((bounds.height - fieldHeight) / 2 * scale) - 0.5).rounded(.up) / scale
+    field.frame = CGRect(x: x, y: fieldY, width: fieldWidth, height: fieldHeight)
     if !shown.query.isEmpty, let label = FindInPageCopy.matchLabel(for: shown.result) {
       count.isHidden = false
       if count.stringValue != label { count.stringValue = label }

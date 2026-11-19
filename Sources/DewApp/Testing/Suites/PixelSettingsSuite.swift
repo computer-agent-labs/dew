@@ -178,6 +178,8 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           guard let first = rows.first else { ctx.log("pixel: no Shortcuts rows"); continue }
           env.keyboard.recording = (CommandID(String(first.dropFirst("preferences.shortcuts.row.".count))), nil)
           await px.shot("shortcuts-row/recording/\(look.name)")
+          ctx.log("pixel: recording: key window \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none"), app active \(NSApp.isActive), "
+                  + "Settings' window key \(px.w.isKeyWindow)")
           env.keyboard.recording = nil
         }
       }
@@ -432,6 +434,9 @@ final class PixelSettingsSuites: E2ESuiteProvider {
             env.keyboard.recording = (CommandID(String(first.dropFirst("preferences.shortcuts.row.".count))), nil)
             _ = await px.poll(4) { overlay("Popover") != nil }
             await ctx.sleep(0.6)
+            // Which window has the keys (a popover that takes them leaves Settings drawn inactive behind it).
+            ctx.log("pixel: recording popover: key window \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none"), app active \(NSApp.isActive), "
+                    + "Settings' window key \(px.w.isKeyWindow), popover key \(overlay("Popover")?.isKeyWindow.description ?? "no popover")")
             if let popover = overlay("Popover") { ctx.capture(popover, "pixel/settings/shortcuts-row/recording-popover/\(look.name)") }
             env.keyboard.recording = nil
           }

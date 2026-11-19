@@ -85,8 +85,10 @@ final class TwinEmbossedCard: NSView {
       view.frame = bounds
       view.cornerRadius = min(cornerRadius, bounds.height / 2)
       fill.frame = view.bounds
-      fill.layer?.backgroundColor = look.background.cgColor(in: appearance)
-      fill.alphaValue = look.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      // The opacity in the colour, as today's `FrameGlass`.
+      let fillOpacity = look.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      fill.layer?.backgroundColor = look.background.opacity(fillOpacity).cgColor(in: appearance)
+      fill.alphaValue = 1
       chip.isHidden = true
     } else {
       chip.isHidden = false
@@ -391,9 +393,8 @@ final class TwinUpdateReadyCard: NSView {
       super.layout()
       let size = indicator.intrinsicContentSize
       let scale = window?.backingScaleFactor ?? 2
-      // Centred on whole device pixels.
-      indicator.frame = CGRect(x: ((bounds.width - size.width) / 2 * scale).rounded() / scale,
-                               y: ((bounds.height - size.height) / 2 * scale).rounded() / scale, width: size.width, height: size.height)
+      indicator.frame = CGRect(x: TwinPixel.round((bounds.width - size.width) / 2, scale: scale),
+                               y: TwinPixel.round((bounds.height - size.height) / 2, scale: scale), width: size.width, height: size.height)
     }
   }
 
