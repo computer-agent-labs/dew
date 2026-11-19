@@ -661,9 +661,58 @@ final class TwinButtonCluster: NSView {
     return parts.reduce(0, +) + CGFloat(max(0, parts.count - 1)) * gap
   }
 
+  /// SwiftUI's `HStack` sharing out `proposal`: the spacing first, then its children from the least flexible (widest less
+  /// least) to the most, each offered an even share of what's left and taking it within its least and widest. The last
+  /// ones keep their least even past `proposal`, so a short row runs over it, as today's does (at 720 pt today's top bar
+  /// gave the "…" its 35 pt and focus mode and Ask Dew theirs, the next group only its least: 210 pt in a 195 pt room,
+  /// and the title pill, left less than its least, folded copy link).
+  static func stack(_ parts: [(least: CGFloat, most: CGFloat)], spacing: CGFloat, proposal: CGFloat) -> [CGFloat] {
+    var sizes = [CGFloat](repeating: 0, count: parts.count)
+    var left = proposal - spacing * CGFloat(max(0, parts.count - 1))
+    let order = parts.indices.sorted { a, b in
+      let fa = parts[a].most - parts[a].least, fb = parts[b].most - parts[b].least
+      return fa != fb ? fa < fb : a < b
+    }
+    for (n, i) in order.enumerated() {
+      let offer = left / CGFloat(parts.count - n)
+      sizes[i] = min(max(offer, parts[i].least), parts[i].most)
+      left -= sizes[i]
+    }
+    return sizes
+  }
+
+  /// `fold`'s widths in `proposal` as today's views share it (`stack`): the top bar's groups 8 pt apart, each its buttons
+  /// with no gap (and downloads' 1 pt hairline), or the row's buttons 5 pt apart; the "…" after them. Each shown item's
+  /// width, the "…"'s, and the whole.
+  private func widths(_ fold: ButtonFold, proposal: CGFloat) -> (items: [ButtonLayout.Item: CGFloat], overflow: CGFloat, total: CGFloat) {
+    let gap: CGFloat = place == .topBar ? 8 : 5
+    let groups: [[ButtonLayout.Item]] = place == .topBar ? BarButtons.groups(fold.shown) : fold.shown.map { [$0] }
+    // A group's parts: its items, and the hairline after downloads (nil).
+    let groupParts: [[(item: ButtonLayout.Item?, least: CGFloat, most: CGFloat)]] = groups.map { group in
+      var parts: [(item: ButtonLayout.Item?, least: CGFloat, most: CGFloat)] = []
+      for (i, item) in group.enumerated() {
+        parts.append((item, idealWidth(item), fullWidth(item)))
+        if item == .builtIn(.downloads), i < group.count - 1 { parts.append((nil, 1, 1)) }
+      }
+      return parts
+    }
+    var outer = groupParts.map { parts in (least: parts.reduce(0) { $0 + $1.least }, most: parts.reduce(0) { $0 + $1.most }) }
+    let more = showsOverflow && !fold.folded.isEmpty
+    if more { outer.append((least: min(Metrics.topBarButtonMaxWidth, overflow.intrinsicContentSize.width), most: Metrics.topBarButtonMaxWidth)) }
+    let sizes = Self.stack(outer, spacing: gap, proposal: proposal)
+    var items: [ButtonLayout.Item: CGFloat] = [:]
+    for (g, parts) in groupParts.enumerated() {
+      let inner = Self.stack(parts.map { (least: $0.least, most: $0.most) }, spacing: 0, proposal: sizes[g])
+      for (part, size) in zip(parts, inner) { if let item = part.item { items[item] = size } }
+    }
+    let total = sizes.reduce(0, +) + CGFloat(max(0, sizes.count - 1)) * gap
+    return (items, more ? sizes[sizes.count - 1] : 0, total)
+  }
+
   /// Picks the first variant whose ideal width fits `room` (else the last: all of them in the "…"), and returns the width
-  /// it takes there: its buttons up to their whole 35 pt, less when the room is short. While customizing an empty place
-  /// is a button wide (44 pt) to drop onto.
+  /// it takes there, shared out as today's `HStack` does (`widths`): its buttons up to their whole 35 pt, less when the
+  /// room is short, and past the room when its last parts can't give more. While customizing an empty place is a button
+  /// wide (44 pt) to drop onto.
   @discardableResult
   func fit(room: CGFloat) -> CGFloat {
     let variants = ButtonFold.variants(state.items)
@@ -673,9 +722,7 @@ final class TwinButtonCluster: NSView {
       chosen = variant
       break
     }
-    let ideal = width(chosen, idealWidth, overflowWidth: overflowIdeal)
-    let full = width(chosen, fullWidth, overflowWidth: Metrics.topBarButtonMaxWidth)
-    var w = min(full, max(ideal, room))
+    var w = widths(chosen, proposal: room).total
     if state.editing, state.items.isEmpty { w = max(w, 44) }
     let foldChanged = fitted.map { $0.fold.folded != chosen.folded || $0.fold.shown != chosen.shown } ?? true
     fitted = (chosen, w)
@@ -701,15 +748,9 @@ final class TwinButtonCluster: NSView {
     let fold = fitted?.fold ?? ButtonFold(shown: state.items, folded: [])
     let height = bounds.height
     let shownSet = Set(fold.shown)
-    let overflowIdeal = min(Metrics.topBarButtonMaxWidth, overflow.intrinsicContentSize.width)
-    let ideal = width(fold, idealWidth, overflowWidth: overflowIdeal)
-    let full = width(fold, fullWidth, overflowWidth: Metrics.topBarButtonMaxWidth)
-    // Short of its whole width, each button gives back the same share of what it has over its ideal width.
-    let share = full > ideal ? max(0, min(1, (bounds.width - ideal) / (full - ideal))) : 1
-    func w(_ item: ButtonLayout.Item) -> CGFloat {
-      let i = idealWidth(item)
-      return i + (fullWidth(item) - i) * share
-    }
+    // Its width shared out as today's `HStack` does (`widths`).
+    let sized = widths(fold, proposal: bounds.width)
+    func w(_ item: ButtonLayout.Item) -> CGFloat { sized.items[item] ?? idealWidth(item) }
     var x: CGFloat = 0
     let gap: CGFloat = place == .topBar ? 8 : 5
     downloadsDivider.isHidden = true
@@ -760,7 +801,7 @@ final class TwinButtonCluster: NSView {
     overflow.isHidden = !showsMore
     if showsMore {
       if !fold.shown.isEmpty { x += gap }
-      let size = CGSize(width: max(overflowIdeal, min(Metrics.topBarButtonMaxWidth, bounds.width - x)), height: overflow.intrinsicContentSize.height)
+      let size = CGSize(width: sized.overflow, height: overflow.intrinsicContentSize.height)
       put(overflow, CGRect(x: x, y: (height - size.height) / 2, width: size.width, height: size.height))
     }
     // Folded into the "…", a built-in's guide anchor is on the "…".
