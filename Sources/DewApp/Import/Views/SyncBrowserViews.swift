@@ -244,7 +244,7 @@ struct MigrateBrowserView: View {
     case .fullDiskAccess:
       return "Choose **Authorize** in the window that opens, so Dew can read Safari."
     case .browserData:
-      return "macOS keeps \(browser.appName)'s data from other apps: Import opens System Settings, where you turn on **\(browser.appName)** under Dew in Files & Folders. The import goes on when you come back."
+      return "macOS keeps \(browser.appName)'s data from other apps. To let Dew read it, Import opens Files & Folders in System Settings: find Dew there and turn on **\(browser.appName)**. The import goes on when you come back."
     case .keychain:
       return "\(first ? "macOS" : "Then macOS") will ask for your Mac password to unlock \(browser.displayName)'s saved logins: enter it and choose **Allow**."
     }
@@ -309,7 +309,7 @@ struct MigrateBrowserView: View {
 
   private func waitingForBrowserData(_ browser: ImportBrowser) -> some View {
     VStack(spacing: 8) {
-      note("Turn on **\(browser.appName)** under Dew in System Settings › Privacy & Security › Files & Folders, then come back: the import goes on by itself.")
+      note("Let Dew read \(browser.appName)'s data: in System Settings › Privacy & Security › Files & Folders, find Dew and turn on **\(browser.appName)**. Then come back: the import goes on by itself.")
       HStack(spacing: 8) {
         Button("Open System Settings") { importer.openSettings(for: .browserData) }
           .buttonStyle(.simple(theme.accent, slim: true))

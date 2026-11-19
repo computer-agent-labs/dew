@@ -263,7 +263,8 @@ enum UIScenarios {
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
       peek, wshud, sitesettings, importsheet, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
-      guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed, guidedark,
+      guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed,
+      guidedark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
@@ -318,7 +319,8 @@ enum UIScenarios {
         }
         if self == .extneedsyouprompt { app.extensions?.reviewNewPermissions(ubol) }
         try? await Task.sleep(for: .milliseconds(500))
-      case .guidedrop, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidegranted, .guidelater, .guideindew, .guiderelaunch, .guideclosed, .guidedark:
+      case .guidedrop, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidefoldersindew, .guidefoldersclosed, .guidegranted, .guidelater, .guideindew,
+           .guiderelaunch, .guideclosed, .guidedark:
         // The guide's strip in each of its states, docked in a stand-in for System Settings' window
         // (`PermissionGuideSnapshots`: `<name>-docked.png`, `<name>-guide.png`).
         typealias R = PermissionGuide.Request
@@ -343,6 +345,12 @@ enum UIScenarios {
         case .guidefolders:
           await PermissionGuideSnapshots.run(R(permission: .filesAndFolders(appName: "Google Chrome")),
                                              phase: .waiting, pane: .filesAndFolders, name: rawValue, dir: dir)
+        case .guidefoldersindew, .guidefoldersclosed:
+          // Files & Folders: back in Dew with Chrome's switch still off (Dew tries again as it comes to the front), or
+          // System Settings closed while it waits.
+          await PermissionGuideSnapshots.run(R(permission: .filesAndFolders(appName: "Google Chrome")), phase: .waiting,
+                                             settingsGone: self == .guidefoldersclosed, waitingInDew: self == .guidefoldersindew,
+                                             pane: .filesAndFolders, name: rawValue, dir: dir)
         case .guidegranted:
           await PermissionGuideSnapshots.run(R(permission: .camera), phase: .granted,
                                              pane: .camera, name: rawValue, dir: dir)
@@ -1886,7 +1894,8 @@ enum UIScenarios {
         SystemPermission.statusOverride = [:]
         app.preferences.colorScheme = .magic
         app.updatePalette()
-      case .guidedrop, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidegranted, .guidelater, .guideindew, .guiderelaunch, .guideclosed, .guidedark:
+      case .guidedrop, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidefoldersindew, .guidefoldersclosed, .guidegranted, .guidelater, .guideindew,
+           .guiderelaunch, .guideclosed, .guidedark:
         PermissionGuide.shared.cancel()
         if self == .guidedark { PermissionGuide.appearanceOverride = nil }
       case .htmlfullscreen:

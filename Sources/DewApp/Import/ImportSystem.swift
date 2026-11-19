@@ -480,7 +480,7 @@ final class ImportSystem {
     } else {
       flow.access = .denied
       flow.problem = ImportProblem(kind: .browserDataDenied, kinds: Array(flow.selectedTypes),
-                                   message: "macOS keeps \(browser.appName)'s data from other apps. Turn on “\(browser.appName)” under Dew in System Settings › Privacy & Security › Files & Folders, then try again.")
+                                   message: "macOS keeps \(browser.appName)'s data from other apps. To let Dew read it, find Dew in System Settings › Privacy & Security › Files & Folders and turn on “\(browser.appName)”, then try again.")
     }
   }
 
@@ -853,7 +853,7 @@ final class ImportSystem {
       switch flow.access {
       case .waitingForBrowserData:
         self.stopWaitingForAccess(flow)
-        self.showStopped(browser: browser, reason: "\(browser.appName) isn't turned on for Dew in Files & Folders yet.")
+        self.showStopped(browser: browser, reason: "Dew can't read \(browser.appName)'s data until you allow it in Files & Folders.")
       case .waitingForFullDiskAccess:
         self.stopWaitingForAccess(flow)
         self.showStopped(browser: browser, reason: "Dew doesn't have Full Disk Access yet.")
@@ -1298,7 +1298,7 @@ struct ImportProblem: Equatable {
                   message: "Dew still can't read Safari's data.")
       } else {
         self.init(kind: .browserDataDenied, kinds: blocked, canContinueWithout: anySucceeded,
-                  message: "macOS keeps \(browser.appName)'s data from other apps. Turn on “\(browser.appName)” under Dew in System Settings › Privacy & Security › Files & Folders, then try again.")
+                  message: "macOS keeps \(browser.appName)'s data from other apps. To let Dew read it, find Dew in System Settings › Privacy & Security › Files & Folders and turn on “\(browser.appName)”, then try again.")
       }
     } else if !keychain.isEmpty {
       self.init(kind: .keychainDeclined, kinds: keychain, canContinueWithout: anySucceeded,

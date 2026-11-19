@@ -355,8 +355,8 @@ private struct ImportWhatColumn: View {
                            actions: problemActions(problem, flow: flow))
           .e2eFrame("setup.importProblem")
       } else if flow.access == .waitingForBrowserData {
-        SetupPromptCallout(icon: "lock.fill", title: "Turn on \(app) for Dew",
-                           detail: "In the settings that opened, turn on **\(app)**, then come back here",
+        SetupPromptCallout(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data",
+                           detail: "In the settings that opened, find Dew and turn on **\(app)**, then come back here",
                            actions: waitActions(flow, settings: .browserData))
           .e2eFrame("setup.importWaiting")
       } else if flow.access == .waitingForFullDiskAccess {
@@ -375,7 +375,7 @@ private struct ImportWhatColumn: View {
             .e2eFrame("setup.importHeadsUp")
         case .browserData:
           SetupPromptCallout(icon: "lock.fill", title: "Your Mac will ask to share \(browser.displayName)’s data",
-                             detail: "Turn on **\(app)** in the settings that open")
+                             detail: "In the settings that open, find Dew and turn on **\(app)**")
             .e2eFrame("setup.importHeadsUp")
         case .fullDiskAccess:
           SetupPromptCallout(icon: "lock.shield.fill", title: "Let Dew read \(browser.displayName)",
