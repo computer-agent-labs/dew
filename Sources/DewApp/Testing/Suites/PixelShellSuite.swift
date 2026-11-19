@@ -1,0 +1,368 @@
+import AppKit
+import DewCore
+
+/// Pixel captures, area "shell" (19 Nov 2026): the same spec runs in today's app and
+/// the AppKit twin, and every capture is diffed exactly. Each test drives one surface through the app's own actions and
+/// captures each state as `pixel/shell/<surface>/<state>/<appearance>` (light, dark, and Magic where the frame follows
+/// the page). It checks nothing about the looks itself; a capture that didn't come is a "missing" row in the diff.
+///
+/// Fixed so both apps draw the same: the window's frame (1200×760 at one place on the screen), the workspace's title (no
+/// random suffix), solid-colour fixture pages (`/tab?n=`), carets hidden in pages, and the pointer parked on the page's
+/// middle for every state that isn't a hover.
+final class PixelShellSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("pixel", explicitOnly: true) { s in
+      s.summary = "Pixel sweep captures: run in both apps, diffed with pixel_diff.py"
+      PixelShell.add(s)
+    }]
+  }
+}
+
+@MainActor
+enum PixelShell {
+  static let size = NSSize(width: 1200, height: 760)
+
+  struct Rig {
+    let ctx: E2EContext
+    let d: any E2EShellDriving
+    let w: NSWindow
+    let app: AppState
+    let savedScheme: ColorSchemeSetting
+  }
+
+  static func rig(_ ctx: E2EContext) async throws -> Rig {
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let rig = Rig(ctx: ctx, d: d, w: w, app: app, savedScheme: app.colorScheme)
+    ctx.onCleanup { app.colorScheme = rig.savedScheme }
+    place(w)
+    return rig
+  }
+
+  /// The window at one size and place (glass shows what's behind it, so the place matters too).
+  static func place(_ w: NSWindow, size: NSSize = size) {
+    guard let screen = w.screen ?? NSScreen.main else { return }
+    let frame = w.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+    let v = screen.visibleFrame
+    let origin = NSPoint(x: v.minX + max(0, (v.width - frame.width) / 2).rounded(.down), y: v.maxY - frame.height - 8)
+    w.setFrame(NSRect(origin: origin, size: frame.size), display: true)
+  }
+
+  /// A workspace with a fixed title and these pages, made current; deleted after the test.
+  static func workspace(_ r: Rig, _ title: String, _ urls: [URL]) async throws -> (ws: String, tabs: [String]) {
+    let ws = await r.d.e2eCreateWorkspace(title: title)
+    r.ctx.onLateCleanup { [d = r.d] in await d.e2eDeleteWorkspace(id: ws) }
+    await r.d.e2eSelectWorkspace(id: ws)
+    try await r.ctx.waitUntil("workspace \(title) current", timeout: 3) { r.d.e2eCurrentWorkspaceID() == ws }
+    let ids = await r.d.e2eCreateTabs(urls: urls, parents: urls.map { _ in nil }, workspaceID: ws)
+    try r.ctx.require(ids.count == urls.count, "created \(urls.count) pages", "\(ids.count)")
+    let ours = Set(ids)
+    for extra in r.d.e2eWorkspaces().first(where: { $0.id == ws })?.tabs.map(\.id) ?? [] where !ours.contains(extra) {
+      await r.d.e2eCloseTab(id: extra)
+    }
+    return (ws, ids)
+  }
+
+  static func tabPage(_ r: Rig, _ n: Int) throws -> URL { try r.ctx.fixture("/tab", ["n": "\(n)"]) }
+
+  static func tab(_ r: Rig, _ id: String) throws -> BrowserTab {
+    try r.ctx.unwrap(UUID(uuidString: id).flatMap { r.app.library.tab(withID: $0) }, "page \(id)")
+  }
+
+  /// Shows the page in the main card and waits for it to load; carets hidden.
+  @discardableResult
+  static func show(_ r: Rig, _ id: String, ready: Bool = false) async throws -> any BrowserHandle {
+    await r.d.e2eSelectTab(id: id)
+    let b = try await r.ctx.readyBrowser(r.d, r.w, id, fixtureReady: ready)
+    _ = try? await r.ctx.js(b, "(() => { const s = document.createElement('style'); s.textContent = '*{caret-color:transparent !important}'; document.documentElement.appendChild(s); return true })()")
+    return b
+  }
+
+  static func park(_ r: Rig, in window: NSWindow? = nil) async {
+    let w = window ?? r.w
+    guard let content = w.contentView else { return }
+    await E2EInput.hover(to: NSPoint(x: content.bounds.midX + 120, y: content.bounds.midY - 60), in: w)
+  }
+
+  enum Look: String { case light, dark, magic }
+
+  /// Captures `window` (the main window by default) in each look, as `pixel/shell/<surface>/<state>/<look>`. The pointer
+  /// is parked first unless `hover` puts it on a point (window coordinates of `window`), and it's put there again after
+  /// each change of look. Other windows of ours that are up over it (a drag's preview panel) are captured beside it as
+  /// `.../<look>-panel<N>`.
+  static func snap(_ r: Rig, _ surface: String, _ state: String, looks: [Look] = [.light, .dark], window: NSWindow? = nil,
+                   hover: NSPoint? = nil, settle: TimeInterval = 0.9, panels: Bool = false) async {
+    let w = window ?? r.w
+    for look in looks {
+      let scheme: ColorSchemeSetting = look == .light ? .light : look == .dark ? .dark : .magic
+      if r.app.colorScheme != scheme { r.app.colorScheme = scheme }
+      if let hover { await E2EInput.hover(to: hover, in: w) } else { await park(r, in: w) }
+      await r.ctx.sleep(settle)
+      let name = "pixel/shell/\(surface)/\(state)/\(look.rawValue)"
+      if r.ctx.capture(w, name) == nil { r.ctx.log("no capture: \(name)") }
+      if panels {
+        let others = NSApp.windows.filter { $0 !== w && $0.isVisible && $0.frame.intersects(w.frame) && $0.level >= w.level }
+        for (i, panel) in others.enumerated() { r.ctx.capture(panel, "\(name)-panel\(i)") }
+      }
+    }
+    r.app.colorScheme = r.savedScheme
+  }
+
+  static func add(_ s: E2ESuite) {
+    // 1-2. The window's frame and the page card with a loaded page; the solid frame; focus mode.
+    s.test("shell: window frame and loaded page", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let r = try await rig(ctx)
+      let env = try ctx.unwrap(r.app.commandSystem?.env, "command environment")
+      let (_, tabs) = try await workspace(r, "Pixel frame", [try tabPage(r, 3), try tabPage(r, 8)])
+      try await show(r, tabs[0])
+      await snap(r, "frame", "rest", looks: [.light, .dark, .magic])
+      r.app.forcesSolidFrame = true
+      ctx.onCleanup { r.app.forcesSolidFrame = false }
+      await snap(r, "frame", "solid", looks: [.light, .dark, .magic])
+      r.app.forcesSolidFrame = false
+      env.run(.focusMode)
+      ctx.onCleanup { if r.app.focus.focusMode { env.run(.focusMode) } }
+      await ctx.sleep(1.2)
+      await snap(r, "frame", "focus-mode", looks: [.light, .dark, .magic])
+      env.run(.focusMode)
+      await ctx.sleep(1.2)
+    }
+
+    // 3-5. The page card's contents: loading, New Page, a load error, a focused text field (the typing ring).
+    s.test("shell: page card contents", timeout: 150, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let r = try await rig(ctx)
+      let env = try ctx.unwrap(r.app.commandSystem?.env, "command environment")
+      let urls = [try tabPage(r, 4), try ctx.fixture("/slow", ["ms": "120000", "title": "Slow"]),
+                  URL(string: "http://127.0.0.1:9/")!, try ctx.fixture("/focus/autofocus.html")]
+      let (_, tabs) = try await workspace(r, "Pixel card", urls)
+      try await show(r, tabs[0])
+
+      await r.d.e2eSelectTab(id: tabs[1])
+      try await ctx.waitUntil("the slow page is shown, loading", timeout: 10) {
+        r.d.e2eBrowser(tabID: tabs[1])?.state.isLoading == true && ctx.isDisplayed(r.d, r.w, tabs[1])
+      }
+      await ctx.sleep(1.5)
+      await snap(r, "page-card", "loading")
+
+      await r.d.e2eSelectTab(id: tabs[2])
+      try await ctx.waitUntil("the refused page is shown", timeout: 15) {
+        guard let t = try? tab(r, tabs[2]) else { return false }
+        return r.app.displayedPrimaryTab?.id == t.id && r.d.e2eBrowser(tabID: tabs[2])?.state.isLoading == false
+      }
+      await ctx.sleep(1.5)
+      await snap(r, "page-card", "error")
+
+      await r.d.e2eSelectTab(id: tabs[3])
+      let field = try await ctx.readyBrowser(r.d, r.w, tabs[3], fixtureReady: false)
+      _ = try? await ctx.js(field, "(() => { const s = document.createElement('style'); s.textContent = '*{caret-color:transparent !important}'; document.documentElement.appendChild(s); document.querySelector('input,textarea,[contenteditable]')?.focus(); return true })()")
+      await ctx.sleep(1.0)
+      await snap(r, "page-card", "typing")
+
+      try await show(r, tabs[0])
+      env.run(.newPage)
+      try await ctx.waitUntil("New Page shows", timeout: 5) { E2EViewFrames.frame("content.newPageBackground", in: r.w) != nil }
+      // The New Page's search field takes the keyboard: Esc would put it away, so the page is captured as it opens.
+      await snap(r, "page-card", "blank", looks: [.light, .dark, .magic])
+    }
+
+    // 6. Split pages: both sides, either focused; the divider hovered and pressed.
+    s.test("shell: split pages", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let r = try await rig(ctx)
+      let panel = r.app.rightPanel
+      let (wasType, wasShowing) = (panel.sideViewType, panel.showing)
+      let (ws, tabs) = try await workspace(r, "Pixel split", [try tabPage(r, 5)])
+      let workspace = try ctx.unwrap(r.app.library.workspaces.first { $0.id.uuidString == ws }, "workspace")
+      let main = try await show(r, tabs[0])
+      let side = try ctx.unwrap(r.app.actions.createTab(in: workspace, url: try tabPage(r, 9), switchToTab: true, displayInSideView: true),
+                                "side page")
+      let sideID = side.id.uuidString
+      ctx.onCleanup {
+        workspace.liveState.focusedOn = .primary
+        if panel.isShowingOrOpening { r.app.toggleSplitScreen() }
+        panel.sideViewType = wasType
+        if wasShowing { panel.showing = true }
+      }
+      try await ctx.waitUntil("the split shows the side page, loaded", timeout: 15) {
+        panel.showing && r.d.e2eBrowser(tabID: sideID)?.view.window === r.w && r.d.e2eBrowser(tabID: sideID)?.state.isLoading == false
+      }
+      let sideBrowser = try ctx.unwrap(r.d.e2eBrowser(tabID: sideID), "side browser")
+      await ctx.sleep(1.0)
+      workspace.liveState.focusedOn = .primary
+      await snap(r, "split", "main-focused", looks: [.light, .dark, .magic])
+      workspace.liveState.focusedOn = .secondary
+      await snap(r, "split", "side-focused")
+      workspace.liveState.focusedOn = .primary
+      // The handle sits in the gutter between the two cards, at their middle height.
+      let a = main.view.convert(main.view.bounds, to: nil), b = sideBrowser.view.convert(sideBrowser.view.bounds, to: nil)
+      let handle = NSPoint(x: ((a.maxX + b.minX) / 2).rounded(), y: ((max(a.minY, b.minY) + min(a.maxY, b.maxY)) / 2).rounded())
+      ctx.log("split handle at \(handle) (main \(a), side \(b))")
+      await snap(r, "split", "divider-hover", hover: handle, settle: 0.6)
+      await E2EInput.hover(to: handle, in: r.w)
+      await ctx.sleep(0.3)
+      let press = await E2EDragGesture.begin(at: handle, in: r.w, hold: 0.3)
+      for look in [Look.light, .dark] {
+        r.app.colorScheme = look == .light ? .light : .dark
+        await ctx.sleep(0.9)
+        ctx.capture(r.w, "pixel/shell/split/divider-pressed/\(look.rawValue)")
+      }
+      await press.release()
+      r.app.colorScheme = r.savedScheme
+      await ctx.sleep(0.5)
+    }
+
+    // 7. The find bar: open and empty, with matches, with none, its Done hovered.
+    s.test("shell: find bar", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let r = try await rig(ctx)
+      let (_, tabs) = try await workspace(r, "Pixel find", [try ctx.fixture("/find/words.html")])
+      try await show(r, tabs[0], ready: true)
+      let live = try tab(r, tabs[0]).liveState
+      ctx.onCleanup { live.isFinding = false; live.findQuery = "" }
+      live.isFinding = true
+      await ctx.sleep(0.8)
+      await snap(r, "find-bar", "open-empty")
+      live.isFinding = false
+      await ctx.sleep(0.4)
+      live.findQuery = "lantern"
+      live.isFinding = true
+      try await ctx.waitUntil("3 matches", timeout: 5) { live.findResult?.isFinal == true && live.findResult?.matchCount == 3 }
+      await snap(r, "find-bar", "matches")
+      if let done = E2EViewFrames.frame("findBar.done.\(tabs[0])", in: r.w) {
+        await snap(r, "find-bar", "done-hover", hover: NSPoint(x: done.midX, y: done.midY), settle: 0.6)
+      } else { ctx.log("no Done frame") }
+      live.isFinding = false
+      await ctx.sleep(0.4)
+      live.findQuery = "qzxjv"
+      live.isFinding = true
+      try await ctx.waitUntil("no matches", timeout: 5) { live.findResult?.isFinal == true && live.findResult?.matchCount == 0 }
+      await snap(r, "find-bar", "no-matches")
+    }
+
+    // 8. Peek: open at rest over a locked page; a button hovered.
+    s.test("shell: peek", timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+      let r = try await rig(ctx)
+      let system = try ctx.unwrap(r.app.commandSystem, "command system")
+      let (_, tabs) = try await workspace(r, "Pixel peek", [try tabPage(r, 6)])
+      let page = try tab(r, tabs[0])
+      let b = try await show(r, tabs[0])
+      try await ctx.loadFixture(b, "/popup/links.html")
+      page.locked = true
+      page.lockedURL = page.url
+      let mode = system.env.shortcuts.mappingMode
+      ctx.onCleanup {
+        system.env.setMappingMode(mode)
+        page.locked = false
+        if case .popup(let handle, _)? = r.app.modals.current { r.app.runtime.closePopup(handle); r.app.modals.dismissPopup(browserID: handle.id) }
+      }
+      system.env.setMappingMode(.modern)
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: b), in: r.w)
+      @MainActor func peek() -> (any BrowserHandle)? {
+        guard case .popup(let handle, _)? = r.app.modals.current, r.app.runtime.isPeek(handle) else { return nil }
+        return handle
+      }
+      try await ctx.waitUntil("Peek shows, loaded", timeout: 10) { peek().map { !$0.state.isLoading && $0.state.url != nil } ?? false }
+      try await ctx.waitUntil("its buttons show", timeout: 3) { E2EViewFrames.frame("peek.close", in: r.w) != nil }
+      await ctx.sleep(1.0)
+      await snap(r, "peek", "rest", looks: [.light, .dark, .magic])
+      if let keep = E2EViewFrames.frame("peek.keep", in: r.w) {
+        await snap(r, "peek", "button-hover", hover: NSPoint(x: keep.midX, y: keep.midY), settle: 0.6)
+      } else { ctx.log("no peek.keep frame") }
+    }
+
+    // 9 (+ 1 not key, 5 popped out). A mini-window: at rest, its ✓ hovered; the main window behind it (not key) and the
+    // popped-out page's placeholder in the main card.
+    s.test("shell: mini-window", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let r = try await rig(ctx)
+      let (_, tabs) = try await workspace(r, "Pixel mini", [try tabPage(r, 2), try tabPage(r, 7)])
+      try await show(r, tabs[0])
+      await r.d.e2eOpenMiniWindow(tabID: tabs[1])
+      try await ctx.waitUntil("the mini-window is up", timeout: 5) { r.d.e2eMiniWindow(tabID: tabs[1]) != nil }
+      let mini = try ctx.unwrap(r.d.e2eMiniWindow(tabID: tabs[1]), "mini-window")
+      ctx.onCleanup { mini.close() }
+      if let v = (mini.screen ?? NSScreen.main)?.visibleFrame {
+        mini.setFrame(NSRect(x: v.minX + 380, y: v.minY + 60, width: 640, height: 520), display: true)
+      }
+      mini.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("its page loaded", timeout: 10) { r.d.e2eBrowser(tabID: tabs[1])?.state.isLoading == false }
+      await ctx.sleep(1.0)
+      await snap(r, "mini-window", "rest", window: mini)
+      if let done = E2EViewFrames.frame("miniWindow.done.\(tabs[1])", in: mini) {
+        await snap(r, "mini-window", "done-hover", window: mini, hover: NSPoint(x: done.midX, y: done.midY), settle: 0.6)
+      } else { ctx.log("no miniWindow.done frame") }
+      await snap(r, "frame", "not-key", looks: [.light, .dark, .magic])
+      await r.d.e2eSelectTab(id: tabs[1])
+      mini.makeKeyAndOrderFront(nil)
+      await ctx.sleep(0.8)
+      await snap(r, "page-card", "popped-out")
+    }
+
+    // 10. Toasts: one, two stacked, fanned out by hover, with an action, with key caps.
+    s.test("shell: toasts", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let r = try await rig(ctx)
+      let (_, tabs) = try await workspace(r, "Pixel toasts", [try tabPage(r, 1)])
+      try await show(r, tabs[0])
+      let ids = ["px.toast.1", "px.toast.2", "px.toast.action", "px.toast.keys"]
+      ctx.onCleanup { for id in ids { r.app.toasts.dismiss(id: id) } }
+      _ = r.app.toasts.post(Toast(id: ids[0], title: "Download complete!", text: "file.dmg", icon: "arrow.down.circle.fill", sticky: true))
+      try await ctx.waitUntil("the toast is up", timeout: 3) { E2EViewFrames.frame("toast.\(ids[0])", in: r.w) != nil }
+      await snap(r, "toasts", "one", looks: [.light, .dark, .magic])
+      _ = r.app.toasts.post(Toast(id: ids[1], title: "Page closed", text: "Tab 1", sticky: true))
+      try await ctx.waitUntil("two toasts up", timeout: 3) { E2EViewFrames.frame("toast.\(ids[1])", in: r.w) != nil }
+      await snap(r, "toasts", "two")
+      if let card = E2EViewFrames.frame("toast.\(ids[1])", in: r.w) {
+        await snap(r, "toasts", "fanned", hover: NSPoint(x: card.midX, y: card.midY), settle: 0.9)
+      }
+      r.app.toasts.dismiss(id: ids[0]); r.app.toasts.dismiss(id: ids[1])
+      await park(r)
+      await ctx.sleep(0.8)
+      _ = r.app.toasts.post(Toast(id: ids[2], title: "Peek closed", sticky: true, action: Toast.Action(title: "Undo", shortcutHint: ["⌘", "Z"]) {}))
+      try await ctx.waitUntil("the action toast is up", timeout: 3) { E2EViewFrames.frame("toast.\(ids[2])", in: r.w) != nil }
+      await snap(r, "toasts", "action")
+      r.app.toasts.dismiss(id: ids[2])
+      await ctx.sleep(0.8)
+      _ = r.app.toasts.post(Toast(id: ids[3], title: "Next time, try the Dew way!", icon: "keyboard.fill", sticky: true,
+                                  keys: Shortcut("n", [.option]).strings, keysLabel: "Hit"))
+      try await ctx.waitUntil("the key caps toast is up", timeout: 3) { E2EViewFrames.frame("toast.\(ids[3])", in: r.w) != nil }
+      await snap(r, "toasts", "keys")
+    }
+
+    // 12. Drag previews: a page row mid-drag over the page, and over the split drop target.
+    s.test("shell: drag previews", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let r = try await rig(ctx)
+      let (_, tabs) = try await workspace(r, "Pixel drag", [try tabPage(r, 10), try tabPage(r, 11)])
+      try await show(r, tabs[0])
+      await ctx.sleep(0.6)
+      let row = try ctx.unwrap(await ctx.rowFrame(r.d, tabs[1]), "row frame")
+      let press = NSPoint(x: row.minX + min(70, row.width / 3), y: row.midY)
+      let g = try await ctx.pressRow(r.d, r.w, tabs[1], at: press, readAt: row)
+      let content = try ctx.unwrap(r.w.contentView?.bounds, "content")
+      let over = NSPoint(x: content.midX + 40, y: content.midY + 40)
+      await g.move(to: over, duration: 0.4)
+      await g.hover(0.5)
+      for look in [Look.light, .dark] {
+        r.app.colorScheme = look == .light ? .light : .dark
+        await g.hover(0.9)
+        let name = "pixel/shell/drag/row-over-page/\(look.rawValue)"
+        ctx.capture(r.w, name)
+        let others = NSApp.windows.filter { $0 !== r.w && $0.isVisible && $0.frame.intersects(r.w.frame) }
+        for (i, panel) in others.enumerated() { ctx.capture(panel, "\(name)-panel\(i)") }
+      }
+      if let target = r.d.e2eSplitDropTargetFrame() {
+        await g.move(to: NSPoint(x: target.midX, y: target.midY), duration: 0.3)
+        for look in [Look.light, .dark] {
+          r.app.colorScheme = look == .light ? .light : .dark
+          await g.hover(0.9)
+          let name = "pixel/shell/drag/over-split-target/\(look.rawValue)"
+          ctx.capture(r.w, name)
+          let others = NSApp.windows.filter { $0 !== r.w && $0.isVisible && $0.frame.intersects(r.w.frame) }
+          for (i, panel) in others.enumerated() { ctx.capture(panel, "\(name)-panel\(i)") }
+        }
+      } else { ctx.log("no split drop target frame") }
+      // Back where it started before letting go: nothing moves.
+      await g.move(to: press, duration: 0.3)
+      await g.hover(0.3)
+      await g.release()
+      r.app.colorScheme = r.savedScheme
+      await ctx.sleep(0.5)
+    }
+  }
+}
