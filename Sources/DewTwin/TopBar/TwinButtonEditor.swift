@@ -637,7 +637,10 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     let buttonHeight = TwinPromptCard.ActionButton.height
     let doneWidth = ceil(done.idealWidth), resetWidth = ceil(reset.idealWidth)
     // The words wrap in what the buttons leave them (`Spacer(minLength: 8)` before the buttons).
-    let headingWidth = max(0, inner - doneWidth - 8 - resetWidth - 8)
+    // `HStack(spacing: 8)` of the words, `Spacer(minLength: 8)`, Reset and Done: the Spacer keeps the 8 pt spacing on both
+    // its sides (shared cause 21), so the words get the row less the buttons, 8 between them and 24 before Reset (framed
+    // by their words, the 16 the twin gave them let "them," onto the first line).
+    let headingWidth = max(0, inner - doneWidth - 8 - resetWidth - 24)
     let headingHeight = ceil(heading.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: headingWidth + 4, height: 1000)).height
                              ?? heading.intrinsicContentSize.height)
     let rowHeight = max(buttonHeight, headingHeight)
