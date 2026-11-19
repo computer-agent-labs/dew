@@ -517,7 +517,7 @@ final class HindsightService: HindsightControlling {
     let now = Date()
     pruneDaily?(now)
     let tab = services.windows.frontPage()
-    keep(reading.setFront(tab?.id, url: tab?.url, at: now))
+    keep(reading.setFront(tab?.id, url: tab?.url, at: now, paused: preferences.settings.isPaused(now: now)))
   }
 
   // MARK: Keeping
