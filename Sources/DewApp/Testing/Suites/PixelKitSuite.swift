@@ -87,6 +87,10 @@ final class PixelKitSuites: E2ESuiteProvider {
       s.test("kit downloads", timeout: 300, requires: needs) { ctx in
         let k = try await PixelKit(ctx)
         let mock = try ctx.unwrap(k.app.engine.underlying as? MockBrowserEngine, "the mock engine (run with --mock)")
+        for look in PixelKit.looks {
+          k.app.colorScheme = look.scheme
+          await k.before("downloads/list/base/\(look.name)")
+        }
         k.app.rightPanel.sideViewType = .downloadManager
         k.app.rightPanel.showing = true
         ctx.onCleanup {
@@ -165,6 +169,7 @@ final class PixelKitSuites: E2ESuiteProvider {
         for look in PixelKit.looks {
           k.app.colorScheme = look.scheme
           await ctx.sleep(0.8)
+          await k.before("popover/base/\(look.name)")
           for kind in PopoverGlassStandIn.Kind.allCases {
             stand.kind = kind
             try? await ctx.waitUntil("\(look.name): \(kind.rawValue) opens", timeout: 5) { !PixelKit.overlays(except: k.w).isEmpty }
@@ -197,7 +202,7 @@ final class PixelKitSuites: E2ESuiteProvider {
             await ctx.sleep(0.8)
             await E2EInput.hover(to: NSPoint(x: k.w.frame.width * 0.6, y: k.w.frame.height * 0.5), in: k.w)
             try? await ctx.waitUntil("\(look.name): no tooltip before", timeout: 3) { tip() == nil }
-            await ctx.sleep(0.6)
+            await k.before("tooltip/split-screen/shown/\(look.name)\(solid ? "-solid" : "")-before")
             guard let split = E2EViewFrames.frame("topbar.splitScreen", in: k.w) else {
               ctx.log("\(look.name): no split screen button")
               continue
@@ -283,6 +288,13 @@ final class PixelKit {
     ctx.log("\(path): \(image.width)×\(image.height)")
   }
 
+  /// The main window just before a state at `pixel-aux/kit/<name>` (outside `pixel/`, so the diff leaves it out): the
+  /// sweep crops each capture to what its state changed in either run, beside the whole window's count.
+  func before(_ name: String) async {
+    await ctx.sleep(0.5)
+    save(w, "pixel-aux/kit/" + name)
+  }
+
   /// The main window at `pixel/kit/<name>`, and each popover or tooltip over it at `…-popover<i>`.
   func shoot(_ name: String) async {
     let path = "pixel/kit/" + name
@@ -309,13 +321,14 @@ final class PixelKit {
     }
     app.toasts.clearAll()
     if let look { app.colorScheme = look.scheme }
+    let leaf = file ?? ((look?.name ?? "scenario") + (theme.map { "-\($0)" } ?? ""))
+    await before("\(state)/\(leaf)-before")
     await scenario.perform(app: app, window: w)
     if let look {
       app.colorScheme = look.scheme
       NSApp.appearance = NSAppearance(named: look.scheme == .dark ? .darkAqua : .aqua)
     }
     await ctx.sleep(settle)
-    let leaf = file ?? ((look?.name ?? "scenario") + (theme.map { "-\($0)" } ?? ""))
     await shoot("\(state)/\(leaf)")
     if reset {
       await scenario.reset(app: app)
@@ -329,7 +342,7 @@ final class PixelKit {
     guard let env = app.commandSystem?.env else { return }
     app.toasts.clearAll()
     app.colorScheme = look.scheme
-    await ctx.sleep(0.3)
+    await before("\(state)/\(look.name)-before")
     env.modals.present(modal)
     await ctx.sleep(settle)
     await shoot("\(state)/\(look.name)")
