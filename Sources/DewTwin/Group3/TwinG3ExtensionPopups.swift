@@ -150,9 +150,11 @@ final class TwinExtensionIcon: NSView {
       let s = picture.size
       let k = min(size / max(s.width, 1), size / max(s.height, 1))
       let fit = CGSize(width: s.width * k, height: s.height * k)
-      var rect = CGRect(origin: .zero, size: CGSize(width: fit.width * scale, height: fit.height * scale))
-      if amount > 0, let source = picture.cgImage(forProposedRect: &rect, context: nil, hints: nil) {
-        icon.contents = greyed(source, id: ObjectIdentifier(picture), amount: amount)
+      let pixels = CGSize(width: (fit.width * scale).rounded(), height: (fit.height * scale).rounded())
+      if amount > 0, let image = greyed(picture, pixels: pixels, amount: amount) {
+        // Drawn at its pixels first (`.interpolation(.high)`), then greyed: greying the image at its own size left the
+        // layer to shrink it, softer than today's.
+        icon.contents = image
       } else {
         icon.contents = picture.layerContents(forContentsScale: scale)
       }
@@ -177,8 +179,23 @@ final class TwinExtensionIcon: NSView {
         badge.contentsGravity = .resize
         badgeScale = scale
       }
-      badge.frame = CGRect(x: box.maxX - side + side * 0.3, y: box.maxY - side + side * 0.3, width: side, height: side)
+      // `.offset(x: badge * 0.3, y: badge * 0.3)`: SwiftUI's offset layer lies on whole device pixels (2.7 pt is 3 at 1x).
+      let shift = (side * 0.3 * scale).rounded() / scale
+      badge.frame = CGRect(x: box.maxX - side + shift, y: box.maxY - side + shift, width: side, height: side)
     }
+  }
+
+  /// `picture` drawn into `pixels` with high-quality interpolation (SwiftUI's `.resizable().interpolation(.high)`).
+  private static func drawn(_ picture: NSImage, pixels: CGSize) -> CGImage? {
+    let w = Int(pixels.width), h = Int(pixels.height)
+    guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    var rect = CGRect(x: 0, y: 0, width: w, height: h)
+    guard let source = picture.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
+    context.interpolationQuality = .high
+    context.draw(source, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return context.makeImage()
   }
 
   /// The orange "!" (white on orange), made once (two colours: TwinSymbols draws one).
@@ -186,7 +203,17 @@ final class TwinExtensionIcon: NSView {
     .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.white, .systemOrange]))
   private var badgeScale: CGFloat?
 
-  /// `source` greyed by `amount`, made again only when the picture, the amount or its pixels change.
+  /// `picture` at `pixels`, greyed by `amount`, made again only when the picture, the amount or its pixels change.
+  private func greyed(_ picture: NSImage, pixels: CGSize, amount: CGFloat) -> CGImage? {
+    let key = Baked(source: ObjectIdentifier(picture), amount: amount, pixels: pixels)
+    if let baked, baked.key == key { return baked.image }
+    guard let source = Self.drawn(picture, pixels: pixels) else { return nil }
+    let image = TwinG3Grayscale.image(source, amount: amount) ?? source
+    baked = (key, image)
+    return image
+  }
+
+  /// A drawn picture (the puzzle piece) greyed by `amount`, made again only when it or the amount change.
   private func greyed(_ source: CGImage, id: ObjectIdentifier, amount: CGFloat) -> CGImage {
     let key = Baked(source: id, amount: amount, pixels: CGSize(width: source.width, height: source.height))
     if let baked, baked.key == key { return baked.image }
