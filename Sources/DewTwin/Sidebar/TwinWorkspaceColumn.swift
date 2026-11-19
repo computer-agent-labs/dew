@@ -574,7 +574,9 @@ final class TwinWorkspaceColumn: NSView {
           icon.contentsScale = scale
         }
       }
-      if let drawn { icon.frame = drawn.frame.offsetBy(dx: (bounds.width - 24) / 2, dy: (bounds.height - 24) / 2) }
+      // On whole pixels, as SwiftUI places the icon in its box (a glyph was a pixel off and blurred, an emoji a
+      // pixel high).
+      if let drawn { icon.frame = TwinPixel.origin(drawn.frame.offsetBy(dx: (bounds.width - 24) / 2, dy: (bounds.height - 24) / 2), scale: scale) }
       layoutCorner(selected: selected, hovered: hovered, appearance: appearance)
       badge.isHidden = number == nil
       if let number { badge.show(number, inCornerOf: bounds) }

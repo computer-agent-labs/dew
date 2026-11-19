@@ -1070,7 +1070,12 @@ class TwinTabActionButton: NSView {
       glyph.contents = image.image
       glyph.contentsScale = image.scale
       glyph.bounds = CGRect(origin: .zero, size: image.size)
-      glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      // Centred on whole pixels as SwiftUI places it (a quarter turn swaps the box's sides); at a half pixel it drew a
+      // pixel off and blurred (the row's ⋯ and ✓).
+      let turned = managesTransform && abs(abs(rotation).truncatingRemainder(dividingBy: .pi) - .pi / 2) < 0.01
+      let box = turned ? CGSize(width: image.size.height, height: image.size.width) : image.size
+      let placed = TwinPixel.centred(box, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
+      glyph.position = CGPoint(x: placed.midX, y: placed.midY)
       if managesTransform { glyph.setAffineTransform(CGAffineTransform(rotationAngle: rotation).scaledBy(x: mirrored ? -1 : 1, y: 1)) }
       TwinLayerMotion.set(glyph, "opacity", to: lit ? 1 : 0.85, animation: hoverMotion)
     }
