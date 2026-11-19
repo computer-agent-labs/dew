@@ -1099,7 +1099,8 @@ struct TitleBarPill: View {
         return ("key.fill", DewToolTip(app.passwords?.pendingSave(tabID: tab.id) != nil ? "Save password" : "Passwords"),
                 { app.passwords?.keyButtonAction(tabID: tab.id) })
       case .translator:
-        return ("character.bubble.fill", DewToolTip("Translate"), { app.layout.showingTranslatorPopover = true })
+        // As Translate page: refused with Reword and translate off.
+        return ("character.bubble.fill", DewToolTip("Translate"), { AppExtras.topBar?.translate(tab, app: app) })
       case .copyLink:
         return ("link", DewToolTip(side ? "Copy link in side" : "Copy link", shortcut: side ? app.keycaps(.copyLinkSidePage) : app.keycaps(.copyLinkMainPage)),
                 { copyLink() })
