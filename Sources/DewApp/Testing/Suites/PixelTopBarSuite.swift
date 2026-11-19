@@ -5,7 +5,7 @@ import DewEngine
 /// Pixel captures, the top bar's area: every state of the top bar and the title pill, driven
 /// through the app's own commands and posted pointer moves and captured the same way in today's app and the AppKit twin
 /// (this file has no SwiftUI, so the twin runs it too). Each capture is named `pixel/topbar/<surface>/<state>/<appearance>`
-/// and is the top bar's strip (the window's top down to 6 pt into the page card) unless it says otherwise, so the
+/// and is the top bar's strip (the window's top 55 pt: the bar and 6 pt of the page card) unless it says otherwise, so the
 /// sidebar's rows and the page below don't count here. Window 1200 × 760, fixed workspace and page names, no times shown.
 /// Compares nothing itself: a diff script does, on the two runs' artifacts.
 final class PixelTopBarSuites: E2ESuiteProvider {
@@ -104,7 +104,8 @@ enum PixelTopBar {
     let page = sc.browser.view.convert(sc.browser.view.bounds, to: nil)
     switch region {
     case .window: return NSRect(x: 0, y: 0, width: wd, height: h)
-    case .strip: let bottom = max(0, page.maxY - 6); return NSRect(x: 0, y: bottom, width: wd, height: h - bottom)
+    // The top 55 pt: the bar and 6 pt of the card under it (fixed, not from the page's view, which an error page moves).
+    case .strip: return NSRect(x: 0, y: h - 55, width: wd, height: 55)
     case .card: return page.insetBy(dx: -14, dy: -14).intersection(NSRect(x: 0, y: 0, width: wd, height: h))
     }
   }
