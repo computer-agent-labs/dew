@@ -627,9 +627,13 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       let listHeight = min(CGFloat(count), 5) * TwinButtonListRow.height
       if apply {
         results.frame = CGRect(x: 14, y: y, width: inner, height: listHeight)
-        resultsList.frame = CGRect(x: 0, y: 0, width: inner, height: CGFloat(count) * TwinButtonListRow.height)
+        // A scroller that takes room (legacy, "Show scroll bars: Always" or no trackpad) narrows the rows, as SwiftUI's
+        // ScrollView does, so the + or ✓ isn't under it; an overlay scroller floats over them.
+        let scrolls = count > 5 && NSScroller.preferredScrollerStyle == .legacy
+        let rowWidth = inner - (scrolls ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0)
+        resultsList.frame = CGRect(x: 0, y: 0, width: rowWidth, height: CGFloat(count) * TwinButtonListRow.height)
         for (i, option) in shown.results.enumerated() {
-          rows[option.commandID]?.frame = CGRect(x: 0, y: CGFloat(i) * TwinButtonListRow.height, width: inner, height: TwinButtonListRow.height)
+          rows[option.commandID]?.frame = CGRect(x: 0, y: CGFloat(i) * TwinButtonListRow.height, width: rowWidth, height: TwinButtonListRow.height)
         }
       }
       y += listHeight
