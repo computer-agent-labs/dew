@@ -2810,6 +2810,65 @@ static void ScheduleChromiumOcclusionUpdate() {
   }
 }
 
+// Whether a window in front of `window` in WindowServer's order now covers its frame, by the checker's own test of what
+// can cover (`-windowCanOccludeOtherWindows:`). Unknown (no such test, `window` not listed): YES, the checker's answer.
+static BOOL CoveredInWindowServerOrder(id checker, NSWindow* window) {
+  SEL canOcclude = NSSelectorFromString(@"windowCanOccludeOtherWindows:");
+  NSArray<NSNumber*>* numbers = [NSWindow windowNumbersWithOptions:0];  // this app's, front to back
+  if (![checker respondsToSelector:canOcclude] || ![numbers containsObject:@(window.windowNumber)]) {
+    return YES;
+  }
+  for (NSNumber* number in numbers) {
+    if (number.integerValue == window.windowNumber) {
+      return NO;
+    }
+    NSWindow* front = [NSApp windowWithWindowNumber:number.integerValue];
+    if (front.isVisible && ((BOOL (*)(id, SEL, id))objc_msgSend)(checker, canOcclude, front) &&
+        NSContainsRect(front.frame, window.frame)) {
+      return YES;
+    }
+  }
+  return YES;
+}
+
+// Chromium's occlusion checker (its own test of what covers a window, beside macOS's) counts a window as covered when
+// the key or main window at its level contains its frame, even listed behind it: it takes the window list for stale
+// then (a window made active before WindowServer reorders, ⌘`). A mini-window in front of the main window, which stays
+// key and main, would be "covered": its pages marked occluded, and a pop-up shown there again (after its own question)
+// hidden, so the first click on its page would only make the window key. A window macOS says is on screen is covered
+// only when one in front of it in WindowServer's order now covers it. Only a "covered" answer is asked again: one the
+// checker gives as not covered, or with the displays asleep, stands.
+static void InstallOcclusionCheckerHook(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    Class cls = NSClassFromString(@"WebContentsOcclusionCheckerMac");
+    SEL sel = NSSelectorFromString(@"isWindowOccluded:windowList:");
+    Ivar asleep = cls ? class_getInstanceVariable(cls, "_displaysAreAsleep") : nullptr;
+    if (!cls || !class_getInstanceMethod(cls, sel) || !asleep) {
+      // A selector or ivar renamed in an engine update shows here: mini-windows over the main window read as covered again.
+      Log("occlusion checker hook: not installed (WebContentsOcclusionCheckerMac changed)");
+      return;
+    }
+    const ptrdiff_t asleepOffset = ivar_getOffset(asleep);
+    Hook(cls, sel, ^id(IMP orig) {
+      return ^BOOL(id self, NSWindow* window, NSArray* list) {
+        const BOOL occluded = ((BOOL (*)(id, SEL, id, id))orig)(self, sel, window, list);
+        const BOOL displaysAsleep = *(BOOL*)((uint8_t*)(__bridge void*)self + asleepOffset);
+        if (!occluded || displaysAsleep || !(window.occlusionState & NSWindowOcclusionStateVisible)) {
+          return occluded;
+        }
+        const BOOL covered = CoveredInWindowServerOrder(self, window);
+        static NSUInteger uncovered = 0;
+        if (!covered && (++uncovered <= 3 || uncovered % 50 == 0)) {
+          Log("occlusion checker: a window in front was counted as covered; not covered in WindowServer's order "
+              "(%lu so far)", (unsigned long)uncovered);
+        }
+        return covered;
+      };
+    });
+  });
+}
+
 // `ScheduleChromiumOcclusionUpdate` once this pass's commit is done, once however many pages asked: the checker asks
 // WindowServer for the window list (twice, 10 + 7 ms) and ran inside the frame of a page coming back (Esc out of ⌘T, any
 // page switch).
@@ -2836,6 +2895,7 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   [self syncGeometry];
   [self observeFirstResponder];
   if (_hostView.window) {
+    InstallOcclusionCheckerHook();
     ScheduleChromiumOcclusionUpdateAfterCommit();
   }
   if (_wantsFocus && _hostView.window) {

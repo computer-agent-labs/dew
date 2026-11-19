@@ -16,8 +16,8 @@ extension UISuites {
       let b = try ctx.unwrap(d.e2eBrowser(tabID: id), "page browser")
       try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
       // Its steps act in the mini-window, so that's the window each step's foreground check holds: checked against the main
-      // window, the check made the main window key again before each step, and step 5's click into the pop-up's field was
-      // an activating click into a window without the keyboard, which the pop-up's page doesn't take.
+      // window, the check brought the main window in front again before each step, and the pop-up's field was clicked in a
+      // mini-window the main window covered, where Chromium rightly keeps the pop-up's page hidden.
       ctx.guardWindow = mini
       // A sign-in pop-up left open by a failed step must not cover the next tests' main window.
       ctx.onCleanup {
@@ -93,11 +93,40 @@ extension UISuites {
         try await ctx.waitForJS(popup, "window.__alertDone === true", timeout: 5)
       }
 
-      try await ctx.step("typing in the pop-up's field is text, not the pop-up's shortcuts (D closes it)") {
+      // Chromium's occlusion checker counted a mini-window in front of the key main window as covered when the main
+      // window's frame contains it: the pop-up, shown there again after its question, stayed hidden, and the first click
+      // on its field only made the mini-window key.
+      try await ctx.step("in front of the key main window, one click on the pop-up's field focuses it") {
         let popup = try ctx.unwrap(d.e2eBrowser(tabID: popupID), "pop-up browser")
         _ = try await ctx.js(popup, """
           (function () { var i = document.createElement('input'); i.id = 'e2e-user'; document.body.prepend(i); return true; })()
           """)
+        if !w.frame.contains(mini.frame), w.frame.width >= mini.frame.width, w.frame.height >= mini.frame.height {
+          mini.setFrameOrigin(NSPoint(x: w.frame.midX - mini.frame.width / 2, y: w.frame.midY - mini.frame.height / 2))
+        }
+        ctx.expect(w.frame.contains(mini.frame), "the main window's frame contains the mini-window's", "\(mini.frame) in \(w.frame)")
+        w.makeKeyAndOrderFront(nil)
+        mini.orderFront(nil)
+        try await ctx.waitUntil("the mini-window is in front of the key main window", timeout: 3) {
+          let order = NSWindow.windowNumbers(options: []) ?? []
+          guard let m = order.firstIndex(of: NSNumber(value: mini.windowNumber)),
+                let k = order.firstIndex(of: NSNumber(value: w.windowNumber)) else { return false }
+          return m < k && w.isKeyWindow && !mini.isKeyWindow && mini.occlusionState.contains(.visible)
+        }
+        _ = try await ctx.js(popup, "(setTimeout(function () { alert('Again'); window.__againDone = true; }, 0), true)")
+        try await ctx.waitUntil("the pop-up's alert shows in the mini-window", timeout: 5) {
+          if case .jsDialog? = questions.current { return true } else { return false }
+        }
+        await E2EInput.press(.returnKey, in: mini)
+        try await ctx.waitUntil("Return answers it; the pop-up shows again", timeout: 3) { questions.current?.isPopup == true }
+        try await ctx.waitForJS(popup, "window.__againDone === true", timeout: 5)
+        ctx.expect(w.isKeyWindow && !mini.isKeyWindow, "the main window keeps the keyboard until the click")
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#e2e-user", handle: popup), in: mini)
+        try await ctx.waitForJS(popup, "document.activeElement && document.activeElement.id === 'e2e-user'", timeout: 3)
+      }
+
+      try await ctx.step("typing in the pop-up's field is text, not the pop-up's shortcuts (D closes it)") {
+        let popup = try ctx.unwrap(d.e2eBrowser(tabID: popupID), "pop-up browser")
         await E2EInput.click(at: try await ctx.windowPoint(for: "#e2e-user", handle: popup), in: mini)
         try await ctx.waitForJS(popup, "document.activeElement && document.activeElement.id === 'e2e-user'", timeout: 3)
         try await ctx.waitUntil("the engine reports the field focused", timeout: 3) { popup.state.isEditableFocused }
