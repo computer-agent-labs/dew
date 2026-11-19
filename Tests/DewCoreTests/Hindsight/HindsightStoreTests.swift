@@ -376,7 +376,9 @@ final class HindsightStoreTests: XCTestCase {
     let pending = folder.appendingPathComponent("hindsight-pending.json")
     let link = HindsightLink()
     link.setWaiting(file: pending)
-    await link.forget(.urls(["https://secret.example/page"]))
+    // The person's own forgets wait with history's, and say so (not "nothing kept").
+    let waited = await link.forgetting(.urls(["https://secret.example/page"]))
+    XCTAssertTrue(waited.waited)
     await link.forget(.range(from: Date(timeIntervalSince1970: 10), until: nil))
     var text = try String(contentsOf: pending, encoding: .utf8)
     XCTAssertFalse(text.contains("secret.example"), text)
@@ -391,6 +393,12 @@ final class HindsightStoreTests: XCTestCase {
     let stats = try await store.stats()
     XCTAssertEqual(stats.versions, 0)
     XCTAssertFalse(FileManager.default.fileExists(atPath: pending.path))
+
+    link.set(store)
+    try await store.keep(page("https://secret.example/page", "S", bread), calendar: calendar)
+    let applied = await link.forgetting(.urls(["https://secret.example/page"]))
+    XCTAssertFalse(applied.waited)
+    XCTAssertEqual(applied.removed.count, 1, "open: applied at once")
   }
 
   func testAWaitingRemoveByAddressReachesThePage() async throws {

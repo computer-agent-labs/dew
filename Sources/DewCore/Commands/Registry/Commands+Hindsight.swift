@@ -15,6 +15,8 @@ extension Commands {
     func toast(_ inv: CommandInvocation, _ title: String, _ subtitle: String? = nil) {
       inv.context.showToast(ToastRequest(title: title, subtitle: subtitle, icon: "text.magnifyingglass"))
     }
+    // Its key can't be reached (Settings › AI › Hindsight says so): the forget waits and is applied as it opens.
+    let waitingSubtitle = "It can't reach its key now, and forgets as soon as it can."
     let icon = IconSpec.symbol("text.magnifyingglass")
     return [
       CommandDefinition(.hindsightShowKept, row: { env in
@@ -33,8 +35,11 @@ extension Commands {
       }) { inv in
         guard let hindsight = on(inv.env), let url = page(inv.env) else { return }
         Task {
-          let gone = await hindsight.forget(urls: [url])
-          toast(inv, gone > 0 ? "Forgotten" : "Nothing kept of this page", gone > 0 ? "Hindsight keeps it again if you read it again." : nil)
+          switch await hindsight.forget(urls: [url]) {
+          case .waiting: toast(inv, "Hindsight will forget this page", waitingSubtitle)
+          case .forgot(0): toast(inv, "Nothing kept of this page")
+          case .forgot: toast(inv, "Forgotten", "Hindsight keeps it again if you read it again.")
+          }
         }
       },
 
@@ -46,10 +51,11 @@ extension Commands {
       }) { inv in
         guard let hindsight = on(inv.env), let url = page(inv.env), let site = AgentSite.site(of: url) else { return }
         Task {
-          await hindsight.exclude(siteOf: url)
+          let forgot = await hindsight.exclude(siteOf: url)
           // Where the skipped sites are listed: Settings › AI, in a build with it.
           let listed = DewExtras.hasPrivateFeatures ? " Settings › AI lists the sites it skips." : ""
-          toast(inv, "Hindsight won't keep \(site)", "What it kept is gone.\(listed)")
+          toast(inv, "Hindsight won't keep \(site)", forgot == .waiting
+                ? "What it kept goes once it can reach its key.\(listed)" : "What it kept is gone.\(listed)")
         }
       },
 
@@ -87,8 +93,11 @@ extension Commands {
       }) { inv in
         guard let hindsight = on(inv.env) else { return }
         Task {
-          let gone = await hindsight.forget(since: Date().addingTimeInterval(-3600))
-          toast(inv, gone == 0 ? "Nothing kept in the last hour" : "Forgot the last hour", gone == 0 ? nil : "History stays.")
+          switch await hindsight.forget(since: Date().addingTimeInterval(-3600)) {
+          case .waiting: toast(inv, "Hindsight will forget the last hour", waitingSubtitle)
+          case .forgot(0): toast(inv, "Nothing kept in the last hour")
+          case .forgot: toast(inv, "Forgot the last hour", "History stays.")
+          }
         }
       },
 
@@ -98,8 +107,11 @@ extension Commands {
       }) { inv in
         guard let hindsight = on(inv.env) else { return }
         Task {
-          let gone = await hindsight.forget(since: Calendar.current.startOfDay(for: Date()))
-          toast(inv, gone == 0 ? "Nothing kept today" : "Forgot today", gone == 0 ? nil : "History stays.")
+          switch await hindsight.forget(since: Calendar.current.startOfDay(for: Date())) {
+          case .waiting: toast(inv, "Hindsight will forget today", waitingSubtitle)
+          case .forgot(0): toast(inv, "Nothing kept today")
+          case .forgot: toast(inv, "Forgot today", "History stays.")
+          }
         }
       },
 

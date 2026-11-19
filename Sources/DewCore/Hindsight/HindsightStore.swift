@@ -191,14 +191,26 @@ public final class HindsightLink: @unchecked Sendable {
   /// Applies `forget` to the store, or keeps it for when the store opens if it can't now. What it took, for Undo.
   @discardableResult
   public func forget(_ forget: Forget) async -> HindsightStore.Removed {
-    let removed = await take(forget)
-    var urls = removed.urls
-    if case let .urls(list) = forget { urls.formUnion(list.compactMap(URL.init(string:))) }
-    if !urls.isEmpty, let handler = lock.withLock({ didForget }) { handler(urls) }
-    return removed
+    await forgetting(forget).removed
   }
 
-  private func take(_ forget: Forget) async -> HindsightStore.Removed {
+  /// What a forget did: what it took from the store, or `waited`: the store can't open now (its key can't be reached),
+  /// so it's written down and applied as the store opens.
+  public struct Forgot: Sendable {
+    public var removed = HindsightStore.Removed()
+    public var waited = false
+  }
+
+  /// `forget`, saying whether it waited (Hindsight's own forgets tell the person so, rather than "nothing kept").
+  public func forgetting(_ forget: Forget) async -> Forgot {
+    let forgot = await take(forget)
+    var urls = forgot.removed.urls
+    if case let .urls(list) = forget { urls.formUnion(list.compactMap(URL.init(string:))) }
+    if !urls.isEmpty, let handler = lock.withLock({ didForget }) { handler(urls) }
+    return forgot
+  }
+
+  private func take(_ forget: Forget) async -> Forgot {
     while true {
       // Under one lock: the store being there, or the link waiting and the clear written down.
       enum Next { case store(Task<HindsightStore?, Never>), kept, dropped }
@@ -209,11 +221,12 @@ public final class HindsightLink: @unchecked Sendable {
         return .kept
       }
       switch next {
-      case .kept, .dropped: return HindsightStore.Removed()
+      case .kept: return Forgot(waited: true)
+      case .dropped: return Forgot()
       case .store(let task):
-        if let store = await task.value { return (try? await store.apply(forget)) ?? HindsightStore.Removed() }
+        if let store = await task.value { return Forgot(removed: (try? await store.apply(forget)) ?? HindsightStore.Removed()) }
         // The open failed: by now the link is waiting (the task sets it before it ends), or it's open again.
-        if lock.withLock({ opening == task }) { return HindsightStore.Removed() }
+        if lock.withLock({ opening == task }) { return Forgot() }
       }
     }
   }
