@@ -158,7 +158,10 @@ final class TwinEmboss {
       }
       return drawn ? mask.map { Float($0) / 255 } : nil
     }
-    let offset = shape.offsetBy(dx: shadowOffset.width, dy: shadowOffset.height)
+    // SwiftUI's `.offset(x: 0.75, y: 1.25)` on the blurred shape moves a layer, and a layer sits on whole device pixels: at
+    // 1x the shadow lies 1 pixel right and 1 down (today's edges read 18/11/4/1 levels below the shape and right of it,
+    // a 1.5 sigma Gaussian 1 pixel out; the exact 1.25 read 20/13/6/2). So the offset goes to the nearest pixel here too.
+    let offset = shape.offsetBy(dx: (shadowOffset.width * scale).rounded() / scale, dy: (shadowOffset.height * scale).rounded() / scale)
     guard var plane = coverage(TwinShapes.continuous(offset, radius: key.cornerRadius), alpha: key.dark ? 0.45 : 0.115),
           let inside = coverage(TwinShapes.continuous(shape, radius: key.cornerRadius), alpha: 1) else { return nil }
     gaussianBlur(&plane, width: pixelsW, height: pixelsH, sigma: Float(shadowBlur * scale))
