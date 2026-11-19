@@ -1041,8 +1041,11 @@ final class TwinPasswordGenerator: NSView {
     objc_setAssociatedObject(slider, "twin.action", sliderTarget, .OBJC_ASSOCIATION_RETAIN)
     slider.trackFillColor = accent
     addSubview(slider)
+    // The slider's end labels as SwiftUI's `Slider` draws them: the small system font, in the slider's tint
+    // (`.accentColor(theme.accent)` reaches them too).
     for l in [minLabel, maxLabel] {
-      l.font = .systemFont(ofSize: 13)
+      l.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+      l.textColor = accent
       addSubview(l)
     }
     for (name, key) in [("Uppercase", \PasswordGenerator.uppercase), ("Lowercase", \PasswordGenerator.lowercase),
@@ -1052,6 +1055,7 @@ final class TwinPasswordGenerator: NSView {
       addSubview(label)
       let toggle = NSSwitch()
       toggle.controlSize = .small
+      TwinAccent.apply(accent, to: toggle)  // `PrefToggleRow`'s `.tint(theme.accent)`
       toggle.state = generator[keyPath: key] ? .on : .off
       let target = TwinSettingsRowView.ActionTarget { [weak self, weak toggle] in
         guard let self, let toggle else { return }
@@ -1130,12 +1134,17 @@ final class TwinPasswordGenerator: NSView {
     place(slider, CGRect(x: sx, y: y, width: max(0, 15 + inner - maxs.width + 4 - 8 - sx), height: sh))
     y += sh + 5 + 5
     for (label, toggle, _) in toggles {
-      let ss = toggle.intrinsicContentSize
+      // The switch laid out by its track (its alignment rect), as SwiftUI's `Toggle` is: the frame's room for the focus
+      // ring stays outside the row, so rows are the track's height apart and the track ends at the column's edge.
+      let ss = toggle.intrinsicContentSize, r = toggle.alignmentRectInsets
+      let track = CGSize(width: ss.width - r.left - r.right, height: ss.height - r.top - r.bottom)
       let lh = label.intrinsicContentSize
-      place(toggle, CGRect(x: 15 + inner - ss.width, y: y, width: ss.width, height: ss.height))
-      place(label, CGRect(x: 15 - 2, y: y + (ss.height - lh.height) / 2, width: lh.width, height: lh.height))
+      let rowHeight = max(track.height, lh.height)
+      place(toggle, CGRect(x: 15 + inner - track.width - r.left, y: y + (rowHeight - track.height) / 2 - r.top,
+                           width: ss.width, height: ss.height))
+      place(label, CGRect(x: 15 - 2, y: y + (rowHeight - lh.height) / 2, width: lh.width, height: lh.height))
       if apply { label.textColor = .labelColor }
-      y += max(ss.height, lh.height) + 5
+      y += rowHeight + 5
     }
     y += 8
     if apply {
