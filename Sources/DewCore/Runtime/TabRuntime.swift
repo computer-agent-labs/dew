@@ -280,6 +280,9 @@ public final class TabRuntime {
   public func ensureBrowser(for tab: BrowserTab, startsHidden: Bool = false) -> (any BrowserHandle)? {
     // A pane can still reference the page during its display debounce after Done. It must not reload that page.
     guard !tab.liveState.pendingDeletion else { return nil }
+    // A page of a deleted workspace (kept only for Undo) neither: a pane still showing it while the window moves on would
+    // bring back the browser the delete just closed, with no page left in Dew to ever close it again.
+    if let ws = tab.workspace, !library.contains(ws) { return nil }
     if let b = browsers[tab.id] {
       // Wanted loaded: a page freed in place loads its current entry again (with its history), shown or not.
       if tab.liveState.isDiscarded { b.reloadIfDiscarded() }
