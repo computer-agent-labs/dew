@@ -121,16 +121,17 @@ struct AccountPreferencesView: View {
         .frame(width: MemberCard.size.width, height: MemberCard.size.height)
         .e2eFrame("account.memberCard")
       // Share and download, as under Arc's card: a picture of the card, in this window's look.
-      // The Settings rows' own buttons (Log out, Delete account): the same bordered look, padding and type.
+      // The Settings rows' own buttons (Log out, Delete account): the same bordered look and padding, icons only, each
+      // named in its tooltip.
       HStack(spacing: 8) {
-        cardButton("Share", "square.and.arrow.up", "Share your member card", id: "account.card.share") {
+        cardButton("square.and.arrow.up", "Share your member card", id: "account.card.share") {
           share(name: name, memberSince: profile.createdAt, mascot: mascot)
         }
         .background(ShareAnchor(box: shareAnchor))
-        cardButton("Copy", "doc.on.doc", "Copy your member card", id: "account.card.copy") {
+        cardButton("doc.on.doc", "Copy your member card", id: "account.card.copy") {
           copy(name: name, memberSince: profile.createdAt, mascot: mascot)
         }
-        cardButton("Save", "arrow.down.to.line", "Save your member card", id: "account.card.download") {
+        cardButton("arrow.down.to.line", "Save your member card", id: "account.card.download") {
           download(name: name, memberSince: profile.createdAt, mascot: mascot)
         }
       }
@@ -139,18 +140,17 @@ struct AccountPreferencesView: View {
     .frame(height: SettingsMetrics.pageHeight, alignment: .top)
   }
 
-  private func cardButton(_ title: String, _ symbol: String, _ label: String, id: String, action: @escaping () -> Void) -> some View {
+  private func cardButton(_ symbol: String, _ label: String, id: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
-      // Icon and word 4 pt apart, so all three fit the card's 256 pt.
-      HStack(spacing: 4) {
-        Image(systemName: symbol).font(.system(size: 12, weight: .medium))
-        Text(title)
-      }
-      .font(SettingsMetrics.titleFont)
-      .padding(.horizontal, 4)
+      // As wide as a short word in the same button, so the three read as one row of equal buttons.
+      Image(systemName: symbol)
+        .font(.system(size: 13, weight: .medium))
+        .frame(width: 20, height: 16)
+        .padding(.horizontal, 4)
     }
     .buttonStyle(.simple(.secondary, slim: true))
     .fixedSize()
+    .dewToolTip(label)
     .accessibilityLabel(label)
     .e2eFrame(id)
   }
