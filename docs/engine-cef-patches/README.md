@@ -32,6 +32,13 @@ the same CEF and Chromium as above, built `--official` with every patch here app
 feature default or touches os_crypt, the cookie store or profile storage. The app looks up 0029's and 0032's exports and
 falls back on an engine without them; 0006, 0030 and 0031 have none.
 
+Checked on this engine itself (2026-11-19, a test Mac: main's app with its framework swapped in, all 7 new exports
+there): self-tests `prompts,profiles,chrometabs,webstore,extensions,extpermissions` 171 passed, 1 ENV (a phone sign-in
+isn't started while macOS hasn't asked about Bluetooth); the app showed Chromium's passkey steps (security key, way
+selection, Bluetooth) and Chrome made no extension dialog. Again with `SELFTEST_PASSKEY_HYBRID=1`, `prompts` 61 passed, 3
+ENV (window not key): the phone sign-in reached the app's Bluetooth step, and the quit after took 114 ms in
+`CefShutdown`, no forced exit. E2E: the passkey card specs, `ui/find bar*` and `engine/find: counts…` 10/10.
+
 | Patch | On 158 | Why |
 |---|---|---|
 | 0006 webauthn-embedder-window | as written for 156 | System passkeys (waiting for Apple's browser passkey capability): Chrome's WebAuthn delegate finds no Views widget for a page in Dew's own NSWindow, and without a window it skips the iCloud Keychain discovery. The patch gives it the window that holds the page now (none for a hidden page's modal request, so a sheet never opens over another page). Three files, `chrome/browser/webauthn/chrome_authenticator_request_delegate{.cc,_mac.h,_mac.mm}`; no export. Applies to 158 unchanged; the 156 copy is in `8078/pending/`. |
