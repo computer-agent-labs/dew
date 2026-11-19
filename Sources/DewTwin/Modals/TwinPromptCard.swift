@@ -294,6 +294,11 @@ final class TwinPromptCard: NSView {
   /// The title's and text's width: 220 pt in a skinny card, the card's inside when it fills its width.
   private func textWidth(_ inner: CGFloat) -> CGFloat { fillsWidth ? inner : 220 }
 
+  /// The height of the box the card sits in (`.frame(width:height:)`: the screen share prompt's and ask-for-name's 350 pt),
+  /// nil for none. A card taller than its box gives its title one line, cut with an ellipsis, as SwiftUI compresses the
+  /// stack there ("How should we call…": the twin's card overflowed the box by the title's second line).
+  var maxHeight: CGFloat? { didSet { if maxHeight != oldValue { needsLayout = true } } }
+
   private func measure(width: CGFloat) -> (iconSize: CGSize?, title: CGFloat, text: CGFloat, content: CGFloat, buttons: CGFloat) {
     let inner = width - 40
     title.preferredMaxLayoutWidth = textWidth(inner)
@@ -320,6 +325,20 @@ final class TwinPromptCard: NSView {
 
   /// Its height at a width (a card that fills its width is as tall as what it holds at that width).
   func height(width: CGFloat) -> CGFloat {
+    fitTitle(width: width)
+    return naturalHeight(width: width)
+  }
+
+  /// The title wraps, or (taller than `maxHeight`) keeps one line cut with an ellipsis.
+  private func fitTitle(width: CGFloat) {
+    title.maximumNumberOfLines = 0
+    title.lineBreakMode = .byWordWrapping
+    guard let maxHeight, !title.isHidden, naturalHeight(width: width) > maxHeight else { return }
+    title.maximumNumberOfLines = 1
+    title.lineBreakMode = .byTruncatingTail
+  }
+
+  private func naturalHeight(width: CGFloat) -> CGFloat {
     let m = measure(width: width)
     var h: CGFloat = 20
     h += (m.iconSize != nil ? 10 + 30 : 0) + 12
@@ -344,6 +363,7 @@ final class TwinPromptCard: NSView {
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     let width = fillsWidth ? bounds.width : cardWidth
     let inner = width - 40
+    fitTitle(width: width)
     let m = measure(width: width)
     var y: CGFloat = 20
     if iconSpec != nil {

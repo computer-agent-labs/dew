@@ -353,6 +353,7 @@ final class TwinModalLayer: NSView {
       if search.frame.width != width { search.frame.size.width = width; search.layoutSubtreeIfNeeded() }
       height = dimensions.height ?? search.fittingHeight
     } else if content is TwinPromptCard || wide {
+      (content as? TwinPromptCard)?.maxHeight = dimensions.height
       height = content.fittingSize.height
     } else if content is TwinModalSearchList || content is TwinRenameTabModal || content is TwinAppletPicker || content is TwinPreferences
                 || content is TwinG3Modal {
