@@ -125,16 +125,17 @@ enum TwinIconGlyph {
     if let known = inkCache[key] { return known }
     let k: CGFloat = 8
     let w = Int(ceil(s.width * k)), h = Int(ceil(s.height * k))
-    guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
-                                  bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
+    // An RGBA bitmap as `render` draws into (an alpha-only context drew nothing for a symbol image).
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                     isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: w * 4, bitsPerPixel: 32) else { return nil }
     NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-    image.draw(in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    image.draw(in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)), from: .zero, operation: .sourceOver, fraction: 1)
     NSGraphicsContext.restoreGraphicsState()
-    guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+    guard let data = rep.bitmapData else { return nil }
     var minX = w, maxX = -1, minRow = h, maxRow = -1
     for row in 0..<h {
-      for x in 0..<w where data[row * w + x] > 32 {
+      for x in 0..<w where data[row * w * 4 + x * 4 + 3] > 32 {
         minX = min(minX, x); maxX = max(maxX, x); minRow = min(minRow, row); maxRow = max(maxRow, row)
       }
     }
