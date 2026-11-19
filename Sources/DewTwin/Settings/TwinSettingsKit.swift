@@ -646,6 +646,13 @@ final class TwinSettingsRowView: NSView {
     return controlSize.width
   }
 
+  /// A centred child's top on the pixel grid as SwiftUI puts it: half a pixel goes up (a 20 pt switch in a 53 pt row
+  /// is 16 pt down, not 16.5; frames read in both apps, 19 Nov).
+  private func snapCentre(_ v: CGFloat) -> CGFloat {
+    let scale = window?.backingScaleFactor ?? 2
+    return ((v * scale) - 0.5).rounded(.up) / scale
+  }
+
   func height(width: CGFloat) -> CGFloat {
     if let make = row.custom { return make(width - row.indent).height }
     let textWidth = max(0, width - 28 - row.indent - slotWidth - 12)
@@ -695,7 +702,7 @@ final class TwinSettingsRowView: NSView {
     }
     if let control {
       let s = controlSize
-      control.frame = CGRect(x: end - s.width, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+      control.frame = CGRect(x: end - s.width, y: snapCentre((bounds.height - s.height) / 2), width: s.width, height: s.height)
       if let button = control as? TwinStandardButton, let label = button.content.subviews.first as? NSTextField {
         let ls = label.intrinsicContentSize
         label.frame = CGRect(x: (s.width - ls.width) / 2, y: (s.height - ls.height) / 2, width: ls.width, height: ls.height)
@@ -715,7 +722,7 @@ final class TwinSettingsRowView: NSView {
     let textWidth = max(0, end - lead)
     let ss = subtitle.isHidden ? .zero : subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude))
     let block = ts.height + (subtitle.isHidden ? 0 : 3 + ss.height)
-    let top = (bounds.height - block) / 2
+    let top = snapCentre((bounds.height - block) / 2)
     title.frame = CGRect(x: lead - 2, y: top, width: min(ts.width, textWidth + 4), height: ts.height)
     subtitle.frame = CGRect(x: lead - 2, y: top + ts.height + 3, width: textWidth + 4, height: ss.height)
   }
