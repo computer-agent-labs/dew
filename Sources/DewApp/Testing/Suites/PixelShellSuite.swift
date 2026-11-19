@@ -171,6 +171,69 @@ enum PixelShell {
     for line in lines.prefix(12) { ctx.log("  \(line)") }
   }
 
+  /// Probe: what under the mini-window's big glass makes its capture opaque. Reads one glass pixel (x 4, y 260 from
+  /// the top) of the window's own capture as is, then with each backdrop off, each layer beside the glass's chain
+  /// hidden, and the big backdrop not WindowServer-aware, putting each back.
+  static func probeGlass(_ ctx: E2EContext, _ window: NSWindow) async {
+    guard let root = window.contentView?.superview?.layer ?? window.contentView?.layer else { return }
+    func pixel() -> String {
+      guard let image = E2ECapture.windowImage(window) else { return "no image" }
+      let scale = CGFloat(image.width) / window.frame.width
+      let rep = NSBitmapImageRep(cgImage: image)
+      guard let c = rep.colorAt(x: Int(4 * scale), y: Int(260 * scale)) else { return "-" }
+      let a = Int((c.alphaComponent * 255).rounded())
+      let s = c.usingColorSpace(.sRGB) ?? c
+      return "(\(Int((s.redComponent * 255).rounded())),\(Int((s.greenComponent * 255).rounded())),\(Int((s.blueComponent * 255).rounded())),\(a))"
+    }
+    func settle() async {
+      CATransaction.flush()
+      await ctx.sleep(0.25)
+    }
+    func name(_ l: CALayer) -> String {
+      "\(type(of: l)) \(Int(l.frame.minX)),\(Int(l.frame.minY)) \(Int(l.bounds.width))x\(Int(l.bounds.height)) "
+        + "delegate \(l.delegate.map { String(describing: type(of: $0)) } ?? "-")"
+        + (l.backgroundColor.map { " bg \($0.components?.map { String(format: "%.2f", $0) }.joined(separator: ",") ?? "?") a \($0.alpha)" } ?? "")
+        + (l.contents != nil ? " contents" : "") + (l.isHidden ? " hidden" : "") + " op \(l.opacity)"
+        + (l.compositingFilter.map { " comp \($0)" } ?? "") + (l.filters?.isEmpty == false ? " filters \(l.filters!.count)" : "")
+        + (l.mask != nil ? " mask" : "") + (l.masksToBounds ? " clips" : "")
+    }
+    ctx.log("probe: as is \(pixel())")
+    var backdrops: [CALayer] = []
+    func walk(_ l: CALayer, _ depth: Int) {
+      if String(describing: type(of: l)).contains("Backdrop") { backdrops.append(l) }
+      if depth <= 7 { ctx.log("probe tree \(String(repeating: "  ", count: depth))\(name(l))") }
+      for s in l.sublayers ?? [] { walk(s, depth + 1) }
+    }
+    walk(root, 0)
+    for b in backdrops {
+      let was = (b.value(forKey: "enabled") as? Bool) ?? true
+      b.setValue(false, forKey: "enabled")
+      await settle()
+      ctx.log("probe: off \(name(b)): \(pixel())")
+      b.setValue(was, forKey: "enabled")
+      await settle()
+    }
+    guard let big = backdrops.first(where: { $0.bounds.width >= window.frame.width - 1 }) else { ctx.log("probe: no big glass"); return }
+    let aware = (big.value(forKey: "windowServerAware") as? Bool) ?? true
+    big.setValue(!aware, forKey: "windowServerAware")
+    await settle()
+    ctx.log("probe: big aware \(!aware): \(pixel())")
+    big.setValue(aware, forKey: "windowServerAware")
+    await settle()
+    var chain: [CALayer] = [big]
+    while let up = chain.last?.superlayer { chain.append(up) }
+    for up in chain.dropFirst() {
+      for s in up.sublayers ?? [] where !chain.contains(where: { $0 === s }) && !s.isHidden {
+        s.isHidden = true
+        await settle()
+        ctx.log("probe: hid \(name(s)) (under \(type(of: up)) \(up.delegate.map { String(describing: type(of: $0)) } ?? "-")): \(pixel())")
+        s.isHidden = false
+        await settle()
+      }
+    }
+    ctx.log("probe: after \(pixel())")
+  }
+
   enum Look: String { case light, dark, magic }
 
   /// Captures `window` (the main window by default) in each look, as `pixel/shell/<surface>/<state>/<look>`. The pointer
@@ -391,6 +454,8 @@ enum PixelShell {
       if let done = E2EViewFrames.frame("miniWindow.done.\(tabs[1])", in: mini) {
         await snap(r, "mini-window", "done-hover", window: mini, hover: NSPoint(x: done.midX, y: done.midY), settle: 0.6)
       } else { ctx.log("no miniWindow.done frame") }
+      await park(r, in: mini)
+      await probeGlass(ctx, mini)
       mini.makeKeyAndOrderFront(nil)
       await snap(r, "frame", "not-key", looks: [.light, .dark, .magic], key: false)
       await r.d.e2eSelectTab(id: tabs[1])
