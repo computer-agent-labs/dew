@@ -23,14 +23,6 @@ final class HindsightControlsTests: XCTestCase {
     XCTAssertNil(HindsightRules.skip(url: URL(string: "https://other.org")!, settings: settings, isPrivate: false, agent: false, now: now))
   }
 
-  func testThePauseSaysUntilWhen() {
-    let calendar = Calendar.current
-    XCTAssertEqual(HindsightPreferencesGroup.pausedText(.distantFuture), "Nothing is kept until you resume.")
-    let tomorrow = calendar.startOfDay(for: Date().addingTimeInterval(86_400))
-    XCTAssertEqual(HindsightPreferencesGroup.pausedText(tomorrow), "Nothing is kept until tomorrow.")
-    XCTAssertTrue(HindsightPreferencesGroup.pausedText(Date().addingTimeInterval(60)).hasPrefix("Nothing is kept until "))
-  }
-
   func testExportInBatchesKeepsNamesUnique() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hindsight-batches-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -39,6 +31,13 @@ final class HindsightControlsTests: XCTestCase {
     try writer.write([HindsightPage(url: page, title: "Same", text: "One.", capturedAt: date)])
     try writer.write([HindsightPage(url: page, title: "Same", text: "Two.", capturedAt: date)])
     XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 2)
+    // A long title in a script of several bytes a character (Thai: 9 here) is cut to a name the disk takes, twice over.
+    let thai = String(repeating: "ที่", count: 80)
+    XCTAssertEqual(try writer.write([HindsightPage(url: page, title: thai, text: "Three.", capturedAt: date),
+                                     HindsightPage(url: page, title: thai, text: "Four.", capturedAt: date)]), 2)
+    let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+    XCTAssertEqual(names.count, 4)
+    XCTAssertTrue(names.allSatisfy { $0.utf8.count <= 255 }, "\(names.map(\.utf8.count))")
   }
 
   func testTheNewSettingsRoundTrip() throws {

@@ -11,7 +11,23 @@ public enum HindsightExport {
     let name = page.title.isEmpty ? (page.url.host ?? "page") : page.title
     let safe = name.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == " " || $0 == "-" ? String($0) : " " }.joined()
       .split(separator: " ").joined(separator: " ")
-    return "\(date) \(String(safe.prefix(80)).trimmingCharacters(in: .whitespaces)).md"
+    return "\(date) \(clipped(String(safe.prefix(80))).trimmingCharacters(in: .whitespaces)).md"
+  }
+
+  /// A file name has at most 255 bytes: a title of 80 characters in Thai, Hindi or Arabic (several bytes each) can have
+  /// more. Cut at a character's end, leaving room for the date, a " 99" and ".md".
+  static let titleBytes = 220
+
+  private static func clipped(_ title: String) -> String {
+    var bytes = 0
+    var end = title.startIndex
+    for index in title.indices {
+      let next = title.index(after: index)
+      bytes += title[index..<next].utf8.count
+      if bytes > titleBytes { break }
+      end = next
+    }
+    return String(title[..<end])
   }
 
   /// The file's text: a front matter with the title, address and read time, then the page's text as Dew kept it.
@@ -55,6 +71,7 @@ public enum HindsightExport {
 
   static func write(_ pages: [HindsightPage], to folder: URL, used: inout Set<String>) throws -> Int {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    var written = 0
     for page in pages {
       var name = fileName(for: page)
       var n = 2
@@ -63,8 +80,9 @@ public enum HindsightExport {
         n += 1
       }
       used.insert(name.lowercased())
-      try Data(markdown(for: page).utf8).write(to: folder.appendingPathComponent(name), options: .atomic)
+      // One page that can't be written doesn't stop the others.
+      if (try? Data(markdown(for: page).utf8).write(to: folder.appendingPathComponent(name), options: .atomic)) != nil { written += 1 }
     }
-    return pages.count
+    return written
   }
 }
