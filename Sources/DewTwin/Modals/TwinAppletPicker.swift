@@ -453,8 +453,12 @@ final class TwinAppletPicker: NSView {
       shape.fillColor = (lit ? accent.opacity(0.25) : NSColor.labelColor.opacity(dark ? 0.05 : 0.04)).cgColor(in: appearance)
       shape.strokeColor = lit ? nil : NSColor.labelColor.opacity(dark ? 0.06 : 0.05).cgColor(in: appearance)
       shape.lineWidth = 0.5
+      // The truncation in the string's own paragraph style: an attributed string without one wrapped at a word and cut
+      // the line there ("Microsoft" for today's "Microsoft Tea…").
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineBreakMode = address ? .byTruncatingMiddle : .byTruncatingTail
       name.attributedStringValue = NSAttributedString(string: choice.name, attributes: [
-        .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor.opacity(lit ? 1 : 0.72),
+        .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor.opacity(lit ? 1 : 0.72), .paragraphStyle: paragraph,
       ])
       let ns = name.intrinsicContentSize
       let stack = 28 + 9 + ns.height
