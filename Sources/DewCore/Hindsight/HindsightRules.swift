@@ -72,7 +72,7 @@ public enum HindsightSites {
   static let rules: [HindsightCategory: [Rule]] = [
     .mail: [
       Rule("mail.google.com"), Rule("inbox.google.com"), Rule("outlook.live.com"), Rule("outlook.office.com"),
-      Rule("outlook.office365.com"), Rule("mail.yahoo.com"), Rule("mail.aol.com"), Rule("icloud.com", path: "/mail"),
+      Rule("outlook.office365.com"), Rule("outlook.cloud.microsoft"), Rule("mail.yahoo.com"), Rule("mail.aol.com"), Rule("icloud.com", path: "/mail"),
       Rule("fastmail.com"), Rule("app.fastmail.com"), Rule("mail.proton.me"), Rule("mail.protonmail.com"), Rule("app.hey.com"),
       Rule("mail.superhuman.com"), Rule("mail.zoho.com"), Rule("mail.yandex.com"), Rule("mail.yandex.ru"), Rule("gmx.com"),
       Rule("gmx.net"), Rule("web.de"), Rule("tuta.com"), Rule("app.tuta.com"), Rule("mail.tutanota.com"), Rule("mail.qq.com"),
@@ -80,7 +80,7 @@ public enum HindsightSites {
     .chat: [
       Rule("app.slack.com"), Rule("slack.com", path: "/client"), Rule("discord.com", path: "/channels"),
       Rule("web.whatsapp.com"), Rule("messenger.com"), Rule("facebook.com", path: "/messages"), Rule("web.telegram.org"),
-      Rule("teams.microsoft.com"), Rule("teams.live.com"), Rule("chat.google.com"), Rule("mail.google.com", path: "/chat"),
+      Rule("teams.microsoft.com"), Rule("teams.live.com"), Rule("teams.cloud.microsoft"), Rule("chat.google.com"), Rule("mail.google.com", path: "/chat"),
       Rule("messages.google.com"), Rule("instagram.com", path: "/direct"), Rule("x.com", path: "/messages"),
       Rule("twitter.com", path: "/messages"), Rule("linkedin.com", path: "/messaging"), Rule("app.element.io"),
       Rule("web.skype.com"), Rule("signal.org", path: "/chat"), Rule("app.intercom.com"),

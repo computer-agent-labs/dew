@@ -38,6 +38,9 @@ final class HindsightRulesTests: XCTestCase {
     XCTAssertEqual(HindsightSites.category(of: URL(string: "https://www.icloud.com/mail/")!), .mail)
     XCTAssertEqual(HindsightSites.category(of: URL(string: "https://x.com/messages/123")!), .chat)
     XCTAssertNil(HindsightSites.category(of: URL(string: "https://x.com/someone/status/1")!))
+    // Microsoft's newer hosts for Outlook and Teams on the web.
+    XCTAssertEqual(HindsightSites.category(of: URL(string: "https://outlook.cloud.microsoft/mail/inbox")!), .mail)
+    XCTAssertEqual(HindsightSites.category(of: URL(string: "https://teams.cloud.microsoft/v2/")!), .chat)
   }
 
   func testTheKeepPeriodIsARuleNotAStamp() {
