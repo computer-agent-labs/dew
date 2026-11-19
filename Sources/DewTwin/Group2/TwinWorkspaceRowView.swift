@@ -927,8 +927,10 @@ final class TwinWorkspaceRowView: NSView {
         // picture view hidden), live: glass on glass. Changes only when the window's backing does, never per frame.
         view.overDesktop = overFramePicture
         view.cornerRadius = TwinWorkspaceRowView.cornerRadius
-        glassFill.layer?.backgroundColor = color.cgColor(in: appearance)
-        glassFill.alphaValue = glassOpacity
+        // Today's `fill.opacity(glassOpacity)`: the colour at that alpha on one layer, not an opaque colour under a view's
+        // alpha (19 Nov: the dark row read (36,38,45) for today's (37,38,45), the two composites rounding apart).
+        glassFill.layer?.backgroundColor = color.opacity(glassOpacity).cgColor(in: appearance)
+        glassFill.alphaValue = 1
         fill.isHidden = true
       } else {
         glass?.removeFromSuperview()

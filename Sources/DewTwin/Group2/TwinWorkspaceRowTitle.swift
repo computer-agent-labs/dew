@@ -612,8 +612,9 @@ final class TwinWorkspaceRowTitle: NSView {
           return view
         }()
         view.cornerRadius = TwinWorkspaceRowTitle.bubble / 2
-        glassFill.layer?.backgroundColor = fill.cgColor(in: appearance)
-        glassFill.alphaValue = glassOpacity
+        // Today's FrameGlass: `fill.opacity(glassOpacity)` on one layer, as the row's rest background (measured 19 Nov).
+        glassFill.layer?.backgroundColor = fill.opacity(glassOpacity).cgColor(in: appearance)
+        glassFill.alphaValue = 1
         circle.isHidden = true
       } else {
         glass?.removeFromSuperview()
