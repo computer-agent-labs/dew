@@ -137,8 +137,9 @@ final class TwinTopBarButton: NSView {
     let box: CGFloat = icon?.isIconLike == true ? 0 : 16
     // In the primary ink, not the band's: today's `IconGlyph` sets `.foregroundColor(color)` with no colour, which puts
     // the glyph back in the primary over the button style's secondary (the person's own Lock page glyph was near-black in
-    // today's, grey here). A built-in's own glyph keeps the band's ink.
-    if let icon, let drawn = TwinIconGlyph.draw(icon, .init(color: tint ?? .labelColor, fontSize: Metrics.topBarSymbolSize, size: box, height: box,
+    // today's, grey here), a tint too (Dew Agent moved here is primary even while its chat
+    // shows). A built-in at home draws its symbol below, in the band's ink or its tint.
+    if let icon, let drawn = TwinIconGlyph.draw(icon, .init(color: .labelColor, fontSize: Metrics.topBarSymbolSize, size: box, height: box,
                                                            imageCornerRadius: 3),
                                                 cache: nil, offline: true, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
       glyph.removeAnimation(forKey: "twin.contents")
