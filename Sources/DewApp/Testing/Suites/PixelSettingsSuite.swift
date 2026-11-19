@@ -163,6 +163,9 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         }
       }
 
+      // Settings › AI's rows: the AI settings' tests.
+      s.addTests(at: "settings.aiRows")
+
       s.test("settings: Shortcuts while recording keys", timeout: 180, requires: shell) { ctx in
         let px = try await PixelSettings(ctx)
         defer { px.finish() }
