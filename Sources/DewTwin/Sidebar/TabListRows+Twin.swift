@@ -146,7 +146,25 @@ final class RowHost: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window != nil { SidebarCellCounters.rowHostsJoinedWindow += 1 }
+    placeContent()
   }
+
+  /// The row view the cell is in, followed as the table moves it (a row inserted or gone above): the content's pixel
+  /// snap goes with it (`placeContent`).
+  private var rowViewMoves: NSObjectProtocol?
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    if let rowViewMoves { NotificationCenter.default.removeObserver(rowViewMoves) }
+    rowViewMoves = nil
+    guard let rowView = superview else { return }
+    rowView.postsFrameChangedNotifications = true
+    rowViewMoves = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: rowView, queue: nil) { [weak self] _ in
+      MainActor.assumeIsolated { self?.placeContent() }
+    }
+  }
+
+  /// A pinned row's copy has no pixel snap (`HostingCellView.placeContent`).
+  private func placeContent() {}
 
   /// Shows `content` afresh (a copy never starts out hovered).
   func setFresh(_ row: RowContent) {
@@ -201,7 +219,21 @@ final class HostingCellView: NSTableCellView {
       content = view
       addSubview(view)
     }
-    view.frame = bounds
+    placeContent()
+  }
+
+  /// The row at the cell's bounds, moved down to the next whole pixel in the window when the cell starts between two:
+  /// SwiftUI lays every view out on whole pixels in the window (a half going down), and rows under a section's label
+  /// (24.5 / 32.5 pt) start on a half point, where the twin's text and icons were drawn a pixel off.
+  private func placeContent() {
+    guard let content else { return }
+    var frame = bounds
+    if let window, let height = window.contentView?.bounds.height {
+      let top = height - convert(NSPoint(x: 0, y: isFlipped ? bounds.minY : bounds.maxY), to: nil).y
+      let shift = TwinPixel.round(top, scale: window.backingScaleFactor) - top
+      if abs(shift) > 0.001 { frame.origin.y += isFlipped ? shift : -shift }
+    }
+    if content.frame != frame { content.frame = frame }
   }
 
   // Launch tally: the cell and its row joining the window (layers, tracking areas, tooltips), and its tracking areas.
@@ -213,6 +245,21 @@ final class HostingCellView: NSTableCellView {
     defer { TwinLaunchTally.end("cell.moveToWindow", launchTally) }
     super.viewDidMoveToWindow()
     if window != nil { SidebarCellCounters.rowHostsJoinedWindow += 1 }
+    placeContent()
+  }
+
+  /// The row view the cell is in, followed as the table moves it (a row inserted or gone above): the content's pixel
+  /// snap goes with it (`placeContent`).
+  private var rowViewMoves: NSObjectProtocol?
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    if let rowViewMoves { NotificationCenter.default.removeObserver(rowViewMoves) }
+    rowViewMoves = nil
+    guard let rowView = superview else { return }
+    rowView.postsFrameChangedNotifications = true
+    rowViewMoves = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: rowView, queue: nil) { [weak self] _ in
+      MainActor.assumeIsolated { self?.placeContent() }
+    }
   }
 
   override func updateTrackingAreas() {
@@ -238,7 +285,7 @@ final class HostingCellView: NSTableCellView {
     SidebarCellCounters.distinct?.insert(ObjectIdentifier(self))
     let t0 = CACurrentMediaTime()
     super.layout()
-    content?.frame = bounds
+    placeContent()
     SidebarCellCounters.layoutMs += (CACurrentMediaTime() - t0) * 1000
     SwitchCost.add("layout.rows", ms: (CACurrentMediaTime() - t0) * 1000)
   }
