@@ -20,7 +20,7 @@ final class TwinButtonEditorLayer: NSView {
   private var dragObservation: TwinObservation?
   private var editing = false
   private var geometry: (mainHole: CGRect, sideHole: CGRect?, mainMidX: CGFloat, top: CGFloat)?
-  /// The panel's coming and going (`.transition(.move(edge: .top).combined(with: .opacity))`) runs on this.
+  /// The panel's coming (`.transition(.move(edge: .top).combined(with: .opacity))`) runs on this; its going is at once.
   private var panelMotion: Animation?
 
   init(app: AppState) {
@@ -106,24 +106,12 @@ final class TwinButtonEditorLayer: NSView {
         TwinLayerMotion.set(panel, frame: frame, animation: nil)
       }
     } else if let panel, !panel.isHidden, !panel.leaving {
+      // Gone at once, as today's: its removal transition never plays (frames captured, Done 3 times: the panel is
+      // gone in the first frame that changes, every pixel as at the end).
       panel.leaving = true
       panel.ended()
-      guard let motion, let layer = panel.layer else {
-        panel.removeFromSuperview()
-        self.panel = nil
-        return
-      }
-      CATransaction.begin()
-      CATransaction.setCompletionBlock { [weak self, weak panel] in
-        MainActor.assumeIsolated {
-          guard let self, let panel, panel.leaving else { return }
-          panel.removeFromSuperview()
-          if self.panel === panel { self.panel = nil }
-        }
-      }
-      TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
-      TwinLayerMotion.set(layer, "sublayerTransform.translation.y", to: -(panel.frame.maxY), animation: motion)
-      CATransaction.commit()
+      panel.removeFromSuperview()
+      self.panel = nil
     }
   }
 
