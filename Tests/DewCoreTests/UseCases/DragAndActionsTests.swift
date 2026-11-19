@@ -428,6 +428,15 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(effects.confirmations.last?.title, "It's locked!")
     effects.confirmations.last?.buttons.first?.action()
     XCTAssertFalse(a.locked)
+
+    // Its subpages marked as done from the question are one Undo.
+    let b = tab("b"); b.locked = true
+    tab("b1", parent: b); tab("b2", parent: b)
+    actions.removeTab(b)
+    effects.confirmations.last?.buttons.first { $0.title == "Mark 2 subpages as done" }?.action()
+    XCTAssertEqual(order, ["a", "b"])
+    effects.performUndo()
+    XCTAssertEqual(order, ["a", "b", "b1", "b2"], "one Undo brings both back")
   }
 
   func testCleanUpIsOneUndo() {
@@ -437,6 +446,18 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(order, ["a"])
     effects.performUndo()
     XCTAssertEqual(order, ["a", "b", "c", "d"], "stacked undo restores the whole batch")
+
+    // Its first target the shown, unused New Page (it goes with nothing to undo): the batch doesn't take an older,
+    // unrelated step back with it.
+    let x = tab("x")
+    actions.removeTab(x)
+    actions.goToTab(ws.tabs[1])
+    actions.newPage(openCommandBar: false)
+    XCTAssertTrue(ws.primaryTab?.isFreshNewPage == true)
+    actions.clearWorkspace(ws)
+    XCTAssertEqual(order, ["a"])
+    effects.performUndo()
+    XCTAssertEqual(order, ["a", "b", "c", "d"], "x, marked as done before, stays done")
   }
 
   /// A Side page's Side subpages go with it, and come back with it as pages (they stayed pending deletion: in the list,

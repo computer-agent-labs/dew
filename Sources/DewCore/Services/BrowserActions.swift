@@ -590,10 +590,12 @@ public final class BrowserActions {
 
   // MARK: - Remove ("Mark as done") + undo
 
+  /// True when it registered an Undo step (a batch stacks onto the one before only once it has one of its own).
+  @discardableResult
   public func removeTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false,
-                        showLockWarning: Bool = true) {
+                        showLockWarning: Bool = true) -> Bool {
     if tab.locked {
-      guard showLockWarning else { return }
+      guard showLockWarning else { return false }
       let children = tab.childTabs.filter { !$0.liveState.pendingDeletion && !$0.locked }
       var buttons: [ConfirmationRequest.Button] = [
         .init(title: "Unlock", style: .main) { [weak self] in
@@ -605,20 +607,26 @@ public final class BrowserActions {
         let keys = shortcuts?.keycaps(for: tab.displayInSideView ? .doneSideSubPages : .doneMainSubPages) ?? []
         buttons.append(.init(title: "Mark \(children.count) \(children.count == 1 ? "subpage" : "subpages") as done", style: .secondary,
                              keyboardShortcut: keys) { [weak self] in
-          for child in children { self?.removingTab(child, userInitiated: true) }
+          // One Undo for them all.
+          var batch = false
+          for child in children {
+            if self?.removingTab(child, userInitiated: true, stackUndo: batch) == true { batch = true }
+          }
           self?.fx.dismissModal()
         })
       }
       fx.present(confirmation: .init(title: "It's locked!", message: "You need to unlock this page before marking it as done!",
                                      icon: "lock.fill", buttons: buttons))
-      return
+      return false
     }
-    removingTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
+    return removingTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
   }
 
-  /// Removes `tab` (and its same-area unlocked children); picks a successor; registers undo.
-  public func removingTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false) {
-    guard let workspace = tab.workspace else { return }
+  /// Removes `tab` (and its same-area unlocked children); picks a successor; registers undo. True when it registered one:
+  /// a page that went meanwhile (a New Page left unused goes as its pane changes, with no Undo) registers none.
+  @discardableResult
+  public func removingTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false) -> Bool {
+    guard let workspace = tab.workspace else { return false }
     if userInitiated, !workspace.isPrivate { Analytics.capture(.pageClosed) }
     let primary = !tab.displayInSideView
     let children = TabRemovalUseCase.orderedChildren(of: tab, in: workspace)
@@ -640,7 +648,7 @@ public final class BrowserActions {
     if tab === (primary ? workspace.primaryTab : workspace.secondaryTab) {
       goToSubsequentTabAfterRemoving(tab, action: .remove)
     }
-    guard let index = workspace.tabsArray.firstIndex(of: tab) else { return }
+    guard let index = workspace.tabsArray.firstIndex(of: tab) else { return false }
     let parentDeltaIndex: Int? = tab.parent.flatMap { p in workspace.tabsArray.firstIndex(of: p).map { index - $0 } }
 
     tab.liveState.pendingDeletion = true
@@ -653,7 +661,7 @@ public final class BrowserActions {
     checkToClosePrivateWorkspace(workspace)
     leaveEmptiedQuick(workspace)
 
-    guard canUndo else { return }
+    guard canUndo else { return false }
     let removed = removedChildren
     let parentInSide = tab.parent?.displayInSideView
     let step = ClosedPageStep()
@@ -697,6 +705,7 @@ public final class BrowserActions {
     if userInitiated {
       fx.present(toast: .init(title: "Marked as done", icon: "checkmark", sentiment: .positive, primary: primary, showsUndo: true))
     }
+    return true
   }
 
   /// A closed page picked from Recent Pages comes back where it was, and is shown: its close is undone, whatever was
@@ -1501,8 +1510,11 @@ public final class BrowserActions {
   /// (`LockedSection.clearTargets`). The Locked section stays as it is, unlocked subpages of its pages included.
   public func clearWorkspace(_ ws: Workspace, userInitiated: Bool = true) {
     let targets = LockedSection.clearTargets(in: ws)
-    for (i, tab) in targets.enumerated() where tab.workspace === ws {
-      removingTab(tab, userInitiated: false, stackUndo: i != 0)
+    // One Undo, started by the first page that registers a step (the shown unused New Page goes with none): never
+    // stacked onto an older, unrelated one.
+    var batch = false
+    for tab in targets where tab.workspace === ws {
+      if removingTab(tab, userInitiated: false, stackUndo: batch) { batch = true }
     }
     if userInitiated, !targets.isEmpty, !ws.isPrivate { Analytics.capture(.workspaceCleanedUp(pages: targets.count)) }
     if userInitiated && !targets.isEmpty {

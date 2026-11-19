@@ -299,6 +299,18 @@ final class CommandRegistryTests: XCTestCase {
     context.tabs[0].childIDs = [context.tabs[1].id, context.tabs[2].id]
     env.closeSubpages(of: parent, source: .app)
     XCTAssertEqual(context.stackFlags, [false, true])
+
+    // "It's locked!" › "Mark 2 subpages as done": one batch too.
+    context = PreviewCommandContext.sample()
+    env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    let locked = context.tabs[0].id
+    context.tabs[0].isLocked = true
+    context.tabs[1].parentID = locked; context.tabs[2].parentID = locked
+    context.tabs[0].childIDs = [context.tabs[1].id, context.tabs[2].id]
+    env.markDone(.tab(locked), source: .app)
+    guard case .sensitiveOperation(let question) = env.modals.modal else { return XCTFail("It's locked! asks") }
+    question.buttons.first { $0.title == "Mark 2 subpages as done" }?.action()
+    XCTAssertEqual(context.stackFlags, [false, true], "the locked page's subpages marked as done are one Undo")
   }
 
   func testEscapeOnLazySearchRemovesFreshNewPage() {
