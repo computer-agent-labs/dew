@@ -1698,7 +1698,17 @@ final class TwinLazySearch: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
-    override var fittingSize: NSSize { NSSize(width: 0, height: ceil(max(name.intrinsicContentSize.height, 13)) + 16) }
+    /// The hat and glasses as `DewImage.symbol(.incognito).font(.system(size: 13))` draws them: the custom symbol at its own
+    /// size for a 13 pt font (not squeezed to 13 pt tall), which makes the HStack, and so the banner, 4 pt taller than
+    /// its text (the card was 4 pt short in private browsing).
+    private var hatImage: NSImage? {
+      guard let image = DewImage.nsImage(named: DewSymbol.incognito.rawValue) else { return nil }
+      return image.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)) ?? image
+    }
+
+    override var fittingSize: NSSize {
+      NSSize(width: 0, height: ceil(max(name.intrinsicContentSize.height, hatImage?.size.height ?? 13)) + 16)
+    }
 
     override func layout() {
       super.layout()
@@ -1706,10 +1716,9 @@ final class TwinLazySearch: NSView {
       fill.frame = bounds
       fill.backgroundColor = InkGlass.searchBanner.cgColor(in: appearance)
       var x: CGFloat = 16
-      if let image = DewImage.nsImage(named: DewSymbol.incognito.rawValue) {
+      if let image = hatImage {
         let scale = window?.backingScaleFactor ?? 2
-        let aspect = image.size.width / max(1, image.size.height)
-        let size = CGSize(width: 13 * aspect, height: 13)
+        let size = image.size
         if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8,
                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
           rep.size = size
@@ -1721,7 +1730,7 @@ final class TwinLazySearch: NSView {
           NSGraphicsContext.restoreGraphicsState()
           hat.contents = rep.cgImage
           hat.contentsScale = scale
-          hat.frame = CGRect(x: x, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+          hat.frame = TwinPixel.origin(CGRect(x: x, y: (bounds.height - size.height) / 2, width: size.width, height: size.height), scale: scale)
           x += size.width + 8
         }
       }
