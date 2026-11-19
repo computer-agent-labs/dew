@@ -223,8 +223,10 @@ final class PixelKitSuites: E2ESuiteProvider {
           k.app.colorScheme = look.scheme
           await ctx.sleep(0.6)
           await k.before("overflow/list/open/\(look.name)-before")
+          // The curve read from before the click (the sampler runs beside it), so its clock starts at the press.
+          let curve = look.name == "light" ? Task { @MainActor in await k.fadeCurve("overflow/list/fade-in") } : nil
           await E2EInput.click(at: NSPoint(x: dots.midX, y: dots.midY), in: k.w)
-          if look.name == "light" { await k.fadeCurve("overflow/list/fade-in") }
+          await curve?.value
           try? await ctx.waitUntil("\(look.name): the list opens", timeout: 3) { !PixelKit.overlays(except: k.w).isEmpty }
           await ctx.sleep(0.8)
           await k.shoot("overflow/list/open/\(look.name)")
