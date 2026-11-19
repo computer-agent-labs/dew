@@ -1,0 +1,21 @@
+diff --git a/device/bluetooth/bluetooth_adapter_mac.mm b/device/bluetooth/bluetooth_adapter_mac.mm
+index 8940cda..82e031c 100644
+--- a/device/bluetooth/bluetooth_adapter_mac.mm
++++ b/device/bluetooth/bluetooth_adapter_mac.mm
+@@ -413,8 +413,15 @@ bool IsDeviceSystemPaired(const std::string& device_address) {
+   // Bluetooth system permission prompt if the permission is undetermined. This
+   // system API might block on user interaction with the prompt if the Bluetooth
+   // system permission is undetermined.
++  //
++  // CONTINUE_ON_SHUTDOWN: while the prompt is unanswered the call blocks, and
++  // a started SKIP_ON_SHUTDOWN task would hold ThreadPool shutdown (and so the
++  // browser's quit) until someone answers it. The task touches no Chromium
++  // object and drops the result, so it can be left running at exit.
+   base::ThreadPool::PostTask(
+-      FROM_HERE, {base::TaskPriority::BEST_EFFORT, base::MayBlock()},
++      FROM_HERE,
++      {base::TaskPriority::BEST_EFFORT, base::MayBlock(),
++       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+       base::BindOnce([] { [IOBluetoothDevice pairedDevices]; }));
+ }
+ 

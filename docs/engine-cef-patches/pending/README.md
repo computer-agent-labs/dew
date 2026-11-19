@@ -56,12 +56,29 @@ Without its exports the gate keeps every WebAuthn flow in the page, as on today'
 Before 0029 moves to the release engine:
 
 - 0006 and 0029 compiled together on 158 (a dev engine with both), and its checks run.
-- No quit hang while macOS's "Dew would like to use Bluetooth" alert is up. Quitting with it unanswered hung in
-  `CefShutdown` (a synchronous `mach_msg` in the framework, sampled 2026-11-18 with `SELFTEST_PASSKEY_HYBRID=1`).
-  Before choosing a fix or a quit-time timeout: symbolize that sample with `atos` against
-  a dev engine's unstripped framework (`out/Release_GN_arm64` of the same build), and check whether Chrome itself
-  hangs the same way.
+- No quit hang while macOS's "Dew would like to use Bluetooth" alert is up: covered by 0031 (below), which moves with
+  0029. Checked 2026-11-18 on a test Mac with a 158 dev engine with 0029 and 0031
+  (`e20261118-224712-bt-quit-hang-25585`): a phone-only sign-in, Dew quit while macOS's alert was unanswered and
+  Chromium's `pairedDevices` task was blocked on it (spindump just before the quit; tccd answered neither request
+  before Dew exited): `shutdown complete`, 692 ms in `CefShutdown`, Dew gone 1.1 s after the quit, no forced exit.
+  Without 0031 the same quit waited in `CefShutdown` until the 10 s quit watchdog.
 - Checks with a real phone and a real security key on a 158 engine with 0029 (Tests).
+
+`0031-bluetooth-permission-prompt-continue-on-shutdown.patch` (moves to the release engine with 0029): one task
+trait in `device/bluetooth/bluetooth_adapter_mac.mm`. When a phone sign-in needs Bluetooth and macOS hasn't asked yet,
+`BluetoothAdapterMac::TriggerSystemPermissionPrompt` posts `[IOBluetoothDevice pairedDevices]` to the thread pool, and
+that call blocks until the person answers macOS's "would like to use Bluetooth" alert. Posted SKIP_ON_SHUTDOWN (the
+default), the task, once started, holds `ThreadPoolInstance::Shutdown()`, so `CefShutdown` waited in
+`TaskTracker::CompleteShutdown` until Dew's 10 s quit watchdog ended the process. 0031 posts it CONTINUE_ON_SHUTDOWN:
+it touches no Chromium object and drops the result, so it is left running at exit. Upstream has the same code, and
+Google Chrome 157 waits the same way, until its own 10 s teardown watchdog kills it ("Teardown watchdog expired"). It
+doesn't need 0029 and touches no file another patch here or at the top level does. Without 0029 nothing in Dew posts
+that task: in 158's source `TriggerSystemPermissionPrompt` runs only from the adapter's `RequestSystemPermission`, whose
+callers on the Mac are WebAuthn's `BleAdapterManager::RequestBluetoothPermission` and Digital Credentials' cross-device
+transaction, both kept in the page by the gate (checked 2026-11-19). Web Bluetooth's chooser never calls it: its
+adapter's `LazyInitialize` starts `PollAdapter`, which calls `[IOBluetoothDevice pairedDevices]` on the UI thread. So a
+chooser can raise macOS's Bluetooth alert today, but leaves no thread-pool task for shutdown to wait on (whether that
+UI-thread call waits for the alert wasn't measured). Diagnosis (symbolized samples, Chrome's runs): 2026-11-18.
 
 Before that: 0011, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0021 waited here (from 2026-11-04 on) and moved
 to the top level together on 2026-11-11, with the official 156 engine that holds them (see `../8078/README.md`). 0015
