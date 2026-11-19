@@ -148,6 +148,22 @@ final class TwinModalSearchList: NSView {
 
   /// Each shown row's top, and the rows' end last (`rows.count + 1` values), from `rebuild()`.
   private var rowTops: [CGFloat] = [0]
+  /// The card width `rowTops` were measured at: the modal layer gives the card its own width (not `width`, the skinny
+  /// one), and the rows' wrapped heights follow it.
+  private var rowTopsWidth: CGFloat = 0
+
+  private func computeRowTops(_ options: [TwinModalOption], width: CGFloat) {
+    var tops: [CGFloat] = [0]
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    for option in options {
+      let text = Self.textWidth(rowWidth: width, rightTextWidth: option.rightText.map(Self.rightTextWidth),
+                                capsWidth: Self.capsWidth(option, colors: colors, appearance: appearance, scale: scale))
+      tops.append(tops[tops.count - 1] + Self.optionRowHeight(option, textWidth: text))
+    }
+    rowTops = tops
+    rowTopsWidth = width
+  }
   private func rowFrame(_ k: Int, width: CGFloat) -> CGRect {
     guard k + 1 < rowTops.count else { return CGRect(x: 0, y: CGFloat(k) * Self.rowHeight, width: width, height: Self.rowHeight) }
     return CGRect(x: 0, y: rowTops[k], width: width, height: rowTops[k + 1] - rowTops[k])
@@ -418,15 +434,8 @@ final class TwinModalSearchList: NSView {
       rows.append(row)
     }
     while rows.count > options.count { rows.removeLast().removeFromSuperview() }
-    var tops: [CGFloat] = [0]
-    let appearance = effectiveAppearance
-    let scale = window?.backingScaleFactor ?? 2
-    for option in options {
-      let width = Self.textWidth(rowWidth: Self.width, rightTextWidth: option.rightText.map(Self.rightTextWidth),
-                                 capsWidth: Self.capsWidth(option, colors: colors, appearance: appearance, scale: scale))
-      tops.append(tops[tops.count - 1] + Self.optionRowHeight(option, textWidth: width))
-    }
-    rowTops = tops
+    // Before its first layout: the width the modal layer will give it (`ModalLayout.dimensions`, 548 for most).
+    computeRowTops(options, width: bounds.width > 0 ? bounds.width : ModalLayout.dimensions(for: env.modals.modal).width ?? Self.width)
     let cache = app.commandSystem?.imageCache
     for (k, (row, option)) in zip(rows, options).enumerated() {
       row.show(option, highlighted: k == highlight, primary: primary, colors: colors, cache: cache)
@@ -517,7 +526,12 @@ final class TwinModalSearchList: NSView {
         settingsDivider.frame = CGRect(x: card.minX, y: card.minY + 60 + h, width: card.width, height: 1)
       }
     }
-    // The rows.
+    // The rows, measured at the card's own width.
+    if card.width != rowTopsWidth {
+      computeRowTops(taskComplete == nil ? searched : [], width: card.width)
+      // The card's height follows its rows' (`listHeight`): the layer lays it out again at its new fitting size.
+      superview?.needsLayout = true
+    }
     scroll.isHidden = taskComplete != nil
     scroll.frame = CGRect(x: card.minX, y: card.minY + 60 + settingsHeight, width: card.width, height: listHeight)
     let count = rows.count
