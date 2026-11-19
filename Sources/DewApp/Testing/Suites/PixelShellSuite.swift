@@ -295,6 +295,69 @@ enum PixelShell {
       await snap(r, "page-card", "popped-out")
     }
 
+    // 9. A mini-window for a link from another app: "Keep in" + ⌄, the first link's tip, the ⌄ list open.
+    s.test("shell: mini-window from another app", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let r = try await rig(ctx)
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (_, tabs) = try await workspace(r, "Pixel external", [try tabPage(r, 13)])
+      try await show(r, tabs[0])
+      let url = try ctx.fixture("/tab", ["n": "14", "via": "pixel-external"])
+      if OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: r.app.library).closePopOut {
+        try ctx.skip("this profile opens links from other apps in the main window")
+      }
+      delegate.open(url)
+      try await ctx.waitUntil("the link's mini-window is open", timeout: 5) { r.app.effects.miniWindowTabs.contains { $0.url == url } }
+      let page = try ctx.unwrap(r.app.effects.miniWindowTabs.first { $0.url == url }, "the link's page")
+      let id = page.id.uuidString
+      ctx.onCleanup { r.app.actions.removeTab(page, canUndo: false) }
+      let mini = try ctx.unwrap(r.d.e2eMiniWindow(tabID: id), "mini-window")
+      ctx.env.registerOwnWindow(mini)
+      if let v = (mini.screen ?? NSScreen.main)?.visibleFrame {
+        mini.setFrame(NSRect(x: v.minX + 380, y: v.minY + 60, width: 640, height: 520), display: true)
+      }
+      mini.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("\"Keep in\" in the header", timeout: 5) { E2EViewFrames.frame("miniWindow.openIn.\(id)", in: mini) != nil }
+      try await ctx.waitUntil("its page loaded", timeout: 10) { r.d.e2eBrowser(tabID: id)?.state.isLoading == false }
+      await ctx.sleep(1.0)
+      let tip = E2EViewFrames.frame("miniWindow.tip.\(id)", in: mini) != nil
+      await snap(r, "mini-window", tip ? "external-tip" : "external", window: mini)
+      if tip, let dismiss = E2EViewFrames.frame("miniWindow.tip.dismiss", in: mini) {
+        await E2EInput.hover(to: NSPoint(x: dismiss.midX, y: dismiss.midY), in: mini)
+        await E2EInput.click(at: NSPoint(x: dismiss.midX, y: dismiss.midY), in: mini)
+        try await ctx.waitUntil("the tip is gone", timeout: 3) { E2EViewFrames.frame("miniWindow.tip.\(id)", in: mini) == nil }
+        await snap(r, "mini-window", "external", window: mini)
+      }
+      let chevron = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini), "⌄")
+      await E2EInput.hover(to: NSPoint(x: chevron.midX, y: chevron.midY), in: mini)
+      await E2EInput.click(at: NSPoint(x: chevron.midX, y: chevron.midY), in: mini)
+      @MainActor func listWindow() -> NSWindow? {
+        NSApp.windows.first { $0.isVisible && E2EViewFrames.frame("miniWindow.openIn.popover", in: $0) != nil }
+      }
+      try await ctx.waitUntil("the workspace list shows", timeout: 3) { listWindow() != nil }
+      let list = try ctx.unwrap(listWindow(), "workspace list")
+      ctx.env.registerOwnWindow(list)
+      await ctx.sleep(0.6)
+      // The list holds the keyboard; a change of look while it's open is left out (light only: the run's look).
+      ctx.capture(list, "pixel/shell/mini-window/list-open/list")
+      ctx.capture(mini, "pixel/shell/mini-window/list-open/window")
+      list.close()
+    }
+
+    // 1, 4. A private (incognito) workspace: the Ink frame with its outline, its New Page, a page in it.
+    s.test("shell: private workspace", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      let r = try await rig(ctx)
+      let wsID = try ctx.unwrap(r.app.createPrivateWorkspace(), "private workspace")
+      ctx.onLateCleanup { [d = r.d] in await d.e2eDeleteWorkspace(id: wsID.uuidString) }
+      try await ctx.waitUntil("the window shows it", timeout: 5) { r.app.showsIncognito }
+      await ctx.sleep(1.2)
+      await snap(r, "page-card", "incognito-new-page")
+      let workspace = try ctx.unwrap(r.app.library.workspaces.first { $0.id == wsID }, "workspace")
+      let page = try ctx.unwrap(r.app.actions.createTab(in: workspace, url: try tabPage(r, 12), switchToTab: true, displayInSideView: false), "page")
+      _ = try await ctx.readyBrowser(r.d, r.w, page.id.uuidString, fixtureReady: false)
+      await ctx.sleep(1.0)
+      await snap(r, "frame", "incognito")
+    }
+
     // 10. Toasts: one, two stacked, fanned out by hover, with an action, with key caps.
     s.test("shell: toasts", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
       let r = try await rig(ctx)
