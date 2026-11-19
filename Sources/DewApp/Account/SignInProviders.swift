@@ -1,5 +1,4 @@
 import AppKit
-import AuthenticationServices
 import DewCore
 import WebKit
 
@@ -108,124 +107,81 @@ final class AppleSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
   }
 }
 
-/// "Continue with Google": authorize through the system browser, or a dedicated Chromium window when Dew is itself the
-/// default browser; the result is Google's ID token, for Dew's server. Both capture the reverse-DNS callback without registering it with Launch Services.
+/// "Continue with Google" (`GoogleBrowserSignIn`): Dew's server's start page in the default browser, where the person
+/// is most likely signed in to Google already, or in a window of Dew's own when the default browser is a Dew (opening
+/// it there would put a tab in that Dew, or in another copy of it). Either way the answer is Google's code, for the
+/// server to exchange.
 @MainActor
-final class GoogleSignInSession: NSObject, ASWebAuthenticationPresentationContextProviding {
-  private let google: GoogleSignIn
-  private var session: ASWebAuthenticationSession?
-  private weak var anchor: NSWindow?
-  private var reply: WebAuthenticationReply?
-  private var cancelled = false
+final class GoogleSignInSession {
+  private let flow: GoogleBrowserSignIn
+  /// Nil: the default browser decides (`opensInDew`). Tests pick.
+  private let inDew: Bool?
   private var browserWindow: GoogleBrowserSignInWindow?
 
-  init(config: DewBackendConfig) {
-    google = GoogleSignIn(config: config)
+  init(config: DewBackendConfig, inDew: Bool? = nil) {
+    flow = GoogleBrowserSignIn(config: config)
+    self.inDew = inDew
   }
 
-  func start(over window: NSWindow?) async throws -> (idToken: String, nonce: String) {
-    anchor = window
-    let verifier = GoogleSignIn.makeVerifier()
-    let state = UUID().uuidString
-    let nonce = AppleSignInResponse.makeNonce()
-    let url = google.authorizeURL(state: state, verifier: verifier, nonceHash: nonce.hash)
-    defer { session = nil; reply = nil; browserWindow = nil }
-    let redirect: URL = try await withTaskCancellationHandler {
-      // A browser cannot reliably ask macOS to authenticate through itself: the system may immediately return
-      // the outgoing URL as a successful callback, or never open a page. Use our browser directly in that case.
-      let defaultBrowser = NSWorkspace.shared.urlForApplication(toOpen: url).flatMap { Bundle(url: $0)?.bundleIdentifier }
-      if let appID = Bundle.main.bundleIdentifier, defaultBrowser == appID {
-        return try await authorizeInBrowser(url: url, over: window)
+  func start(over window: NSWindow?) async throws -> GoogleSignIn.Grant {
+    defer { browserWindow = nil }
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        flow.start(open: { [weak self] url in self?.open(url, over: window) }, returned: {
+          // The browser is in front and the rest happens here. `NSApp.activate()` is refused from behind (`requestActivation`).
+          AppActivation.activate(ignoringOtherApps: true)
+        }, completion: { [weak self] result in
+          self?.browserWindow?.cancel()
+          continuation.resume(with: result)
+        })
       }
-      let redirect = try await authorizeExternally(url: url)
-      try Task.checkCancellation()
-      if redirect == url {
-        session = nil
-        reply = nil
-        return try await authorizeInBrowser(url: url, over: window)
-      }
-      return redirect
     } onCancel: {
       Task { @MainActor [weak self] in self?.cancel() }
     }
-    try Task.checkCancellation()
-    guard !cancelled else { throw DewAPIError.invalidInput("Google sign-in was cancelled.") }
-    let code = try GoogleSignIn.code(fromRedirect: redirect, state: state)
-    let idToken = try await google.idToken(code: code, verifier: verifier)
-    guard !cancelled else { throw DewAPIError.invalidInput("Google sign-in was cancelled.") }
-    try Task.checkCancellation()
-    return (idToken, nonce.raw)
   }
 
-  private func authorizeExternally(url: URL) async throws -> URL {
-    try await withCheckedThrowingContinuation { continuation in
-      let reply = WebAuthenticationReply { continuation.resume(with: $0) }
-      self.reply = reply
-      let session = ASWebAuthenticationSession(url: url, callback: .customScheme(DewBackendConfig.googleRedirectScheme),
-                                                completionHandler: reply.callback)
-      session.presentationContextProvider = self
-      session.prefersEphemeralWebBrowserSession = false
-      self.session = session
-      if cancelled || Task.isCancelled {
-        cancel()
-      } else if !session.start() {
-        reply.finish(.failure(DewAPIError.invalidInput("Couldn't open Google sign-in.")))
+  private func open(_ url: URL, over window: NSWindow?) {
+    if inDew ?? Self.opensInDew(url) {
+      guard let engine = (NSApp.delegate as? AppDelegate)?.engine else {
+        return flow.fail("Couldn't open Google sign-in. Try again, or continue with email.")
       }
+      let browser = GoogleBrowserSignInWindow(engine: engine)
+      browserWindow = browser
+      let flow = flow
+      browser.start(url: url, over: window, isReturn: { flow.isReturn($0) }) { result in
+        switch result {
+        case .success(let answer):
+          if !flow.take(answer) { flow.fail("Google sign-in didn't finish. Try again, or continue with email.") }
+        case .failure(let error):
+          // Closed, or Google's page couldn't load: the window's own words.
+          guard case .invalidInput(let message)? = error as? DewAPIError else {
+            return flow.fail("Google sign-in didn't finish. Try again, or continue with email.")
+          }
+          flow.fail(message)
+        }
+      }
+      return
+    }
+    let flow = flow
+    NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+      guard error != nil else { return }
+      Task { @MainActor in flow.fail("Couldn't open your browser. Try again, or continue with email.") }
     }
   }
 
-  private func authorizeInBrowser(url: URL, over window: NSWindow?) async throws -> URL {
-    guard let engine = (NSApp.delegate as? AppDelegate)?.engine else {
-      throw DewAPIError.invalidInput("Couldn't open Google sign-in. Please try again.")
-    }
-    let browser = GoogleBrowserSignInWindow(engine: engine)
-    browserWindow = browser
-    return try await withCheckedThrowingContinuation { continuation in
-      if cancelled || Task.isCancelled {
-        continuation.resume(throwing: DewAPIError.invalidInput("Google sign-in was cancelled."))
-      } else {
-        browser.start(url: url, over: window) { continuation.resume(with: $0) }
-      }
-    }
+  /// The default browser is this Dew or another copy of it (the installed Dew when this is a dev copy), under today's
+  /// bundle ids or the ones Dew moves to.
+  static func opensInDew(_ url: URL) -> Bool {
+    NSWorkspace.shared.urlForApplication(toOpen: url).flatMap { Bundle(url: $0)?.bundleIdentifier }.map(isDew) ?? false
+  }
+
+  static func isDew(_ bundleID: String) -> Bool {
+    bundleID == Bundle.main.bundleIdentifier
+      || ["com.dewbrowser.macos", "com.dewbrowser.macos"].contains { bundleID == $0 || bundleID.hasPrefix($0 + ".") }
   }
 
   func cancel() {
-    // Resolve ourselves: cancellation/start failure and a late framework callback must finish only once.
-    cancelled = true
-    reply?.finish(.failure(DewAPIError.invalidInput("Google sign-in was cancelled.")))
-    session?.cancel()
+    flow.cancel()
     browserWindow?.cancel()
-  }
-
-  nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-    MainActor.assumeIsolated { anchor ?? NSApp.keyWindow ?? NSWindow() }
-  }
-}
-
-/// AuthenticationServices may call back on an XPC queue. Construct the callback outside MainActor isolation, then
-/// explicitly hop back before touching UI state or resolving the continuation. A late reply is harmless.
-@MainActor
-final class WebAuthenticationReply {
-  private var completion: ((Result<URL, any Error>) -> Void)?
-
-  init(completion: @escaping (Result<URL, any Error>) -> Void) { self.completion = completion }
-
-  nonisolated var callback: @Sendable (URL?, (any Error)?) -> Void {
-    { [self] url, error in
-      Task { @MainActor in
-        if let url { finish(.success(url)) }
-        else if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
-          finish(.failure(DewAPIError.invalidInput("Google sign-in was cancelled.")))
-        } else {
-          finish(.failure(DewAPIError.invalidInput("Google sign-in didn't finish. Please try again.")))
-        }
-      }
-    }
-  }
-
-  func finish(_ result: Result<URL, any Error>) {
-    guard let completion else { return }
-    self.completion = nil
-    completion(result)
   }
 }

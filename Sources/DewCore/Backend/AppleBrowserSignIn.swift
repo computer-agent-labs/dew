@@ -1,21 +1,18 @@
 import Foundation
-import Network
 
 /// "Continue with Apple" in Safari, where Apple offers Touch ID. Apple posts its answer to Dew's server
-/// (`POST /auth/apple/return`), which sends the browser on to a listener on this Mac, on the port named in `state`. The
-/// server keeps nothing, so an answer can only reach the Mac that approved it; the nonce stays here until the token goes
-/// to the server. `state`'s secret keeps a request from anything else out.
+/// (`POST /auth/apple/return`), which sends the browser on to a listener on this Mac (`LoopbackSignIn`). The nonce
+/// stays here until the token goes to the server.
 @MainActor
 public final class AppleBrowserSignIn {
   public typealias Completion = @MainActor (Result<AppleSignInResponse.Identity, any Error>) -> Void
 
   private let config: DewBackendConfig
   private let nonce = AppleSignInResponse.makeNonce()
-  private let secret = GoogleSignIn.makeVerifier()
-  private var listener: NWListener?
-  private var completion: Completion?
-  private var returned: (@MainActor () -> Void)?
-  private var timeout: Task<Void, Never>?
+  private let loopback = LoopbackSignIn<AppleSignInResponse.Identity>(
+    parse: AppleSignInResponse.parseBrowserReturn(requestLine:secret:),
+    couldNotStart: "Couldn't start Apple sign-in. Try again, or continue with email.",
+    timedOut: "Apple sign-in didn't finish in Safari. Try again, or continue with email.")
 
   public init(config: DewBackendConfig) {
     self.config = config
@@ -25,111 +22,28 @@ public final class AppleBrowserSignIn {
   /// `returned` is called first when the answer came from Safari (not on `cancel()` or the timeout).
   public func start(timeout seconds: TimeInterval = 300, open: @escaping @MainActor (URL) -> Void, returned: @escaping @MainActor () -> Void = {},
                     completion: @escaping Completion) {
-    self.completion = completion
-    self.returned = returned
-    let parameters = NWParameters.tcp
-    parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
-    parameters.acceptLocalOnly = true
-    guard let listener = try? NWListener(using: parameters) else { return fail("Couldn't start Apple sign-in. Try again, or continue with email.") }
-    self.listener = listener
-    let secret = secret
-    listener.newConnectionHandler = { [weak self] connection in
-      connection.start(queue: .global(qos: .userInitiated))
-      Self.receive(connection, buffer: Data(), secret: secret) { answer in
-        Task { @MainActor in
-          guard let self, self.completion != nil else { return }
-          self.returned?()
-          self.finish(answer)
-        }
-      }
-    }
-    listener.stateUpdateHandler = { [weak self] state in
-      Task { @MainActor in
-        guard let self, self.completion != nil else { return }
-        switch state {
-        case .ready:
-          guard let port = self.listener?.port?.rawValue,
-                let url = self.config.appleBrowserAuthorizeRequestURL(nonceHash: self.nonce.hash, state: "\(port).\(secret)") else {
-            return self.fail("Couldn't start Apple sign-in. Try again, or continue with email.")
-          }
-          open(url)
-        case .failed:
-          self.fail("Couldn't start Apple sign-in. Try again, or continue with email.")
-        default:
-          break
-        }
-      }
-    }
-    listener.start(queue: .global(qos: .userInitiated))
-    self.timeout = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(seconds))
-      guard !Task.isCancelled else { return }
-      self?.fail("Apple sign-in didn't finish in Safari. Try again, or continue with email.")
+    let config = config, nonce = nonce
+    loopback.start(timeout: seconds, page: { config.appleBrowserAuthorizeRequestURL(nonceHash: nonce.hash, state: $0) },
+                   open: open, returned: returned) { answer in
+      completion(answer.map { identity in
+        var identity = identity
+        identity.nonce = nonce.raw
+        return identity
+      })
     }
   }
 
   public func cancel() { fail("Apple sign-in was cancelled.") }
 
   /// Safari couldn't be opened, for one.
-  public func fail(_ message: String) { finish(.failure(DewAPIError.invalidInput(message))) }
-
-  private func finish(_ answer: Result<AppleSignInResponse.Identity, any Error>) {
-    guard let completion else { return }
-    self.completion = nil
-    timeout?.cancel()
-    listener?.cancel()
-    listener = nil
-    var answer = answer
-    if case .success(var identity) = answer {
-      identity.nonce = nonce.raw
-      answer = .success(identity)
-    }
-    completion(answer)
-  }
-
-  private nonisolated static func receive(_ connection: NWConnection, buffer: Data, secret: String,
-                                          answer: @escaping @Sendable (Result<AppleSignInResponse.Identity, any Error>) -> Void) {
-    connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { data, _, done, error in
-      var buffer = buffer
-      if let data { buffer.append(data) }
-      if buffer.range(of: Data("\r\n\r\n".utf8)) != nil {
-        let line = String(decoding: buffer.prefix { $0 != 13 }, as: UTF8.self)
-        switch AppleSignInResponse.parseBrowserReturn(requestLine: line, secret: secret) {
-        case .some(.success(let identity)):
-          respond(connection, status: "200 OK", page: AppleReturnPage.finishing)
-          answer(.success(identity))
-        case .some(.failure(let error)):
-          respond(connection, status: "200 OK", page: AppleReturnPage.stopped)
-          answer(.failure(error))
-        case .none:
-          // Not this sign-in's answer (a favicon, a stray request): the sign-in keeps waiting.
-          respond(connection, status: "404 Not Found", page: "")
-        }
-      } else if done || error != nil || buffer.count > 32 * 1024 {
-        connection.cancel()
-      } else {
-        receive(connection, buffer: buffer, secret: secret, answer: answer)
-      }
-    }
-  }
-
-  private nonisolated static func respond(_ connection: NWConnection, status: String, page: String) {
-    let body = Data(page.utf8)
-    let head = "HTTP/1.1 \(status)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
-    connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
-  }
+  public func fail(_ message: String) { loopback.fail(message) }
 }
 
 extension AppleSignInResponse {
   /// The browser's request to the listener: `GET /apple-return?state=<port>.<secret>&id_token=…&user=…`, or `&error=…`.
   /// Nil when it isn't the answer to the sign-in holding `secret`.
   static func parseBrowserReturn(requestLine: String, secret: String) -> Result<Identity, any Error>? {
-    let parts = requestLine.split(separator: " ")
-    guard parts.count == 3, parts[0] == "GET",
-          let components = URLComponents(string: "http://127.0.0.1" + parts[1].replacingOccurrences(of: "+", with: "%20")),
-          components.path == "/apple-return" else { return nil }
-    let fields = Dictionary((components.queryItems ?? []).map { ($0.name, $0.value ?? "") }) { first, _ in first }
-    guard fields["state"]?.split(separator: ".").last.map(String.init) == secret else { return nil }
+    guard let fields = LoopbackSignIn<Identity>.fields(requestLine: requestLine, path: "/apple-return", secret: secret) else { return nil }
     guard let idToken = fields["id_token"], idToken.split(separator: ".").count == 3 else {
       let cancelled = fields["error"] == "cancelled"
       return .failure(DewAPIError.invalidInput(cancelled ? "Apple sign-in was cancelled." : "Apple sign-in didn't finish. Try again, or continue with email."))

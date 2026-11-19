@@ -674,15 +674,10 @@ struct SignInModalView: View {
 
   private func signInWithGoogle(_ account: DewAccount) {
     guard let backend else { return }
-    guard backend.config.googleClientSecret != nil || !backend.config.isProduction else {
-      account.reportSignInFailure(DewAPIError.invalidInput(
-        "Google sign-in isn't set up in this build (no client secret). Continue with Apple or email."))
-      return
-    }
     Task {
       do {
-        let google = try await providers.google(config: backend.config, over: NSApp.keyWindow)
-        await account.signInWithGoogle(idToken: google.idToken, nonce: google.nonce)
+        let grant = try await providers.google(config: backend.config, over: NSApp.keyWindow)
+        await account.signInWithGoogle(grant)
         finishIfSignedIn(account)
       } catch {
         account.reportSignInFailure(error)

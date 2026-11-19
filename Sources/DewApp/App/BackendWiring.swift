@@ -11,8 +11,8 @@ extension AppDelegate {
     let config: DewBackendConfig
     let deviceID = deviceID(defaults: defaults)
     if let api = options.dewAPIBase {
-      config = api.path.hasSuffix("/mock-api") ? .mock(api: api) : .custom(api: api, deviceID: deviceID, googleClientSecret: googleClientSecret)
-    } else if let own = DewBackendConfig.bundled(deviceID: deviceID, googleClientSecret: googleClientSecret) {
+      config = api.path.hasSuffix("/mock-api") ? .mock(api: api) : .custom(api: api, deviceID: deviceID)
+    } else if let own = DewBackendConfig.bundled(deviceID: deviceID) {
       config = own
     } else {
       return nil
@@ -66,15 +66,6 @@ extension AppDelegate {
       defaults.set(profileID, forKey: key)
     }
     return DewBackendConfig.deviceID(profileID: profileID, machineID: DewBackendConfig.machineID())
-  }
-
-  /// Google's installed-app client secret, if this build was given one (never committed): the
-  /// `DewGoogleClientSecret` Info.plist key (from `Config/backend.local`) or `DEW_GOOGLE_CLIENT_SECRET`.
-  static var googleClientSecret: String? {
-    let plist = (Bundle.main.object(forInfoDictionaryKey: "DewGoogleClientSecret") as? String)?.trimmingCharacters(in: .whitespaces)
-    if let plist, !plist.isEmpty, !plist.hasPrefix("$(") { return plist }
-    let env = ProcessInfo.processInfo.environment["DEW_GOOGLE_CLIENT_SECRET"]
-    return env?.isEmpty == false ? env : nil
   }
 
   /// `later`: at a launch, sync's build and the backend's start (check-in, timers, reports, models; all network) wait for

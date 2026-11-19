@@ -1,19 +1,23 @@
 import AppKit
 import DewCore
 
-/// Google authorization in Dew itself when Dew is the default browser.
-/// The OAuth callback is intercepted before external-protocol handling; no Launch Services scheme is registered.
+/// Google sign-in in a window of Dew's own, when the default browser is a Dew (`GoogleSignInSession`). The browser's
+/// way back to the sign-in's listener (`isReturn`) is caught before it loads, and handed back as the answer.
 @MainActor
 final class GoogleBrowserSignInWindow: NSObject, NSWindowDelegate, BrowserHandleDelegate {
   private let engine: any BrowserEngine
   private(set) var window: NSWindow?
   private(set) var browser: (any BrowserHandle)?
   private var completion: ((Result<URL, any Error>) -> Void)?
+  private var isReturn: (URL) -> Bool = { _ in false }
 
   init(engine: any BrowserEngine) { self.engine = engine }
 
-  func start(url: URL, over parent: NSWindow?, completion: @escaping (Result<URL, any Error>) -> Void) {
+  /// `completion`: the address `isReturn` recognised, or why the window closed without one.
+  func start(url: URL, over parent: NSWindow?, isReturn: @escaping (URL) -> Bool = { _ in false },
+             completion: @escaping (Result<URL, any Error>) -> Void) {
     self.completion = completion
+    self.isReturn = isReturn
     let window = StaysClosedWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 700),
                                    styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     window.title = "Sign in with Google — \(url.host ?? "Google")"
@@ -53,7 +57,7 @@ final class GoogleBrowserSignInWindow: NSObject, NSWindowDelegate, BrowserHandle
   func windowWillClose(_ notification: Notification) { cancel() }
 
   func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy {
-    guard request.isMainFrame, request.url.scheme?.lowercased() == DewBackendConfig.googleRedirectScheme else { return .allow }
+    guard request.isMainFrame, isReturn(request.url) else { return .allow }
     // Closing a browser during its synchronous navigation callback can re-enter Chromium. Finish on the next turn.
     Task { @MainActor [weak self] in self?.finish(.success(request.url)) }
     return .cancel

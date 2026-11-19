@@ -274,10 +274,11 @@ public final class DewAccount {
     }
   }
 
-  public func signInWithGoogle(idToken: String, nonce: String) async {
+  /// "Continue with Google": the code Google sent back, for the server to exchange (`GoogleSignIn`).
+  public func signInWithGoogle(_ grant: GoogleSignIn.Grant) async {
     signInStep = .working
     do {
-      try await finishSignIn(try await api.signInWithGoogle(idToken: idToken, nonce: nonce), method: .google)
+      try await finishSignIn(try await api.signInWithGoogle(grant), method: .google)
     } catch {
       signInStep = .failed(Self.signInFailureMessage(error))
     }

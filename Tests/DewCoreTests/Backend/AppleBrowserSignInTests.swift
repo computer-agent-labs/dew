@@ -26,6 +26,16 @@ final class AppleBrowserSignInTests: XCTestCase {
     return try XCTUnwrap(response as? HTTPURLResponse).statusCode
   }
 
+  /// Visits the listener until it refuses the connection (it stops a moment after the sign-in ends), for at most 5 s.
+  private func expectRefused(port: String, _ query: String) async throws {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while ContinuousClock.now < deadline {
+      do { _ = try await visit(port: port, query) } catch { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTFail("the listener should be gone")
+  }
+
   func testTheAnswerComesBackWithTheNonceWhoseHashWentToApple() async throws {
     let flow = AppleBrowserSignIn(config: config)
     let answered = expectation(description: "answered")
@@ -90,11 +100,7 @@ final class AppleBrowserSignInTests: XCTestCase {
     let (state, port) = try state(of: page)
     flow.cancel()
     await fulfillment(of: [answered], timeout: 5)
-    try await Task.sleep(for: .milliseconds(100))
-    do {
-      _ = try await visit(port: port, "state=\(state)&id_token=a.b.c")
-      XCTFail("the listener should be gone")
-    } catch {}
+    try await expectRefused(port: port, "state=\(state)&id_token=a.b.c")
 
     let late = AppleBrowserSignIn(config: config)
     let timedOut = expectation(description: "timed out")
