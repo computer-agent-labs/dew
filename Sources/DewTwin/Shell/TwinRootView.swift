@@ -558,6 +558,9 @@ final class TwinRootView: NSView {
     let sideShowsPage = state.sideShowsPage
     // RootView's `shadowCards`: behind a Peek the cards' shadow shrinks onto the cut-back cards.
     let peek = state.peek
+    // Each card's typing halo is cut out over the other card only when they sit side by side (RootView's `sideBySide`):
+    // a side card over the main one (hover mode) would cut away nearly all of a halo.
+    let sideBySide = geo.sideCard.map { !$0.intersects(geo.mainCard) } ?? false
     var shadows = [Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(geo.mainCard) : geo.mainCard, cornerRadius: geo.cornerRadius)]
     if let card = geo.sideCard, let content = geo.sideContent, !state.showHover {
       // `if let sideCard { SidePaneCard(…) }`: coming in, SwiftUI's default insertion: at its place, fading in on the
@@ -588,7 +591,7 @@ final class TwinRootView: NSView {
       if sideShowsPage { sideViews.releaseAfterCommit() }
       if sideShowsPage {
         sideCard.place(card: card, content: content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, peek: peek,
-                       motion: cardComes ? nil : motion)
+                       motion: cardComes ? nil : motion, neighbour: sideBySide ? geo.mainCard : nil)
         if cardComes { Self.fadeIn(sideCard, motion: motion) }
         shadows.append(Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(card) : card, cornerRadius: geo.cornerRadius))
       } else {
@@ -634,7 +637,7 @@ final class TwinRootView: NSView {
     step("cardShadow") { cardShadow.show(shadows, animation: shadowMotion) }
     step("mainCard") {
       mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
-                     peek: peek, motion: motion)
+                     peek: peek, motion: motion, neighbour: sideBySide ? geo.sideCard : nil)
     }
     // RootView's override dims: only in the active window with the command system, over each hole, clipped to the cards'
     // radius, on the shell's motion.

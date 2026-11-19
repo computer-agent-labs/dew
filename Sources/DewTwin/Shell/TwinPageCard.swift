@@ -116,6 +116,15 @@ final class TwinPageCard: NSView {
   /// the accent, 2 pt, with a 12 % glow) over it.
   private let fill = TwinCardEdges()
   private let outline = TwinCardEdges()
+  /// The typing halo (PaneCard's `PaneTypingHalo`, the shared `TypingHaloView`): one soft accent glow out from under the
+  /// card as typing starts, below everything in the card; nil with another look (`TypingLook`, `DEW_TYPING_LOOK`).
+  private let halo: TypingHaloView? = TypingLook.current == .halo ? TypingHaloView() : nil
+  private var haloObservation: TwinObservation?
+  /// What the halo shows, read by its observation (outside layout).
+  private var haloInputs = HaloInputs()
+  /// The other card in split screen, in this card's space, while the cards sit side by side (PaneCard's `neighbour`): the
+  /// halo is cut out over it.
+  private var haloAvoid: CGRect?
   /// The toolbar band: the page's top colour over the page's top, with its faint divider (PaneCard's `ToolbarBandFill`).
   private let band = ToolbarBandFillView()
   private var bandHeight: CGFloat = 0
@@ -211,6 +220,14 @@ final class TwinPageCard: NSView {
     var accent: NSColor?
   }
 
+  private struct HaloInputs {
+    var tabID: UUID?
+    var shows = false
+    var fieldFocused = false
+    var accent: NSColor = .controlAccentColor
+    var look = TypingHaloLook.soft
+  }
+
   init(app: AppState, pane: Pane) {
     self.app = app
     self.pane = pane
@@ -221,6 +238,11 @@ final class TwinPageCard: NSView {
     }()
     super.init(frame: .zero)
     wantsLayer = true
+    if let halo {
+      // Under the fill and everything else (PaneTypingHalo is the card's ZStack's first child).
+      addSubview(halo)
+      halo.layer?.zPosition = -10
+    }
     layer?.addSublayer(fill.layer)
     addSubview(container)
     addSubview(reportLayer)
@@ -269,7 +291,7 @@ final class TwinPageCard: NSView {
     })
     edgesObservation = TwinObservation(value: { [weak self] in
       var r = TwinReads()
-      r.add(self?.isTyping)
+      r.add(TypingLook.current == .ring ? self?.isTyping : false)
       r.add(self?.app.palette.accent)
       return r
     }, changed: { [weak self] _ in
@@ -279,6 +301,25 @@ final class TwinPageCard: NSView {
     })
     coverInputs = readCoverInputs()
     edgeInputs = readEdgeInputs()
+    if halo != nil {
+      // Its own observation (PaneTypingHalo's own small body): a focus change runs only this, not the card's edges.
+      haloObservation = TwinObservation(value: { [weak self] in
+        var r = TwinReads()
+        guard let self else { return r }
+        let i = self.readHaloInputs()
+        r.add(i.tabID)
+        r.add(i.shows)
+        r.add(i.fieldFocused)
+        r.add(i.accent)
+        r.add(i.look.peakOpacity)
+        return r
+      }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.haloInputs = self.readHaloInputs()
+        self.updateHalo()
+      })
+      haloInputs = readHaloInputs()
+    }
   }
 
   @available(*, unavailable)
@@ -328,7 +369,36 @@ final class TwinPageCard: NSView {
     CoverInputs(hold: app.presentationHold, fades: app.presentationRevealFades, background: app.palette.background)
   }
 
-  private func readEdgeInputs() -> EdgeInputs { EdgeInputs(typing: isTyping, accent: app.palette.accent) }
+  /// The held ring only with `DEW_TYPING_LOOK=ring` (PaneCard's `typing`): by default the edges don't read the focus.
+  private func readEdgeInputs() -> EdgeInputs {
+    EdgeInputs(typing: TypingLook.current == .ring && isTyping, accent: app.palette.accent)
+  }
+
+  /// PaneTypingHalo's reads, in its order: the look's setting and pane first, then the field's focus.
+  private func readHaloInputs() -> HaloInputs {
+    let tab = liveTab
+    var i = HaloInputs()
+    i.tabID = tab?.id
+    i.shows = app.showsTypingIndicator && Self.isFocusedPane(tab)
+    i.fieldFocused = tab?.liveState.isEditableFocused == true
+    i.accent = app.palette.accent
+    i.look = TypingHaloLook.look(for: app.palette.resolvedColorScheme)
+    return i
+  }
+
+  /// PaneCard's `isFocusedPane`: the page's pane is the workspace's focused one.
+  private static func isFocusedPane(_ tab: BrowserTab?) -> Bool {
+    guard let tab, let ws = tab.workspace else { return false }
+    return (ws.liveState.focusedOn == .secondary) == tab.displayInSideView
+  }
+
+  /// The halo from stored values (also from `place`, in the root's layout pass: no app reads).
+  private func updateHalo() {
+    guard let halo else { return }
+    let i = haloInputs
+    halo.update(tabID: i.tabID, shows: i.shows, fieldFocused: i.fieldFocused, color: i.accent.cgColor(in: effectiveAppearance),
+                look: i.look, cornerRadius: cornerRadius, inset: peekInset, avoid: haloAvoid)
+  }
 
   /// What `applyPage` shows, read from the app (outside layout).
   private func readPageInputs() -> PageInputs {
@@ -353,7 +423,9 @@ final class TwinPageCard: NSView {
 
   /// Lays the card out (PaneCard's frame maths): `card` and `content` in the root's coordinates; `peek`, a Peek is open.
   /// Called in the root's layout pass: reads only what the card stored (port rule 1).
-  func place(card: CGRect, content: CGRect, cornerRadius: CGFloat, band: CGFloat, peek: Bool, motion: Animation?) {
+  /// `neighbour`: the other card in the root's coordinates while the two sit side by side (the halo is cut out over it).
+  func place(card: CGRect, content: CGRect, cornerRadius: CGFloat, band: CGFloat, peek: Bool, motion: Animation?,
+             neighbour: CGRect? = nil) {
     self.peek = peek
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
     let clip = card.insetBy(dx: inset, dy: inset)
@@ -393,6 +465,12 @@ final class TwinPageCard: NSView {
     newPage?.place(inside.insetBy(dx: peekInset, dy: peekInset), cornerRadius: contentRadius, animation: peekMotion)
     fill.place(inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
     outline.place(inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
+    if let halo {
+      // The clip's size, at the card's place (PaneTypingHalo's frame); the other card in its space.
+      TwinLayerMotion.set(halo, frame: inside, animation: motion)
+      haloAvoid = neighbour.map { $0.offsetBy(dx: -clip.minX, dy: -clip.minY) }
+      updateHalo()
+    }
     container.cutBack(by: peekInset, cornerRadius: contentRadius)
     TwinLayerMotion.set(reportLayer, frame: inside, animation: motion)
     (reportLayer as? any PageReportOverlay)?.cutBack(peekInset, cornerRadius: contentRadius, animation: peekMotion)
@@ -491,6 +569,7 @@ final class TwinPageCard: NSView {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     updateEdges()
+    updateHalo()
     // The cover's colour (the palette's, compared by equality) resolves again in the new appearance.
     updateCover()
   }
