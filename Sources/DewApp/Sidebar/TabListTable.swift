@@ -2633,7 +2633,8 @@ struct SidebarSwitchRows: Equatable {
 /// The scroll offsets around a part's offset for which its pinned row or stuck label, read at that offset, comes out the
 /// same: every comparison of the offset made reading it narrows the range to its own side of the compared edge (both
 /// ends open: on an edge, it may go either way), and a reading that moves with the offset (a label pushed out by the
-/// next, a pin held under its section's first row) holds for no other offset.
+/// next, a pin held under its section's first row) holds for no other offset, but still for its own: a part that hasn't
+/// scrolled since (the Side part while Main scrolls) keeps what it read.
 struct StickyOffsetRange: Equatable {
   let offset: CGFloat
   private(set) var lower = -CGFloat.infinity, upper = CGFloat.infinity
@@ -2646,7 +2647,7 @@ struct StickyOffsetRange: Equatable {
   }
   /// The reading changes with the offset itself.
   mutating func moving() { lower = offset; upper = offset }
-  func holds(_ offset: CGFloat) -> Bool { offset > lower && offset < upper }
+  func holds(_ offset: CGFloat) -> Bool { offset == self.offset || (offset > lower && offset < upper) }
 }
 
 /// A page drag's row passes, one per display frame at most (`TabListController.scheduleRebuild`). After a pass, until
