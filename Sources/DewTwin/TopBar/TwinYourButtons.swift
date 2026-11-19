@@ -13,14 +13,23 @@ import DewCore
 @MainActor
 final class TwinRemoveBadge: NSView {
   var action: (() -> Void)?
-  /// Fading out with its button (taken out of its place): it takes no clicks.
-  var leaving = false
+  /// On its way out (customizing ended, or its button went): it takes no clicks, isn't a control to VoiceOver and isn't
+  /// where an E2E test finds it (today's removed view leaves the tree at once, its transition only drawn); back, it is.
+  var leaving = false {
+    didSet {
+      guard leaving != oldValue else { return }
+      if leaving { E2EViewFramesTwin.untag(self) } else { E2EViewFramesTwin.tag(self, frameID) }
+    }
+  }
+  /// Its E2E frame's name (`buttonEditor.remove.<id>`).
+  private let frameID: String
   private let disc = TwinStillShapeLayer()
   private let glyph = TwinStillLayer()
   /// The disc and the glyph, scaled about the badge's centre as it comes and goes (`.transition(.scale…)`).
   let content = TwinStillLayer()
 
   init(identifier: String, label: String = "Remove") {
+    frameID = identifier
     super.init(frame: CGRect(x: 0, y: 0, width: 14, height: 14))
     wantsLayer = true
     disc.shadowColor = NSColor.black.cgColor
@@ -43,6 +52,7 @@ final class TwinRemoveBadge: NSView {
   override var isFlipped: Bool { true }
   override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func isAccessibilityElement() -> Bool { !leaving }
 
   /// `.contentShape(Circle())`.
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -231,6 +241,7 @@ enum TwinYourButtons {
         return
       }
       layer.setValue(true, forKey: outlineLeavingKey)
+      // Hidden when the fade is over (a fade whose end never comes leaves it clear, and the next arrival turns it back).
       CATransaction.begin()
       CATransaction.setCompletionBlock { [weak layer] in
         MainActor.assumeIsolated {
@@ -412,23 +423,12 @@ final class TwinEditableDecor {
       // Going only when it was showing: a later pass (another observation's layout, with no curve) leaves an exit under
       // way to finish (it removed the − at once: the title pill's, as customizing ended).
       if badge.superview != nil, self.editing {
-        generation += 1
-        let current = generation
-        if let motion, let layer = badge.layer {
-          badge.leaving = true
-          CATransaction.begin()
-          CATransaction.setCompletionBlock { [weak self] in
-            MainActor.assumeIsolated {
-              guard let self, self.generation == current else { return }
-              self.badge.removeFromSuperview()
-            }
-          }
+        if let motion {
           // Customizing ended with the button still here: `.transition(.scale.combined(with: .opacity))` to its centre.
           // The button went (folded, or taken out): the − goes with it, on the button's own `.opacity`.
-          TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
-          if visible { TwinLayerMotion.set(badge.content, "transform.scale", to: 0, animation: motion) }
-          CATransaction.commit()
+          fadeOutBadge(motion, scaled: visible)
         } else {
+          generation += 1
           badge.removeFromSuperview()
         }
       }
@@ -446,23 +446,31 @@ final class TwinEditableDecor {
     registered = false
     surface.removeFromSuperview()
     generation += 1
-    guard let motion, editing, badge.superview != nil, let layer = badge.layer else {
+    guard let motion, editing, badge.superview != nil else {
       badge.removeFromSuperview()
       return nil
     }
     editing = false
-    badge.leaving = true
+    fadeOutBadge(motion, scaled: false)
+    return badge
+  }
+
+  /// The − goes on `motion`: faded (and scaled to its centre, `scaled`), out of the tree once the motion has run, unless
+  /// it came back first. Timed, not on the fade's completion: a decor dropped with its button (or a layer not drawn)
+  /// left the − in the tree for good.
+  private func fadeOutBadge(_ motion: Animation, scaled: Bool) {
+    generation += 1
     let current = generation
-    CATransaction.begin()
-    CATransaction.setCompletionBlock { [weak self] in
+    badge.leaving = true
+    if let layer = badge.layer { TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion) }
+    if scaled { TwinLayerMotion.set(badge.content, "transform.scale", to: 0, animation: motion) }
+    let badge = self.badge
+    DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak self] in
       MainActor.assumeIsolated {
-        guard let self, self.generation == current else { return }
-        self.badge.removeFromSuperview()
+        if let self, self.generation != current { return }
+        badge.removeFromSuperview()
       }
     }
-    TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
-    CATransaction.commit()
-    return badge
   }
 }
 
@@ -920,7 +928,7 @@ final class TwinButtonCluster: NSView {
   private var fadeGeneration = 0
 
   /// `view` fades out where it is on `motion`, then `gone` runs; at once without a motion, or off screen.
-  private func fadeOut(_ view: NSView, motion: Animation?, gone: @escaping () -> Void) {
+  private func fadeOut(_ view: NSView, motion: Animation?, gone: @escaping @Sendable @MainActor () -> Void) {
     guard let motion, let layer = view.layer, !view.isHidden, view.window != nil else {
       fading[ObjectIdentifier(view)] = nil
       gone()
@@ -931,8 +939,9 @@ final class TwinButtonCluster: NSView {
     fadeGeneration += 1
     let current = fadeGeneration
     fading[id] = (view, current, rest)
-    CATransaction.begin()
-    CATransaction.setCompletionBlock { [weak self, weak view] in
+    TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+    // Once the motion has run (timed: a fade's completion never comes for a layer that isn't drawn).
+    DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak self, weak view] in
       MainActor.assumeIsolated {
         guard let self, let view, self.fading[id]?.generation == current else { return }
         self.fading[id] = nil
@@ -941,8 +950,6 @@ final class TwinButtonCluster: NSView {
         if let layer = view.layer { TwinLayerMotion.set(layer, "opacity", to: CGFloat(rest), animation: nil) }
       }
     }
-    TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
-    CATransaction.commit()
   }
 
   /// Views fading out where they were (a button taken out, its −), each at its place in the bar (the superview's points):
