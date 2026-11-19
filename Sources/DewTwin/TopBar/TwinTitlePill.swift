@@ -304,7 +304,10 @@ final class TwinTitlePill: NSView {
       decor(.builtIn(.backForward), host: navProbe).update(editing: true, dragged: s.dragged == .builtIn(.backForward), visible: true,
                                                            frame: frame, in: self, motion: layoutMotion)
     } else {
-      decors[.builtIn(.backForward)]?.update(editing: false, dragged: false, visible: false, frame: .zero, in: self, motion: nil)
+      // Customizing ended with back and forward still here: their − goes on the change's curve (scaled to its centre and
+      // faded, as the right-hand buttons' do), not at once.
+      decors[.builtIn(.backForward)]?.update(editing: false, dragged: false, visible: s.hasBackForward && !nav.isEmpty, frame: .zero,
+                                             in: self, motion: layoutMotion)
     }
     TwinYourButtons.outline(editOutline, in: bounds, shown: s.editing, appearance: effectiveAppearance, motion: layoutMotion)
     if s.editing != registeredBar || s.editing {

@@ -17,6 +17,8 @@ final class TwinRemoveBadge: NSView {
   var leaving = false
   private let disc = TwinStillShapeLayer()
   private let glyph = TwinStillLayer()
+  /// The disc and the glyph, scaled about the badge's centre as it comes and goes (`.transition(.scale…)`).
+  let content = TwinStillLayer()
 
   init(identifier: String, label: String = "Remove") {
     super.init(frame: CGRect(x: 0, y: 0, width: 14, height: 14))
@@ -24,8 +26,9 @@ final class TwinRemoveBadge: NSView {
     disc.shadowColor = NSColor.black.cgColor
     disc.shadowOpacity = 0.25
     disc.shadowRadius = 1
-    layer?.addSublayer(disc)
-    layer?.addSublayer(glyph)
+    layer?.addSublayer(content)
+    content.addSublayer(disc)
+    content.addSublayer(glyph)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel(label)
@@ -62,6 +65,8 @@ final class TwinRemoveBadge: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let discRect = CGRect(x: bounds.midX - 6.5, y: bounds.midY - 6.5, width: 13, height: 13)
+    content.bounds = bounds
+    content.position = CGPoint(x: bounds.midX, y: bounds.midY)
     disc.frame = bounds
     disc.path = CGPath(ellipseIn: discRect, transform: nil)
     disc.fillColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
@@ -211,12 +216,40 @@ final class TwinSpaceSlot: NSView {
 enum TwinYourButtons {
   /// A place's dashed outline while customizing (`ButtonEditing.outline`): 8 pt continuous corners, 1 pt dashes of 3 and
   /// 3, the primary at 30 %, inside the place's own frame. A place that grows or shrinks while customizing takes its outline
-  /// along on `motion` (the overlay's shape follows the buttons' frame on each frame of today's glide); one coming in is
-  /// drawn at once.
+  /// along on `motion` (the overlay's shape follows the buttons' frame on each frame of today's glide). It comes and goes
+  /// as `if isEditing { ButtonEditing.outline }` does: the default `.opacity` transition on the change's curve (customizing
+  /// starting or ending, `withAppAnimation(.fastSnap)`), fading in where it lands and out where it was; at once with none.
   static func outline(_ layer: CAShapeLayer, in rect: CGRect, shown: Bool, appearance: NSAppearance, motion: Animation? = nil) {
+    let leaving = (layer.value(forKey: outlineLeavingKey) as? Bool) ?? false
+    let generation = ((layer.value(forKey: outlineGenerationKey) as? Int) ?? 0) + 1
+    guard shown else {
+      // Already gone, or going (a later pass with no curve leaves the fade to finish).
+      guard !layer.isHidden, !leaving else { return }
+      layer.setValue(generation, forKey: outlineGenerationKey)
+      guard let motion else {
+        layer.isHidden = true
+        return
+      }
+      layer.setValue(true, forKey: outlineLeavingKey)
+      CATransaction.begin()
+      CATransaction.setCompletionBlock { [weak layer] in
+        MainActor.assumeIsolated {
+          guard let layer, (layer.value(forKey: TwinYourButtons.outlineGenerationKey) as? Int) == generation else { return }
+          layer.setValue(false, forKey: TwinYourButtons.outlineLeavingKey)
+          layer.isHidden = true
+          TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil)
+        }
+      }
+      TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+      CATransaction.commit()
+      return
+    }
     let arriving = layer.isHidden
-    layer.isHidden = !shown
-    guard shown else { return }
+    if arriving || leaving {
+      layer.setValue(generation, forKey: outlineGenerationKey)
+      layer.setValue(false, forKey: outlineLeavingKey)
+    }
+    layer.isHidden = false
     layer.fillColor = nil
     layer.lineWidth = 1
     layer.lineDashPattern = [3, 3]
@@ -225,7 +258,13 @@ enum TwinYourButtons {
     TwinLayerMotion.set(layer, path: TwinShapes.continuous(CGRect(origin: .zero, size: rect.size).insetBy(dx: 0.5, dy: 0.5), radius: 7.5),
                         animation: move)
     layer.strokeColor = NSColor.labelColor.opacity(0.3).cgColor(in: appearance)
+    // In from clear where it lands; turned back while leaving, from where it shows (the motions add).
+    if arriving, motion != nil { TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil) }
+    TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
   }
+
+  private static let outlineLeavingKey = "twinOutlineLeaving"
+  private static let outlineGenerationKey = "twinOutlineGeneration"
 
   /// A button's right-click (`EditableButton`'s `.contextMenu`): Remove Button (Remove Space), then Customize Buttons….
   static func menu(_ item: ButtonLayout.Item, in place: ButtonLayout.Place, app: AppState) -> NSMenu {
@@ -353,23 +392,30 @@ final class TwinEditableDecor {
       surface.frame = frame
       let arriving = badge.superview !== container || !self.editing
       if badge.superview !== container { container.addSubview(badge, positioned: .above, relativeTo: surface) }
+      badge.leaving = false
       // Clear of the place's outline, which runs along the first button's edge and the buttons' tops; moving with its
       // button on the layout's curve (set at once it stood at its end while the button glided there).
       TwinLayerMotion.set(badge, frame: CGRect(x: frame.minX + 1, y: frame.minY + 1, width: 14, height: 14),
                           animation: arriving ? nil : motion)
       generation += 1
       if arriving, let layer = badge.layer {
-        // `.transition(.scale.combined(with: .opacity))`, about its centre.
-        badge.wantsLayer = true
-        TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil)
+        // `.transition(.scale.combined(with: .opacity))`: from nothing at its centre, and clear.
+        if motion != nil {
+          TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil)
+          TwinLayerMotion.set(badge.content, "transform.scale", to: 0, animation: nil)
+        }
         TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
+        TwinLayerMotion.set(badge.content, "transform.scale", to: 1, animation: motion)
       }
     } else {
       surface.removeFromSuperview()
-      if badge.superview != nil {
+      // Going only when it was showing: a later pass (another observation's layout, with no curve) leaves an exit under
+      // way to finish (it removed the − at once: the title pill's, as customizing ended).
+      if badge.superview != nil, self.editing {
         generation += 1
         let current = generation
-        if let motion, let layer = badge.layer, self.editing {
+        if let motion, let layer = badge.layer {
+          badge.leaving = true
           CATransaction.begin()
           CATransaction.setCompletionBlock { [weak self] in
             MainActor.assumeIsolated {
@@ -377,7 +423,10 @@ final class TwinEditableDecor {
               self.badge.removeFromSuperview()
             }
           }
+          // Customizing ended with the button still here: `.transition(.scale.combined(with: .opacity))` to its centre.
+          // The button went (folded, or taken out): the − goes with it, on the button's own `.opacity`.
           TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+          if visible { TwinLayerMotion.set(badge.content, "transform.scale", to: 0, animation: motion) }
           CATransaction.commit()
         } else {
           badge.removeFromSuperview()
