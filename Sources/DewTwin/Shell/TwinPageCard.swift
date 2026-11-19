@@ -947,8 +947,10 @@ final class TwinPoppedOutPlaceholder: NSView {
   private let app: AppState
   let tab: BrowserTab
   private let tint = TwinStillLayer()
-  /// The icon and the words, breathing together.
-  private let stack = NSView()
+  /// The icon and the words, breathing together; flipped, so the icon is laid out above the words (top-down, as today's
+  /// VStack: a plain view's y runs up and put the words over the icon).
+  private let stack = Stack()
+  private final class Stack: NSView { override var isFlipped: Bool { true } }
   private let icon = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "")
   private var hovering = false
