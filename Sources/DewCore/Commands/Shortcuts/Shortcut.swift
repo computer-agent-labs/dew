@@ -190,6 +190,15 @@ public struct Shortcut: Hashable, Sendable, Codable, CustomStringConvertible {
 
   public var isFake: Bool { displayKey != nil }
 
+  /// ⌘Q and ⌥⌘Q: the keyboard pipeline takes them for quitting (hold or double-tap) before it matches any shortcut
+  /// (`KeyEventPipeline`, step 7), so a command given them would never run. Settings › Shortcuts and Dew Agent Help refuse
+  /// them; a mapping that already has them (saved or synced) just never fires.
+  public static func quitsDew(_ modifiers: ShortcutModifiers, _ character: Character?) -> Bool {
+    modifiers.subtracting(.option) == .command && character == "q"
+  }
+
+  public var quitsDew: Bool { !isFake && Self.quitsDew(modifiers, key.character) }
+
   public static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.key == rhs.key && lhs.modifiers == rhs.modifiers && lhs.displayKey == rhs.displayKey
   }

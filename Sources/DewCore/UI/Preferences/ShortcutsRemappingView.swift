@@ -331,16 +331,32 @@ struct ShortcutRemapRow: View {
   }
 }
 
-/// "Recording shortcut…" with the live modifier keycaps (override key excluded).
+/// "Recording shortcut…" with the live modifier keycaps (override key excluded), and why the last keys were refused
+/// (⌘Q: `ShortcutStore.refusal`), in the warning style of a clashing row, while it goes on recording.
 struct RecordingShortcutPopover: View {
   let env: CommandEnvironment
   var body: some View {
     let flags = env.keyboard.currentModifiers.subtracting(env.overrideFlag).flagStrings
     VStack(spacing: 8) {
       Text("Recording shortcut…")
-      HStack(spacing: 2) {
-        ForEach(ShortcutModifiers.menuOrdered(flags), id: \.self) { flag in
-          KeycapView(token: flag, size: 18, style: flags.contains("shift") ? .secondary : .primary)
+      // One slot under the title (empty while no key is held): the held keys, then the refusal, 8 apart, so the note
+      // sits 8 under the title, not 16 under an empty keycap row.
+      VStack(spacing: 8) {
+        if !flags.isEmpty {
+          HStack(spacing: 2) {
+            ForEach(ShortcutModifiers.menuOrdered(flags), id: \.self) { flag in
+              KeycapView(token: flag, size: 18, style: flags.contains("shift") ? .secondary : .primary)
+            }
+          }
+        }
+        if let refused = env.keyboard.recordingRefused, let refusal = env.shortcuts.refusal(refused) {
+          HStack(spacing: 4) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.alert)
+            Text(refusal)
+          }
+          .font(SettingsMetrics.subtitleFont)
+          .accessibilityElement(children: .combine)
+          .uiAnchor("preferences.shortcuts.refused")
         }
       }
     }

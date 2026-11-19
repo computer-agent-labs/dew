@@ -236,8 +236,16 @@ public final class ShortcutStore {
 
   // MARK: Remapping
 
-  /// Replace `oldShortcut` (or append when nil / not found) — recording a shortcut in the remap UI.
+  /// Why recording `shortcut` is refused, as the "Recording shortcut…" popover says it, or nil. ⌘Q and ⌥⌘Q quit Dew
+  /// before any shortcut runs (`Shortcut.quitsDew`).
+  public func refusal(_ shortcut: Shortcut) -> String? {
+    shortcut.quitsDew ? "\(glyphs(for: shortcut)) quits Dew." : nil
+  }
+
+  /// Replace `oldShortcut` (or append when nil / not found) — recording a shortcut in the remap UI. Refused keys
+  /// (`refusal`) change nothing.
   public func update(_ shortcut: Shortcut, replacing oldShortcut: Shortcut?, for id: CommandID) {
+    guard refusal(shortcut) == nil else { return }
     if knowUserCommand(id, (settings.settings.remappedCommands[id.rawValue] ?? []).filter { $0 != oldShortcut } + [shortcut]) { return }
     guard remappableIDs.contains(id) else { return }
     var shortcuts = standardMapping[id] ?? []
