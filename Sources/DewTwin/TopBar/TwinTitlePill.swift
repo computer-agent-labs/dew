@@ -37,7 +37,7 @@ final class TwinTitlePill: NSView {
   private let title = TwinPillTitleLabel(labelWithString: "")
   /// The title's size for its current words (measuring a text field on every layout was most of the top bar's time).
   private var measuredTitle: CGSize?
-  /// The title's words' own width (`measuredTitle`'s without the label's insets or rounding): what today's `Text` takes.
+  /// The title's words' own width (`measuredTitle`'s without the label's insets), rounded up to the pixel as today's `Text`.
   private var measuredWords: CGFloat = 0
   private let titleGroup = NSView()
   /// Over the title's zone: its tooltip, its accessibility ("Edit address"); clicks go to the pill.
@@ -963,8 +963,8 @@ final class TwinTitlePill: NSView {
         title.stringValue = s.title
         let size = title.intrinsicContentSize
         measuredTitle = CGSize(width: ceil(size.width), height: ceil(size.height))
-        // The words' own width, unrounded, as SwiftUI's `Text` takes it (the label's is its cell's, rounded up, with insets).
-        measuredWords = title.attributedStringValue.size().width
+        // The words' own width rounded up to the pixel, as SwiftUI sizes a `Text` (the label's is its cell's, with insets).
+        measuredWords = (title.attributedStringValue.size().width * scale).rounded(.up) / scale
       }
       // Set again only when it isn't already: setting it marks the text field for display, so the title drew again.
       if title.textColor != .labelColor { title.textColor = .labelColor }
@@ -1399,8 +1399,8 @@ final class TwinTitlePill: NSView {
   /// `URLTitle` ("Show website address"): the scheme only while the pointer is on the title (60 %), the host medium at
   /// 80 %, the path at 60 %, the query and fragment at 62.5 % of that; body, one line.
   /// The address as today's `URLTitle` shows it, and its width. Today's is an `HStack(spacing: 0)` of one `Text` per part
-  /// (scheme, host, path, query, fragment): each measured alone, each placed at the sum of those before it rounded to
-  /// the pixel, no kerning from one to the next. One string here, so each part's last letter carries the kern that puts
+  /// (scheme, host, path, query, fragment): each measured alone and sized up to the whole pixel, each placed at the sum
+  /// of those before it, no kerning from one to the next. One string here, so each part's last letter carries the kern that puts
   /// the next where today's starts (measured 19 Nov: one run of text came out 3 pt narrower, its parts drifting).
   private func urlTitle(_ url: URL?, hovering: Bool, scale: CGFloat) -> (NSAttributedString, CGFloat) {
     let regular = NSFont.systemFont(ofSize: 13), medium = NSFont.systemFont(ofSize: 13, weight: .medium)
@@ -1417,7 +1417,8 @@ final class TwinTitlePill: NSView {
     if let q = comps.query { parts.append(NSAttributedString(string: "?\(q)", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
     if let f = comps.fragment { parts.append(NSAttributedString(string: "#\(f)", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
     parts = parts.filter { $0.length > 0 }
-    let widths = parts.map { $0.size().width }
+    // Each `Text` as SwiftUI sizes it: its words' width rounded up to the pixel (today's frames are whole: 223 pt here).
+    let widths = parts.map { ($0.size().width * scale).rounded(.up) / scale }
     var start: CGFloat = 0
     for (i, part) in parts.enumerated() {
       out.append(part)
