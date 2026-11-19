@@ -612,7 +612,8 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     y += hiddenHeight
     // The search and the Space beside it, then the results (5 rows at most, then it scrolls).
     y += 12
-    let fieldHeight: CGFloat = 22
+    // `TextField(...).textFieldStyle(.roundedBorder)` is 24 pt tall on macOS 26 (the Space's 22 pt chip centred beside it).
+    let fieldHeight: CGFloat = 24
     let spaceWidth = space.idealWidth
     if apply {
       search.frame = CGRect(x: 14, y: y, width: max(0, inner - 8 - spaceWidth), height: fieldHeight)
