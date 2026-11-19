@@ -121,6 +121,9 @@ final class TwinLazySearch: NSView {
     glass.rimInset = 1
     clip.addSubview(glass)
     headerIcon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
+    // Over the glass: AppKit keeps the clip's subviews' layers in their order and a sublayer of its own can end up under
+    // them, where the card's glass hid the magnifier (and a mode's or site's icon) in every capture.
+    headerIcon.zPosition = 1
     clip.layer?.addSublayer(headerIcon)
     ghost.font = .systemFont(ofSize: 18)
     ghost.lineBreakMode = .byClipping
@@ -1153,10 +1156,13 @@ final class TwinLazySearch: NSView {
     let showsChips = showsTab || showsModifiers
     tabChip.isHidden = !showsTab
     for (_, chip) in modifierChips { chip.isHidden = !showsModifiers }
-    var trailing = clip.bounds.width + 1 - 20 - 1
+    // 20 pt in from the card's edge (`clip.bounds.width + 1` in the clip's coordinates): today's header is laid out on
+    // the whole card and only clipped 1 pt in, so its `.padding(.trailing, 20)` counts from the edge (the chips sat 1 px
+    // left of today's).
+    var trailing = clip.bounds.width + 1 - 20
     // ⌥⌘N's bar floats alone over another app: an × at its end, 16 pt in, 10 after the field or the chips' 20 pt.
     if let closeButton {
-      let end = clip.bounds.width + 1 - 16 - 1
+      let end = clip.bounds.width + 1 - 16
       closeButton.frame = CGRect(x: end - 24, y: headerY + (Self.headerHeight - 24) / 2, width: 24, height: 24)
       trailing = closeButton.frame.minX - 10 - (showsChips || picking ? 20 : 0)
     }
