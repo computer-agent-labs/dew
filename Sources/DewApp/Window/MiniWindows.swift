@@ -884,10 +884,12 @@ final class MiniWindow: NSWindow {
   /// back out of full screen, and as that ends `-[NSWindow _didExitFullScreen]` makes it key and orders it front, and
   /// again once its Space is gone (`-[NSApplication activeSpaceChanged:]`). Its controller was gone by then: an empty
   /// window stayed on the desktop, and Dew counted it as a window on screen (a Dock click brought nothing back).
-  private(set) var isClosed = false
+  private var isClosed = false
   private var exitObserver: NSObjectProtocol?
 
   override func close() {
+    // Once: closed again (the account switch closes every window), it would add another observer, never removed.
+    guard !isClosed else { return }
     let inFullScreen = styleMask.contains(.fullScreen)
     // Nothing to see while it leaves: its page is already back in its workspace.
     if inFullScreen { alphaValue = 0 }
