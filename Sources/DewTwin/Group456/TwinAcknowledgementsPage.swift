@@ -222,15 +222,21 @@ final class TwinAcknowledgementsPage: NSView, NSTextFieldDelegate {
   /// A scroll, or the clip narrowing as a legacy scroller comes (the column is centred in the clip): the header and
   /// the column again when the width changed.
   @objc private func scrolled() {
-    if scroll.contentView.frame.width != columnX * 2 + columnWidth { placeHeader() }
+    if Self.contentWidth(scroll) != columnX * 2 + columnWidth { placeHeader() }
     placeList()
+  }
+
+  static func contentWidth(_ scroll: NSScrollView) -> CGFloat {
+    NSScroller.preferredScrollerStyle == .legacy
+      ? scroll.bounds.width - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : scroll.bounds.width
   }
 
   /// The header, top down, and where the list starts.
   private func placeHeader() {
-    // The clip's own width: with a legacy scroller showing (a Mac with a mouse), `contentSize` still counted its 15 pt,
-    // and the column sat 7.5 pt right of today's (SwiftUI centres it in what's left of the scroller; 19 Nov).
-    let full = scroll.contentView.frame.width
+    // What SwiftUI's ScrollView leaves its content: with legacy scrollers (a Mac with a mouse) it keeps the scroller's
+    // width beside the column whether the clip does or not, and centres the column in the rest (the column sat 9 px right
+    // of today's).
+    let full = Self.contentWidth(scroll)
     columnWidth = max(0, min(680, full - 64))
     columnX = (full - columnWidth) / 2
     var y: CGFloat = 64
@@ -274,7 +280,7 @@ final class TwinAcknowledgementsPage: NSView, NSTextFieldDelegate {
       TwinUnpackedText.place(note, x: columnX, y: bottom + 22, width: columnWidth, height: nh)
       bottom += 22 + nh
     }
-    let docFrame = CGRect(x: 0, y: 0, width: scroll.contentView.frame.width, height: max(bottom + 40, scroll.contentView.frame.height))
+    let docFrame = CGRect(x: 0, y: 0, width: Self.contentWidth(scroll), height: max(bottom + 40, scroll.contentView.frame.height))
     if document.frame != docFrame { document.frame = docFrame }
     for (id, view) in shown {
       guard let k = items.firstIndex(where: { $0.id == id }) else { continue }
