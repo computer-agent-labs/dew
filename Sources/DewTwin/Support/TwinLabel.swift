@@ -253,6 +253,18 @@ final class TwinWrapLabel: NSTextField {
     set { super.cellClass = newValue }
   }
 
+  /// Held to one line, its natural width holds the cell's 2 pt either side, as `TwinLabel`'s does: on macOS 26 a wrapping field measures
+  /// the bare text, so a title that fits on one line broke before its last word (a tooltip's "Show left panel" showed
+  /// "Show").
+  override var intrinsicContentSize: NSSize {
+    let size = super.intrinsicContentSize
+    // Held to one line only: a label that may wrap keeps AppKit's measure (its lines break where they break).
+    guard maximumNumberOfLines == 1, let cell, size.width != NSView.noIntrinsicMetric else { return size }
+    let limit = preferredMaxLayoutWidth > 0 ? preferredMaxLayoutWidth : CGFloat.greatestFiniteMagnitude
+    let fit = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: limit, height: .greatestFiniteMagnitude))
+    return NSSize(width: max(size.width, min(ceil(fit.width), limit)), height: size.height)
+  }
+
   // SwiftUI puts a `Text`'s origin on the window's pixel grid (`TwinTextPixels`): a label centred or laid out on a
   // fraction of a pixel drew its words that fraction off today's , each glyph's edges blended.
   override var frame: NSRect {
