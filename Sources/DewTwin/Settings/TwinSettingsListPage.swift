@@ -98,8 +98,6 @@ final class TwinSettingsListPage: NSView {
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
-    // SwiftUI's ScrollView: overlay scrollers, hidden at rest, whatever the Mac's "Show scroll bars" says.
-    scroll.scrollerStyle = .overlay
     scroll.documentView = column
     scroll.wantsLayer = true
     scroll.layer?.cornerRadius = 10

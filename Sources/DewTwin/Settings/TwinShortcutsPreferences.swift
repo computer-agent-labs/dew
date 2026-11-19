@@ -44,7 +44,8 @@ final class TwinShortcutsPage: NSView {
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
-    // SwiftUI's ScrollView: overlay scrollers, hidden at rest, whatever the Mac's "Show scroll bars" says.
+    // Today's list (`.padding(.trailing, -14)`) puts a legacy scroller outside the page, where it never shows: overlay,
+    // hidden at rest, so the twin's doesn't stand beside the card on a Mac with a mouse (measured 19 Nov).
     scroll.scrollerStyle = .overlay
     scroll.documentView = column
     addSubview(scroll)
