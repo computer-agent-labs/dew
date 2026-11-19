@@ -131,8 +131,10 @@ final class TwinModalSearchList: NSView {
   /// the HStack's 10 pt spacings (after the icon, before the Spacer) and the text's own 10 pt leading padding; a right
   /// text adds its second Spacer's 10 pt, its 10 pt and its 10 pt padding, the key caps 10 pt and their width.
   static func textWidth(rowWidth: CGFloat, rightTextWidth: CGFloat?, capsWidth: CGFloat) -> CGFloat {
-    var w = rowWidth - 40 - 30 - 10 - 10 - 10
-    if let rightTextWidth { w -= 30 + rightTextWidth }
+    // A `Spacer()` keeps its minimum length (the system's 8 pt) even when the text wants the room: today's notification row
+    // wraps at ~400 pt, between Help's 391 pt line that fits and its own 405 pt line that doesn't.
+    var w = rowWidth - 40 - 30 - 10 - 10 - 10 - 8
+    if let rightTextWidth { w -= 30 + 8 + rightTextWidth }
     if capsWidth > 0 { w -= 10 + capsWidth }
     return max(0, w)
   }
