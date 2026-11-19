@@ -208,14 +208,21 @@ enum TwinKeycap {
         let s = ink.size()
         ink.draw(at: CGPoint(x: pixel(inner.midX - s.width / 2), y: pixel(inner.midY - s.height / 2)))
       } else if let glyph {
-        let tinted = glyph.withSymbolConfiguration(.init(paletteColors: [NSColor(cgColor: inkCG) ?? .labelColor])) ?? glyph
-        let s = tinted.size
+        // One colour over the whole symbol, as SwiftUI's `foregroundColor` draws it: the symbol's shape filled with the ink
+        // (a one-colour palette configuration drew ⌘ and ⌥ faint grey on the cap, the letter beside them full ink).
+        let s = glyph.size
+        let r = CGRect(x: -s.width / 2, y: -s.height / 2, width: s.width, height: s.height)
         cg.saveGState()
         // Its frame's origin on a pixel, as SwiftUI places the symbol's image.
         cg.translateBy(x: pixel(inner.midX - s.width / 2) + s.width / 2, y: pixel(inner.midY - s.height / 2) + s.height / 2)
         // SwiftUI turns clockwise on screen; y is up here.
         cg.rotate(by: -rotation * .pi / 180)
-        tinted.draw(in: CGRect(x: -s.width / 2, y: -s.height / 2, width: s.width, height: s.height))
+        cg.beginTransparencyLayer(auxiliaryInfo: nil)
+        glyph.draw(in: r)
+        cg.setBlendMode(.sourceIn)
+        cg.setFillColor(inkCG)
+        cg.fill(r)
+        cg.endTransparencyLayer()
         cg.restoreGState()
       }
       if poppedOut {
