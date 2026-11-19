@@ -432,6 +432,38 @@ final class LayoutStateTests: ShellTestCase {
     XCTAssertEqual(layout.savedLeftPanelWidth, 280)
   }
 
+  /// A docked sidebar hidden by a small window comes back when a later launch's window is widened: what it was before
+  /// the window became small is saved with the small-window mode, not only kept in memory.
+  func testDockedSidebarHiddenByASmallWindowComesBackAfterARelaunch() {
+    let before = makeLayout()
+    before.leftPanelFloatingEnabled = false
+    before.leftPanelWidth = 280
+    before.updateWindowWidth(800)
+    XCTAssertFalse(before.showLeftPanel)
+
+    let after = makeLayout()
+    XCTAssertTrue(after.isSmallWindow)
+    XCTAssertFalse(after.showLeftPanel, "still hidden while the window is small")
+    after.updateWindowWidth(1400)
+
+    XCTAssertTrue(after.showLeftPanel, "docked again once the window is wide")
+    XCTAssertFalse(after.leftPanelFloatingEnabled)
+    XCTAssertEqual(after.leftPanelWidth, 280)
+  }
+
+  /// A floating sidebar stays floating when a relaunched small window is widened.
+  func testFloatingSidebarStaysFloatingAfterARelaunchedSmallWindowIsWidened() {
+    let before = makeLayout()
+    before.leftPanelWidth = 0
+    before.updateWindowWidth(800)
+
+    let after = makeLayout()
+    after.updateWindowWidth(1400)
+
+    XCTAssertFalse(after.showLeftPanel)
+    XCTAssertTrue(after.leftPanelFloatingEnabled)
+  }
+
   func testSavedWidthIsClampedToMaximum() {
     let layout = makeLayout()
     layout.leftPanelWidth = 450
