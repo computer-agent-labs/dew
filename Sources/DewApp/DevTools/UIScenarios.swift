@@ -862,9 +862,13 @@ enum UIScenarios {
       case .editurl:
         if let t = app.focusedTab { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: t.id))) }
       case .downloads:
-        (app.engine.underlying as? MockBrowserEngine)?.simulateDownload(filename: "Quarterly report.pdf", duration: .seconds(30))
+        // One that failed (the connection dropped), under one still running.
+        let mock = app.engine.underlying as? MockBrowserEngine
+        mock?.simulateDownload(filename: "Holiday photos.zip", duration: .milliseconds(200), fails: true)
+        mock?.simulateDownload(filename: "Quarterly report.pdf", duration: .seconds(30))
         app.rightPanel.sideViewType = .downloadManager
         app.rightPanel.showing = true
+        try? await Task.sleep(for: .seconds(1))
       case .flaggeddownload:
         // Safe Browsing flags two downloads (Chrome holds them): the warning toasts and the downloads view rows.
         let mock = app.engine.underlying as? MockBrowserEngine
