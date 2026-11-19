@@ -195,6 +195,20 @@ final class PreferencesParityTests: XCTestCase {
       sync.applyColorScheme()
       XCTAssertEqual(engine.colorScheme, expected, "\(setting)")
     }
+    // The Custom theme's Light / Dark reach pages as the Light and Dark themes do; its Auto follows the Mac
+    // (pages that always followed the Mac under Custom would stay light with 🌙 on a light Mac).
+    prefs.colorScheme = .custom
+    for (appearance, expected) in [(CustomTheme.Appearance.dark, BrowserColorScheme.dark), (.light, .light), (.auto, .system)] {
+      prefs.customTheme.appearance = appearance
+      sync.applyColorScheme()
+      XCTAssertEqual(engine.colorScheme, expected, "Custom, \(appearance)")
+      // The palette says the same, in an incognito window too (the engine has one scheme for every profile).
+      for incognito in [false, true] {
+        let palette = Palette(setting: .custom, incognito: incognito)
+        palette.customTheme = prefs.customTheme
+        XCTAssertEqual(palette.webContentColorScheme, appearance.webViewColorScheme, "\(appearance), incognito \(incognito)")
+      }
+    }
   }
 
   func testThirdPartyCookiesFollowThePreference() {

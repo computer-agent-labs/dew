@@ -1,7 +1,8 @@
 import Foundation
 
 /// Engine-wide settings that follow the user's preferences (applied at launch and whenever they change):
-/// - Appearance: Light/Dark override page appearance; System/Magic follow macOS in every profile.
+/// - Appearance: Light/Dark override page appearance, and so do the Custom theme's Light / Dark; System, Magic and
+///   Custom's Auto follow macOS in every profile.
 /// - Advanced › "Third-party cookies": Chrome's "Block third-party cookies" when off.
 /// - Websites › Default: the default permission of every site (Chrome gets it as the default content setting of every
 /// profile; site rows are per-origin settings on top).
@@ -25,13 +26,20 @@ public final class EnginePreferences {
     applyDefaultContentSettings()
   }
 
-  /// Magic follows macOS for pages; only its native frame follows the sampled page colour.
+  /// Magic follows macOS for pages; only its native frame follows the sampled page colour. Custom's Light / Dark force it
+  /// as the Light and Dark themes do, its Auto follows macOS.
   public func applyColorScheme() {
     let scheme: BrowserColorScheme
     switch preferences.colorScheme {
     case .light: scheme = .light
     case .dark: scheme = .dark
-    case .system, .magic, .custom: scheme = .system
+    case .system, .magic: scheme = .system
+    case .custom:
+      switch preferences.customTheme.appearance {
+      case .auto: scheme = .system
+      case .light: scheme = .light
+      case .dark: scheme = .dark
+      }
     }
     guard scheme != appliedColorScheme else { return }
     engine.setColorScheme(scheme)
