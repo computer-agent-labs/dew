@@ -1761,13 +1761,11 @@ final class TwinPrefToggleRow: NSView {
 
   private var lineHeight: CGFloat { ceil(title.intrinsicContentSize.height) }
 
-  /// The small switch as SwiftUI lays it out. On macOS 27 that's 44 × 20 (a small NSSwitch's fitting size in a window;
-  /// it draws centred in its 54 × 24 intrinsic frame, which SwiftUI's sizing pass takes), measured in the snapshot pairs;
-  /// a switch off screen reports 54 × 24, so it's not read live. Before 27, the switch's own size, as it was.
-  var switchLayoutSize: CGSize {
-    if #available(macOS 27, *) { return CGSize(width: 44, height: 20) }
-    return toggle.intrinsicContentSize
-  }
+  /// The small switch as SwiftUI lays it out: 44 × 20, a small NSSwitch's fitting size in a window (it draws centred in
+  /// its 54 × 24 intrinsic frame). Measured in the snapshot pairs on macOS 27, and on macOS 26 (a small
+  /// NSSwitch and a SwiftUI `.small` switch are 44 × 20 in a window, 54 × 24 off screen); a switch off screen reports
+  /// 54 × 24, so it's not read live.
+  var switchLayoutSize: CGSize { CGSize(width: 44, height: 20) }
 
   private func textWidth(_ width: CGFloat, switchWidth: CGFloat? = nil) -> CGFloat {
     max(0, width - 12 - (switchWidth ?? switchLayoutSize.width))
@@ -1782,8 +1780,11 @@ final class TwinPrefToggleRow: NSView {
   /// Its height in SwiftUI's sizing pass, which takes the switch at AppKit's intrinsic size (54 × 24): taller, and the
   /// subtitle measured in the narrower width. Today's popover is that tall, its rows laid out at `height(width:)` and
   /// centred in it (pairs on macOS 27: 28.5 pt over the first row, not 16).
+  /// On macOS 26 today's popover is as tall as its rows (at 1x: Safari's four kinds 184 pt = 20 + 35 + 20 + 35 +
+  /// 3 × 14 + 32; at 54 × 24 the twin's came out 196, Chrome's 447 for 423).
   func sizingHeight(width: CGFloat) -> CGFloat {
-    height(width: width, switchSize: toggle.intrinsicContentSize)
+    if #available(macOS 27, *) { return height(width: width, switchSize: toggle.intrinsicContentSize) }
+    return height(width: width)
   }
 
   private func height(width: CGFloat, switchSize: CGSize) -> CGFloat {
