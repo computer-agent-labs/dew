@@ -113,7 +113,8 @@ final class PixelModals {
 
   // MARK: Looks and captures
 
-  /// Runs `body` light, then dark.
+  /// Runs `body` light, then dark. Each look starts with the window and no modal (`backdrop/<test>`): what every modal
+  /// of that test is drawn over, so a difference outside the card can be told from one in the shell itself.
   func eachLook(_ body: () async throws -> Void) async throws {
     for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
       env.modals.dismiss()
@@ -121,6 +122,7 @@ final class PixelModals {
       self.look = name
       // The window and the modals redraw in the new look (lsclimb: 0.4 s caught some light shots still dark).
       await ctx.sleep(1.5)
+      await shot("backdrop", ctx.test.replacingOccurrences(of: "modals-", with: ""), settle: 0)
       try await ctx.step("modals, \(name)") { try await body() }
     }
     env.modals.dismiss()
@@ -135,6 +137,20 @@ final class PixelModals {
     await ctx.sleep(0.05)
     let name = "pixel/modals/\(surface)/\(state)/\(look)"
     if ctx.capture(window, name) != nil { manifest.append((E2EContext.slug(name) + ".png", name)) }
+    logField(name)
+  }
+
+  /// The focused field's place, as each app lays it out (window points, top-left origin), next to its capture: a text
+  /// that sits a pixel off is then told apart as the field's frame or what it draws inside it.
+  private func logField(_ name: String) {
+    guard let editor = window.firstResponder as? NSTextView, let field = editor.delegate as? NSTextField else { return }
+    let h = window.contentLayoutRect.height
+    func top(_ r: NSRect) -> String { String(format: "x %.2f y %.2f w %.2f h %.2f", r.minX, h - r.maxY, r.width, r.height) }
+    let fieldRect = field.convert(field.bounds, to: nil)
+    let editorRect = editor.convert(editor.bounds, to: nil)
+    let font = field.font.map { "\($0.fontName) \($0.pointSize)" } ?? "-"
+    ctx.log("field \(name): field \(top(fieldRect)); editor \(top(editorRect)); inset \(editor.textContainerInset); "
+            + "padding \(editor.textContainer?.lineFragmentPadding ?? -1); font \(font); bordered \(field.isBordered) bezeled \(field.isBezeled)")
   }
 
   /// The field's caret off (it blinks on its own clock, so two runs would catch it in different phases).
