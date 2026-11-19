@@ -7,8 +7,8 @@ import SwiftUI
 // (Welcome).
 
 /// Lazy Search over the window, where and as big as the app opens it (`SetupPreviewSpec.lazySearchFrame`;
-/// 2026-11-18: it sat over the page alone, near its top): the search engine picked, and Dew Agent's row
-/// while AI is on. The card's own sizes (`LazySearchView`): a 60 pt field with an 18 pt query, 45 pt rows.
+/// 2026-11-18: it sat over the page alone, near its top): the search engine picked, and Dew Agent's row while AI is on. No
+/// "Look it up" row: it's off the bar (2026-11-12). The card's own sizes (`LazySearchView`): a 60 pt field with an 18 pt query, 45 pt rows.
 struct PreviewLazySearch: View {
   let search: SetupPreviewSpec.LazySearch
   let theme: PreviewTheme

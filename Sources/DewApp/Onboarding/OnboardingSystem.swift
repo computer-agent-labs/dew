@@ -735,6 +735,7 @@ final class OnboardingSystem {
     guard keepInDock, offersKeepInDock, allowsDockChange else { return }
     if dock.add(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier) { isInDock = true }
   }
+
 }
 
 // MARK: The Dock

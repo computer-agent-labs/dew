@@ -2,12 +2,12 @@ import AppKit
 import DewCore
 import SwiftUI
 
-// The basics, in three steps (the one page of six tiles was cluttered, its menus were Apple's,
-// not our glass; 2026-11-19: Search your way still cramped, the preview's size kept): Search your way (the
-// search engine, with Lazy Search on the right where the app opens it), AI features (the AI switch) and Browse in peace (the
-// ad blocker, passwords, shortcuts, with the spam ad that pops).
-// Every choice shows on the page, as cards to click, except the password managers, whose list can be long: those open in
-// Dew's glass (`SetupGlassMenu`).
+// The basics, in two steps (the one page of six tiles was cluttered, its menus were Apple's, not
+// our glass; 2026-11-19: Search your way still cramped, the preview's size kept): Search your way (the
+// search engine and AI, with Lazy Search on the right where the app opens it) and Browse in peace (the ad blocker,
+// passwords, shortcuts, with the spam ad that pops). No research engine: Look it up is off the bar (2026-11-12),
+// so nothing would use it. Every choice shows on the page, as cards to click, except the password managers, whose list
+// can be long: those open in Dew's glass (`SetupGlassMenu`).
 
 // MARK: Search your way
 
@@ -19,30 +19,19 @@ struct SearchColumn: View {
     let settings = system.settings
     SetupColumn(header: header, title: "Search your way", subtitle: "What you type in Lazy Search goes here.",
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
-      LazyVGrid(columns: Array(repeating: GridItem(.fixed(SetupWideTile.width), spacing: SetupWideTile.spacing), count: 2),
-                spacing: SetupWideTile.spacing) {
-        ForEach(SearchEngine.allCases.filter(\.usableAsInitialDefault), id: \.rawValue) { engine in
-          SetupWideTile(id: "setup.search.\(engine.rawValue)", title: engine.displayTitle, icon: OnboardingSystem.icon(for: engine),
-                        selected: settings.preferredSearchEngine == engine) { system.setSearchEngine(engine) }
+      VStack(alignment: .leading, spacing: 16) {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(SetupWideTile.width), spacing: SetupWideTile.spacing), count: 2),
+                  spacing: SetupWideTile.spacing) {
+          ForEach(SearchEngine.allCases.filter(\.usableAsInitialDefault), id: \.rawValue) { engine in
+            SetupWideTile(id: "setup.search.\(engine.rawValue)", title: engine.displayTitle, icon: OnboardingSystem.icon(for: engine),
+                          selected: settings.preferredSearchEngine == engine) { system.setSearchEngine(engine) }
+          }
         }
-      }
-    }
-  }
-}
-
-// MARK: AI features
-
-struct AskColumn: View {
-  let system: OnboardingSystem
-  let header: SetupStepHeader
-
-  var body: some View {
-    SetupColumn(header: header, title: "AI features", subtitle: "Good to go as is. Change it in Settings.",
-                primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
-      SetupSettingRow(id: "setup.basics.ai", title: "AI features", detail: "Dew Agent, previews, smart names", toggle: system.aiOn,
-                      action: { system.setAI(!system.aiOn) }) {
-        Image(systemName: "sparkles").font(.system(size: 17, weight: .medium))
-          .foregroundStyle(system.aiOn ? SetupColors.grape : .secondary)
+        SetupSettingRow(id: "setup.basics.ai", title: "AI features", detail: "Dew Agent, previews, smart names", toggle: system.aiOn,
+                        action: { system.setAI(!system.aiOn) }) {
+          Image(systemName: "sparkles").font(.system(size: 17, weight: .medium))
+            .foregroundStyle(system.aiOn ? SetupColors.grape : .secondary)
+        }
       }
     }
   }
@@ -59,7 +48,8 @@ struct SetupWideTile: View {
 
   static let spacing: CGFloat = 10
   static let width: CGFloat = (SetupMetrics.columnWidth - spacing) / 2
-  static let height: CGFloat = 64
+  /// Three rows of tiles and the AI row fit the column's room above Continue (about 264 pt).
+  static let height: CGFloat = 58
   static let fontSize: CGFloat = 13.5
   /// The room for a name: the tile less its 14 pt inset, the 22 pt icon and its 10 pt gap, and 10 pt at its end (the check
   /// sits in the corner, above the name's line).
@@ -242,16 +232,12 @@ struct SetupSettingRow<Icon: View>: View {
   var toggle: Bool?
   /// A click opens choices (a chevron instead of a switch).
   var chevron = false
-  var height: CGFloat = 48
   let action: () -> Void
-  /// The row's side insets and the gaps between its parts, which Ask your way's rows share to line up with it.
-  static var inset: CGFloat { 12 }
-  static var gap: CGFloat { 11 }
   @ViewBuilder let icon: Icon
 
   var body: some View {
     Button(action: action) {
-      HStack(spacing: Self.gap) {
+      HStack(spacing: 11) {
         icon.frame(width: 24, height: 24)
         VStack(alignment: .leading, spacing: 1) {
           Text(verbatim: title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.primary)
@@ -266,8 +252,8 @@ struct SetupSettingRow<Icon: View>: View {
             .background(Circle().fill(Color.primary.opacity(0.06)))
         }
       }
-      .padding(.horizontal, Self.inset)
-      .frame(width: SetupMetrics.columnWidth, height: height)
+      .padding(.horizontal, 12)
+      .frame(width: SetupMetrics.columnWidth, height: 48)
       .background { SetupSelectableCard(selected: false, cornerRadius: 12) }
       .contentShape(Rectangle())
     }
