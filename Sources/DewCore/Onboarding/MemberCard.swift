@@ -51,6 +51,10 @@ public struct MemberCard: View {
     return profile?.email.split(separator: "@").first.map(String.init) ?? "friend"
   }
 
+  /// E2E captures only: every card drawn from now on held tilted toward this point, as `fixedTilt` (Settings' card, which
+  /// has no snapshot hook of its own).
+  nonisolated(unsafe) public static var heldTiltForCaptures: CGPoint?
+
   /// The ink of the name and the Dew mark in light (the setup's ink).
   private static let lightInk = Color(red: 21 / 255, green: 23 / 255, blue: 30 / 255)
 
@@ -66,8 +70,9 @@ public struct MemberCard: View {
 
   public var body: some View {
     GeometryReader { area in
-      let tilt = fixedTilt ?? (tilts && lifted ? pointer : .zero)
-      let lift: CGFloat = fixedTilt != nil || (tilts && lifted) ? 1 : 0
+      let held = fixedTilt ?? Self.heldTiltForCaptures
+      let tilt = held ?? (tilts && lifted ? pointer : .zero)
+      let lift: CGFloat = held != nil || (tilts && lifted) ? 1 : 0
       ZStack {
         deepShadow(tilt: tilt, lift: lift)
         card
@@ -82,7 +87,7 @@ public struct MemberCard: View {
       .contentShape(Rectangle())
       // Pointer action: none — a look: the member card tilts toward the pointer.
       .onContinuousHover { phase in
-        guard tilts, followsPointer, fixedTilt == nil else { return }
+        guard tilts, followsPointer, fixedTilt == nil, Self.heldTiltForCaptures == nil else { return }
         switch phase {
         case .active(let at):
           let w = max(area.size.width / 2, 1), h = max(area.size.height / 2, 1)

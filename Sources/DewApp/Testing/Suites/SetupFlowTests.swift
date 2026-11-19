@@ -545,6 +545,20 @@ extension DewAccountSuites {
           app.updatePalette()
         }
         await looks("top")
+        // Held tilted toward each lower corner and the top edge, the shadow's worst cases at the sheet's bottom.
+        for (tag, point) in [("tilt-bl", CGPoint(x: -1, y: 1)), ("tilt-br", CGPoint(x: 1, y: 1)), ("tilt-top", CGPoint(x: 0, y: -1))] {
+          MemberCard.heldTiltForCaptures = point
+          app.commandSystem?.env.modals.dismiss()
+          await ctx.sleep(0.3)
+          app.commandSystem?.env.modals.present(.accountPreferences(.account))
+          _ = try await ctx.visibleControl("account.memberCard", in: w, "the card, \(tag)", timeout: 5)
+          await ctx.sleep(0.6)
+          ctx.capture(w, "account-card-\(tag)-light")
+        }
+        MemberCard.heldTiltForCaptures = nil
+        app.commandSystem?.env.modals.dismiss()
+        await ctx.sleep(0.3)
+        app.commandSystem?.env.modals.present(.accountPreferences(.account))
         _ = try await ctx.visibleControl("account.delete", in: w, "Delete account", scrollingIn: "preferences.account.list")
         await ctx.sleep(0.4)
         ctx.capture(w, "account-card-scrolled-light")

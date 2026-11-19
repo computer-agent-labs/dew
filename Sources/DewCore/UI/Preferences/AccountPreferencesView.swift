@@ -62,6 +62,9 @@ struct AccountPreferencesView: View {
         VStack(alignment: .leading, spacing: 3) {
           Text(profile.name.isEmpty ? profile.email : profile.name)
             .font(.system(size: 15, weight: .semibold))
+            // One line beside the card: a long email loses its middle, not its end.
+            .lineLimit(1)
+            .truncationMode(.middle)
             .e2eFrame("account.name")
           // One line when it fits; beside the member card a long email takes its own line, the method under it.
           ViewThatFits(in: .horizontal) {
