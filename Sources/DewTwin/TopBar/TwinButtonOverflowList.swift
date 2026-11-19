@@ -200,7 +200,9 @@ final class TwinButtonListRow: NSView {
       end -= width + 8
     }
     let size = label.intrinsicContentSize
-    label.frame = CGRect(x: x, y: (h - size.height) / 2, width: max(0, min(size.width, end - x)), height: size.height)
+    // The words at x (the label's frame 2 pt left of them, its natural width holding the 2 pt either
+    // side); framed at x they sat 2 px right of today's.
+    label.frame = CGRect(x: x - 2, y: (h - size.height) / 2, width: max(0, min(size.width, end - x + 4)), height: size.height)
     if window?.firstResponder === self { noteFocusRingMaskChanged() }
   }
 
