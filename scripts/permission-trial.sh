@@ -83,8 +83,8 @@ done
 mkdir -p "${TRIAL:h}"
 TRIAL_ID="$(last_id)"
 if (( ! keep_grants )) || [[ "$TRIAL_ID" != "$TRIAL_BASE".* ]]; then
-  # Every earlier copy goes (the id this script used before ids were per run too), then a new id.
-  { if [[ -s "$IDS" ]]; then cat "$IDS"; fi; print -r -- "$TRIAL_BASE" } | sort -u | while read -r old; do forget_id "$old"; done
+  # Every earlier copy goes (and the one fixed id the script used before ids were per run), then a new id.
+  { if [[ -s "$IDS" ]]; then cat "$IDS"; fi; print -r -- "$LEGACY_TRIAL_BASE" } | sort -u | while read -r old; do forget_id "$old"; done
   if [[ -d "$TRIAL" ]]; then $LSREGISTER -u "$TRIAL" 2>/dev/null || true; fi
   rm -rf "$TRIAL" "$IDS"
   TRIAL_ID="$TRIAL_BASE.$(date +%Y%m%d-%H%M%S)"
