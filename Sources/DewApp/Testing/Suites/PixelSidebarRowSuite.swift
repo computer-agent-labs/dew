@@ -586,6 +586,7 @@ enum PixelSidebarRow {
       for (i, amount) in swipeAmounts.enumerated() {
         rig.row.debugSwipe(token, amount: amount)
         await ctx.sleep(0.4)
+        if i == 2 { logPreviewText(rig) }
         shoot(rig, "switch", "swipe", String(format: "f%02d-%@", i, look))
       }
       rig.row.debugSwipe(token, amount: -1, complete: true, ended: true)
@@ -604,6 +605,29 @@ enum PixelSidebarRow {
       await E2EInput.hover(to: rig.away, in: rig.w)
       await ctx.sleep(0.8)
       shoot(rig, "switch", "tile-landed", look)
+    }
+  }
+
+  /// Diagnosis (the twin's incoming preview drew no text): every text field in the swipe's previews, how it
+  /// stands.
+  static func logPreviewText(_ rig: Rig) {
+    guard let root = rig.w.contentView?.superview ?? rig.w.contentView else { return }
+    var previews: [NSView] = []
+    func find(_ v: NSView) {
+      if v.identifier?.rawValue == E2EViewFrames.previewIdentifier { previews.append(v) }
+      v.subviews.forEach(find)
+    }
+    find(root)
+    rig.ctx.log("previews: \(previews.count)")
+    for (k, preview) in previews.enumerated() {
+      var fields: [NSTextField] = []
+      func collect(_ v: NSView) { if let f = v as? NSTextField { fields.append(f) }; v.subviews.forEach(collect) }
+      collect(preview)
+      rig.ctx.log("preview \(k) \(type(of: preview)) hidden \(preview.isHiddenOrHasHiddenAncestor) frame \(NSStringFromRect(preview.convert(preview.bounds, to: nil))) visible \(NSStringFromRect(preview.visibleRect)) fields \(fields.count)")
+      for f in fields.prefix(8) {
+        let c = f.layer?.contents.map { "\(type(of: $0))" } ?? "nil"
+        rig.ctx.log("  field '\(f.stringValue.prefix(20))' hidden \(f.isHiddenOrHasHiddenAncestor) alpha \(f.alphaValue) frame \(NSStringFromRect(f.frame)) visible \(NSStringFromRect(f.visibleRect)) layer \(f.layer != nil) contents \(c) needsDisplay \(f.needsDisplay) color \(f.textColor?.description.prefix(40) ?? "-")")
+      }
     }
   }
 
