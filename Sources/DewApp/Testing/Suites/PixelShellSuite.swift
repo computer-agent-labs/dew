@@ -154,8 +154,14 @@ enum PixelShell {
     if let m = class_getInstanceMethod(list, concatSel) {
       let orig = unsafeBitCast(method_getImplementation(m), to: Concat.self)
       let block: @convention(block) (AnyObject, CGAffineTransform) -> Void = { o, t in
-        if renderBoxFollow > 0, renderBoxLines.count < 40 { renderBoxFollow -= 1; renderBoxLines.append("list concat \(t)") }
+        let follow = renderBoxFollow > 0 && renderBoxLines.count < 40
+        let list = o as? NSObject
+        let before = follow ? "deviceScale \(list?.value(forKey: "deviceScale") ?? "-") CTM \(list?.value(forKey: "CTM") ?? "-")" : ""
         orig(o, concatSel, t)
+        if follow {
+          renderBoxFollow -= 1
+          renderBoxLines.append("list concat \(t) | before: \(before) | after CTM \(list?.value(forKey: "CTM") ?? "-")")
+        }
       }
       method_setImplementation(m, imp_implementationWithBlock(block))
     }
@@ -167,6 +173,71 @@ enum PixelShell {
         orig(o, shapeSel, shape, f, alpha, mode)
       }
       method_setImplementation(m, imp_implementationWithBlock(block))
+    }
+  }
+
+  /// The backdrop's RenderBox layer's own pixels (`RBLayer copyImageInRect:`), before anything is composited over
+  /// it, attached as `rb-backdrop-<what>.png`, so two runs' RenderBox output can be diffed apart from dims and glass.
+  static func attachRenderBoxBackdrop(_ ctx: E2EContext, _ window: NSWindow, _ what: String) async {
+    guard let frame = E2EViewFrames.frame("content.newPageBackground", in: window), let rbLayer = NSClassFromString("RBLayer"),
+          let root = window.contentView?.superview?.layer ?? window.contentView?.layer else { return }
+    var target: CALayer?
+    func walk(_ l: CALayer) {
+      guard target == nil else { return }
+      if l.isKind(of: rbLayer), !l.isHidden {
+        let f = l.convert(l.bounds, to: root)
+        if abs(f.minX - frame.minX) <= 1, abs(f.width - frame.width) <= 1 { target = l; return }
+      }
+      for s in l.sublayers ?? [] { walk(s) }
+    }
+    walk(root)
+    let sel = NSSelectorFromString("copyImageInRect:options:completionQueue:handler:")
+    guard let layer = target, layer.responds(to: sel) else { ctx.log("rb backdrop \(what): no RenderBox layer"); return }
+    typealias CopyImage = @convention(c) (AnyObject, Selector, CGRect, AnyObject?, AnyObject, AnyObject) -> Void
+    final class Once: @unchecked Sendable {
+      private let lock = NSLock()
+      private var continuation: CheckedContinuation<CGImage?, Never>?
+      init(_ continuation: CheckedContinuation<CGImage?, Never>) { self.continuation = continuation }
+      func finish(_ image: CGImage?) {
+        lock.lock()
+        let c = continuation
+        continuation = nil
+        lock.unlock()
+        c?.resume(returning: image)
+      }
+    }
+    let image: CGImage? = await withCheckedContinuation { (done: CheckedContinuation<CGImage?, Never>) in
+      let once = Once(done)
+      let handler: @convention(block) (AnyObject?) -> Void = { object in
+        once.finish(object.flatMap { CFGetTypeID($0 as CFTypeRef) == CGImage.typeID ? unsafeBitCast($0 as CFTypeRef, to: CGImage.self) : nil })
+      }
+      unsafeBitCast(layer.method(for: sel), to: CopyImage.self)(layer, sel, layer.bounds, nil, DispatchQueue.main, handler as AnyObject)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 3) { once.finish(nil) }
+    }
+    guard let image, let png = E2ECapture.pngData(image) else { ctx.log("rb backdrop \(what): no image"); return }
+    let layerSpace = layer.responds(to: NSSelectorFromString("colorspace")) ? layer.value(forKey: "colorspace").map { "\($0)" } ?? "nil" : "-"
+    ctx.log("rb backdrop \(what): \(type(of: layer)) \(image.width)x\(image.height) scale \(layer.contentsScale) image space "
+            + "\(image.colorSpace?.name.map { $0 as String } ?? "unnamed") layer colorspace \(layerSpace) window space "
+            + "\(window.colorSpace?.localizedName ?? "-") screen \(window.screen?.colorSpace?.localizedName ?? "-") "
+            + "(\(window.screen?.colorSpace?.cgColorSpace?.name.map { $0 as String } ?? "unnamed"))")
+    ctx.attach(png, name: "rb-backdrop-\(E2EContext.slug(what)).png")
+    // What Core Animation does with the layer's and its sublayers' pixels: every key that could change how they're
+    // matched into the display's colour space or filtered.
+    let keys = ["contentsDither", "contentsFormat", "contentsGravity", "contentsScale", "isOpaque", "opaque", "drawsAsynchronously",
+                "wantsExtendedDynamicRangeContent", "allowsEdgeAntialiasing", "edgeAntialiasingMask", "minificationFilter",
+                "magnificationFilter", "shouldRasterize", "allowsGroupOpacity", "colorspace", "contentsMultiplyColor",
+                "contentsSwizzle", "contentsOpaque", "preferredDynamicRange", "toneMapMode", "contentsHeadroom",
+                "colorMode", "pixelFormat", "clearsBackground", "allowsPackedDrawable", "promotesFramebuffer", "HDRMode",
+                "rendersAsynchronously", "maxDrawableCount", "clearColor"]
+    func describe(_ l: CALayer) -> String {
+      keys.compactMap { key -> String? in
+        guard l.responds(to: NSSelectorFromString(key)) else { return nil }
+        return "\(key)=\(l.value(forKey: key).map { "\($0)" } ?? "nil")"
+      }.joined(separator: " ")
+    }
+    ctx.log("rb backdrop \(what) layer \(type(of: layer)): \(describe(layer)) contents \(layer.contents.map { "\(type(of: $0))" } ?? "nil")")
+    for sub in layer.sublayers ?? [] {
+      ctx.log("rb backdrop \(what) sublayer \(type(of: sub)) frame \(sub.frame): \(describe(sub)) contents \(sub.contents.map { "\(type(of: $0))" } ?? "nil")")
     }
   }
 

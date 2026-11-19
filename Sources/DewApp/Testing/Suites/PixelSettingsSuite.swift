@@ -272,6 +272,25 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           for line in PixelShell.renderBoxLines { ctx.log("renderbox custom \(look.name): \(line)") }
           PixelShell.logGradientLayers(ctx, px.w, "custom \(look.name)")
           PixelShell.expectRenderBoxBackdrop(ctx, px.w, "custom \(look.name)")
+          await PixelShell.attachRenderBoxBackdrop(ctx, px.w, "custom \(look.name)")
+          // The same still with the sheet's full-window dim (its blend-mode layers) hidden, to tell the backdrop's
+          // own pixels from the dim composited over them.
+          if let root = px.w.contentView?.superview?.layer ?? px.w.contentView?.layer {
+            var dims: [CALayer] = []
+            func walk(_ l: CALayer) {
+              if l.compositingFilter != nil, !l.isHidden, l.bounds.width >= px.w.frame.width - 1 { dims.append(l) }
+              for s in l.sublayers ?? [] { walk(s) }
+            }
+            walk(root)
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            for l in dims { l.isHidden = true }
+            CATransaction.commit()
+            ctx.log("pixel nodim custom \(look.name): \(dims.count) dim layer(s) hidden")
+            await px.shot("general-theme-cards/chosen-custom-nodim/\(look.name)", park: false)
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            for l in dims { l.isHidden = false }
+            CATransaction.commit()
+          }
           await px.setLook(look)
           library.setAllTweaksOff(true)
           if await px.open(.tweaks, waitFor: "preferences.category.Tweaks") { await px.shot("tweaks-all-off/top/\(look.name)") }
