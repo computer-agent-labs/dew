@@ -683,6 +683,9 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Website name in the top bar", subtitle: "Hover it to see the full address.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.showUrlInTitleBar) },
                                             set: { ctx.setBoolPreference(.showUrlInTitleBar, $0) })),
+          // "Your buttons": edited in the bars themselves (Settings closes).
+          TwinSettings.Row(title: "Buttons", subtitle: "Add your own, hide some, or move them.",
+                           control: .button(title: "Customize Buttons…", prominent: false, id: "editButtons") { ctx.customizeButtons() }),
         ]),
       ]
     }
