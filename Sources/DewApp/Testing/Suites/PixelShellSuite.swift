@@ -244,6 +244,9 @@ enum PixelShell {
       } else { ctx.log("no Done frame") }
       live.isFinding = false
       await ctx.sleep(0.4)
+      // No count kept from the last search (the twin kept "1 of 3" past a close by `isFinding` and never searched
+      // the new query; a behaviour row in the report, not a look).
+      live.findResult = nil
       live.findQuery = "qzxjv"
       live.isFinding = true
       try await ctx.waitUntil("no matches", timeout: 5) { live.findResult?.isFinal == true && live.findResult?.matchCount == 0 }
