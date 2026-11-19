@@ -40,11 +40,15 @@ final class TwinTidyWave {
   }
 
   /// The trace across `width` at `mid` height (the hairline's place), in `accent` and the row's ink.
-  func place(frame: CGRect, accent: NSColor, appearance: NSAppearance) {
+  func place(frame: CGRect, accent: NSColor, appearance: NSAppearance, scale: CGFloat) {
     layer.frame = frame
     width = frame.width
     let mid = frame.height / 2
-    rest.frame = CGRect(x: 0, y: mid - 0.25, width: width, height: 0.5)
+    // SwiftUI puts the 0.5 pt line's edges on pixels: none at 1x (today draws no hairline there), one pixel
+    // at 2x (`TwinPixel.edges`).
+    let hair = TwinPixel.edges(CGRect(x: 0, y: mid - 0.25, width: width, height: 0.5), in: layer, scale: scale)
+    rest.frame = hair ?? CGRect(x: 0, y: mid, width: width, height: 0)
+    rest.isHidden = hair == nil
     rest.backgroundColor = NSColor.labelColor.opacity(Self.restInk).cgColor(in: appearance)
     ahead.backgroundColor = rest.backgroundColor
     glow.frame = layer.bounds
