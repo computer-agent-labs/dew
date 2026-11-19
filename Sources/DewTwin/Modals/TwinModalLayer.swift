@@ -368,8 +368,9 @@ final class TwinModalLayer: NSView {
     }
     let top = ModalLayout.topOffset(for: modal, windowHeight: bounds.height) + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
       + ((content as? TwinG3Modal)?.extraTop(windowHeight: bounds.height) ?? 0)
-    // In a box of a set height (auto-sync's 548), a wide dialog sits in its middle (`.frame(width:height:)` centres it).
-    let boxed = wide ? dimensions.height.map { (($0 - height) / 2).rounded() } ?? 0 : 0
+    // In a box of a set height (auto-sync's 548; the screen share prompt's and ask-for-name's 350), a dialog card sits in
+    // its middle (`.frame(width:height:)` centres it): the skinny card too, which sat ~30 pt high.
+    let boxed = wide || content is TwinPromptCard ? dimensions.height.map { (($0 - height) / 2).rounded() } ?? 0 : 0
     // The Workspaces sheet takes its size from the window (`WorkspaceOverviewLayout`).
     let frame = content is TwinWorkspaceOverview
       ? TwinWorkspaceOverview.frame(in: bounds, topBarHeight: topBarHeight, top: top)
