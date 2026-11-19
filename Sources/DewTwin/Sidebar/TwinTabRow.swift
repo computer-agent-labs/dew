@@ -1626,10 +1626,10 @@ final class TwinTabRow: NSView {
     let dim: CGFloat = loaded && !shown.highlighted ? 0.7 : 1
     let textHeight = ceil(title.intrinsicContentSize.height)
     let textX = slot.maxX + Metrics.tabPadding + afterWidth
-    // The label draws its text 2 pt in from its frame (NSTextField's inset): its frame starts 2 pt early, so the text
-    // starts where the SwiftUI Text's does, 5 pt after the slot (measured, 19 Nov: it was 2 px to the right).
-    title.frame = CGRect(x: textX - 2, y: pillRect.midY - textHeight / 2,
-                         width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX + 2), height: textHeight)
+    // Framed by where its words go (the cell's 2 pt inset), 5 pt after the slot as the SwiftUI Text's
+    // (19 Nov: they were 2 px to the right).
+    title.place(text: CGRect(x: textX, y: pillRect.midY - textHeight / 2,
+                             width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX), height: textHeight))
     TwinLaunchTally.end("tabRow.text", textTally)
     // Renaming: Save / Cancel at the end (`SaveFromTextFieldButton`), the field up to it.
     var renameWidth = max(0, pillRect.maxX - Metrics.tabPadding - textX)
