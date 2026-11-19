@@ -147,18 +147,15 @@ final class TwinFrameBackground: NSView {
       fill.frame = glassContent.bounds
       // Square, as today's `ThemeFrameFill` and accent under `liquidGlass(in:)`: the window's corner mask rounds them.
       fill.layer?.cornerRadius = 0
-      // A plain frame colour carries the glass's fill opacity in the colour, as SwiftUI draws `ThemeFrameFill().opacity(a)`
-      // over one colour: an opaque layer faded by its opacity rounds the premultiplied channels the other way at a half,
-      // 1 level off over the whole frame. A gradient or grain fades as one picture, as today's
-      // ZStack does: there the layer's group opacity stays.
-      let fillOpacity = dark ? look.darkFill : look.lightFill
-      let plain = (look.gradient?.isEmpty ?? true) && look.grain <= 0
-      fill.layer?.backgroundColor = (plain ? look.background.opacity(fillOpacity) : look.background).cgColor(in: effectiveAppearance)
+      fill.layer?.backgroundColor = look.background.cgColor(in: effectiveAppearance)
       accent.zPosition = 1
       accent.frame = glassContent.bounds
       accent.cornerRadius = 0
       accent.backgroundColor = look.accent.opacity(0.35).cgColor(in: effectiveAppearance)
-      TwinLayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : (plain ? 1 : fillOpacity), animation: motion)
+      // The opacity on the layer, not in the colour: today's `ThemeFrameFill().opacity(a)` is a view opacity, which rounds
+      // the way a layer's does. The colour carrying it (right for `shape.fill(colour.opacity(a))`)
+      // put every dark frame 1 level off (1x: sidebar-column dark 243,060 → 12,016,787 px).
+      TwinLayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : (dark ? look.darkFill : look.lightFill), animation: motion)
       TwinLayerMotion.set(accent, "opacity", to: focusGlass ? 1 : 0, animation: motion)
       removeFocusGlassView()
     } else {
