@@ -28,15 +28,11 @@ enum TwinShapes {
     }
     let (minX, minY, maxX, maxY) = (rect.minX, rect.minY, rect.maxX, rect.maxY)
     func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
-    // Top edge, then each corner clockwise (y grows downward in the views that use it; the shape is symmetric).
-    path.move(to: p(minX + 1.52866483 * r, minY))
-    path.addLine(to: p(maxX - 1.52866483 * r, minY))
-    path.addCurve(to: p(maxX - 0.63149606 * r, minY + 0.07491100 * r),
-                  control1: p(maxX - 1.08849323 * r, minY), control2: p(maxX - 0.86840689 * r, minY))
-    path.addCurve(to: p(maxX - 0.07491100 * r, minY + 0.63149606 * r),
-                  control1: p(maxX - 0.37282392 * r, minY + 0.16906933 * r), control2: p(maxX - 0.16906933 * r, minY + 0.37282392 * r))
-    path.addCurve(to: p(maxX, minY + 1.52866483 * r),
-                  control1: p(maxX, minY + 0.86840689 * r), control2: p(maxX, minY + 1.08849323 * r))
+    // As SwiftUI's `RoundedRectangle` path runs (so a dashed or trimmed stroke falls where today's does): from the middle
+    // of the right edge, toward maxY, round each corner clockwise (y grows downward in the views that use it), back to
+    // the start. Pixel sweep, 19 Nov 2026: the path used to start at the top edge's left end, and every dashed outline's
+    // dashes sat 3 pt from today's.
+    path.move(to: p(maxX, (minY + maxY) / 2))
     path.addLine(to: p(maxX, maxY - 1.52866483 * r))
     path.addCurve(to: p(maxX - 0.07491100 * r, maxY - 0.63149606 * r),
                   control1: p(maxX, maxY - 1.08849323 * r), control2: p(maxX, maxY - 0.86840689 * r))
@@ -58,6 +54,14 @@ enum TwinShapes {
                   control1: p(minX + 0.16906933 * r, minY + 0.37282392 * r), control2: p(minX + 0.37282392 * r, minY + 0.16906933 * r))
     path.addCurve(to: p(minX + 1.52866483 * r, minY),
                   control1: p(minX + 0.86840689 * r, minY), control2: p(minX + 1.08849323 * r, minY))
+    path.addLine(to: p(maxX - 1.52866483 * r, minY))
+    path.addCurve(to: p(maxX - 0.63149606 * r, minY + 0.07491100 * r),
+                  control1: p(maxX - 1.08849323 * r, minY), control2: p(maxX - 0.86840689 * r, minY))
+    path.addCurve(to: p(maxX - 0.07491100 * r, minY + 0.63149606 * r),
+                  control1: p(maxX - 0.37282392 * r, minY + 0.16906933 * r), control2: p(maxX - 0.16906933 * r, minY + 0.37282392 * r))
+    path.addCurve(to: p(maxX, minY + 1.52866483 * r),
+                  control1: p(maxX, minY + 0.86840689 * r), control2: p(maxX, minY + 1.08849323 * r))
+    path.addLine(to: p(maxX, (minY + maxY) / 2))
     path.closeSubpath()
     return path
   }
