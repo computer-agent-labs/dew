@@ -56,6 +56,7 @@ struct BrowsingColumn: View {
         }
       }
     }
+    .onAppear { system.adBlockerStartsOff() }
   }
 
   private var adBlocker: some View {

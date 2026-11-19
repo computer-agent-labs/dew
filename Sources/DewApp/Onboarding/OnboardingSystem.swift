@@ -622,6 +622,17 @@ final class OnboardingSystem {
   /// extension), not Dew's own in its place.
   @ObservationIgnored private var adBlockerBeforeOff: String?
 
+  /// Browse in peace starts with the ad blocker off, once a setup, so the person has time to turn it on and see the ad
+  /// go away: the ad stays on the page until they turn the
+  /// blocker on and it pops. Left off, it stays off: that's their choice on the page. Not again once the ad has popped.
+  @ObservationIgnored private var adBlockerStartedOff = false
+
+  func adBlockerStartsOff() {
+    guard !adBlockerStartedOff, !PreviewAdPage.popped else { return }
+    adBlockerStartedOff = true
+    if adBlockerOn { setAdBlocker(on: false) }
+  }
+
   /// Browse in peace's switch: off, or back to what blocked ads before (Dew's own the first time). Dew's own installs
   /// once the person leaves the page with it on (`installDewAdBlocker`), not while they're deciding.
   func setAdBlocker(on: Bool) {

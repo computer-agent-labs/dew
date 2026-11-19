@@ -4,8 +4,9 @@ import SwiftUI
 /// Browse in peace's page in the preview: a made-up recipe blog, drawn, with a loud spam banner between its title and
 /// its text. Nothing is loaded and nothing on it is real.
 ///
-/// What shows is `SetupAdDemo`'s: the blocker starts on, so the first visit shows the ad and, after a rest, pops it;
-/// Off brings it back (it inflates and pushes the text down); On pops it again; a later visit starts clean. Each pop
+/// What shows is `SetupAdDemo`'s: the step starts with the blocker off (`OnboardingSystem.adBlockerStartsOff`), so the ad
+/// stays until the person turns it on and it pops; Off brings it back (it inflates and pushes the text down); On pops it
+/// again; a later visit after a pop starts clean. With the blocker on already (a resumed setup), it rests, then pops. Each pop
 /// ends with a short "Ad blocked" note where the ad was. With Reduce Motion or animations off it fades, no burst.
 struct PreviewAdPage: View {
   let theme: PreviewTheme

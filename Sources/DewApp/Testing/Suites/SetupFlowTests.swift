@@ -225,16 +225,20 @@ extension DewAccountSuites {
       setup.colorScheme = .light
       try await Self.click("setup.primary", "Continue", in: w, ctx)
 
-      // Browse in peace: the spam ad shows, then the ad blocker (on) pops it; off brings it back, on pops it again. The
-      // password managers open in Dew's glass, not AppKit's menu; Traditional is a card.
+      // Browse in peace: the ad blocker starts off and the spam ad stays, so there's time to try it; on pops it, off
+      // brings it back, on pops it again. The password managers open in Dew's glass,
+      // not AppKit's menu; Traditional is a card.
       _ = try await ctx.visibleControl("setup.page.browsing", in: w, "Browse in peace")
       ctx.expectEqual(setup.model.step, showsApps ? 6 : 5, "Browse in peace: after Search your way")
+      try await ctx.waitUntil("the blocker starts off", timeout: 2) { !setup.adBlockerOn }
+      ctx.expect(setup.previewSpec.page == .adDemo && !setup.previewSpec.adBlocked && extensions.currentAdBlocker == ExtensionDefaults.off,
+                 "the ad page, with the blocker off")
+      await ctx.sleep(1.5)
+      ctx.expect(E2EViewFrames.frame("setup.adDemo.ad", in: w) != nil, "the ad stays until they turn the blocker on")
+      try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
+      try await ctx.waitUntil("on: the ad pops", timeout: 4) { E2EViewFrames.frame("setup.adDemo.ad", in: w) == nil }
+      ctx.expect(setup.adBlockerOn, "on is saved")
       let blockerBefore = extensions.currentAdBlocker
-      ctx.expect(setup.adBlockerOn && setup.previewSpec.page == .adDemo && setup.previewSpec.adBlocked,
-                 "the ad page, with the blocker on", blockerBefore)
-      try await ctx.waitUntil("the blocker pops the ad after a moment", timeout: 4) {
-        E2EViewFrames.frame("setup.adDemo.ad", in: w) == nil
-      }
       // Settled: the bits gone, the text closed up, the note showing.
       await ctx.sleep(0.7)
       ctx.capture(w, "setup-browsing-clean")
