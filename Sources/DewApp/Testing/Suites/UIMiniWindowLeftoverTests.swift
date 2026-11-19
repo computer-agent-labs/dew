@@ -122,11 +122,11 @@ extension UISuites {
       ctx.checkTree(d, "after \"Open in\" from the list")
     }
 
-    // Measured on macOS 27.2 (2026-11-18): after a link's mini-window closed with the close light and typing in a
-    // sign-in pop-up in another, links that reach Dew without activating it (`open -g`; here the app's own handler)
-    // opened mini-windows whose header buttons showed no hover and no tooltip: SwiftUI's hover was dead there while
-    // AppKit's tracking areas still heard the pointer (`MiniWindowHoverSurface`).
-    s.test("mini-window: after a link's window closed with the close light and typing in a pop-up, the next one's header buttons show their tooltips",
+    // Measured on macOS 27.2 (2026-11-18): after a link's mini-window closed with the close light and typing in
+    // a sign-in pop-up in another, links that reach Dew without activating it (`open -g`; here the app's own handler)
+    // opened mini-windows whose header buttons and title pill showed no hover and no tooltip: their hover was dead
+    // there while AppKit's tracking areas still heard the pointer (`MiniWindowHoverSurface`).
+    s.test("mini-window: after a link's window closed with the close light and typing in a pop-up, the next one's header buttons and title pill show their tooltips",
            timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -226,6 +226,12 @@ extension UISuites {
       let (third, three) = try await openLink("/popup/links.html")
       try await tooltipShows("miniWindow.done.\(third.id.uuidString)", "link done", in: three)
       try await tooltipShows("miniWindow.openIn.\(third.id.uuidString)", "link keep in", in: three)
+      // Its title pill too: the title's "Replace current page", the reload its hover brings, and Copy link's tooltip.
+      try await tooltipShows("miniWindow.titleArea", "link title", in: three)
+      let reload = ["arrow.clockwise", "xmark"]
+        .contains { E2EViewFrames.frame("miniWindow.button.\($0)", in: three) != nil }
+      ctx.expect(reload, "link title: the pill's hover shows reload")
+      try await tooltipShows("miniWindow.button.link", "link copy link", in: three)
       // A real click on "Keep in" (the overlay over it passes clicks through; the header drags the window by its
       // background): the page goes to the main window.
       let keep = try frame("miniWindow.openIn.\(third.id.uuidString)", three)
