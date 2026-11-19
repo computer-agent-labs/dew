@@ -19,6 +19,7 @@
 #import "DewPumpActivity.h"
 #import "DewScrollInput.h"
 #include "DewExtensionPromptMatch.h"
+#include "DewGhostFrame.h"
 #include "DewTopSampleBackoff.h"
 #include <dlfcn.h>
 #include <libproc.h>
@@ -1073,6 +1074,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   id _hostOcclusionObserver;  // NSArray of notification observers on the host window
   BOOL _awaitingHostVisible;
   BOOL _loggedOversize;
+  BOOL _loggedUnplaceable;  // syncGeometry refused a host view laid out off any screen (logged once per browser)
   BOOL _topSampleInFlight;
   NSUInteger _topColorSampleCount;
   NSUInteger _pageColorReportCount;
@@ -2363,7 +2365,7 @@ static NSURL* WithStandIn(NSURL* url) {
   }
   NSWindow* host = _hostView.window;
   NSSize size = _hostView.bounds.size;
-  if (size.width < 1 || size.height < 1) {
+  if (!(size.width >= 1 && size.height >= 1)) {  // NaN too
     return;
   }
   NSRect frameInScreen;
@@ -2414,8 +2416,19 @@ static NSURL* WithStandIn(NSURL* url) {
     return;
   }
   _ghostMoveHeld = NO;
-  _lastGhostFrame = frameInScreen;
   NSRect windowFrame = [_ghostNSWindow frameRectForContentRect:frameInScreen];
+  // A host view laid out at an infinite or NaN place (a shell layout bug) converts to a frame AppKit refuses with an
+  // exception, which ends the app (a window resized to its smallest, 2026-11-19). The ghost stays where it was until
+  // the host view is somewhere real again; the page only misses that frame's move.
+  if (!dew::GhostFrameIsPlaceable(windowFrame)) {
+    if (!_loggedUnplaceable) {
+      _loggedUnplaceable = YES;
+      Log("browser %ld: host view laid out off any screen (%g, %g, %g x %g); ghost left in place", (long)_handleIdentifier,
+          windowFrame.origin.x, windowFrame.origin.y, windowFrame.size.width, windowFrame.size.height);
+    }
+    return;
+  }
+  _lastGhostFrame = frameInScreen;
   _settingGhostFrame = YES;
   _ghostSizedByDew = YES;
   [_ghostNSWindow setFrame:windowFrame display:NO];

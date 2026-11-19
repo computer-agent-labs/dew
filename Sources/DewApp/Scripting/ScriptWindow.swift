@@ -78,9 +78,26 @@ final class ScriptWindow: NSObject {
     }
   }
 
+  /// `set bounds` keeps the window at least its minimum (`MainWindow.contentMinSize`), its top-left corner where the
+  /// script put it: AppKit's setter, like `setFrame`, takes any size, and a minimum only stops a drag. Smaller, the
+  /// window's page card had no room left (a 0-wide card broke the layout).
   @objc var boundsAsQDRect: Any? {
     get { windowValue("boundsAsQDRect") }
-    set { setWindowValue(newValue, "boundsAsQDRect") }
+    set {
+      guard let window, let data = newValue as? Data else { return setWindowValue(newValue, "boundsAsQDRect") }
+      let minimum = window.frameRect(forContentRect: NSRect(origin: .zero, size: window.contentMinSize)).size
+      setWindowValue(Self.qdRect(data, atLeast: minimum), "boundsAsQDRect")
+    }
+  }
+
+  /// A QuickDraw rect (`bounds`: top, left, bottom, right, 16-bit) grown to `minimum` from its top-left corner.
+  static func qdRect(_ data: Data, atLeast minimum: CGSize) -> Data {
+    guard data.count == 4 * MemoryLayout<Int16>.size else { return data }
+    var edges = data.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+    let (top, left) = (Int(edges[0]), Int(edges[1]))
+    edges[2] = Int16(clamping: max(Int(edges[2]), top + Int(minimum.height.rounded(.up))))
+    edges[3] = Int16(clamping: max(Int(edges[3]), left + Int(minimum.width.rounded(.up))))
+    return edges.withUnsafeBytes { Data($0) }
   }
   @objc var hasCloseBox: Bool { window?.styleMask.contains(.closable) ?? false }
   @objc var isMiniaturizable: Bool { window?.styleMask.contains(.miniaturizable) ?? false }

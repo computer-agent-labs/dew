@@ -1209,6 +1209,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Leaving focus mode resizes the page with its card (UIFocusModeResizeTests.swift)
       addFocusModeResizeTests(s)
 
+      // MARK: The window dragged to its smallest (UIWindowMinimumTests.swift)
+      addWindowMinimumTests(s)
+
       // MARK: A page shown on a switch is framed before it joins its pane (UIPaneAttachTests.swift)
       addPaneAttachTests(s)
 

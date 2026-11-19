@@ -6,6 +6,19 @@ import ObjectiveC
 final class MainWindow: StaysClosedWindow {
   override func cancelOperation(_ sender: Any?) {}
 
+  /// Never under `Metrics.windowMinSize`. The root, an NSHostingView with no sizing options of its own (`sizingOptions =
+  /// []`), sets the window's content minimum from them on its first constraints pass, and none comes out as 0 × 0: the
+  /// minimum set at init was gone at launch, the window could be dragged down to its title bar, and a page card laid out
+  /// under its 1 pt outline ended the app.
+  override var contentMinSize: NSSize {
+    get { super.contentMinSize }
+    set { super.contentMinSize = Self.floored(newValue, at: Metrics.windowMinSize) }
+  }
+
+  static func floored(_ size: NSSize, at minimum: CGSize) -> NSSize {
+    NSSize(width: max(size.width, minimum.width), height: max(size.height, minimum.height))
+  }
+
   // MARK: Cursor rects through a shell motion
 
   /// What holds the window's cursor rects (AppKit's switch is one bit: one owner keeps it, so a motion's hold ending can't

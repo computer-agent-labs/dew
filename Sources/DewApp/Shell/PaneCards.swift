@@ -28,12 +28,7 @@ struct PaneCard: View {
     // Only its edges go: the page stays where it is, at its size (a scale moved its content around).
     let peekInset = ModalLayer.peekShown(app) ? ShellGeometry.margin : 0
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
-    let clip = card.insetBy(dx: inset, dy: inset)
-    // The content frame in the clip's coordinates, shrunk by the outline inset on each side: exactly the clip when the
-    // page doesn't extend under a floating top bar (it was 1 pt left / up of it, which left a 1 pt blank
-    // strip on the right and bottom edges).
-    let contentInClip = CGRect(x: content.minX - clip.minX + inset, y: content.minY - clip.minY + inset,
-                               width: content.width - 2 * inset, height: content.height - 2 * inset)
+    let (clip, contentInClip) = ShellGeometry.cardClip(card: card, content: content, inset: inset)
     // The page sits 1 pt inside the card's outline: concentric with it (radius − inset), same curve as the window.
     let contentRadius = max(0, cornerRadius - inset)
     // The held typing ring only with `DEW_TYPING_LOOK=ring` (`TypingLook`): by default the card's body doesn't read the
@@ -93,7 +88,7 @@ struct PaneCard: View {
   /// is concentric with the outline and so a touch sharper (the page is clipped to it on the outline's frame).
   static func shadowCard(card: CGRect, cornerRadius: CGFloat) -> CardLevitationShadow.Card {
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
-    return CardLevitationShadow.Card(rect: card.insetBy(dx: inset, dy: inset), cornerRadius: cornerRadius,
+    return CardLevitationShadow.Card(rect: card.insetWithin(dx: inset, dy: inset), cornerRadius: cornerRadius,
                                      coverRadius: max(0, cornerRadius - inset))
   }
 
