@@ -626,7 +626,9 @@ enum TwinPreviewAdBurst {
     ringFade.toValue = 0
     let ringGroup = CAAnimationGroup()
     ringGroup.animations = [ringScale, ringFade]
+    // motion: begin and spray are Motion.duration(…) of the designed lengths (`play`, above)
     ringGroup.beginTime = begin
+    // motion: as above
     ringGroup.duration = spray
     ringGroup.timingFunction = CAMediaTimingFunction(name: .easeOut)
     ring.add(ringGroup, forKey: "spray")
@@ -657,7 +659,9 @@ enum TwinPreviewAdBurst {
       fade.keyTimes = [0, 0.5, 1]
       let group = CAAnimationGroup()
       group.animations = [move, shrink, fade]
+      // motion: begin and spray are Motion.duration(…) of the designed lengths (`play`, above)
       group.beginTime = begin
+      // motion: as above
       group.duration = spray
       group.timingFunction = CAMediaTimingFunction(name: .easeOut)
       drop.add(group, forKey: "spray")
