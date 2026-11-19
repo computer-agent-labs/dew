@@ -16,5 +16,7 @@ enum TwinBuild {
     print(launchLine)
     fflush(stdout)
     FileHandle.standardError.write((launchLine + "\n").data(using: .utf8)!)
+    // The public gradient route's shader compiles in the background from launch, before the first New Page.
+    if TwinGradientPath.chosen == .public { TwinGradientMetal.warmUp() }
   }
 }

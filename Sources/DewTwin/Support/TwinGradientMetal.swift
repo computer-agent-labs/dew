@@ -24,6 +24,16 @@ enum TwinGradientMetal {
     return renderer.render(draw)
   }
 
+  /// Compiles the shader off the main thread (about 200 ms the first time), so the first New Page
+  /// doesn't wait for it. Once per process.
+  static func warmUp() {
+    guard !warmed else { return }
+    warmed = true
+    DispatchQueue.global(qos: .userInitiated).async { _ = Renderer.shared }
+  }
+
+  nonisolated(unsafe) private static var warmed = false
+
   // MARK: RenderBox's constants
 
   /// One draw: the bytes both shaders read, the stops, and the strip's vertex order.

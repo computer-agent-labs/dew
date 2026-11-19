@@ -38,6 +38,7 @@ final class TwinNewPage: NSView {
     layer?.cornerCurve = .continuous
     gradient.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "contentsScale": NSNull()]
     if !drawsWithRenderBox { gradient.contentsGravity = .resize }
+    if TwinGradientPath.chosen == .public { TwinGradientMetal.warmUp() }
     layer?.addSublayer(gradient)
     setAccessibilityIdentifier("content.newPageBackground")
     E2EViewFramesTwin.tag(self, "content.newPageBackground")
