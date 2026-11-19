@@ -41,13 +41,13 @@ final class E2EMotionClock {
     root.speed = 0
     root.timeOffset = held
     // SwiftUI's clocks held too: from its first render by hand it stays at its time until told to move on.
-    for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: 0) }
+    for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: Self.nudge) }
     CATransaction.flush()
     _ = drift()
   }
 
   /// Right after the motion's action, before the run loop turns: SwiftUI's views take the change up in a render by hand at
-  /// time 0.
+  /// time 0 (or stop there, if the action's own layout took it up already).
   func pickUp() { step(by: 0) }
 
   /// Then a few turns of the run loop (30 ms) for what the action changes later. A change SwiftUI's own render takes up
@@ -59,7 +59,7 @@ final class E2EMotionClock {
                                                       Self.observerOrder) { [weak self] _, _ in
       MainActor.assumeIsolated {
         guard let self, !self.released else { return }
-        for view in E2EMotionFrames.hostingViews(in: self.window) { view._renderForTest(interval: 0) }
+        for view in E2EMotionFrames.hostingViews(in: self.window) { view._renderForTest(interval: Self.nudge) }
       }
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
@@ -74,6 +74,13 @@ final class E2EMotionClock {
 
   /// Before AppKit's layout and display (order 1999000) and Core Animation's commit (2000000).
   private static let observerOrder: CFIndex = -2_000_000
+
+  /// The least a render by hand moves SwiftUI's clock on. An animation SwiftUI's own render took up keeps running in real
+  /// time through renders by hand of 0 s; one of any positive length stops it there (measured: a render
+  /// of 1 µs held a move still for 0.3 s, then steps of 0.1 s moved it exactly 20 px each). A few of these a capture add
+  /// microseconds, nothing a frame shows.
+  // motion: not an animation's length: the smallest step of a test clock
+  private static let nudge = 1e-6
 
   /// How far (s) the SwiftUI view furthest ahead has run past the clock: time its own renders added (real time), which
   /// the frames would show as a motion started early. 0 when every view's clock moved only by the steps (nil: no
@@ -100,7 +107,7 @@ final class E2EMotionClock {
 
   private func step(by delta: Double) {
     root.timeOffset = held + seconds
-    for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: delta) }
+    for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: max(delta, Self.nudge)) }
     for clock in also { clock(seconds) }
     CATransaction.flush()
   }
