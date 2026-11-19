@@ -59,8 +59,10 @@ extension UISuites {
 
     let seeded = try await WorkspaceOverviewSpeedSuites.seed(ctx, app)
     ctx.log("seeded \(seeded.sizes.count) workspaces, \(seeded.sizes.reduce(0, +)) pages")
-    // The seed goes with the test: later specs of the same run don't carry its 1,714 pages.
+    // The seed goes with the test: later specs of the same run don't carry its 1,714 pages, nor its lock
+    // undo entries (they hold the deleted pages; a later Undo would take one).
     ctx.onCleanup {
+      app.undoStack.removeAll { _ in true }
       for workspace in app.library.workspaces where seeded.ids.contains(workspace.id) {
         app.actions.deleteWorkspace(workspace, undoable: false, userInitiated: false)
       }
