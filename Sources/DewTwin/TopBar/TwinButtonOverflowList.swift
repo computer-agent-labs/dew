@@ -172,7 +172,9 @@ final class TwinButtonListRow: NSView {
     }
     if let frame = iconFrame {
       iconLayer.setAffineTransform(.identity)
-      iconLayer.frame = frame.offsetBy(dx: x, dy: (h - boxHeight) / 2)
+      // On whole pixels, as SwiftUI places the glyph: a 17 pt box centred in the row sat half a pixel
+      // down and drew the pencil and the Z's over two pixels, lighter.
+      iconLayer.frame = TwinPixel.origin(frame.offsetBy(dx: x, dy: (h - boxHeight) / 2), scale: scale)
       if icon == .symbol("safari") { iconLayer.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
     }
     x += 20 + 8
