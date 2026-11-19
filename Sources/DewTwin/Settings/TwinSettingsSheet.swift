@@ -143,7 +143,17 @@ final class TwinSettingsPanelSheet: NSView {
     shadowLayer.shadowColor = NSColor.black.cgColor
     shadowLayer.shadowOpacity = 0.25
     shadowLayer.shadowRadius = 24
-    shadowLayer.shadowOffset = CGSize(width: 0, height: -10)
+    // 10 pt DOWN: this view is flipped, so its layer's y runs down (−10 drew it up).
+    shadowLayer.shadowOffset = CGSize(width: 0, height: 10)
+    // Only outside the sheet: a `shadowPath` shadow is drawn under the whole shape, and the glass over it lets it through
+    // (light sheets read 242,239,237 for today's 251,248,245; dark hid it). SwiftUI's `.shadow` shows none inside.
+    let outside = CAShapeLayer()
+    let around = CGMutablePath()
+    around.addRect(bounds.insetBy(dx: -80, dy: -80))
+    around.addPath(shape)
+    outside.path = around
+    outside.fillRule = .evenOdd
+    shadowLayer.mask = outside
     edge.frame = bounds
     edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: SettingsMetrics.sheetRadius - 0.5)
     edge.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
