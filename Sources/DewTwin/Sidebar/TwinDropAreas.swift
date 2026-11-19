@@ -122,8 +122,7 @@ final class TwinEmptyDropArea: NSView {
       shownText = (section, shown.quick, shown.quickKeys, ink)
       text.attributedStringValue = NSAttributedString(string: EmptyAreaCopy.text(for: section, quick: shown.quick, quickKeys: shown.quickKeys), attributes: [
         .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: ink,
-        // No line-break strategy: AppKit's standard one pushes a word down to even the lines out ("yet." went to the
-        // second line), where today's `Text` breaks where the line is full.
+        // No line-break strategy evening the lines out: today's `Text` breaks where a line is full.
         .paragraphStyle: { let p = NSMutableParagraphStyle(); p.alignment = .center; p.lineBreakStrategy = []; return p }(),
       ])
     }
