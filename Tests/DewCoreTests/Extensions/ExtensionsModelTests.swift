@@ -315,6 +315,27 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(model.settings.defaultPasswordManager, bitwarden, "a pick waiting for its install stays")
   }
 
+  /// A default an earlier build saved before its install, which never came, hands back to Dew's own once Chrome's list
+  /// is current; an installed but disabled default stays.
+  func testASavedDefaultNeverInstalledHandsBackToDewsOwn() {
+    var saved = ExtensionSettings()
+    saved.defaultPasswordManager = "bitwarden"   // legacy raw value of a password manager that isn't installed
+    saved.defaultAdBlocker = "cjpalhdlnbpafiamejdnhcphjbkeiagm"
+    controller.isInstalledListCurrent = false
+    let stale = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(saved))
+    XCTAssertEqual(stale.settings.defaultPasswordManager, "bitwarden", "not before Chrome's list is current")
+    controller.isInstalledListCurrent = true
+    stale.reloadInstalled()
+    XCTAssertEqual(stale.settings.defaultPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain again")
+    XCTAssertEqual(stale.settings.defaultAdBlocker, ExtensionDefaults.builtIn, "Dew Ad Blocker again")
+
+    saved.defaultPasswordManager = grammar   // installed, disabled in Chrome
+    saved.defaultAdBlocker = ExtensionDefaults.off
+    let kept = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(saved))
+    XCTAssertEqual(kept.settings.defaultPasswordManager, grammar, "installed but disabled stays")
+    XCTAssertEqual(kept.settings.defaultAdBlocker, ExtensionDefaults.off, "None stays")
+  }
+
   func testARefusedUninstallChangesNothing() async {
     struct Refused: Error {}
     model.setDefaultPasswordManager(onePassword)

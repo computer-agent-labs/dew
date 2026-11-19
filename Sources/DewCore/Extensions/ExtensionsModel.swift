@@ -61,6 +61,8 @@ public final class ExtensionsModel {
   @ObservationIgnored private var pendingScopes: [String: ExtensionScope] = [:]
   /// A password manager / ad blocker picked as the default and waiting for its install (`pickDefault`); for this run only.
   public private(set) var pendingDefaults: [ExtensionDefaultKind: String] = [:]
+  /// Whether this run checked the saved defaults against Chrome's list (`reloadInstalled`).
+  @ObservationIgnored private var checkedSavedDefaults = false
   /// Expected installs that don't become `newlyInstalledID` (an import's: no "New extension!" popover for each).
   @ObservationIgnored private var quietInstalls: Set<String> = []
   /// Apply workspace scoping to Chrome's enable state (a faithful mapping).
@@ -113,6 +115,19 @@ public final class ExtensionsModel {
     // A default removed outside Dew (dew://extensions) hands back to Dew's own, as `uninstall` does; a pick not
     // installed yet (never known) waits for its install.
     let gone = Set(settings.knownIDs.filter { !ids.contains($0) })
+    // Once a run: a saved default that's neither installed nor waiting for its install hands back to Dew's own. Earlier
+    // builds saved a pick before its install, so a declined or abandoned one stayed the default: no password manager at
+    // all. An installed but disabled one stays.
+    if !checkedSavedDefaults {
+      checkedSavedDefaults = true
+      func neverInstalled(_ id: String, _ kind: ExtensionDefaultKind) -> Bool {
+        id != ExtensionDefaults.builtIn && id != ExtensionDefaults.off && !ids.contains(id) && pendingDefaults[kind] != id
+      }
+      if neverInstalled(ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager), .passwordManager) {
+        settings.defaultPasswordManager = ExtensionDefaults.builtIn
+      }
+      if neverInstalled(settings.defaultAdBlocker, .adBlocker) { settings.defaultAdBlocker = ExtensionDefaults.builtIn }
+    }
     if gone.contains(ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager)) { settings.defaultPasswordManager = ExtensionDefaults.builtIn }
     if gone.contains(settings.defaultAdBlocker) { settings.defaultAdBlocker = ExtensionDefaults.builtIn }
     // An uninstalled extension is forgotten too: installed again, it's a new install (the prompt's choice applies;
