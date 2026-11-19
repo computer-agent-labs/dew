@@ -1558,7 +1558,8 @@ final class TwinTabRow: NSView {
     lastPill = pillRect
     let shown = self.shown
     let fillColor = (pressed && shown.pill.fill == .none ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
-    if fill.backgroundColor != fillColor { fill.backgroundColor = fillColor }
+    // The accent at 25 % is a Display P3 colour past sRGB: drawn unclamped, as today's SwiftUI blends it (`TwinWideFill`).
+    TwinWideFill.apply(fillColor, to: fill, radius: Metrics.tabRowCornerRadius, continuous: true, scale: window?.backingScaleFactor ?? 2)
     emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: shown.pill.isEmbossed && !pressed)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot.
     let dragged = shown.dragged
@@ -1575,7 +1576,8 @@ final class TwinTabRow: NSView {
     }
     // Icon slot: 25 pt after 5 pt of padding; the favicon centred in it.
     let slot = CGRect(x: pillRect.minX + Metrics.tabPadding, y: pillRect.minY, width: Metrics.leftIconWidth, height: pillRect.height)
-    favicon.frame = CGRect(x: slot.midX - 7.5, y: slot.midY - 7.5, width: 15, height: 15)
+    // On whole pixels, as SwiftUI centres it (12.5 pt down goes to 13; Core Animation drew it a pixel higher).
+    favicon.frame = TwinPixel.centred(CGSize(width: 15, height: 15), on: CGPoint(x: slot.midX, y: slot.midY), scale: window?.backingScaleFactor ?? 2)
     layoutFaviconLook()
     layoutRenameIcon(slot: slot, appearance: appearance)
     var face: SlotFace?
@@ -1626,8 +1628,10 @@ final class TwinTabRow: NSView {
     let dim: CGFloat = loaded && !shown.highlighted ? 0.7 : 1
     let textHeight = ceil(title.intrinsicContentSize.height)
     let textX = slot.maxX + Metrics.tabPadding + afterWidth
-    title.frame = CGRect(x: textX, y: pillRect.midY - textHeight / 2,
-                         width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX), height: textHeight)
+    // The label draws its text 2 pt in from its frame (`TwinLabel`): framed 2 pt early, its text starts at `textX` as
+    // today's `Text` does (the titles had been 2 px right of today's).
+    title.frame = CGRect(x: textX - 2, y: pillRect.midY - textHeight / 2,
+                         width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX + 2), height: textHeight)
     TwinLaunchTally.end("tabRow.text", textTally)
     // Renaming: Save / Cancel at the end (`SaveFromTextFieldButton`), the field up to it.
     var renameWidth = max(0, pillRect.maxX - Metrics.tabPadding - textX)
