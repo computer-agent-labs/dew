@@ -162,7 +162,10 @@ public final class ShortcutStore {
 
   public var isDefaultMapping: Bool { standardMapping == defaultStandardMapping }
 
-  public var remappedCount: Int { remappableOrder.filter { settings.settings.remappedCommands[$0.rawValue] != nil }.count }
+  /// Dew's commands and the person's own (`extraRemappableOrder`) with saved keys: what "Reset to default" resets.
+  public var remappedCount: Int {
+    (remappableOrder + extraRemappableOrder).filter { settings.settings.remappedCommands[$0.rawValue] != nil }.count
+  }
 
   /// The system-wide hot key searching from any app (`DefaultShortcuts.systemWide`), unless turned off in Preferences ›
   /// Shortcuts.
@@ -243,7 +246,13 @@ public final class ShortcutStore {
     } else {
       shortcuts.append(shortcut)
     }
-    persistRemap(shortcuts, for: id)
+    // A key it already has (recorded in another of its boxes) is listed once, where it was first.
+    var seen = Set<Shortcut>()
+    shortcuts = shortcuts.filter { seen.insert($0).inserted }
+    // Its keys as they are (a key it holds pressed again): nothing to save, also when a default of its gave way to
+    // another command's key and so its keys aren't the defaults.
+    guard shortcuts != (standardMapping[id] ?? []) else { return }
+    persistEdit(shortcuts, for: id)
   }
 
   /// Replace all shortcuts of a command.
@@ -256,7 +265,7 @@ public final class ShortcutStore {
   public func clear(_ shortcut: Shortcut, for id: CommandID) {
     guard remappableIDs.contains(id), var shortcuts = standardMapping[id], let index = shortcuts.firstIndex(of: shortcut) else { return }
     shortcuts.remove(at: index)
-    persistRemap(shortcuts, for: id)
+    persistEdit(shortcuts, for: id)
   }
 
   /// A shortcut set for one of the person's own commands the store doesn't follow (yet: `UserCommands.follow` runs a
@@ -275,6 +284,17 @@ public final class ShortcutStore {
   public func resetAll() {
     settings.settings.remappedCommands = [:]
     rebuild()
+  }
+
+  /// An edit in Settings › Shortcuts (a key recorded or taken away) that leaves the command's own keys as they come:
+  /// it has no remap then, so it isn't counted as changed and keeps its place and hint. `setShortcuts` saves the list
+  /// as given (a whole list another Mac must take, even one that matches the defaults here).
+  private func persistEdit(_ shortcuts: [Shortcut], for id: CommandID) {
+    if shortcuts == (defaultStandardMapping[id] ?? []) {
+      resetToDefault(id)
+    } else {
+      persistRemap(shortcuts, for: id)
+    }
   }
 
   private func persistRemap(_ shortcuts: [Shortcut], for id: CommandID) {
