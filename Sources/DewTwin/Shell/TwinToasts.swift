@@ -896,13 +896,20 @@ final class TwinToasts: NSView {
       return (tallest * scale).rounded(.up) / scale
     }
 
+    /// The key caps' row (`HStack(spacing: 6) { Text; ContentKeyCapRow(size: 20) }`): as tall as its tallest piece, 21 pt
+    /// for a letter's cap (a 15 pt rounded letter's 19 pt line and 1 pt above and below), not the caps' 20 (the
+    /// card was 1 pt short, its top, icon and title a pixel low).
+    private var keysRowHeight: CGFloat {
+      max(20, capsDrawn.map(\.layout.height).max() ?? 0, keysLabel.isHidden ? 0 : keysLabel.intrinsicContentSize.height)
+    }
+
     /// Its height at `width`: its rows and its padding.
     func height(width: CGFloat) -> CGFloat {
       guard let toast else { return 0 }
       var h: CGFloat = 15 + titleRowHeight
       if !toast.text.isEmpty { text.preferredMaxLayoutWidth = inner; h += 5 + ceil(text.intrinsicContentSize.height) }
       if let s = toast.struckText, !s.isEmpty { h += 5 + ceil(struck.intrinsicContentSize.height) }
-      if !toast.keys.isEmpty { h += 5 + 20 }
+      if !toast.keys.isEmpty { h += 5 + keysRowHeight }
       if toast.action != nil { h += 5 + ceil(primary.fittingSize.height) }
       if toast.progress != nil { h += 5 + 5 + 3 }
       return h + 15
@@ -1050,19 +1057,20 @@ final class TwinToasts: NSView {
       keysFrame.isHidden = toast.keys.isEmpty
       if !toast.keys.isEmpty {
         y += 5
-        keysFrame.frame = CGRect(x: left, y: y, width: inner, height: 20)
+        let rowHeight = keysRowHeight
+        keysFrame.frame = CGRect(x: left, y: y, width: inner, height: rowHeight)
         var cx = left
         if !keysLabel.isHidden {
           let s = keysLabel.intrinsicContentSize
-          keysLabel.frame = CGRect(x: cx - 2, y: y + (20 - s.height) / 2, width: s.width, height: s.height)
+          keysLabel.frame = CGRect(x: cx - 2, y: y + (rowHeight - s.height) / 2, width: s.width, height: s.height)
           cx += s.width - 4 + 6
         }
         // The caps 3 pt apart (the toast's `HStack(spacing: 3)` of KeyCapViews).
         if let host = content.layer {
-          _ = TwinKeycap.place(capsDrawn, in: &caps, parent: host, x: cx, midY: y + 10, scale: window?.backingScaleFactor ?? 2, spacing: 3)
+          _ = TwinKeycap.place(capsDrawn, in: &caps, parent: host, x: cx, midY: y + rowHeight / 2, scale: window?.backingScaleFactor ?? 2, spacing: 3)
           for cap in caps { cap.zPosition = 1 }
         }
-        y += 20
+        y += rowHeight
       }
       if toast.action != nil {
         y += 5
