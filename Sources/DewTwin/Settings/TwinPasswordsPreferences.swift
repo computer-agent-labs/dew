@@ -184,11 +184,16 @@ final class TwinPasswordManager: NSView {
   private let search: TwinPrefSearchField
   private var toolbar: [TwinStandardButton] = []
   private var toolbarTips: [TwinToolTip] = []
-  private let card = NSView()
+  /// Flipped, as every frame in it is laid out top-down (a plain view put the header 10 pt above the card's bottom,
+  /// under the list).
+  private let card = TwinPasswordsFlipped()
   private let listScroll = NSScrollView()
   private let listColumn = TwinSettingsPage.Flipped()
   private let header = TwinLabel(labelWithString: "Saved credentials")
   private let headerFill = TwinStillLayer()
+  /// The view holding `headerFill`, stacked under the header (a raw sublayer of the card's own layer can be restacked over
+  /// it by AppKit).
+  private let headerBack = TwinPasswordsFlipped()
   private let empty = TwinWrapLabel(wrappingLabelWithString: "")
   private var rows: [TwinCredentialRow] = []
   private var selection: SavedCredential?
@@ -247,9 +252,11 @@ final class TwinPasswordManager: NSView {
     // The pinned header sits over the scrolling list.
     headerFill.cornerRadius = 8
     headerFill.cornerCurve = .continuous
-    card.layer?.addSublayer(headerFill)
     header.font = .systemFont(ofSize: 15, weight: .semibold)
     card.addSubview(header)
+    headerBack.wantsLayer = true
+    headerBack.layer?.addSublayer(headerFill)
+    card.addSubview(headerBack, positioned: .below, relativeTo: header)
     observation = TwinObservation(value: { [weak self] in self?.system.controller.revision }, changed: { [weak self] _ in
       guard let self else { return }
       // A login that's gone closes its card.
@@ -426,6 +433,7 @@ final class TwinPasswordManager: NSView {
     header.textColor = .labelColor
     let hs = header.intrinsicContentSize
     let headerRect = CGRect(x: listRect.minX, y: 10, width: listRect.width, height: hs.height + 20)
+    headerBack.frame = card.bounds
     TwinLayerMotion.set(headerFill, frame: headerRect, animation: animation)
     headerFill.backgroundColor = background.highlighted(.low).cgColor(in: appearance)
     header.frame = CGRect(x: headerRect.minX + 10 - 2, y: headerRect.minY + 10, width: hs.width, height: hs.height)
@@ -1185,4 +1193,9 @@ final class TwinPasswordGenerator: NSView {
     y += bh + 15
     return y
   }
+}
+
+/// A view whose frames run top-down.
+final class TwinPasswordsFlipped: NSView {
+  override var isFlipped: Bool { true }
 }
