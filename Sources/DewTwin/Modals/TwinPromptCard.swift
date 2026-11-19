@@ -289,8 +289,17 @@ final class TwinPromptCard: NSView {
     for pick in picks { text.addAttribute(.font, value: pick.font, range: pick.range) }
   }
 
-  /// A row of 24 pt key caps.
-  private var keysHeight: CGFloat { 24 }
+  /// The title's key caps' look: plain for ⌘;, secondary with ⇧ or →, else primary (`KeycapView`'s).
+  private var titleKeyStyle: TwinKeycap.Style {
+    titleKeys == ["command", ";"] ? .plain : (titleKeys.contains("shift") || titleKeys.contains("arrow.right") ? .secondary : .primary)
+  }
+
+  /// The row of 24 pt key caps: as tall as its tallest cap (`HStack` of `KeycapView`s), 26 pt (a 24 pt `square.fill` is
+  /// 28 × 26; the fixed 24 put the quitting dialog's caps a pixel high and its words under them 2 px high).
+  private var keysHeight: CGFloat {
+    TwinKeycap.row(titleKeys, style: titleKeyStyle, colors: colors, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+      .map(\.layout.height).max() ?? 24
+  }
   /// The title's and text's width: 220 pt in a skinny card, the card's inside when it fills its width.
   private func textWidth(_ inner: CGFloat) -> CGFloat { fillsWidth ? inner : 220 }
 
@@ -396,11 +405,8 @@ final class TwinPromptCard: NSView {
     for cap in titleCaps { cap.removeFromSuperlayer() }
     titleCaps = []
     if !titleKeys.isEmpty, let host = layer {
-      // `KeycapView`'s look: plain for ⌘;, secondary with ⇧ or →, else primary.
-      let style: TwinKeycap.Style = titleKeys == ["command", ";"] ? .plain
-        : (titleKeys.contains("shift") || titleKeys.contains("arrow.right") ? .secondary : .primary)
       // (`ContentKeyCapRow` / `ModalDialogView`'s row: macOS's order, ⌥⌘←.)
-      let drawn = TwinKeycap.row(titleKeys, style: style, colors: colors, appearance: appearance, scale: scale)
+      let drawn = TwinKeycap.row(titleKeys, style: titleKeyStyle, colors: colors, appearance: appearance, scale: scale)
       let w = drawn.reduce(0) { $0 + $1.layout.width }
       _ = TwinKeycap.place(drawn, in: &titleCaps, parent: host, x: (bounds.width - w) / 2, midY: y + keysHeight / 2, scale: scale)
       for cap in titleCaps { cap.zPosition = 10 }
