@@ -1019,3 +1019,21 @@ final class DewPopoverFallbackFill: NSView {
 final class DewPassthroughView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
+
+/// SwiftUI's `popoverFill(color)` for a twin popover's content: the colour on the popover's frame view (the bubble's clip,
+/// the content's superview), so it covers the tip too, as today's fill bleeds into it. Painted on the content alone, the
+/// tip showed only its outline (the New extension! popover, the "…" list). Before the content is in a popover, it goes on
+/// the content itself.
+@MainActor
+enum TwinPopoverFill {
+  static func apply(_ color: CGColor?, to content: NSView) {
+    guard let frameView = content.superview else {
+      content.wantsLayer = true
+      content.layer?.backgroundColor = color
+      return
+    }
+    frameView.wantsLayer = true
+    if frameView.layer?.backgroundColor != color { frameView.layer?.backgroundColor = color }
+    if content.layer?.backgroundColor != nil { content.layer?.backgroundColor = nil }
+  }
+}

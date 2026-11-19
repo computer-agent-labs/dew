@@ -413,11 +413,18 @@ final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
     needsLayout = true
   }
 
+  /// In the popover now: its fill goes to the popover's frame view (`TwinPopoverFill`).
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    needsLayout = true
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    // Dew's own surface, as its modals and the command bar have, not the popover's see-through one.
-    layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    // Dew's own surface, as its modals and the command bar have, not the popover's see-through one; over the tip too
+    // (`TwinPopoverFill`: on this view alone the tip showed only its outline).
+    TwinPopoverFill.apply(app.palette.background.cgColor(in: appearance), to: self)
     var y: CGFloat = 6
     divider.isHidden = editing
     for (i, row) in rows.enumerated() {

@@ -857,13 +857,7 @@ final class TwinNewExtensionPopover: NSView {
     // empty (an outline only).
     let fill = LiquidGlass.isAvailable
       ? colors.background.opacity(colors.frameGlassFillOpacity(dark: ColorMath.isDark(effectiveAppearance))).cgColor(in: effectiveAppearance) : nil
-    if let frameView = superview {
-      frameView.wantsLayer = true
-      frameView.layer?.backgroundColor = fill
-      layer?.backgroundColor = nil
-    } else {
-      layer?.backgroundColor = fill
-    }
+    TwinPopoverFill.apply(fill, to: self)
     oldSurface?.frame = bounds
     oldSurface?.needsLayout = true
     let inner = bounds.insetBy(dx: 15, dy: 17)
