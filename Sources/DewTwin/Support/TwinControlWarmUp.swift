@@ -1,8 +1,8 @@
 import AppKit
 import QuartzCore
 
-/// One rounded text field, made and focused off screen once the launch is over, so the first one a person focuses shows
-/// macOS's focus ring at once.
+/// One rounded text field, made and drawn off screen once the launch is over, so the first one a person focuses shows
+/// macOS's focus ring (its halo settling into a ring) as soon as today's does.
 ///
 /// On macOS 26 a rounded field's bezel, focus ring (the wide light halo settling into a ring round the field) and insertion
 /// point are drawn by AppKit's renderer for system-drawn controls, which loads with the first such control an app shows.
@@ -51,8 +51,7 @@ enum TwinControlWarmUp {
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .defaultMode)
   }
 
-  /// A rounded field in a window that's never ordered in: drawn once with the keyboard in it (its focus ring and
-  /// insertion point), then let go.
+  /// A rounded field in a window that's never ordered in: drawn once, then let go.
   private static func warm() {
     let t0 = CACurrentMediaTime()
     let window = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: 220, height: 60), styleMask: [.borderless],
@@ -66,10 +65,10 @@ enum TwinControlWarmUp {
     field.bezelStyle = .roundedBezel
     field.placeholderString = " "
     content.addSubview(field)
-    window.makeFirstResponder(field)
+    // Drawn, not focused: a field focused here took the first focus's halo with it (with a focus in
+    // the warm-up the editor's search showed its settled ring at once and no halo at all).
     content.layoutSubtreeIfNeeded()
     content.display()
-    window.makeFirstResponder(nil)
     window.close()
     tookMs = (CACurrentMediaTime() - t0) * 1000
     // With `DEW_LAUNCH_MARKS=1`: when it ran (ms since the process started) and what it took, after every launch mark.
