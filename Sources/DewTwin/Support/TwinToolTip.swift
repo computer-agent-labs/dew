@@ -658,14 +658,16 @@ final class TwinToolTipBubble: NSView {
     let withCaps = tips.contains { !$0.shortcut.isEmpty }
     var rows: [Row] = []
     for tip in tips {
-      let label = TwinWrapLabel(wrappingLabelWithString: tip.title)
+      // Measured without the markdown's marks (`DewToolTipBubble.wraps(_:markdown:)`).
+      let wraps = Self.wraps(tip.markdown ? tip.title.filter { !"*_`".contains($0) } : tip.title)
+      // One line: a `TwinLabel`, whose natural width holds the cell's 2 pt either side; a wrapping label's didn't on
+      // macOS 26, so "Show left panel" broke after "Show" and its bubble came out 12 pt narrow.
+      let label: NSTextField = wraps ? TwinWrapLabel(wrappingLabelWithString: tip.title) : TwinLabel(labelWithString: tip.title)
       label.font = .systemFont(ofSize: fontSize)
       label.textColor = .labelColor
       label.isSelectable = false
       // `Text(LocalizedStringKey(tip.title))`: a Settings tile's explanation, its **bold**, *italic* and `code` runs.
       if tip.markdown { label.attributedStringValue = Self.markdown(tip.title) }
-      // Measured without the markdown's marks (`DewToolTipBubble.wraps(_:markdown:)`).
-      let wraps = Self.wraps(tip.markdown ? tip.title.filter { !"*_`".contains($0) } : tip.title)
       label.maximumNumberOfLines = wraps ? (tip.shortcut.isEmpty ? lines : min(lines, 3)) : 1
       label.preferredMaxLayoutWidth = wraps ? DewToolTipMetrics.maxTextWidth : 10_000
       var textSize = label.intrinsicContentSize
