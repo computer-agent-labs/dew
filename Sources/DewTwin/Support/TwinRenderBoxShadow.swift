@@ -151,7 +151,7 @@ enum TwinRenderBoxShadow {
 
   /// RenderBox's shared device on the system GPU (ImageRenderer makes its own on the same GPU: the same shaders, the same
   /// bytes).
-  private static let device: NSObject? = {
+  nonisolated(unsafe) private static let device: NSObject? = {
     guard let classes else { return nil }
     return (classes.device as AnyObject).perform(Sel.sharedDefaultDevice)?.takeUnretainedValue() as? NSObject
   }()
