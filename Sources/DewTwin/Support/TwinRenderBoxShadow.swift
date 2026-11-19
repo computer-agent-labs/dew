@@ -31,7 +31,14 @@ enum TwinRenderBoxShadow {
     let made = cache[request]
     lock.unlock()
     if let made { return made }
-    guard let picture = render(request) else { return nil }
+    let picture: (alpha: [UInt8], width: Int, height: Int)?
+    switch TwinRenderPath.chosen {
+    case .renderbox: picture = render(request)
+    case .public:
+      picture = TwinBlurMetal.alpha(canvas: canvas, card: card, cornerRadius: cornerRadius, continuous: continuous, layers: layers, scale: scale)
+    case .cg: picture = nil
+    }
+    guard let picture else { return nil }
     lock.lock()
     cache[request] = picture
     lock.unlock()
@@ -62,7 +69,7 @@ enum TwinRenderBoxShadow {
   /// Draws `requests` off the main thread, once per process (the first picture costs 110-320 ms: RenderBox and
   /// its GPU device starting; the next 1-2 ms), so the window's first card shadows find them made. Called at launch.
   static func warmUp(_ requests: [Request]) {
-    guard TwinRenderPath.chosen == .renderbox, !warmed else { return }
+    guard TwinRenderPath.chosen != .cg, !warmed else { return }
     warmed = true
     DispatchQueue.global(qos: .userInitiated).async {
       for request in requests {
