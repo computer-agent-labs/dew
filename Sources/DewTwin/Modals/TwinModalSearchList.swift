@@ -752,10 +752,11 @@ final class TwinModalSearchList: NSView {
       glass.cornerRadius = 14
       glass.rimInset = 1
       addSubview(glass)
+      // Over the glass (a sublayer of its own can end up under the subviews' layers: the 🔒 was hidden).
+      icon.zPosition = 1
       layer?.addSublayer(icon)
       label.font = .systemFont(ofSize: 14)
-      label.attributedStringValue = TwinPromptCard.markdown(hint.title)
-      label.textColor = .labelColor
+      label.attributedStringValue = Self.title(hint.title)
       addSubview(label)
       layer?.opacity = 0
       DispatchQueue.main.asyncAfter(deadline: .now() + hint.showAfter) { [weak self] in
@@ -769,6 +770,26 @@ final class TwinModalSearchList: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// `Text(LocalizedStringKey(title)).font(.system(size: 14)).foregroundColor(.primary)`: the markdown at 14 pt in the
+    /// primary colour, leading (the prompts' markdown is 13 pt, secondary and centred, and a `textColor` set after an
+    /// attributed string doesn't reach its runs: the hint was drawn small and grey).
+    static func title(_ text: String) -> NSAttributedString {
+      let out = NSMutableAttributedString(attributedString: TwinPromptCard.markdown(text))
+      let all = NSRange(location: 0, length: out.length)
+      out.enumerateAttribute(.font, in: all) { value, range, _ in
+        guard let font = value as? NSFont else { return }
+        out.addAttribute(.font, value: NSFont(descriptor: font.fontDescriptor, size: 14) ?? NSFont.systemFont(ofSize: 14), range: range)
+      }
+      out.enumerateAttribute(.link, in: all) { value, range, _ in
+        if value == nil { out.addAttribute(.foregroundColor, value: NSColor.labelColor, range: range) }
+      }
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.alignment = .left
+      paragraph.lineBreakMode = .byTruncatingTail
+      out.addAttribute(.paragraphStyle, value: paragraph, range: all)
+      return out
+    }
 
     override var isFlipped: Bool { true }
     override var fittingSize: NSSize { NSSize(width: TwinModalSearchList.width, height: 30 + 10) }
