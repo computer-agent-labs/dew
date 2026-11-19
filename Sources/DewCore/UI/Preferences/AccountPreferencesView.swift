@@ -142,17 +142,23 @@ struct AccountPreferencesView: View {
 
   private func cardButton(_ symbol: String, _ label: String, id: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
-      // As wide as a short word in the same button, so the three read as one row of equal buttons.
       Image(systemName: symbol)
         .font(.system(size: 13, weight: .medium))
-        .frame(width: 20, height: 16)
-        .padding(.horizontal, 4)
+        .frame(width: 16, height: 16)
     }
-    .buttonStyle(.simple(.secondary, slim: true))
+    .buttonStyle(Self.cardButtonStyle)
     .fixedSize()
     .dewToolTip(label)
     .accessibilityLabel(label)
     .e2eFrame(id)
+  }
+
+  /// The Settings buttons' fill and corner, with the same 6 pt all round the icon: 28 pt squares.
+  private static var cardButtonStyle: StandardButtonStyle {
+    var style = StandardButtonStyle.simple(.secondary, slim: true)
+    style.horizontalPadding = 6
+    style.verticalPadding = 6
+    return style
   }
 
   /// The picture on the clipboard, as a PNG and an image, for pasting into a message or a doc.
