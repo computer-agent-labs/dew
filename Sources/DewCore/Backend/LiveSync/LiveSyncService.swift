@@ -246,6 +246,11 @@ public final class LiveSyncService: LiveSyncTap {
 
   // MARK: Local changes
 
+  /// `LiveSyncTap`: the state a batch carried wasn't saved; it goes with the next one.
+  public func liveWritesNotSaved(_ writes: LiveStateWrites) {
+    ledger?.markUnsaved(writes)
+  }
+
   /// `LiveSyncTap`: the items of a batch, compared with the server's rows; what's pending is pushed soon.
   public func liveWrites(for drained: ModelChangeLog.Drained) -> LiveStateWrites? {
     guard let ledger else { return nil }

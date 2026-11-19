@@ -241,7 +241,7 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
+    case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, miniwindow,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
@@ -485,6 +485,17 @@ enum UIScenarios {
         // At rest even with the pointer resting over the stack (hover only reports changes).
         app.toasts.isHovered = self == .toastshover
         try? await Task.sleep(for: .milliseconds(self == .toastshover ? 900 : 600))
+      case .savefailed, .savefaileddark:
+        // A save that didn't go through (a full disk): the sticky warning, then the other failures' wording above it.
+        if self == .savefaileddark {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
+        app.toasts.post(AppServices.saveFailureToast(.other))
+        app.toasts.post(Toast(id: "ui.toast.saveFailed.disk", title: AppServices.saveFailureToast(.diskFull).title,
+                              text: AppServices.saveFailureToast(.diskFull).text, icon: "exclamationmark.triangle.fill",
+                              iconColorRole: .failure, sticky: true))
+        try? await Task.sleep(for: .milliseconds(600))
       case .toastkeys, .toastkeysdark:
         // Key caps in a toast's action, as `ShortcutStore.keycaps` spells them: ⌘Z, and three-key ⇧⌘K and ⌥⌘←,
         // in a fanned-out stack.
@@ -2074,10 +2085,10 @@ enum UIScenarios {
       case .dark:
         app.preferences.colorScheme = .magic
         app.updatePalette()
-      case .toasts, .toastshover, .toastsdark, .toastkeys, .toastkeysdark:
+      case .toasts, .toastshover, .toastsdark, .toastkeys, .toastkeysdark, .savefailed, .savefaileddark:
         app.toasts.clearAll()
         app.toasts.isHovered = false
-        if self == .toastsdark || self == .toastkeysdark {
+        if self == .toastsdark || self == .toastkeysdark || self == .savefaileddark {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }

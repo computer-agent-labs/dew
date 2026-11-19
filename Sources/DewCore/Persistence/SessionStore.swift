@@ -6,6 +6,20 @@ import os
 @MainActor
 public protocol LiveSyncTap: AnyObject {
   func liveWrites(for drained: ModelChangeLog.Drained) -> LiveStateWrites?
+  /// `writes` went with a batch that wasn't saved: they're written again with a later one.
+  func liveWritesNotSaved(_ writes: LiveStateWrites)
+}
+
+/// Why a save didn't go through (`SessionStore.onSaveFailure`).
+public enum SaveFailure: Equatable, Sendable {
+  /// The disk is full (SQLite's `SQLITE_FULL`).
+  case diskFull
+  /// Anything else (an I/O error, a locked or read-only file…).
+  case other
+
+  init(_ error: any Error) {
+    self = (error as? DatabaseError)?.resultCode == .SQLITE_FULL ? .diskFull : .other
+  }
 }
 
 /// Serial off-main writer. Batches arrive in order from the main actor and are applied one transaction each.
@@ -19,8 +33,11 @@ public actor PersistenceWriter {
 
   public init(database: AppDatabase) { self.database = database }
 
-  public func apply(_ batch: ChangeBatch, sequence: Int = .max) {
-    guard !batch.isEmpty else { return }
+  /// Writes `batch` in one transaction. Returns why it failed, nil once written (or skipped: empty, or already written by
+  /// a synchronous flush).
+  @discardableResult
+  public func apply(_ batch: ChangeBatch, sequence: Int = .max) -> SaveFailure? {
+    guard !batch.isEmpty else { return nil }
     do {
       let fence = self.fence
       try database.writer.write { db in
@@ -28,9 +45,11 @@ public actor PersistenceWriter {
         try batch.apply(db)
       }
       appliedBatches += 1
+      return nil
     } catch {
       lastError = String(describing: error)
       Logger(subsystem: "com.dewbrowser.macos", category: "persistence").error("write failed: \(String(describing: error), privacy: .public)")
+      return SaveFailure(error)
     }
   }
 
@@ -73,6 +92,19 @@ public final class SessionStore {
   public private(set) var flushCount = 0
   /// Batches handed to the writer and not yet confirmed written (the quit flush re-applies them first).
   private var inFlight: [(sequence: Int, batch: ChangeBatch)] = []
+  /// What each of those batches drained from the change log, by sequence: kept here on the main actor (the items are
+  /// model objects) for `saveEnded` to mark changed again if the write fails.
+  private var drainedInFlight: [Int: ModelChangeLog.Drained] = [:]
+  /// Saves that failed in a row since one last went through (0: saving normally).
+  public private(set) var failedSaves = 0
+  /// The first save that fails after saving normally (once per streak, not on every retry): the person is told.
+  public var onSaveFailure: (@MainActor (SaveFailure) -> Void)?
+  /// A save went through after failing: what was waiting is written.
+  public var onSaveRecovered: (@MainActor () -> Void)?
+  /// The wait before a save after one failed, doubling with each failure up to `maxRetryDelay`; changes made
+  /// meanwhile wait with it (they would fail the same way).
+  public var retryDelay: Duration = .seconds(2)
+  public static let maxRetryDelay: Duration = .seconds(60)
   private var sequence = 0
 
   public init(database: AppDatabase, library: BrowserLibrary) {
@@ -101,7 +133,7 @@ public final class SessionStore {
 
   private func scheduleFlush() {
     guard pendingFlush == nil else { return }
-    let delay = debounce
+    let delay = failedSaves == 0 ? debounce : min(retryDelay * (1 << min(failedSaves - 1, 10)), Self.maxRetryDelay)
     pendingFlush = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: delay) } catch { return }
       guard let self else { return }
@@ -115,18 +147,24 @@ public final class SessionStore {
   public func flush() -> Task<Void, Never>? {
     pendingFlush?.cancel()
     pendingFlush = nil
-    let batch = makeBatch()
+    let (batch, drained) = makeBatchKeepingDrained()
     guard !batch.isEmpty else { return lastWrite }
     flushCount += 1
     sequence += 1
     let seq = sequence
     inFlight.append((seq, batch))
+    drainedInFlight[seq] = drained
     let writer = self.writer
     let previous = lastWrite
     let task = Task.detached(priority: .utility) { [weak self] in
       await previous?.value
-      await writer.apply(batch, sequence: seq)
-      await MainActor.run { self?.inFlight.removeAll { $0.sequence <= seq } }
+      let failure = await writer.apply(batch, sequence: seq)
+      await MainActor.run {
+        guard let self else { return }
+        self.inFlight.removeAll { $0.sequence <= seq }
+        let drained = self.drainedInFlight.removeValue(forKey: seq) ?? ModelChangeLog.Drained()
+        self.saveEnded(failure, batch: batch, drained: drained)
+      }
     }
     lastWrite = task
     return task
@@ -153,12 +191,14 @@ public final class SessionStore {
   /// Writes everything now on the calling thread (app termination).
   /// Batches still queued on the writer are re-applied first, in order (idempotent upserts/deletes; a write already
   /// running finishes before ours — GRDB serializes writes), and the fence makes the writer skip them afterwards.
-  public func flushSynchronously() {
+  /// Returns whether it was written (nothing to write counts); when it wasn't, its changes wait for the next save.
+  @discardableResult
+  public func flushSynchronously() -> Bool {
     pendingFlush?.cancel()
     pendingFlush = nil
-    let batch = makeBatch()
+    let (batch, drained) = makeBatchKeepingDrained()
     let queued = inFlight
-    guard !batch.isEmpty || !queued.isEmpty else { return }
+    guard !batch.isEmpty || !queued.isEmpty else { return true }
     sequence += 1
     let last = sequence
     let fence = writer.fence
@@ -169,20 +209,45 @@ public final class SessionStore {
         fence.flushedThrough = last
       }
     } catch {
-      // Nothing is left to retry it: at least say so (the error names the statement, never the values).
+      // The error names the statement, never the values. The batches queued on the writer still run (the fence didn't
+      // move) and answer for themselves; this one's changes wait for the next save (none at quit).
       Logger(subsystem: "com.dewbrowser.macos", category: "persistence")
         .error("final write failed (\(queued.count, privacy: .public) queued batch(es)): \(String(describing: error), privacy: .public)")
+      inFlight = []
+      saveEnded(SaveFailure(error), batch: batch, drained: drained)
+      return false
     }
     inFlight = []
+    if !batch.isEmpty { saveEnded(nil, batch: batch, drained: drained) }
+    return true
+  }
+
+  /// A save went through (`failure` nil) or didn't. One that didn't marks its items changed again, so the next save
+  /// writes them as they are then (never this batch's rows again, which may be older than a later batch's), and hands
+  /// live sync's state back to be written again too; the first in a streak tells the person (`onSaveFailure`).
+  private func saveEnded(_ failure: SaveFailure?, batch: ChangeBatch, drained: ModelChangeLog.Drained) {
+    guard let failure else {
+      guard failedSaves > 0 else { return }
+      failedSaves = 0
+      onSaveRecovered?()
+      return
+    }
+    failedSaves += 1
+    if let live = batch.live { liveTap?.liveWritesNotSaved(live) }
+    // Its retry waits `retryDelay` (`scheduleFlush`), so the count goes up before the change log asks for one.
+    library.changeLog.markChangedAgain(drained)
+    if failedSaves == 1 { onSaveFailure?(failure) }
   }
 
   // MARK: Snapshot
 
-  func makeBatch() -> ChangeBatch {
+  func makeBatch() -> ChangeBatch { makeBatchKeepingDrained().batch }
+
+  private func makeBatchKeepingDrained() -> (batch: ChangeBatch, drained: ModelChangeLog.Drained) {
     let drained = library.changeLog.drain()
     var batch = Self.batch(for: drained, in: library)
     batch.live = liveTap?.liveWrites(for: drained)
-    return batch
+    return (batch, drained)
   }
 
   /// The rows of the items in `drained`, and the ids of those that went (where an item is in the graph decides which).
