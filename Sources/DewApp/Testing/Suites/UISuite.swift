@@ -1137,6 +1137,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Unified top bar: the URL row's band takes the page's top colour (UIUnifiedTopBarTests.swift)
       addUnifiedTopBarTests(s)
 
+      // MARK: A Peek asked to go full screen (UIPeekFullScreenTests.swift)
+      addPeekFullScreenTests(s)
+
       // MARK: Your buttons: the top bar's and the title bar's buttons, Edit buttons… (UIYourButtonsTests.swift)
       addYourButtonsTests(s)
 

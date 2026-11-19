@@ -25,6 +25,8 @@ final class TabRuntimeTests: XCTestCase {
     func pageInFocusedWindow() -> BrowserTab? { focusedWindowPage }
     var questionsEnded: [UUID] = []
     func pageQuestionsEnded(of tab: BrowserTab) { questionsEnded.append(tab.id) }
+    var fullScreenPeeks: [any BrowserHandle] = []
+    func peekWentFullScreen(_ popup: any BrowserHandle) { fullScreenPeeks.append(popup) }
   }
 
   var engine: MockBrowserEngine!
@@ -668,6 +670,40 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(runtime.isPeek(peek))
     XCTAssertTrue(host.popups[0].1 === source)
     XCTAssertTrue(ws.primaryTab === source, "the locked page stays")
+  }
+
+  func testAPeeksFullScreenGoesToTheHostAfterTheEnginesReportAndNoOtherPagesDoes() async throws {
+    let source = lockedTab("https://roadmap.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://video.test/watch")!, disposition: .newForegroundTab)
+    let page = openTab("https://a.test")
+    mock(page).simulateWindowOpen(url: URL(string: "https://accounts.test")!, disposition: .newPopup,
+                                  features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await nextTurn()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source) as? MockBrowserHandle)
+    let popup = try XCTUnwrap(runtime.popupHandle(for: page) as? MockBrowserHandle)
+    XCTAssertTrue(runtime.isPeek(peek))
+    XCTAssertFalse(runtime.isPeek(popup))
+    peek.simulateHTMLFullscreen(true)
+    popup.simulateHTMLFullscreen(true)
+    mock(page).simulateHTMLFullscreen(true)
+    XCTAssertTrue(host.fullScreenPeeks.isEmpty, "not inside the engine's report: keeping it moves its view")
+    await nextTurn()
+    XCTAssertEqual(host.fullScreenPeeks.map(\.id), [peek.id], "only the Peek's, once")
+    // Gone from Peek before the turn (closed with Esc, kept): nothing to make a page of.
+    peek.simulateHTMLFullscreen(false)
+    peek.simulateHTMLFullscreen(true)
+    runtime.closePeek(peek)
+    await nextTurn()
+    XCTAssertEqual(host.fullScreenPeeks.count, 1, "a closed Peek isn't made a page")
+    // In and out of full screen within the turn: it stays a Peek.
+    mock(source).simulateWindowOpen(url: URL(string: "https://video.test/clip")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let again = try XCTUnwrap(runtime.popupHandle(for: source) as? MockBrowserHandle)
+    XCTAssertTrue(runtime.isPeek(again))
+    again.simulateHTMLFullscreen(true)
+    again.simulateHTMLFullscreen(false)
+    await nextTurn()
+    XCTAssertEqual(host.fullScreenPeeks.count, 1, "a page in and out of full screen within the turn stays a Peek")
   }
 
   func testANormalPagesLinkStillOpensAPageAndASitePopupIsNoPeek() async throws {

@@ -689,6 +689,37 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     modals(for: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
   }
 
+  /// A Peek's page went full screen: it's kept as a proper subpage, as a ⌘-click makes one and as Keep as page does, a
+  /// subpage of the page it was opened from (an applet's: a page where its links go), and its full screen shows as that
+  /// page's. A Peek in a mini-window does what ⌘-click's "Open subpage?" Yes does there, without asking: the
+  /// mini-window folds back into the main window, the subpage opens there, and it goes full screen from there.
+  func peekWentFullScreen(_ popup: any BrowserHandle, from source: BrowserTab) {
+    let modals = modals(for: source)
+    modals.dismissPopup(browserID: popup.id)
+    @MainActor func keep(in window: AppState) {
+      window.runtime.keepPeek(popup)
+      window.refreshDisplayedTabs(immediately: true)
+      window.updateMouseShield()
+    }
+    if modals !== app.modals {
+      foldBackMiniWindow(of: source.id, source: source, then: keep(in:))
+    } else {
+      keep(in: app)
+    }
+  }
+
+  /// ⌘-click's "Open subpage?" Yes in a mini-window, and a Peek's full screen there (`peekWentFullScreen`): the main
+  /// window showing the page's workspace (the active one, shown again if it was closed) takes the mini-window's page
+  /// back without showing it, and its questions; `open` opens the subpage in that window, which then comes forward.
+  private func foldBackMiniWindow(of tabID: UUID, source: BrowserTab?, then open: (AppState) -> Void) {
+    let windows = app.services.windows!
+    if windows.active?.isClosed != false { windows.showActiveWindow() }
+    let target = source?.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
+    miniWindows.close(tabID: tabID, handingPromptsTo: target.modals, showingPage: false)
+    open(target)
+    windows.showActiveWindow()
+  }
+
   /// The mini-window in focus: the key one; behind another app (no key window), the one that was key last.
   var focusedMiniWindowTabID: UUID? {
     NSApp.keyWindow == nil ? miniWindows.lastKeyMiniWindowTabID : app.miniWindowTabID
@@ -765,12 +796,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
         .init(title: "Cancel", style: .cancel) { [weak prompt] in prompt?.answer(false) },
       ])) { [weak self, weak source] open in
       guard open, let self else { decide(false); return }
-      let windows = self.app.services.windows!
-      if windows.active?.isClosed != false { windows.showActiveWindow() }
-      let target = source?.workspace.flatMap(windows.window(showing:)) ?? self.app.activeApp
-      self.miniWindows.close(tabID: tabID, handingPromptsTo: target.modals, showingPage: false)
-      decide(true)
-      windows.showActiveWindow()
+      self.foldBackMiniWindow(of: tabID, source: source) { _ in decide(true) }
     }
     return true
   }

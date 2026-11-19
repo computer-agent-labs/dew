@@ -8,6 +8,10 @@ import os
 public protocol TabRuntimeHost: AnyObject {
   /// A page-initiated popup (window.open with features) should be shown in the popup modal for `source`.
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab)
+  /// The page in the Peek `popup` went full screen (a video's full-screen button, `requestFullscreen()` after a click):
+  /// the host makes it a page of its own, where a ⌘-click would have put it, and it goes full screen from there
+  /// Called a turn after the engine's report, never inside it.
+  func peekWentFullScreen(_ popup: any BrowserHandle)
   /// A popup's browser closed (window.close()).
   func popupDidClose(_ popup: any BrowserHandle)
   /// Document PiP window (documentPictureInPicture.requestWindow()).
@@ -56,6 +60,7 @@ public protocol TabRuntimeHost: AnyObject {
 
 public extension TabRuntimeHost {
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {}
+  func peekWentFullScreen(_ popup: any BrowserHandle) {}
   func popupDidClose(_ popup: any BrowserHandle) {}
   func presentPictureInPictureWindow(_ browser: any BrowserHandle, for source: BrowserTab?) {}
   func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool { false }
@@ -919,6 +924,18 @@ public final class TabRuntime {
     return tab
   }
 
+  /// Chromium let the page in the Peek `popup` go full screen, inside the card: the host makes it a page of its own (a
+  /// turn later: moving it re-hosts its view, not inside the engine's report), whose full screen the shell presents as
+  /// any page's. The same browser: the video plays on, where it was. Not once the Peek has gone (closed, kept, sent on),
+  /// nor when its page has left full screen meanwhile (a page in and out within the turn stays a Peek).
+  private func peekWentFullScreen(_ popup: any BrowserHandle) {
+    let id = registeredID(of: popup)
+    Task { @MainActor [weak self, weak popup] in
+      guard let self, let popup, self.peeks.contains(id), popup.state.isFullscreen else { return }
+      self.host?.peekWentFullScreen(popup)
+    }
+  }
+
   // MARK: Suspension
 
   /// Frees pages that are hidden and either idle > 12 h or not among the 10 most recently accessed: in place when the
@@ -1666,6 +1683,7 @@ public final class TabRuntime {
       signInPageLoaded(browser)
     }
     if changed.contains(.preferredSize), unparentedPopups.contains(registeredID(of: browser)) { popupContentSizeChanged(browser) }
+    if changed.contains(.fullscreen), browser.state.isFullscreen, peeks.contains(registeredID(of: browser)) { peekWentFullScreen(browser) }
     guard let tab = tab(for: browser) else { return }
     apply(browser.state, to: tab, changed: changed)
   }

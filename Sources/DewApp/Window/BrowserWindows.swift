@@ -592,6 +592,11 @@ extension BrowserWindows: ActionEffects {
 extension BrowserWindows: TabRuntimeHost {
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) { effects(for: source).presentPopup(popup, for: source) }
 
+  func peekWentFullScreen(_ popup: any BrowserHandle) {
+    guard let source = services.runtime.popupSource(of: popup) else { return }
+    effects(for: source).peekWentFullScreen(popup, from: source)
+  }
+
   func popupDidClose(_ popup: any BrowserHandle) {
     if entries.isEmpty { activeEffects.popupDidClose(popup) }
     for entry in entries { entry.app.effects.popupDidClose(popup) }
