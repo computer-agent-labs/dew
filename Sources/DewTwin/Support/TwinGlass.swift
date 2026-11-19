@@ -73,6 +73,14 @@ final class TwinMaxGlassView: NSView {
 
   var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
 
+  /// Whether our glass cuts its content to its corners (Apple's always does). Today's `liquidGlass(in:)` itself
+  /// (`MaxGlassModifier.ours`) never clips: the glass and the veil are in the shape behind the content, the content as it
+  /// is. The window's frame (`FrameBackground`) relies on that: its fill reaches the window's own corner mask, where a
+  /// fill cut to the same radius left the anti-aliased corner pixels to what lies under it (a darker rim in light, a
+  /// lighter one in dark, every window capture). Off for the frame only; the veil keeps the shape (the clip's
+  /// corner radius rounds its background either way).
+  var clipsContent = true { didSet { clip.layer?.masksToBounds = clipsContent } }
+
   /// The glass sits right on the desktop (the frame, the sign-in and setup cards, the incognito new page) or on the
   /// frame's glass (the sidebar's cards, workspace row, update card): today's `maxGlassOverDesktop`.
   var overDesktop = false { didSet { if overDesktop != oldValue { arrange() } } }
