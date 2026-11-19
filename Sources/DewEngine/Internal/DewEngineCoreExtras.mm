@@ -94,6 +94,18 @@ std::string dew::MediaSiteURL(NSURL* url) {
   return DewIsGhostWindow(window);
 }
 
++ (BOOL)asksExtensionPrompts {
+  return DewEngineAsksExtensionPrompts();
+}
+
++ (NSInteger)viewsDialogWindowsMade {
+  return DewViewsDialogWindowsMade();
+}
+
++ (BOOL)viewsDialogWatcherInstalled {
+  return DewViewsDialogWatcherInstalled();
+}
+
 + (NSInteger)unintendedGhostKeyCount {
   return DewUnintendedGhostKeyCount();
 }

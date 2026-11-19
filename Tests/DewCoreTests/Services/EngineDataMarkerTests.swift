@@ -125,12 +125,15 @@ final class EngineDataMarkerTests: XCTestCase {
     XCTAssertEqual(EngineDataMarker(chromiumMajor: 159, cookieKey: "v11", cookieKeyRoot: "Accounts/Chromium")
       .markBeforeStart(in: root), .raised)
     XCTAssertEqual(EngineDataMarker(chromiumMajor: 160).markBeforeStart(in: root), .raised)
-    XCTAssertEqual(marked(), EngineDataMarker(chromiumMajor: 160, cookieKey: "v11", cookieKeyPinned: true,
-                                              cookieKeyRoot: "Accounts/Chromium"))
+    XCTAssertEqual(marked(), EngineDataMarker(chromiumMajor: 160, cookieKey: "v11", cookieKeyRoot: "Accounts/Chromium"),
+                   "the pin went with the v10 it was set on")
     // A newer major is still never written over, whatever the key.
     XCTAssertEqual(EngineDataMarker(chromiumMajor: 158, cookieKey: "v10").markBeforeStart(in: root), .unchanged)
-    XCTAssertEqual(marked(), EngineDataMarker(chromiumMajor: 160, cookieKey: "v11", cookieKeyPinned: true,
-                                              cookieKeyRoot: "Accounts/Chromium"))
+    XCTAssertEqual(marked(), EngineDataMarker(chromiumMajor: 160, cookieKey: "v11", cookieKeyRoot: "Accounts/Chromium"))
+    // A pin with no key this build reads (set by hand without one, or "V10") doesn't pin the key a scan records.
+    try data(#"{"chromiumMajor": 158, "cookieKey": "V10", "cookieKeyPinned": true}"#).write(to: EngineDataMarker.url(in: root))
+    XCTAssertEqual(EngineDataMarker(chromiumMajor: 158, cookieKey: "v10").markBeforeStart(in: root), .raised)
+    XCTAssertNil(marked()?.cookieKeyPinned)
   }
 
   private func tempRoot() -> URL {

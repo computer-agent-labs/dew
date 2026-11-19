@@ -113,6 +113,13 @@ NS_SWIFT_UI_ACTOR
 + (NSInteger)unintendedGhostKeyCount;
 /// YES for the engine's hidden ghost windows (never meant to be key or visible).
 + (BOOL)isGhostWindow:(NSWindow*)window;
+/// YES when the engine has patch 0032: Chrome asks Dew to confirm extension installs, re-enables, permission requests
+/// and removals, and makes none of its dialogs for them.
++ (BOOL)asksExtensionPrompts;
+/// Chrome Views windows made so far that could be a dialog (self-tests: none during an install with patch 0032).
++ (NSInteger)viewsDialogWindowsMade;
+/// YES once the hook that counts them is installed: without it, a count of 0 means nothing.
++ (BOOL)viewsDialogWatcherInstalled;
 /// The Chrome Web Store script that shows "Add to Dew" for "Add to Chrome" (tests run it on a fixture page).
 + (NSString*)webStoreLabelScript;
 /// Corners of Chrome's video Picture-in-Picture window, for the ones opened afterwards (default 10 pt, continuous).

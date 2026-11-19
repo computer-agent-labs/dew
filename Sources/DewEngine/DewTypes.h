@@ -483,6 +483,9 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, copy, nullable) NSData* iconPNG;
 @property(nonatomic, readonly, copy) NSArray<NSString*>* permissions;
 @property(nonatomic, readonly) BOOL hasResponded;
+/// Chromium asked Dew instead of making its own dialog (patch 0032): this answer is the install's only confirmation,
+/// so nobody to ask means no.
+@property(nonatomic, readonly) BOOL finalConfirmation;
 - (void)respondInstall:(BOOL)install;
 @end
 

@@ -154,7 +154,9 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
           next.cookieKey = existing.cookieKey
           next.cookieKeyRoot = existing.cookieKeyRoot
         }
-        if next.cookieKeyPinned == nil { next.cookieKeyPinned = existing.cookieKeyPinned }
+        // The pin goes with the key it was set on: a recorded key that isn't it (the file's pin had no key this build
+        // reads as one) doesn't become pinned.
+        if next.cookieKeyPinned == nil, next.cookieKey == existing.cookieKey { next.cookieKeyPinned = existing.cookieKeyPinned }
         if existing.chromiumMajor == chromiumMajor {
           if existing.cookieKey == next.cookieKey, existing.cookieKeyPinned == next.cookieKeyPinned,
              existing.cookieKeyRoot == next.cookieKeyRoot { return .unchanged }
