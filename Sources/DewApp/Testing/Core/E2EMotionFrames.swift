@@ -44,11 +44,27 @@ final class E2EMotionClock {
     for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: 0) }
     CATransaction.flush()
     _ = drift()
+    // A change SwiftUI's own render takes up starts at that render and runs in real time until the next render by hand
+    // (measured): while held, every turn of the run loop renders by hand first, at the clock's time, before
+    // AppKit's display pass, its commit or SwiftUI's own update can.
+    let observer = CFRunLoopObserverCreateWithHandler(
+      nil, CFRunLoopActivity.beforeSources.rawValue | CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.afterWaiting.rawValue,
+      true, Self.observerOrder) { [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self, !self.released else { return }
+        for view in E2EMotionFrames.hostingViews(in: self.window) { view._renderForTest(interval: 0) }
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    self.observer = observer
   }
 
+  /// Before AppKit's layout and display (order 1999000) and Core Animation's commit (2000000).
+  private static let observerOrder: CFIndex = -2_000_000
+  private var observer: CFRunLoopObserver?
+
   /// Right after the motion's action, before the run loop turns: SwiftUI's views take the change up in a render by hand at
-  /// time 0. (A change the run loop's own render takes up first starts at that render and runs in real time until the
-  /// next render by hand: measured. `drift` shows it.)
+  /// time 0.
   func pickUp() { step(by: 0) }
 
   /// Then a few turns of the run loop for what the action changes later (each followed by a render by hand at 0 s).
@@ -94,6 +110,10 @@ final class E2EMotionClock {
   func release() {
     guard !released else { return }
     released = true
+    if let observer {
+      CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+      self.observer = nil
+    }
     // motion: not an animation's length: renders far enough past every motion's end that SwiftUI's held ones finish
     let past = 10.0
     for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: past) }
@@ -146,20 +166,27 @@ extension E2EContext {
     await clock.settle(self)
     var written: [String] = []
     var drifts: [String] = []
+    var firstDrift: Double?
     for (i, ms) in frames.sorted().enumerated() {
       clock.advance(to: Double(ms) / 1000)
       before?()
       window.contentView?.superview?.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
+      before?()
       CATransaction.flush()
       // The window server draws the held moment (the clock doesn't move while it waits).
       await sleep(0.05)
-      if let d = clock.drift() { drifts.append(String(format: "%.1f", d * 1000)) }
+      if let d = clock.drift() {
+        // A view's clock jumps when its own render takes a change up (time since its last render): harmless at the
+        // start, where the motion begins at that render. Time added after the first frame is real time in the frames.
+        firstDrift = firstDrift ?? d
+        drifts.append(String(format: "%.1f", (d - (firstDrift ?? d)) * 1000))
+      }
       let frame = E2EMotionFrames.frameName(name, i, appearance)
       if writeMotionFrame(window, frame, rect: rect) { written.append(frame) }
     }
     log("motion \(name) \(appearance): \(written.count) frames at " + frames.sorted().map(String.init).joined(separator: " ") + " ms; "
-        + "\(E2EMotionFrames.hostingViews(in: window).count) SwiftUI views, their drift (ms) "
+        + "\(E2EMotionFrames.hostingViews(in: window).count) SwiftUI views, real time they ran after f00 (ms) "
         + (drifts.isEmpty ? "none" : drifts.joined(separator: " ")))
     return written
   }
