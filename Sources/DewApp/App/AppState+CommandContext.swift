@@ -347,7 +347,13 @@ extension AppState: CommandContext {
     guard let tab = findTab(tabID) else { return }
     AppExtras.appChat?.startPick(tab, hiding: false, in: self)
   }
-  func printPage(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.printPage() }
+  func printPage(_ tabID: UUID) { printTarget(tabID)?.printPage() }
+  /// What File › Print prints: a Peek or a pop-up up over the page in the key window is what's in front (its own keys
+  /// have no ⌘P, so it's the menu's), else the page.
+  func printTarget(_ tabID: UUID) -> (any BrowserHandle)? {
+    if popupModalTabID != nil, case .popup(let handle, _) = keyWindowModals.current { return handle }
+    return findTab(tabID).flatMap { runtime.browser(for: $0) }
+  }
 
   func evaluatePageScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {
     guard let browser = findTab(tabID).flatMap({ runtime.browser(for: $0) }) ?? popupModalBrowser(id: tabID) else { return }

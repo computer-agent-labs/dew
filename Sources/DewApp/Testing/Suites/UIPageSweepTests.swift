@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// Using a web page, against the real engine: ⌘+ zoom stays with its site, and a site's question goes
-/// with the document that asked.
+/// Using a web page, against the real engine: ⌘+ zoom stays with its site, a site's question goes with the document
+/// that asked, and Print prints a Peek.
 extension UISuites {
   func addPageSweepTests(_ s: E2ESuite) {
     let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
@@ -125,6 +125,35 @@ extension UISuites {
       try await ask()
       try await ctx.waitForJS(b, "__answers.notify === 'denied'", timeout: 5)
       ctx.expect(questions().isEmpty, "not asked again")
+    }
+
+    // A Peek's own keys have no ⌘P: File › Print is what prints, and the Peek is the page in front.
+    s.test("page: File › Print prints the Peek over a page, not the page under it", requires: web) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Print a Peek", tree: [("t", [])], urls: [try ctx.fixture("/popup/links.html")])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let b = try await ctx.readyBrowser(d, w, tabID, fixtureReady: false)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      let peekLinks = app.preferences.peekLockedPageLinks
+      tab.locked = true
+      tab.lockedURL = tab.url
+      app.preferences.peekLockedPageLinks = true
+      @MainActor func peek() -> (any BrowserHandle)? {
+        guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+        return handle
+      }
+      ctx.onCleanup {
+        if let handle = peek() { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+        tab.locked = false
+        app.preferences.peekLockedPageLinks = peekLinks
+      }
+      ctx.expect(app.printTarget(tab.id)?.id == b.id, "no Peek: the page")
+      _ = try await ctx.js(b, "document.getElementById('blank').click(), 1", userGesture: true)
+      try await ctx.waitUntil("a Peek shows", timeout: 6) { peek() != nil }
+      let shown = try ctx.unwrap(peek(), "the Peek")
+      ctx.expect(app.printTarget(tab.id)?.id == shown.id, "the Peek is printed", "\(String(describing: app.printTarget(tab.id)?.id))")
     }
   }
 }
