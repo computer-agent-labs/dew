@@ -238,7 +238,7 @@ final class TwinWorkspaceActions: NSView {
     let busy = shown.tidying
     hairline.isHidden = true
     wave.layer.isHidden = tooNarrow
-    wave.place(frame: lineFrame, accent: shown.accent, appearance: effectiveAppearance)
+    wave.place(frame: lineFrame, accent: shown.accent, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
     if waveWorkspaceID != wsID {
       waveWorkspaceID = wsID
       wave.stop()
