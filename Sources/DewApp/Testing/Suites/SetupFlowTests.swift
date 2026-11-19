@@ -548,13 +548,25 @@ extension DewAccountSuites {
       try await ctx.waitUntil("the card saved", timeout: 5) { FileManager.default.fileExists(atPath: file.path) }
       let picture = NSBitmapImageRep(data: (try? Data(contentsOf: file)) ?? Data())
       ctx.expectEqual(picture.map { "\($0.pixelsWide)×\($0.pixelsHigh)" }, "512×808", "the saved card's size")
-      // Copy: the same picture on the clipboard.
+      // Copy: the same picture on the clipboard (this Mac's clipboard comes back after).
+      let savedClipboard = (NSPasteboard.general.pasteboardItems ?? []).map { item in
+        item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
+      }
+      ctx.onCleanup {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(savedClipboard.map { pairs in
+          let item = NSPasteboardItem()
+          for (type, data) in pairs { item.setData(data, forType: type) }
+          return item
+        })
+      }
       NSPasteboard.general.clearContents()
       let copy = try await ctx.visibleControl("account.card.copy", in: w, "the card's copy button")
       await E2EInput.click(at: NSPoint(x: copy.midX, y: copy.midY), in: w)
       try await ctx.waitUntil("the card copied", timeout: 5) { NSPasteboard.general.data(forType: .png) != nil }
       let copied = NSPasteboard.general.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }
       ctx.expectEqual(copied.map { "\($0.pixelsWide)×\($0.pixelsHigh)" }, "512×808", "the copied card's size")
+      ctx.expect(NSPasteboard.general.readObjects(forClasses: [NSImage.self])?.count == 1, "pasting gives one image")
     }
 
     s.test("setup: opened again mid-setup, Pick your apps shows the apps it already added as picked and never adds one twice",

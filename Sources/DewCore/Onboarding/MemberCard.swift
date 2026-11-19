@@ -197,7 +197,10 @@ public struct MemberCard: View {
     renderer.scale = 2
     renderer.isOpaque = false
     guard let image = renderer.cgImage else { return nil }
-    return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    let rep = NSBitmapImageRep(cgImage: image)
+    // 144 dpi: pasted or opened, it shows at the card's own 256 × 404 pt, not twice that.
+    rep.size = size
+    return rep.representation(using: .png, properties: [:])
   }
 
   /// "<Name>'s Dew member card.png", with no "/" or ":" (they can't be in a file name).

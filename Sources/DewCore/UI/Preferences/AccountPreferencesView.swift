@@ -158,12 +158,11 @@ struct AccountPreferencesView: View {
   /// The picture on the clipboard, as a PNG and an image, for pasting into a message or a doc.
   private func copy(name: String, memberSince: Date?, mascot: String) {
     guard let png = cardPNG(name: name, memberSince: memberSince, mascot: mascot), let image = NSImage(data: png) else {
-      return cardFailed(CocoaError(.fileWriteUnknown), verb: "copy")
+      return cardFailed(nil, verb: "copy")
     }
     let board = NSPasteboard.general
     board.clearContents()
-    board.writeObjects([image])
-    board.setData(png, forType: .png)
+    guard board.writeObjects([image]), board.setData(png, forType: .png) else { return cardFailed(nil, verb: "copy") }
     env.context.showToast(ToastRequest(title: "Copied your member card", icon: "doc.on.doc", sentiment: .positive))
   }
 
@@ -211,9 +210,9 @@ struct AccountPreferencesView: View {
                                        sentiment: .positive, revealURL: url))
   }
 
-  private func cardFailed(_ error: Error, verb: String = "save") {
+  private func cardFailed(_ error: Error?, verb: String = "save") {
     env.context.showToast(ToastRequest(title: "Couldn't \(verb) your member card",
-                                       subtitle: error.localizedDescription,
+                                       subtitle: error?.localizedDescription,
                                        icon: "exclamationmark.triangle.fill", sentiment: .negative))
   }
 

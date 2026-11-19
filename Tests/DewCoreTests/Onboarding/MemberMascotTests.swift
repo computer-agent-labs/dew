@@ -70,6 +70,8 @@ final class MemberMascotTests: XCTestCase {
       let rep = try XCTUnwrap(NSBitmapImageRep(data: png))
       XCTAssertEqual(rep.pixelsWide, 512)
       XCTAssertEqual(rep.pixelsHigh, 808)
+      // 144 dpi: it pastes at the card's own size.
+      XCTAssertEqual(rep.size, MemberCard.size)
       // The card's fill itself (top right, clear of the name and the mascot), not something drawn on it.
       XCTAssertEqual(rep.colorAt(x: 470, y: 40)?.alphaComponent ?? 0, 1, accuracy: 0.01, "solid, dark \(dark)")
       XCTAssertEqual(rep.colorAt(x: 1, y: 1)?.alphaComponent ?? 1, 0, accuracy: 0.01, "a clear notch, dark \(dark)")
