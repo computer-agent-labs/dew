@@ -90,11 +90,11 @@ private final class TwinLockLine {
   func reset() { shownTargeted = nil }
 
   func place(from minX: CGFloat, to maxX: CGFloat, row: (minY: CGFloat, height: CGFloat), targeted: Bool, color: NSColor,
-             appearance: NSAppearance, scale: CGFloat) {
+             appearance: NSAppearance, in view: NSView) {
     let thickness: CGFloat = targeted ? 1.5 : 0.5
     let exact = CGRect(x: minX, y: row.minY + (row.height - thickness) / 2, width: max(0, maxX - minX), height: thickness)
     // SwiftUI puts the line's edges on pixels: the 0.5 pt one isn't drawn at 1x, one pixel at 2x.
-    let frame = TwinPixel.edges(exact, in: layer.superlayer, scale: scale) ?? CGRect(x: exact.minX, y: exact.midY, width: exact.width, height: 0)
+    let frame = TwinPixel.swiftUIEdges(exact, in: view) ?? CGRect(x: exact.minX, y: exact.midY, width: exact.width, height: 0)
     let motion = shownTargeted == nil || shownTargeted == targeted ? nil : twinLockMotion()
     shownTargeted = targeted
     TwinLayerMotion.set(layer, frame: frame, animation: motion)
@@ -169,7 +169,7 @@ final class TwinLockDropHint: NSView {
       groupStart = x
     }
     line.place(from: Metrics.tabContentInset, to: groupStart - 8, row: (0, bounds.height), targeted: targeted, color: accent,
-               appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+               appearance: appearance, in: self)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -341,7 +341,7 @@ final class TwinSideLockLine: NSView {
     }
     let lineStart = mark.frame.maxX + 6
     line.place(from: lineStart, to: lineEnd, row: (rect.minY, rect.height), targeted: targeted, color: color, appearance: appearance,
-               scale: window?.backingScaleFactor ?? 2)
+               in: self)
   }
 
   override func viewDidChangeEffectiveAppearance() {
