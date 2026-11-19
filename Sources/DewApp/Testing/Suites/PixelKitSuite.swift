@@ -297,10 +297,13 @@ final class PixelKit {
     UIScenarios.giveKnownExtensionsTheirIcons(app)
     app.showsStandInDesktop = true
     app.toasts.clearAll()
-    // The sweep's one window size (1200×760 content), at the same place on screen in both apps.
+    // The sweep's one window size (1200×760 content, here no taller than the screen leaves: a 1280×800 screen
+    // with its menu bar and Dock leaves 698), at the same place on screen in both apps, set whole so neither app's
+    // window constrains it its own way (the twin's first window came out 2 pt shorter).
     let frameBefore = w.frame
-    w.setContentSize(NSSize(width: 1200, height: 760))
-    w.setFrameTopLeftPoint(NSPoint(x: (w.screen?.visibleFrame.minX ?? 0) + 20, y: w.screen?.visibleFrame.maxY ?? w.frame.maxY))
+    let visible = w.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 760)
+    let height = min(760, visible.height)
+    w.setFrame(NSRect(x: visible.minX + 20, y: visible.maxY - height, width: 1200, height: height), display: true)
     try await ctx.env.ensureForeground(w)
     let before = schemeBefore
     ctx.onLateCleanup {
