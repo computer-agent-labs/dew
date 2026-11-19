@@ -13,6 +13,8 @@ import DewCore
 @MainActor
 final class TwinRemoveBadge: NSView {
   var action: (() -> Void)?
+  /// Fading out with its button (taken out of its place): it takes no clicks.
+  var leaving = false
   private let disc = TwinStillShapeLayer()
   private let glyph = TwinStillLayer()
 
@@ -41,6 +43,7 @@ final class TwinRemoveBadge: NSView {
 
   /// `.contentShape(Circle())`.
   override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !leaving else { return nil }
     let local = convert(point, from: superview)
     return hypot(local.x - bounds.midX, local.y - bounds.midY) <= bounds.width / 2 ? self : nil
   }
@@ -384,12 +387,33 @@ final class TwinEditableDecor {
     self.editing = on
   }
 
-  /// The button went (taken out of its place): everything it wore goes with it.
-  func remove() {
+  /// The button went (taken out of its place): everything it wore goes with it. Under `fading` (a layout change's curve)
+  /// its − fades out with it, where it was (the − is part of today's button, so it goes with the button's `.opacity`
+  /// removal); its drag surface and where drops land go at once.
+  /// Returns the − while it fades (its holder keeps it where it was), nil once it's gone.
+  @discardableResult
+  func remove(fading motion: Animation? = nil) -> NSView? {
     if registered, let host { app.buttonEditing.setItemProbe(host, present: false, for: item, in: place) }
     registered = false
     surface.removeFromSuperview()
-    badge.removeFromSuperview()
+    generation += 1
+    guard let motion, editing, badge.superview != nil, let layer = badge.layer else {
+      badge.removeFromSuperview()
+      return nil
+    }
+    editing = false
+    badge.leaving = true
+    let current = generation
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.generation == current else { return }
+        self.badge.removeFromSuperview()
+      }
+    }
+    TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+    CATransaction.commit()
+    return badge
   }
 }
 
@@ -488,6 +512,8 @@ final class TwinButtonCluster: NSView {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
+    // A button fading out takes no clicks (today's removed view is out of the hit test at once).
+    if let hit, fading.values.contains(where: { hit === $0.view || hit.isDescendant(of: $0.view) }) { return nil }
     return hit === self ? nil : hit
   }
 
@@ -530,7 +556,7 @@ final class TwinButtonCluster: NSView {
     observation?.resync()
     guard state != old else { return }
     let motion = animation ?? (state.layout != old.layout || state.editing != old.editing ? .fastSnap : nil)
-    rebuild()
+    rebuild(motion: motion.flatMap { AnimationPolicy.app($0) })
     needsLayout = true
     if notify { onChange?(motion) }
   }
@@ -540,15 +566,22 @@ final class TwinButtonCluster: NSView {
     return home[b]
   }
 
-  /// The views for what it shows now: made for new items, kept for the same, gone for the ones that went.
-  private func rebuild() {
+  /// The views for what it shows now: made for new items, kept for the same, gone for the ones that went. One that went
+  /// under `motion` fades out where it was, its − with it (the `HStack`'s `.opacity` removal, on the layout's
+  /// `.animationWrapper(.fastSnap, value: buttonLayout)`), as the others glide over its place.
+  private func rebuild(motion: Animation? = nil) {
     let items = Set(state.items)
     for (item, view) in views where !items.contains(item) {
-      decors[item]?.remove()
+      if let badge = decors[item]?.remove(fading: motion) { holdInPlace(badge) }
+      if motion != nil, !view.isHidden { holdInPlace(view) }
       decors[item] = nil
       tips[item] = nil
       // A home button stays in the tree, hidden (it comes back when its built-in does); a made one goes.
-      if homeView(item) != nil { view.isHidden = true } else { view.removeFromSuperview() }
+      if homeView(item) != nil {
+        fadeOut(view, motion: motion) { [weak view] in view?.isHidden = true }
+      } else {
+        fadeOut(view, motion: motion) { [weak view] in view?.removeFromSuperview() }
+      }
       views[item] = nil
     }
     for item in state.items {
@@ -558,6 +591,7 @@ final class TwinButtonCluster: NSView {
       } else if let homeButton = homeView(item) {
         view = homeButton
         views[item] = view
+        cancelFade(homeButton, motion: motion)
         if homeButton.superview !== self { addSubview(homeButton, positioned: .below, relativeTo: overflow) }
       } else if let made = make(item) {
         view = made
@@ -577,7 +611,7 @@ final class TwinButtonCluster: NSView {
       }
     }
     // A home button not shown here (hidden, moved, or its rule hides it) isn't drawn.
-    for (b, view) in home where !items.contains(.builtIn(b)) {
+    for (b, view) in home where !items.contains(.builtIn(b)) && fading[ObjectIdentifier(view)] == nil {
       view.isHidden = true
       decors[.builtIn(b)]?.remove()
       decors[.builtIn(b)] = nil
@@ -818,6 +852,7 @@ final class TwinButtonCluster: NSView {
       }
       taggedAnchors = anchors
     }
+    placeHeld()
     // While customizing: the outline inside the place's own frame; where drops land.
     TwinYourButtons.outline(outline, in: bounds, shown: state.editing, appearance: appearance, motion: layoutMotion)
     let probe = barProbe ?? self
@@ -829,6 +864,65 @@ final class TwinButtonCluster: NSView {
 
   private var taggedAnchors: [String] = []
   private var overflowAnchorHosts: [NSView] = []
+
+  /// Buttons on their way out (`.opacity` removal under the layout's curve): each fades where it was, then goes (a made
+  /// one) or hides (a home one), unless it came back first. `rest`: its opacity before the fade.
+  private var fading: [ObjectIdentifier: (view: NSView, generation: Int, rest: Float)] = [:]
+  private var fadeGeneration = 0
+
+  /// `view` fades out where it is on `motion`, then `gone` runs; at once without a motion, or off screen.
+  private func fadeOut(_ view: NSView, motion: Animation?, gone: @escaping () -> Void) {
+    guard let motion, let layer = view.layer, !view.isHidden, view.window != nil else {
+      fading[ObjectIdentifier(view)] = nil
+      gone()
+      return
+    }
+    let id = ObjectIdentifier(view)
+    let rest = fading[id]?.rest ?? layer.opacity
+    fadeGeneration += 1
+    let current = fadeGeneration
+    fading[id] = (view, current, rest)
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self, weak view] in
+      MainActor.assumeIsolated {
+        guard let self, let view, self.fading[id]?.generation == current else { return }
+        self.fading[id] = nil
+        gone()
+        // Whole again for when it comes back (an arrival fades it in from clear itself).
+        if let layer = view.layer { TwinLayerMotion.set(layer, "opacity", to: CGFloat(rest), animation: nil) }
+      }
+    }
+    TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+    CATransaction.commit()
+  }
+
+  /// Views fading out where they were (a button taken out, its −), each at its place in the bar (the superview's points):
+  /// as the cluster's own frame glides to its new width, each is moved against it on the same curve, so on screen it stays
+  /// put while the others slide over its place, as today's removed view does (in the twin it drifted with the cluster).
+  private var heldInPlace: [ObjectIdentifier: (view: NSView, origin: CGPoint)] = [:]
+
+  private func holdInPlace(_ view: NSView) {
+    heldInPlace[ObjectIdentifier(view)] = (view, CGPoint(x: frame.minX + view.frame.minX, y: frame.minY + view.frame.minY))
+  }
+
+  /// Keeps the held views where they were (`heldInPlace`), on the layout's curve; drops the ones that went.
+  private func placeHeld() {
+    for (id, held) in heldInPlace {
+      guard held.view.superview === self, !held.view.isHidden else {
+        heldInPlace[id] = nil
+        continue
+      }
+      let local = CGRect(origin: CGPoint(x: held.origin.x - frame.minX, y: held.origin.y - frame.minY), size: held.view.frame.size)
+      TwinLayerMotion.set(held.view, frame: local, animation: layoutMotion)
+    }
+  }
+
+  /// A home button fading out came back: its fade turns round from where it shows, on `motion`.
+  private func cancelFade(_ view: NSView, motion: Animation?) {
+    heldInPlace[ObjectIdentifier(view)] = nil
+    guard let entry = fading.removeValue(forKey: ObjectIdentifier(view)), let layer = view.layer else { return }
+    TwinLayerMotion.set(layer, "opacity", to: CGFloat(entry.rest), animation: motion)
+  }
 
   // MARK: The "…"
 

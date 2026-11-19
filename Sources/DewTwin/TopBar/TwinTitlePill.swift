@@ -857,9 +857,17 @@ final class TwinTitlePill: NSView {
       button.accent = s.accent
       if !wanted.contains(key) { button.show(false, animation: button.frame.isEmpty ? nil : layoutMotion) }
     }
+    // One of the person's own (or a built-in moved here) that went: out on `.transition(.opacity)` where it was, its −
+    // with it, under the layout's curve (at once without one).
     for (key, view) in ownViews where !wanted.contains(key) {
-      view.isHidden = true
-      if let item = key.item { decors[item]?.update(editing: false, dragged: false, visible: false, frame: .zero, in: self, motion: nil) }
+      if let button = view as? TwinPillIconButton {
+        button.show(false, animation: button.frame.isEmpty ? nil : layoutMotion)
+      } else {
+        view.isHidden = true
+      }
+      if let item = key.item {
+        decors[item]?.update(editing: false, dragged: false, visible: false, frame: .zero, in: self, motion: layoutMotion)
+      }
     }
     for button in buttons.reversed() {
       right -= button.width
@@ -882,9 +890,16 @@ final class TwinTitlePill: NSView {
             pillButton.isEnabled = look.enabled
           }
         }
-        let arriving = made.isHidden || made.frame.isEmpty
-        made.isHidden = false
-        if arriving { TwinLayerMotion.set(made, frame: frame, animation: nil) } else { put(made, frame) }
+        if let pillButton = made as? TwinPillIconButton {
+          // In on `.transition(.opacity)` at its place, as the fixed ones; turned back while leaving, from where it shows.
+          let arriving = !pillButton.isShown || made.frame.isEmpty
+          pillButton.show(true, animation: made.frame.isEmpty ? nil : layoutMotion)
+          if arriving { TwinLayerMotion.set(made, frame: frame, animation: nil) } else { put(made, frame) }
+        } else {
+          let arriving = made.isHidden || made.frame.isEmpty
+          made.isHidden = false
+          if arriving { TwinLayerMotion.set(made, frame: frame, animation: nil) } else { put(made, frame) }
+        }
         view = made
       }
       // In the layout: editable while customizing (the main row's pill).
