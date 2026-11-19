@@ -82,13 +82,15 @@ public enum TabDropResolver {
     }
     guard let slot else { return }
     guard FolderLayout.isMain(tab) else {
-      if tab.displayInSideView, LockedSection.sideRoot(of: tab) === tab { actions.applyLock(slot.locked, to: tab) }
+      if tab.displayInSideView, LockedSection.sideRoot(of: tab) === tab { actions.applyDroppedLock(slot.locked, to: tab) }
       return
     }
     if let parent = tab.parent {
       if tab.locked, !(FolderLayout.isMain(parent) && LockedSection.contains(parent)) { actions.applyLock(false, to: tab) }
+    } else if slot.membership != nil {
+      actions.applyLock(slot.locked, to: tab)   // into a folder: its lock, as a folder's lock names none of its pages
     } else {
-      actions.applyLock(slot.locked, to: tab)
+      actions.applyDroppedLock(slot.locked, to: tab)
     }
   }
 
@@ -283,7 +285,7 @@ public enum TabDropResolver {
           if tab.displayInSideView { actions.toggleTabInSideView(tab, userInitiated: false) }
           if tab.parent != nil { actions.removeSubtab(tab, canUndo: false) }
           tab.setMembership(nil)
-          actions.applyLock(true, to: tab)
+          actions.applyDroppedLock(true, to: tab)
           tab.collapseChildren = false
         }
       }
@@ -304,7 +306,7 @@ public enum TabDropResolver {
     return undoingLocks(session, actions) {
       for tab in session.roots {
         if !tab.displayInSideView { actions.toggleTabInSideView(tab, userInitiated: false) }
-        actions.applyLock(true, to: tab)
+        actions.applyDroppedLock(true, to: tab)
         tab.collapseChildren = false
       }
       FolderLayout.normalize(workspace)
@@ -372,10 +374,10 @@ public enum TabDropResolver {
       if session.hoveredTarget == .emptyArea(.main) { lock = false }
       if section == .main, let lock {
         tab.setMembership(nil)
-        actions.applyLock(lock, to: tab)
+        actions.applyDroppedLock(lock, to: tab)
         FolderLayout.normalize(workspace)
       } else if section == .side, let lock {
-        actions.applyLock(lock, to: tab)
+        actions.applyDroppedLock(lock, to: tab)
         FolderLayout.normalize(workspace)
       }
     } else if let slot {
