@@ -315,10 +315,25 @@ struct SignInIntroGlass: View {
   let cornerRadius: CGFloat
   @Environment(\.signInReveal) private var reveal
   @Environment(\.colorScheme) private var colorScheme
+  /// The intro played in this card: its last frame stays as it is, and the neutral frost comes in after it.
+  @State private var introPlayed = false
+  @State private var frostIn = false
 
   var body: some View {
     if reveal.isComplete {
       SignInGlass(cornerRadius: cornerRadius)
+        .overlay {
+          // At rest, the setup card's neutral glass.
+          // The intro is left as it is: after it, the frost fades in rather than switching under the last frame.
+          if SetupGlassLook.neutral {
+            SetupNeutralFrost(cornerRadius: cornerRadius)
+              .opacity(introPlayed && !frostIn ? 0 : 1)
+              .onAppear {
+                guard introPlayed else { return }
+                withAnimation(.easeInOut(duration: 0.6)) { frostIn = true }
+              }
+          }
+        }
     } else {
       let timing = IntroTiming.current
       let frame = reveal.frame
@@ -369,6 +384,7 @@ struct SignInIntroGlass: View {
         }
       }
       .allowsHitTesting(false)
+      .onAppear { introPlayed = true }
     }
   }
 }

@@ -174,17 +174,17 @@ struct SetupCard<Column: View, Right: View>: View {
       SignInGlass(cornerRadius: cornerRadius)
         .environment(\.maxGlassOverDesktop, true)   // the setup card is the window, right on the desktop
         .overlay {
-          // To compare: `-setupGlass neutral` frosts the desktop's colour out of the card.
+          // Neutral: the desktop's colour frosted out of the card. `-setupGlass tinted` shows the old look to compare.
           if SetupGlassLook.neutral { SetupNeutralFrost(cornerRadius: cornerRadius) }
         }
     }
   }
 }
 
-/// Which glass the setup card has: the desktop's colour through it (today's), or neutral (`-setupGlass neutral`), to
-/// compare.
+/// Which glass the setup and sign-in cards have: neutral (the pick, 2026-11-19), or the desktop's colour through
+/// it with `-setupGlass tinted`, to compare.
 enum SetupGlassLook {
-  static let neutral = UserDefaults.standard.string(forKey: "setupGlass") == "neutral"
+  static let neutral = UserDefaults.standard.string(forKey: "setupGlass") != "tinted"
 }
 
 /// The neutral glass: the card's own paper or ink over its glass, so only a breath of the desktop shows, as the intro's
