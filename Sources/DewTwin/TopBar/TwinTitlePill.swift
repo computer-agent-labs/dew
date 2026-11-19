@@ -2018,6 +2018,9 @@ final class TwinIncognitoTag: NSView {
   static let leading: CGFloat = 2
   static let symbolWidth: CGFloat = 13
   static let fontSize: CGFloat = 11.5
+  /// `y` (from the tag's top) on a whole pixel, a half one rounding toward the top.
+  private static func upward(_ y: CGFloat, scale: CGFloat) -> CGFloat { (y * scale - 0.5).rounded(.up) / scale }
+
   /// The word's own width (unrounded), as SwiftUI's `Text` measures it.
   static let wordWidth: CGFloat = ("Incognito" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .semibold)]).width
   static let width: CGFloat = 7 + symbolWidth + 5 + ceil(wordWidth) + 7
@@ -2055,19 +2058,22 @@ final class TwinIncognitoTag: NSView {
     let appearance = effectiveAppearance
     layer?.backgroundColor = InkGlass.tag.cgColor(in: appearance)
     label.textColor = InkGlass.tagText
+    let scale = window?.backingScaleFactor ?? 2
     // `HStack(spacing: 5)` centred in the tag's frame: 7 pt in plus half of what rounding the word's width up added.
     let start = (bounds.width - (Self.symbolWidth + 5 + Self.wordWidth)) / 2
     if let image = TwinSymbols.image(DewSymbol.incognito.rawValue, pointSize: 12.5, color: InkGlass.tagText, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       symbol.contents = image.image
       symbol.contentsScale = image.scale
-      // Its bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`).
-      TwinPixelSnap.place(symbol, CGRect(x: start + (Self.symbolWidth - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
+      // Its bitmap 1:1 on whole pixels (`TwinPixelSnap`), a half pixel going up: today's glyph and word sit a pixel higher
+      // than a centre rounded down the tag (19 Nov: both measured 0.85 px under today's).
+      TwinPixelSnap.place(symbol, CGRect(x: start + (Self.symbolWidth - image.size.width) / 2,
+                                         y: Self.upward((bounds.height - image.size.height) / 2, scale: scale),
                                          width: image.size.width, height: image.size.height), in: self)
     }
     let ls = label.intrinsicContentSize
-    // The label's 2 pt inset before its word (NSTextField's cell) taken back; on whole pixels, as SwiftUI places a Text.
-    label.frame = TwinPixelSnap.snap(CGRect(x: start + Self.symbolWidth + 5 - 2, y: (bounds.height - ls.height) / 2, width: ls.width,
-                                            height: ls.height), in: self)
+    // The label's 2 pt inset before its word (NSTextField's cell) taken back; on whole pixels, a half going up (above).
+    label.frame = TwinPixelSnap.snap(CGRect(x: start + Self.symbolWidth + 5 - 2, y: Self.upward((bounds.height - ls.height) / 2, scale: scale),
+                                            width: ls.width, height: ls.height), in: self)
   }
 }
