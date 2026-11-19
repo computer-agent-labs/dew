@@ -69,7 +69,7 @@ enum TwinIconGlyph {
       guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return nil }
       let tint = style.color ?? .labelColor
       if style.templateRendering {
-        return fitted(image, in: box, tint: tint, appearance: appearance, scale: scale, glyph: image.alignmentRect)
+        return fitted(image, in: box, tint: tint, appearance: appearance, scale: scale, glyph: inkBounds(image, key: "\(symbol)|\(style.fontSize)|\(style.weight.rawValue)"))
       }
       return natural(image, box: box, tint: tint, appearance: appearance, scale: scale)
     }
@@ -96,9 +96,10 @@ enum TwinIconGlyph {
     }
   }
 
-  /// `.resizable().aspectRatio(.fit)` in the box. `glyph`: the part of the image that fits (a symbol's alignment rect, in
-  /// the image's points): SwiftUI fits a resizable SF Symbol's glyph to the box, not its image with the padding round it
-  /// (a command row's `arrow.down.circle` is 17 pt tall in its 20 × 17 box, not 15); the padding overflows the box.
+  /// `.resizable().aspectRatio(.fit)` in the box. `glyph`: the part of the image that fits (a symbol's drawn bounds, in the
+  /// image's points): SwiftUI fits a resizable SF Symbol's glyph itself to the box, not its image with the padding round it
+  /// nor its alignment rect (a command row's `arrow.down.circle`, `arrow.clockwise` and `chevron.left` are each 17 pt tall
+  /// in their 20 × 17 box, measured: not 15 as the image, nor 18-20 as the alignment rect); the padding overflows the box.
   private static func fitted(_ image: NSImage, in box: CGSize, tint: NSColor?, appearance: NSAppearance, scale: CGFloat,
                              glyph: CGRect? = nil) -> Drawn? {
     let s = image.size
@@ -113,6 +114,35 @@ enum TwinIconGlyph {
     return render(canvas, box: box, appearance: appearance, scale: scale) { rect in
       draw(image, in: whole.offsetBy(dx: rect.minX, dy: rect.minY), tint: tint)
     }
+  }
+
+  private static var inkCache: [String: CGRect] = [:]
+
+  /// Where `image` draws ink, in its points (y up): its pixels' bounds drawn at 8 × its size. Kept per symbol and size.
+  private static func inkBounds(_ image: NSImage, key: String) -> CGRect? {
+    let s = image.size
+    guard s.width > 0, s.height > 0 else { return nil }
+    if let known = inkCache[key] { return known }
+    let k: CGFloat = 8
+    let w = Int(ceil(s.width * k)), h = Int(ceil(s.height * k))
+    guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                                  bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+    image.draw(in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
+    NSGraphicsContext.restoreGraphicsState()
+    guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+    var minX = w, maxX = -1, minRow = h, maxRow = -1
+    for row in 0..<h {
+      for x in 0..<w where data[row * w + x] > 32 {
+        minX = min(minX, x); maxX = max(maxX, x); minRow = min(minRow, row); maxRow = max(maxRow, row)
+      }
+    }
+    guard maxX >= minX, maxRow >= minRow else { return nil }
+    // Rows count from the top in the buffer; the image's points from the bottom.
+    let rect = CGRect(x: CGFloat(minX) / k, y: CGFloat(h - 1 - maxRow) / k, width: CGFloat(maxX - minX + 1) / k, height: CGFloat(maxRow - minRow + 1) / k)
+    inkCache[key] = rect
+    return rect
   }
 
   /// A loaded image `.fill`ed into the box, clipped to it and its corners.
