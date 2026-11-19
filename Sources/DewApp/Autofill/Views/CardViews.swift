@@ -20,12 +20,10 @@ struct SaveCardModalView: View {
                                : "Save this card to fill it in at checkout? Dew asks for Touch ID first. The security code is never saved.",
         buttons: [
           ModalButton(title: "\(verb) card", style: .mainAction) {
-            system.confirmCardSave(tabID: tabID, nickname: name.wrappedValue)
-            system.env?.modals.dismiss()
+            system.answerCardPrompt(tabID: tabID, save: true, nickname: name.wrappedValue)
           },
           ModalButton(title: "Not now", style: .cancelAction) {
-            system.dismissCardSave(tabID: tabID)
-            system.env?.modals.dismiss()
+            system.answerCardPrompt(tabID: tabID, save: false, nickname: name.wrappedValue)
           },
         ]) {
           VStack(spacing: 8) {

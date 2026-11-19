@@ -186,6 +186,41 @@ final class AutofillSystem {
     env.modals.present(modal, keyboardShortcut: false)
   }
 
+  /// "Save card" / "Not now" in "Save card?" (then the tab's address prompt, if it has one).
+  func answerCardPrompt(tabID: UUID, save: Bool, nickname: String) {
+    if save { confirmCardSave(tabID: tabID, nickname: nickname) } else { dismissCardSave(tabID: tabID) }
+    env?.modals.dismiss()
+    presentNextPrompt(tabID: tabID)
+  }
+
+  /// "Save address" / "Not now" in "Save address?" (then the tab's card prompt, if it has one).
+  func answerAddressPrompt(tabID: UUID, save: Bool) {
+    if save { confirmSave(tabID: tabID) } else { dismissSave(tabID: tabID) }
+    env?.modals.dismiss()
+    presentNextPrompt(tabID: tabID)
+  }
+
+  /// A save prompt left without an answer (Esc, a click outside, the command bar or Settings opened over it): the tab's
+  /// card and address saves both go
+  /// (`AutofillController.savePromptClosed`).
+  func modalDismissing(_ modal: Modal) {
+    switch modal {
+    case .saveCardDetails(let tabID): controller.savePromptClosed(tabID: tabID, card: true)
+    case .saveAddress(let tabID): controller.savePromptClosed(tabID: tabID, card: false)
+    default: break
+    }
+  }
+
+  /// A checkout sends its card and its address at once; one prompt shows at a time, the card's first. Once one is
+  /// answered the tab's other one asks (before, the address was dropped: a modal was already up).
+  private func presentNextPrompt(tabID: UUID) {
+    if controller.pendingCardSaves[tabID] != nil {
+      presentPrompt(.saveCardDetails(tabID: tabID), tabID: tabID)
+    } else if controller.pendingSaves[tabID] != nil {
+      presentPrompt(.saveAddress(tabID: tabID), tabID: tabID)
+    }
+  }
+
   func confirmCardSave(tabID: UUID, nickname: String) {
     do {
       try controller.confirmCardSave(tabID: tabID, nickname: nickname)

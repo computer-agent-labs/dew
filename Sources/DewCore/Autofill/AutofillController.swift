@@ -515,8 +515,10 @@ public final class AutofillController {
   /// "Save" / "Update" in the prompt.
   public func confirmSave(tabID: UUID) throws {
     guard let pending = pendingSaves[tabID] else { return }
-    try store.saveAddress(pending.address)
+    // Answered even when the store refuses (a toast says so): the prompt closing then isn't taken for Esc, which would
+    // drop the tab's card prompt too. Not declined: sent again, it asks again.
     pendingSaves[tabID] = nil
+    try store.saveAddress(pending.address)
     storeDidChange()
   }
 
@@ -531,15 +533,27 @@ public final class AutofillController {
   /// "Save card" / "Update card" in the prompt (the nickname may have been typed there).
   public func confirmCardSave(tabID: UUID, nickname: String? = nil) throws {
     guard var pending = pendingCardSaves[tabID] else { return }
+    // Answered even when the Keychain refuses (a toast says so), as for addresses.
+    pendingCardSaves[tabID] = nil
     if let nickname { pending.card.nickname = nickname }
     try store.saveCard(pending.card, secret: pending.secret)
-    pendingCardSaves[tabID] = nil
     storeDidChange()
   }
 
   public func dismissCardSave(tabID: UUID) {
     if let pending = pendingCardSaves[tabID] { declinedCards[tabID, default: []].insert(pending.secret.number) }
     pendingCardSaves[tabID] = nil
+  }
+
+  /// "Save card?" or "Save address?" closed without an answer (Esc, a click outside): "Not now" for both the tab's card
+  /// and its address, so answering a later prompt in the tab doesn't bring back one the
+  /// person closed. False when that prompt's save was already answered (its buttons clear it before the prompt closes).
+  @discardableResult
+  public func savePromptClosed(tabID: UUID, card: Bool) -> Bool {
+    guard card ? pendingCardSaves[tabID] != nil : pendingSaves[tabID] != nil else { return false }
+    dismissCardSave(tabID: tabID)
+    dismissSave(tabID: tabID)
+    return true
   }
 
   // MARK: Tab lifecycle

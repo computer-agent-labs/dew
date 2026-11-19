@@ -84,8 +84,9 @@ final class CommandSystem {
     }
     // A key opened the bar: its card is laid out now, so its field takes the keyboard before the next key is read.
     monitor.layOutCommandBar = { [weak self] in self?.modalHostingView?.layoutSubtreeIfNeeded() }
-    env.modalDismissing = { [weak self] modal in
-      if modal == .workspaceOverview { self?.hideModalLayerUntilCommitted() }
+    env.modalDismissing = { [weak self] modal, next in
+      if modal == .workspaceOverview, next == nil { self?.hideModalLayerUntilCommitted() }
+      self?.passwords?.autofill?.modalDismissing(modal)
     }
   }
 

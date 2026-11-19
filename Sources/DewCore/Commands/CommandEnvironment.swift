@@ -78,8 +78,9 @@ public final class CommandEnvironment {
   /// Called right after a modal is presented, with its `modalID` (the app builds the Lazy Search model here, outside
   /// view updates: its snapshot reads the whole app state and must not become a view's dependency).
   public var modalPresented: ((Modal, UUID) -> Void)?
-  /// A modal is going away with nothing in its place (before the modal is cleared, so before its views are invalidated).
-  public var modalDismissing: ((Modal) -> Void)?
+  /// A modal is going away (before the modal is cleared, so before its views are invalidated): with nothing in its place
+  /// (the second value nil), or another modal replacing it.
+  public var modalDismissing: ((Modal, Modal?) -> Void)?
   /// Esc closes a small panel over the modal or page first (the import options); returns true when it closed one.
   public var escapeClosesTransientPanel: (() -> Bool)?
   /// Command-bar openings reuse the rows that never change (`CommandRegistry.row(of:in:)`); off with
@@ -478,7 +479,7 @@ extension CommandEnvironment: ModalCenterDelegate {
   }
 
   public func modalCenterWillChange(from oldValue: Modal?, to newValue: Modal?) {
-    if let oldValue, newValue == nil { modalDismissing?(oldValue) }
+    if let oldValue, newValue != oldValue { modalDismissing?(oldValue, newValue) }
   }
 
   public func modalCenterDidChange(from oldValue: Modal?, to newValue: Modal?) {

@@ -143,12 +143,10 @@ struct SaveAddressModalView: View {
         text: pending.isUpdate ? "Update your saved address with what you entered?" : "Save this address to fill it in next time?",
         buttons: [
           ModalButton(title: "\(verb) address", style: .mainAction) {
-            system.confirmSave(tabID: tabID)
-            system.env?.modals.dismiss()
+            system.answerAddressPrompt(tabID: tabID, save: true)
           },
           ModalButton(title: "Not now", style: .cancelAction) {
-            system.dismissSave(tabID: tabID)
-            system.env?.modals.dismiss()
+            system.answerAddressPrompt(tabID: tabID, save: false)
           },
         ]) {
           // Verbatim: an email isn't turned into a link.
