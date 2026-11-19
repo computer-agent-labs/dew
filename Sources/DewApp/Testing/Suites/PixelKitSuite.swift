@@ -136,7 +136,7 @@ final class PixelKitSuites: E2ESuiteProvider {
           await k.scenario("keycapsprefs", "keycaps/settings-shortcuts/window", look)
           await k.scenario("keycapscheatsheet", "keycaps/cheat-sheet/window", look)
           await k.scenario("keycapscommands", "keycaps/command-bar/window", look)
-          await k.scenario("prefslook", "controls/settings-look/rest", look)
+          await k.modal(.accountPreferences(.general), "controls/settings-look/rest", look, settle: 0.9, scrolledToEnd: true)
           await k.modal(.accountPreferences(.general), "controls/settings-general/rest", look)
           await k.scenario("main", "palette/window/rest", look, theme: "magic")
           await k.scenario("sidehome", "palette/side-home/rest", look, theme: "magic")
@@ -407,14 +407,36 @@ final class PixelKit {
     NSApp.appearance = nil
   }
 
+  /// The window's largest scroll view that can scroll (a Settings page) scrolled to its end, the same way in both apps
+  /// (the dev scenarios' helper looks for one exactly a page high, which today's isn't in this window).
+  func scrollLargestToEnd() {
+    var found: [NSScrollView] = []
+    func walk(_ view: NSView) {
+      if let scroll = view as? NSScrollView, let doc = scroll.documentView, doc.frame.height > scroll.contentView.bounds.height + 1 {
+        found.append(scroll)
+      }
+      for sub in view.subviews { walk(sub) }
+    }
+    if let content = w.contentView { walk(content) }
+    guard let scroll = found.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
+          let doc = scroll.documentView else { return }
+    let end = doc.isFlipped ? doc.frame.height - scroll.contentView.bounds.height : 0
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: end))
+    scroll.reflectScrolledClipView(scroll.contentView)
+  }
+
   /// Presents `modal` in `look`, captures it at `<state>/<look>`, then closes it.
-  func modal(_ modal: Modal, _ state: String, _ look: PixelKitLook, settle: Double = 0.9) async {
+  func modal(_ modal: Modal, _ state: String, _ look: PixelKitLook, settle: Double = 0.9, scrolledToEnd: Bool = false) async {
     guard let env = app.commandSystem?.env else { return }
     app.toasts.clearAll()
     app.colorScheme = look.scheme
     await before("\(state)/\(look.name)-before")
     env.modals.present(modal)
     await ctx.sleep(settle)
+    if scrolledToEnd {
+      scrollLargestToEnd()
+      await ctx.sleep(0.5)
+    }
     await shoot("\(state)/\(look.name)")
     while env.modals.modal != nil { env.modals.dismiss() }
     await ctx.sleep(0.4)
