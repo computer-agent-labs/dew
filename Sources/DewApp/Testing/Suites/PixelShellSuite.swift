@@ -251,6 +251,23 @@ enum PixelShell {
       return true
     }
     let root = window.contentView?.superview?.layer ?? window.contentView?.layer
+    // The twin's public route (`DEW_TWIN_GRADIENT=public`) draws the same bytes with its own Metal shader into a
+    // surface: a plain layer with contents at the backdrop's frame, no RBLayer. A pair run hands the variable to today's
+    // app too, which still draws through RenderBox: either passes then.
+    if ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT"] == "public", !hasRenderBoxBackdrop(window, frame) {
+      var shown: String?
+      func find(_ l: CALayer) {
+        guard shown == nil else { return }
+        if let root, l.contents != nil, !l.isHidden {
+          let f = l.convert(l.bounds, to: root)
+          if abs(f.minX - frame.minX) <= 1, abs(f.width - frame.width) <= 1, abs(f.height - frame.height) <= 1 { shown = String(describing: type(of: l.contents!)) }
+        }
+        for s in l.sublayers ?? [] { find(s) }
+      }
+      if let root { find(root) }
+      ctx.log("backdrop path \(what): \(shown.map { "public (contents \($0))" } ?? "NOT drawn") frame \(frame)")
+      return ctx.expect(shown != nil, "the New Page backdrop (\(what)) is drawn by the public route", "no layer with contents at \(frame)")
+    }
     let rbLayer: AnyClass? = NSClassFromString("RBLayer")
     var found: String?
     func walk(_ l: CALayer) {
@@ -267,6 +284,19 @@ enum PixelShell {
     ctx.log("backdrop path \(what): \(found.map { "RenderBox (\($0))" } ?? "NOT RenderBox (fallback)") frame \(frame)")
     return ctx.expect(found != nil, "the New Page backdrop (\(what)) is drawn by RenderBox",
                       "no RBLayer at the backdrop's frame \(frame): the twin fell back to Core Graphics (a RenderBox class or method missing?)")
+  }
+
+  /// Whether an RBLayer sits at `frame` in `window`.
+  static func hasRenderBoxBackdrop(_ window: NSWindow, _ frame: CGRect) -> Bool {
+    guard let root = window.contentView?.superview?.layer ?? window.contentView?.layer, let rbLayer = NSClassFromString("RBLayer") else { return false }
+    func walk(_ l: CALayer) -> Bool {
+      if l.isKind(of: rbLayer), !l.isHidden {
+        let f = l.convert(l.bounds, to: root)
+        if abs(f.minX - frame.minX) <= 1, abs(f.width - frame.width) <= 1, abs(f.height - frame.height) <= 1 { return true }
+      }
+      return (l.sublayers ?? []).contains(where: walk)
+    }
+    return walk(root)
   }
 
   /// Every RenderBox / gradient layer in `window` with its frame in the window, scale, colour mode and pixel format,
@@ -454,6 +484,56 @@ enum PixelShell {
       for line in renderBoxLines { ctx.log("renderbox \(line)") }
       // The New Page's search field takes the keyboard: Esc would put it away, so the page is captured as it opens.
       await snap(r, "page-card", "blank", looks: [.light, .dark, .magic])
+      await dismissCommandBar(r)
+      if let id = r.d.e2eActiveTabID(), !tabs.contains(id) { await r.d.e2eCloseTab(id: id) }
+      await dismissCommandBar(r)
+    }
+
+    // What a New Page gradient redraw costs, the same steps in both apps: the window at its largest (the screen's
+    // visible frame), the card redrawn at 40 sizes 1 pt apart (each `setFrame(display:)` and its commit timed), then the
+    // corner dragged live (the display link's frames: how many, how many held past 1.5 refreshes, the longest). The twin
+    // also logs each redraw itself (`DEW_TWIN_GRADIENT_TIMING=1`: `twin.gradient draw …` on stderr).
+    s.test("shell: gradient redraw timing", timeout: 150, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let r = try await rig(ctx)
+      let env = try ctx.unwrap(r.app.commandSystem?.env, "command environment")
+      let (_, tabs) = try await workspace(r, "Pixel timing", [try tabPage(r, 4)])
+      try await show(r, tabs[0])
+      env.run(.newPage)
+      try await ctx.waitUntil("New Page shows", timeout: 5) { E2EViewFrames.frame("content.newPageBackground", in: r.w) != nil }
+      let saved = r.w.frame
+      defer { r.w.setFrame(saved, display: true) }
+      let screen = try ctx.unwrap(r.w.screen ?? NSScreen.main, "screen")
+      r.w.setFrame(screen.visibleFrame, display: true)
+      await ctx.sleep(1.0)
+      let card = E2EViewFrames.frame("content.newPageBackground", in: r.w) ?? .zero
+      ctx.log("gradient timing: screen \(screen.frame.size) visible \(screen.visibleFrame.size) scale \(r.w.backingScaleFactor), window \(r.w.frame.size), card \(card.size) = \(Int(card.width * r.w.backingScaleFactor))x\(Int(card.height * r.w.backingScaleFactor)) px, \(String(format: "%.0f", 1000.0 / Double(max(30, screen.maximumFramesPerSecond)))) ms frames")
+      var steps: [Double] = []
+      let big = r.w.frame
+      for i in 0..<40 {
+        var f = big
+        f.size.width -= CGFloat(1 + i % 2)
+        let t0 = CACurrentMediaTime()
+        r.w.setFrame(f, display: true)
+        CATransaction.flush()
+        steps.append((CACurrentMediaTime() - t0) * 1000)
+        await ctx.sleep(0.05)
+      }
+      let sorted = steps.sorted()
+      ctx.log(String(format: "gradient timing: redraw at the largest card, setFrame+commit ms: median %.2f p90 %.2f max %.2f (n %d)",
+                     sorted[sorted.count / 2], sorted[sorted.count * 9 / 10], sorted.last ?? 0, sorted.count))
+      ctx.metric("gradient.redraw_largest_ms", samples: steps, unit: "ms")
+      r.w.setFrame(big, display: true)
+      await ctx.sleep(0.5)
+      let timer = E2EFrameTimer()
+      timer.start(on: try ctx.unwrap(r.w.contentView, "content view"), capacity: 600)
+      let live = await LagInput.dragCorner(of: r.w, through: [CGVector(dx: -400, dy: 200), .zero, CGVector(dx: -400, dy: 200), .zero], stepsPerLeg: 30)
+      let frames = timer.stop()
+      let held = frames.filter { $0 > timer.refreshMs * 1.5 }
+      ctx.log(String(format: "gradient timing: live resize %@, %d frames, %d held past 1.5 refreshes (%.1f ms), longest %.1f ms, total %.0f ms",
+                     live ? "ran" : "didn't start", frames.count, held.count, timer.refreshMs * 1.5, frames.max() ?? 0, frames.reduce(0, +)))
+      ctx.metric("gradient.live_resize_held_frames", samples: [Double(held.count)], unit: "count")
+      ctx.metric("gradient.live_resize_longest_ms", samples: [frames.max() ?? 0], unit: "ms")
+      ctx.expect(live, "the corner drag resized the window live")
       await dismissCommandBar(r)
       if let id = r.d.e2eActiveTabID(), !tabs.contains(id) { await r.d.e2eCloseTab(id: id) }
       await dismissCommandBar(r)
