@@ -81,8 +81,21 @@ enum PixelTopBar {
     return NSPoint(x: f.midX, y: f.midY)
   }
 
+  /// The pointer onto `id`, until the window shows it hovered: a posted move doesn't always reach the view (seen on one
+  /// test Mac: no hover all run), so it steps off and on again, up to four times.
   static func hover(_ ctx: E2EContext, _ sc: Scene, _ id: String) async throws {
-    await E2EInput.hover(to: try center(ctx, id, in: sc.w), in: sc.w)
+    let p = try center(ctx, id, in: sc.w)
+    let before = E2ECapture.windowImage(sc.w).flatMap { E2ECapture.pngData($0) }
+    for attempt in 0..<4 {
+      await E2EInput.hover(to: NSPoint(x: p.x + (attempt.isMultiple(of: 2) ? 0 : 1), y: p.y), in: sc.w)
+      let changed = await ctx.poll(timeout: 1.5, interval: 0.1) {
+        E2ECapture.windowImage(sc.w).flatMap { E2ECapture.pngData($0) } != before
+      }
+      if changed { return }
+      await park(sc)
+      await ctx.sleep(0.3)
+    }
+    ctx.log("hover on \(id): the window didn't change")
   }
 
   /// The region's rect in window points (bottom-left origin).
