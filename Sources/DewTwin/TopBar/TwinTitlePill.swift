@@ -1872,6 +1872,13 @@ enum TwinInk {
 /// 95 % and springs back; a click shows the sidebar.
 @MainActor
 final class TwinBreadcrumb: NSView {
+  /// Moved without a new size, its icon snaps to the pixels again (`TwinPixelSnap`).
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let moved = newOrigin != frame.origin
+    super.setFrameOrigin(newOrigin)
+    if moved { needsLayout = true }
+  }
+
   var action: (() -> Void)?
   private let icon = TwinStillLayer()
   private let name = TwinLabel(labelWithString: "")
@@ -1956,7 +1963,10 @@ final class TwinBreadcrumb: NSView {
   override func layout() {
     super.layout()
     let h = bounds.height
-    icon.position = CGPoint(x: icon.frame.width / 2 + (iconBox - icon.frame.width) / 2, y: h / 2)
+    // Its bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`): centred in its box, it sat half a pixel left.
+    let iconSize = icon.bounds.size
+    TwinPixelSnap.place(icon, CGRect(x: (iconBox - iconSize.width) / 2, y: (h - iconSize.height) / 2, width: iconSize.width,
+                                     height: iconSize.height), in: self)
     let ss = slash.intrinsicContentSize
     let slashX = bounds.width - 1 - (ss.width - 4) - 2
     slash.frame = CGRect(x: slashX, y: (h - ss.height) / 2, width: ss.width, height: ss.height)
