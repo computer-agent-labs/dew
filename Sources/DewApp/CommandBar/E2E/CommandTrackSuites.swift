@@ -1457,7 +1457,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
-      s.test("import: Chrome's data kept by macOS, two profiles → Authorize on its folder, both profiles come over, no System Settings", timeout: 90,
+      s.test("import: Chrome's data kept by macOS, two profiles → Authorize on its folder, both profiles come over, no System Settings; again, counted on the pick with no panel", timeout: 90,
              requires: [.shellDriver, .commandDriver]) { ctx in
         _ = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -1522,6 +1522,21 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expect(app.library.isShelved(URL(string: "https://wiki.work-e2e.example.com/")!)
                      && app.library.isShelved(URL(string: "https://board.work-e2e.example.com/")!),
                    "Work's bookmarks came over too", "\(flow.summary?.bookmarks ?? 0) new")
+        // Importing again (or another account on this Mac): the folder is authorized already, so picking Chrome counts
+        // it like any browser, with no heads-up, and the import needs no panel.
+        importer.dismiss()
+        try await ctx.waitUntil("closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID != "syncBrowserView" }
+        importer.presentImport(browser: .chrome)
+        try await ctx.waitUntil("import modal again", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+        let again = try ctx.unwrap(importer.currentFlow, "import flow again")
+        try await ctx.waitUntil("counted on the pick", timeout: 10) { again.access == .ready && again.scan != nil && !again.scanning }
+        ctx.expect(again.upcomingPrompts.isEmpty, "no heads-up", "\(again.upcomingPrompts)")
+        ctx.expectEqual(again.profiles.count, 2, "both profiles listed")
+        again.selectedTypes = [.bookmarks]
+        importer.startImport(again)
+        try await ctx.waitUntil("imported again", timeout: 20) { again.stage == .finished }
+        ctx.expectEqual(asked, 1, "no panel the second time")
+        ctx.expect(opened.isEmpty, "never opened System Settings", "\(opened)")
       }
 
       s.test("import: Chrome installed but never opened, its data kept by macOS → no Files & Folders wait, it says there's nothing", timeout: 60,

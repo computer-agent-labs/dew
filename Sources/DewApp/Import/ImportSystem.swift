@@ -168,8 +168,8 @@ final class ImportSystem {
     if browser.family == .safari { return canReadSafari(types ?? Set(browser.supportedTypes)) ? nil : .fullDiskAccess }
     // A browser with no data folder (installed, never opened) has nothing for macOS to keep, and no switch for it in
     // Files & Folders: no step, and the import says there's nothing to bring.
-    // Whether macOS lets Dew in is checked by listing the folder once the user goes on (`allowAccess`): nothing is read
-    // before, and a pick from an earlier import (or a switch turned on since) goes straight on.
+    // Whether macOS lets Dew in is what listing the folder says, once the user picks the browser (`select`) and again
+    // when they go on (`allowAccess`): nothing is read before.
     if browser.dataFolderIsProtected, locator.hasData(for: browser),
        treatsFixtureHomeAsProtected || locator.homeDirectory.standardizedFileURL == BrowserImportLocator().homeDirectory.standardizedFileURL {
       return .browserData
@@ -247,12 +247,28 @@ final class ImportSystem {
     flow.stage = .confirm
     switch initialPermission(for: browser, types: flow.selectedTypes) {
     case .fullDiskAccess?: flow.access = .needsFullDiskAccess
-    case .browserData?: flow.access = .needsBrowserData
+    case .browserData?:
+      flow.access = .needsBrowserData
+      checkBrowserDataAllowed(flow, browser: browser)
     default:
       flow.access = .ready
       scan(flow)
     }
     if flow.singleImport { startImport(flow) }
+  }
+
+  /// The browser's folder authorized before (the grant is Dew's, so a re-import or another account on this Mac has it),
+  /// or its Files & Folders switch on: listing it, off the main actor, says so, and the browser is counted like one macOS
+  /// doesn't protect, with no heads-up. A listing that's turned down asks nothing and reads nothing. A go-on meanwhile
+  /// (`allowAccess`) does its own check.
+  private func checkBrowserDataAllowed(_ flow: ImportFlow, browser: ImportBrowser) {
+    let folder = locator.dataDirectory(for: browser)
+    Task { @MainActor [weak self, weak flow] in
+      let allowed = await Task.detached(priority: .userInitiated) { ImportFileAccess.canList(folder) }.value
+      guard allowed, let self, let flow, flow.browser == browser, flow.access == .needsBrowserData else { return }
+      flow.access = .ready
+      self.scan(flow)
+    }
   }
 
   /// Where `profile` lands, for its row: Personal's name (the default profile), the Dew profile of its name when there
