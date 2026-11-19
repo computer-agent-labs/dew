@@ -69,7 +69,7 @@ enum TwinIconGlyph {
       guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return nil }
       let tint = style.color ?? .labelColor
       if style.templateRendering {
-        return fitted(image, in: box, tint: tint, appearance: appearance, scale: scale, glyph: inkBounds(image, key: "\(symbol)|\(style.fontSize)|\(style.weight.rawValue)"))
+        return fitted(image, in: box, tint: tint, appearance: appearance, scale: scale, glyph: inkBounds(image, key: "\(symbol)|\(style.fontSize)|\(style.weight.rawValue)", appearance: appearance))
       }
       return natural(image, box: box, tint: tint, appearance: appearance, scale: scale)
     }
@@ -118,32 +118,36 @@ enum TwinIconGlyph {
 
   private static var inkCache: [String: CGRect] = [:]
 
-  /// Where `image` draws ink, in its points (y up): its pixels' bounds drawn at 8 × its size. Kept per symbol and size.
-  private static func inkBounds(_ image: NSImage, key: String) -> CGRect? {
+  /// Where `image` draws ink, in its points (y up): the pixels of the image as `render` draws it (the path every glyph
+  /// takes, in its appearance) at 8 × its size, alpha over 1/8. Kept per symbol and size.
+  private static func inkBounds(_ image: NSImage, key: String, appearance: NSAppearance) -> CGRect? {
     let s = image.size
     guard s.width > 0, s.height > 0 else { return nil }
     if let known = inkCache[key] { return known }
     let k: CGFloat = 8
-    let w = Int(ceil(s.width * k)), h = Int(ceil(s.height * k))
-    // An RGBA bitmap as `render` draws into (an alpha-only context drew nothing for a symbol image).
-    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                     isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: w * 4, bitsPerPixel: 32) else { return nil }
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    // Cleared first: a new rep's memory isn't promised to be zeroed (in the app it held old pixels, every one read as ink).
-    NSGraphicsContext.current?.cgContext.clear(CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
-    image.draw(in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)), from: .zero, operation: .sourceOver, fraction: 1)
-    NSGraphicsContext.restoreGraphicsState()
-    guard let data = rep.bitmapData else { return nil }
+    guard let drawn = render(s, box: s, appearance: appearance, scale: k, { rect in
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+          }) else { return nil }
+    let cg = drawn.image
+    let w = cg.width, h = cg.height
+    var pixels = [UInt8](repeating: 0, count: w * h * 4)
+    let drewInto = pixels.withUnsafeMutableBytes { buffer -> Bool in
+      guard let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+      context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+      return true
+    }
+    guard drewInto else { return nil }
+    // The context's rows run from the top of the picture.
     var minX = w, maxX = -1, minRow = h, maxRow = -1
     for row in 0..<h {
-      for x in 0..<w where data[row * w * 4 + x * 4 + 3] > 32 {
+      for x in 0..<w where pixels[row * w * 4 + x * 4 + 3] > 32 {
         minX = min(minX, x); maxX = max(maxX, x); minRow = min(minRow, row); maxRow = max(maxRow, row)
       }
     }
     guard maxX >= minX, maxRow >= minRow else { return nil }
-    // Rows count from the top in the buffer; the image's points from the bottom.
-    let rect = CGRect(x: CGFloat(minX) / k, y: CGFloat(h - 1 - maxRow) / k, width: CGFloat(maxX - minX + 1) / k, height: CGFloat(maxRow - minRow + 1) / k)
+    let px = CGFloat(w) / s.width
+    let rect = CGRect(x: CGFloat(minX) / px, y: CGFloat(h - 1 - maxRow) / px, width: CGFloat(maxX - minX + 1) / px, height: CGFloat(maxRow - minRow + 1) / px)
     inkCache[key] = rect
     return rect
   }
