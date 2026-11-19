@@ -107,6 +107,8 @@ final class AppState {
   let toasts: ToastCenter
   let modals: ModalPresenter
   let sidebar: SidebarUIState
+  /// "Customize Buttons…": the bars' buttons edited in place ("Your buttons").
+  let buttonEditing = ButtonEditing()
   @ObservationIgnored private(set) var effects: AppEffects!
   @ObservationIgnored private(set) var dragController: DragController!
   @ObservationIgnored private(set) var edgeReveal: EdgeRevealController!
@@ -197,6 +199,7 @@ final class AppState {
     toasts = ToastCenter(scheduler: services.scheduler)
     modals = ModalPresenter()
     sidebar = SidebarUIState()
+    buttonEditing.owner = self
     shownWorkspace = workspace
     self.activeApplet = activeApplet
 
@@ -443,6 +446,12 @@ final class AppState {
       if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
       // A question a page asked (a site permission) doesn't stay over the page or workspace gone to from the sidebar.
       if !left.isEmpty { self.modals.dismissQuestions(of: left) }
+      // A page shown again brings back its pop-up left unseen (its mini-window closed with the close light).
+      if !self.requiresSignIn {
+        for tab in [primary, secondary].compactMap({ $0 }) where tab.liveState.miniWindowID == nil {
+          if let popup = self.effects.unseenPopup(of: tab) { self.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
+        }
+      }
       if engineAfterCommit, Self.defersEngineUntilCommitted {
         self.syncEngineVisibilityAfterCommit()
       } else {
@@ -729,8 +738,8 @@ final class AppState {
   }
 
   /// After a switch the page becomes first responder (50 ms, cancellable) unless the user is typing in our chrome
-  /// (rename field, command bar) or a modal is up (old InternalWebView behaviour). A refresh that isn't a page switch
-  /// also leaves the focus in an extension popup.
+  /// (rename field, command bar) or a modal is up (old InternalWebView behaviour), or the buttons are being customized.
+  /// A refresh that isn't a page switch also leaves the focus in an extension popup.
   ///
   /// The docked extension popup: opening it shows the right panel, which refreshes the displayed tabs (100 ms debounce)
   /// and ended here ~150 ms after the popup had taken the keyboard focus — the page took it back, and typing into the
@@ -742,8 +751,8 @@ final class AppState {
       do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
       guard let self else { return }
       self.focusWhenKey = false
-      guard !self.requiresSignIn, self.onboarding == nil, !self.isAnyModalShowing, let tab = self.focusedTab, !tab.isNewPage,
-            let window = self.window else { return }
+      guard !self.requiresSignIn, self.onboarding == nil, !self.isAnyModalShowing, !self.buttonEditing.isEditing,
+            let tab = self.focusedTab, !tab.isNewPage, let window = self.window else { return }
       guard window.isKeyWindow else {
         self.focusWhenKey = true
         return

@@ -1,10 +1,13 @@
+import AppKit
 import DewCore
 import SwiftUI
 
 /// Shelves: the Archived Workspaces modal's panel and card strip, with Unsorted's card first,
 /// then a card per shelf and a "New shelf" card. A card lists its loose pages, then each folder's under a divider (a
 /// deeper folder named by its path). Unsorted's pages fade as they age (`ShelfAging`). Open puts a shelf's pages in this
-/// workspace as a folder and leaves the shelf as it is; ⋯ renames, changes the icon or deletes (Undo puts it back).
+/// workspace as a folder and leaves the shelf as it is; ⋯ renames, changes the icon or deletes (Undo puts it back), and
+/// exports every shelf as a bookmarks file (`ShelfExport`).
+/// A page row's pencil renames the page, and visits give it that name (`BrowserLibrary.renameShelfPage`).
 struct ShelvesModalView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -12,6 +15,13 @@ struct ShelvesModalView: View {
   /// What ages are read against (`ShelvesModalView.clock`; a UI scenario sets it).
   var now: Date { Self.clock() }
   @MainActor static var clock: () -> Date = { Date() }
+  /// A UI scenario's hovered page row and the row being renamed, with its typed name (no pointer or keys there); or the
+  /// shelf whose name is being edited in its header, or the New shelf card's name being typed, with `draft`.
+  struct ScenarioRows {
+    var hovered: String?; var renaming: String?; var draft = ""
+    var renamingShelf: String?; var newShelf = false
+  }
+  @MainActor static var scenarioRows = ScenarioRows()
 
   static let cardWidth = ArchivedWorkspacesModalView.cardWidth
   static let cardHeight = ArchivedWorkspacesModalView.cardHeight
@@ -31,7 +41,7 @@ struct ShelvesModalView: View {
       .font(.title.weight(.bold))
       .padding(.horizontal, 35)
 
-      Text(empty ? "Press \(saveKeys) on a page to keep it here." : "Pages you kept, on shelves.")
+      Text(empty ? ShortcutSentences.shelvesEmpty(keys: saveKeys) : "Pages you kept, on shelves.")
         .foregroundColor(.secondary)
         .padding(.bottom, 10)
 
@@ -70,13 +80,8 @@ struct ShelvesModalView: View {
     .accessibilityIdentifier("shelves.modal")
   }
 
-  /// Save page's keys as shown ("⌘S"), or its name when it has none.
-  private var saveKeys: String {
-    env.shortcuts.commandKeyShortcut(for: .savePage).map { shortcut in
-      let keycap = env.shortcuts.keycap(shortcut)
-      return keycap.modifiers.glyphs + (keycap.displayKey ?? keycap.key.string).uppercased()
-    } ?? "Save page"
-  }
+  /// Save page's keys as shown ("⌘S"); nil when it has none, and the lines don't name a key.
+  private var saveKeys: String? { env.shortcuts.saveGlyphs }
 
   /// Open: the shelf's pages as a folder in this workspace (`BrowserActions.openShelf`), its first page shown. Past
   /// `shelfOpenConfirmLimit` pages it asks first, and Cancel comes back here.
@@ -114,7 +119,7 @@ private struct ShelfCardView: View {
   let env: CommandEnvironment
   let shelfID: String
   let now: Date
-  let saveKeys: String
+  let saveKeys: String?
   @State private var hoveringCard = false
   @State private var hoveringOpen = false
   @State private var hoveredRow: String?
@@ -122,6 +127,11 @@ private struct ShelfCardView: View {
   @State private var draft = ""
   @State private var pickingIcon = false
   @FocusState private var titleFocused: Bool
+  /// The page row being renamed (its pencil), and the name typed.
+  @State private var renamingRow: String?
+  @State private var rowDraft = ""
+  /// Per row, so a field going away isn't read as the next row's focus loss.
+  @FocusState private var focusedRow: String?
 
   private var isUnsorted: Bool { shelfID == ShelfItem.unsortedID }
 
@@ -178,6 +188,15 @@ private struct ShelfCardView: View {
     .animationWrapper(.spring(), value: hoveringCard)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("shelves.card.\(shelfID)")
+    .savesOnClickAway(editing: renamingRow) { commitRowRename($0) }
+    .savesOnClickAway(editing: renaming) { commitRename() }
+    .onAppear {
+      let rows = ShelvesModalView.scenarioRows
+      let here = Set(sections.flatMap { $0.pages.map(\.id) })
+      if let id = rows.hovered, here.contains(id) { hoveredRow = id }
+      if let id = rows.renaming, here.contains(id) { rowDraft = rows.draft; renamingRow = id }
+      if rows.renamingShelf == shelfID { draft = rows.draft; renaming = true }
+    }
   }
 
   private func caption(count: Int) -> String {
@@ -231,7 +250,7 @@ private struct ShelfCardView: View {
   private var emptyState: some View {
     VStack(spacing: 6) {
       Image(systemName: isUnsorted ? "tray" : "books.vertical").font(.system(size: 22)).foregroundColor(.secondary.opacity(0.5))
-      Text(isUnsorted ? "Press \(saveKeys) on a page to keep it here." : "No pages yet. Press \(saveKeys) twice on a page to put it here.")
+      Text(isUnsorted ? ShortcutSentences.shelvesEmpty(keys: saveKeys) : ShortcutSentences.shelfEmpty(keys: saveKeys))
         .font(.callout)
         .foregroundColor(.secondary)
         .multilineTextAlignment(.center)
@@ -255,11 +274,36 @@ private struct ShelfCardView: View {
       let hovered = hoveredRow == page.id
       HStack(spacing: 10) {
         IconGlyph(icon: page.rowIcon, font: .system(size: 13), size: 15, imageCornerRadius: 3.2)
-        Text(page.displayTitle)
-          .foregroundColor(Color.secondary.opacity(0.8))
-          .lineLimit(1)
-          .frame(maxWidth: .infinity, alignment: .leading)
-        if hovered {
+        if renamingRow == page.id {
+          // Empty gives the page its own title back (`BrowserLibrary.renameShelfPage`).
+          TextField("The page's own title", text: $rowDraft)
+            .textFieldStyle(.plain)
+            .focused($focusedRow, equals: page.id)
+            .task { focusedRow = page.id }
+            .onSubmit { commitRowRename(page.id) }
+            .onExitCommand { if renamingRow == page.id { renamingRow = nil } }
+            .onChange(of: focusedRow) { old, new in if old == page.id, new != page.id { commitRowRename(page.id) } }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("shelves.rowName.\(page.id)")
+        } else {
+          Text(page.displayTitle)
+            .foregroundColor(Color.secondary.opacity(0.8))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if hovered && renamingRow != page.id {
+          Button {
+            // Another row's edit is kept first (its focus loss came after this and read this row).
+            if let editing = renamingRow { commitRowRename(editing) }
+            rowDraft = page.title
+            renamingRow = page.id
+          } label: {
+            Image(systemName: "pencil").font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary)
+              .frame(width: 22, height: 22)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.dewPlain)
+          .accessibilityLabel("Rename \(page.displayTitle)")
           Button {
             if isUnsorted {
               env.context.removeFromShelves([page.id], toastTitle: "Cleared from Unsorted", subtitle: page.displayTitle)
@@ -279,7 +323,7 @@ private struct ShelfCardView: View {
       .frame(height: 36)
       .frame(maxWidth: .infinity, alignment: .leading)
       .contentShape(Rectangle())
-      .onTapGesture { openPage(page) }
+      .onTapGesture { if renamingRow != page.id { openPage(page) } }
       .cmdHover { hovering in
         if hovering { hoveredRow = page.id } else if hoveredRow == page.id { hoveredRow = nil }
       }
@@ -287,6 +331,16 @@ private struct ShelfCardView: View {
       .accessibilityAddTraits(.isButton)
       .accessibilityIdentifier("shelves.row.\(page.id)")
     }
+  }
+
+  /// The pencil's name for row `id`, for every copy of the page; unchanged, nothing (a plain row isn't marked by just
+  /// looking). Only while `id` is the row being edited: a field's late focus loss doesn't end another row's edit.
+  private func commitRowRename(_ id: String) {
+    guard renamingRow == id else { return }
+    renamingRow = nil
+    guard let page = env.context.shelfLibrary?.shelfItem(id),
+          rowDraft.trimmingCharacters(in: .whitespacesAndNewlines) != page.title else { return }
+    env.context.renameShelfPage(id, to: rowDraft)
   }
 
   private func openPage(_ page: ShelfItem) {
@@ -340,6 +394,9 @@ private struct ShelfCardView: View {
             env.context.removeFromShelves([shelfID], toastTitle: "Deleted shelf", subtitle: title)
           }
         }
+        Divider()
+        // Every shelf, not just this one: the file other browsers import (`ShelfExport`).
+        Button("Export all bookmarks…") { env.run(.exportShelves) }
       } label: {
         Image(systemName: "ellipsis")
           .font(.system(size: 16, weight: .semibold, design: .rounded))
@@ -348,7 +405,9 @@ private struct ShelfCardView: View {
           .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.secondary.opacity(0.3)))
       }
       .menuStyle(.button)
-      .buttonStyle(.dewPlain)
+      // `.plain`: a button-style Menu takes only a ButtonStyle (`.dewPlain` drew its bezel), so the hand is its own.
+      .buttonStyle(.plain)
+      .dewPointerStyle(.link)
       .menuIndicator(.hidden)
       .fixedSize()
       .accessibilityLabel("More for \(title)")
@@ -401,14 +460,66 @@ private struct NewShelfCard: View {
       .accessibilityAddTraits(.isButton)
       .accessibilityIdentifier("shelves.newShelf")
     }
+    .savesOnClickAway(editing: naming) { create() }
+    .onAppear {
+      if ShelvesModalView.scenarioRows.newShelf { name = ShelvesModalView.scenarioRows.draft; naming = true }
+    }
   }
 
+  /// A name makes the shelf; empty, the field just closes.
   private func create() {
+    guard naming else { return }
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
     naming = false
     name = ""
     guard !trimmed.isEmpty else { return }
     env.context.shelfLibrary?.addShelf(title: trimmed)
+  }
+}
+
+// MARK: - Clicking away
+
+extension View {
+  /// While `editing` is set (a name field open for it), a click anywhere but a text field saves that edit, as Return
+  /// does: clicking empty space takes no focus, so focus loss alone never saw it. The edit is the one open at the click,
+  /// saved a beat later so a button's own action goes first (another row's pencil, which saves it itself). Clicks in a
+  /// text field are left to focus. The monitor is there only while editing, and goes with the view.
+  fileprivate func savesOnClickAway<ID: Equatable>(editing: ID?, save: @escaping (ID) -> Void) -> some View {
+    modifier(ClickAwaySave(editing: editing, save: save))
+  }
+
+  fileprivate func savesOnClickAway(editing: Bool, save: @escaping () -> Void) -> some View {
+    savesOnClickAway(editing: editing ? true : nil) { _ in save() }
+  }
+}
+
+private struct ClickAwaySave<ID: Equatable>: ViewModifier {
+  let editing: ID?
+  let save: (ID) -> Void
+  @State private var monitor: Any?
+
+  func body(content: Content) -> some View {
+    content
+      .onChange(of: editing) { _, id in watch(id) }
+      .onAppear { watch(editing) }
+      .onDisappear { watch(nil) }
+  }
+
+  private func watch(_ id: ID?) {
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    guard let id else { return }
+    let save = self.save
+    // Pointer action: none — a click outside keeps the name being typed
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+      // From the frame view, which holds the modal layers beside the content view.
+      let root = event.window?.contentView?.superview ?? event.window?.contentView
+      let hit = root?.hitTest(event.locationInWindow)
+      if !(hit is NSTextView || hit is NSTextField) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { save(id) }
+      }
+      return event
+    }
   }
 }
 

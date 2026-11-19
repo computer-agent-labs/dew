@@ -13,11 +13,18 @@ enum EngineWiring {
   private static var liveEngine: (any BrowserEngine)?
   /// Pages' tools for agents (WebMCP) were turned on at this launch (`dew tools`).
   private(set) static var webMCPAtLaunch = false
+  /// This launch's cookie key (`CookieKeyChoice`), nil where it wasn't chosen (Chromium's default: the protection on).
+  private(set) static var cookieKeyAtLaunch: CookieKeyChoice.Decision?
   private static let introspection = EngineIntrospection()
   /// Other browsers' native messaging hosts (1Password, Bitwarden, …) mirrored into the engine's user-data directory.
   private(set) static var nativeMessagingHosts: NativeMessagingHostSync?
-  static func makeEngine(_ options: LaunchOptions) -> any BrowserEngine {
-    if options.mockEngine { return MockBrowserEngine() }
+  /// `afterFrameworkLoad`: run once the CEF framework is loaded, before CefInitialize (`DewEngineBootstrap.start`); with
+  /// the mock engine (no framework), at once.
+  static func makeEngine(_ options: LaunchOptions, afterFrameworkLoad: (@MainActor () -> Void)? = nil) -> any BrowserEngine {
+    if options.mockEngine {
+      afterFrameworkLoad?()
+      return MockBrowserEngine()
+    }
     var passthrough = options.passthroughSwitches
     #if !DEBUG
     // A published build always runs pages in Chromium's sandbox, whatever its arguments say.
@@ -86,8 +93,19 @@ enum EngineWiring {
       let passed = switches["enable-features"].flatMap { $0 }.map { [$0] } ?? []
       switches["enable-features"] = .some((passed + features).joined(separator: ","))
     }
+    // Chromium 158's cookie key protection, per data root (`CookieKeyChoice`): off where it would delete v10 cookies a
+    // Dew before 158 wrote, and only where no profile holds a v11 one. Read before the marker is raised (below).
+    let chromiumRoot = engineRoot(options)
+    LaunchMarks.mark("engine.cookieKeyStart")
+    let cookieKey = NewerEngineGuard.cookieKey(options, engineRoot: chromiumRoot)
+    LaunchMarks.mark("engine.cookieKeyChosen")
+    if let cookieKey {
+      switches = CookieKeyChoice.applying(cookieKey, to: switches)
+      NSLog("Dew: cookie key %@ (%@)", cookieKey.key, cookieKey.reason)
+    }
+    cookieKeyAtLaunch = cookieKey
     var engineOptions = EngineOptions(
-      userDataDirectory: engineRoot(options),
+      userDataDirectory: chromiumRoot,
       accountProfile: accountProfile(options),
       useMockKeychain: options.useMockKeychain,
       inProcessGPU: options.inProcessGPU,
@@ -104,8 +122,8 @@ enum EngineWiring {
     // Before Chromium can open (and upgrade) the data: Engine.json says this build's engine from here on, kept even if
     // the start crashes, hangs or fails; a failed write stops here. (The check, `NewerEngineGuard.checkBeforeStart`, ran
     // in main before anything touched the folder.)
-    NewerEngineGuard.markBeforeStart(options)
-    if let engine = DewEngineBootstrap.start(options: engineOptions) {
+    NewerEngineGuard.markBeforeStart(options, cookieKey: cookieKey?.record, cookieKeyRoot: cookieKey?.root)
+    if let engine = DewEngineBootstrap.start(options: engineOptions, afterFrameworkLoad: afterFrameworkLoad) {
       LaunchMarks.mark("engine.bootstrapped")
       refreshRate.watchPowerSource()
       // Safety net: Chromium must be shut down (CefShutdown) before the process exits, whoever owns quit. The app

@@ -78,6 +78,7 @@ extension BrowserLibrary {
     guard let i = tweaks.firstIndex(where: { $0.id == id }) else { return }
     tweaks.remove(at: i)
     changeLog.touchTweak(id)
+    for call in tweakRemoved { call(id) }
   }
 
   /// "Turn off all tweaks", or back on: the ⌥ start ends with it, so turning them on turns them on.

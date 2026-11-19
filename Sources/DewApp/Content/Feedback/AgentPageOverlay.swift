@@ -465,7 +465,7 @@ struct AgentQuestionBanner: View {
   }
 
   private func answer(_ answer: AgentPresence.Answer) {
-    AgentPresence.shared.resolve(question.id, answer)
+    AgentPresence.shared.answerByPerson(question.id, answer)
   }
 }
 

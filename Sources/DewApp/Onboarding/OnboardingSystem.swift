@@ -121,6 +121,8 @@ final class OnboardingSystem {
     self.commands = commands
     self.importer = importer
     self.store = OnboardingStateStore(userDataDirectory: userDataDirectory)
+    // A new setup shows Browse in peace's ad before the blocker pops it, as the first one did.
+    PreviewAdPage.popped = false
     walkthroughMarker = userDataDirectory.appendingPathComponent("walkthrough-after-setup")
     if let importer {
       let flow = ImportFlow(presetTypes: nil)
@@ -192,6 +194,8 @@ final class OnboardingSystem {
     // Off the import page (Continue, Continue without it, Start fresh): a wait for a System Settings switch stops, so
     // nothing comes in later behind another page.
     if model.page != .importData { stopWaitingForSwitch() }
+    // Look opens on its tiles, coming back to it too.
+    if model.page != .look { editingCustomTheme = false }
     switch model.page {
     case .importData:
       prepareImportIfNeeded()
@@ -416,6 +420,7 @@ final class OnboardingSystem {
   /// The chevron. From what comes over back to the browsers, the page stops following the import, and a wait for a System
   /// Settings switch stops (it doesn't go on behind the browsers once the switch is on).
   func goBack() {
+    if model.page == .look, editingCustomTheme { closeCustomTheme(); return }
     if model.page == .importData, model.importStage == .what {
       importFollower?.cancel()
       if stopWaitingForSwitch() { importFlow?.problem = nil }
@@ -531,6 +536,28 @@ final class OnboardingSystem {
     set { env.context.colorScheme = newValue }
   }
 
+  /// The Custom theme's colours (the theme picker's; Settings' Edit theme changes the same).
+  var customTheme: CustomTheme {
+    get { env.context.customTheme }
+    set { env.context.customTheme = newValue }
+  }
+
+  /// Look shows the theme picker in place of the tiles (Personal picked), the app on the right following it.
+  var editingCustomTheme = false
+
+  /// Personal's tile: picks the Custom theme and opens the picker.
+  func editCustomTheme() {
+    colorScheme = .custom
+    model.moveWithinPage(back: false)
+    editingCustomTheme = true
+  }
+
+  /// Back from the picker to the tiles (Personal stays picked).
+  func closeCustomTheme() {
+    model.moveWithinPage(back: true)
+    editingCustomTheme = false
+  }
+
   /// The passwords the import brought ("214" from "Arc"), for The basics.
   var importedPasswords: (count: String, source: String)? {
     guard let summary = importSummary, summary.passwords > 0 else { return nil }
@@ -539,6 +566,14 @@ final class OnboardingSystem {
 
   /// Magic's tint in the preview: a violet (the new page's gradient leaves the brand accent as it is).
   var magicTint: Color { SetupLookThumbnail.defaultMagicTint }
+
+  // MARK: App icon
+
+  /// Dew's icon in the Dock (Settings › General › Look's App icon): picked here, it's on the Dock at once.
+  var appIcon: AppIconController.Choice {
+    get { AppIconController.shared.choice }
+    set { AppIconController.shared.select(newValue) }
+  }
 
   // MARK: Basics
 
@@ -550,6 +585,27 @@ final class OnboardingSystem {
   var aiOn: Bool { AppExtras.isPresent && (env.backend?.ai.enabled ?? true) }
 
   func setAI(_ on: Bool) { env.backend?.ai.enabled = on }
+
+  /// The ad blocker isn't off (Dew's own, or an extension).
+  var adBlockerOn: Bool { (extensionDefaults?.currentAdBlocker ?? ExtensionDefaults.builtIn) != ExtensionDefaults.off }
+
+  /// The extension blocking ads, when it's one rather than Dew's own.
+  var adBlockerExtensionName: String? {
+    guard let provider = extensionDefaults, adBlockerOn, provider.currentAdBlocker != ExtensionDefaults.builtIn else { return nil }
+    return provider.adBlockerChoices.first { $0.id == provider.currentAdBlocker }?.title
+  }
+
+  /// The blocker that was on when the switch turned it off: on again, the same one comes back (an extension stays the
+  /// extension), not Dew's own in its place.
+  @ObservationIgnored private var adBlockerBeforeOff: String?
+
+  /// Browse in peace's switch: off, or back to what blocked ads before (Dew's own the first time).
+  func setAdBlocker(on: Bool) {
+    guard let provider = extensionDefaults else { return }
+    let (set, keep) = ExtensionDefaults.adBlocker(on: on, current: provider.currentAdBlocker, before: adBlockerBeforeOff)
+    adBlockerBeforeOff = keep
+    provider.setDefaultAdBlocker(set)
+  }
 
   func setSearchEngine(_ engine: SearchEngine) { env.settings.settings.preferredSearchEngine = engine }
   func setShortcutMode(_ mode: ShortcutMappingMode) { env.setMappingMode(mode) }
@@ -665,13 +721,32 @@ final class OnboardingSystem {
       let picks = pickedApps.compactMap { id in Self.appChoices.first { $0.id == id } }
       spec = spec.withApplets(adding: picks.map { .asset($0.icon) })
       spec.dashedEmpty = true
-      spec.highlights = [.applets]
-      // The page quieter, so the applets' ring reads first.
+      // The page quieter, so the applets read first.
       spec.pageVeil = 0.2
+      // Zoomed in on the applets, no ring round them (2026-11-18): the frame stays, the sidebar's top fills it.
+      spec.focus = SetupPreviewSpec.appletsFocus
+    case .browsing:
+      // The made-up article with its spam ad, which the ad blocker pops.
+      spec = spec.showingArticle(title: PreviewAdPage.pageTitle, icon: .asset("crumb"))
+      spec.adBlocked = adBlockerOn
+      // New Page's key in the shortcut mode picked.
+      spec.newPageKeys = SetupShortcutExample.keys(settings.shortcutMappingMode)
+    case .appIcon:
+      // The Dock under the window, the icon picked in it.
+      spec.overlay = .dock(icon: appIcon.rawValue)
     case .look, .basics, .defaultBrowser, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = magicTint.opacity(0.15) }
+    if model.page != .importData, colorScheme == .custom {
+      let theme = customTheme
+      spec.customTheme = theme
+      // The lit workspace in the theme's accent (none when its main colour is near grey: the example's rose stays).
+      if let light = theme.accent(dark: false), let dark = theme.accent(dark: true) {
+        spec.accent = Color(rgba: light).opacity(0.45)
+        spec.accentDark = Color(rgba: dark).opacity(0.45)
+      }
+    }
     if model.page == .basics {
       spec.overlay = .lazySearch(lazySearchLook)
     }

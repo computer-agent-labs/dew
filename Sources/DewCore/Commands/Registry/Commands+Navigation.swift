@@ -40,6 +40,15 @@ extension Commands {
         inv.modals.present(.renameTab(tabID: tabID), keyboardShortcut: inv.keyboardShortcut)
       },
 
+      // "Your buttons": the top bar's, the title bar's and the sidebar row's buttons, edited in place.
+      CommandDefinition(.editButtons, persistedID: false, row: { _ in
+        CommandRow(title: "Customize Buttons…", subtitle: "add, remove or move the buttons in the top bar, the title bar and the sidebar",
+                   icon: .symbol("slider.horizontal.below.rectangle"), category: .customization,
+                   keywords: "edit customize toolbar top bar title bar sidebar button add remove reorder")
+      }) { inv in
+        inv.context.customizeButtons()
+      },
+
       CommandDefinition(.newFolder, persistedID: false, row: { env in
         CommandRow(title: env.context.isSelectMode ? "New folder with selected pages" : "New folder",
                    subtitle: "group pages in the sidebar", icon: .symbol("folder.badge.plus"), category: .customization,

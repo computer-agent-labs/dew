@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 /// How the controls on a card's toolbar band are inked, from the colours the band really shows (unified top bar). The
 /// band takes the page's own top colour, unrounded (`PageColors.toolbarAppearance`), so unlike the frame (snapped away from
@@ -23,23 +22,7 @@ public struct ToolbarInk: Equatable, Sendable {
     strong = LabelInk.secondary(dark: isDark).minimumContrast(over: self.backgrounds) < Contrast.icon
   }
 
-  /// Icon ink: secondary, or primary on a band the secondary ink doesn't read on.
-  public var icon: Color { strong ? .primary : .secondary }
 
   /// A text's opacity on the band: `normal`, or full on a band where faded text doesn't read.
   public func textOpacity(_ normal: Double) -> Double { strong ? 1 : normal }
-
-  /// `accent` drawn at `opacity` on the band: the accent itself where it reaches 3:1 over every point of the band, else
-  /// the band's ink. The accent is never recoloured (the problem is the icons' and text's colour,
-  /// not the accent); on a band of its own colour an active glyph shows in plain ink, its fill still marking the state.
-  @MainActor public func accent(_ accent: Color, opacity: Double = 1) -> Color {
-    guard let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua) else { return accent.opacity(opacity) }
-    let reads = accent.srgbRGBA(for: appearance).minimumContrast(over: backgrounds, opacity: opacity) >= Contrast.icon
-    return reads ? accent.opacity(opacity) : Color.primary.opacity(opacity)
-  }
-}
-
-extension EnvironmentValues {
-  /// The toolbar band's ink under the controls on it (`ToolbarInk`); nil off the band.
-  @Entry public var toolbarInk: ToolbarInk? = nil
 }

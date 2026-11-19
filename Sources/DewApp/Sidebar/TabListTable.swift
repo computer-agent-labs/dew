@@ -106,7 +106,9 @@ final class TabListNSTableView: NSTableView {
   /// geometry in the window changed, so an unchanged size stops here.
   override func setFrameSize(_ newSize: NSSize) {
     guard newSize != frame.size else { return }
+    let widthChanged = newSize.width != frame.width
     super.setFrameSize(newSize)
+    if widthChanged { (delegate as? TabListController)?.tableWidthChanged(self) }
   }
   override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
 
@@ -437,6 +439,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       tabRowIndex = nil
       stickyAnchors = nil
       headerRows = nil
+      widthRows = nil
       rowsVersion &+= 1
       sideStart = SidebarRowsBuilder.sideSectionStart(in: rows) ?? rows.count
     }
@@ -567,6 +570,27 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       }
     }
     trackActiveTab()
+    trackQuickKeys()
+  }
+
+  /// Empty Quick's line names Go to Quick's keys (`EmptyAreaCopy`): a rebind, the mapping or the keyboard layout changing
+  /// them changes no row, so its row takes the new text's height here (2 lines with Q can be 3 with ⌥⌘K in a narrow
+  /// sidebar). Its cell reads the keys in its body and redraws by itself.
+  private func trackQuickKeys() {
+    guard workspace?.isQuick == true else { return }
+    let gen = generation
+    _ = withObservationTracking { app.glyphs(.goToQuick) } onChange: { [weak self] in
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let self, self.generation == gen, let table = self.table else { return }
+          self.trackQuickKeys()
+          guard let i = (0..<self.numberOfRows(in: table)).first(where: {
+            if case .emptyDropArea(.main)? = self.row($0, in: table)?.kind { return true } else { return false }
+          }) else { return }
+          Self.withoutAnimation { table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: i)) }
+        }
+      }
+    }
   }
 
   /// A switch's rows wait for the list's layout pass (`setWorkspace`).
@@ -1283,15 +1307,52 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .header: return TabListDividerView.height(atTop: isListTop(index, in: table))
     case .actions: return WorkspaceActionsRow.rowHeight(atTop: index == 0)
     case .sideLockLine: return SideLockLine.rowHeight
-    case .lockDropArea: return LockDropAreaView.height(width: table.bounds.width)
+    case .lockDropArea(let taken):
+      return taken ? LockDropAreaView.height(width: table.bounds.width) - Metrics.tabRowPitch
+        : LockDropAreaView.height(width: table.bounds.width)
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
     case .emptyDropArea(let section):
       let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width,
-                                                  quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true)
+                                                  quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true,
+                                                  quickKeys: app.glyphs(.goToQuick))
       return section == .side ? max(natural, sideDropAreaHeight ?? 0) : natural
     }
   }
+
+  // MARK: Rows sized to the list's width
+
+  /// An empty area's text wraps to the list's width (`EmptyTabsDropAreaView.height`), and the tables keep the heights
+  /// they were given (no automatic row heights). When a table's width changes (the sidebar's edge dragged, its width
+  /// set), its empty and lock drop areas whose height at the new width isn't the one the table has take it, at once,
+  /// without animation. Only those rows, only when their height changed: their text takes another number of lines at a
+  /// few widths across 210–350 pt, and every other frame of a drag notes nothing. Hiding the sidebar doesn't change its
+  /// width (`ShellGeometry` moves it past the window's edge at its width).
+  func tableWidthChanged(_ table: NSTableView) {
+    // In the middle of a row change the table's rows aren't the controller's yet: the change measures its rows itself.
+    guard table.numberOfRows == numberOfRows(in: table) else { return }
+    let start = table === sideTable ? sideStart : 0
+    let found = widthRows ?? rows.indices.filter {
+      switch rows[$0].kind {
+      case .emptyDropArea, .lockDropArea: return true
+      default: return false
+      }
+    }
+    widthRows = found
+    var changed = IndexSet()
+    for i in found where i >= start && i - start < table.numberOfRows {
+      let index = i - start
+      if abs(rowHeight(rows[i], in: table, at: index) - table.rect(ofRow: index).height) >= 0.5 { changed.insert(index) }
+    }
+    guard !changed.isEmpty else { return }
+    // The Side section and the pinned New Page rows follow Main's new height in `onResize`, right after the container
+    // has placed both parts (a table's width changes only there, inside `place()`, which reads the pins as it goes).
+    Self.withoutAnimation { table.noteHeightOfRows(withIndexesChanged: changed) }
+  }
+
+  /// The rows (of `rows`) whose height follows the list's width: the empty and lock drop areas, found once per row
+  /// change, so a width change looks at those alone.
+  private var widthRows: [Int]?
 
   // MARK: The Side section's place
 
@@ -1709,6 +1770,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// The same for a folder's or divider's row (`folderItemHover`): one answer for the row, not one per pointer move
   /// (`SidebarDragFixes.hoverQueriesEachMove` asks on every move, as before).
   private var uncoveredFolderItem: UUID?
+  /// Whether the hovered folder's or divider's row was closed at the last sample (`reconcileHover`).
+  private var hoveredFolderItemClosed = false
   private var coverRecheckScheduled = false
 
   /// Pointer moves over the list (in its visible part, whatever window is key) sample the hover. The area is the
@@ -1747,8 +1810,17 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let folderItem = target == nil
       ? window.flatMap { folderItemHover(at: $0.mouseLocationOutsideOfEventStream, in: $0, uncovered: reusedItem) } : nil
     if let folderItem, folderItem == reusedItem { scheduleCoverRecheck() } else { uncoveredFolderItem = folderItem }
-    if app.sidebar.hoveredFolderItemID != folderItem {
-      app.sidebar.hoveredFolderItemID = folderItem
+    // The row closed or opened under a still pointer (a click on it) counts too: the peek starts or ends then, not only
+    // when the pointer comes onto the row (otherwise a folder closed by a click would never peek).
+    let closed = folderItem.map { FolderPeek.isClosed($0, in: app) } ?? false
+    if app.sidebar.hoveredFolderItemID != folderItem || closed != hoveredFolderItemClosed {
+      if app.sidebar.hoveredFolderItemID != folderItem {
+        app.sidebar.hoveredFolderItemID = folderItem
+      } else if let folderItem, app.sidebar.peekSuppressedID == folderItem {
+        // Closed or opened under the pointer is a fresh ask: the peek its opening closed doesn't hold it back.
+        app.sidebar.peekSuppressedID = nil
+      }
+      hoveredFolderItemClosed = closed
       FolderPeek.hoverChanged(app)
     }
   }
@@ -2372,8 +2444,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       TabListDividerView(section: section, atTop: atTop)
     case .actions:
       if let workspace { WorkspaceActionsRow(workspace: workspace, atTop: atTop) }
-    case .lockDropArea:
-      LockDropAreaCell()
+    case .lockDropArea(let taken):
+      // Taken: the room left by the page's row, which took its place.
+      if !taken { LockDropAreaCell() }
     case .sideLockLine:
       SideLockLine()
     case .tab(let tab, let section):
@@ -2448,16 +2521,16 @@ struct EmptyAreaCell: View {
   @Environment(AppState.self) private var app
   var body: some View {
     EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section),
-                          quick: app.sidebar.tabDrag == nil && app.currentWorkspace?.isQuick == true && app.currentWorkspace?.tabs.isEmpty == true)
+                          quick: app.sidebar.tabDrag == nil && app.currentWorkspace?.isQuick == true && app.currentWorkspace?.tabs.isEmpty == true,
+                          quickKeys: app.glyphs(.goToQuick))
   }
 }
 
 enum EmptyAreaCopy {
-  /// Empty Quick's line.
-  static let quick = "Pages that don't have a home yet. Press Q, or drop one here."
-
-  static func text(for section: TabListSection, quick: Bool = false) -> String {
-    if quick && section == .main { return Self.quick }
+  /// `quick`: empty Quick's line (`ShortcutSentences.quickEmpty`), with Go to Quick's keys when it has some
+  /// (`quickKeys`, `AppState.glyphs(.goToQuick)`).
+  static func text(for section: TabListSection, quick: Bool = false, quickKeys: String? = nil) -> String {
+    if quick && section == .main { return ShortcutSentences.quickEmpty(keys: quickKeys) }
     switch section {
     case .main: return "Drop a page here to show it in the main area"
     case .side: return "Drop a page here to open it as a side page"
@@ -2597,7 +2670,8 @@ struct SidebarSwitchRows: Equatable {
 /// The scroll offsets around a part's offset for which its pinned row or stuck label, read at that offset, comes out the
 /// same: every comparison of the offset made reading it narrows the range to its own side of the compared edge (both
 /// ends open: on an edge, it may go either way), and a reading that moves with the offset (a label pushed out by the
-/// next, a pin held under its section's first row) holds for no other offset.
+/// next, a pin held under its section's first row) holds for no other offset, but still for its own: a part that hasn't
+/// scrolled since (the Side part while Main scrolls) keeps what it read.
 struct StickyOffsetRange: Equatable {
   let offset: CGFloat
   private(set) var lower = -CGFloat.infinity, upper = CGFloat.infinity
@@ -2610,7 +2684,7 @@ struct StickyOffsetRange: Equatable {
   }
   /// The reading changes with the offset itself.
   mutating func moving() { lower = offset; upper = offset }
-  func holds(_ offset: CGFloat) -> Bool { offset > lower && offset < upper }
+  func holds(_ offset: CGFloat) -> Bool { offset == self.offset || (offset > lower && offset < upper) }
 }
 
 /// A page drag's row passes, one per display frame at most (`TabListController.scheduleRebuild`). After a pass, until

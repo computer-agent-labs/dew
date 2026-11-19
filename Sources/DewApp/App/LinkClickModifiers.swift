@@ -31,6 +31,7 @@ final class LinkClickModifiers {
       nonisolated(unsafe) let e = event
       MainActor.assumeIsolated {
         self?.last = (e.modifierFlags, e.timestamp)
+        if e.type == .leftMouseUp, WindowInput.isOwn(e) { WindowInput.ownMouseUpHandled() }
         guard e.type == .leftMouseDown else { return }
         let down = Down(window: e.window, location: e.locationInWindow, time: e.timestamp)
         self?.lastDown = down

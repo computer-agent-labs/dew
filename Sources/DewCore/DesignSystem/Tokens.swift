@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import SwiftUI
 
 /// Layout constants: the margin, radius and sidebar widths, the top bar, handle and divider, tab and workspace rows,
 /// the right panel, windows, modals and notifications.
@@ -145,20 +144,6 @@ public enum Motion {
   public static func response(_ seconds: Double) -> Double { seconds * effectiveFactor }
 }
 
-public extension Animation {
-  /// Critically damped ~120 ms spring. Same maths as
-  /// `interpolatingSpring(duration:bounce:)`: stiffness (2π/d)², damping 4π(1−bounce)/d.
-  static let fastSnap = Animation.interpolatingSpring(stiffness: pow(2 * .pi / fastSnapResponse, 2), damping: 4 * .pi / fastSnapResponse)
-  /// Critically damped ~400 ms spring.
-  static let slowSmooth = Animation.interpolatingSpring(stiffness: pow(2 * .pi / slowSmoothResponse, 2), damping: 4 * .pi / slowSmoothResponse)
-  /// `.instant`: no animation.
-  static let instant: Animation? = nil
-
-  /// `fastSnap`'s and `slowSmooth`'s responses as designed (their Core Animation twins take `Motion.response(_:)`).
-  static let fastSnapResponse: Double = 0.12
-  static let slowSmoothResponse: Double = 0.4
-}
-
 /// The "Enable animations" preference (`Preferences.enableAnimations`, default on).
 public struct AnimationPolicy: Equatable, Sendable {
   public var enabled: Bool
@@ -169,45 +154,6 @@ public struct AnimationPolicy: Equatable, Sendable {
 
   public static let enabled = AnimationPolicy(enabled: true)
   public static let disabled = AnimationPolicy(enabled: false)
-
-  /// The animation to use: `animation` at the app's length (`Motion`) when enabled, nil (instant) otherwise.
-  public func callAsFunction(_ animation: Animation?) -> Animation? {
-    enabled ? Motion.scaled(animation) : nil
-  }
-
-  /// `animation` as designed when enabled, nil otherwise: for a loop, whose period isn't a move's length (`Motion`).
-  public func loop(_ animation: Animation?) -> Animation? {
-    enabled ? animation : nil
-  }
-}
-
-public extension EnvironmentValues {
-  /// Set once near the root from the preference: `.environment(\.animationPolicy, policy)`.
-  @Entry var animationPolicy = AnimationPolicy()
-}
-
-private struct PolicyAnimationModifier<Value: Equatable>: ViewModifier {
-  @Environment(\.animationPolicy) private var policy
-  let animation: Animation?
-  let value: Value
-  var loop = false
-
-  func body(content: Content) -> some View {
-    content.animation(loop ? policy.loop(animation) : policy(animation), value: value)
-  }
-}
-
-public extension View {
-  /// `.animation(_:value:)` gated by the environment's `AnimationPolicy`, at the app's length
-  /// (`Motion`).
-  func animationWrapper<Value: Equatable>(_ animation: Animation?, value: Value) -> some View {
-    modifier(PolicyAnimationModifier(animation: animation, value: value))
-  }
-
-  /// `animationWrapper` for a loop: gated the same, its period as designed (`AnimationPolicy.loop`).
-  func loopAnimationWrapper<Value: Equatable>(_ animation: Animation?, value: Value) -> some View {
-    modifier(PolicyAnimationModifier(animation: animation, value: value, loop: true))
-  }
 }
 
 public extension AnimationPolicy {
@@ -216,16 +162,4 @@ public extension AnimationPolicy {
   @MainActor static var app = AnimationPolicy() {
     didSet { Motion.animationsAllowed = app.enabled }
   }
-}
-
-/// `withAnimation` gated by the app's "Allow Animations" preference.
-@MainActor
-public func withAppAnimation<Result>(_ animation: Animation? = .default, _ body: () throws -> Result) rethrows -> Result {
-  try withAnimation(AnimationPolicy.app(animation), body)
-}
-
-/// `withAnimation` gated by an `AnimationPolicy`.
-@MainActor
-public func withAnimationWrapper<Result>(_ policy: AnimationPolicy, _ animation: Animation? = .default, _ body: () throws -> Result) rethrows -> Result {
-  try withAnimation(policy(animation), body)
 }

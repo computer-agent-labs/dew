@@ -207,6 +207,8 @@ public protocol CommandContext: AnyObject {
   func addApplet(_ choice: AppletChoice)
   /// History, best first, for the picker's "Your most visited".
   var appletPickerHistory: [HistoryEntry] { get }
+  /// "Customize Buttons…": the top bar and the title bar turn editable in place ("Your buttons").
+  func customizeButtons()
   /// App-level undo stack (reopen closed tabs, undo moves…).
   func undo()
   /// Goes up with every undoable action registered and every undo (`UndoStack.changeCount`). A batch passes `stackUndo`
@@ -275,21 +277,26 @@ public protocol CommandContext: AnyObject {
   /// off other places, a "Moved to <placeName>" toast with Undo (which also takes `folderID` away when the pick made it,
   /// `madeShelf`, and it's left empty).
   func moveOnShelves(_ pages: [ShelfPickerRequest.Page], to folderID: String, placeName: String, madeShelf: Bool)
+  /// Shelves' rename of a page row (`BrowserLibrary.renameShelfPage`), the page's own title looked up for an empty name.
+  func renameShelfPage(_ id: String, to title: String)
   /// Shelves' Open: the shelf's pages as a folder in the current workspace (`BrowserActions.openShelf`). False when
   /// there's nothing to open.
   @discardableResult func openShelf(_ shelfID: String) -> Bool
+  /// Export bookmarks (`ShelfExport`): a save panel, then the file written off the main actor and a toast with its count.
+  func exportShelves()
   /// "Hide something on this page": hiding mode over the tab's page.
   func startHidePick(_ tabID: UUID)
   /// An AI command (`CommandTweakStep.ask`): its prompt sent to Dew Agent with the page (`tabID`'s), placeholders filled.
   func runAICommand(_ prompt: String, tabID: UUID?)
   /// Lazy Search's Ask Dew row: the typed text as a question about `tabID`'s page (the one in front when nil), as typed
-  /// (no placeholders); `byAgent` when another agent typed it or chose the row. False when it's refused here (Ask Dew
-  /// off, signed out, a private page, Dew Agent still working on another question), having said why: the bar stays open with
-  /// the text.
-  func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool) -> Bool
+  /// (no placeholders); `byAgent` when another agent typed it or chose the row; `notTyped` when the person didn't type it
+  /// all (what the bar opened with, then added to: a job it plans waits for Start). False when it's refused here (Ask
+  /// Dew Agent off, signed out, a private page, Dew Agent still working on another question), having said why: the bar stays
+  /// open with the text.
+  func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool, notTyped: Bool) -> Bool
   /// Lazy Search's Help row (or the Ask Dew row, on how to do something): Dew Agent's Help mode with the typed text asked,
   /// as `askDewFromSearch` asks (whose it is, refused while a chat works, false when refused).
-  func askHelpFromSearch(_ text: String, byAgent: Bool) -> Bool
+  func askHelpFromSearch(_ text: String, byAgent: Bool, notTyped: Bool) -> Bool
   /// A setting's row, chosen: changes it (the person's own act, as in Settings; never another agent's, `AgentInput`),
   /// with a toast that undoes it, kept in Help's list of changes so Dew Agent can undo it too.
   func changeSettingFromSearch(key: String, to value: String)
@@ -426,11 +433,16 @@ public extension CommandContext {
   func moveOnShelves(_ pages: [ShelfPickerRequest.Page], to folderID: String, placeName: String, madeShelf: Bool) {
     shelfLibrary?.movePages(pages.map { ($0.url, $0.title) }, to: folderID, madeShelf: madeShelf)
   }
+  func renameShelfPage(_ id: String, to title: String) {
+    guard let library = shelfLibrary, let url = library.shelfItems[id]?.url else { return }
+    library.renameShelfPage(url: url, to: title, ownTitle: nil)
+  }
   @discardableResult func openShelf(_ shelfID: String) -> Bool { false }
+  func exportShelves() {}
   func startHidePick(_ tabID: UUID) {}
   func runAICommand(_ prompt: String, tabID: UUID?) {}
-  func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool) -> Bool { false }
-  func askHelpFromSearch(_ text: String, byAgent: Bool) -> Bool { false }
+  func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool, notTyped: Bool) -> Bool { false }
+  func askHelpFromSearch(_ text: String, byAgent: Bool, notTyped: Bool) -> Bool { false }
   func changeSettingFromSearch(key: String, to value: String) {}
 }
 
@@ -493,6 +505,7 @@ public extension CommandContext {
   func unpinApplet(_ tabID: UUID) {}
   func addApplet(_ choice: AppletChoice) {}
   var appletPickerHistory: [HistoryEntry] { [] }
+  func customizeButtons() {}
 }
 
 public extension CommandContext {

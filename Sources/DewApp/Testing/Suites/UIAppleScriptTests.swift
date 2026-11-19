@@ -103,7 +103,9 @@ extension UISuites {
         if let made = app.workspaces.first(where: { $0.title == "AppleScript made" }) { await d.e2eDeleteWorkspace(id: made.id.uuidString) }
       }
       await d.e2eSelectWorkspace(id: one)
-      let a = try ctx.fixture("/nav/a.html").absoluteString, b = try ctx.fixture("/nav/b.html").absoluteString
+      // `tabs` are every page of every workspace in sidebar order, and earlier specs leave workspaces holding /nav/a.html,
+      // so this spec's page carries its own query for `first tab whose URL is` to find it and no other.
+      let a = try ctx.fixture("/nav/a.html", ["applescript": one]).absoluteString, b = try ctx.fixture("/nav/b.html").absoluteString
 
       let titles = await Self.appleScript("get title of every workspace")
       ctx.expect(titles.out.contains("\"AppleScript one\"") && titles.out.contains("\"AppleScript two\""), "title of every workspace", titles.out)

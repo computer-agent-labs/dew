@@ -212,6 +212,17 @@ final class LayoutStateTests: ShellTestCase {
     XCTAssertTrue(layout.currentShowTopBar)
   }
 
+  /// "Customize Buttons…": a floating top bar (focus mode) stays shown while the bars are customized.
+  func testCurrentShowTopBarTrueWhileCustomizingButtons() {
+    let (layout, focus) = makeIsolatedLayout()
+    focus.setFocusMode(true)
+    XCTAssertFalse(layout.currentShowTopBar)
+    layout.customizingButtons = true
+    XCTAssertTrue(layout.currentShowTopBar)
+    layout.customizingButtons = false
+    XCTAssertFalse(layout.currentShowTopBar)
+  }
+
   func testRecalculateIsIdempotentWhenValueUnchanged() {
     let (layout, focus) = makeIsolatedLayout()
     focus.setFocusMode(true)

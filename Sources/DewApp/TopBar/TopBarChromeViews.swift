@@ -16,6 +16,8 @@ struct TopBarWindowChrome: NSViewRepresentable {
   var setAlwaysShowTopBar: (@MainActor (Bool) -> Void)?
   /// Its accessibility identifier: what a test or runner outside the app finds the strip by, to drag the window.
   var identifier = "topbar.dragStrip"
+  /// The right-click menu's "Customize Buttons…" ("Your buttons": the bar's empty space and the sidebar's row too).
+  var customizeButtons: (@MainActor () -> Void)?
 
   func makeNSView(context: Context) -> TopBarChromeNSView { TopBarChromeNSView() }
 
@@ -24,12 +26,14 @@ struct TopBarWindowChrome: NSViewRepresentable {
     view.onHover = onHover
     view.alwaysShowTopBar = alwaysShowTopBar
     view.setAlwaysShowTopBar = setAlwaysShowTopBar
+    view.customizeButtons = customizeButtons
   }
 }
 
 final class TopBarChromeNSView: TopBarTrackingNSView {
   var alwaysShowTopBar = true
   var setAlwaysShowTopBar: (@MainActor (Bool) -> Void)?
+  var customizeButtons: (@MainActor () -> Void)?
 
   /// An accessibility element of its own (a group, with `TopBarWindowChrome.identifier`), so the strip a person drags
   /// can be found from outside the app. Only what it reports changes: not its hit testing or how it moves the window.
@@ -56,12 +60,21 @@ final class TopBarChromeNSView: TopBarTrackingNSView {
   // Pointer action: top-bar-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     guard setAlwaysShowTopBar != nil else { return nil }
-    return TopBarMenus.alwaysShowTopBarMenu(isOn: alwaysShowTopBar, target: self, action: #selector(toggleAlwaysShowTopBar))
+    let menu = TopBarMenus.alwaysShowTopBarMenu(isOn: alwaysShowTopBar, target: self, action: #selector(toggleAlwaysShowTopBar))
+    if customizeButtons != nil {
+      menu.addItem(.separator())
+      let item = NSMenuItem(title: "Customize Buttons…", action: #selector(customize), keyEquivalent: "")
+      item.target = self
+      menu.addItem(item)
+    }
+    return menu
   }
 
   @objc private func toggleAlwaysShowTopBar() {
     setAlwaysShowTopBar?(!alwaysShowTopBar)
   }
+
+  @objc private func customize() { customizeButtons?() }
 }
 
 @MainActor

@@ -29,6 +29,27 @@ public enum UserCommands {
     return definition(tweak)
   }
 
+  /// A command tweak's name and emoji from the library, whether or not its command can run here ("Your buttons": a button
+  /// for one that can't is named, not shown as its id).
+  public static func name(of id: CommandID, in library: BrowserLibrary?) -> (title: String, emoji: String)? {
+    guard let tweakID = tweakID(of: id), let tweak = library?.tweak(withID: tweakID) else { return nil }
+    return (tweak.recipe.name, tweak.recipe.emoji)
+  }
+
+  /// Why a command tweak isn't a command here now, in a few words after "Shown" ("while it's on", "only in Work"), or nil
+  /// when it is (or isn't a command tweak).
+  public static func whyHidden(_ id: CommandID, in library: BrowserLibrary?, workspaceID: UUID?, askDewOn: Bool) -> String? {
+    guard let tweakID = tweakID(of: id), let library else { return nil }
+    guard let tweak = library.tweak(withID: tweakID) else { return "once its command is back" }
+    if let only = tweak.recipe.scope.workspaceID, only != workspaceID {
+      let name = library.workspaces.first { $0.id == only }?.title
+      return name.map { "only in \($0)" } ?? "only in its workspace"
+    }
+    if !tweak.isOn || library.tweaksAllOff { return "while it's on" }
+    if tweak.recipe.isAICommand, !askDewOn { return "while Ask Dew is on" }
+    return definition(for: id, in: library, workspaceID: workspaceID, askDewOn: askDewOn) == nil ? "when it can run here" : nil
+  }
+
   static func shows(_ tweak: Tweak, workspaceID: UUID?, askDewOn: Bool) -> Bool {
     guard tweak.recipe.knownKind == .command else { return false }
     if let only = tweak.recipe.scope.workspaceID, only != workspaceID { return false }

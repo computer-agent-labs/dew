@@ -101,14 +101,19 @@ public final class ZoomSuggestions: SuggestionMaker {
   /// The default zoom (Settings' default row), percent: a host at it has nothing of its own to keep.
   let defaultZoom: () -> Int
   let hasAnotherMac: () -> Bool
+  /// A command's keys as hints show them (`ShortcutStore.glyphs(for:)`), nil when it has none: the line names Zoom in's
+  /// and Zoom out's keys only when they have some.
+  let keys: (CommandID) -> String?
   let perform: @MainActor @Sendable (_ site: String, _ percent: Int) -> Void
 
   public init(pageZoom: @escaping (String) -> Int?, siteZoom: @escaping (String) -> Int, defaultZoom: @escaping () -> Int = { 100 },
-              hasAnotherMac: @escaping () -> Bool, perform: @escaping @MainActor @Sendable (_ site: String, _ percent: Int) -> Void) {
+              hasAnotherMac: @escaping () -> Bool, keys: @escaping (CommandID) -> String? = { _ in nil },
+              perform: @escaping @MainActor @Sendable (_ site: String, _ percent: Int) -> Void) {
     self.pageZoom = pageZoom
     self.siteZoom = siteZoom
     self.defaultZoom = defaultZoom
     self.hasAnotherMac = hasAnotherMac
+    self.keys = keys
     self.perform = perform
   }
 
@@ -120,7 +125,7 @@ public final class ZoomSuggestions: SuggestionMaker {
       let base = defaultZoom()
       guard log.days(signal, at: date) >= 2, let percent = pageZoom(host), percent != base, siteZoom(host) == base else { return nil }
       return Suggestion(id: "\(Self.kind)|\(host)|\(percent)", kind: Self.kind, title: "Keep \(percent)% for \(host) on other Macs?",
-                        detail: "⌘+ and ⌘− only zoom it here", actionTitle: "Keep \(percent)% everywhere", icon: "plus.magnifyingglass",
+                        detail: ShortcutSentences.zoomStaysHere(zoomIn: keys(.zoomIn), zoomOut: keys(.zoomOut)), actionTitle: "Keep \(percent)% everywhere", icon: "plus.magnifyingglass",
                         place: .site(SiteMatching.site(of: host))) { [perform] in perform(host, percent) }
     }
   }

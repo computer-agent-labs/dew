@@ -227,6 +227,25 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertEqual(prompts, 2)
   }
 
+  func testThePromptGoesWithItsPageUnlessAnotherPageHasTheSameLoginPending() {
+    let controller = makeController([])
+    let other = UUID()
+    let body = #"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#
+    send(controller, body)
+    XCTAssertTrue(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "u"), "its only page closing takes the prompt")
+    XCTAssertFalse(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "someone-else"), "another login's prompt stays")
+    XCTAssertFalse(controller.isPromptOrphaned(byClosing: tab, host: "gist.github.com", username: "u"), "another site's prompt stays")
+    XCTAssertFalse(controller.isPromptOrphaned(byClosing: other, host: "github.com", username: "u"), "closing a page with nothing pending")
+
+    controller.handle(name: PasswordsPageScript.messageName, body: body, origin: URL(string: "https://github.com"), isMainFrame: true, tabID: other)
+    XCTAssertFalse(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "u"),
+                   "the same login pending in another page: the prompt still has a page to save for")
+    controller.tabDidClose(other)
+    XCTAssertTrue(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "u"))
+    controller.tabDidClose(tab)
+    XCTAssertFalse(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "u"), "nothing left pending once it closed")
+  }
+
   func testTwoStepLoginsUseTheRememberedUsername() {
     let controller = makeController([])
     var now = Date(timeIntervalSince1970: 1000)

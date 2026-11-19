@@ -30,6 +30,9 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
     /// A cookie set: the time of the server's set it was compared with (sent as the change's `base`, so a set read
     /// against an older one than the server has is refused, however late it goes up).
     public var base: Double?
+    /// A cookie set emptied by the person on purpose (Clear data, `LiveSyncService.websiteDataCleared`): sent as the
+    /// change's `cleared`, so the server never takes it for part of a wipe (`live.ts` `cookieWipe`). Only on an empty set.
+    public var cleared: Bool?
 
     public var isEmpty: Bool { fields.isEmpty && delete == nil }
   }
@@ -50,6 +53,11 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
   /// account's come from another Mac, this Mac's remaps the account doesn't have go (the first Mac's keyboard wins whole).
   /// Kept across a "Reset account" (that rule is the first sync's only); a new account's state starts without it.
   public var commandsJoined = false
+  /// This Mac's Shelves have met the account's (`LiveSyncService.meetShelves`): once a sync had every row, this Mac's
+  /// rows the account has the like of (by browser id, a folder's name in its place, a page's address in its folder) gave
+  /// way, and the rest went up. Until then none of this Mac's bookmark rows is compared or sent, so a second Mac doesn't
+  /// put a twin of every shelf beside the first's. Not kept across a "Reset account": the new account's rows meet again.
+  public var shelvesJoined = false
   /// The last sequence number pulled.
   public var cursor = 0
   public var base: [String: Base] = [:]
@@ -105,6 +113,11 @@ public enum LiveSyncEngine {
     var changed = Set<String>()
     for (key, record) in local {
       let k = key.string
+      // Shelves wait for their first meeting with the account's (nothing of this Mac's is sent before).
+      if key.collection == LiveSyncRecords.bookmark && !state.shelvesJoined {
+        if state.pending.removeValue(forKey: k) != nil { changed.insert(k) }
+        continue
+      }
       if state.unapplied.contains(k) {
         // Waiting to be applied: only what changed here since its row came is this Mac's (nothing, when unknown).
         guard let shown = state.shown[k] else { continue }
@@ -114,7 +127,10 @@ public enum LiveSyncEngine {
           for (field, value) in fields where shown[field] != value {
             note(field, value, in: &pending, now: max(now, (state.base[k]?.times[field] ?? 0) + 1))
           }
-          if key.collection == LiveSyncRecords.cookies, pending.base == nil { pending.base = cookieTime(state.base[k]) }
+          if key.collection == LiveSyncRecords.cookies {
+            if pending.base == nil { pending.base = cookieTime(state.base[k]) }
+            if !isEmptyCookieSet(pending) { pending.cleared = nil }
+          }
           state.pending[k] = pending.isEmpty ? nil : pending
           state.shown[k] = fields
         } else if state.base[k]?.isDeleted == false {
@@ -173,7 +189,11 @@ public enum LiveSyncEngine {
         pending.fields = pending.fields.filter { fields[$0.key] != nil }
         state.held[k] = held?.isEmpty == false ? held : nil
       }
-      if key.collection == LiveSyncRecords.cookies { pending.base = pending.isEmpty ? nil : pending.base ?? cookieTime(base) }
+      if key.collection == LiveSyncRecords.cookies {
+        pending.base = pending.isEmpty ? nil : pending.base ?? cookieTime(base)
+        // Cookies again since the clear (or another set): no longer the person's clear.
+        if !isEmptyCookieSet(pending) { pending.cleared = nil }
+      }
       state.pending[k] = pending.isEmpty ? nil : pending
       if before != (state.pending[k], state.held[k]) { changed.insert(k) }
     }
@@ -199,6 +219,11 @@ public enum LiveSyncEngine {
     return diff(local, state: &state, now: now)
   }
 
+  /// A pending cookie set with no cookies in it.
+  static func isEmptyCookieSet(_ pending: LiveSyncState.Pending) -> Bool {
+    pending.delete == nil && pending.fields[LiveCookies.field]?.value == .array([])
+  }
+
   /// A cookie set's time on the server's row (0: none, or deleted).
   static func cookieTime(_ base: LiveSyncState.Base?) -> Double {
     guard let base, !base.isDeleted else { return 0 }
@@ -219,17 +244,73 @@ public enum LiveSyncEngine {
   }
 
   /// The pending changes as a push sends them (at most `limit`, deletes and records in the order they're applied).
+  /// Shelves' rows go parents first and their deletes deepest first (`bookmarkRank`): a push cut in several never shows
+  /// another Mac a page before its folder, nor a deleted folder whose pages are still there.
   public static func changes(_ state: LiveSyncState, limit: Int = 500) -> [LiveChange] {
     let order = Dictionary(uniqueKeysWithValues: LiveSyncRecords.collections.enumerated().map { ($1, $0) })
-    let keys = state.pending.keys.compactMap(LiveRecordKey.init(string:))
-      .sorted { (order[$0.collection] ?? 99, $0.id) < (order[$1.collection] ?? 99, $1.id) }
-    return keys.prefix(limit).map { key in
+    let rank = bookmarkRank(state)
+    // The first `limit` in that order, without sorting them all: a first upload of 20,000 bookmarks has them all pending
+    // for each of its 40 pushes. Each key's place is worked out once.
+    typealias Place = (collection: Int, rank: Int, id: String, key: LiveRecordKey)
+    func before(_ a: Place, _ b: Place) -> Bool { (a.collection, a.rank, a.id) < (b.collection, b.rank, b.id) }
+    var first: [Place] = []
+    first.reserveCapacity(min(limit, state.pending.count))
+    for k in state.pending.keys {
+      guard limit > 0, let key = LiveRecordKey(string: k) else { continue }
+      let place: Place = (order[key.collection] ?? 99, key.collection == LiveSyncRecords.bookmark ? rank[key.id] ?? 0 : 0, key.id, key)
+      if first.count == limit {
+        guard before(place, first[limit - 1]) else { continue }
+        first.removeLast()
+      }
+      var low = 0, high = first.count
+      while low < high {
+        let mid = (low + high) / 2
+        if before(first[mid], place) { low = mid + 1 } else { high = mid }
+      }
+      first.insert(place, at: low)
+    }
+    return first.map(\.key).map { key in
       let pending = state.pending[key.string]!
       if let delete = pending.delete { return LiveChange(collection: key.collection, id: key.id, delete: delete) }
       let set = pending.fields.mapValues { [$0.value, .number($0.time)] }
       let base = key.collection == LiveSyncRecords.cookies ? pending.base ?? cookieTime(state.base[key.string]) : nil
-      return LiveChange(collection: key.collection, id: key.id, set: set, create: pending.create ? true : nil, base: base)
+      let cleared = key.collection == LiveSyncRecords.cookies && pending.cleared == true && isEmptyCookieSet(pending) ? true : nil
+      return LiveChange(collection: key.collection, id: key.id, set: set, create: pending.create ? true : nil, base: base, cleared: cleared)
     }
+  }
+
+  /// Where each pending bookmark row goes in a push: by depth (a folder before what's in it), then the deletes, deepest
+  /// first (a folder after what was in it; and after a page moved out of it, so another Mac never finds that page left
+  /// in a deleted folder). Depth from each row's parent as this Mac sends it (pending, else
+  /// the server's), up to `ShelfItem.maxDepth`.
+  static func bookmarkRank(_ state: LiveSyncState) -> [String: Int] {
+    let prefix = LiveSyncRecords.bookmark + "/"
+    func parentOf(_ k: String) -> String? {
+      if let p = state.pending[k]?.fields["parent"] { return p.value.string }
+      return state.base[k]?.fields["parent"]?.string
+    }
+    // Depths by key, each found once: up from a row until a known depth or the top, then down that chain (a loop stops
+    // at `maxDepth`).
+    var depths: [String: Int] = [:]
+    func depth(_ k: String) -> Int {
+      if let known = depths[k] { return known }
+      var chain = [k]
+      var topDepth = 0
+      while let p = parentOf(chain[chain.count - 1]) {
+        let up = prefix + p
+        if let known = depths[up] { topDepth = known + 1; break }
+        if chain.count > ShelfItem.maxDepth { topDepth = ShelfItem.maxDepth; break }
+        chain.append(up)
+      }
+      for (i, key) in chain.enumerated() { depths[key] = topDepth + (chain.count - 1 - i) }
+      return depths[k]!
+    }
+    var rank: [String: Int] = [:]
+    for (k, pending) in state.pending where k.hasPrefix(prefix) {
+      let d = depth(k)
+      rank[String(k.dropFirst(prefix.count))] = pending.delete != nil ? 1000 + ShelfItem.maxDepth - d : d
+    }
+    return rank
   }
 
   /// Takes the server's rows in (in sequence order) and says what to apply to the model. A pending field newer than the

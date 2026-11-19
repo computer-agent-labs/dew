@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import DewCore
 
 /// The sidebar's "+" in its bottom-right corner with the workspace row on (`SidebarCreateButton`): it opens the
@@ -91,7 +92,7 @@ extension UISuites {
       created.liveState.editingAttribute = nil
     }
 
-    s.test("sidebar create menu: ↓ ↑ move through the rows, Return runs New Folder; New Folder is off in Shared with me",
+    s.test("sidebar create menu: ↓ ↑ move through the rows, Return, Space and the keypad's Enter run New Folder; New Folder is off in Shared with me",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -117,6 +118,26 @@ extension UISuites {
       try await ctx.waitUntil("its name is being edited", timeout: 3) { app.sidebar.renamingFolderItemID != nil }
       ctx.expect(windowShowing("sidebar.createMenu") == nil && !app.layout.showingSidebarCreateMenu, "the menu is gone")
       app.sidebar.renamingFolderItemID = nil
+      try await ctx.waitUntil("the menu's popover is gone", timeout: 3) { windowShowing("sidebar.createMenu") == nil }
+      await ctx.sleep(0.4)
+
+      // Space and the keypad's Enter run the lit row too.
+      let keypadEnter = E2EInput.Key(keyCode: UInt16(kVK_ANSI_KeypadEnter), characters: "\u{3}",
+                                     charactersIgnoringModifiers: "\u{3}", impliedModifiers: [.numericPad])
+      for (name, key) in [("Space", E2EInput.Key.space), ("the keypad's Enter", keypadEnter)] {
+        await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
+        try await ctx.waitUntil("the menu opens for \(name)", timeout: 3) { windowShowing("sidebar.createMenu") != nil }
+        await ctx.sleep(0.35)
+        let (keysWindow, _) = try ctx.unwrap(windowShowing("sidebar.createMenu"), "the menu's window")
+        for _ in 0..<3 { await E2EInput.press(.downArrow, in: keysWindow) }
+        let count = workspace.folders.count
+        await E2EInput.press(key, in: keysWindow)
+        try await ctx.waitUntil("\(name) made a folder", timeout: 4) { workspace.folders.count == count + 1 }
+        try await ctx.waitUntil("its name is being edited", timeout: 3) { app.sidebar.renamingFolderItemID != nil }
+        app.sidebar.renamingFolderItemID = nil
+        try await ctx.waitUntil("the menu is gone after \(name)", timeout: 3) { windowShowing("sidebar.createMenu") == nil }
+        await ctx.sleep(0.4)
+      }
 
       // Shared with me: no folder there, and the row can't run.
       if let special = app.library.visibleWorkspaces.first(where: \.isSharedWithMe) {
@@ -133,6 +154,46 @@ extension UISuites {
       try await ctx.waitUntil("on Quick", timeout: 3) { app.currentWorkspace === quick }
       ctx.expect(SidebarCreateMenu.Item.folder.isEnabled(in: app), "New Folder is on in Quick")
       app.actions.goToWorkspace(workspace)
+    }
+
+    // A regression check: the pointer on New Folder once lit New Incognito Workspace (hover 43 pt above the pointer,
+    // while the menu was an AppKit popover whose key view was the browser window's first responder too). The condition
+    // itself is recreated in `ui/popover hover: a view in another window*`. Three openings, as the offset didn't show
+    // on every one.
+    s.test("sidebar create menu: the pointer lights the row under it, and nothing between rows",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      _ = try await ctx.workspace(d, "Create hover", tree: [("h1", [])])
+      await ctx.sleep(0.4)
+      for opening in 1...3 {
+        let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
+        await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
+        try await ctx.waitUntil("the menu opens (\(opening))", timeout: 3) { windowShowing("sidebar.createMenu") != nil }
+        await ctx.sleep(0.5)
+        let (mw, _) = try ctx.unwrap(windowShowing("sidebar.createMenu"), "the menu's window")
+        let lit = { E2EViewFrames.frame("sidebar.createMenu.lit", in: mw) }
+        for item in SidebarCreateMenu.Item.allCases where item.isEnabled(in: app) {
+          let row = try ctx.unwrap(E2EViewFrames.frame("sidebar.createMenu.\(item)", in: mw), "the \(item) row")
+          // Its centre, then near its top and bottom edges.
+          for y in [row.midY, row.maxY - 4, row.minY + 4] {
+            await E2EInput.hover(to: NSPoint(x: row.midX, y: y), in: mw)
+            try await ctx.waitUntil("opening \(opening): the pointer \(Int(row.maxY - y)) pt into \(item) lights it, lit: \(lit().map { "\($0)" } ?? "none")",
+                                    timeout: 2) {
+              lit().map { abs($0.midY - row.midY) < 1 } == true
+            }
+          }
+        }
+        // The hairline above New Folder: between rows, nothing is lit.
+        let folder = try ctx.unwrap(E2EViewFrames.frame("sidebar.createMenu.folder", in: mw), "the folder row")
+        await E2EInput.hover(to: NSPoint(x: folder.midX, y: folder.maxY + 8), in: mw)
+        try await ctx.waitUntil("opening \(opening): nothing is lit on the hairline", timeout: 2) { lit() == nil }
+        let close = try await ctx.visibleControl("sidebar.create", in: w, "the ×")
+        await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: w)
+        try await ctx.waitUntil("the menu closes (\(opening))", timeout: 3) { windowShowing("sidebar.createMenu") == nil }
+        await ctx.sleep(0.4)
+      }
     }
 
     // With a floating sidebar revealed by the left edge, the menu holds it while the pointer goes into the
@@ -326,7 +387,8 @@ extension UISuites {
         }
         ctx.expectEqual(app.currentWorkspace?.activeTab?.id.uuidString, home["h1"], "with its page")
         ctx.expectEqual(Set(app.library.workspaces.map(\.id)), before.union(kept), "no workspace left over")
-        ctx.expect(windowShowing("workspaceSettings.name") == nil, "the settings are gone")
+        // Gone once its close has faded out (75 ms, `DewPopover.close`): waited for, not checked inside the fade.
+        ctx.expect(await ctx.poll(timeout: 2) { windowShowing("workspaceSettings.name") == nil }, "the settings are gone")
         await ctx.sleep(0.3)
       }
 

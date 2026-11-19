@@ -55,8 +55,14 @@ public enum DewEngineBootstrap {
 
   /// Initializes Chromium. Call from `main` after `DewApplication.shared` exists and before `NSApp.run()`.
   /// Returns nil if the engine could not start (the app should fall back / exit).
-  @MainActor public static func start(options: EngineOptions) -> (any BrowserEngine)? {
+  /// `afterFrameworkLoad` runs on this thread right after the CEF framework is loaded, before CefInitialize (not if the
+  /// load fails). From then on the process's default malloc zone is PartitionAlloc's: work on another thread that
+  /// allocates with `malloc` (SQLite does) starts there, never before (`DewEngineSettings.frameworkLoaded`).
+  @MainActor public static func start(options: EngineOptions, afterFrameworkLoad: (@MainActor () -> Void)? = nil) -> (any BrowserEngine)? {
     let settings = DewEngineSettings()
+    if let afterFrameworkLoad {
+      settings.frameworkLoaded = { MainActor.assumeIsolated { afterFrameworkLoad() } }
+    }
     settings.userDataDirectory = options.userDataDirectory
     settings.accountProfile = options.accountProfile
     settings.useMockKeychain = options.useMockKeychain

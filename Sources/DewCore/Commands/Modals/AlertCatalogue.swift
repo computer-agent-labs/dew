@@ -60,6 +60,22 @@ public enum AlertCatalogue {
       ])
   }
 
+  /// "Delete account" confirmation (Settings › Account): what goes from Dew's servers, what stays on this Mac.
+  public static func deleteAccount(email: String, activeDownloads: Int, delete: @escaping @MainActor () -> Void,
+                                   cancel: @escaping @MainActor () -> Void) -> SensitiveOperation {
+    SensitiveOperation(
+      title: "Delete your Dew account?",
+      message: ["**\(email)** and everything synced with it — workspaces, pages, history, settings and your reports — will be deleted from Dew's servers, and you'll be signed out on every Mac. Your workspaces and pages on this Mac stay.",
+                downloadsStop(activeDownloads),
+                "⚠️ **This cannot be undone** ⚠️"]
+        .compactMap { $0 }.joined(separator: "\n\n"),
+      icon: .symbol("person.crop.circle.badge.xmark"),
+      buttons: [
+        ModalButton(title: "Delete account", style: .mildDanger, shortcutEnabled: false) { delete() },
+        ModalButton(title: "Cancel", style: .cancelAction) { cancel() },
+      ])
+  }
+
   /// What switching to another account's data (or to none) does to the downloads in progress; nil when none run.
   public static func downloadsStop(_ count: Int) -> String? {
     switch count {

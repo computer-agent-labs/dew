@@ -129,10 +129,16 @@ MainActor.assumeIsolated {
   // app) starts nothing: no engine, no clean-up, no logs, no run record. It shows the copy that owns the profile and
   // quits (links and files reach a running Dew through Apple Events, never a second process). A lock that can't be
   // taken at all isn't another copy: the app runs without it.
+  // Only a copy that owns the profile reads its database beside the engine start (`LaunchPrefetch.starter`): without the
+  // lock, Chromium's own check at CefInitialize is the only thing that stops a second copy, and it must not have run the
+  // database's migrations by then (as before the early start).
+  let ownsProfile: Bool
   switch ProfileLock.holdForLifetime(in: profile) {
-  case .owned: break
+  case .owned: ownsProfile = true
   case .heldElsewhere(let pid): SecondCopy.showOwnerAndQuit(ownerPID: pid)
-  case .unavailable(let code): NSLog("Dew: the profile lock couldn't be taken (errno %d: %s); running without it", code, strerror(code))
+  case .unavailable(let code):
+    NSLog("Dew: the profile lock couldn't be taken (errno %d: %s); running without it", code, strerror(code))
+    ownsProfile = false
   }
   if launchOptions.resetState, launchOptions.userDataDirectory != nil {
     // Everything but the lock this copy holds.
@@ -168,11 +174,12 @@ MainActor.assumeIsolated {
        setupCompleted: OnboardingStateStore(userDataDirectory: launchOptions.dataDirectory).load().completed) {
     GlassIntro.compileEarly(.signIn)
   }
-  // While the engine starts (its framework's load and CefInitialize, on this thread): the database's open, the library's
-  // rows, the fonts and the default browser's lookup, on another thread (`LaunchPrefetch`; only with DEW_LAUNCH_PREFETCH=1).
-  if !launchOptions.engineHarness { LaunchPrefetch.start(dataDirectory: launchOptions.dataDirectory) }
+  // While the engine starts (CefInitialize, on this thread): the database's open, the library's rows, the fonts and the
+  // default browser's lookup, on another thread (`LaunchPrefetch`; not with DEW_LAUNCH_SERIAL=1). Started once the
+  // engine's framework is loaded, never before: its load switches the process's malloc zone, and SQLite work running
+  // across that switch can spin forever (LaunchPrefetch's notes).
   LaunchMarks.mark("engine.makeStart")
-  let engine = EngineWiring.makeEngine(launchOptions)
+  let engine = EngineWiring.makeEngine(launchOptions, afterFrameworkLoad: LaunchPrefetch.starter(for: launchOptions, ownsProfile: ownsProfile))
   LaunchMarks.mark("engine.made")
   if launchOptions.engineHarness {
     EngineHarness.run(engine: engine, options: launchOptions)

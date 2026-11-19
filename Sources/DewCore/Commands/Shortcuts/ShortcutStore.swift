@@ -188,6 +188,15 @@ public final class ShortcutStore {
       .map(\.id))
   }
 
+  /// The other commands that have `shortcut` too, in mapping order (Preferences › Shortcuts names them on a clashing
+  /// row, whatever the search shows). The system-wide ones clash with nothing.
+  public func commands(sharing shortcut: Shortcut, with id: CommandID) -> [CommandID] {
+    guard !DefaultShortcuts.systemWide.contains(id) else { return [] }
+    return standardMapping.entries
+      .filter { $0.id != id && !DefaultShortcuts.systemWide.contains($0.id) && $0.shortcuts.contains(shortcut) }
+      .map(\.id)
+  }
+
   /// Popup-modal mapping: 4 commands borrowing other commands' shortcuts, + a Peek's own keys (`peekShortcuts`) that no
   /// borrowed one takes.
   public var popupMapping: ShortcutMapping {

@@ -33,10 +33,14 @@ final class DewCommands {
   /// refuse to turn on under it, and what they refused is added to the command's answer.
   func asAgentInput(_ body: () async throws -> Output) async throws -> Output {
     AgentInput.refused = nil
+    WindowInput.forgetQueuedMouseUps()
     var output = try await AgentInput.during { () async throws -> Output in
       let output = try await body()
-      // A posted mouse-up is handled on the run loop's next pass: still under the mark.
+      // A posted mouse-up is handled on the run loop's next pass: still under the mark. A control acts on it, so the
+      // answer waits for every one this command posted (up to a second), and a switch it pressed can say it refused.
       await WindowInput.settle(0.05)
+      for _ in 0..<50 where WindowInput.ownMouseUpsQueued > 0 { await WindowInput.settle(0.02) }
+      await WindowInput.settle(0.02)
       return output
     }
     if let refused = AgentInput.refused {
@@ -586,6 +590,8 @@ extension DewCommands {
             summary: "Lists, reads and changes settings, or opens the Settings window.") { dew, args in try dew.settings(args) },
     Command(name: "shortcuts", usage: "shortcuts [<search>] | set <command> <keys>… | add <command> <keys> | remove <command> <keys> | reset [<command> | --all]",
             summary: "Lists and changes keyboard shortcuts.") { dew, args in try dew.shortcuts(args) },
+    Command(name: "buttons", usage: "buttons [list] | add <command> [--in top|pill|sidebar] [--after <button>] | hide <button> | show <button> [--in …] [--after …] | move <button> --in top|pill|sidebar [--after <button>] | reset",
+            summary: "Lists the buttons in the top bar, the title pill and the sidebar, and adds, hides, shows, moves or resets them, as Customize Buttons… does (with Undo).") { dew, args in try dew.buttons(args) },
     Command(name: "setup", usage: "setup [digest [--budget n] | pages <group>… | check <plan> | apply <plan> | undo]",
             summary: "Set up with Dew: what setup sees (every workspace and page it may change, with ids), a plan checked or applied as Dew Agent's would be, or the last setup undone.") { dew, args in try dew.setup(args) },
     Command(name: "history", usage: "history [<search>] [--limit n]", summary: "Pages you've visited, most visited first.") { dew, args in try dew.historyList(args) },
@@ -649,8 +655,8 @@ extension DewCommands {
             summary: "Asks the person to do a step on a page (sign in, 2FA, a CAPTCHA…): a banner with Done and Can't; --point shows them where. Waits for the answer (exit 0, 11 can't, 6 timeout).") { dew, args in
       try await dew.askHuman(args)
     },
-    Command(name: "point", usage: "point <@n | css | text=… | x,y | x,y,w,h> [\"label\" | --note \"text\" [--arrow] [--at x,y] [--site]] [--id name] [--for s] [--tab <page>] | point --clear [id] | point",
-            summary: "Points something out to the person: a box with a short label, a note beside it, or a note with an arrow, drawn by Dew over the page (not in it). Goes after --for (120 s), on a new page, or with --clear; no args lists them.") { dew, args in
+    Command(name: "point", usage: "point <@n | css | text=… | x,y | x,y,w,h> [\"label\" | --note \"text\" [--arrow] [--at x,y] [--site]] [--id name] [--for s] [--tab <page>] | point --ui <control> [\"label\" | --note \"text\"] [--for s] [--window n] | point --ui | point --clear [id] | point",
+            summary: "Points something out to the person: a box with a short label, a note beside it, or a note with an arrow, drawn by Dew over the page (not in it). Goes after --for (120 s), on a new page, or with --clear; no args lists them. --ui points at one of Dew's own controls instead (30 s); dew point --ui lists them.") { dew, args in
       try await dew.pointOut(args)
     },
     Command(name: "focus", usage: "focus", summary: "Brings Dew to the front.") { dew, _ in

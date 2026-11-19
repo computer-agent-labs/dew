@@ -16,6 +16,7 @@ extension DewCommands {
   static let personOnlyVerbs: [String: [String]] = [
     "settings": ["set"], "shortcuts": ["set", "add", "remove", "reset"], "workspaces": ["delete"], "setup": ["apply", "undo"],
     "ui": ["click", "press", "pick", "type", "key"], "dialog": ["button"],
+    "buttons": ["add", "hide", "remove", "show", "move", "reset"],
   ]
 
   /// Set for the whole of a request that came through `dew mcp`, so what runs other commands (`run`, `press`, a batch's
@@ -27,7 +28,9 @@ extension DewCommands {
   /// isn't held to it: a person and an agent at a terminal look the same, and the skill asks agents to leave these alone.
   func refuseForAgentTool(_ name: String, _ args: DewArguments) throws {
     if Self.notAgentTools.contains(name) { throw Failure("an agent can't use dew \(name) through dew mcp; ask the person") }
-    if let verb = args.positionals.first?.lowercased(), Self.personOnlyVerbs[name]?.contains(verb) == true {
+    // Your buttons are the person's to change; Dew Agent changes them once they allow it on its card.
+    if let verb = args.positionals.first?.lowercased(), Self.personOnlyVerbs[name]?.contains(verb) == true,
+       !(name == "buttons" && Self.buttonsAllowedOnCard) {
       throw Failure("only the person can use dew \(name) \(verb): ask them to, in Dew or a terminal")
     }
     // Dew's own UI is the person's: reading its state and scrolling, nothing else (`DewAgentPolicy.uiVerbs`).

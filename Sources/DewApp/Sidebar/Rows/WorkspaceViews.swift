@@ -66,9 +66,7 @@ struct WorkspaceTileView: View {
           ZStack(alignment: .bottomTrailing) {
             SidebarIconView(icon: icon, color: nil, font: .system(size: 18).weight(.medium),
                             size: 24, ignoreSizeForIcons: true, imageCornerRadius: 5, maxGlyphWidth: 38)
-              // Always there (Quick) and empty: grayed out (2026-11-16), a little less while shown or hovered.
-              .saturation(workspace.isGrayedOut ? 0 : 1)
-              .opacity(workspace.isGrayedOut ? (isSelected || hovered ? 0.7 : 0.45) : 1)
+              .grayedOutWorkspaceIcon(workspace.isGrayedOut, emphasized: isSelected || hovered)
               // Sunk with its pressed-in tile.
               .scaleEffect(shownElsewhere ? 0.92 : 1)
               .offset(y: shownElsewhere ? 0.5 : 0)
@@ -304,7 +302,7 @@ struct WorkspaceTitleView: View {
       guard !shown, editing != nil else { return }
       closedAt = Date()
       WorkspaceSettingsPopover.closedByClickOutside(workspace, app: app)
-    }), arrowEdge: .trailing) {
+    }), arrowEdge: .trailing, anchorClickPassesThrough: true) {   // the whole title: its extensions' clicks go through
       WorkspaceSettingsPopover(workspace: workspace)
         .environment(\.dewToolTipInLane, false)
         .popoverFill(palette.background)
@@ -689,26 +687,25 @@ struct IconCell: View {
     // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .e2eFrame("workspaceSettings.iconCell.\(value)")
+    // The hovered cell, for tests (nothing outside E2E runs).
+    .background { if hovering { Color.clear.e2eFrame("iconCell.hovered.\(value)") } }
   }
 }
 
-/// Emoji data (bundled `SidebarEmojis.tsv`: emoji, Unicode group index, keywords) + the old Favorites row.
+/// Emoji data (bundled `SidebarEmojis.tsv`, made by `scripts/generate-sidebar-emojis.py` from Unicode's emoji list and
+/// CLDR's English names and keywords; read and searched by `EmojiSearch`) + the old Favorites row.
 enum EmojiCatalog {
   struct Section { let title: String; let items: [String] }
   static let favorites = ["🐵", "💼", "📖", "💻", "💬", "📆", "🧬", "❤️", "✉️", "🧭", "🦄", "🎲", "📈", "✅", "📝", "👀", "🥑", "🧠", "🚀", "😇"]
   static let groupNames = ["Smileys & Emotion", "People & Body", "Component", "Animals & Nature", "Food & Drink",
                            "Travel & Places", "Activities", "Objects", "Symbols", "Flags"]
-  nonisolated(unsafe) private static var cache: [(emoji: String, group: Int, keywords: String)]?
+  nonisolated(unsafe) private static var cache: [EmojiSearch.Row]?
 
-  static var all: [(emoji: String, group: Int, keywords: String)] {
+  static var all: [EmojiSearch.Row] {
     if let cache { return cache }
     guard let url = Bundle.main.url(forResource: "SidebarEmojis", withExtension: "tsv"),
           let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-    let rows = text.split(separator: "\n").compactMap { line -> (String, Int, String)? in
-      let parts = line.split(separator: "\t", maxSplits: 2).map(String.init)
-      guard parts.count >= 2, let g = Int(parts[1]) else { return nil }
-      return (parts[0], g, parts.count > 2 ? parts[2].lowercased() : "")
-    }
+    let rows = EmojiSearch.rows(tsv: text)
     cache = rows
     return rows
   }
@@ -720,9 +717,8 @@ enum EmojiCatalog {
   }
 
   static func sections(matching query: String) -> [Section] {
-    let q = query.lowercased().trimmingCharacters(in: .whitespaces)
-    if !q.isEmpty {
-      return [Section(title: "Results", items: all.filter { $0.keywords.contains(q) }.map(\.emoji))]
+    if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+      return [Section(title: "Results", items: EmojiSearch.search(all, query: query).map(\.emoji))]
     }
     var out = [Section(title: "Favorites", items: favorites)]
     let grouped = Dictionary(grouping: all, by: \.group)

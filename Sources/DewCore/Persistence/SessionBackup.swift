@@ -38,21 +38,38 @@ public enum SessionBackup {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
-    let url = directory.appendingPathComponent("\(prefix)\(formatter.string(from: now)).sqlite", isDirectory: false)
-    try await Task.detached(priority: .userInitiated) {
+    let stamp = "\(prefix)\(formatter.string(from: now))"
+    return try await Task.detached(priority: .userInitiated) {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      let destination = try DatabaseQueue(path: url.path)
-      try database.writer.backup(to: destination)
-      try destination.inDatabase { db in
-        try db.execute(sql: "PRAGMA secure_delete = ON")
-        try db.execute(sql: "DELETE FROM tab WHERE workspaceId IN (SELECT id FROM workspace WHERE isPrivate)")
-        try db.execute(sql: "DELETE FROM workspace WHERE isPrivate")
-        // One file: out of WAL, everything is in it and no -wal or -shm is left beside it.
-        try db.execute(sql: "PRAGMA journal_mode = DELETE")
+      // A name no backup has (the clocks going back an hour, a corrected clock): an older backup is never opened,
+      // overwritten, or removed by the cleanup below, which only ever removes this call's own file.
+      var url = directory.appendingPathComponent("\(stamp).sqlite", isDirectory: false)
+      var n = 0
+      while ["", "-wal", "-shm", "-journal"].contains(where: { FileManager.default.fileExists(atPath: url.path + $0) }) {
+        n += 1
+        url = directory.appendingPathComponent("\(stamp)-\(n).sqlite", isDirectory: false)
       }
-      try destination.close()
-      for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+      var destination: DatabaseQueue?
+      do {
+        let queue = try DatabaseQueue(path: url.path)
+        destination = queue
+        try database.writer.backup(to: queue)
+        try queue.inDatabase { db in
+          try db.execute(sql: "PRAGMA secure_delete = ON")
+          try db.execute(sql: "DELETE FROM tab WHERE workspaceId IN (SELECT id FROM workspace WHERE isPrivate)")
+          try db.execute(sql: "DELETE FROM workspace WHERE isPrivate")
+          // One file: out of WAL, everything is in it and no -wal or -shm is left beside it.
+          try db.execute(sql: "PRAGMA journal_mode = DELETE")
+        }
+        try queue.close()
+        for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+      } catch {
+        // A copy that failed half-way (a full disk) isn't left behind for every retry to add another.
+        try? destination?.close()
+        for suffix in ["", "-wal", "-shm", "-journal"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+        throw error
+      }
+      return url
     }.value
-    return url
   }
 }

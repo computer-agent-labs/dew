@@ -24,6 +24,22 @@ extension SiteSearch {
     ("travel", "Travel"), ("local", "Places & food"), ("jobs", "Jobs"), ("realestate", "Homes"), ("other", "More"),
   ]
 
+  /// The built-in keywords in Settings' groups (the first few as "Popular", then `categories`' in order), narrowed to
+  /// those whose name or keyword has every word of `find`: over 250, one long list would bury them. Settings › General ›
+  /// Site Search's list, in today's view and the AppKit twin's.
+  public static func settingsGroups(matching find: String) -> [(title: String, sites: [SiteSearch])] {
+    let words = find.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+    let shown = builtIn.filter { site in words.allSatisfy { site.name.lowercased().contains($0) || site.keyword.contains($0) } }
+    var groups: [(title: String, sites: [SiteSearch])] = []
+    let first = shown.filter { $0.category == nil }
+    if !first.isEmpty { groups.append(("Popular", first)) }
+    for category in categories {
+      let sites = shown.filter { $0.category == category.id }
+      if !sites.isEmpty { groups.append((category.title, sites)) }
+    }
+    return groups
+  }
+
   /// The file's entries that can be used, in its order; none whose keyword is `taken`.
   static func bundled(taken: Set<String>, data: Data? = nil) -> [SiteSearch] {
     guard let data = data ?? Bundle.dewCore.url(forResource: "site-searches", withExtension: "json").flatMap({ try? Data(contentsOf: $0) }),

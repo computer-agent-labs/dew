@@ -428,4 +428,64 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     try await b.start()
     XCTAssertNil(b.workspace("Secret"))
   }
+
+  /// B quits, and its buttons go back to Dew's while live sync is off; `knew`: whether live sync had run in a build that
+  /// knows them (false: B was a build from before "Your buttons", which kept A's row without applying `buttons`).
+  private func resetBButtonsOffline(knew: Bool) async throws {
+    b.sync.setAutoSync([], showNotification: false)
+    b.live.refresh()
+    b.preferences.buttonLayout = .standard
+    b.preferences.liveSyncKnowsButtons = knew
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+  }
+
+  func testButtonsFromAMacOnANewerBuildSurviveTheOtherMacsUpdate() async throws {
+    try await a.start()
+    try await b.start()
+    XCTAssertFalse(b.preferences.liveSyncKnowsButtons, "a first sync from nothing saved isn't marked: its join applies the rows")
+    a.preferences.buttonLayout.add(.lockMainPage, to: .topBar)
+    a.preferences.buttonLayout.remove(.builtIn(.splitScreen), from: .topBar)
+    let mine = a.preferences.buttonLayout
+    try await Task.sleep(for: .milliseconds(50))  // the settings' observation notes the change
+    try await exchange()
+    XCTAssertEqual(b.preferences.buttonLayout, mine, "B on this build takes it at once")
+    // B updates: its first live sync in this build takes A's layout from its copy of the row, and sends nothing back.
+    try await resetBButtonsOffline(knew: false)
+    XCTAssertEqual(b.preferences.buttonLayout, mine)
+    XCTAssertEqual(a.preferences.buttonLayout, mine, "A keeps its buttons")
+    XCTAssertTrue(b.preferences.liveSyncKnowsButtons)
+    XCTAssertFalse(b.live.state.hasPending)
+  }
+
+  func testANewerBuildsButtonsGoThroughThisBuildUntouched() async throws {
+    try await a.start()
+    try await b.start()
+    // A is a newer build: tokens and a list this build doesn't know, more than this build's limits.
+    let newer: [String: [String]] = [
+      "topBar": ["focusMode", "dewAgent", "downloads", "splitScreen", "widget:a", "widget:b", "widget:c", "widget:d", "command:lockMainPage"],
+      "titleBar": ["backForward", "reload", "copyLink"], "sidebar": ["sidebarToggle", "lazySearch"],
+      "removed": [], "dock": ["widget:e"]]
+    a.preferences.buttonLayout = try XCTUnwrap(ButtonLayout(storage: newer))
+    try await Task.sleep(for: .milliseconds(50))
+    try await exchange()
+    XCTAssertEqual(b.preferences.buttonLayout.storage, newer, "B, on this build, keeps every token")
+    XCTAssertFalse(b.live.state.hasPending, "and has nothing of its own to send back")
+    try await exchange()
+    XCTAssertEqual(a.preferences.buttonLayout.storage, newer, "A's buttons come back as they went")
+    let row = try XCTUnwrap(server.row(LiveSyncRecords.settings, LiveSyncRecords.preferencesID))
+    XCTAssertEqual((row.fields["buttons"] as? [String: Any])?["topBar"] as? [String], newer["topBar"])
+  }
+
+  func testButtonsResetWhileLiveSyncWasOffGoUpOnceTheBuildKnowsThem() async throws {
+    try await a.start()
+    try await b.start()
+    a.preferences.buttonLayout.add(.lockMainPage, to: .topBar)
+    try await Task.sleep(for: .milliseconds(50))
+    try await exchange()
+    try await resetBButtonsOffline(knew: true)
+    XCTAssertEqual(b.preferences.buttonLayout, .standard, "B's own reset")
+    XCTAssertEqual(a.preferences.buttonLayout, .standard, "and it reached A")
+  }
 }

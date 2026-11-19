@@ -181,7 +181,10 @@ public final class PreviewCommandContext: CommandContext {
   }
 
   public func renameTab(_ tabID: UUID, title: String) {
-    if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].overriddenTitle = title.isEmpty ? nil : title }
+    if let i = tabs.firstIndex(where: { $0.id == tabID }) {
+      tabs[i].overriddenTitle = title.isEmpty ? nil : title
+      tabs[i].pageName = tabs[i].overriddenTitle
+    }
     record("renameTab(\(tabID),\(title))")
   }
   public func setTabLocked(_ tabIDs: [UUID], locked: Bool) {
@@ -258,14 +261,15 @@ public final class PreviewCommandContext: CommandContext {
   /// Tweaks (tests): the library user commands come from.
   public var tweakLibrary: BrowserLibrary?
   public var shelfLibrary: BrowserLibrary?
+  public func exportShelves() { record("exportShelves") }
   public func runAICommand(_ prompt: String, tabID: UUID?) { record("runAICommand(\(prompt))") }
   /// Whether the app takes a question from Lazy Search (tests: false is a refusal, signed out or the like).
   public var acceptsDewAgentQuestions = true
-  public func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool) -> Bool {
-    record("askDewFromSearch(\(text),tab:\(tabID.map { "\($0)" } ?? "nil")\(byAgent ? ",byAgent" : ""))")
+  public func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool, notTyped: Bool) -> Bool {
+    record("askDewFromSearch(\(text),tab:\(tabID.map { "\($0)" } ?? "nil")\(byAgent ? ",byAgent" : notTyped ? ",notTyped" : ""))")
     return acceptsDewAgentQuestions
   }
-  public func askHelpFromSearch(_ text: String, byAgent: Bool) -> Bool {
+  public func askHelpFromSearch(_ text: String, byAgent: Bool, notTyped: Bool) -> Bool {
     record("askHelpFromSearch(\(text)\(byAgent ? ",byAgent" : ""))")
     return acceptsDewAgentQuestions
   }

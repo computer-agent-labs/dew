@@ -54,7 +54,8 @@ final class SuggestionMakersTests: XCTestCase {
 
   func testASitesZoomForTheOtherMacs() {
     var other = false, page: Int? = 125, synced = 100
-    let maker = ZoomSuggestions(pageZoom: { _ in page }, siteZoom: { _ in synced }, hasAnotherMac: { other }) { _, _ in }
+    var keys: [CommandID: String] = [.zoomIn: "⌘=", .zoomOut: "⌘-"]
+    let maker = ZoomSuggestions(pageZoom: { _ in page }, siteZoom: { _ in synced }, hasAnotherMac: { other }, keys: { keys[$0] }) { _, _ in }
     var log = SuggestionLog()
     log.record(.zoomed(host: "docs.example.com"), at: start)
     log.record(.zoomed(host: "docs.example.com"), at: start.addingTimeInterval(day))
@@ -63,7 +64,11 @@ final class SuggestionMakersTests: XCTestCase {
     other = true
     let s = maker.suggestions(from: log, at: later)
     XCTAssertEqual(s.map(\.title), ["Keep 125% for docs.example.com on other Macs?"])
-    XCTAssertEqual(s.first?.detail, "⌘+ and ⌘− only zoom it here")
+    XCTAssertEqual(s.first?.detail, "⌘= and ⌘- only zoom it here", "the person's zoom keys")
+    keys = [.zoomOut: "⌘-"]
+    XCTAssertEqual(maker.suggestions(from: log, at: later).first?.detail, "⌘- only zooms it here", "only Zoom out bound")
+    keys = [:]
+    XCTAssertEqual(maker.suggestions(from: log, at: later).first?.detail, "Zooming only changes it here", "no keys named when unbound")
     synced = 125
     XCTAssertTrue(maker.suggestions(from: log, at: later).isEmpty, "its synced zoom is set")
     synced = 100

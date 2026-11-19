@@ -99,5 +99,38 @@ extension UISuites {
       app.setBoolPreference(.suggestions, false)
       ctx.expect(suggestions.offer(at: .commandBar) == nil, "off: none")
     }
+
+    // The wiring: History's and Lazy Search's Remove (`AppState.removeHistory`) reaches `pagesLeftHistory`.
+    s.test("suggestions: removing a site's last page from history forgets what Dew saw of it; a site whose name holds it stays",
+           timeout: 30, requires: [.shellDriver]) { ctx in
+      _ = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let suggestions = try ctx.unwrap(app.services.suggestions, "suggestions")
+      // Two sites of our own; the kept one's name holds the other's, so history's rough cut by text finds both.
+      let tag = "suggestions-forget-\(Int(Date().timeIntervalSince1970))"
+      let gone = try ctx.unwrap(URL(string: "https://\(tag).example/a"), "gone")
+      let kept = try ctx.unwrap(URL(string: "https://kept-\(tag).example/a"), "kept")
+      let goneSite = try ctx.unwrap(SuggestionSignal.host(of: gone), "gone's site")
+      let keptSite = try ctx.unwrap(SuggestionSignal.host(of: kept), "kept's site")
+      for url in [gone, kept] {
+        try await app.history.recordVisit(.init(url: url, title: "Suggestions E2E page", visitTime: Date()))
+      }
+      suggestions.record(SuggestionSignal("zoomed", goneSite))
+      suggestions.record(SuggestionSignal("zoomed", keptSite))
+      ctx.onCleanup {
+        _ = try? await app.history.remove(urls: [gone, kept])
+        suggestions.forget(sites: [goneSite, keptSite])
+        await app.historyIndex.reload(from: app.history)
+      }
+      let zoomed = { Set(suggestions.memory.log.signals(of: "zoomed").map(\.subject)) }
+      ctx.expect(zoomed().isSuperset(of: [goneSite, keptSite]), "both sites' signals recorded")
+
+      app.removeHistory(urls: [gone], pages: 1, title: "Suggestions E2E page") {}
+      try await ctx.waitUntil("the removed site's signals gone", timeout: 5) { !zoomed().contains(goneSite) }
+      ctx.expect(zoomed().contains(keptSite), "the site still in history keeps its signals")
+      let goneItem = try await app.history.item(for: gone)
+      ctx.expect(goneItem == nil, "the page left history")
+    }
   }
 }

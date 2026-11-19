@@ -2,7 +2,8 @@ import AppKit
 import DewCore
 
 /// `--ui-scenario=setup` and `setupapps` (each on a fresh profile): every page of the setup in the card, in light and
-/// dark, named like the design mocks (`S2-import-light.png` …): the Arc path from the browsers to the welcome card, and
+/// dark, named like the design mocks (`S2-import-light.png` …): the Arc path from the browsers to the welcome card (Look
+/// with Personal's picker too), and
 /// Pick your apps after a Chrome import. The import is the app's own (`ImportSystem`), reading `SetupFixtureHome`
 /// instead of the Mac's browsers. The theme stays Magic; the Mac's appearance changes for each pair.
 @MainActor
@@ -59,6 +60,19 @@ enum SetupSnapshots {
       await shot("S2b-import-done", window)
       system.leaveImport()
       await shot("S4-look", window)
+      // Personal: the picker in the column (its first colour, then a gradient), then the tiles with Personal picked.
+      let oldTheme = system.customTheme
+      system.customTheme = .default
+      system.editCustomTheme()
+      await shot("S4b-look-custom", window)
+      system.customTheme = CustomTheme.default.taking(CustomTheme.gradientPresets[4])
+      await shot("S4c-look-custom-gradient", window)
+      system.closeCustomTheme()
+      await shot("S4d-look-custom-picked", window)
+      system.customTheme = oldTheme
+      system.colorScheme = .magic
+      await system.model.next()
+      await shot("S4e-app-icon", window)
       await system.model.next()
       await shot("S5-personalize", window)
       await system.model.next()

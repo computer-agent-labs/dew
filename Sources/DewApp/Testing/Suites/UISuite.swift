@@ -992,6 +992,8 @@ final class UISuites: E2ESuiteProvider {
       addEmptyWorkspaceTests(s)
       // An empty workspace's New Page button turns into its New Page (UIEmptyWorkspaceNewPageTests.swift)
       addEmptyWorkspaceNewPageTests(s)
+      // Shelves: a click on empty space keeps a shelf's name (UIShelfNameTests.swift)
+      addShelfNameTests(s)
       // MARK: Quick, the one inbox Q goes to (UIQuickWorkspaceTests.swift)
       addQuickWorkspaceTests(s)
 
@@ -1079,6 +1081,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Mini-window: the ⌄ list starts fresh each time and ⌄ again closes it (UIMiniWindowWorkspaceListTests.swift)
       addMiniWindowWorkspaceListTests(s)
 
+      // MARK: Popover buttons: two quick clicks never zoom the window; a second click closes the popover, a third opens it (UITitleBarDoubleClickTests.swift)
+      addTitleBarDoubleClickTests(s)
+
       // MARK: Leftover pages: an app link's or a sign-in's subpage closes, back to its opener (UILeftoverPagesTests.swift)
       addLeftoverPagesTests(s)
 
@@ -1096,6 +1101,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Unified top bar: the URL row's band takes the page's top colour (UIUnifiedTopBarTests.swift)
       addUnifiedTopBarTests(s)
+
+      // MARK: Your buttons: the top bar's and the title bar's buttons, Edit buttons… (UIYourButtonsTests.swift)
+      addYourButtonsTests(s)
 
       // MARK: The find bar has the band's look from the start (UIFindBarTests.swift)
       addFindBarTests(s)
@@ -1220,6 +1228,10 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The sidebar's corner "+" and its create menu, with the workspace row (UISidebarCreateMenuTests.swift)
       addSidebarCreateMenuTests(s)
+      addPopoverHoverTests(s)
+
+      // MARK: What covers a page keeps its own pointer (UICursorHoverTests.swift)
+      addCursorHoverTests(s)
 
       // MARK: Dew's popovers over dense text, light and dark (UIPopoverGlassTests.swift)
       addPopoverGlassTests(s)
@@ -1274,6 +1286,8 @@ final class UISuites: E2ESuiteProvider {
       addClosedWindowMemoryTests(s)
       // MARK: Memory pressure frees hidden pages, iframe-heavy ones first (UIMemoryPressureTests.swift)
       addMemoryPressureTests(s)
+      // MARK: A freed page's row greys without its fade's frames while Dew is unseen and not in front (UIUnseenRowFadeTests.swift)
+      addUnseenRowFadeTests(s)
       // MARK: A page's dialog and a crashed page's reload (UIStabilityTests.swift)
       addStabilityTests(s)
       addPageTroubleTests(s)

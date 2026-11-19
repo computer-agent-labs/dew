@@ -331,6 +331,14 @@ public final class PasswordsController {
     tabsWithLoginFields.remove(tabID)
   }
 
+  /// Whether closing `tabID` leaves the save prompt for `host` + `username` without a page: `tabID` has that login
+  /// pending and no other tab does. The prompt then goes with the page rather than staying over the next one
+  /// (`PasswordsSystem.tabDidClose`). Ask before `tabDidClose(tabID)`, which forgets the pending save.
+  public func isPromptOrphaned(byClosing tabID: UUID, host: String, username: String) -> Bool {
+    guard let pending = pendingSaves[tabID], pending.host == host, pending.username == username else { return false }
+    return !pendingSaves.contains { $0.key != tabID && $0.value.host == host && $0.value.username == username }
+  }
+
   public func tabDidClose(_ tabID: UUID) {
     tabDidNavigate(tabID)
     pendingSaves[tabID] = nil

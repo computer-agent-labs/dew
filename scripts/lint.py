@@ -10,8 +10,12 @@
    line or in the comment lines right above it. Was the `unmarked == []` assertion of
    DewPointerActionsTests.testEveryPointerHandlerSaysWhichActionItIs, whose `scan()` this ports rule for rule; that a
    mark names a real action, and that every action is marked somewhere, stay in that test (they need the compiled list).
+3. No `.dewPlain` on a button-style Menu. A `.menuStyle(.button)` Menu takes only a `ButtonStyle`; `.dewPlain` is a
+   primitive one, so the Menu keeps its default bezel (the workspace settings' + tile got one back in a `.plain` →
+   `.dewPlain` sweep). Such a Menu uses `.plain` and `.dewPointerStyle(.link)`. Checked across the Menu's modifier
+   chain: the lines next to `.menuStyle(.button)` that start with `.` or `//`.
 
-Both read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
+All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
 
 scripts/lint-known.txt lists findings main has on purpose until their own fix lands: they print as "known" and don't
@@ -56,6 +60,10 @@ HANDLER = re.compile("|".join([
     r"LinkClickModifiers\.shared\.current", r"override func sendEvent\(",
 ]))
 MARK = "// Pointer action: "
+
+# 3. Button-style menus.
+BUTTON_MENU = ".menuStyle(.button)"
+PRIMITIVE_PLAIN = ".buttonStyle(.dewPlain)"
 NONE_WITHOUT_REASON = "none without a reason"
 
 
@@ -125,6 +133,30 @@ def pointer_actions(rel, lines):
     return marks, found
 
 
+def button_menus(rel, lines):
+    """A `.dewPlain` in the modifier chain of a `.menuStyle(.button)` Menu."""
+    def chain(code):
+        return code.startswith(".") or code.startswith("//")
+
+    found = set()
+    for i, line in enumerate(lines):
+        code = line.strip(WHITESPACES)
+        if code.startswith("//") or BUTTON_MENU not in code:
+            continue
+        span = [i]
+        for step in (-1, 1):
+            j = i + step
+            while 0 <= j < len(lines) and chain(lines[j].strip(WHITESPACES)):
+                span.append(j)
+                j += step
+        for j in span:
+            other = lines[j].strip(WHITESPACES)
+            if not other.startswith("//") and PRIMITIVE_PLAIN in other:
+                found.add(j)
+    return [(rel, j + 1, lines[j].strip(WHITESPACES), "`.dewPlain` on a `.menuStyle(.button)` Menu draws its bezel: use "
+             "`.buttonStyle(.plain)` and `.dewPointerStyle(.link)`") for j in sorted(found)]
+
+
 def load_known(root):
     """Counter of (path, code line) from scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a
     comment. Each entry covers one finding: a second identical line in the same file needs its own entry."""
@@ -150,6 +182,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
     for rel in files:
         lines = read_lines(os.path.join(sources, rel))
         findings += tooltips(rel, lines)
+        findings += button_menus(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found
@@ -173,7 +206,8 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks).")
+    parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
+                                                 "no `.dewPlain` on button-style menus).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)

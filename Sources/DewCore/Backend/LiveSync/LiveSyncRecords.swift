@@ -49,12 +49,21 @@ public enum LiveSyncRecords {
   /// A range of history cleared on a Mac (`LiveHistory`).
   public nonisolated static let historyClear = "historyclear"
   public nonisolated static let cookies = "cookies"
+  /// A row of Shelves (`ShelfItem`): a shelf, a folder or a page, by its id.
+  public nonisolated static let bookmark = "bookmark"
+  /// A Mac's "my Shelves are all up" (`LiveSyncService.meetShelves`): one record per device (its id), written once that
+  /// Mac met the account's Shelves and none of its bookmark changes are pending. A Mac about to meet waits while a
+  /// bookmark row on the server was last written by a device without one (its first upload isn't finished). Never
+  /// deleted; not in `structure`, so nothing takes its absence for a delete. Its field: `at` (seconds).
+  public nonisolated static let shelvesMet = "shelvesmet"
 
-  /// In the order they're applied: what a record points at comes first.
-  public nonisolated static let collections = [profile, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
+  /// In the order they're pushed (and their pending changes sorted): what a record points at comes first. Shelves go
+  /// before the workspaces: after "Reset account", the other Macs wait for the account's workspaces before they join, so
+  /// by then every bookmark row is there to meet theirs (`LiveSyncService.meetShelves`).
+  public nonisolated static let collections = [profile, bookmark, shelvesMet, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
                                                settings, commandSettings, remap, tips, visit, historyClear, cookies]
   /// The collections made from the library and the settings (a whole library's records cover these).
-  public nonisolated static let structure: Set<String> = [profile, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
+  public nonisolated static let structure: Set<String> = [profile, bookmark, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
                                                           settings, commandSettings, remap]
 
   /// The default site row's id, and the settings records'.
@@ -129,6 +138,7 @@ public enum LiveSyncRecords {
     }
     if drained.settings.contains(dewAgentSetting), let a = sources.dewAgent { out[LiveRecordKey(settings, dewAgentID)] = .some(dewAgentRecord(a)) }
     if drained.settings.contains(tipsSetting), let t = sources.tips { out[LiveRecordKey(tips, tipsID)] = .some(tipsRecord(t)) }
+    for id in drained.bookmarks { out[LiveRecordKey(bookmark, id)] = .some(library.shelfItem(id).flatMap(bookmarkRecord)) }
     return out
   }
 
@@ -156,6 +166,15 @@ public enum LiveSyncRecords {
     if let a = sources.dewAgent { out[LiveRecordKey(settings, dewAgentID)] = dewAgentRecord(a) }
     out.merge(commandRecords(sources)) { $1 }
     if let t = sources.tips { out[LiveRecordKey(tips, tipsID)] = tipsRecord(t) }
+    out.merge(bookmarkRecords(library)) { $1 }
+    return out
+  }
+
+  /// Every row of Shelves as a record.
+  public static func bookmarkRecords(_ library: BrowserLibrary) -> [LiveRecordKey: LiveFields] {
+    var out: [LiveRecordKey: LiveFields] = [:]
+    out.reserveCapacity(library.shelfItems.count)
+    for item in library.shelfItems.values { if let fields = bookmarkRecord(item) { out[LiveRecordKey(bookmark, item.id)] = fields } }
     return out
   }
 
@@ -188,6 +207,7 @@ public enum LiveSyncRecords {
       default: return nil
       }
     case commandSettings, remap: return commandRecord(for: key, in: sources)
+    case bookmark: return library.shelfItem(key.id).flatMap(bookmarkRecord)
     default: return nil
     }
   }
@@ -357,6 +377,32 @@ public enum LiveSyncRecords {
 
   static func tweaksRecord(_ library: BrowserLibrary) -> LiveFields { ["off": .bool(library.tweaksOff)] }
 
+  /// A row of Shelves: where it is (`parent`, nil for a shelf; `order`, its sort key), what it is, and when it was
+  /// added. `source` and `sourceId` (the browser it was imported from, and its id there) go too: a re-import on any Mac
+  /// then finds a page another Mac imported and moved, or a shelf it renamed, and adds nothing twice (Chrome and Firefox
+  /// keep a bookmark's id across the devices their own sync reaches). `keepsTitle` too: a title the person gave the page
+  /// comes back on a visit on every Mac. A page whose address another Mac can't open, or that's too long for a record,
+  /// has none (it stays on this Mac).
+  static func bookmarkRecord(_ item: ShelfItem) -> LiveFields? {
+    var url = LiveValue.null
+    if item.kind == .page {
+      guard let string = urlString(item.url) else { return nil }
+      url = .string(string)
+    }
+    return [
+      "parent": LiveValue(item.parentID),
+      "order": .number(item.sortKey),
+      "kind": .string(item.kind.rawValue),
+      "title": .string(item.title),
+      "url": url,
+      "icon": LiveValue(item.icon),
+      "added": LiveValue(seconds(item.addedAt)),
+      "source": LiveValue(item.source),
+      "sourceId": LiveValue(item.sourceID),
+      "keepsTitle": .bool(item.keepsTitle),
+    ]
+  }
+
   /// The library settings `library`'s record holds (`tweaksOff` has a collection of its own, `tweakSettings`).
   nonisolated static let librarySettings = Set(SettingKey.all).subtracting([SettingKey.tweaksOff])
 
@@ -375,9 +421,35 @@ public enum LiveSyncRecords {
       "notifications": .string(p.notificationSetting.rawValue),
       "translationLanguage": .string(p.preferredLanguage),
       "notTranslated": .array(p.languagesWithTranslationDisabled.map(LiveValue.string)),
+      "buttons": buttonsValue(p.buttonLayout),
     ]
     for key in syncedSwitches { out[key.rawValue] = .bool(p.bool(key)) }
     return out
+  }
+
+  /// "Your buttons" as the record has them: `ButtonLayout.storage`, tokens and all.
+  static func buttonsValue(_ layout: ButtonLayout) -> LiveValue {
+    .object(layout.storage.mapValues { .array($0.map(LiveValue.string)) })
+  }
+
+  /// A record's buttons; nil for none or not a layout (left as they are).
+  static func buttonLayout(_ value: LiveValue?) -> ButtonLayout? {
+    guard case .object(let fields)? = value else { return nil }
+    return ButtonLayout(storage: fields.compactMapValues { $0.array?.compactMap(\.string) })
+  }
+
+  /// The first time live sync runs in a build that knows "Your buttons": a build before it took the `preferences` row in
+  /// and kept it as its copy of the server's, `buttons` and all, without applying `buttons`. Compared now, this Mac's
+  /// default layout would look like its own change, newer than the other Mac's, and wipe it. So the copy's layout is
+  /// taken first, unless this Mac has buttons of its own or a change of them waiting to go up. Once per account's
+  /// settings: after that, a layout reset here while live sync was off is this Mac's change, as for any setting.
+  static func takeButtonsAnOlderBuildKept(_ state: LiveSyncState, into p: Preferences) {
+    guard !p.liveSyncKnowsButtons else { return }
+    p.liveSyncKnowsButtons = true
+    let k = LiveRecordKey(settings, preferencesID).string
+    guard p.buttonLayout.isStandard, !state.unapplied.contains(k), state.pending[k]?.fields["buttons"] == nil,
+          let base = state.base[k], !base.isDeleted, let layout = buttonLayout(base.fields["buttons"]) else { return }
+    p.buttonLayout = layout
   }
 
   /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain): never synced.

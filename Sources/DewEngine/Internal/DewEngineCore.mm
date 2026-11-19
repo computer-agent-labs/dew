@@ -509,7 +509,14 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // Google-only UI we never host.
     // FedCm: no Chrome account chooser for "Sign in with Google" and the like; sites fall back to their popup or
     // redirect sign-in, as in browsers without FedCM.
-    std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic,FedCm";
+    // Google-only calls with a feature switch. AimEnabled: AI Mode's kill switch; with it on, Chromium asks
+    // www.google.com/async/folae whether AI Mode is available, at startup and when the Google cookies or the network
+    // change, with the profile's Google cookies. Dew never shows the omnibox or new tab page AI Mode lives in.
+    // PreconnectToSearch: Chromium keeps a connection open to its own default search engine, which Dew never sets, so
+    // always www.google.com (a connection only, no request or cookies); with Google as Dew's search engine, the first
+    // search after a while sets up its own connection again.
+    std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic,FedCm,"
+                           "AimEnabled,PreconnectToSearch";
     // Non-official Chromium builds (e.g. the proprietary-codec CEF build) apply the field-trial testing
     // config by default, which breaks helper launches (GPU process error 1003). Harmless on stock CEF.
     command_line->AppendSwitch("disable-field-trial-config");
@@ -1065,6 +1072,9 @@ void DewActivateApp(void) {
     dew::Log("failed to load the CEF framework");
     g_engine = nil;
     return nil;
+  }
+  if (settings.frameworkLoaded) {
+    settings.frameworkLoaded();
   }
 
   if (settings.browserPipe) {
@@ -2392,9 +2402,15 @@ static NSString* const kWebStoreInterceptScript =
 // "Add to Chrome" / "Remove from Chrome" (Brave's labels) is renamed too, wherever it is, outside hidden views. Two candidates in the header, or no title, rename nothing else: a markup change
 // shows "… Chrome", never another button renamed. Only the button's text nodes change, so the store's own elements
 // and handlers stay.
-// The store's "Switch to Chrome?" card (fixed, top right, not modal; on every page of the store, item or not) is hidden
-// by a style rule added at document start, so it never paints: `header > [role=dialog][aria-labelledby=promo-header]`,
-// shown again (`data-dew-keep`) if its text doesn't name Chrome (the store's own name aside) or it holds a title. The "Install Chrome" banner over
+// The store's "Switch to Chrome?" card (top right, not modal; on every page of the store, item or not) is hidden by a
+// style rule added at document start, so it never paints. It is a Google bar callout: an `iframe[name=callout]` in a
+// wrapper `div`, the frame at ogs.google.com/widget/callout; the rule hides the wrapper, and the in-page card it used
+// to be (`header > [role=dialog][aria-labelledby=promo-header]`). The card shows again (`data-dew-keep`) if its text
+// doesn't name Chrome (the store's own name aside) or it holds a title; a callout once its text (scripts and styles
+// aside) doesn't name Chrome, the store's name aside (a title there is the callout's own heading, not store content):
+// a readable frame's as read here, a frame on another origin's as `dew-webstore-callout` (kWebStoreCalloutScript)
+// reports it from inside, which also marks the wrapper `data-dew-callout` ("chrome" / "other"). Until then (empty,
+// or no word from the frame) a callout stays hidden. The "Install Chrome" banner over
 // an item (found by its button's log id, `jslog` 276336, the same in every language, as Helium does) is hidden in
 // every view with `display: none` as it's added (the observer runs before the next paint), never removed, and only
 // while it names Chrome and holds no title; its box goes with it when it holds nothing else, so no gap is left, and
@@ -2416,23 +2432,51 @@ static NSString* const kWebStoreLabelScript =
      "const hide = el => { if (!el || el.style.display === 'none' || el.querySelector('h1') || !brand.test(el.textContent || '')) return;"
      "  if (el.querySelectorAll('button').length !== 1 || text(el).length > 300) return;"
      "  el.style.setProperty('display', 'none', 'important'); };"
-     "const card = 'header > [role=dialog][aria-labelledby=promo-header]'; const sheet = document.createElement('style');"
-     "sheet.textContent = card + ':not([data-dew-keep]) { display: none !important; }';"
+     "const card = 'header > [role=dialog][aria-labelledby=promo-header]'; const callout = 'div:has(> iframe[name=callout])';"
+     "const sheet = document.createElement('style');"
+     "sheet.textContent = card + ':not([data-dew-keep]), ' + callout + ':not([data-dew-keep]) { display: none !important; }';"
+     "const words = el => { let t = ''; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);"
+     "  for (let n; (n = w.nextNode());) if (!n.parentElement.closest('script, style, noscript, template')) t += n.nodeValue + ' ';"
+     "  return t.replace(/Chrome Web Store/g, '').trim(); };"
+     "const mark = (el, keep) => { if (keep !== el.hasAttribute('data-dew-keep')) el.toggleAttribute('data-dew-keep', keep); };"
+     "const other = scope => { const t = words(scope); return !!t && !brand.test(t); };"
+     "const frames = new WeakSet(); const docs = new WeakSet(); const said = new WeakMap();"
+     "const inside = f => { try { const d = f.contentDocument; if (d && !docs.has(d)) { docs.add(d);"
+     "    new MutationObserver(run).observe(d, { childList: true, subtree: true, characterData: true }); } return d && d.body; } catch (e) { return null; } };"
+     "addEventListener('message', e => { if (e.origin !== 'https://ogs.google.com' || !e.data || typeof e.data.dewCallout !== 'boolean') return;"
+     "  for (const f of document.querySelectorAll('div > iframe[name=callout]')) if (f.contentWindow === e.source) {"
+     "    said.set(f, e.data.dewCallout); f.parentElement.setAttribute('data-dew-callout', e.data.dewCallout ? 'other' : 'chrome'); run(); } });"
      "const hideNags = () => { if (!sheet.isConnected && document.documentElement) document.documentElement.appendChild(sheet);"
-     "  for (const c of document.querySelectorAll(card)) { const t = text(c).replace(/Chrome Web Store/g, '');"
-     "    const keep = !!c.querySelector('h1') || (!!t && !brand.test(t));"
-     "    if (keep !== c.hasAttribute('data-dew-keep')) c.toggleAttribute('data-dew-keep', keep); }"
+     "  for (const c of document.querySelectorAll(card)) mark(c, !!c.querySelector('h1') || other(c));"
+     "  for (const f of document.querySelectorAll('div > iframe[name=callout]')) {"
+     "    if (!frames.has(f)) { frames.add(f); f.addEventListener('load', run); } const body = inside(f);"
+     "    mark(f.parentElement, body ? other(body) : said.get(f) === true); }"
      "  for (const b of document.querySelectorAll('main button[jslog^=\"276336;\"]')) {"
      "    let box = b.closest('div:has(> div > div > button[jslog^=\"276336;\"])');"
      "    while (box && box.parentElement && box.parentElement.tagName === 'DIV' && box.parentElement.childElementCount === 1) box = box.parentElement;"
      "    hide(box); } };"
-     "const run = () => { for (const b of find()) rename(b); hideNags(); };"
+     "function run() { for (const b of find()) rename(b); hideNags(); }"
      "run(); new MutationObserver(run).observe(document, { childList: true, subtree: true, characterData: true,"
      "  attributes: true, attributeFilter: ['aria-hidden'] }); })();";
 
 + (NSString*)webStoreLabelScript {
   return kWebStoreLabelScript;
 }
+
+// In the store's Google bar callout frame (another origin, so the store page can't read it): tells the store page
+// whether the callout may show, `{dewCallout: true}` once its text (scripts and styles aside) doesn't name Chrome (the
+// store's name aside), `false` otherwise; once per document, then again whenever that changes. Only in a frame
+// whose parent is the store, and only to the store's origin; the store script takes it only from that frame.
+static NSString* const kWebStoreCalloutScript =
+    @"(() => { const store = 'https://chromewebstore.google.com';"
+     "if (window.top === window || !location.ancestorOrigins || location.ancestorOrigins[0] !== store) return;"
+     "const brand = /\\b(?:Google\\s)?Chrome\\b/;"
+     "const words = el => { let t = ''; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);"
+     "  for (let n; (n = w.nextNode());) if (!n.parentElement.closest('script, style, noscript, template')) t += n.nodeValue + ' ';"
+     "  return t.replace(/Chrome Web Store/g, '').trim(); };"
+     "let told = null; const tell = () => { const root = document.body || document.documentElement; if (!root) return; const t = words(root);"
+     "  const keep = !!t && !brand.test(t); if (keep !== told) { told = keep; parent.postMessage({ dewCallout: keep }, store); } };"
+     "tell(); new MutationObserver(tell).observe(document, { childList: true, subtree: true, characterData: true }); })();";
 
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame {
   CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_SCRIPTS_UPDATE);
@@ -2471,6 +2515,18 @@ static NSString* const kWebStoreLabelScript =
     d->SetBool("allFrames", false);
     CefRefPtr<CefListValue> matches = CefListValue::Create();
     matches->SetString(0, "https://chromewebstore.google.com/*");
+    d->SetList("matches", matches);
+    list->SetDictionary(i++, d);
+  }
+  {
+    CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
+    d->SetString("name", "dew-webstore-callout");
+    d->SetString("source", dew::ToStd(kWebStoreCalloutScript));
+    d->SetBool("start", false);
+    d->SetBool("allFrames", true);  // the Google bar's callout frame in the store page
+    CefRefPtr<CefListValue> matches = CefListValue::Create();
+    matches->SetString(0, "https://ogs.google.com/widget/callout*");
+    matches->SetString(1, "https://ogs.google.com/u/*/widget/callout*");
     d->SetList("matches", matches);
     list->SetDictionary(i++, d);
   }

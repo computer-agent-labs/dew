@@ -1,38 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Settings › General › Look's App icon choices, from the app (`AppIconController`): the Dew icon set's default and its
-/// alternates, each a picture for Light mode and one for Dark mode.
-public struct AppIconChoices {
-  public struct Option: Identifiable {
-    public let id: String
-    public let title: String
-    /// One short line under the title.
-    public let detail: String
-    public let light: NSImage?
-    public let dark: NSImage?
-
-    public init(id: String, title: String, detail: String, light: NSImage?, dark: NSImage?) {
-      self.id = id
-      self.title = title
-      self.detail = detail
-      self.light = light
-      self.dark = dark
-    }
-  }
-
-  public var options: [Option]
-  /// The picked option's id.
-  public var selected: () -> String
-  public var select: (String) -> Void
-
-  public init(options: [Option], selected: @escaping () -> String, select: @escaping (String) -> Void) {
-    self.options = options
-    self.selected = selected
-    self.select = select
-  }
-}
-
 /// The App icon row (2026-11-05): Theme's cards, 5 across, under Theme. Each card shows the icon's Light look over
 /// a light half and its Dark look over a dark half, as the Dock shows it with the Mac in Light or Dark mode.
 struct AppIconPickerRow: View {
