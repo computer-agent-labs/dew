@@ -86,31 +86,19 @@ final class TwinSyncBrowserModalView: NSView {
     super.removeFromSuperview()
   }
 
-  private var currentWidth: CGFloat { bounds.width > 0 ? bounds.width : Self.width }
 
-  /// The panel itself, centred in the frame the modal layer gives (548): as wide as what it shows and 20 pt each side,
-  /// as today's panel hugs `MigrateBrowserView` (`.frame(maxWidth: 385)` on Import from {Browser}, its progress and its
-  /// end; the grid and the extensions' list at the full width). Once, Import from Safari's panel was 548 pt wide here,
-  /// today's about 425.
-  private var panelRect: CGRect {
-    let w: CGFloat
+  /// As wide as what it shows and 20 pt each side, as today's panel hugs `MigrateBrowserView` (`.frame(maxWidth: 385)` on
+  /// Import from {Browser}, its progress and its end; the grid and the extensions' list at 548). The modal layer sizes
+  /// it by this width. Import from Safari's panel was 548 pt wide here, today's 425.
+  private var targetWidth: CGFloat {
     switch flow.stage {
-    case .confirm, .importing, .finished: w = min(currentWidth, 385 + 40)
-    default: w = currentWidth
+    case .confirm, .importing, .finished: return 385 + 40
+    default: return Self.width
     }
-    return CGRect(x: ((bounds.width - w) / 2).rounded(), y: 0, width: w, height: bounds.height)
   }
 
   override var fittingSize: NSSize {
-    let w = panelRect.width
-    return NSSize(width: currentWidth, height: ceil(content.height(width: w - 40) + 40))
-  }
-
-  /// Beside the panel, clicks go to what's under it (the modal layer's backdrop), as beside today's narrower panel.
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    guard let superview else { return super.hitTest(point) }
-    let local = convert(point, from: superview)
-    return panelRect.contains(local) ? super.hitTest(point) : nil
+    NSSize(width: targetWidth, height: ceil(content.height(width: targetWidth - 40) + 40))
   }
 
   private func relayOut() {
@@ -121,7 +109,7 @@ final class TwinSyncBrowserModalView: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let panel = panelRect
+    let panel = bounds
     glass?.frame = panel
     solid.frame = panel
     solid.backgroundColor = colors.background.cgColor(in: appearance)
@@ -1022,7 +1010,8 @@ final class TwinImportStartButton: TwinStandardButton {
     let textWidth = max(0, bounds.width - 10 - 8 - 20 - textX)
     let ts = title.intrinsicContentSize
     let ss = subtitle.intrinsicContentSize
-    let spacing: CGFloat = 0
+    // SwiftUI's VStack puts 2 pt between the title and the subtitle (the twin's pair was 2 pt tighter, each line 1 pt off).
+    let spacing: CGFloat = 2
     let top = (bounds.height - ts.height - spacing - ss.height) / 2
     // `content` (TwinStandardButton's) isn't flipped: y from the bottom, so the title stays over the subtitle (once,
     // "Nothing selected" drew above "Import from Safari").
