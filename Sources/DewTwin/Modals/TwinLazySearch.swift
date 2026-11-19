@@ -1143,7 +1143,8 @@ final class TwinLazySearch: NSView {
       // Leading in its 25 pt frame, centred on the 60 pt header.
       let box = CGRect(x: iconX, y: headerY + (Self.headerHeight - 20) / 2, width: 20, height: 20)
       headerIcon.setAffineTransform(.identity)
-      headerIcon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
+      // On a pixel as SwiftUI places the 25 pt icon frame (20.5 + 4: a half, rounded right).
+      headerIcon.frame = drawn.frame.offsetBy(dx: TwinPixel.round(box.minX, scale: scale), dy: TwinPixel.round(box.minY, scale: scale))
       if drawn.safari { headerIcon.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
     }
     // The key chips at the trailing end, 20 pt in, 8 apart: what Tab does ("⇥ Search YouTube") first, when Tab opens
@@ -1197,7 +1198,7 @@ final class TwinLazySearch: NSView {
       for chip in laidOut.reversed() {
         let s = chip.fittingSize
         trailing -= s.width
-        chip.frame = CGRect(x: trailing, y: headerY + (Self.headerHeight - s.height) / 2, width: s.width, height: s.height)
+        chip.frame = TwinPixel.origin(CGRect(x: trailing, y: headerY + (Self.headerHeight - s.height) / 2, width: s.width, height: s.height), scale: scale)
         trailing -= 8
       }
       trailing += 8 - 10
