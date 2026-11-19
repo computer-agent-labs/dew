@@ -58,6 +58,9 @@ final class TwinPromptCard: NSView {
   private let iconFlipped: Bool
   /// Key caps under the title (`ModalDialogPageContent.keyboardShortcuts`), 8 pt down.
   private let titleKeys: [String]
+  /// `ContentModalCard`'s title block keeps its key cap row, empty without keys, so 8 pt always follow a title;
+  /// `ModalDialogView`'s has the row (and the 8 pt) only with keys (`keyRowAlways: false`, the command dialogs).
+  private let keyRowAlways: Bool
   private var titleCaps: [CALayer] = []
   /// The text as given when it has a link (`[words](url)`): written again in the new accent when the palette's changes,
   /// as today's `Text`'s tint follows it while the card is up.
@@ -86,7 +89,7 @@ final class TwinPromptCard: NSView {
   /// a symbol) in `iconColor` (the accent by default), key caps under the title.
   init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, iconFlipped: Bool = false, titleKeys: [String] = [],
        text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil, width: CGFloat = TwinPromptCard.width,
-       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], identifier: String) {
+       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], keyRowAlways: Bool = true, identifier: String) {
     self.app = app
     cardWidth = width
     self.fillsWidth = fillsWidth
@@ -97,6 +100,7 @@ final class TwinPromptCard: NSView {
     self.iconSpec = iconSpec
     self.iconColor = iconColor
     self.titleKeys = titleKeys
+    self.keyRowAlways = keyRowAlways
     self.iconFlipped = iconFlipped
     linkedText = text.flatMap { $0.contains("](") ? $0 : nil }
     colors = TwinPaletteColors(app.palette)
@@ -318,8 +322,9 @@ final class TwinPromptCard: NSView {
     var h: CGFloat = 20
     h += (m.iconSize != nil ? 10 + 30 : 0) + 12
     h += m.title
-    // `VStack(spacing: 8) { title; ContentKeyCapRow }`: the row is there, empty, without keys, so 8 pt follow a title.
-    if m.title > 0 { h += 8 }
+    // `VStack(spacing: 8) { title; ContentKeyCapRow }`: the row is there, empty, without keys, so 8 pt follow a title
+    // (`ModalDialogView`: only with keys).
+    if m.title > 0, keyRowAlways || !titleKeys.isEmpty { h += 8 }
     if !titleKeys.isEmpty { h += keysHeight }
     if m.text > 0 { h += 18 + m.text + (contentSpacing == nil ? 18 : 0) }
     if content != nil { h += (contentSpacing ?? 20) + m.content }
@@ -361,7 +366,7 @@ final class TwinPromptCard: NSView {
     let textX = (bounds.width - tw) / 2 - 2
     if !title.isHidden {
       title.frame = CGRect(x: textX, y: y, width: tw + 4, height: m.title)
-      y += m.title + 8
+      y += m.title + (keyRowAlways || !titleKeys.isEmpty ? 8 : 0)
     }
     for cap in titleCaps { cap.removeFromSuperlayer() }
     titleCaps = []

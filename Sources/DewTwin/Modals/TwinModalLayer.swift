@@ -619,7 +619,7 @@ final class TwinEmptyModal: NSView {
 enum TwinModalStub {
   static func card(app: AppState, title: String, dismiss: @escaping () -> Void) -> NSView {
     let card = TwinPromptCard(app: app, title: title, iconSpec: .symbol("hammer.fill"), text: "This screen isn't in this build.",
-                              buttons: [TwinPromptCard.Button(title: "Got it!", role: .mainAction, action: dismiss)], identifier: "modal.dialog")
+                              buttons: [TwinPromptCard.Button(title: "Got it!", role: .mainAction, action: dismiss)], keyRowAlways: false, identifier: "modal.dialog")
     // A `ModalDialogView`: no content card title frame.
     card.untagTitle()
     return card
@@ -650,7 +650,7 @@ enum TwinCommandDialogs {
 
   static func backendStub(title: String, icon: IconSpec, text: String, env: CommandEnvironment, app: AppState) -> NSView {
     TwinPromptCard(app: app, title: title, iconSpec: icon, text: text,
-                   buttons: buttons([ModalButton(title: "Got it!", style: .mainAction) { [env] in env.modals.dismiss() }]), identifier: "modal.dialog")
+                   buttons: buttons([ModalButton(title: "Got it!", style: .mainAction) { [env] in env.modals.dismiss() }]), keyRowAlways: false, identifier: "modal.dialog")
   }
 
   static let backendReason = "This needs the Dew backend and isn't in this build."
@@ -710,7 +710,7 @@ enum TwinCommandDialogs {
                               text: "Your Dew account doesn’t have a name yet. It shows in Settings › Account and in Dew Agent.",
                               buttons: buttons([ModalButton(title: "Done", style: .mainAction) { save() },
                                                 ModalButton(title: "Later", style: .cancelAction) { [env] in env.modals.dismiss() }]),
-                              content: stack, identifier: "modal.dialog")
+                              content: stack, keyRowAlways: false, identifier: "modal.dialog")
     card = view
     DispatchQueue.main.async { field.focus() }
     return view
@@ -725,14 +725,14 @@ enum TwinCommandDialogs {
                               buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }), identifier: "modal.dialog")
       }
       return TwinPromptCard(app: app, title: operation.presentedTitle, iconSpec: operation.presentedIcon, text: operation.message,
-                            buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }), identifier: "modal.dialog")
+                            buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }), keyRowAlways: false, identifier: "modal.dialog")
     case .modalAlert(let content, let large):
       if large {
         return TwinWideDialog(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
                               buttons: buttons(content.buttons), identifier: "modal.dialog")
       }
       return TwinPromptCard(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
-                            buttons: buttons(content.buttons), identifier: "modal.dialog")
+                            buttons: buttons(content.buttons), keyRowAlways: false, identifier: "modal.dialog")
     // `BackendStubModalView`s, as today's: the screen's title and icon, why it isn't here, Got it!.
     case .moveLinkRules(let workspaceID):
       return TwinMoveLinkRulesModal(app: app, env: env, workspaceID: workspaceID)
@@ -765,7 +765,7 @@ enum TwinCommandDialogs {
       return backendStub(title: "Opening \(appName)", icon: .symbol("arrow.up.forward.app.fill"), text: "This isn't in this build.", env: env, app: app)
     case .quitting:
       return TwinPromptCard(app: app, title: "Quitting Dew?", iconSpec: .symbol("👋"), titleKeys: ["command", "Q"],
-                            text: "Hold or double tap ⌘Q to quit the app.", buttons: [], identifier: "modal.dialog")
+                            text: "Hold or double tap ⌘Q to quit the app.", buttons: [], keyRowAlways: false, identifier: "modal.dialog")
     case .setSearchEngine(let engine):
       return TwinPromptCard(app: app, title: "Change default search engine", iconSpec: engine.icon,
                             text: "Set **\(engine.name)** as your default search engine?", buttons: buttons([
@@ -774,20 +774,20 @@ enum TwinCommandDialogs {
                                 env.modals.dismiss()
                               },
                               ModalButton(title: "Cancel", style: .cancelAction) { [env] in env.modals.dismiss() },
-                            ]), identifier: "modal.dialog")
+                            ]), keyRowAlways: false, identifier: "modal.dialog")
     case .displayCapturePermissionPrompt(let host, let share, let deny):
       return TwinPromptCard(app: app, title: "Share your screen?", iconSpec: .symbol("rectangle.inset.filled.on.rectangle"),
                             text: "\(host) is requesting to share your screen", buttons: buttons([
                               ModalButton(title: share.title, style: .mainAction, action: share.injecting { [env] in env.modals.dismiss() }.action),
                               ModalButton(title: deny.title, style: .cancelAction, action: deny.injecting { [env] in env.modals.dismiss() }.action),
-                            ]), identifier: "modal.dialog")
+                            ]), keyRowAlways: false, identifier: "modal.dialog")
     case .deleteWorkspace(let selection):
       let copy = AlertCatalogue.deleteWorkspace(selection, context: env.context)
       return TwinPromptCard(app: app, title: "Are you sure?", iconSpec: .symbol("trash.fill"), iconColor: .mildDanger, text: copy.text,
                             buttons: buttons([
                               ModalButton(title: copy.mainTitle, style: .mildDanger) { [env] in deleteWorkspaces(selection, env: env) },
                               ModalButton(title: "Cancel", style: .cancelAction) { [env] in env.modals.present(.archivedWorkspaces) },
-                            ]), identifier: "modal.dialog")
+                            ]), keyRowAlways: false, identifier: "modal.dialog")
     default:
       return nil
     }
