@@ -242,6 +242,8 @@ final class TwinTitlePill: NSView {
       made.setAccessibilityLabel(b.title)
       made.setAccessibilityIdentifier("topbar.button.\(b.rawValue)")
       E2EViewFramesTwin.tag(made, "topbar.button.\(b.rawValue)")
+      // A built-in moved into the pill keeps its guide anchor.
+      if let anchor = b.anchorID { E2EViewFramesTwin.anchor(made, anchor) }
       made.action = { [weak app] in if let app { BarButtons.run(.builtIn(b), app: app) } }
       ownTips[button] = TwinToolTip(on: made, app: app) { [weak app] in app.map { [BarButtons.toolTip(b, app: $0)] } ?? [] }
       view = made
@@ -299,6 +301,18 @@ final class TwinTitlePill: NSView {
     if s.editing != registeredBar || s.editing {
       registeredBar = s.editing
       app.buttonEditing.setBarProbe(self, present: s.editing, for: .titleBar)
+    }
+    let anchors = ButtonLayout.anchorIDs(fold?.folded ?? [])
+    if anchors != overflowAnchors, let overflow = ownViews[.overflow] {
+      overflowAnchors = anchors
+      overflowAnchorHosts.forEach { $0.removeFromSuperview() }
+      overflowAnchorHosts = anchors.map { id in
+        let host = TwinAnchorHost(frame: overflow.bounds)
+        host.autoresizingMask = [.width, .height]
+        overflow.addSubview(host)
+        E2EViewFramesTwin.anchor(host, id)
+        return host
+      }
     }
     overflowList?.items = fold?.folded ?? []
     if fold?.folded.isEmpty != false { overflowPopover?.close() }

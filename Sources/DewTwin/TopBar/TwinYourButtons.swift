@@ -584,6 +584,8 @@ final class TwinButtonCluster: NSView {
       button.icon = BarButtons.liveIcon(b, app: app)
       button.setAccessibilityLabel(b.title)
       button.action = { [weak app] in if let app { BarButtons.run(item, app: app) } }
+      // Moved out of its own place (or, for Lazy Search, into the top bar): its guide anchor comes with it.
+      if let anchor = b.anchorID { E2EViewFramesTwin.anchor(button, anchor) }
       let tip = TwinToolTip(on: button, app: app) { [weak app] in app.map { [BarButtons.toolTip(b, app: $0)] } ?? [] }
       tip.showWhen = { [weak self] in self?.tipsShowWhen?() ?? true }
       tips[item] = tip
@@ -744,6 +746,20 @@ final class TwinButtonCluster: NSView {
       if !fold.shown.isEmpty { x += gap }
       let size = CGSize(width: max(overflowIdeal, min(Metrics.topBarButtonMaxWidth, bounds.width - x)), height: overflow.intrinsicContentSize.height)
       put(overflow, CGRect(x: x, y: (height - size.height) / 2, width: size.width, height: size.height))
+    }
+    // Folded into the "…", a built-in's guide anchor is on the "…".
+    let anchors = ButtonLayout.anchorIDs(showsMore ? fold.folded : [])
+    if anchors != taggedAnchors {
+      for probe in overflowAnchorHosts { probe.removeFromSuperview() }
+      overflowAnchorHosts = anchors.map { id in
+        let host = TwinAnchorHost()
+        host.frame = overflow.bounds
+        host.autoresizingMask = [.width, .height]
+        overflow.addSubview(host)
+        E2EViewFramesTwin.anchor(host, id)
+        return host
+      }
+      taggedAnchors = anchors
     }
     // While customizing: the outline inside the place's own frame; where drops land.
     TwinYourButtons.outline(outline, in: bounds, shown: state.editing, appearance: appearance)
