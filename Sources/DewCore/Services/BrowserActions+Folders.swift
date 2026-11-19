@@ -241,6 +241,8 @@ extension BrowserActions {
     let gap = FolderLayout.gap(in: folder, divider: nil, atEnd: true, excluding: excluded)
     place(roots, at: gap, in: workspace)
     for root in roots { root.setMembership(nil) }
+    // Left without pages, the folder stays above them: it shows at its anchor, which was the page under it.
+    if FolderLayout.pages(in: folder).isEmpty { folder.setAnchor(FolderAnchor(before: first.id)) }
     FolderLayout.normalize(workspace)
   }
 

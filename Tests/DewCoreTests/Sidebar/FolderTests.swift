@@ -255,7 +255,7 @@ final class FolderLayoutTests: XCTestCase {
     put(a, in: f); put(b, in: f, 0); put(c, in: f, 1)
     FolderLayout.normalize(ws)
     actions.takeOutOfFolder([a, b, c])
-    XCTAssertEqual(shown, ["a", "b", "c", "[F]", "-D()", "-E()"], "in their order")
+    XCTAssertEqual(shown, ["[F]", "-D()", "-E()", "a", "b", "c"], "in their order, the pages under the folder")
   }
 
   func testTurningADividersOnlyPageIntoADividerKeepsThatOneAboveIt() {
@@ -536,6 +536,28 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(shown, ["[F]", "a", "-D(b)", "c"])
     actions.moveTabDown(b)
     XCTAssertEqual(shown, ["[F]", "a", "-D()", "b", "c"])
+  }
+
+  /// A folder's only page leaving it downward goes under the folder, which stays where it was, as a divider does:
+  /// Take Out of Folder ("right under the folder") and ⌥J.
+  func testAFoldersOnlyPageLeavingItDownwardGoesUnderIt() {
+    tab("w"); let p = tab("p"); tab("x")
+    let f = folder("F")
+    put(p, in: f)
+    FolderLayout.normalize(ws)
+    XCTAssertEqual(shown, ["w", "[F]", "p", "x"])
+    actions.takeOutOfFolder([p])
+    XCTAssertEqual(shown, ["w", "[F]", "p", "x"], "Take Out of Folder: right under the folder")
+    XCTAssertNil(p.folderID)
+
+    put(p, in: f)
+    FolderLayout.normalize(ws)
+    actions.moveTabDown(p)
+    XCTAssertEqual(shown, ["w", "[F]", "p", "x"], "⌥J: out of the folder, under it")
+    XCTAssertNil(p.folderID)
+    actions.moveTabUp(p)
+    XCTAssertEqual(shown, ["w", "[F]", "p", "x"], "⌥K: back in")
+    XCTAssertTrue(p.folderID == f.id)
   }
 
   func testMovingPastAClosedFolderJumpsOverIt() {

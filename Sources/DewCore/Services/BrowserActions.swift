@@ -900,10 +900,16 @@ public final class BrowserActions {
     guard let move = FolderLayout.move(tab, up: up) else { return false }
     switch move {
     case .join(let membership, let leaving):
+      let folderBefore = FolderLayout.folder(of: tab)
       tab.setMembership(membership)
       // Out of the divider it was alone in: the divider stays on the side it came from.
       if let leaving, FolderLayout.pages(under: leaving).isEmpty {
         leaving.setAnchor(up ? FolderAnchor(after: tab.id) : FolderAnchor(before: tab.id))
+      }
+      // Out of the folder it was alone in: the folder too (it showed at its old anchor, the page under it, so a page
+      // leaving downward went above it).
+      if let folderBefore, folderBefore !== FolderLayout.folder(of: tab), FolderLayout.pages(in: folderBefore).isEmpty {
+        folderBefore.setAnchor(up ? FolderAnchor(after: tab.id) : FolderAnchor(before: tab.id))
       }
     case .jump(let folder, let up):
       let own: (BrowserTab) -> Bool = { $0 === tab || $0.parent === tab }
