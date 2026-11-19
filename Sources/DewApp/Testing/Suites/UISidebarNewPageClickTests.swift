@@ -59,6 +59,12 @@ extension UISuites {
 
     let seeded = try await WorkspaceOverviewSpeedSuites.seed(ctx, app)
     ctx.log("seeded \(seeded.sizes.count) workspaces, \(seeded.sizes.reduce(0, +)) pages")
+    // The seed goes with the test: later specs of the same run don't carry its 1,714 pages.
+    ctx.onCleanup {
+      for workspace in app.library.workspaces where seeded.ids.contains(workspace.id) {
+        app.actions.deleteWorkspace(workspace, undoable: false, userInitiated: false)
+      }
+    }
     // New pages list newest first: made in this order, S is the first page, right under the New Page row (in view).
     let t = try await ctx.workspace(d, "New Page click", tree: (1...30).reversed().map { (String(format: "p%02d", $0), []) } + [("S", [])])
     let pageS = try ctx.unwrap(UUID(uuidString: t["S"]).flatMap(app.findTab), "S")
@@ -124,8 +130,12 @@ extension UISuites {
               MainActor.assumeIsolated {
                 guard box.cardPass == nil, let field = CommandBarFieldRegistry.field, field.window === w, !field.isHiddenOrHasHiddenAncestor else { return }
                 let page = ws.primaryTab
-                box.cardPass = (app.displayedPrimaryTab === page && page?.isFreshNewPage == true,
-                                page.map { $0.isFreshNewPage && list.rowIndex(ofTab: $0.id) != nil } == true)
+                // The row drawn in view in that pass (its row view made, in the table's visible part), not only in the list's data.
+                let drawn = page.flatMap { list.rowIndex(ofTab: $0.id) }.flatMap(list.place(ofRow:)).map { place in
+                  place.table.rowView(atRow: place.row, makeIfNecessary: false) != nil
+                    && place.table.visibleRect.intersects(place.table.rect(ofRow: place.row))
+                } == true
+                box.cardPass = (app.displayedPrimaryTab === page && page?.isFreshNewPage == true, page?.isFreshNewPage == true && drawn)
               }
             }!
             let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: region, thumbnails: true), "sampler")
