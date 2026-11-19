@@ -668,9 +668,10 @@ enum TwinWhatsNew {
 
     override var isFlipped: Bool { true }
 
-    /// A text's own width, unrounded, as SwiftUI's `Text` lays it out (the field's 2 pt insets aside).
+    /// A text's width as SwiftUI's `Text` lays it out: its own width up to the next whole point (the field's 2 pt insets
+    /// aside). Rounded with the rest, Earlier updates came out 1 pt short.
     private static func textWidth(_ field: TwinLabel) -> CGFloat {
-      (field.stringValue as NSString).size(withAttributes: [.font: field.font ?? NSFont.systemFont(ofSize: 13)]).width
+      ceil((field.stringValue as NSString).size(withAttributes: [.font: field.font ?? NSFont.systemFont(ofSize: 13)]).width)
     }
 
     /// The key hint's width: its text's, or the return symbol's own (11 pt medium), unrounded.
