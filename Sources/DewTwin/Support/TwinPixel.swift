@@ -37,4 +37,48 @@ enum TwinPixel {
     let back = root.convert(CGRect(x: r.minX, y: top, width: r.width, height: bottom - top), to: superlayer)
     return CGRect(x: rect.minX, y: back.minY, width: rect.width, height: back.height)
   }
+
+  /// SwiftUI's frame for a thin shape in `view` (`rect` in its coordinates): both edges on whole window pixels, rounded
+  /// where SwiftUI would have the shape, before any pixel snap a list cell gave its row (`TwinPixelSnapped`): a row under
+  /// a section label starts on a half point in both apps; the twin's cell moves its content to the pixel, SwiftUI rounds
+  /// each view on its own (a 1.5 pt line there is one pixel, not two). nil when it rounds to nothing.
+  @MainActor
+  static func swiftUIEdges(_ rect: CGRect, in view: NSView) -> CGRect? {
+    guard let window = view.window, let height = window.contentView?.bounds.height else {
+      let top = round(rect.minY, scale: 2), bottom = round(rect.maxY, scale: 2)
+      return bottom > top ? CGRect(x: rect.minX, y: top, width: rect.width, height: bottom - top) : nil
+    }
+    let scale = window.backingScaleFactor
+    let snap = cellSnap(of: view)
+    // Window y from the top of the content.
+    func fromTop(_ y: CGFloat) -> CGFloat { height - view.convert(NSPoint(x: 0, y: y), to: nil).y }
+    func back(_ t: CGFloat) -> CGFloat { view.convert(NSPoint(x: 0, y: height - t), from: nil).y }
+    let a = fromTop(rect.minY), b = fromTop(rect.maxY)
+    let top = round(min(a, b) - snap, scale: scale), bottom = round(max(a, b) - snap, scale: scale)
+    guard bottom > top else { return nil }
+    let y0 = back(top), y1 = back(bottom)
+    return CGRect(x: rect.minX, y: min(y0, y1), width: rect.width, height: abs(y1 - y0))
+  }
+}
+
+extension TwinPixel {
+  /// How far the list cells around `view` moved their content down to a whole pixel (`TwinPixelSnapped`), in points.
+  /// SwiftUI rounds a view's frame (text, icons) but draws a shape's path where it falls: a row's pill, its emboss and a
+  /// drag's dashed outline take this back (the outline sat a pixel low after the cell's snap).
+  @MainActor
+  static func cellSnap(of view: NSView) -> CGFloat {
+    var snap: CGFloat = 0
+    var up: NSView? = view
+    while let v = up {
+      if let snapped = v as? TwinPixelSnapped { snap += snapped.pixelSnap }
+      up = v.superview
+    }
+    return snap
+  }
+}
+
+/// A view that moved its content down to the next whole window pixel (`HostingCellView`): by how much, in points.
+@MainActor
+protocol TwinPixelSnapped: NSView {
+  var pixelSnap: CGFloat { get }
 }

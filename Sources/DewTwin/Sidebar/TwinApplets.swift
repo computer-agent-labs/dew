@@ -573,19 +573,21 @@ final class TwinApplets: NSView {
       let lineGap: CGFloat = 1
       let ss = second.intrinsicContentSize
       let block = (showsAdd ? fs.height : plusSize.height) + (secondText != nil ? lineGap + ss.height : 0)
+      // Every piece's origin on whole pixels, as SwiftUI places views (the ＋ sat a pixel high, the second line
+      // a pixel left).
+      let scale = window?.backingScaleFactor ?? 2
       var y = (bounds.height - block) / 2
       if showsAdd {
         let x = (bounds.width - addWidth) / 2
         first.frame = CGRect(x: x - 2, y: y, width: fs.width, height: fs.height)
-        plus.bounds = CGRect(origin: .zero, size: plusSize)
-        plus.position = CGPoint(x: x + fs.width - 4 + 6 + plusSize.width / 2, y: y + fs.height / 2)
+        plus.frame = TwinPixel.centred(plusSize, on: CGPoint(x: x + fs.width - 4 + 6 + plusSize.width / 2, y: y + fs.height / 2), scale: scale)
         y += fs.height + lineGap
       } else {
-        plus.bounds = CGRect(origin: .zero, size: plusSize)
-        plus.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        plus.frame = TwinPixel.centred(plusSize, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
       }
       if secondText != nil {
-        second.frame = CGRect(x: (bounds.width - ss.width) / 2, y: y, width: ss.width, height: ss.height)
+        let x = TwinPixel.round((bounds.width - (ss.width - 4)) / 2, scale: scale)
+        second.frame = CGRect(x: x - 2, y: y, width: ss.width, height: ss.height)
       }
     }
   }

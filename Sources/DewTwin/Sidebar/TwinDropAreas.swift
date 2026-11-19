@@ -20,6 +20,12 @@ final class TwinDropOutline {
     layer.path = TwinShapes.continuous(rect.insetBy(dx: 1, dy: 1), radius: max(0, cornerRadius - 1))
     layer.fillColor = color.opacity(lit ? 0.12 : 0).cgColor(in: appearance)
     layer.strokeColor = color.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
+    // In a list row: where SwiftUI draws the path, before the cell's pixel snap (`TwinPixel.cellSnap`).
+    if let view = layer.superlayer?.delegate as? NSView {
+      let snap = TwinPixel.cellSnap(of: view)
+      let shift = snap == 0 ? CATransform3DIdentity : CATransform3DMakeTranslation(0, view.isFlipped ? -snap : snap, 0)
+      if !CATransform3DEqualToTransform(layer.transform, shift) { layer.transform = shift }
+    }
   }
 }
 
@@ -118,8 +124,11 @@ final class TwinEmptyDropArea: NSView {
       ])
     }
     let inner = area.insetBy(dx: 18, dy: 18)
-    text.preferredMaxLayoutWidth = max(0, inner.width)
-    let ts = text.sizeThatFits(NSSize(width: max(0, inner.width), height: .greatestFiniteMagnitude))
+    // The label keeps 2 pt either side of its text (`TwinLabel`): its wrapping width is 4 pt wider than the text's, as
+    // today's `Text` wraps at the inner width itself (Quick's line broke a word early).
+    text.preferredMaxLayoutWidth = max(0, inner.width + 4)
+    let ts = text.sizeThatFits(NSSize(width: max(0, inner.width + 4), height: .greatestFiniteMagnitude))
+    let scale = window?.backingScaleFactor ?? 2
     // Side's icon: once the area is as tall as it'd need (a point short still fits).
     let showsIcon = section == .side
       && area.height + 2 * inset >= TabListRowMetrics.emptyDropAreaHeight(for: section, width: area.width, icon: true) - 1
@@ -133,8 +142,14 @@ final class TwinEmptyDropArea: NSView {
       iconHeight = image.size.height + 10
     }
     let stackTop = area.midY - (iconHeight + ts.height) / 2
-    if showsIcon { glyph.position = CGPoint(x: area.midX, y: stackTop + (iconHeight - 10) / 2) }
-    text.frame = CGRect(x: area.midX - ts.width / 2, y: stackTop + iconHeight, width: ts.width, height: ts.height)
+    // On whole pixels as SwiftUI places them; the text's own origin (2 pt inside the label's frame) is the rounded one.
+    if showsIcon, let size = glyph.bounds.size as CGSize? {
+      glyph.frame = TwinPixel.centred(size, on: CGPoint(x: area.midX, y: stackTop + (iconHeight - 10) / 2), scale: scale)
+    }
+    // The whole wrapping width (its lines centred in it): framed at the measured width, the cell wrapped its first line
+    // again a hair narrower than today's (Quick's "yet." went to the second line).
+    text.frame = CGRect(x: inner.minX - 2, y: TwinPixel.round(stackTop + iconHeight, scale: scale), width: max(0, inner.width + 4),
+                        height: ts.height)
   }
 
   override func viewDidChangeEffectiveAppearance() {

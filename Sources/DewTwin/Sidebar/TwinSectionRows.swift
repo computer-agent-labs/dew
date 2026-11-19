@@ -351,8 +351,8 @@ final class TwinCreatePageRow: NSView {
     if let image = TwinSymbols.image("plus", pointSize: 15, weight: .medium, color: iconColor, appearance: appearance, scale: scale) {
       plus.contents = image.image
       plus.contentsScale = image.scale
-      plus.bounds = CGRect(origin: .zero, size: image.size)
-      plus.position = CGPoint(x: Metrics.tabContentInset + 7.5, y: pill.midY)
+      // On whole pixels, as SwiftUI centres it (it was a pixel high).
+      plus.frame = TwinPixel.centred(image.size, on: CGPoint(x: Metrics.tabContentInset + 7.5, y: pill.midY), scale: scale)
     }
     if label.stringValue != title { label.stringValue = title }
     label.textColor = .secondaryLabelColor

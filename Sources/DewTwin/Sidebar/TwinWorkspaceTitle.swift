@@ -300,10 +300,15 @@ final class TwinWorkspaceTitle: NSView {
     }
     let available = bounds.width - leading - Metrics.tabPadding - moreWidth - clusterWidth - (iconWidth > 0 ? 5 + iconWidth : 0)
     let textWidth = min(ceil(textSize.width), max(0, available))
-    title.frame = CGRect(x: leading, y: (bounds.height - textSize.height) / 2, width: textWidth, height: ceil(textSize.height))
+    // The label draws its text 2 pt in from its frame (`TwinLabel`): framed 2 pt early, the name starts where today's
+    // does (it was 2 px right).
+    title.frame = CGRect(x: leading - 2, y: (bounds.height - textSize.height) / 2, width: textWidth, height: ceil(textSize.height))
     if let iconFrame {
-      let origin = CGPoint(x: title.frame.maxX + 5, y: (bounds.height - box) / 2)
-      icon.frame = iconFrame.offsetBy(dx: origin.x, dy: origin.y)
+      // 5 pt after the name's own frame (the label's is 1 pt past where today's `Text` ends: measured), its
+      // origin on whole pixels as SwiftUI places it (it was a pixel high).
+      let scale = window?.backingScaleFactor ?? 2
+      let origin = CGPoint(x: title.frame.maxX + 2 - 1 + 5, y: TwinPixel.round((bounds.height - box) / 2, scale: scale))
+      icon.frame = TwinPixel.origin(iconFrame.offsetBy(dx: origin.x, dy: origin.y), scale: scale)
     }
     // The title's button: the hat, the name and the icon, up to the extensions.
     titleButton.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - Metrics.tabPadding - moreWidth - clusterWidth), height: bounds.height)

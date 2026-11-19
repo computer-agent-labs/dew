@@ -160,8 +160,10 @@ final class RowHost: NSView {
 }
 
 /// Reusable table cell holding a row's view.
-final class HostingCellView: NSTableCellView {
+final class HostingCellView: NSTableCellView, TwinPixelSnapped {
   private var content: NSView?
+  /// How far its content was moved down to a whole window pixel (`placeContent`).
+  private(set) var pixelSnap: CGFloat = 0
   /// The row it was last given (tests: `rowsMismatchFreshReading`; TabListTable+SwiftUI.swift's has it too).
   var rowID: SidebarRow.RowID?
   /// The window's current workspace as its page rows read it (`RowCellCurrentWorkspace`; TabListTable+SwiftUI.swift's
@@ -201,7 +203,30 @@ final class HostingCellView: NSTableCellView {
       content = view
       addSubview(view)
     }
-    view.frame = bounds
+    placeContent()
+  }
+
+  /// The row at the cell's bounds, moved down to the next whole pixel in the window when the cell starts between two:
+  /// SwiftUI lays every view out on whole pixels in the window (a half going down), and rows under a section's label
+  /// (24.5 / 32.5 pt) start on a half point, where the twin's text and icons were drawn a pixel off.
+  private func placeContent() {
+    guard let content else { return }
+    var frame = bounds
+    // Within its table: the half points come from the rows' heights (a section label's 24.5 / 32.5 pt). The list's own
+    // scroll isn't rounded again (today's rows keep the place they were laid out in as the list scrolls; measured: a
+    // drag's rows rounded in the window sat a pixel low).
+    var table: NSView? = superview
+    while let t = table, !(t is NSTableView) { table = t.superview }
+    if let window, let table {
+      let p = convert(NSPoint(x: 0, y: isFlipped ? bounds.minY : bounds.maxY), to: table)
+      let top = table.isFlipped ? p.y : table.bounds.height - p.y
+      let shift = TwinPixel.round(top, scale: window.backingScaleFactor) - top
+      let snap = abs(shift) > 0.001 ? shift : 0
+      // Its shapes take the snap back (`TwinPixel.cellSnap`): laid out again when it changes.
+      if snap != pixelSnap { pixelSnap = snap; content.needsLayout = true }
+      frame.origin.y += isFlipped ? pixelSnap : -pixelSnap
+    }
+    if content.frame != frame { content.frame = frame }
   }
 
   // Launch tally: the cell and its row joining the window (layers, tracking areas, tooltips), and its tracking areas.
@@ -213,6 +238,21 @@ final class HostingCellView: NSTableCellView {
     defer { TwinLaunchTally.end("cell.moveToWindow", launchTally) }
     super.viewDidMoveToWindow()
     if window != nil { SidebarCellCounters.rowHostsJoinedWindow += 1 }
+    placeContent()
+  }
+
+  /// The row view the cell is in, followed as the table moves it (a row inserted or gone above): the content's pixel
+  /// snap goes with it (`placeContent`).
+  private var rowViewMoves: NSObjectProtocol?
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    if let rowViewMoves { NotificationCenter.default.removeObserver(rowViewMoves) }
+    rowViewMoves = nil
+    guard let rowView = superview else { return }
+    rowView.postsFrameChangedNotifications = true
+    rowViewMoves = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: rowView, queue: nil) { [weak self] _ in
+      MainActor.assumeIsolated { self?.placeContent() }
+    }
   }
 
   override func updateTrackingAreas() {
@@ -238,7 +278,7 @@ final class HostingCellView: NSTableCellView {
     SidebarCellCounters.distinct?.insert(ObjectIdentifier(self))
     let t0 = CACurrentMediaTime()
     super.layout()
-    content?.frame = bounds
+    placeContent()
     SidebarCellCounters.layoutMs += (CACurrentMediaTime() - t0) * 1000
     SwitchCost.add("layout.rows", ms: (CACurrentMediaTime() - t0) * 1000)
   }

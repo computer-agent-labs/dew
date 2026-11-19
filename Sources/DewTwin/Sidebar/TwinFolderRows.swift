@@ -345,7 +345,9 @@ final class TwinFolderRow: NSView {
     // The icon, one column right, at the favicons' size + 2.
     let iconColumn = column.offsetBy(dx: Metrics.leftIconWidth + Metrics.tabPadding, dy: 0)
     let side = Metrics.faviconSize + 2
-    icon.frame = CGRect(x: iconColumn.midX - side / 2, y: iconColumn.midY - side / 2, width: side, height: side)
+    // On whole pixels, as SwiftUI centres it (it was a pixel high).
+    icon.frame = TwinPixel.centred(CGSize(width: side, height: side), on: CGPoint(x: iconColumn.midX, y: iconColumn.midY),
+                                   scale: window?.backingScaleFactor ?? 2)
     icon.show(icon: shown.icon, fallback: PageFolder.defaultSymbol, tint: shown.accent, open: !shown.collapsed)
     // A page in: the icon's bounce, the row's glow behind its fill.
     dropIn.update(landings: shown.landings, bounce: icon.content, pill: fill.path ?? CGPath(rect: pill, transform: nil),
@@ -1070,7 +1072,11 @@ class TwinTabActionButton: NSView {
       glyph.contents = image.image
       glyph.contentsScale = image.scale
       glyph.bounds = CGRect(origin: .zero, size: image.size)
-      glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      // Centred on whole pixels as SwiftUI places it: its frame (before any turn or squash, which SwiftUI applies about
+      // the frame's centre afterwards) at a rounded origin; at a half pixel it drew a pixel off and blurred (seen on
+      // the row's ⋯ and ✓, a folder's caret).
+      let placed = TwinPixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
+      glyph.position = CGPoint(x: placed.midX, y: placed.midY)
       if managesTransform { glyph.setAffineTransform(CGAffineTransform(rotationAngle: rotation).scaledBy(x: mirrored ? -1 : 1, y: 1)) }
       TwinLayerMotion.set(glyph, "opacity", to: lit ? 1 : 0.85, animation: hoverMotion)
     }

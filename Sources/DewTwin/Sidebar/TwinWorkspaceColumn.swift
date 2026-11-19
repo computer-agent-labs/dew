@@ -565,7 +565,9 @@ final class TwinWorkspaceColumn: NSView {
           icon.contentsScale = scale
         }
       }
-      if let drawn { icon.frame = drawn.frame.offsetBy(dx: (bounds.width - 24) / 2, dy: (bounds.height - 24) / 2) }
+      // On whole pixels, as SwiftUI places the icon in its box (a glyph was a pixel off and blurred, an emoji a
+      // pixel high).
+      if let drawn { icon.frame = TwinPixel.origin(drawn.frame.offsetBy(dx: (bounds.width - 24) / 2, dy: (bounds.height - 24) / 2), scale: scale) }
       layoutCorner(selected: selected, hovered: hovered, appearance: appearance)
       badge.isHidden = number == nil
       if let number { badge.show(number, inCornerOf: bounds) }
@@ -868,7 +870,17 @@ final class NewWorkspaceTile: NSView {
     chip.path = TwinShapes.continuous(bounds, radius: 10)
     chip.fillColor = shown.colors.frameHighlight.cgColor(in: appearance)
     chip.opacity = showHover ? 1 : (shown.pulse ? 0.5 : 0)
-    let color = shown.pulse ? shown.colors.accentComplement : .secondaryLabelColor
+    // Today's `.foregroundColor(.secondary).opacity(0.5)`: the secondary label's ink at its own alpha, times 0.5. A palette
+    // colour's alpha is applied twice in a symbol's picture (the ＋ had half today's ink), so the glyph is
+    // drawn opaque and the secondary label's alpha goes on the layer's opacity.
+    var inkAlpha: CGFloat = 1
+    var color: NSColor = shown.colors.accentComplement
+    if !shown.pulse {
+      var resolved = NSColor.secondaryLabelColor
+      appearance.performAsCurrentDrawingAppearance { resolved = NSColor.secondaryLabelColor.usingColorSpace(.extendedSRGB) ?? .secondaryLabelColor }
+      inkAlpha = resolved.alphaComponent
+      color = resolved.withAlphaComponent(1)
+    }
     let key = GlyphKey(pulse: shown.pulse, color: color)
     var image = drawnGlyph?.key == key ? drawnGlyph?.image : nil
     if image == nil {
@@ -881,9 +893,9 @@ final class NewWorkspaceTile: NSView {
       let scale = window?.backingScaleFactor ?? 2
       glyph.contents = image.layerContents(forContentsScale: scale)
       glyph.contentsScale = scale
-      glyph.bounds = CGRect(origin: .zero, size: image.size)
-      glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
-      glyph.opacity = showHover || shown.pulse ? 1 : 0.5
+      // On whole pixels, as SwiftUI centres it (at a half pixel it was blurred over two).
+      glyph.frame = TwinPixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
+      glyph.opacity = Float(inkAlpha) * (showHover || shown.pulse ? 1 : 0.5)
     }
   }
 
