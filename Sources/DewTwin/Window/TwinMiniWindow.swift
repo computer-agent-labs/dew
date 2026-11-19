@@ -652,6 +652,9 @@ final class TwinMiniWindowActions: NSView {
     addSubview(chevronSurface)
     for d in dividers {
       d.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+      // Over the card whatever order AppKit keeps its subviews' layers in (the hairline
+      // between ✓ and the pop-in didn't show; today's is there at rest).
+      d.zPosition = 1
       layer?.addSublayer(d)
     }
     done.action = { [weak self] in
