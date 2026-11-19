@@ -238,6 +238,46 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         }
       }
 
+      s.test("settings: more states (the custom theme's card chosen, every tweak off, sign-in as a sheet over Account)",
+             timeout: 240, requires: shell) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        let library = px.app.library
+        let before = Set(library.tweaks.map(\.id))
+        _ = library.addTweak(TweakRecipe(name: "No Shorts", emoji: "🩳", kind: .page, scope: TweakWhere(site: "youtube.com"),
+                                         steps: [.object(["hide": .object(["role": .string("region"), "name": .string("Shorts")])])]),
+                             source: TweakSource(by: "Dew Agent", whileReading: "youtube.com"))
+        ctx.onCleanup {
+          library.setAllTweaksOff(false)
+          for t in library.tweaks where !before.contains(t.id) { library.removeTweak(id: t.id) }
+        }
+        let backend = try E2EDew.backend(ctx)
+        ctx.onCleanup { backend.account.logOut() }
+        backend.account.logOut()
+        let savedCustom = px.app.customTheme
+        ctx.onCleanup { px.app.customTheme = savedCustom }
+        for look in PixelSettings.looks {
+          // Custom, in this look's appearance: its card chosen.
+          var theme = savedCustom
+          theme.appearance = look.scheme == .dark ? .dark : .light
+          px.app.customTheme = theme
+          await px.setScheme(.custom)
+          if await px.open(.general, waitFor: "preferences.general.list"),
+             await px.reveal("preferences.theme.custom", in: "preferences.general.list") {
+            await px.shot("general-theme-cards/chosen-custom/\(look.name)")
+          }
+          await px.setLook(look)
+          library.setAllTweaksOff(true)
+          if await px.open(.tweaks, waitFor: "preferences.category.Tweaks") { await px.shot("tweaks-all-off/top/\(look.name)") }
+          library.setAllTweaksOff(false)
+          if await px.open(.account, waitFor: "preferences.account.list"),
+             await px.reveal("preferences.button.account.signIn", in: "preferences.account.list") {
+            await px.click("preferences.button.account.signIn")
+            if await px.waitFor("preferences.sheet.signIn") { await px.shot("signin-sheet/start/\(look.name)") }
+          }
+        }
+      }
+
       s.test("settings: Acknowledgements", timeout: 120, requires: shell) { ctx in
         let px = try await PixelSettings(ctx)
         defer { px.finish() }
