@@ -65,7 +65,7 @@ final class TwinWideDialog: NSView {
     self.text.font = .systemFont(ofSize: 13)
     self.text.textColor = .secondaryLabelColor
     self.text.alignment = .left
-    self.text.attributedStringValue = Self.leading(TwinPromptCard.markdown(rawText, link: colors.accent))
+    self.text.attributedStringValue = Self.leading(TwinPromptCard.markdown(rawText, link: colors.accent, strong: Self.strong))
     for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
     // A link in the text (`Text(LocalizedStringKey(_))`: the tint, no underline) opens when clicked, as on the skinny
     // card: the field takes clicks then.
@@ -92,7 +92,7 @@ final class TwinWideDialog: NSView {
       let linkChanged = self.colors.accent != colors.accent
       self.colors = colors
       if linkChanged, self.rawText.contains("](") {
-        self.text.attributedStringValue = Self.leading(TwinPromptCard.markdown(self.rawText, link: colors.accent))
+        self.text.attributedStringValue = Self.leading(TwinPromptCard.markdown(self.rawText, link: colors.accent, strong: Self.strong))
       }
       self.drawIcon()
     }
@@ -137,6 +137,10 @@ final class TwinWideDialog: NSView {
     title.isHidden = (string ?? "").isEmpty
     needsLayout = true
   }
+
+  /// `**strong**` in the wide dialog's body: semibold (in today's wide dialog "Recently closed" came out 3 px narrower than
+  /// the bold system font's).
+  static let strong: NSFont.Weight = .semibold
 
   /// The prompts' markdown, leading-aligned.
   static func leading(_ string: NSAttributedString) -> NSAttributedString {

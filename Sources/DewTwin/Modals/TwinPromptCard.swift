@@ -223,7 +223,7 @@ final class TwinPromptCard: NSView {
   }
 
   /// `Text(LocalizedStringKey(text))`'s markdown that the prompts use: **bold** and *italic*, 13 pt secondary, centred.
-  static func markdown(_ text: String, link: NSColor? = nil) -> NSAttributedString {
+  static func markdown(_ text: String, link: NSColor? = nil, strong: NSFont.Weight = .bold) -> NSAttributedString {
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = .center
     let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor,
@@ -244,7 +244,7 @@ final class TwinPromptCard: NSView {
         rest = rest[rest.index(after: end)...]
       } else if rest.hasPrefix("**"), let end = rest.dropFirst(2).range(of: "**") {
         out.append(NSAttributedString(string: String(rest[rest.index(rest.startIndex, offsetBy: 2)..<end.lowerBound]),
-                                      attributes: base.merging([.font: NSFont.boldSystemFont(ofSize: 13)]) { $1 }))
+                                      attributes: base.merging([.font: NSFont.systemFont(ofSize: 13, weight: strong)]) { $1 }))
         rest = rest[end.upperBound...]
       } else if rest.hasPrefix("*"), let end = rest.dropFirst().firstIndex(of: "*") {
         let italic = NSFontManager.shared.convert(.systemFont(ofSize: 13), toHaveTrait: .italicFontMask)
