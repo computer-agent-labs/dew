@@ -26,9 +26,8 @@ extension AppState {
   }
 }
 
-
 /// Emoji data (bundled `SidebarEmojis.tsv`, made by `scripts/generate-sidebar-emojis.py` from Unicode's emoji list and
-/// CLDR's English names and keywords; read and searched by `EmojiSearch`) + the old Favorites row.
+/// CLDR's English names and keywords; read and searched by `EmojiSearch`) + a Favorites row.
 enum EmojiCatalog {
   struct Section { let title: String; let items: [String] }
   static let favorites = ["🐵", "💼", "📖", "💻", "💬", "📆", "🧬", "❤️", "✉️", "🧭", "🦄", "🎲", "📈", "✅", "📝", "👀", "🥑", "🧠", "🚀", "😇"]

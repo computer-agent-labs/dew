@@ -22,6 +22,8 @@ final class ModalPresenter {
     case deviceChooser(any DeviceChooserRequest)
     /// A site's question about files on the Mac (File System Access).
     case fileAccess(any FileAccessQuestion)
+    /// A site's passkey request with a phone or a security key (Chromium patch 0029).
+    case passkey(any PasskeyRequest)
     case popup(any BrowserHandle, sourceTabID: UUID)
     /// After an update, or What's New… in the app menu (`WhatsNewModalView`): what the update card shows
     /// (`WhatsNewHistory.card(afterUpdateFrom:…)`, `menuCard`).
@@ -70,6 +72,7 @@ final class ModalPresenter {
       case .certificate(let r): return "cert.\(ObjectIdentifier(r).hashValue)"
       case .deviceChooser(let r): return "device.\(ObjectIdentifier(r).hashValue)"
       case .fileAccess(let r): return "files.\(ObjectIdentifier(r).hashValue)"
+      case .passkey(let r): return "passkey.\(ObjectIdentifier(r).hashValue)"
       case .popup(let b, _): return "popup.\(b.id.rawValue)"
       }
     }
@@ -95,6 +98,15 @@ final class ModalPresenter {
     case .jsDialog(let request, _): request.onEngineCancel = { [weak self] in self?.remove(id: id) }
     case .deviceChooser(let request): request.onClose = { [weak self] in self?.remove(id: id) }
     case .fileAccess(let question): question.onClose = { [weak self] in self?.remove(id: id) }
+    // A passkey the page got shows "Signed in" / "Passkey saved" for a moment first (its card reads `didSucceed`).
+    case .passkey(let request):
+      request.onClose = { [weak self] succeeded in
+        guard succeeded else { self?.remove(id: id); return }
+        Task { @MainActor [weak self] in
+          try? await Task.sleep(for: PasskeyModalView.doneDuration)
+          self?.remove(id: id)
+        }
+      }
     default: break
     }
   }
@@ -119,7 +131,7 @@ final class ModalPresenter {
   /// page (`dismissQuestions(of:)`). Other questions (a dialog, a login, a certificate) keep the whole window.
   func isPageQuestion(_ modal: Modal) -> Bool {
     switch modal {
-    case .permission, .mediaCapture, .deviceChooser, .fileAccess: break
+    case .permission, .mediaCapture, .deviceChooser, .fileAccess, .passkey: break
     default: return false
     }
     guard let asker = askers[modal.id] else { return false }
@@ -171,6 +183,7 @@ final class ModalPresenter {
     case .certificate(let r): r.respond(proceed: false)
     case .deviceChooser(let r): r.dismiss()
     case .fileAccess(let r): r.respond(.dismiss)
+    case .passkey(let r): r.perform(.cancel)
     case .confirmation(let c): c.onDismiss?()
     case .popup, .whatsNew: break
     case .setupPreview(let model): model.onClose()
@@ -576,7 +589,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   /// The close light (and the native close button in full screen): the window closes quietly and the
-  /// page stays in its workspace, the main window left as it is; questions the page was asking follow it there. With no
+  /// page stays in its workspace, the main window left as it is; questions the page was asking follow it there, but its
+  /// pop-up stays with the page, unseen, until the page is shown again (`unseenPopup(of:)`). With no
   /// browser window open the page comes back the usual way (`returnFromMiniWindow`): the last mini-window closing would
   /// otherwise quit the app.
   func closeMiniWindow(_ tab: BrowserTab) {
@@ -586,7 +600,18 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let windows = app.services.windows!
     guard windows.active?.isClosed == false else { return returnFromMiniWindow(tab) }
     let target = tab.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
-    miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals)
+    miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals, showingPage: false)
+  }
+
+  /// `tab`'s pop-up, open but shown nowhere: its mini-window closed with the close light while it showed
+  /// (`closeMiniWindow`), or a browser window's own questions were cleared at the account gate (`RootView`: dismissing a
+  /// pop-up there doesn't close it; mini-windows close then, with their pop-ups). It shows again over its page once the
+  /// page is: in a browser window (`AppState.refreshDisplayedTabs`), in its mini-window popped out again, or with a
+  /// click on its row (`TabRowView`).
+  func unseenPopup(of tab: BrowserTab) -> (any BrowserHandle)? {
+    guard tab.liveState.popupBrowserID != nil, let popup = app.runtime.popupHandle(for: tab) else { return nil }
+    let presenters = app.allWindows.map(\.modals) + miniWindowTabs.compactMap { miniWindows.modals(for: $0.id) }
+    return presenters.contains { $0.holds(popup) } ? nil : popup
   }
 
   /// "Open in" › a workspace: with "Remember for <site>" on, a rule
@@ -624,6 +649,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {
+    // A worker's page's popup becomes a page of the job's, behind, not a card over the person's page.
+    if AppExtras.appChat?.adoptJobPopup(popup, from: source, in: app) == true { return }
     modals(for: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
   }
 
@@ -657,6 +684,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func presentPictureInPictureWindow(_ browser: any BrowserHandle, for source: BrowserTab?) {
+    // A running job's unseen page doesn't float a window over the person's screen.
+    if let source, turnedDownForJob(source, "picture-in-picture window") { browser.close(force: true); return }
     PictureInPictureWindowController.show(browser)
   }
 
@@ -704,7 +733,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       let windows = self.app.services.windows!
       if windows.active?.isClosed != false { windows.showActiveWindow() }
       let target = source?.workspace.flatMap(windows.window(showing:)) ?? self.app.activeApp
-      self.miniWindows.close(tabID: tabID, handingPromptsTo: target.modals)
+      self.miniWindows.close(tabID: tabID, handingPromptsTo: target.modals, showingPage: false)
       decide(true)
       windows.showActiveWindow()
     }
@@ -713,40 +742,80 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool {
     guard jsDialog.kind != .beforeUnload else { return false }
+    // A job's worker's page, behind: nothing of it pops up over the person's page.
+    if let tab, turnedDownForJob(tab, "its dialog") { jsDialog.respond(accept: false, text: nil); return true }
     modals(for: tab).present(.jsDialog(jsDialog, tabTitle: tab?.overriddenTitle ?? jsDialog.origin?.host()), for: tab?.id)
     return true
   }
 
   /// Watched for their answer (`WatchedPrompt`): `dew dialog ask` waits for the person's.
   func present(permission: any PermissionRequest, for tab: BrowserTab?) {
+    // A job's worker's page, behind: its site's asks (location, notifications) are turned down without a word, as Dew Agent
+    // never allows them; nothing pops up over the person's page.
+    if let tab, turnedDownForJob(tab, "its ask for " + permission.kinds.map(\.rawValue).sorted().joined(separator: " and ")) {
+      permission.respond(.dismiss, remember: false)
+      return
+    }
     modals(for: tab).present(.permission(WatchedPermissionRequest(permission), tabTitle: tab?.titleForTabRow), for: tab?.id)
   }
 
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) {
+    if let tab, turnedDownForJob(tab, "its ask for the camera or microphone") { mediaCapture.respond(allowed: [], remember: false); return }
     modals(for: tab).present(.mediaCapture(WatchedMediaCaptureRequest(mediaCapture), tabTitle: tab?.titleForTabRow,
                                            isPrivate: tab.map { app.runtime.isPrivate($0) } ?? false),
                              for: tab?.id)
   }
 
-  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) { modals(for: tab).present(.httpAuth(httpAuth), for: tab?.id) }
+  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) {
+    // The worker hands a site's sign-in to the person, who answers it with the page in front.
+    if let tab, turnedDownForJob(tab, "its sign-in box", personSignsIn: true) {
+      httpAuth.respond(username: nil, password: nil)
+      return
+    }
+    modals(for: tab).present(.httpAuth(httpAuth), for: tab?.id)
+  }
   func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) {
+    if let tab, turnedDownForJob(tab, "going on past its certificate error") { certificateError.respond(proceed: false); return }
     modals(for: tab).present(.certificate(certificateError), for: tab?.id)
   }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
+    if let tab, turnedDownForJob(tab, "opening another app") { externalProtocol.respond(open: false, remember: false); return }
     modals(for: tab).present(.externalProtocol(externalProtocol), for: tab?.id)
+  }
+
+  /// A page of a running job's workspace that no window shows (`DewAgentChatController.isUnseenJobPage`): what it asks is
+  /// turned down instead of popping up over the person's page, and the worker that opened it is told what (`what`).
+  func turnedDownForJob(_ tab: BrowserTab, _ what: String, personSignsIn: Bool = false) -> Bool {
+    AppExtras.appChat?.turnedDownForJob(tab, what, personSignsIn: personSignsIn, in: app) ?? false
   }
 
   /// A device chooser stays up while its page asks: Chromium closing it (the page went away) takes it down, from
   /// whichever window's questions it is in then (`ModalPresenter.present`).
   func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?) {
+    if let tab, turnedDownForJob(tab, "its ask for a device") { deviceChooser.cancel(); return }
     modals(for: tab).present(.deviceChooser(deviceChooser), for: tab?.id)
   }
 
   func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?) {
+    if let tab, turnedDownForJob(tab, "its ask for your files") { fileAccess.respond(.dismiss); return }
     modals(for: tab).present(.fileAccess(fileAccess), for: tab?.id)
   }
 
+  /// A passkey card stays up while its page's request runs: Chromium closing it takes it down, from whichever window's
+  /// questions it is in then (`ModalPresenter.present`).
+  func present(passkey: any PasskeyRequest, for tab: BrowserTab?) {
+    // Like a site's sign-in box: the worker hands it to the person, whose phone or key it needs.
+    if let tab, turnedDownForJob(tab, "its ask for a passkey", personSignsIn: true) {
+      passkey.perform(.cancel)
+      return
+    }
+    modals(for: tab).present(.passkey(passkey), for: tab?.id)
+  }
+
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) {
+    // Never a file panel for a page the person isn't looking at: it would put their files a click away from a site a worker
+    // is on.
+    if let tab, turnedDownForJob(tab, "file picker") { fileChooser.respond(urls: nil); return }
     switch fileChooser.mode {
     case .save:
       let panel = NSSavePanel()
@@ -786,9 +855,13 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   func downloadStarted(_ item: any DownloadItem) {
     let entry = app.downloads.start(item)
+    let source = item.originatingBrowser.flatMap(app.runtime.downloadSource)
+    // Counted when the page it came from is known and isn't private (the page, its browser or its popup: the same
+    // answer that keeps it from Dew Agent), whichever workspace is in front by now.
+    if let source, !source.dewAgentIsOff { Analytics.capture(.downloadStarted) }
     // Tidy Downloads names the file from its page as it is now (the page may move on before the file is complete). A
     // download no page is known for counts as private: nothing of it goes to Dew Agent.
-    if let (tab, off) = item.originatingBrowser.flatMap(app.runtime.downloadSource) {
+    if let (tab, off) = source {
       entry.dewAgentIsOff = off
       // A page that is the download itself (a new page that turned into it) says nothing more than the file's name.
       if tab.url != item.url {
@@ -915,8 +988,6 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       NSWorkspace.shared.activateFileViewerSelecting([destination])
     }
   }
-
-  // MARK: Tidy Downloads
 
   // MARK: Tidy Downloads (`DownloadExtras`)
 

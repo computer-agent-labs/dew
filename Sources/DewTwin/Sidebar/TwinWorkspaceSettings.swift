@@ -674,6 +674,8 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
       controller.view = view
       view.frame = CGRect(origin: .zero, size: view.fittingSize)
       let popover = DewPopover()
+      // the whole title: its extensions' clicks go through (today's anchorClickPassesThrough).
+      popover.anchorClickOnlyCloses = false
       popover.contentViewController = controller
       popover.contentSize = view.fittingSize
       popover.behavior = .transient

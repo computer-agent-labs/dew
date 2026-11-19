@@ -148,7 +148,7 @@ final class PeekCardEdgesView: NSView {
   /// `DEW_SHELL_TYPING_SPRING_ALWAYS=1` brings back the spring on every change, for measuring.
   static let lookSpringAfterInput: TimeInterval = 1.0
   private static let springAlways = ProcessInfo.processInfo.environment["DEW_SHELL_TYPING_SPRING_ALWAYS"] != nil
-  private static var personJustActed: Bool {
+  static var personJustActed: Bool {
     springAlways || ProcessInfo.processInfo.systemUptime - PageComebacks.lastInputAt < lookSpringAfterInput
   }
 
@@ -238,6 +238,122 @@ final class PeekCardEdgesView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     body()
+    CATransaction.commit()
+  }
+}
+
+/// A soft accent glow cast by the card's rounded shape, under the page: as typing starts (the person's own key, click or
+/// scroll, `TypingHalo.pulses`) its opacity rises and fades in about a quarter second (`designedDuration`), in Core Animation; nothing is
+/// drawn over the page and nothing stays: at rest its opacity is 0, so no shadow pass runs (the held ring's glow was drawn
+/// on every frame while lit, and WindowServer redid the glass behind it).
+final class TypingHaloView: NSView {
+  private let glow = CALayer()
+  /// The tab shown and whether its field had the focus, at the last update: a pulse needs the focus to rise in the same
+  /// tab (a switch of tab, or of split pane, only resets this).
+  private var tabID: UUID?
+  private var wasFocused = false
+  private var focusLostAt: TimeInterval = -.infinity
+  private var pulseEndsAt: TimeInterval = 0
+  private var cornerRadius: CGFloat = 0
+  private var inset: CGFloat = 0
+  private var avoid: CGRect?
+  /// Designed length; it plays at the app's (`Motion`, × 0.75 today: about 225 ms).
+  static let designedDuration: Double = 0.3
+  /// The glow's strength by the theme's tone (`TypingHaloLook`): a change only sets it, nothing animates.
+  private var look = TypingHaloLook.soft
+  /// Pulses started so far (E2E: one for the person's click into a field, none for a field focused by the page).
+  static var pulsesStarted = 0
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    glow.shadowOffset = .zero
+    glow.shadowRadius = look.blur
+    glow.shadowOpacity = 0
+    layer?.addSublayer(glow)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func layout() {
+    super.layout()
+    place()
+  }
+
+  func update(tabID: UUID?, shows: Bool, fieldFocused: Bool, color: CGColor, look: TypingHaloLook, cornerRadius: CGFloat,
+              inset: CGFloat, avoid: CGRect?) {
+    if cornerRadius != self.cornerRadius || inset != self.inset || avoid != self.avoid || look != self.look {
+      self.cornerRadius = cornerRadius
+      self.inset = inset
+      self.avoid = avoid
+      self.look = look
+      place()
+    }
+    let now = ProcessInfo.processInfo.systemUptime
+    let sameTab = tabID == self.tabID
+    if sameTab, wasFocused, !fieldFocused { focusLostAt = now }
+    let pulses = TypingHalo.pulses(focusRose: sameTab && fieldFocused && !wasFocused, shows: shows,
+                                   personJustActed: PeekCardEdgesView.personJustActed,
+                                   animationsAllowed: AnimationPolicy.app.enabled, reduceMotion: Motion.reduceMotion,
+                                   sinceFocusLost: now - focusLostAt, pulseRunning: now < pulseEndsAt)
+    self.tabID = tabID
+    wasFocused = fieldFocused
+    guard pulses else { return }
+    Self.pulsesStarted += 1
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    glow.shadowColor = color
+    CATransaction.commit()
+    let pulse = Self.pulse(peak: look.peakOpacity)
+    pulseEndsAt = now + pulse.duration
+    glow.add(pulse, forKey: Self.key)
+  }
+
+  private static let key = "dew.typing.halo"
+
+  private static func pulse(peak peakOpacity: Float) -> CAKeyframeAnimation {
+    let pulse = CAKeyframeAnimation(keyPath: "shadowOpacity")
+    pulse.values = [0, peakOpacity, 0]
+    pulse.keyTimes = [0, 0.3, 1]
+    pulse.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeIn)]
+    pulse.duration = Motion.duration(designedDuration)
+    return pulse
+  }
+
+
+  private func place() {
+    let frame = bounds.insetBy(dx: inset, dy: inset)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    glow.frame = frame
+    glow.shadowRadius = look.blur
+    // The glow's shape: the card's, `look.spread` wider on every side (the strong look, on a light theme).
+    let radius = min(cornerRadius, frame.width / 2, frame.height / 2) + look.spread
+    glow.shadowPath = frame.width > 0 && frame.height > 0
+      ? CGPath(roundedRect: CGRect(origin: .zero, size: frame.size).insetBy(dx: -look.spread, dy: -look.spread),
+               cornerWidth: max(0, radius), cornerHeight: max(0, radius), transform: nil)
+      : nil
+    // Split screen: the glow cut out over the other card (even-odd: everything around, less that card), so it never falls
+    // on the other page. Only then: a single page has no mask, and no offscreen pass for it.
+    if let avoid, frame.width > 0 {
+      let mask = (glow.mask as? CAShapeLayer) ?? CAShapeLayer()
+      let path = CGMutablePath()
+      let reach = 4 * look.blur
+      path.addRect(CGRect(origin: .zero, size: frame.size).insetBy(dx: -reach, dy: -reach))
+      let other = avoid.offsetBy(dx: -frame.minX, dy: -frame.minY)
+      let otherRadius = min(cornerRadius, other.width / 2, other.height / 2)
+      path.addPath(CGPath(roundedRect: other, cornerWidth: max(0, otherRadius), cornerHeight: max(0, otherRadius), transform: nil))
+      mask.fillRule = .evenOdd
+      mask.frame = CGRect(origin: .zero, size: frame.size)
+      mask.path = path
+      glow.mask = mask
+    } else {
+      glow.mask = nil
+    }
     CATransaction.commit()
   }
 }

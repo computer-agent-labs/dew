@@ -334,6 +334,17 @@ final class AgentPresence {
     }
   }
 
+  /// What another agent's command hears when it tries to answer a page's question (`answerByPerson`).
+  static let onlyYouAnswer = "Only you can answer this."
+
+  /// The banner's Done or Skip (a click, ↩, esc): the person's alone. Input another agent delivers (`AgentInput`:
+  /// `dew ui click`, `press`) is refused and the question stays up, beyond `dew` refusing those while it's open
+  /// (`checkNoOpenQuestion`), as Dew Agent's cards do.
+  func answerByPerson(_ questionID: UUID, _ answer: Answer) {
+    if AgentInput.refuse(Self.onlyYouAnswer) { return }
+    resolve(questionID, answer)
+  }
+
   /// Answers a question once; later answers (a click after the timeout) do nothing.
   func resolve(_ questionID: UUID, _ answer: Answer) {
     guard let (tabID, question) = questions.first(where: { $0.value.id == questionID }) else { return }

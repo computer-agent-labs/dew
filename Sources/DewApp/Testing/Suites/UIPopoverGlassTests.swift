@@ -2,11 +2,11 @@ import AppKit
 import DewCore
 import Observation
 
-/// Dew's popovers over dense text, light and dark: Workspace Settings
-/// (beside the sidebar's title), the sidebar's create menu (over the sidebar, from its corner "+") and the agents panel
-/// (the menu-bar item's, shown here from the window: test launches have no menu-bar item); then the rest (the second
-/// test). Each is captured with a block of black-on-white lines under it and round it, then closed. The captures are the
-/// proof; nothing reads them. Runs on today's app and with our glass alike.
+/// Dew's popovers over dense text, light and dark: Workspace
+/// Settings (beside the sidebar's title), the sidebar's create menu (over the sidebar, from its corner "+") and the
+/// agents panel (the menu-bar item's, shown here from the window: test launches have no menu-bar item); the
+/// mini-window's ⌄ list (the second test); then the rest (the third). Each is captured with a block of black-on-white
+/// lines under it and round it, then closed. The captures are the proof; nothing reads them.
 extension UISuites {
   func addPopoverGlassTests(_ s: E2ESuite) {
     s.test("popover glass: Workspace Settings, the create menu and the agents panel over dense text, light and dark; a click outside or Esc closes each",
@@ -75,6 +75,35 @@ extension UISuites {
           popoverWindow("agents.panel") == nil && !agents.isShown
         }
         spot.removeFromSuperview()
+      }
+    }
+
+    // The mini-window's ⌄ list, from a link of another app's mini-window, over the page's lines.
+    s.test("popover glass: the mini-window's ⌄ list over dense text, light and dark; Esc closes it",
+           requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
+      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      let (d, _) = try await ctx.shell()
+      let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html")
+      let previousScheme = app.preferences.colorScheme
+      defer { app.colorScheme = previousScheme }
+      let list = try ctx.unwrap((mini.windowController as? MiniWindowController)?.workspaceList, "the link's ⌄ list")
+      ctx.onCleanup { list.close() }
+      try await ctx.waitUntil("the list is built", timeout: 5) { list.isPrepared }
+      let id = "miniWindow.openIn.list.\(tab.id.uuidString)"
+      try await ctx.waitUntil("⌄ in the header", timeout: 3) { E2EViewFrames.frame(id, in: mini) != nil }
+      let chevron = try ctx.unwrap(E2EViewFrames.frame(id, in: mini), "⌄")
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        await ctx.sleep(0.8)
+        let look = scheme.rawValue
+        await E2EInput.click(at: NSPoint(x: chevron.midX, y: chevron.midY), in: mini)
+        try await ctx.waitUntil("\(look): ⌄ opens the list", timeout: 3) { list.phase == .shown }
+        let window = try ctx.unwrap(list.window, "the list's window")
+        ctx.expect(window.effectiveAppearance.isDark == (scheme == .dark), "\(look): the list is \(look)")
+        await PopoverGlassProbe.shoot(ctx, mini, window, "mini-window-list-\(look)")
+        await E2EInput.press(.escape, in: window)
+        try await ctx.waitUntil("\(look): Esc closes the list", timeout: 3) { list.phase == .hidden }
+        await ctx.sleep(0.6)
       }
     }
 

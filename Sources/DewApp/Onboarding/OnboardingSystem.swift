@@ -120,6 +120,8 @@ final class OnboardingSystem {
     self.commands = commands
     self.importer = importer
     self.store = OnboardingStateStore(userDataDirectory: userDataDirectory)
+    // A new setup shows Browse in peace's ad before the blocker pops it, as the first one did.
+    PreviewAdPage.popped = false
     walkthroughMarker = userDataDirectory.appendingPathComponent("walkthrough-after-setup")
     if let importer {
       let flow = ImportFlow(presetTypes: nil)
@@ -183,12 +185,16 @@ final class OnboardingSystem {
   /// The page changed: what it needs.
   func pageDidAppear() {
     if !model.completed {
+      // Where setup is (docs/analytics.md): a page's name, nothing picked on it.
+      Analytics.capture(.setupPageShown(model.page.rawValue))
       store.saveProgress(page: model.page, startedFresh: startedFresh, importLanded: importLanded || importSummary != nil,
                          showsApps: model.showsApps)
     }
     // Off the import page (Continue, Continue without it, Start fresh): a wait for a System Settings switch stops, so
     // nothing comes in later behind another page.
     if model.page != .importData { stopWaitingForSwitch() }
+    // Look opens on its tiles, coming back to it too.
+    if model.page != .look { editingCustomTheme = false }
     switch model.page {
     case .importData:
       prepareImportIfNeeded()
@@ -239,7 +245,7 @@ final class OnboardingSystem {
   func completeForReturningAccount() {
     guard !model.completed else { return }
     startsWalkthroughOnCompletion = false
-    model.complete()
+    model.complete(skipped: true)
   }
 
   /// Pick your apps comes when the import brings no applets: the browser picked doesn't (anything but Arc or Zen), the
@@ -413,6 +419,7 @@ final class OnboardingSystem {
   /// The chevron. From what comes over back to the browsers, the page stops following the import, and a wait for a System
   /// Settings switch stops (it doesn't go on behind the browsers once the switch is on).
   func goBack() {
+    if model.page == .look, editingCustomTheme { closeCustomTheme(); return }
     if model.page == .importData, model.importStage == .what {
       importFollower?.cancel()
       if stopWaitingForSwitch() { importFlow?.problem = nil }
@@ -528,10 +535,40 @@ final class OnboardingSystem {
     set { env.context.colorScheme = newValue }
   }
 
+  /// The Custom theme's colours (the theme picker's; Settings' Edit theme changes the same).
+  var customTheme: CustomTheme {
+    get { env.context.customTheme }
+    set { env.context.customTheme = newValue }
+  }
+
+  /// Look shows the theme picker in place of the tiles (Personal picked), the app on the right following it.
+  var editingCustomTheme = false
+
+  /// Personal's tile: picks the Custom theme and opens the picker.
+  func editCustomTheme() {
+    colorScheme = .custom
+    model.moveWithinPage(back: false)
+    editingCustomTheme = true
+  }
+
+  /// Back from the picker to the tiles (Personal stays picked).
+  func closeCustomTheme() {
+    model.moveWithinPage(back: true)
+    editingCustomTheme = false
+  }
+
   /// The passwords the import brought ("214" from "Arc"), for The basics.
   var importedPasswords: (count: String, source: String)? {
     guard let summary = importSummary, summary.passwords > 0 else { return nil }
     return (SetupImport.format(summary.passwords), summary.browser.displayName)
+  }
+
+  // MARK: App icon
+
+  /// Dew's icon in the Dock (Settings › General › Look's App icon): picked here, it's on the Dock at once.
+  var appIcon: AppIconController.Choice {
+    get { AppIconController.shared.choice }
+    set { AppIconController.shared.select(newValue) }
   }
 
   // MARK: Basics
@@ -544,6 +581,27 @@ final class OnboardingSystem {
   var aiOn: Bool { AppExtras.isPresent && (env.backend?.ai.enabled ?? true) }
 
   func setAI(_ on: Bool) { env.backend?.ai.enabled = on }
+
+  /// The ad blocker isn't off (Dew's own, or an extension).
+  var adBlockerOn: Bool { (extensionDefaults?.currentAdBlocker ?? ExtensionDefaults.builtIn) != ExtensionDefaults.off }
+
+  /// The extension blocking ads, when it's one rather than Dew's own.
+  var adBlockerExtensionName: String? {
+    guard let provider = extensionDefaults, adBlockerOn, provider.currentAdBlocker != ExtensionDefaults.builtIn else { return nil }
+    return provider.adBlockerChoices.first { $0.id == provider.currentAdBlocker }?.title
+  }
+
+  /// The blocker that was on when the switch turned it off: on again, the same one comes back (an extension stays the
+  /// extension), not Dew's own in its place.
+  @ObservationIgnored private var adBlockerBeforeOff: String?
+
+  /// Browse in peace's switch: off, or back to what blocked ads before (Dew's own the first time).
+  func setAdBlocker(on: Bool) {
+    guard let provider = extensionDefaults else { return }
+    let (set, keep) = ExtensionDefaults.adBlocker(on: on, current: provider.currentAdBlocker, before: adBlockerBeforeOff)
+    adBlockerBeforeOff = keep
+    provider.setDefaultAdBlocker(set)
+  }
 
   func setSearchEngine(_ engine: SearchEngine) { env.settings.settings.preferredSearchEngine = engine }
   func setShortcutMode(_ mode: ShortcutMappingMode) { env.setMappingMode(mode) }
@@ -589,6 +647,7 @@ final class OnboardingSystem {
     await ask()
     refreshDefaultBrowser()
     defaultDeclined = !dewIsDefault && !defaultAskCancelled
+    if dewIsDefault { Analytics.capture(.defaultBrowserSet(from: "setup")) }
     return dewIsDefault
   }
 

@@ -55,6 +55,8 @@ final class TwinEmptyDropArea: NSView {
     layer?.addSublayer(glyph)
     text.alignment = .center
     text.isSelectable = false
+    // Lines break where they're full, as today's `Text` does (no strategy evening them out).
+    text.lineBreakStrategy = []
     addSubview(text)
     shown = Shown(self)
     observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
@@ -120,14 +122,18 @@ final class TwinEmptyDropArea: NSView {
       shownText = (section, shown.quick, shown.quickKeys, ink)
       text.attributedStringValue = NSAttributedString(string: EmptyAreaCopy.text(for: section, quick: shown.quick, quickKeys: shown.quickKeys), attributes: [
         .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: ink,
-        .paragraphStyle: { let p = NSMutableParagraphStyle(); p.alignment = .center; return p }(),
+        // No line-break strategy evening the lines out: today's `Text` breaks where a line is full.
+        .paragraphStyle: { let p = NSMutableParagraphStyle(); p.alignment = .center; p.lineBreakStrategy = []; return p }(),
       ])
     }
     let inner = area.insetBy(dx: 18, dy: 18)
-    // The label keeps 2 pt either side of its text (`TwinLabel`): its wrapping width is 4 pt wider than the text's, as
-    // today's `Text` wraps at the inner width itself (Quick's line broke a word early).
-    text.preferredMaxLayoutWidth = max(0, inner.width + 4)
-    let ts = text.sizeThatFits(NSSize(width: max(0, inner.width + 4), height: .greatestFiniteMagnitude))
+    // A wrapping field keeps 4 pt either side of its text (its cell's inset and the line fragment's padding, measured:
+    // a 210.33 pt line fits from 218.5 pt), and today's `Text` keeps a line a fraction of a point past its width on one
+    // line (Quick's first sentence, 210.33 pt in a 210 pt Text): its wrapping width is the inner width + 8.5 (pixel
+    // sweep: Quick's "yet." went to the second line).
+    let wrapWidth = max(0, inner.width + 8.5)
+    text.preferredMaxLayoutWidth = wrapWidth
+    let ts = text.sizeThatFits(NSSize(width: wrapWidth, height: .greatestFiniteMagnitude))
     let scale = window?.backingScaleFactor ?? 2
     // Side's icon: once the area is as tall as it'd need (a point short still fits).
     let showsIcon = section == .side
@@ -148,7 +154,7 @@ final class TwinEmptyDropArea: NSView {
     }
     // The whole wrapping width (its lines centred in it): framed at the measured width, the cell wrapped its first line
     // again a hair narrower than today's (Quick's "yet." went to the second line).
-    text.frame = CGRect(x: inner.minX - 2, y: TwinPixel.round(stackTop + iconHeight, scale: scale), width: max(0, inner.width + 4),
+    text.frame = CGRect(x: inner.minX - 4 - 0.25, y: TwinPixel.round(stackTop + iconHeight, scale: scale), width: wrapWidth,
                         height: ts.height)
   }
 

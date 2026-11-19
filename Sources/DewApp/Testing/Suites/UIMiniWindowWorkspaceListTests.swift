@@ -19,10 +19,17 @@ extension UISuites {
       let chevron = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini), "⌄")
       let at = NSPoint(x: chevron.midX, y: chevron.midY)
       let pageBefore = tab.workspace
+      let frameBefore = mini.frame
 
       // Open: the field has the keyboard, the theme's appearance, and "m" types.
       await E2EInput.click(at: at, in: mini)
       try await ctx.waitUntil("⌄ opens the list", timeout: 3) { list.phase == .shown }
+      if let filter = (mini as? MiniWindow)?.titleBarDoubleClick {
+        ctx.log("the window frame's gestures: \(filter.frameGestures)")
+        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 {
+          ctx.expect(filter.isGuarding, "macOS 27's title-bar double-click is found (and counts no clicks here)")
+        }
+      }
       let window = try ctx.unwrap(list.window, "list window")
       ctx.env.registerOwnWindow(window)
       try await ctx.waitUntil("its field has the keyboard", timeout: 2) { window.isKeyWindow && window.firstResponder is NSTextView }
@@ -77,6 +84,9 @@ extension UISuites {
       try await ctx.waitUntil("⌄ again closes it", timeout: 3) { list.phase == .hidden }
       await ctx.sleep(0.5)
       ctx.expect(list.phase == .hidden, "and it stays closed (no reopening on the same click)")
+      // macOS 27 counts two clicks in the title bar by their time and place as its double-click: the window filled the
+      // screen and the next click missed the moved ⌄. Clicks on ⌄ never count (`TitleBarDoubleClickFilter`).
+      ctx.expect(mini.frame == frameBefore, "quick clicks on ⌄ leave the window as it was", "\(frameBefore) → \(mini.frame)")
 
       // ⌄ (or M) while it's closing: it shows again once closed.
       await E2EInput.click(at: at, in: mini)
@@ -87,7 +97,7 @@ extension UISuites {
       list.close()
       try await ctx.waitUntil("closed", timeout: 3) { list.phase == .hidden }
 
-      // A click outside it, through the window server (a posted event doesn't reach NSPopover's transient monitor).
+      // A click outside it, through the window server (a posted event doesn't reach the popover's monitor of clicks in other apps).
       await E2EInput.click(at: at, in: mini)
       try await ctx.waitUntil("open", timeout: 3) { list.phase == .shown }
       await ctx.sleep(0.3)
@@ -105,6 +115,23 @@ extension UISuites {
         list.close()
         try await ctx.waitUntil("closed", timeout: 3) { list.phase == .hidden }
       }
+
+      // A double-click on the header's empty strip zooms the window once (the strip's own; macOS's title-bar double-click
+      // counts none here), and again puts it back.
+      // Under the header's pills (5 to 41 pt down), above the page card (46 pt down), in the window's middle.
+      @MainActor func strip() throws -> NSPoint {
+        let y = mini.frame.height - 43.5
+        return try ctx.unwrap(stride(from: mini.frame.width / 2, to: mini.frame.width - 20, by: 2).map { NSPoint(x: $0, y: y) }.first {
+          mini.contentView?.superview?.hitTest($0) is TopBarChromeNSView
+        }, "an empty spot on the header")
+      }
+      let unzoomed = mini.frame.size
+      await E2EInput.click(at: try strip(), in: mini, clickCount: 2)
+      try await ctx.waitUntil("a double-click on the header zooms the window", timeout: 3) { mini.isZoomed }
+      await ctx.sleep(0.8)
+      ctx.expect(mini.isZoomed, "and it stays zoomed (zoomed once, not twice)")
+      await E2EInput.click(at: try strip(), in: mini, clickCount: 2)
+      try await ctx.waitUntil("another double-click puts it back", timeout: 3) { !mini.isZoomed && mini.frame.size == unzoomed }
 
       // The mini-window closing while the list shows takes the list with it.
       await E2EInput.click(at: at, in: mini)

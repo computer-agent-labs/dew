@@ -274,7 +274,8 @@ struct FolderRowView: View {
       // Pointer action: folder-menu
       .contextMenu { FolderMenuContent(folder: folder) }
       .dewPointerStyle(.link)
-      .dewPopover(isPresented: iconPicker, arrowEdge: .trailing) {
+      // Pointed at the whole row: a click on it closes the picker and goes on.
+      .dewPopover(isPresented: iconPicker, arrowEdge: .trailing, anchorClickPassesThrough: true) {
         FolderIconPicker(selected: folder.icon) { app.actions.setIcon($0, for: folder) }
       }
       .background {
@@ -447,7 +448,8 @@ struct DividerRowView: View {
       .dewToolTipRowHovered(hovered)
       // As a closed folder's row: its peek comes out where its tooltips would.
       .dewToolTipsHidden(divider.isCollapsed && !FolderLayout.pages(under: divider).isEmpty)
-      .dewPopover(isPresented: iconPicker, arrowEdge: .trailing) {
+      // Pointed at the whole row: a click on it closes the picker and goes on.
+      .dewPopover(isPresented: iconPicker, arrowEdge: .trailing, anchorClickPassesThrough: true) {
         FolderIconPicker(selected: divider.icon) { app.actions.setIcon($0, for: divider) }
       }
       .background {

@@ -20,7 +20,8 @@ import QuartzCore
 final class TwinWorkspaceRowView: NSView {
   weak var controller: WorkspaceRowController?
   private weak var app: AppState?
-  /// The row's material while it moves: its fill and its emboss shadow, from the one path.
+  /// The row's material while it moves: its fill and its emboss shadow, from the one path. Over the frame's picture its
+  /// fill is the underlay's `tint` (one edge with the picture), and this layer keeps the shadow.
   private let material = TwinStillShapeLayer()
   /// The material's own view (layer-hosting), so it lies where its view does among the row's subviews (today's
   /// `materialHost`, d0cbe63d3). A layer added by hand to the row's layer went under every subview's (AppKit orders
@@ -110,7 +111,7 @@ final class TwinWorkspaceRowView: NSView {
     // background's light then comes in over the moving one).
     addSubview(materialHost)
     addSubview(restBackground)
-    material.opacity = 0
+    setMaterialOpacity(0)
     material.actions = ["path": NSNull(), "shadowPath": NSNull(), "opacity": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     materialHost.layer?.addSublayer(material)
     // A sublayer: it takes the material's opacity and its mask (the drop's circle) as the material's own shadow did. No
@@ -202,13 +203,21 @@ final class TwinWorkspaceRowView: NSView {
     // rows through it. Over our flat colour (Reduce Transparency, unsupported glass) no picture lies under it, and its
     // resting glass is the fill over the flat grey: the moving shape is that same colour, opaque, so opening and closing
     // keep the colour (main's d37e276d6).
+    // Over the picture the fill is drawn by the underlay inside the same cut (`MaxGlassFrameUnderlay.tint`, main's
+    // 439617073): one edge for both, no light rim round the moving shape in dark.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
     if frameUnderlay.isShowing {
-      material.fillColor = colors.glassOpacity.flatMap { solid.copy(alpha: CGFloat($0)) } ?? solid
+      material.fillColor = nil
+      frameUnderlay.tint.backgroundColor = colors.glassOpacity.flatMap { solid.copy(alpha: CGFloat($0)) } ?? solid
     } else if MaxGlass.drawsFlat, let alpha = colors.glassOpacity {
       material.fillColor = Self.over(solid, alpha: alpha, on: MaxGlass.flatColour(dark: colors.dark)) ?? solid
+      frameUnderlay.tint.backgroundColor = nil
     } else {
       material.fillColor = solid
+      frameUnderlay.tint.backgroundColor = nil
     }
+    CATransaction.commit()
     // `EmbossedEdges`'s shadow, exactly: black 11.5 % (45 % dark), 1.5 pt blur, 0.75 pt right and 1.25 pt down.
     let shadowed: CALayer = materialShadow
     shadowed.shadowColor = NSColor.black.cgColor
@@ -630,7 +639,7 @@ final class TwinWorkspaceRowView: NSView {
       CATransaction.setDisableActions(true)
       CATransaction.setCompletionBlock(done)
       material.removeAllAnimations()
-      material.opacity = 0
+      setMaterialOpacity(0)
       setShape(restingPath, mask: true)
       restBackground.layer?.opacity = 0
       underlayLayer?.removeAllAnimations()
@@ -662,7 +671,7 @@ final class TwinWorkspaceRowView: NSView {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       CATransaction.setCompletionBlock(done)
-      for l in [underlayLayer, restBackground.layer, shelf.layer, content.layer, material].compactMap({ $0 }) { animate(l, "opacity", to: 0, duration: 0.12) }
+      for l in [underlayLayer, restBackground.layer, shelf.layer, content.layer, material, frameUnderlay.tint].compactMap({ $0 }) { animate(l, "opacity", to: 0, duration: 0.12) }
       CATransaction.commit()
       return
     }
@@ -735,7 +744,7 @@ final class TwinWorkspaceRowView: NSView {
       // the same colour) is fully there under the moving one, which fades off it, so the light ramps in rather than popping
       // (and out first when closing). Never two half-clear layers: the pages under the row showed through them.
       restBackground.layer?.opacity = frame.lightAlpha > 0 ? 1 : 0
-      material.opacity = Float(1 - frame.lightAlpha)
+      setMaterialOpacity(Float(1 - frame.lightAlpha))
       // Over the frame's picture nothing can show through, so the still background fades in over the moving one with
       // its light, and the moving one fades under it just so the two together stay the still tint: still at `l` over
       // moving at `(1 − l) / (1 − l·a)` (a = the glass's fill) is the still look alone at every `l`. Stacked, the still
@@ -744,7 +753,7 @@ final class TwinWorkspaceRowView: NSView {
         let l = Float(frame.lightAlpha)
         restBackground.layer?.opacity = l
         let m = (1 - l) / max(0.001, 1 - l * Float(a))
-        material.opacity = m
+        setMaterialOpacity(m)
         // Its shadow fades as the tint does, not as the material: 1 − l·a, so it shows at m·(1 − l·a) = 1 − l while the
         // still one's comes in at l (7e2cd740e, 0379e1c04).
         materialShadow.opacity = 1 - l * Float(a)
@@ -771,7 +780,7 @@ final class TwinWorkspaceRowView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     setShape(restingPath, mask: true)
-    material.opacity = 0
+    setMaterialOpacity(0)
     underlayLayer?.removeAllAnimations()
     underlayLayer?.opacity = 1
     restBackground.layer?.opacity = 1
@@ -789,7 +798,7 @@ final class TwinWorkspaceRowView: NSView {
   private func hideAll() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for l in [underlayLayer, restBackground.layer, shelf.layer, content.layer, material].compactMap({ $0 }) {
+    for l in [underlayLayer, restBackground.layer, shelf.layer, content.layer, material, frameUnderlay.tint].compactMap({ $0 }) {
       l.removeAllAnimations()
       l.opacity = 0
     }
@@ -826,6 +835,13 @@ final class TwinWorkspaceRowView: NSView {
   // MARK: Animation helpers
 
   /// The row's one shape: its material and its shadow, and (`mask`) the tiles' mask.
+  /// The moving material's opacity: its shadow, and its fill wherever that's drawn (over the frame's picture, the
+  /// underlay's `tint`).
+  private func setMaterialOpacity(_ opacity: Float) {
+    material.opacity = opacity
+    frameUnderlay.tint.opacity = opacity
+  }
+
   private func setShape(_ path: CGPath, mask: Bool) {
     material.path = path
     setShadowPath(path)

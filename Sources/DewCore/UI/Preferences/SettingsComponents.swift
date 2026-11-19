@@ -223,13 +223,17 @@ public struct SettingsToggle: View {
   private let disabled: Bool
   private let disabledValue: Bool
   private let note: String?
+  /// The switch's whole accessibility and E2E id, in place of `preferences.toggle.<id>` (a switch outside Settings:
+  /// Dew Agent's site card).
+  private let testID: String?
   @Binding private var isOn: Bool
 
   public init(_ title: String, subtitle: String? = nil, id: String? = nil, disabled: Bool = false, disabledValue: Bool = false,
-              note: String? = nil, isOn: Binding<Bool>) {
+              note: String? = nil, testID: String? = nil, isOn: Binding<Bool>) {
     self.title = title
     self.subtitle = subtitle
     self.id = id
+    self.testID = testID
     self.disabled = disabled
     self.disabledValue = disabledValue
     self.note = note
@@ -246,8 +250,8 @@ public struct SettingsToggle: View {
         .disabled(disabled)
         .labelsHidden()
         .accessibilityLabel(title)
-        .accessibilityIdentifier("preferences.toggle.\(id ?? title)")
-        .e2eFrame("preferences.toggle.\(id ?? title)")
+        .accessibilityIdentifier(testID ?? "preferences.toggle.\(id ?? title)")
+        .e2eFrame(testID ?? "preferences.toggle.\(id ?? title)")
     }
   }
 }

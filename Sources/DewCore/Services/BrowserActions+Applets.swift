@@ -111,6 +111,7 @@ extension BrowserActions {
       library.activeApplet = tab
       fx.didActivate(tab)
     }
+    Analytics.capture(.appletAdded(from: "page"))
     return true
   }
 
@@ -148,6 +149,7 @@ extension BrowserActions {
     }
     let wasActive = library.activeApplet === tab
     library.removeApplet(tab)
+    Analytics.capture(.appletRemoved)
     tab.appletOrigin = nil
     if let parent {
       tab.displayInSideView = parent.displayInSideView
@@ -224,6 +226,7 @@ extension BrowserActions {
     voluntaryChange = true
     if library.activeApplet !== tab { library.activeApplet = tab }
     fx.didActivate(tab)
+    Analytics.capture(.appletOpened)
   }
 
   /// Back from the open applet to the page shown before it (⌘W / ⌘D on an applet: it stays pinned and loaded).
@@ -251,7 +254,11 @@ extension BrowserActions {
     let candidates = workspace.tabs.filter { AppletPicker.page($0.url, isFor: choice) && canPinAsApplet($0) }
     let page = candidates.first { $0 === workspace.primaryTab && library.activeApplet == nil }
       ?? candidates.max { ($0.lastAccessed ?? .distantPast) < ($1.lastAccessed ?? .distantPast) }
-    guard let page else { return addApplet(url: choice.url, title: choice.kind == .address ? nil : choice.name) }
+    guard let page else {
+      let added = addApplet(url: choice.url, title: choice.kind == .address ? nil : choice.name)
+      if added != nil { Analytics.capture(.appletAdded(from: "new")) }
+      return added
+    }
     pinAsApplet(page)
     goToApplet(page)
     return page

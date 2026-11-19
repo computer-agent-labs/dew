@@ -2,12 +2,13 @@ import os
 import XCTest
 @testable import DewCore
 
-/// Engine 158 drops every saved cookie when it loads (a non-default data folder's old Keychain key). At
-/// the next launch the first sync, then the first cookie check, finds none of the sites the server has, and each goes up
-/// as an empty set based on the server's. The server now refuses such a wipe (`live.ts` `cookieWipe`: a push emptying 5
-/// or more sites that have cookies) as stale, so the Mac takes the server's sets back; fewer empty sets (a person
-/// signing out of a site, or clearing a few) go in as before. Log out of Dew sends nothing and puts nothing back.
-/// Test cookies only.
+/// When an engine drops every saved cookie as it loads (a non-default data folder's old Keychain key, as engine 158
+/// did), at the next launch the first sync, then the first cookie check, finds none of the sites the server has, and
+/// each goes up as an empty set based on the server's. The server now refuses such a wipe (`live.ts` `cookieWipe`: a
+/// push emptying 5 or more sites that have cookies) as stale, so the Mac takes the server's sets back; fewer empty sets
+/// (a person signing out of a site, or clearing a few) go in as before. A clear the person makes on purpose (Clear
+/// data) goes up marked `cleared`, which the server takes however many sites it empties. Log out of Dew sends nothing
+/// and puts nothing back. Test cookies only.
 @MainActor
 final class LiveSyncCookieWipeTests: XCTestCase {
   private var server: FakeLiveServer!
@@ -86,6 +87,7 @@ final class LiveSyncCookieWipeTests: XCTestCase {
     try await wipeAndRelaunch(a)
     XCTAssertEqual(pendingSets(a), 5)
     try await a.round()
+    XCTAssertEqual(marked(server), [], "a wipe the cookie check found is never marked")
     XCTAssertEqual(rows(server), before, "the server's sets are untouched")
     XCTAssertEqual(cookies(a), seeded, "A's cookies come back")
     XCTAssertFalse(a.live.state.hasPending)
@@ -95,7 +97,7 @@ final class LiveSyncCookieWipeTests: XCTestCase {
     XCTAssertEqual(cookies(b), seeded, "B keeps its own")
   }
 
-  /// A person signing out of a site (its cookies all gone), on an app that marks nothing: the empty set goes in and the
+  /// A person signing out of a site (its cookies all gone), which is never marked: the empty set goes in and the
   /// site's cookies go on the other Mac, and never come back here. So does clearing up to 4 sites at once.
   func testSigningOutOfOneSiteOrClearingUpToFourStillSyncs() async throws {
     try await seed()
@@ -119,20 +121,137 @@ final class LiveSyncCookieWipeTests: XCTestCase {
     try await b.round()
     XCTAssertEqual(cookies(b), ["p_epsilon": "t-epsilon"])
     XCTAssertEqual(cookies(a), ["p_epsilon": "t-epsilon"])
+    XCTAssertEqual(marked(server), [], "none of it marked")
   }
 
-  /// Until the app marks a clear made on purpose (`cleared`, a follow-up), "Clear data (all websites)", or 5 or more sites
-  /// cleared at once, looks like a wipe to the server: refused, the sets come back on this Mac, and the other Macs keep
-  /// theirs.
-  func testClearingAllWebsitesIsTakenForAWipeUntilTheAppMarksIt() async throws {
+  /// Preferences › Websites › Clear data, as the app does it (`AppState.clearWebsiteData`): the engine clears, then live
+  /// sync hears it was the person's (`sites` nil: every website of Personal).
+  private func clearOnPurpose(_ sites: [String]?, on mac: LiveMac) async {
+    if let sites {
+      let wanted = Set(sites.map { WebsiteDataCatalog.site(ofCookieDomain: $0) ?? $0 })
+      mac.cookieStore.cookies[.shared] = mac.cookieStore.cookies[.shared]?.filter { !WebsiteDataCatalog.cookie(domain: $0.value.domain, isIn: wanted) }
+    } else {
+      mac.cookieStore.cookies[.shared] = [:]
+    }
+    mac.live.websiteDataCleared(profile: mac.library.profile(withID: nil)!, sites: sites)
+    await mac.live.checkCookies()
+  }
+
+  private func marked(_ server: FakeLiveServer) -> [String] { server.cookieSetsPushed.filter(\.cleared).map(\.id).sorted() }
+
+  /// "Clear data (all websites)": every site's empty set goes up marked `cleared`, the server takes them (5, enough to be
+  /// a wipe unmarked), and the account's other Mac loses those cookies too. They stay gone here.
+  func testClearingAllWebsitesOnPurposeGoesThroughAndReachesTheOtherMac() async throws {
     try await seed()
     a.clock += 20
-    a.cookieStore.cookies = [:]
+    await clearOnPurpose(nil, on: a)
+    try await a.round()
+    XCTAssertEqual(marked(server), ["alpha", "beta", "delta", "epsilon", "gamma"].map { "personal/\($0).example" })
+    XCTAssertEqual(rows(server).map { $0.hasSuffix(" 0") }, Array(repeating: true, count: 5), "every set on the server is empty")
+    XCTAssertEqual(cookies(a), [:], "nothing comes back here")
+    try await b.round()
+    XCTAssertEqual(cookies(b), [:], "the other Mac's go too")
+    for _ in 0..<3 {
+      await a.live.checkCookies()
+      try await a.round(after: 300)
+    }
+    XCTAssertEqual(cookies(a), [:])
+    XCTAssertFalse(a.live.state.hasPending)
+  }
+
+  /// Clear data (all websites), then a quit before the push: the marked sets are kept with live sync's state and go in
+  /// after the launch.
+  func testAClearStillGoesInAfterARelaunch() async throws {
+    try await seed()
+    a.clock += 20
+    await clearOnPurpose(nil, on: a)
+    XCTAssertEqual(a.live.state.pending.values.filter { $0.cleared == true }.count, 5)
+    try await a.relaunch()
+    try await a.round()
+    XCTAssertEqual(marked(server).count, 5)
+    XCTAssertEqual(cookies(a), [:])
+    try await b.round()
+    XCTAssertEqual(cookies(b), [:])
+  }
+
+  /// "Clear data (N websites)" with 5 chosen sites (one named by its host, as a page's Settings does): the same.
+  func testClearingFiveChosenSitesOnPurposeGoesThrough() async throws {
+    try await seed()
+    a.clock += 20
+    await clearOnPurpose(["www.alpha.example", "beta.example", "gamma.example", "delta.example", "epsilon.example"], on: a)
+    try await a.round()
+    XCTAssertEqual(marked(server).count, 5)
+    try await b.round()
+    XCTAssertEqual(cookies(b), [:])
+    XCTAssertEqual(cookies(a), [:])
+  }
+
+  /// The person clears 2 sites while the engine loses every other one in the same run (as 158 did): only the 2 cleared go
+  /// up marked and in; the 8 lost are still a wipe, refused and restored here, and the other Mac keeps them.
+  func testAClearAmidAWipeMarksOnlyTheClearedSites() async throws {
+    try await seed()
+    for site in ["zeta", "eta", "theta", "iota", "kappa"] { a.cookieStore.set("p_\(site)", "t-\(site)", domain: ".\(site).example") }
     await a.live.checkCookies()
     try await a.round()
-    XCTAssertEqual(cookies(a), seeded, "they come back here")
     try await b.round()
-    XCTAssertEqual(cookies(b), seeded)
+    let all = cookies(b)
+    XCTAssertEqual(all.count, 11)
+    a.clock += 20
+    a.cookieStore.cookies = [:]
+    await clearOnPurpose(["alpha.example", "beta.example"], on: a)
+    try await a.round()
+    XCTAssertEqual(marked(server), ["personal/alpha.example", "personal/beta.example"])
+    var kept = all
+    for name in ["sid", "csrf", "p_beta"] { kept[name] = nil }
+    XCTAssertEqual(cookies(a), kept, "the lost sites come back; the cleared two stay gone")
+    try await b.round()
+    XCTAssertEqual(cookies(b), kept, "the other Mac loses only the cleared two")
+  }
+
+  /// The person clears every website while the launch's unmarked wipe is on its way up: the wipe's refusal comes after
+  /// the clear and doesn't undo it; the marked sets go in the next push, and the other Mac loses those cookies too.
+  func testAClearWhileAWipeIsOnItsWayUpIsNotUndoneByTheRefusal() async throws {
+    try await seed()
+    try await wipeAndRelaunch(a)
+    XCTAssertEqual(pendingSets(a), 5)
+    nonisolated(unsafe) let mac = a!
+    let once = OSAllocatedUnfairLock(initialState: false)
+    server.beforePush = {
+      guard once.withLock({ (done: inout Bool) -> Bool in defer { done = true }; return !done }) else { return }
+      await Task { @MainActor in
+        mac.live.websiteDataCleared(profile: mac.library.profile(withID: nil)!, sites: nil)
+        await mac.live.checkCookies()
+      }.value
+    }
+    try await a.round()
+    server.beforePush = nil
+    try await a.round()
+    XCTAssertEqual(marked(server), ["alpha", "beta", "delta", "epsilon", "gamma"].map { "personal/\($0).example" })
+    XCTAssertEqual(rows(server).map { $0.hasSuffix(" 0") }, Array(repeating: true, count: 5), "every set on the server is empty")
+    XCTAssertEqual(cookies(a), [:], "nothing comes back here")
+    try await b.round()
+    XCTAssertEqual(cookies(b), [:])
+  }
+
+  /// The mark is the clear's only: spent by the first cookie check after it. A site whose cookies came back before that
+  /// check (its page set them again) goes up as a set with cookies, and a later sign-out of it is unmarked.
+  func testTheMarkIsSpentByTheFirstCheckAfterTheClear() async throws {
+    try await seed()
+    let sent = server.cookieSetsPushed.count
+    a.clock += 20
+    remove("alpha.example", on: a)
+    a.live.websiteDataCleared(profile: a.library.profile(withID: nil)!, sites: ["alpha.example"])
+    a.cookieStore.set("sid", "t-sid-2", domain: ".alpha.example")
+    await a.live.checkCookies()
+    try await a.round()
+    XCTAssertEqual(marked(server), [])
+    a.clock += 20
+    remove("alpha.example", on: a)
+    await a.live.checkCookies()
+    try await a.round()
+    XCTAssertEqual(server.cookieSetsPushed.dropFirst(sent).map(\.cleared), [false, false], "the new set, then the sign-out, both unmarked")
+    try await b.round()
+    XCTAssertNil(cookies(b)["sid"])
   }
 
   /// Log out of Dew: live sync stops before anything else, so no cookie check runs and nothing goes up for the account;
@@ -158,6 +277,35 @@ final class LiveSyncCookieWipeTests: XCTestCase {
     XCTAssertEqual(cookies(a), kept, "nothing was written into this Mac's cookies")
     try await b.round()
     XCTAssertEqual(cookies(b), seeded, "the account's other Mac keeps its cookies")
+  }
+
+  /// Clear data (all websites), then Log out of Dew at once, before the cookie check the clear asked for: nothing goes up
+  /// for the account, marked or not, through a relaunch; the next account on this Mac's cookie store sends none of it.
+  func testLoggingOutRightAfterAClearSendsNothing() async throws {
+    try await seed()
+    a.sync.start()
+    let before = rows(server), pushes = server.pushes
+    a.cookieStore.cookies[.shared] = [:]
+    a.live.websiteDataCleared(profile: a.library.profile(withID: nil)!, sites: nil)
+    a.backend.account.logOut()
+    XCTAssertFalse(a.live.isActive)
+    try await a.relaunch()
+    for _ in 0..<10 {
+      await a.live.checkCookies()
+      try await a.round(after: 5)
+    }
+    XCTAssertEqual(server.pushes, pushes, "nothing went up for the account")
+    XCTAssertEqual(rows(server), before)
+    let accountB = FakeLiveServer()
+    let x = await LiveMac("mac-a", server: accountB, clock: a.clock, cookieStore: a.cookieStore)
+    try await x.start()
+    for _ in 0..<10 {
+      await x.live.checkCookies()
+      try await x.round(after: 5)
+    }
+    XCTAssertEqual(accountB.cookieSetsPushed.count, 0, "the next account sends none of A's sites")
+    try await b.round()
+    XCTAssertEqual(cookies(b), seeded)
   }
 
   /// The sign-out lands while A's wipe is on its way up: the server's answer (refused, with A's sets) comes after it and

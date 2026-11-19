@@ -961,7 +961,8 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
 
   private func answer(main: Bool) {
     let text = question.allowsReply ? (reply?.stringValue ?? "") : nil
-    AgentPresence.shared.resolve(question.id, main ? .done(text) : .cant(text))
+    // The person's alone (`answerByPerson`): another agent's delivered click or key is refused, the question stays up.
+    AgentPresence.shared.answerByPerson(question.id, main ? .done(text) : .cant(text))
   }
 
   private func messageHeight(width: CGFloat) -> CGFloat {

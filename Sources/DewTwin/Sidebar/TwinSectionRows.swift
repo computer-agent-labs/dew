@@ -362,7 +362,9 @@ final class TwinCreatePageRow: NSView {
     // Quiet until hovered (or lit); with Classic sidebar on, gone during a drag.
     layer?.opacity = shown.classicSidebar && shown.dragging ? 0 : 1
     chip.opacity = 1
-    for l in [plus, label.layer].compactMap({ $0 }) { l.opacity = on ? 1 : 0.8 }
+    // The label's own alpha (its layer may not be made yet: "New Side Page" stayed at full ink).
+    plus.opacity = on ? 1 : 0.8
+    label.alphaValue = on ? 1 : 0.8
   }
 
   private func setHover(_ on: Bool) {

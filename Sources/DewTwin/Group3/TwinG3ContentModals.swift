@@ -3,7 +3,7 @@ import DewCore
 
 /// The page's questions group 3 builds (Content/Modals/PromptModalViews.swift's `PromptModalView` cases), each on the
 /// card today's `ContentModalCard` draws (`TwinPromptCard`): sign-in pages (a site's password, another app, a
-/// certificate), a device chooser, a file question, and the agents' questions. nil for the others (`TwinPrompts`'s).
+/// certificate), a device chooser, a file question, a passkey, and the agents' questions. nil for the others (`TwinPrompts`'s).
 @MainActor
 enum Group3Prompts {
   static func view(for modal: ModalPresenter.Modal, presenter: ModalPresenter, app: AppState) -> NSView? {
@@ -28,6 +28,8 @@ enum Group3Prompts {
       return TwinDeviceChooserModal(app: app, request: request, onDismiss: dismiss)
     case .fileAccess(let question):
       return TwinFileAccessModal.card(app: app, question: question, onDismiss: dismiss)
+    case .passkey(let request):
+      return TwinPasskeyModal(app: app, request: request, onDismiss: dismiss)
     case .agentPermission(let question):
       return TwinAgentPermissionModal(app: app, question: question) { answer, everySite in
         delegate()?.agentPermissions?.answer(question, answer, everySite: everySite)

@@ -1,0 +1,244 @@
+diff --git a/chrome/browser/browser_process_impl.cc b/chrome/browser/browser_process_impl.cc
+index 3c239c7..db4515b 100644
+--- a/chrome/browser/browser_process_impl.cc
++++ b/chrome/browser/browser_process_impl.cc
+@@ -317,33 +317,6 @@ static constexpr base::TimeDelta kEndSessionTimeout = base::Seconds(10);
+ #endif
+ // LINT.ThenChange(//chrome/browser/shutdown_watchdog_mac.cc:EndSessionTimeout)
+ 
+-#if BUILDFLAG(IS_MAC)
+-namespace {
+-
+-// A KeyProvider that always reports `kTemporarilyUnavailable` for a given tag
+-// and is never used for encryption. Used when running with a non-default user
+-// data directory so that default user data directory ("v10") encrypted data
+-// cannot be decrypted.
+-class UnavailableKeyProvider : public os_crypt_async::KeyProvider {
+- public:
+-  explicit UnavailableKeyProvider(std::string tag) : tag_(std::move(tag)) {}
+-  ~UnavailableKeyProvider() override = default;
+-
+-  // os_crypt_async::KeyProvider:
+-  void GetKey(KeyCallback callback) override {
+-    std::move(callback).Run(
+-        tag_, base::unexpected(KeyError::kTemporarilyUnavailable));
+-  }
+-
+-  bool UseForEncryption() override { return false; }
+-
+- private:
+-  const std::string tag_;
+-};
+-
+-}  // namespace
+-#endif  // BUILDFLAG(IS_MAC)
+-
+ using content::BrowserThread;
+ using content::ChildProcessSecurityPolicy;
+ 
+@@ -1692,22 +1665,37 @@ void BrowserProcessImpl::PreMainMessageLoopRun() {
+ 
+ #if BUILDFLAG(IS_MAC)
+   if (base::FeatureList::IsEnabled(features::kUseKeychainKeyProvider)) {
+-    if (!base::FeatureList::IsEnabled(
+-            features::kKeychainKeyProviderUserDataDirProtection) ||
+-        chrome::IsUsingDefaultDataDirectory().value_or(false)) {
+-      providers.emplace_back(
+-          /*precedence=*/10u,
+-          std::make_unique<os_crypt_async::KeychainKeyProvider>());
+-    } else {
+-      constexpr auto kCustomUserDataSalt =
+-          std::to_array<uint8_t>({'p', 'e', 'p', 'p', 'e', 'r'});
+-      providers.emplace_back(
+-          /*precedence=*/10u, std::make_unique<UnavailableKeyProvider>("v10"));
+-      providers.emplace_back(
+-          /*precedence=*/15u,
+-          std::make_unique<os_crypt_async::KeychainKeyProvider>(
+-              "v11", kCustomUserDataSalt));
+-    }
++    // Dew: both key generations are always readable. Upstream blocks
++    // "v10" outside the default data folder (UnavailableKeyProvider) when
++    // KeychainKeyProviderUserDataDirProtection is on, and the cookie store then
++    // deletes every site group holding a v10 cookie at load: an embedder whose
++    // data folder Chromium 156 wrote (all v10) loses its cookies on the first
++    // launch. With the feature off, or in the default folder, upstream has no
++    // "v11" key at all, so v11 cookies are deleted the same way. "v10" (salt
++    // "saltysalt") and "v11" (salt "pepper") come from the same Keychain
++    // password, so reading both adds no access. Both keys come from ONE
++    // Keychain lookup (SharedPassword): they are available or unavailable
++    // together, never one generation without the other. The writer is
++    // upstream's: v11 (precedence 15) outside the default folder with the
++    // feature on, v10 otherwise (v11 drops to 5, read only).
++    constexpr auto kV10Salt = std::to_array<uint8_t>(
++        {'s', 'a', 'l', 't', 'y', 's', 'a', 'l', 't'});
++    constexpr auto kCustomUserDataSalt =
++        std::to_array<uint8_t>({'p', 'e', 'p', 'p', 'e', 'r'});
++    auto shared_password = base::MakeRefCounted<
++        os_crypt_async::KeychainKeyProvider::SharedPassword>(/*users=*/2);
++    const bool v11_writes =
++        base::FeatureList::IsEnabled(
++            features::kKeychainKeyProviderUserDataDirProtection) &&
++        !chrome::IsUsingDefaultDataDirectory().value_or(false);
++    providers.emplace_back(
++        /*precedence=*/10u,
++        std::make_unique<os_crypt_async::KeychainKeyProvider>(
++            "v10", kV10Salt, shared_password));
++    providers.emplace_back(
++        /*precedence=*/v11_writes ? 15u : 5u,
++        std::make_unique<os_crypt_async::KeychainKeyProvider>(
++            "v11", kCustomUserDataSalt, shared_password));
+   }
+ #endif  // BUILDFLAG(IS_MAC)
+ 
+diff --git a/components/os_crypt/async/browser/keychain_key_provider.h b/components/os_crypt/async/browser/keychain_key_provider.h
+index cd7671c..b3ba961 100644
+--- a/components/os_crypt/async/browser/keychain_key_provider.h
++++ b/components/os_crypt/async/browser/keychain_key_provider.h
+@@ -13,6 +13,10 @@
+ #include "base/containers/span.h"
+ #include "base/gtest_prod_util.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/memory/ref_counted.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/synchronization/lock.h"
++#include "base/thread_annotations.h"
+ #include "base/types/expected.h"
+ #include "components/os_crypt/async/browser/key_provider.h"
+ 
+@@ -27,9 +31,39 @@ namespace os_crypt_async {
+ class COMPONENT_EXPORT(OS_CRYPT_ASYNC) KeychainKeyProvider
+     : public KeyProvider {
+  public:
++  // Dew: one Keychain lookup for several providers (for example "v10" and
++  // "v11", which derive their keys from the same password with different
++  // salts). The first provider to ask reads the Keychain; the others get the
++  // same answer, so the providers either all get a key or all fail: never one
++  // generation without the other. The password is cleared once `users`
++  // providers have taken it.
++  class COMPONENT_EXPORT(OS_CRYPT_ASYNC) SharedPassword
++      : public base::RefCountedThreadSafe<SharedPassword> {
++   public:
++    explicit SharedPassword(int users);
++    SharedPassword(const SharedPassword&) = delete;
++    SharedPassword& operator=(const SharedPassword&) = delete;
++
++    // Runs on a worker thread. Empty when the Keychain gave no password.
++    std::string Get(crypto::apple::KeychainV2& keychain);
++
++   private:
++    friend class base::RefCountedThreadSafe<SharedPassword>;
++    ~SharedPassword();
++
++    base::Lock lock_;
++    bool looked_up_ GUARDED_BY(lock_) = false;
++    int users_left_ GUARDED_BY(lock_);
++    std::string password_ GUARDED_BY(lock_);
++  };
++
+   KeychainKeyProvider();
+   KeychainKeyProvider(std::string key_tag,
+                       base::span<const uint8_t> pbkdf2_salt);
++  // Dew: as above, with the password from `shared_password`.
++  KeychainKeyProvider(std::string key_tag,
++                      base::span<const uint8_t> pbkdf2_salt,
++                      scoped_refptr<SharedPassword> shared_password);
+   KeychainKeyProvider(const KeychainKeyProvider&) = delete;
+   KeychainKeyProvider& operator=(const KeychainKeyProvider&) = delete;
+   ~KeychainKeyProvider() override;
+@@ -55,6 +89,7 @@ class COMPONENT_EXPORT(OS_CRYPT_ASYNC) KeychainKeyProvider
+   raw_ptr<crypto::apple::KeychainV2> keychain_for_testing_ = nullptr;
+   const std::string key_tag_;
+   const std::vector<uint8_t> pbkdf2_salt_;
++  const scoped_refptr<SharedPassword> shared_password_;
+ };
+ 
+ }  // namespace os_crypt_async
+diff --git a/components/os_crypt/async/browser/keychain_key_provider.mm b/components/os_crypt/async/browser/keychain_key_provider.mm
+index 54dca77..3d65382 100644
+--- a/components/os_crypt/async/browser/keychain_key_provider.mm
++++ b/components/os_crypt/async/browser/keychain_key_provider.mm
+@@ -4,6 +4,7 @@
+ 
+ #include "components/os_crypt/async/browser/keychain_key_provider.h"
+ 
++#include <algorithm>
+ #include <array>
+ #include <memory>
+ #include <string>
+@@ -40,7 +41,8 @@ constexpr size_t kIterations = 1003;
+ base::expected<Encryptor::Key, KeyProvider::KeyError> GetKeyTask(
+     crypto::SubtlePassKey subtle_passkey,
+     base::span<const uint8_t> pbkdf2_salt,
+-    crypto::apple::KeychainV2* keychain_for_testing) {
++    crypto::apple::KeychainV2* keychain_for_testing,
++    scoped_refptr<KeychainKeyProvider::SharedPassword> shared_password) {
+   std::unique_ptr<crypto::apple::FakeKeychainV2> scoped_fake_keychain;
+   crypto::apple::KeychainV2* keychain_to_use = keychain_for_testing;
+   if (!keychain_to_use) {
+@@ -54,8 +56,13 @@ base::expected<Encryptor::Key, KeyProvider::KeyError> GetKeyTask(
+     }
+   }
+ 
+-  KeychainPassword keychain_password(*keychain_to_use);
+-  std::string password = keychain_password.GetPassword();
++  std::string password;
++  if (shared_password) {
++    password = shared_password->Get(*keychain_to_use);
++  } else {
++    KeychainPassword keychain_password(*keychain_to_use);
++    password = keychain_password.GetPassword();
++  }
+ 
+   // `password` can be an empty string if keychain access is denied by the user
+   // or some other error occurs.
+@@ -73,6 +80,26 @@ base::expected<Encryptor::Key, KeyProvider::KeyError> GetKeyTask(
+ 
+ }  // namespace
+ 
++KeychainKeyProvider::SharedPassword::SharedPassword(int users)
++    : users_left_(users) {}
++
++KeychainKeyProvider::SharedPassword::~SharedPassword() = default;
++
++std::string KeychainKeyProvider::SharedPassword::Get(
++    crypto::apple::KeychainV2& keychain) {
++  base::AutoLock lock(lock_);
++  if (!looked_up_) {
++    looked_up_ = true;
++    password_ = KeychainPassword(keychain).GetPassword();
++  }
++  std::string password = password_;
++  if (--users_left_ <= 0) {
++    std::fill(password_.begin(), password_.end(), '\0');
++    password_.clear();
++  }
++  return password;
++}
++
+ KeychainKeyProvider::KeychainKeyProvider()
+     : KeychainKeyProvider(kDefaultKeyTag, kDefaultSalt) {}
+ 
+@@ -80,6 +107,14 @@ KeychainKeyProvider::KeychainKeyProvider(std::string key_tag,
+                                          base::span<const uint8_t> pbkdf2_salt)
+     : key_tag_(std::move(key_tag)), pbkdf2_salt_(base::ToVector(pbkdf2_salt)) {}
+ 
++KeychainKeyProvider::KeychainKeyProvider(
++    std::string key_tag,
++    base::span<const uint8_t> pbkdf2_salt,
++    scoped_refptr<SharedPassword> shared_password)
++    : key_tag_(std::move(key_tag)),
++      pbkdf2_salt_(base::ToVector(pbkdf2_salt)),
++      shared_password_(std::move(shared_password)) {}
++
+ KeychainKeyProvider::KeychainKeyProvider(
+     crypto::apple::KeychainV2* keychain_for_testing)
+     : KeychainKeyProvider(keychain_for_testing, kDefaultKeyTag, kDefaultSalt) {}
+@@ -101,7 +136,7 @@ void KeychainKeyProvider::GetKey(KeyCallback callback) {
+   base::ThreadPool::PostTaskAndReplyWithResult(
+       FROM_HERE, {base::TaskPriority::USER_BLOCKING, base::MayBlock()},
+       base::BindOnce(&GetKeyTask, crypto::SubtlePassKey{}, pbkdf2_salt_,
+-                     keychain_for_testing_),
++                     keychain_for_testing_, shared_password_),
+       base::BindOnce(std::move(callback), key_tag_));
+ }
+ 

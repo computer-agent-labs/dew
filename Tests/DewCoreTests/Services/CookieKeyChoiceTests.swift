@@ -261,5 +261,12 @@ final class CookieKeyChoiceTests: XCTestCase {
     // Spaces and newlines around an entry, as the engine's merge trims them.
     let wrapped = CookieKeyChoice.applying(on, to: ["disable-features": "A,\n KeychainKeyProviderUserDataDirProtection \n"])
     XCTAssertEqual(wrapped["disable-features"], .some("A"))
+    // Any other switch naming the feature is dropped whole; one that doesn't is left as it is.
+    let trials = CookieKeyChoice.applying(on, to: [
+      "force-fieldtrial-params": "T.G:KeychainKeyProviderUserDataDirProtection/1",
+      "force-fieldtrials": "T/G",
+      "--KeychainKeyProviderUserDataDirProtection": nil,
+    ])
+    XCTAssertEqual(trials, ["force-fieldtrials": "T/G"])
   }
 }

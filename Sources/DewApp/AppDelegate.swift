@@ -100,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
     _ = DewFont.registerBundledFonts()
     LaunchMarks.mark("app.fontsRegistered")
+    installAnalytics()
     do {
       try openAccountData(firstLaunch: true)
     } catch {
@@ -158,6 +159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       LaunchMarks.mark("hindsight.made")
       installBackend(app: app, commands: commands, later: later)
       LaunchMarks.mark("backend.installed")
+      // After the backend's start (queued just above): the stored session is read by then, so the launch is the account's.
+      // After an account switch: the switch and the waiting sign-in are this data's now.
+      if firstLaunch { later.service("services.analytics") { Analytics.client?.launched() } } else { Analytics.client?.dataOpened() }
       services.start(later: later.service)
       LaunchMarks.mark("services.started")
       app.start()
@@ -986,6 +990,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationWillTerminate(_ notification: Notification) {
     QuitMarks.mark("app.willTerminate")
+    Analytics.client?.suspend()
     Self.quitLog.notice("quit: will terminate")
     PowerOffQuit.answerHeld()
     services?.commandLine?.stop()
@@ -1027,6 +1032,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidBecomeActive(_ notification: Notification) {
     AppActivation.startedInBackground = false
+    Analytics.client?.becameActive()
   }
 
   // MARK: Default browser / external URLs

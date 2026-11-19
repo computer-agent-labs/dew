@@ -453,6 +453,12 @@ final class AppState {
       if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
       // A question a page asked (a site permission) doesn't stay over the page or workspace gone to from the sidebar.
       if !left.isEmpty { self.modals.dismissQuestions(of: left) }
+      // A page shown again brings back its pop-up left unseen (its mini-window closed with the close light).
+      if !self.requiresSignIn {
+        for tab in [primary, secondary].compactMap({ $0 }) where tab.liveState.miniWindowID == nil {
+          if let popup = self.effects.unseenPopup(of: tab) { self.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
+        }
+      }
       if engineAfterCommit, Self.defersEngineUntilCommitted {
         self.syncEngineVisibilityAfterCommit()
       } else {
@@ -869,6 +875,9 @@ final class AppState {
     case .prefer60FPS:
       // The switch (`dew settings high-refresh-rate`) moved "High refresh rate" to Always or Off.
       HighRefreshRateWatch.shared?.setMode(preferences.highRefreshRate)
+    case .shareUsageStats:
+      // Turned off here: what waited goes, with one last event that says so (docs/analytics.md).
+      Analytics.client?.switchChanged()
     case .allowCommandLineControl:
       services.commandLine?.update()
       if preferences.allowCommandLineControl { (NSApp.delegate as? AppDelegate)?.agentPermissions?.switchTurnedOn() }

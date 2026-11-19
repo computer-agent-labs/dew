@@ -29,6 +29,8 @@ public protocol DewCoreExtras: AnyObject, Sendable {
   @MainActor func libraryRead(_ library: BrowserLibrary, in database: AppDatabase) throws
   /// Whether billing is on for the backend's account (Plan & usage's rows show in Settings' search).
   @MainActor func billingIsOn(_ backend: DewBackend) -> Bool
+  /// The usage events the private side sends, for the list of everything Dew sends (`AnalyticsEvent.catalogue`).
+  var analyticsCatalogue: [AnalyticsEvent.CatalogueEntry] { get }
   /// "Bring it over" (`DewBackend.bringOverSigmaOS`) has the account's half of SigmaOS still to bring for `backend`'s
   /// account, and brings it (reporting its own result). Without it, only this Mac's SigmaOS data comes over.
   @MainActor func sigmaOSProfileWanted(_ backend: DewBackend) -> Bool
@@ -47,6 +49,7 @@ public extension DewCoreExtras {
   @MainActor func restorePageReport(_ json: String) -> (any PageReport)? { nil }
   @MainActor func libraryRead(_ library: BrowserLibrary, in database: AppDatabase) throws {}
   @MainActor func billingIsOn(_ backend: DewBackend) -> Bool { false }
+  var analyticsCatalogue: [AnalyticsEvent.CatalogueEntry] { [] }
   @MainActor func sigmaOSProfileWanted(_ backend: DewBackend) -> Bool { false }
   @MainActor func bringOverSigmaOSProfile(_ backend: DewBackend) async {}
 }

@@ -30,6 +30,9 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
     /// A cookie set: the time of the server's set it was compared with (sent as the change's `base`, so a set read
     /// against an older one than the server has is refused, however late it goes up).
     public var base: Double?
+    /// A cookie set emptied by the person on purpose (Clear data, `LiveSyncService.websiteDataCleared`): sent as the
+    /// change's `cleared`, so the server never takes it for part of a wipe (`live.ts` `cookieWipe`). Only on an empty set.
+    public var cleared: Bool?
 
     public var isEmpty: Bool { fields.isEmpty && delete == nil }
   }
@@ -124,7 +127,10 @@ public enum LiveSyncEngine {
           for (field, value) in fields where shown[field] != value {
             note(field, value, in: &pending, now: max(now, (state.base[k]?.times[field] ?? 0) + 1))
           }
-          if key.collection == LiveSyncRecords.cookies, pending.base == nil { pending.base = cookieTime(state.base[k]) }
+          if key.collection == LiveSyncRecords.cookies {
+            if pending.base == nil { pending.base = cookieTime(state.base[k]) }
+            if !isEmptyCookieSet(pending) { pending.cleared = nil }
+          }
           state.pending[k] = pending.isEmpty ? nil : pending
           state.shown[k] = fields
         } else if state.base[k]?.isDeleted == false {
@@ -183,7 +189,11 @@ public enum LiveSyncEngine {
         pending.fields = pending.fields.filter { fields[$0.key] != nil }
         state.held[k] = held?.isEmpty == false ? held : nil
       }
-      if key.collection == LiveSyncRecords.cookies { pending.base = pending.isEmpty ? nil : pending.base ?? cookieTime(base) }
+      if key.collection == LiveSyncRecords.cookies {
+        pending.base = pending.isEmpty ? nil : pending.base ?? cookieTime(base)
+        // Cookies again since the clear (or another set): no longer the person's clear.
+        if !isEmptyCookieSet(pending) { pending.cleared = nil }
+      }
       state.pending[k] = pending.isEmpty ? nil : pending
       if before != (state.pending[k], state.held[k]) { changed.insert(k) }
     }
@@ -207,6 +217,11 @@ public enum LiveSyncEngine {
       local[key] = .some(nil)
     }
     return diff(local, state: &state, now: now)
+  }
+
+  /// A pending cookie set with no cookies in it.
+  static func isEmptyCookieSet(_ pending: LiveSyncState.Pending) -> Bool {
+    pending.delete == nil && pending.fields[LiveCookies.field]?.value == .array([])
   }
 
   /// A cookie set's time on the server's row (0: none, or deleted).
@@ -259,7 +274,8 @@ public enum LiveSyncEngine {
       if let delete = pending.delete { return LiveChange(collection: key.collection, id: key.id, delete: delete) }
       let set = pending.fields.mapValues { [$0.value, .number($0.time)] }
       let base = key.collection == LiveSyncRecords.cookies ? pending.base ?? cookieTime(state.base[key.string]) : nil
-      return LiveChange(collection: key.collection, id: key.id, set: set, create: pending.create ? true : nil, base: base)
+      let cleared = key.collection == LiveSyncRecords.cookies && pending.cleared == true && isEmptyCookieSet(pending) ? true : nil
+      return LiveChange(collection: key.collection, id: key.id, set: set, create: pending.create ? true : nil, base: base, cleared: cleared)
     }
   }
 

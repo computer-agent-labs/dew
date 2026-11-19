@@ -329,7 +329,9 @@ extension DewCommands {
         return { x: at.x !== undefined ? at.x : r.left + r.width / 2, y: at.y !== undefined ? at.y : r.top + r.height / 2, name };
       })()
       """
-    let answer = try await evaluate(browser, script) as? [String: Any]
+    // In Dew's isolated world: the target (a selector, `text=…`) is Dew Agent's words, and a page script that hooked
+    // `querySelector` or a prototype could read it (a selector can carry what Dew Agent read).
+    let answer = try await evaluateInDewWorld(browser, script) as? [String: Any]
     if answer?["hidden"] as? Bool == true { throw Failure("\(target) is hidden, so nothing was sent") }
     guard let found = answer, let x = found["x"] as? Double, let y = found["y"] as? Double else {
       throw Failure("nothing on the page matches \(target)")
@@ -542,7 +544,9 @@ extension DewCommands {
     if option != nil { await show() }
     try await startSettleWatch(progress)
     // Not counted as sent before: a page that doesn't answer still gets `answering`'s limit.
-    guard let result = try await evaluate(browser, script) as? [String: Any] else { return nil }
+    // In Dew's isolated world, as `point(of:)` finds targets: the target and the option are Dew Agent's words, and the page's
+    // scripts mustn't read them. The events it sends still reach the page's own listeners.
+    guard let result = try await evaluateInDewWorld(browser, script) as? [String: Any] else { return nil }
     progress.started = true
     if option == nil, result["error"] == nil { await show() }
     switch result["error"] as? String {

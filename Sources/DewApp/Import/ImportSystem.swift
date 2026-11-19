@@ -762,6 +762,8 @@ final class ImportSystem {
       parts.append(one)
     }
     let summary = BrowserImportSummary.combined(parts) ?? BrowserImportSummary(browser: browser)
+    // Which browser and how much came over, nothing of what (docs/analytics.md).
+    Analytics.capture(.importFinished(summary))
     if !summary.succeeded.isEmpty { onImportApplied(summary) }
     flow.summary = flow.summary.map { $0.merged(with: summary) } ?? summary
     flow.progress = nil

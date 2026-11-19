@@ -18,7 +18,9 @@
 #import "DewPersonInput.h"
 #import "DewPumpActivity.h"
 #import "DewScrollInput.h"
+#include "DewExtensionPromptMatch.h"
 #include "DewTopSampleBackoff.h"
+#include <dlfcn.h>
 #include <libproc.h>
 #include <signal.h>
 
@@ -306,9 +308,9 @@ static BOOL IsSuppressedOverlay(NSWindow* w) {
 
 // An adopted Chrome window's tab strip, toolbar and location bar sit above the host view, out of sight (the ghost is
 // extended by the web contents' insets). A child widget window reaching into that band was placed from there:
-//  - a dialog centred over the web contents: tab- and browser-modal dialogs (print preview, passkeys, Chrome's
-//    confirmations) are placed at the middle of the contents with their top 3 px above the toolbar's bottom
-//    (kConstrainedWindowOverlap). Kept: the page needs its answer.
+//  - a dialog centred over the web contents: tab- and browser-modal dialogs (print preview, Chrome's confirmations;
+//    its passkey dialogs too, which Dew doesn't let show) are placed at the middle of the contents with their
+//    top 3 px above the toolbar's bottom (kConstrainedWindowOverlap). Kept: the page needs its answer.
 //  - a bubble anchored at the location bar's left icon (TOP_LEFT arrow: device choosers, FedCM, site info). Kept as
 //    before: a page's request waits on it (Dew's own choosers aren't there yet).
 //  - anything else is anchored further right in the toolbar: the app menu and extension buttons ("<extension> is
@@ -329,8 +331,8 @@ static DewChromeUIPlacement ChromeUIPlacement(NSWindow* child, NSWindow* parent)
   if (NSIsEmptyRect(web)) {
     // No Chrome UI above the web contents (Chromium patch 0019 gives Chrome's own windows none; or nothing measured
     // yet): no band. A window centred over the page is the page's: a tab-modal dialog, which fades in click-through (and
-    // may first show short: Chrome's security key dialog at 56 pt, then 300), or Chrome's "Press Esc to exit full screen"
-    // bubble, which Dew's own pages show too. Kept, so F29's overlay rule doesn't take them.
+    // may first show short: Chrome's security key dialog did at 56 pt, then 300), or Chrome's "Press Esc to exit full
+    // screen" bubble, which Dew's own pages show too. Kept, so the non-interactive overlay rule doesn't take them.
     const NSRect content = [parent contentRectForFrameRect:parent.frame];
     return fabs(NSMidX(f) - NSMidX(content)) <= 2 ? DewChromeUIKept : DewChromeUIOutside;
   }
@@ -450,7 +452,114 @@ static BOOL IsOrClaimGhost(NSWindow* w) {
   return NO;
 }
 
+// The window server's own alpha for a window, as Chromium's modal animations set it (CGSSetWindowAlpha, private).
+static void SetWindowServerAlpha(NSWindow* w, CGFloat alpha) {
+  typedef int32_t (*SetAlphaFn)(int32_t connection, int32_t window, float alpha);
+  typedef int32_t (*ConnectionFn)(void);
+  static SetAlphaFn setAlpha = (SetAlphaFn)dlsym(RTLD_DEFAULT, "CGSSetWindowAlpha");
+  static ConnectionFn connection = (ConnectionFn)dlsym(RTLD_DEFAULT, "_CGSDefaultConnection");
+  if (setAlpha && connection && w.windowNumber > 0) {
+    setAlpha(connection(), (int32_t)w.windowNumber, (float)alpha);
+  }
+}
+
+// Chrome's modal dialogs (the Web Store install confirmation, uninstall and re-enable ones, an extension's own) come
+// and go with ConstrainedWindowAnimationShow / Hide / Pulse, which set the window server's alpha directly
+// (CGSSetWindowAlpha: a fade from 0, then 1 at the end), never through -setAlphaValue:, so past the hold above: the
+// dialog an acceptor held at 0.02 faded in and stayed fully visible until it was pressed, though AppKit still read
+// 0.02 (measured: the window server's alpha 0.06 → 0.86 within 120 ms, 156 and 158 alike). For a window held nearly
+// invisible, the animation's steps leave the window server's alpha at the window's own: no fade, no warp.
+// Set on an animation once one of its steps ran Chromium's own code (a warp may be on the window from then).
+static const void* kModalAnimationRanKey = &kModalAnimationRanKey;
+
+static BOOL ModalAnimationRan(id animation) {
+  return [objc_getAssociatedObject(animation, kModalAnimationRanKey) boolValue];
+}
+
+// Whether this step of `animation` keeps `w` held. Besides a window already held, a dialog appearing while an acceptor
+// searches is taken here as activationIndependence takes one (shown inactive, with Dew behind or activation suppressed,
+// it isn't asked): only by a Show none of whose steps ran Chromium's code yet, so a modal already on screen (pulsed, or
+// closing) is never taken, and a window is never left with a warp a skipped end step would have cleared.
+static BOOL HoldAgainstModalAnimation(id animation, NSWindow* w) {
+  if (!w || IsGhost(w)) {
+    return NO;
+  }
+  if (IsAcceptingDialog(w) || DewIsHeldExtensionPrompt(w)) {
+    return YES;
+  }
+  static Class show = NSClassFromString(@"ConstrainedWindowAnimationShow");
+  if (g_dialogAcceptorsSearching > 0 && show && [animation isKindOfClass:show] && !ModalAnimationRan(animation) &&
+      [NSStringFromClass(w.class) isEqualToString:@"NativeWidgetMacNSWindow"] && !IsChromeUIOfAdoptedWindow(w)) {
+    SetAcceptingDialog(w, YES);
+    [MarkedAtShow() addObject:w];
+    return YES;
+  }
+  return NO;
+}
+
+static NSWindow* ModalAnimationWindow(id animation) {
+  id w = nil;
+  @try {
+    w = [animation valueForKey:@"window"];
+  } @catch (NSException*) {
+  }
+  return [w isKindOfClass:NSWindow.class] ? w : nil;
+}
+
+static void InstallModalAnimationHooks(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    int installed = 0;
+    NSMutableArray<NSString*>* missing = [NSMutableArray array];
+    for (NSString* name in @[ @"ConstrainedWindowAnimationShow", @"ConstrainedWindowAnimationHide", @"ConstrainedWindowAnimationPulse" ]) {
+      Class cls = NSClassFromString(name);
+      for (NSString* step in @[ @"setWindowStateForStart", @"setWindowStateForValue:", @"setWindowStateForEnd" ]) {
+        SEL sel = NSSelectorFromString(step);
+        if (!cls || !class_getInstanceMethod(cls, sel)) {
+          [missing addObject:[NSString stringWithFormat:@"%@.%@", name, step]];
+          continue;
+        }
+        installed++;
+        const BOOL end = [step isEqualToString:@"setWindowStateForEnd"];
+        if ([step hasSuffix:@":"]) {
+          Hook(cls, sel, ^id(IMP orig) {
+            return ^(id self, float progress) {
+              NSWindow* w = ModalAnimationWindow(self);
+              if (HoldAgainstModalAnimation(self, w)) {
+                SetWindowServerAlpha(w, w.alphaValue);
+                return;
+              }
+              objc_setAssociatedObject(self, kModalAnimationRanKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+              ((void (*)(id, SEL, float))orig)(self, sel, progress);
+            };
+          });
+          continue;
+        }
+        Hook(cls, sel, ^id(IMP orig) {
+          return ^(id self) {
+            NSWindow* w = ModalAnimationWindow(self);
+            if (HoldAgainstModalAnimation(self, w)) {
+              // Held after Chromium's steps ran (picked mid-fade): its end step still clears their warp.
+              if (end && ModalAnimationRan(self)) {
+                ((void (*)(id, SEL))orig)(self, sel);
+              }
+              SetWindowServerAlpha(w, w.alphaValue);
+              return;
+            }
+            objc_setAssociatedObject(self, kModalAnimationRanKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            ((void (*)(id, SEL))orig)(self, sel);
+          };
+        });
+      }
+    }
+    // A class or step renamed in an engine update shows here: Chrome's modal dialogs would fade in past the hold again.
+    Log("modal animation hooks: %d of 9 installed%s%s", installed, missing.count ? "; missing " : "",
+        [missing componentsJoinedByString:@", "].UTF8String);
+  });
+}
+
 static void InstallGhostWindowHooks(Class cls) {
+  InstallModalAnimationHooks();
   // Never key, except during DewBrowser.activate (a synchronous key round-trip that makes Chrome's
   // BrowserList::SetLastActive follow the Dew tab).
   Hook(cls, @selector(canBecomeKeyWindow), ^id(IMP orig) {
@@ -829,6 +938,13 @@ static BOOL RWHVIgnoresHit(NSView* rwhv, NSView* hit, BOOL openMouseDown) {
   return !hitSelf && !openMouseDown;
 }
 
+// The page under `rwhv` ignores the pointer now: something of Dew's covers it (`-setIgnoresMouseMoves:`).
+static BOOL RWHVShielded(NSView* rwhv) {
+  DewWeakBox* box = objc_getAssociatedObject(rwhv, kRWHVOwnerKey);
+  DewBrowser* owner = box.value;
+  return owner && [owner ignoresMouseMoves];
+}
+
 static void InstallRWHVHooks(Class cls) {
   SEL ignoreSel = NSSelectorFromString(@"shouldIgnoreMouseEvent:");
   Hook(cls, ignoreSel, ^id(IMP orig) {
@@ -876,15 +992,38 @@ static void InstallRWHVHooks(Class cls) {
     SEL sel = NSSelectorFromString(selName);
     Hook(cls, sel, ^id(IMP orig) {
       return ^(NSView* self, NSEvent* e) {
-        DewWeakBox* box = objc_getAssociatedObject(self, kRWHVOwnerKey);
-        DewBrowser* owner = box.value;
-        if (owner && [owner ignoresMouseMoves]) {
+        if (RWHVShielded(self)) {
           return;
         }
         ((void (*)(id, SEL, id))orig)(self, sel, e);
       };
     });
   }
+  // A covered page's pointer stays under what covers it. Chromium keeps a cursor rect over the page's whole visible rect
+  // with the page's last cursor, and Dew's layers beside the root over the page (Settings and the other command modals)
+  // set no pointer of their own over their empty parts: the page's showed there, and a page that had hidden it
+  // (`cursor: none`, a video player when idle) left the pointer invisible over them, never updated since the covered
+  // page gets no moves. Covered, the page adds no cursor rect, and sets no cursor: not
+  // one it sends meanwhile, nor Chromium 158's re-set on a move (both ask `-shouldChangeCurrentCursor`; without that
+  // method the hook isn't installed). `-setIgnoresMouseMoves:` rebuilds its rects when that changes.
+  SEL rectsSel = @selector(resetCursorRects);
+  Hook(cls, rectsSel, ^id(IMP orig) {
+    return ^(NSView* self) {
+      if (RWHVShielded(self)) {
+        return;
+      }
+      ((void (*)(id, SEL))orig)(self, rectsSel);
+    };
+  });
+  SEL changeSel = NSSelectorFromString(@"shouldChangeCurrentCursor");
+  Hook(cls, changeSel, ^id(IMP orig) {
+    return ^BOOL(NSView* self) {
+      if (RWHVShielded(self)) {
+        return NO;
+      }
+      return ((BOOL (*)(id, SEL))orig)(self, changeSel);
+    };
+  });
 }
 
 static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
@@ -1183,6 +1322,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSView* _webContentsView;
   NSColor* _backgroundColor;
   BOOL _internal;
+  // Web Store installs whose call went on to Chrome, which asks Dew itself (patch 0032): id → the page's icon and manifest.
+  NSMutableDictionary<NSString*, NSDictionary*>* _storeInstallsAsked;
   BOOL _active;   // visible (contract setVisible)
   BOOL _current;  // activate()d: Chrome's last-active browser
   BOOL _ignoresMouseMoves;
@@ -1295,9 +1436,9 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   BOOL _fillScheduled;
   BOOL _geometrySyncScheduled;
   NSMutableArray* _fillObservers;
-  int _findCount, _findOrdinal;
-  BOOL _findIsNext, _findForward, _findFinalDelivered;
-  NSString* _findText;
+  /// The find session's text and case (`find:`), until `stopFinding`.
+  NSString* _findSession;
+  BOOL _findSessionMatchCase;
   BOOL _closeRequestedByApp;
   BOOL _pendingClose;
   BOOL _pendingCloseForce;
@@ -1473,6 +1614,13 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 }
 - (BOOL)isInternal {
   return _internal;
+}
+- (NSString*)requestContextPath {
+  if (!_cefBrowser) {
+    return nil;
+  }
+  CefRefPtr<CefRequestContext> context = _cefBrowser->GetHost()->GetRequestContext();
+  return context ? ToNS(context->GetCachePath()) : nil;
 }
 - (CefRefPtr<Client>)client {
   return _client;
@@ -2852,8 +3000,28 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
 }
 
 - (void)setIgnoresMouseMoves:(BOOL)ignore {
+  const BOOL changed = _ignoresMouseMoves != ignore;
   _ignoresMouseMoves = ignore;
   [self instrumentRenderWidgetView];
+  if (!changed) {
+    return;
+  }
+  // The page's cursor rect goes while it's covered and comes back after (the `resetCursorRects` hook); its own pointer
+  // follows on the next move over it.
+  NSView* rwhv = [self renderWidgetView];
+  NSWindow* w = rwhv.window;
+  if (!w) {
+    return;
+  }
+  [w invalidateCursorRectsForView:rwhv];
+  // Covered under a still pointer: the page's pointer (one it hid too) gives way to the arrow at once, not on the next
+  // move; what covers it sets its own from there.
+  if (ignore && w.isKeyWindow) {
+    const NSPoint p = [rwhv convertPoint:[w convertPointFromScreen:NSEvent.mouseLocation] fromView:nil];
+    if (NSPointInRect(p, rwhv.visibleRect)) {
+      [NSCursor.arrowCursor set];
+    }
+  }
 }
 
 // Root cause of "the host resized but the page kept its old size" (E2E render, mini-window move):
@@ -3108,6 +3276,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   [self setPopupsInPage:NO];
   [self failPageContent];
+  DewEndChromeExtensionPromptsOfBrowser(self.cefIdentifier);  // before _closed: the id is still the page's
   _closed = YES;
   Log("browser %ld closed (requestedByApp=%d)", (long)_handleIdentifier, _closeRequestedByApp);
   _pingID = 0;
@@ -3424,55 +3593,31 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [self.delegate browser:self findResultCount:0 activeOrdinal:0 final:YES];
     return;
   }
-  _findFinalDelivered = NO;
-  _findIsNext = findNext && [text isEqualToString:_findText ?: @""] && _findOrdinal > 0;
-  _findForward = forward;
-  if (!_findIsNext) {
-    _findCount = 0;
-    _findOrdinal = 0;
+  // CEF's `findNext` is Chrome's `find_match` (`FindTabHelper::StartFinding`), not "step": false only highlights the
+  // matches and activates none, so the page had no current match, its first ordinal was 0, and the first step's request
+  // went to whatever frame the page had focused (Chrome's first search moves that focus to the active match's frame).
+  // Chrome's find bar always passes true: a text other than the session's starts a new session on its first match, the
+  // session's text steps. A new search (`findNext` false) for the session's own text is not a step: it changes
+  // nothing, as before, when Chromium didn't answer it (the bar's search as it opens can come twice).
+  if (!findNext && _findSession && [text isEqualToString:_findSession] && matchCase == _findSessionMatchCase) {
+    return;
   }
-  _findText = [text copy];
-  _cefBrowser->GetHost()->Find(ToStd(text), forward, matchCase, findNext);
+  _findSession = [text copy];
+  _findSessionMatchCase = matchCase;
+  _cefBrowser->GetHost()->Find(ToStd(text), forward, matchCase, true);
 }
 
 - (void)stopFindingClearSelection:(BOOL)clearSelection {
-  _findText = nil;
-  _findOrdinal = 0;
-  _findCount = 0;
+  _findSession = nil;
   if (_cefBrowser) {
     _cefBrowser->GetHost()->StopFinding(clearSelection);
   }
 }
 
-// CEF 154 (Chrome style) reports each find request's active match ordinal one request late (measured: first find
-// 0/0, then "next" reports 1, "next" 2, "previous" 1). The final result therefore carries an ordinal derived from
-// Chrome's own semantics: a new search activates the first match, next/previous step (wrapping) from the active one.
+// The engine's own count and active match ordinal (Chrome's find bar shows the same). Before the session's first
+// final result the ordinal can be 0 (no match active yet); the find bar shows that as the first.
 - (void)onFindResult:(int)count ordinal:(int)ordinal final:(BOOL)isFinal {
-  if (count >= 0) {
-    _findCount = count;
-  }
-  if (!isFinal) {
-    [self.delegate browser:self findResultCount:_findCount activeOrdinal:(_findCount > 0 ? MAX(_findOrdinal, 1) : 0) final:NO];
-    return;
-  }
-  int ord = 0;
-  if (_findCount > 0) {
-    if (_findIsNext && _findOrdinal > 0) {
-      ord = _findOrdinal + (_findForward ? 1 : -1);
-      if (ord > _findCount) {
-        ord = 1;
-      } else if (ord < 1) {
-        ord = _findCount;
-      }
-    } else {
-      ord = 1;
-    }
-  }
-  if (!_findFinalDelivered) {
-    _findFinalDelivered = YES;
-    _findOrdinal = ord;
-  }
-  [self.delegate browser:self findResultCount:_findCount activeOrdinal:_findOrdinal final:YES];
+  [self.delegate browser:self findResultCount:MAX(count, 0) activeOrdinal:MAX(ordinal, 0) final:isFinal];
 }
 
 - (void)setZoomLevel:(double)level {
@@ -6260,14 +6405,56 @@ static NSString* DewAXString(id node, NSString* attribute);
                   }
                 }];
   };
+  id manifestObject = manifest.length ? [NSJSONSerialization JSONObjectWithData:[manifest dataUsingEncoding:NSUTF8StringEncoding]
+                                                                       options:0
+                                                                         error:nil]
+                                       : nil;
+  const BOOL manifestRead = [manifestObject isKindOfClass:NSDictionary.class];
+  if (dew::extprompts::StoreCallGoesToChrome(DewEngineAsksExtensionPrompts(), manifestRead,
+                                            manifestRead && manifestObject[@"theme"] != nil,
+                                            [manifest containsString:@"\"theme\""]) &&
+      !(_profileKind == DewProfileKindIncognito && !_autoApproveStoreInstalls && manifest.length)) {
+    // Chromium asks Dew itself once its own checks pass (patch 0032, -chromeAsksInstall:), with what it will grant, and
+    // makes no dialog: the page's call goes on now. An engine-internal store page's installs are answered by what the
+    // engine expected (DewExpectChromeExtensionPrompt). A private page keeps the path above: Chrome can't install there.
+    // So does a theme (Chrome installs a store theme without asking anyone; a manifest Dew can't read is one when its
+    // text has the key): Dew asks first, as without the patch.
+    if (!_autoApproveStoreInstalls) {
+      if (!_storeInstallsAsked) {
+        _storeInstallsAsked = [NSMutableDictionary dictionary];
+      }
+      _storeInstallsAsked[identifier] = @{ @"icon" : iconString, @"manifest" : manifest ?: @"" };
+    }
+    NSString* script = [NSString stringWithFormat:@"window.__dewInstallResume && window.__dewInstallResume(%@, true)", seq];
+    [self evaluateJavaScript:script
+                 userGesture:YES
+                  completion:^(NSString* json, NSString* error) {
+                    if (![json isEqualToString:@"true"]) {
+                      Log("webstore: the page's install call couldn't resume (%s)", (json ?: error ?: @"no result").UTF8String);
+                    }
+                  }];
+    return;
+  }
   if (_autoApproveStoreInstalls) {
     // Engine-internal store page (extension sync): no Dew prompt, the app already chose these extensions.
     respond(YES);
     return;
   }
+  [self deliverInstallRequest:identifier name:name permissions:permissions icon:iconString final:NO respond:respond];
+}
+
+/// The app's install prompt for `identifier`, with the store's icon (`iconString`: a data: or https: URL, or empty).
+- (void)deliverInstallRequest:(NSString*)identifier
+                         name:(NSString*)name
+                  permissions:(NSArray<NSString*>*)permissions
+                         icon:(NSString*)iconString
+                        final:(BOOL)final
+                      respond:(void (^)(BOOL))respond {
+  __weak DewBrowser* weakSelf = self;
   void (^deliver)(NSData*) = ^(NSData* icon) {
     DewBrowser* s = weakSelf;
     if (!s || s->_closed) {
+      respond(NO);
       return;
     }
     DewExtensionInstallRequest* request = [[DewExtensionInstallRequest alloc] initWithID:identifier
@@ -6275,6 +6462,7 @@ static NSString* DewAXString(id node, NSString* attribute);
                                                                                   icon:icon
                                                                            permissions:permissions
                                                                                handler:respond];
+    request.finalConfirmation = final;
     [s->_engine.delegate engine:s->_engine extensionInstallRequest:request];
   };
   NSData* inlineIcon = nil;
@@ -6296,6 +6484,41 @@ static NSString* DewAXString(id node, NSString* attribute);
                                      deliver(DewPNGData(data));
                                    });
                                  }] resume];
+}
+
+- (void)chromeAsksInstall:(DewChromeExtensionPrompt*)prompt {
+  NSString* identifier = prompt.extensionID;
+  NSDictionary* asked = identifier.length ? _storeInstallsAsked[identifier] : nil;
+  if (identifier.length) {
+    [_storeInstallsAsked removeObjectForKey:identifier];
+  }
+  Log("webstore: Chrome asks to confirm the install of %s (%lu permission line(s); %s)", identifier.UTF8String,
+      (unsigned long)prompt.lines.count, asked ? "the page's call" : "no call of the store's seen");
+  NSString* manifest = asked[@"manifest"];
+  __weak DewBrowser* weakSelf = self;
+  void (^respond)(BOOL) = ^(BOOL install) {
+    DewBrowser* s = weakSelf;
+    if (!install || !s || s->_closed) {
+      [prompt answer:NO];
+      return;
+    }
+    [prompt answer:YES];
+    [s->_engine suppressPostInstallTabsFor:60];
+    // Approved in a workspace with separate cookies: the shared profile (the source for every profile) gets it too, so
+    // Dew lists it and the extension sync applies its workspace scope.
+    if (s->_profileKind == DewProfileKindIsolated && manifest.length) {
+      [s->_engine mirrorWebStoreInstallToSharedProfile:identifier
+                                              manifest:manifest
+                                                  name:prompt.name
+                                           fromProfile:s->_profileIdentifier ?: @"default"];
+    }
+  };
+  [self deliverInstallRequest:identifier
+                         name:prompt.name
+                  permissions:prompt.lines
+                         icon:asked[@"icon"] ?: @""
+                        final:YES
+                      respond:respond];
 }
 
 static NSData* DewPNGData(NSData* data) {
@@ -6727,6 +6950,8 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"discarded"] = @(_discarded);
   d[@"awaitingDocument"] = @(_awaitingDocument);
   d[@"lastInstallDialogResult"] = _lastInstallDialogResult ?: @"";
+  d[@"chromeAsksExtensionPrompts"] = @(DewEngineAsksExtensionPrompts());
+  d[@"viewsDialogWindowsMade"] = @(DewViewsDialogWindowsMade());
   d[@"nativeFormSignalRenderer"] = _nativeFormSignalRenderer ?: @"";
   d[@"lastInstallDialogClickThrough"] = @(_lastInstallDialogClickThrough);
   d[@"cefId"] = @(self.cefIdentifier);

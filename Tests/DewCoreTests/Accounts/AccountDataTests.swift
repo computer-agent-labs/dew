@@ -534,6 +534,9 @@ final class AccountDataTests: XCTestCase {
       MachineSettings.permissionResumeKey, "browserImport.pending", "browserImport.browserDataAllowed",
       // Settings › App icon, and Nightly updates (the app's feed, read before any account is open).
       MachineSettings.appIconKey, NightlyUpdates.key,
+      // Analytics' own (`AnalyticsClient`): this Mac's anonymous id, and what it already told.
+      AnalyticsClient.Keys.anonymousID, AnalyticsClient.Keys.identifiedAs, AnalyticsClient.Keys.launched,
+      AnalyticsClient.Keys.lastBuild, AnalyticsClient.Keys.lastActiveDay,
     ]
     for key in read { XCTAssertTrue(MachineSettings.isMachineKey(key), key) }
     for key in ["mainWindowFrame", "highRefreshRate", "dewAgentModel", SigmaOSOffer.shownDefaultsKey] {

@@ -21,7 +21,9 @@ import GRDB
 ///   Dew writes v11. On data one did run (158 or newer with no key, as 0.0.102 to 0.0.105 leave it, or a recorded
 ///   "v11"), it might hold v11 rows: **on**, and nothing is recorded, so the next launch reads it again.
 /// The choice controls the feature whatever else the launch asked for (`applying`).
-/// "On" deletes nothing the protection hasn't already deleted: it is how every 158 Dew before this one ran. A recorded
+/// "On" is how every 158 Dew before this one ran. It still deletes the v10 cookies of a workspace's profile never
+/// opened since the update, when it is first opened: no choice for the whole process can keep both (engine fix B,
+/// reading both keys, can). A recorded
 /// "v10" is checked again at every launch: a downgrade to a 158 Dew without this choice, or a launch on another
 /// engine root under the same data root, can leave v11 rows that "off" would delete.
 public enum CookieKeyChoice {
@@ -162,25 +164,29 @@ public enum CookieKeyChoice {
     return .noV11(unreadable: unreadable)
   }
 
-  /// `switches` with the feature set as `decision` says, whatever the launch passed. Every entry for
-  /// `protectionFeature` comes out of every spelling of `--disable-features` and `--enable-features` (Chromium strips
-  /// leading dashes from switch names; an entry may be `*Feature`, "use the default", or carry `:params` / `<trial`):
-  /// a workaround kept from before would otherwise turn it off with v11 cookies there and delete them, and a starred
-  /// entry would win over the plain one off adds (`MergeFeatureList` keeps the first of two). Then off adds it to
-  /// `disable-features`, after the features already there (the engine merges that list with Dew's own and CEF's).
+  /// `switches` with the feature set by `decision` alone, whatever the launch passed. Nothing is parsed: in every
+  /// switch whose name without its leading dashes is `disable-features` or `enable-features`, each comma-separated
+  /// entry that contains `protectionFeature` anywhere is dropped (`*Feature`, `Feature:params`, `Feature<trial`, with
+  /// any spaces or newlines); any other switch whose name or value mentions it is dropped whole. Then off adds the bare
+  /// feature to `disable-features`, after the features already there (the engine merges that list with Dew's own and
+  /// CEF's). A workaround flag kept from before would otherwise turn it off with v11 cookies there and delete them.
+  ///
+  /// The only way a switch reaches Chromium: CEF gets a one-item argv (`DewEngineCore.mm`), so Dew's own arguments never
+  /// reach Chromium; `LaunchOptions` keeps `--name` and `--name=value` (a value as the next word is never one), and
+  /// `extraSwitches` is all `OnBeforeCommandLineProcessing` adds beyond Dew's own lists, which never name the feature.
   public static func applying(_ decision: Decision, to switches: [String: String?]) -> [String: String?] {
     var switches = switches
-    for key in Array(switches.keys) {
+    for (key, value) in switches {
+      let text = value ?? ""
+      guard key.contains(protectionFeature) || text.contains(protectionFeature) else { continue }
       let name = key.drop(while: { $0 == "-" }).lowercased()
-      guard name == "disable-features" || name == "enable-features", case let .some(.some(list)) = switches[key] else { continue }
-      let kept = list.split(separator: ",").map(String.init).filter { item in
-        // As the engine's MergeFeatureList reads an entry: spaces and newlines trimmed.
-        var feature = item.trimmingCharacters(in: .whitespacesAndNewlines)
-        if feature.hasPrefix("*") { feature.removeFirst() }
-        feature = feature.split(whereSeparator: { $0 == ":" || $0 == "<" }).first.map(String.init) ?? feature
-        return feature.trimmingCharacters(in: .whitespacesAndNewlines) != protectionFeature
+      guard name == "disable-features" || name == "enable-features" else {
+        switches.removeValue(forKey: key)
+        continue
       }
-      if kept.isEmpty { switches.removeValue(forKey: key) } else { switches[key] = .some(kept.joined(separator: ",")) }
+      let kept = text.split(separator: ",", omittingEmptySubsequences: false).filter { !$0.contains(protectionFeature) }
+      let list = kept.joined(separator: ",")
+      if list.isEmpty { switches.removeValue(forKey: key) } else { switches[key] = .some(list) }
     }
     if decision.protectionOff {
       let passed = switches["disable-features"].flatMap { $0 }.map { [$0] } ?? []

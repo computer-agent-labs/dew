@@ -571,6 +571,8 @@ final class TwinIconPickerPresenter: NSObject, NSPopoverDelegate {
     controller.view = picker
     picker.frame = CGRect(x: 0, y: 0, width: 270, height: 12 + 28 + 8 + 30 + 8 + 260 + 12)
     let popover = DewPopover()
+    // a folder or divider row: a click on it closes the picker and goes on (today's anchorClickPassesThrough).
+    popover.anchorClickOnlyCloses = false
     popover.contentViewController = controller
     popover.contentSize = picker.frame.size
     popover.behavior = .transient

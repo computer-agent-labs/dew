@@ -443,6 +443,41 @@ final class HindsightStoreTests: XCTestCase {
     XCTAssertTrue(snippet.contains("zeppelins"))
     XCTAssertLessThanOrEqual(snippet.count, HindsightSnippet.length + 2)
     XCTAssertEqual(HindsightSnippet.make("Short.", words: ["nothing"]), "Short.")
+
+    // Kept as markdown: the passage reads as the page does. Images go whole, links are their words, bare addresses
+    // go, and the marks with them, so the words found are the page's (a word in an image's address isn't found).
+    let page = """
+      # Lantern **Market**
+      [![](https://cdn.shop.example/store_item_assets/42/header.jpg)](https://shop.example/item/42)
+      ![Lantern photo](https://cdn.shop.example/store_item_assets/42/a%28b%29.png) ![](https://cdn.shop.example/store/b.png)
+      > - See [the *store* guide](https://shop.example/guide) or https://shop.example/help \\[beta\\]
+      | Size | Price |
+      | --- | --- |
+      | Small | 4\\* |
+      Paper lanterns from the `store` glow for hours &lt;3
+      : Made of rice paper
+      [link](https://shop.example/item/42)
+      More in our store (https://shop.example/faq). Ask https://shop.example/help, any day.
+      """
+    XCTAssertEqual(HindsightSnippet.make(page, words: ["store"]),
+                   "Lantern Market · See the store guide or [beta] · Size Price · Small 4* · Paper lanterns from the store glow for hours <3"
+                   + " · Made of rice paper · More in our store. Ask, any day.")
+    XCTAssertTrue(HindsightSnippet.make(page, words: ["cdn"]).hasPrefix("Lantern Market · See the store guide"),
+                  "a word only in addresses: the page's beginning, as it reads")
+    // A shop's page: the word in every image's address, line after line, before the page's own words have it.
+    let shop = (0..<120).map { "![](https://cdn.shop.example/store_item_assets/\($0).jpg)\nCaption number \($0) about a lantern." }
+      .joined(separator: "\n") + "\nVisit our store downtown for paper lanterns."
+    XCTAssertTrue(HindsightSnippet.make(shop, words: ["store"]).hasSuffix("· Visit our store downtown for paper lanterns."),
+                  "found in the page's words, however many addresses have it first")
+    // The word at the end of a long paragraph (one line): the paragraphs after it follow.
+    let paragraph = String(repeating: "Trim the wicks. ", count: 70) + "The porch lantern.\nEvenings outside are calm.\nAnd another one."
+    XCTAssertTrue(HindsightSnippet.make(paragraph, words: ["porch"]).hasSuffix("The porch lantern. · Evenings outside are calm. · And another one."),
+                  HindsightSnippet.make(paragraph, words: ["porch"]))
+    let long = String(repeating: "![](https://cdn.shop.example/store_item_assets/\(UUID().uuidString).jpg)\n", count: 40)
+      + "Paper lanterns glow for hours on the [porch](https://shop.example/porch).\n" + String(repeating: "More words. ", count: 40)
+    let passage = HindsightSnippet.make(long, words: ["porch"])
+    XCTAssertTrue(passage.hasPrefix("Paper lanterns glow for hours on the porch."), "starts at the page's words: \(passage)")
+    XCTAssertFalse(passage.contains("http") || passage.contains("]("), passage)
   }
 }
 

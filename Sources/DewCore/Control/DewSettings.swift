@@ -83,7 +83,7 @@ public enum DewSettings {
                set: { env, value in env.context.colorScheme = ColorSchemeSetting(rawValue: value) ?? .magic }),
     // The Custom theme's colours as JSON (`CustomTheme`): {"dots":[{"hue":40,"chroma":0.8}],"intensity":0.5,"grain":0,
     // "appearance":"auto"}; setting it switches the theme to Custom.
-    DewSetting("theme-colors", section: "General", title: "Custom theme colours (JSON)", kind: .text,
+    DewSetting("theme-colors", section: "General", title: "Personal theme colours (JSON)", kind: .text,
                get: { $0.context.customTheme.json },
                set: { env, value in
                  guard let theme = try? JSONDecoder().decode(CustomTheme.self, from: Data(value.utf8)) else {
@@ -100,6 +100,7 @@ public enum DewSettings {
     .bool("tips", section: "General", title: "Tips", .enableNudges),
     .bool("page-previews", section: "General", title: "Page previews", .pagePreviews),
     .bool("suggestions", section: "General", title: "Suggestions", .suggestions),
+    .bool("usage-stats", section: "General", title: "Share usage stats", .shareUsageStats, keywords: "analytics telemetry tracking privacy posthog"),
     .bool("glass-background", section: "General", title: "Glass window background", .glassBackground),
     .bool("locked-pages-first", section: "General", title: "Keep locked pages first (with Classic sidebar on)", .orderedLockedTabList),
     DewSetting("downloads-folder", section: "General", title: "Save downloads to (a folder, or \"ask\")", kind: .text,

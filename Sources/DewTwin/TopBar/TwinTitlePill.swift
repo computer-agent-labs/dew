@@ -1313,6 +1313,8 @@ final class TwinTitlePill: NSView {
     let controller = NSViewController()
     controller.view = content
     let popover = DewPopover()
+    // the top bar's site settings: a click on its anchor closes it and goes on (today's anchorClickPassesThrough).
+    popover.anchorClickOnlyCloses = false
     popover.behavior = .transient
     // In the window's light or dark, not the page band's (`inWindowAppearance`).
     let dark = app.palette.resolvedColorScheme == .dark
@@ -1830,8 +1832,15 @@ final class TwinPillIconButton: NSView {
       let scale = window?.backingScaleFactor ?? 2
       // `.body.bold()`: SwiftUI draws a symbol in it at 13 pt semibold, not bold (measured: bold's ink
       // is 11 % heavier; semibold's matches to 0.5 %).
-      guard let drawn = TwinIconGlyph.draw(icon, .init(color: color, fontSize: 13, weight: .semibold, size: icon.isIconLike ? 20 : 16,
-                                                       height: icon.isIconLike ? 20 : 16, imageCornerRadius: 3),
+      // In the primary, hovered or not: today's `IconGlyph` resets the colour (`.foregroundColor(nil)`) inside
+      // `TitleBarIconButton`'s ink, so the person's own buttons on the pill draw in the primary (its "+" was 39 in today's,
+      // 137 here at 1x; measured 19 Nov).
+      // `IconGlyph(size: glyph.isIconLike ? nil : 16)`: a glyph at its own size, in no box (so it lands on today's pixels
+      // here, centred and snapped below; in a 20 pt box it was drawn half a pixel off inside its own picture); an image in
+      // a 16 pt one.
+      let box: CGFloat = icon.isIconLike ? 0 : 16
+      guard let drawn = TwinIconGlyph.draw(icon, .init(color: .labelColor, fontSize: 13, weight: .semibold, size: box,
+                                                       height: box, imageCornerRadius: 3),
                                            cache: nil, offline: true, appearance: appearance, scale: scale) else { return }
       glyph.contents = drawn.image
       glyph.contentsScale = scale

@@ -59,6 +59,9 @@ struct GeneralPreferencesView: View {
           .uiAnchor("settings.page-previews")
         SettingsToggle("Suggestions", subtitle: "Dew suggests a change when you repeat something.", isOn: pref(.suggestions))
           .uiAnchor("settings.suggestions")
+        SettingsToggle("Share usage stats", subtitle: "Tells the Dew team which features you use. Never your pages, sites or typing.",
+                       isOn: pref(.shareUsageStats))
+          .uiAnchor("settings.usage-stats")
         // Published builds with a nightly feed only (`NightlyUpdates`).
         if NightlyUpdates.isAvailable() {
           SettingsToggle("Nightly updates", subtitle: "Get new versions every 3 hours, before everyone else. They may have more bugs.",

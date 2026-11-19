@@ -50,9 +50,18 @@ enum WindowInput {
   /// An agent's: posted or sent by a `dew` command (`DewApplication.sendEvent`, `AgentInput`).
   static func isAgents(_ event: NSEvent) -> Bool { isOwn(event) || sentTimes.contains { abs($0 - event.timestamp) < 0.000_001 } }
 
+  /// Mouse-ups a command posted that the app hasn't handled yet: a control acts on its mouse-up, so the command waits for
+  /// them before it answers (`DewCommands.asAgentInput`), and a switch it pressed can say it refused.
+  private(set) static var ownMouseUpsQueued = 0
+  /// The app saw one of them (`LinkClickModifiers`).
+  static func ownMouseUpHandled() { ownMouseUpsQueued = max(0, ownMouseUpsQueued - 1) }
+  /// A command starts counting afresh: one an earlier command posted that never arrived doesn't hold it up.
+  static func forgetQueuedMouseUps() { ownMouseUpsQueued = 0 }
+
   static func dispatch(_ event: NSEvent, via: Delivery? = nil) {
     if postingForDew || (AgentInput.inCommand && (via ?? delivery) == .post) {
       ownTimes = ownTimes.suffix(31) + [event.timestamp]
+      if event.type == .leftMouseUp, (via ?? delivery) == .post { ownMouseUpsQueued += 1 }
     } else {
       noteSentByAgent(event)
     }

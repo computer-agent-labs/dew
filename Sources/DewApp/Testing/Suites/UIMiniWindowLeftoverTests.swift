@@ -121,6 +121,139 @@ extension UISuites {
       ctx.expect(list == nil || list?.isVisible == false, "\"Open in\" list: the list closed with it")
       ctx.checkTree(d, "after \"Open in\" from the list")
     }
+
+    // Measured on macOS 27.2 (2026-11-18): after a link's mini-window closed with the close light and typing in a
+    // sign-in pop-up in another, links that reach Dew without activating it (`open -g`; here the app's own handler)
+    // opened mini-windows whose header buttons showed no hover and no tooltip: SwiftUI's hover was dead there while
+    // AppKit's tracking areas still heard the pointer (`MiniWindowHoverSurface`).
+    s.test("mini-window: after a link's window closed with the close light and typing in a pop-up, the next one's header buttons show their tooltips",
+           timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let home = try await ctx.workspace(d, "Header hover", tree: [("page", []), ("pop", [])])
+      try await ctx.clickRow(d, w, home["page"])
+      try await ctx.waitUntil("a page shows in the main window", timeout: 5) { ctx.isDisplayed(d, w, home["page"]) }
+
+      /// A link from another app that doesn't activate Dew (the app's handler, as `open -g` reaches it).
+      @MainActor func openLink(_ path: String) async throws -> (BrowserTab, NSWindow) {
+        let url = try ctx.fixture(path, ["via": "hover-\(UUID().uuidString.prefix(6))"])
+        if OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library).closePopOut {
+          try ctx.skip("this profile opens links from other apps in the main window")
+        }
+        delegate.open(url)
+        try await ctx.waitUntil("\(path): its mini-window", timeout: 6) { app.effects.miniWindowTabs.contains { $0.url == url } }
+        let tab = try ctx.unwrap(app.effects.miniWindowTabs.first { $0.url == url }, "the link's page")
+        ctx.onCleanup { if app.library.tab(withID: tab.id) != nil { app.actions.removeTab(tab, canUndo: false) } }
+        let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: tab.id.uuidString), "its mini-window")
+        ctx.env.registerOwnWindow(mini)
+        try await ctx.waitUntil("\(path): key", timeout: 5) { mini.isKeyWindow }
+        await ctx.sleep(0.5)
+        return (tab, mini)
+      }
+      @MainActor func frame(_ id: String, _ window: NSWindow) throws -> NSRect { try ctx.unwrap(E2EViewFrames.frame(id, in: window), id) }
+      @MainActor func closeLight(_ window: NSWindow) async throws {
+        let light = try frame("miniWindow.trafficLights.close", window)
+        await HIDInput.click(NSPoint(x: light.midX, y: light.midY), in: window)
+      }
+      /// The pointer from the page onto `id`: its tooltip shows (each one checked and captured, the spec going on).
+      @MainActor func tooltipShows(_ id: String, _ label: String, in window: NSWindow) async throws {
+        let target = try frame(id, window)
+        await HIDInput.move(to: NSPoint(x: window.frame.width / 2, y: window.frame.height / 2), in: window)
+        await ctx.sleep(0.3)
+        await HIDInput.move(to: NSPoint(x: target.midX, y: target.midY), in: window)
+        let shown = await ctx.poll(timeout: 3) { window.childWindows?.contains { $0.isVisible && $0 is DewToolTipWindow } == true }
+        ctx.expect(shown, "\(label): its tooltip shows")
+        // The header as it is (faded in: the bubble under it too).
+        await ctx.sleep(0.3)
+        var area = NSRect(x: window.frame.minX, y: window.frame.maxY - 90, width: window.frame.width, height: 90)
+        if let tip = window.childWindows?.first(where: { $0.isVisible && $0 is DewToolTipWindow }) { area = area.union(tip.frame).insetBy(dx: 0, dy: -10) }
+        if let image = E2ECapture.screenImage(in: area), let png = E2ECapture.pngData(image) {
+          ctx.attach(png, name: "header-\(shown ? "tooltip" : "no-tooltip")-\(label.replacingOccurrences(of: " ", with: "-")).png", allowedWhenPrivate: true)
+        }
+      }
+
+      // A link's mini-window closed with the close light.
+      let (first, one) = try await openLink("/popup/links.html")
+      try await closeLight(one)
+      try await ctx.waitUntil("the first mini-window closes", timeout: 4) { d.e2eMiniWindow(tabID: first.id.uuidString) == nil }
+
+      // Another's sign-in pop-up, "dd" typed in its field, the window closed with the close light (the pop-up goes to the
+      // main window with its page, and is closed there).
+      // Its page's alert answered with Return, a mailto link's "Open <app>?" cancelled with Esc, then its sign-in pop-up:
+      // the alert and mailto steps are part of the sequence that reproduced on macOS 27 (whether it needs them wasn't
+      // measured); the mailto step runs only where a mail handler is set.
+      let (second, two) = try await openLink("/dialogs/index.html")
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: second.id.uuidString), "page browser")
+      let questions = try ctx.unwrap(app.effects.miniWindows.modals(for: second.id), "its questions")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      await HIDInput.click(try await ctx.windowPoint(for: "#alert", handle: b), in: two)
+      try await ctx.waitUntil("the alert shows", timeout: 5) { if case .jsDialog? = questions.current { return true } else { return false } }
+      await ctx.sleep(0.4)
+      await HIDInput.press("\r")
+      try await ctx.waitUntil("Return answers it", timeout: 4) { questions.current == nil }
+      if NSWorkspace.shared.urlForApplication(toOpen: URL(string: "mailto:e2e@example.invalid")!) != nil {
+        _ = try await ctx.js(b, "(function () { var a = document.createElement('a'); a.id = 'e2e-mail'; a.href = 'mailto:e2e@example.invalid'; a.textContent = 'Email us'; a.style.fontSize = '24px'; document.body.prepend(a); return true; })()")
+        await HIDInput.click(try await ctx.windowPoint(for: "#e2e-mail", handle: b), in: two)
+        try await ctx.waitUntil("\"Open <app>?\" shows", timeout: 5) { if case .externalProtocol? = questions.current { return true } else { return false } }
+        await ctx.sleep(0.4)
+        await HIDInput.press("\u{1b}")
+        try await ctx.waitUntil("Esc cancels", timeout: 4) { questions.current == nil }
+      }
+      try await ctx.loadFixture(b, "/popup/opener.html")
+      try await ctx.waitForJS(b, "document.readyState === 'complete' && !!document.getElementById('open-manual')", timeout: 15)
+      await HIDInput.click(try await ctx.windowPoint(for: "#open-manual", handle: b), in: two)
+      try await ctx.waitUntil("the pop-up shows in the mini-window", timeout: 8) { questions.current?.isPopup == true }
+      let popup = try ctx.unwrap(d.e2eBrowser(tabID: try ctx.unwrap(d.e2ePresentedPopupTabID(), "pop-up")), "pop-up browser")
+      try await ctx.waitUntil("the pop-up is in the mini-window", timeout: 4) { popup.view.window === two }
+      try await ctx.waitForJS(popup, "window.__ready === true", timeout: 10)
+      _ = try await ctx.js(popup, "(function () { var i = document.createElement('input'); i.id = 'e2e-user'; document.body.prepend(i); return true; })()")
+      await HIDInput.click(try await ctx.windowPoint(for: "#e2e-user", handle: popup), in: two)
+      try await ctx.waitUntil("the pop-up's field has the keyboard", timeout: 4) { popup.state.isEditableFocused }
+      for _ in 0..<2 { await HIDInput.press("d") }
+      try await ctx.waitForJS(popup, "document.getElementById('e2e-user').value === 'dd'", timeout: 4)
+      _ = try await ctx.js(popup, "(setTimeout(function () { alert('From the pop-up'); }, 0), true)")
+      try await ctx.waitUntil("the pop-up's alert shows", timeout: 5) { if case .jsDialog? = questions.current { return true } else { return false } }
+      await ctx.sleep(0.4)
+      await HIDInput.press("\r")
+      try await ctx.waitUntil("Return answers it; the pop-up is back", timeout: 4) { questions.current?.isPopup == true }
+      try await closeLight(two)
+      try await ctx.waitUntil("the second mini-window closes", timeout: 4) { d.e2eMiniWindow(tabID: second.id.uuidString) == nil }
+      while case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+      await ctx.sleep(0.5)
+
+      // The next link's ✓ and "Keep in", and a page popped out of the sidebar: pip.exit and ✓.
+      let (third, three) = try await openLink("/popup/links.html")
+      try await tooltipShows("miniWindow.done.\(third.id.uuidString)", "link done", in: three)
+      try await tooltipShows("miniWindow.openIn.\(third.id.uuidString)", "link keep in", in: three)
+      // A real click on "Keep in" (the overlay over it passes clicks through; the header drags the window by its
+      // background): the page goes to the main window.
+      let keep = try frame("miniWindow.openIn.\(third.id.uuidString)", three)
+      let threeFrame = three.frame
+      await HIDInput.click(NSPoint(x: keep.midX, y: keep.midY), in: three)
+      try await ctx.waitUntil("Keep in: the page shows in the main window", timeout: 4) {
+        d.e2eMiniWindow(tabID: third.id.uuidString) == nil && ctx.isDisplayed(d, w, third.id.uuidString)
+      }
+      ctx.expect(three.frame == threeFrame, "Keep in: the click didn't drag the window", "\(threeFrame) → \(three.frame)")
+      let popped = home["pop"]
+      await d.e2eOpenMiniWindow(tabID: popped)
+      try await ctx.waitUntil("popped out", timeout: 4) { d.e2eMiniWindow(tabID: popped) != nil }
+      let four = try ctx.unwrap(d.e2eMiniWindow(tabID: popped), "the popped-out page's mini-window")
+      ctx.env.registerOwnWindow(four)
+      four.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("popped out and key", timeout: 4) { four.isKeyWindow }
+      await ctx.sleep(0.5)
+      try await tooltipShows("miniWindow.popOutExit.\(popped)", "popped pip exit", in: four)
+      try await tooltipShows("miniWindow.done.\(popped)", "popped done", in: four)
+      // A real click on ✓: the page is marked done, its mini-window closes.
+      let done = try frame("miniWindow.done.\(popped)", four)
+      let fourFrame = four.frame
+      await HIDInput.click(NSPoint(x: done.midX, y: done.midY), in: four)
+      try await ctx.waitUntil("✓: the page is done, its mini-window closed", timeout: 4) {
+        d.e2eMiniWindow(tabID: popped) == nil && ctx.tab(d, popped) == nil
+      }
+      ctx.expect(four.frame == fourFrame, "✓: the click didn't drag the window", "\(fourFrame) → \(four.frame)")
+    }
   }
 }
 
@@ -149,4 +282,40 @@ extension UISuites {
              closed().map { "alive: visible \($0.isVisible), popover \(popover(of: $0) != nil), on screen \(onScreen(number))" })
   let gone = await ctx.poll(timeout: 3) { !onScreen(number) }
   ctx.expect(gone, "\(label): nothing of it is left on screen", windowServerInfo(number))
+}
+
+
+/// Real input for a spec that needs what a person's mouse and keyboard do (HID-level CGEvents; posted events skip what
+/// the window server does with them): the pointer moving in small steps, clicks, a few keys.
+@MainActor private enum HIDInput {
+  static let source = CGEventSource(stateID: .hidSystemState)
+  static func cg(_ p: NSPoint) -> CGPoint { CGPoint(x: p.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - p.y) }
+  static func move(to point: NSPoint, in window: NSWindow, step: CGFloat = 6) async {
+    let target = window.convertPoint(toScreen: point), start = NSEvent.mouseLocation
+    let n = max(1, Int((hypot(target.x - start.x, target.y - start.y) / step).rounded(.up)))
+    for i in 1...n {
+      let t = CGFloat(i) / CGFloat(n)
+      let p = NSPoint(x: start.x + (target.x - start.x) * t, y: start.y + (target.y - start.y) * t)
+      CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: cg(p), mouseButton: .left)?.post(tap: .cghidEventTap)
+      try? await Task.sleep(nanoseconds: 8_000_000)
+    }
+  }
+  static func click(_ point: NSPoint, in window: NSWindow) async {
+    await move(to: point, in: window)
+    try? await Task.sleep(nanoseconds: 80_000_000)
+    let p = cg(window.convertPoint(toScreen: point))
+    for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+      CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+      try? await Task.sleep(nanoseconds: 80_000_000)
+    }
+    try? await Task.sleep(nanoseconds: 150_000_000)
+  }
+  /// d, Return or Esc.
+  static func press(_ key: Character) async {
+    guard let code: CGKeyCode = ["d": 2, "\r": 36, "\u{1b}": 53][key] else { return }
+    for down in [true, false] {
+      CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap)
+      try? await Task.sleep(nanoseconds: 70_000_000)
+    }
+  }
 }

@@ -221,6 +221,12 @@ final class TwinRootView: NSView {
     if app.displayedSecondaryTab !== side || app.displayedPrimaryTab !== app.mainPaneTab { app.refreshSidePane() }
   }
 
+  /// What decides whether the floating sidebar covers the pages (`AppState.updateMouseShield`).
+  private struct SidebarShieldKey: Equatable {
+    var shown: Bool
+    var floating: Bool
+  }
+
   private struct PaletteWatch: Equatable {
     var pageColors: PageColors?
     var includesFavicon: Bool
@@ -474,13 +480,16 @@ final class TwinRootView: NSView {
   private func installMaxGlassWallpaperSoon() {
     // macOS 26 on (`LiquidGlass.isAvailable`, today's RootView, main's d37e276d6): before it the frame is solid, as it
     // always was there, so no picture is laid and the window stays as it was.
-    guard MaxGlass.mode == .own, LiquidGlass.isAvailable, maxGlassWallpaper == nil, !maxGlassWallpaperPending, window != nil
+    // Not while the first-launch intro plays (`app.signInIntro`, main's c4961f13d): the card lies on the intro's glass, not
+    // the desktop, and its own glass takes the ripple's light live; the picture comes back as the intro ends.
+    guard MaxGlass.mode == .own, LiquidGlass.isAvailable, maxGlassWallpaper == nil, !maxGlassWallpaperPending, window != nil,
+          app.signInIntro == nil
     else { return }
     maxGlassWallpaperPending = true
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.maxGlassWallpaperPending = false
-      guard self.maxGlassWallpaper == nil, self.window != nil else { return }
+      guard self.maxGlassWallpaper == nil, self.window != nil, self.app.signInIntro == nil else { return }
       let wallpaper = MaxGlassWallpaperView(frame: self.bounds)
       wallpaper.onBacked = { [weak self] _ in
         guard let window = self?.window else { return }
@@ -561,6 +570,9 @@ final class TwinRootView: NSView {
     let sideShowsPage = state.sideShowsPage
     // RootView's `shadowCards`: behind a Peek the cards' shadow shrinks onto the cut-back cards.
     let peek = state.peek
+    // Each card's typing halo is cut out over the other card only when they sit side by side (RootView's `sideBySide`):
+    // a side card over the main one (hover mode) would cut away nearly all of a halo.
+    let sideBySide = geo.sideCard.map { !$0.intersects(geo.mainCard) } ?? false
     var shadows = [Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(geo.mainCard) : geo.mainCard, cornerRadius: geo.cornerRadius)]
     if let card = geo.sideCard, let content = geo.sideContent, !state.showHover {
       // `if let sideCard { SidePaneCard(…) }`: coming in, SwiftUI's default insertion: at its place, fading in on the
@@ -591,7 +603,7 @@ final class TwinRootView: NSView {
       if sideShowsPage { sideViews.releaseAfterCommit() }
       if sideShowsPage {
         sideCard.place(card: card, content: content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, peek: peek,
-                       motion: cardComes ? nil : motion)
+                       motion: cardComes ? nil : motion, neighbour: sideBySide ? geo.mainCard : nil)
         if cardComes { Self.fadeIn(sideCard, motion: motion) }
         shadows.append(Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(card) : card, cornerRadius: geo.cornerRadius))
       } else {
@@ -637,7 +649,7 @@ final class TwinRootView: NSView {
     step("cardShadow") { cardShadow.show(shadows, animation: shadowMotion) }
     step("mainCard") {
       mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
-                     peek: peek, motion: motion)
+                     peek: peek, motion: motion, neighbour: sideBySide ? geo.sideCard : nil)
     }
     // RootView's override dims: only in the active window with the command system, over each hole, clipped to the cards'
     // radius, on the shell's motion.
@@ -1021,6 +1033,11 @@ final class TwinRootView: NSView {
     // its rows out again and committed them (a trace: 22 % more commits, each 3× as heavy). Value-compared: a
     // write of the same inputs (a load end clearing a clear accent, a favicon or focus written again) does nothing.
     observations.append(TwinObservation(value: { PaletteWatch(app) }, changed: { _ in app.updatePalette() }))
+    // The floating sidebar's panel covers the pages while it's out (`updateMouseShield`), however it came or went: the
+    // edge, ⌘S, the toolbar's button, the resize handle's double-click, an extension or a rename revealing it (RootView's
+    // `SidebarShieldKey` onChange, d31986241). A path that changed it without asking left the pages ignoring the pointer.
+    observations.append(TwinObservation(value: { SidebarShieldKey(shown: app.layout.showLeftPanel, floating: app.layout.leftPanelFloatingEnabled) },
+                                        changed: { _ in app.updateMouseShield() }))
     // DisplayedTabsTriggers.
     observations.append(TwinObservation(read: {
       _ = app.currentWorkspace?.primaryTab?.id
@@ -1147,6 +1164,27 @@ final class TwinRootView: NSView {
     super.viewDidMoveToWindow()
     applyAppearance()
     installMaxGlassWallpaperSoon()
+    followIntroForWallpaper()
+  }
+
+  /// The desktop picture left out while the first-launch intro plays and back as it ends (RootView's
+  /// `app.signInIntro == nil` on `MaxGlassWallpaperBackground` and `maxGlassWallpaperWindow`, main's c4961f13d): the
+  /// window stays see-through (the intro makes it so) and the glass is live; the glass views arrange again.
+  private var introWallpaperObservation: TwinObservation?
+  private func followIntroForWallpaper() {
+    guard introWallpaperObservation == nil, window != nil else { return }
+    let app = self.app
+    introWallpaperObservation = TwinObservation(value: { app.signInIntro != nil }, changed: { [weak self] _ in
+      guard let self else { return }
+      if app.signInIntro != nil {
+        guard let wallpaper = self.maxGlassWallpaper else { return }
+        wallpaper.removeFromSuperview()
+        self.maxGlassWallpaper = nil
+        if let window = self.window { NotificationCenter.default.post(name: TwinMaxGlass.backingDidChange, object: window) }
+      } else {
+        self.installMaxGlassWallpaperSoon()
+      }
+    })
   }
 }
 

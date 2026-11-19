@@ -100,6 +100,7 @@ extension UIAnchors {
     "reduce-hints": SettingPlace("Tips and shortcut hints", .general),
     "page-previews": SettingPlace("Page previews", .general),
     "suggestions": SettingPlace("Suggestions", .general),
+    "usage-stats": SettingPlace("Share usage stats", .general),
     "search-engine": SettingPlace("Search engine", .general),
     "blur-behind-search": SettingPlace("Blur behind Lazy Search", .general),
     "theme": SettingPlace("Theme", .general),
@@ -149,7 +150,7 @@ extension UIAnchors {
   public static let settingsWithoutAnchor: [String: String] = [
     "tips": "No switch of its own: Settings › General's Tips and shortcut hints is reduce-hints.",
     "glass-background": "No switch in Settings; `dew settings` and Dew Agent change it.",
-    "theme-colors": "The Custom theme's colours, in the theme picker that Custom opens (settings.theme).",
+    "theme-colors": "The Personal theme's colours, in the theme picker that Personal opens (settings.theme).",
   ]
 
   public static var catalogue: [Entry] { shellAnchors + settingAnchors }

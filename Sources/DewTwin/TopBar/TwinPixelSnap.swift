@@ -5,7 +5,9 @@ import AppKit
 /// rounded up to whole pixels; laid at the unrounded frame (a centre between two pixels, a size a fraction short of the
 /// bitmap's), Core Animation resampled them half a pixel over and a little smaller, so every top bar glyph came out
 /// softer and lighter than today's (measured 19 Nov: the sidebar button's three marks ran into one bar). `snap`
-/// gives the frame that draws the bitmap 1:1 on the pixels today's lands on.
+/// gives the frame that draws the bitmap 1:1 on the pixels today's lands on. `TwinPixel` (Support/) rounds a frame the same
+/// way in a view's own space; this rounds in the window's (for views on a fraction of a point) and sizes the frame to
+/// the bitmap's pixels, so the picture isn't resampled either.
 @MainActor
 enum TwinPixelSnap {
   /// `rect` (in `view`'s coordinates, the frame SwiftUI would give the image) with its top-left corner on the nearest
@@ -19,8 +21,9 @@ enum TwinPixelSnap {
     let corner = CGPoint(x: rect.minX, y: view.isFlipped ? rect.minY : rect.maxY)
     let inWindow = view.convert(corner, to: nil)
     let top = window.frame.height - inWindow.y
-    let dx = (inWindow.x * s).rounded() / s - inWindow.x
-    let dTop = (top * s).rounded() / s - top
+    // SwiftUI's rounding (`TwinPixel.round`: a half going down the screen and right), in the window's top-down space.
+    let dx = TwinPixel.round(inWindow.x, scale: s) - inWindow.x
+    let dTop = TwinPixel.round(top, scale: s) - top
     let x = rect.minX + dx
     let y = view.isFlipped ? rect.minY + dTop : rect.maxY - dTop - size.height
     return CGRect(x: x, y: y, width: size.width, height: size.height)

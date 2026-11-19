@@ -59,6 +59,8 @@ NS_SWIFT_UI_ACTOR
 - (void)browser:(DewBrowser*)browser requestsDeviceChooser:(DewDeviceChooserRequest*)request;
 /// A question about files (Chromium patch 0018); unimplemented → dismissed.
 - (void)browser:(DewBrowser*)browser asksSiteQuestion:(DewSiteQuestion*)question;
+/// A passkey request that needs the person (Chromium patch 0029); unimplemented → cancelled.
+- (void)browser:(DewBrowser*)browser requestsPasskey:(DewPasskeyRequest*)request;
 @end
 
 NS_SWIFT_UI_ACTOR

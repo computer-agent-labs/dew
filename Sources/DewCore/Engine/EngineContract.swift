@@ -647,6 +647,9 @@ public enum ActivationReason: Sendable, Equatable {
   func setIgnoresMouseMoves(_ ignore: Bool)
   func exitFullscreen()
 
+  /// Find in page, as Chrome's find bar does: a new search (`findNext` false) starts on its first match, a step
+  /// (`findNext` true) goes to the next (`forward`) or previous match, a step with another text is a new search, and a
+  /// new search for the current search's text changes nothing until `stopFinding`. Results arrive as `findResult`.
   func find(_ text: String, forward: Bool, matchCase: Bool, findNext: Bool)
   func stopFinding(clearSelection: Bool)
 
@@ -767,6 +770,8 @@ public enum ActivationReason: Sendable, Equatable {
   func browser(_ browser: any BrowserHandle, requestsDeviceChooser request: any DeviceChooserRequest)
   /// A question about files on the Mac (File System Access). Default: dismissed.
   func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion)
+  /// A passkey request that needs the person: a phone or a security key (Chromium patch 0029). Default: cancelled.
+  func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest)
   /// Chromium wants this browser brought to front (the app decides: switch tab/workspace, activate app, or ignore).
   func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason)
   /// Hovered link URL (nil when hover ends) — "Preview URL when hovering".

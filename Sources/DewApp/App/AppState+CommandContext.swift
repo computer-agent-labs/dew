@@ -568,8 +568,11 @@ extension AppState: CommandContext {
   func boolPreference(_ key: AppPreference) -> Bool { preferences.bool(key) }
 
   func setBoolPreference(_ key: AppPreference, _ value: Bool) {
+    let changed = preferences.bool(key) != value
     preferences.setBool(key, value)
     preferenceDidChange(key)
+    // A switch flipped (docs/analytics.md). Not its own (its off is `analytics_turned_off`).
+    if changed, key != .shareUsageStats { Analytics.capture(.settingChanged(key.rawValue, on: value)) }
   }
 
   var colorScheme: ColorSchemeSetting {
@@ -732,7 +735,12 @@ extension AppState: CommandContext {
     AppExtras.appChat?.startPick(tab, hiding: true, in: self)
   }
 
-  func makeDefaultBrowser() async -> Bool { await DefaultBrowser.makeDewDefault() }
+  func makeDefaultBrowser() async -> Bool {
+    let was = DefaultBrowser.isDew
+    let made = await DefaultBrowser.makeDewDefault()
+    if made, !was { Analytics.capture(.defaultBrowserSet(from: "settings")) }
+    return made
+  }
 
   // MARK: Optional
 
@@ -779,6 +787,8 @@ extension AppState: CommandContext {
   }
 
   /// "Clear data (N websites)": those sites' cookies and storage; "Clear data (all websites)": the whole profile.
+  /// The person's own act, so live sync sends the sites it empties marked `cleared`: the server takes them, however many
+  /// (`LiveSyncService.websiteDataCleared`), and they go from the account's other Macs too.
   func clearWebsiteData(domains: [String]?, profileID: UUID?) async {
     guard let profile = websiteDataProfile(profileID) else { return }
     if let domains {
@@ -786,6 +796,7 @@ extension AppState: CommandContext {
     } else {
       await engine.clearBrowsingData(profile: profile, since: nil)
     }
+    if let browserProfile = library.profile(withID: profileID) { liveSync?.websiteDataCleared(profile: browserProfile, sites: domains) }
   }
 
   /// The Chromium profile of a known profile (nil: Personal's, the shared one).

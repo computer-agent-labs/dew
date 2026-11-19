@@ -117,6 +117,12 @@ public final class Preferences {
   }
   /// Settings › General "Suggestions" (default on): Dew offers a change when the person repeats something (`Suggestions`).
   public var suggestions: Bool { didSet { defaults.set(suggestions, forKey: Keys.suggestions) } }
+  /// Settings › General "Share usage stats" (default on): Dew tells PostHog which features are used
+  /// (`AnalyticsClient`, docs/analytics.md). Off: nothing is queued or sent.
+  public var shareUsageStats: Bool { didSet { defaults.set(shareUsageStats, forKey: Keys.shareUsageStats) } }
+  /// Whether "Share usage stats" was ever set in this data (by the person, or by sync); never set, it reads on
+  /// (`LiveSyncRecords.takeUsageStatsAnOlderBuildKept`).
+  public var shareUsageStatsIsSet: Bool { defaults.object(forKey: Keys.shareUsageStats) != nil }
   /// "Preferred Language — Default language for translation" (default: the system language, English → English (US)).
   public var preferredLanguage: String { didSet { defaults.set(preferredLanguage, forKey: Keys.preferredLanguage) } }
   /// The translator popover's "Don't show for <Language>" switches: page languages (ISO 639 codes) it no longer opens
@@ -170,6 +176,7 @@ public final class Preferences {
     peekLockedPageLinks = defaults.object(forKey: Keys.peekLockedPageLinks) as? Bool ?? true
     allowCommandLineControl = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool ?? false
     suggestions = defaults.object(forKey: Keys.suggestions) as? Bool ?? true
+    shareUsageStats = defaults.object(forKey: Keys.shareUsageStats) as? Bool ?? true
     preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
     languagesWithTranslationDisabled = defaults.stringArray(forKey: Keys.languagesWithTranslationDisabled) ?? []
     appsOpenedWithoutAsking = defaults.stringArray(forKey: Keys.appsOpenedWithoutAsking) ?? []
@@ -212,6 +219,7 @@ public final class Preferences {
     case .peekLockedPageLinks: return peekLockedPageLinks
     case .allowCommandLineControl: return allowCommandLineControl
     case .suggestions: return suggestions
+    case .shareUsageStats: return shareUsageStats
     }
   }
 
@@ -237,6 +245,7 @@ public final class Preferences {
     case .peekLockedPageLinks: peekLockedPageLinks = value
     case .allowCommandLineControl: allowCommandLineControl = value
     case .suggestions: suggestions = value
+    case .shareUsageStats: shareUsageStats = value
     }
   }
 
@@ -309,6 +318,7 @@ public final class Preferences {
     public static let peekLockedPageLinks = "peekLockedPageLinks"
     public static let allowCommandLineControl = DewWire.commandLineControlKey
     public static let suggestions = "suggestions"
+    public static let shareUsageStats = "shareUsageStats"
     public static let preferredLanguage = "preferredLanguage"
     public static let languagesWithTranslationDisabled = "languagesWithTranslationDisabled"
     public static let appsOpenedWithoutAsking = "appsOpenedWithoutAsking"

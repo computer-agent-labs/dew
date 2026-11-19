@@ -36,6 +36,8 @@ public protocol TabRuntimeHost: AnyObject {
   /// A site's device chooser (WebUSB, WebHID, Web Serial, Web Bluetooth) and its questions about files on the Mac.
   func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?)
   func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?)
+  /// A site's passkey request that needs the person (a phone or a security key).
+  func present(passkey: any PasskeyRequest, for tab: BrowserTab?)
   /// Keyboard pipeline. Return true if the app handled the key.
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool
   /// "Ask me first" downloads: ask for a folder (nil cancels the download).
@@ -66,6 +68,7 @@ public extension TabRuntimeHost {
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) { externalProtocol.respond(open: false, remember: false) }
   func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?) { deviceChooser.dismiss() }
   func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?) { fileAccess.respond(.dismiss) }
+  func present(passkey: any PasskeyRequest, for tab: BrowserTab?) { passkey.perform(.cancel) }
   func handleKeyEvent(_ event: NSEvent, from tab: BrowserTab?, isPreDispatch: Bool) -> Bool { false }
   func chooseDownloadFolder(for suggestedFilename: String, completion: @escaping @MainActor (URL?) -> Void) { completion(nil) }
   func downloadStarted(_ item: any DownloadItem) {}
@@ -860,6 +863,7 @@ public final class TabRuntime {
     peekFinds[child.id] = PeekFindState()
     child.delegate = delegateProxy
     source.liveState.popupBrowserID = child.id
+    if source.workspace?.isPrivate != true { Analytics.capture(.peekOpened) }
     host?.presentPopup(child, for: source)
   }
 
@@ -1691,6 +1695,9 @@ public final class TabRuntime {
     // Dew's own pages (`dew://extensions` included) open only from Dew: a page's `window.open` / `target=_blank` to one
     // would be cancelled in the new page anyway, leaving a blank one behind.
     if BrowserTab.isInternal(url) { return .block }
+    // A page a Dew Agent step's page opens to a site the step wasn't allowed (`DewExtras.agentWatchesNavigation`).
+    if let extras = DewExtras.core, extras.agentWatchesNavigation, let url, let source = tab(for: browser),
+       !extras.agentAllowsNavigation(source.id, opener: nil, to: url) { return .block }
     let id = registeredID(of: browser)
     authorizationOpens.remove(id)
     // A link the Peek opens in a new page (target=_blank, `window.open` without a pop-up's size) loads in the Peek
@@ -2178,6 +2185,12 @@ public final class TabRuntime {
     let scheme = request.url.scheme?.lowercased() ?? ""
     // `sigmaos://` in a frame is never followed (a hidden iframe must neither sign in nor launch SigmaOS through
     // the system); the email's own page is caught as a main-frame navigation below, before its iframe exists.
+    // A Dew Agent step in a chat holding the person's data: its page (or a page it opened) can't go to a site the step wasn't
+    // allowed, and a frame can't be redirected to one (`DewExtras.agentWatchesNavigation`).
+    if let extras = DewExtras.core, extras.agentWatchesNavigation, request.isMainFrame || request.isRedirect, let tab = tab(for: browser),
+       !extras.agentAllowsNavigation(tab.id, opener: tab.liveState.opener?.id, to: request.url) {
+      return .cancel
+    }
     guard request.isMainFrame else { return scheme == "sigmaos" || BrowserTab.isInternal(request.url) ? .cancel : .allow }
     // Dew sign-in links opened as a page are the app's (it asks before using one).
     if let navigationInterceptor, navigationInterceptor(request.url, tab(for: browser)?.id) { return .cancel }
@@ -2630,6 +2643,9 @@ public final class TabRuntime {
     }
     func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion) {
       if let host = runtime?.host { host.present(fileAccess: question, for: runtime?.askingTab(for: browser)) } else { question.respond(.dismiss) }
+    }
+    func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest) {
+      if let host = runtime?.host { host.present(passkey: request, for: runtime?.askingTab(for: browser)) } else { request.perform(.cancel) }
     }
     func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) { runtime?.activationRequested(browser, reason) }
     func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {
