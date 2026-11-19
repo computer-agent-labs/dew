@@ -546,7 +546,9 @@ extension UISuites {
                let editor = field.currentEditor(), editor === w.firstResponder { return true }
             return view.subviews.contains(where: isEditingSearch)
           }
-          return w.contentView.map(isEditingSearch) ?? false
+          // From the frame view: the picker is in the command layer beside the content view (`CommandLayer`), or in
+          // the root with `DEW_COMMAND_LAYER_IN_ROOT=1`.
+          return (w.contentView?.superview ?? w.contentView).map(isEditingSearch) ?? false
         } } catch {
           ctx.log("picker focus failure: responder \(w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil"), key \(w.isKeyWindow), active \(NSApp.isActive)")
           ctx.capture(w, "applets-focus-failure-before-cleanup")
@@ -562,7 +564,7 @@ extension UISuites {
         if let field = view as? NavigableNSTextField, field.placeholderString == "Search apps, or type an address" { return field }
         return view.subviews.lazy.compactMap { searchField($0) }.first
       }
-      let field = w.contentView.flatMap(searchField)
+      let field = (w.contentView?.superview ?? w.contentView).flatMap(searchField)
       await E2EInput.type(aURL.absoluteString, in: w)
       // Real keyboard input must retain every character even while the window draws or a background page loads.
       ctx.expectEqual(field?.stringValue, aURL.absoluteString, "picker retains the complete typed fixture address")
