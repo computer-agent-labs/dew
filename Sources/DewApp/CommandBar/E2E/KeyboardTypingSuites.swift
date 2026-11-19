@@ -627,11 +627,12 @@ extension CommandTrackSuites {
       }
       let sideBrowser = try ctx.unwrap(d.e2eBrowser(tabID: sideID), "the side page's browser")
       try await ctx.waitForJS(sideBrowser, "window.__ready === true", timeout: 15)
-      let mainView = try ctx.unwrap(d.e2eBrowser(tabID: mainID)?.view, "the main page's view")
-      let sideView = sideBrowser.view
-      let mainFrame = mainView.convert(mainView.bounds, to: nil)
-      let sideFrame = sideView.convert(sideView.bounds, to: nil)
-      ctx.expect(sideFrame.minX > mainFrame.maxX, "the side page is right of the main page (\(mainFrame), \(sideFrame))")
+      // The cards as the shell lays them out (top-left points of the window's content, which fills the window).
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let geo = ShellGeometry(.shell(of: app, windowSize: content.bounds.size))
+      let mainCard = geo.mainCard
+      let sideCard = try ctx.unwrap(geo.sideCard, "the side card")
+      ctx.expect(sideCard.minX > mainCard.maxX, "the side card is right of the main card (\(mainCard), \(sideCard))")
       await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.3)
       let rest = try ctx.unwrap(E2ECapture.windowImage(w), "the window before the click")
       let held = root.convertTime(CACurrentMediaTime(), from: nil)
@@ -647,7 +648,7 @@ extension CommandTrackSuites {
       root.speed = 1; root.timeOffset = 0; root.beginTime = 0
       ctx.expectEqual(TypingHaloView.pulsesStarted - pulses, 1, "the click into the side page's field pulsed")
       ctx.capture(w, "halo-split-after")
-      // Mean change per colour channel (0-255) over a strip in window points.
+      // Mean change per colour channel (0-255) over a strip in top-left window points.
       @MainActor func change(_ strip: CGRect) -> Double {
         func pixels(_ image: CGImage) -> [UInt8]? {
           let (width, height) = (image.width, image.height)
@@ -661,7 +662,7 @@ extension CommandTrackSuites {
         guard let a = pixels(rest), let b = pixels(peak), rest.width == peak.width, rest.height == peak.height else { return -1 }
         let scale = CGFloat(rest.width) / w.frame.width
         let x0 = max(0, Int(strip.minX * scale)), x1 = min(rest.width, Int(strip.maxX * scale))
-        let y0 = max(0, Int((w.frame.height - strip.maxY) * scale)), y1 = min(rest.height, Int((w.frame.height - strip.minY) * scale))
+        let y0 = max(0, Int(strip.minY * scale)), y1 = min(rest.height, Int(strip.maxY * scale))
         var sum = 0.0, count = 0.0
         for y in y0..<max(y0, y1) { for x in x0..<max(x0, x1) { for c in 0..<3 {
           let i = (y * rest.width + x) * 4 + c
@@ -669,9 +670,10 @@ extension CommandTrackSuites {
         } } }
         return count > 0 ? sum / count : -1
       }
-      let middle = mainFrame.insetBy(dx: 0, dy: mainFrame.height / 4)
-      let mainEdge = change(CGRect(x: mainFrame.maxX - 14, y: middle.minY, width: 12, height: middle.height))
-      let gutter = change(CGRect(x: mainFrame.maxX + 2, y: middle.minY, width: max(1, sideFrame.minX - mainFrame.maxX - 4), height: middle.height))
+      let middle = mainCard.insetBy(dx: 0, dy: mainCard.height / 4)
+      // The main card's last 12 pt before its edge (its 1 pt outline left out), and the gutter between the cards.
+      let mainEdge = change(CGRect(x: mainCard.maxX - 14, y: middle.minY, width: 12, height: middle.height))
+      let gutter = change(CGRect(x: mainCard.maxX + 1, y: middle.minY, width: max(1, sideCard.minX - mainCard.maxX - 2), height: middle.height))
       ctx.log("split halo: main page edge change \(mainEdge), gutter change \(gutter)")
       ctx.expect(mainEdge >= 0 && mainEdge < 0.5, "nothing drawn over the main page next to the side card (change \(mainEdge))")
       ctx.expect(gutter > 2, "the side page's halo shows in the gutter (change \(gutter))")
