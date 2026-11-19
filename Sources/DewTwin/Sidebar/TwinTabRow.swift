@@ -1623,6 +1623,20 @@ final class TwinTabRow: NSView {
     // that closes by itself or a new page.
     let textTally = TwinLaunchTally.begin()
     let loaded = shown.loaded
+    // Today's title eases its dim over 0.1 s as the row becomes or stops being the shown page (`.animation(fade) {
+    // $0.opacity(dim) }`, while `UnseenRowFade.plays`): on a page switch the two rows' titles fade (measured:
+    // about 90 ms of frames in today's app, none in the twin's). A crossfade of the title's drawing over the same curve;
+    // with the same glyphs it is the opacity's ease.
+    if let was = titleHighlighted, was != shown.highlighted, UnseenRowFade.plays,
+       let fade = AnimationPolicy.app(.easeInOut(duration: 0.1)) {
+      let transition = CATransition()
+      transition.duration = fade.duration
+      transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      title.wantsLayer = true
+      title.layer?.add(transition, forKey: "twin.title.dim")
+      countLabel(transition)
+    }
+    titleHighlighted = shown.highlighted
     setTitle(shown.title, italic: shown.italic, loaded: loaded)
     let dim: CGFloat = loaded && !shown.highlighted ? 0.7 : 1
     let textHeight = ceil(title.intrinsicContentSize.height)
@@ -2303,6 +2317,16 @@ final class TwinTabRow: NSView {
 
   /// The title's words, face and colour, set only when one of them changed (`setIfChanged`): setting a field's words,
   /// the same ones too, lays the window out again.
+  /// Whether the title was last laid out as the shown page's (its dim's ease runs when that changes).
+  private var titleHighlighted: Bool?
+
+  /// The "(N pages)" after the title fades with it.
+  private func countLabel(_ transition: CATransition) {
+    guard let count, !count.isHidden else { return }
+    count.wantsLayer = true
+    count.layer?.add(transition, forKey: "twin.title.dim")
+  }
+
   private func setTitle(_ text: String, italic: Bool, loaded: Bool) {
     // Today's `TabRowTitle` body, worked out (`UISidebarRowUpdateTests`).
     SidebarRowRenderCounters.note(.title, tab.id)
