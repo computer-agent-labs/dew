@@ -184,8 +184,12 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(model.handleTab())
     XCTAssertEqual(model.filter, .command)
     XCTAssertEqual(model.modeEntryCount, 1, "the bar bounces on Tab into every command")
+    model.highlightedIndex = 3
     model.stepBack()
     XCTAssertNil(model.filter, "⌫ on the empty field goes back")
+    // …to the empty bar's first row (the page you were last on), not the row the commands' highlight was on: Enter there
+    // ran a workspace or a command.
+    XCTAssertEqual(model.highlightedIndex, 0)
 
     // With text typed, Tab goes where the highlighted row goes, and only there: GitHub's row to its places.
     let typing = makeModel()

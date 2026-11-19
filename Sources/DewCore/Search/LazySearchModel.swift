@@ -192,6 +192,9 @@ public final class LazySearchModel {
     set {
       guard newValue != filterValue else { return }
       filterValue = newValue
+      // Another list: its first row, as entering a mode does (⌫ out of Commands kept the row the highlight was on, and
+      // Enter ran what was there on the empty bar).
+      highlightedIndex = 0
       if newValue == .history { loadVisits() } else if isPickingHistory { cancelHistoryPicks() }
       recompute()
       requestKeptPages()

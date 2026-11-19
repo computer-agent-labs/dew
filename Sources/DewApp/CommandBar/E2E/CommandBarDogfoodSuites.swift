@@ -114,6 +114,13 @@ extension CommandTrackSuites {
       ctx.log("\(model.flatOptions.count) rows")
       await ctx.sleep(1)
       ctx.capture(w, "command-bar-list-clipped")
+      // ⌫ back to the empty bar: its first row is highlighted, not the commands' fifth (bug sweep, 2026-11-18).
+      model.highlightedIndex = 4
+      model.stepBack()
+      try await ctx.waitUntil("the empty bar", timeout: 3) { model.filter == nil }
+      ctx.expectEqual(model.highlightedIndex, 0, "the first row")
+      await ctx.sleep(0.5)
+      ctx.capture(w, "back-from-commands-highlight")
       system.env.modals.dismiss()
       try await ctx.waitUntil("Lazy Search closed", timeout: 3) { system.currentLazySearchModel == nil }
     }
