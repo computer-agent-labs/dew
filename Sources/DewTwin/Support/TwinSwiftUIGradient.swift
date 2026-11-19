@@ -1,0 +1,169 @@
+import AppKit
+import ObjectiveC
+import QuartzCore
+
+/// A gradient fill drawn exactly as SwiftUI draws one (`GraphicsContext.fill(_:with: .linearGradient / .radialGradient)`),
+/// byte for byte. SwiftUI renders through RenderBox (`RBDrawingLayer`), whose
+/// gradient shader dithers each channel with a 32 × 32 noise tile anchored at the layer's own origin, from colours
+/// SwiftUI resolves to linear and back. Core Graphics and `CAGradientLayer` can't make the same bytes (no dither, or Core
+/// Animation's own one anchored to the window, from other values), so this draws with RenderBox itself: an `RBLayer`
+/// (the class SwiftUI's drawing layer is built on) whose display list gets one `RBShape` filled by one `RBFill`
+/// gradient, the calls SwiftUI makes for the fill, with the stop colours turned the way SwiftUI turns them. Checked
+/// (19 Nov 2026) against today's `NewPageBackdropView` for every New Page look and a 9-stop Custom one at four sizes:
+/// 0 of 19.1M pixels differ.
+///
+/// RenderBox is a private system framework (`/System/Library/PrivateFrameworks/RenderBox.framework`, loaded by every
+/// SwiftUI app), reached only through the Objective-C runtime. `layer()` is nil when a class or method isn't there (a
+/// later macOS): callers then keep their own drawing. Not main-actor bound: RenderBox may ask a layer for its display
+/// list off the main thread.
+enum TwinSwiftUIGradient {
+  /// A stop: where along the gradient (0...1) and its colour's sRGB components as SwiftUI gets them (`Color(rgba:)`).
+  struct Stop: Equatable {
+    var location: Double
+    var r, g, b, a: Double
+  }
+
+  /// What one fill draws, in the layer's points (top-left origin, y down, as a `Canvas`).
+  struct Fill: Equatable {
+    enum Shading: Equatable {
+      case axial(start: CGPoint, end: CGPoint)
+      case radial(center: CGPoint, startRadius: CGFloat, endRadius: CGFloat)
+    }
+
+    /// The rect filled, in the drawing's own space (before `transform`).
+    var rect: CGRect
+    /// The drawing's transform (a `GraphicsContext`'s after its `translateBy` / `scaleBy`), on the rect and the shading.
+    var transform: CGAffineTransform = .identity
+    var shading: Shading
+    var stops: [Stop]
+  }
+
+  /// A layer that draws `fill` (set with `set(_:on:)`), or nil when RenderBox can't be reached. Its `contentsScale`
+  /// must follow the window's backing scale, as any layer's.
+  static func layer() -> CALayer? {
+    guard let cls = layerClass else { return nil }
+    let layer = cls.init()
+    layer.needsDisplayOnBoundsChange = true
+    return layer
+  }
+
+  /// Draws `fill` in `layer` (one made by `layer()`) from now on; nil draws nothing.
+  static func set(_ fill: Fill?, on layer: CALayer) {
+    let box = layer.value(forKey: fillKey) as? FillBox
+    guard box?.fill != fill else { return }
+    layer.setValue(fill.map(FillBox.init), forKey: fillKey)
+    layer.setNeedsDisplay()
+  }
+
+  // MARK: Colours, as SwiftUI hands them to RenderBox
+
+  /// One component on its way from SwiftUI's `Color` to RenderBox: `Color.Resolved` keeps it linear (its sRGB → linear,
+  /// in Float), and SwiftUI hands a gradient's stops to RenderBox through `RBColorFromLinear`. Both measured bit for bit
+  /// (19 Nov 2026): the first against `Color.Resolved(red:green:blue:).linearRed` over 2.1M Floats in
+  /// -0.3...1.3, the second against `RBColorFromLinear` over 153M Floats in -1.5...2.5 (its constants read from
+  /// RenderBox: threshold 0.0031308, slope 12.92, exponent 0.41667, then 1.055 × p − 0.055 fused).
+  static func renderBoxComponent(_ value: Double) -> Float {
+    encoded(linear(Float(value)))
+  }
+
+  /// SwiftUI's sRGB → linear (`Color.Resolved`).
+  static func linear(_ v: Float) -> Float {
+    let a = abs(v)
+    let r: Float = a <= 0.04045 ? a * (1 / 12.92) : powf(a * (1 / 1.055) + (0.055 / 1.055), 2.4)
+    return Float(signOf: v, magnitudeOf: r)
+  }
+
+  /// RenderBox's linear → sRGB (`RBColorFromLinear`).
+  static func encoded(_ v: Float) -> Float {
+    let a = abs(v)
+    let r: Float = a <= 0.0031308 ? a * 12.92 : fmaf(powf(a, 0.41667), 1.055, -0.055)
+    return Float(signOf: v, magnitudeOf: r)
+  }
+
+  // MARK: RenderBox
+
+  private static let fillKey = "twinSwiftUIGradientFill"
+
+  private final class FillBox: NSObject {
+    let fill: Fill
+    init(_ fill: Fill) { self.fill = fill }
+  }
+
+  private typealias SetRect = @convention(c) (AnyObject, Selector, CGRect) -> Void
+  private typealias Concat = @convention(c) (AnyObject, Selector, CGAffineTransform) -> Void
+  private typealias Plain = @convention(c) (AnyObject, Selector) -> Void
+  private typealias Axial = @convention(c) (AnyObject, Selector, CGPoint, CGPoint, Int, UnsafeRawPointer, UnsafePointer<Double>, UInt32) -> Void
+  private typealias Radial = @convention(c) (AnyObject, Selector, CGPoint, Double, Double, Int, UnsafeRawPointer, UnsafePointer<Double>, UInt32) -> Void
+  private typealias DrawShape = @convention(c) (AnyObject, Selector, AnyObject, AnyObject, Float, Int32) -> Void
+
+  private enum Sel {
+    static let setRect = NSSelectorFromString("setRect:")
+    static let axial = NSSelectorFromString("setAxialGradientStartPoint:endPoint:stopCount:colors:locations:flags:")
+    static let radial = NSSelectorFromString("setRadialGradientCenter:startRadius:endRadius:stopCount:colors:locations:flags:")
+    static let save = NSSelectorFromString("save")
+    static let restore = NSSelectorFromString("restore")
+    static let concat = NSSelectorFromString("concat:")
+    static let drawShape = NSSelectorFromString("drawShape:fill:alpha:blendMode:")
+    static let drawInDisplayList = NSSelectorFromString("drawInDisplayList:")
+  }
+
+  /// RenderBox's classes, each checked for the methods used; nil when any is missing.
+  private static let classes: (shape: NSObject.Type, fill: NSObject.Type, layer: AnyClass)? = {
+    _ = dlopen("/System/Library/PrivateFrameworks/RenderBox.framework/RenderBox", RTLD_NOW)
+    guard let shape = NSClassFromString("RBShape") as? NSObject.Type, let fill = NSClassFromString("RBFill") as? NSObject.Type,
+          let list = NSClassFromString("RBDisplayList"), let layer = NSClassFromString("RBLayer"), layer is CALayer.Type,
+          shape.instancesRespond(to: Sel.setRect), fill.instancesRespond(to: Sel.axial), fill.instancesRespond(to: Sel.radial),
+          [Sel.save, Sel.restore, Sel.concat, Sel.drawShape].allSatisfy({ class_getInstanceMethod(list, $0) != nil }),
+          class_getInstanceMethod(layer, Sel.drawInDisplayList) != nil else { return nil }
+    return (shape, fill, layer)
+  }()
+
+  /// An `RBLayer` subclass made once at run time, whose `drawInDisplayList:` draws the layer's fill.
+  private static let layerClass: CALayer.Type? = {
+    guard let classes else { return nil }
+    let name = "TwinSwiftUIGradientLayer"
+    if let existing = NSClassFromString(name) as? CALayer.Type { return existing }
+    guard let cls = objc_allocateClassPair(classes.layer, name, 0) else { return nil }
+    let drawList: @convention(block) (CALayer, AnyObject) -> Void = { layer, list in
+      guard let box = layer.value(forKey: fillKey) as? FillBox, let list = list as? NSObject else { return }
+      draw(box.fill, in: list, shapeClass: classes.shape, fillClass: classes.fill)
+    }
+    guard class_addMethod(cls, Sel.drawInDisplayList, imp_implementationWithBlock(drawList), "v@:@") else { return nil }
+    objc_registerClassPair(cls)
+    return cls as? CALayer.Type
+  }()
+
+  /// The fill as SwiftUI records it: the drawing's transform on the display list (saved and restored around it), the
+  /// rect as a plain rect shape, the gradient in the drawing's space with flags 0, drawn at full alpha in normal blending.
+  /// Seen by hooking RenderBox under a Canvas, then checked byte for byte: putting the transform on the shape
+  /// and the fill instead leaves 1-level differences on 14-58 pixels of a radial fill.
+  private static func draw(_ fill: Fill, in list: NSObject, shapeClass: NSObject.Type, fillClass: NSObject.Type) {
+    guard fill.stops.count >= 2 else { return }
+    var colors: [Float] = []
+    colors.reserveCapacity(fill.stops.count * 4)
+    for stop in fill.stops {
+      colors += [renderBoxComponent(stop.r), renderBoxComponent(stop.g), renderBoxComponent(stop.b), Float(stop.a)]
+    }
+    let locations = fill.stops.map(\.location)
+    let shape = shapeClass.init()
+    unsafeBitCast(shape.method(for: Sel.setRect), to: SetRect.self)(shape, Sel.setRect, fill.rect)
+    let rbFill = fillClass.init()
+    colors.withUnsafeBytes { colorBytes in
+      locations.withUnsafeBufferPointer { locationBuffer in
+        guard let colorBase = colorBytes.baseAddress, let locationBase = locationBuffer.baseAddress else { return }
+        switch fill.shading {
+        case let .axial(start, end):
+          unsafeBitCast(rbFill.method(for: Sel.axial), to: Axial.self)(
+            rbFill, Sel.axial, start, end, fill.stops.count, colorBase, locationBase, 0)
+        case let .radial(center, startRadius, endRadius):
+          unsafeBitCast(rbFill.method(for: Sel.radial), to: Radial.self)(
+            rbFill, Sel.radial, center, Double(startRadius), Double(endRadius), fill.stops.count, colorBase, locationBase, 0)
+        }
+      }
+    }
+    unsafeBitCast(list.method(for: Sel.save), to: Plain.self)(list, Sel.save)
+    unsafeBitCast(list.method(for: Sel.concat), to: Concat.self)(list, Sel.concat, fill.transform)
+    unsafeBitCast(list.method(for: Sel.drawShape), to: DrawShape.self)(list, Sel.drawShape, shape, rbFill, 1, 0)
+    unsafeBitCast(list.method(for: Sel.restore), to: Plain.self)(list, Sel.restore)
+  }
+}
