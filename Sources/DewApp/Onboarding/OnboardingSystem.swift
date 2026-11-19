@@ -443,7 +443,15 @@ final class OnboardingSystem {
 
   /// The chevron. From what comes over back to the browsers, the page stops following the import, and a wait for a System
   /// Settings switch stops (it doesn't go on behind the browsers once the switch is on).
+  /// Climb mocks: how Search your way lays its choices out. `split` and `bigTiles` give Ask its
+  /// own step (`asking`); `menus` keeps one step with the engines in glass menus.
+  enum SearchLayout: String, CaseIterable { case tiles, split, bigTiles, menus }
+  var searchLayout = SearchLayout(rawValue: UserDefaults.standard.string(forKey: "setupSearchLayout") ?? "") ?? .tiles
+  /// The Ask step of a split layout.
+  var asking = false
+
   func goBack() {
+    if model.page == .basics, asking { asking = false; return }
     if model.page == .look, editingCustomTheme { closeCustomTheme(); return }
     if model.page == .importData, model.importStage == .what {
       importFollower?.cancel()

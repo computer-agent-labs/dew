@@ -222,6 +222,33 @@ extension DewAccountSuites {
         try await Task.sleep(for: .milliseconds(400))
         ctx.capture(w, "setup-search-\(look.rawValue)")
       }
+      // Hill-climb mocks (2026-11-19): the other layouts of the left side, same picks.
+      for layout in [OnboardingSystem.SearchLayout.split, .bigTiles, .menus] {
+        setup.searchLayout = layout
+        for asking in layout == .menus ? [false] : [false, true] {
+          setup.asking = asking
+          for look in [ColorSchemeSetting.light, .dark] {
+            setup.colorScheme = look
+            try await Task.sleep(for: .milliseconds(500))
+            ctx.capture(w, "setup-climb-\(layout.rawValue)\(asking ? "-ask" : "")-\(look.rawValue)")
+          }
+        }
+        if layout == .menus {
+          setup.colorScheme = .light
+          try await Task.sleep(for: .milliseconds(400))
+          try await Self.click("setup.search.menu", "Search with's menu", in: w, ctx)
+          try await ctx.waitUntil("the engines open in Dew's glass", timeout: 3) { windowShowing("setup.search.menu.list") != nil }
+          await ctx.sleep(0.35)
+          ctx.capture(w, "setup-climb-menus-open-light")
+          if let (mw, _) = windowShowing("setup.search.menu.list") { _ = ctx.capture(mw, "setup-climb-menus-list-light") }
+          let (rw, row) = try ctx.unwrap(windowShowing("setup.search.menu.list.duckDuckGo"), "DuckDuckGo in the menu")
+          await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: rw)
+          try await ctx.waitUntil("the menu goes", timeout: 3) { windowShowing("setup.search.menu.list") == nil }
+        }
+      }
+      setup.asking = false
+      setup.searchLayout = .tiles
+      try await Task.sleep(for: .milliseconds(300))
       setup.colorScheme = .light
       try await Self.click("setup.primary", "Continue", in: w, ctx)
 

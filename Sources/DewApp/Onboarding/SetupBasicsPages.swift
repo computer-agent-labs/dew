@@ -14,24 +14,180 @@ struct SearchColumn: View {
   let header: SetupStepHeader
 
   var body: some View {
-    let settings = system.settings
-    SetupColumn(header: header, title: "Search your way", subtitle: "What you type in Lazy Search goes here.",
-                primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
+    switch system.searchLayout {
+    case .tiles: tilesColumn
+    case .split, .bigTiles: if system.asking { askColumn } else { searchOnlyColumn }
+    case .menus: menusColumn
+    }
+  }
+
+  private var settings: CommandSettings { system.settings }
+  private var big: Bool { system.searchLayout == .bigTiles }
+
+  /// The split's header: AI is a step of its own, one dot more.
+  private var splitHeader: SetupStepHeader {
+    SetupStepHeader(step: header.step + (system.asking ? 1 : 0), count: header.count + 1, canGoBack: header.canGoBack,
+                    showsBack: header.showsBack) { system.goBack() }
+  }
+
+  private var engines: [SearchEngine] { SearchEngine.allCases.filter(\.usableAsInitialDefault) }
+
+  private var continueButton: SetupPrimaryButton {
+    SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }
+  }
+
+  private var aiRow: some View {
+    SetupSettingRow(id: "setup.basics.ai", title: "AI features", detail: "Dew Agent, previews, smart names", toggle: system.aiOn,
+                    action: { system.setAI(!system.aiOn) }) {
+      Image(systemName: "sparkles").font(.system(size: 17, weight: .medium))
+        .foregroundStyle(system.aiOn ? SetupColors.grape : .secondary)
+    }
+  }
+
+  // Today's: every choice on one step.
+  private var tilesColumn: some View {
+    SetupColumn(header: header, title: "Search your way", subtitle: "What you type in Lazy Search goes here.", primary: continueButton) {
       VStack(alignment: .leading, spacing: 0) {
         SetupSectionLabel(text: "Search with")
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(SetupChip.width), spacing: SetupChip.spacing), count: 3),
                   spacing: SetupChip.spacing) {
-          ForEach(SearchEngine.allCases.filter(\.usableAsInitialDefault), id: \.rawValue) { engine in
+          ForEach(engines, id: \.rawValue) { engine in
             SetupChip(id: "setup.search.\(engine.rawValue)", title: engine.displayTitle, icon: OnboardingSystem.icon(for: engine),
                       selected: settings.preferredSearchEngine == engine) { system.setSearchEngine(engine) }
           }
         }
-        SetupSettingRow(id: "setup.basics.ai", title: "AI features", detail: "Dew Agent, previews, smart names", toggle: system.aiOn,
-                        action: { system.setAI(!system.aiOn) }) {
-          Image(systemName: "sparkles").font(.system(size: 17, weight: .medium))
-            .foregroundStyle(system.aiOn ? SetupColors.grape : .secondary)
+        aiRow.padding(.top, 16)
+      }
+    }
+  }
+
+  // Split, step one: the search engine alone.
+  private var searchOnlyColumn: some View {
+    SetupColumn(header: splitHeader, title: "Search your way", subtitle: "What you type in Lazy Search goes here.",
+                primary: SetupPrimaryButton(title: "Continue") { system.asking = true }) {
+      if big {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(SetupBigTile.width(3)), spacing: 10), count: 3), spacing: 10) {
+          ForEach(engines, id: \.rawValue) { engine in
+            SetupBigTile(id: "setup.search.\(engine.rawValue)", title: engine.displayTitle, icon: OnboardingSystem.icon(for: engine),
+                         width: SetupBigTile.width(3), selected: settings.preferredSearchEngine == engine) { system.setSearchEngine(engine) }
+          }
         }
-        .padding(.top, 16)
+      } else {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(SetupWideTile.width), spacing: 10), count: 2), spacing: 10) {
+          ForEach(engines, id: \.rawValue) { engine in
+            SetupWideTile(id: "setup.search.\(engine.rawValue)", title: engine.displayTitle, icon: OnboardingSystem.icon(for: engine),
+                          selected: settings.preferredSearchEngine == engine) { system.setSearchEngine(engine) }
+          }
+        }
+      }
+    }
+  }
+
+  // Split, step two: AI.
+  private var askColumn: some View {
+    SetupColumn(header: splitHeader, title: "AI features", subtitle: "Good to go as is. Change it in Settings.", primary: continueButton) {
+      aiRow
+    }
+  }
+
+  // One step, each engine choice a row that opens Dew's glass menu.
+  private var menusColumn: some View {
+    SetupColumn(header: header, title: "Search your way", subtitle: "What you type in Lazy Search goes here.", primary: continueButton) {
+      VStack(alignment: .leading, spacing: 12) {
+        SetupEngineMenuRow(id: "setup.search.menu", title: "Search with", current: settings.preferredSearchEngine.displayTitle,
+                           icon: OnboardingSystem.icon(for: settings.preferredSearchEngine),
+                           choices: engines.map { engine in
+                             SetupMenuChoice(id: engine.rawValue, title: engine.displayTitle, previewIcon: OnboardingSystem.icon(for: engine),
+                                             selected: settings.preferredSearchEngine == engine) { system.setSearchEngine(engine) }
+                           })
+        aiRow
+      }
+    }
+  }
+}
+
+/// A choice, icon beside its name, two to a row (the split's search step).
+struct SetupWideTile: View {
+  let id: String
+  let title: String
+  let icon: SetupPreviewSpec.Icon
+  let selected: Bool
+  let pick: () -> Void
+  static let width: CGFloat = (SetupMetrics.columnWidth - 10) / 2
+
+  var body: some View {
+    Button(action: pick) {
+      HStack(spacing: 10) {
+        PreviewFavicon(icon, size: 20)
+        Text(verbatim: title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
+        Spacer(minLength: 0)
+      }
+      .foregroundStyle(.primary)
+      .padding(.leading, 14)
+      .frame(width: Self.width, height: 58)
+      .background { SetupSelectableCard(selected: selected, cornerRadius: 12) }
+      .overlay(alignment: .topTrailing) { if selected { SetupRadio(on: true, size: 15).padding(6) } }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(SignInPressStyle())
+    .accessibilityLabel(Text(verbatim: title))
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .e2eFrame(id)
+  }
+}
+
+/// A choice as a tall card, a big icon over its name (the split's big-tile form).
+struct SetupBigTile: View {
+  let id: String
+  let title: String
+  let icon: SetupPreviewSpec.Icon
+  let width: CGFloat
+  let selected: Bool
+  let pick: () -> Void
+  static func width(_ count: Int) -> CGFloat { (SetupMetrics.columnWidth - CGFloat(count - 1) * 10) / CGFloat(count) }
+
+  var body: some View {
+    Button(action: pick) {
+      VStack(spacing: 9) {
+        PreviewFavicon(icon, size: 26)
+        Text(verbatim: title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+      }
+      .foregroundStyle(.primary)
+      .frame(width: width, height: 86)
+      .background { SetupSelectableCard(selected: selected, cornerRadius: 12) }
+      .overlay(alignment: .topTrailing) { if selected { SetupRadio(on: true, size: 15).padding(6) } }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(SignInPressStyle())
+    .accessibilityLabel(Text(verbatim: title))
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .e2eFrame(id)
+  }
+}
+
+/// A setting row whose choices open in Dew's glass menu (the menus form): its name, what's picked, a chevron.
+private struct SetupEngineMenuRow: View {
+  let id: String
+  let title: String
+  let current: String
+  let icon: SetupPreviewSpec.Icon
+  let choices: [SetupMenuChoice]
+  @State private var open = false
+  @State private var pending: (() -> Void)?
+
+  var body: some View {
+    SetupSettingRow(id: id, title: title, detail: current, chevron: true, action: { open.toggle() }) {
+      PreviewFavicon(icon, size: 20)
+    }
+    .dewPopover(isPresented: $open, arrowEdge: .bottom) {
+      SetupGlassMenu(id: "\(id).list", choices: choices) { pick in
+        pending = pick
+        open = false
+      }
+      .onDisappear {
+        let pick = pending
+        pending = nil
+        pick?()
       }
     }
   }
@@ -287,6 +443,8 @@ struct SetupMenuChoice: Identifiable {
   let title: String
   var subtitle: String?
   var icon: IconSpec?
+  /// A setup preview icon (an engine's) in the icon's place.
+  var previewIcon: SetupPreviewSpec.Icon?
   /// Dew's own logo in the icon's place.
   var logo = false
   let selected: Bool
@@ -341,6 +499,8 @@ struct SetupGlassMenu: View {
             DewLogoImage()
           } else if let icon = choice.icon {
             IconGlyph(icon: icon, font: .system(size: 14), size: 18)
+          } else if let icon = choice.previewIcon {
+            PreviewFavicon(icon, size: 18)
           }
         }
         .frame(width: 18, height: 18)

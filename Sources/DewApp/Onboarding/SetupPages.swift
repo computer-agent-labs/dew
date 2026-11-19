@@ -16,6 +16,7 @@ struct SetupView: View {
   private var columnKey: String {
     if model.page == .importData { return "import.\(model.importStage == .pick ? "pick" : "what")" }
     if model.page == .look, system.editingCustomTheme { return "look.custom" }
+    if model.page == .basics, system.asking { return "basics.ask" }
     return model.page.rawValue
   }
 
