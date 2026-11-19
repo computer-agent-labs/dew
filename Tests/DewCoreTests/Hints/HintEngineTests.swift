@@ -655,8 +655,9 @@ final class HintEngineTests: XCTestCase {
     XCTAssertTrue(effects.contains(.tour(.show(.sidebar, cohort: .imported, resumed: false))), "where things live comes first")
     effects = rig.send(.tourStepDone(.done), after: 5)
     XCTAssertFalse(effects.contains { if case .tour = $0 { return true } else { return false } }, "not this step's action")
-    // The order: sidebar, search, done, workspace, hop, split, Dew Agent.
-    let order: [TourStep] = [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .finale]
+    // The tour's order: sidebar, search, done, workspace, hop, split, Dew Agent; then Set Up
+    // with Dew, when its tick was kept, before "You're all set!".
+    let order: [TourStep] = [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .dewAgentSetup, .finale]
     XCTAssertEqual(TourStep.allCases, order)
     XCTAssertEqual(TourStep.first, order.first)
     for (step, next) in zip(order, order.dropFirst()) {
@@ -1200,7 +1201,13 @@ final class HintEngineTests: XCTestCase {
       XCTAssertNil(part.command, "nothing to press: Next")
     }
     XCTAssertFalse(TourScript.copy(.finale, cohort: .fresh, dewAgent: false).body.contains("Dew Agent"), "Ask Dew off: not named")
-    XCTAssertEqual(TourStep.allCases, [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .finale], "ask last")
+    XCTAssertEqual(TourStep.allCases, [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .dewAgentSetup, .finale],
+                   "ask last, then Set Up with Dew")
+    // Set Up with Dew points at Dew Agent; with AI off it points at nothing and says AI must be on (its button turns it on).
+    XCTAssertEqual(TourScript.copy(.dewAgentSetup, cohort: .imported).anchor, .dewAgentButton)
+    let setupOff = TourScript.copy(.dewAgentSetup, cohort: .imported, dewAgent: false)
+    XCTAssertNil(setupOff.anchor)
+    XCTAssertTrue(setupOff.body.hasSuffix("It needs AI on."), setupOff.body)
     // Hop: both keys (up and down), and the second half asks them back with the key that goes down.
     for row in [true, false] {
       let hop = TourScript.copy(.workspaces, cohort: .fresh, row: row)

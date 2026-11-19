@@ -291,6 +291,9 @@ public enum TourStep: String, Codable, Sendable, CaseIterable {
   case split
   /// Open Dew Agent: nothing in Dew has to be memorised, it can be asked. Left out where Ask Dew is off. Last.
   case askDew
+  /// Set Up with Dew, when the person kept its tick on the welcome card after an import. No Show me: they answer it,
+  /// Go ahead or Not now, and with AI off the card asks for it to be turned on first. Left out without the tick.
+  case dewAgentSetup
   /// "You're all set!"
   case finale
 
@@ -434,6 +437,13 @@ public enum TourScript {
                       bodyWithoutKey: "\(what) Click Dew Agent up here and ask.",
                       bodyWithoutControl: "\(what) Type “Ask Dew” in Lazy Search.",
                       command: .toggleAssistant, anchor: .dewAgentButton)
+    case .dewAgentSetup:
+      // Their imported pages, sorted by Dew Agent: it asks a few questions, then shows the plan before anything moves.
+      let what = "Dew Agent can put the pages you brought over into workspaces. You see the plan first, and nothing moves until you say so."
+      return dewAgent
+        ? TourCopy(subtitle: "", title: "Let Dew Agent sort your pages", body: what, bodyWithoutKey: what, anchor: .dewAgentButton)
+        : TourCopy(subtitle: "", title: "Let Dew Agent sort your pages", body: "\(what) It needs AI on.",
+                   bodyWithoutKey: "\(what) It needs AI on.")
     case .finale:
       // What stays with them: tips that come when they fit, and asking. (Where Ask Dew is off: Lazy Search.)
       let body = dewAgent

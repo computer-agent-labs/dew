@@ -16,7 +16,7 @@ extension TourStep {
     if HintLook.stepColour == .accent { return palette.accent }
     return switch self {
     case .lazySearch, .workspaceRow, .workspaces, .finale: palette.accent
-    case .done, .askDew: palette.accentComplement
+    case .done, .askDew, .dewAgentSetup: palette.accentComplement
     case .sidebar, .split: palette.accentAlt
     }
   }
@@ -30,6 +30,7 @@ extension TourStep {
     case .sidebar: "sidebar.left"
     case .workspaceRow, .workspaces: "rectangle.3.group"
     case .askDew: "ellipsis.bubble.fill"
+    case .dewAgentSetup: "wand.and.stars"
     case .finale: "sparkles"
     }
   }
@@ -45,6 +46,9 @@ struct TourCardView: View {
   var skip: () -> Void = {}
   var showMe: () -> Void = {}
   var finish: () -> Void = {}
+  /// Set Up with Dew's card: Go ahead (or Turn on AI), and Not now.
+  var goAhead: () -> Void = {}
+  var notNow: () -> Void = {}
 
   @Environment(Palette.self) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
@@ -93,6 +97,11 @@ struct TourCardView: View {
         if showsDots, HintLook.dots == .footer { dots }
         if model.step == .finale {
           HintActions(main: .init(title: "Done", id: "tour.card.finish", perform: finish), ink: ink)
+        } else if model.step == .dewAgentSetup {
+          // Theirs to answer: no Show me, and no Skip tour (Not now is the way past it).
+          HintActions(quiet: .init(title: "Not now", id: "tour.card.notNow", perform: notNow),
+                      main: .init(title: model.needsAI ? "Turn on AI" : "Go ahead", id: "tour.card.goAhead", perform: goAhead),
+                      ink: ink, grouped: HintLook.dots == .footer && HintLook.footer == .grouped)
         } else {
           HintActions(quiet: .init(title: "Skip tour", id: "tour.card.skip", perform: skip),
                       // (The sidebar step has nothing to do but read: "Next".)

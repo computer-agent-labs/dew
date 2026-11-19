@@ -417,7 +417,9 @@ final class HintPresenter {
       AnyView(TourCardView(model: model, side: side, tip: tip, stage: stage, backdrop: backdrop,
                            skip: { [weak self] in self?.app?.hints?.tourSkip() },
                            showMe: { [weak self] in self?.app?.hints?.tourShowMe() },
-                           finish: { [weak self] in self?.app?.hints?.tourFinish() }))
+                           finish: { [weak self] in self?.app?.hints?.tourFinish() },
+                           goAhead: { [weak self] in self?.app?.hints?.tourDewAgentSetupGoAhead() },
+                           notNow: { [weak self] in self?.app?.hints?.tourDewAgentSetupNotNow() }))
     }
   }
 

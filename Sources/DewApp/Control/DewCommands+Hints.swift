@@ -84,7 +84,7 @@ extension DewCommands {
       case "show-me": hints.tourShowMe()
       case "tour-step":
         guard let step = arguments.first.flatMap(TourStep.init(rawValue:)) else {
-          throw Failure("dew hints fire tour-step: lazySearch, done, split, workspaces, askDew or finale", code: 2)
+          throw Failure("dew hints fire tour-step: lazySearch, done, split, workspaces, askDew, dewAgentSetup or finale", code: 2)
         }
         hints.send(.tourStepDone(step))
       case "command": hints.send(.command(try command(), via: via))

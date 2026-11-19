@@ -146,6 +146,8 @@ final class HintSystem {
     var hopped = false
     /// The sidebar step one part at a time (`HintLook.sidebarOneAtATime`): the part its card is on.
     var sidebarPart = 0
+    /// Set Up with Dew's "Go ahead": it runs, its card is down, and the finale waits for it to settle.
+    var dewAgentSetupRunning = false
   }
   @ObservationIgnored private var tour: TourRun?
   /// The person asked for this tour themselves (Help › Restart walkthrough): it runs with Tips off too.
@@ -162,6 +164,10 @@ final class HintSystem {
   @ObservationIgnored private var tourInputsSeen: [String] = []
 
   private static let homeKey = "hints.playgroundHome"
+  /// The person kept Set Up with Dew's tick on the welcome card (`setupFinished(dewAgentSetup:)`): the tour's
+  /// `dewAgentSetup` step asks them. Cleared once answered.
+  private static let dewAgentSetupKey = "hints.tour.dewAgentSetup"
+  private var dewAgentSetupWanted: Bool { defaults.bool(forKey: Self.dewAgentSetupKey) }
   private static let cleanQuitKey = "hints.quitCleanly"
   static let restartedByUpdaterKey = "hints.restartedByUpdater"
 
@@ -1026,9 +1032,15 @@ final class HintSystem {
 
   /// Setup finished (`OnboardingSystem.finish`). `tour`: a new account's first time (a returning account gets none),
   /// and only with Tips on.
-  func setupFinished(cohort: TourCohort, tour: Bool) {
-    guard isEnabled, let services else { return }
-    send(.setupFinished(cohort: cohort, tour: tour && services.preferences.enableNudges))
+  /// `dewAgentSetup`: Set Up with Dew's tick was on: the tour asks near its end (`TourStep.dewAgentSetup`).
+  /// Returns whether the tour runs; when it doesn't, the caller starts what it would have asked about itself.
+  @discardableResult
+  func setupFinished(cohort: TourCohort, tour: Bool, dewAgentSetup: Bool = false) -> Bool {
+    guard isEnabled, let services else { return false }
+    let tours = tour && services.preferences.enableNudges
+    if tours { defaults.set(dewAgentSetup, forKey: Self.dewAgentSetupKey) }
+    send(.setupFinished(cohort: cohort, tour: tours))
+    return tours
   }
 
   /// Help › Restart walkthrough, and the Restart walkthrough command: the tour again, whatever Tips are set to.
@@ -1105,7 +1117,8 @@ final class HintSystem {
     guard let services, let tour, tour.prepared else { return }
     let actions = services.actions
     // Every step but the last two happens in the Playground (those don't use it).
-    guard let playground = actions.playground ?? (tour.step == .askDew || tour.step == .finale ? services.library.currentWorkspace : nil)
+    guard let playground = actions.playground
+            ?? ([.askDew, .dewAgentSetup, .finale].contains(tour.step) ? services.library.currentWorkspace : nil)
     else { return }
     switch tour.step {
     case .lazySearch:
@@ -1176,9 +1189,44 @@ final class HintSystem {
       // there is the person's own: nothing is typed or sent for them.
       if !Self.showsDewAgent(app) { actions.hints.automated { AppExtras.hints?.showAskDew(in: app, list: false) } }
       refreshTour()
+    case .dewAgentSetup:
+      // (Its card has no Show me: the command's Show me is its Go ahead.)
+      tourDewAgentSetupGoAhead()
     case .finale:
       tourFinish()
     }
+  }
+
+  /// Set Up with Dew's card, "Go ahead": it starts as the command does (asking first past 2,000 pages), its card
+  /// goes, and the finale comes once it's settled (applied, Not now, or left). With AI off the button is "Turn on AI":
+  /// AI and Ask Dew come on, and the card asks again.
+  func tourDewAgentSetupGoAhead() {
+    guard let services, var run = tour, run.step == .dewAgentSetup, run.prepared, !run.dewAgentSetupRunning,
+          let app = run.app, app === keyApp else { return }
+    guard askDewOn else {
+      if let ai = services.backend?.ai {
+        ai.enabled = true
+        ai.set(.chat, on: true)
+      }
+      refreshTour()
+      return
+    }
+    defaults.removeObject(forKey: Self.dewAgentSetupKey)
+    guard let hints = AppExtras.hints else { return send(.tourStepDone(.dewAgentSetup)) }
+    run.dewAgentSetupRunning = true
+    tour = run
+    refreshTour()
+    _ = hints.startSetup(in: app) { [weak self] in
+      guard let self, self.tour?.step == .dewAgentSetup else { return }
+      self.send(.tourStepDone(.dewAgentSetup))
+    }
+  }
+
+  /// Set Up with Dew's card, "Not now": on to the finale. (It stays in Lazy Search and Help as the command.)
+  func tourDewAgentSetupNotNow() {
+    guard tour?.step == .dewAgentSetup else { return }
+    defaults.removeObject(forKey: Self.dewAgentSetupKey)
+    send(.tourStepDone(.dewAgentSetup))
   }
 
   /// Ask Dew is on (Settings › AI) in a build that has Dew Agent: the chat opens, and the top bar has its button. Off,
@@ -1296,6 +1344,8 @@ final class HintSystem {
         if !rowIsOn(app) { out.insert(.workspaceRow) }
         let comesBackTo = home() ?? (app.currentWorkspace?.isPlayground == true ? nil : app.currentWorkspace)
         if !askDewOn || comesBackTo?.isPrivate == true { out.insert(.askDew) }
+        // Set Up with Dew only when its tick was kept (with AI off too: the card asks for it).
+        if !dewAgentSetupWanted { out.insert(.dewAgentSetup) }
         run.leftOut = out
       }
       switch run.step {
@@ -1367,6 +1417,24 @@ final class HintSystem {
           tour = run
           return send(.tourStepDone(.askDew))
         }
+      case .dewAgentSetup:
+        // No tick kept (or answered already, before a quit): on to the last card.
+        if !dewAgentSetupWanted || run.leftOut?.contains(.dewAgentSetup) == true {
+          run.leftOut = (run.leftOut ?? []).union([.dewAgentSetup])
+          tour = run
+          return send(.tourStepDone(.dewAgentSetup))
+        }
+        // It sorts the person's own pages: asked from their own workspace, not the Playground.
+        if app.currentWorkspace?.isPlayground == true {
+          actions.hints.automated {
+            if let home = home(), !services.library.isShownInOtherWindow(home) {
+              actions.goToWorkspace(home, userInitiated: false)
+            } else {
+              actions.goToPreviousWorkspace()
+            }
+          }
+          app.refreshDisplayedTabs(immediately: true)
+        }
       case .finale:
         break
       }
@@ -1404,7 +1472,7 @@ final class HintSystem {
           actions.hints.automated { actions.toggleTabInSideView(aside, userInitiated: false) }
           app.refreshDisplayedTabs(immediately: true)
         }
-      case .workspaces, .workspaceRow, .sidebar, .lazySearch, .askDew, .finale:
+      case .workspaces, .workspaceRow, .sidebar, .lazySearch, .askDew, .dewAgentSetup, .finale:
         // (The sidebar step is done by its "Next".)
         // (Workspaces is done by the person's own switch, said where it happened: `workspaceSwitched`.)
         break
@@ -1485,6 +1553,7 @@ final class HintSystem {
       if let app = keyApp, !splitFits(app) { now.insert(.split) }
       if keyApp.map(rowIsOn) != true { now.insert(.workspaceRow) }
       if !askDewOn { now.insert(.askDew) }
+      if !dewAgentSetupWanted { now.insert(.dewAgentSetup) }
       out = now
     }
     return TourStep.allCases.filter { $0 != .finale && ($0 == step || !out.contains($0)) }
@@ -1509,7 +1578,11 @@ final class HintSystem {
       || (!ignoresInactive && (!NSApp.isActive || !app.isKeyWindow))
     // The first four steps happen in the Playground; their card waits there while the person looks elsewhere.
     // ("Hop between them" goes with them to the other workspace, to ask them back.)
-    if run.step != .finale, run.step != .askDew, !inPlayground, !(run.step == .workspaces && run.hopped) { hidden = true }
+    if run.step != .finale, run.step != .askDew, run.step != .dewAgentSetup, !inPlayground, !(run.step == .workspaces && run.hopped) {
+      hidden = true
+    }
+    // Set Up with Dew is running: Dew Agent's chat and its preview are what's up.
+    if run.dewAgentSetupRunning { hidden = true }
     // A step waits for the control it points at: it never scrolls or opens anything to show it. Nothing says when the
     // control is back in sight (a list scrolled), so that is looked for.
     // Dew Agent's button is the exception: it can be taken off the bar, and the step's key works without it, so its card
@@ -1519,7 +1592,7 @@ final class HintSystem {
     // The Done step says "click its ✓": the practice row the card points at shows it without the pointer on it.
     let doneRow = run.step == .done && run.prepared && inPlayground ? HintAnchors.targets[window.windowNumber]?[.playgroundPageRow] : nil
     if let anchor, HintAnchors.visibleFrame(anchor, in: window) == nil {
-      if run.step == .askDew {
+      if run.step == .askDew || run.step == .dewAgentSetup {
         pointsAtControl = false
         if !hidden { tourWaits = true }
       } else {
@@ -1586,7 +1659,8 @@ final class HintSystem {
     return TourCardModel(step: step, subtitle: copy.subtitle, title: copy.title,
                          bodyParts: HintText.parts(text, keys: shownKeys, keys2: shownKeys2),
                          keys: shownKeys + shownKeys2, anchor: anchor, windowNumber: window, resumed: resumed, hidden: hidden,
-                         stepIndex: steps.firstIndex(of: step).map { $0 + 1 } ?? 0, stepCount: steps.count)
+                         stepIndex: steps.firstIndex(of: step).map { $0 + 1 } ?? 0, stepCount: steps.count,
+                         needsAI: step == .dewAgentSetup && !askDewOn)
   }
 
   /// The tour is over (finished, skipped, or given up after a second launch): its card goes, the sidebar is as it was,
@@ -1824,6 +1898,8 @@ struct TourCardModel: Equatable {
   /// 1…3 of 3 (the finale has none: 0).
   var stepIndex: Int
   var stepCount: Int
+  /// Set Up with Dew's card with AI off: its button turns AI on.
+  var needsAI = false
 }
 
 /// A hint's sentence and its `{keys}` placeholder, in the shapes its surfaces need.

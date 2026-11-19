@@ -1285,7 +1285,7 @@ extension UISuites {
         case .askDew:
           ctx.expect(app.rightPanel.showing && app.rightPanel.sideViewType == .assistant, "it opened Dew Agent")
           ctx.expect(app.currentWorkspace === home, "in the person's own workspace")
-        case .finale: break
+        case .dewAgentSetup, .finale: break
         }
       }
       ctx.expect(seen.first == TourStep.first && seen.contains(.done) && seen.contains(.workspaces), "every step had its card",
@@ -1299,6 +1299,9 @@ extension UISuites {
       ctx.expect(app.actions.playground == nil && app.currentWorkspace === home, "the Playground is put away, and the window is home")
       ctx.expectEqual(hints.ledger.totals, learnedBefore, "what Show me did isn't counted as learned")
     }
+
+    // Set Up with Dew's step in the tour (Dew Agent's own tests).
+    s.addTests(at: "tips.dewAgentSetup")
 
     // Tips switched off in the middle of the tour: its card and Lazy Search's line go, opening Dew again doesn't count
     // against it, and it is back at its step when Tips come back on. Asked for from Help, it runs with Tips off too.

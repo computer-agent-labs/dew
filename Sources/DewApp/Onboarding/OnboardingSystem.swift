@@ -79,9 +79,10 @@ final class OnboardingSystem {
   /// Pages an import must bring for the welcome card to offer Set Up with Dew.
   static let setupMinimumPages = 15
 
-  /// The welcome card offers Set Up with Dew: an import landed with enough pages, and Ask Dew is on.
+  /// The welcome card offers Set Up with Dew: an import from any browser landed with enough pages. With AI off too
+  /// (2026-11-19): the walkthrough's card asks for AI to be turned on when it comes to it.
   var offersSetup: Bool {
-    guard let summary = importSummary, summary.tabs >= Self.setupMinimumPages, let app, app.backend?.ai.isOn(.chat) == true else { return false }
+    guard let summary = importSummary, summary.tabs >= Self.setupMinimumPages, let app else { return false }
     return AppExtras.onboarding?.setUpWithDew(app) != nil
   }
   /// Dew is already in the Dock: the tick is left out (read when the welcome card shows).
@@ -223,13 +224,12 @@ final class OnboardingSystem {
     let setsUp = offersSetup && setUpWithDew
     let broughtSpaces = importSummary.map { $0.browser.importsSpaces && $0.workspaces > 0 } ?? false
     onFinished()
-    guard setsUp, let app, let setUpWithDew = AppExtras.onboarding?.setUpWithDew(app) else {
-      app?.hints?.setupFinished(cohort: broughtSpaces ? .imported : .fresh, tour: startsWalkthroughOnCompletion)
-      return
-    }
-    // Set Up with Dew starts, and the walkthrough with it.
+    let cohort: TourCohort = broughtSpaces ? .imported : .fresh
+    // The walkthrough first, and Set Up with Dew near its end, asked on its own card (`TourStep.dewAgentSetup`).
+    let tours = app?.hints?.setupFinished(cohort: cohort, tour: startsWalkthroughOnCompletion, dewAgentSetup: setsUp) ?? false
+    // No walkthrough (Tips off, a returning account): the tick starts it now, as the command does.
+    guard setsUp, !tours, let app, let setUpWithDew = AppExtras.onboarding?.setUpWithDew(app) else { return }
     setUpWithDew(app, false)
-    app.hints?.setupFinished(cohort: broughtSpaces ? .imported : .fresh, tour: startsWalkthroughOnCompletion)
   }
 
   /// Launched with the walkthrough still waiting for a setup from the last run (it quit first): the walkthrough now.
