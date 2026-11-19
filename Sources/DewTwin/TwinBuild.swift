@@ -12,6 +12,8 @@ enum TwinBuild {
   }()
 
   @MainActor static func announce() {
+    // The New Page backdrop's path, for every E2E run's first line until a backdrop is drawn.
+    E2EBackdropPath.current = TwinSwiftUIGradient.pathName
     print(launchLine)
     fflush(stdout)
     FileHandle.standardError.write((launchLine + "\n").data(using: .utf8)!)

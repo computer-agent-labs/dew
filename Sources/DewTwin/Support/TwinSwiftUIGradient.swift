@@ -45,13 +45,24 @@ enum TwinSwiftUIGradient {
   /// A layer that draws `fill` (set with `set(_:on:)`), or nil when RenderBox can't be reached. Its `contentsScale`
   /// must follow the window's backing scale, as any layer's.
   static func layer() -> CALayer? {
-    guard let cls = layerClass else { return nil }
+    guard !publicPath, let cls = layerClass else { return nil }
     let layer = cls.init()
     layer.needsDisplayOnBoundsChange = true
     layer.isOpaque = false
     // As SwiftUI's drawing layer: its pictures pinned top-left (the same frame either way).
     layer.contentsGravity = .topLeft
     return layer
+  }
+
+  /// `DEW_TWIN_GRADIENT_PUBLIC=1` (environment): the twin draws its SwiftUI gradients with its public Core Graphics
+  /// path instead of RenderBox (RenderBox is a private framework; this keeps the public path built and measured every
+  /// wave). Read once at launch.
+  static let publicPath = ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT_PUBLIC"] == "1"
+
+  /// Which path draws: `RenderBox`, `public (DEW_TWIN_GRADIENT_PUBLIC=1)`, or `fallback (RenderBox unavailable)`.
+  static var pathName: String {
+    if publicPath { return "public (DEW_TWIN_GRADIENT_PUBLIC=1)" }
+    return layerClass != nil ? "RenderBox" : "fallback (RenderBox unavailable)"
   }
 
   /// Draws `fill` in `layer` (one made by `layer()`) from now on; nil draws nothing.

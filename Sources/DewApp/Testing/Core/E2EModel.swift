@@ -92,6 +92,15 @@ struct E2EEnvironmentInfo: Codable, Sendable {
   var fixturesURL: String?
   var inProcessGPU: Bool
   var hardware: String
+  /// What draws the New Page / empty workspace backdrop (`E2EBackdropPath`), printed in every run's first line.
+  var backdrop: String? = nil
+}
+
+/// What drew the New Page / empty workspace backdrop in this app: today's SwiftUI Canvas
+/// always draws through RenderBox; the AppKit twin sets this as it starts and each time it draws: `RenderBox`,
+/// `public (DEW_TWIN_GRADIENT_PUBLIC=1)` (its Core Graphics path, asked for), or `fallback` (RenderBox unavailable).
+enum E2EBackdropPath {
+  nonisolated(unsafe) static var current = "RenderBox (SwiftUI)"
 }
 
 struct E2ERunResult: Codable, Sendable {
