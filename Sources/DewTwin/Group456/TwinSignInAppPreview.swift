@@ -31,6 +31,7 @@ class TwinSetupAppPreview: NSView {
       let animation = TwinMotion.current
       windowView.spec = spec
       updateTint(animation)
+      if spec.focus != oldValue.focus { needsLayout = true }
     }
   }
 
@@ -57,6 +58,8 @@ class TwinSetupAppPreview: NSView {
   private let tint = TwinStillShapeLayer()
   private let edge = TwinStillShapeLayer()
   private let windowView: TwinPreviewWindow
+  /// The window's frame, cut to its rounded corners: the window drawn larger inside it when the spec has a `focus`.
+  private let zoomClip = TwinPreviewFlipped()
   private var applied: IntroRevealState?
 
   init(app: AppState, spec: SetupPreviewSpec) {
@@ -80,7 +83,11 @@ class TwinSetupAppPreview: NSView {
     tint.opacity = spec.frameTint == nil ? 0 : 1
     edge.lineWidth = 1
     holder.addSubview(overGlass)
-    holder.addSubview(windowView)
+    zoomClip.wantsLayer = true
+    zoomClip.layer?.masksToBounds = true
+    zoomClip.layer?.cornerCurve = .continuous
+    holder.addSubview(zoomClip)
+    zoomClip.addSubview(windowView)
     setAccessibilityElement(false)
   }
 
@@ -118,8 +125,14 @@ class TwinSetupAppPreview: NSView {
     glass.frame = local
     glass.cornerRadius = radius
     overGlass.frame = local
-    windowView.frame = local
-    windowView.scale = scale
+    // Zoomed on `spec.focus` (Pick your apps, today's `SetupAppPreview`): the window drawn larger, moved so the focus fills
+    // the same frame, cut to its corners.
+    let focus = spec.focus ?? CGRect(origin: .zero, size: size)
+    let zoom = min(size.width / focus.width, size.height / focus.height)
+    zoomClip.frame = local
+    zoomClip.layer?.cornerRadius = spec.focus == nil ? 0 : radius
+    windowView.frame = CGRect(x: -focus.minX * scale * zoom, y: -focus.minY * scale * zoom, width: w * zoom, height: h * zoom)
+    windowView.scale = scale * zoom
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     let path = TwinShapes.continuous(local, radius: radius)
