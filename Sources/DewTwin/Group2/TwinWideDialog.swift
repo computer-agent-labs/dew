@@ -267,11 +267,17 @@ final class TwinWideDialog: NSView {
 }
 
 extension TwinPromptCard.ActionButton {
-  /// Its width in a row (not full width): the title, 15 pt each side (`ActionButtonStyle`'s padding).
+  /// Its width in a row (not full width): the title, its key caps 5 pt after it (`hints.padding(.leading, 5)`), 15 pt
+  /// each side (`ActionButtonStyle`'s padding). Without the caps, Cancel's "esc" sat on its title. Its layout goes to
+  /// `inRow` too (the title 15 pt in, not centred).
   var naturalWidth: CGFloat {
+    inRow = true
     let label = TwinLabel(labelWithString: accessibilityLabel() ?? "")
     label.font = .systemFont(ofSize: 13, weight: .semibold)
-    return ceil(label.intrinsicContentSize.width - 4) + iconWidth + 30
+    let base = label.intrinsicContentSize.width - 4 + iconWidth + 30
+    // `idealWidth` mirrors the caps and their 5 pt on both sides (the skinny style): half of what it adds is theirs once.
+    let caps = max(0, (idealWidth - base) / 2)
+    return ceil(base + caps)
   }
 }
 
