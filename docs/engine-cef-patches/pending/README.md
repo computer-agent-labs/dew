@@ -8,6 +8,14 @@ Waiting now: `0006-webauthn-embedder-window.patch` (system passkeys): the passke
 the page. It is here for the 158 copy: the 156 copy applies to CEF 158 unchanged (`git apply` on the refit's
 mirror tree; not compiled on 158). The 156 copy, ported and compiled with the switch to 156, is in `../8078/pending/`.
 
+Waiting now: `0030-find-scroll-to-match.patch` (find in page scrolls to its match on 158). Chromium 158 added a
+`scroll_to_match` parameter to `FindTabHelper::StartFinding`, ahead of `run_synchronously_for_testing`; CEF 158.0.3's
+`CefBrowserHostBase::Find` still passes five arguments, so its `/*run_synchronously_for_testing=*/false` lands in
+`scroll_to_match`, and Blink makes the match current without scrolling to it (`TextFinder::FindInternal` scrolls only
+when it's set). The patch passes `scroll_to_match` true, as Chrome's find bar does. One line in
+`cef/libcef/browser/browser_host_base.cc`, which 0009 also touches (at its top; this applies after it). No export:
+without it, find still steps and counts, it just doesn't scroll.
+
 0022 (external message pump), 0026 (native form signal) and 0027
 (main frames at 60 Hz switched live, for High refresh rate; written for 158) went straight to the top level with the
 move to CEF 158 (see `../REFIT.md`).
