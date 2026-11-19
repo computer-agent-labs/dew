@@ -1,14 +1,14 @@
 import Foundation
 import os
 
-/// Which route draws the New Page gradient (`DEW_TWIN_GRADIENT`, read once): `renderbox` (the default: RenderBox, the
-/// private framework SwiftUI draws with), `public` (the twin's own Metal shader doing RenderBox's arithmetic with
-/// public API only, `TwinGradientMetal`) or `cg` (Core Graphics, 1-2 levels off). The launch line names it
-/// (`TwinBuild.launchLine`); the first draw prints which one drew, and how.
+/// Which route draws the New Page gradient: the twin's one render flag (`DEW_TWIN_RENDER`, `TwinRenderPath`): `public`
+/// (the default: the twin's own Metal shader doing RenderBox's arithmetic with public API only, `TwinGradientMetal`),
+/// `renderbox` (RenderBox itself; a test arm) or `cg` (Core Graphics, 1-2 levels off). The first draw prints
+/// which one drew, and how.
 enum TwinGradientPath: String {
   case renderbox, `public`, cg
 
-  static let chosen: TwinGradientPath = TwinGradientPath(rawValue: ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT"] ?? "") ?? .renderbox
+  static let chosen = TwinGradientPath(rawValue: TwinRenderPath.chosen.rawValue) ?? .public
 
   /// `DEW_TWIN_GRADIENT_METAL_LAYER=1`: the public route presents through a `CAMetalLayer` (Core Animation's image-queue
   /// path, as RenderBox's own layer) rather than a surface set as `contents`.

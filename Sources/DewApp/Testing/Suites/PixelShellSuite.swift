@@ -1,6 +1,7 @@
 import AppKit
 import DewCore
 import IOSurface
+import MachO
 
 /// Pixel captures, area "shell" (19 Nov 2026): the same spec runs in today's app and
 /// the AppKit twin, and every capture is diffed exactly. Each test drives one surface through the app's own actions and
@@ -121,7 +122,9 @@ enum PixelShell {
   static func hookRenderBox() {
     guard !renderBoxHooked else { return }
     renderBoxHooked = true
-    _ = dlopen("/System/Library/PrivateFrameworks/RenderBox.framework/RenderBox", RTLD_NOW)
+    // Only where RenderBox is already loaded (today's app, through SwiftUI; the twin under DEW_TWIN_RENDER=renderbox):
+    // the twin's default never loads it, and the suite mustn't either ("twin: no RenderBox by default").
+    guard dlopen("/System/Library/PrivateFrameworks/RenderBox.framework/RenderBox", RTLD_NOW | RTLD_NOLOAD) != nil else { return }
     guard let fill = NSClassFromString("RBFill"), let list = NSClassFromString("RBDisplayList") else { return }
     func stops(_ count: Int, _ colors: UnsafeRawPointer, _ locations: UnsafePointer<Double>) -> String {
       let f = colors.assumingMemoryBound(to: Float.self)
@@ -192,7 +195,7 @@ enum PixelShell {
       for s in l.sublayers ?? [] { walk(s) }
     }
     walk(root)
-    if target == nil, ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT"] == "public" {
+    if target == nil, twinRoute != "renderbox" {
       attachPublicBackdrop(ctx, root, frame, what)
       return
     }
@@ -256,10 +259,10 @@ enum PixelShell {
       return true
     }
     let root = window.contentView?.superview?.layer ?? window.contentView?.layer
-    // The twin's public route (`DEW_TWIN_GRADIENT=public`) draws the same bytes with its own Metal shader into a
+    // The twin's public route (its default; `DEW_TWIN_RENDER`) draws the same bytes with its own Metal shader into a
     // surface: a plain layer with contents at the backdrop's frame, no RBLayer. A pair run hands the variable to today's
     // app too, which still draws through RenderBox: either passes then.
-    if ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT"] == "public", !hasRenderBoxBackdrop(window, frame) {
+    if twinRoute != "renderbox", !hasRenderBoxBackdrop(window, frame) {
       var shown: String?
       func find(_ l: CALayer) {
         guard shown == nil else { return }
@@ -384,6 +387,13 @@ enum PixelShell {
   }
 
   nonisolated(unsafe) static var originalContents: [ObjectIdentifier: Any] = [:]
+
+  /// The twin's render route as its flag asks (`DEW_TWIN_RENDER`, older `DEW_TWIN_GRADIENT`; `public` by default, as
+  /// `TwinRenderPath`). Today's app ignores it and draws through RenderBox.
+  static var twinRoute: String {
+    let vars = ProcessInfo.processInfo.environment
+    return vars["DEW_TWIN_RENDER"] ?? vars["DEW_TWIN_GRADIENT"] ?? "public"
+  }
 
   /// Whether an RBLayer sits at `frame` in `window`.
   static func hasRenderBoxBackdrop(_ window: NSWindow, _ frame: CGRect) -> Bool {
@@ -583,6 +593,38 @@ enum PixelShell {
       for line in renderBoxLines { ctx.log("renderbox \(line)") }
       // The New Page's search field takes the keyboard: Esc would put it away, so the page is captured as it opens.
       await snap(r, "page-card", "blank", looks: [.light, .dark, .magic])
+      await dismissCommandBar(r)
+      if let id = r.d.e2eActiveTabID(), !tabs.contains(id) { await r.d.e2eCloseTab(id: id) }
+      await dismissCommandBar(r)
+    }
+
+    // The twin draws with public API only unless a run asks for RenderBox
+    // (`DEW_TWIN_RENDER=renderbox`, `TwinRenderPath`). After a New Page (its gradient) and the page cards (their shadow
+    // slices) have drawn, RenderBox's framework isn't among the process's loaded images. Today's app loads it through
+    // SwiftUI: logged, not checked.
+    s.test("twin: no RenderBox by default", timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let r = try await rig(ctx)
+      let env = try ctx.unwrap(r.app.commandSystem?.env, "command environment")
+      let (_, tabs) = try await workspace(r, "Pixel render", [try tabPage(r, 4)])
+      try await show(r, tabs[0])
+      env.run(.newPage)
+      try await ctx.waitUntil("New Page shows", timeout: 5) { E2EViewFrames.frame("content.newPageBackground", in: r.w) != nil }
+      await ctx.sleep(1.0)
+      let images = (0..<_dyld_image_count()).map { String(cString: _dyld_get_image_name($0)) }
+      let renderBox = images.filter { $0.contains("/RenderBox.framework/") }
+      let module = String(reflecting: PixelShellSuites.self).split(separator: ".").first.map(String.init) ?? ""
+      let isTwin = NSClassFromString("\(module).TwinRootView") != nil
+      let vars = ProcessInfo.processInfo.environment
+      let asked = twinRoute
+      ctx.log("render: \(isTwin ? "twin" : "today's app"), DEW_TWIN_RENDER \(vars["DEW_TWIN_RENDER"] ?? "unset") (route \(asked)), "
+              + "\(images.count) images, RenderBox \(renderBox.isEmpty ? "not loaded" : "loaded: \(renderBox.joined(separator: ", "))")")
+      if isTwin {
+        if asked == "renderbox" {
+          ctx.expect(!renderBox.isEmpty, "the twin's renderbox arm loaded RenderBox")
+        } else {
+          ctx.expect(renderBox.isEmpty, "the twin hasn't loaded RenderBox (DEW_TWIN_RENDER \(asked))", renderBox.joined(separator: ", "))
+        }
+      }
       await dismissCommandBar(r)
       if let id = r.d.e2eActiveTabID(), !tabs.contains(id) { await r.d.e2eCloseTab(id: id) }
       await dismissCommandBar(r)

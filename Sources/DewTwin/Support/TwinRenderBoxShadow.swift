@@ -2,19 +2,6 @@ import CoreGraphics
 import Foundation
 import ObjectiveC
 
-/// Which route draws the twin's SwiftUI-made shadow pictures (`DEW_TWIN_RENDER`, read once), the sibling of
-/// `DEW_TWIN_GRADIENT`: `renderbox` (the default: RenderBox, the private framework SwiftUI's `ImageRenderer`
-/// draws with, `TwinRenderBoxShadow`), or `public` / `cg` (the twin's own Accelerate Gaussian, 1-3 levels off on the
-/// ramp). There is no exact public route for these: today's slice is RenderBox's GPU blur (its own Metal shaders,
-/// `filter_blur_fragment`: paired linear taps, half precision, a 0.875-scale layer for a 6 pt blur), and the GPU's own
-/// rounding differs between Macs (two Macs can give different bytes for the same slice). `public` and `cg` both name
-/// the twin's maths here. The launch line names the route (`TwinBuild.launchLine`).
-enum TwinRenderPath: String {
-  case renderbox, `public`, cg
-
-  static let chosen: TwinRenderPath = TwinRenderPath(rawValue: ProcessInfo.processInfo.environment["DEW_TWIN_RENDER"] ?? "") ?? .renderbox
-}
-
 /// Today's card-shadow slice (`CardLevitationShadow.slice`: `ImageRenderer` over `Cast`, a ZStack of the card's shape
 /// filled black at each layer's opacity, `.blur(radius:)`, `.offset(y:)`, padded by the reach), drawn by RenderBox the
 /// way `ImageRenderer` has it drawn, so the bytes are today's on every Mac and macOS that SwiftUI's are.

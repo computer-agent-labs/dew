@@ -5,11 +5,11 @@ enum TwinBuild {
   static let isTwin = true
 
   /// Printed once at launch, so a measuring run can prove which arm it ran: the twin,
-  /// whether the frame's glass is on (`DEW_TWIN_BARE=1` turns it off), and which route draws the New Page
-  /// gradient (`DEW_TWIN_GRADIENT`, `TwinGradientPath`) and the card shadow's slices (`DEW_TWIN_RENDER`, `TwinRenderPath`).
+  /// whether the frame's glass is on (`DEW_TWIN_BARE=1` turns it off), and which route draws what today's app
+  /// draws with RenderBox (`DEW_TWIN_RENDER`, `TwinRenderPath`: the New Page gradient and the card shadow's slices).
   static let launchLine: String = {
     let bare = ProcessInfo.processInfo.environment["DEW_TWIN_BARE"] == "1"
-    return "DEW_ARM twin=appkit glass=\(bare ? "bare" : "on") gradient=\(TwinGradientPath.chosen.rawValue) render=\(TwinRenderPath.chosen.rawValue)"
+    return "DEW_ARM twin=appkit glass=\(bare ? "bare" : "on") render=\(TwinRenderPath.chosen.rawValue)"
   }()
 
   @MainActor static func announce() {

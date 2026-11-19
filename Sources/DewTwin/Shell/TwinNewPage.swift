@@ -9,9 +9,9 @@ import DewCore
 /// colours from it (`showsWallpaper`, `apply(wallpaper:)`); it's looked at again every minute, so one left on screen past
 /// midnight moves on to the next day's. An incognito new page is `TwinIncognitoNewPage`'s.
 ///
-/// Three ways to draw the gradient, picked by `DEW_TWIN_GRADIENT` (`TwinGradientPath`): `renderbox` (the default),
-/// `public` (the twin's own Metal shader doing RenderBox's arithmetic, public API only, the same bytes) and
-/// `cg` (Core Graphics, 1-2 levels off).
+/// Three ways to draw the gradient, picked by the twin's render flag (`DEW_TWIN_RENDER`, `TwinRenderPath`): `public`
+/// (the default: the twin's own Metal shader doing RenderBox's arithmetic, public API only, the same bytes),
+/// `renderbox` (a test arm) and `cg` (Core Graphics, 1-2 levels off).
 @MainActor
 final class TwinNewPage: NSView {
   private let app: AppState
