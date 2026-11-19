@@ -429,9 +429,12 @@ struct SetupListWell: View {
 /// skipped, "Continue with Chrome" straight into the import, "Make Dew my default" past the welcome card).
 @MainActor
 enum SetupPress {
-  /// The press is the second (or a later) click of a multiple click.
+  /// The press is the second (or a later) click of a multiple click. Only a click just now: a press that comes as no
+  /// event (VoiceOver's) finds the last one received, maybe an old double-click elsewhere.
   static var isRepeatClick: Bool {
-    guard let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type) else { return false }
+    guard let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type),
+          ProcessInfo.processInfo.systemUptime - event.timestamp < NSEvent.doubleClickInterval else { return false }
+    // Pointer action: none — reads the press's click count; the buttons it guards carry their own actions
     return event.clickCount > 1
   }
 }
