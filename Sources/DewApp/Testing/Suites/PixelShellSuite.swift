@@ -221,6 +221,24 @@ enum PixelShell {
             + "\(window.colorSpace?.localizedName ?? "-") screen \(window.screen?.colorSpace?.localizedName ?? "-") "
             + "(\(window.screen?.colorSpace?.cgColorSpace?.name.map { $0 as String } ?? "unnamed"))")
     ctx.attach(png, name: "rb-backdrop-\(E2EContext.slug(what)).png")
+    // What Core Animation does with the layer's and its sublayers' pixels: every key that could change how they're
+    // matched into the display's colour space or filtered.
+    let keys = ["contentsDither", "contentsFormat", "contentsGravity", "contentsScale", "isOpaque", "opaque", "drawsAsynchronously",
+                "wantsExtendedDynamicRangeContent", "allowsEdgeAntialiasing", "edgeAntialiasingMask", "minificationFilter",
+                "magnificationFilter", "shouldRasterize", "allowsGroupOpacity", "colorspace", "contentsMultiplyColor",
+                "contentsSwizzle", "contentsOpaque", "preferredDynamicRange", "toneMapMode", "contentsHeadroom",
+                "colorMode", "pixelFormat", "clearsBackground", "allowsPackedDrawable", "promotesFramebuffer", "HDRMode",
+                "rendersAsynchronously", "maxDrawableCount", "clearColor"]
+    func describe(_ l: CALayer) -> String {
+      keys.compactMap { key -> String? in
+        guard l.responds(to: NSSelectorFromString(key)) else { return nil }
+        return "\(key)=\(l.value(forKey: key).map { "\($0)" } ?? "nil")"
+      }.joined(separator: " ")
+    }
+    ctx.log("rb backdrop \(what) layer \(type(of: layer)): \(describe(layer)) contents \(layer.contents.map { "\(type(of: $0))" } ?? "nil")")
+    for sub in layer.sublayers ?? [] {
+      ctx.log("rb backdrop \(what) sublayer \(type(of: sub)) frame \(sub.frame): \(describe(sub)) contents \(sub.contents.map { "\(type(of: $0))" } ?? "nil")")
+    }
   }
 
   /// Guard: the New Page / empty workspace backdrop must be drawn by RenderBox in both apps (today's Canvas through
