@@ -278,6 +278,151 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         }
       }
 
+      s.test("settings: missing states (Hindsight paused, the other shortcut style, a clash, the signed-out window's card)",
+             timeout: 300, requires: shell.union([.fixtures])) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        let env = px.env
+        // Hindsight on and paused until 23:59 today (a fixed time, the same in both runs).
+        if let hindsight = env.context.hindsight {
+          let saved = hindsight.preferences.settings
+          ctx.onCleanup { hindsight.preferences.settings = saved }
+          var paused = saved
+          paused.isOn = true
+          paused.pausedUntil = Calendar.current.startOfDay(for: Date()).addingTimeInterval(86_400 - 60)
+          hindsight.preferences.settings = paused
+          for look in PixelSettings.looks {
+            await px.setLook(look)
+            if await px.open(.dewAgent, waitFor: "preferences.dewAgent.list"),
+               await px.reveal("preferences.button.Resume", in: "preferences.dewAgent.list") {
+              await px.shot("ai-hindsight/paused/\(look.name)")
+            }
+          }
+        } else {
+          ctx.log("pixel: no Hindsight in this build")
+        }
+        // Shortcuts: the traditional style; then a clash (Go to Quick on New workspace's keys).
+        let store = env.shortcuts
+        let mode = env.settings.settings.shortcutMappingMode
+        ctx.onCleanup {
+          env.setMappingMode(mode)
+          store.resetAll()
+        }
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          env.setMappingMode(mode == .modern ? .traditional : .modern)
+          if await px.open(.shortcuts, waitFor: "preferences.shortcuts.list") { await px.shot("shortcuts-style/other/\(look.name)") }
+          env.setMappingMode(mode)
+          store.setShortcuts(store.shortcuts(for: .createWorkspace), for: .goToQuick)
+          if await px.open(.shortcuts, waitFor: "preferences.shortcuts.list") { await px.shot("shortcuts-clash/shown/\(look.name)") }
+          store.resetAll()
+        }
+        // The signed-out window's card at rest (no intro), as DewAccountTests shows it.
+        let backend = try E2EDew.backend(ctx)
+        let (gate, onboarding) = (px.app.enforcesAccountGate, px.app.onboarding)
+        let frame = px.w.frame
+        ctx.onCleanup {
+          px.app.enforcesAccountGate = gate
+          px.app.onboarding = onboarding
+          backend.account.resetSignIn()
+          backend.account.logOut()
+          px.w.setFrame(frame, display: true)
+          px.app.refreshDisplayedTabs(immediately: true)
+        }
+        env.modals.dismiss()
+        backend.account.logOut()
+        px.app.onboarding = nil
+        px.app.enforcesAccountGate = true
+        if await px.waitFor("signin.welcomeReady", timeout: 12) {
+          for look in PixelSettings.looks {
+            px.app.colorScheme = look.scheme
+            await ctx.sleep(1.2)
+            await px.shot("signed-out-card/rest/\(look.name)")
+          }
+        }
+      }
+
+      s.test("settings: motion (Settings opening, a tab switch, a switch sliding), the app's motion 8× as long, a frame every 50 ms",
+             timeout: 240, requires: shell) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        let factor = Motion.factor
+        ctx.onCleanup { Motion.factor = factor }
+        await px.setLook(PixelSettings.looks[0])
+        Motion.factor = factor * 8
+        @MainActor func frames(_ surface: String, _ count: Int) async {
+          for f in 0..<count {
+            await ctx.sleep(f == 0 ? 0.001 : 0.05)
+            ctx.capture(px.w, "pixel/settings/motion-\(surface)/" + String(format: "f%02d-light", f))
+          }
+        }
+        if let content = px.w.contentView { await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 6, y: 6), in: px.w) }
+        do {
+          px.env.modals.dismiss()
+          await ctx.sleep(1.5)
+          px.env.modals.present(.accountPreferences(.general))
+          await frames("open", 8)
+        }
+        await ctx.sleep(2)
+        if UIAnchors.visibleFrame("preferences.category.AI", in: px.w) != nil {
+          await px.click("preferences.category.AI")
+          await frames("tab-switch", 6)
+        }
+        await ctx.sleep(2)
+        if await px.open(.general, waitFor: "preferences.general.list"),
+           await px.reveal("preferences.toggle.Fewer hints", in: "preferences.general.list") {
+          await ctx.sleep(1.5)
+          await px.click("preferences.toggle.Fewer hints")
+          await frames("switch-slide", 6)
+          await ctx.sleep(2)
+          await px.click("preferences.toggle.Fewer hints")
+        }
+        Motion.factor = factor
+      }
+
+      s.test("settings: real-screen rows (a tooltip, the recording popover, a held switch) as the app's own windows",
+             timeout: 240, requires: shell) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        let env = px.env
+        ctx.onCleanup { env.keyboard.recording = nil }
+        @MainActor func overlay(_ kind: String) -> NSWindow? {
+          NSApp.windows.first { $0 !== px.w && $0.isVisible && String(describing: type(of: $0)).contains(kind) }
+        }
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          // The sheet's ✕ tooltip ("Close").
+          if await px.open(.siteSearch, waitFor: "preferences.sheet.close") {
+            await px.hover("preferences.sheet.close")
+            try? await ctx.waitUntil("the tooltip", timeout: 4) { overlay("ToolTip") != nil }
+            await ctx.sleep(0.4)
+            await px.shot("tooltip/sheet-close/\(look.name)", park: false)
+            if let tip = overlay("ToolTip") { ctx.capture(tip, "pixel/settings/tooltip/sheet-close-bubble/\(look.name)") }
+          }
+          // The recording popover's own window.
+          if await px.open(.shortcuts, waitFor: "preferences.shortcuts.list"),
+             let first = UIAnchors.ids(prefix: "preferences.shortcuts.row.", in: px.w).first {
+            env.keyboard.recording = (CommandID(String(first.dropFirst("preferences.shortcuts.row.".count))), nil)
+            try? await ctx.waitUntil("the recording popover", timeout: 4) { overlay("Popover") != nil }
+            await ctx.sleep(0.6)
+            if let popover = overlay("Popover") { ctx.capture(popover, "pixel/settings/shortcuts-row/recording-popover/\(look.name)") }
+            env.keyboard.recording = nil
+          }
+          // A switch held down (mouse down, not up yet).
+          if await px.open(.general, waitFor: "preferences.general.list"),
+             await px.reveal("preferences.toggle.Fewer hints", in: "preferences.general.list"),
+             let f = UIAnchors.visibleFrame("preferences.toggle.Fewer hints", in: px.w) {
+            let gesture = await E2EDragGesture.begin(at: NSPoint(x: f.midX, y: f.midY), in: px.w, hold: 0.3)
+            await ctx.sleep(0.3)
+            ctx.capture(px.w, "pixel/settings/general-switch/pressed/\(look.name)")
+            await gesture.release()
+            await ctx.sleep(0.8)
+            // A click toggled it: put it back.
+            await px.click("preferences.toggle.Fewer hints")
+          }
+        }
+      }
+
       s.test("settings: Acknowledgements", timeout: 120, requires: shell) { ctx in
         let px = try await PixelSettings(ctx)
         defer { px.finish() }
@@ -286,6 +431,17 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           px.env.run(.openAcknowledgements)
           await ctx.sleep(1.2)
           await px.shot("acknowledgements/top/\(look.name)")
+        }
+      }
+
+      // Last: the profile it makes stays for the rest of the run.
+      s.test("settings: Profiles with two profiles", timeout: 120, requires: shell) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        _ = px.app.actions.createProfile(name: "Work")
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          if await px.open(.profiles, waitFor: "preferences.category.Profiles") { await px.shot("profiles-two/top/\(look.name)") }
         }
       }
     }]
