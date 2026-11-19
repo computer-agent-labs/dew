@@ -681,7 +681,9 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     let title = TwinLabel(labelWithString: "")
     var lines: [TwinLabel] = []
     var icon: IconSpec = .symbol("command")
-    var hovering = false
+    /// Hovered once the pointer moves onto it (`onHover`).
+    private var hover = TwinHoverAfterMove()
+    var hovering: Bool { hover.hovering }
     var hoverable = false
     private var tracking: NSTrackingArea?
 
@@ -759,15 +761,31 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
       // Pointer action: none — the hover look
-      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      let area = NSTrackingArea(rect: .zero, options: TwinHoverAfterMove.trackingOptions, owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window != nil { hover.placed() }
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+      let moved = newOrigin != frame.origin
+      super.setFrameOrigin(newOrigin)
+      if moved, window != nil { hover.placed() }
+    }
+
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseEntered(with event: NSEvent) { if hover.entered() { needsLayout = true } }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseMoved(with event: NSEvent) {
+      if hover.moved() { needsLayout = true }
+      super.mouseMoved(with: event)
+    }
+    // Pointer action: none — the hover look
+    override func mouseExited(with event: NSEvent) { if hover.exited() { needsLayout = true } }
   }
 
   /// A Shown when needed chip (`WhenNeededChip`): its glyph, name, when it shows and where it is, with a − at its top-left
@@ -1044,7 +1062,8 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     private let fill = TwinStillShapeLayer()
     private let glyph = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "Space")
-    private var hovering = false
+    /// Hovered once the pointer moves onto it (`onHover`).
+    private var hover = TwinHoverAfterMove()
     private var tracking: NSTrackingArea?
     private var tip: TwinToolTip?
 
@@ -1086,6 +1105,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       app.buttonEditing.setPanelItemProbe(self, present: window != nil, for: .newSpace)
+      if window != nil { hover.placed() }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -1098,7 +1118,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       let appearance = effectiveAppearance
       fill.frame = bounds
       fill.path = TwinShapes.continuous(bounds, radius: 6)
-      fill.fillColor = NSColor.labelColor.withAlphaComponent(hovering ? 0.09 : 0.05).cgColor(in: appearance)
+      fill.fillColor = NSColor.labelColor.withAlphaComponent(hover.hovering ? 0.09 : 0.05).cgColor(in: appearance)
       var x: CGFloat = 9
       if let image = TwinSymbols.image("square.dashed", pointSize: 12, color: NSColor.labelColor.withAlphaComponent(0.8), appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
@@ -1115,15 +1135,26 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
       // Pointer action: none — the hover look
-      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      let area = NSTrackingArea(rect: .zero, options: TwinHoverAfterMove.trackingOptions, owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+      let moved = newOrigin != frame.origin
+      super.setFrameOrigin(newOrigin)
+      if moved, window != nil { hover.placed() }
+    }
+
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseEntered(with event: NSEvent) { if hover.entered() { needsLayout = true } }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseMoved(with event: NSEvent) {
+      if hover.moved() { needsLayout = true }
+      super.mouseMoved(with: event)
+    }
+    // Pointer action: none — the hover look
+    override func mouseExited(with event: NSEvent) { if hover.exited() { needsLayout = true } }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
     // Pointer action: none — a button

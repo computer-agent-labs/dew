@@ -1,6 +1,61 @@
 import AppKit
 import DewCore
 
+/// SwiftUI's `onHover` on "Your buttons"' rows, cards and Space: the hover look comes when the pointer moves onto the view,
+/// never when the view arrives or moves under a pointer at rest. AppKit sends a tracking area's `mouseEntered` as the area
+/// is installed under a resting pointer (the panel's first result filled as the panel opened over a pointer left there);
+/// today's rows show nothing until the pointer moves. Such an enter waits for the first move inside, as
+/// `TwinAppletPicker`'s resting pointer does.
+@MainActor
+struct TwinHoverAfterMove {
+  /// Where the pointer was on screen when the view last arrived in its window or moved in it.
+  private var restingAt: NSPoint?
+  /// Entered with the pointer at rest: hovering starts with its first move inside.
+  private var waiting = false
+  private(set) var hovering = false
+
+  /// The view arrived in its window, or moved in it.
+  mutating func placed() { restingAt = NSEvent.mouseLocation }
+
+  /// The pointer came onto the view (`mouseEntered`): true when `hovering` changed.
+  mutating func entered() -> Bool {
+    guard !atRest else {
+      waiting = true
+      return false
+    }
+    return start()
+  }
+
+  /// The pointer moved on the view (`mouseMoved`): true when `hovering` changed.
+  mutating func moved() -> Bool {
+    guard waiting, !atRest else { return false }
+    return start()
+  }
+
+  /// The pointer left the view (`mouseExited`): true when `hovering` changed.
+  mutating func exited() -> Bool {
+    waiting = false
+    defer { hovering = false }
+    return hovering
+  }
+
+  private var atRest: Bool {
+    guard let resting = restingAt else { return false }
+    let pointer = NSEvent.mouseLocation
+    return abs(pointer.x - resting.x) < 1 && abs(pointer.y - resting.y) < 1
+  }
+
+  private mutating func start() -> Bool {
+    restingAt = nil
+    waiting = false
+    defer { hovering = true }
+    return !hovering
+  }
+
+  /// The tracking area's options: enters and exits, and moves for an enter that waits for one.
+  static let trackingOptions: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
+}
+
 /// A row of a "Your buttons" list (`OverflowRow`, the editor panel's `PanelRow`, `EditableOverflowRow`): its glyph
 /// (`CommandRowIcon`: 16 pt in a 20 pt box, the primary at 80 %), its name on one line, and at its end the command's keys
 /// (`KeycapRow`, 18 pt) and a trailing glyph (the panel's + or ✓, the editable row's ≡). 30 pt tall, 8 pt in; hovered, the
@@ -27,7 +82,9 @@ final class TwinButtonListRow: NSView {
   var hovers = true
   var action: (() -> Void)?
   var contextMenu: (() -> NSMenu?)?
-  private(set) var hovering = false
+  /// Hovered once the pointer moves onto it (`onHover`).
+  private var hover = TwinHoverAfterMove()
+  var hovering: Bool { hover.hovering }
 
   private let fill = TwinStillShapeLayer()
   private let iconLayer = TwinStillLayer()
@@ -155,15 +212,31 @@ final class TwinButtonListRow: NSView {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
     // Pointer action: none — the hover look
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    let area = NSTrackingArea(rect: .zero, options: TwinHoverAfterMove.trackingOptions, owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { hover.placed() }
+  }
+
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let moved = newOrigin != frame.origin
+    super.setFrameOrigin(newOrigin)
+    if moved, window != nil { hover.placed() }
+  }
+
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) { if hover.entered() { needsLayout = true } }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseMoved(with event: NSEvent) {
+    if hover.moved() { needsLayout = true }
+    super.mouseMoved(with: event)
+  }
+  // Pointer action: none — the hover look
+  override func mouseExited(with event: NSEvent) { if hover.exited() { needsLayout = true } }
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
   // Pointer action: none — a button
