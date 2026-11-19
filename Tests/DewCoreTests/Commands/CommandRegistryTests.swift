@@ -64,6 +64,14 @@ final class CommandRegistryTests: XCTestCase {
     }
   }
 
+  /// New Folder with selected pages, when none of them can go in a folder (Side pages only), is disabled in
+  /// the command bar as in the "+" menu.
+  func testNewFolderIsDisabledWhenItCantMakeOne() {
+    XCTAssertEqual(env.paletteCommands().first { $0.id == .newFolder }?.row.disabled, false)
+    context.canMakeNewFolder = false
+    XCTAssertEqual(env.paletteCommands().first { $0.id == .newFolder }?.row.disabled, true)
+  }
+
   /// Unlock side page needs a locked side page: it isn't available with no split screen open.
   func testUnlockSidePageNeedsALockedSidePage() {
     func disabled(_ id: CommandID) -> Bool? { env.paletteCommands().first { $0.id == id }?.row.disabled }

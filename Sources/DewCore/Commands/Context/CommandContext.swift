@@ -98,6 +98,8 @@ public protocol CommandContext: AnyObject {
   func makeSubtab(_ tabID: UUID)
   func removeSubtab(_ tabID: UUID)
   func newFolder()
+  /// New Folder can make one here: not in Shared with me, nor for a selection of only Side pages.
+  var canMakeNewFolder: Bool { get }
   func tidyWorkspace(_ workspaceID: UUID)
   /// The last Set Up with Dew can still be put back (its record is kept a week on this Mac).
   var canPutBackSetup: Bool { get }
@@ -483,6 +485,7 @@ public extension CommandContext {
   /// New Folder: one holding the selected pages (a divider when they're all in one folder), else an empty one at the end
   /// of Main; its name ready to type.
   func newFolder() {}
+  var canMakeNewFolder: Bool { true }
   /// Tidy: the workspace's loose pages put in order with Dew's plan, with one Undo.
   func tidyWorkspace(_ workspaceID: UUID) {}
   /// Without the app's model (previews, tests): the pages that aren't locked.

@@ -286,16 +286,14 @@ extension AppState: CommandContext {
   func moveTabDown(_ tabID: UUID) { findTab(tabID).map { actions.moveTabDown($0) } }
   func makeSubtab(_ tabID: UUID) { findTab(tabID).map { actions.makeSubtab($0) } }
 
+  var canMakeNewFolder: Bool { currentWorkspace.map(actions.canMakeNewFolder(in:)) ?? false }
   func newFolder() {
     // Folders in Quick too (Organize makes them there); not in Shared with me.
-    guard let ws = currentWorkspace, !ws.isSharedWithMe else { return }
-    if ws.isSelectMode, let grouping = actions.group(ws.liveState.selection) {
-      switch grouping {
-      case .folder(let folder): sidebar.renamingFolderItemID = folder.id
-      case .divider(let divider): sidebar.renamingFolderItemID = divider.id
-      }
-    } else if let folder = actions.createFolder(in: ws) {
-      sidebar.renamingFolderItemID = folder.id
+    guard let ws = currentWorkspace else { return }
+    switch actions.newFolder(in: ws) {
+    case .folder(let folder)?: sidebar.renamingFolderItemID = folder.id
+    case .divider(let divider)?: sidebar.renamingFolderItemID = divider.id
+    case nil: break
     }
   }
   func removeSubtab(_ tabID: UUID) { findTab(tabID).map { actions.removeSubtab($0) } }

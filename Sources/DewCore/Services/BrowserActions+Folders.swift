@@ -12,6 +12,22 @@ extension BrowserActions {
 
   // MARK: Creating
 
+  /// New Folder from the "+" menu, the command bar or its shortcut: with pages selected, a folder of them (or a divider,
+  /// all in one folder; `group`), else an empty folder (`createFolder`). Returns what to name. Not in Agents.
+  @discardableResult
+  public func newFolder(in workspace: Workspace) -> FolderGrouping? {
+    guard canMakeNewFolder(in: workspace) else { return nil }
+    if workspace.isSelectMode, let grouping = group(workspace.liveState.selection) { return grouping }
+    return createFolder(in: workspace).map(FolderGrouping.folder)
+  }
+
+  /// Whether New Folder can run. "New Folder with Selected Pages" can't when none of them can go in a folder (Side
+  /// pages only), rather than make an empty folder and leave them where they are.
+  public func canMakeNewFolder(in workspace: Workspace) -> Bool {
+    guard !workspace.isSharedWithMe else { return false }
+    return !workspace.isSelectMode || canGroup(workspace.liveState.selection)
+  }
+
   /// New Folder (right-click on the list's empty space, the command bar): an empty folder at the end of Main, named
   /// "New Folder"; `locked` ("New Locked Folder"): at the end of the Locked section, above the hairline
   /// (`LockedSection`). The caller starts its rename.

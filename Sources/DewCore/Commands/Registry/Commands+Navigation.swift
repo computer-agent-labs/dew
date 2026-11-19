@@ -51,7 +51,8 @@ extension Commands {
 
       CommandDefinition(.newFolder, persistedID: false, row: { env in
         CommandRow(title: env.context.isSelectMode ? "New folder with selected pages" : "New folder",
-                   subtitle: "group pages in the sidebar", icon: .symbol("folder.badge.plus"), category: .customization,
+                   subtitle: "group pages in the sidebar", icon: .symbol("folder.badge.plus"),
+                   disabled: !env.context.canMakeNewFolder, category: .customization,
                    keywords: "folder group organize divider section", priority: .medium)
       }) { inv in
         inv.context.newFolder()

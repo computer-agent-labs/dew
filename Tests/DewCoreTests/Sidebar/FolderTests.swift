@@ -551,6 +551,25 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(shown, ["[F]", "a", "-D()", "b", "c"])
   }
 
+  /// New Folder with Selected Pages: a folder of them; with only Side pages selected (none can go in a
+  /// folder) it can't run, rather than make an empty folder and leave them where they are.
+  func testNewFolderWithSelectedPagesNeedsAPageThatCanGoInAFolder() {
+    let a = tab("a"); let s1 = tab("s1"); let s2 = tab("s2")
+    s1.displayInSideView = true; s2.displayInSideView = true
+    ws.liveState.selection = [s1, s2]
+    XCTAssertFalse(actions.canMakeNewFolder(in: ws))
+    XCTAssertNil(actions.newFolder(in: ws))
+    XCTAssertTrue(ws.folders.isEmpty, "no empty folder")
+
+    ws.liveState.selection = [a, s1]
+    XCTAssertTrue(actions.canMakeNewFolder(in: ws))
+    guard case .folder(let f)? = actions.newFolder(in: ws) else { return XCTFail("a folder of the Main page") }
+    XCTAssertEqual(FolderLayout.pages(in: f), [a])
+
+    ws.liveState.selection = []
+    XCTAssertTrue(actions.canMakeNewFolder(in: ws), "no selection: an empty folder")
+  }
+
   /// A folder's only page leaving it downward goes under the folder, which stays where it was, as a divider does:
   /// Take Out of Folder ("right under the folder") and ⌥J.
   func testAFoldersOnlyPageLeavingItDownwardGoesUnderIt() {
