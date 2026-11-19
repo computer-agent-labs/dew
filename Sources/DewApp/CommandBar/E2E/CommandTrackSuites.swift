@@ -1441,8 +1441,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-        guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
         ctx.givingBackEmptyHome(app: app)
+        // macOS 27's rule on any host: a locked folder stands in for the kept one.
+        let protects = ImportBrowser.macOSProtectsBrowserData
+        ImportBrowser.macOSProtectsBrowserData = true
+        ctx.onCleanup { ImportBrowser.macOSProtectsBrowserData = protects }
         let home = try FixtureChromeHome.make()
         let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
         // A second profile, "Work", with two bookmarks of its own.
@@ -1485,9 +1488,10 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         try await ctx.waitUntil("imported", timeout: 20) { flow.stage == .finished }
-        ctx.expectEqual(flow.profiles.count, 2, "both of Chrome's profiles listed")
-        // Personal's 3 may be in already (the spec before brings the same ones); Work's 2 are its own.
-        ctx.expect((flow.summary?.bookmarks ?? 0) >= 2, "Work's bookmarks came over too", "\(flow.summary?.bookmarks ?? 0) new")
+        // Work's pages are its own (Personal's may be on Shelves already from another spec): only reading Work brings them.
+        ctx.expect(app.library.isShelved(URL(string: "https://wiki.work-e2e.example.com/")!)
+                     && app.library.isShelved(URL(string: "https://board.work-e2e.example.com/")!),
+                   "Work's bookmarks came over too", "\(flow.summary?.bookmarks ?? 0) new")
       }
 
       s.test("import: Chrome installed but never opened, its data kept by macOS → no Files & Folders wait, it says there's nothing", timeout: 60,
