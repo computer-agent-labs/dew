@@ -128,6 +128,7 @@ struct AccountPreferencesView: View {
       .e2eFrame("account.memberCard")
   }
 
+
   /// From the card to the groups: a group's own spacing.
   static let cardGap = SettingsMetrics.groupSpacing
   /// Sync's tiles beside the card: three across the narrower column (744 − 256 − 24 = 464 pt; 436 inside the row).
