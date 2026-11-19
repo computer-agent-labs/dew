@@ -220,9 +220,10 @@ final class TwinWideDialog: NSView {
         icon.contents = drawn.image
         icon.contentsScale = drawn.scale
         let s = drawn.frame.size
-        let k = min(40 / s.width, 40 / s.height, 1)
-        // Leading in its box, as SwiftUI's leading-aligned stack puts it.
-        icon.frame = CGRect(x: box.minX, y: box.midY - s.height * k / 2, width: s.width * k, height: s.height * k)
+        // At its own size, leading in its box, as SwiftUI's leading-aligned stack puts it: `IconGlyph`'s symbol isn't
+        // resizable, so a 35 pt bold symbol taller than the 40 pt box overflows it rather than shrinking (the trash was
+        // drawn 29 × 34 here, 35 × 39 in today's).
+        icon.frame = CGRect(x: box.minX, y: box.midY - s.height / 2, width: s.width, height: s.height)
       } else if let drawn = drawnIcon {
         icon.contents = drawn.image
         icon.contentsScale = drawn.scale
