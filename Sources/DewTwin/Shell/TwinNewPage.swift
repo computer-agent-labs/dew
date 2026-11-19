@@ -141,9 +141,15 @@ final class TwinNewPage: NSView {
     let scale = window?.backingScaleFactor ?? 2
     if let drawn, drawn.look == look, drawn.size == size, drawn.scale == scale { return }
     let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
-    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-          let context = CGContext(data: nil, width: pixels.width, height: pixels.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+    // Drawn at half-float precision in extended sRGB, then rounded once into 8-bit sRGB: of the ways Core Graphics can
+    // draw it, the nearest to SwiftUI's Canvas (measured, 19 Nov: 68 % of pixels 1 level off, max 2; 8-bit sRGB
+    // drawing 72 %, max 2, and the CAGradientLayer's dither more). SwiftUI's own fill isn't reproducible exactly (its
+    // values aren't even mirror-symmetric where the gradient is), so a 1-level floor stays. Never a float picture on the
+    // layer itself (Core Animation dithers those).
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB), let wide = CGColorSpace(name: CGColorSpace.extendedSRGB),
+          let context = CGContext(data: nil, width: pixels.width, height: pixels.height, bitsPerComponent: 16, bytesPerRow: 0, space: wide,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue
+                                    | CGBitmapInfo.byteOrder16Little.rawValue) else { return }
     // Top-left origin in points, as the Canvas draws.
     context.translateBy(x: 0, y: CGFloat(pixels.height))
     context.scaleBy(x: scale, y: -scale)
@@ -171,7 +177,11 @@ final class TwinNewPage: NSView {
       context.scaleBy(x: 1, y: ry / rx)
       context.drawRadialGradient(cg, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: rx, options: past)
     }
-    guard let image = context.makeImage() else { return }
+    guard let float = context.makeImage(),
+          let eight = CGContext(data: nil, width: pixels.width, height: pixels.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+    eight.draw(float, in: CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height))
+    guard let image = eight.makeImage() else { return }
     gradient.contents = image
     gradient.contentsScale = scale
     drawn = (look, size, scale)
