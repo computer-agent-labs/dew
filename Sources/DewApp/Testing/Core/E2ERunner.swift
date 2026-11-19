@@ -183,6 +183,7 @@ final class E2ERunner {
     let focusBefore = environment.focusIntervals.count
     let inactiveBefore = environment.ranInactive
     let coveredBefore = WindowInput.coveredSpots.count
+    let windowsBefore = E2ELeftoverWindows.open()
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
     let outcome = await withTimeout(test.timeout, {
       defer { ctx.bodyEndedMs = ctx.elapsedMs }
@@ -258,6 +259,9 @@ final class E2ERunner {
     if (status == .failed || status == .error), let w = ctx.guardWindow ?? NSApp.keyWindow {
       ctx.capture(w, "failure")
     }
+    // After the failure's capture, which shows them.
+    for line in await E2ELeftoverWindows.closeLeftovers(after: "\(suite.name)/\(test.name)", before: windowsBefore,
+                                                        outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
     return E2ETestResult(suite: suite.name, name: test.name, status: status, reason: reason, startedAt: started,
                          durationMs: Double(e2eNowNs() - t0) / 1e6, assertions: ctx.assertions, steps: ctx.steps, metrics: ctx.metrics,
                          artifacts: ctx.artifacts, log: ctx.logLines, tags: test.tags, focusEvidence: focusEvidence)
