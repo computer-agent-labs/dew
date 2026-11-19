@@ -292,6 +292,9 @@ enum PixelTopBar {
 
     s.test("topbar: the workspace breadcrumb with the sidebar hidden, at rest and with the title hovered", timeout: 90, requires: requires) { ctx in
       let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      // Not "Pixel": a breadcrumb once cut that one name to "Pi…" with room to spare (its crumb measured 58 pt where
+      // every other name measures its words + 37; reproduced alone on a test Mac). "Work" compares the layout.
+      if let ws = UUID(uuidString: sc.tree.ws).flatMap({ sc.app.library.workspace(withID: $0) }) { ws.title = "Work" }
       let env = try ctx.unwrap(sc.app.commandSystem?.env, "command environment")
       env.run(.toggleLeftPanel)
       ctx.onCleanup { if !sc.app.layout.showLeftPanel { env.run(.toggleLeftPanel) } }
