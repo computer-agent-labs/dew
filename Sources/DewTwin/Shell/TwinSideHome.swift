@@ -406,7 +406,8 @@ final class TwinDownloadsSide: NSView {
     back.show(title: "Back", font: .systemFont(ofSize: 13), symbol: "chevron.left", spacing: 3, color: .labelColor)
     back.action = { [weak self] in self?.goBack() }
     back.setAccessibilityIdentifier("sideView.downloads.back")
-    title.font = .boldSystemFont(ofSize: 15)
+    // `.title3.bold()` as today's draws it on this Mac: the bold system font drew "Downloads" a fifth heavier (ink 1.21).
+    title.font = .systemFont(ofSize: 15, weight: .semibold)
     clear.show(title: "Clear all", font: .systemFont(ofSize: 12), color: NSColor.secondaryLabelColor.opacity(0.6))
     clear.action = { [weak self] in self?.clearAll() }
     clear.setAccessibilityIdentifier("sideView.downloads.clearAll")
@@ -633,10 +634,15 @@ final class TwinDownloadsSide: NSView {
         detailText = NSAttributedString(string: RelativeTimeCopy.string(for: startedAt),
                                         attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
       }
-      detail.setIfChanged(detailText)
       // `.lineLimit(1)`: the time and the danger cut at the end ("a few seconds…"); the renamed file's first name in the
-      // middle (`.truncationMode(.middle)`).
-      detail.lineBreakMode = shown.tidied != nil && !(shown.danger != .none && shown.isActive) ? .byTruncatingMiddle : .byTruncatingTail
+      // middle (`.truncationMode(.middle)`). In the string's own paragraph style: an attributed string's default (word
+      // wrapping) wins over the label's mode, and the time was clipped with no ellipsis.
+      let cut = NSMutableParagraphStyle()
+      cut.lineBreakMode = shown.tidied != nil && !(shown.danger != .none && shown.isActive) ? .byTruncatingMiddle : .byTruncatingTail
+      let truncated = NSMutableAttributedString(attributedString: detailText)
+      truncated.addAttribute(.paragraphStyle, value: cut, range: NSRange(location: 0, length: truncated.length))
+      detailText = truncated
+      detail.setIfChanged(detailText)
       let ds = detail.intrinsicContentSize
       let textHeight = ns.height + ds.height
       let rowHeight = max(40, textHeight)
