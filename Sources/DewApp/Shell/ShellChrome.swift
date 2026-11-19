@@ -90,6 +90,9 @@ struct SplitHandleView: View {
           .onChanged { value in
             let start = dragStart ?? (app.rightPanel.showing ? app.rightPanel.width : 0)
             if dragStart == nil { dragStart = start }
+            // The press alone sets no width: it would save the width the window fitted the panel to as the one chosen
+            // (`RightPanelState.fitToWindow` gives the chosen one back in a wider window).
+            guard value.translation.width != 0 else { return }
             app.rightPanel.dividerDragging = true
             // The panel follows the pointer: `RootView` animates width changes, and a spring on every drag event re-laid
             // out the window and resized both pages on each of its frames (~1 s of layout for a 0.4 s drag, real pages).
