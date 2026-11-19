@@ -114,7 +114,11 @@ enum PixelShell {
       for s in l.sublayers ?? [] { walk(s, depth + 1) }
     }
     walk(root, 0)
-    ctx.log("backdrops in \(what): \(lines.count)")
+    // What the glass's key look follows (MaxGlassKeyLook: the window key, or its top owner key, or main and the app active).
+    var top = window
+    while let up = top.parent, up !== window { top = up }
+    ctx.log("backdrops in \(what): \(lines.count); window key \(window.isKeyWindow) main \(window.isMainWindow) parent \(window.parent != nil) "
+            + "owner key \(top.isKeyWindow) owner main \(top.isMainWindow) app active \(NSApp.isActive)")
     for line in lines.prefix(12) { ctx.log("  \(line)") }
   }
 
