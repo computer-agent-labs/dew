@@ -331,6 +331,8 @@ final class TwinSignInModal: TwinG3Modal {
     rows.append(fieldRow(email, 16))
     let go = TwinSignInModalButton(app: app, role: .mainAction, title: "Continue with email") { [weak self] in self?.continueWithEmail() }
     go.tag("signin.continueEmail")
+    // `.disabled(working || !isValidEmail(email))` from the start: an empty field's button is greyed before any typing.
+    go.isEnabledButton = !working && DewAccount.isValidEmail(email.value.trimmingCharacters(in: .whitespaces))
     continueButton = go
     rows.append(row(go, 8, full: true))
     for piece in status(account) { rows.append(row(piece, 16)) }

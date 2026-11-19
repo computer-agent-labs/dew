@@ -219,11 +219,18 @@ final class TwinAcknowledgementsPage: NSView, NSTextFieldDelegate {
     placeList()
   }
 
-  @objc private func scrolled() { placeList() }
+  /// A scroll, or the clip narrowing as a legacy scroller comes (the column is centred in the clip): the header and
+  /// the column again when the width changed.
+  @objc private func scrolled() {
+    if scroll.contentView.frame.width != columnX * 2 + columnWidth { placeHeader() }
+    placeList()
+  }
 
   /// The header, top down, and where the list starts.
   private func placeHeader() {
-    let full = scroll.contentSize.width
+    // The clip's own width: with a legacy scroller showing (a Mac with a mouse), `contentSize` still counted its 15 pt,
+    // and the column sat 7.5 pt right of today's (SwiftUI centres it in what's left of the scroller; 19 Nov).
+    let full = scroll.contentView.frame.width
     columnWidth = max(0, min(680, full - 64))
     columnX = (full - columnWidth) / 2
     var y: CGFloat = 64
@@ -267,7 +274,7 @@ final class TwinAcknowledgementsPage: NSView, NSTextFieldDelegate {
       TwinUnpackedText.place(note, x: columnX, y: bottom + 22, width: columnWidth, height: nh)
       bottom += 22 + nh
     }
-    let docFrame = CGRect(x: 0, y: 0, width: scroll.contentSize.width, height: max(bottom + 40, scroll.contentSize.height))
+    let docFrame = CGRect(x: 0, y: 0, width: scroll.contentView.frame.width, height: max(bottom + 40, scroll.contentView.frame.height))
     if document.frame != docFrame { document.frame = docFrame }
     for (id, view) in shown {
       guard let k = items.firstIndex(where: { $0.id == id }) else { continue }
@@ -430,7 +437,9 @@ class TwinAckLine: NSView {
 /// and a quiet subtitle on the right (12 pt grey, one line). A plain button, Expanded or Collapsed to VoiceOver.
 @MainActor
 final class TwinAckDisclosure: TwinAckLine {
-  static let height: CGFloat = 9 + 17 + 9
+  /// 9 + the name's line (13.5 pt medium: 16.1 pt, laid out by SwiftUI at 16 on the pixel grid; 17 made every row 1 pt
+  /// taller than today's, 34 pt apart there, measured 19 Nov) + 9.
+  static let height: CGFloat = 9 + 16 + 9
   private let chevron = TwinStillLayer()
   private let name: NSTextField
   private let subtitle: NSTextField

@@ -471,9 +471,9 @@ final class TwinAutoSyncGrid: NSView {
   /// Round the grid: Settings' row padding (14 × 10) by default. The auto-sync modal's `AutoSyncGrid` has none, only its
   /// 1 pt inset (`.padding(1)`).
   var padding = NSSize(width: 14, height: 10)
-  /// Between the tiles: 10 by default; the modal's `LazyVGrid(spacing: 10)` sets the ROW spacing, its columns keep
-  /// `GridItem`'s default 8 (its tiles were 166 pt for today's 177).
-  var columnSpacing: CGFloat = 10
+  /// Between the tiles: `GridItem`'s default 8 pt, in Settings and the auto-sync modal alike (their `LazyVGrid(spacing: 10)`
+  /// sets the ROW spacing; the modal's tiles were 166 pt for today's 177).
+  var columnSpacing: CGFloat = 8
 
   init(app: AppState, selection: AutoSyncOptions, idPrefix: String, select: @escaping (AutoSyncOptions) -> Void) {
     self.app = app
@@ -515,7 +515,11 @@ final class TwinAutoSyncGrid: NSView {
     let w = tileWidth(bounds.width)
     let h = tiles.map { $0.height(width: w) }.max() ?? 0
     for (k, t) in tiles.enumerated() {
-      t.frame = CGRect(x: padding.width + 1 + CGFloat(k) * (w + columnSpacing), y: padding.height + 1, width: w, height: h)
+      // Each tile's edges on the pixel grid, as SwiftUI's flexible columns land (233, 232, 233 pt where the share is 232.67).
+      let scale = window?.backingScaleFactor ?? 2
+      let minX = padding.width + 1 + CGFloat(k) * (w + columnSpacing)
+      let left = (minX * scale).rounded() / scale, right = ((minX + w) * scale).rounded() / scale
+      t.frame = CGRect(x: left, y: padding.height + 1, width: right - left, height: h)
     }
   }
 
