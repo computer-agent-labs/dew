@@ -123,7 +123,7 @@ struct PermissionGuideView: View {
           footnote(permission)
         } else if case .filesAndFolders(let app) = permission {
           HStack(spacing: 10) {
-            line(icon: .arrow, text: "Under **\(appName)** above, turn on **\(app)** so \(appName) can read its data", step: request.step)
+            line(icon: .arrow, text: "Turn on **\(app)** under **\(appName)** above", step: request.step)
             Button("Done") { guide.returnToDew() }
               .buttonStyle(ActionButtonStyle(.mainAction))
               .fixedSize()

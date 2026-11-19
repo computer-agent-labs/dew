@@ -309,7 +309,7 @@ struct MigrateBrowserView: View {
 
   private func waitingForBrowserData(_ browser: ImportBrowser) -> some View {
     VStack(spacing: 8) {
-      note("Let Dew read \(browser.appName)'s data: in System Settings › Privacy & Security › Files & Folders, find Dew and turn on **\(browser.appName)**. Then come back: the import goes on by itself.")
+      note("Dew needs access to **\(browser.appName)**'s data. Turn it on in System Settings.")
       HStack(spacing: 8) {
         Button("Open System Settings") { importer.openSettings(for: .browserData) }
           .buttonStyle(.simple(theme.accent, slim: true))

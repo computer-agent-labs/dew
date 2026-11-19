@@ -349,14 +349,13 @@ private struct ImportWhatColumn: View {
   /// Settings, what went wrong and what to do — never silent — or, done, that the browser kept everything.
   @ViewBuilder private var callout: some View {
     if let flow, let browser = flow.browser {
-      let app = browser.appName
       if let problem = flow.problem, flow.access != .waitingForBrowserData, flow.access != .waitingForFullDiskAccess {
         SetupPromptCallout(icon: "exclamationmark", title: done ? "Not everything came over" : "Nothing came over", detail: problem.message,
                            actions: problemActions(problem, flow: flow))
           .e2eFrame("setup.importProblem")
       } else if flow.access == .waitingForBrowserData {
-        SetupPromptCallout(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data",
-                           detail: "In the settings that opened, find Dew and turn on **\(app)**, then come back here",
+        SetupPromptCallout(icon: "lock.fill", title: "Dew needs access to \(browser.displayName)’s data",
+                           detail: "Turn it on in System Settings.",
                            actions: waitActions(flow, settings: .browserData))
           .e2eFrame("setup.importWaiting")
       } else if flow.access == .waitingForFullDiskAccess {
