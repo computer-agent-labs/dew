@@ -197,7 +197,9 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     done.style = shown.followsBand ? .cancelOn(tint.color) : .cancel
     let doneHeight = done.fittingSize.height
     x -= 60
-    done.frame = CGRect(x: x, y: ((bounds.height - doneHeight) / 2).rounded(), width: 60, height: doneHeight)
+    // Today's row is a first-baseline HStack (centred by its 10 pt padding), not centred piece by piece: against its
+    // pixels, Done sits 1 pt, the field 1 pt and the count 2 pt below their centred places.
+    done.frame = CGRect(x: x, y: ((bounds.height - doneHeight) / 2).rounded() + 1, width: 60, height: doneHeight)
     x -= 5
     // Previous and next, while there's a result.
     let result = shown.query.isEmpty ? nil : shown.result
@@ -208,25 +210,27 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
       let canStep = FindInPageCopy.canStep(result)
       previous.isEnabled = canStep
       next.isEnabled = canStep
-      x -= 25
-      next.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 25, height: 30)
+      // Each arrow is today's `TopBarButtonStyle` round a 25 pt label: 5 pt of padding each side, 35 pt wide.
+      x -= 35
+      next.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 35, height: 30)
       x -= 1
       divider.frame = CGRect(x: x, y: (bounds.height - 30) / 2 + 5, width: 1, height: 20)
-      divider.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor
-      x -= 25
-      previous.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 25, height: 30)
+      // Today's `Divider().opacity(0.5)`: the separator colour in the bar's appearance at half its own alpha.
+      divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
+      x -= 35
+      previous.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 35, height: 30)
       x -= 5
     }
     // The field, then the count.
     let fieldHeight = field.intrinsicContentSize.height
     let fieldWidth = min(200, max(0, x - 10))
     x -= fieldWidth
-    field.frame = CGRect(x: x, y: (bounds.height - fieldHeight) / 2, width: fieldWidth, height: fieldHeight)
+    field.frame = CGRect(x: x, y: (bounds.height - fieldHeight) / 2 + 1, width: fieldWidth, height: fieldHeight)
     if !shown.query.isEmpty, let label = FindInPageCopy.matchLabel(for: shown.result) {
       count.isHidden = false
       if count.stringValue != label { count.stringValue = label }
       let s = count.intrinsicContentSize
-      count.frame = CGRect(x: x - 5 - 20 - s.width + 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+      count.frame = CGRect(x: x - 5 - 20 - s.width + 2, y: (bounds.height - s.height) / 2 + 2, width: s.width, height: s.height)
     } else {
       count.isHidden = true
     }
