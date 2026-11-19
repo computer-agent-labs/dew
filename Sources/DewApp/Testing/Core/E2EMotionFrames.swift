@@ -44,36 +44,36 @@ final class E2EMotionClock {
     for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: 0) }
     CATransaction.flush()
     _ = drift()
-    // A change SwiftUI's own render takes up starts at that render and runs in real time until the next render by hand
-    // (measured): while held, every turn of the run loop renders by hand first, at the clock's time, before
-    // AppKit's display pass, its commit or SwiftUI's own update can.
-    let observer = CFRunLoopObserverCreateWithHandler(
-      nil, CFRunLoopActivity.beforeSources.rawValue | CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.afterWaiting.rawValue,
-      true, Self.observerOrder) { [weak self] _, _ in
+  }
+
+  /// Right after the motion's action, before the run loop turns: SwiftUI's views take the change up in a render by hand at
+  /// time 0.
+  func pickUp() { step(by: 0) }
+
+  /// Then a few turns of the run loop (30 ms) for what the action changes later. A change SwiftUI's own render takes up
+  /// starts at that render and runs in real time until the next render by hand (measured), so meanwhile
+  /// each turn renders by hand first, at the clock's time, before AppKit's display pass and the commit can. Only for this
+  /// short while: on every turn of a whole capture it kept the run loop busy (today's app at 100 % CPU, minutes a test).
+  func settle(_ ctx: E2EContext) async {
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true,
+                                                      Self.observerOrder) { [weak self] _, _ in
       MainActor.assumeIsolated {
         guard let self, !self.released else { return }
         for view in E2EMotionFrames.hostingViews(in: self.window) { view._renderForTest(interval: 0) }
       }
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-    self.observer = observer
-  }
-
-  /// Before AppKit's layout and display (order 1999000) and Core Animation's commit (2000000).
-  private static let observerOrder: CFIndex = -2_000_000
-  private var observer: CFRunLoopObserver?
-
-  /// Right after the motion's action, before the run loop turns: SwiftUI's views take the change up in a render by hand at
-  /// time 0.
-  func pickUp() { step(by: 0) }
-
-  /// Then a few turns of the run loop for what the action changes later (each followed by a render by hand at 0 s).
-  func settle(_ ctx: E2EContext) async {
     for _ in 0..<3 {
       await Task.yield()
       step(by: 0)
     }
+    await ctx.sleep(0.03)
+    CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+    step(by: 0)
   }
+
+  /// Before AppKit's layout and display (order 1999000) and Core Animation's commit (2000000).
+  private static let observerOrder: CFIndex = -2_000_000
 
   /// How far (s) the SwiftUI view furthest ahead has run past the clock: time its own renders added (real time), which
   /// the frames would show as a motion started early. 0 when every view's clock moved only by the steps (nil: no
@@ -110,10 +110,6 @@ final class E2EMotionClock {
   func release() {
     guard !released else { return }
     released = true
-    if let observer {
-      CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
-      self.observer = nil
-    }
     // motion: not an animation's length: renders far enough past every motion's end that SwiftUI's held ones finish
     let past = 10.0
     for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: past) }
