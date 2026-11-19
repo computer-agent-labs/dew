@@ -581,11 +581,12 @@ struct TabRowView: View {
   }
 
   /// Clicking away keeps what was typed, as Return does (like Arc); Esc has already ended it. Dew Agent's
-  /// suggestion left untouched isn't saved: only Return takes it (typed onto, it's the user's).
+  /// suggestion left untouched isn't saved: only Return takes it (typed onto, it's the user's). Nor is a name left as it
+  /// was (`endRename`).
   private func resignRename() {
     guard isRenaming else { return }
     if !renameWithDew || renameText != dewAgentSuggestion {
-      app.actions.renameTab(tab, as: renameText.trimmingCharacters(in: .whitespaces))
+      app.actions.endRename(tab, typed: renameText.trimmingCharacters(in: .whitespaces))
     }
     app.sidebar.renamingTabID = nil
   }

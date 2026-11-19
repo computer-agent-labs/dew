@@ -829,6 +829,15 @@ public final class BrowserActions {
     tab.overriddenTitleFromVisit = false  // the person's now, a visit's name kept as it was included
   }
 
+  /// The rename field left by a click elsewhere: what was typed is kept, as Return keeps it, but a name
+  /// left as it was isn't a rename. A visit's name stays a visit's, going with its page, and a name
+  /// stays the one given on its own page (`overriddenTitleAddress`, what `b` saves); a double-click and a click away
+  /// made either the person's name for the page shown now.
+  public func endRename(_ tab: BrowserTab, typed text: String) {
+    guard text.trimmingCharacters(in: .whitespacesAndNewlines) != (tab.overriddenTitle ?? "") else { return }
+    renameTab(tab, as: text)
+  }
+
   public func toggleCollapse(_ tab: BrowserTab) {
     guard let workspace = tab.workspace else { return }
     let collapsing = !tab.collapseChildren
