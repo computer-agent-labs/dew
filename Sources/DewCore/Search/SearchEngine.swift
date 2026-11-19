@@ -49,7 +49,8 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     case .twitter: return "twitter"
     case .gmail: return "gmail"
     case .exa: return "exa"
-    case .custom(let template): return template
+    // Saved before `%s` was read (as `…q=%s[searchTerms]`): searched for "%s" and the words. Read as `[searchTerms]`.
+    case .custom(let template): return template.replacingOccurrences(of: "%s[searchTerms]", with: "[searchTerms]")
     }
   }
 
@@ -108,7 +109,8 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     case .twitter: return "https://twitter.com/search?q=[searchTerms]"
     case .gmail: return "https://mail.google.com/mail/u/1/#search/[searchTerms]"
     case .exa: return "https://www.exa.ai/search?q=[searchTerms]"
-    case .custom(let template): return template
+    // Saved before `%s` was read (as `…q=%s[searchTerms]`): searched for "%s" and the words. Read as `[searchTerms]`.
+    case .custom(let template): return template.replacingOccurrences(of: "%s[searchTerms]", with: "[searchTerms]")
     }
   }
 
@@ -139,6 +141,21 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
   public func searchURL(for text: String) -> URL? {
     let encoded = (text.addingPercentEncoding(withAllowedCharacters: .urlQueryValueAllowed) ?? text).replacingOccurrences(of: "+", with: "%2B")
     return URL(string: searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: encoded))
+  }
+
+  /// A custom engine's address as typed in "Edit custom search engine": https:// added when it has no scheme, the `%s`
+  /// that Chrome's and Firefox's engine lists use read as `[searchTerms]` (as Site Search reads it; saved as it was, every
+  /// search went to "%s" followed by the words, and one saved so, `%s[searchTerms]`, is mended), and `[searchTerms]`
+  /// added at the end of a query without one. Nil for text that isn't a web address ("hello"). The template may still
+  /// lack `[searchTerms]` (no query to add it to).
+  public static func customTemplate(typed: String) -> (template: String, url: URL)? {
+    var template = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+      .replacingOccurrences(of: "%s[searchTerms]", with: "[searchTerms]").replacingOccurrences(of: "%s", with: "[searchTerms]")
+    if !template.contains("://") { template = "https://" + template }
+    guard let url = URL(string: template), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+          let host = url.host(), host.contains(".") || host == "localhost" else { return nil }
+    if let query = url.query, !query.isEmpty, !template.contains("[searchTerms]") { template += "[searchTerms]" }
+    return (template, url)
   }
 
   /// If `urlString` is a search on this engine, the decoded `q` terms.

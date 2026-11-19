@@ -53,6 +53,29 @@ final class SearchEngineTests: XCTestCase {
     XCTAssertEqual(kagi.displayTitle, "Kagi (custom)")
   }
 
+  /// "Edit custom search engine": an address as typed becomes the template; Chrome's and Firefox's `%s` is where the words
+  /// go (saved as "q=%s[searchTerms]", every search went to "%s" and the words).
+  func testCustomTemplateFromWhatsTyped() {
+    let rows: [(typed: String, template: String?)] = [
+      ("kagi.com/search?q=", "https://kagi.com/search?q=[searchTerms]"),
+      ("https://kagi.com/search?q=%s", "https://kagi.com/search?q=[searchTerms]"),
+      ("https://kagi.com/search?q=%s[searchTerms]", "https://kagi.com/search?q=[searchTerms]"),
+      (" https://search.example.org/?q=%s&lang=en\n", "https://search.example.org/?q=[searchTerms]&lang=en"),
+      ("https://example.org/search/[searchTerms]", "https://example.org/search/[searchTerms]"),
+      ("https://example.org/search", "https://example.org/search"),
+      ("hello", nil),
+      ("ftp://example.org/?q=", nil),
+    ]
+    for row in rows {
+      XCTAssertEqual(SearchEngine.customTemplate(typed: row.typed)?.template, row.template, row.typed)
+    }
+    let engine = SearchEngine.custom(SearchEngine.customTemplate(typed: "https://kagi.com/search?q=%s")!.template)
+    XCTAssertEqual(engine.searchURL(for: "swift actors")?.absoluteString, "https://kagi.com/search?q=swift%20actors")
+    // One saved before `%s` was read searches with the words in its place.
+    let saved = SearchEngine.custom("https://kagi.com/search?q=%s[searchTerms]")
+    XCTAssertEqual(saved.searchURL(for: "swift actors")?.absoluteString, "https://kagi.com/search?q=swift%20actors")
+  }
+
   func testSearchTermsRoundTrip() {
     let url = SearchEngine.google.searchURL(for: "swift concurrency")!.absoluteString
     XCTAssertEqual(SearchEngine.google.searchTerms(in: url), "swift concurrency")
