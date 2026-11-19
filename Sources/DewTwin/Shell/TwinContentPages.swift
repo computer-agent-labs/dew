@@ -166,8 +166,9 @@ final class TwinIncognitoNewPage: NSView {
     let area = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset))
     if let glass {
       glass.frame = area
-      fill.layer?.backgroundColor = InkGlass.newPage.cgColor
-      fill.alphaValue = InkGlass.glassFillOpacity
+      // The opacity in the colour, as today's `FrameGlass`.
+      fill.layer?.backgroundColor = InkGlass.newPage.cgColor.copy(alpha: InkGlass.newPage.cgColor.alpha * InkGlass.glassFillOpacity)
+      fill.alphaValue = 1
     } else {
       fill.frame = area
       fill.layer?.backgroundColor = InkGlass.newPage.cgColor

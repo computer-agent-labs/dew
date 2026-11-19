@@ -36,7 +36,9 @@ final class TwinFloatingPanel: NSView {
   private func sync() {
     let appearance = effectiveAppearance
     let palette = app.palette
+    var onGlass = false
     if palette.glassFrame, #available(macOS 26, *) {
+      onGlass = true
       if !(glass is TwinGlassView) {
         let view = TwinGlassView()
         fill.removeFromSuperview()
@@ -44,14 +46,17 @@ final class TwinFloatingPanel: NSView {
         addSubview(view, positioned: .below, relativeTo: nil)
         glass = view
       }
-      fill.alphaValue = palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))
     } else {
       glass?.removeFromSuperview()
       glass = nil
       if fill.superview !== self { addSubview(fill, positioned: .below, relativeTo: nil) }
-      fill.alphaValue = 1
     }
-    fill.layer?.backgroundColor = palette.background.cgColor(in: appearance)
+    // On glass: a plain frame colour takes the opacity in its colour, as today's `ThemeFrameFill().opacity(a)` draws one
+    // layer; a gradient or grain keeps the whole fill faded as one picture (TwinThemeFrameFill).
+    let fillOpacity = onGlass ? palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance)) : 1
+    let plain = palette.frameGradient?.isEmpty != false && palette.frameGrain <= 0
+    fill.layer?.backgroundColor = palette.background.opacity(plain ? fillOpacity : 1).cgColor(in: appearance)
+    fill.alphaValue = plain ? 1 : fillOpacity
     // The gradient and grain (they resize with the fill's layer).
     TwinThemeFrameFill.apply(palette, to: fill.layer, appearance: appearance)
     needsLayout = true
