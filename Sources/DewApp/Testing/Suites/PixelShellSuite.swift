@@ -109,6 +109,40 @@ enum PixelShell {
 
   /// Every backdrop layer in `window` (its glass's), with what decides what a capture shows of it: to tell the two apps'
   /// glass apart in the log (the mini-window's glass captures differently).
+  /// Every RenderBox / gradient layer in `window` with its frame in the window, scale, colour mode and pixel format,
+  /// and the layers drawn after it that overlap it (to tell where the New Page gradient is drawn and what is over
+  /// it).
+  static func logGradientLayers(_ ctx: E2EContext, _ window: NSWindow, _ what: String) {
+    guard let root = window.contentView?.superview?.layer ?? window.contentView?.layer else { return }
+    var order: [CALayer] = []
+    func walk(_ l: CALayer) {
+      order.append(l)
+      for s in l.sublayers ?? [] { walk(s) }
+    }
+    walk(root)
+    func value(_ l: CALayer, _ key: String) -> String {
+      guard l.responds(to: NSSelectorFromString(key)) else { return "-" }
+      return l.value(forKey: key).map { "\($0)" } ?? "nil"
+    }
+    for (index, l) in order.enumerated() {
+      let name = String(describing: type(of: l))
+      guard name.contains("RB") || name.contains("Gradient"), l.bounds.width >= 200, l.bounds.height >= 200 else { continue }
+      let frame = l.convert(l.bounds, to: root)
+      ctx.log("gradient layers \(what): #\(index) \(name) frame \(frame) scale \(l.contentsScale) colorMode \(value(l, "colorMode")) "
+              + "pixelFormat \(value(l, "pixelFormat")) format \(l.contentsFormat.rawValue) opacity \(l.opacity) hidden \(l.isHidden) "
+              + "comp \(l.compositingFilter.map { "\($0)" } ?? "-") filters \(l.filters?.count ?? 0)")
+      var above: [String] = []
+      for later in order[(index + 1)...] where !later.isHidden && later.opacity > 0 {
+        let lf = later.convert(later.bounds, to: root)
+        guard lf.intersects(frame), lf.width * lf.height > 2000, later.backgroundColor != nil || later.contents != nil
+                || later.compositingFilter != nil || !(later.filters ?? []).isEmpty else { continue }
+        above.append("\(type(of: later)) \(lf.integral) op \(later.opacity) bg \(later.backgroundColor.flatMap { $0.components?.map { String(format: "%.3f", $0) }.joined(separator: ",") } ?? "-") comp \(later.compositingFilter.map { "\($0)" } ?? "-")")
+        if above.count >= 12 { break }
+      }
+      ctx.log("gradient layers \(what): over #\(index): \(above.joined(separator: " | "))")
+    }
+  }
+
   static func logBackdrops(_ ctx: E2EContext, _ window: NSWindow, _ what: String) {
     guard let root = window.contentView?.superview?.layer ?? window.contentView?.layer else { return }
     var lines: [String] = []
@@ -252,6 +286,9 @@ enum PixelShell {
       try await show(r, tabs[0])
       env.run(.newPage)
       try await ctx.waitUntil("New Page shows", timeout: 5) { E2EViewFrames.frame("content.newPageBackground", in: r.w) != nil }
+      await ctx.sleep(0.5)
+      ctx.log("pixel frames newPageBackground \(E2EViewFrames.frame("content.newPageBackground", in: r.w).map { "\($0)" } ?? "-")")
+      logGradientLayers(ctx, r.w, "blank")
       // The New Page's search field takes the keyboard: Esc would put it away, so the page is captured as it opens.
       await snap(r, "page-card", "blank", looks: [.light, .dark, .magic])
       await dismissCommandBar(r)
