@@ -14,6 +14,21 @@ class TwinLabel: NSTextField {
   /// `Text` at opacity 0 out. The cell decides for VoiceOver (`TwinLabelCell`); this answers in-process callers.
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
 
+  // SwiftUI puts a `Text`'s origin on the window's pixel grid (`TwinTextPixels`): a label centred or laid out on a
+  // fraction of a pixel drew its words that fraction off today's (0.35 px in a download row), each glyph's edges blended.
+  override var frame: NSRect {
+    get { super.frame }
+    set { super.frame = TwinTextPixels.snapped(newValue, in: superview) }
+  }
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    super.setFrameOrigin(TwinTextPixels.snapped(NSRect(origin: newOrigin, size: frame.size), in: superview).origin)
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    let snapped = TwinTextPixels.snapped(super.frame, in: superview)
+    if snapped.origin != super.frame.origin { super.setFrameOrigin(snapped.origin) }
+  }
+
   // What's set on the label goes to its cell too, the element VoiceOver reads (`TwinLabelCell`).
   override func setAccessibilityElement(_ accessibilityElement: Bool) {
     super.setAccessibilityElement(accessibilityElement)
@@ -238,6 +253,22 @@ final class TwinWrapLabel: NSTextField {
     set { super.cellClass = newValue }
   }
 
+  // SwiftUI puts a `Text`'s origin on the window's pixel grid (`TwinTextPixels`): a label centred or laid out on a
+  // fraction of a pixel drew its words that fraction off today's , each glyph's edges blended.
+  override var frame: NSRect {
+    get { super.frame }
+    set { super.frame = TwinTextPixels.snapped(newValue, in: superview) }
+  }
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    super.setFrameOrigin(TwinTextPixels.snapped(NSRect(origin: newOrigin, size: frame.size), in: superview).origin)
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    let snapped = TwinTextPixels.snapped(super.frame, in: superview)
+    if snapped.origin != super.frame.origin { super.setFrameOrigin(snapped.origin) }
+  }
+
+
   /// Out of the accessibility tree while it isn't drawn (`TwinLabel`'s).
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
 
@@ -331,4 +362,24 @@ extension NSTextField {
 
   /// The rect its text takes inside its frame (the inverse of `place(text:)`).
   var textRect: CGRect { frame.insetBy(dx: 2, dy: 0) }
+}
+
+/// SwiftUI's placement of a `Text`: its origin on the window's pixel grid, a half going right and down.
+/// Rounded in the window's space, so a label in a container that sits on a
+/// fraction still lands on whole pixels; before it's in a window, left as asked (it's snapped once it arrives).
+@MainActor
+enum TwinTextPixels {
+  static func snapped(_ frame: NSRect, in superview: NSView?) -> NSRect {
+    guard let superview, let window = superview.window else { return frame }
+    let scale = window.backingScaleFactor
+    guard scale > 0 else { return frame }
+    // The top-left corner in the window (y up): x half to the right, y half down the screen (to the smaller y).
+    let topLeft = NSPoint(x: frame.minX, y: superview.isFlipped ? frame.minY : frame.maxY)
+    let inWindow = superview.convert(topLeft, to: nil)
+    let x = (inWindow.x * scale + 0.5).rounded(.down) / scale
+    let y = (inWindow.y * scale - 0.5).rounded(.up) / scale
+    guard abs(x - inWindow.x) > 0.001 || abs(y - inWindow.y) > 0.001 else { return frame }
+    let back = superview.convert(NSPoint(x: x, y: y), from: nil)
+    return NSRect(x: back.x, y: superview.isFlipped ? back.y : back.y - frame.height, width: frame.width, height: frame.height)
+  }
 }
