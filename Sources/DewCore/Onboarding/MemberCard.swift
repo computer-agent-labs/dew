@@ -5,11 +5,12 @@ import SwiftUI
 /// Settings, Arc-style, 2026-11-19): a ticket with its four corners notched, tinted Dew's peach in light and carbon in
 /// dark. The person's name leads, big, at the top-left; their pixel mascot sits large under it, cut off by the card's
 /// right edge, with its pet name in a retro dialogue box on its lower left; a rubber stamp of when they joined, and the
-/// app icon they picked. It tilts toward the pointer anywhere over the right-hand side, the edge nearest the pointer
-/// coming forward, and settles flat when the pointer leaves (not under Reduce Motion or with animations off). The tint
-/// is translucent over the window's own glass, with a fine grain, a flat stronger tint with Reduce Transparency. The
-/// shadow falls downward only, like the page rows': the emboss's contact shadow and one soft deeper one under the card,
-/// moving away from the pointer and growing as it lifts.
+/// app icon they picked. It tilts toward the pointer anywhere over the area it's given (Welcome's right-hand side; in
+/// Settings, the card itself), the edge nearest the pointer coming forward, and settles flat when the pointer leaves
+/// (not under Reduce Motion or with animations off). The tint is translucent over the window's own glass, with a fine
+/// grain, a flat stronger tint with Reduce Transparency. The shadow falls downward only, like the page rows': the
+/// emboss's contact shadow and one soft deeper one under the card, moving away from the pointer and growing as it
+/// lifts.
 public struct MemberCard: View {
   let name: String
   var memberSince: Date?
