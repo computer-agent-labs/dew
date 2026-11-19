@@ -106,9 +106,8 @@ final class SearchSuggestionsTests: XCTestCase {
 
   func testRequestShapeAndParsing() async throws {
     let seen = LockedBox<URL?>(nil)
-    let client = GoogleSuggestionsClient(loader: FakeLoader(body: #"["swi",["swift","swiftui","swimming"],[],{}]"#, status: 200) { seen.value = $0 },
-                                         countryCode: "fr")
-    let suggestions = try await client.suggestions(for: "swi ft&")
+    let loader = FakeLoader(body: #"["swi",["swift","swiftui","swimming"],[],{}]"#, status: 200) { seen.value = $0 }
+    let suggestions = try await SuggestionService.google.suggestions(for: "swi ft&", loader: loader, countryCode: "fr", language: "en")
     XCTAssertEqual(suggestions, ["swift", "swiftui", "swimming"])
     let url = try XCTUnwrap(seen.value)
     XCTAssertEqual(url.host, "suggestqueries.google.com")
@@ -157,9 +156,9 @@ final class SearchSuggestionsTests: XCTestCase {
   }
 
   func testHTTPErrorsAndGarbageThrow() async {
-    let failing = GoogleSuggestionsClient(loader: FakeLoader(body: "[]", status: 500) { _ in })
-    do { _ = try await failing.suggestions(for: "x"); XCTFail("expected throw") } catch {}
-    XCTAssertThrowsError(try GoogleSuggestionsClient.parse(Data("{}".utf8)))
+    let failing = FakeLoader(body: "[]", status: 500) { _ in }
+    do { _ = try await SuggestionService.google.suggestions(for: "x", loader: failing, countryCode: "us", language: "en"); XCTFail("expected throw") } catch {}
+    XCTAssertThrowsError(try SuggestionService.parse(Data("{}".utf8)))
   }
 }
 

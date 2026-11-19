@@ -6,9 +6,8 @@ public protocol EngineSuggestionsFetching: SearchSuggestionsFetching {
   func suggestions(for query: String, engine: SearchEngine) async throws -> [String]
 }
 
-/// Each engine's own suggestion service, all answering in the OpenSearch shape (`["query", ["s1", "s2", …], …]`):
-/// Google, DuckDuckGo, Bing and Ecosia. ChatGPT, Perplexity, a custom engine and the site engines have none: no web
-/// suggestions, and nothing is sent.
+/// Each engine's own suggestion service (`SuggestionService`): Google, DuckDuckGo, Bing and Ecosia. ChatGPT, Perplexity,
+/// a custom engine and the site engines have none: no web suggestions, and nothing is sent.
 public struct WebSuggestionsClient: EngineSuggestionsFetching {
   public let loader: any HTTPDataLoading
   public let countryCode: String
@@ -22,35 +21,27 @@ public struct WebSuggestionsClient: EngineSuggestionsFetching {
 
   /// The engine's suggestion address for `query`, or nil when it has no service.
   public func url(for query: String, engine: SearchEngine) -> URL? {
-    let base: String
-    var items: [URLQueryItem]
-    switch engine {
-    case .google:
-      return GoogleSuggestionsClient(loader: loader, countryCode: countryCode, language: language).url(for: query)
-    case .duckDuckGo:
-      base = "https://duckduckgo.com/ac/"
-      items = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "type", value: "list")]
-    case .bing:
-      base = "https://www.bing.com/osjson.aspx"
-      items = [URLQueryItem(name: "query", value: query), URLQueryItem(name: "language", value: "\(language)-\(countryCode.uppercased())")]
-    case .ecosia:
-      base = "https://ac.ecosia.org/autocomplete"
-      items = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "type", value: "list")]
-    default:
-      return nil
-    }
-    var components = URLComponents(string: base)!
-    components.queryItems = items
-    return components.url
+    engine.suggestionService?.url(for: query, countryCode: countryCode, language: language)
   }
 
   public func suggestions(for query: String, engine: SearchEngine) async throws -> [String] {
-    guard let url = url(for: query, engine: engine) else { return [] }
-    let (data, response) = try await loader.data(from: url)
-    if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
-    return try GoogleSuggestionsClient.parse(data)
+    guard let service = engine.suggestionService else { return [] }
+    return try await service.suggestions(for: query, loader: loader, countryCode: countryCode, language: language)
   }
 
   /// Without an engine named: none (the bar always names its engine), so nothing goes to a service by default.
   public func suggestions(for query: String) async throws -> [String] { [] }
+}
+
+extension SearchEngine {
+  /// The engine's own suggestion service, nil for one without (ChatGPT, Perplexity, custom and site engines).
+  public var suggestionService: SuggestionService? {
+    switch self {
+    case .google: return .google
+    case .duckDuckGo: return .duckDuckGo
+    case .bing: return .bing
+    case .ecosia: return .ecosia
+    default: return nil
+    }
+  }
 }

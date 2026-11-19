@@ -1,6 +1,7 @@
-// Mock Google endpoints the iOS app calls natively, so E2E runs stay hermetic. The app's
-// RoutedLoader rewrites https://suggestqueries.google.com/complete/search and https://www.google.com/s2/favicons
-// (and /favicon.ico) to <fixtures>/mock-api/__google/…. See index.mjs for the conventions.
+// Mock Google endpoints the iOS app calls natively, so E2E runs stay hermetic. The app's RoutedLoader rewrites
+// https://suggestqueries.google.com/complete/search (and DuckDuckGo's, Bing's and Ecosia's suggestion services) and
+// https://www.google.com/s2/favicons (and /favicon.ico) to <fixtures>/mock-api/__google/…. See index.mjs for the
+// conventions.
 //
 //   GET /__google/complete/search?output=firefox&q=Q   Firefox-format suggestions: ["Q", ["Q", "Q meaning",
 //                                                      "Q definition", "Q examples"]] (or the canned list for Q)
@@ -41,7 +42,7 @@ export function createGoogleRoutes(ctx) {
     if (path === '/__google/complete/search') {
       const g = google();
       g.counts.suggestions += 1;
-      const query = q.get('q') || '';
+      const query = q.get('q') || q.get('query') || ''; // Bing's service names it `query`
       if (g.delayMs) await new Promise((resolve) => setTimeout(resolve, g.delayMs));
       const list = g.suggestions[query] ?? (query ? [query, `${query} meaning`, `${query} definition`, `${query} examples`] : []);
       return send(res, 200, JSON.stringify([query, list]), {'Content-Type': 'text/javascript; charset=UTF-8'});
