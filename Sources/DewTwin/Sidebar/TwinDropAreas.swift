@@ -55,6 +55,9 @@ final class TwinEmptyDropArea: NSView {
     layer?.addSublayer(glyph)
     text.alignment = .center
     text.isSelectable = false
+    // Lines break where they're full, as today's `Text` does: the field's own strategy (which its paragraph style doesn't
+    // override) pushed "yet." to Quick's second line.
+    text.lineBreakStrategy = []
     addSubview(text)
     shown = Shown(self)
     observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
