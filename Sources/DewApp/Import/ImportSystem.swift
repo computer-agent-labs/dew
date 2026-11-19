@@ -236,6 +236,7 @@ final class ImportSystem {
     flow.excludedProfiles = []
     flow.profileScans = [:]
     flow.scan = nil
+    flow.scanTask = nil
     flow.problem = nil
     flow.summary = nil
     flow.progress = nil
@@ -299,12 +300,14 @@ final class ImportSystem {
   }
 
   /// Counts every profile's data in the background (profiles, kinds, Arc / Zen spaces): the last used first, then the
-  /// others, so the counts can follow the ticks without reading again.
-  private func scan(_ flow: ImportFlow) {
-    guard let browser = flow.browser else { return }
+  /// others, so the counts can follow the ticks without reading again. The flow keeps the count's task
+  /// (`ImportFlow.scanTask`) for an import that starts before it lands.
+  @discardableResult
+  private func scan(_ flow: ImportFlow) -> Task<Void, Never>? {
+    guard let browser = flow.browser else { return nil }
     let importer = BrowserImporter(locator: locator, keyProvider: keys)
     flow.scanning = true
-    Task { @MainActor [weak flow] in
+    let task = Task { @MainActor [weak flow] in
       let scans = await Task.detached(priority: .userInitiated) { () -> [BrowserImportScan] in
         let first = importer.scan(browser: browser)
         guard first.profiles.count > 1 else { return [first] }
@@ -316,6 +319,8 @@ final class ImportSystem {
       // Safari: a folder the selected kinds don't need may stay private (its kinds just aren't counted).
       if scan.blocked, browser.family != .safari || !self.canReadSafari(flow.selectedTypes) { self.blocked(flow, browser: browser) }
     }
+    flow.scanTask = task
+    return task
   }
 
   // MARK: Access (macOS permissions)
@@ -656,17 +661,18 @@ final class ImportSystem {
     flow.cancelFlag = ImportCancelFlag()
     flow.progress = ImportProgress(total: types.count)
     let cancel = flow.cancelFlag!
-    let locator = locator
     let importer = BrowserImporter(locator: locator, keyProvider: keys)
     let modalID: UUID? = if case .syncBrowserView = env.modals.modal { env.modals.modalID } else { nil }
-    // The profiles' count hasn't landed (the import goes on the moment macOS lets Dew in, or a click came first): every
-    // profile, as the count ticks them all, not the first alone. Listed off the main actor: listing a folder macOS
-    // protects can bring up its prompt, which holds the call until it's answered.
-    let listsProfiles = flow.profiles.isEmpty
+    // The profiles' count hasn't landed (the import goes on the moment macOS lets Dew in, or a click came first): it
+    // waits for that count (or starts one), which lists every profile and ticks them all, so the import doesn't read
+    // the first alone. The count reads off the main actor: listing a folder macOS protects can bring up its prompt.
+    let count = flow.profiles.isEmpty ? (flow.scanTask ?? scan(flow)) : nil
     Task { @MainActor [weak self] in
-      if listsProfiles {
-        let listed = await Task.detached(priority: .userInitiated) { locator.profiles(for: browser) }.value
-        if flow.profiles.isEmpty { flow.profiles = listed }
+      await count?.value
+      // The count found the folder still kept from Dew (`blocked` said so and went back a step): nothing to read.
+      guard flow.stage == .importing else {
+        flow.progress = nil
+        return
       }
       // Every ticked profile (all of them by default; a browser with one, or none listed, reads its only one). The
       // browser's default profile goes into Personal (unticked: nothing does); each other into a Dew profile of its name.
@@ -1060,6 +1066,9 @@ final class ImportFlow {
   /// (`dew://unpacked-extensions`).
   var folderCount = 0
   @ObservationIgnored var cancelFlag: ImportCancelFlag?
+  /// The selected browser's count running or done (`ImportSystem.scan`): an import that starts before it lands waits
+  /// for it.
+  @ObservationIgnored var scanTask: Task<Void, Never>?
   @ObservationIgnored var accessWaiter: Task<Void, Never>?
   /// The run of Safari folder panels going on (`authorizeSafariFolders`).
   @ObservationIgnored var folderPanelRun: UUID?
