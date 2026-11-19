@@ -7,7 +7,7 @@ import DewCore
 /// stills exactly. It checks nothing about the app's behaviour: a state it can't reach is logged and left out (the diff
 /// counts it missing), never a failure, so one stuck surface doesn't lose the rest.
 ///
-/// Every still: the window's content 1200 × 760, the pointer parked in the window's bottom-right corner, then 0.9 s for
+/// Every still: the window's content 1200 × 680 (a small screen has no room for 760), the pointer parked in the window's bottom-right corner, then 0.9 s for
 /// motion to end. A page's list is set to fixed offsets through its scroll view's clip view (0, then +360 pt steps), the
 /// same in both apps, so a still shows the same rows unless the rows themselves differ.
 final class PixelSettingsSuites: E2ESuiteProvider {
@@ -328,8 +328,10 @@ final class PixelSettings {
     env = try ctx.unwrap(app.commandSystem?.env, "command environment")
     savedScheme = app.colorScheme
     savedSize = w.contentView?.bounds.size
-    w.setContentSize(NSSize(width: 1200, height: 760))
+    // 1200 × 680: the most a test Mac's 1280 × 800 screen leaves whole (760 was cut to 698 or 696).
+    w.setContentSize(NSSize(width: 1200, height: 680))
     await ctx.sleep(0.5)
+    ctx.log("pixel: window content \(w.contentView?.bounds.size ?? .zero)")
   }
 
   func finish() {
