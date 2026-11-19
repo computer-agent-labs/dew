@@ -36,8 +36,16 @@ final class TwinMiniWindowRoot: NSView {
   /// over Chromium's error page and its "Your organization doesn't allow…", above "Still waiting…" and under the trouble
   /// card. Other errors keep Chromium's page, which retries by itself. A new card for each error (today's `.id(error)`).
   private var errorPage: (error: LoadError, view: TwinErrorPage)?
+  /// The page card's shadow, in a view of its own between the header and the page (`groundView`): a sublayer added to
+  /// this view's own layer went UNDER the glass's view (AppKit keeps its subviews' layers in their order, a raw sublayer
+  /// below them), where the glass's backdrop sampled the shadow and drew an opaque grey.
+  /// Today's `withElevation(.low)` is drawn over the glass, under the page.
   private let ground = TwinStillLayer()
-  private let outline = TwinStillShapeLayer()
+  private let groundView = TwinMiniWindowGround()
+  /// The page's faint outline (today's `PeekCardEdges(role: .outline)` over the page): a 1 pt border inside the PAGE's
+  /// rect in the card's corner radius, as that overlay's layer draws it (a stroke on the card's rect sat 1 px outside it,
+  /// over the glass).
+  private let outline = TwinStillLayer()
   private var tip: TwinMiniWindowTip?
   /// ⌘F: over the top of the page, as in a pane.
   private var findBar: TwinFindBar?
@@ -82,11 +90,12 @@ final class TwinMiniWindowRoot: NSView {
     ground.shadowOpacity = 0.1
     ground.shadowRadius = 4
     ground.shadowOffset = CGSize(width: 0, height: 2)
-    layer?.addSublayer(ground)
+    groundView.layer?.addSublayer(ground)
+    addSubview(groundView)
     addSubview(host)
-    outline.fillColor = nil
-    outline.lineWidth = 1
-    outline.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull(), "hidden": NSNull()]
+    outline.borderWidth = 1
+    outline.cornerCurve = WindowCorners.layerCurve
+    outline.actions = ["bounds": NSNull(), "position": NSNull(), "borderColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull()]
     outline.zPosition = 5
     layer?.addSublayer(outline)
     addSubview(questionLayer)
@@ -422,13 +431,14 @@ final class TwinMiniWindowRoot: NSView {
     slowPage?.layer?.cornerRadius = max(0, radius - inset)
     errorPage?.view.frame = page
     errorPage?.view.layer?.cornerRadius = max(0, radius - inset)
+    groundView.frame = bounds
     ground.isHidden = fullscreen
     ground.frame = page
     ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: page.size), radius: max(0, radius - inset))
     outline.isHidden = fullscreen
-    outline.frame = bounds
-    outline.path = TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: max(0, radius - 0.5))
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.frame = page
+    outline.cornerRadius = radius
+    outline.borderColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     if let bar = findBar { TwinLayerMotion.set(bar, frame: findFrame, animation: nil) }
     // The toasts over the card, at its bottom centre.
     toasts.place(size: card.size, origin: card.origin)
@@ -453,6 +463,23 @@ final class TwinMiniWindowRoot: NSView {
       tip.frame = CGRect(x: bounds.width - 10 - size.width, y: headerHeight + 4, width: size.width, height: size.height)
     }
   }
+}
+
+/// The holder of a mini-window's card shadow (`TwinMiniWindowRoot.ground`): flipped as the root, so the shadow's layer
+/// lies in the root's coordinates; never takes a click.
+@MainActor
+final class TwinMiniWindowGround: NSView {
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func isAccessibilityElement() -> Bool { false }
 }
 
 /// `MiniWindowBackground`: the stand-in desktop under it where the test runs want one, then the frame's glass with the
@@ -518,15 +545,19 @@ final class TwinMiniWindowBackground: NSView {
     let appearance = effectiveAppearance
     standIn?.frame = bounds
     glass?.frame = bounds
+    // The fill's opacity in its colour, as today's `shape.fill(fill.opacity(a))`: a view faded by `alphaValue` rounds
+    // its premultiplied channels the other way at a half (blue 250 for today's 249 in light, 31 for 29 in dark).
+    let opacity: Double
     if #available(macOS 26, *), let view = glass as? TwinGlassView {
       view.cornerRadius = cornerRadius
       fill.frame = view.bounds
-      fill.alphaValue = Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
+      opacity = Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
     } else {
       fill.frame = bounds
-      fill.alphaValue = 0.6
+      opacity = 0.6
     }
-    fill.layer?.backgroundColor = NSColor.staticBackground.cgColor(in: appearance)
+    fill.alphaValue = 1
+    fill.layer?.backgroundColor = NSColor.staticBackground.opacity(opacity).cgColor(in: appearance)
   }
 }
 
