@@ -964,8 +964,10 @@ public final class BrowserActions {
     guard canUndo else { return }
     fx.registerUndo(title: "Made subpage", stack: false, undo: { [weak self] in
       guard let self else { return }
-      self.removeSubtab(tab, canUndo: false)
+      // Its subpages are its own again first, so it comes out with them right under it (with them still the parent's,
+      // it went after them, and they showed under the parent).
       for child in children where child.workspace === tab.workspace { child.parent = tab }
+      self.removeSubtab(tab, canUndo: false)
     }, cleanup: nil)
     fx.present(toast: .init(title: "Made subpage", icon: "chevron.right", primary: !tab.displayInSideView, showsUndo: true))
   }

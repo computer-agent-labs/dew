@@ -378,6 +378,7 @@ final class BrowserActionsTests: XCTestCase {
   @discardableResult
   private func tab(_ n: String, parent: BrowserTab? = nil) -> BrowserTab { Fixture.tab("https://\(n).com", title: n, in: ws, parent: parent) }
   private var order: [String] { ws.tabs.map { $0.title ?? "" } }
+  private func parentOf(_ n: String) -> String? { ws.tabs.first { $0.title == n }?.parent?.title }
 
   func testRemoveActiveTabSelectsNextThenPreviousAndUndoRestores() {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
@@ -458,6 +459,19 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(order, ["a"])
     effects.performUndo()
     XCTAssertEqual(order, ["a", "b", "c", "d"], "x, marked as done before, stays done")
+  }
+
+  /// ⌘Z after Indent (⌥→) of a page with subpages: the page and its subpages as they were, the subpages under it.
+  func testUndoingIndentOfAPageWithSubpagesPutsItsFamilyBack() {
+    tab("p"); let t = tab("t"); tab("t1", parent: t); tab("t2", parent: t); tab("q")
+    actions.makeSubtab(t)
+    XCTAssertEqual(order, ["p", "t", "t1", "t2", "q"])
+    XCTAssertEqual(parentOf("t2"), "p")
+    effects.performUndo()
+    XCTAssertEqual(order, ["p", "t", "t1", "t2", "q"])
+    XCTAssertNil(t.parent)
+    XCTAssertEqual(parentOf("t1"), "t")
+    XCTAssertEqual(parentOf("t2"), "t")
   }
 
   /// A Side page's Side subpages go with it, and come back with it as pages (they stayed pending deletion: in the list,
