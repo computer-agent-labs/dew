@@ -482,7 +482,7 @@ struct CommandModalContent: View {
                       buttons: content.buttons, style: large ? .wide : .skinny)
 
     case .quitting:
-      ModalDialogView(title: "Quitting Dew?", icon: .symbol("👋"), text: "Hold or double tap ⌘Q to quit the app.",
+      ModalDialogView(title: "Quitting Dew?", icon: .symbol("👋"), text: AlertCatalogue.quitting(activeDownloads: env.context.activeDownloadCount),
                       keyboardShortcuts: ["command", "Q"])
 
     case .setSearchEngine(let engine):

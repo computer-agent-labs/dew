@@ -242,7 +242,7 @@ enum UIScenarios {
 
   enum Scenario: String, CaseIterable {
     case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
-      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
+      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, miniwindow,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
@@ -869,6 +869,11 @@ enum UIScenarios {
         app.rightPanel.sideViewType = .downloadManager
         app.rightPanel.showing = true
         try? await Task.sleep(for: .seconds(1))
+      case .quitdownloads:
+        // ⌘Q's first press while a download runs: "Quitting Dew?" says it will stop.
+        (app.engine.underlying as? MockBrowserEngine)?.simulateDownload(filename: "Quarterly report.pdf", duration: .seconds(30))
+        try? await Task.sleep(for: .milliseconds(500))
+        app.commandSystem?.env.modals.present(.quitting)
       case .flaggeddownload:
         // Safe Browsing flags two downloads (Chrome holds them): the warning toasts and the downloads view rows.
         let mock = app.engine.underlying as? MockBrowserEngine
@@ -1809,6 +1814,9 @@ enum UIScenarios {
     @MainActor
     func reset(app: AppState) async {
       switch self {
+      case .quitdownloads:
+        if app.commandSystem?.env.modals.modal == .quitting { app.commandSystem?.env.modals.dismiss() }
+        for entry in app.downloads.activeEntries { entry.item?.cancel() }
       case .extasksformore, .extasksremoval:
         app.extensions?.answerExtensionPrompt(allow: false)
         while app.modals.current != nil { app.modals.dismiss() }

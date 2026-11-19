@@ -5,6 +5,8 @@ import Foundation
 /// tabs, history) and records every action in `log`.
 @MainActor
 public final class PreviewCommandContext: CommandContext {
+  /// Downloads running (Log out's and ⌘Q's cards say they'll stop).
+  public var activeDownloadCount = 0
   public var workspaces: [WorkspaceSummary]
   public var archivedWorkspaces: [WorkspaceSummary] = []
   public var currentWorkspaceID: UUID?

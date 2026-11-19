@@ -557,6 +557,21 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(terminated, 1)
   }
 
+  /// Quitting stops the downloads in progress: the first ⌘Q says so on "Quitting Dew?", quit protection on or off (as
+  /// Log out asks first only then); a second press or a hold quits.
+  func testCommandQWithDownloadsRunningShowsQuittingEvenWithProtectionOff() throws {
+    env.settings.settings.blockAccidentalQuitProtection = true
+    context.activeDownloadCount = 2
+    XCTAssertEqual(press("q", .command, page).down, .consume)
+    XCTAssertEqual(env.modals.modal, .quitting)
+    XCTAssertEqual(terminated, 0, "not at once: the card says the downloads will stop")
+    let stop = try XCTUnwrap(AlertCatalogue.downloadsStop(2))
+    XCTAssertTrue(AlertCatalogue.quitting(activeDownloads: 2).contains(stop), "the card says the downloads will stop")
+    XCTAssertFalse(AlertCatalogue.quitting(activeDownloads: 0).contains(stop), "and only while some run")
+    XCTAssertEqual(pipeline.handleKeyDown(down("q", .command), snapshot: page), .consume)
+    XCTAssertEqual(terminated, 1, "the second ⌘Q quits")
+  }
+
   // MARK: Lazy Search field
 
   func testSpaceOnEmptyCommandBarFieldClosesIt() {

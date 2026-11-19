@@ -684,7 +684,8 @@ public final class KeyEventPipeline {
     // a second press; stale hold state must not swallow the user's confirmation.
     guard !event.isARepeat else { return .consume }
     QuitMarks.mark("quit.keyDown")
-    if env.modals.modal == .quitting || env.settings.settings.blockAccidentalQuitProtection {
+    // Quit protection off quits at once, unless downloads are running: the card says they'll stop (as Log out's does).
+    if env.modals.modal == .quitting || (env.settings.settings.blockAccidentalQuitProtection && context.activeDownloadCount == 0) {
       quit()
       return consumed(event)
     }
