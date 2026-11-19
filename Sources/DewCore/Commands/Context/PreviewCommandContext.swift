@@ -32,6 +32,8 @@ public final class PreviewCommandContext: CommandContext {
   public var activeExtensions: [ExtensionSummary] = []
   public var colorScheme: ColorSchemeSetting = .magic
   public var customTheme: CustomTheme = .default
+  /// As the app: the current workspace is incognito.
+  public var themeLockedByIncognito: Bool { workspaces.first { $0.id == currentWorkspaceID }?.isPrivate == true }
   /// How many times the theme picker was asked for (tests).
   public var themePickerRequests = 0
   public func showThemePicker() {

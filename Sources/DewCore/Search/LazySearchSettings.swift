@@ -96,6 +96,8 @@ public enum LazySearchSettings {
       }
       // Changed from the bar only where Help's cards may change it, to a value a card may set; else Settings opens there.
       if let wanted = target, DewSettings.helpCardValue(setting.key, wanted) == nil { target = nil; verb = "Open" }
+      // Nor while it can't change (the theme in an incognito workspace): Settings there says why.
+      if target != nil, DewSettings.unavailableReason(setting.key, env: env) != nil { target = nil; verb = "Open" }
       // The person's text (Tidy's instructions, up to 500 characters) on one line, cut short as Help's cards show it.
       var isText = false
       if case .text = setting.kind { isText = true }

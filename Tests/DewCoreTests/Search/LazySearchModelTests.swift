@@ -921,6 +921,11 @@ final class LazySearchModelTests: XCTestCase {
     model.choose(at: 0)
     XCTAssertEqual(lastAction, "changeSettingFromSearch(theme,dark)")
     XCTAssertNil(env.modals.modal, "the bar closes")
+    // In an incognito workspace the theme doesn't change: Settings opens there, and says why.
+    context.workspaces[0].isPrivate = true
+    let incognito = makeModel()
+    incognito.searchText = "dark mode"
+    XCTAssertEqual(rows(incognito, "Settings").first?.action, .setting(key: "theme", value: nil, verb: "Open"), "in incognito")
   }
 
   func testTurnOffSaysWhatToChangeASwitchTo() {

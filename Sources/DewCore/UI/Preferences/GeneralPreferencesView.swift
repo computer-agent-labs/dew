@@ -86,7 +86,7 @@ struct GeneralPreferencesView: View {
 
       SettingsGroup("Look") {
         ThemePickerRow(selection: Binding(get: { _ = revision; return ctx.colorScheme }, set: { ctx.colorScheme = $0; revision += 1 }),
-                       thumbnail: lookThumbnail, editCustom: { ctx.showThemePicker() })
+                       thumbnail: lookThumbnail, editCustom: { ctx.showThemePicker() }, locked: ctx.themeLockedByIncognito)
         if let appIcons { AppIconPickerRow(choices: appIcons) }
         SettingsToggle("Animations", subtitle: "Turn them off to make Dew feel snappier.", isOn: pref(.enableAnimations))
           .uiAnchor("settings.animations")
@@ -127,6 +127,8 @@ struct ThemePickerRow: View {
   var thumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)?
   /// Opens the theme picker (Custom's card, picked or not); nil: Custom is only picked.
   var editCustom: (() -> Void)?
+  /// An incognito workspace is current: the looks can't be picked, and the row says why.
+  var locked = false
   @State private var hovered: ColorSchemeSetting?
 
   /// The setup's order (Magic first), then Custom.
@@ -138,7 +140,7 @@ struct ThemePickerRow: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      SettingsRowText(title: "Theme", subtitle: "How the window around your pages looks.")
+      SettingsRowText(title: "Theme", subtitle: locked ? ThemePickerView.incognitoMessage : "How the window around your pages looks.")
       HStack(spacing: 10) {
         ForEach(Self.looks, id: \.self) { scheme in
           Button {
@@ -153,6 +155,7 @@ struct ThemePickerRow: View {
             .e2eFrame("preferences.theme.\(scheme.rawValue)")
         }
       }
+      .disabled(locked)
     }
     .settingsRowPadding()
     .uiAnchor("settings.theme")

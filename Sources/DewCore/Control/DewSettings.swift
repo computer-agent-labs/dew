@@ -57,11 +57,14 @@ public struct DewSetting {
 public enum DewSettingError: Error, Equatable, CustomStringConvertible {
   case unknownKey(String)
   case invalidValue(key: String, value: String, expected: String)
+  /// Can't change now (`reason` says why and what to do).
+  case unavailable(key: String, reason: String)
 
   public var description: String {
     switch self {
     case .unknownKey(let key): return "no setting \"\(key)\" (dew settings lists them)"
     case .invalidValue(let key, let value, let expected): return "\(key) can't be \"\(value)\": expected \(expected)"
+    case .unavailable(let key, let reason): return "\(key) can't change now: \(reason)"
     }
   }
 }
@@ -80,7 +83,10 @@ public enum DewSettings {
     DewSetting("theme", section: "General", title: "Theme", kind: .choice(ColorSchemeSetting.allCases.map(\.rawValue)),
                keywords: "dark mode light night appearance colours colors",
                get: { $0.context.colorScheme.rawValue },
-               set: { env, value in env.context.colorScheme = ColorSchemeSetting(rawValue: value) ?? .magic }),
+               set: { env, value in
+                 try refuseInIncognito("theme", env)
+                 env.context.colorScheme = ColorSchemeSetting(rawValue: value) ?? .magic
+               }),
     // The Custom theme's colours as JSON (`CustomTheme`): {"dots":[{"hue":40,"chroma":0.8}],"intensity":0.5,"grain":0,
     // "appearance":"auto"}; setting it switches the theme to Custom.
     DewSetting("theme-colors", section: "General", title: "Personal theme colours (JSON)", kind: .text,
@@ -90,6 +96,7 @@ public enum DewSettings {
                    throw DewSettingError.invalidValue(key: "theme-colors", value: value,
                                                       expected: "the theme as JSON, as `dew settings get theme-colors` prints it")
                  }
+                 try refuseInIncognito("theme-colors", env)
                  env.context.customTheme = theme
                  env.context.colorScheme = .custom
                }),
@@ -291,6 +298,17 @@ public enum DewSettings {
     if setting.inCommandSettings { return true }
     guard let preference = setting.preference else { return false }
     return !LiveSyncRecords.perMacSwitches.contains(preference)
+  }
+
+  /// Why `key` can't change now, nil when it can: the theme isn't changed from an incognito workspace
+  /// (`CommandContext.themeLockedByIncognito`).
+  public static func unavailableReason(_ key: String, env: CommandEnvironment) -> String? {
+    ["theme", "theme-colors"].contains(key) && env.context.themeLockedByIncognito ? ThemePickerView.incognitoMessage : nil
+  }
+
+  static func refuseInIncognito(_ key: String, _ env: CommandEnvironment) throws {
+    guard let reason = unavailableReason(key, env: env) else { return }
+    throw DewSettingError.unavailable(key: key, reason: reason)
   }
 
   public static func setting(_ key: String) -> DewSetting? {

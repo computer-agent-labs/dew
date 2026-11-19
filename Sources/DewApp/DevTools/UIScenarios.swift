@@ -256,7 +256,7 @@ enum UIScenarios {
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
       prefslook, prefslookdark, prefssitesearch, prefssitesearchdark, prefscustomengine, prefstranslatetyped, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
-      themesolid, themesoliddark, themefloating, themefloatingdark,
+      themepickerprivate, themepickerprivatemacdark, themesolid, themesoliddark, themefloating, themefloatingdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
@@ -823,7 +823,7 @@ enum UIScenarios {
         UIScenarios.scrollToBottom(in: window.contentView)
         try? await Task.sleep(for: .milliseconds(300))
       case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs,
-           .themesolid, .themesoliddark, .themefloating, .themefloatingdark:
+           .themesolid, .themesoliddark, .themefloating, .themefloatingdark, .themepickerprivate, .themepickerprivatemacdark:
         // The Custom theme (Arc's picker on Magic's HSLuv rails): Sunrise's two colours (Mandarin to Blush) at the default
         // intensity, some grain; light or dark; the picker open, or the window alone, a new page, or Settings' Theme cards;
         // or its fill on the solid frame, or in the floating sidebar's panel (ThemeFrameFill's other two places).
@@ -835,6 +835,18 @@ enum UIScenarios {
         app.updatePalette()
         switch self {
         case .themepicker, .themepickerdark: app.showsThemePicker = true
+        case .themepickerprivate, .themepickerprivatemacdark:
+          // In an incognito workspace, on a light or a dark Mac: Edit theme shows its message in place of the controls.
+          if self == .themepickerprivatemacdark {
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            try? await Task.sleep(for: .milliseconds(300))
+          }
+          let ws = app.actions.createPrivateWorkspace()
+          if let t = app.actions.createTab(in: ws, url: URL(string: "https://news.ycombinator.com/")!, switchToTab: true) {
+            app.runtime.ensureBrowser(for: t)
+          }
+          try? await Task.sleep(for: .milliseconds(600))
+          app.showThemePicker()
         case .themenewpage: _ = app.newPage(inSide: false)
         case .themeprefs:
           app.commandSystem?.env.modals.present(.accountPreferences(.general))
@@ -1947,9 +1959,13 @@ enum UIScenarios {
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs,
-           .themesolid, .themesoliddark, .themefloating, .themefloatingdark:
+           .themesolid, .themesoliddark, .themefloating, .themefloatingdark, .themepickerprivate, .themepickerprivatemacdark:
         app.commandSystem?.env.modals.dismiss()
         app.showsThemePicker = false
+        if [.themepickerprivate, .themepickerprivatemacdark].contains(self) {
+          for ws in app.library.workspaces where ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
+          if self == .themepickerprivatemacdark { NSApp.appearance = nil }
+        }
         if [.themesolid, .themesoliddark].contains(self) { app.forcesSolidFrame = false }
         if [.themefloating, .themefloatingdark].contains(self) {
           app.layout.showLeftPanel = false

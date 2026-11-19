@@ -597,6 +597,7 @@ extension AppState: CommandContext {
   var colorScheme: ColorSchemeSetting {
     get { preferences.colorScheme }
     set {
+      guard !themeLockedByIncognito else { return }
       preferences.colorScheme = newValue
       updatePalette()
     }
@@ -605,11 +606,16 @@ extension AppState: CommandContext {
   var customTheme: CustomTheme {
     get { preferences.customTheme }
     set {
+      guard !themeLockedByIncognito else { return }
       preferences.customTheme = newValue
       updatePalette()
     }
   }
 
+  /// Incognito's window keeps its own dark look: the theme isn't changed from there (another Mac's sync still is).
+  var themeLockedByIncognito: Bool { showsIncognito }
+
+  /// In incognito the picker shows `ThemePickerView.incognitoMessage` and stays on the theme in use.
   func showThemePicker() {
     if preferences.colorScheme != .custom { colorScheme = .custom }
     commandSystem?.env.modals.dismiss()

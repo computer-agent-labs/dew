@@ -65,5 +65,64 @@ extension UISuites {
       await ctx.sleep(0.4)
       ctx.capture(w, "theme-picker-4-closed")
     }
+
+    // Incognito's window keeps its own dark look, so in an incognito workspace the picker shows a message
+    // in place of its controls, and nothing there changes the theme: Edit theme (which elsewhere switches to Custom),
+    // Change color scheme, a write from the picker's binding, `dew settings`. Back in a regular workspace, it's the picker.
+    s.test("theme picker: in an incognito workspace it says the theme changes elsewhere, and nothing there changes it",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let from = try ctx.unwrap(app.currentWorkspace, "current workspace")
+      let previousScheme = app.preferences.colorScheme
+      let previousTheme = app.preferences.customTheme
+      app.colorScheme = .magic
+      app.customTheme = .default
+      let incognito = app.actions.createPrivateWorkspace()
+      ctx.onCleanup {
+        app.showsThemePicker = false
+        env.modals.dismiss()
+        app.actions.goToWorkspace(from)
+        await d.e2eDeleteWorkspace(id: incognito.id.uuidString)
+        // Straight to the preferences: the context's setters take no writes while incognito is still current.
+        app.preferences.customTheme = previousTheme
+        app.preferences.colorScheme = previousScheme
+        app.updatePalette()
+      }
+      _ = try ctx.unwrap(app.actions.createTab(in: incognito, url: try ctx.fixture("/tab"), switchToTab: true), "incognito page")
+      app.actions.goToWorkspace(incognito)
+      try await ctx.waitUntil("the incognito workspace is current", timeout: 3) { app.showsIncognito }
+
+      env.run(.editTheme)
+      try await ctx.waitUntil("the picker shows its message", timeout: 3) { E2EViewFrames.frame("themePicker.incognito", in: w) != nil }
+      ctx.expect(E2EViewFrames.frame("themePicker.presets.next", in: w) == nil, "none of its controls")
+      ctx.expectEqual(app.preferences.colorScheme, .magic, "Edit theme leaves the theme in use (not Custom)")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "theme-picker-incognito")
+
+      app.showsThemePicker = false
+      env.run(.changeColorScheme)
+      try await ctx.waitUntil("Change color scheme shows the picker's message", timeout: 3) {
+        E2EViewFrames.frame("themePicker.incognito", in: w) != nil
+      }
+      ctx.expect(env.modals.modal == nil, "no colour scheme choices", "\(String(describing: env.modals.modal.map(\.screenName)))")
+
+      app.colorScheme = .dark
+      app.customTheme = CustomTheme.default.taking(CustomTheme.gradientPresets[0])
+      ctx.expect((try? DewSettings.set("theme", to: "light", env: env)) == nil, "dew settings set theme is refused")
+      ctx.expect((try? DewSettings.set("theme-colors", to: #"{"dots":[{"hue":200,"chroma":0.6}]}"#, env: env)) == nil,
+                 "dew settings set theme-colors is refused")
+      ctx.expectEqual(app.preferences.colorScheme, .magic, "the theme is unchanged")
+      ctx.expectEqual(app.preferences.customTheme, .default, "the Personal theme's colours are unchanged")
+
+      // A regular workspace: the picker's controls, and the theme changes again.
+      app.actions.goToWorkspace(from)
+      try await ctx.waitUntil("the picker's controls", timeout: 3) {
+        E2EViewFrames.frame("themePicker.presets.next", in: w) != nil && E2EViewFrames.frame("themePicker.incognito", in: w) == nil
+      }
+      app.colorScheme = .dark
+      ctx.expectEqual(app.preferences.colorScheme, .dark, "the theme changes in a regular workspace")
+    }
   }
 }

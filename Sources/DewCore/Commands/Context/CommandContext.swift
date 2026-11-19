@@ -239,6 +239,9 @@ public protocol CommandContext: AnyObject {
   var customTheme: CustomTheme { get set }
   /// Shows the theme picker over the window, switching to the Custom theme (default: nothing).
   func showThemePicker()
+  /// An incognito workspace is current: its window keeps its own dark look, so the theme isn't changed from it (the
+  /// picker shows `ThemePickerView.incognitoMessage`; `colorScheme` and `customTheme` take no writes). Default: false.
+  var themeLockedByIncognito: Bool { get }
   var notificationSetting: WebNotificationSetting { get set }
   /// Settings › Advanced "High refresh rate" (`HighRefreshRate`).
   var highRefreshRate: HighRefreshRate { get }
@@ -463,6 +466,8 @@ public extension CommandContext {
 
   /// Shows the theme picker (on Magic's HSLuv rails) over the window, switching to the Custom theme.
   func showThemePicker() {}
+
+  var themeLockedByIncognito: Bool { false }
 }
 
 public extension CommandContext {
