@@ -2431,9 +2431,9 @@ static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until,
 // Chrome Web Store: webstorePrivate.beginInstallWithManifest3 first asks Dew (ExtensionsController.onInstallRequest,
 // with the manifest's permissions); on approval the engine resumes the call with a user gesture and Chrome's own
 // install flow runs. With engine patch 0032 Chrome then asks Dew for its confirmation instead of making a dialog
-// (DewBrowser -chromeAsksInstall:), and the call goes on at once without Dew asking first, except for a theme, which
-// Chrome installs without asking. Without the patch Chrome's confirmation dialog is accepted by the engine (DewBrowser
-// -acceptChromeInstallDialog). Once Chrome's call answers (after its dialog, or refusing before showing one) the page
+// (DewBrowser -chromeAsksInstall:), and the call goes on at once without Dew asking first. Without the patch Chrome's
+// confirmation dialog is accepted by the engine (DewBrowser -acceptChromeInstallDialog). A theme is declined on either
+// (Chrome would install it without asking): its call ends as cancelled, and the app says themes aren't supported. Once Chrome's call answers (after its dialog, or refusing before showing one) the page
 // says so (`__dew.installEnded`), so the engine stops waiting for a dialog that isn't coming.
 // A private page (off the record: Chrome refuses installs there) gets `__dewInstallResume(n, 'handled')` once the engine
 // installed the extension into the shared profile itself; its completeInstall then succeeds without Chrome, and the

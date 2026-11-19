@@ -78,17 +78,28 @@ inline Route RouteOf(const std::string& kind, bool page_live, bool page_internal
   return page_live ? Route::kPageInstall : Route::kInstallRequest;
 }
 
-// Whether a Web Store page's install call may go on to Chrome at once, for Chrome to ask Dew: only when Chrome asks
-// (patch 0032) and the store's manifest isn't a theme. Chrome installs a Web Store theme without asking anyone
-// (ExtensionInstallPrompt::ShowDialog), so a theme is asked first. A manifest Dew's strict JSON reader can't read
-// (Chrome's takes comments and trailing commas) counts as a theme when its text has the key `"theme"` anywhere: asking
-// first a non-theme would ask twice (Chrome asks too), so only a possible theme is.
-inline bool StoreCallGoesToChrome(bool chrome_asks, bool manifest_read, bool manifest_has_theme,
-                                  bool manifest_text_has_theme_key) {
-  if (!chrome_asks) {
-    return false;
+// Whether a manifest is a Chrome theme, or possibly one. Dew draws its own window, so a theme would recolour nothing
+// Dew shows: Dew installs none. A manifest Dew's strict JSON reader can't read (Chrome's takes
+// comments and trailing commas) counts as one when its text has the key `"theme"` anywhere, so a possible theme is
+// caught; a readable one only by its top-level key.
+inline bool IsPossibleTheme(bool manifest_read, bool manifest_has_theme, bool manifest_text_has_theme_key) {
+  return manifest_read ? manifest_has_theme : manifest_text_has_theme_key;
+}
+
+enum class StoreCall {
+  kDeclineTheme,  // a theme, or possibly one: never installed, and the store's call ends as cancelled
+  kToChrome,      // goes on to Chrome at once, for Chrome to ask Dew (patch 0032)
+  kAskFirst,      // Dew asks first, then lets it go on (an engine without patch 0032)
+};
+
+// What a Web Store page's install call does. A theme is declined on every engine, before anything else: Chrome
+// installs a store theme without asking anyone (ExtensionInstallPrompt::ShowDialog), so letting it go on would install
+// it. The rest go to Chrome when it asks Dew itself.
+inline StoreCall StoreCallOf(bool chrome_asks, bool possible_theme) {
+  if (possible_theme) {
+    return StoreCall::kDeclineTheme;
   }
-  return manifest_read ? !manifest_has_theme : !manifest_text_has_theme_key;
+  return chrome_asks ? StoreCall::kToChrome : StoreCall::kAskFirst;
 }
 
 }  // namespace dew::extprompts

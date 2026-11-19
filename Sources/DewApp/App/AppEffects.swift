@@ -757,7 +757,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool {
     guard jsDialog.kind != .beforeUnload else { return false }
     // A job's worker's page, behind: nothing of it pops up over the person's page.
-    if let tab, turnedDownForJob(tab, "its dialog") { jsDialog.respond(accept: false, text: nil); return true }
+    if let tab, turnedDownForJob(tab, "dialog") { jsDialog.respond(accept: false, text: nil); return true }
     modals(for: tab).present(.jsDialog(jsDialog, tabTitle: tab?.overriddenTitle ?? jsDialog.origin?.host()), for: tab?.id)
     return true
   }
@@ -766,7 +766,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func present(permission: any PermissionRequest, for tab: BrowserTab?) {
     // A job's worker's page, behind: its site's asks (location, notifications) are turned down without a word, as Dew Agent
     // never allows them; nothing pops up over the person's page.
-    if let tab, turnedDownForJob(tab, "its ask for " + permission.kinds.map(\.rawValue).sorted().joined(separator: " and ")) {
+    if let tab, turnedDownForJob(tab, "ask for " + permission.kinds.map(\.rawValue).sorted().joined(separator: " and ")) {
       permission.respond(.dismiss, remember: false)
       return
     }
@@ -774,7 +774,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) {
-    if let tab, turnedDownForJob(tab, "its ask for the camera or microphone") { mediaCapture.respond(allowed: [], remember: false); return }
+    if let tab, turnedDownForJob(tab, "ask for the camera or microphone") { mediaCapture.respond(allowed: [], remember: false); return }
     modals(for: tab).present(.mediaCapture(WatchedMediaCaptureRequest(mediaCapture), tabTitle: tab?.titleForTabRow,
                                            isPrivate: tab.map { app.runtime.isPrivate($0) } ?? false),
                              for: tab?.id)
@@ -782,18 +782,18 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) {
     // The worker hands a site's sign-in to the person, who answers it with the page in front.
-    if let tab, turnedDownForJob(tab, "its sign-in box", personSignsIn: true) {
+    if let tab, turnedDownForJob(tab, "sign-in box", personSignsIn: true) {
       httpAuth.respond(username: nil, password: nil)
       return
     }
     modals(for: tab).present(.httpAuth(httpAuth), for: tab?.id)
   }
   func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) {
-    if let tab, turnedDownForJob(tab, "going on past its certificate error") { certificateError.respond(proceed: false); return }
+    if let tab, turnedDownForJob(tab, "untrusted certificate") { certificateError.respond(proceed: false); return }
     modals(for: tab).present(.certificate(certificateError), for: tab?.id)
   }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
-    if let tab, turnedDownForJob(tab, "opening another app") { externalProtocol.respond(open: false, remember: false); return }
+    if let tab, turnedDownForJob(tab, "link to open another app") { externalProtocol.respond(open: false, remember: false); return }
     modals(for: tab).present(.externalProtocol(externalProtocol), for: tab?.id)
   }
 
@@ -806,12 +806,12 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// A device chooser stays up while its page asks: Chromium closing it (the page went away) takes it down, from
   /// whichever window's questions it is in then (`ModalPresenter.present`).
   func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?) {
-    if let tab, turnedDownForJob(tab, "its ask for a device") { deviceChooser.cancel(); return }
+    if let tab, turnedDownForJob(tab, "ask for a device") { deviceChooser.cancel(); return }
     modals(for: tab).present(.deviceChooser(deviceChooser), for: tab?.id)
   }
 
   func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?) {
-    if let tab, turnedDownForJob(tab, "its ask for your files") { fileAccess.respond(.dismiss); return }
+    if let tab, turnedDownForJob(tab, "ask for the person's files") { fileAccess.respond(.dismiss); return }
     modals(for: tab).present(.fileAccess(fileAccess), for: tab?.id)
   }
 
@@ -819,7 +819,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// questions it is in then (`ModalPresenter.present`).
   func present(passkey: any PasskeyRequest, for tab: BrowserTab?) {
     // Like a site's sign-in box: the worker hands it to the person, whose phone or key it needs.
-    if let tab, turnedDownForJob(tab, "its ask for a passkey", personSignsIn: true) {
+    if let tab, turnedDownForJob(tab, "ask for a passkey", personSignsIn: true) {
       passkey.perform(.cancel)
       return
     }

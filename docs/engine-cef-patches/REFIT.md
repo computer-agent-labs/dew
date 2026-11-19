@@ -8,7 +8,8 @@ Same file names as the 156 set, applied the same way (name order, `git apply -p1
 `cef/`). The set is the 17 patches of the 156 release engine, plus 0022 (pending on 156), 0026 (native form signal) and
 0027 (main frames at 60 Hz switched live, for High refresh rate's "When plugged in"; written for 158). `pending/0006`
 (system passkeys) is the 156 copy unchanged, because it applies cleanly on top. It was not reviewed or compiled beyond
-that.
+that. (It joined the release engine with 0029, 0030, 0031 and 0032 on 2026-11-19, unchanged: engine `4C4C4482`, see
+`README.md`.)
 
 The refit of the first 18 was done as a dry run and compiled in the 158 official dry-run engines (0012 needed one fix
 there, below); 0026's refit came after, on the engine `CEF158-0026` (one hunk, below), and 0027 on `CEF158-0027` (UUID

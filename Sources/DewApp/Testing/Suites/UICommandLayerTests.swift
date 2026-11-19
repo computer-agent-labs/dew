@@ -164,6 +164,224 @@ extension UISuites {
         }
       }
     }
+
+    // The layers beside the root take the hover too, not only the clicks: AppKit sends the root's tracking area its
+    // moves whatever covers it. A control's hover look is its capture's change, pointer on it vs away (mean per
+    // channel, 0 = none; about 15-22 with nothing over it).
+    s.test("command layer: buttons under Settings or a question don't hover, nor one lit as it opens; they hover again once it closes; under a page's question the sidebar does",
+           timeout: 150, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      try workspaceRowOn(ctx, app)
+      let ids = try await ctx.workspace(d, "Hover under modals", tree: [("h", [])])
+      await ctx.sleep(0.6)
+      ctx.onCleanup {
+        system.env.modals.dismiss()
+        while app.modals.current != nil { app.modals.dismiss() }
+      }
+      let controls = [("All workspaces", try await ctx.visibleControl("sidebar.allWorkspaces", in: w, "All workspaces")),
+                      ("sidebar toggle", try await ctx.visibleControl("topbar.sidebarToggle", in: w, "sidebar toggle"))]
+      let away = NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.45)
+
+      @MainActor func pixels(_ frame: NSRect, _ name: String) -> [UInt8] {
+        guard let image = ctx.capture(w, name) else { return [] }
+        let scale = CGFloat(image.width) / w.frame.width
+        let rect = CGRect(x: frame.minX * scale, y: (w.frame.height - frame.maxY) * scale, width: frame.width * scale,
+                          height: frame.height * scale).integral
+        guard let part = image.cropping(to: rect) else { return [] }
+        var bytes = [UInt8](repeating: 0, count: part.width * part.height * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+          let c = CGContext(data: buffer.baseAddress, width: part.width, height: part.height, bitsPerComponent: 8,
+                            bytesPerRow: part.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+          c?.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
+        }
+        return bytes
+      }
+      /// A control's hover look under `label`: the pointer brought to it from away, or (`nudged`) moved 3 pt while already
+      /// on it (lit before a modal opened over it), against away. A pair whose window changed key state between its
+      /// captures (the inactive look: grey lights and switches, the dim) is taken again.
+      @MainActor func look(_ name: String, _ frame: NSRect, _ label: String, nudged: Bool = false) async -> Double {
+        var value = -1.0
+        for attempt in 1...3 {
+          let key = app.isKeyWindow
+          let onPixels: [UInt8], offPixels: [UInt8]
+          if nudged {
+            await E2EInput.hover(to: NSPoint(x: frame.midX + 3, y: frame.midY), in: w)
+            await ctx.sleep(0.6)
+            onPixels = pixels(frame, "\(label)-\(name)-on")
+            await E2EInput.hover(to: away, in: w)
+            await ctx.sleep(0.6)
+            offPixels = pixels(frame, "\(label)-\(name)-off")
+          } else {
+            await E2EInput.hover(to: away, in: w)
+            await ctx.sleep(0.6)
+            offPixels = pixels(frame, "\(label)-\(name)-off")
+            await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: w)
+            await ctx.sleep(0.6)
+            onPixels = pixels(frame, "\(label)-\(name)-on")
+          }
+          value = offPixels.count == onPixels.count && !onPixels.isEmpty
+            ? Double(zip(offPixels, onPixels).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / Double(onPixels.count) : -1
+          if app.isKeyWindow == key { break }
+          ctx.log("\(label): \(name): the window's key state changed during the pair (attempt \(attempt)), taken again")
+        }
+        ctx.log("\(label): \(name) hover look \(String(format: "%.2f", value))")
+        return value
+      }
+      @MainActor func expectHover(_ label: String, _ wanted: Bool) async {
+        for (name, frame) in controls {
+          let value = await look(name, frame, label)
+          if wanted {
+            ctx.expect(value > 5, "\(name) hovers \(label)", String(format: "%.2f", value))
+          } else {
+            ctx.expect(value >= 0 && value < 2, "\(name) doesn't hover \(label)", String(format: "%.2f", value))
+          }
+        }
+      }
+
+      await expectHover("with nothing over it", true)
+      struct Cover { let name: String; let open: @MainActor () -> Void; let close: @MainActor () -> Void }
+      let covers = [
+        Cover(name: "Settings", open: { system.env.modals.present(.accountPreferences(.general)) },
+              close: { system.env.modals.dismiss() }),
+        // The shell's own modals (a Peek, a page's question, a pop-up): the flag's other half.
+        Cover(name: "a question", open: {
+          app.modals.present(.confirmation(ConfirmationRequest(title: "Hover under modals", message: "A question over the shell.",
+                                                               icon: "questionmark.circle", buttons: [.init(title: "OK", style: .main) {}])))
+        }, close: { while app.modals.current != nil { app.modals.dismiss() } }),
+      ]
+      @MainActor func open(_ cover: Cover) async throws {
+        cover.open()
+        try await ctx.waitUntil("\(cover.name) shows", timeout: 5) { app.isAnyModalShowing }
+        await ctx.sleep(0.8)
+      }
+      @MainActor func close(_ cover: Cover) async throws {
+        cover.close()
+        try await ctx.waitUntil("\(cover.name) closes", timeout: 5) { !app.isAnyModalShowing }
+        await ctx.sleep(0.6)
+      }
+      for cover in covers {
+        try await open(cover)
+        await expectHover("under \(cover.name)", false)
+        try await close(cover)
+        await expectHover("once \(cover.name) closes", true)
+      }
+      // A page's question leaves the shown sidebar usable (clicks go through its backdrop there): the sidebar's buttons
+      // and page rows hover as they take clicks; the top bar's don't.
+      let tabID = try ctx.unwrap(UUID(uuidString: ids["h"]), "the page")
+      app.modals.present(.permission(LongHostPermission(origin: URL(string: "https://hover.example/")), tabTitle: nil), for: tabID)
+      try await ctx.waitUntil("the page's question shows", timeout: 5) { app.isAnyModalShowing }
+      await ctx.sleep(0.8)
+      ctx.expect(app.modals.current.map { app.leavesSidebarOpen($0) } == true, "a page's question, the sidebar shown")
+      let sidebarButton = await look(controls[0].0, controls[0].1, "under a page's question")
+      ctx.expect(sidebarButton > 5, "\(controls[0].0) hovers under a page's question", String(format: "%.2f", sidebarButton))
+      let topBarButton = await look(controls[1].0, controls[1].1, "under a page's question")
+      ctx.expect(topBarButton >= 0 && topBarButton < 2, "\(controls[1].0) doesn't hover under a page's question",
+                 String(format: "%.2f", topBarButton))
+      let row = try ctx.unwrap(await ctx.rowFrame(d, ids["h"]), "the page's row")
+      await E2EInput.hover(to: away, in: w)
+      await ctx.sleep(0.3)
+      await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+      let rowLit = await ctx.poll(timeout: 2) { app.sidebar.hover.tab?.id == tabID }
+      ctx.log("under a page's question: the page's row hovered \(rowLit)")
+      ctx.expect(rowLit, "the page's row hovers under a page's question")
+      while app.modals.current != nil { app.modals.dismiss() }
+      try await ctx.waitUntil("the page's question closes", timeout: 5) { !app.isAnyModalShowing }
+      await ctx.sleep(0.6)
+
+      // Lit as Settings opens over it: the next move (3 pt) ends the look, as the pointer leaving would.
+      for (name, frame) in controls {
+        await E2EInput.hover(to: away, in: w)
+        await ctx.sleep(0.3)
+        await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: w)
+        await ctx.sleep(0.6)
+        try await open(covers[0])
+        let value = await look(name, frame, "lit as Settings opens", nudged: true)
+        ctx.expect(value >= 0 && value < 2, "\(name), lit as Settings opens over it, goes out on the next move", String(format: "%.2f", value))
+        try await close(covers[0])
+      }
+    }
+
+    // Back and forward hover through an AppKit tracking area of their own (`TopBarHistoryButtonNSView`): under a modal
+    // they grew and showed the pointing hand. Foreground: in background mode AppKit never gives the button its tracking
+    // area (the app isn't in front), so nothing there reaches its hover (its tooltip spec is foreground too).
+    s.test("command layer: Back under Settings doesn't grow, show its tooltip or the pointing hand, nor once lit as Settings opens; it does once Settings closes",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let ids = try await ctx.workspace(d, "Back under modals", tree: [("b", [])], urls: [try ctx.fixture("/theme/red.html")])
+      let tabID = try ctx.unwrap(ids["b"], "page")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      _ = try await browser.evaluateJavaScript("history.pushState({}, '', '/theme/red.html?step=2')")
+      try await ctx.waitUntil("back shows", timeout: 3) { E2EViewFrames.frame("topbar.back", in: w) != nil }
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.6)   // the button scales in
+      ctx.onCleanup { env.modals.dismiss() }
+      let back = try ctx.unwrap(E2EViewFrames.frame("topbar.back", in: w), "back")
+      let button = try ctx.unwrap(Self.historyButton(in: w, at: NSPoint(x: back.midX, y: back.midY)), "Back's tracking view")
+      ctx.log("Back's tracking areas: \(button.trackingAreas.map { $0.options.rawValue })")
+      let away = NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.45)
+
+      @MainActor func tooltip() -> String? {
+        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }?.rows.first?.title
+      }
+      /// The real pointer to `p` in small steps, as a person's; then Back's hover, its tooltip (given `wait` to show) and
+      /// the pointer's look.
+      @MainActor func rest(at p: NSPoint, _ label: String, wait: TimeInterval) async -> (hovering: Bool, tip: String?, pointer: String) {
+        for dx in [8.0, 4.0, 0.0] {
+          await E2EInput.hover(to: NSPoint(x: p.x + dx, y: p.y), in: w)
+          await ctx.sleep(0.03)
+        }
+        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: wait) { tooltip() != nil }
+        let seen = (button.isHovering, tooltip(), Self.cursorName(NSCursor.currentSystem))
+        ctx.log("\(label): hovering \(seen.0), tooltip \(seen.1 ?? "none"), pointer \(seen.2)")
+        return seen
+      }
+      @MainActor func expectLit(_ label: String) async {
+        _ = await rest(at: away, "\(label), away", wait: 0)
+        let seen = await rest(at: NSPoint(x: back.midX, y: back.midY), label, wait: 3)
+        ctx.expect(seen.hovering, "Back hovers \(label)")
+        ctx.expectEqual(seen.tip, "Go back", "its tooltip shows \(label)")
+        ctx.expectEqual(seen.pointer, "hand", "the pointing hand \(label)")
+      }
+      @MainActor func expectDark(_ seen: (hovering: Bool, tip: String?, pointer: String), _ what: String) {
+        ctx.expect(!seen.hovering, "Back doesn't hover \(what)")
+        ctx.expect(seen.tip == nil, "no tooltip \(what)", seen.tip ?? "")
+        ctx.expect(seen.pointer != "hand", "no pointing hand \(what)", seen.pointer)
+      }
+      @MainActor func settings(_ shown: Bool) async throws {
+        if shown { env.modals.present(.accountPreferences(.general)) } else { env.modals.dismiss() }
+        try await ctx.waitUntil(shown ? "Settings shows" : "Settings closes", timeout: 5) { app.isAnyModalShowing == shown }
+        await ctx.sleep(shown ? 0.8 : 0.5)
+      }
+
+      await expectLit("with nothing over it")
+      try await settings(true)
+      _ = await rest(at: away, "under Settings, away", wait: 0)
+      expectDark(await rest(at: NSPoint(x: back.midX, y: back.midY), "under Settings", wait: 1.5), "under Settings")
+      try await settings(false)
+      await expectLit("once Settings closes")
+      // Lit (just above) as Settings opens over it: the next move, 3 pt, ends it.
+      try await settings(true)
+      expectDark(await rest(at: NSPoint(x: back.midX + 3, y: back.midY), "lit as Settings opens", wait: 1.5), "once lit as Settings opens, after a move")
+      try await settings(false)
+    }
+  }
+
+  /// The back or forward button's tracking view at `point` (window coordinates) in `window`.
+  @MainActor static func historyButton(in window: NSWindow, at point: NSPoint) -> TopBarHistoryButtonNSView? {
+    func find(_ view: NSView) -> TopBarHistoryButtonNSView? {
+      if let button = view as? TopBarHistoryButtonNSView, !button.isHiddenOrHasHiddenAncestor,
+         button.convert(button.bounds, to: nil).contains(point) { return button }
+      for sub in view.subviews { if let found = find(sub) { return found } }
+      return nil
+    }
+    return (window.contentView?.superview ?? window.contentView).flatMap(find)
   }
 
   /// Whether an assistive app finds a text field holding `value` in this app's tree (`AXUIElementCreateApplication`).

@@ -324,6 +324,7 @@ final class CEFExtensionInstallRequest: ExtensionInstallRequest {
   var name: String { core.name }
   var iconPNG: Data? { core.iconPNG }
   var permissions: [String] { core.permissions }
+  var isDeclinedTheme: Bool { core.declinedTheme }
   func respond(install: Bool) { core.respondInstall(install) }
 }
 

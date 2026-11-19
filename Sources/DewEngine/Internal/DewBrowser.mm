@@ -6405,20 +6405,31 @@ static NSString* DewAXString(id node, NSString* attribute);
                   }
                 }];
   };
-  id manifestObject = manifest.length ? [NSJSONSerialization JSONObjectWithData:[manifest dataUsingEncoding:NSUTF8StringEncoding]
-                                                                       options:0
-                                                                         error:nil]
-                                       : nil;
-  const BOOL manifestRead = [manifestObject isKindOfClass:NSDictionary.class];
-  if (dew::extprompts::StoreCallGoesToChrome(DewEngineAsksExtensionPrompts(), manifestRead,
-                                            manifestRead && manifestObject[@"theme"] != nil,
-                                            [manifest containsString:@"\"theme\""]) &&
+  const dew::extprompts::StoreCall call =
+      dew::extprompts::StoreCallOf(DewEngineAsksExtensionPrompts(), DewManifestIsPossibleTheme(manifest));
+  if (call == dew::extprompts::StoreCall::kDeclineTheme) {
+    // A theme (or possibly one: a manifest Dew can't read with the key): never installed, on any engine. The page's call
+    // ends as cancelled, so the store's button is as it was, and the app says why (not for an engine-internal page,
+    // which nobody sees; the extension sync never asks for one, since Dew lists only extensions).
+    Log("webstore: %s is a theme; declined", identifier.UTF8String);
+    respond(NO);
+    if (!_autoApproveStoreInstalls) {
+      DewExtensionInstallRequest* notice = [[DewExtensionInstallRequest alloc] initWithID:identifier
+                                                                                   name:name
+                                                                                   icon:nil
+                                                                            permissions:@[]
+                                                                                handler:nil];
+      notice.declinedTheme = YES;
+      [notice respondInstall:NO];  // already answered: any answer of the app's does nothing
+      [_engine.delegate engine:_engine extensionInstallRequest:notice];
+    }
+    return;
+  }
+  if (call == dew::extprompts::StoreCall::kToChrome &&
       !(_profileKind == DewProfileKindIncognito && !_autoApproveStoreInstalls && manifest.length)) {
     // Chromium asks Dew itself once its own checks pass (patch 0032, -chromeAsksInstall:), with what it will grant, and
     // makes no dialog: the page's call goes on now. An engine-internal store page's installs are answered by what the
     // engine expected (DewExpectChromeExtensionPrompt). A private page keeps the path above: Chrome can't install there.
-    // So does a theme (Chrome installs a store theme without asking anyone; a manifest Dew can't read is one when its
-    // text has the key): Dew asks first, as without the patch.
     if (!_autoApproveStoreInstalls) {
       if (!_storeInstallsAsked) {
         _storeInstallsAsked = [NSMutableDictionary dictionary];

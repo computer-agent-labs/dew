@@ -854,7 +854,20 @@ public struct ExtensionActionState: Hashable, Sendable {
   var name: String { get }
   var iconPNG: Data? { get }
   var permissions: [String] { get }
+  /// A Web Store theme, which Dew doesn't install (Dew draws its own window, so a Chrome theme would change nothing):
+  /// the engine has already declined it and the store's call ended as cancelled. The app says so instead of asking.
+  var isDeclinedTheme: Bool { get }
   func respond(install: Bool)
+}
+
+extension ExtensionInstallRequest {
+  public var isDeclinedTheme: Bool { false }
+}
+
+/// Load unpacked refused a theme's folder: Dew installs no Chrome themes.
+public struct ThemeNotSupportedError: Error, CustomStringConvertible {
+  public init() {}
+  public var description: String { "Themes aren't supported in Dew." }
 }
 
 public enum ExtensionPromptKind: Sendable { case permissions, removal }

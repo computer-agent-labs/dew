@@ -98,6 +98,35 @@ public extension EnvironmentValues {
 }
 
 
+/// A popover's SwiftUI content (`DewPopover.contentViewController`) whose size is its content's (`sizingOptions`
+/// `.preferredContentSize`). `NSHostingController` works its `preferredContentSize` out when it's read and tells no one
+/// it changed (no KVO, no setter), so the popover kept the size it last read: picked up when the presenting view drew
+/// again, which could come before its content had changed (a new workspace's icon picker, its settings' height, the
+/// picker cut at the top and bottom until a hover redrew the title). This one tells its popover after each of its
+/// layout passes, where SwiftUI has the new size, and the popover places itself again if it changed.
+public final class DewPopoverHostingController<Content: View>: NSHostingController<Content>, DewPopoverSizedContent {
+  public var contentLaidOut: (@MainActor () -> Void)?
+
+  public override init(rootView: Content) {
+    super.init(rootView: rootView)
+    sizingOptions = .preferredContentSize
+  }
+
+  @available(*, unavailable)
+  @MainActor required dynamic init?(coder: NSCoder) { fatalError() }
+
+  public override func viewDidLayout() {
+    super.viewDidLayout()
+    contentLaidOut?()
+  }
+}
+
+/// Content that says when its size may have changed (`DewPopoverHostingController`).
+@MainActor
+public protocol DewPopoverSizedContent: AnyObject {
+  var contentLaidOut: (@MainActor () -> Void)? { get set }
+}
+
 /// Dew's own popover: what `NSPopover` does for Dew, in our glass (above). The same calls as `NSPopover` (behaviour,
 /// animation, delegate, content, show, close), so a caller only changes the type; its delegate hears
 /// `popoverWillShow`, `popoverDidShow`, `popoverWillClose` and `popoverDidClose` as `NSPopover`'s would.
@@ -126,6 +155,7 @@ public final class DewPopover: NSObject {
     didSet {
       guard oldValue !== contentViewController else { return }
       sizeObservation = nil
+      (oldValue as? DewPopoverSizedContent)?.contentLaidOut = nil
       if isShown, !closing { install() }
     }
   }
@@ -162,6 +192,11 @@ public final class DewPopover: NSObject {
   /// Its parent window closing closes it.
   private var parentObserver: NSObjectProtocol?
   private var sizeObservation: NSKeyValueObservation?
+  /// Where it was last placed while showing: placing it again the same (its content laid out again for a hover, say)
+  /// does nothing while its window is still there (`place()`).
+  private var placed: DewPopoverLayout?
+  /// How many times it placed itself (`DewPopoverTests`).
+  private(set) var placements = 0
 
   public override init() { super.init() }
 
@@ -298,6 +333,8 @@ public final class DewPopover: NSObject {
       frameView?.setContent(nil)
     }
     sizeObservation = nil
+    (contentViewController as? DewPopoverSizedContent)?.contentLaidOut = nil
+    placed = nil
     delegate?.popoverDidClose?(note(NSPopover.didCloseNotification))
   }
 
@@ -321,9 +358,11 @@ public final class DewPopover: NSObject {
   private func install() {
     guard let frameView, let controller = contentViewController else { return }
     frameView.setContent(controller.view)
+    // A size set on the controller (AppKit's setter posts KVO); SwiftUI content tells its own (`DewPopoverSizedContent`).
     sizeObservation = controller.observe(\.preferredContentSize, options: [.new]) { [weak self] _, _ in
       MainActor.assumeIsolated { self?.reposition() }
     }
+    (controller as? DewPopoverSizedContent)?.contentLaidOut = { [weak self] in self?.reposition() }
   }
 
   /// The content's size: `contentSize` when set, else its controller's preferred size, else what fits it.
@@ -344,8 +383,33 @@ public final class DewPopover: NSObject {
     let body = bodySize()
     let layout = DewPopoverLayout.place(body: body, anchor: anchor, screen: screen, preferred: preferredSide,
                                         cornerRadius: Self.cornerRadius)
+    // The window's view at the window's size, whatever AppKit did: resized from inside its own layout pass (its content
+    // laid out at a new size, `DewPopoverSizedContent`), its view took the change twice, 60 → 260 pt for a 60 → 160 pt
+    // window, and the bubble's glass and rim, drawn from its top, ended above the content. AppKit logs that resize as
+    // layout recursion ("It's not legal to call -layoutSubtreeIfNeeded on a view which is already being laid out", once)
+    // and says it may break; the double take is that. Placing it on the next run-loop turn has neither, but draws a
+    // frame at the old size (the picker cut off): the fallback if a later macOS stops allowing this. The second take can
+    // land after this placement, so it's checked on every call, before the early return: the content's next layout pass
+    // brings it here.
+    func fitView() {
+      let windowSize = panel.contentRect(forFrameRect: panel.frame).size
+      if frameView.frame != CGRect(origin: .zero, size: windowSize) { frameView.frame = CGRect(origin: .zero, size: windowSize) }
+    }
+    fitView()
+    // The window where the layout puts it, within AppKit's rounding: it puts a window on whole points (190.75 pt wide →
+    // 191, also on 2x screens), so the frames are never equal. Not the frame it had after the last placement: a shrink's
+    // setFrame displays at once, and in that pass AppKit resizes the window from its view's constraints (60 → 100 pt),
+    // so that frame was already wrong and the next pass returned early. Moved by something else (a screen change) or
+    // resized that way, it's placed again.
+    let frame = panel.frame, target = layout.frame
+    let there = abs(frame.minX - target.minX) < 1 && abs(frame.minY - target.minY) < 1
+      && abs(frame.maxX - target.maxX) < 1 && abs(frame.maxY - target.maxY) < 1
+    guard layout != placed || !there else { return }
+    placed = layout
+    placements += 1
     frameView.apply(layout, body: body, cornerRadius: Self.cornerRadius)
     if panel.frame != layout.frame { panel.setFrame(layout.frame, display: true) }
+    fitView()
     let shape = PopoverBubbleShape(side: layout.side, tip: layout.tip, cornerRadius: Self.cornerRadius, style: DewPopoverLayout.tipStyle)
     shadow?.show(shape, bubble: layout.frame, margin: Self.margin)
   }
@@ -543,6 +607,8 @@ final class DewPopoverFrameView: NSView {
     guard let layout = placed else { return }
     let size = layout.frame.size
     let t = DewPopoverLayout.tipStyle.length
+    // Its glass and rim fill it: not left to autoresizing, which a resize in a layout pass applied twice.
+    for view in [chrome, rim] as [NSView] where view.frame != bounds { view.frame = bounds }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     clip.frame = CGRect(x: margin, y: margin, width: size.width, height: size.height)
@@ -760,7 +826,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
     var dark = false
     var content = AnyView(EmptyView())
     private var popover: DewPopover?
-    private var hosting: NSHostingController<AnyView>?
+    private var hosting: DewPopoverHostingController<AnyView>?
 
     func update(anchor: DewPopoverAnchorView) {
       let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -774,8 +840,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
       }
       // Laid out before it's in a window: shown once it is (`DewPopoverAnchorView.changed`).
       guard anchor.window != nil else { return }
-      let hosting = NSHostingController(rootView: content)
-      hosting.sizingOptions = .preferredContentSize
+      let hosting = DewPopoverHostingController(rootView: content)
       let popover = DewPopover()
       popover.behavior = .transient
       popover.anchorClickOnlyCloses = !anchorClickPassesThrough

@@ -11,7 +11,7 @@ extension PopoverGlassProbe {
   static var agentsPopover: (@MainActor () -> DewPopover)? = {
     let popover = DewPopover()
     popover.behavior = .transient
-    popover.contentViewController = NSHostingController(rootView: AgentsPanel().dewPopoverFallbackFill())
+    popover.contentViewController = DewPopoverHostingController(rootView: AgentsPanel().dewPopoverFallbackFill())
     return popover
   }
 

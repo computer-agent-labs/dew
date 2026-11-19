@@ -300,6 +300,18 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(runtime.ensureBrowser(for: tab), "a stale pane must not resurrect a page marked done")
     XCTAssertFalse(tab.liveState.hasBrowser)
     XCTAssertEqual(runtime.loadedTabCount, 0)
+
+    // Nor a page of a deleted workspace: Dew no longer lists it, so a browser made for it would never close.
+    let gone = Workspace(title: "Gone")
+    library.addToWorkspaces(gone)
+    let shown = actions.createTab(in: gone, url: URL(string: "https://gone.test/")!)!
+    runtime.ensureBrowser(for: shown)
+    actions.deleteWorkspace(gone)
+    runtime.unload(shown)
+    XCTAssertNil(runtime.ensureBrowser(for: shown), "a stale pane must not resurrect a deleted workspace's page")
+    XCTAssertEqual(runtime.loadedTabCount, 0)
+    effects.undoStack.last?.undo()
+    XCTAssertNotNil(runtime.ensureBrowser(for: shown), "Undo brings the workspace back, and its pages load again")
   }
 
   func testTargetBlankOpensForegroundChildTabKeepingTheBrowser() async {

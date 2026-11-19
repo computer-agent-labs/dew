@@ -16,7 +16,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   private var commandLayer: NSView?
   /// Peek, the pages' questions and pop-ups, beside the root hosting view under the command layer (`ModalLayer.install`);
   /// nil with `DEW_PEEK_IN_ROOT=1` (and in the twin, whose layer is in its root: `makeModalLayer`).
-  private var modalLayer: NSView?
+  private(set) var modalLayer: NSView?
   /// The active window's frame and full screen: where the next launch's first window opens (the other windows are in
   /// `BrowserWindows.savedWindowsKey`).
   static let frameKey = "mainWindowFrame"
@@ -390,4 +390,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   func windowDidResignKey(_ notification: Notification) { app.isKeyWindow = false }
 
   var isActiveWindow: Bool { app.isActiveWindow }
+}
+
+extension NSView {
+  /// A modal is up in this view's browser window (`AppState.isAnyModalShowing`): its hover stops, as its clicks do.
+  /// AppKit sends a view's tracking areas their events whatever is drawn over them (`RootHostingView`'s SwiftUI hover,
+  /// the top bar's back and forward). False outside a browser window (a mini-window).
+  var isUnderDewModal: Bool { (window?.windowController as? MainWindowController)?.app.isAnyModalShowing ?? false }
 }

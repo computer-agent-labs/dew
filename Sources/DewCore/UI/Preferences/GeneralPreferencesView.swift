@@ -101,6 +101,10 @@ struct GeneralPreferencesView: View {
           SettingsButton("Customize Buttons…", id: "editButtons") { env.context.customizeButtons() }
         }
       }
+      // The theme alert's Change Theme opens the page here, Theme first.
+      .overlay(alignment: .top) {
+        SettingsScrollMark(active: env.settingsScrollTarget == "settings.theme") { env.settingsScrollTarget = nil }
+      }
     }
     .onAppear { status = ctx.defaultBrowserStatus }
     // Back from macOS's "Use Dew?" after its 6 s wait, or from System Settings › Default web browser: the row says so.
