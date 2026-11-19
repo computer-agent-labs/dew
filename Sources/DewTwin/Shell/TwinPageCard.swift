@@ -416,7 +416,7 @@ final class TwinPageCard: NSView {
     let moving: [(NSView?, CGRect, Animation?)] = [
       (poppedOut, cut, peekMotion), (errorPage?.view, cut, peekMotion),
       (incognitoPage, inside.insetBy(dx: peekInset, dy: peekInset), peekMotion),
-      (findBar, CGRect(x: 0, y: bandHeight, width: inside.width, height: TwinFindBar.height), motion),
+      (findBar, CGRect(x: 0, y: bandHeight, width: inside.width, height: findBar?.height ?? TwinFindBar.height), motion),
       (comeback, contentInClip, motion), (slowPage, contentInClip, motion), (trouble, contentInClip, motion),
       (explain, contentInClip, motion), (magicPreview, contentInClip, motion), (linkPreview, contentInClip, motion),
       (prePaint, inside.insetBy(dx: peekInset, dy: peekInset), peekMotion), (agentCursor, contentInClip, motion),
@@ -528,10 +528,11 @@ final class TwinPageCard: NSView {
       if findBar == nil || findBar.map({ $0.tab !== tab }) == true {
         findBar?.removeFromSuperview()
         let bar = TwinFindBar(app: app, tab: tab)
+        bar.onHeightChange = { [weak self] in self?.needsLayout = true }
         addSubview(bar, positioned: .below, relativeTo: cover)
         findBar = bar
       }
-      findBar?.frame = CGRect(x: 0, y: bandHeight, width: bounds.width, height: TwinFindBar.height)
+      findBar?.frame = CGRect(x: 0, y: bandHeight, width: bounds.width, height: findBar?.height ?? TwinFindBar.height)
     } else if let bar = findBar {
       bar.removeFromSuperview()
       findBar = nil

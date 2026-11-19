@@ -35,7 +35,17 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   /// Its tooltips are hidden while this holds (`dewToolTipsHidden`: a mini-window's question or command modal over the
   /// page); read under observation by each tip.
   var tipsHiddenWhen: (() -> Bool)? { didSet { for tip in tips { tip.hiddenWhen = tipsHiddenWhen } } }
+  /// Its height with the arrows (a result shown), the tallest it gets.
   static let height: CGFloat = 50
+  /// Today's bar is as tall as its row: 10 pt above and below the tallest of the field, Done and, while there's a
+  /// result, the 30 pt arrows (measured: 47 pt open and empty, 50 with a result; the twin was 50 always).
+  var height: CGFloat {
+    let arrows: CGFloat = shown.query.isEmpty || shown.result == nil ? 0 : 30
+    return 20 + max(arrows, field.intrinsicContentSize.height, done.fittingSize.height).rounded(.up)
+  }
+  /// Told when `height` changes (a result came or went): its host lays it out again.
+  var onHeightChange: (() -> Void)?
+  private var lastHeight: CGFloat?
   /// In a mini-window: on the frame's colour (`PaneToolbarTint.frame`), never the band's.
   private let onFrame: Bool
   /// What `layout` draws, read outside layout and compared as a whole (port rule 1): the band's tint followed the page's
@@ -176,6 +186,13 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     }
     if field.stringValue != find.findQuery, field.currentEditor() == nil { field.stringValue = find.findQuery }
     needsLayout = true
+    let now = height
+    if lastHeight != now {
+      lastHeight = now
+      // Its top stays where it is (the hosts are flipped); the host places it again too.
+      if superview?.isFlipped == true, frame.height != now { frame.size.height = now }
+      onHeightChange?()
+    }
   }
 
   override func layout() {
@@ -199,7 +216,9 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     x -= 60
     // Today's row is a first-baseline HStack (centred by its 10 pt padding), not centred piece by piece: against its
     // pixels, Done sits 1 pt, the field 1 pt and the count 2 pt below their centred places.
-    done.frame = CGRect(x: x, y: ((bounds.height - doneHeight) / 2).rounded() + 1, width: 60, height: doneHeight)
+    let arrowRow = !shown.query.isEmpty && shown.result != nil
+    let scale = window?.backingScaleFactor ?? 2
+    done.frame = CGRect(x: x, y: TwinPixel.round((bounds.height - doneHeight) / 2, scale: scale) + (arrowRow ? 1 : 0), width: 60, height: doneHeight)
     x -= 5
     // Previous and next, while there's a result.
     let result = shown.query.isEmpty ? nil : shown.result
@@ -225,7 +244,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     let fieldHeight = field.intrinsicContentSize.height
     let fieldWidth = min(200, max(0, x - 10))
     x -= fieldWidth
-    field.frame = CGRect(x: x, y: (bounds.height - fieldHeight) / 2 + 1, width: fieldWidth, height: fieldHeight)
+    field.frame = CGRect(x: x, y: TwinPixel.round((bounds.height - fieldHeight) / 2, scale: scale) + (arrowRow ? 1 : 0), width: fieldWidth, height: fieldHeight)
     if !shown.query.isEmpty, let label = FindInPageCopy.matchLabel(for: shown.result) {
       count.isHidden = false
       if count.stringValue != label { count.stringValue = label }
