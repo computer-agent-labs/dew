@@ -6,6 +6,8 @@
 #                   (default: all)
 #                   relaunch = three launches on one profile: persist-write, persist-verify, quit-clean (real ⌘Q;
 #                   the script asserts exit ≤ 10 s and no crash report for the pid)
+#                   window-relaunch = four launches on one profile: a seed leaves two windows at known frames, then
+#                   three relaunches check they come back unmoved, the active one key, the shell laid out for its window
 #                   quit-marks = the quit timing pass: seven launches on one profile with DEW_QUIT_MARKS=1, a seed with
 #                   ten live pages, then six that find them back and quit via ⌘Q (Tests/E2E/tools/quit-split.mjs reads them)
 #                   quit-stress = fifty launches, a fresh profile each, quit via ⌘Q with two DevTools windows,
@@ -462,6 +464,7 @@ typeset -a PHASES
 typeset -A PHASE_EXTRA   # spec → app arguments for that launch alone
 case "$SPEC" in
   relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
+  window-relaunch) PHASES=("window-relaunch-seed:1" "window-relaunch-1:0" "window-relaunch-2:0" "window-relaunch-3:0") ;;
   quit-marks)
     PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")
     [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] || export DEW_E2E_APP_ENV="${DEW_E2E_APP_ENV:+$DEW_E2E_APP_ENV }DEW_QUIT_MARKS=1" ;;
