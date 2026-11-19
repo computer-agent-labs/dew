@@ -509,7 +509,14 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // Google-only UI we never host.
     // FedCm: no Chrome account chooser for "Sign in with Google" and the like; sites fall back to their popup or
     // redirect sign-in, as in browsers without FedCM.
-    std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic,FedCm";
+    // Google-only calls with a feature switch. AimEnabled: AI Mode's kill switch; with it on, Chromium asks
+    // www.google.com/async/folae whether AI Mode is available, at startup and when the Google cookies or the network
+    // change, with the profile's Google cookies. Dew never shows the omnibox or new tab page AI Mode lives in.
+    // PreconnectToSearch: Chromium keeps a connection open to its own default search engine, which Dew never sets, so
+    // always www.google.com (a connection only, no request or cookies); with Google as Dew's search engine, the first
+    // search after a while sets up its own connection again.
+    std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic,FedCm,"
+                           "AimEnabled,PreconnectToSearch";
     // Non-official Chromium builds (e.g. the proprietary-codec CEF build) apply the field-trial testing
     // config by default, which breaks helper launches (GPU process error 1003). Harmless on stock CEF.
     command_line->AppendSwitch("disable-field-trial-config");

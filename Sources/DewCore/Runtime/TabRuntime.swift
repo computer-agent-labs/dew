@@ -1669,6 +1669,9 @@ public final class TabRuntime {
     // Dew's own pages (`dew://extensions` included) open only from Dew: a page's `window.open` / `target=_blank` to one
     // would be cancelled in the new page anyway, leaving a blank one behind.
     if BrowserTab.isInternal(url) { return .block }
+    // A page a Dew Agent step's page opens to a site the step wasn't allowed (`DewExtras.agentWatchesNavigation`).
+    if let extras = DewExtras.core, extras.agentWatchesNavigation, let url, let source = tab(for: browser),
+       !extras.agentAllowsNavigation(source.id, opener: nil, to: url) { return .block }
     let id = registeredID(of: browser)
     authorizationOpens.remove(id)
     // A link the Peek opens in a new page (target=_blank, `window.open` without a pop-up's size) loads in the Peek
@@ -2153,10 +2156,13 @@ public final class TabRuntime {
   }
 
   fileprivate func decidePolicy(_ browser: any BrowserHandle, _ request: NavigationRequest) -> NavigationPolicy {
-    let scheme = request.url.scheme?.lowercased() ?? ""
-    // `sigmaos://` in a frame is never followed (a hidden iframe must neither sign in nor launch SigmaOS through
-    // the system); the email's own page is caught as a main-frame navigation below, before its iframe exists.
-    guard request.isMainFrame else { return scheme == "sigmaos" || BrowserTab.isInternal(request.url) ? .cancel : .allow }
+    // A Dew Agent step in a chat holding the person's data: its page (or a page it opened) can't go to a site the step wasn't
+    // allowed, and a frame can't be redirected to one (`DewExtras.agentWatchesNavigation`).
+    if let extras = DewExtras.core, extras.agentWatchesNavigation, request.isMainFrame || request.isRedirect, let tab = tab(for: browser),
+       !extras.agentAllowsNavigation(tab.id, opener: tab.liveState.opener?.id, to: request.url) {
+      return .cancel
+    }
+    guard request.isMainFrame else { return BrowserTab.isInternal(request.url) ? .cancel : .allow }
     // Dew sign-in links opened as a page are the app's (it asks before using one).
     if let navigationInterceptor, navigationInterceptor(request.url, tab(for: browser)?.id) { return .cancel }
     // Dew's own pages (`dew://`, or SigmaOS's `sigma://` for them) are drawn natively: never loaded. A link to a New

@@ -33,14 +33,20 @@ struct AgentAskCard: View {
   var stacksButtons = false
   /// `ContentModalCard.titleFits`: Dew Agent's cards.
   var titleFits = false
+  /// `ContentModalCard.footer`: a switch row under the buttons.
+  var footer: ContentModalSwitch?
+  /// The card's icon: a raised hand, or a site card's site (its favicon, else a globe).
+  var icon: ContentModalIcon = .icon("hand.raised.fill")
+  /// The icon's colour when it isn't the agent's (a site card's globe: neutral, the site's own place).
+  var iconColour: Color?
   let buttons: [ContentModalButton]
 
   private var textWidth: CGFloat? { fillsWidth ? nil : 220 }
 
   var body: some View {
-    ContentModalCard(title: title, icon: .icon("hand.raised.fill"), iconColor: colour, buttons: buttons, contentSpacing: 0,
+    ContentModalCard(title: title, icon: icon, iconColor: iconColour ?? colour, buttons: buttons, contentSpacing: 0,
                      width: fillsWidth ? nil : Metrics.modalWidthSkinny, buttonsSideBySide: fillsWidth && !stacksButtons,
-                     titleFits: titleFits) {
+                     titleFits: titleFits, footer: footer) {
       VStack(spacing: 12) {
         if let text, !text.isEmpty {
           Text(verbatim: text)
@@ -191,5 +197,6 @@ private struct AskOptionStyle: ButtonStyle {
         .stroke(configuration.isPressed ? accent : Color.primary.opacity(0.1), lineWidth: 1))
       .scaleEffect(configuration.isPressed ? 0.97 : 1)
       .contentShape(Rectangle())
+      .dewButtonPointer()
   }
 }

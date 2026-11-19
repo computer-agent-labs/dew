@@ -387,7 +387,8 @@ extension UISuites {
         }
         ctx.expectEqual(app.currentWorkspace?.activeTab?.id.uuidString, home["h1"], "with its page")
         ctx.expectEqual(Set(app.library.workspaces.map(\.id)), before.union(kept), "no workspace left over")
-        ctx.expect(windowShowing("workspaceSettings.name") == nil, "the settings are gone")
+        // Gone once its close has faded out (75 ms, `DewPopover.close`): waited for, not checked inside the fade.
+        ctx.expect(await ctx.poll(timeout: 2) { windowShowing("workspaceSettings.name") == nil }, "the settings are gone")
         await ctx.sleep(0.3)
       }
 

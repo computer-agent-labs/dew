@@ -445,8 +445,8 @@ final class DewSyncSuites: E2ESuiteProvider {
       }
     },
     E2ESuite("sync-cookie-wipe", explicitOnly: true) { s in
-      s.summary = "Engine 158 drops every saved cookie at first launch: the server refuses a wipe (5 or more sites emptied in one push) and the Mac's cookies come back; one site emptied still syncs (mock server)"
-      s.test("a wipe doesn't spread: another Mac's is refused and this Mac keeps its cookies, one site's sign-out still reaches it; this Mac's own wipe at launch is refused and its cookies come back",
+      s.summary = "Engine 158 drops every saved cookie at first launch: the server refuses a wipe (5 or more sites emptied in one push) and the Mac's cookies come back; one site emptied still syncs, and Clear data (all websites) goes through, marked `cleared` (mock server)"
+      s.test("a wipe doesn't spread: another Mac's is refused and this Mac keeps its cookies, one site's sign-out still reaches it; this Mac's own wipe at launch is refused and its cookies come back; Clear data (all websites), another Mac's or this one's, goes through",
              timeout: 180, requires: [.fixtures, .realEngine]) { ctx in try await Self.cookieWipe(ctx) }
     },
     E2ESuite("sync-cookie-signout", explicitOnly: true) { s in
@@ -529,7 +529,9 @@ final class DewSyncSuites: E2ESuiteProvider {
   /// first cookie check after launch does: refused, and this Mac keeps its cookies (the server from before the refusal
   /// took it, and they went). Another Mac emptying one site (a sign-out) still reaches this Mac. As Mac A: live sync stops
   /// (a quit), the engine's cookies are deleted, live sync starts again (a launch: the first sync, then a cookie check at
-  /// once): its 5 empty sets are refused and the server's sets come back into the engine.
+  /// once): its 5 empty sets are refused and the server's sets come back into the engine. Then Clear data (all websites):
+  /// another Mac's 5 empty sets marked `cleared` go in and this Mac's cookies go; this Mac's own (`clearWebsiteData`,
+  /// as Preferences › Websites does it) goes up marked and in, and nothing comes back.
   @MainActor
   static func cookieWipe(_ ctx: E2EContext) async throws {
     try refusePrivateRun(ctx)
@@ -595,7 +597,12 @@ final class DewSyncSuites: E2ESuiteProvider {
     ]])
     ctx.expectEqual(single["rejected"].array?.count, 0, "one site's empty set is taken")
     started = Date()
-    try await ctx.waitUntil("that site's cookie is gone here", timeout: 20) { await sites.local()[one] == 0 }
+    // Gone, and live sync done applying it (as for the clear-all below: a cookie written during the apply's read-back is
+    // kept as this Mac's own and not sent).
+    try await ctx.waitUntil("that site's cookie is gone here", timeout: 20) {
+      let left = await sites.local()[one]
+      return left == 0 && !live.state.unapplied.contains(one.string) && live.state.held[one.string] == nil
+    }
     ctx.metric("wipe.b_one_site_ms", Date().timeIntervalSince(started) * 1000)
     let afterOne = await sites.total()
     ctx.expectEqual(afterOne, 6, "only that site's")
@@ -626,6 +633,49 @@ final class DewSyncSuites: E2ESuiteProvider {
     ctx.log("after A's launch: \(tally(rows)), \(unchanged ? "unchanged" : "changed"); pushes since the quit: \(pushes - pushesBefore)")
     ctx.expect(pushes > pushesBefore, "A sent its wipe")
     ctx.expect(unchanged, "the server's sets are as they were")
+
+    // Another Mac's Clear data (all websites): its 5 empty sets marked `cleared` go in, and this Mac's cookies go.
+    let marked = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "mac-clear", "changes": rows.map { id, row in
+      ["collection": "cookies", "id": id, "set": ["cookies": [[Any](), row.time + 1] as [Any]], "base": row.time, "cleared": true] as [String: Any]
+    }])
+    ctx.expectEqual(marked["rejected"].array?.count, 0, "another Mac's clear on purpose is taken")
+    started = Date()
+    // Gone from the engine, and live sync done applying them: cookies written while its apply reads them back are kept
+    // as this Mac's own (held), not sent.
+    try await ctx.waitUntil("the cleared cookies are gone here", timeout: 20) {
+      // The count first: the apply state is read after it, with no suspension between.
+      let total = await sites.total()
+      return total == 0 && sites.keys.allSatisfy { !live.state.unapplied.contains($0.string) && live.state.held[$0.string] == nil }
+    }
+    ctx.metric("wipe.b_clear_all_ms", Date().timeIntervalSince(started) * 1000)
+
+    // This Mac's own Clear data (all websites), after its cookies are back: its 5 empty sets go in, for the other Macs.
+    try await sites.writePage(b.handle)
+    _ = try await b.handle.evaluateJavaScript("document.cookie = '\(WipeSites.names[0])=1; path=/; max-age=604800; samesite=lax'; true", userGesture: false)
+    await sites.writeOthers()
+    try await ctx.waitUntil("the 7 test cookies are stored again", timeout: 10) { await sites.total() == 7 }
+    await live.checkCookies()
+    try await ctx.waitUntil("the 5 sets are on the server again", timeout: 15) {
+      rows = try await sites.rows(email)
+      return rows.count == 5 && rows.values.allSatisfy { $0.count > 0 }
+    }
+    let device = try E2EDew.backend(ctx).config.deviceID
+    started = Date()
+    await app.clearWebsiteData(domains: nil, profileID: nil)
+    try await ctx.waitUntil("this Mac's cleared sets are on the server", timeout: 20) {
+      rows = try await sites.rows(email)
+      return rows.count == 5 && rows.values.allSatisfy { $0.count == 0 && $0.device == device }
+    }
+    ctx.metric("wipe.a_clear_all_up_ms", Date().timeIntervalSince(started) * 1000)
+    ctx.log("after this Mac's Clear data (all websites): \(tally(rows))")
+    // Three polls and a cookie check later, nothing came back.
+    try await Task.sleep(for: .seconds(3))
+    await live.checkCookies()
+    try await Task.sleep(for: .seconds(2))
+    let cleared = await sites.total()
+    ctx.expectEqual(cleared, 0, "the cleared cookies stay gone here")
+    rows = try await sites.rows(email)
+    ctx.expect(rows.values.allSatisfy { $0.count == 0 }, "and on the server, for the other Macs")
   }
 
   /// `sync-cookie-signout` (with --account-data: each account's data in its own folder). Account A, cookie sync on,

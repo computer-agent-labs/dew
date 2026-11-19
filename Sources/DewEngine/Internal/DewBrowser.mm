@@ -937,6 +937,13 @@ static BOOL RWHVIgnoresHit(NSView* rwhv, NSView* hit, BOOL openMouseDown) {
   return !hitSelf && !openMouseDown;
 }
 
+// The page under `rwhv` ignores the pointer now: something of Dew's covers it (`-setIgnoresMouseMoves:`).
+static BOOL RWHVShielded(NSView* rwhv) {
+  DewWeakBox* box = objc_getAssociatedObject(rwhv, kRWHVOwnerKey);
+  DewBrowser* owner = box.value;
+  return owner && [owner ignoresMouseMoves];
+}
+
 static void InstallRWHVHooks(Class cls) {
   SEL ignoreSel = NSSelectorFromString(@"shouldIgnoreMouseEvent:");
   Hook(cls, ignoreSel, ^id(IMP orig) {
@@ -984,15 +991,38 @@ static void InstallRWHVHooks(Class cls) {
     SEL sel = NSSelectorFromString(selName);
     Hook(cls, sel, ^id(IMP orig) {
       return ^(NSView* self, NSEvent* e) {
-        DewWeakBox* box = objc_getAssociatedObject(self, kRWHVOwnerKey);
-        DewBrowser* owner = box.value;
-        if (owner && [owner ignoresMouseMoves]) {
+        if (RWHVShielded(self)) {
           return;
         }
         ((void (*)(id, SEL, id))orig)(self, sel, e);
       };
     });
   }
+  // A covered page's pointer stays under what covers it. Chromium keeps a cursor rect over the page's whole visible rect
+  // with the page's last cursor, and Dew's layers beside the root over the page (Settings and the other command modals)
+  // set no pointer of their own over their empty parts: the page's showed there, and a page that had hidden it
+  // (`cursor: none`, a video player when idle) left the pointer invisible over them, never updated since the covered
+  // page gets no moves. Covered, the page adds no cursor rect, and sets no cursor: not
+  // one it sends meanwhile, nor Chromium 158's re-set on a move (both ask `-shouldChangeCurrentCursor`; without that
+  // method the hook isn't installed). `-setIgnoresMouseMoves:` rebuilds its rects when that changes.
+  SEL rectsSel = @selector(resetCursorRects);
+  Hook(cls, rectsSel, ^id(IMP orig) {
+    return ^(NSView* self) {
+      if (RWHVShielded(self)) {
+        return;
+      }
+      ((void (*)(id, SEL))orig)(self, rectsSel);
+    };
+  });
+  SEL changeSel = NSSelectorFromString(@"shouldChangeCurrentCursor");
+  Hook(cls, changeSel, ^id(IMP orig) {
+    return ^BOOL(NSView* self) {
+      if (RWHVShielded(self)) {
+        return NO;
+      }
+      return ((BOOL (*)(id, SEL))orig)(self, changeSel);
+    };
+  });
 }
 
 static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
@@ -2956,8 +2986,28 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
 }
 
 - (void)setIgnoresMouseMoves:(BOOL)ignore {
+  const BOOL changed = _ignoresMouseMoves != ignore;
   _ignoresMouseMoves = ignore;
   [self instrumentRenderWidgetView];
+  if (!changed) {
+    return;
+  }
+  // The page's cursor rect goes while it's covered and comes back after (the `resetCursorRects` hook); its own pointer
+  // follows on the next move over it.
+  NSView* rwhv = [self renderWidgetView];
+  NSWindow* w = rwhv.window;
+  if (!w) {
+    return;
+  }
+  [w invalidateCursorRectsForView:rwhv];
+  // Covered under a still pointer: the page's pointer (one it hid too) gives way to the arrow at once, not on the next
+  // move; what covers it sets its own from there.
+  if (ignore && w.isKeyWindow) {
+    const NSPoint p = [rwhv convertPoint:[w convertPointFromScreen:NSEvent.mouseLocation] fromView:nil];
+    if (NSPointInRect(p, rwhv.visibleRect)) {
+      [NSCursor.arrowCursor set];
+    }
+  }
 }
 
 // Root cause of "the host resized but the page kept its old size" (E2E render, mini-window move):

@@ -478,8 +478,9 @@ extension UISuites {
   /// round.
   /// How much darker the strips just outside each of its edges are with the row out than with it in, the same pixels, the
   /// rows' titles blank (luminance 0…255; bands 0-2, 2-4, 4-6 and 6-10 pt from the edge), at rest and held while it
-  /// pours, light and dark. Each line is logged. Below it clearly darker than above it and beside it, as a selected
-  /// page's pill measures (`UISidebarEmbossTests`: a shadow under the pill, none above).
+  /// pours out (0.30-0.70 s) and back (held part way closing), light and dark. Each line is logged. Below it clearly
+  /// darker than above it and beside it, as a selected page's pill measures (`UISidebarEmbossTests`: a shadow under the
+  /// pill, none above), and below it the strongest side: never the right one (0.75 pt right against 1.25 pt down).
   func addGlassShadowTests(_ s: E2ESuite) {
     s.test("glass legibility, shadow: the open workspace row casts its drop shadow below it, as the page rows do, at rest and while it pours (light and dark)",
            timeout: 600, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
@@ -528,19 +529,39 @@ extension UISuites {
         app.colorScheme = scheme
         await ctx.sleep(1.0)
         try await rig.ink(false, rows: true)
-        for held in [nil, 0.60, 0.70] as [Double?] {
-          let phase = held.map { String(format: "pour %.2f s", $0) } ?? "at rest"
-          view.dripHeldAt = held
-          try await clickIcon()
-          try await ctx.waitUntil("the row is out", timeout: 3) { held == nil ? row.isInteractive : row.isVisible }
-          await E2EInput.hover(to: rig.away, in: w)
+        // At rest, held through the pour out, and held part way back (closing is the same shapes backwards, from the
+        // row at rest).
+        var points: [(held: Double?, closing: Bool)] = [(nil, false)]
+        for t in [0.30, 0.45, 0.55, 0.60, 0.64, 0.70] { points.append((t, false)) }
+        for t in [0.64, 0.55, 0.45, 0.30] { points.append((t, true)) }
+        for (held, closing) in points {
+          let phase = held.map { String(format: closing ? "closing %.2f s" : "pour %.2f s", $0) } ?? "at rest"
+          if closing {
+            try await clickIcon()
+            try await ctx.waitUntil("the row is out and still", timeout: 3) { row.isInteractive }
+            await E2EInput.hover(to: rig.away, in: w)
+            await ctx.sleep(0.6)
+            view.dripHeldAt = held
+            row.dismiss()
+          } else {
+            view.dripHeldAt = held
+            try await clickIcon()
+            try await ctx.waitUntil("the row is out", timeout: 3) { held == nil ? row.isInteractive : row.isVisible }
+            await E2EInput.hover(to: rig.away, in: w)
+          }
           await ctx.sleep(held == nil ? 0.8 : 0.6)
           let r = try shapeRect(at: held)
           let out = try strips(r)
-          self.keepCrop(ctx, w, r, name: "glass-shadow-\(held.map { "pour-\(Int($0 * 100))" } ?? "rest")-\(scheme.rawValue)")
+          let name = held.map { "\(closing ? "closing" : "pour")-\(Int(($0 * 100).rounded()))" } ?? "rest"
+          self.keepCrop(ctx, w, r, name: "glass-shadow-\(name)-\(scheme.rawValue)")
           view.dripHeldAt = nil
           await ctx.sleep(0.4)
-          try await Self.closeRow(rig)
+          if closing {
+            try await ctx.waitUntil("the row is in", timeout: 4) { !row.isVisible }
+            await ctx.sleep(0.3)
+          } else {
+            try await Self.closeRow(rig)
+          }
           await ctx.sleep(0.4)
           let closed = try strips(r)
           /// How much darker each band outside `side` is with the row out.
@@ -553,16 +574,30 @@ extension UISuites {
             lines.append(line)
           }
           let near = { (side: String) in depths(side).first ?? .nan }
-          let summary = String(format: "%@, %@: 0-2 pt darker below %.1f, right %.1f, left %.1f, above %.1f", scheme.title, phase,
-                               near("bottom"), near("right"), near("left"), near("top"))
+          /// The shadow's own strength 0-2 pt off `side`: the share of the light it takes there. The same shadow takes
+          /// more levels off a brighter ground and fewer off a darker one (mid-pour in dark the band right of the shape
+          /// lies over the row's own place, 51 against 36 below it; at 0.45 s the band under the dot lies over a page's
+          /// icon, 96 in light against 231), so the sides are compared by share, not by levels.
+          let ground = { (side: String) in max(closed[side]?.first ?? .nan, 1) }
+          let share = { (side: String) in near(side) / ground(side) }
+          /// At least one level's share: a side with no shadow at all isn't halved to nothing.
+          let beside = { (side: String) in max(share(side), 1 / ground(side)) }
+          let summary = String(format: "%@, %@: 0-2 pt darker below %.1f, right %.1f, left %.1f, above %.1f; share of the light below %.3f, right %.3f",
+                               scheme.title, phase, near("bottom"), near("right"), near("left"), near("top"), share("bottom"), share("right"))
           // The shadow below it, at rest and while it pours (the page rows' 11.5 % / 45 % black, 0.75 pt right and
-          // 1.25 pt down); ours lost the bottom one mid-pour once (its mask clipped at the row's bounds).
-          let floor: Double = scheme == .dark ? 2 : 5
-          ctx.expect(near("bottom") >= floor, "\(scheme.title), \(phase): the row's drop shadow below it", summary)
+          // 1.25 pt down); ours lost the bottom one mid-pour once (its mask clipped at the row's bounds). The floor: 5
+          // levels in light and 2 in dark over the sidebar under the row at rest (231 and 36).
+          let floor: Double = scheme == .dark ? 2.0 / 36 : 5.0 / 231
+          ctx.expect(share("bottom") >= floor, "\(scheme.title), \(phase): the row's drop shadow below it", summary)
           // Leaning down: below clearly darker than beside it (left) and above it, at rest and mid-pour (the neck has
           // snapped by 0.27 s; mid-pour the moving shadow once fell upward). Not an equal shadow all round.
-          ctx.expect(near("bottom") >= 2 * max(near("left"), 1), "\(scheme.title), \(phase): the shadow falls below the row, not round its left side", summary)
-          ctx.expect(near("bottom") >= 2 * max(near("top"), 1), "\(scheme.title), \(phase): the shadow falls below the row, not above it", summary)
+          ctx.expect(share("bottom") >= 2 * beside("left"), "\(scheme.title), \(phase): the shadow falls below the row, not round its left side", summary)
+          ctx.expect(share("bottom") >= 2 * beside("top"), "\(scheme.title), \(phase): the shadow falls below the row, not above it", summary)
+          // Below it the strongest side, the right one too (the shadow leans down, not right): mid-pour in dark
+          // a light rim round the moving shape (its fill and the picture under it each half drawn on the edge) once took
+          // the shadow below it to 5.2 against 8.5 on the right (a test Mac, 0.60 s).
+          ctx.expect(share("bottom") >= share("right"), "\(scheme.title), \(phase): the shadow below the row is its strongest, not the right one", summary)
+          lines.append(summary)
           if held == nil {
             // Short, as the page rows' (1.5 pt blur): nothing 4-6 pt out on any side (the all-round lift had 7-9 there).
             for side in ["left", "right", "bottom", "top"] {

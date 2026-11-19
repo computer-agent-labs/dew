@@ -879,7 +879,8 @@ struct TitleBarPill: View {
         Button("Customize Buttons…") { app.customizeButtons() }
       }
     }
-    .dewPopover(isPresented: $showingSitePreferences, arrowEdge: .bottom) {
+    // Pointed at the whole top bar, opened from its menu: its buttons' clicks go through.
+    .dewPopover(isPresented: $showingSitePreferences, arrowEdge: .bottom, anchorClickPassesThrough: true) {
       if let host = tab.url?.host(), let commands = app.commandSystem {
         commands.sitePreferencesPopover(host: host, isSideTab: side, privateProfile: app.privateProfile(of: tab),
                                         pageProfile: app.pageProfile(of: tab), pageURL: tab.url, tabID: tab.id)

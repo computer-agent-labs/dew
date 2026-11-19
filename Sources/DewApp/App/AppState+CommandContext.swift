@@ -780,6 +780,8 @@ extension AppState: CommandContext {
   }
 
   /// "Clear data (N websites)": those sites' cookies and storage; "Clear data (all websites)": the whole profile.
+  /// The person's own act, so live sync sends the sites it empties marked `cleared`: the server takes them, however many
+  /// (`LiveSyncService.websiteDataCleared`), and they go from the account's other Macs too.
   func clearWebsiteData(domains: [String]?, profileID: UUID?) async {
     guard let profile = websiteDataProfile(profileID) else { return }
     if let domains {
@@ -787,6 +789,7 @@ extension AppState: CommandContext {
     } else {
       await engine.clearBrowsingData(profile: profile, since: nil)
     }
+    if let browserProfile = library.profile(withID: profileID) { liveSync?.websiteDataCleared(profile: browserProfile, sites: domains) }
   }
 
   /// The Chromium profile of a known profile (nil: Personal's, the shared one).

@@ -3,8 +3,7 @@ import SwiftUI
 import XCTest
 @testable import DewCore
 
-/// Dew's own popovers (`DewPopover`): where the bubble goes and, with our glass (`make test GLASS=own` or `GLASS=max`),
-/// what shows and closes it.
+/// Dew's own popovers (`DewPopover`): where the bubble goes, and what shows and closes it.
 @MainActor
 final class DewPopoverTests: XCTestCase {
   private let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
@@ -232,10 +231,64 @@ final class DewPopoverTests: XCTestCase {
     // On the panel but off the bubble (a corner's curve): outside.
     popover.mouseDown(try XCTUnwrap(press(NSPoint(x: 2, y: 2), in: window)))
     XCTAssertFalse(popover.isShown)
-    // In the parent window: outside.
+    // In the parent window: outside, and it goes on to what's under it.
     popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-    popover.mouseDown(try XCTUnwrap(press(NSPoint(x: 5, y: 5), in: parent)))
+    XCTAssertFalse(popover.mouseDown(try XCTUnwrap(press(NSPoint(x: 5, y: 5), in: parent))))
     XCTAssertFalse(popover.isShown)
+    // On what it points at (its button): closes it and goes no further, so the button doesn't open it again.
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    let onAnchor = NSPoint(x: anchor.frame.midX, y: anchor.frame.midY)
+    XCTAssertTrue(popover.mouseDown(try XCTUnwrap(press(onAnchor, in: parent))))
+    XCTAssertFalse(popover.isShown)
+    // Unless its anchor holds other controls: closes it and goes on.
+    popover.anchorClickOnlyCloses = false
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    XCTAssertFalse(popover.mouseDown(try XCTUnwrap(press(onAnchor, in: parent))))
+    XCTAssertFalse(popover.isShown)
+  }
+
+  func testFromTheStartOfItsCloseItTakesNoClickAndShownAgainItDoes() throws {
+    let (_, anchor) = makeParent()
+    let popover = makePopover(.transient, delegate: Delegate())
+    popover.animates = true
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    let window = try XCTUnwrap(popover.window as? DewPopoverWindow)
+    XCTAssertFalse(window.fading)
+    popover.close()
+    XCTAssertTrue(window.fading)   // through its fade, not only once it's gone
+    popover.closeNow()
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    XCTAssertFalse(window.fading)
+    popover.closeNow()
+  }
+
+  func testFadingItTakesNoNewPressButAPressBegunBeforeGetsItsRelease() throws {
+    let (_, anchor) = makeParent()
+    let counter = PressCounter(frame: NSRect(x: 0, y: 0, width: 180, height: 60))
+    let controller = NSViewController()
+    controller.view = counter
+    let popover = DewPopover()
+    popover.animates = true
+    popover.contentViewController = controller
+    popover.contentSize = counter.frame.size
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    let window = try XCTUnwrap(popover.window)
+    let middle = NSPoint(x: window.frame.width / 2, y: window.frame.height / 2)
+    func send(_ type: NSEvent.EventType) throws {
+      window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: middle, modifierFlags: [], timestamp: 0,
+                                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                        clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+    }
+    // Pressed, then closed: its release still comes.
+    try send(.leftMouseDown)
+    popover.close()
+    try send(.leftMouseUp)
+    XCTAssertEqual([counter.downs, counter.ups], [1, 1])
+    // Pressed while it fades: nothing of it.
+    try send(.leftMouseDown)
+    try send(.leftMouseUp)
+    XCTAssertEqual([counter.downs, counter.ups], [1, 1])
+    popover.closeNow()
   }
 
   func testItsParentClosingClosesIt() throws {
@@ -247,4 +300,12 @@ final class DewPopoverTests: XCTestCase {
     XCTAssertFalse(popover.isShown)
     XCTAssertTrue(popover.animates)
   }
+}
+
+/// Counts the presses and releases that reach it.
+private final class PressCounter: NSView {
+  var downs = 0, ups = 0
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func mouseDown(with event: NSEvent) { downs += 1 }
+  override func mouseUp(with event: NSEvent) { ups += 1 }
 }

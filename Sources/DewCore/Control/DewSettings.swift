@@ -83,7 +83,7 @@ public enum DewSettings {
                set: { env, value in env.context.colorScheme = ColorSchemeSetting(rawValue: value) ?? .magic }),
     // The Custom theme's colours as JSON (`CustomTheme`): {"dots":[{"hue":40,"chroma":0.8}],"intensity":0.5,"grain":0,
     // "appearance":"auto"}; setting it switches the theme to Custom.
-    DewSetting("theme-colors", section: "General", title: "Custom theme colours (JSON)", kind: .text,
+    DewSetting("theme-colors", section: "General", title: "Personal theme colours (JSON)", kind: .text,
                get: { $0.context.customTheme.json },
                set: { env, value in
                  guard let theme = try? JSONDecoder().decode(CustomTheme.self, from: Data(value.utf8)) else {

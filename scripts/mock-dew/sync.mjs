@@ -95,11 +95,12 @@ export function createSyncRoutes(ctx) {
   };
 
   // As live.ts's `cookieWipe`: a push emptying 5 or more sites that have cookies is a wipe, refused with its other sets
-  // over sites with cookies, and that device's empty sets over sites with cookies are refused for 15 minutes after. A
-  // set marked `cleared` never counts.
+  // over sites with cookies, and that device's empty sets over sites with cookies are refused for 15 minutes after. An
+  // empty set marked `cleared` (Clear data) never counts.
   function cookieWipe(l, device, changes) {
     const over = changes.filter((c) => {
-      if (c.collection !== 'cookies' || c.cleared === true || c.delete !== undefined) return false;
+      if (c.collection !== 'cookies' || c.delete !== undefined) return false;
+      if (c.cleared === true && Array.isArray(c.set?.cookies?.[0]) && c.set.cookies[0].length === 0) return false;
       const row = l.rows.get(`cookies/${c.id}`);
       return row && row.deletedAt === undefined && Array.isArray(row.fields.cookies) && row.fields.cookies.length > 0;
     });

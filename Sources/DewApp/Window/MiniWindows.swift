@@ -87,6 +87,8 @@ final class MiniWindowRegistry {
     // What the page was asking in the main window comes along (a page returned with an unanswered question, then
     // popped out again).
     for modal in app.modals.take(for: tab.id) { controller.modals.present(modal, for: tab.id) }
+    // Its pop-up left unseen when its mini-window closed with the close light comes back with it.
+    if let popup = app.effects.unseenPopup(of: tab) { controller.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
     // The first link from another app shows `MiniWindowExternalTip` (once: `Tips`).
     if external, app.tips.shouldShow(.miniWindowLinks) {
       app.tips.markSeen(.miniWindowLinks)
@@ -163,11 +165,16 @@ final class MiniWindowRegistry {
     for id in Array(controllers.keys) { close(tabID: id) }
   }
 
-  /// - Parameter main: the page goes back to the main window: the questions it was asking here show there (else they
-  ///   are answered no).
-  func close(tabID: UUID, handingPromptsTo main: ModalPresenter? = nil) {
+  /// - Parameters:
+  ///   - main: the page goes back to the main window: the questions it was asking here show there (else they are
+  ///     answered no and its pop-up closes).
+  ///   - showingPage: the main window shows the page. False (the close light, "Open subpage?"): the page stays in its
+  ///     workspace unseen, and so does its pop-up, rather than covering whatever page that window shows; it shows again
+  ///     with the page (`AppEffects.unseenPopup(of:)`).
+  func close(tabID: UUID, handingPromptsTo main: ModalPresenter? = nil, showingPage: Bool = true) {
     guard let controller = controllers[tabID] else { return }
     controller.promptsHandOff = main
+    controller.handOffShowsPage = showingPage
     controller.close()
   }
 
@@ -428,6 +435,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   let modals = ModalPresenter()
   /// Where the page's unanswered questions go when the window closes (`MiniWindowRegistry.close(tabID:handingPromptsTo:)`).
   var promptsHandOff: ModalPresenter?
+  /// `promptsHandOff`'s window shows the page: its pop-up goes there too (else it stays with the page, unseen).
+  var handOffShowsPage = true
   let state: MiniWindowState
   /// A link's "Keep in" ⌄ list, kept built for the window's life (nil for a page popped out from the sidebar).
   private(set) var workspaceList: MiniWindowWorkspaceList?
@@ -564,11 +573,13 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
 
   /// The page's unanswered questions follow it back to the main window; when it closes instead (Done, signing out,
   /// quitting) they are answered no and its pop-up closes. A "Close pop-up?" asked here is dropped (its buttons act on
-  /// this window's questions); the pop-up itself follows the page.
+  /// this window's questions); the pop-up itself follows the page: to the main window when it shows the page there,
+  /// else it stays open with the page, unseen, and shows again when the page does (`AppEffects.unseenPopup(of:)`).
   private func settlePagePrompts() {
     for modal in modals.take() {
       if let promptsHandOff {
         if case .confirmation = modal { continue }
+        if modal.isPopup, !handOffShowsPage { continue }
         promptsHandOff.present(modal, for: tab?.id)
       } else if case .popup(let handle, _) = modal {
         app.runtime.closePopup(handle)
@@ -877,8 +888,13 @@ final class MiniWindow: NSWindow {
   /// See `MainWindow.keyEventFallback` (a pop-out leaves full screen after HTML fullscreen too).
   var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
 
-  // Pointer action: none — keys only
+  /// macOS's title-bar double-click counts no clicks here: two quick clicks on ⌄ or the header's other buttons never zoom
+  /// the window, and a double-click on the header's empty strip zooms it once, by the strip's own (`TopBarChromeNSView`).
+  private(set) lazy var titleBarDoubleClick = TitleBarDoubleClickFilter(window: self) { _ in false }
+
+  // Pointer action: none — keys, and the title bar's double-click kept to the strip
   override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown { titleBarDoubleClick.prepare() }
     ExitKeyKeeper.noteInput(event, in: self)
     guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }
     if let event = fallback(event) { super.sendEvent(event) }

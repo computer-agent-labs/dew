@@ -194,6 +194,8 @@ final class OnboardingSystem {
     // Off the import page (Continue, Continue without it, Start fresh): a wait for a System Settings switch stops, so
     // nothing comes in later behind another page.
     if model.page != .importData { stopWaitingForSwitch() }
+    // Look opens on its tiles, coming back to it too.
+    if model.page != .look { editingCustomTheme = false }
     switch model.page {
     case .importData:
       prepareImportIfNeeded()
@@ -418,6 +420,7 @@ final class OnboardingSystem {
   /// The chevron. From what comes over back to the browsers, the page stops following the import, and a wait for a System
   /// Settings switch stops (it doesn't go on behind the browsers once the switch is on).
   func goBack() {
+    if model.page == .look, editingCustomTheme { closeCustomTheme(); return }
     if model.page == .importData, model.importStage == .what {
       importFollower?.cancel()
       if stopWaitingForSwitch() { importFlow?.problem = nil }
@@ -533,6 +536,28 @@ final class OnboardingSystem {
     set { env.context.colorScheme = newValue }
   }
 
+  /// The Custom theme's colours (the theme picker's; Settings' Edit theme changes the same).
+  var customTheme: CustomTheme {
+    get { env.context.customTheme }
+    set { env.context.customTheme = newValue }
+  }
+
+  /// Look shows the theme picker in place of the tiles (Personal picked), the app on the right following it.
+  var editingCustomTheme = false
+
+  /// Personal's tile: picks the Custom theme and opens the picker.
+  func editCustomTheme() {
+    colorScheme = .custom
+    model.moveWithinPage(back: false)
+    editingCustomTheme = true
+  }
+
+  /// Back from the picker to the tiles (Personal stays picked).
+  func closeCustomTheme() {
+    model.moveWithinPage(back: true)
+    editingCustomTheme = false
+  }
+
   /// The passwords the import brought ("214" from "Arc"), for The basics.
   var importedPasswords: (count: String, source: String)? {
     guard let summary = importSummary, summary.passwords > 0 else { return nil }
@@ -541,6 +566,14 @@ final class OnboardingSystem {
 
   /// Magic's tint in the preview: a violet (the new page's gradient leaves the brand accent as it is).
   var magicTint: Color { SetupLookThumbnail.defaultMagicTint }
+
+  // MARK: App icon
+
+  /// Dew's icon in the Dock (Settings › General › Look's App icon): picked here, it's on the Dock at once.
+  var appIcon: AppIconController.Choice {
+    get { AppIconController.shared.choice }
+    set { AppIconController.shared.select(newValue) }
+  }
 
   // MARK: Basics
 
@@ -698,10 +731,22 @@ final class OnboardingSystem {
       spec.adBlocked = adBlockerOn
       // New Page's key in the shortcut mode picked.
       spec.newPageKeys = SetupShortcutExample.keys(settings.shortcutMappingMode)
+    case .appIcon:
+      // The Dock under the window, the icon picked in it.
+      spec.overlay = .dock(icon: appIcon.rawValue)
     case .look, .basics, .defaultBrowser, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = magicTint.opacity(0.15) }
+    if model.page != .importData, colorScheme == .custom {
+      let theme = customTheme
+      spec.customTheme = theme
+      // The lit workspace in the theme's accent (none when its main colour is near grey: the example's rose stays).
+      if let light = theme.accent(dark: false), let dark = theme.accent(dark: true) {
+        spec.accent = Color(rgba: light).opacity(0.45)
+        spec.accentDark = Color(rgba: dark).opacity(0.45)
+      }
+    }
     if model.page == .basics {
       spec.overlay = .lazySearch(lazySearchLook)
     }

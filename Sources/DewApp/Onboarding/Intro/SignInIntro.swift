@@ -181,6 +181,7 @@ final class SignInIntro: NSObject {
     window.ignoresMouseEvents = true
     model.reveal = SignInCardReveal(frame: .hidden)
     app.signInIntro = model
+    seeThrough()
     IntroStage.afterSystemPrompts { [weak self] answered in
       guard let self, !isFinished else { return }
       window.ignoresMouseEvents = false
@@ -194,6 +195,14 @@ final class SignInIntro: NSObject {
       Self.fadeIn(window) { [store] in if noMetal { store.markPlayed() } }
       onFinished()
     }
+  }
+
+  /// The window see-through while the intro plays, as `MainWindowController` makes it: the desktop picture under the
+  /// frame (`RootView`) is left out until the intro ends, but if it was laid before the intro began it made the window
+  /// opaque, which would hide the glass's light behind the card. At the end the picture comes back and makes it opaque.
+  private func seeThrough() {
+    window.isOpaque = false
+    window.backgroundColor = .clear
   }
 
   /// The card hidden from its first frame and raised over the glass, which lines up with it (the window is the card by
@@ -214,6 +223,7 @@ final class SignInIntro: NSObject {
       model.ring = (ring.start, ring.speed * height, ring.soft * height)
     }
     app.signInIntro = model
+    seeThrough()
     setStoplights(0)
     // The window's own shadow follows its pixels (on while the type is alone on the glass, it traced faint rings around
     // the letters) and switching it on made the card's edge tick: its shadow comes in with its glass, drawn in a window

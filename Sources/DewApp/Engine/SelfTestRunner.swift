@@ -167,6 +167,7 @@ final class SelfTestRunner {
     case "videoflicker": await suiteVideoFlicker()
     case "gumloop": await suiteGumLoop()
     case "isoext": await suiteIsolatedExtensions()
+    case "engineupgrade": await suiteEngineUpgrade()
     case "profiles": await suiteProfiles()
     case "accounts": await suiteAccounts()
     case "profilestore": await suiteProfileStore()
