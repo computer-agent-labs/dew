@@ -429,6 +429,7 @@ final class TwinSidebar: NSView {
     let column = placement == .floating ? geometry.floatingSidebarColumn : geometry.dockedSidebarColumn
     let frame = panel ?? column
     placeHeader(geometry, panel: panel, motion: motion)
+    panelHeader.panelShown = shown && panel != nil
     let hiddenX = -(frame.maxX + Self.shadowReach)
     let x = shown ? frame.minX : hiddenX
     if placementChanged && !wasShown {

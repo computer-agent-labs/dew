@@ -3,8 +3,9 @@ import DewCore
 
 /// The floating sidebar panel's header (TopBar/TopBarView.swift's `TopBarLeftSegment(floating: true)`, in AppKit): the
 /// stoplights and the sidebar toggle exactly where the top bar has them on the band under the panel (23 pt from the
-/// window's edge, 15 in full screen without the stoplights), 10 pt apart (the stoplights 5 more), and Lazy Search at the
-/// panel's end, 15 pt in, while it fits; on the window's drag surface, whose hover keeps the panel open.
+/// window's edge, 15 in full screen without the stoplights), 10 pt apart (the stoplights 5 more), and the sidebar's row
+/// ("Your buttons": Lazy Search by default) at the panel's end, 8 pt in, folding into its "…" when short of room; on the
+/// window's drag surface, whose hover keeps the panel open. Customized here while the panel shows.
 @MainActor
 final class TwinPanelHeader: NSView {
   private let app: AppState
@@ -12,6 +13,8 @@ final class TwinPanelHeader: NSView {
   private let sidebarToggle = TwinTopBarButton(symbol: "sidebar.left", identifier: "topbar.sidebarToggle")
   private let lazySearch = TwinTopBarButton(symbol: "magnifyingglass", identifier: "topbar.lazySearch")
   private let chrome = TopBarChromeNSView()
+  private let row: TwinButtonCluster
+  private let rowProbe = TwinAnchorHost()
   private var toolTips: [TwinToolTip] = []
   private var observation: TwinObservation?
   /// Its row's top inside it, and the panel's left edge in the window.
@@ -28,9 +31,21 @@ final class TwinPanelHeader: NSView {
     didSet {
       lights.zoomActive = !isHiddenWhenOut
       guard isHiddenWhenOut != oldValue else { return }
+      row.editable = panelShown && !isHiddenWhenOut
+      needsLayout = true
       for (button, id) in [(sidebarToggle, "topbar.sidebarToggle"), (lazySearch, "topbar.lazySearch")] {
         if isHiddenWhenOut { E2EViewFramesTwin.untag(button) } else { E2EViewFramesTwin.tag(button, id) }
       }
+    }
+  }
+
+  /// The floating panel is on screen (`SidebarContainer`'s `shown`): its row is customizable only then; hidden, it stays
+  /// mounted off screen, and the strip's row is the one in sight.
+  var panelShown = false {
+    didSet {
+      guard panelShown != oldValue else { return }
+      row.editable = panelShown && !isHiddenWhenOut
+      needsLayout = true
     }
   }
 
@@ -42,9 +57,22 @@ final class TwinPanelHeader: NSView {
   init(app: AppState) {
     self.app = app
     lights = TwinTrafficLights(app: app)
+    row = TwinButtonCluster(place: .sidebar, app: app, home: [.lazySearch: lazySearch])
+    row.editable = false
     super.init(frame: .zero)
     wantsLayer = true
-    for view in [chrome, lights, sidebarToggle, lazySearch] as [NSView] { addSubview(view) }
+    for view in [chrome, lights, rowProbe, sidebarToggle, row] as [NSView] { addSubview(view) }
+    row.barProbe = rowProbe
+    row.tipsShowWhen = { [weak self] in !(self?.isHiddenWhenOut ?? true) }
+    // The row's buttons glide to a new layout (a drop changes it outside `withAnimation`, `ButtonEditing.dragEnded`).
+    row.onChange = { [weak self] motion in
+      guard let self else { return }
+      self.layoutMotion = motion.flatMap { AnimationPolicy.app($0) }
+      self.needsLayout = true
+      self.layoutSubtreeIfNeeded()
+      self.layoutMotion = nil
+    }
+    chrome.customizeButtons = { [weak app] in app?.customizeButtons() }
     // Today's floating header is the same left segment as the top bar's, its strip `topbar.dragStrip.left`; while
     // the panel is out, `accessibilityChildren` above leaves it out of the tree.
     chrome.setAccessibilityIdentifier("topbar.dragStrip.left")
@@ -131,17 +159,11 @@ final class TwinPanelHeader: NSView {
       put(lights, CGRect(x: x, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
       x += size.width + 5 + 10
     }
-    // Both 35 pt, as the top bar's (`TwinTopBar.buttonSize`): today's `TopBarButtonStyle` frame takes its whole width.
-    var toggleSize = TwinTopBar.buttonSize(sidebarToggle)
-    var searchSize = TwinTopBar.buttonSize(lazySearch)
-    // Today's ViewThatFits row, as the top bar's (`TwinTopBar.leftRow`): search at the panel's end, or left out.
-    let row = TwinTopBar.leftRow(toggle: sidebarToggle, search: lazySearch, x: x, width: bounds.width)
-    toggleSize.width = row.toggleWidth
-    searchSize.width = row.searchWidth
-    lazySearch.isHidden = row.searchHidden
-    put(sidebarToggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
-    let searchX = row.searchX
-    put(lazySearch, CGRect(x: searchX, y: rowTop + (rowHeight - searchSize.height) / 2, width: searchSize.width, height: searchSize.height))
+    row.layoutMotion = layoutMotion
+    _ = TwinTopBar.placeSidebarRow(toggle: sidebarToggle, row: row, probe: rowProbe, x: x, rowTop: rowTop, width: bounds.width,
+                                   bandRoom: 0, put: put)
+    // Out, its row isn't found (its buttons' ids are the top bar's own over the docked sidebar).
+    if isHiddenWhenOut { row.isHidden = true }
     chrome.frame = bounds
   }
 }
