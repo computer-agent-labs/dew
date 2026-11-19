@@ -845,10 +845,25 @@ final class TwinNewExtensionPopover: NSView {
 
   override var fittingSize: NSSize { NSSize(width: 220, height: 17 + topHeight + 10 + pin.fittingSize.height + 17) }
 
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    needsLayout = true
+  }
+
   override func layout() {
     super.layout()
-    layer?.backgroundColor = LiquidGlass.isAvailable
+    // `popoverFill(theme.background)`: the theme's background at the frame's glass fill on the popover's frame view (the
+    // bubble's clip), so it covers the arrow too, as Workspace Settings' does; on this view alone the arrow was left
+    // empty (an outline only).
+    let fill = LiquidGlass.isAvailable
       ? colors.background.opacity(colors.frameGlassFillOpacity(dark: ColorMath.isDark(effectiveAppearance))).cgColor(in: effectiveAppearance) : nil
+    if let frameView = superview {
+      frameView.wantsLayer = true
+      frameView.layer?.backgroundColor = fill
+      layer?.backgroundColor = nil
+    } else {
+      layer?.backgroundColor = fill
+    }
     oldSurface?.frame = bounds
     oldSurface?.needsLayout = true
     let inner = bounds.insetBy(dx: 15, dy: 17)
@@ -872,7 +887,9 @@ final class TwinExtensionNavButton: NSView {
   private let app: AppState
   private let style: Style
   private let bloated: Bool
-  private let label = NSTextField(labelWithString: "")
+  /// A `TwinLabel`: its natural width holds the cell's 2 pt either side (a plain label's is the bare text's on macOS 26,
+  /// which cut "Pin to left panel" to "Pin to left pa…").
+  private let label = TwinLabel(labelWithString: "")
   private let glyph = TwinStillLayer()
   private let icon: String?
   private let edge = TwinStillShapeLayer()
@@ -919,8 +936,19 @@ final class TwinExtensionNavButton: NSView {
 
   private var pad: CGFloat { bloated ? 10 : 8 }
 
+  /// The symbol's size at the title's point size and weight (its colour doesn't change it).
+  private var glyphSize: CGSize {
+    guard let icon, let g = TwinSymbols.image(icon, pointSize: bloated ? 12 : 13, weight: .semibold, color: .labelColor,
+                                              appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) else { return .zero }
+    return g.size
+  }
+
+  /// The HStack's height is its taller part's: `pin.fill` at 13 pt stands taller than the title's line (34 pt today, not 32).
   override var fittingSize: NSSize {
-    NSSize(width: label.intrinsicContentSize.width + pad * 2, height: ceil(label.intrinsicContentSize.height) + pad * 2)
+    let g = glyphSize
+    let content = CGSize(width: label.intrinsicContentSize.width + (g.width > 0 ? g.width + 4 : 0),
+                         height: max(ceil(label.intrinsicContentSize.height), ceil(g.height)))
+    return NSSize(width: content.width + pad * 2, height: content.height + pad * 2)
   }
 
   private var colors: (background: NSColor, foreground: NSColor) {
