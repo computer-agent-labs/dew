@@ -393,7 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                  networkSuggestions: !options.mockEngine)
     commandSystem = commands
     app.commandSystem = commands
-    app.historyIndex.didChange = { [weak commands] in commands?.historyDidChange() }
+    app.historyIndex.didChange = { [weak commands] reloaded in commands?.historyDidChange(reloaded: reloaded) }
     let env = commands.env
     commands.resolver.miniWindowTabID = { [weak app] window in app?.effects.miniWindows.tabID(for: window) }
     // Each browser window's own panes and questions (more windows: the responder's window's).

@@ -133,6 +133,9 @@ final class CommandSystem {
   func install() {
     resolver.isBrowserWindow = { $0 is MainWindow }
     monitor.install()
+    // History is re-indexed off the main actor after each change (`historyDidChange`): an opening reads the last one
+    // indexed meanwhile.
+    LazySearchSnapshot.opensOnIndexedHistory = ProcessInfo.processInfo.environment["DEW_COMMAND_OPEN_OLD"] != "1"
     prewarmLazySearch(after: 1)
     // ★'s index follows Shelves: rebuilt off the main actor after each change, not by the next ⌘K.
     env.context.shelfLibrary?.onShelvesChange = { [weak self] in
@@ -211,8 +214,10 @@ final class CommandSystem {
   }
 
   /// History changed (visit recorded, reload): re-index it for Lazy Search once browsing settles, off the main actor, so
-  /// the next presentation doesn't rebuild the history-derived lists itself.
-  func historyDidChange() {
+  /// the next presentation doesn't rebuild the history-derived lists itself (meanwhile it reads the history as last
+  /// indexed). A reload can have removed pages: until it's indexed, the next presentation indexes it itself.
+  func historyDidChange(reloaded: Bool = false) {
+    if reloaded { env.lazySearchCache.forgetIndexedHistory() }
     historyRewarm.schedule(after: 2) { [weak self] in self?.prewarmLazySearch() }
   }
 

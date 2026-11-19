@@ -53,6 +53,10 @@ public struct LazySearchSnapshot: Sendable {
   public var secondaryTabID: UUID?
   /// History items sorted by `visitScore` descending.
   public var history: [HistoryEntry]
+  /// `history` is the one last indexed, older than the app's (`capture(indexedHistoryOnly:)`).
+  public var historyBehind = false
+  /// Sites' names and searches from `history`, when the cache had them built (else the model reads history for them).
+  public var siteIndex: SiteSearch.SiteIndex?
   public var currentWorkspaceTopHits: [HistoryEntry]
   public var commands: [CommandRowSnapshot]
   public var extensions: [ExtensionSummary]
@@ -337,11 +341,20 @@ public struct LazySearchSnapshot: Sendable {
   /// out in the capture, before the card, as before.
   @MainActor public static var buildsTabIndexesLater = ProcessInfo.processInfo.environment["DEW_COMMAND_OPEN_OLD"] != "1"
 
+  /// An opening reads the history as last indexed off the main actor when a newer one waits to be indexed
+  /// (`capture(indexedHistoryOnly:)`). Set by the app, which keeps history indexed (`CommandSystem.install`); off
+  /// elsewhere and with `DEW_COMMAND_OPEN_OLD=1`: the new one is indexed in the capture.
+  @MainActor public static var opensOnIndexedHistory = false
+
   /// Captures the app state for a new Lazy Search presentation. What only depends on history (tokens, ranked domains,
   /// positions, candidates) and the tokens of unchanged tabs / command rows come from `env.lazySearchCache`.
   /// `tabIndexesLater`: the pages' search indexes are worked out on first read or `makeTabIndexes()` (same values).
+  /// `indexedHistoryOnly`: when history changed since it was last indexed off the main actor (a visit recorded a moment
+  /// ago), the snapshot reads the history as last indexed (`LazySearchIndexCache.indexedHistory`) instead of indexing
+  /// the new one in the opening's key handler; `historyBehind` says so, and the caller has it indexed
+  /// (`LazySearchModel`).
   @MainActor
-  public static func capture(_ env: CommandEnvironment, tabIndexesLater: Bool = false) -> LazySearchSnapshot {
+  public static func capture(_ env: CommandEnvironment, tabIndexesLater: Bool = false, indexedHistoryOnly: Bool = false) -> LazySearchSnapshot {
     let ctx = env.context
     let cache = env.lazySearchCache
     let previousCommands = cache.commandRows
@@ -349,7 +362,12 @@ public struct LazySearchSnapshot: Sendable {
       CommandRowSnapshot(id: $0.id, row: $0.row, keycaps: $0.shortcutStrings, previous: previousCommands[$0.id])
     }
     cache.commandRows = Dictionary(commands.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    let history = sortedByScore(cache.history(ctx.historyEntries(), merging: env.syntheticHistory))
+    var history = sortedByScore(cache.history(ctx.historyEntries(), merging: env.syntheticHistory))
+    var historyBehind = false
+    if indexedHistoryOnly, !cache.isIndexed(history), let indexed = cache.indexedHistory, cache.isIndexed(indexed) {
+      history = indexed
+      historyBehind = true
+    }
     cache.update(history)
     // (Filtered here too, so the cached history candidates are built for the tabs the snapshot keeps.)
     let shown = excludingPrivate(workspaces: ctx.workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: ctx.tabs,
@@ -360,6 +378,8 @@ public struct LazySearchSnapshot: Sendable {
     let precomputed = Precomputed(positions: cache.historyPositions(history),
                                   candidates: cache.historyCandidates(history, pendingTabIDs: pendingTabIDs(tabs: tabs, recentlyClosedTabs: closed)),
                                   tabTokens: cache.tabTokens)
+    // Indexed here, in full: the next opening can read it while a newer one waits.
+    if !historyBehind { cache.noteIndexed(history) }
     var snapshot = LazySearchSnapshot(
       workspaces: shown.workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: tabs, recentlyClosedTabs: closed,
       primaryTabID: ctx.primaryTabID, secondaryTabID: ctx.secondaryTabID, history: history,
@@ -369,6 +389,8 @@ public struct LazySearchSnapshot: Sendable {
       now: now, historyTokens: cache.table, domains: cache.rankedDomains(history, now: now), precomputed: precomputed,
       tabIndexesLater: tabIndexesLater)
     cache.tabTokenSource = snapshot.tabTokenSource
+    snapshot.historyBehind = historyBehind
+    snapshot.siteIndex = cache.siteIndex(for: history)
     let shownIDs = Set(snapshot.workspaces.map(\.id))
     snapshot.folders = ctx.folders.filter { shownIDs.contains($0.workspaceID) }
     snapshot.currencyRates = env.backend?.currencyRates.rates

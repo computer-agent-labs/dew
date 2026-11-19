@@ -162,7 +162,8 @@ public final class LazySearchModel {
     self.suggestionsClient = suggestionsClient
     // An opening: the pages' search indexes after the card's first frame (`makeSnapshotIndexes`), or at the first read.
     let captureStarted = DispatchTime.now().uptimeNanoseconds
-    self.snapshot = snapshot ?? LazySearchSnapshot.capture(env, tabIndexesLater: LazySearchSnapshot.buildsTabIndexesLater)
+    self.snapshot = snapshot ?? LazySearchSnapshot.capture(env, tabIndexesLater: LazySearchSnapshot.buildsTabIndexesLater,
+                                                           indexedHistoryOnly: LazySearchSnapshot.opensOnIndexedHistory)
     snapshotMs = Double(DispatchTime.now().uptimeNanoseconds - captureStarted) / 1e6
     self.text = request.text ?? ""
     self.textNotTypedByPerson = !(request.text ?? "").isEmpty
@@ -175,6 +176,9 @@ public final class LazySearchModel {
     self.targetWorkspaceID = request.workspaceID
     self.opensInMiniWindow = request.opensInMiniWindow
     if filterValue == .history { loadVisits() }
+    // The history it read is the one last indexed: the newer one is indexed now, off the main actor, for the next
+    // opening (this one keeps its rows).
+    if self.snapshot.historyBehind { Task { @MainActor [env] in await LazySearchSnapshot.prewarm(env) } }
     recompute()
     scheduleSuggestions()
     requestKeptPages()
@@ -1473,7 +1477,9 @@ extension LazySearchModel {
   /// History read once a presentation for sites' names and searches (`SiteSearch.SiteIndex`).
   private var siteIndex: SiteSearch.SiteIndex {
     if let cached = siteIndexCache { return cached }
-    let index = SiteSearch.SiteIndex(history: snapshot.history)
+    // Built off the main actor with the history's other indexes, when the snapshot found it; else read here, at the
+    // first letter typed (a few hundred ms with a real profile's history).
+    let index = snapshot.siteIndex ?? SiteSearch.SiteIndex(history: snapshot.history)
     siteIndexCache = index
     return index
   }

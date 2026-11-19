@@ -72,15 +72,16 @@ public final class LazySearchIndexCache {
   /// is the list `LazySearchSnapshot.capture` will read (`history(_:merging:)`, sorted).
   public func prewarmIndexes(history: [HistoryEntry], pendingTabIDs: Set<UUID>, now: Date) async {
     await prewarm(history)
-    if positions != nil, positionsHistory.matches(history), allCandidates != nil, allCandidatesHistory.matches(history),
-       domainCache?.fingerprint == Self.domainFingerprint(history, now: now) {
+    if isIndexed(history), siteIndexHistory.matches(history), domainCache?.fingerprint == Self.domainFingerprint(history, now: now) {
+      indexedHistory = history
       return   // already built for this history
     }
     let tokens = table
     let built = await Task.detached(priority: .utility) {
       (fingerprint: Self.domainFingerprint(history, now: now), domains: Self.rankDomains(history, now: now),
        positions: LazySearchSnapshot.HistoryPositions(history: history),
-       candidates: LazySearchSnapshot.HistoryCandidates(allOf: history, historyTokens: tokens))
+       candidates: LazySearchSnapshot.HistoryCandidates(allOf: history, historyTokens: tokens),
+       sites: SiteSearch.SiteIndex(history: history))
     }.value
     domainCache = (built.fingerprint, built.domains)
     positions = built.positions
@@ -88,6 +89,42 @@ public final class LazySearchIndexCache {
     allCandidates = built.candidates
     allCandidatesHistory = ArrayIdentity(history)
     candidates = nil
+    siteIndexValue = built.sites
+    siteIndexHistory = ArrayIdentity(history)
+    // A newer history may have been tokenised meanwhile (a capture): this one is still whole, its tokens kept by id.
+    if tokenisedHistory.matches(history) { indexedHistory = history }
+  }
+
+  // MARK: - The history last indexed off the main actor
+
+  /// The history every history-derived list was last built for off the main actor (`prewarmIndexes`): tokens,
+  /// positions, candidates and sites. An opening can read it while a newer history waits to be indexed
+  /// (`LazySearchSnapshot.capture(indexedHistoryOnly:)`): visits recorded in the last moments are missing from its rows
+  /// until the next one, and rebuilding everything for them in the opening's key handler held the keys typed behind it
+  /// (measured 2026-11-19: about a second with a full history, every time right after naming a new workspace).
+  public private(set) var indexedHistory: [HistoryEntry]?
+
+  /// History was reloaded (pages removed, cleared, a sync): the last indexed history may hold pages that are gone, so
+  /// no opening reads it until it's indexed again.
+  public func forgetIndexedHistory() { indexedHistory = nil }
+
+  /// `history` was indexed in full on the main actor (a capture): it's the one to read while a newer one waits.
+  func noteIndexed(_ history: [HistoryEntry]) {
+    if isIndexed(history) { indexedHistory = history }
+  }
+
+  /// Every list a capture derives from `history` is built for it already.
+  public func isIndexed(_ history: [HistoryEntry]) -> Bool {
+    tokenisedHistory.matches(history) && positions != nil && positionsHistory.matches(history)
+      && allCandidates != nil && allCandidatesHistory.matches(history)
+  }
+
+  private var siteIndexHistory = ArrayIdentity<HistoryEntry>()
+  private var siteIndexValue: SiteSearch.SiteIndex?
+
+  /// Sites' names and searches (`SiteSearch.SiteIndex`) for `history`, when built for it already (`prewarmIndexes`).
+  public func siteIndex(for history: [HistoryEntry]) -> SiteSearch.SiteIndex? {
+    siteIndexHistory.matches(history) ? siteIndexValue : nil
   }
 
   // MARK: - Merged history (app history + E2E synthetic rows)

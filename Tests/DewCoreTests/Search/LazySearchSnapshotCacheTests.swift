@@ -155,6 +155,43 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     XCTAssertEqual(describe(LazySearchSnapshot.capture(env)), describe(uncachedSnapshot()))
   }
 
+  // MARK: An opening reads the history as last indexed (indexing first would hold typing after a rename)
+
+  /// A visit recorded since history was last indexed: an opening that may read the indexed history does, as an uncached
+  /// build of it would, with its sites, and leaves the new one to the prewarm; once that's indexed, openings read it.
+  func testAnOpeningReadsTheLastIndexedHistoryWhileANewerOneWaits() async {
+    makeLargeState()
+    await LazySearchSnapshot.prewarm(env)
+    let indexed = describe(uncachedSnapshot())
+    context.history.append(entry(900, score: 1000, host: "new.example"))
+
+    let behind = LazySearchSnapshot.capture(env, indexedHistoryOnly: true)
+    XCTAssertTrue(behind.historyBehind)
+    XCTAssertEqual(describe(behind), indexed, "the history as last indexed")
+    XCTAssertNotNil(behind.siteIndex, "its sites, indexed with it")
+    XCTAssertFalse(env.lazySearchCache.isIndexed(context.historyEntries()), "the newer history isn't indexed in the opening")
+
+    await LazySearchSnapshot.prewarm(env)
+    let caughtUp = LazySearchSnapshot.capture(env, indexedHistoryOnly: true)
+    XCTAssertFalse(caughtUp.historyBehind)
+    XCTAssertEqual(describe(caughtUp), describe(uncachedSnapshot()), "the new history once indexed")
+  }
+
+  /// History reloaded (pages removed, cleared): what was indexed before is never read again, and a capture that isn't
+  /// allowed the indexed one reads the app's as before.
+  func testRemovedPagesAreNeverReadFromTheLastIndexedHistory() async {
+    makeLargeState()
+    await LazySearchSnapshot.prewarm(env)
+    context.history.removeFirst(10)
+    XCTAssertEqual(describe(LazySearchSnapshot.capture(env)), describe(uncachedSnapshot()), "not allowed: the app's history")
+    await LazySearchSnapshot.prewarm(env)
+    context.history.removeFirst(10)
+    env.lazySearchCache.forgetIndexedHistory()
+    let snapshot = LazySearchSnapshot.capture(env, indexedHistoryOnly: true)
+    XCTAssertFalse(snapshot.historyBehind)
+    XCTAssertEqual(describe(snapshot), describe(uncachedSnapshot()), "the removed pages aren't read")
+  }
+
   func testModelResultsUnchangedWithCaches() {
     makeLargeState()
     func results(_ text: String) -> [String] {
