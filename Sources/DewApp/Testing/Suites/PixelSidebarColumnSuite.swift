@@ -406,7 +406,12 @@ final class PixelSidebar {
 
   func select(_ id: String) async throws {
     await d.e2eSelectTab(id: id)
-    _ = try? await ctx.readyBrowser(d, w, id, timeout: 10)
+    // Shown, and its page loaded when it has a browser (no assertion: a side page's browser may come later; the row is
+    // what's captured).
+    for _ in 0..<100 {
+      if d.e2eBrowser(tabID: id).map({ !$0.state.isLoading }) ?? false { break }
+      await ctx.sleep(0.05)
+    }
   }
 
   /// Settled: animations done, favicons in.
