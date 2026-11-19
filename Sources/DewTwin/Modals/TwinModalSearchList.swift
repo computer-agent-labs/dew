@@ -555,7 +555,6 @@ final class TwinModalSearchList: NSView {
     }
     scroll.isHidden = taskComplete != nil
     scroll.frame = CGRect(x: card.minX, y: card.minY + 60 + settingsHeight, width: card.width, height: listHeight)
-    let count = rows.count
     list.frame = CGRect(x: 0, y: 0, width: card.width, height: (rowTops.last ?? 0) + 8)
     for (k, row) in rows.enumerated() { row.frame = rowFrame(k, width: card.width) }
     // The scroll view's clip takes its frame in the scroll view's own layout: placed before it, the highlight's visible
