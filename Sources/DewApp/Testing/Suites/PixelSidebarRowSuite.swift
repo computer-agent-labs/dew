@@ -117,9 +117,11 @@ enum PixelSidebarRow {
       try await ctx.waitUntil("the first page's row laid out", timeout: 6) { d.e2eSidebarRowFrame(tabID: first) != nil }
       try await ctx.clickRow(d, w, first)
     }
-    try await ctx.waitUntil("the pages' titles", timeout: 15) {
-      pages.prefix(8).allSatisfy { !($0.title ?? "").isEmpty }
-    }
+    // Fixed titles: a page not yet shown has no title of its own (its row would show its address, with the fixtures'
+    // port in it).
+    for (i, page) in pages.enumerated() { page.overriddenTitle = names[i % names.count] }
+    if let first = pages.first { _ = try? await ctx.readyBrowser(d, w, first.id.uuidString, fixtureReady: false) }
+    await ctx.sleep(1.0)
     let content = try ctx.unwrap(w.contentView, "content view")
     let away = NSPoint(x: content.bounds.maxX - 60, y: content.bounds.midY)
     await E2EInput.hover(to: away, in: w)
@@ -254,7 +256,8 @@ enum PixelSidebarRow {
     let ws = rig.app.actions.createWorkspace(title: "Private", icon: "🕶️", isPrivate: true, goTo: false)
     rig.ctx.onLateCleanup { await rig.d.e2eDeleteWorkspace(id: ws.id.uuidString) }
     let url = try rig.ctx.fixture("/tab", ["n": "Private page"])
-    _ = await rig.d.e2eCreateTabs(urls: [url], parents: [nil], workspaceID: ws.id.uuidString)
+    let made = await rig.d.e2eCreateTabs(urls: [url], parents: [nil], workspaceID: ws.id.uuidString)
+    for id in made { UUID(uuidString: id).flatMap { rig.app.library.tab(withID: $0) }?.overriddenTitle = "Private page" }
     await rig.d.e2eSelectWorkspace(id: ws.id.uuidString)
     try await rig.ctx.waitUntil("the incognito workspace current", timeout: 3) { rig.app.currentWorkspace === ws }
     await rig.ctx.sleep(1.0)
@@ -336,7 +339,9 @@ enum PixelSidebarRow {
     }
     ctx.onLateCleanup { for ws in more { await rig.d.e2eDeleteWorkspace(id: ws.id.uuidString) } }
     let last = try ctx.unwrap(more.last, "the last workspace")
-    _ = await rig.d.e2eCreateTabs(urls: [try ctx.fixture("/tab", ["n": "Last"])], parents: [nil], workspaceID: last.id.uuidString)
+    for id in await rig.d.e2eCreateTabs(urls: [try ctx.fixture("/tab", ["n": "Last"])], parents: [nil], workspaceID: last.id.uuidString) {
+      UUID(uuidString: id).flatMap { rig.app.library.tab(withID: $0) }?.overriddenTitle = "Last"
+    }
     await rig.d.e2eSelectWorkspace(id: last.id.uuidString)
     try await ctx.waitUntil("on the last workspace", timeout: 3) { rig.app.currentWorkspace === last }
     await ctx.sleep(0.6)
@@ -568,7 +573,12 @@ enum PixelSidebarRow {
     let next = try ctx.unwrap(rig.app.library.visibleWorkspacesInThisWindow.drop { $0 !== rig.home }.dropFirst().first,
                               "the workspace after Pixel Home")
     let urls = try ["Shelf", "Sketches", "Palette"].map { try ctx.fixture("/tab", ["n": $0]) }
-    if next.tabs.count < 3 { _ = await rig.d.e2eCreateTabs(urls: urls, parents: [nil, nil, nil], workspaceID: next.id.uuidString) }
+    if next.tabs.count < 3 {
+      let ids = await rig.d.e2eCreateTabs(urls: urls, parents: [nil, nil, nil], workspaceID: next.id.uuidString)
+      for (id, title) in zip(ids, ["Shelf", "Sketches", "Palette"]) {
+        UUID(uuidString: id).flatMap { rig.app.library.tab(withID: $0) }?.overriddenTitle = title
+      }
+    }
     for scheme in schemes {
       await setScheme(rig, scheme)
       let look = scheme.rawValue
