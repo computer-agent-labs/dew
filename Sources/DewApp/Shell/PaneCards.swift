@@ -122,6 +122,7 @@ struct PaneTypingHalo: View {
   var body: some View {
     TypingHaloLayer(tabID: tab?.id, shows: app.showsTypingIndicator && PaneCard.isFocusedPane(tab),
                     fieldFocused: tab?.liveState.isEditableFocused == true, color: palette.accent,
+                    look: TypingHaloLook.look(for: palette.resolvedColorScheme),
                     cornerRadius: cornerRadius, inset: inset, avoid: avoid)
   }
 }
@@ -131,6 +132,7 @@ struct TypingHaloLayer: NSViewRepresentable {
   let shows: Bool
   let fieldFocused: Bool
   let color: Color
+  let look: TypingHaloLook
   let cornerRadius: CGFloat
   let inset: CGFloat
   let avoid: CGRect?
@@ -139,7 +141,7 @@ struct TypingHaloLayer: NSViewRepresentable {
 
   func updateNSView(_ view: TypingHaloView, context: Context) {
     view.update(tabID: tabID, shows: shows, fieldFocused: fieldFocused, color: color.resolve(in: context.environment).cgColor,
-                cornerRadius: cornerRadius, inset: inset, avoid: avoid)
+                look: look, cornerRadius: cornerRadius, inset: inset, avoid: avoid)
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, nsView: TypingHaloView, context: Context) -> CGSize? {
@@ -164,8 +166,8 @@ final class TypingHaloView: NSView {
   private var avoid: CGRect?
   /// Designed length; it plays at the app's (`Motion`, × 0.75 today: about 225 ms).
   static let designedDuration: Double = 0.3
-  static let peakOpacity: Float = 0.55
-  static let radius: CGFloat = 14
+  /// The glow's strength by the theme's tone (`TypingHaloLook`): a change only sets it, nothing animates.
+  private var look = TypingHaloLook.soft
   /// Pulses started so far (E2E: one for the person's click into a field, none for a field focused by the page).
   static var pulsesStarted = 0
 
@@ -173,7 +175,7 @@ final class TypingHaloView: NSView {
     super.init(frame: frame)
     wantsLayer = true
     glow.shadowOffset = .zero
-    glow.shadowRadius = Self.radius
+    glow.shadowRadius = look.blur
     glow.shadowOpacity = 0
     layer?.addSublayer(glow)
   }
@@ -189,12 +191,13 @@ final class TypingHaloView: NSView {
     place()
   }
 
-  func update(tabID: UUID?, shows: Bool, fieldFocused: Bool, color: CGColor, cornerRadius: CGFloat, inset: CGFloat,
-              avoid: CGRect?) {
-    if cornerRadius != self.cornerRadius || inset != self.inset || avoid != self.avoid {
+  func update(tabID: UUID?, shows: Bool, fieldFocused: Bool, color: CGColor, look: TypingHaloLook, cornerRadius: CGFloat,
+              inset: CGFloat, avoid: CGRect?) {
+    if cornerRadius != self.cornerRadius || inset != self.inset || avoid != self.avoid || look != self.look {
       self.cornerRadius = cornerRadius
       self.inset = inset
       self.avoid = avoid
+      self.look = look
       place()
     }
     let now = ProcessInfo.processInfo.systemUptime
@@ -212,14 +215,14 @@ final class TypingHaloView: NSView {
     CATransaction.setDisableActions(true)
     glow.shadowColor = color
     CATransaction.commit()
-    let pulse = Self.pulse()
+    let pulse = Self.pulse(peak: look.peakOpacity)
     pulseEndsAt = now + pulse.duration
     glow.add(pulse, forKey: Self.key)
   }
 
   private static let key = "dew.typing.halo"
 
-  private static func pulse() -> CAKeyframeAnimation {
+  private static func pulse(peak peakOpacity: Float) -> CAKeyframeAnimation {
     let pulse = CAKeyframeAnimation(keyPath: "shadowOpacity")
     pulse.values = [0, peakOpacity, 0]
     pulse.keyTimes = [0, 0.3, 1]
@@ -234,16 +237,19 @@ final class TypingHaloView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     glow.frame = frame
-    let radius = min(cornerRadius, frame.width / 2, frame.height / 2)
+    glow.shadowRadius = look.blur
+    // The glow's shape: the card's, `look.spread` wider on every side (the strong look, on a light theme).
+    let radius = min(cornerRadius, frame.width / 2, frame.height / 2) + look.spread
     glow.shadowPath = frame.width > 0 && frame.height > 0
-      ? CGPath(roundedRect: CGRect(origin: .zero, size: frame.size), cornerWidth: max(0, radius), cornerHeight: max(0, radius), transform: nil)
+      ? CGPath(roundedRect: CGRect(origin: .zero, size: frame.size).insetBy(dx: -look.spread, dy: -look.spread),
+               cornerWidth: max(0, radius), cornerHeight: max(0, radius), transform: nil)
       : nil
     // Split screen: the glow cut out over the other card (even-odd: everything around, less that card), so it never falls
     // on the other page. Only then: a single page has no mask, and no offscreen pass for it.
     if let avoid, frame.width > 0 {
       let mask = (glow.mask as? CAShapeLayer) ?? CAShapeLayer()
       let path = CGMutablePath()
-      let reach = 4 * Self.radius
+      let reach = 4 * look.blur
       path.addRect(CGRect(origin: .zero, size: frame.size).insetBy(dx: -reach, dy: -reach))
       let other = avoid.offsetBy(dx: -frame.minX, dy: -frame.minY)
       let otherRadius = min(cornerRadius, other.width / 2, other.height / 2)

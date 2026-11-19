@@ -32,4 +32,10 @@ final class TypingLookTests: XCTestCase {
                                        sinceFocusLost: row.lost, pulseRunning: row.running), row.pulses, row.name)
     }
   }
+
+  /// The strong glow on a light theme, the soft one on a dark theme.
+  func testTheHaloIsStrongOnALightThemeAndSoftOnADarkOne() {
+    XCTAssertEqual(TypingHaloLook.look(for: .light), TypingHaloLook(peakOpacity: 1, blur: 18, spread: 3), "light: strong")
+    XCTAssertEqual(TypingHaloLook.look(for: .dark), TypingHaloLook(peakOpacity: 0.55, blur: 14, spread: 0), "dark: soft")
+  }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// How a page card shows that a field in it is being typed in: a small halo pulse under the page's card, not a
 /// typing ring flashed and held.
@@ -36,4 +37,21 @@ public enum TypingHalo {
     focusRose && shows && personJustActed && animationsAllowed && !reduceMotion && sinceFocusLost >= refocusQuiet
       && !pulseRunning
   }
+}
+
+/// How strong the halo's glow is, by the theme's tone: on a light theme the glow is fuller and a little wider, to read
+/// against a light window; on a dark one it stays soft. The tone is the palette's `resolvedColorScheme` (the theme's
+/// own, or the system's when the theme follows it), as the card's other colours are.
+public struct TypingHaloLook: Equatable, Sendable {
+  /// The glow's opacity at its peak.
+  public var peakOpacity: Float
+  /// Its blur (Core Animation's shadow radius), in points.
+  public var blur: CGFloat
+  /// How far outside the card its shape starts, in points.
+  public var spread: CGFloat
+
+  public static let soft = TypingHaloLook(peakOpacity: 0.55, blur: 14, spread: 0)
+  public static let strong = TypingHaloLook(peakOpacity: 1, blur: 18, spread: 3)
+
+  public static func look(for tone: ColorScheme) -> TypingHaloLook { tone == .dark ? .soft : .strong }
 }

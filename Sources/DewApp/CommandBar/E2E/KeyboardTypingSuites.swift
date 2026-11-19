@@ -738,6 +738,8 @@ extension CommandTrackSuites {
         ctx.log("\(look) \(name): \(TypingHaloView.pulsesStarted - pulses) halo pulse(s), \(PeekCardEdgesView.lookSpringsStarted - springs) ring spring(s)")
         let pulsed = TypingHaloView.pulsesStarted - pulses
         let sprung = PeekCardEdgesView.lookSpringsStarted - springs
+        let haloLook = TypingHaloLook.look(for: app.palette.resolvedColorScheme)
+        ctx.log("\(name): theme tone \(app.palette.resolvedColorScheme), halo \(haloLook == .strong ? "strong" : "soft")")
         let moves = AnimationPolicy.app.enabled && !Motion.reduceMotion
         switch TypingLook.current {
         case .halo: ctx.expectEqual(pulsed, moves ? 1 : 0, "\(name): one pulse for the click in, none for the typing")
