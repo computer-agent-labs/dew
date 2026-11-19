@@ -132,12 +132,13 @@ extension UISuites {
               MainActor.assumeIsolated {
                 guard box.cardPass == nil, let field = CommandBarFieldRegistry.field, field.window === w, !field.isHiddenOrHasHiddenAncestor else { return }
                 let page = ws.primaryTab
-                // The row made in that pass (its row view laid out), not only in the list's data. Not "in view": in column
-                // mode the New Page button is the list's last row, kept on the bottom edge as a copy, and the new page's
-                // row comes right above it, just under the visible part; the list then slides to it (`trackActiveTab`,
-                // next turn), as for ⌘T.
+                // The row made in that pass (its row view laid out), not only in the list's data, and in row mode in view
+                // (right under the New Page button). Not "in view" in column mode: the button is the list's last row, kept
+                // on the bottom edge as a copy, and the new page's row comes right above it, just under the visible part;
+                // the list then slides to it (`trackActiveTab`, next turn), as for ⌘T.
                 let made = page.flatMap { list.rowIndex(ofTab: $0.id) }.flatMap(list.place(ofRow:)).map { place in
                   place.table.rowView(atRow: place.row, makeIfNecessary: false) != nil
+                    && (mode == "column" || place.table.visibleRect.intersects(place.table.rect(ofRow: place.row)))
                 } == true
                 box.cardPass = (app.displayedPrimaryTab === page && page?.isFreshNewPage == true, page?.isFreshNewPage == true && made)
               }
