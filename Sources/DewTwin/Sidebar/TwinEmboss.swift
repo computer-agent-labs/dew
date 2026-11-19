@@ -133,6 +133,19 @@ final class TwinEmboss {
     return ShadowSlice(image: image, center: center, stretchesAcross: across, stretchesDown: down)
   }
 
+  /// The whole shadow for a shape of `size`, unsliced: `reach` past each edge, its top left `reach` up and left of the
+  /// shape's. For a picture drawn off screen too (`render(in:)`, the theme cards' stills), where a stretched slice
+  /// (`contentsCenter`) isn't sure to draw as on screen.
+  static func shadowImage(size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
+    guard size.width > 0, size.height > 0, scale > 0 else { return nil }
+    let key = ShadowKey(width: size.width, height: size.height, cornerRadius: cornerRadius, dark: dark, scale: scale)
+    if let cached = shadowImages[key] { return cached }
+    guard let drawn = drawShadow(key) else { return nil }
+    if shadowImages.count >= 64 { shadowImages.removeAll() }
+    shadowImages[key] = drawn
+    return drawn
+  }
+
   /// The shape at the shadow's opacity, moved by its offset, blurred (a Gaussian with the blur as its sigma, Core Image's
   /// `CIGaussianBlur` on the shape layer before), times what's outside the shape (the even-odd mask before).
   private static func drawShadow(_ key: ShadowKey) -> CGImage? {
