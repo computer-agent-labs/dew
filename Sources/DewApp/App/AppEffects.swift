@@ -147,6 +147,16 @@ final class ModalPresenter {
     gone.forEach(Self.answerDefault)
   }
 
+  /// The pop-ups of these pages (they left this window's panes: another page or workspace shown here, the page moved to
+  /// another window) leave the window's questions without closing: each stays open with its page, unseen, until the page
+  /// shows again (`AppEffects.unseenPopup(of:)`). Returns whether any went.
+  @discardableResult
+  func hidePopups(of tabIDs: Set<UUID>) -> Bool {
+    let before = stack.count
+    stack.removeAll { if case .popup(_, let source) = $0 { return tabIDs.contains(source) } else { return false } }
+    return stack.count != before
+  }
+
   /// The alert, confirm or prompt `tabID`'s page is waiting on.
   func jsDialog(of tabID: UUID) -> Modal? {
     stack.first { if case .jsDialog = $0 { return askers[$0.id] == tabID } else { return false } }
@@ -379,8 +389,18 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func dismissModal() { app.modals.dismiss() }
   func unload(_ tab: BrowserTab) {
     miniWindows.close(tabID: tab.id)
+    if tab.liveState.pendingDeletion { closePopup(ofClosed: tab) }
     // A closed page (marked done before its unload): its browser closes after the window's commit.
     app.runtime.unload(tab, afterCommit: tab.liveState.pendingDeletion)
+  }
+
+  /// A closed page's pop-up closes with it (closed by `dew`, an agent, another window, a sync, its own script). Its card
+  /// left the window with the page (`ModalPresenter.hidePopups(of:)`), and nothing would show the page again to bring it
+  /// back: it stayed open, unseen, until quit. As a mini-window's Done closes its page's pop-up.
+  func closePopup(ofClosed tab: BrowserTab) {
+    guard let popup = app.runtime.popupHandle(for: tab) else { return }
+    app.runtime.closePopup(popup)
+    if let windows = app.services.windows { windows.popupDidClose(popup) } else { popupDidClose(popup) }
   }
 
   /// The group move's offer: how many links the profile's other workspaces have, with "Choose…"

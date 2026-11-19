@@ -414,7 +414,7 @@ final class UISuites: E2ESuiteProvider {
         ctx.expectEqual(b.state.url?.host, ctx.fixtures?.baseURL.host, "the site the link named")
       }
 
-      s.test("popup: window.open with features shows the tab-scoped popup modal; window.close dismisses it", requires: shell.union([.foreground])) { ctx in
+      s.test("popup: window.open with features shows the tab-scoped popup modal; window.close dismisses it", requires: shell.union([.foreground])) { [self] ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Popup", tree: [("site", [])])
         let (ws, ids) = (t.ws, [t["site"]])
@@ -434,6 +434,21 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.waitUntil("popup hosted in the main window", timeout: 3) { popup.view.window === w }
         ctx.expectEqual(ctx.order(d, ws), tabsBefore, "popup did not create a sidebar tab")
         ctx.capture(w, "popup-modal")
+        // Another workspace shown in this window by something other than its sidebar (⌃1…9, another window's action, a
+        // link): the pop-up goes with its page, unseen, and the window takes clicks; it's back over its page with it.
+        // (It once stayed over the other workspace in E2E runs, a blank card taking every click in the window.)
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let site = try ctx.unwrap(UUID(uuidString: ids[0]).flatMap { app.library.tab(withID: $0) }, "the page")
+        let elsewhere = try await ctx.workspace(d, "Popup elsewhere", tree: [("there", [])])
+        try await ctx.waitUntil("the pop-up leaves with its page", timeout: 3) { d.e2ePresentedPopupTabID() == nil }
+        ctx.expect(popup.view.window == nil, "the pop-up isn't on screen")
+        ctx.expect(app.runtime.popupHandle(for: site) === popup, "the pop-up stays open with its page")
+        try await ctx.clickRow(d, w, elsewhere["there"])
+        _ = try await ctx.readyBrowser(d, w, elsewhere["there"], fixtureReady: false, timeout: 5)
+        await d.e2eSelectWorkspace(id: ws)
+        try await ctx.waitUntil("the pop-up is back over its page", timeout: 3) {
+          d.e2ePresentedPopupTabID() == popupID && popup.view.window === w
+        }
         if let mock = popup as? MockBrowserHandle {
           mock.simulateWindowClose()
         } else {
@@ -444,6 +459,21 @@ final class UISuites: E2ESuiteProvider {
         }
         try await ctx.waitUntil("popup dismissed after window.close()", timeout: 4) { d.e2ePresentedPopupTabID() == nil }
         ctx.checkTree(d, "after popup")
+        // The page closed with its pop-up up, by `dew` (or an agent, another window, a sync): the pop-up closes with it.
+        // (It left with its page, unseen, and nothing showed the page again: it stayed open until quit.)
+        if ctx.runner.engineIsMock {
+          try await ctx.clickMockLink(d, w, tabID: ids[0], index: 2)
+        } else {
+          let b = try ctx.unwrap(d.e2eBrowser(tabID: ids[0]), "the opener")
+          await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: b), in: w)
+        }
+        try await ctx.waitUntil("the pop-up is up again", timeout: 4) { app.runtime.popupHandle(for: site) != nil }
+        let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+        let (dew, _) = try await dewTool(ctx, delegate)
+        ctx.expectEqual(await dew(["close", ids[0]]).status, 0, "dew close")
+        try await ctx.waitUntil("the pop-up closes with its page", timeout: 4) {
+          app.runtime.popupHandle(for: site) == nil && d.e2ePresentedPopupTabID() == nil
+        }
       }
 
       // Found: Bitwarden's "Log in with passkey?" window, opened during Google's sign-in pop-up, went to the
