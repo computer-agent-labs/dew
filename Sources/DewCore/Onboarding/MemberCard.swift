@@ -203,10 +203,12 @@ public struct MemberCard: View {
   /// "<Name>'s Dew member card.png", with no "/" or ":" (they can't be in a file name).
   public static func fileName(for name: String) -> String {
     var safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-    // Never a hidden file, and within a file name's length.
-    while safe.hasPrefix(".") { safe.removeFirst() }
-    safe = String(safe.prefix(100)).trimmingCharacters(in: .whitespaces)
-    return "\(safe.isEmpty ? "My" : safe)'s Dew member card.png"
+      .trimmingCharacters(in: .whitespaces)
+    // Never a hidden file, and well within a file name's 255 bytes.
+    while safe.hasPrefix(".") { safe = String(safe.dropFirst()).trimmingCharacters(in: .whitespaces) }
+    while safe.utf8.count > 200 { safe.removeLast() }
+    safe = safe.trimmingCharacters(in: .whitespaces)
+    return safe.isEmpty ? "My Dew member card.png" : "\(safe)'s Dew member card.png"
   }
 
   /// `fileName` in `folder`, as "… (2).png", "… (3).png" when it's taken.
@@ -295,7 +297,7 @@ enum MemberMascotArt {
 /// to 220 pt wide; the mascot 236 pt square at (62, 72), running past the card's right edge; the box just left of the
 /// mascot's feet, its bottom on theirs. A second line of name shrinks the mascot by what it adds (its bottom-right corner
 /// stays put, clear of the stamp).
-private struct MemberCardLayout: Layout {
+struct MemberCardLayout: Layout {
   var art = MemberMascotArt.whole
   static let nameSize: CGFloat = 48
   static let nameWidth: CGFloat = 220
@@ -326,15 +328,21 @@ private struct MemberCardLayout: Layout {
     // A second line takes its height off the mascot, from its top-left: its bottom and the part the card's edge cuts
     // stay where they are, clear of the stamp.
     let side = Self.mascotSide - extra
-    let mascot = CGRect(x: 62 + extra, y: 72 + extra, width: side, height: side)
-    subviews[1].place(at: at(mascot.minX, mascot.minY), anchor: .topLeading, proposal: ProposedViewSize(width: side, height: side))
-    let box = subviews[2].sizeThatFits(.unspecified)
-    // The pet name beside the mascot: 8 pt left of its feet, the box's bottom on the art's own bottom, never
-    // past the name's 20 pt edge.
-    let feet = mascot.minY + side * art.bottom
-    // Clear of the art over the box's whole height, not only its feet.
-    let feetLeft = mascot.minX + side * art.left(from: (feet - box.height - mascot.minY) / side, to: art.bottom)
-    subviews[2].place(at: at(max(20, feetLeft - 8 - box.width), feet - box.height), anchor: .topLeading, proposal: .unspecified)
+    // The pet name beside the mascot: its box's bottom on the art's own bottom, 8 pt left of the art across
+    // the box's whole height. Art that reaches too far left for the box (a wide raccoon) moves right as much as it
+    // needs, up to 48 pt, more of it cut by the card's edge; the box never goes past the name's 20 pt edge.
+    let place = Self.place(art: art, side: side, extra: extra, box: subviews[2].sizeThatFits(.unspecified))
+    subviews[1].place(at: at(place.mascot.x, place.mascot.y), anchor: .topLeading, proposal: ProposedViewSize(width: side, height: side))
+    subviews[2].place(at: at(place.box.x, place.box.y), anchor: .topLeading, proposal: .unspecified)
+  }
+
+  /// Where the mascot (its square's top-left) and the pet-name box (its top-left) go, in the card's points.
+  static func place(art: MemberMascotArt.Geometry, side: CGFloat, extra: CGFloat, box: CGSize) -> (mascot: CGPoint, box: CGPoint) {
+    let feet = 72 + extra + side * art.bottom
+    let artLeft = side * art.left(from: (side * art.bottom - box.height) / side, to: art.bottom)
+    let shift = min(48, max(0, 20 + box.width + 8 - (62 + extra + artLeft)))
+    let mascot = CGPoint(x: 62 + extra + shift, y: 72 + extra)
+    return (mascot, CGPoint(x: max(20, mascot.x + artLeft - 8 - box.width), y: feet - box.height))
   }
 }
 

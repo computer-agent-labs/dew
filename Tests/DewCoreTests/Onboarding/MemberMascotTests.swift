@@ -46,6 +46,22 @@ final class MemberMascotTests: XCTestCase {
     }
   }
 
+  /// It never covers the art: with each mascot's own pet name (about 9 pt a letter in its pixel font, plus the box's 22 pt
+  /// of padding and border), the box ends at least 8 pt left of the art across its height, its bottom on the art's.
+  func testThePetNameBoxNeverCoversItsMascot() {
+    for mascot in MemberMascot.all {
+      let art = MemberMascotArt.geometry(mascot.key)
+      let box = CGSize(width: CGFloat(mascot.name.count) * 9 + 22, height: 30)
+      for extra: CGFloat in [0, 30] {
+        let side = MemberCardLayout.mascotSide - extra
+        let place = MemberCardLayout.place(art: art, side: side, extra: extra, box: box)
+        let artLeft = place.mascot.x + side * art.left(from: (side * art.bottom - box.height) / side, to: art.bottom)
+        XCTAssertLessThanOrEqual(place.box.x + box.width + 8, artLeft + 0.5, "\(mascot.key) (\(mascot.name)), extra \(extra)")
+        XCTAssertEqual(place.box.y + box.height, place.mascot.y + side * art.bottom, accuracy: 0.5, mascot.key)
+      }
+    }
+  }
+
   /// Share and download's picture: 512 × 808 px in each look, the card itself solid, its notched corners clear.
   @MainActor func testTheCardsPictureIsSolidWithClearNotches() throws {
     for dark in [false, true] {
@@ -64,7 +80,9 @@ final class MemberMascotTests: XCTestCase {
   func testTheCardsFileName() throws {
     XCTAssertEqual(MemberCard.fileName(for: "Ana/Bo: C"), "Ana-Bo- C's Dew member card.png")
     XCTAssertEqual(MemberCard.fileName(for: "..hidden"), "hidden's Dew member card.png")
-    XCTAssertEqual(MemberCard.fileName(for: String(repeating: "a", count: 300)).count, 100 + "'s Dew member card.png".count)
+    XCTAssertEqual(MemberCard.fileName(for: " .x"), "x's Dew member card.png")
+    XCTAssertEqual(MemberCard.fileName(for: ".."), "My Dew member card.png")
+    XCTAssertLessThanOrEqual(MemberCard.fileName(for: String(repeating: "👨‍👩‍👧‍👦", count: 100)).utf8.count, 255)
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
