@@ -187,21 +187,29 @@ final class PixelKitSuites: E2ESuiteProvider {
         try? await ctx.waitUntil("the fade's popover closes", timeout: 5) { PixelKit.overlays(except: k.w).isEmpty }
         spot.removeFromSuperview()
 
-        // A tooltip: the sidebar's corner + under the pointer (posted to the window), its bubble after the wait.
+        // A tooltip: the top bar's split screen button under the pointer (posted to the window), its bubble after the
+        // wait, on glass and on the solid frame.
+        @MainActor func tip() -> NSWindow? { k.w.childWindows?.first { $0 is DewToolTipWindow && $0.isVisible && $0.alphaValue > 0.9 } }
         for look in PixelKit.looks {
-          k.app.colorScheme = look.scheme
-          await ctx.sleep(0.8)
-          await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: k.w)
-          await ctx.sleep(0.4)
-          if let plus = try? await ctx.visibleControl("sidebar.create", in: k.w, "the sidebar's corner +") {
-            await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: k.w)
-            try? await ctx.waitUntil("\(look.name): the + tooltip", timeout: 4) { NSApp.windows.contains { $0 is DewToolTipWindow && $0.isVisible } }
-            await ctx.sleep(0.5)
-            await k.shoot("tooltip/sidebar-create/shown/\(look.name)")
+          for solid in [false, true] {
+            k.app.forcesSolidFrame = solid
+            k.app.colorScheme = look.scheme
+            await ctx.sleep(0.8)
+            await E2EInput.hover(to: NSPoint(x: k.w.frame.width * 0.6, y: k.w.frame.height * 0.5), in: k.w)
+            try? await ctx.waitUntil("\(look.name): no tooltip before", timeout: 3) { tip() == nil }
+            await ctx.sleep(0.6)
+            guard let split = E2EViewFrames.frame("topbar.splitScreen", in: k.w) else {
+              ctx.log("\(look.name): no split screen button")
+              continue
+            }
+            await E2EInput.hover(to: NSPoint(x: split.midX, y: split.midY), in: k.w)
+            try? await ctx.waitUntil("\(look.name): the split screen tooltip", timeout: 4) { tip() != nil }
+            await ctx.sleep(0.4)
+            await k.shoot("tooltip/split-screen/shown/\(look.name)\(solid ? "-solid" : "")")
           }
-          await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: k.w)
-          await ctx.sleep(0.6)
         }
+        k.app.forcesSolidFrame = false
+        await E2EInput.hover(to: NSPoint(x: k.w.frame.width * 0.6, y: k.w.frame.height * 0.5), in: k.w)
         k.finish()
       }
     }]
@@ -238,11 +246,17 @@ final class PixelKit {
     DemoContent.seed(app: app, extraTabs: 0)
     UIScenarios.giveKnownExtensionsTheirIcons(app)
     app.showsStandInDesktop = true
+    app.toasts.clearAll()
+    // The sweep's one window size (1200×760 content), at the same place on screen in both apps.
+    let frameBefore = w.frame
+    w.setContentSize(NSSize(width: 1200, height: 760))
+    w.setFrameTopLeftPoint(NSPoint(x: (w.screen?.visibleFrame.minX ?? 0) + 20, y: w.screen?.visibleFrame.maxY ?? w.frame.maxY))
     try await ctx.env.ensureForeground(w)
     let before = schemeBefore
     ctx.onLateCleanup {
       app.showsStandInDesktop = false
       app.colorScheme = before
+      w.setFrame(frameBefore, display: true)
       NSApp.appearance = nil
     }
     await ctx.sleep(0.8)
@@ -293,6 +307,7 @@ final class PixelKit {
       ctx.log("\(state): no scenario \(name)")
       return
     }
+    app.toasts.clearAll()
     if let look { app.colorScheme = look.scheme }
     await scenario.perform(app: app, window: w)
     if let look {
@@ -312,6 +327,7 @@ final class PixelKit {
   /// Presents `modal` in `look`, captures it at `<state>/<look>`, then closes it.
   func modal(_ modal: Modal, _ state: String, _ look: PixelKitLook, settle: Double = 0.9) async {
     guard let env = app.commandSystem?.env else { return }
+    app.toasts.clearAll()
     app.colorScheme = look.scheme
     await ctx.sleep(0.3)
     env.modals.present(modal)
