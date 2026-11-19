@@ -1522,9 +1522,13 @@ extension LazySearchModel {
     }
   }
 
-  /// ⌫ on an empty field steps back out: Site Search, then a filter.
+  /// ⌫ on an empty field steps back out: Site Search, an extension's keyword, then a filter.
   public func stepBack() {
     if siteSearch != nil { return clearSiteSearch() }
+    if omniboxExtension != nil {
+      highlightedIndex = 0
+      return setOmniboxExtension(nil)
+    }
     // ★ inside a shelf or folder: up one level ("Recipes › Baking" → "Recipes" → Bookmarks), then out.
     if case .bookmarks(let scopeID?, _) = filterValue {
       let parent = snapshot.shelfPlaceParent(of: scopeID)

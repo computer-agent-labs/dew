@@ -1295,6 +1295,13 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(rows(model, "Bookface")[1].subtitle, "– Post")
     model.choose(at: 0)
     XCTAssertEqual(lastAction, "omnibox(ext,hel,current:false,side:false)")
+
+    // ⌫ on the empty field leaves it, as every mode (it only left by the chip's click).
+    let leaving = makeModel()
+    leaving.searchText = "bf "
+    XCTAssertEqual(leaving.omniboxExtension?.id, "ext")
+    leaving.stepBack()
+    XCTAssertNil(leaving.omniboxExtension)
   }
 
   // MARK: Locks & suggestions
