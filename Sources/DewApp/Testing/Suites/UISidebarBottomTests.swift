@@ -85,7 +85,69 @@ extension UISuites {
       }
     }
 
-    s.test("sidebar bottom: a pinned New Page row (Main's, then the split screen's) and the update card end level with the workspace column's last tile (All workspaces)",
+    // The list's rows keep the heights they were given: empty Quick's line, which wraps to the list's width, takes its
+    // height at each width of a drag of the sidebar's edge (`TabListController.tableWidthChanged`). The drag's frames
+    // set the live width as the edge's drag does, one width a frame, then the release springs to the last one.
+    s.test("sidebar: empty Quick's line keeps its whole text, with no gap under it, through a drag of the sidebar's edge 350 → 210 → 350 pt",
+           requires: [.shellDriver]) { ctx in
+      let (d, w) = try await ctx.shell()
+      // Empty Quick says what it's for with the Locked section on (the reference sidebar).
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let list = try ctx.unwrap(app.dragController.tabList, "tab list")
+      _ = try await ctx.workspace(d, "Widths Quick", tree: [("a", [])])
+      let width = app.layout.leftPanelWidth, previous = app.currentWorkspace
+      ctx.onCleanup {
+        app.sidebar.liveResizeWidth = nil
+        app.layout.leftPanelWidth = width
+        if let previous { app.actions.goToWorkspace(previous) }
+      }
+      app.layout.leftPanelWidth = LayoutState.maxLeftPanelWidth
+      let quick = app.actions.ensureQuick()
+      app.actions.goToWorkspace(quick)
+      for tab in quick.tabs { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
+      app.refreshDisplayedTabs(immediately: true)
+      /// Empty Quick's line: its row's height in its table, and the height its text needs at the table's width now.
+      @MainActor func line() -> (table: CGFloat, row: CGFloat, text: CGFloat)? {
+        guard let i = list.rows.firstIndex(where: { $0.debugID == "empty.main" }), let (table, row) = list.place(ofRow: i),
+              row < table.numberOfRows else { return nil }
+        let text = EmptyTabsDropAreaView.height(for: .main, width: table.bounds.width, quick: true, quickKeys: app.glyphs(.goToQuick))
+        return (table.bounds.width, table.rect(ofRow: row).height, text)
+      }
+      try await ctx.waitUntil("empty Quick's line shows at 350 pt", timeout: 3) {
+        E2EViewFrames.frame("sidebar", in: w).map { abs($0.maxX - LayoutState.maxLeftPanelWidth) < 0.5 } == true && line() != nil
+      }
+      await ctx.sleep(0.3)
+      let start = try ctx.unwrap(line(), "empty Quick's line")
+      ctx.expect(abs(start.row - start.text) < 0.5, "at 350 pt its row fits its text", "row \(start.row), text \(start.text)")
+
+      let low = Int(LayoutState.minLeftPanelWidth), high = Int(LayoutState.maxLeftPanelWidth)
+      var heights = Set<CGFloat>(), wrong: [String] = []
+      for x in Array(stride(from: high, through: low, by: -1)) + Array(stride(from: low, through: high, by: 1)) {
+        app.sidebar.liveResizeWidth = CGFloat(x)
+        await ctx.sleep(1.0 / 60)
+        guard let now = line() else { continue }
+        heights.insert(now.text)
+        if abs(now.row - now.text) >= 0.5 { wrong.append("\(x) pt (table \(Int(now.table))): row \(now.row), text \(now.text)") }
+      }
+      ctx.log("text heights across the drag: \(heights.sorted())")
+      ctx.expect(heights.count >= 2, "the line takes another number of lines somewhere across 210–350 pt", "\(heights.sorted())")
+      ctx.expect(wrong.isEmpty, "at every width of the drag its row fits its text", wrong.prefix(8).joined(separator: "; "))
+
+      // Let go narrow: the release springs the sidebar to its width, and the row follows it there.
+      app.layout.leftPanelWidth = LayoutState.maxLeftPanelWidth
+      app.sidebar.liveResizeWidth = nil
+      withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) { app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth }
+      try await ctx.waitUntil("the sidebar sprang to 210 pt", timeout: 3) {
+        E2EViewFrames.frame("sidebar", in: w).map { abs($0.maxX - LayoutState.minLeftPanelWidth) < 0.5 } == true
+      }
+      await ctx.sleep(0.5)
+      let end = try ctx.unwrap(line(), "empty Quick's line at 210 pt")
+      ctx.expect(abs(end.row - end.text) < 0.5, "after the release at 210 pt its row fits its text", "row \(end.row), text \(end.text)")
+      _ = ctx.capture(w, "quick-empty-narrow")
+    }
+
+    s.test("sidebar bottom: a pinned New Page row (Main's, then the split screen's) and the update card end level with the workspace column's last tile (All workspaces); the card keeps its frame through Restart's answers (Restarting… Downloading… Couldn’t download)",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -198,6 +260,37 @@ extension UISuites {
       app.crashNote = noteBefore
       app.readyUpdateVersion = nil
       try await ctx.waitUntil("the card place is empty again", timeout: 3) { E2EViewFrames.frame("sidebar.updateReady", in: w) == nil }
+
+      // With the sidebar hidden, Check for updates holds it out for the answer (`UpdateCardReveal`), for 5 s after the
+      // latest one, then lets it go. (A background run: Dew stands in as the active app.)
+      let (hiddenWidth, hiddenFloating) = (app.layout.leftPanelWidth, app.layout.leftPanelFloatingEnabled)
+      let restoreSidebar = {
+        app.layout.leftPanelFloatingEnabled = hiddenFloating
+        app.layout.leftPanelWidth = hiddenWidth
+      }
+      ctx.onCleanup { app.layout.updateHoldsSidebar = false; restoreSidebar() }
+      app.layout.toggleLeftPanel(focusMode: false)
+      try await ctx.waitUntil("the sidebar is hidden", timeout: 3) { !app.layout.sidebarVisible }
+      let reveal = UpdateCardReveal(services: app.services)
+      reveal.appIsActive = { true }
+      app.services.updateCardState = .checking
+      reveal.cardChanged(to: .checking)
+      reveal.reveal()
+      try await ctx.waitUntil("the hidden sidebar is held out with Checking…", timeout: 3) {
+        app.layout.updateHoldsSidebar && E2EViewFrames.frame("sidebar.updateReady.spinner", in: w) != nil
+      }
+      // A slow check: Checking… past the 5 s keeps it out until the answer.
+      await ctx.sleep(6)
+      ctx.expect(app.layout.updateHoldsSidebar && app.services.updateCardAnswering, "Checking… for 6 s keeps the sidebar held out")
+      app.services.updateCardState = .upToDate(version: "9.9.9")
+      reveal.cardChanged(to: .upToDate(version: "9.9.9"))
+      await ctx.sleep(4)
+      ctx.expect(app.layout.updateHoldsSidebar, "the answer holds it out for the full time (4 s after it)")
+      app.services.updateCardState = .ready
+      reveal.cardChanged(to: .ready)
+      try await ctx.waitUntil("the sidebar is let go 5 s after the answer", timeout: 3) { !app.layout.updateHoldsSidebar }
+      ctx.expect(!app.layout.sidebarVisible, "the hidden sidebar goes back")
+      restoreSidebar()
 
       // A split screen with more pages than fit: its New Side Page row is pinned in the bottom place.
       for id in o.suffix(30) { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }

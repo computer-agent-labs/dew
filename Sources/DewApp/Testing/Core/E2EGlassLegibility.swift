@@ -16,11 +16,13 @@ struct E2EGlassLegibility {
     let height: Int
     let values: [Double]
 
+    /// `minPixels`: the fewest device pixels each side may have (edge energy needs a few; a mean of a thin strip beside
+    /// a shape, 2 pt on a 1x screen, needs 1).
     @MainActor
-    init?(_ image: CGImage, _ rect: NSRect, windowHeight: CGFloat, scale: CGFloat) {
+    init?(_ image: CGImage, _ rect: NSRect, windowHeight: CGFloat, scale: CGFloat, minPixels: CGFloat = 4) {
       let px = CGRect(x: rect.minX * scale, y: (windowHeight - rect.maxY) * scale, width: rect.width * scale,
                       height: rect.height * scale).integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-      guard !px.isEmpty, px.width >= 4, px.height >= 4, let crop = image.cropping(to: px),
+      guard !px.isEmpty, px.width >= minPixels, px.height >= minPixels, let crop = image.cropping(to: px),
             let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
       let w = Int(px.width), h = Int(px.height)
       var buf = [UInt8](repeating: 0, count: w * h * 4)

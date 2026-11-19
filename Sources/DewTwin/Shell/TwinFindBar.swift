@@ -98,6 +98,8 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     done.action = { [weak self] in self?.finish() }
     done.setAccessibilityIdentifier("findBar.done")
     E2EViewFramesTwin.tag(done, "findBar.done.\(tab?.id.uuidString ?? "peek")")
+    // The › button's frame for the stepping E2E (today's `findBar.next.<tab>`).
+    E2EViewFramesTwin.tag(next, "findBar.next.\(tab?.id.uuidString ?? "peek")")
     for view in [count, field, previous, next, done] as [NSView] { addSubview(view) }
     layer?.addSublayer(divider)
     divider.zPosition = 10

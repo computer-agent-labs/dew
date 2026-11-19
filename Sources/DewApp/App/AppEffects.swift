@@ -576,7 +576,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   /// The close light (and the native close button in full screen): the window closes quietly and the
-  /// page stays in its workspace, the main window left as it is; questions the page was asking follow it there. With no
+  /// page stays in its workspace, the main window left as it is; questions the page was asking follow it there, but its
+  /// pop-up stays with the page, unseen, until the page is shown again (`unseenPopup(of:)`). With no
   /// browser window open the page comes back the usual way (`returnFromMiniWindow`): the last mini-window closing would
   /// otherwise quit the app.
   func closeMiniWindow(_ tab: BrowserTab) {
@@ -586,7 +587,18 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let windows = app.services.windows!
     guard windows.active?.isClosed == false else { return returnFromMiniWindow(tab) }
     let target = tab.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
-    miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals)
+    miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals, showingPage: false)
+  }
+
+  /// `tab`'s pop-up, open but shown nowhere: its mini-window closed with the close light while it showed
+  /// (`closeMiniWindow`), or a browser window's own questions were cleared at the account gate (`RootView`: dismissing a
+  /// pop-up there doesn't close it; mini-windows close then, with their pop-ups). It shows again over its page once the
+  /// page is: in a browser window (`AppState.refreshDisplayedTabs`), in its mini-window popped out again, or with a
+  /// click on its row (`TabRowView`).
+  func unseenPopup(of tab: BrowserTab) -> (any BrowserHandle)? {
+    guard tab.liveState.popupBrowserID != nil, let popup = app.runtime.popupHandle(for: tab) else { return nil }
+    let presenters = app.allWindows.map(\.modals) + miniWindowTabs.compactMap { miniWindows.modals(for: $0.id) }
+    return presenters.contains { $0.holds(popup) } ? nil : popup
   }
 
   /// "Open in" › a workspace: with "Remember for <site>" on, a rule
@@ -624,6 +636,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {
+    // A worker's page's popup becomes a page of the job's, behind, not a card over the person's page.
+    if AppExtras.appChat?.adoptJobPopup(popup, from: source, in: app) == true { return }
     modals(for: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
   }
 
@@ -657,6 +671,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func presentPictureInPictureWindow(_ browser: any BrowserHandle, for source: BrowserTab?) {
+    // A running job's unseen page doesn't float a window over the person's screen.
+    if let source, turnedDownForJob(source, "picture-in-picture window") { browser.close(force: true); return }
     PictureInPictureWindowController.show(browser)
   }
 
@@ -704,7 +720,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       let windows = self.app.services.windows!
       if windows.active?.isClosed != false { windows.showActiveWindow() }
       let target = source?.workspace.flatMap(windows.window(showing:)) ?? self.app.activeApp
-      self.miniWindows.close(tabID: tabID, handingPromptsTo: target.modals)
+      self.miniWindows.close(tabID: tabID, handingPromptsTo: target.modals, showingPage: false)
       decide(true)
       windows.showActiveWindow()
     }
@@ -713,40 +729,69 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool {
     guard jsDialog.kind != .beforeUnload else { return false }
+    // A job's worker's page, behind: nothing of it pops up over the person's page.
+    if let tab, turnedDownForJob(tab, "its dialog") { jsDialog.respond(accept: false, text: nil); return true }
     modals(for: tab).present(.jsDialog(jsDialog, tabTitle: tab?.overriddenTitle ?? jsDialog.origin?.host()), for: tab?.id)
     return true
   }
 
   /// Watched for their answer (`WatchedPrompt`): `dew dialog ask` waits for the person's.
   func present(permission: any PermissionRequest, for tab: BrowserTab?) {
+    // A job's worker's page, behind: its site's asks (location, notifications) are turned down without a word, as Dew Agent
+    // never allows them; nothing pops up over the person's page.
+    if let tab, turnedDownForJob(tab, "its ask for " + permission.kinds.map(\.rawValue).sorted().joined(separator: " and ")) {
+      permission.respond(.dismiss, remember: false)
+      return
+    }
     modals(for: tab).present(.permission(WatchedPermissionRequest(permission), tabTitle: tab?.titleForTabRow), for: tab?.id)
   }
 
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) {
+    if let tab, turnedDownForJob(tab, "its ask for the camera or microphone") { mediaCapture.respond(allowed: [], remember: false); return }
     modals(for: tab).present(.mediaCapture(WatchedMediaCaptureRequest(mediaCapture), tabTitle: tab?.titleForTabRow,
                                            isPrivate: tab.map { app.runtime.isPrivate($0) } ?? false),
                              for: tab?.id)
   }
 
-  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) { modals(for: tab).present(.httpAuth(httpAuth), for: tab?.id) }
+  func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) {
+    // The worker hands a site's sign-in to the person, who answers it with the page in front.
+    if let tab, turnedDownForJob(tab, "its sign-in box", personSignsIn: true) {
+      httpAuth.respond(username: nil, password: nil)
+      return
+    }
+    modals(for: tab).present(.httpAuth(httpAuth), for: tab?.id)
+  }
   func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) {
+    if let tab, turnedDownForJob(tab, "going on past its certificate error") { certificateError.respond(proceed: false); return }
     modals(for: tab).present(.certificate(certificateError), for: tab?.id)
   }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
+    if let tab, turnedDownForJob(tab, "opening another app") { externalProtocol.respond(open: false, remember: false); return }
     modals(for: tab).present(.externalProtocol(externalProtocol), for: tab?.id)
+  }
+
+  /// A page of a running job's workspace that no window shows (`DewAgentChatController.isUnseenJobPage`): what it asks is
+  /// turned down instead of popping up over the person's page, and the worker that opened it is told what (`what`).
+  func turnedDownForJob(_ tab: BrowserTab, _ what: String, personSignsIn: Bool = false) -> Bool {
+    AppExtras.appChat?.turnedDownForJob(tab, what, personSignsIn: personSignsIn, in: app) ?? false
   }
 
   /// A device chooser stays up while its page asks: Chromium closing it (the page went away) takes it down, from
   /// whichever window's questions it is in then (`ModalPresenter.present`).
   func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?) {
+    if let tab, turnedDownForJob(tab, "its ask for a device") { deviceChooser.cancel(); return }
     modals(for: tab).present(.deviceChooser(deviceChooser), for: tab?.id)
   }
 
   func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?) {
+    if let tab, turnedDownForJob(tab, "its ask for your files") { fileAccess.respond(.dismiss); return }
     modals(for: tab).present(.fileAccess(fileAccess), for: tab?.id)
   }
 
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) {
+    // Never a file panel for a page the person isn't looking at: it would put their files a click away from a site a worker
+    // is on.
+    if let tab, turnedDownForJob(tab, "file picker") { fileChooser.respond(urls: nil); return }
     switch fileChooser.mode {
     case .save:
       let panel = NSSavePanel()

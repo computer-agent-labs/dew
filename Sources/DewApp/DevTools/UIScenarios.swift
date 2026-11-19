@@ -67,7 +67,7 @@ enum UIScenarios {
   /// locator back and removes the home).
   static var importLocatorBefore: BrowserImportLocator?
   static var importHome: URL?
-  /// The page `visitname*` found the shown tab on, for after.
+  /// The page `visitname*` / `hindsight*` found the shown tab on, for after.
   static var visitNameTabURL: URL?
 
   static func run(app: AppState, window: NSWindow, options: LaunchOptions) {
@@ -268,8 +268,9 @@ enum UIScenarios {
       extlaunch, extlaunchdark, swipechain,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
       shelvesempty, shelves, shelvesdark, shelfpicker, shelfpickerdark, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit, shelfnameedit, newshelfedit,
-      visitnamehere, visitnameleft, visitnameback,
-      quickempty, quickemptyrebound, quickemptyunbound, quickemptylive, shelvesemptyunbound, bookmarksempty, bookmarksemptyunbound
+      visitnamehere, visitnameleft, visitnameback, hindsightread, hindsightaddress,
+      quickempty, quickemptyrebound, quickemptyunbound, quickemptylive, quickemptynarrowed, quickemptywidened, shelvesemptyunbound,
+      bookmarksempty, bookmarksemptyunbound
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -930,6 +931,42 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(900))
       case .listmodal:
         app.commandSystem?.env.modals.present(.changePreferredColorScheme)
+      case .hindsightread, .hindsightaddress:
+        // Pages Hindsight kept as markdown, a shop's (light): "From pages you read" for a word, its passage the page's
+        // words, not its images' addresses (read); the bar opened on another page of the same shop, with nothing from what
+        // was kept (address).
+        guard let env = app.commandSystem?.env, let hindsight = app.services.hindsight,
+              let t = ws?.primaryTab else { return }
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        hindsight.turnOn()
+        guard let store = await hindsight.openedStore() else { return }
+        let cdn = "https://cdn.lanternshop.example/store_item_assets"
+        let pages = [
+          HindsightPage(url: URL(string: "https://lanternshop.example/app/4217/paper-lanterns")!, title: "Paper lanterns – Lantern Shop", text: """
+            [![](\(cdn)/4217/header.jpg?t=1731)](https://lanternshop.example/app/4217)
+            ![](\(cdn)/4217/ss_1.jpg) ![](\(cdn)/4217/ss_2.jpg) ![](\(cdn)/4217/ss_3.jpg)
+            # Paper **lanterns**
+            > Made by hand by [Lantern Works](https://lanternshop.example/developer/lanternworks)
+            Hang paper lanterns along the porch: each one glows for *six hours* on a single candle. Care tips at https://lanternshop.example/help.
+            """, capturedAt: Date().addingTimeInterval(-2 * 86_400)),
+          HindsightPage(url: URL(string: "https://lanternshop.example/app/5120/brass-lanterns")!, title: "Brass lanterns – Lantern Shop", text: """
+            ![](\(cdn)/5120/header.jpg?t=1729) ![](\(cdn)/5120/ss_1.jpg)
+            ## Brass lanterns
+            - [Storm-proof](https://lanternshop.example/tag/storm) brass lanterns keep a flame lit in wind and rain.
+            - Ships in a gift box.
+            """, capturedAt: Date().addingTimeInterval(-6 * 86_400)),
+        ]
+        for page in pages { _ = try? await store.keep(page) }
+        UIScenarios.visitNameTabURL = t.url
+        if self == .hindsightread {
+          env.modals.present(.lazySearch(LazySearchRequest(text: "lanterns")))
+        } else {
+          app.runtime.navigate(t, to: URL(string: "https://lanternshop.example/app/9001/glass-lanterns")!)
+          try? await Task.sleep(for: .milliseconds(900))
+          env.editTabURL(t.id)
+        }
+        try? await Task.sleep(for: .milliseconds(900))
       case .visitnamehere, .visitnameleft, .visitnameback:
         // A page kept on Shelves under a name of its own (light): the tab shows it there (here), the next page's own title
         // once a link leads on (left), and the name again back on the page (back).
@@ -1052,7 +1089,8 @@ enum UIScenarios {
           env.modals.present(.shelves)
         }
         try? await Task.sleep(for: .milliseconds(800))
-      case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .shelvesemptyunbound, .bookmarksempty,
+      case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened,
+           .shelvesemptyunbound, .bookmarksempty,
            .bookmarksemptyunbound:
         // Sentences that say what to press: with the default
         // key, a key of the person's own, and none bound. Empty Quick, empty Shelves, and Bookmarks with nothing saved.
@@ -1064,7 +1102,7 @@ enum UIScenarios {
         default: break
         }
         switch self {
-        case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive:
+        case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened:
           // A typical sidebar: the workspace row and the Locked section (Classic sidebar off), where empty Quick
           // says what it's for (the workspace column has no line there).
           app.preferences.enableWorkspaceRow = true
@@ -1074,11 +1112,33 @@ enum UIScenarios {
             app.layout.leftPanelWidth = 250
             try? await Task.sleep(for: .milliseconds(500))
           }
+          // Quick's rows made at one end of the sidebar's widths, then its edge dragged to the other, one width a frame,
+          // and let go there: the line takes its height at each width (`TabListController.tableWidthChanged`).
+          let resize: (from: CGFloat, to: CGFloat)? = switch self {
+          case .quickemptynarrowed: (LayoutState.maxLeftPanelWidth, LayoutState.minLeftPanelWidth)
+          case .quickemptywidened: (LayoutState.minLeftPanelWidth, LayoutState.maxLeftPanelWidth)
+          default: nil
+          }
+          if let resize {
+            UIScenarios.sidebarWidthBefore = app.layout.leftPanelWidth
+            app.layout.leftPanelWidth = resize.from
+            try? await Task.sleep(for: .milliseconds(500))
+          }
           let quick = app.actions.ensureQuick()
           app.actions.goToWorkspace(quick)
           for tab in quick.tabs { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
           app.refreshDisplayedTabs(immediately: true)
           try? await Task.sleep(for: .milliseconds(500))
+          if let resize {
+            let step: CGFloat = resize.to > resize.from ? 2 : -2
+            for x in stride(from: resize.from, through: resize.to, by: step) {
+              app.sidebar.liveResizeWidth = x
+              try? await Task.sleep(for: .milliseconds(16))
+            }
+            app.layout.leftPanelWidth = resize.to
+            app.sidebar.liveResizeWidth = nil
+            try? await Task.sleep(for: .milliseconds(500))
+          }
           if self == .quickemptylive {
             // Rebound while empty Quick shows: the row grows with the longer line (`TabListController.trackQuickKeys`).
             env.shortcuts.setShortcuts([Shortcut("k", [.command, .option])], for: .goToQuick)
@@ -1110,7 +1170,28 @@ enum UIScenarios {
       case .sitesettings:
         app.commandSystem?.env.modals.present(.preferencesList)
       case .importsheet:
-        app.commandSystem?.env.modals.present(.syncBrowserView(importTypes: nil))
+        // The browser picker with tiles of every text length (none, one line, two), as on a Mac with many browsers. An
+        // empty home, so the picker's own scan finds nothing to write over these summaries.
+        guard let importer = app.commandSystem?.importer else {
+          app.commandSystem?.env.modals.present(.syncBrowserView(importTypes: nil))
+          break
+        }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("dew-ui-import-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        UIScenarios.importLocatorBefore = importer.locator
+        UIScenarios.importHome = home
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.presentImport()
+        let tabs = "open tabs · history · logins"
+        let tiles: [(ImportBrowser, String?, ImportPermission?)] = [
+          (.safari, nil, .fullDiskAccess), (.chrome, nil, nil), (.arc, "2 spaces · 7 pinned · 4 favorites", nil),
+          (.dia, "history · logins", nil), (.brave, nil, nil), (.firefox, nil, nil), (.edge, nil, nil), (.comet, tabs, nil),
+          (.opera, nil, nil), (.vivaldi, nil, nil), (.helium, tabs, nil), (.aside, "open tabs · bookmarks · history", nil),
+          (.sidekick, tabs, nil),
+        ]
+        importer.currentFlow?.browsers = tiles.map { browser, summary, permission in
+          ImportBrowserOption(browser: browser, isInstalled: true, hasData: true, isDefault: false, permission: permission, summary: summary)
+        }
       case .importoptions, .importoptionsdark, .importoptionschrome:
         // The import's options popover with counts as after a scan (Safari: 71 bookmarks, 6,144 pages, 113 sites, no
         // open tabs; Chrome adds a second profile and passwords). An empty home, so nothing real is read or asked for.
@@ -1969,6 +2050,13 @@ enum UIScenarios {
           if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) } else { app.modals.dismiss() }
         }
         if let t = app.currentWorkspace?.primaryTab { t.locked = false }
+      case .hindsightread, .hindsightaddress:
+        while app.modals.current != nil { app.modals.dismiss() }
+        if let t = app.currentWorkspace?.primaryTab, let url = UIScenarios.visitNameTabURL, t.url != url { app.runtime.navigate(t, to: url) }
+        UIScenarios.visitNameTabURL = nil
+        await app.services.hindsight?.turnOff()
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .visitnamehere, .visitnameleft, .visitnameback:
         DemoContent.clearShelves(app: app)
         if let t = app.currentWorkspace?.primaryTab, let url = UIScenarios.visitNameTabURL {
@@ -1981,8 +2069,15 @@ enum UIScenarios {
       case .wshud:
         app.sidebar.showWorkspaceNumbers = false
         app.layout.showLeftPanel = true
-      case .sitesettings, .importsheet, .renamemodal:
+      case .sitesettings, .renamemodal:
         app.commandSystem?.env.modals.dismiss()
+      case .importsheet:
+        app.commandSystem?.env.modals.dismiss()
+        guard let importer = app.commandSystem?.importer else { break }
+        if let locator = UIScenarios.importLocatorBefore { importer.locator = locator }
+        UIScenarios.importLocatorBefore = nil
+        if let home = UIScenarios.importHome { try? FileManager.default.removeItem(at: home) }
+        UIScenarios.importHome = nil
       case .importoptions, .importoptionsdark, .importoptionschrome, .importempty:
         guard let importer = app.commandSystem?.importer else { break }
         importer.currentFlow?.showOptions = false
@@ -1999,10 +2094,10 @@ enum UIScenarios {
         if self == .shelfpickeralso { DemoContent.postOption(false, in: app) }
         ShelvesModalView.scenarioRows = .init()
         while app.modals.current != nil { app.modals.dismiss() }
+        if self == .shelvesexported { app.toasts.dismiss(id: ShelfExport.toastID) }
         // The picker, Shelves and the open-confirm are command modals, not page questions: closed too, so none leaks into
         // the next scene.
         app.commandSystem?.env.modals.dismiss()
-        if self == .shelvesexported { app.toasts.dismiss(id: ShelfExport.toastID) }
         if self == .shelfopenedfolder, let ws = app.currentWorkspace, let folder = ws.folders.first(where: { $0.name == "Recipes" }) {
           for page in FolderLayout.pages(in: folder) { ws.removeFromTabs(page) }
           ws.removeFolder(folder)
@@ -2093,10 +2188,14 @@ enum UIScenarios {
         for tab in DemoContent.movedSidePages { tab.displayInSideView = true }
         DemoContent.movedSidePages = []
         DemoContent.clearLongList(app: app)
-      case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .shelvesemptyunbound, .bookmarksempty,
+      case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened,
+           .shelvesemptyunbound, .bookmarksempty,
            .bookmarksemptyunbound:
         app.commandSystem?.env.modals.dismiss()
-        if [.quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive].contains(self) { app.preferences.enableWorkspaceRow = false }
+        if [.quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened].contains(self) {
+          app.preferences.enableWorkspaceRow = false
+        }
+        app.sidebar.liveResizeWidth = nil
         if let width = UIScenarios.sidebarWidthBefore { app.layout.leftPanelWidth = width }
         UIScenarios.sidebarWidthBefore = nil
         for id in [CommandID.goToQuick, .savePage] { app.commandSystem?.env.shortcuts.resetToDefault(id) }

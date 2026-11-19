@@ -452,6 +452,8 @@ public actor HindsightStore {
     let rows = try database.writer.read { db in try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments)) }
 
     var seen = Set<String>()
+    // Each page's text, by version: the passages are made for the pages returned only, not every one looked at.
+    var texts: [String: String] = [:]
     let words = query.allWords
     func scored(_ rows: [Row], allWords: Bool) -> [(hit: HindsightHit, score: Double)] {
       var scored: [(hit: HindsightHit, score: Double)] = []
@@ -465,9 +467,9 @@ public actor HindsightStore {
         let days = max(0, now.timeIntervalSince(capturedAt) / 86_400)
         let relevance = -(row["rank"] as Double? ?? 0)   // bm25 is lower for better
         let score = (relevance + 1) / (1 + days / 60)
-        let hit = HindsightHit(id: uuid, url: address, title: content.title, capturedAt: capturedAt,
-                               snippet: HindsightSnippet.make(content.text, words: words), matchesAllWords: allWords,
-                               flags: row["flags"] ?? 0)
+        texts[uuid] = content.text
+        let hit = HindsightHit(id: uuid, url: address, title: content.title, capturedAt: capturedAt, snippet: "",
+                               matchesAllWords: allWords, flags: row["flags"] ?? 0)
         scored.append((hit, score))
       }
       return scored
@@ -490,7 +492,11 @@ public actor HindsightStore {
       let anyRows = try database.writer.read { db in try Row.fetchAll(db, sql: anySQL, arguments: StatementArguments(anyArguments)) }
       found += scored(anyRows, allWords: false).sorted { $0.score > $1.score }.map(\.hit)
     }
-    return Array(found.prefix(search.limit))
+    return found.prefix(search.limit).map { hit in
+      var hit = hit
+      hit.snippet = HindsightSnippet.make(texts[hit.id] ?? "", words: words)
+      return hit
+    }
   }
 
   /// A search's time range and sites, as filters on `capture c`.
@@ -774,20 +780,69 @@ public actor HindsightStore {
   }
 }
 
-/// The passage a result shows: around the first of the search's words the text has, cut at word edges.
+/// The passage a result shows: around the first of the search's words the text has, cut at word edges. Hindsight keeps
+/// pages as markdown (`dew text --markdown`), so the passage is made from the text as it reads (`plain`): no image tags,
+/// links as their words, no bare addresses or markup. The kept text itself stays markdown (Dew Agent reads it whole), and
+/// pages kept before this read the same.
 public enum HindsightSnippet {
   public static let length = 220
 
   public static func make(_ text: String, words: [String]) -> String {
-    let flat = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-      .joined(separator: " · ")
-    guard !flat.isEmpty else { return "" }
     let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
-    let hit = words.lazy.compactMap { flat.range(of: $0, options: options) }.min { $0.lowerBound < $1.lowerBound }
-    guard let hit else { return clip(flat, from: flat.startIndex) }
-    let lead = flat.distance(from: flat.startIndex, to: hit.lowerBound)
-    var start = flat.index(hit.lowerBound, offsetBy: -min(lead, length / 3))
-    if start > flat.startIndex, let space = flat[start..<hit.lowerBound].firstIndex(of: " ") { start = flat.index(after: space) }
+    func has<S: StringProtocol>(_ line: S) -> Bool { words.contains { line.range(of: $0, options: options) != nil } }
+    let raw = text.split(whereSeparator: \.isNewline)
+    // The first line with a word as it reads: the text is searched as it's kept, as it always was, and only a line with
+    // a word in its markdown is cleaned to see whether the word is still there (cleaning takes markup away, so the
+    // others can't have it; a word split by marks wasn't found before either).
+    var hitLine: Int?
+    var hit = ""
+    var from = text.startIndex
+    while hitLine == nil, from < text.endIndex,
+          let next = words.lazy.compactMap({ text.range(of: $0, options: options, range: from..<text.endIndex) })
+            .min(by: { $0.lowerBound < $1.lowerBound }) {
+      // The line it's on: the first that ends after it.
+      var low = 0
+      var high = raw.count
+      while low < high {
+        let middle = (low + high) / 2
+        if raw[middle].endIndex > next.lowerBound { high = middle } else { low = middle + 1 }
+      }
+      guard low < raw.count else { break }
+      let clean = plain(raw[low])
+      if has(clean) { hitLine = low; hit = clean } else { from = raw[low].endIndex }
+    }
+    // The lines around it, cleaned, as far as the passage reaches: a third of it before, all of it after.
+    var before: [String] = []
+    var after: [String] = []
+    var next = 0
+    if let hitLine {
+      var lead = 0
+      for line in raw[..<hitLine].reversed() where lead < length / 3 {
+        let clean = plain(line)
+        guard !clean.isEmpty else { continue }
+        before.append(clean)
+        lead += clean.count + 3
+      }
+      next = hitLine + 1
+    }
+    // From the word on: a word at the end of a long paragraph (one line) still gets the next ones after it.
+    var reach = 0
+    if hitLine != nil, let word = words.lazy.compactMap({ hit.range(of: $0, options: options) }).min(by: { $0.lowerBound < $1.lowerBound }) {
+      reach = hit.distance(from: word.lowerBound, to: hit.endIndex)
+    }
+    for line in raw[next...] where reach <= length {
+      let clean = plain(line)
+      guard !clean.isEmpty else { continue }
+      after.append(clean)
+      reach += clean.count + 3
+    }
+    let flat = (before.reversed() + (hitLine == nil ? [] : [hit]) + after).joined(separator: " · ")
+    guard !flat.isEmpty else { return "" }
+    let found = words.lazy.compactMap { flat.range(of: $0, options: options) }.min { $0.lowerBound < $1.lowerBound }
+    guard let found else { return clip(flat, from: flat.startIndex) }
+    let lead = flat.distance(from: flat.startIndex, to: found.lowerBound)
+    var start = flat.index(found.lowerBound, offsetBy: -min(lead, length / 3))
+    if start > flat.startIndex, let space = flat[start..<found.lowerBound].firstIndex(of: " ") { start = flat.index(after: space) }
     return (start > flat.startIndex ? "…" : "") + clip(flat, from: start)
   }
 
@@ -797,5 +852,157 @@ public enum HindsightSnippet {
     var end = rest.index(rest.startIndex, offsetBy: length)
     if let space = rest[rest.startIndex..<end].lastIndex(of: " ") { end = space }
     return String(rest[rest.startIndex..<end]) + "…"
+  }
+
+  /// A line of the kept markdown as it reads: heading, quote, list and definition marks, rules, table rules, code fences
+  /// and a card's `[link](address)` line gone; images gone whole (`![alt](address)`, `![alt]`); links as their words;
+  /// bare addresses gone, with the punctuation after them; emphasis, strike and code marks gone; table bars as spaces;
+  /// escapes (`\*`) as the character, `&lt;` as `<`. Read as UTF-8: every mark is ASCII, and the bytes of any other
+  /// character are never one, so they pass as they are.
+  static func plain<S: StringProtocol>(_ line: S) -> String {
+    let bytes = Array(line.utf8)
+    var i = 0
+    var end = bytes.count
+    while i < end, bytes[i] == B.space || bytes[i] == B.tab { i += 1 }
+    while end > i, bytes[end - 1] == B.space || bytes[end - 1] == B.tab { end -= 1 }
+    // The line's own marks: a quote's `>`s, then a list item's `- ` / `1. ` or a definition's `: `, a heading's `#`s.
+    func skipSpaces() { while i < end, bytes[i] == B.space { i += 1 } }
+    while i < end, bytes[i] == B.greater { i += 1; skipSpaces() }
+    if i + 1 < end, [B.dash, B.plus, B.star, B.colon].contains(bytes[i]), bytes[i + 1] == B.space {
+      i += 2
+    } else {
+      var digits = i
+      while digits < end, (B.zero...B.nine).contains(bytes[digits]) { digits += 1 }
+      if digits > i, digits - i <= 9, digits + 1 < end, bytes[digits] == B.dot || bytes[digits] == B.rightParen,
+         bytes[digits + 1] == B.space { i = digits + 2 }
+    }
+    skipSpaces()
+    var hashes = i
+    while hashes < end, bytes[hashes] == B.hash { hashes += 1 }
+    if hashes > i, hashes - i <= 6, hashes == end || bytes[hashes] == B.space { i = hashes; skipSpaces() }
+    let rest = bytes[i..<end]
+    guard !rest.isEmpty else { return "" }
+    // A rule, a table's rule, a code fence, or a card's own `[link](address)` line: nothing to read.
+    if rest.allSatisfy({ "-|:= ".utf8.contains($0) }) || rest.starts(with: "```".utf8) || rest.starts(with: "~~~".utf8) { return "" }
+    if rest.starts(with: "[link](".utf8), rest.firstIndex(of: B.rightParen) == end - 1 { return "" }
+    var out: [UInt8] = []
+    out.reserveCapacity(rest.count)
+    inline(rest, into: &out)
+    while out.last == B.space { out.removeLast() }
+    return String(decoding: out, as: UTF8.self)
+  }
+
+  private enum B {
+    static let space = UInt8(ascii: " "), tab = UInt8(ascii: "\t"), greater = UInt8(ascii: ">"), dash = UInt8(ascii: "-")
+    static let plus = UInt8(ascii: "+"), star = UInt8(ascii: "*"), colon = UInt8(ascii: ":"), zero = UInt8(ascii: "0")
+    static let nine = UInt8(ascii: "9"), dot = UInt8(ascii: "."), hash = UInt8(ascii: "#"), backslash = UInt8(ascii: "\\")
+    static let bang = UInt8(ascii: "!"), leftBracket = UInt8(ascii: "["), rightBracket = UInt8(ascii: "]")
+    static let leftParen = UInt8(ascii: "("), rightParen = UInt8(ascii: ")"), backtick = UInt8(ascii: "`")
+    static let tilde = UInt8(ascii: "~"), bar = UInt8(ascii: "|"), ampersand = UInt8(ascii: "&"), less = UInt8(ascii: "<")
+    /// ASCII punctuation and symbols: what markdown escapes.
+    static func isMark(_ b: UInt8) -> Bool { (0x21...0x2F).contains(b) || (0x3A...0x40).contains(b) || (0x5B...0x60).contains(b) || (0x7B...0x7E).contains(b) }
+    static func isSentenceEnd(_ b: UInt8) -> Bool { ".,;:!?".utf8.contains(b) }
+  }
+
+  /// A space, unless the passage is empty or already ends in one.
+  private static func space(_ out: inout [UInt8]) {
+    if let last = out.last, last != B.space { out.append(B.space) }
+  }
+
+  private static func inline(_ chars: ArraySlice<UInt8>, into out: inout [UInt8]) {
+    var i = chars.startIndex
+    while i < chars.endIndex {
+      let c = chars[i]
+      if c == B.backslash {
+        // An escaped character is itself; a lone one at the end is a hard break.
+        if i + 1 < chars.endIndex, B.isMark(chars[i + 1]) {
+          out.append(chars[i + 1])
+          i += 2
+        } else {
+          if i + 1 < chars.endIndex { out.append(c) }
+          i += 1
+        }
+        continue
+      }
+      if c == B.bang, i + 1 < chars.endIndex, chars[i + 1] == B.leftBracket, let close = closing(chars, from: i + 1) {
+        // An image: gone, its address and its alt words both (the alt is how it looks, not what the page says).
+        i = close + 1
+        if i < chars.endIndex, chars[i] == B.leftParen, let end = chars[i...].firstIndex(of: B.rightParen) { i = end + 1 }
+        space(&out)
+        continue
+      }
+      if c == B.leftBracket, let close = closing(chars, from: i), close + 1 < chars.endIndex, chars[close + 1] == B.leftParen,
+         let end = chars[(close + 1)...].firstIndex(of: B.rightParen) {
+        // A link: its words (an image in it goes as above).
+        inline(chars[(i + 1)..<close], into: &out)
+        i = end + 1
+        continue
+      }
+      if startsAddress(chars, at: i) {
+        // To the next space, less the punctuation that ends the sentence after it (and the `)` of `(address)`, which
+        // goes with its `(`).
+        let inParens = i > chars.startIndex && chars[i - 1] == B.leftParen
+        var end = i
+        while end < chars.endIndex, chars[end] != B.space { end += 1 }
+        while end > i, B.isSentenceEnd(chars[end - 1]) || (inParens && chars[end - 1] == B.rightParen) {
+          end -= 1
+          if chars[end] == B.rightParen { break }
+        }
+        if inParens, end < chars.endIndex, chars[end] == B.rightParen, out.last == B.leftParen {
+          out.removeLast()
+          end += 1
+        }
+        i = end
+        if i < chars.endIndex, B.isSentenceEnd(chars[i]) {
+          while out.last == B.space { out.removeLast() }
+        } else {
+          space(&out)
+        }
+        continue
+      }
+      if c == B.star || c == B.backtick || (c == B.tilde && i + 1 < chars.endIndex && chars[i + 1] == B.tilde) {
+        // Emphasis, code and strike marks (`_` the reader escapes where it isn't in a word, so a bare one is a word's).
+        i += c == B.tilde ? 2 : 1
+        continue
+      }
+      if c == B.space || c == B.bar {
+        space(&out)
+        i += 1
+        continue
+      }
+      if c == B.ampersand, chars[i...].starts(with: "&lt;".utf8) {
+        out.append(B.less)
+        i += 4
+        continue
+      }
+      out.append(c)
+      i += 1
+    }
+  }
+
+  /// The `]` that closes the `[` at `open`, past escapes and nested brackets on the line.
+  private static func closing(_ chars: ArraySlice<UInt8>, from open: Int) -> Int? {
+    var depth = 0
+    var i = open
+    while i < chars.endIndex {
+      switch chars[i] {
+      case B.backslash: i += 1
+      case B.leftBracket: depth += 1
+      case B.rightBracket:
+        depth -= 1
+        if depth == 0 { return i }
+      default: break
+      }
+      i += 1
+    }
+    return nil
+  }
+
+  /// A bare address starting here: `http://`, `https://` or `www.` at the start of a word.
+  private static func startsAddress(_ chars: ArraySlice<UInt8>, at i: Int) -> Bool {
+    guard chars[i] == UInt8(ascii: "h") || chars[i] == UInt8(ascii: "w"),
+          i == chars.startIndex || chars[i - 1] == B.space || chars[i - 1] == B.leftParen else { return false }
+    let rest = chars[i...]
+    return rest.starts(with: "https://".utf8) || rest.starts(with: "http://".utf8) || rest.starts(with: "www.".utf8)
   }
 }

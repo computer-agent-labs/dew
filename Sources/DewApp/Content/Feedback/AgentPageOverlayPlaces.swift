@@ -22,8 +22,12 @@ enum AgentEdgeLabel {
   /// The part of the card's top edge (window x) the label may use, or nil: no title row (`band` 0) or no frame above the
   /// card. The title row's empty part when it has room for the dot and Stop, else the edge's left end.
   @MainActor static func room(for tabID: UUID, card: CGRect, band: CGFloat) -> ClosedRange<CGFloat>? {
-    room(for: tabID, card: card, band: band, paused: AgentPresence.shared.pauses[tabID] != nil,
-         titleGap: AgentPresence.shared.titleGaps[tabID])
+    // The page's pause and title gap are read only past the guard, as before the split: in an observation each read
+    // is a dependency, and the title gap moves with the title.
+    if UIAnchors.underE2E { lastCheck[tabID] = "card \(card) band \(band) gap \(String(describing: AgentPresence.shared.titleGaps[tabID]))" }
+    guard band > 0, card.minY >= leastMargin else { return nil }
+    return room(for: tabID, card: card, band: band, paused: AgentPresence.shared.pauses[tabID] != nil,
+                titleGap: AgentPresence.shared.titleGaps[tabID])
   }
 
   /// `room(for:card:band:)` from the page's pause and title gap as read already (the AppKit twin reads them in its
@@ -58,7 +62,9 @@ enum AgentQuestionPlace {
   static let width: CGFloat = 320
 
   static func frame(_ question: AgentPresence.Question, tab: UUID, banner: CGSize, contentFrame: CGRect) -> CGRect? {
-    frame(pointing: pointing(on: tab), banner: banner, contentFrame: contentFrame)
+    // The pointings are read only once the banner and content have a size, as before the split (a body's dependency).
+    guard banner.width > 0, contentFrame.width > 0 else { return nil }
+    return frame(pointing: pointing(on: tab), banner: banner, contentFrame: contentFrame)
   }
 
   /// What the question marks on the page: its pointing, once the page has said where it is.

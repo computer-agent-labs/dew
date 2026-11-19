@@ -31,6 +31,7 @@ class TwinSetupAppPreview: NSView {
       let animation = TwinMotion.current
       windowView.spec = spec
       updateTint(animation)
+      if spec.focus != oldValue.focus { needsLayout = true }
     }
   }
 
@@ -55,8 +56,12 @@ class TwinSetupAppPreview: NSView {
   /// Magic's tint over the glass, and before macOS 26 the solid glass's 8 % edge.
   private let overGlass = TwinPreviewFlipped()
   private let tint = TwinStillShapeLayer()
+  /// Personal: the Custom theme's own frame (its gradient), as the window draws it (today's `CustomThemeSwatch`).
+  private let customFrame = TwinStillGradientLayer()
   private let edge = TwinStillShapeLayer()
   private let windowView: TwinPreviewWindow
+  /// The window's frame, cut to its rounded corners: the window drawn larger inside it when the spec has a `focus`.
+  private let zoomClip = TwinPreviewFlipped()
   private var applied: IntroRevealState?
 
   init(app: AppState, spec: SetupPreviewSpec) {
@@ -78,9 +83,16 @@ class TwinSetupAppPreview: NSView {
       overGlass.layer?.addSublayer(layer)
     }
     tint.opacity = spec.frameTint == nil ? 0 : 1
+    customFrame.opacity = spec.customTheme == nil ? 0 : 1
+    customFrame.masksToBounds = true
+    customFrame.cornerCurve = .continuous
+    overGlass.layer?.insertSublayer(customFrame, below: tint)
     edge.lineWidth = 1
     holder.addSubview(overGlass)
-    holder.addSubview(windowView)
+    zoomClip.wantsLayer = true
+    zoomClip.layer?.cornerCurve = .continuous
+    holder.addSubview(zoomClip)
+    zoomClip.addSubview(windowView)
     setAccessibilityElement(false)
   }
 
@@ -118,13 +130,23 @@ class TwinSetupAppPreview: NSView {
     glass.frame = local
     glass.cornerRadius = radius
     overGlass.frame = local
-    windowView.frame = local
-    windowView.scale = scale
+    // Zoomed on `spec.focus` (Pick your apps, today's `SetupAppPreview`): the window drawn larger, moved so the focus fills
+    // the same frame, cut to its corners.
+    let focus = spec.focus ?? CGRect(origin: .zero, size: size)
+    let zoom = min(size.width / focus.width, size.height / focus.height)
+    zoomClip.frame = local
+    // Cut only while zoomed: the sign-in intro's page rises from a little past the window's foot (main's 274a270d5).
+    zoomClip.layer?.masksToBounds = spec.focus != nil
+    zoomClip.layer?.cornerRadius = spec.focus == nil ? 0 : radius
+    windowView.frame = CGRect(x: -focus.minX * scale * zoom, y: -focus.minY * scale * zoom, width: w * zoom, height: h * zoom)
+    windowView.scale = scale * zoom
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     let path = TwinShapes.continuous(local, radius: radius)
     tint.frame = local
     tint.path = path
+    customFrame.frame = local
+    customFrame.cornerRadius = radius
     edge.frame = local
     edge.path = TwinShapes.continuous(local.insetBy(dx: 0.5, dy: 0.5), radius: max(0, radius - 0.5))
     CATransaction.commit()
@@ -147,6 +169,14 @@ class TwinSetupAppPreview: NSView {
     }
     let shown: Float = spec.frameTint == nil ? 0 : 1
     if tint.opacity != shown { TwinLayerMotion.set(tint, "opacity", to: CGFloat(shown), animation: animation) }
+    if let theme = spec.customTheme {
+      let dark = ColorMath.isDark(appearance)
+      let themeDark = theme.appearance == .auto ? dark : theme.appearance == .dark
+      let colors = (theme.frameGradient(dark: themeDark) ?? [theme.frameColor(dark: themeDark)]).map { NSColor.theme($0).cgColor }
+      customFrame.colors = colors.count > 1 ? colors : colors + colors
+    }
+    let custom: Float = spec.customTheme == nil ? 0 : 1
+    if customFrame.opacity != custom { TwinLayerMotion.set(customFrame, "opacity", to: CGFloat(custom), animation: animation) }
     // `SignInGlass` before macOS 26: the solid background with a primary-at-8 % edge (from 26 the glass's rim).
     if #available(macOS 26, *) {
       edge.isHidden = true
@@ -230,6 +260,7 @@ final class TwinPreviewWindow: NSView {
   var spec: SetupPreviewSpec {
     didSet {
       guard spec != oldValue else { return }
+      followAdDemo(from: oldValue)
       observe()
       if window != nil, bounds.width > 0 { build(TwinMotion.current) } else { needsBuild = true; needsLayout = true }
     }
@@ -268,6 +299,8 @@ final class TwinPreviewWindow: NSView {
   private var toast: TwinPreviewGlassPane?
   private let marks = TwinPreviewCanvas()
   private var alert: TwinDefaultBrowserAlert?
+  /// Pick your icon's Dock along the window's foot (`Overlay.dock`).
+  private var dock: TwinPreviewDock?
   private var asking: TwinMacOSAskingOverlay?
   /// The stage is the blurred copy (`PreviewBlur` on), and the old copy fading out over it in a swap.
   private var blurred = false
@@ -292,10 +325,104 @@ final class TwinPreviewWindow: NSView {
     stage.layerUsesCoreImageFilters = true
     addSubview(stage)
     for canvas in [base, veil, marks] { stage.addSubview(canvas) }
+    addSubview(adProbe)
+    addSubview(notePort)
+    adProbe.isHidden = true
+    notePort.isHidden = true
+    E2EViewFramesTwin.tag(adProbe, "setup.adDemo.ad")
+    E2EViewFramesTwin.tag(notePort, "setup.adDemo.note")
+    if spec.page == .adDemo { enterAdDemo() }
+  }
+
+  /// A probe over `rect` (in the page card's area, window points), shown or not.
+  private func placeProbe(_ probe: NSView, _ rect: CGRect?, area: CGRect) {
+    guard let rect else { probe.isHidden = true; return }
+    let page = Self.pageFrame
+    let r = rect.offsetBy(dx: page.minX + area.minX, dy: page.minY + area.minY)
+    probe.frame = CGRect(x: r.minX * scale, y: r.minY * scale, width: r.width * scale, height: r.height * scale)
+    probe.isHidden = false
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  // MARK: Browse in peace's ad (SetupAdDemoPage.swift's `PreviewAdPage`)
+
+  /// What shows of the ad (`SetupAdDemo`: on the page, resting before the blocker that's on pops it, bursting, gone).
+  private var adDemo = SetupAdDemo()
+  /// "Ad blocked", for a moment where the ad was.
+  private var adNoteShown = false
+  /// The ad's layer as last drawn, for the burst's motion.
+  private weak var adBanner: CALayer?
+  /// Where the ad and the note are, for E2E (`setup.adDemo.ad`, `setup.adDemo.note`): views over their places, never hit.
+  private let adProbe = TwinPreviewFlipped()
+  private let notePort = TwinPreviewFlipped()
+
+  /// The burst plays: animations on and Reduce Motion off (else the ad fades).
+  private var adBursts: Bool { Motion.animationsAllowed && !Motion.reduceMotion }
+
+  private func enterAdDemo() {
+    adDemo = SetupAdDemo(played: PreviewAdPage.popped)
+    adDemo.enter(blocked: spec.adBlocked)
+    adNoteShown = false
+    if adDemo.phase == .resting { adRest() }
+  }
+
+  /// The step shows its article, goes, or its switch moved.
+  private func followAdDemo(from old: SetupPreviewSpec) {
+    let was = old.page == .adDemo, now = spec.page == .adDemo
+    if now, !was {
+      enterAdDemo()
+    } else if was, !now {
+      adDemo.leave()
+      adNoteShown = false
+    } else if now, spec.adBlocked != old.adBlocked {
+      adDemo.switched(on: spec.adBlocked)
+      adNoteShown = false
+      if adDemo.phase == .bursting { adBurst() }
+    }
+  }
+
+  private func rebuildForAd(_ animation: Animation?) {
+    if window != nil, bounds.width > 0 { build(animation) } else { needsBuild = true; needsLayout = true }
+  }
+
+  /// The first visit's rest, then the pop.
+  private func adRest() {
+    let generation = adDemo.generation
+    Task { @MainActor [weak self] in
+      // motion: a rest, not a move (the ad on the page for a moment before it pops)
+      try? await Task.sleep(for: PreviewAdPage.restBeforePop)
+      guard let self, self.adDemo.generation == generation else { return }
+      self.adDemo.restEnded(generation)
+      if self.adDemo.phase == .bursting { self.adBurst() }
+    }
+  }
+
+  /// The pop: it blows up and bursts (its bits fly), then it's gone, the text closing up on a spring, and the note for a
+  /// moment. With Reduce Motion or animations off it fades, no burst.
+  private func adBurst() {
+    PreviewAdPage.popped = true
+    let generation = adDemo.generation
+    let bursts = adBursts
+    if bursts, let banner = adBanner { TwinPreviewAdBurst.play(on: banner) }
+    Task { @MainActor [weak self] in
+      if bursts { try? await Task.sleep(for: .seconds(Motion.duration(PreviewAdPage.inflate + PreviewAdPage.pop))) }
+      guard let self else { return }
+      self.adDemo.burstEnded(generation)
+      guard self.adDemo.phase == .blocked, self.adDemo.generation == generation else { return }
+      self.rebuildForAd(bursts ? .spring(response: 0.35, dampingFraction: 0.7) : .easeOut(duration: 0.2))
+      try? await Task.sleep(for: .seconds(Motion.duration(PreviewAdPage.settle)))
+      guard self.adDemo.generation == generation else { return }
+      self.adNoteShown = true
+      self.rebuildForAd(.easeOut(duration: 0.2))
+      // motion: a rest, not a move (how long the note stays)
+      try? await Task.sleep(for: PreviewAdPage.noteStays)
+      guard self.adDemo.generation == generation else { return }
+      self.adNoteShown = false
+      self.rebuildForAd(.easeOut(duration: 0.2))
+    }
+  }
 
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -533,10 +660,9 @@ final class TwinPreviewWindow: NSView {
       let local = CGRect(origin: .zero, size: frame.size)
       let icon = spec.applets.indices.contains(index) ? spec.applets[index] : nil
       if let icon {
-        TwinPreviewEmbossed.draw("\(key).tile", in: g, frame: local, fill: t.tile, d: d)
-        if let tint = spec.frameTint {
-          d.shape("\(key).tint", in: g, frame: local, path: TwinShapes.continuous(local, radius: radius), fill: tint.nsColor)
-        }
+        // The app's own tile (`AppletTileSurface`, main's b457d072f): the light chip over the sidebar's glass (white 6 %
+        // dark, 42 % light), in the applets' emboss.
+        TwinPreviewEmbossed.draw("\(key).tile", in: g, frame: local, fill: NSColor.white.withAlphaComponent(t.dark ? 0.06 : 0.42), d: d)
         TwinPreviewFavicon.draw("\(key).icon", icon, size: 18, in: g, origin: CGPoint(x: (width - 18) / 2, y: (height - 18) / 2), d: d)
       } else {
         TwinPreviewCarvedCard.draw("\(key).well", in: g, frame: local, fill: t.folderCard, cornerRadius: radius, d: d)
@@ -646,6 +772,7 @@ final class TwinPreviewWindow: NSView {
     let (icon, title): (SetupPreviewSpec.Icon, String) = switch spec.page {
     case let .image(_, pageIcon, pageTitle): (pageIcon, pageTitle)
     case .newPage: (.dew, "New Page")
+    case .adDemo: (.asset("crumb"), PreviewAdPage.pageTitle)
     }
     let label = d.text(title, size: 13, color: t.icon, maxWidth: width - 100 - 14 - 6)
     let middleWidth = 14 + 6 + (label?.size.width ?? 0)
@@ -684,7 +811,102 @@ final class TwinPreviewWindow: NSView {
       }
     case .newPage:
       let backdrop = d.layers.layer("page.new", in: card, frame: area) { TwinStillGradientLayer() }
-      TwinPreviewNewPage.paint(backdrop, look: NewPageBackdrop.pick(on: Date()).look(dark: t.dark), size: area.size)
+      // Personal: the Custom theme's backdrop in place of the day's.
+      TwinPreviewNewPage.paint(backdrop, look: spec.customTheme?.newPageLook(dark: t.dark) ?? NewPageBackdrop.pick(on: Date()).look(dark: t.dark),
+                               size: area.size)
+    case .adDemo:
+      drawAdDemo(area: area, in: card, t: t, d: d)
+    }
+    if spec.page != .adDemo {
+      adProbe.isHidden = true
+      notePort.isHidden = true
+    }
+  }
+
+  /// Browse in peace's made-up recipe blog (SetupAdDemoPage.swift's `PreviewAdPage`): the site's bar, the post's title and
+  /// byline, the loud spam ad between them and the text while the blocker is off (gone with it on), the tarts' picture and
+  /// the first paragraphs. Drawn, nothing loaded.
+  private func drawAdDemo(area: CGRect, in card: CALayer, t: TwinPreviewTheme, d: TwinPreviewDraw) {
+    let page = d.group("page.ad", in: card, frame: area)
+    page.masksToBounds = true
+    let margin: CGFloat = 28
+    let width = area.width - 2 * margin
+    d.shape("page.ad.dot", in: page, frame: CGRect(x: margin, y: (52 - 14) / 2, width: 14, height: 14),
+            path: CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 14, height: 14), transform: nil),
+            fill: NSColor(srgbRed: 0.93, green: 0.66, blue: 0.24, alpha: 1))
+    let serif = { (size: CGFloat, weight: NSFont.Weight) -> NSFont in
+      let font = NSFont.systemFont(ofSize: size, weight: weight)
+      return font.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? font
+    }
+    let site = TwinPreviewInk.text("Crumb & Custard", font: serif(15, .bold), color: t.text, appearance: d.appearance, scale: d.ink)
+    d.ink("page.ad.site", site, in: page, origin: CGPoint(x: margin + 14 + 8, y: (52 - (site?.size.height ?? 0)) / 2))
+    var x = area.width - margin
+    for (k, link) in ["About", "Travel", "Recipes"].enumerated() {
+      guard let drawn = d.text(link, size: 12, weight: .medium, color: t.muted) else { continue }
+      x -= drawn.size.width
+      d.ink("page.ad.link\(k)", drawn, in: page, origin: CGPoint(x: x, y: (52 - drawn.size.height) / 2))
+      x -= 8
+    }
+    d.group("page.ad.rule", in: page, frame: CGRect(x: margin, y: 52, width: width, height: 1)).backgroundColor = d.cg(t.text.withAlphaComponent(0.08))
+    var y: CGFloat = 53 + 26
+    let title = TwinPreviewInk.text(PreviewAdPage.pageTitle, font: serif(31, .bold), color: t.text, maxWidth: width, appearance: d.appearance, scale: d.ink)
+    d.ink("page.ad.title", title, in: page, origin: CGPoint(x: margin, y: y))
+    y += (title?.size.height ?? 0) + 8
+    let byline = d.text("By Inês Duarte · 6 min read", size: 12.5, color: t.muted)
+    d.ink("page.ad.byline", byline, in: page, origin: CGPoint(x: margin, y: y))
+    y += (byline?.size.height ?? 0) + 20
+    let adTop = y
+    if adDemo.showsAd {
+      let size = TwinPreviewAdBurst.size
+      let ad = d.layers.layer("page.ad.banner", in: page, frame: CGRect(x: margin, y: y, width: size.width, height: size.height)) { TwinStillLayer() }
+      d.layers.contents(ad, TwinPreviewAdBurst.banner(scale: d.ink))
+      ad.contentsScale = d.ink
+      ad.contentsGravity = .resize
+      adBanner = ad
+      placeProbe(adProbe, ad.frame, area: area)
+      y += size.height + 22
+    } else {
+      placeProbe(adProbe, nil, area: area)
+    }
+    let hero = d.layers.layer("page.ad.hero", in: page, frame: CGRect(x: margin, y: y, width: width, height: 176)) { TwinStillGradientLayer() }
+    hero.cornerRadius = 14
+    hero.cornerCurve = .continuous
+    hero.colors = [d.cg(NSColor(srgbRed: 0.96, green: 0.86, blue: 0.7, alpha: 1)), d.cg(NSColor(srgbRed: 0.87, green: 0.66, blue: 0.45, alpha: 1))]
+    hero.startPoint = CGPoint(x: 0, y: 0)
+    hero.endPoint = CGPoint(x: 1, y: 1)
+    // Three tarts on the board (`PreviewTart`), 26 apart, centred.
+    let tart = TwinPreviewAdBurst.tart(scale: d.ink)
+    for k in 0..<3 {
+      let x = margin + (width - (3 * 92 + 2 * 26)) / 2 + CGFloat(k) * (92 + 26)
+      let layer = d.layers.layer("page.ad.tart\(k)", in: page, frame: CGRect(x: x, y: y + (176 - 92) / 2, width: 92, height: 92)) { TwinStillLayer() }
+      d.layers.contents(layer, tart)
+      layer.contentsScale = d.ink
+      layer.contentsGravity = .resize
+    }
+    y += 176 + 20
+    for (k, text) in PreviewAdPage.copy.enumerated() {
+      let drawn = TwinPreviewInk.text(text, font: serif(15, .regular), color: t.text.withAlphaComponent(0.78), maxWidth: width,
+                                      multiline: true, appearance: d.appearance, scale: d.ink)
+      d.ink("page.ad.copy\(k)", drawn, in: page, origin: CGPoint(x: margin, y: y))
+      y += (drawn?.size.height ?? 0) + 12
+    }
+    // "Ad blocked" on the byline's line at the page's right edge, for a moment after the pop.
+    if adNoteShown {
+      let check = TwinPreviewInk.symbol("checkmark.shield.fill", pointSize: 13, weight: .semibold, color: .systemGreen, appearance: d.appearance, scale: d.ink)
+      let label = TwinPreviewInk.text("Ad blocked", font: .systemFont(ofSize: 13, weight: .semibold), color: t.text, appearance: d.appearance, scale: d.ink)
+      let w = 12 + (check?.size.width ?? 0) + 6 + (label?.size.width ?? 0) + 12
+      let note = d.group("page.ad.note", in: page, frame: CGRect(x: margin + width - w, y: adTop - 58 - 15, width: w, height: 30))
+      note.cornerRadius = 15
+      note.backgroundColor = d.cg(t.dark ? NSColor(white: 0.22, alpha: 1) : .white)
+      note.shadowColor = NSColor.black.cgColor
+      note.shadowOpacity = 0.16
+      note.shadowRadius = 8
+      note.shadowOffset = CGSize(width: 0, height: 3 * TwinPreviewShadow.down)
+      d.ink("page.ad.note.check", check, in: note, origin: CGPoint(x: 12, y: 15 - (check?.size.height ?? 0) / 2))
+      d.ink("page.ad.note.label", label, in: note, origin: CGPoint(x: 12 + (check?.size.width ?? 0) + 6, y: 15 - (label?.size.height ?? 0) / 2))
+      placeProbe(notePort, note.frame, area: area)
+    } else {
+      placeProbe(notePort, nil, area: area)
     }
   }
 
@@ -798,6 +1020,17 @@ final class TwinPreviewWindow: NSView {
     } else if let pane = toast {
       remove(pane, animation: motion)
       toast = nil
+    }
+
+    // The Mac's Dock along the window's foot, Dew's icon in it as picked (Pick your icon).
+    if case .dock(let icon) = spec.overlay {
+      let view = dock ?? insert(TwinPreviewDock(), above: marks, animation: motion)
+      dock = view
+      view.frame = bounds
+      view.update(icon: icon, scale: scale, ink: inkScale, animation: motion)
+    } else if let view = dock {
+      remove(view, animation: motion)
+      dock = nil
     }
 
     // macOS's prompt over the whole window, in its corners.

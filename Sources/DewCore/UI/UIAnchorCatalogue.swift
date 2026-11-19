@@ -149,7 +149,7 @@ extension UIAnchors {
   public static let settingsWithoutAnchor: [String: String] = [
     "tips": "No switch of its own: Settings › General's Tips and shortcut hints is reduce-hints.",
     "glass-background": "No switch in Settings; `dew settings` and Dew Agent change it.",
-    "theme-colors": "The Custom theme's colours, in the theme picker that Custom opens (settings.theme).",
+    "theme-colors": "The Personal theme's colours, in the theme picker that Personal opens (settings.theme).",
   ]
 
   public static var catalogue: [Entry] { shellAnchors + settingAnchors }
