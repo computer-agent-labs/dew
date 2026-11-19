@@ -29,6 +29,8 @@ public struct AccountDataFolders: Sendable {
 
   public static let directoryName = "Accounts"
   public static let websiteDataDirectoryName = "Chromium"
+  /// Each account's database (`AppServices.databaseURL`).
+  public static let databaseFileName = "Dew.sqlite"
   static let registryFileName = "accounts.json"
   /// In each claimed folder: whose it is (`Owner`), so the folder says so itself, and a lost registry is rebuilt.
   static let ownerFileName = "account.json"
