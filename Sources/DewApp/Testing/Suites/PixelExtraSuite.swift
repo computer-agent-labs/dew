@@ -264,15 +264,19 @@ enum PixelExtra {
         p.env.modals.present(.lazySearch(LazySearchRequest(opensInMiniWindow: true)))
         try await ctx.waitUntil("⌥⌘N's bar open", timeout: 3) { p.bar.model?.opensInMiniWindow == true }
         await ctx.sleep(0.6)
-        if p.window.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true {
-          try await p.bar.type("pixel cal")
-        } else if let model = p.bar.model {
-          ctx.log("⌥⌘N's field not focused (first responder \(p.window.firstResponder.map { String(describing: type(of: $0)) } ?? "none")): "
-                  + "the query set on its model")
-          model.searchText = "pixel cal"
-          await ctx.sleep(0.6)
+        // Its own floating panel at the screen's top right (QuickSearchPanel), not the main window: the query set on its
+        // model, the panel captured (its field's caret hidden).
+        let model = try ctx.unwrap(p.bar.model, "⌥⌘N's bar")
+        model.searchText = "pixel cal"
+        @MainActor func panel() -> NSWindow? {
+          NSApp.windows.first { $0.isVisible && String(describing: type(of: $0)).contains("QuickSearch") }
         }
-        await p.shot("results", "applet")
+        try await ctx.waitUntil("⌥⌘N's panel shows", timeout: 3) { panel() != nil }
+        await ctx.sleep(1.0)
+        let quick = try ctx.unwrap(panel(), "⌥⌘N's panel")
+        PixelMotion.hideCaret(in: quick)
+        ctx.log("⌥⌘N's panel \(type(of: quick)) \(quick.frame), options \(model.flatOptions.count)")
+        ctx.capture(quick, "pixel/modals/results/applet/\(p.look)")
         p.env.modals.dismiss()
         await ctx.sleep(0.4)
       }
