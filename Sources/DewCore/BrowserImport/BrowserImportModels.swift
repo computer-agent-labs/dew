@@ -152,12 +152,15 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
   public var importsSpaces: Bool { self == .arc || self == .zen }
 
   /// macOS 27 keeps these browsers' data folders from other apps (sandboxd's default rules; Arc, Zen and the other
-  /// Chromiums aren't on the list). Every read is turned down, listing the folder itself included, and adds a switch
-  /// for the browser under Dew in System Settings › Privacy & Security › Files & Folders. Choosing **Authorize** in an
+  /// Chromiums aren't on the list). Every read is turned down, listing the folder itself included. On 27.0.1 that showed
+  /// macOS's "Data Access Blocked" notice and put a switch for the browser under Dew in System Settings › Privacy &
+  /// Security › Files & Folders; on a SIP-on 27.2 a turned-down listing showed no notice, and whether it adds the
+  /// switch there is unverified. Choosing **Authorize** in an
   /// open panel on the folder lets Dew read every profile in it (one made later too) through relaunches, rebuilds and
   /// restarts (tried on a SIP-on 27.2); choosing it in code grants nothing. So the import shows that panel first, and
   /// Files & Folders only when it's closed or its pick doesn't let Dew in. Nothing is read before the user picks the
-  /// browser and goes on.
+  /// browser: their own pick lists the folder (an authorized one is counted then), Setup's pick of the default browser
+  /// doesn't, and going on lists it again.
   public var dataFolderIsProtected: Bool {
     guard Self.macOSProtectsBrowserData else { return false }
     switch self {

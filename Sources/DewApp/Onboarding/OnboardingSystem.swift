@@ -266,7 +266,9 @@ final class OnboardingSystem {
   // MARK: Import
 
   /// Readies the import page once: the browsers on this Mac, and the one a "Quit & Reopen" left waiting (it goes on), else
-  /// the system default, else the first with something to bring. Reads nothing macOS protects.
+  /// the system default, else the first with something to bring. Reads nothing macOS protects: this pick is Dew's, not
+  /// the person's, so a protected browser's folder isn't even listed (a turned-down listing may bring macOS's notice or
+  /// a Files & Folders switch) until they pick it or go on.
   func prepareImportIfNeeded() {
     guard !importPrepared, let importer, let flow = importFlow else { return }
     importPrepared = true
@@ -275,7 +277,7 @@ final class OnboardingSystem {
     let pending = importer.takePendingImport().flatMap { $0.inline ? $0 : nil }
     let sources = SetupImport.sources(flow)
     if let browser = pending?.browser ?? sources.first(where: \.hasData)?.browser {
-      select(browser, types: pending?.types)
+      select(browser, types: pending?.types, checksAccess: false)
     }
     if pending != nil {
       model.importStage = .what
@@ -293,10 +295,10 @@ final class OnboardingSystem {
     select(browser)
   }
 
-  private func select(_ browser: ImportBrowser, types: [ImportDataType]? = nil) {
+  private func select(_ browser: ImportBrowser, types: [ImportDataType]? = nil, checksAccess: Bool = true) {
     guard let importer, let flow = importFlow else { return }
     flow.initialTypes = types ?? SetupImport.initialTypes(browser)
-    importer.select(browser, in: flow)
+    importer.select(browser, in: flow, checksAccess: checksAccess)
     updatePath()
   }
 

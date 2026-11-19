@@ -229,8 +229,10 @@ final class ImportSystem {
   func hasData(_ browser: ImportBrowser) -> Bool { locator.hasData(for: browser) }
 
   /// Picks `browser`: its kinds and the permissions they need. Reads nothing that would bring a prompt up: a browser
-  /// macOS protects waits for `allowAccess` / `startImport`; the others are counted in the background.
-  func select(_ browser: ImportBrowser, in flow: ImportFlow) {
+  /// macOS protects waits for `allowAccess` / `startImport`, its folder only listed (`checkBrowserDataAllowed`) when
+  /// `checksAccess` (a pick the person made: Setup's own pick of the default browser lists nothing); the others are
+  /// counted in the background.
+  func select(_ browser: ImportBrowser, in flow: ImportFlow, checksAccess: Bool = true) {
     flow.browser = browser
     flow.profiles = []
     flow.profile = nil
@@ -249,7 +251,7 @@ final class ImportSystem {
     case .fullDiskAccess?: flow.access = .needsFullDiskAccess
     case .browserData?:
       flow.access = .needsBrowserData
-      checkBrowserDataAllowed(flow, browser: browser)
+      if checksAccess { checkBrowserDataAllowed(flow, browser: browser) }
     default:
       flow.access = .ready
       scan(flow)
@@ -259,8 +261,9 @@ final class ImportSystem {
 
   /// The browser's folder authorized before (the grant is Dew's, so a re-import or another account on this Mac has it),
   /// or its Files & Folders switch on: listing it, off the main actor, says so, and the browser is counted like one macOS
-  /// doesn't protect, with no heads-up. A listing that's turned down asks nothing and reads nothing. A go-on meanwhile
-  /// (`allowAccess`) does its own check.
+  /// doesn't protect, with no heads-up. Only for a pick the person made: it moves forward the listing going on does a
+  /// moment later anyway, since a turned-down one may not be silent (`ImportBrowser.dataFolderIsProtected`). A go-on
+  /// meanwhile (`allowAccess`) does its own check.
   private func checkBrowserDataAllowed(_ flow: ImportFlow, browser: ImportBrowser) {
     let folder = locator.dataDirectory(for: browser)
     Task { @MainActor [weak self, weak flow] in
@@ -350,8 +353,9 @@ final class ImportSystem {
   ///   turned down, the same open panel on the browser's folder (`authorizeBrowserFolder`): Authorize lets Dew read
   ///   every profile from then on. Only when the panel is closed, or the pick still doesn't let Dew in, does the flow
   ///   stop (`folderNotAuthorized`: Try again, or `viaSettings`). Then System Settings › Privacy & Security › Files &
-  ///   Folders, with the browser's switch under Dew (the turned-down read put it there): the flow tries again when Dew
-  ///   comes back to the front (`waitForBrowserData`), not on a timer, since every turned-down read can bring a notice.
+  ///   Folders, where Dew may already have the browser's switch (a turned-down read may add it: unverified on 27.2): the
+  ///   flow tries again when Dew comes back to the front (`waitForBrowserData`), not on a timer, since a turned-down read
+  ///   may bring a notice (27.0.1 showed "Data Access Blocked"; the 27.2 probe saw none).
   func allowAccess(_ flow: ImportFlow, types: Set<ImportDataType>? = nil, viaSettings: Bool = false, then: (@MainActor () -> Void)? = nil) {
     guard let browser = flow.browser else { return }
     let types = types ?? flow.selectedTypes

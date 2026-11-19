@@ -1537,6 +1537,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.waitUntil("imported again", timeout: 20) { again.stage == .finished }
         ctx.expectEqual(asked, 1, "no panel the second time")
         ctx.expect(opened.isEmpty, "never opened System Settings", "\(opened)")
+        // A pick that isn't the person's (Setup's of the default browser) lists nothing, even with the folder readable.
+        importer.select(.chrome, in: again, checksAccess: false)
+        await ctx.sleep(0.8)
+        ctx.expectEqual(again.access, .needsBrowserData, "not listed: still waits for the go-on")
+        ctx.expect(again.scan == nil && !again.scanning, "not counted")
       }
 
       s.test("import: Chrome installed but never opened, its data kept by macOS → no Files & Folders wait, it says there's nothing", timeout: 60,
