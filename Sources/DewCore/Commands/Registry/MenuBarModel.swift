@@ -168,7 +168,7 @@ public extension CommandEnvironment {
 public extension CommandEnvironment {
   /// Run a menu item's command. `keyEvent` is the key-down that triggered it (nil for mouse clicks).
   func performMenuCommand(_ id: CommandID, keyEvent: KeyEvent?) {
-    run(id, keyboardShortcut: keyEvent != nil)
+    run(id, keyboardShortcut: keyEvent != nil, source: keyEvent != nil ? .shortcut : .menu)
   }
 
   /// A command item is greyed out (and its key equivalent left to the pipeline) when its command-bar row is: zoom

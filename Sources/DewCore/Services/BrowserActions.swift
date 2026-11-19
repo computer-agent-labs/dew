@@ -489,6 +489,9 @@ public final class BrowserActions {
       workspace: workspace, url: url, title: title, overriddenTitle: overriddenTitle, displayInSideView: displayInSideView,
       parent: parent, placement: placement, orderedLockedTabList: preferences.orderedLockedTabList,
       lastCreated: lastCreated?.tab, lastCreatedBy: lastCreated?.by))
+    if !workspace.isPrivate {
+      Analytics.capture(.pageCreated(kind: url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) ? "new_page" : parent != nil ? "subpage" : "page", inSide: displayInSideView))
+    }
     if belowTab != nil && parent == nil {
       // `belowTab` positioning for top-level tabs (duplicate): insert after its subtree. The index is taken with the new
       // tab out of the list (it went in after the shown page, maybe above `belowTab`).
@@ -616,6 +619,7 @@ public final class BrowserActions {
   /// Removes `tab` (and its same-area unlocked children); picks a successor; registers undo.
   public func removingTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false) {
     guard let workspace = tab.workspace else { return }
+    if userInitiated, !workspace.isPrivate { Analytics.capture(.pageClosed) }
     let primary = !tab.displayInSideView
     let children = TabRemovalUseCase.orderedChildren(of: tab, in: workspace)
 
@@ -985,6 +989,7 @@ public final class BrowserActions {
       tab.displayInSideView = true
       setSecondary(tab, in: workspace)
       workspace.liveState.focusedOn = .secondary
+      if userInitiated, !workspace.isPrivate { Analytics.capture(.splitViewOpened) }
     }
     if let parent = tab.parent {
       if parent.collapseChildren { parent.collapseChildren = false }
@@ -1033,6 +1038,8 @@ public final class BrowserActions {
 
   public func moveTab(_ tab: BrowserTab, to target: Workspace, stackUndo: Bool = false, canUndo: Bool = true, inPlace: Bool = false) {
     guard let source = tab.workspace, source !== target, canMove(tab, to: target) else { return }
+    // The person's own move (an undoable one, as `didMoveTab`): not a link rule's or Organize's.
+    if canUndo, !source.isPrivate, !target.isPrivate { Analytics.capture(.pageMovedToWorkspace) }
     let primary = !tab.displayInSideView
     var continuation: (@MainActor () -> Void)?
     // In place the page isn't followed, and its pane is given away once its whole family has left (below).
@@ -1261,6 +1268,7 @@ public final class BrowserActions {
     if !tabs.isEmpty { everNavigated.insert(ws.id) }
     // On a profile whose sites from before rules waited for a workspace: they're its rules now.
     library.adoptLegacyLinkRules()
+    Analytics.capture(.workspaceCreated(isPrivate: isPrivate))
     if goTo { goToWorkspace(ws) }
     if editTitle {
       ws.liveState.editingAttribute = .title
@@ -1422,6 +1430,7 @@ public final class BrowserActions {
   /// Search) and comes back incognito.
   public func archiveWorkspace(_ ws: Workspace) {
     guard !ws.isSpecial, let originalIndex = library.workspaces.firstIndex(of: ws) else { return }
+    if !ws.isPrivate { Analytics.capture(.workspaceArchived) }
     let tabs = ws.tabs
     for tab in tabs { fx.unload(tab) }
     WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
@@ -1447,6 +1456,7 @@ public final class BrowserActions {
 
   public func deleteWorkspace(_ ws: Workspace, undoable: Bool = true, userInitiated: Bool = true) {
     guard !ws.isSpecial else { return }
+    if userInitiated, !ws.isPrivate { Analytics.capture(.workspaceDeleted) }
     let originalIndex = library.workspaces.firstIndex(of: ws)
     let wasArchived = ws.archivedTimestamp != nil
     for tab in ws.tabs { fx.unload(tab) }
@@ -1487,6 +1497,7 @@ public final class BrowserActions {
     for (i, tab) in targets.enumerated() where tab.workspace === ws {
       removingTab(tab, userInitiated: false, stackUndo: i != 0)
     }
+    if userInitiated, !targets.isEmpty, !ws.isPrivate { Analytics.capture(.workspaceCleanedUp(pages: targets.count)) }
     if userInitiated && !targets.isEmpty {
       fx.present(toast: .init(title: "Cleaned up \(targets.count) \(targets.count == 1 ? "page" : "pages")", icon: "tornado", sentiment: .positive, showsUndo: true))
     }

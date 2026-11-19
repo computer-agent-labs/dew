@@ -185,6 +185,8 @@ final class OnboardingSystem {
   /// The page changed: what it needs.
   func pageDidAppear() {
     if !model.completed {
+      // Where setup is (docs/analytics.md): a page's name, nothing picked on it.
+      Analytics.capture(.setupPageShown(model.page.rawValue))
       store.saveProgress(page: model.page, startedFresh: startedFresh, importLanded: importLanded || importSummary != nil,
                          showsApps: model.showsApps)
     }
@@ -243,7 +245,7 @@ final class OnboardingSystem {
   func completeForReturningAccount() {
     guard !model.completed else { return }
     startsWalkthroughOnCompletion = false
-    model.complete()
+    model.complete(skipped: true)
   }
 
   /// Pick your apps comes when the import brings no applets: the browser picked doesn't (anything but Arc or Zen), the
@@ -645,6 +647,7 @@ final class OnboardingSystem {
     await ask()
     refreshDefaultBrowser()
     defaultDeclined = !dewIsDefault && !defaultAskCancelled
+    if dewIsDefault { Analytics.capture(.defaultBrowserSet(from: "setup")) }
     return dewIsDefault
   }
 

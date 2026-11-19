@@ -22,6 +22,8 @@ final class ModalPresenter {
     case deviceChooser(any DeviceChooserRequest)
     /// A site's question about files on the Mac (File System Access).
     case fileAccess(any FileAccessQuestion)
+    /// A site's passkey request with a phone or a security key (Chromium patch 0029).
+    case passkey(any PasskeyRequest)
     case popup(any BrowserHandle, sourceTabID: UUID)
     /// After an update, or What's New… in the app menu (`WhatsNewModalView`): what the update card shows
     /// (`WhatsNewHistory.card(afterUpdateFrom:…)`, `menuCard`).
@@ -70,6 +72,7 @@ final class ModalPresenter {
       case .certificate(let r): return "cert.\(ObjectIdentifier(r).hashValue)"
       case .deviceChooser(let r): return "device.\(ObjectIdentifier(r).hashValue)"
       case .fileAccess(let r): return "files.\(ObjectIdentifier(r).hashValue)"
+      case .passkey(let r): return "passkey.\(ObjectIdentifier(r).hashValue)"
       case .popup(let b, _): return "popup.\(b.id.rawValue)"
       }
     }
@@ -95,6 +98,15 @@ final class ModalPresenter {
     case .jsDialog(let request, _): request.onEngineCancel = { [weak self] in self?.remove(id: id) }
     case .deviceChooser(let request): request.onClose = { [weak self] in self?.remove(id: id) }
     case .fileAccess(let question): question.onClose = { [weak self] in self?.remove(id: id) }
+    // A passkey the page got shows "Signed in" / "Passkey saved" for a moment first (its card reads `didSucceed`).
+    case .passkey(let request):
+      request.onClose = { [weak self] succeeded in
+        guard succeeded else { self?.remove(id: id); return }
+        Task { @MainActor [weak self] in
+          try? await Task.sleep(for: PasskeyModalView.doneDuration)
+          self?.remove(id: id)
+        }
+      }
     default: break
     }
   }
@@ -119,7 +131,7 @@ final class ModalPresenter {
   /// page (`dismissQuestions(of:)`). Other questions (a dialog, a login, a certificate) keep the whole window.
   func isPageQuestion(_ modal: Modal) -> Bool {
     switch modal {
-    case .permission, .mediaCapture, .deviceChooser, .fileAccess: break
+    case .permission, .mediaCapture, .deviceChooser, .fileAccess, .passkey: break
     default: return false
     }
     guard let asker = askers[modal.id] else { return false }
@@ -171,6 +183,7 @@ final class ModalPresenter {
     case .certificate(let r): r.respond(proceed: false)
     case .deviceChooser(let r): r.dismiss()
     case .fileAccess(let r): r.respond(.dismiss)
+    case .passkey(let r): r.perform(.cancel)
     case .confirmation(let c): c.onDismiss?()
     case .popup, .whatsNew: break
     case .setupPreview(let model): model.onClose()
@@ -788,6 +801,17 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     modals(for: tab).present(.fileAccess(fileAccess), for: tab?.id)
   }
 
+  /// A passkey card stays up while its page's request runs: Chromium closing it takes it down, from whichever window's
+  /// questions it is in then (`ModalPresenter.present`).
+  func present(passkey: any PasskeyRequest, for tab: BrowserTab?) {
+    // Like a site's sign-in box: the worker hands it to the person, whose phone or key it needs.
+    if let tab, turnedDownForJob(tab, "its ask for a passkey", personSignsIn: true) {
+      passkey.perform(.cancel)
+      return
+    }
+    modals(for: tab).present(.passkey(passkey), for: tab?.id)
+  }
+
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) {
     // Never a file panel for a page the person isn't looking at: it would put their files a click away from a site a worker
     // is on.
@@ -831,9 +855,13 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   func downloadStarted(_ item: any DownloadItem) {
     let entry = app.downloads.start(item)
+    let source = item.originatingBrowser.flatMap(app.runtime.downloadSource)
+    // Counted when the page it came from is known and isn't private (the page, its browser or its popup: the same
+    // answer that keeps it from Dew Agent), whichever workspace is in front by now.
+    if let source, !source.dewAgentIsOff { Analytics.capture(.downloadStarted) }
     // Tidy Downloads names the file from its page as it is now (the page may move on before the file is complete). A
     // download no page is known for counts as private: nothing of it goes to Dew Agent.
-    if let (tab, off) = item.originatingBrowser.flatMap(app.runtime.downloadSource) {
+    if let (tab, off) = source {
       entry.dewAgentIsOff = off
       // A page that is the download itself (a new page that turned into it) says nothing more than the file's name.
       if tab.url != item.url {
@@ -960,8 +988,6 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       NSWorkspace.shared.activateFileViewerSelecting([destination])
     }
   }
-
-  // MARK: Tidy Downloads
 
   // MARK: Tidy Downloads (`DownloadExtras`)
 

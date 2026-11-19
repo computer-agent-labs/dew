@@ -1,0 +1,41 @@
+<!doctype html>
+<html data-fixture="dialogs.passkeys">
+<head>
+<meta charset="utf-8">
+<title>Passkeys</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>Passkeys</h1>
+<p>Chromium patch 0029: a phone or a security key, in Dew's own card. Load from localhost (an IP address is no relying party).</p>
+<div class="row"><button id="key">Sign in with a security key</button><button id="get">Sign in with a passkey</button><button id="create">Create a passkey</button></div>
+<div id="log"></div>
+<script>
+(function () {
+  function done(key, promise) {
+    promise.then(function (v) { F.report(key, {ok: true, value: v ? v.type : null}); },
+                 function (e) { F.report(key, {ok: false, error: e.name, message: e.message}); });
+  }
+  function bytes(n) { return crypto.getRandomValues(new Uint8Array(n)); }
+  // A credential no key has, on USB only: Chromium goes straight to "insert your security key".
+  document.getElementById('key').onclick = function () {
+    done('key', navigator.credentials.get({publicKey: {challenge: bytes(32), timeout: 60000, userVerification: 'discouraged',
+      allowCredentials: [{type: 'public-key', id: bytes(16), transports: ['usb']}]}}));
+  };
+  // Any passkey: a phone (QR code) or a security key.
+  document.getElementById('get').onclick = function () {
+    done('get', navigator.credentials.get({publicKey: {challenge: bytes(32), timeout: 60000, userVerification: 'preferred'}}));
+  };
+  document.getElementById('create').onclick = function () {
+    done('create', navigator.credentials.create({publicKey: {challenge: bytes(32), timeout: 60000,
+      rp: {name: 'Dew fixture'}, user: {id: bytes(16), name: 'e2e', displayName: 'E2E'},
+      pubKeyCredParams: [{type: 'public-key', alg: -7}],
+      authenticatorSelection: {authenticatorAttachment: 'cross-platform', residentKey: 'preferred', userVerification: 'preferred'}}}));
+  };
+  F.ready();
+})();
+</script>
+</body>
+</html>

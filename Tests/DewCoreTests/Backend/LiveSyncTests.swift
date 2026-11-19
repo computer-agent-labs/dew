@@ -459,6 +459,27 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertFalse(b.live.state.hasPending)
   }
 
+  func testAnOffFromAMacOnANewerBuildSurvivesTheOtherMacsUpdate() async throws {
+    try await a.start()
+    try await b.start()
+    a.preferences.shareUsageStats = false
+    try await Task.sleep(for: .milliseconds(50))  // the settings' observation notes the change
+    try await exchange()
+    XCTAssertFalse(b.preferences.shareUsageStats, "B on this build takes it at once")
+    // B was a build from before "Share usage stats": it kept A's row without applying the off, so its own switch was
+    // never set (it reads on). Its first live sync in this build takes the account's choice, and sends nothing back.
+    b.sync.setAutoSync([], showNotification: false)
+    b.live.refresh()
+    b.preferences.shareUsageStats = true
+    b.defaults.removeObject(forKey: Preferences.Keys.shareUsageStats)
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    XCTAssertFalse(b.preferences.shareUsageStats)
+    XCTAssertFalse(a.preferences.shareUsageStats, "A's sharing isn't turned back on")
+    XCTAssertFalse(b.live.state.hasPending)
+  }
+
   func testANewerBuildsButtonsGoThroughThisBuildUntouched() async throws {
     try await a.start()
     try await b.start()

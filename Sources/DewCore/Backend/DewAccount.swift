@@ -396,6 +396,9 @@ public final class DewAccount {
       apply(signIn.user, to: &p)
       if let data = try? JSONEncoder().encode(p) { defaults.set(data, forKey: Self.profileDefaultsKey) }
       if signIn.isNew { newAccounts.insert(signIn.user.email.lowercased()) }
+      // Its data opens next: the sign-in is told as that account's once it has, if its own switch is on
+      // (docs/analytics.md).
+      Analytics.capture(.signedIn(method: method.rawValue), asAccount: signIn.user.id)
       handOff()
       return
     }
@@ -412,6 +415,7 @@ public final class DewAccount {
     lastError = nil
     // A name step a session before this one left with an error (signed out without Skip) starts clean.
     nameError = nil
+    Analytics.capture(.signedIn(method: method.rawValue))
     signInStep = signIn.user.name.trimmingCharacters(in: .whitespaces).isEmpty ? .askForName : .idle
     startTimers()
     // The sign-in answer has no cloud-session head: the check-in brings it, then the app hears of the user.
@@ -560,6 +564,9 @@ public final class DewAccount {
   /// Keeps workspaces and pages ("You won't lose your workspaces and pages. Log back in at any time."). Ends the session
   /// on the server too, unless the server already ended it.
   public func logOut(reason: String? = nil, notifyServer: Bool = true) {
+    // The person's own log out (no `reason`), told while the account is still known, so the event is its own
+    // (docs/analytics.md). A session the server ended isn't one.
+    if isSignedIn, reason == nil { Analytics.capture(.signedOut) }
     if notifyServer, let token { Task { [api] in try? await api.logOut(token: token) } }
     timers.forEach { $0.cancel() }
     timers = []

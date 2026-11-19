@@ -100,6 +100,7 @@ extension UIAnchors {
     "reduce-hints": SettingPlace("Tips and shortcut hints", .general),
     "page-previews": SettingPlace("Page previews", .general),
     "suggestions": SettingPlace("Suggestions", .general),
+    "usage-stats": SettingPlace("Share usage stats", .general),
     "search-engine": SettingPlace("Search engine", .general),
     "blur-behind-search": SettingPlace("Blur behind Lazy Search", .general),
     "theme": SettingPlace("Theme", .general),

@@ -1,5 +1,8 @@
 # 0026 native form signal: coverage map
 
+The call sites below are Blink 156's. On 158 Blink's `DidChangeFormRelatedElementDynamically` takes the control's
+`form_control_type` and a lazy `get_element`; how the refit handles that is in `../REFIT.md` (row 0026).
+
 Read from Chromium 156.0.8078.80 (`fb096c00`, sparse clone of the tag) and CEF `cf671c0` (branch 8078). Dew side: design B
 (`FieldDetector.swift`, `PasswordsPageScript.swift`, `AutofillPageScript.swift`, and their two DOM test files). The map itself was read, not run. The patch was later built
 into the measurement engine E26 (release engine + 0026), where the `cmd/passwords (0026 native signal)` E2Es pass.

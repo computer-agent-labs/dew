@@ -96,6 +96,8 @@ final class DewCommands {
       await Self.$stream.withValue(stream) {
         await Self.$notice.withValue(notice) {
           if let refused = await admitWhileOff(request, caller: caller, notice: notice) { return refused }
+          // Which agent used Dew today (docs/analytics.md): its name from Dew's own list, or "app" / "unknown". Not Dew Agent.
+          if caller.key != AgentIdentity.dewAgentKey { Analytics.capture(.agentActiveDay(agent: caller.analyticsName)) }
           return await handle(request)
         }
       }
@@ -772,6 +774,9 @@ extension DewCommands {
     case .deviceChooser(let r):
       let s = r.state
       return "\(s.title) [\(s.options.isEmpty ? (s.isScanning ? s.scanningLabel : s.noOptionsText) : s.options.map(\.name).joined(separator: " | "))]"
+    case .passkey(let r):
+      let s = r.state
+      return "\(s.rpID.isEmpty ? "a page" : s.rpID) asks \(s.isCreate ? "to create a passkey" : "for a passkey") (\(s.step.rawValue)); only the person can go on, dew dialog dismiss cancels it"
     case .fileAccess(let r): return "\(r.origin?.host ?? "a page") asks about files (\(r.kind.rawValue)): \(r.files.map(\.name).joined(separator: ", "))"
     case .popup(let b, _): return "popup \(b.state.url?.host ?? "")"
     case .whatsNew: return "What's new"
@@ -1173,7 +1178,7 @@ extension DewCommands {
     let before = try overlayDescriptions(app)
     // Titles change with the state ("Open side page" / "Close side page"): the one that was picked.
     let title = env.row(id)?.title ?? id.rawValue
-    if let target { env.run(id, target: target, in: window(showing: targetWorkspace)) } else { env.run(id) }
+    if let target { env.run(id, target: target, in: window(showing: targetWorkspace)) } else { env.run(id, source: .agent) }
     // A command that opens something (the command bar, Rename, Settings) shows it a beat later.
     try? await Task.sleep(for: .milliseconds(120))
     let opened = try overlayDescriptions(app).filter { !before.contains($0) }
@@ -1197,7 +1202,7 @@ extension DewCommands {
       try refuseIfAIOff(match.id)
       let before = try overlayDescriptions(app)
       let title = env.row(match.id)?.title ?? match.id.rawValue
-      env.run(match.id, keyboardShortcut: true, eventCharacters: String(shortcut.key.character))
+      env.run(match.id, keyboardShortcut: true, eventCharacters: String(shortcut.key.character), source: .agent)
       try? await Task.sleep(for: .milliseconds(120))
       let opened = try overlayDescriptions(app).filter { !before.contains($0) }
       return Self.noting(waited: waited, Output("\(shortcut.glyphDescription): \(title)" + (opened.isEmpty ? "" : "; now open: \(opened.joined(separator: ", "))"),
@@ -1382,6 +1387,10 @@ extension DewCommands {
     if let wants = top.promptWants {
       switch DewPermissionPrompts.ruling(for: verb, button: args.rest(from: 1)) {
       case .personOnly:
+        if case .passkey = top {
+          throw Failure("a passkey is the person's: they go on in Dew with their phone or security key (dew dialog dismiss cancels it)",
+                        code: DewPermissionPrompts.personOnlyCode)
+        }
         throw Failure(DewPermissionPrompts.personOnlyMessage(wants: wants, tab: asker), code: DewPermissionPrompts.personOnlyCode)
       case .ask: return try await askAboutPrompt(asked, wants: wants, args)
       case .deny where verb == "button":
@@ -1420,7 +1429,7 @@ extension DewCommands {
         guard let main = request.buttons.first(where: { $0.style == .main }) ?? request.buttons.first else { break }
         main.action()
       // A permission (a device chooser and a file question included) never gets here (`personOnly`).
-      case .permission, .mediaCapture, .deviceChooser, .fileAccess, .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch, .agentFiles,
+      case .permission, .mediaCapture, .deviceChooser, .fileAccess, .passkey, .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch, .agentFiles,
            .setupPreview:
         modals.present(top, for: asked.tabID)
         throw Failure("answer this one in the app (or dew dialog dismiss)")

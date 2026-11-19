@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sign in</title>
+<style>
+  body { font: 14px -apple-system, system-ui, sans-serif; background: #fff; color: #111; margin: 0; }
+  main { width: 320px; margin: 48px auto; border: 1px solid #ddd; border-radius: 8px; padding: 20px 24px; }
+  h1 { font-size: 26px; font-weight: 400; margin: 0 0 14px; }
+  label { display: block; font-weight: 700; margin-bottom: 4px; }
+  input { box-sizing: border-box; width: 100%; height: 31px; padding: 3px 7px; border: 1px solid #888; border-radius: 4px; font-size: 14px; }
+  button { width: 100%; height: 31px; margin-top: 14px; border: 0; border-radius: 16px; background: #ffd814; font-size: 13px; }
+  #passkey { background: #f0f2f2; border: 1px solid #ccc; }
+  #status { margin-top: 12px; color: #555; font-size: 12px; min-height: 1em; }
+</style>
+<script>
+// For the checks that Dew shows no Chromium passkey UI: a sign-in page as big sites make them (an email field with
+// passkey autofill, a "Sign in with a passkey" button). Run on localhost: an IP address is no WebAuthn relying party.
+// Results go to window.__passkey.
+window.__passkey = {};
+const bytes = n => crypto.getRandomValues(new Uint8Array(n));
+const settle = (key, p) => {
+  window.__passkey[key] = 'pending';
+  const t0 = performance.now();
+  return p.then(c => { window.__passkey[key] = 'resolved:' + (c === null ? 'null' : typeof c); },
+                e => { window.__passkey[key] = 'rejected:' + e.name; })
+    .finally(() => { window.__passkey[key + 'Ms'] = Math.round(performance.now() - t0); });
+};
+// Passkey autofill: what sites start on load when the browser says it can (isConditionalMediationAvailable).
+let conditionalAbort = null;
+function startConditional(force) {
+  return PublicKeyCredential.isConditionalMediationAvailable().then(ok => {
+    window.__passkey.cma = ok;
+    if (!ok && !force) return 'not available';
+    conditionalAbort = new AbortController();
+    settle('conditional', navigator.credentials.get({
+      mediation: 'conditional', signal: conditionalAbort.signal,
+      publicKey: { challenge: bytes(32), rpId: location.hostname, userVerification: 'preferred' },
+    }));
+    return 'started';
+  });
+}
+function abortConditional() { conditionalAbort && conditionalAbort.abort(); }
+// A modal sign-in. kind: 'usb' (Chrome's "Use your security key"), 'discoverable' (its passkey / phone choice),
+// 'hybrid' (its phone or tablet QR code).
+function modalGet(kind, key) {
+  const publicKey = { challenge: bytes(32), rpId: location.hostname, timeout: 20000, userVerification: 'discouraged' };
+  if (kind !== 'discoverable') {
+    publicKey.allowCredentials = [{ type: 'public-key', id: bytes(16), transports: [kind] }];
+  }
+  return settle(key || 'get-' + kind, navigator.credentials.get({ publicKey }));
+}
+function createPasskey(key) {
+  return settle(key || 'create', navigator.credentials.create({ publicKey: {
+    challenge: bytes(32), rp: { id: location.hostname, name: 'Fixture' },
+    user: { id: bytes(16), name: 'dew@example.com', displayName: 'Dew' },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }], timeout: 20000,
+  } }));
+}
+// A password manager's page script, as Bitwarden's: the browser's get taken once, then wrapped on the instance; it races
+// its own answer to a conditional request against the browser's, and hands a modal one back to the browser.
+function installManager(answerMs) {
+  const browserGet = navigator.credentials.get.bind(navigator.credentials);
+  navigator.credentials.get = async options => {
+    if (!options || !('publicKey' in options)) return browserGet(options);
+    if (options.mediation === 'conditional') {
+      const own = new Promise(r => setTimeout(() => r('manager-credential'), answerMs));
+      return Promise.race([own, browserGet(options)]);
+    }
+    return browserGet(options);
+  };
+}
+// An immediate sign-in (Chromium 158's `uiMode: 'immediate'`, with the person's activation): kind 'password' (passwords
+// only, no publicKey: still Chromium's authenticator and its sign-in sheet), 'passkey', or 'tamper' (a uiMode whose
+// toString says 'immediate').
+function immediateGet(kind, key) {
+  const options = { password: true, uiMode: 'immediate' };
+  if (kind === 'passkey') options.publicKey = { challenge: bytes(32), rpId: location.hostname };
+  if (kind === 'tamper') options.uiMode = { toString: () => 'immediate' };
+  return settle(key || 'immediate-' + kind, navigator.credentials.get(options));
+}
+// Digital Credentials (a phone shows an ID): Chromium has a dialog of its own for it.
+function digitalGet(key) {
+  return settle(key || 'digital', navigator.credentials.get({ digital: { requests: [{ protocol: 'openid4vp-v1-unsigned',
+    data: { response_type: 'vp_token', nonce: 'dew', dcql_query: { credentials: [{ id: 'id', format: 'mso_mdoc',
+      meta: { doctype_value: 'org.iso.18013.5.1.mDL' } }] } } }] } }));
+}
+// Windows whose document hasn't committed yet (an iframe on its way to a slow src, a popup with no URL), reached in a
+// later task, and in the same script.
+const usbOptions = () => ({ publicKey: { challenge: bytes(32), rpId: location.hostname, timeout: 20000,
+  allowCredentials: [{ type: 'public-key', id: bytes(16), transports: ['usb'] }] } });
+const race = (p, ms) => Promise.race([p.then(() => 'resolved', e => 'rejected:' + e.name), new Promise(r => setTimeout(() => r('pending'), ms || 1500))]);
+const nextTask = () => new Promise(r => setTimeout(r, 0));
+async function unreadyLater() {
+  const out = {};
+  const f = document.createElement('iframe'); f.src = '/slow?ms=6000'; document.body.append(f);
+  const fw = f.contentWindow; fw.document;
+  await nextTask();
+  out.frame = await race(fw.navigator.credentials.get(usbOptions()));
+  out.frameCma = await fw.PublicKeyCredential.isConditionalMediationAvailable();
+  const w = window.open('', 'dew-unready');
+  if (w) {
+    w.document;
+    await nextTask();
+    out.popup = await race(w.navigator.credentials.get(usbOptions()));
+    out.popupCma = await w.PublicKeyCredential.isConditionalMediationAvailable();
+    w.close();
+  } else {
+    out.popup = 'no popup';
+  }
+  f.remove();
+  return out;
+}
+async function unreadySameScript() {
+  const out = {};
+  const f = document.createElement('iframe'); f.src = '/slow?ms=6000'; document.body.append(f);
+  out.frame = await race(f.contentWindow.navigator.credentials.get(usbOptions()));
+  const w = window.open('', 'dew-unready-same');
+  out.popup = w ? await race(w.navigator.credentials.get(usbOptions())) : 'no popup';
+  window.__unreadyPopup = w;
+  f.remove();
+  return out;
+}
+// What the stand-ins cost at commit: n frames with no src (each commits about:blank at once), then n frames loading a
+// small page, until each has loaded.
+async function frameCost(n) {
+  const t0 = performance.now();
+  const box = document.createElement('div'); document.body.append(box);
+  for (let i = 0; i < n; i++) box.append(document.createElement('iframe'));
+  const blank = performance.now() - t0;
+  box.remove();
+  const t1 = performance.now();
+  const box2 = document.createElement('div'); document.body.append(box2);
+  await Promise.all(Array.from({ length: n }, (_, i) => new Promise(r => {
+    const f = document.createElement('iframe'); f.onload = r; f.src = 'basic.html?frame=' + i; box2.append(f);
+  })));
+  const loaded = performance.now() - t1;
+  box2.remove();
+  return { blank: Math.round(blank * 10) / 10, loaded: Math.round(loaded) };
+}
+</script>
+</head>
+<body>
+<main>
+  <h1>Sign in</h1>
+  <form onsubmit="return false">
+    <label for="email">Email or mobile phone number</label>
+    <input id="email" name="email" type="email" autocomplete="username webauthn" autofocus>
+    <button id="continue" type="submit">Continue</button>
+    <button id="passkey" type="button" onclick="modalGet('discoverable', 'button')">Sign in with a passkey</button>
+  </form>
+  <div id="status"></div>
+</main>
+</body>
+</html>

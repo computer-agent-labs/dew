@@ -875,6 +875,9 @@ final class AppState {
     case .prefer60FPS:
       // The switch (`dew settings high-refresh-rate`) moved "High refresh rate" to Always or Off.
       HighRefreshRateWatch.shared?.setMode(preferences.highRefreshRate)
+    case .shareUsageStats:
+      // Turned off here: what waited goes, with one last event that says so (docs/analytics.md).
+      Analytics.client?.switchChanged()
     case .allowCommandLineControl:
       services.commandLine?.update()
       if preferences.allowCommandLineControl { (NSApp.delegate as? AppDelegate)?.agentPermissions?.switchTurnedOn() }
