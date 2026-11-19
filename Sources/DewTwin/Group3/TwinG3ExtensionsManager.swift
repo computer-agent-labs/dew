@@ -1352,8 +1352,9 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
 
   func height(width: CGFloat) -> CGFloat {
     name.preferredMaxLayoutWidth = max(0, width - 20)
-    // The VStack's 5 pt go either side of its `Spacer(minLength: 0)`: 10 pt between the icon and the name.
-    return 10 + 10 + 35 + 5 + 5 + ceil(name.intrinsicContentSize.height) + (needs.isHidden ? 0 : 5 + ceil(needs.intrinsicContentSize.height)) + 10 + 5
+    // 9 pt between the icon and the name, as today's VStack (5 pt spacing round a `Spacer(minLength: 0)`) draws it at 1x:
+    // measured (5 left every name 4 px high, 10 left it 1 px low and every tile 1 px tall).
+    return 10 + 10 + 35 + 9 + ceil(name.intrinsicContentSize.height) + (needs.isHidden ? 0 : 5 + ceil(needs.intrinsicContentSize.height)) + 10 + 5
   }
 
   private var pinTip: TwinToolTip?
@@ -1371,7 +1372,7 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
     name.preferredMaxLayoutWidth = max(0, bounds.width - 20)
     let n = ceil(name.intrinsicContentSize.height)
     let k = needs.isHidden ? 0 : 5 + ceil(needs.intrinsicContentSize.height)
-    y = max(y + 35 + 5 + 5, bounds.height - 15 - k - n)
+    y = max(y + 35 + 9, bounds.height - 15 - k - n)
     name.frame = CGRect(x: 10 - 2, y: y, width: bounds.width - 20 + 4, height: n)
     if !needs.isHidden {
       needs.frame = CGRect(x: 10 - 2, y: y + n + 5, width: bounds.width - 20 + 4, height: k - 5)
