@@ -66,6 +66,8 @@ final class ExtensionsSystem {
   @ObservationIgnored var defaultsLaunchCheckWaits = false
   /// The engine's description ("Chromium 158…"): the store hands out the package for its version.
   @ObservationIgnored var engineDescription: () -> String? = { nil }
+  /// Setup is on screen (a default's "asks for more" prompt waits for it to go).
+  @ObservationIgnored var isSetupShowing: () -> Bool = { false }
   /// Tests: the store defaults install from (else the engine and the Chrome Web Store).
   @ObservationIgnored var defaultsStore: (any WebStoreInstalling)?
   /// The new-permissions prompt was opened from a Disabled tile (allowing turns it on in the workspace too).
@@ -711,9 +713,15 @@ extension ExtensionsSystem: ExtensionCommandHandling {
       pendingInstall = nil
       declineInstall(request)
     }
-    // The extension's request left unanswered (Esc, a click outside, another modal): no.
-    if case .extensionRequestPrompt = oldValue, newValue != oldValue, pendingPrompt != nil {
-      answerExtensionPrompt(allow: false)
+    // The extension's request left unanswered (Esc, a click outside, another modal): no. One of Dew's own installs'
+    // prompts takes it as no answer instead (asked again later).
+    if case .extensionRequestPrompt = oldValue, newValue != oldValue, let request = pendingPrompt {
+      if let unanswered = request as? any UnansweredPromptHandling {
+        unanswered.closedUnanswered()
+        finishExtensionPrompt()
+      } else {
+        answerExtensionPrompt(allow: false)
+      }
     }
     guard case .extensionPopup(let id) = oldValue, newValue != oldValue, let session = popup, session.extensionID == id,
           session.placement == .center else { return }

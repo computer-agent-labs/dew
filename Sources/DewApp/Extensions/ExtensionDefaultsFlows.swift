@@ -58,14 +58,15 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
     case later
   }
 
-  /// Dew's own ad blocker is uBlock Origin Lite once it's in (`DefaultExtensionInstalls`). None turns the blocker extension off, kept
-  /// installed, so ads really show; picked again, the same one comes back on.
+  /// Dew's own ad blocker is uBlock Origin Lite once it's in (`DefaultExtensionInstalls`). Another pick (None too) turns
+  /// the blocker extension it replaces off, kept installed, so ads really show; picked again, the same one comes back on.
   private func pickDefault(_ id: String, kind: ExtensionDefaultKind, install: DefaultInstallTiming) {
     let before = kind == .adBlocker ? currentAdBlocker : currentPasswordManager
     let id = kind == .adBlocker && id == ExtensionDefaults.builtIn && model.info(UBlockOriginLite.id) != nil ? UBlockOriginLite.id : id
     if let waiting = model.pendingDefaults[kind], waiting != id { pendingDefaultIDs.remove(waiting) }
     if model.pickDefault(id, kind: kind) {
-      if kind == .adBlocker, id == ExtensionDefaults.off, before != id, model.info(before) != nil {
+      // The blocker it replaces goes off (kept installed): None really shows ads, and two blockers never run at once.
+      if kind == .adBlocker, before != id, model.info(before) != nil {
         model.move(before, to: .disabled, from: currentWorkspaceID)
         Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
       }

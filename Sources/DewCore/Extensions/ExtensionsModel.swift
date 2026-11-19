@@ -69,6 +69,14 @@ public final class ExtensionsModel {
     }
     set { settings.pendingDefaults = Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.rawValue, $0.value) }) }
   }
+  /// Installs Dew runs by itself for a pick (`beginSilentInstall`), by extension id: the kind and the pick they're for
+  /// (`ExtensionDefaults.builtIn` for Dew's own ad blocker, else the id).
+  @ObservationIgnored private var silentInstalls: [String: (kind: ExtensionDefaultKind, pick: String)] = [:]
+  /// Silent installs whose pick moved on before they landed: they land off, and Dew uninstalls them (it put them there,
+  /// unasked, and they weren't there before).
+  @ObservationIgnored private var withdrawnInstalls: Set<String> = []
+  /// The uninstall of withdrawn installs that landed (tests wait on it).
+  public private(set) var withdrawnUninstall: Task<Void, Never>?
   /// Whether this run checked the saved defaults against Chrome's list (`reloadInstalled`).
   @ObservationIgnored private var checkedSavedDefaults = false
   /// Expected installs that don't become `newlyInstalledID` (an import's: no "New extension!" popover for each).
@@ -95,9 +103,20 @@ public final class ExtensionsModel {
     installed = Self.withDisplayNames(controller.installed)
     isInstalledListCurrent = controller.isInstalledListCurrent
     var changed = false
+    var withdrawn: [String] = []
     for info in installed where !settings.knownIDs.contains(info.id) {
       settings.knownIDs.append(info.id)
       changed = true
+      if withdrawnInstalls.remove(info.id) != nil {
+        // Its pick moved on while it installed: it lands off, and goes.
+        silentInstalls[info.id] = nil
+        pendingScopes[info.id] = nil
+        quietInstalls.remove(info.id)
+        apply(.disabled, to: info.id)
+        withdrawn.append(info.id)
+        continue
+      }
+      silentInstalls[info.id] = nil
       if let scope = pendingScopes.removeValue(forKey: info.id) {
         apply(scope, to: info.id)
         if quietInstalls.remove(info.id) == nil { newlyInstalledID = info.id }
@@ -109,6 +128,11 @@ public final class ExtensionsModel {
       for (kind, id) in pendingDefaults where id == info.id {
         setDefault(id, kind: kind)
         pendingDefaults[kind] = nil
+      }
+    }
+    if !withdrawn.isEmpty {
+      withdrawnUninstall = Task { [weak self] in
+        for id in withdrawn { try? await self?.uninstall(id) }
       }
     }
     // Uninstalled extensions leave every list, judged on Chrome's list only: before the engine's first listing (the
@@ -329,6 +353,20 @@ public final class ExtensionsModel {
     if announce { quietInstalls.remove(id) } else { quietInstalls.insert(id) }
   }
 
+  /// Dew installs `id` by itself for the `kind` pick `pick`: on everywhere when it lands, with no "New extension!"
+  /// popover, unless the pick moves on first (`pickDefault`).
+  public func beginSilentInstall(_ id: String, kind: ExtensionDefaultKind, forPick pick: String) {
+    silentInstalls[id] = (kind, pick)
+    withdrawnInstalls.remove(id)
+    expectInstall(id, scope: .global, announce: false)
+  }
+
+  /// A silent install that ended without landing (failed, declined): forgotten.
+  public func endSilentInstall(_ id: String) {
+    silentInstalls[id] = nil
+    if withdrawnInstalls.remove(id) != nil { cancelExpectedInstall(id) }
+  }
+
   /// An expected install that won't happen (declined, or it failed): a later install of it is an ordinary one.
   public func cancelExpectedInstall(_ id: String) {
     pendingScopes[id] = nil
@@ -346,6 +384,14 @@ public final class ExtensionsModel {
   @discardableResult
   public func pickDefault(_ id: String, kind: ExtensionDefaultKind) -> Bool {
     if let waiting = pendingDefaults.removeValue(forKey: kind), waiting != id { cancelExpectedInstall(waiting) }
+    // A silent install for another pick of this kind is withdrawn (it lands off and goes); one for this pick, picked
+    // again before it landed, lands on everywhere again.
+    for (installID, install) in silentInstalls where install.kind == kind {
+      let forThisPick = install.pick == id || installID == id
+      if forThisPick { withdrawnInstalls.remove(installID) } else { withdrawnInstalls.insert(installID) }
+      pendingScopes[installID] = forThisPick ? .global : .disabled
+      quietInstalls.insert(installID)
+    }
     guard id == ExtensionDefaults.builtIn || id == ExtensionDefaults.off || info(id) != nil else {
       pendingDefaults[kind] = id
       expectInstall(id, scope: .global)

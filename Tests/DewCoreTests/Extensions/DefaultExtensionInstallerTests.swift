@@ -10,7 +10,7 @@ final class DefaultExtensionInstallerTests: XCTestCase {
   private let id = UBlockOriginLite.id
   private let expected = "Block content,Read and change all your data"
 
-  private func blocker(_ store: FakeStore, asked: @escaping ([String]) -> Void = { _ in }, allow: Bool = false) -> DefaultExtensionInstaller {
+  private func blocker(_ store: FakeStore, asked: @escaping ([String]) -> Void = { _ in }, allow: Bool? = false) -> DefaultExtensionInstaller {
     let installer = DefaultExtensionInstaller(id: id, name: UBlockOriginLite.name, store: store, expectedManifest: expected)
     installer.askApproval = { lines in
       asked(lines)
@@ -44,6 +44,13 @@ final class DefaultExtensionInstallerTests: XCTestCase {
     XCTAssertEqual(more.installed, [])
 
     // Allow installs the store's current version.
+    // Closed with no answer (Esc, another modal): not a no; it failed, and a later try asks again.
+    let unanswered = blocker(more)
+    unanswered.askApproval = { _ in nil }
+    let closed = await unanswered.install()
+    XCTAssertEqual(closed, .failed("asked, no answer"))
+    XCTAssertEqual(more.installed, [])
+
     let allowed = await blocker(more, allow: true).install()
     XCTAssertEqual(allowed, .installed)
     XCTAssertEqual(more.calls.last, "install \(id) \(expected),Read your browsing history")

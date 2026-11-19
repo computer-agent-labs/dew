@@ -293,6 +293,48 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off)
   }
 
+  func testASilentInstallWhosePickMovedOnLandsOffAndGoes() async throws {
+    // Dew's own ad blocker installing, None picked before it lands: it lands off and Dew uninstalls it (before, it came
+    // on everywhere: the setting said None and ads were blocked).
+    let ubolInfo = try XCTUnwrap(controller.installed.first { $0.id == ubol })
+    controller.installed.removeAll { $0.id == ubol }
+    model.reloadInstalled()
+    model.pickDefault(ExtensionDefaults.builtIn, kind: .adBlocker)
+    model.beginSilentInstall(ubol, kind: .adBlocker, forPick: ExtensionDefaults.builtIn)
+    model.pickDefault(ExtensionDefaults.off, kind: .adBlocker)
+    controller.installed.append(ubolInfo)
+    model.reloadInstalled()
+    XCTAssertEqual(model.scope(of: ubol, in: work), .disabled, "landed off")
+    XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off)
+    await model.withdrawnUninstall?.value
+    XCTAssertFalse(controller.installed.contains { $0.id == ubol }, "and uninstalled")
+
+    // A password manager picked, then another before it landed: the same.
+    let bitwarden = ExtensionDefaults.passwordManagers[4].id
+    let bitwardenInfo = ExtensionInfo(id: bitwarden, name: "Bitwarden", version: "1", description: "", isEnabled: true, iconPNG: nil,
+                                      hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: [])
+    XCTAssertFalse(model.pickDefault(bitwarden, kind: .passwordManager))
+    model.beginSilentInstall(bitwarden, kind: .passwordManager, forPick: bitwarden)
+    XCTAssertTrue(model.pickDefault(onePassword, kind: .passwordManager))
+    controller.installed.append(bitwardenInfo)
+    model.reloadInstalled()
+    XCTAssertEqual(model.scope(of: bitwarden, in: work), .disabled)
+    XCTAssertEqual(model.settings.defaultPasswordManager, onePassword)
+    await model.withdrawnUninstall?.value
+    XCTAssertFalse(controller.installed.contains { $0.id == bitwarden })
+
+    // Picked away and back before it landed: it's the pick again, and lands on everywhere as the default.
+    XCTAssertFalse(model.pickDefault(bitwarden, kind: .passwordManager))
+    model.beginSilentInstall(bitwarden, kind: .passwordManager, forPick: bitwarden)
+    model.pickDefault(ExtensionDefaults.builtIn, kind: .passwordManager)
+    XCTAssertFalse(model.pickDefault(bitwarden, kind: .passwordManager))
+    controller.installed.append(bitwardenInfo)
+    model.reloadInstalled()
+    XCTAssertEqual(model.scope(of: bitwarden, in: work), .global)
+    XCTAssertEqual(model.settings.defaultPasswordManager, bitwarden)
+    XCTAssertTrue(controller.installed.contains { $0.id == bitwarden })
+  }
+
   func testReinstalledAfterAnUninstallItIsANewInstallAgain() async throws {
     // Uninstalled, then chosen again as the default password manager (Settings › Passwords): the install that follows
     // gets the prompt's scope and is reported new (the default's pin). A remembered id made it come back unpinned and

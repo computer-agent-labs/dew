@@ -65,9 +65,7 @@ final class AdBlockerSuites: E2ESuiteProvider {
           ctx.expect(model.info(id) == nil, "not installed")
           let before = try await ads("no blocker")
           ctx.expectEqual(before, ["adsense": "loaded", "gpt": "loaded"], "with nothing blocking, both ad scripts load (the network is up)")
-          ctx.expectEqual(extensions.defaultInstall(.adBlocker), DefaultExtensionInstall(name: UBlockOriginLite.name, isInstalling: false),
-                          "Settings: not installed yet")
-          await captureSettings("settings-websites-adblocker-not-installed")
+          ctx.expect(extensions.defaultInstall(.adBlocker) == nil, "nothing tried yet: Settings says nothing")
         }
 
         try await ctx.step("the launch's look installs it by itself: no store page, no prompt") {

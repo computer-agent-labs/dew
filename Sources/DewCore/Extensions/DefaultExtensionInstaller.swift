@@ -33,8 +33,9 @@ public final class DefaultExtensionInstaller {
   @ObservationIgnored let store: any WebStoreInstalling
   @ObservationIgnored let manifest: String?
   /// Dew's prompt for what the store's current version asks for beyond the expected manifest (Chrome's lines, the new
-  /// ones; none when it can't tell which): true on Allow.
-  @ObservationIgnored public var askApproval: @MainActor ([String]) async -> Bool = { _ in false }
+  /// ones; none when it can't tell which): true on Allow, false on "Don't allow", nil when it closed with no answer (Esc,
+  /// another modal): then the install failed and is tried again later, rather than taken as a no.
+  @ObservationIgnored public var askApproval: @MainActor ([String]) async -> Bool? = { _ in nil }
 
   public init(id: String, name: String, store: any WebStoreInstalling, expectedManifest: String? = nil) {
     self.id = id
@@ -83,7 +84,11 @@ public final class DefaultExtensionInstaller {
         let had = await store.permissionWarnings(forManifest: manifest) ?? []
         // Chrome refused the copy, so the current version asks for more even when no new line shows here: the prompt
         // asks all the same, never an install unasked.
-        guard await askApproval(wanted.filter { !had.contains($0) }) else { return .declined }
+        switch await askApproval(wanted.filter { !had.contains($0) }) {
+        case true?: break
+        case false?: return .declined
+        case nil: return .failed("asked, no answer")
+        }
       }
       let answer = await store.install(id, manifest: current, name: name)
       if Self.isIn(answer) { return .installed }

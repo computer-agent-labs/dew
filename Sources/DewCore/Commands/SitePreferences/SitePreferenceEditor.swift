@@ -337,11 +337,6 @@ public final class SitePreferenceEditor {
     return nil
   }
 
-  public var adBlockOn: Bool {
-    _ = revision
-    return (preference.adBlockSetting ?? defaultPreference.adBlockSetting ?? .on) == .on
-  }
-
   public var popOutOn: Bool {
     _ = revision
     return (preference.popOutSetting ?? defaultPreference.popOutSetting ?? .on) == .on
@@ -377,7 +372,6 @@ public final class SitePreferenceEditor {
     mutate(setting: [kind.contentSetting]) { SitePreferenceRules.setPermission(kind, value, on: $0) }
   }
 
-  public func setAdBlock(_ on: Bool) { mutate(setting: [.ads]) { $0.adBlockSetting = on ? .on : .off } }
   public func setPopOut(_ on: Bool) { mutate { $0.popOutSetting = on ? .on : .off } }
   public func setZoomPercent(_ percent: Int) { mutate { $0.zoomFactor = Double(percent) / 100 } }
   /// The site's own zoom, nil for none (the default row's then): what a suggestion's Undo puts back.

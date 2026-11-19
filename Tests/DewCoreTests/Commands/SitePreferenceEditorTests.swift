@@ -76,13 +76,13 @@ final class SitePreferenceEditorTests: XCTestCase {
 
   func testResetOfASiteAndOfTheDefault() {
     let site = SitePreferenceEditor(host: "example.com", store: store, engine: engine)
-    site.setAdBlock(false)
+    site.setPopOut(false)
     site.setUserAgent("Chrome")
-    XCTAssertFalse(site.adBlockOn)
+    XCTAssertFalse(site.popOutOn)
     XCTAssertEqual(site.userAgent, "Chrome")
     site.reset()
     XCTAssertTrue(store.sitePreferences.isEmpty)
-    XCTAssertTrue(site.adBlockOn)
+    XCTAssertTrue(site.popOutOn)
     XCTAssertNil(site.userAgent)
 
     let defaults = SitePreferenceEditor(host: nil, store: store, engine: engine)
@@ -120,18 +120,15 @@ final class SitePreferenceEditorTests: XCTestCase {
     XCTAssertEqual(editor.permission(.camera), .always, "the prompt's answer is shown")
     XCTAssertTrue(editor.canReset, "and can be reset although the site has no row")
     editor.setZoomPercent(150)
-    editor.setAdBlock(false)
     editor.setPopOut(false)
     editor.setUserAgent("Chrome")
     editor.setPermission(.microphone, .deny)
     XCTAssertEqual(engine.contentSettings[camera], .allow)
-    XCTAssertEqual(engine.contentSettings["ads|https://meet.google.com"], .allow, "ad blocking off: what the edit set")
     XCTAssertEqual(engine.contentSettings[microphone], .block)
     XCTAssertEqual(editor.permission(.microphone), .deny)
 
     // The row goes when it matches the default again: that removal decides nothing about the camera.
     editor.setZoomPercent(100)
-    editor.setAdBlock(true)
     editor.setPopOut(true)
     editor.setUserAgent(nil)
     editor.setPermission(.microphone, .ask)

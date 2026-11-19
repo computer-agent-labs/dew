@@ -18,9 +18,15 @@ import DewCore
 extension ExtensionsSystem {
   // MARK: Rows
 
+  /// Only once an install was tried this launch: running, or it didn't come in (before the launch's look, or with
+  /// nothing tried, the rows say nothing).
   func defaultInstall(_ kind: ExtensionDefaultKind) -> DefaultExtensionInstall? {
-    guard let id = waitingID(kind) else { return nil }
-    return DefaultExtensionInstall(name: Self.name(id, model: model), isInstalling: defaultInstallers[id]?.state == .installing)
+    guard let id = waitingID(kind), let state = defaultInstallers[id]?.state else { return nil }
+    switch state {
+    case .installing: return DefaultExtensionInstall(name: Self.name(id, model: model), isInstalling: true)
+    case .failed: return DefaultExtensionInstall(name: Self.name(id, model: model), isInstalling: false)
+    case .idle, .installed, .declined: return nil
+    }
   }
 
   func retryDefaultInstall(_ kind: ExtensionDefaultKind) {
@@ -41,20 +47,21 @@ extension ExtensionsSystem {
   /// brought it, say), else it installs. `announce`: someone turned it on in the app.
   func installDewAdBlocker(announce: Bool) {
     guard currentAdBlocker == ExtensionDefaults.builtIn, model.pendingDefaults[.adBlocker] == nil else { return }
-    installDefaultExtension(UBlockOriginLite.id, kind: .adBlocker, announce: announce)
+    installDefaultExtension(UBlockOriginLite.id, kind: .adBlocker, forPick: ExtensionDefaults.builtIn, announce: announce)
   }
 
-  /// Installs `id` for the `kind` pick, behind whatever is on screen: on in every workspace and profile, with no "New
-  /// extension!" popover.
-  func installDefaultExtension(_ id: String, kind: ExtensionDefaultKind, announce: Bool) {
+  /// Installs `id` for the `kind` pick (`forPick`: Dew's own ad blocker's "dew", else `id`), behind whatever is on
+  /// screen: on in every workspace and profile, with no "New extension!" popover. A pick that moves on before it lands
+  /// leaves it off, and Dew uninstalls it (`ExtensionsModel.beginSilentInstall`).
+  func installDefaultExtension(_ id: String, kind: ExtensionDefaultKind, forPick pick: String? = nil, announce: Bool) {
     guard installsDefaultExtensions else { return }
     if model.info(id) != nil {
       defaultExtensionIsIn(id, kind: kind, announce: false)
       return
     }
     let installer = defaultInstallers[id] ?? makeInstaller(id)
+    model.beginSilentInstall(id, kind: kind, forPick: pick ?? id)
     guard installer.state != .installing else { return }
-    model.expectInstall(id, scope: .global, announce: false)
     Task { @MainActor [weak self] in
       let state = await installer.install()
       self?.defaultInstallDidFinish(id, kind: kind, state: state, announce: announce)
@@ -79,12 +86,17 @@ extension ExtensionsSystem {
     let store = defaultsStore ?? EngineWebStoreInstaller(controller: controller, engineDescription: engineDescription())
     let installer = id == UBlockOriginLite.id ? DefaultExtensionInstaller.uBlockOriginLite(store: store)
       : DefaultExtensionInstaller(id: id, name: Self.name(id, model: model), store: store)
-    // The store's current version asks for more than Dew expects (uBO Lite's): the import's "asks for more" prompt.
+    // The store's current version asks for more than Dew expects (uBO Lite's): the "asks for more" prompt, once Setup
+    // and any modal are out of the way (as the import's). Only "Don't allow" is a no; Esc or another modal over it is no
+    // answer (it's asked again at the next try).
     let ext = ImportedExtension(id: installer.id, name: installer.name)
     installer.askApproval = { [weak self] lines in
-      guard let self else { return false }
+      guard let self else { return nil }
+      while self.env.modals.modal != nil || self.isSetupShowing() {
+        try? await Task.sleep(for: .milliseconds(300))
+      }
       return await withCheckedContinuation { continuation in
-        self.presentExtensionPrompt(ImportApprovalRequest(ext, lines: lines) { continuation.resume(returning: $0) })
+        self.presentExtensionPrompt(DefaultInstallApprovalRequest(ext, lines: lines) { continuation.resume(returning: $0) })
       }
     }
     defaultInstallers[id] = installer
@@ -99,13 +111,15 @@ extension ExtensionsSystem {
       guard model.info(id) != nil else { return }
       defaultExtensionIsIn(id, kind: kind, announce: announce)
     case .declined:
-      // The pick stops waiting: the default stays as it was; Dew's own ad blocker declined shows ads.
+      // "Don't allow": the pick stops waiting, the default stays as it was; Dew's own ad blocker declined shows ads.
+      model.endSilentInstall(id)
       model.cancelExpectedInstall(id)
       if kind == .adBlocker, id == UBlockOriginLite.id, currentAdBlocker == ExtensionDefaults.builtIn {
         model.setDefaultAdBlocker(ExtensionDefaults.off)
       }
     case .failed:
       // The pick stays (Settings: "Not installed yet", Try again); the next launch tries once more.
+      model.endSilentInstall(id)
       if announce {
         context.showToast(ToastRequest(title: "Couldn't install \(name)", subtitle: "Try again in Settings.",
                                        icon: "exclamationmark.triangle.fill", sentiment: .negative))
@@ -134,3 +148,44 @@ extension ExtensionsSystem {
     model.info(id)?.name ?? ExtensionDefaults.catalogueNames[id] ?? "The extension"
   }
 }
+
+/// Dew's "<name> asks for more" prompt for a default's extension whose current version asks for more than Dew expects:
+/// Allow installs it, "Don't allow" leaves it out; closed any other way (Esc, a click outside, another modal) it's no
+/// answer, and the install is tried again later.
+@MainActor
+final class DefaultInstallApprovalRequest: ExtensionPromptRequest, UnansweredPromptHandling {
+  let kind = ExtensionPromptKind.permissions
+  let extensionID: String?
+  let extensionName: String
+  let lines: [String]
+  let iconFile: URL?
+  var message: String? { lines.isEmpty ? "Its current version asks for new permissions." : "Its current version asks to:" }
+  var onEnd: (@MainActor () -> Void)?
+  private var answer: (@MainActor (Bool?) -> Void)?
+
+  init(_ ext: ImportedExtension, lines: [String], answer: @escaping @MainActor (Bool?) -> Void) {
+    extensionID = ext.id
+    extensionName = ext.name
+    self.lines = lines
+    iconFile = ext.iconFile
+    self.answer = answer
+  }
+
+  func respond(allow: Bool) {
+    answer?(allow)
+    answer = nil
+  }
+
+  func closedUnanswered() {
+    answer?(nil)
+    answer = nil
+  }
+}
+
+/// A prompt whose request tells a "no" from a close (Esc, a click outside, another modal): its Deny reads "Don't allow"
+/// and takes no Esc, and a close calls `closedUnanswered` instead of `respond(allow: false)`.
+@MainActor
+protocol UnansweredPromptHandling: AnyObject {
+  func closedUnanswered()
+}
+

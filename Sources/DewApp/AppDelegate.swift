@@ -544,6 +544,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // (the ad blocker's E2E spec turns it on).
     extensions.installsDefaultExtensions = !Self.isAutomatedRun
     extensions.engineDescription = { [weak app] in app?.engine.versionDescription }
+    extensions.isSetupShowing = { [weak app] in app?.onboarding != nil }
     // The popups hang from, dock in and act on the active window's pages and panels.
     extensions.activeBrowser = { [weak self] in
       guard let app = self?.appState, let id = app.activeTabID, let tab = app.findTab(id) else { return nil }
