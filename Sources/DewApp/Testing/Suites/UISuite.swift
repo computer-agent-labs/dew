@@ -1144,6 +1144,8 @@ final class UISuites: E2ESuiteProvider {
       addFindBarTests(s)
       // ⌘F in a mini-window and in a Peek (UIFindBarElsewhereTests.swift)
       addFindBarElsewhereTests(s)
+      // Using a web page: the sweep's fixes against the real engine (UIPageSweepTests.swift)
+      addPageSweepTests(s)
 
       // MARK: A page's sign-in and prompt() cards take the keys from the page (UIPromptFocusTests.swift)
       addPromptFocusTests(s)

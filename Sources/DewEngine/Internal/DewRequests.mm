@@ -314,9 +314,12 @@ const ExtensionActionExports& ExtensionAction() {
     _media = nullptr;
   }
   if (_prompt) {
-    cef_permission_request_result_t r = decision == DewPermissionDecisionAllow  ? CEF_PERMISSION_RESULT_ACCEPT
-                                        : decision == DewPermissionDecisionDeny ? CEF_PERMISSION_RESULT_DENY
-                                                                               : CEF_PERMISSION_RESULT_DISMISS;
+    // Chrome keeps ACCEPT and DENY for the site (ALLOW / BLOCK in its content settings); DISMISS keeps nothing, so a
+    // Don't allow without "Remember for this site" asks again next time. Allow is kept either way: Chrome has no
+    // one-time grant here ("allow once").
+    cef_permission_request_result_t r = decision == DewPermissionDecisionAllow                ? CEF_PERMISSION_RESULT_ACCEPT
+                                        : decision == DewPermissionDecisionDeny && remember ? CEF_PERMISSION_RESULT_DENY
+                                                                                             : CEF_PERMISSION_RESULT_DISMISS;
     _prompt->Continue(r);
     _prompt = nullptr;
   }
