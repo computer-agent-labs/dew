@@ -11,19 +11,25 @@ final class TypingLookTests: XCTestCase {
   }
 
   /// One pulse as the person starts typing; none while typing goes on, as it stops, for a field the page focused by
-  /// script, or with animations off or Reduce Motion on.
+  /// script, where the look doesn't show, with animations off or Reduce Motion on, for a field refocused right after it
+  /// lost the focus, or while a pulse is still running.
   func testTheHaloPulsesOnceWhenThePersonStartsTyping() {
-    let rows: [(name: String, was: Bool, now: Bool, acted: Bool, animations: Bool, reduce: Bool, pulses: Bool)] = [
-      ("person starts typing", false, true, true, true, false, true),
-      ("typing goes on", true, true, true, true, false, false),
-      ("typing stops", true, false, true, true, false, false),
-      ("page's script focuses a field", false, true, false, true, false, false),
-      ("animations off", false, true, true, false, false, false),
-      ("Reduce Motion", false, true, true, true, true, false),
+    let rows: [(name: String, rose: Bool, shows: Bool, acted: Bool, animations: Bool, reduce: Bool, lost: TimeInterval,
+                running: Bool, pulses: Bool)] = [
+      ("person starts typing", true, true, true, true, false, .infinity, false, true),
+      ("typing goes on, or stops", false, true, true, true, false, .infinity, false, false),
+      ("page's script focuses a field", true, true, false, true, false, .infinity, false, false),
+      ("another pane focused, or the look off", true, false, true, true, false, .infinity, false, false),
+      ("animations off", true, true, true, false, false, .infinity, false, false),
+      ("Reduce Motion", true, true, true, true, true, .infinity, false, false),
+      ("page refocuses its field 0.2 s after a blur", true, true, true, true, false, 0.2, false, false),
+      ("back in 0.6 s after leaving the field", true, true, true, true, false, 0.6, false, true),
+      ("a pulse still running", true, true, true, true, false, .infinity, true, false),
     ]
     for row in rows {
-      XCTAssertEqual(TypingHalo.pulses(wasTyping: row.was, isTyping: row.now, personJustActed: row.acted,
-                                       animationsAllowed: row.animations, reduceMotion: row.reduce), row.pulses, row.name)
+      XCTAssertEqual(TypingHalo.pulses(focusRose: row.rose, shows: row.shows, personJustActed: row.acted,
+                                       animationsAllowed: row.animations, reduceMotion: row.reduce,
+                                       sinceFocusLost: row.lost, pulseRunning: row.running), row.pulses, row.name)
     }
   }
 }

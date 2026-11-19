@@ -21,13 +21,19 @@ public enum TypingLook: String, Sendable, CaseIterable {
   public static let current = TypingLook(environmentValue: ProcessInfo.processInfo.environment["DEW_TYPING_LOOK"])
 }
 
-/// When the typing halo pulses: once, as typing starts (`wasTyping` false → `isTyping` true), only with animations
-/// allowed and Reduce Motion off, and only after the person's own key, click or scroll (`personJustActed`). A field the
-/// page focuses by script (autofocus; Speedometer does it ~240 times a run) gets no pulse, the same rule the ring's
-/// spring follows: an animation there redraws the window beside the page's own frames.
+/// When the typing halo pulses: once, when the field's own focus rises in the same tab (`focusRose`: not on a switch of
+/// tab or split pane, nor the typing look's setting coming back, which only reset what the halo remembers) while the look
+/// shows there (`shows`: the focused pane, `showsTypingIndicator`); only after the person's own key, click or scroll
+/// (`personJustActed`), with animations allowed and Reduce Motion off. A field the page focuses by script (autofocus;
+/// Speedometer does it ~240 times a run) gets no pulse, the same rule the ring's spring follows. Nor does a field that
+/// lost the focus less than `refocusQuiet` ago (a page that blurs and refocuses its field as you type), or one pulsing
+/// still (no restart from nothing mid-glow).
 public enum TypingHalo {
-  public static func pulses(wasTyping: Bool, isTyping: Bool, personJustActed: Bool, animationsAllowed: Bool,
-                            reduceMotion: Bool) -> Bool {
-    isTyping && !wasTyping && personJustActed && animationsAllowed && !reduceMotion
+  public static let refocusQuiet: TimeInterval = 0.5
+
+  public static func pulses(focusRose: Bool, shows: Bool, personJustActed: Bool, animationsAllowed: Bool, reduceMotion: Bool,
+                            sinceFocusLost: TimeInterval, pulseRunning: Bool) -> Bool {
+    focusRose && shows && personJustActed && animationsAllowed && !reduceMotion && sinceFocusLost >= refocusQuiet
+      && !pulseRunning
   }
 }

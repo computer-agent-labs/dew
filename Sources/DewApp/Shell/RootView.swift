@@ -161,14 +161,15 @@ struct RootView: View {
     // doesn't fall on the main page (none edge to edge: radius 0).
     CardLevitationShadow(cards: shadowCards(geo), style: WindowCorners.style)
       .animation(AnimationPolicy.app(PeekModalContainer.openSpring), value: ModalLayer.peekShown(app))
-    PaneCard(pane: .main, card: geo.mainCard, band: geo.toolbarBand, content: geo.mainContent, cornerRadius: geo.cornerRadius)
+    PaneCard(pane: .main, card: geo.mainCard, band: geo.toolbarBand, content: geo.mainContent, cornerRadius: geo.cornerRadius,
+             neighbour: geo.sideCard)
       .dewToolTipUnderPanel()
     // Shown, or the cheat sheet kept closed (`sidePlace`): one place in the tree either way, so closing and opening
     // it again never takes its views out of the window.
     let side = sidePlace(geo, size: size)
     if let side {
       SidePaneCard(card: side.card, band: side.band, content: side.content, cornerRadius: geo.cornerRadius,
-                   isOverlay: !side.parked && app.rightPanel.showHover, parked: side.parked)
+                   isOverlay: !side.parked && app.rightPanel.showHover, neighbour: geo.mainCard, parked: side.parked)
         .dewToolTipUnderPanel()
         // Kept closed, it goes at once when another side view takes the panel (nothing of it is drawn to fade out).
         .transition(side.parked ? .identity : .opacity)

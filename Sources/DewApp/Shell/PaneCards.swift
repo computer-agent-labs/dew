@@ -16,6 +16,9 @@ struct PaneCard: View {
   let band: CGFloat
   let content: CGRect
   let cornerRadius: CGFloat
+  /// The other card in split screen (the same space as `card`): the typing halo is cut out over it, so it never falls on
+  /// the other page (as `RootView`'s levitation shadow is).
+  var neighbour: CGRect? = nil
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -45,7 +48,8 @@ struct PaneCard: View {
     ZStack(alignment: .topLeading) {
       // The typing halo: one soft glow out from under the card as typing starts, below everything in it (`TypingLook`).
       if TypingLook.current == .halo {
-        PaneTypingHalo(tab: tab, cornerRadius: cornerRadius, inset: peekInset)
+        PaneTypingHalo(tab: tab, cornerRadius: cornerRadius, inset: peekInset,
+                       avoid: neighbour.map { $0.offsetBy(dx: -clip.minX, dy: -clip.minY) })
           .frame(width: max(0, clip.width), height: max(0, clip.height))
       }
       // No shadow of its own: the cards' levitation shadow replaces the ported resting shadow (white 0.1 at 3 %, r3, y1),
@@ -99,7 +103,7 @@ struct PaneCard: View {
     app.showsTypingIndicator && isFocusedPane(tab) && tab?.liveState.isEditableFocused == true
   }
 
-  @MainActor private static func isFocusedPane(_ tab: BrowserTab?) -> Bool {
+  @MainActor static func isFocusedPane(_ tab: BrowserTab?) -> Bool {
     guard let tab, let ws = tab.workspace else { return false }
     return (ws.liveState.focusedOn == .secondary) == tab.displayInSideView
   }
@@ -110,24 +114,32 @@ struct PaneTypingHalo: View {
   let tab: BrowserTab?
   let cornerRadius: CGFloat
   let inset: CGFloat
+  /// The other card, in this card's space (`PaneCard.neighbour`).
+  let avoid: CGRect?
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
   var body: some View {
-    TypingHaloLayer(typing: PaneCard.showsTyping(tab, app), color: palette.accent, cornerRadius: cornerRadius, inset: inset)
+    TypingHaloLayer(tabID: tab?.id, shows: app.showsTypingIndicator && PaneCard.isFocusedPane(tab),
+                    fieldFocused: tab?.liveState.isEditableFocused == true, color: palette.accent,
+                    cornerRadius: cornerRadius, inset: inset, avoid: avoid)
   }
 }
 
 struct TypingHaloLayer: NSViewRepresentable {
-  let typing: Bool
+  let tabID: UUID?
+  let shows: Bool
+  let fieldFocused: Bool
   let color: Color
   let cornerRadius: CGFloat
   let inset: CGFloat
+  let avoid: CGRect?
 
   func makeNSView(context: Context) -> TypingHaloView { TypingHaloView() }
 
   func updateNSView(_ view: TypingHaloView, context: Context) {
-    view.update(typing: typing, color: color.resolve(in: context.environment).cgColor, cornerRadius: cornerRadius, inset: inset)
+    view.update(tabID: tabID, shows: shows, fieldFocused: fieldFocused, color: color.resolve(in: context.environment).cgColor,
+                cornerRadius: cornerRadius, inset: inset, avoid: avoid)
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, nsView: TypingHaloView, context: Context) -> CGSize? {
@@ -141,9 +153,15 @@ struct TypingHaloLayer: NSViewRepresentable {
 /// on every frame while lit, and WindowServer redid the glass behind it).
 final class TypingHaloView: NSView {
   private let glow = CALayer()
-  private var wasTyping = false
+  /// The tab shown and whether its field had the focus, at the last update: a pulse needs the focus to rise in the same
+  /// tab (a switch of tab, or of split pane, only resets this).
+  private var tabID: UUID?
+  private var wasFocused = false
+  private var focusLostAt: TimeInterval = -.infinity
+  private var pulseEndsAt: TimeInterval = 0
   private var cornerRadius: CGFloat = 0
   private var inset: CGFloat = 0
+  private var avoid: CGRect?
   /// Designed length; it plays at the app's (`Motion`, × 0.75 today: about 225 ms).
   static let designedDuration: Double = 0.3
   static let peakOpacity: Float = 0.55
@@ -171,23 +189,32 @@ final class TypingHaloView: NSView {
     place()
   }
 
-  func update(typing: Bool, color: CGColor, cornerRadius: CGFloat, inset: CGFloat) {
-    if cornerRadius != self.cornerRadius || inset != self.inset {
+  func update(tabID: UUID?, shows: Bool, fieldFocused: Bool, color: CGColor, cornerRadius: CGFloat, inset: CGFloat,
+              avoid: CGRect?) {
+    if cornerRadius != self.cornerRadius || inset != self.inset || avoid != self.avoid {
       self.cornerRadius = cornerRadius
       self.inset = inset
+      self.avoid = avoid
       place()
     }
-    let pulses = TypingHalo.pulses(wasTyping: wasTyping, isTyping: typing, personJustActed: PeekCardEdgesView.personJustActed,
-                                   animationsAllowed: AnimationPolicy.app.enabled,
-                                   reduceMotion: Motion.reduceMotion)
-    wasTyping = typing
+    let now = ProcessInfo.processInfo.systemUptime
+    let sameTab = tabID == self.tabID
+    if sameTab, wasFocused, !fieldFocused { focusLostAt = now }
+    let pulses = TypingHalo.pulses(focusRose: sameTab && fieldFocused && !wasFocused, shows: shows,
+                                   personJustActed: PeekCardEdgesView.personJustActed,
+                                   animationsAllowed: AnimationPolicy.app.enabled, reduceMotion: Motion.reduceMotion,
+                                   sinceFocusLost: now - focusLostAt, pulseRunning: now < pulseEndsAt)
+    self.tabID = tabID
+    wasFocused = fieldFocused
     guard pulses else { return }
     Self.pulsesStarted += 1
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     glow.shadowColor = color
     CATransaction.commit()
-    glow.add(Self.pulse(), forKey: Self.key)
+    let pulse = Self.pulse()
+    pulseEndsAt = now + pulse.duration
+    glow.add(pulse, forKey: Self.key)
   }
 
   private static let key = "dew.typing.halo"
@@ -211,6 +238,23 @@ final class TypingHaloView: NSView {
     glow.shadowPath = frame.width > 0 && frame.height > 0
       ? CGPath(roundedRect: CGRect(origin: .zero, size: frame.size), cornerWidth: max(0, radius), cornerHeight: max(0, radius), transform: nil)
       : nil
+    // Split screen: the glow cut out over the other card (even-odd: everything around, less that card), so it never falls
+    // on the other page. Only then: a single page has no mask, and no offscreen pass for it.
+    if let avoid, frame.width > 0 {
+      let mask = (glow.mask as? CAShapeLayer) ?? CAShapeLayer()
+      let path = CGMutablePath()
+      let reach = 4 * Self.radius
+      path.addRect(CGRect(origin: .zero, size: frame.size).insetBy(dx: -reach, dy: -reach))
+      let other = avoid.offsetBy(dx: -frame.minX, dy: -frame.minY)
+      let otherRadius = min(cornerRadius, other.width / 2, other.height / 2)
+      path.addPath(CGPath(roundedRect: other, cornerWidth: max(0, otherRadius), cornerHeight: max(0, otherRadius), transform: nil))
+      mask.fillRule = .evenOdd
+      mask.frame = CGRect(origin: .zero, size: frame.size)
+      mask.path = path
+      glow.mask = mask
+    } else {
+      glow.mask = nil
+    }
     CATransaction.commit()
   }
 }
@@ -499,6 +543,8 @@ struct SidePaneCard: View {
   let content: CGRect
   let cornerRadius: CGFloat
   let isOverlay: Bool
+  /// The main card: the side page's typing halo is cut out over it (`PaneCard.neighbour`).
+  var neighbour: CGRect? = nil
   /// The closed cheat sheet kept in the window (`RootView.sidePlace`), at the place it opens at: not drawn, no clicks; its
   /// kept sheet out of the accessibility tree from the close's first frame and its hosting view hidden after a moment
   /// (`KeptCheatSheetSlotView.hideDelay`).
@@ -564,7 +610,7 @@ struct SidePaneCard: View {
   @ViewBuilder
   private var sideContent: some View {
     if PaneToolbarTint.sideShowsPage(app) {
-      PaneCard(pane: .side, card: card, band: band, content: content, cornerRadius: cornerRadius)
+      PaneCard(pane: .side, card: card, band: band, content: content, cornerRadius: cornerRadius, neighbour: neighbour)
     } else {
       ZStack {
         switch app.rightPanel.sideViewType {
