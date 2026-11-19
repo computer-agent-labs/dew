@@ -8,14 +8,21 @@ import DewCore
 /// be reached. While it shows, the palette takes its
 /// colours from it (`showsWallpaper`, `apply(wallpaper:)`); it's looked at again every minute, so one left on screen past
 /// midnight moves on to the next day's. An incognito new page is `TwinIncognitoNewPage`'s.
+///
+/// Three ways to draw the gradient, picked by the twin's render flag (`DEW_TWIN_RENDER`, `TwinRenderPath`): `public`
+/// (the default: the twin's own Metal shader doing RenderBox's arithmetic, public API only, the same bytes),
+/// `renderbox` (a test arm) and `cg` (Core Graphics, 1-2 levels off).
 @MainActor
 final class TwinNewPage: NSView {
   private let app: AppState
   /// The gradient: today's `Canvas` fill through RenderBox (`TwinSwiftUIGradient`, byte for byte, its dither tile
   /// anchored at this layer's origin as today's is at the Canvas's), or a picture Core Graphics draws when RenderBox
   /// can't be reached (1-2 levels off all over: no dither).
-  private let gradient: CALayer = TwinSwiftUIGradient.layer() ?? TwinStillLayer()
+  private let gradient: CALayer = TwinGradientPath.chosen == .renderbox ? TwinSwiftUIGradient.layer() ?? TwinStillLayer()
+    : TwinGradientPath.chosen == .public && TwinGradientPath.metalLayer ? CAMetalLayer() : TwinStillLayer()
   private var drawsWithRenderBox: Bool { !(gradient is TwinStillLayer) }
+  /// Today's Canvas bytes: through RenderBox, or the public route's own shader.
+  private var drawsTodaysBytes: Bool { drawsWithRenderBox || TwinGradientPath.chosen == .public }
   /// What the picture was drawn for: drawn again only when one of these changes.
   private var drawn: (look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat, reach: CGFloat)?
   /// What it draws: read when it appears, on a theme change and each minute, never in layout or drawing (port rule 1).
@@ -31,7 +38,15 @@ final class TwinNewPage: NSView {
     layer?.masksToBounds = true
     layer?.cornerCurve = .continuous
     gradient.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "contentsScale": NSNull()]
-    if !drawsWithRenderBox { gradient.contentsGravity = .resize }
+    if TwinGradientPath.chosen == .public {
+      // As SwiftUI's drawing layer (and the RenderBox one, 13756541e): never opaque, its picture pinned top-left. An
+      // opaque layer is composited differently into a wide-gamut screen (1-level flips at 2x on a P3 display).
+      gradient.isOpaque = false
+      gradient.contentsGravity = .topLeft
+      TwinGradientMetal.warmUp()
+    } else if !drawsWithRenderBox {
+      gradient.contentsGravity = .resize
+    }
     layer?.addSublayer(gradient)
     setAccessibilityIdentifier("content.newPageBackground")
     E2EViewFramesTwin.tag(self, "content.newPageBackground")
@@ -143,7 +158,7 @@ final class TwinNewPage: NSView {
     guard size.width > 0, size.height > 0 else { return }
     let look = self.look
     let scale = window?.backingScaleFactor ?? 2
-    let reach = drawsWithRenderBox ? reachUp : 0
+    let reach = drawsTodaysBytes ? reachUp : 0
     if let drawn, drawn.look == look, drawn.size == size, drawn.scale == scale, drawn.reach == reach { return }
     E2EBackdropPath.current = drawsWithRenderBox ? "RenderBox" : TwinSwiftUIGradient.pathName
     if drawsWithRenderBox {
@@ -154,6 +169,26 @@ final class TwinNewPage: NSView {
       var fill = Self.fill(look, in: CGSize(width: size.width, height: size.height + reach))
       fill.origin = CGPoint(x: 0, y: -reach)
       TwinSwiftUIGradient.set(fill, on: gradient)
+      drawn = (look, size, scale, reach)
+      return
+    }
+    if TwinGradientPath.chosen == .public {
+      var fill = Self.fill(look, in: CGSize(width: size.width, height: size.height + reach))
+      fill.origin = CGPoint(x: 0, y: -reach)
+      let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
+      TwinGradientPath.draw(pixels) {
+        if let metal = gradient as? CAMetalLayer {
+          if TwinGradientMetal.render(fill, pixels: pixels, scale: scale, into: metal) { return "metal-layer" }
+        }
+        if let out = TwinGradientMetal.render(fill, pixels: pixels, scale: scale) {
+          gradient.contents = out.surface
+          return "metal"
+        }
+        // A shape the GPU route doesn't port (a rotated or tiny rect): the CPU, about 1 pixel in 100,000 off by 1.
+        gradient.contents = TwinPublicGradient.image(fill, pixels: pixels, scale: scale)
+        return "cpu"
+      }
+      gradient.contentsScale = scale
       drawn = (look, size, scale, reach)
       return
     }
