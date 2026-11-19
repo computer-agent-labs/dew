@@ -147,6 +147,16 @@ enum PixelShell {
       for s in l.sublayers ?? [] { if let f = biggest(s) { return f } }
       return nil
     }
+    ctx.log("window \(what): opaque \(window.isOpaque) bg \(window.backgroundColor.description) style \(window.styleMask.rawValue) "
+            + "shadow \(window.hasShadow) alpha \(window.alphaValue) class \(type(of: window))")
+    if let big = biggest(root) {
+      var chain: [CALayer] = []
+      var l: CALayer? = big.superlayer
+      while let up = l { chain.append(up); l = up.superlayer }
+      for (i, up) in chain.reversed().enumerated() {
+        ctx.log("  up\(i): \(describe(up)) opaque \(up.isOpaque) delegate \(up.delegate.map { String(describing: type(of: $0)) } ?? "-") siblings \((up.sublayers ?? []).count)")
+      }
+    }
     if let big = biggest(root), let parent = big.superlayer {
       ctx.log("glass tree in \(what) (parent \(describe(parent))):")
       for s in parent.sublayers ?? [] {
