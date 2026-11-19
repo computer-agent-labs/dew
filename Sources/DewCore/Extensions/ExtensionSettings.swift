@@ -66,6 +66,9 @@ public final class InMemoryExtensionSettingsPersistence: ExtensionSettingsPersis
   public func save(_ settings: ExtensionSettings) { lock.lock(); stored = settings; lock.unlock() }
 }
 
+/// Which default a password manager / ad blocker pick is for.
+public enum ExtensionDefaultKind: Sendable, Hashable { case passwordManager, adBlocker }
+
 /// Built-in defaults and well-known extensions.
 public enum ExtensionDefaults {
   /// An ad blocker switch (setup's Browse in peace): what to set, and what to keep for the next time it goes on. Off

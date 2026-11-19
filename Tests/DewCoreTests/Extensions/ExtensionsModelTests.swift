@@ -259,6 +259,34 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertFalse(model.settings.knownIDs.contains(onePassword), "forgotten: installed again it's a new install")
   }
 
+  /// A password manager / ad blocker picked before it's installed becomes the default only once it is; until then the
+  /// default stays (Dew Keychain keeps filling), and a declined install leaves it so.
+  func testAPickNotInstalledYetWaitsForItsInstall() {
+    let bitwarden = ExtensionDefaults.passwordManagers[4].id
+    XCTAssertFalse(model.pickDefault(bitwarden, kind: .passwordManager))
+    XCTAssertEqual(model.settings.defaultPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain until it's installed")
+    XCTAssertEqual(model.pendingDefaults[.passwordManager], bitwarden)
+    model.cancelExpectedInstall(bitwarden)  // the install prompt answered no
+    XCTAssertNil(model.pendingDefaults[.passwordManager])
+    XCTAssertEqual(model.settings.defaultPasswordManager, ExtensionDefaults.builtIn)
+
+    model.pickDefault(bitwarden, kind: .passwordManager)
+    controller.installed.append(ExtensionInfo(id: bitwarden, name: "Bitwarden", version: "1", description: "", isEnabled: true, iconPNG: nil,
+                                              hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: []))
+    model.reloadInstalled()
+    XCTAssertEqual(model.settings.defaultPasswordManager, bitwarden, "installed: it takes over")
+    XCTAssertEqual(model.scope(of: bitwarden, in: work), .global)
+    XCTAssertNil(model.pendingDefaults[.passwordManager])
+
+    // An installed pick, or Dew's own, is the default at once; a later pick replaces one still waiting.
+    XCTAssertTrue(model.pickDefault(ubol, kind: .adBlocker))
+    XCTAssertEqual(model.settings.defaultAdBlocker, ubol)
+    XCTAssertFalse(model.pickDefault("not.installed.blocker", kind: .adBlocker))
+    XCTAssertTrue(model.pickDefault(ExtensionDefaults.off, kind: .adBlocker))
+    XCTAssertNil(model.pendingDefaults[.adBlocker])
+    XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off)
+  }
+
   func testReinstalledAfterAnUninstallItIsANewInstallAgain() async throws {
     // Uninstalled, then chosen again as the default password manager (Settings › Passwords): the install that follows
     // gets the prompt's scope and is reported new (the default's pin). A remembered id made it come back unpinned and

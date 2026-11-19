@@ -34,29 +34,25 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
   // MARK: Changing defaults
 
   /// Old `setDefaultPasswordManager`: extension choices are activated everywhere and pinned; not-yet-installed ones
-  /// open their Web Store page and are set up once installed.
-  func setDefaultPasswordManager(_ id: String) {
-    model.setDefaultPasswordManager(id)
-    adoptDefault(id)
+  /// open their Web Store page and become the default once installed (until then the default stays as it was).
+  func setDefaultPasswordManager(_ id: String) { pickDefault(id, kind: .passwordManager) }
+
+  func setDefaultAdBlocker(_ id: String) { pickDefault(id, kind: .adBlocker) }
+
+  private func pickDefault(_ id: String, kind: ExtensionDefaultKind) {
+    if let waiting = model.pendingDefaults[kind], waiting != id { pendingDefaultIDs.remove(waiting) }
+    guard !model.pickDefault(id, kind: kind) else { return adoptDefault(id) }
+    pendingDefaultIDs.insert(id)
+    // Picking it again (onboarding, Preferences, an import's offer) shows the store page already open, not another.
+    context.openWebStorePage(id)
   }
 
-  func setDefaultAdBlocker(_ id: String) {
-    model.setDefaultAdBlocker(id)
-    adoptDefault(id)
-  }
-
+  /// An installed extension as the default: on everywhere and pinned.
   private func adoptDefault(_ id: String) {
-    guard id != ExtensionDefaults.builtIn, id != ExtensionDefaults.off else { return }
-    if model.info(id) != nil {
-      model.move(id, to: .global, from: currentWorkspaceID)
-      model.setPinned(id, in: currentWorkspaceID, pinned: true)
-      Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
-    } else {
-      model.expectInstall(id, scope: .global)
-      pendingDefaultIDs.insert(id)
-      // Picking it again (onboarding, Preferences, an import's offer) shows the store page already open, not another.
-      context.openWebStorePage(id)
-    }
+    guard id != ExtensionDefaults.builtIn, id != ExtensionDefaults.off, model.info(id) != nil else { return }
+    model.move(id, to: .global, from: currentWorkspaceID)
+    model.setPinned(id, in: currentWorkspaceID, pinned: true)
+    Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
   }
 
   /// Called after installs: finishes default adoption, or offers to make a new password manager / ad blocker default.

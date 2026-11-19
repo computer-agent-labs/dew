@@ -59,6 +59,8 @@ public final class ExtensionsModel {
   public var newlyInstalledID: String?
   /// Scope chosen in the install prompt, applied when the extension shows up in `installed`.
   @ObservationIgnored private var pendingScopes: [String: ExtensionScope] = [:]
+  /// A password manager / ad blocker picked as the default and waiting for its install (`pickDefault`); for this run only.
+  public private(set) var pendingDefaults: [ExtensionDefaultKind: String] = [:]
   /// Expected installs that don't become `newlyInstalledID` (an import's: no "New extension!" popover for each).
   @ObservationIgnored private var quietInstalls: Set<String> = []
   /// Apply workspace scoping to Chrome's enable state (a faithful mapping).
@@ -88,6 +90,11 @@ public final class ExtensionsModel {
       changed = true
       if let scope = pendingScopes.removeValue(forKey: info.id) {
         apply(scope, to: info.id)
+        // Picked as the default before it was installed: it takes over now.
+        for (kind, id) in pendingDefaults where id == info.id {
+          setDefault(id, kind: kind)
+          pendingDefaults[kind] = nil
+        }
         if quietInstalls.remove(info.id) == nil { newlyInstalledID = info.id }
       } else if info.isEnabled, scope(of: info.id, in: nil) == .disabled {
         // Installed outside Dew (first launch, import, engine default flow): active everywhere.
@@ -296,11 +303,37 @@ public final class ExtensionsModel {
   public func cancelExpectedInstall(_ id: String) {
     pendingScopes[id] = nil
     quietInstalls.remove(id)
+    for (kind, pending) in pendingDefaults where pending == id { pendingDefaults[kind] = nil }
+  }
+
+  /// A password manager / ad blocker picked as the default (Setup, Settings, the choosers). One that's installed (or
+  /// Dew's own, or none) is the default at once; one that isn't waits for its install (`pendingDefaults`) and the
+  /// default stays what it was until then, so a declined or abandoned install leaves Dew Keychain filling and saving
+  /// (before, the pick switched at once: no password manager at all until it was installed). Returns whether it's the
+  /// default now.
+  @discardableResult
+  public func pickDefault(_ id: String, kind: ExtensionDefaultKind) -> Bool {
+    if let waiting = pendingDefaults.removeValue(forKey: kind), waiting != id { cancelExpectedInstall(waiting) }
+    guard id == ExtensionDefaults.builtIn || id == ExtensionDefaults.off || info(id) != nil else {
+      pendingDefaults[kind] = id
+      expectInstall(id, scope: .global)
+      return false
+    }
+    setDefault(id, kind: kind)
+    return true
+  }
+
+  private func setDefault(_ id: String, kind: ExtensionDefaultKind) {
+    switch kind {
+    case .passwordManager: setDefaultPasswordManager(id)
+    case .adBlocker: setDefaultAdBlocker(id)
+    }
   }
 
   public func dismissNewExtension() { newlyInstalledID = nil }
 
 
+  /// Sets the value as it is; picks go through `pickDefault`.
   public func setDefaultPasswordManager(_ value: String) {
     settings.defaultPasswordManager = value
     save()

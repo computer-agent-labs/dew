@@ -502,8 +502,15 @@ final class ExtensionsSystem {
       // That one was installed, never which (docs/analytics.md).
       Analytics.capture(.extensionInstalled)
     } else {
-      request.respond(install: false)
+      declineInstall(request)
     }
+  }
+
+  /// No to an install: one picked as the default stops waiting for it (the default stays as it was).
+  private func declineInstall(_ request: any ExtensionInstallRequest) {
+    pendingDefaultIDs.remove(request.extensionID)
+    model.cancelExpectedInstall(request.extensionID)
+    request.respond(install: false)
   }
 
   // MARK: New permissions (an update Chrome turned off)
@@ -690,7 +697,7 @@ extension ExtensionsSystem: ExtensionCommandHandling {
     // request never ended and its "Add to Dew" button hung until the next install.
     if case .installExtensionPrompt = oldValue, newValue != oldValue, let request = pendingInstall {
       pendingInstall = nil
-      request.respond(install: false)
+      declineInstall(request)
     }
     // The extension's request left unanswered (Esc, a click outside, another modal): no.
     if case .extensionRequestPrompt = oldValue, newValue != oldValue, pendingPrompt != nil {

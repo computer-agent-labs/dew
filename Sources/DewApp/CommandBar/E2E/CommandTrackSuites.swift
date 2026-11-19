@@ -369,6 +369,29 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      // pick (2026-11-18): a password manager picked in Settings before it's installed opens its store page and
+      // becomes the default once installed; until then Dew Keychain stays on (before, it was off at once, and stayed off
+      // when the install was declined or the page closed: no password manager at all).
+      s.test("passwords: a password manager picked before it's installed leaves Dew Keychain on until it is", timeout: 60,
+             requires: web) { ctx in
+        let (d, _, _) = try await ctx.commandTrackShell()
+        let (system, passwords) = try await builtInPasswords(ctx)
+        let extensions = try ctx.unwrap(system.extensions, "extensions system")
+        let bitwarden = ExtensionDefaults.passwordManagers[4].id
+        if extensions.model.info(bitwarden) != nil { try ctx.skip("this profile has Bitwarden installed") }
+        ctx.onCleanup {
+          extensions.model.cancelExpectedInstall(bitwarden)
+          extensions.pendingDefaultIDs.remove(bitwarden)
+          if let store = system.env.context.webStoreTabID(for: bitwarden) { await d.e2eCloseTab(id: store.uuidString) }
+        }
+        extensions.setDefaultPasswordManager(bitwarden)
+        try await ctx.waitUntil("its Web Store page opens", timeout: 10) { system.env.context.webStoreTabID(for: bitwarden) != nil }
+        ctx.expectEqual(extensions.currentPasswordManager, ExtensionDefaults.builtIn, "still Dew Keychain while it isn't installed")
+        await ctx.sleep(0.3)
+        ctx.expect(passwords.controller.isActive, "Dew Keychain still fills and saves")
+        ctx.expectEqual(extensions.model.pendingDefaults[.passwordManager], bitwarden, "waiting for its install")
+      }
+
       /// Dew Keychain as the default password manager for a save-prompt test (the state restore puts the profile's back).
       @MainActor func builtInPasswords(_ ctx: E2EContext) async throws -> (CommandSystem, PasswordsSystem) {
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
