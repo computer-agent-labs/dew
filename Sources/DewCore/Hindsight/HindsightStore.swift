@@ -285,6 +285,8 @@ public final class HindsightLink: @unchecked Sendable {
 /// Keeps, searches and forgets what was read. Off the main actor.
 public actor HindsightStore {
   let database: HindsightDatabase
+  /// This store, as opened: what it removed goes back into it only (`Removed.store`).
+  nonisolated let instance = UUID()
 
   /// Opens `database` (`HindsightDatabase.open` checked its key). An index made with another word-list version is
   /// rebuilt.
@@ -616,6 +618,9 @@ public actor HindsightStore {
       var content: Data
     }
     var captures: [Capture] = []
+    /// The store they came from (`HindsightStore.instance`): Undo puts them back only there, never into a store made
+    /// since (Delete everything, or Hindsight turned off and on again, while History's Undo was still there).
+    var store: UUID?
     public var isEmpty: Bool { captures.isEmpty }
     /// The addresses of the pages it took.
     public var urls: Set<URL> { Set(captures.compactMap { URL(string: $0.url) }) }
@@ -691,6 +696,7 @@ public actor HindsightStore {
   private func remove(where condition: String, _ values: [any DatabaseValueConvertible], keep: Bool) throws -> (count: Int, removed: Removed) {
     let result = try database.writer.write { db in
       var removed = Removed()
+      removed.store = instance
       let rows = try Row.fetchAll(db, sql: """
         SELECT id, uuid, url, site, capturedAt, fingerprint, characters, flags, hiddenBytes, content FROM capture WHERE \(condition)
         """, arguments: StatementArguments(values))
@@ -771,7 +777,7 @@ public actor HindsightStore {
 
   /// Undo of a forget: the rows come back, indexed again.
   public func restore(_ removed: Removed) throws {
-    guard !removed.isEmpty else { return }
+    guard !removed.isEmpty, removed.store == instance else { return }
     try database.writer.write { db in
       for c in removed.captures {
         guard try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM capture WHERE uuid = ?", arguments: [c.uuid]) == 0,

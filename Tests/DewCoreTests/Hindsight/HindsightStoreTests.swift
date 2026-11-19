@@ -537,6 +537,17 @@ final class HindsightHistoryTests: XCTestCase {
     XCTAssertEqual(hits.count, 1)
   }
 
+  func testUndoDoesntBringTextBackIntoAStoreMadeSince() async throws {
+    let (history, _) = try await makeStores()
+    let removed = try await history.remove(urls: [url])
+    // Delete everything (or Hindsight off and on): a new, empty store, while History's Undo is still there.
+    let fresh = try HindsightStore(database: try HindsightDatabase.inMemory())
+    history.setHindsight(fresh)
+    try await history.restore(removed)
+    let stats = try await fresh.stats()
+    XCTAssertEqual(stats.versions, 0, "what was deleted with everything stays deleted")
+  }
+
   func testClearTakesWhatWasReadSince() async throws {
     let (history, hindsight) = try await makeStores()
     try await history.clear(since: Date(timeIntervalSince1970: 200))
