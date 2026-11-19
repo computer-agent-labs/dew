@@ -131,7 +131,7 @@ final class TwinArchivedWorkspaces: NSView {
 
   override var fittingSize: NSSize {
     // 35 + the header (title, 28) + 5 + the subtitle and its 10 + 5 + the strip (540) + 35.
-    NSSize(width: Self.width, height: 35 + 28 + 5 + 16 + 10 + 5 + 540 + 35)
+    NSSize(width: Self.width, height: 35 + max(28, ceil(allWorkspaces.fittingSize.height)) + 5 + 16 + 10 + 5 + 540 + 35)
   }
 
   override func layout() {
@@ -149,7 +149,11 @@ final class TwinArchivedWorkspaces: NSView {
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     var y: CGFloat = 35
-    // The header: the tray and the title together, centred; Delete all at the right, 35 pt in.
+    // The header: the tray and the title together, centred; Delete all at the right, 35 pt in. The row (today's ZStack)
+    // is as tall as its tallest piece: All workspaces' button when it's taller than the title's 28 pt (the content sat 4
+    // px high and the title 2).
+    let backSize = allWorkspaces.fittingSize
+    let row = max(28, ceil(backSize.height))
     let ts = title.intrinsicContentSize
     var iconWidth: CGFloat = 0
     if let image = TwinSymbols.image("tray.full.fill", pointSize: 22, weight: .bold, color: colors.accent, appearance: appearance, scale: scale) {
@@ -157,15 +161,14 @@ final class TwinArchivedWorkspaces: NSView {
       trayIcon.contentsScale = image.scale
       iconWidth = image.size.width
       let x = (bounds.width - (iconWidth + 8 + ts.width - 4)) / 2
-      trayIcon.frame = CGRect(x: x, y: y + (28 - image.size.height) / 2, width: image.size.width, height: image.size.height)
+      trayIcon.frame = CGRect(x: x, y: y + (row - image.size.height) / 2, width: image.size.width, height: image.size.height)
     }
     let titleX = (bounds.width - (iconWidth + 8 + ts.width - 4)) / 2 + iconWidth + 8 - 2
-    title.frame = CGRect(x: titleX, y: y + (28 - ts.height) / 2, width: ts.width, height: ts.height)
+    title.frame = CGRect(x: titleX, y: y + (row - ts.height) / 2, width: ts.width, height: ts.height)
     let ds = deleteAll.fittingSize
-    deleteAll.frame = CGRect(x: bounds.width - 35 - ds.width, y: y + (28 - ds.height) / 2, width: ds.width, height: ds.height)
-    let backSize = allWorkspaces.fittingSize
-    allWorkspaces.frame = CGRect(x: 35, y: y + (28 - backSize.height) / 2, width: backSize.width, height: backSize.height)
-    y += 28 + 5
+    deleteAll.frame = CGRect(x: bounds.width - 35 - ds.width, y: y + (row - ds.height) / 2, width: ds.width, height: ds.height)
+    allWorkspaces.frame = CGRect(x: 35, y: y + (row - backSize.height) / 2, width: backSize.width, height: backSize.height)
+    y += row + 5
     let ss = subtitle.intrinsicContentSize
     subtitle.frame = CGRect(x: (bounds.width - ss.width) / 2, y: y, width: ss.width, height: ss.height)
     y += ss.height + 10 + 5
