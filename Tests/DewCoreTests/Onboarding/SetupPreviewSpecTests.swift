@@ -76,6 +76,28 @@ final class SetupPreviewSpecTests: XCTestCase {
                    "the example profile's locked pages and its trip folder")
   }
 
+  /// The workspace row's sidebar has the Locked section's line right before New Page: a folder under it moves down by
+  /// the line's room, the locked pages above it don't; with nothing locked, "Drop here to lock" over the line takes room too.
+  func testTheLockedLineMovesWhatsUnderIt() {
+    var spec = SetupPreviewSpec.example
+    XCTAssertNil(spec.lockLineIndex, "the column's sidebar has no line drawn")
+    spec.workspaceRow = true
+    XCTAssertEqual(spec.lockLineIndex, 3, "under the three locked pages")
+    XCTAssertTrue(spec.locksAboveLine)
+    let line = SetupPreviewSpec.lockLineHeight + 2 * SetupPreviewSpec.lockLineRoomAround
+    XCTAssertEqual(spec.lineRoom(for: .folder(at: 4, pages: 3)), line)
+    XCTAssertEqual(spec.lineRoom(for: .locked(rows: 3)), 0)
+    XCTAssertEqual(SetupPreviewSpec.Highlight.folder(at: 4, pages: 3).rect(row: true, lineRoom: line).minY,
+                   SetupPreviewSpec.Highlight.folder(at: 4, pages: 3).rect(row: true).minY + line)
+    spec.items = [.newPage, .folder(icon: "✈️", name: "Lisbon trip", pages: [.page(icon: .dew, title: "Stays")]),
+                  .page(icon: .dew, title: "The Verge")]
+    XCTAssertEqual(spec.lockLineIndex, 0)
+    XCTAssertFalse(spec.locksAboveLine, "nothing locked: Drop here to lock")
+    XCTAssertEqual(spec.lockLineRoom, SetupPreviewSpec.lockDropHeight + line)
+    spec.items = [.newPage]
+    XCTAssertNil(spec.lockLineIndex, "nothing to be under a line")
+  }
+
   func testPicksFillTheEmptyPlaces() {
     let (library, _) = arcLibrary()
     let spec = SetupPreviewSpec.library(library).withApplets(adding: [.asset("slack"), .asset("notion"), .asset("figma")])

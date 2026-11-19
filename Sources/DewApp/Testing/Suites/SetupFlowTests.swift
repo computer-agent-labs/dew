@@ -22,6 +22,30 @@ extension DewAccountSuites {
   }
 
   @MainActor
+  /// Runs `body` with Classic sidebar off (the workspace row and the Locked section, as a new account's app has them),
+  /// then puts it back. Automated runs start with it on.
+  static func withWorkspaceRow(_ app: AppState, _ body: () async throws -> Void) async throws {
+    let was = app.preferences.classicSidebar
+    app.setBoolPreference(.classicSidebar, false)
+    defer { app.setBoolPreference(.classicSidebar, was) }
+    try await Task.sleep(for: .milliseconds(500))
+    try await body()
+  }
+
+  /// The setup's dots in this build: every page (Pick your apps only when `apps`) less those it leaves out
+  /// (`OnboardingModel.leftOut`: AI and Connect agents in a build without them, Sync without Dew's server).
+  @MainActor
+  static func dots(_ setup: OnboardingSystem, apps: Bool) -> Int {
+    (apps ? 11 : 10) - setup.model.leftOut().count
+  }
+
+  /// `page`'s dot in this build: `full`, its dot with every page on the path, less the pages left out before it.
+  @MainActor
+  static func dot(_ setup: OnboardingSystem, _ page: OnboardingPage, full: Int) -> Int {
+    let before = OnboardingPage.allCases.prefix { $0 != page }
+    return full - setup.model.leftOut().filter { before.contains($0) }.count
+  }
+
   static func click(_ id: String, _ what: String, in w: NSWindow, _ ctx: E2EContext) async throws {
     let frame = try await ctx.visibleControl(id, in: w, what)
     await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
@@ -130,6 +154,11 @@ extension DewAccountSuites {
       ctx.expect(extensions.unpackedRecord.entries.allSatisfy { extensions.model.info($0.id) == nil }, "none loaded")
       ctx.expect(flow.folderCount == 2, "counted for their page", "\(flow.folderCount)")
       ctx.capture(w, "setup-import-done")
+      // A new account's sidebar (Classic sidebar off): the preview has the workspace row, its rings and badges in reach.
+      try await Self.withWorkspaceRow(app) {
+        ctx.expect(setup.previewSpec.workspaceRow, "the preview draws the workspace row")
+        ctx.capture(w, "setup-import-done-row")
+      }
       try await Self.click("setup.primary", "Continue", in: w, ctx)
       if setup.model.page == .apps { try await Self.click("setup.skipApps", "Skip for now", in: w, ctx) }
 
@@ -211,6 +240,7 @@ extension DewAccountSuites {
         try await Task.sleep(for: .milliseconds(400))
         ctx.capture(w, "setup-search-\(look.rawValue)")
       }
+      try await Self.withWorkspaceRow(app) { ctx.capture(w, "setup-search-row-light") }
       setup.colorScheme = .light
       try await Self.click("setup.primary", "Continue", in: w, ctx)
 
