@@ -850,7 +850,9 @@ final class TwinTitlePill: NSView {
     // `IncognitoTag`: 2 pt after the controls before it, 21 pt tall.
     Self.setHidden(incognitoTag, !s.isPrivate)
     if s.isPrivate {
-      put(incognitoTag, CGRect(x: left + TwinIncognitoTag.leading, y: (height - 21) / 2, width: TwinIncognitoTag.width, height: 21))
+      // On whole pixels, as SwiftUI places it (centred in the 30 pt row, its 4.5 pt inset rounds).
+      put(incognitoTag, TwinPixelSnap.snap(CGRect(x: left + TwinIncognitoTag.leading, y: (height - 21) / 2, width: TwinIncognitoTag.width,
+                                                   height: 21), in: self))
       left += TwinIncognitoTag.leading + TwinIncognitoTag.width
     }
     // Right: reload while the pointer is on the pill, then the translator, then copy link; 5 pt at the end.
@@ -1966,10 +1968,9 @@ final class TwinIncognitoTag: NSView {
   static let leading: CGFloat = 2
   static let symbolWidth: CGFloat = 13
   static let fontSize: CGFloat = 11.5
-  static let width: CGFloat = {
-    let word = ("Incognito" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .semibold)]).width
-    return 7 + symbolWidth + 5 + ceil(word) + 7
-  }()
+  /// The word's own width (unrounded), as SwiftUI's `Text` measures it.
+  static let wordWidth: CGFloat = ("Incognito" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .semibold)]).width
+  static let width: CGFloat = 7 + symbolWidth + 5 + ceil(wordWidth) + 7
   private let symbol = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "Incognito")
 
@@ -2004,14 +2005,19 @@ final class TwinIncognitoTag: NSView {
     let appearance = effectiveAppearance
     layer?.backgroundColor = InkGlass.tag.cgColor(in: appearance)
     label.textColor = InkGlass.tagText
+    // `HStack(spacing: 5)` centred in the tag's frame: 7 pt in plus half of what rounding the word's width up added.
+    let start = (bounds.width - (Self.symbolWidth + 5 + Self.wordWidth)) / 2
     if let image = TwinSymbols.image(DewSymbol.incognito.rawValue, pointSize: 12.5, color: InkGlass.tagText, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       symbol.contents = image.image
       symbol.contentsScale = image.scale
-      symbol.frame = CGRect(x: 7 + (Self.symbolWidth - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
-                            width: image.size.width, height: image.size.height)
+      // Its bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`).
+      TwinPixelSnap.place(symbol, CGRect(x: start + (Self.symbolWidth - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
+                                         width: image.size.width, height: image.size.height), in: self)
     }
     let ls = label.intrinsicContentSize
-    label.frame = CGRect(x: 7 + Self.symbolWidth + 5 - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
+    // The label's 2 pt inset before its word (NSTextField's cell) taken back; on whole pixels, as SwiftUI places a Text.
+    label.frame = TwinPixelSnap.snap(CGRect(x: start + Self.symbolWidth + 5 - 2, y: (bounds.height - ls.height) / 2, width: ls.width,
+                                            height: ls.height), in: self)
   }
 }
