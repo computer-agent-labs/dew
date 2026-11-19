@@ -154,8 +154,14 @@ enum PixelShell {
     if let m = class_getInstanceMethod(list, concatSel) {
       let orig = unsafeBitCast(method_getImplementation(m), to: Concat.self)
       let block: @convention(block) (AnyObject, CGAffineTransform) -> Void = { o, t in
-        if renderBoxFollow > 0, renderBoxLines.count < 40 { renderBoxFollow -= 1; renderBoxLines.append("list concat \(t)") }
+        let follow = renderBoxFollow > 0 && renderBoxLines.count < 40
+        let list = o as? NSObject
+        let before = follow ? "deviceScale \(list?.value(forKey: "deviceScale") ?? "-") CTM \(list?.value(forKey: "CTM") ?? "-")" : ""
         orig(o, concatSel, t)
+        if follow {
+          renderBoxFollow -= 1
+          renderBoxLines.append("list concat \(t) | before: \(before) | after CTM \(list?.value(forKey: "CTM") ?? "-")")
+        }
       }
       method_setImplementation(m, imp_implementationWithBlock(block))
     }
