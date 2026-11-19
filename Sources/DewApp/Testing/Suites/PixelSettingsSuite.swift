@@ -261,11 +261,17 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           var theme = savedCustom
           theme.appearance = look.scheme == .dark ? .dark : .light
           px.app.customTheme = theme
+          // What the app hands RenderBox for the Custom backdrop, and which path drew it.
+          PixelShell.hookRenderBox()
+          PixelShell.renderBoxLines.removeAll()
           await px.setScheme(.custom)
           if await px.open(.general, waitFor: "preferences.general.list"),
              await px.reveal("preferences.theme.custom", in: "preferences.general.list") {
             await px.shot("general-theme-cards/chosen-custom/\(look.name)")
           }
+          for line in PixelShell.renderBoxLines { ctx.log("renderbox custom \(look.name): \(line)") }
+          PixelShell.logGradientLayers(ctx, px.w, "custom \(look.name)")
+          PixelShell.expectRenderBoxBackdrop(ctx, px.w, "custom \(look.name)")
           await px.setLook(look)
           library.setAllTweaksOff(true)
           if await px.open(.tweaks, waitFor: "preferences.category.Tweaks") { await px.shot("tweaks-all-off/top/\(look.name)") }

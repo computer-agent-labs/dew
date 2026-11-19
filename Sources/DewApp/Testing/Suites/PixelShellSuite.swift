@@ -114,6 +114,8 @@ enum PixelShell {
   /// `renderBoxLines`.
   nonisolated(unsafe) static var renderBoxLines: [String] = []
   nonisolated(unsafe) private static var renderBoxHooked = false
+  /// Display-list calls still to log after a 33-stop fill (its transforms and draw), so other views' calls stay out.
+  nonisolated(unsafe) private static var renderBoxFollow = 0
 
   static func hookRenderBox() {
     guard !renderBoxHooked else { return }
@@ -134,7 +136,7 @@ enum PixelShell {
     if let m = class_getInstanceMethod(fill, radialSel) {
       let orig = unsafeBitCast(method_getImplementation(m), to: Radial.self)
       let block: @convention(block) (AnyObject, CGPoint, Double, Double, Int, UnsafeRawPointer, UnsafePointer<Double>, UInt32) -> Void = { o, c, r0, r1, n, colors, locs, flags in
-        if n == 33, renderBoxLines.count < 40 { renderBoxLines.append("radial c \(c) r0 \(r0) r1 \(r1) flags \(flags) stops \(stops(n, colors, locs))") }
+        if n == 33, renderBoxLines.count < 40 { renderBoxLines.append("radial c \(c) r0 \(r0) r1 \(r1) flags \(flags) stops \(stops(n, colors, locs))"); renderBoxFollow = 4 }
         orig(o, radialSel, c, r0, r1, n, colors, locs, flags)
       }
       method_setImplementation(m, imp_implementationWithBlock(block))
@@ -143,7 +145,7 @@ enum PixelShell {
     if let m = class_getInstanceMethod(fill, axialSel) {
       let orig = unsafeBitCast(method_getImplementation(m), to: Axial.self)
       let block: @convention(block) (AnyObject, CGPoint, CGPoint, Int, UnsafeRawPointer, UnsafePointer<Double>, UInt32) -> Void = { o, a, b, n, colors, locs, flags in
-        if n == 33, renderBoxLines.count < 40 { renderBoxLines.append("axial \(a) -> \(b) flags \(flags) stops \(stops(n, colors, locs))") }
+        if n == 33, renderBoxLines.count < 40 { renderBoxLines.append("axial \(a) -> \(b) flags \(flags) stops \(stops(n, colors, locs))"); renderBoxFollow = 4 }
         orig(o, axialSel, a, b, n, colors, locs, flags)
       }
       method_setImplementation(m, imp_implementationWithBlock(block))
@@ -152,7 +154,7 @@ enum PixelShell {
     if let m = class_getInstanceMethod(list, concatSel) {
       let orig = unsafeBitCast(method_getImplementation(m), to: Concat.self)
       let block: @convention(block) (AnyObject, CGAffineTransform) -> Void = { o, t in
-        if renderBoxLines.count < 40, t != .identity { renderBoxLines.append("list concat \(t)") }
+        if renderBoxFollow > 0, renderBoxLines.count < 40 { renderBoxFollow -= 1; renderBoxLines.append("list concat \(t)") }
         orig(o, concatSel, t)
       }
       method_setImplementation(m, imp_implementationWithBlock(block))
@@ -161,11 +163,39 @@ enum PixelShell {
     if let m = class_getInstanceMethod(list, shapeSel) {
       let orig = unsafeBitCast(method_getImplementation(m), to: Shape.self)
       let block: @convention(block) (AnyObject, AnyObject, AnyObject, Float, Int32) -> Void = { o, shape, f, alpha, mode in
-        if renderBoxLines.count < 40, alpha != 1 || mode != 0 { renderBoxLines.append("list drawShape alpha \(alpha) mode \(mode)") }
+        if renderBoxFollow > 0, renderBoxLines.count < 40 { renderBoxFollow = 0; renderBoxLines.append("list drawShape alpha \(alpha) mode \(mode)") }
         orig(o, shapeSel, shape, f, alpha, mode)
       }
       method_setImplementation(m, imp_implementationWithBlock(block))
     }
+  }
+
+  /// Guard: the New Page / empty workspace backdrop must be drawn by RenderBox in both apps (today's Canvas through
+  /// SwiftUI's RBDrawingLayer, the twin's `TwinSwiftUIGradient`, an RBLayer too). A macOS that drops a RenderBox class or
+  /// method sends the twin to its Core Graphics fallback (1-2 levels off everywhere): this fails the test and says so.
+  @discardableResult
+  static func expectRenderBoxBackdrop(_ ctx: E2EContext, _ window: NSWindow, _ what: String) -> Bool {
+    guard let frame = E2EViewFrames.frame("content.newPageBackground", in: window) else {
+      ctx.log("backdrop path \(what): no backdrop shown")
+      return true
+    }
+    let root = window.contentView?.superview?.layer ?? window.contentView?.layer
+    let rbLayer: AnyClass? = NSClassFromString("RBLayer")
+    var found: String?
+    func walk(_ l: CALayer) {
+      guard found == nil else { return }
+      if let rbLayer, l.isKind(of: rbLayer), !l.isHidden, let root {
+        let f = l.convert(l.bounds, to: root)
+        if abs(f.minX - frame.minX) <= 1, abs(f.width - frame.width) <= 1, abs(f.height - frame.height) <= 1 {
+          found = String(describing: type(of: l))
+        }
+      }
+      for s in l.sublayers ?? [] { walk(s) }
+    }
+    if let root { walk(root) }
+    ctx.log("backdrop path \(what): \(found.map { "RenderBox (\($0))" } ?? "NOT RenderBox (fallback)") frame \(frame)")
+    return ctx.expect(found != nil, "the New Page backdrop (\(what)) is drawn by RenderBox",
+                      "no RBLayer at the backdrop's frame \(frame): the twin fell back to Core Graphics (a RenderBox class or method missing?)")
   }
 
   /// Every RenderBox / gradient layer in `window` with its frame in the window, scale, colour mode and pixel format,
@@ -349,6 +379,7 @@ enum PixelShell {
       await ctx.sleep(0.5)
       ctx.log("pixel frames newPageBackground \(E2EViewFrames.frame("content.newPageBackground", in: r.w).map { "\($0)" } ?? "-")")
       logGradientLayers(ctx, r.w, "blank")
+      expectRenderBoxBackdrop(ctx, r.w, "blank")
       for line in renderBoxLines { ctx.log("renderbox \(line)") }
       // The New Page's search field takes the keyboard: Esc would put it away, so the page is captured as it opens.
       await snap(r, "page-card", "blank", looks: [.light, .dark, .magic])
