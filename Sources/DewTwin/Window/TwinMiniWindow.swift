@@ -42,7 +42,10 @@ final class TwinMiniWindowRoot: NSView {
   /// Today's `withElevation(.low)` is drawn over the glass, under the page.
   private let ground = TwinStillLayer()
   private let groundView = TwinMiniWindowGround()
-  private let outline = TwinStillShapeLayer()
+  /// The page's faint outline (today's `PeekCardEdges(role: .outline)` over the page): a 1 pt border inside the PAGE's
+  /// rect in the card's corner radius, as that overlay's layer draws it (a stroke on the card's rect sat 1 px outside it,
+  /// over the glass).
+  private let outline = TwinStillLayer()
   private var tip: TwinMiniWindowTip?
   /// ⌘F: over the top of the page, as in a pane.
   private var findBar: TwinFindBar?
@@ -90,9 +93,9 @@ final class TwinMiniWindowRoot: NSView {
     groundView.layer?.addSublayer(ground)
     addSubview(groundView)
     addSubview(host)
-    outline.fillColor = nil
-    outline.lineWidth = 1
-    outline.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull(), "hidden": NSNull()]
+    outline.borderWidth = 1
+    outline.cornerCurve = WindowCorners.layerCurve
+    outline.actions = ["bounds": NSNull(), "position": NSNull(), "borderColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull()]
     outline.zPosition = 5
     layer?.addSublayer(outline)
     addSubview(questionLayer)
@@ -433,9 +436,9 @@ final class TwinMiniWindowRoot: NSView {
     ground.frame = page
     ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: page.size), radius: max(0, radius - inset))
     outline.isHidden = fullscreen
-    outline.frame = bounds
-    outline.path = TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: max(0, radius - 0.5))
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.frame = page
+    outline.cornerRadius = radius
+    outline.borderColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     if let bar = findBar { TwinLayerMotion.set(bar, frame: findFrame, animation: nil) }
     // The toasts over the card, at its bottom centre.
     toasts.place(size: card.size, origin: card.origin)
