@@ -4,8 +4,8 @@ import SwiftUI
 // Dew's own popovers. From macOS 26 AppKit draws a
 // popover's frame and arrow as Apple's Liquid Glass, whatever its content draws. Dew's popovers show in a panel of our
 // own instead (our glass is Dew's only glass): our glass in a bubble with a tip (`PopoverBubbleShape`, the folder
-// peek's), the floating panels' faint shadow and the small glass's thin edge line, beside what it points at. One stays
-// AppKit's for now: the mini-window's ⌄ list.
+// peek's), the floating panels' faint shadow and the small glass's thin edge line, beside what it points at. Every
+// popover in Dew is one of these, the mini-window's ⌄ list too.
 //
 // It floats over Dew's moving content, so its glass is live glass, never the clear "over the desktop" glass
 // (`maxGlassOverDesktop`, reset inside); the content's own popover fill (`popoverFill`, the frame's frost) lies on it
@@ -90,7 +90,7 @@ private struct DewPopoverCloseKey: EnvironmentKey {
 }
 
 public extension EnvironmentValues {
-  /// Inside a `dewPopover` with our glass: closes it (nil in AppKit's) (SwiftUI's `dismiss` there belongs to what showed it, not to the popover).
+  /// Inside a `dewPopover`: closes it (nil elsewhere) (SwiftUI's `dismiss` there belongs to what showed it, not to the popover).
   var dewPopoverClose: (@MainActor () -> Void)? {
     get { self[DewPopoverCloseKey.self] }
     set { self[DewPopoverCloseKey.self] = newValue }
@@ -104,8 +104,10 @@ public extension EnvironmentValues {
 ///
 /// Like AppKit's: `.transient` closes on a click anywhere outside it (in Dew or another app), on Esc and when Dew goes to
 /// the background; `.semitransient` on a click elsewhere in Dew and on Esc; `.applicationDefined` only when told. The
-/// click that closes it still goes on to what's under it. Its window takes the keyboard when it shows, VoiceOver reads it
-/// as a popover, and it goes with the window it was shown from.
+/// click that closes it still goes on to what's under it, except a click on what it points at (its button): that one
+/// only closes it, so a second click on the button closes it and a third opens it again, as in Dew 0.0.102
+/// (`anchorClickOnlyCloses`). Its window
+/// takes the keyboard when it shows, VoiceOver reads it as a popover, and it goes with the window it was shown from.
 @MainActor
 public final class DewPopover: NSObject {
   /// The bubble's corners: the folder peek's (concentric with the sidebar's pills, 6 pt in).
@@ -115,6 +117,10 @@ public final class DewPopover: NSObject {
 
   public var behavior: NSPopover.Behavior = .applicationDefined { didSet { if isShown, !closing { watch() } } }
   public var animates = true
+  /// A left click on what it points at only closes it. Off for an anchor that is more than its button (a workspace's whole
+  /// title, a row, the top bar, a page's text): that click closes it and goes on (`dewPopover`'s
+  /// `anchorClickPassesThrough`); a button there keeps it from opening it again itself (`closedAt`).
+  public var anchorClickOnlyCloses = true
   public weak var delegate: NSPopoverDelegate?
   public var contentViewController: NSViewController? {
     didSet {
@@ -198,6 +204,7 @@ public final class DewPopover: NSObject {
       parent.addChildPanel(window, ordered: .above)
     }
     panel.order(.above, relativeTo: shadow.windowNumber)
+    panel.fading = false
     panel.makeKeyAndOrderFront(nil)
     watch()
     parentObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: parent,
@@ -237,6 +244,14 @@ public final class DewPopover: NSObject {
     unwatch()
     delegate?.popoverWillClose?(note(NSPopover.willCloseNotification))
     guard closing else { return }   // the delegate showed it again
+    // Gone for the person from here, through its fade: no new click on it, the keyboard to its window (past a popover
+    // fading out too). Not `ignoresMouseEvents`: set at all, it stops clicks on its clear parts going through for good.
+    if let panel {
+      panel.fading = true
+      var parent = panel.parent
+      while let fadingToo = parent as? DewPopoverWindow, fadingToo.fading { parent = fadingToo.parent }
+      if panel.isKeyWindow, let parent, parent.isVisible { parent.makeKey() }
+    }
     guard let panel, animates, panel.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
       finishClose()
       return
@@ -343,8 +358,8 @@ public final class DewPopover: NSObject {
     let downs: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
     // Pointer action: none — a click outside a popover closes it
     if let local = NSEvent.addLocalMonitorForEvents(matching: downs, handler: { [weak self] event in
-      MainActor.assumeIsolated { self?.mouseDown(event) }
-      return event
+      let onAnchor = MainActor.assumeIsolated { self?.mouseDown(event) ?? false }
+      return onAnchor ? nil : event
     }) { monitors.append(local) }
     guard behavior == .transient else { return }
     // Pointer action: none — a click in another app closes a transient popover
@@ -365,13 +380,49 @@ public final class DewPopover: NSObject {
   }
 
   /// A press in Dew: outside the bubble (its shadow's room counts as outside) and outside any window it put up itself
-  /// (a popover from inside it, a child of its window) closes it.
-  func mouseDown(_ event: NSEvent) {
-    guard isShown, !closing, let panel else { return }
+  /// (a popover from inside it, a child of its window) closes it. True: the press was a left click on what it points at,
+  /// which only closes it (dropped, with its drags and release): it went on to the button, whose action opened it again
+  /// (Dew 0.0.103 to now: a second click on the translator left it open). Opening still (its fade), it closes the same.
+  @discardableResult
+  func mouseDown(_ event: NSEvent) -> Bool {
+    guard isShown, !closing, let panel else { return false }
     var window = event.window
     while let w = window, w !== panel { window = w.parent }
-    if window == nil { close(); return }
+    if window == nil {
+      let onAnchor = anchorClickOnlyCloses && isOnAnchor(event)
+      close()
+      if onAnchor { Self.dropRelease() }
+      return onAnchor
+    }
     if event.window === panel, frameView?.bubbleContains(event.locationInWindow) == false { close() }
+    return false
+  }
+
+  /// A left press (not a control-click, the context menu's) on the visible part of `positioningRect`, in its view's window.
+  private func isOnAnchor(_ event: NSEvent) -> Bool {
+    guard event.type == .leftMouseDown, !event.modifierFlags.contains(.control), let view = positioningView,
+          let window = view.window, event.window === window
+    else { return false }
+    let rect = positioningRect.intersection(view.visibleRect)
+    return !rect.isEmpty && view.convert(rect, to: nil).contains(event.locationInWindow)
+  }
+
+  /// The dropped press's drags and release go nowhere either (a release alone could still reach the button). Ends at that
+  /// release, or at the next press should the release never come here.
+  private static func dropRelease() {
+    @MainActor final class Monitor { var token: Any? }
+    let monitor = Monitor()
+    let type = (drag: NSEvent.EventType.leftMouseDragged, up: NSEvent.EventType.leftMouseUp)
+    // Pointer action: none — the closing click's drags and release go nowhere
+    monitor.token = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { event in
+      let kind = event.type
+      if kind == type.drag { return nil }
+      MainActor.assumeIsolated {
+        if let token = monitor.token { NSEvent.removeMonitor(token) }
+        monitor.token = nil
+      }
+      return kind == type.up ? nil : event
+    }
   }
 }
 
@@ -399,6 +450,29 @@ final class DewPopoverWindow: NSPanel {
   override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
   override func cancelOperation(_ sender: Any?) { onCancel?() }
+
+  /// Closing (its fade, `DewPopover.close`): it takes no new click.
+  var fading = false { didSet { if !fading { pressing = false } } }
+  /// A press on it is under way (its release still to come).
+  private var pressing = false
+
+  // Pointer action: none — closing (its fade), it takes no new click; a press begun before still gets its release
+  override func sendEvent(_ event: NSEvent) {
+    switch event.type {
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+      if fading { return }
+      pressing = true
+    case .leftMouseUp, .rightMouseUp, .otherMouseUp:
+      if fading, !pressing { return }
+      pressing = false
+    case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+      if fading, !pressing { return }
+    case .scrollWheel, .mouseMoved:
+      if fading { return }
+    default: break
+    }
+    super.sendEvent(event)
+  }
 
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 53, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
@@ -629,13 +703,15 @@ private struct DewPopoverFallbackFill: ViewModifier {
 private struct DewPopoverPresenter<Content: View>: View {
   let isPresented: Binding<Bool>
   let arrowEdge: Edge
+  let anchorClickPassesThrough: Bool
   let content: () -> Content
   /// The presenting view's, handed on (a SwiftUI popover's content inherits it).
   @Environment(\.self) private var environment
 
   var body: some View {
     let close: @MainActor () -> Void = { [isPresented] in if isPresented.wrappedValue { isPresented.wrappedValue = false } }
-    DewPopoverAnchor(isPresented: isPresented, arrowEdge: arrowEdge, dark: environment.colorScheme == .dark,
+    DewPopoverAnchor(isPresented: isPresented, arrowEdge: arrowEdge, anchorClickPassesThrough: anchorClickPassesThrough,
+                     dark: environment.colorScheme == .dark,
                      content: AnyView(content()
                        .modifier(DewPopoverFallbackFill())
                        .environment(\.maxGlassOverDesktop, false)
@@ -649,6 +725,7 @@ private struct DewPopoverPresenter<Content: View>: View {
 private struct DewPopoverAnchor: NSViewRepresentable {
   let isPresented: Binding<Bool>
   let arrowEdge: Edge
+  let anchorClickPassesThrough: Bool
   let dark: Bool
   let content: AnyView
 
@@ -658,6 +735,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
     let coordinator = context.coordinator
     coordinator.isPresented = isPresented
     coordinator.arrowEdge = arrowEdge
+    coordinator.anchorClickPassesThrough = anchorClickPassesThrough
     coordinator.dark = dark
     coordinator.content = content
     view.changed = { [weak coordinator, weak view] in
@@ -678,6 +756,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
   final class Coordinator: NSObject, NSPopoverDelegate {
     var isPresented: Binding<Bool>?
     var arrowEdge = Edge.bottom
+    var anchorClickPassesThrough = false
     var dark = false
     var content = AnyView(EmptyView())
     private var popover: DewPopover?
@@ -688,6 +767,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
       if let popover, let hosting {
         hosting.rootView = content
         if popover.appearance?.name != appearance?.name { popover.appearance = appearance }
+        popover.anchorClickOnlyCloses = !anchorClickPassesThrough
         popover.positioningRect = anchor.bounds
         popover.reposition()
         return
@@ -698,6 +778,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
       hosting.sizingOptions = .preferredContentSize
       let popover = DewPopover()
       popover.behavior = .transient
+      popover.anchorClickOnlyCloses = !anchorClickPassesThrough
       popover.delegate = self
       popover.appearance = appearance
       popover.contentViewController = hosting
@@ -751,18 +832,21 @@ final class DewPopoverAnchorView: NSView {
 }
 
 public extension View {
-  /// A popover, in Dew's own glass with our glass (`DewPopover`), AppKit's otherwise: `popover(isPresented:arrowEdge:)`
-  /// for Dew's popovers. `arrowEdge`: the side of this view it comes out on.
+  /// A popover in Dew's own glass (`DewPopover`): Dew's `popover(isPresented:arrowEdge:)`. `arrowEdge`: the side of this
+  /// view it comes out on.
   @ViewBuilder
-  func dewPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge,
+  func dewPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge, anchorClickPassesThrough: Bool = false,
                                  @ViewBuilder content: @escaping () -> Content) -> some View {
     background {
-      if isPresented.wrappedValue { DewPopoverPresenter(isPresented: isPresented, arrowEdge: arrowEdge, content: content) }
+      if isPresented.wrappedValue {
+        DewPopoverPresenter(isPresented: isPresented, arrowEdge: arrowEdge, anchorClickPassesThrough: anchorClickPassesThrough,
+                            content: content)
+      }
     }
   }
 
   /// For a popover's content shown by AppKit code (`DewPopover`'s own content controller): the frame's frost behind it
-  /// unless it has a `popoverFill`, as `dewPopover` gives its content. Nothing in today's app.
+  /// unless it has a `popoverFill`, as `dewPopover` gives its content (`AgentStatusItem`'s panel).
   @ViewBuilder
   func dewPopoverFallbackFill() -> some View {
     modifier(DewPopoverFallbackFill())

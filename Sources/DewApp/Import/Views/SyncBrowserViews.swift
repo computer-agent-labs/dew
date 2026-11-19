@@ -80,12 +80,12 @@ struct MigrateBrowserView: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 150), alignment: .top), count: 3), alignment: .center, spacing: 10) {
           ForEach(options) { option in
             PrefGridTile(icon: importer.icon(for: option.browser), title: option.browser.displayName, text: tileText(option),
-                         selected: flow.browser == option.browser) {
+                         textLines: 2, selected: flow.browser == option.browser) {
               importer.select(option.browser, in: flow)
             }
           }
           if importer.importLegacySigmaOS != nil, flow.presetTypes == nil {
-            PrefGridTile(icon: .symbol("sum"), title: "SigmaOS", selected: false) { importer.importLegacy() }
+            PrefGridTile(icon: .symbol("sum"), title: "SigmaOS", textLines: 2, selected: false) { importer.importLegacy() }
           }
         }
         .padding(1)

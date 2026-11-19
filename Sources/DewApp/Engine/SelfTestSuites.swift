@@ -837,6 +837,11 @@ extension SelfTestRunner {
     check("cef-disabled-features-kept",
           !cefOwn.isEmpty && features.isSuperset(of: cefOwn) && !features.contains("KillOnInvalidNavigationHeaders"),
           "cef=\(DewEngineBootstrap.cefOwnDisabledFeatures) disable-features=\(disabled)")
+    // AI Mode's eligibility check (www.google.com/async/folae) and the search preconnect are off, on the list
+    // Chromium uses (the last --disable-features).
+    let googleOff = ["AimEnabled", "PreconnectToSearch"]
+    check("google-features-off", features.isSuperset(of: googleOff),
+          "missing=\(googleOff.filter { !features.contains($0) }) disable-features=\(disabled)")
     // Chromium never asks accounts.google.com/ListAccounts which Google accounts the cookie jar holds: the switch
     // is on its command line, and the framework has patch 0020, without which the switch does nothing.
     if !noListAccountsPatchApplied {
@@ -1425,23 +1430,46 @@ extension SelfTestRunner {
     check("webstore-nags-hidden-safely", kept == keptWant, "displays=\(kept ?? "nil")")
     // The "Switch to Chrome?" card shows on every page of the store, not only an item's (home, search, categories):
     // the style rule hides it as it's added, also while empty and once its text arrives; a card in that spot that holds a
-    // title, or names only the store ("Chrome Web Store"), shows.
+    // title, or names only the store ("Chrome Web Store"), shows. Today it is a Google bar callout (measured 2026-11-18):
+    // `<div style="position: absolute; …"><iframe name="callout" src="about:blank">` in the bar's header, the card written
+    // into the frame. Hidden as it's added, empty or not, in the header or not, and with its heading an `h1` (the frame's
+    // own heading, not store content); one whose frame doesn't name Chrome (its text arriving later) or names only the
+    // store shows; scripts and styles in the frame aren't its text; another frame naming Chrome is left alone. A
+    // `promo-header` dialog outside the header is the store's own, left alone.
     _ = await eval(store.handle, """
       document.body.innerHTML = '<header><div role="dialog" aria-labelledby="promo-header" id="c1"><h2 id="promo-header">Switch to Chrome?</h2><p>Google recommends using Chrome when using extensions and themes.</p><button>No thanks</button></div></header>' +
+        '<div role="dialog" aria-labelledby="promo-header" id="c6"><h2 id="promo-header">Works with Chrome</h2></div>' +
         '<main><h2>Discover</h2><button id="home-b">Install Chrome</button></main>'; 1
       """)
     _ = await eval(store.handle, """
       document.body.insertAdjacentHTML('beforeend', '<header><div role="dialog" aria-labelledby="promo-header" id="c2"></div></header>' +
         '<header><div role="dialog" aria-labelledby="promo-header" id="c3"><h2 id="promo-header">New in the store</h2></div></header>' +
         '<header><div role="dialog" aria-labelledby="promo-header" id="c4"><h1 id="promo-header">Switch to Chrome?</h1></div></header>' +
-        '<header><div role="dialog" aria-labelledby="promo-header" id="c5"><h2 id="promo-header">Welcome to the new Chrome Web Store</h2></div></header>'); 1
+        '<header><div role="dialog" aria-labelledby="promo-header" id="c5"><h2 id="promo-header">Welcome to the new Chrome Web Store</h2></div></header>' +
+        '<header id="gb" role="banner"><div><div id="w1" style="position: absolute; top: 0; right: 0; width: 370px; height: 186px"><iframe name="callout" src="about:blank" role="presentation"></iframe></div></div></header>' +
+        ['w2', 'w3', 'w4', 'w5', 'w7'].map(id => '<div id="' + id + '" style="position: absolute"><iframe name="callout" src="about:blank"></iframe></div>').join('') +
+        '<div id="w6"><iframe name="other" src="about:blank"></iframe></div>'); 1
+      """)
+    let calloutDisplays = "['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7'].map(id => getComputedStyle(document.getElementById(id)).display).join('|')"
+    let emptyWant = "\"none|none|none|none|none|block|none\""
+    let empty = await evalWait(store.handle, calloutDisplays, equals: emptyWant, timeout: 3)
+    _ = await eval(store.handle, """
+      (() => { const body = id => document.querySelector('#' + id + ' iframe').contentDocument.body;
+        const card = '<div role="dialog" aria-labelledby="t"><h2 id="t">Switch to Chrome?</h2><p>Google recommends using Chrome when using extensions and themes.</p><button>No thanks</button><button>Yes</button></div>';
+        body('w1').innerHTML = card; body('w2').innerHTML = card;
+        body('w3').innerHTML = '<div role="dialog"><h2>Your Google Account, your way</h2><button>Got it</button></div>';
+        body('w4').innerHTML = '<div role="dialog"><h2>Welcome to the new Chrome Web Store</h2></div>';
+        body('w5').innerHTML = '<style>.x { color: red }</style><script>var tip = 1</script>';
+        body('w6').innerHTML = card;
+        body('w7').innerHTML = '<div role="dialog"><h1>Switch to Chrome?</h1><button>No thanks</button></div>'; return 1; })()
       """)
     _ = await eval(store.handle, "document.getElementById('c2').innerHTML = '<h2 id=\"promo-header\">Switch to Chrome?</h2>'; 1")
-    let cardsWant = "\"none|none|block|block|block|Install Chrome\""
+    let cardsWant = "\"none|none|block|block|block|block|Install Chrome|none|none|block|block|none|block|none\""
     let cards = await evalWait(store.handle, """
-      [...['c1', 'c2', 'c3', 'c4', 'c5'].map(id => getComputedStyle(document.getElementById(id)).display), document.getElementById('home-b').textContent].join('|')
+      [...['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map(id => getComputedStyle(document.getElementById(id)).display), document.getElementById('home-b').textContent,
+       \(calloutDisplays)].join('|')
       """, equals: cardsWant, timeout: 3)
-    check("webstore-card-hidden-everywhere", cards == cardsWant, "cards=\(cards ?? "nil")")
+    check("webstore-card-hidden-everywhere", cards == cardsWant && empty == emptyWant, "cards=\(cards ?? "nil") empty=\(empty ?? "nil")")
     harness.closeTab(store)
 
     // Content script + SW round-trip.
@@ -1708,6 +1736,15 @@ extension SelfTestRunner {
     // The label on its own (the click above takes either): a change in the store's markup shows here, not as a broken install.
     let label = await eval(tab.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).find(t => /^Add to /.test(t)) || ''")
     check("webstore-label-says-dew", label == "\"Add to Dew\"", "label=\(label ?? "nil")")
+    // The live "Switch to Chrome?" callout (the Google bar's frame, when the store shows one: not every visit) never shows,
+    // once the frame itself has said it names Chrome (`data-dew-callout`, set only by its answer): hidden before any
+    // answer, so the check waits for it.
+    let callout = """
+      (() => { const f = document.querySelector('div > iframe[name=callout]'); if (!f) return 'no callout';
+        return (f.parentElement.getAttribute('data-dew-callout') || 'no answer') + '|' + getComputedStyle(f.parentElement).display; })()
+      """
+    let shownCallout = await evalWait(tab.handle, callout, equals: "\"chrome|none\"", timeout: 12)
+    check("webstore-card-hidden-live", shownCallout == "\"chrome|none\"" || shownCallout == "\"no callout\"", "callout=\(shownCallout ?? "nil")")
     // The store's button can be there before its handler is: click again until it asks (at most 3 times). A slow
     // handler can then ask twice: the first request is the one answered, the others are declined.
     var click1: String?
@@ -1733,11 +1770,26 @@ extension SelfTestRunner {
     let click2 = await eval(tab.handle, clickJS, gesture: true)
     let got2 = await waitUntil(15) { requests.count > base2 }
     let activation = await ActivationWatch.start()
+    // Chrome's dialog for a page in Dew's window is a window of its own: held nearly invisible from its first frame
+    // until it's pressed. Sampled every millisecond, so a dialog seen for a moment fails too (the end-of-install look
+    // below never sees one already pressed).
+    let dialogSampler = ForeignWindowSampler(exclude: [harness.window], seenOnly: true)
+    dialogSampler.start()
     if got2 { requests[base2].respond(install: true) }
+    // The screen while Chrome's dialog is up (it shows about 0.2 s after the approval and is pressed 0.8 s after that):
+    // the artifact a failure is read by.
+    Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 650_000_000)
+      let url = output.appendingPathComponent("engine-webstore-install-dialog-held.png")
+      if WindowCapture.write(WindowCapture.captureOwnWindows(over: harness.window), to: url) { artifacts.append(url.lastPathComponent) }
+    }
     let installed = await waitUntil(60) { ext.installed.contains { $0.id == uBOL } }
     for extra in requests.dropFirst(base2 + 1) { extra.respond(install: false) }
     await sleepSeconds(1)
+    dialogSampler.stop()
     activation.stop()
+    check("webstore-install-dialog-never-shown", got2 && dialogSampler.problems.isEmpty && dialogSampler.serverReads > 0,
+          "seen=\(dialogSampler.problems.prefix(6)) samples=\(dialogSampler.samples) windowServerReads=\(dialogSampler.serverReads)")
     // Approving in Dew's prompt must not bring a Dew in the background forward: Chrome's dialog for a page in Dew's
     // window is a window of its own, and Chromium activated the app to show it.
     checkActivation("webstore-install", activation)
@@ -1794,6 +1846,8 @@ extension SelfTestRunner {
     let inWindow = tab.handle.view.window != nil
     let activation = await ActivationWatch.start()
     var shown: [String] = []
+    let dialogSampler = ForeignWindowSampler(exclude: [harness.window], seenOnly: true)  // the window server's alpha too
+    dialogSampler.start()
     let t0 = Date()
     requests.first?.respond(install: true)
     for extra in requests.dropFirst() { extra.respond(install: false) }  // a slow handler asked twice
@@ -1806,12 +1860,15 @@ extension SelfTestRunner {
     }
     metrics["\(prefix).behindInstallMs"] = Date().timeIntervalSince(t0) * 1000
     await sleepSeconds(1.5)
+    dialogSampler.stop()
+    shown += dialogSampler.problems.prefix(6)
     activation.stop()
     let d = DewEngineBootstrap.diagnostics(tab.handle)
     let button = await eval(tab.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(t => /Dew|Chrome/.test(t)).join('|')")
     check("\(prefix)-install-from-page-behind", loaded && asked && !inWindow && installed && "\(d["lastInstallDialogResult"] ?? "")" == "accepted",
           "loaded=\(loaded) click=\(click ?? "nil") asked=\(asked) inWindow=\(inWindow) installed=\(installed) dialog=\(d["lastInstallDialogResult"] ?? "?") button=\(button ?? "nil") ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
-    check("\(prefix)-page-behind-dialog-never-shown", shown.isEmpty, "shown=\(shown)")
+    check("\(prefix)-page-behind-dialog-never-shown", shown.isEmpty && dialogSampler.serverReads > 0,
+          "shown=\(shown) samples=\(dialogSampler.samples) windowServerReads=\(dialogSampler.serverReads)")
     check("\(prefix)-page-behind-dialog-click-through", d["lastInstallDialogClickThrough"] as? Bool == true,
           "clickThrough=\(d["lastInstallDialogClickThrough"] ?? "?")")
     let ghostOff = await waitUntil(3) { DewEngineBootstrap.diagnostics(tab.handle)["ghostWindowVisible"] as? Bool == false }
@@ -2572,17 +2629,27 @@ extension SelfTestRunner {
 @MainActor
 final class ForeignWindowSampler {
   private let exclude: [NSWindow]
+  /// Only what a person would see: for a window the engine takes on purpose, key and click-through by design (Chrome's
+  /// install dialog an acceptor presses, held at alpha 0.02, which nobody sees), only an alpha above 0.05 counts.
+  private let seenOnly: Bool
   private var timer: Timer?
   private var observers: [NSObjectProtocol] = []
   private(set) var problems: [String] = []
   private(set) var samples = 0
+  /// Seen-only: how often the window server's alpha of a visible Chromium window other than a ghost was read: the
+  /// dialog, ghosts being on screen at alpha 0 during an install (0: it never saw the dialog, so a pass would be hollow).
+  private(set) var serverReads = 0
   private let t0 = Date()
-  init(exclude: [NSWindow]) { self.exclude = exclude }
+  init(exclude: [NSWindow], seenOnly: Bool = false) {
+    self.exclude = exclude
+    self.seenOnly = seenOnly
+  }
 
   func start() {
     let t = Timer(timeInterval: 0.001, repeats: true) { _ in MainActor.assumeIsolated { self.sample() } }
     RunLoop.main.add(t, forMode: .common)
     timer = t
+    if seenOnly { return }
     let nc = NotificationCenter.default
     observers.append(nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) { n in
       let id = n.object.map { ObjectIdentifier($0 as AnyObject) }
@@ -2611,7 +2678,16 @@ final class ForeignWindowSampler {
     // Chromium's widget windows (NativeWidgetMacNSWindow and subclasses such as BrowserNativeWidgetWindow) and ghosts.
     for w in NSApp.windows where w.isVisible && !exclude.contains(where: { $0 === w }) &&
       (w.className.contains("NativeWidget") || DewEngineBootstrap.isGhostWindow(w)) {
-      if w.alphaValue > 0.01 { note("visible alpha=\(w.alphaValue) \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w)) frame=\(w.frame)") }
+      if w.alphaValue > (seenOnly ? 0.05 : 0.01) { note("visible alpha=\(w.alphaValue) \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w)) frame=\(w.frame)") }
+      if seenOnly {
+        // The window server's own alpha for it, which is what's on screen: checked every 10 samples (the list costs more).
+        if samples % 10 == 0, let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(w.windowNumber)) as? [[String: Any]])?.first,
+           let a = info[kCGWindowAlpha as String] as? Double {
+          if !DewEngineBootstrap.isGhostWindow(w) { serverReads += 1 }
+          if a > 0.05 { note("window server alpha=\(a) (window \(w.alphaValue)) \(w.className) frame=\(w.frame)") }
+        }
+        continue
+      }
       if !w.ignoresMouseEvents { note("visible, accepts mouse \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w)) alpha=\(w.alphaValue)") }
       if w.isKeyWindow { note("key \(w.className) ghost=\(DewEngineBootstrap.isGhostWindow(w))") }
     }
@@ -4361,4 +4437,97 @@ extension SelfTestRunner {
 /// An answer a check waits for with a deadline (the call itself may never come back).
 @MainActor final class SelfTestAnswer {
   var value: String?
+}
+
+// MARK: engineupgrade — data an older engine wrote, opened by a newer one (Tests/Fixtures/engine/run-upgrade-selftest.sh)
+
+extension SelfTestRunner {
+  /// One launch of the engine-move test, which runs across two apps on one data folder (the script drives them):
+  /// `DEW_ENGINEUPGRADE_PHASE=seed` (the outgoing engine) puts a persistent cookie and the probe extension in Personal's
+  /// profile and in a separate-cookies workspace's; `=check` (the incoming engine: no installs, no extension sync) reads
+  /// them back and expects them `DEW_ENGINEUPGRADE_EXPECT=kept` (default) or `lost`, or `observe`s which (the launch the
+  /// script runs with the cookie key protection on and no choice, as 0.0.102 to 0.0.105 ran: an engine without patch 0028
+  /// deletes what the older one wrote, one with it keeps it). An `observe` launch then sets a cookie of its own in both
+  /// profiles, as browsing on such a Dew did, and `DEW_ENGINEUPGRADE_AFTER=1` (the next launch) requires them: data that
+  /// engine wrote must outlive a later launch. A page that didn't load, a read that failed or a separate-cookies
+  /// profile whose list couldn't be read fails the check, kept or lost.
+  func suiteEngineUpgrade() async {
+    let ext = engine.extensions
+    let profileID = "6501066C-0000-4000-8000-00000000E0E0"  // a workspace id: the same in every launch
+    let env = ProcessInfo.processInfo.environment
+    let phase = env["DEW_ENGINEUPGRADE_PHASE"] ?? "seed"
+    let expect = env["DEW_ENGINEUPGRADE_EXPECT"] ?? "kept"  // kept | lost | observe
+    let kept = expect == "kept"
+    let after = env["DEW_ENGINEUPGRADE_AFTER"] == "1"
+    // A read that answered: not nil, not the harness's "ERROR: …" for one that threw.
+    func read(_ value: String?) -> String? { value.flatMap { $0.hasPrefix("ERROR:") ? nil : $0 } }
+    let major = DewEngineBootstrap.chromiumMajorVersion
+    func describe(_ l: [ExtensionInfo]) -> String { l.map { "\($0.id) en=\($0.isEnabled)" }.sorted().joined(separator: ", ") }
+    if phase == "seed" {
+      var probeID: String?
+      do { probeID = try await ext.loadUnpacked(at: probeExtensionURL) } catch { notes.append("loadUnpacked error: \(error)") }
+      let ct = harness.newTab(url: fixture("basic.html?upgrade=1"))
+      _ = await waitLoaded(ct.handle)
+      let shared = await eval(ct.handle, "(() => { document.cookie = 'upgshared=1; max-age=31536000; path=/'; return document.cookie; })()")
+      ct.handle.close(force: true)
+      check("engineupgrade-seed-shared", probeID != nil && shared?.contains("upgshared=1") == true,
+            "engine \(major) probe=\(probeID ?? "nil") cookie=\(shared ?? "nil")")
+      guard let probeID else { return }
+      ext.isolatedProfileExtensions = { id in id == profileID ? [probeID] : [] }
+      defer { ext.isolatedProfileExtensions = nil }
+      let before = DewEngineBootstrap.isolatedExtensionSyncState(engine).count
+      let t = harness.newTab(url: fixture("basic.html?upgrade=1"), profile: .isolated(id: profileID))
+      _ = await waitLoaded(t.handle)
+      let report = await waitIsolatedSync(after: before, profileID: profileID, timeout: 120)
+      let iso = await eval(t.handle, "(() => { document.cookie = 'upgiso=1; max-age=31536000; path=/'; return document.cookie; })()")
+      let list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID) ?? []
+      check("engineupgrade-seed-isolated", list.contains { $0.id == probeID && $0.isEnabled } && iso?.contains("upgiso=1") == true,
+            "isolated=[\(describe(list))] cookie=\(iso ?? "nil") report=\(report ?? [])")
+      t.handle.close(force: true)
+    } else {
+      let ct = harness.newTab(url: fixture("basic.html?upgrade=1"))
+      let sharedLoaded = await waitLoaded(ct.handle)
+      let shared = sharedLoaded ? read(await eval(ct.handle, "document.cookie")) : nil
+      if expect == "observe" {
+        _ = await eval(ct.handle, "(() => { document.cookie = 'upgafter=1; max-age=31536000; path=/'; return document.cookie; })()")
+      }
+      ct.handle.close(force: true)
+      await ext.refresh()
+      let probe = ext.installed.first { $0.isUnpacked && $0.name.contains("Probe") }
+      let t = harness.newTab(url: fixture("basic.html?upgrade=1"), profile: .isolated(id: profileID))
+      let isoLoaded = await waitLoaded(t.handle)
+      let iso = isoLoaded ? read(await eval(t.handle, "document.cookie")) : nil
+      if expect == "observe" {
+        _ = await eval(t.handle, "(() => { document.cookie = 'upgisoafter=1; max-age=31536000; path=/'; return document.cookie; })()")
+      }
+      let list = await DewEngineBootstrap.isolatedProfileExtensions(engine, profileID: profileID)
+      t.handle.close(force: true)
+      let isoProbe = list?.first { $0.isUnpacked && $0.name.contains("Probe") }
+      // Readable at all; then kept (cookie and the probe on) or lost (no cookie, the probe off or gone); the cookies the
+      // previous launch set must be there either way.
+      let sharedRead = shared != nil, isoRead = iso != nil && list != nil
+      let sharedKept = shared?.contains("upgshared=1") == true && probe?.isEnabled == true
+      let sharedLost = shared?.contains("upgshared=1") == false && probe?.isEnabled != true
+      let isoKept = iso?.contains("upgiso=1") == true && isoProbe?.isEnabled == true
+      let isoLost = iso?.contains("upgiso=1") == false && isoProbe?.isEnabled != true
+      let sharedAfter = !after || shared?.contains("upgafter=1") == true
+      let isoAfter = !after || iso?.contains("upgisoafter=1") == true
+      let sharedDetail = "engine \(major) loaded=\(sharedLoaded) cookie=\(shared ?? "unread") shared=[\(describe(ext.installed))]"
+      let isoDetail = "engine \(major) loaded=\(isoLoaded) cookie=\(iso ?? "unread") isolated=\(list.map { "[\(describe($0))]" } ?? "unread")"
+      if expect == "observe" {
+        // What this engine did, for the script (the check's name says it); unreadable or half kept fails.
+        let state = { (read: Bool, kept: Bool, lost: Bool) in !read ? "unread" : kept ? "kept" : lost ? "lost" : "partial" }
+        let s1 = state(sharedRead, sharedKept, sharedLost), s2 = state(isoRead, isoKept, isoLost)
+        check("engineupgrade-observed-shared-\(s1)", s1 == "kept" || s1 == "lost", sharedDetail)
+        check("engineupgrade-observed-isolated-\(s2)", s2 == "kept" || s2 == "lost", isoDetail)
+        await sleepSeconds(2)
+        return
+      }
+      check(kept ? "engineupgrade-kept-shared" : "engineupgrade-lost-shared",
+            sharedRead && (kept ? sharedKept : sharedLost) && sharedAfter, sharedDetail)
+      check(kept ? "engineupgrade-kept-isolated" : "engineupgrade-lost-isolated",
+            isoRead && (kept ? isoKept : isoLost) && isoAfter, isoDetail)
+    }
+    await sleepSeconds(2)
+  }
 }

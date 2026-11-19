@@ -6,7 +6,7 @@ import Foundation
 /// The user's theme setting. Persist the raw value; default `.magic`.
 public enum ColorSchemeSetting: String, CaseIterable, Codable, Sendable {
   case light, dark, system, magic
-  /// Your own colours, picked with the theme picker (`CustomTheme`, 2026-11-09).
+  /// Your own colours, picked with the theme picker (`CustomTheme`); called Personal.
   case custom
 
   public static let `default`: ColorSchemeSetting = .magic
@@ -27,7 +27,7 @@ public enum ColorSchemeSetting: String, CaseIterable, Codable, Sendable {
     case .dark: return "Dark"
     case .system: return "System"
     case .magic: return "Magic"
-    case .custom: return "Custom"
+    case .custom: return "Personal"
     }
   }
 

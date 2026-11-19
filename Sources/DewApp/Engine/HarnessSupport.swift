@@ -11,6 +11,21 @@ enum WindowCapture {
     return unsafeBitCast(sym, to: CreateImage.self)
   }()
 
+  /// This app's visible windows alone, composed as the window server shows them (each at the window server's own alpha),
+  /// over `window`'s frame: what a person would see of them there, with no other app's windows (a shared test Mac).
+  static func captureOwnWindows(over window: NSWindow) -> CGImage? {
+    typealias FromArray = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray"),
+          let primary = NSScreen.screens.first else { return nil }
+    let ids = NSApp.orderedWindows.filter { $0.isVisible && $0.windowNumber > 0 }.map { CGWindowID($0.windowNumber) }
+    var values = ids.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+    guard !values.isEmpty, let array = CFArrayCreate(nil, &values, values.count, nil) else { return nil }
+    // Global display coordinates: top-left origin of the primary display.
+    let f = window.frame
+    let rect = CGRect(x: f.minX, y: primary.frame.maxY - f.maxY, width: f.width, height: f.height)
+    return unsafeBitCast(sym, to: FromArray.self)(rect, array, 1)?.takeRetainedValue()  // kCGWindowImageBoundsIgnoreFraming
+  }
+
   static func capture(_ window: NSWindow) -> CGImage? {
     guard let fn else { return nil }
     // kCGWindowListOptionIncludingWindow = 1<<3, kCGWindowImageBoundsIgnoreFraming = 1
@@ -96,8 +111,8 @@ final class ActivationWatch {
   private var observer: NSObjectProtocol?
   private var restoreActive = false
 
-  /// Puts Dew where the watch wants it first: behind another app (deactivated, or the Finder given the front when
-  /// nothing else takes it, as on a test Mac), or in front. `stop()` puts it back.
+  /// Puts Dew where the watch wants it first: behind another app (the Finder given the front, `putBehind`), or in front.
+  /// `stop()` puts it back.
   static func start() async -> ActivationWatch {
     let watch = ActivationWatch()
     let startedActive = NSApp.isActive
@@ -117,14 +132,15 @@ final class ActivationWatch {
     return watch
   }
 
-  /// Puts Dew behind another app: deactivated, or the Finder given the front when `waiting` seconds of that leave Dew
-  /// active because nothing else takes it (a test Mac; a fresh macOS VM, where Dew stays in front otherwise). Returns
-  /// once Dew is inactive or about 3 s after the Finder was asked; callers check `NSApp.isActive`.
+  /// Puts Dew behind another app: the Finder, given the front, rather than whichever app macOS picks next after a plain
+  /// deactivate (on a test Mac that can be another run's Dew, which quits and hands the front straight back); a plain
+  /// deactivate when `waiting` seconds of that leave Dew active. Returns once Dew is inactive or about 3 s after the
+  /// deactivate; callers check `NSApp.isActive`.
   static func putBehind(waiting: TimeInterval = 3) async {
-    NSApp.deactivate()
+    NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
     _ = await waitUntil(waiting) { !NSApp.isActive }
     if NSApp.isActive {
-      NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
+      NSApp.deactivate()
       _ = await waitUntil(3) { !NSApp.isActive }
     }
   }

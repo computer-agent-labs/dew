@@ -30,7 +30,8 @@ extension AppServices {
     suggestions.add(ZoomSuggestions(pageZoom: { [weak self] host in self?.frontPageZoom(host) },
                                     siteZoom: { [weak self] host in self?.siteZoomEditor(host)?.zoomPercent ?? 100 },
                                     defaultZoom: { [weak self] in self?.windows.active?.commandSystem?.sitePreferenceEditor(host: nil, privateProfile: nil)?.zoomPercent ?? 100 },
-                                    hasAnotherMac: { [weak self] in self?.suggestions.hasAnotherMac == true }) { [weak self] host, percent in
+                                    hasAnotherMac: { [weak self] in self?.suggestions.hasAnotherMac == true },
+                                    keys: { [weak self] in self?.windows.active?.glyphs($0) }) { [weak self] host, percent in
       guard let self, let editor = siteZoomEditor(host) else { return }
       // What Undo puts back: the host's own zoom as it was (none, usually), not a pinned 100%.
       let before = editor.zoomFactorSetting

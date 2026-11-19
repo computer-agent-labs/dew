@@ -502,18 +502,23 @@ extension CommandTrackSuites {
       guard app.showsTypingIndicator else { try ctx.skip("the typing ring is off in this mapping") }
       await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.3)  // past the person's last input
       let before = PeekCardEdgesView.lookSpringsStarted
+      let pulsesBefore = TypingHaloView.pulsesStarted
+      let ring = TypingLook.current == .ring
       ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 1, "the outline at rest (1 pt) before the focus")
       try await ctx.focusField("plain", in: b, window: w)  // by script: no key or click
       try await ctx.waitUntil("the engine reports the field focused", timeout: 4) { b.state.isEditableFocused }
       await ctx.sleep(0.3)
-      ctx.expect(app.isEditableFocused, "the ring shows for the script-focused field")
-      ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 2, "its typing look (2 pt) applied at once")
+      ctx.expect(app.isEditableFocused, "the typing state follows the script-focused field")
+      // The ring (`DEW_TYPING_LOOK=ring`) at once; the halo and none keep the outline at rest.
+      ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, ring ? 2 : 1, "the outline \(ring ? "in its typing look (2 pt) at once" : "kept at rest (1 pt): no ring")")
       ctx.expectEqual(PeekCardEdgesView.lookSpringsStarted - before, 0, "no spring for a focus change made by the page")
+      ctx.expectEqual(TypingHaloView.pulsesStarted - pulsesBefore, 0, "no halo pulse for a focus change made by the page")
       ctx.capture(w, "typing-ring-script-focus")
       _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
       try await ctx.waitUntil("the field lost the focus", timeout: 4) { !b.state.isEditableFocused }
       try await ctx.waitUntil("the outline back to 1 pt at once", timeout: 2) { PeekCardEdgesView.lastOutlineWidth == 1 }
       ctx.expectEqual(PeekCardEdgesView.lookSpringsStarted - before, 0, "no spring for the page's blur either")
+      ctx.expectEqual(TypingHaloView.pulsesStarted - pulsesBefore, 0, "no halo pulse for the page's blur either")
     }
 
     s.test("typing ring: a field the person clicks into eases it in on its spring",
@@ -528,10 +533,306 @@ extension CommandTrackSuites {
       guard AnimationPolicy.app.enabled else { try ctx.skip("animations are off in Settings: no spring either way") }
       try await ctx.waitUntil("the outline at rest (1 pt) before the click", timeout: 2) { PeekCardEdgesView.lastOutlineWidth == 1 }
       let clicked = PeekCardEdgesView.lookSpringsStarted
+      let pulsesBefore = TypingHaloView.pulsesStarted
       await E2EInput.click(at: try await ctx.windowPoint(for: "#custom", handle: b), in: w)
       try await ctx.waitUntil("the clicked field has the focus", timeout: 4) { b.state.isEditableFocused }
       await ctx.sleep(0.3)
-      ctx.expect(PeekCardEdgesView.lookSpringsStarted > clicked, "the person's click into a field eases the ring in")
+      let reduceMotion = Motion.reduceMotion
+      switch TypingLook.current {
+      case .ring:
+        ctx.expect(PeekCardEdgesView.lookSpringsStarted > clicked, "the person's click into a field eases the ring in")
+      case .halo:
+        ctx.expectEqual(TypingHaloView.pulsesStarted - pulsesBefore, reduceMotion ? 0 : 1,
+                        "the person's click into a field plays \(reduceMotion ? "no pulse (Reduce Motion)" : "one halo pulse")")
+        ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 1, "no ring: the outline stays at rest")
+        ctx.expectEqual(PeekCardEdgesView.lookSpringsStarted - clicked, 0, "no ring spring")
+        // Typing on: no second pulse, nothing held.
+        await E2EInput.type("abc", in: w)
+        await ctx.sleep(0.4)
+        ctx.expectEqual(TypingHaloView.pulsesStarted - pulsesBefore, reduceMotion ? 0 : 1, "typing on pulses no more")
+        // Switching tabs right after a key (⌃Tab, ⌘1…) to a page whose field has the focus, and back: no pulse (the
+        // field's own focus didn't change).
+        let otherID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(),
+                                           parentID: nil, select: false)
+        await E2EInput.type("d", in: w)
+        await d.e2eSelectTab(id: otherID)
+        try await ctx.waitUntil("the other page displayed", timeout: 10) { ctx.isDisplayed(d, w, otherID) }
+        await d.e2eSelectTab(id: tabID)
+        try await ctx.waitUntil("back on the typing page", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        await ctx.sleep(0.4)
+        ctx.expectEqual(TypingHaloView.pulsesStarted - pulsesBefore, reduceMotion ? 0 : 1, "switching tabs and back pulses no more")
+        // A page that blurs and refocuses its field as the person types: no new pulse.
+        await E2EInput.type("e", in: w)
+        _ = try await ctx.js(b, "(() => { const e = document.querySelector('#custom'); e.blur(); setTimeout(() => e.focus(), 100); return true; })()")
+        await ctx.sleep(0.6)
+        ctx.expect(b.state.isEditableFocused, "the page took its field's focus back")
+        ctx.expectEqual(TypingHaloView.pulsesStarted - pulsesBefore, reduceMotion ? 0 : 1, "the page's own blur and refocus pulses no more")
+        // Reduce Motion (Motion's test stand-in for the system's setting): the person's click plays no pulse, and without
+        // it the same click back into the field does (out of the field longer than `TypingHalo.refocusQuiet` both times).
+        let savedOverride = Motion.reduceMotionOverride
+        ctx.onCleanup { Motion.reduceMotionOverride = savedOverride }
+        @MainActor func clickBackIn(_ what: String) async throws -> Int {
+          _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
+          try await ctx.waitUntil("the field lost the focus (\(what))", timeout: 4) { !b.state.isEditableFocused }
+          await ctx.sleep(TypingHalo.refocusQuiet + 0.2)
+          let before = TypingHaloView.pulsesStarted
+          await E2EInput.click(at: try await ctx.windowPoint(for: "#custom", handle: b), in: w)
+          try await ctx.waitUntil("the clicked field has the focus again (\(what))", timeout: 4) { b.state.isEditableFocused }
+          await ctx.sleep(0.3)
+          return TypingHaloView.pulsesStarted - before
+        }
+        Motion.reduceMotionOverride = true
+        let reduced = try await clickBackIn("Reduce Motion")
+        ctx.expectEqual(reduced, 0, "with Reduce Motion the click plays no pulse")
+        ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 1, "and no ring in its place")
+        Motion.reduceMotionOverride = savedOverride
+        let backIn = try await clickBackIn("back in")
+        ctx.expectEqual(backIn, reduceMotion ? 0 : 1, "back in after leaving the field: one pulse")
+      case .none:
+        ctx.expectEqual(TypingHaloView.pulsesStarted - pulsesBefore, 0, "no pulse with DEW_TYPING_LOOK=none")
+        ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 1, "no ring with DEW_TYPING_LOOK=none")
+      }
+    }
+
+    // Split screen: the side page's halo (14 pt of glow, the cards 8 pt apart) is cut out over the main card, as the
+    // cards' levitation shadow is, so nothing is drawn over the main page. The window's animation clock held at the
+    // pulse's peak: the main page's edge next to the side card is the same as before the click, the gutter isn't.
+    s.test("typing halo: in split screen the side page's pulse stays off the main page", timeout: 90,
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      guard TypingLook.current == .halo else { try ctx.skip("the halo look only") }
+      guard AnimationPolicy.app.enabled, !Motion.reduceMotion else { try ctx.skip("no pulse with animations off or Reduce Motion") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      guard app.showsTypingIndicator else { try ctx.skip("the typing look is off in this mapping") }
+      let panel = app.rightPanel
+      let (wasType, wasShowing) = (panel.sideViewType, panel.showing)
+      let ids = try await ctx.workspace(d, "Halo split", tree: [("main", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      let mainID = try ctx.unwrap(ids["main"], "main page")
+      _ = try await ctx.readyBrowser(d, w, mainID)
+      let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/keyboard/typing.html"), switchToTab: true,
+                                                      displayInSideView: true), "side page")
+      let sideID = side.id.uuidString
+      let root = try ctx.unwrap(w.contentView?.layer, "the window's root layer")
+      ctx.onCleanup {
+        root.speed = 1; root.timeOffset = 0; root.beginTime = 0
+        workspace.liveState.focusedOn = .primary
+        if panel.showing { app.toggleSplitScreen() }
+        panel.sideViewType = wasType
+        if wasShowing { panel.showing = true }
+      }
+      try await ctx.waitUntil("the split screen shows the side page", timeout: 10) {
+        panel.showing && d.e2eBrowser(tabID: sideID)?.view.window === w
+      }
+      let sideBrowser = try ctx.unwrap(d.e2eBrowser(tabID: sideID), "the side page's browser")
+      try await ctx.waitForJS(sideBrowser, "window.__ready === true", timeout: 15)
+      // The cards as the shell lays them out (top-left points of the window's content, which fills the window).
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let geo = ShellGeometry(.shell(of: app, windowSize: content.bounds.size))
+      let mainCard = geo.mainCard
+      let sideCard = try ctx.unwrap(geo.sideCard, "the side card")
+      ctx.expect(sideCard.minX > mainCard.maxX, "the side card is right of the main card (\(mainCard), \(sideCard))")
+      await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.3)
+      let rest = try ctx.unwrap(E2ECapture.windowImage(w), "the window before the click")
+      let held = root.convertTime(CACurrentMediaTime(), from: nil)
+      root.speed = 0
+      root.timeOffset = held
+      let pulses = TypingHaloView.pulsesStarted
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#custom", handle: sideBrowser), in: w)
+      try await ctx.waitUntil("the side page's field has the focus", timeout: 4) { side.liveState.isEditableFocused }
+      root.timeOffset = held + 0.065
+      CATransaction.flush()
+      await ctx.sleep(0.1)
+      let peak = try ctx.unwrap(E2ECapture.windowImage(w), "the window at the pulse's peak")
+      root.speed = 1; root.timeOffset = 0; root.beginTime = 0
+      ctx.expectEqual(TypingHaloView.pulsesStarted - pulses, 1, "the click into the side page's field pulsed")
+      ctx.capture(w, "halo-split-after")
+      // Mean change per colour channel (0-255) over a strip in top-left window points.
+      @MainActor func change(_ strip: CGRect) -> Double {
+        func pixels(_ image: CGImage) -> [UInt8]? {
+          let (width, height) = (image.width, image.height)
+          var data = [UInt8](repeating: 0, count: width * height * 4)
+          guard let context = CGContext(data: &data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+          context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+          return data
+        }
+        guard let a = pixels(rest), let b = pixels(peak), rest.width == peak.width, rest.height == peak.height else { return -1 }
+        let scale = CGFloat(rest.width) / w.frame.width
+        let x0 = max(0, Int(strip.minX * scale)), x1 = min(rest.width, Int(strip.maxX * scale))
+        let y0 = max(0, Int(strip.minY * scale)), y1 = min(rest.height, Int(strip.maxY * scale))
+        var sum = 0.0, count = 0.0
+        for y in y0..<max(y0, y1) { for x in x0..<max(x0, x1) { for c in 0..<3 {
+          let i = (y * rest.width + x) * 4 + c
+          sum += abs(Double(a[i]) - Double(b[i])); count += 1
+        } } }
+        return count > 0 ? sum / count : -1
+      }
+      let middle = mainCard.insetBy(dx: 0, dy: mainCard.height / 4)
+      // The main card's last 12 pt before its edge (its 1 pt outline left out), and the gutter between the cards.
+      let mainEdge = change(CGRect(x: mainCard.maxX - 14, y: middle.minY, width: 12, height: middle.height))
+      let gutter = change(CGRect(x: mainCard.maxX + 1, y: middle.minY, width: max(1, sideCard.minX - mainCard.maxX - 2), height: middle.height))
+      ctx.log("split halo: main page edge change \(mainEdge), gutter change \(gutter)")
+      ctx.expect(mainEdge >= 0 && mainEdge < 0.5, "nothing drawn over the main page next to the side card (change \(mainEdge))")
+      ctx.expect(gutter > 2, "the side page's halo shows in the gutter (change \(gutter))")
+    }
+
+    // The typing look in pictures, light and dark: the page at rest, a 0.9 s clip from the person's click into a field as
+    // they type (the halo's pulse, or the ring easing in with `DEW_TYPING_LOOK=ring`), and the look held while typing.
+    s.test("typing look: captures of the person starting to type, light and dark", timeout: 240,
+           requires: web.union([.foreground])) { ctx in
+      guard ProcessInfo.processInfo.environment["DEW_E2E_TYPING_CAPTURES"] == "1" else {
+        try ctx.skip("captures and clips only with DEW_E2E_TYPING_CAPTURES=1")
+      }
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let appearance = NSApp.appearance
+      ctx.onCleanup { NSApp.appearance = appearance }
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      guard app.showsTypingIndicator else { try ctx.skip("the typing look is off in this mapping") }
+      let look = TypingLook.current.rawValue
+      for (name, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        NSApp.appearance = NSAppearance(named: appearanceName)
+        _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
+        try await ctx.waitUntil("no field focused (\(name))", timeout: 4) { !b.state.isEditableFocused }
+        await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.5)
+        ctx.capture(w, "typing-\(look)-\(name)-0-rest")
+        let pulses = TypingHaloView.pulsesStarted
+        let springs = PeekCardEdgesView.lookSpringsStarted
+        // A clip at real speed, frame by frame: the window's animation clock (its root layer's time) is held still and
+        // moved on 15 ms per frame, so every ring spring or halo pulse plays at its real timing however long a capture
+        // takes. The page itself draws as it does; "hello" is typed one letter every 8 frames (120 ms).
+        let root = try ctx.unwrap(w.contentView?.layer, "the window's root layer")
+        let held = root.convertTime(CACurrentMediaTime(), from: nil)
+        root.speed = 0
+        root.timeOffset = held
+        ctx.onCleanup { root.speed = 1; root.timeOffset = 0; root.beginTime = 0 }
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#custom", handle: b), in: w)
+        try await ctx.waitUntil("the clicked field has the focus (\(name))", timeout: 4) { b.state.isEditableFocused }
+        let letters = Array("hello")
+        var typed = 0
+        for frame in 0..<60 {
+          if frame % 8 == 6, typed < letters.count {
+            await E2EInput.type(String(letters[typed]), in: w)
+            typed += 1
+          }
+          root.timeOffset = held + Double(frame) * 0.015
+          CATransaction.flush()
+          await ctx.sleep(0.05)
+          ctx.capture(w, String(format: "typing-%@-%@-1-clip-%02d-%03dms", look, name, frame, frame * 15))
+        }
+        // Let the clock go on from where it was held.
+        let reached = root.timeOffset
+        root.speed = 1
+        root.timeOffset = 0
+        root.beginTime = 0
+        // motion: resumes the window's held clock where the clip left it; not an animation's length
+        root.beginTime = root.convertTime(CACurrentMediaTime(), from: nil) - reached
+        await ctx.sleep(0.8)
+        ctx.capture(w, "typing-\(look)-\(name)-2-typing")
+        ctx.log("\(look) \(name): \(TypingHaloView.pulsesStarted - pulses) halo pulse(s), \(PeekCardEdgesView.lookSpringsStarted - springs) ring spring(s)")
+        let pulsed = TypingHaloView.pulsesStarted - pulses
+        let sprung = PeekCardEdgesView.lookSpringsStarted - springs
+        let haloLook = TypingHaloLook.look(for: app.palette.resolvedColorScheme)
+        ctx.log("\(name): theme tone \(app.palette.resolvedColorScheme), halo \(haloLook == .strong ? "strong" : "soft")")
+        let moves = AnimationPolicy.app.enabled && !Motion.reduceMotion
+        switch TypingLook.current {
+        case .halo: ctx.expectEqual(pulsed, moves ? 1 : 0, "\(name): one pulse for the click in, none for the typing")
+        case .ring: ctx.expectEqual(sprung, AnimationPolicy.app.enabled ? 1 : 0, "\(name): the ring springs in once")
+        case .none: ctx.expectEqual(pulsed + sprung, 0, "\(name): neither with DEW_TYPING_LOOK=none")
+        }
+      }
+    }
+
+    // Whether it pulses on every key stroke, answered by a clip at real speed: the person clicks into
+    // a field and types a whole sentence, clicks out, clicks back in and types again. The window's animation clock is held
+    // and moved on 30 ms per frame (the ring's spring and the pulse at their real timing); a key every 150 ms. Frames are
+    // kept at 1x (the clip, not stills). The halo pulses exactly twice: once per click in, never per key.
+    s.test("typing look: a real-speed clip of typing a sentence, clicking out and back in", timeout: 900,
+           requires: web.union([.foreground])) { ctx in
+      guard ProcessInfo.processInfo.environment["DEW_E2E_TYPING_CAPTURES"] == "1" else {
+        try ctx.skip("captures and clips only with DEW_E2E_TYPING_CAPTURES=1")
+      }
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let appearance = NSApp.appearance
+      ctx.onCleanup { NSApp.appearance = appearance }
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      guard app.showsTypingIndicator else { try ctx.skip("the typing look is off in this mapping") }
+      let look = TypingLook.current.rawValue
+      let root = try ctx.unwrap(w.contentView?.layer, "the window's root layer")
+      @MainActor func frame1x(_ name: String) {
+        guard let image = E2ECapture.windowImage(w) else { return }
+        let width = image.width / 2, height = image.height / 2
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        if let small = context.makeImage(), let png = E2ECapture.pngData(small) {
+          ctx.attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+        }
+      }
+      enum Step { case click(NSPoint), type(String) }
+      for (name, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        NSApp.appearance = NSAppearance(named: appearanceName)
+        _ = try await ctx.js(b, "(document.querySelectorAll('input').forEach(e => e.value = ''), document.activeElement && document.activeElement.blur(), true)")
+        try await ctx.waitUntil("no field focused (\(name))", timeout: 4) { !b.state.isEditableFocused }
+        await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.5)
+        let field = try await ctx.windowPoint(for: "#custom", handle: b)
+        // Back in at the field's right end, so the caret goes after the sentence (a click puts it where it lands).
+        let fieldWidth = try await ctx.js(b, "document.querySelector('#custom').getBoundingClientRect().width").double ?? 0
+        let fieldEnd = NSPoint(x: field.x + max(0, fieldWidth / 2 - 8), y: field.y)
+        let outside = try await ctx.windowPoint(for: "h3", handle: b)
+        var script: [Int: Step] = [10: .click(field)]
+        var at = 16
+        for letter in "Typing a whole sentence at a normal pace." { script[at] = .type(String(letter)); at += 5 }
+        at += 20
+        script[at] = .click(outside)
+        at += 30
+        script[at] = .click(fieldEnd)
+        at += 6
+        for letter in " And again." { script[at] = .type(String(letter)); at += 5 }
+        let frames = at + 30
+        let pulses = TypingHaloView.pulsesStarted
+        let springs = PeekCardEdgesView.lookSpringsStarted
+        let held = root.convertTime(CACurrentMediaTime(), from: nil)
+        root.speed = 0
+        root.timeOffset = held
+        ctx.onCleanup { root.speed = 1; root.timeOffset = 0; root.beginTime = 0 }
+        for frame in 0..<frames {
+          switch script[frame] {
+          case .click(let point)?: await E2EInput.click(at: point, in: w)
+          case .type(let text)?: await E2EInput.type(text, in: w)
+          case nil: break
+          }
+          root.timeOffset = held + Double(frame) * 0.03
+          CATransaction.flush()
+          await ctx.sleep(0.03)
+          frame1x(String(format: "sentence-%@-%@-%03d-%05dms", look, name, frame, frame * 30))
+        }
+        let reached = root.timeOffset
+        root.speed = 1
+        root.timeOffset = 0
+        root.beginTime = 0
+        // motion: resumes the window's held clock where the clip left it; not an animation's length
+        root.beginTime = root.convertTime(CACurrentMediaTime(), from: nil) - reached
+        let pulsed = TypingHaloView.pulsesStarted - pulses
+        ctx.log("\(look) \(name): \(frames) frames, \(pulsed) halo pulse(s), \(PeekCardEdgesView.lookSpringsStarted - springs) ring spring(s)")
+        if TypingLook.current == .halo {
+          ctx.expectEqual(pulsed, Motion.reduceMotion ? 0 : 2, "\(name): one pulse per click into the field, none per key")
+        }
+        let typedText = try await ctx.js(b, "document.querySelector('#custom').value").string
+        ctx.expect(typedText?.hasSuffix("And again.") == true, "\(name): the typed text reached the field (\(typedText ?? "nil"))")
+      }
     }
 
     // Found (2026-10-24): typed right after ⌘T, the command bar could drop the first letter ("ttp://…").

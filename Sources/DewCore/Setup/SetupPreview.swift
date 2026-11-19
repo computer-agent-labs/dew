@@ -252,14 +252,17 @@ extension SetupChange {
     return change
   }
 
-  /// A few lines after Apply, tied to what setup did (Dew's words, not another model step).
-  public var tips: [String] {
+  /// A few lines after Apply, tied to what setup did (Dew's words, not another model step). `keys`: a command's keys as
+  /// hints show them (`ShortcutStore.glyphs(for:)`), nil when it has none: a tip leaves out keys that do nothing.
+  public func tips(keys: (CommandID) -> String? = { _ in nil }) -> [String] {
     var tips: [String] = []
     if let rule = rules.first, let target = workspaces.first(where: { $0.key == rule.workspaceKey }) {
       tips.append("Links to \(rule.rule.text) from Slack, Mail and other apps now open in \(target.title).")
     }
     if addedApplets > 0 { tips.append("Applets sit at the top of the sidebar in every workspace: one click opens them.") }
-    if workspaces.count > 1 { tips.append("⌘↑ and ⌘↓ go to the workspace above or below.") }
+    if workspaces.count > 1, let steps = ShortcutSentences.workspaceSteps(above: keys(.previousWorkspace), below: keys(.nextWorkspace)) {
+      tips.append(steps)
+    }
     if folders > 0 { tips.append("Folders open and close with a click; drag a page onto one to file it.") }
     return Array(tips.prefix(3))
   }

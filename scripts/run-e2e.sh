@@ -474,6 +474,8 @@ case "$SPEC" in
   account-migration)
     PHASES=("account-migration-seed:1" "account-migration-verify:0")
     PHASE_EXTRA=(account-migration-seed "--account-data=off" account-migration-verify "--account-data") ;;
+  sync-cookie-signout*)   # each account's data in its own folder, as for its users (automated runs keep one by default)
+    PHASES=("$SPEC:1"); PHASE_EXTRA=("$SPEC" "--account-data") ;;
   engine-guard)
     PHASES=("engine-guard-write:1" "engine-guard-kill:1" "engine-guard-refuse:0")
     PHASE_EXTRA=(engine-guard-write "--engine-data-guard" engine-guard-kill "--engine-data-guard"

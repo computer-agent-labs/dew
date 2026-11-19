@@ -68,6 +68,13 @@ public final class InMemoryExtensionSettingsPersistence: ExtensionSettingsPersis
 
 /// Built-in defaults and well-known extensions.
 public enum ExtensionDefaults {
+  /// An ad blocker switch (setup's Browse in peace): what to set, and what to keep for the next time it goes on. Off
+  /// keeps the blocker it replaces; on brings that one back (an extension stays the extension), Dew's own the first time.
+  public static func adBlocker(on: Bool, current: String, before: String?) -> (set: String, keep: String?) {
+    if on { return (before ?? builtIn, before) }
+    return (off, current == off ? before : current)
+  }
+
   public static let builtIn = "dew"
   /// What earlier builds stored for the built-in one.
   static let legacyBuiltIn = "dew"

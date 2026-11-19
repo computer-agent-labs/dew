@@ -66,9 +66,7 @@ struct WorkspaceTileView: View {
           ZStack(alignment: .bottomTrailing) {
             SidebarIconView(icon: icon, color: nil, font: .system(size: 18).weight(.medium),
                             size: 24, ignoreSizeForIcons: true, imageCornerRadius: 5, maxGlyphWidth: 38)
-              // Always there (Quick) and empty: grayed out (2026-11-16), a little less while shown or hovered.
-              .saturation(workspace.isGrayedOut ? 0 : 1)
-              .opacity(workspace.isGrayedOut ? (isSelected || hovered ? 0.7 : 0.45) : 1)
+              .grayedOutWorkspaceIcon(workspace.isGrayedOut, emphasized: isSelected || hovered)
               // Sunk with its pressed-in tile.
               .scaleEffect(shownElsewhere ? 0.92 : 1)
               .offset(y: shownElsewhere ? 0.5 : 0)
@@ -304,7 +302,7 @@ struct WorkspaceTitleView: View {
       guard !shown, editing != nil else { return }
       closedAt = Date()
       WorkspaceSettingsPopover.closedByClickOutside(workspace, app: app)
-    }), arrowEdge: .trailing) {
+    }), arrowEdge: .trailing, anchorClickPassesThrough: true) {   // the whole title: its extensions' clicks go through
       WorkspaceSettingsPopover(workspace: workspace)
         .environment(\.dewToolTipInLane, false)
         .popoverFill(palette.background)
@@ -689,6 +687,8 @@ struct IconCell: View {
     // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .e2eFrame("workspaceSettings.iconCell.\(value)")
+    // The hovered cell, for tests (nothing outside E2E runs).
+    .background { if hovering { Color.clear.e2eFrame("iconCell.hovered.\(value)") } }
   }
 }
 

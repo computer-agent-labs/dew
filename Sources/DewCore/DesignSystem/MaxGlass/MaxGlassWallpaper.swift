@@ -1927,6 +1927,11 @@ public final class MaxGlassFrameUnderlay: NSView {
   private let shapeMask = CAShapeLayer()
   private let holeMask = CAShapeLayer()
   private var mirrors: [CALayer] = []
+  /// The owner's fill over the pictures (its `backgroundColor` and `opacity`; none by default), inside the same cut so the
+  /// two share one edge. A fill the owner drew over this view, each cut by the same path on its own, let the picture
+  /// through where both are half drawn: a light rim round the row's moving shape in dark, where the frame's fill is
+  /// strongest (a test Mac, 0.60 s: 45 against 37 inside it), which took the shadow below it.
+  public let tint = CALayer()
   /// The window's picture notice, while active (removed with the view).
   private let observers = MaxGlassObservers()
 
@@ -1953,6 +1958,7 @@ public final class MaxGlassFrameUnderlay: NSView {
     wantsLayer = true
     root.isGeometryFlipped = true   // the view is flipped (as the row is): top-left, like the owner's paths
     root.addSublayer(inner)
+    inner.addSublayer(tint)
     root.mask = shapeMask
     holeMask.fillRule = .evenOdd
     inner.mask = holeMask
@@ -2036,6 +2042,10 @@ public final class MaxGlassFrameUnderlay: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     if inner.frame != root.bounds { inner.frame = root.bounds }
+    // Past the view on every side: the owner's shape goes beyond it (the row's drop pours from the title above it and
+    // spreads a touch past it), and the cut alone bounds the tint.
+    let tintFrame = inner.bounds.insetBy(dx: -200, dy: -200)
+    if tint.frame != tintFrame { tint.frame = tintFrame }
     // The window's own colour (its opaque base: the plain frame shows it under the frame's fill), in its appearance.
     var base: CGColor?
     effectiveAppearance.performAsCurrentDrawingAppearance { base = (window.backgroundColor ?? .windowBackgroundColor).cgColor }
@@ -2046,7 +2056,7 @@ public final class MaxGlassFrameUnderlay: NSView {
       m.contentsGravity = .resize
       m.minificationFilter = .linear
       m.magnificationFilter = .linear
-      inner.addSublayer(m)
+      inner.insertSublayer(m, below: tint)
       mirrors.append(m)
     }
     for (i, m) in mirrors.enumerated() {

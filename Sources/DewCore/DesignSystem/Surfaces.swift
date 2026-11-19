@@ -45,8 +45,8 @@ public extension View {
 }
 
 public extension View {
-  /// The max glass twin's Increase Contrast edge drawn `inset` in from the glass's shape inside (`maxGlassEdgeInset`):
-  /// for a panel whose clip cuts its outer `inset` away. Nothing in today's app.
+  /// Our glass's Increase Contrast edge drawn `inset` in from the glass's shape inside (`maxGlassEdgeInset`): for a panel
+  /// whose clip cuts its outer `inset` away (`PanelGlass` under `panelOverlay`).
   @ViewBuilder
   func maxGlassEdgeInset(_ inset: CGFloat) -> some View {
     environment(\.maxGlassEdgeInset, inset)

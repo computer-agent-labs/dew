@@ -1,0 +1,69 @@
+import AppKit
+import DewCore
+import SwiftUI
+
+/// What Help's guides (`GuidePlayer`) and agents' points in Dew's own UI (`UIPointPlayer`, `dew point --ui`) share:
+/// finding a control by its anchor in one window and its own, the hidden chrome it's in, and where its card goes. Both
+/// draw the box with `GuideMarkWindow` and the card's notched glass (`GuideCardGlass`), so the person learns one look.
+@MainActor
+enum DewUIPointer {
+  /// The anchor on screen, in `main` or one of its own windows: a popover or panel (searched first: they're over it),
+  /// never another browser window, a mini-window or a page in full screen, whose controls have the same ids.
+  static func locate(_ id: String, main: NSWindow) -> (window: NSWindow, screen: NSRect)? {
+    // A window with no parent counts too: popovers (the workspace's settings) and Dew's panels have none. Other browser
+    // windows, mini-windows and full-screen pages are left out by their class below.
+    func ownedByMain(_ window: NSWindow) -> Bool {
+      var parent = window.parent
+      while let p = parent { if p === main { return true }; parent = p.parent }
+      return window.parent == nil
+    }
+    let own = NSApp.windows.filter { window in
+      window !== main && window.isVisible && !(window is MainWindow) && !(window is MiniWindow) && !(window is HTMLFullscreenWindow)
+        && !(window is GuideMarkWindow) && !(window is GuideCardPanel) && !(window is any UIPointerSkipped) && ownedByMain(window)
+    }
+    for window in own + [main] {
+      guard let rect = UIAnchors.visibleFrame(id, in: window) else { continue }
+      return (window, window.convertToScreen(rect))
+    }
+    return nil
+  }
+
+  /// The hidden chrome `id` is in, if it's hidden now: the top bar or the sidebar, which show while something points
+  /// into them, as hovering their edge would show them. Hidden, they stay laid out (their controls have frames), so it's
+  /// whether they show, not whether the control is found.
+  static func hiddenChrome(_ id: String, layout: LayoutState) -> (topBar: Bool, sidebar: Bool) {
+    let topBar = id.hasPrefix("topbar.") && !layout.currentShowTopBar
+    let inSidebar = id.hasPrefix("sidebar.") || id.hasPrefix("tabRow.") || id.hasPrefix("applets") || id.hasPrefix("workspaceRow.")
+      || id.hasPrefix("workspaceTitle.")
+    return (topBar, inSidebar && !layout.sidebarVisible)
+  }
+
+  /// Where a card of `size` goes beside `target` (screen) in `window`, clear of it and of `avoid`, and its notch towards
+  /// it; centred near the window's top with nothing to point at.
+  static func card(size: NSSize, near target: NSRect?, in window: NSWindow, avoid: [NSRect])
+    -> (frame: NSRect, notch: (edge: GuideCardPlacement.Edge, offset: CGFloat)?) {
+    let bounds = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
+    var avoid = avoid
+    // Close to the box, the card's notch a few points off it.
+    if let target { avoid.append(target.insetBy(dx: -GuideMarkWindow.outset, dy: -GuideMarkWindow.outset)) }
+    let frame = GuideCardPlacement.place(size: size, near: target, in: window.frame, screen: bounds, avoid: avoid, gap: 1)
+    let glass = frame.insetBy(dx: GuideCardPanel.inset, dy: GuideCardPanel.inset)
+    let notch = target.flatMap {
+      GuideCardPlacement.notch(card: glass, control: $0.insetBy(dx: -GuideMarkWindow.outset, dy: -GuideMarkWindow.outset),
+                               margin: GuideCardShape.halfBase + Metrics.tabRowCornerRadius)
+    }
+    return (frame, notch)
+  }
+
+  /// The box's window over `window`, a level above it, showing `box` (screen).
+  static func showMark(_ mark: GuideMarkWindow, over window: NSWindow, box: NSRect, done: Bool, colour: Color = .dewAgent) {
+    mark.level = NSWindow.Level(rawValue: max(window.level.rawValue, NSWindow.Level.normal.rawValue) + 1)
+    if mark.frame != window.frame { mark.setFrame(window.frame, display: false) }
+    mark.show(box: box, done: done, colour: colour)
+    if !mark.isVisible { mark.orderFront(nil) }
+  }
+}
+
+/// A card window of Dew's own that `DewUIPointer` never looks in for a control (an agent's point-out card,
+/// `UIPointCardPanel`, in a build with agents).
+protocol UIPointerSkipped: NSWindow {}

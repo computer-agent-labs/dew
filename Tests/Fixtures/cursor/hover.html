@@ -1,0 +1,24 @@
+<!doctype html>
+<html data-fixture="cursor.hover">
+<head>
+<meta charset="utf-8">
+<title>Cursor hover</title>
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+/* A page that hides the pointer (a video player when idle: `cursor: none`), with a box in the middle that turns blue
+   under it. */
+html,body{margin:0;height:100%;background:#f5f5f5;font:15px system-ui;cursor:none}
+#box{position:absolute;left:25%;top:25%;width:50%;height:50%;background:#dddddd;
+  display:flex;align-items:center;justify-content:center}
+#box:hover{background:#2050c0;color:#fff}
+</style>
+</head>
+<body><div id="box">Box</div>
+<script>
+window.__moves = 0;
+document.addEventListener('mousemove', () => { window.__moves++; });
+F.ready();
+</script>
+</body>
+</html>

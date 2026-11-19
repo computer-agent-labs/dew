@@ -87,7 +87,7 @@ struct WorkspaceRowTitleView: View {
       workspaceRowLog.info("settings popover closed by AppKit")
       closedAt = Date()
       WorkspaceSettingsPopover.closedByClickOutside(workspace, app: app)
-    }), arrowEdge: .trailing) {
+    }), arrowEdge: .trailing, anchorClickPassesThrough: true) {   // the whole title: its extensions' clicks go through
       WorkspaceSettingsPopover(workspace: workspace)
         .environment(\.dewToolTipInLane, false)
         .popoverFill(palette.background)

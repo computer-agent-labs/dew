@@ -274,6 +274,7 @@ final class AgentPresence {
     for question in questions.values where keys.contains(question.key) { resolve(question.id, .withdrawn) }
     for (tabID, mark) in marks where keys.contains(mark.key) { marks[tabID] = nil; cursors[tabID] = nil }
     changePointings { $0.ended(keys) }
+    UIPointPlayer.shared.clear(keys)
     stopTakeovers(of: keys, .stopped)
     if agents[key] == nil { agents[key] = Agent(key: key, label: key.description, colour: nil, lastActive: Date(), running: 0) }
     onChange?()
@@ -304,6 +305,7 @@ final class AgentPresence {
     }
     stopped.remove(key)
     changePointings { $0.ended([key]) }
+    UIPointPlayer.shared.clear([key])
     stopTakeovers(of: [key], .sessionEnded)
     onChange?()
   }
@@ -330,6 +332,17 @@ final class AgentPresence {
     } onCancel: {
       Task { @MainActor [weak self] in self?.resolve(questionID, .withdrawn) }
     }
+  }
+
+  /// What another agent's command hears when it tries to answer a page's question (`answerByPerson`).
+  static let onlyYouAnswer = "Only you can answer this."
+
+  /// The banner's Done or Skip (a click, ↩, esc): the person's alone. Input another agent delivers (`AgentInput`:
+  /// `dew ui click`, `press`) is refused and the question stays up, beyond `dew` refusing those while it's open
+  /// (`checkNoOpenQuestion`), as Dew Agent's cards do.
+  func answerByPerson(_ questionID: UUID, _ answer: Answer) {
+    if AgentInput.refuse(Self.onlyYouAnswer) { return }
+    resolve(questionID, answer)
   }
 
   /// Answers a question once; later answers (a click after the timeout) do nothing.
