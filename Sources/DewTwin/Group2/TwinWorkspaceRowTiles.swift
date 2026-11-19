@@ -499,8 +499,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     let on = lit || shown.hovered && !shown.sidebarDragging
     chip.frame = bounds
     chip.path = TwinShapes.continuous(cell, radius: WorkspaceRowSlots.cellRadius)
-    // As today's SwiftUI fill draws it: raspberry's red past 1 at 25 % (`swiftUICGColor`).
-    chip.fillColor = (lit ? shown.tileColor : shown.frameHighlight).swiftUICGColor(in: appearance)
+    chip.fillColor = (lit ? shown.tileColor : shown.frameHighlight).cgColor(in: appearance)
     // `.animationWrapper(.easeOut(duration: 0.12), value: isHovered)`.
     let motion = shownOn == nil || shownOn == on ? nil : AnimationPolicy.app(.easeOut(duration: 0.12))
     shownOn = on

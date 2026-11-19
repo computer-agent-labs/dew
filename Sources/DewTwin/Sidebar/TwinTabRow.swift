@@ -1557,8 +1557,7 @@ final class TwinTabRow: NSView {
     if lastPill != pillRect, window?.firstResponder === self { noteFocusRingMaskChanged() }  // the ring follows the pill
     lastPill = pillRect
     let shown = self.shown
-    // As today's SwiftUI fill draws it: mandarin's red past 1 at 25 % (`swiftUICGColor`).
-    let fillColor = (pressed && shown.pill.fill == .none ? shown.frameHighlight : shown.tabColor(opaque: false)).swiftUICGColor(in: appearance)
+    let fillColor = (pressed && shown.pill.fill == .none ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
     if fill.backgroundColor != fillColor { fill.backgroundColor = fillColor }
     emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: shown.pill.isEmbossed && !pressed)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot.
