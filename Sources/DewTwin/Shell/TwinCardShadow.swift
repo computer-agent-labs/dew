@@ -607,6 +607,26 @@ final class TwinCardShadow: NSView {
     return slice
   }
 
+  /// Makes the cards' slices for the main screen's scale, light and dark, off the main thread (RenderBox's first picture
+  /// is slow): the radius is the cards' at the OS's default window corner, as `WindowCorners` falls back to.
+  static func warmUpSlices() {
+    let windowRadius: CGFloat
+    if #available(macOS 26, *) { windowRadius = 16 } else { windowRadius = 10 }
+    let cornerRadius = ShellGeometry.cardCornerRadius(windowCornerRadius: windowRadius)
+    let scale = NSScreen.main?.backingScaleFactor ?? 2
+    let style = Style.levitation
+    let reach = (style.reach * scale).rounded(.up) / scale
+    let extent = (max(style.cornerExtent(cornerRadius: cornerRadius), 1.52866483 * cornerRadius) * scale).rounded(.up) / scale
+    guard reach == style.reach, extent == style.cornerExtent(cornerRadius: cornerRadius) else { return }
+    let inner = 2 * extent + 2, side = inner + 2 * reach
+    TwinRenderBoxShadow.warmUp([false, true].map { dark in
+      TwinRenderBoxShadow.Request(canvas: CGSize(width: side, height: side), card: CGRect(x: reach, y: reach, width: inner, height: inner),
+                                  cornerRadius: cornerRadius, continuous: WindowCorners.layerCurve == .continuous,
+                                  layers: style.layers.map { .init(alpha: dark ? $0.darkOpacity : $0.lightOpacity, blur: $0.blur, y: $0.y) },
+                                  scale: scale)
+    })
+  }
+
   /// Today's slice for the cards' levitation shadow, by RenderBox: `CardLevitationShadow.slice` pads a frame of
   /// `2 × cornerExtent + 2` by the reach and draws `Cast` (both layers, the corner in the window's style) through
   /// `ImageRenderer`. Nil for another style, a slice whose canvas isn't today's, or when RenderBox can't (the caller

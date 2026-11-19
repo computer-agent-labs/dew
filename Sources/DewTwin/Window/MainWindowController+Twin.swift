@@ -7,6 +7,9 @@ import DewCore
 extension MainWindowController {
   /// The window's content: the whole shell (`TwinRootView`).
   static func makeRootView(app: AppState) -> NSView {
+    // The cards' shadow slices start drawing off the main thread now, before the shell is built (RenderBox's first
+    // picture costs 110-320 ms; made ahead, the first layout finds them).
+    TwinCardShadow.warmUpSlices()
     // In-app snapshots draw the twin's glass as today's capture draws SwiftUI's (`TwinInAppGlassCapture`).
     TwinInAppGlassCapture.install()
     // Today's marks (only with DEW_LAUNCH_MARKS=1): the twin has no root value apart from its view, so the value

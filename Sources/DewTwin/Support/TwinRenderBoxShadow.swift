@@ -39,6 +39,57 @@ enum TwinRenderBoxShadow {
   /// shape `card` (points, top-left origin) in a `canvas` big, at `scale`.
   static func alpha(canvas: CGSize, card: CGRect, cornerRadius: CGFloat, continuous: Bool, layers: [Layer],
                     scale: CGFloat) -> (alpha: [UInt8], width: Int, height: Int)? {
+    let request = Request(canvas: canvas, card: card, cornerRadius: cornerRadius, continuous: continuous, layers: layers, scale: scale)
+    lock.lock()
+    let made = cache[request]
+    lock.unlock()
+    if let made { return made }
+    guard let picture = render(request) else { return nil }
+    lock.lock()
+    cache[request] = picture
+    lock.unlock()
+    return picture
+  }
+
+  /// One picture's inputs (the cache's key).
+  struct Request: Hashable {
+    var canvas: CGSize
+    var card: CGRect
+    var cornerRadius: CGFloat
+    var continuous: Bool
+    var layers: [Layer]
+    var scale: CGFloat
+
+    private var numbers: [CGFloat] { [canvas.width, canvas.height, card.minX, card.minY, card.width, card.height, cornerRadius, scale] }
+    static func == (a: Request, b: Request) -> Bool { a.numbers == b.numbers && a.continuous == b.continuous && a.layers == b.layers }
+    func hash(into hasher: inout Hasher) {
+      hasher.combine(numbers)
+      hasher.combine(continuous)
+      hasher.combine(layers)
+    }
+  }
+
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var cache: [Request: (alpha: [UInt8], width: Int, height: Int)] = [:]
+
+  /// Draws `requests` off the main thread, once per process (the first picture costs 110-320 ms: RenderBox and
+  /// its GPU device starting; the next 1-2 ms), so the window's first card shadows find them made. Called at launch.
+  static func warmUp(_ requests: [Request]) {
+    guard TwinRenderPath.chosen == .renderbox, !warmed else { return }
+    warmed = true
+    DispatchQueue.global(qos: .userInitiated).async {
+      for request in requests {
+        _ = alpha(canvas: request.canvas, card: request.card, cornerRadius: request.cornerRadius, continuous: request.continuous,
+                  layers: request.layers, scale: request.scale)
+      }
+    }
+  }
+
+  nonisolated(unsafe) private static var warmed = false
+
+  private static func render(_ request: Request) -> (alpha: [UInt8], width: Int, height: Int)? {
+    let canvas = request.canvas, card = request.card, cornerRadius = request.cornerRadius, continuous = request.continuous
+    let layers = request.layers, scale = request.scale
     #if !arch(arm64)
     return nil
     #else
