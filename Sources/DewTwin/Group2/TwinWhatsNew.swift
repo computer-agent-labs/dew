@@ -307,7 +307,9 @@ enum TwinWhatsNew {
       background.shadowColor = NSColor.black.cgColor
       background.shadowOpacity = 0.35
       background.shadowRadius = 30
-      background.shadowOffset = CGSize(width: 0, height: -16)   // 16 pt down (the card's layer isn't flipped)
+      // 16 pt down. The card's view is flipped, so its layers' y runs down: -16 drew the shadow 16 pt up (176
+      // against today's 202 just over the card's top edge, 189 against 164 under its bottom).
+      background.shadowOffset = CGSize(width: 0, height: 16)
       edge.frame = bounds
       edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: TwinWhatsNew.cornerRadius - 0.5)
       edge.fillColor = nil
@@ -666,15 +668,25 @@ enum TwinWhatsNew {
 
     override var isFlipped: Bool { true }
 
-    private var hintWidth: CGFloat {
-      guard let hint else { return 0 }
-      if let hintLabel { return ceil(hintLabel.intrinsicContentSize.width) - 4 }
-      return hint == "return" ? 13 : 0
+    /// A text's width as SwiftUI's `Text` lays it out: its own width up to the next whole point (the field's 2 pt insets
+    /// aside). Rounded with the rest, Earlier updates came out 1 pt short.
+    private static func textWidth(_ field: TwinLabel) -> CGFloat {
+      ceil((field.stringValue as NSString).size(withAttributes: [.font: field.font ?? NSFont.systemFont(ofSize: 13)]).width)
     }
 
+    /// The key hint's width: its text's, or the return symbol's own (11 pt medium), unrounded.
+    private var hintWidth: CGFloat {
+      guard let hint else { return 0 }
+      if let hintLabel { return Self.textWidth(hintLabel) }
+      guard hint == "return" else { return 0 }
+      let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium, scale: .medium)
+      return NSImage(systemSymbolName: "return", accessibilityDescription: nil)?.withSymbolConfiguration(config)?.size.width ?? 13
+    }
+
+    /// `UpdateCardButton`'s HStack: 16 + title + (18 + hint) + 16, laid out unrounded and snapped to whole points as
+    /// SwiftUI snaps the button's frame ("Got it ⏎" was 99 pt today, 98 with the title and symbol rounded apart).
     var width: CGFloat {
-      let w = ceil(label.intrinsicContentSize.width) - 4
-      return 16 + w + (hint == nil ? 0 : 18 + hintWidth) + 16
+      (16 + Self.textWidth(label) + (hint == nil ? 0 : 18 + hintWidth) + 16).rounded()
     }
 
     override func layout() {
@@ -689,7 +701,7 @@ enum TwinWhatsNew {
       hover.fillColor = NSColor.labelColor.withAlphaComponent(hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: 16 - 2, y: ((bounds.height - ls.height) / 2).rounded(), width: ls.width, height: ls.height)
-      var x = 16 + ceil(ls.width) - 4 + 18
+      var x = (16 + Self.textWidth(label) + 18).rounded()
       if let hintLabel {
         let hs = hintLabel.intrinsicContentSize
         hintLabel.frame = CGRect(x: x - 2, y: ((bounds.height - hs.height) / 2).rounded(), width: hs.width, height: hs.height)
