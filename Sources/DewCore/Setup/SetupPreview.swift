@@ -13,6 +13,8 @@ public struct SetupPreview {
     public var pages: [String]
     /// Its pages' ids, in `pages`' order: the sheet draws each with its own icon, as the sidebar does.
     public var pageIDs: [UUID] = []
+    /// A new folder made from a bookmark folder: "New".
+    public var badge: Badge? = nil
   }
 
   public enum Badge: Equatable, Sendable {
@@ -40,6 +42,8 @@ public struct SetupPreview {
     public var from: String?
     /// Dew Agent's reason (≤ 80 characters).
     public var why: String?
+    /// Pages it gets from the person's bookmarks (new ones): "＋3 from your bookmarks".
+    public var fromBookmarks = 0
 
     public var pageCount: Int { locked.count + folders.reduce(0) { $0 + $1.pages.count } + loose.count }
   }
@@ -76,7 +80,8 @@ public struct SetupPreview {
     var after: [Card] = []
     for key in keys {
       if let target = targets[key] {
-        after.append(Self.card(after: target, scope: scope, placed: placed, renamed: renamed))
+        after.append(Self.card(after: target, scope: scope, placed: placed, renamed: renamed,
+                               made: Set(change.made.map { ObjectIdentifier($0.tab) })))
       } else if let entry = scope.workspaces.first(where: { $0.id == key }), !archived.contains(ObjectIdentifier(entry.workspace)) {
         var card = Self.card(now: entry, scope: scope, leaving: placed)
         if card.pageCount != Self.card(now: entry, scope: scope).pageCount { card.badge = .changed }
@@ -91,6 +96,7 @@ public struct SetupPreview {
         switch item {
         case .keep(let tab), .page(let tab): return SetupDigest.clip(SetupScope.host(of: tab.url).isEmpty ? tab.titleForTabRow : Self.siteName(tab), 24)
         case .site(let host, _): return Self.siteName(host)
+        case .bookmark(let tab): return Self.siteName(tab) + " (from your bookmarks)"
         }
       }
       var detail = names.joined(separator: ", ")
@@ -139,7 +145,7 @@ public struct SetupPreview {
   }
 
   static func card(after target: SetupChange.WorkspaceTarget, scope: SetupScope, placed: Set<ObjectIdentifier>,
-                   renamed: [ObjectIdentifier: String] = [:]) -> Card {
+                   renamed: [ObjectIdentifier: String] = [:], made: Set<ObjectIdentifier> = []) -> Card {
     /// A page by the name it will have.
     func title(_ page: BrowserTab) -> String { renamed[ObjectIdentifier(page)].map { SetupDigest.clip($0, maximumTitle) } ?? Self.title(page) }
     var folders: [Folder] = []
@@ -152,7 +158,7 @@ public struct SetupPreview {
         looseIDs.append(page.id)
       case .folder(let folder):
         folders.append(Folder(id: folder.existing?.id.uuidString ?? "\(target.key).f\(i)", name: folder.name, icon: folder.icon,
-                              pages: folder.allPages.map(title), pageIDs: folder.allPages.map(\.id)))
+                              pages: folder.allPages.map(title), pageIDs: folder.allPages.map(\.id), badge: folder.fromBookmarks ? .new : nil))
       }
     }
     // An existing workspace keeps the pages the plan doesn't place: locked ones stay locked, the rest after the plan's.
@@ -193,7 +199,8 @@ public struct SetupPreview {
     }
     return Card(id: target.key, icon: target.icon ?? target.workspace?.icon, title: target.title, badge: badge,
                 locked: locked, folders: folders, loose: loose, lockedIDs: lockedIDs, looseIDs: looseIDs,
-                from: sources.isEmpty ? nil : sources.map { "\($0.count) from \($0.name)" }.joined(separator: " · "), why: target.why)
+                from: sources.isEmpty ? nil : sources.map { "\($0.count) from \($0.name)" }.joined(separator: " · "), why: target.why,
+                fromBookmarks: target.pages.filter { made.contains(ObjectIdentifier($0)) }.count)
   }
 
   static func title(_ page: BrowserTab) -> String { SetupDigest.clip(page.titleForTabRow, maximumTitle) }
@@ -214,7 +221,8 @@ extension SetupChange {
     func count(_ n: Int, _ one: String, _ many: String) -> String? { n > 0 ? "\(n) \(n == 1 ? one : many)" : nil }
     let total = workspaces.count
     var parts: [String?] = [total > 0 ? "\(total) \(total == 1 ? "workspace" : "workspaces")" + (newWorkspaces > 0 ? " (\(newWorkspaces) new)" : "") : nil]
-    parts += [count(movedPages, "page moved", "pages moved"), count(folders, "folder", "folders"),
+    parts += [count(movedPages, "page moved", "pages moved"), count(newPages, "page from your bookmarks", "pages from your bookmarks"),
+              count(folders, "folder", "folders"),
               count(addedApplets, "applet", "applets"), count(rules.count, "link rule", "link rules"),
               count(archive.count, "archived", "archived")]
     return (parts.compactMap { $0 } + ["closes nothing"]).joined(separator: " · ")
@@ -224,14 +232,21 @@ extension SetupChange {
   /// other than what the person was shown (pages they moved or closed meanwhile), so they're shown it first.
   public var fingerprint: String {
     var parts: [String] = []
+    // A page by its id; a copy of a bookmark (a new tab each check) by the bookmark: its id, exact address and title.
+    func key(_ page: BrowserTab) -> String {
+      guard let made = madePage(page) else { return page.id.uuidString }
+      return "b:\(made.bookmark.id)>\(made.bookmark.url?.absoluteString ?? "")>\(made.bookmark.title)>\(made.bookmark.keepsTitle)"
+    }
     for target in workspaces {
       let entries = target.entries.map { entry -> String in
         switch entry {
-        case .page(let page): return page.id.uuidString
-        case .folder(let folder): return "[\(folder.name):" + folder.allPages.map(\.id.uuidString).joined(separator: ",") + "]"
+        case .page(let page): return key(page)
+        case .folder(let folder): return "[\(folder.name):" + folder.allPages.map(key).joined(separator: ",") + "]"
         }
       }
-      parts.append("\(target.key)|\(target.title)|\(target.icon ?? "")|" + target.locked.map(\.id.uuidString).joined(separator: ",")
+      var profile = ""
+      if case .new(_, let id) = target.target { profile = id?.uuidString ?? "personal" }
+      parts.append("\(target.key)|\(target.title)|\(target.icon ?? "")|\(profile)|" + target.locked.map(key).joined(separator: ",")
         + "|" + entries.joined(separator: ","))
     }
     parts.append("order:" + order.joined(separator: ","))
@@ -241,6 +256,7 @@ extension SetupChange {
         switch item {
         case .keep(let tab), .page(let tab): return tab.id.uuidString
         case .site(let host, _): return host
+        case .bookmark(let tab): return key(tab)
         }
       }.joined(separator: ",")
     }.joined(separator: ";"))
@@ -254,6 +270,7 @@ extension SetupChange {
     let total = workspaces.count
     var text = "Set up \(total) \(total == 1 ? "workspace" : "workspaces")"
     if movedPages > 0 { text += " · \(movedPages) \(movedPages == 1 ? "page" : "pages") moved" }
+    if newPages > 0 { text += " · \(newPages) from your bookmarks" }
     return text
   }
 
@@ -268,6 +285,10 @@ extension SetupChange {
     }
     if !keepRules { change.rules = [] }
     if !keepArchive { change.archive = [] }
+    // Copies the applets left out would have made aren't made.
+    let kept = Set((change.workspaces.flatMap(\.pages) + change.applets.flatMap(\.items).compactMap { if case .bookmark(let tab) = $0 { tab } else { nil } })
+      .map(ObjectIdentifier.init))
+    change.made = change.made.filter { kept.contains(ObjectIdentifier($0.tab)) }
     return change
   }
 

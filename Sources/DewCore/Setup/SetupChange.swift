@@ -24,6 +24,8 @@ public struct SetupChange {
     /// Pages loose in it, then the dividers with theirs.
     public let pages: [BrowserTab]
     public let dividers: [DividerTarget]
+    /// A new folder made from a bookmark folder (`bf…`).
+    public internal(set) var fromBookmarks = false
 
     public var allPages: [BrowserTab] { pages + dividers.flatMap(\.pages) }
   }
@@ -70,6 +72,18 @@ public struct SetupChange {
     case page(BrowserTab)
     /// A site the person has, opened as a new applet.
     case site(host: String, url: URL)
+    /// A bookmark, copied as a new applet (its tab, made on Apply; `SetupChange.made`).
+    case bookmark(BrowserTab)
+  }
+
+  /// A page setup makes from a bookmark (`b…`): a new tab, unloaded, that Apply puts in its workspace (or applet set).
+  /// The bookmark stays on Shelves as it is.
+  public struct MadePage {
+    public let tab: BrowserTab
+    /// The bookmark as it was checked (its id, address and title: the fingerprint's).
+    public let bookmark: ShelfItem
+    /// The plan's id for it.
+    public let ref: String
   }
 
   public struct AppletSetTarget {
@@ -99,11 +113,23 @@ public struct SetupChange {
   public internal(set) var archive: [Workspace] = []
   /// What Dew changed in the plan rather than refuse it ("Clients had 2 pages: kept them loose"), for the planner.
   public internal(set) var notes: [String] = []
+  /// The pages and applets it makes from bookmarks.
+  public internal(set) var made: [MadePage] = []
+
+  /// Whether `tab` is one setup makes from a bookmark.
+  public func isMade(_ tab: BrowserTab) -> Bool { made.contains { $0.tab === tab } }
+  public func madePage(_ tab: BrowserTab) -> MadePage? { made.first { $0.tab === tab } }
 
   // MARK: Counts (the preview's top line, the toast)
 
   /// Workspaces made.
   public var newWorkspaces: Int { workspaces.filter(\.isNew).count }
+
+  /// Pages it makes from bookmarks in workspaces (not applets): counted apart from moves.
+  public var newPages: Int {
+    let made = Set(self.made.map { ObjectIdentifier($0.tab) })
+    return workspaces.reduce(0) { $0 + $1.pages.filter { made.contains(ObjectIdentifier($0)) }.count }
+  }
 
   /// Pages that end up in another workspace than now (applets made from pages included).
   public var movedPages: Int {

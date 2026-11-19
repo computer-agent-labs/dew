@@ -69,6 +69,11 @@ extension BrowserActions {
           library.insertApplet(tab, in: set.scope)
           setRecord.made.append(tab.id)
           wanted.append(tab)
+        case .bookmark(let tab):
+          guard library.applets(in: set.scope).count < BrowserLibrary.maxApplets, tab.workspace == nil, !tab.isApplet else { continue }
+          library.insertApplet(tab, in: set.scope)
+          setRecord.made.append(tab.id)
+          wanted.append(tab)
         }
       }
       for (i, tab) in wanted.enumerated() where tab.appletScope == set.scope { library.moveApplet(tab, to: i) }
