@@ -523,6 +523,9 @@ final class TwinModalSearchList: NSView {
     let count = rows.count
     list.frame = CGRect(x: 0, y: 0, width: card.width, height: count == 0 ? 0 : (rowTops.last ?? 0) + 8)
     for (k, row) in rows.enumerated() { row.frame = rowFrame(k, width: card.width) }
+    // The scroll view's clip takes its frame in the scroll view's own layout: placed before it, the highlight's visible
+    // part came out empty and the first row showed no highlight at rest.
+    scroll.layoutSubtreeIfNeeded()
     placeHighlight()
   }
 
@@ -537,7 +540,7 @@ final class TwinModalSearchList: NSView {
     let key = "\(tint.rgba(for: appearance))|\(appearance.name.rawValue)"
     if key != highlightKey {
       highlightKey = key
-      let layers = TwinCommandSurfaces.hovered(tint: tint, appearance: appearance)
+      let layers = TwinCommandSurfaces.hovered(tint: tint, appearance: appearance, raw: true)
       for l in layers { l.cornerRadius = 6; l.cornerCurve = .continuous }
       highlightSurface.show(layers)
     }

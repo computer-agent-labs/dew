@@ -32,18 +32,24 @@ enum TwinCommandSurfaces {
   }
 
   /// `HoveredSurface(tint:)`: a highlighted row's ground.
-  static func hovered(tint: NSColor?, appearance: NSAppearance) -> [CALayer] {
+  /// `raw`: Core Animation's own names for SwiftUI's color and luminosity (as the backdrop's `direct` tone, measured ±2
+  /// against today's), not Core Image's swapped ones: the list highlight on the glass came out a dark tan (241,206,166)
+  /// for today's (253,225,193) with the swap.
+  static func hovered(tint: NSColor?, appearance: NSAppearance, raw: Bool = false) -> [CALayer] {
     var layers: [CALayer] = []
-    if let tint { layers.append(fill(tint.monoChromeSafe, 0.3, blend: "colorBlendMode", appearance: appearance)) }
+    if let tint { layers.append(fill(tint.monoChromeSafe, 0.3, blend: "colorBlendMode", appearance: appearance, rawBlend: raw)) }
     if ColorMath.isDark(appearance) {
-      layers += darker(appearance: appearance)
+      layers += raw ? [fill(.black, 0.08, blend: "luminosityBlendMode", appearance: appearance, rawBlend: true),
+                       fill(NSColor(srgbRed: 0xD6 / 255, green: 0xD6 / 255, blue: 0xD6 / 255, alpha: 1), 0.45, blend: "colorBurnBlendMode",
+                            appearance: appearance)]
+        : darker(appearance: appearance)
     } else {
       layers.append(fill(NSColor(srgbRed: 0x5E / 255, green: 0x5E / 255, blue: 0x5E / 255, alpha: 1), 0.17, blend: "colorDodgeBlendMode",
                          appearance: appearance))
       if let tint, !tint.isBasicallyMonochrome(for: NSAppearance(named: .aqua)!) {
         layers.append(fill(tint, 0.15, blend: nil, appearance: appearance))
       } else {
-        layers.append(fill(.black, 0.1, blend: "luminosityBlendMode", appearance: appearance))
+        layers.append(fill(.black, 0.1, blend: "luminosityBlendMode", appearance: appearance, rawBlend: raw))
       }
     }
     return layers
