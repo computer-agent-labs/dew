@@ -1210,7 +1210,8 @@ public final class BrowserActions {
     case .main: list = FolderLayout.shownOrder(of: workspace).filter { $0.parent?.collapseChildren != true }
     case .side: list = workspace.secondaryTabs.filter { $0.parent?.collapseChildren != true }
     }
-    guard let anchor = workspace.liveState.selection.last ?? workspace.activeTab,
+    // The last one picked that the list shows: ⌘-click takes a page's subpages along, hidden under it when closed.
+    guard let anchor = workspace.liveState.selection.last(where: list.contains) ?? workspace.activeTab,
           let from = list.firstIndex(of: anchor), let to = list.firstIndex(of: tab) else {
       toggleSelection(tab)
       return

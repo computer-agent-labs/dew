@@ -495,6 +495,19 @@ final class FolderLayoutTests: XCTestCase {
     actions.toggleSelection(d)
     actions.extendSelection(to: c)
     XCTAssertEqual(Set(ws.liveState.selection.map(\.title)), ["d", "c"], "as shown: the folder above the page under it")
+    // From a page whose subpages are closed (⌘-click takes them along, hidden): the range starts at that page.
+    actions.clearSelection(in: ws)
+    b.collapseChildren = true
+    actions.toggleSelection(b)
+    actions.extendSelection(to: d)
+    XCTAssertEqual(Set(ws.liveState.selection.map(\.title)), ["b", "b1", "c", "d"])
+    // The last pick a Side page: the range runs from the last Main page picked (it toggled only the clicked page).
+    actions.clearSelection(in: ws)
+    let s = tab("s"); s.displayInSideView = true
+    actions.toggleSelection(a)
+    actions.toggleSelection(s)
+    actions.extendSelection(to: c)
+    XCTAssertEqual(Set(ws.liveState.selection.map(\.title)), ["a", "s", "b", "b1", "c"])
     _ = b1
   }
 
