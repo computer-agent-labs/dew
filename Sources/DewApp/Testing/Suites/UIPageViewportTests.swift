@@ -107,8 +107,11 @@ extension UISuites {
     var wantedCard: CGRect
     var engine: CGSize?
     var viewport: CGSize?
+    /// The window's content height: the strips above and below the page (`description`).
+    var windowHeight: CGFloat = 0
     var description: String {
-      "page view \(NSStringFromRect(view)) wanted \(NSStringFromRect(wanted)); card \(NSStringFromRect(card)) wanted "
+      String(format: "top strip %.1f, bottom strip %.1f (wanted %.1f, %.1f); ", windowHeight - view.maxY, view.minY,
+             windowHeight - wanted.maxY, wanted.minY) + "page view \(NSStringFromRect(view)) wanted \(NSStringFromRect(wanted)); card \(NSStringFromRect(card)) wanted "
         + "\(NSStringFromRect(wantedCard)); engine content \(engine.map { NSStringFromSize($0) } ?? "-"); "
         + "viewport \(viewport.map { "\(Int($0.width))x\(Int($0.height))" } ?? "-")"
     }
@@ -127,9 +130,11 @@ extension UISuites {
     let geo = ShellGeometry(.shell(of: app, windowSize: content.bounds.size))
     guard let pageRect = side ? geo.sideContent : geo.mainContent, let cardRect = side ? geo.sideCard : geo.mainCard else { return nil }
     let inset: CGFloat = geo.cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
-    // The geometry is top-down in the content view; the window's coordinates are bottom-up.
+    // The geometry is top-down; the content view is flipped in today's app (its SwiftUI host) and not in the twin (its
+    // AppKit root), and `convert` turns either into the window's bottom-up coordinates.
     @MainActor func inWindow(_ r: CGRect) -> CGRect {
-      content.convert(CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height), to: nil)
+      let local = content.isFlipped ? r : CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+      return content.convert(local, to: nil)
     }
     let view = b.view.convert(b.view.bounds, to: nil)
     let card = b.view.superview.map { $0.convert($0.bounds, to: nil) } ?? .zero
@@ -138,7 +143,8 @@ extension UISuites {
     return Reading(wanted: inWindow(pageRect.insetBy(dx: inset, dy: inset)), card: card,
                    view: view, wantedCard: inWindow(cardRect.insetBy(dx: inset, dy: inset)),
                    engine: b.view.subviews.first?.frame.size,
-                   viewport: wh.count == 2 ? CGSize(width: wh[0], height: wh[1]) : nil)
+                   viewport: wh.count == 2 ? CGSize(width: wh[0], height: wh[1]) : nil,
+                   windowHeight: content.convert(content.bounds, to: nil).maxY)
   }
 
   /// In `mode`, once the shell is at rest: each shown page (the side one in split screen) is its card's inner size.
