@@ -545,15 +545,19 @@ final class TwinMiniWindowBackground: NSView {
     let appearance = effectiveAppearance
     standIn?.frame = bounds
     glass?.frame = bounds
+    // The fill's opacity in its colour, as today's `shape.fill(fill.opacity(a))`: a view faded by `alphaValue` rounds
+    // its premultiplied channels the other way at a half (blue 250 for today's 249 in light, 31 for 29 in dark).
+    let opacity: Double
     if #available(macOS 26, *), let view = glass as? TwinGlassView {
       view.cornerRadius = cornerRadius
       fill.frame = view.bounds
-      fill.alphaValue = Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
+      opacity = Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
     } else {
       fill.frame = bounds
-      fill.alphaValue = 0.6
+      opacity = 0.6
     }
-    fill.layer?.backgroundColor = NSColor.staticBackground.cgColor(in: appearance)
+    fill.alphaValue = 1
+    fill.layer?.backgroundColor = NSColor.staticBackground.opacity(opacity).cgColor(in: appearance)
   }
 }
 
