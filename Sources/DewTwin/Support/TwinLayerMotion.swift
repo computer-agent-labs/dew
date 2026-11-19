@@ -30,7 +30,7 @@ enum TwinLayerMotion {
   /// for a time before that: with the default fill (removed) that frame showed the model, the end state, for a frame or
   /// two before every glide and slide ("Your buttons"' glide and the editor panel's slide). Held, it shows its
   /// from-value (an additive motion's whole delta: the start) until then. A fill the curve already set (a delay's) stays.
-  private static func startsShown(_ animation: CAAnimation) {
+  static func startsShown(_ animation: CAAnimation) {
     if animation.fillMode == .removed { animation.fillMode = .backwards }
     if animation.fillMode == .forwards { animation.fillMode = .both }
   }

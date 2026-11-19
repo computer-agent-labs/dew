@@ -217,6 +217,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     fade.fromValue = Float(old - alpha)
     fade.toValue = Float(0)
     fade.isAdditive = true
+    TwinLayerMotion.startsShown(fade)
     layer.add(fade, forKey: "twin.swap.opacity")
   }
 

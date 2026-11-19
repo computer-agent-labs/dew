@@ -311,6 +311,7 @@ final class TwinBarKeys {
     guard let basic = motion as? CABasicAnimation else { return }
     basic.fromValue = 0 as CGFloat
     basic.toValue = 1 as CGFloat
+    TwinLayerMotion.startsShown(basic)
     layer.add(basic, forKey: "twin.press")
     ShellPerfCounters.motion(basic.duration / Double(basic.speed == 0 ? 1 : basic.speed))
   }

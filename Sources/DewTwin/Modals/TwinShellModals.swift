@@ -575,6 +575,7 @@ final class TwinPeek: NSView {
     if opening, let open, let motion = open.caAnimation(keyPath: "shadowPath") as? CABasicAnimation {
       motion.fromValue = TwinShapes.continuous(CGRect(origin: .zero, size: slit.size), radius: min(cornerRadius, 1))
       motion.toValue = ground.shadowPath
+      TwinLayerMotion.startsShown(motion)
       ground.add(motion, forKey: "twin.shadowPath")
       wideGround.add(motion, forKey: "twin.shadowPath")
       ShellPerfCounters.motion(motion.duration / Double(motion.speed == 0 ? 1 : motion.speed))

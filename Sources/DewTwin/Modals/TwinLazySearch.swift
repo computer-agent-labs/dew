@@ -1125,6 +1125,7 @@ final class TwinLazySearch: NSView {
          let move = cardMotion.caAnimation(keyPath: "shadowPath") as? CABasicAnimation {
         move.fromValue = from
         move.toValue = shadowPath
+        TwinLayerMotion.startsShown(move)
         layer.add(move, forKey: "twin.shadowPath")
       }
     }

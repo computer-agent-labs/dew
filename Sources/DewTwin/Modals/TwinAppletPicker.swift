@@ -197,6 +197,7 @@ final class TwinAppletPicker: NSView {
     motion.fromValue = NSValue(point: CGPoint(x: 0, y: dy))
     motion.toValue = NSValue(point: .zero)
     motion.isAdditive = true
+    TwinLayerMotion.startsShown(motion)
     layer.add(motion, forKey: "twin.scroll")
   }
 

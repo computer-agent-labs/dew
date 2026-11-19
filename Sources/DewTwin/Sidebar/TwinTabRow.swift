@@ -1860,6 +1860,7 @@ final class TwinTabRow: NSView {
         slide.fromValue = NSValue(point: delta)
         slide.toValue = NSValue(point: .zero)
         slide.isAdditive = true
+        TwinLayerMotion.startsShown(slide)
         // A key of its own each time: a slide turned back before it settles adds to the one under way instead of
         // replacing it, so the part goes back from where it shows (as `TwinLayerMotion`'s frames sum).
         slideSerial &+= 1
