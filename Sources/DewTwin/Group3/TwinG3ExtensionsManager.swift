@@ -240,7 +240,9 @@ final class TwinExtensionsManager: NSView {
       plus.isHidden = storeMode
       more.isHidden = !storeMode
       let p = plus.glyphSize
-      plus.frame = CGRect(x: bounds.width - p.width, y: (h - p.height) / 2, width: p.width, height: p.height)
+      // Centred on whole pixels as SwiftUI places them, a half going down: the + and the ⓘ sat 1 px high.
+      let scale = window?.backingScaleFactor ?? 2
+      plus.frame = CGRect(x: bounds.width - p.width, y: TwinPixel.round((h - p.height) / 2, scale: scale), width: p.width, height: p.height)
       more.frame = CGRect(x: bounds.width - 23, y: (h - 23) / 2, width: 23, height: 23)
       infoButton.isHidden = storeMode
       let lit = showInfo || infoHovered
@@ -255,7 +257,7 @@ final class TwinExtensionsManager: NSView {
       let rowWidth = tw + (storeMode ? 0 : 6 + i.width)
       let x = ((bounds.width - rowWidth) / 2).rounded()
       title.frame = CGRect(x: x - 2, y: (h - ceil(t.height)) / 2, width: tw + 4, height: ceil(t.height))
-      infoButton.frame = CGRect(x: x + tw + 6, y: (h - i.height) / 2, width: i.width, height: i.height)
+      infoButton.frame = CGRect(x: x + tw + 6, y: TwinPixel.round((h - i.height) / 2, scale: scale), width: i.width, height: i.height)
     }
   }
 
