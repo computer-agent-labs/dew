@@ -191,7 +191,57 @@ final class PixelKitSuites: E2ESuiteProvider {
         stand.kind = nil
         try? await ctx.waitUntil("the fade's popover closes", timeout: 5) { PixelKit.overlays(except: k.w).isEmpty }
         spot.removeFromSuperview()
+        k.finish()
+      }
 
+      // The top bar's "…" list (Your buttons folded in a narrow window): a DewPopover of rows with their glyphs and a
+      // divider over Customize Buttons…; open, light and dark, and its fade in (the window every 30 ms from the click).
+      s.test("kit overflow list", timeout: 300, requires: needs) { ctx in
+        let k = try await PixelKit(ctx)
+        let savedLayout = k.app.preferences.buttonLayout
+        let frame = k.w.frame
+        ctx.onCleanup {
+          k.app.preferences.buttonLayout = savedLayout
+          k.w.setFrame(frame, display: true)
+        }
+        var layout = ButtonLayout.standard
+        for id: CommandID in [.lockMainPage, .renameMainPage, .moveMainPage] {
+          layout.add(id, to: .topBar)
+          layout.add(id, to: .titleBar)
+        }
+        k.app.preferences.buttonLayout = layout
+        k.w.setFrame(NSRect(x: frame.minX, y: frame.maxY - frame.height, width: 760, height: frame.height), display: true)
+        await ctx.sleep(0.8)
+        @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: k.w) != nil }
+        let place = shown("topbar.overflow.topBar") ? "topBar" : "titleBar"
+        guard let dots = E2EViewFrames.frame("topbar.overflow.\(place)", in: k.w) else {
+          ctx.log("no \"…\" in a 760 pt window")
+          k.finish()
+          return
+        }
+        for look in PixelKit.looks {
+          k.app.colorScheme = look.scheme
+          await ctx.sleep(0.6)
+          await k.before("overflow/list/open/\(look.name)-before")
+          await E2EInput.click(at: NSPoint(x: dots.midX, y: dots.midY), in: k.w)
+          if look.name == "light" {
+            for i in 0..<8 {
+              if let list = PixelKit.overlays(except: k.w).first { k.save(list, String(format: "pixel/kit/overflow/list/fade-f%02d-light", i)) }
+              await ctx.sleep(0.03)
+            }
+          }
+          try? await ctx.waitUntil("\(look.name): the list opens", timeout: 3) { !PixelKit.overlays(except: k.w).isEmpty }
+          await ctx.sleep(0.8)
+          await k.shoot("overflow/list/open/\(look.name)")
+          if let list = PixelKit.overlays(except: k.w).first { E2EInput.pressNow(.escape, in: list) }
+          try? await ctx.waitUntil("\(look.name): the list closes", timeout: 3) { PixelKit.overlays(except: k.w).isEmpty }
+          await ctx.sleep(0.4)
+        }
+        k.finish()
+      }
+
+      s.test("kit tooltips", timeout: 300, requires: needs) { ctx in
+        let k = try await PixelKit(ctx)
         // A tooltip: the top bar's split screen button under the pointer (posted to the window), its bubble after the
         // wait, on glass and on the solid frame.
         @MainActor func tip() -> NSWindow? { k.w.childWindows?.first { $0 is DewToolTipWindow && $0.isVisible && $0.alphaValue > 0.9 } }
