@@ -327,9 +327,10 @@ enum TwinKeycap {
       case .symbol(let name):
         flush()
         // `Text(Image(systemName:))` in the run: the symbol at the text's size and weight, on its baseline.
-        if let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-          .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: fontSize, weight: .semibold)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [resolved]))) {
+        // In the run's colour once (`TwinTint.image`): a one-colour palette put a see-through ink's alpha on it twice.
+        if let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+          .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: fontSize, weight: .semibold)) {
+          let image = TwinTint.image(symbol, color: resolved)
           let attachment = NSTextAttachment()
           attachment.image = image
           // On the text's baseline by the symbol's own (its alignment rect: the image's size carries padding), as
