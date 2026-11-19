@@ -674,12 +674,20 @@ final class TwinSettingsRowView: NSView {
     }
     if let control {
       let s = controlSize
-      control.frame = CGRect(x: end - s.width, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+      let slot = CGRect(x: end - s.width, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+      if let popup = control as? NSPopUpButton {
+        // `SettingsPicker`: the menu `.fixedSize()` in a slot of its width, trailing: as wide as its title, at the slot's
+        // end (the twin stretched it over the whole slot). The slot still sets where the title and subtitle wrap.
+        let w = ceil(popup.intrinsicContentSize.width)
+        control.frame = CGRect(x: slot.maxX - w, y: slot.minY, width: w, height: slot.height)
+      } else {
+        control.frame = slot
+      }
       if let button = control as? TwinStandardButton, let label = button.content.subviews.first as? NSTextField {
         let ls = label.intrinsicContentSize
         label.frame = CGRect(x: (s.width - ls.width) / 2, y: (s.height - ls.height) / 2, width: ls.width, height: ls.height)
       }
-      end = control.frame.minX - 12
+      end = slot.minX - 12
       if case .button = row.control, value.superview === self {
         let vs = value.intrinsicContentSize
         end -= vs.width - 4
