@@ -246,7 +246,11 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     let fieldHeight = field.intrinsicContentSize.height
     let fieldWidth = min(200, max(0, x - 10))
     x -= fieldWidth
-    field.frame = CGRect(x: x, y: TwinPixel.round((bounds.height - fieldHeight) / 2, scale: scale) + (arrowRow ? 1 : 0), width: fieldWidth, height: fieldHeight)
+    // Without the arrows its centred place falls on a half point (47 pt bar, 22 pt field): today's first-baseline row has
+    // it a half UP there, in the main window, a mini-window and Peek alike (measured: 1 px low in all three).
+    let fieldY = arrowRow ? TwinPixel.round((bounds.height - fieldHeight) / 2, scale: scale) + 1
+      : (((bounds.height - fieldHeight) / 2) * scale - 0.5).rounded(.up) / scale
+    field.frame = CGRect(x: x, y: fieldY, width: fieldWidth, height: fieldHeight)
     if !shown.query.isEmpty, let label = FindInPageCopy.matchLabel(for: shown.result) {
       count.isHidden = false
       if count.stringValue != label { count.stringValue = label }
