@@ -823,6 +823,22 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(host.questionsEnded.contains(other.id), "not another page's")
   }
 
+  /// A right-click on a link in a Peek: Chrome's "Open link in new tab" is left out there too, so Dew's link items show
+  /// and open the link from the page under the Peek, as a ⌘-click in it does. Not the page's own items (Dew Agent, agents).
+  func testALinkInAPeekHasTheOpenLinkItems() async throws {
+    let source = lockedTab("https://roadmap.test")
+    runtime.contextMenuProviders["dewAgent.chat"] = PageContextMenuProvider(items: { _, _ in [ContextMenuAction(id: "dewAgent.ask", title: "Ask Dew…")] },
+                                                                         perform: { _, _, _ in })
+    mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source))
+    let link = ContextMenuContext(linkURL: URL(string: "https://figma.test/other")!)
+    let items = peek.delegate?.browser(peek, contextMenuActionsFor: link) ?? []
+    XCTAssertEqual(items.map(\.title), ["Open Link as Subpage", "Open Link as Side Page", "Open Link in Separate Page"])
+    peek.delegate?.browser(peek, didSelectContextMenuAction: "link.separatePage", context: link)
+    XCTAssertTrue(ws.tabs.contains { $0.url?.absoluteString == "https://figma.test/other" }, "opened as a page")
+  }
+
   /// A Peek's page has no tab: its find results go to the Peek's own find, which ends once it is kept as a page.
   func testAPeeksFindResultsAreItsOwnUntilItIsKept() async throws {
     let source = lockedTab("https://roadmap.test")

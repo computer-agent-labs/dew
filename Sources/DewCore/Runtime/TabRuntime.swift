@@ -2669,12 +2669,17 @@ public final class TabRuntime {
       runtime.typedTabs.insert(tab.id)
     }
     func browser(_ browser: any BrowserHandle, contextMenuActionsFor context: ContextMenuContext) -> [ContextMenuAction] {
-      guard let runtime, let tab = runtime.tab(for: browser) else { return [] }
-      return runtime.contextMenuActions(for: tab, context: context)
+      guard let runtime else { return [] }
+      if let tab = runtime.tab(for: browser) { return runtime.contextMenuActions(for: tab, context: context) }
+      // A Peek's or a pop-up's page: Chrome's "Open link in new tab" is left out there too, so these are its only ways.
+      guard let source = runtime.popupSource(of: browser) else { return [] }
+      return runtime.contextMenuActions(for: source, context: context, keys: TabRuntime.popupContextMenuKeys)
     }
     func browser(_ browser: any BrowserHandle, didSelectContextMenuAction id: String, context: ContextMenuContext) {
-      guard let runtime, let tab = runtime.tab(for: browser) else { return }
-      runtime.performContextMenuAction(id, tab: tab, context: context)
+      guard let runtime else { return }
+      if let tab = runtime.tab(for: browser) { return runtime.performContextMenuAction(id, tab: tab, context: context) }
+      guard let source = runtime.popupSource(of: browser) else { return }
+      runtime.performContextMenuAction(id, tab: source, context: context, keys: TabRuntime.popupContextMenuKeys)
     }
 
     /// Preferences › Advanced "File download location".
