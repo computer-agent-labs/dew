@@ -125,6 +125,36 @@ final class SiteMatchingTests: XCTestCase {
   }
 }
 
+final class PasswordStoreEditTests: XCTestCase {
+  /// Settings › Passwords' Save after editing a login's website or username: the login moves, and a save the Keychain
+  /// refuses (a denied access prompt) leaves the original where it was rather than deleting it first.
+  func testEditingALoginMovesItAndARefusedSaveKeepsTheOriginal() throws {
+    let store = RefusingPasswordStore([(SavedCredential(host: "github.com", username: "octo"), "hunter2")])
+    let original = SavedCredential(host: "github.com", username: "octo")
+    try store.replace(original, host: "gist.github.com", username: "octo", password: "hunter2", label: "")
+    XCTAssertEqual(try store.credentials().map(\.host), ["gist.github.com"])
+
+    store.refusesSaves = true
+    let moved = SavedCredential(host: "gist.github.com", username: "octo")
+    XCTAssertThrowsError(try store.replace(moved, host: "github.com", username: "octocat", password: "hunter3", label: ""))
+    XCTAssertEqual(try store.password(host: "gist.github.com", username: "octo"), "hunter2", "the login wasn't lost")
+  }
+}
+
+/// The in-memory store, refusing saves on demand (the Keychain refusing an add).
+private final class RefusingPasswordStore: PasswordStore, @unchecked Sendable {
+  private let inner: InMemoryPasswordStore
+  var refusesSaves = false
+  init(_ seed: [(SavedCredential, String)]) { inner = InMemoryPasswordStore(seed) }
+  func credentials() throws -> [SavedCredential] { try inner.credentials() }
+  func password(host: String, username: String) throws -> String? { try inner.password(host: host, username: username) }
+  func save(host: String, username: String, password: String, label: String) throws {
+    if refusesSaves { throw PasswordStoreError.keychain(-128) }
+    try inner.save(host: host, username: username, password: password, label: label)
+  }
+  func delete(host: String, username: String) throws { try inner.delete(host: host, username: username) }
+}
+
 final class KeychainPasswordStoreQueryTests: XCTestCase {
   /// Query shape only — tests never touch the Keychain.
   func testQueriesAreScopedToDewItems() {
