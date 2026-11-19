@@ -62,6 +62,9 @@ final class TwinModalSearchList: NSView {
   /// The highlighted row's `HoveredSurface`, drawn on the glass's fill (not in the scroll view, whose clip composited
   /// its blend layers with nothing under them): at the row, inside the list's visible part.
   private let highlightSurface = TwinSurfaceLayer()
+  /// The highlight's blend layers, straight on this view's layer (no holder: in a holder they blended with nothing under
+  /// them and came out a dark tan in light, a light grey in dark; the dim's direct tone does the same, ±2 of today's).
+  private var highlightLayers: [CALayer] = []
   private var highlightKey = ""
   private let maxContentHeight: CGFloat
   private var options: [TwinModalOption]
@@ -230,7 +233,6 @@ final class TwinModalSearchList: NSView {
     // The highlighted row's ground on this view's own layer, over the glass (z 1) and under the rows (the scroll view at
     // z 2), so its blend layers blend with the drawn glass. Inside the glass's fill it took the fill's 65 % / 85 % and was
     // placed in the fill's space, below the rows: no row-1 highlight in any list (logged frame).
-    highlightSurface.name = "pixel.list.highlight"
     highlightSurface.zPosition = 1
     scroll.wantsLayer = true
     scroll.layer?.zPosition = 2
@@ -564,21 +566,28 @@ final class TwinModalSearchList: NSView {
   private func placeHighlight() {
     let appearance = effectiveAppearance
     let shows = !scroll.isHidden && rows.indices.contains(highlight) && taskComplete == nil
-    highlightSurface.isHidden = !shows
+    highlightSurface.isHidden = true
+    for l in highlightLayers { l.isHidden = !shows }
     guard shows else { return }
     let tint = primary ? colors.accent : colors.accentAlt
     let key = "\(tint.rgba(for: appearance))|\(appearance.name.rawValue)"
     if key != highlightKey {
       highlightKey = key
-      let layers = TwinCommandSurfaces.hovered(tint: tint, appearance: appearance, raw: true)
-      for l in layers { l.cornerRadius = 6; l.cornerCurve = .continuous }
-      highlightSurface.show(layers)
+      highlightLayers.forEach { $0.removeFromSuperlayer() }
+      highlightLayers = TwinCommandSurfaces.hovered(tint: tint, appearance: appearance, raw: true)
+      for (k, l) in highlightLayers.enumerated() {
+        l.cornerRadius = 6
+        l.cornerCurve = .continuous
+        l.zPosition = 1 + CGFloat(k) * 0.01
+        l.name = k == 0 ? "pixel.list.highlight" : nil
+        layer?.addSublayer(l)
+      }
     }
     let row = rowFrame(highlight, width: list.bounds.width).insetBy(dx: 8, dy: 0)
     let visible = list.convert(row, to: self).intersection(scroll.frame)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    highlightSurface.frame = visible.isNull ? .zero : visible
+    for l in highlightLayers { l.frame = visible.isNull ? .zero : visible }
     CATransaction.commit()
   }
 
