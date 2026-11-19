@@ -5,12 +5,15 @@ import SwiftUI
 // at the held clock's steps. The twin's side (no SwiftUI) is Sources/DewTwin/Testing/E2EMotionFrames+Twin.swift.
 //
 // `_renderForTest(interval:)` is SwiftUI's own test hook (public in the SDK): it moves the view's animation clock on by
-// `interval` and renders. Measured (macOS 26.6.2): an animation a
-// render by hand takes up stays at that clock's time between renders by hand, whatever the display does, and a linear move
+// `interval` and renders. Measured (macOS 26.6.2): a linear move
 // stepped 0.1 s at a time landed exactly where a Core Animation layer under the held root did (0, 20, 40 … px), the same
-// in two runs. One the view's own render takes up (the display link's, layout's) runs in real time until the next render
-// by hand, so E2EMotionClock renders right after the action. The clock can't go back ("Test render timestamps must
-// monotonically increase"), and letting go needs no more than running on: the view's own renders then add real time again.
+// in two runs. The clock can't go back ("Test render timestamps must monotonically increase").
+//
+// The view's own renders move the same clock on by the real time since its `lastUpdateTime` (CACurrentMediaTime's
+// seconds): a layout after 2 s idle jumped it +1953 ms, and an animation it took up then ran on its display link in real
+// time. With `lastUpdateTime` an hour ahead they add none (four layouts and four window resizes: +0.0 ms), and set back to
+// now they add real time from then on, as before. The field is a Swift stored property, which the ObjC runtime lists as
+// an ivar; it's written only while it holds a plausible time.
 extension NSHostingView: E2EMotionRendering {
   /// SwiftUI's `currentTimestamp` (its `Time`'s seconds), read by reflection: E2E drift checks only.
   var e2eMotionClock: Double? {
@@ -23,6 +26,18 @@ extension NSHostingView: E2EMotionRendering {
     }
     return nil
   }
+
+  func e2eHoldsOwnTime(_ held: Bool) {
+    guard let field = E2EMotionFrames.lastUpdateTime(of: self) else { return }
+    let now = CACurrentMediaTime()
+    // A `Time` (one Double) near the real clock, or not set yet: anything else isn't the field this was measured on.
+    guard field.pointee == 0 || abs(field.pointee - now) < Self.e2eHoldAhead * 2 else { return }
+    field.pointee = held ? now + Self.e2eHoldAhead : now
+  }
+
+  /// How far ahead `lastUpdateTime` is kept while held: longer than any capture.
+  // motion: not an animation's length: a test clock's margin
+  private static var e2eHoldAhead: Double { 3600 }
 }
 
 extension E2EMotionFrames {
@@ -35,5 +50,30 @@ extension E2EMotionFrames {
     }
     if let top = window.contentView?.superview ?? window.contentView { walk(top) }
     return found
+  }
+}
+
+extension E2EMotionFrames {
+  private static var lastUpdateOffsets: [ObjectIdentifier: Int] = [:]
+
+  /// `view`'s `lastUpdateTime` (seconds), nil when its class has no such ivar.
+  static func lastUpdateTime(of view: NSView) -> UnsafeMutablePointer<Double>? {
+    guard let cls = object_getClass(view) else { return nil }
+    let key = ObjectIdentifier(cls)
+    let offset: Int
+    if let known = lastUpdateOffsets[key] {
+      offset = known
+    } else {
+      var c: AnyClass? = cls
+      var found = -1
+      while let k = c, found < 0 {
+        if let ivar = class_getInstanceVariable(k, "lastUpdateTime") { found = ivar_getOffset(ivar) }
+        c = class_getSuperclass(k)
+      }
+      lastUpdateOffsets[key] = found
+      offset = found
+    }
+    guard offset > 0 else { return nil }
+    return UnsafeMutableRawPointer(Unmanaged.passUnretained(view).toOpaque()).advanced(by: offset).assumingMemoryBound(to: Double.self)
   }
 }

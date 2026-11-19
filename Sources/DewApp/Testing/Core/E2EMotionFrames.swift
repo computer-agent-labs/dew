@@ -11,9 +11,9 @@ import QuartzCore
 ///   animation in the window follows: implicit and explicit, springs, and delays given in a layer's own time
 ///   (`layer.convertTime(CACurrentMediaTime(), from: nil) + delay`). The window server draws the held moment.
 /// - **SwiftUI** (today's app): every `NSHostingView` in the window rendered by hand by the same step
-///   (`_renderForTest(interval:)`, SwiftUI's own test hook), which moves its animation clock on by exactly that much
-///   and holds it there between steps (`E2EMotionFrames.hostingViews`; the twin has none). The change is taken up by
-///   such a render right after the action; `drift()` reports any view whose own renders ran it on in real time first.
+///   (`_renderForTest(interval:)`, SwiftUI's own test hook), which moves its animation clock on by exactly that much.
+///   Its own renders (a layout, its display link) add the real time since its last update (`lastUpdateTime`): while held,
+///   that's kept an hour ahead, so they add none (E2EMotionFrames+SwiftUI.swift; the twin has no SwiftUI).
 /// - **Other clocks** a surface runs on (a display link with its own timeline, e.g. the workspace row's drip): `also`,
 ///   told the clock's time at every step, through the surface's own hold hook.
 ///
@@ -39,6 +39,9 @@ final class E2EMotionClock {
   /// Told the clock's time at every step (and 0 when the hold starts).
   var also: [(Double) -> Void] = []
   private var released = false
+  /// The window's SwiftUI views (found again at each step: a motion can add some).
+  private var views: [any E2EMotionRendering] = []
+  private var observer: CFRunLoopObserver?
 
   /// Holds `window`'s clocks at the present moment.
   init?(_ window: NSWindow) {
@@ -48,54 +51,55 @@ final class E2EMotionClock {
     held = root.convertTime(CACurrentMediaTime(), from: nil)
     root.speed = 0
     root.timeOffset = held
-    // SwiftUI's clocks held too: from its first render by hand it stays at its time until told to move on.
-    for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: Self.nudge) }
+    findViews()
+    for view in views { view._renderForTest(interval: Self.nudge) }
     CATransaction.flush()
     _ = drift()
-  }
-
-  /// Right after the motion's action, before the run loop turns: SwiftUI's views take the change up in a render by hand at
-  /// time 0 (or stop there, if the action's own layout took it up already).
-  func pickUp() { step(by: 0) }
-
-  /// Then a few turns of the run loop (30 ms) for what the action changes later. A change SwiftUI's own render takes up
-  /// starts at that render and runs in real time until the next render by hand (measured), so meanwhile
-  /// each turn renders by hand first, at the clock's time, before AppKit's display pass and the commit can. Only for this
-  /// short while: on every turn of a whole capture it kept the run loop busy (today's app at 100 % CPU, minutes a test).
-  func settle(_ ctx: E2EContext) async {
-    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true,
+    // Each turn of the run loop, before AppKit's layout and display and SwiftUI's own updates: their real time kept out.
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true,
                                                       Self.observerOrder) { [weak self] _, _ in
       MainActor.assumeIsolated {
         guard let self, !self.released else { return }
-        for view in E2EMotionFrames.hostingViews(in: self.window) { view._renderForTest(interval: Self.nudge) }
+        for view in self.views { view.e2eHoldsOwnTime(true) }
       }
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-    for _ in 0..<3 {
-      await Task.yield()
-      step(by: 0)
-    }
-    await ctx.sleep(0.03)
-    CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
-    step(by: 0)
+    self.observer = observer
   }
 
   /// Before AppKit's layout and display (order 1999000) and Core Animation's commit (2000000).
   private static let observerOrder: CFIndex = -2_000_000
 
-  /// The least a render by hand moves SwiftUI's clock on. An animation SwiftUI's own render took up keeps running in real
-  /// time through renders by hand of 0 s; one of any positive length stops it there (measured: a render
-  /// of 1 µs held a move still for 0.3 s, then steps of 0.1 s moved it exactly 20 px each). A few of these a capture add
-  /// microseconds, nothing a frame shows.
+  /// The least a render by hand moves SwiftUI's clock on: one of 0 s left an animation SwiftUI's own render had taken up
+  /// running on its display link; one of 1 µs stops it there. A few a capture add microseconds.
   // motion: not an animation's length: the smallest step of a test clock
   private static let nudge = 1e-6
 
-  /// How far (s) the SwiftUI view furthest ahead has run past the clock: time its own renders added (real time), which
-  /// the frames would show as a motion started early. 0 when every view's clock moved only by the steps (nil: no
-  /// SwiftUI view, or its clock can't be read).
+  /// The window's SwiftUI views now, each one's own time held.
+  private func findViews() {
+    views = E2EMotionFrames.hostingViews(in: window)
+    for view in views { view.e2eHoldsOwnTime(true) }
+  }
+
+  /// Right after the motion's action, before the run loop turns: SwiftUI's views take the change up in a render by hand at
+  /// time 0.
+  func pickUp() { step(by: 0) }
+
+  /// Then a few turns of the run loop (30 ms) for what the action changes later, each followed by a render by hand.
+  func settle(_ ctx: E2EContext) async {
+    for _ in 0..<3 {
+      await Task.yield()
+      step(by: 0)
+    }
+    await ctx.sleep(0.03)
+    step(by: 0)
+  }
+
+  /// How far (s) the SwiftUI view furthest ahead has run past the clock: time anything but the steps added. 0 when every
+  /// view's clock moved only by the steps (nil: no SwiftUI view, or its clock can't be read).
   func drift() -> Double? {
     var worst: Double?
-    for view in E2EMotionFrames.hostingViews(in: window) {
+    for view in views {
       guard let now = view.e2eMotionClock else { continue }
       let key = ObjectIdentifier(view)
       let base = bases[key] ?? (now - seconds)
@@ -115,22 +119,31 @@ final class E2EMotionClock {
 
   private func step(by delta: Double) {
     root.timeOffset = held + seconds
-    for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: max(delta, Self.nudge)) }
+    findViews()
+    for view in views { view._renderForTest(interval: max(delta, Self.nudge)) }
     for clock in also { clock(seconds) }
     CATransaction.flush()
   }
 
-  /// Lets the clocks go: SwiftUI's run their animations to the end (and then follow the display again, as before the
-  /// hold), and the window's layer clock is real time again (speed 1, no offset): what was mid-motion jumps to where real
+  /// Lets the clocks go: SwiftUI's run their animations to the end and then follow the display again (their own time from
+  /// now), and the window's layer clock is real time again (speed 1, no offset): what was mid-motion jumps to where real
   /// time has it, usually its end. (Resuming from the held moment, as the typing clip does, would leave the window's layer
   /// time behind real time for the rest of the run, and an animation begun at an absolute `CACurrentMediaTime()` would
   /// start that much late.) `also` clocks are the caller's to let go.
   func release() {
     guard !released else { return }
     released = true
+    if let observer {
+      CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+      self.observer = nil
+    }
+    findViews()
     // motion: not an animation's length: renders far enough past every motion's end that SwiftUI's held ones finish
     let past = 10.0
-    for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: past) }
+    for view in views {
+      view._renderForTest(interval: past)
+      view.e2eHoldsOwnTime(false)
+    }
     root.speed = 1
     root.timeOffset = 0
     root.beginTime = 0
@@ -144,6 +157,9 @@ protocol E2EMotionRendering: AnyObject {
   func _renderForTest(interval: Double)
   /// The view's own animation clock now (s), for `E2EMotionClock.drift`; nil when it can't be read.
   var e2eMotionClock: Double? { get }
+  /// While `held`, the view's own renders (a layout, its display link) add no real time to its clock; then they add the
+  /// real time from now on, as before.
+  func e2eHoldsOwnTime(_ held: Bool)
 }
 
 @MainActor
