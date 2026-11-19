@@ -388,7 +388,7 @@ private struct ContentModalSplitPart: View {
       .contentShape(Rectangle())
       // Pointer action: none — the hover look
       .onHover { hovered = $0 }
-      .animation(.interactiveSpring(), value: hovered)
+      .animationWrapper(.interactiveSpring(), value: hovered)
   }
 }
 
