@@ -329,7 +329,7 @@ final class PixelKit {
 
   /// `window`'s own pixels at `path` + ".png" under the test's artifacts (folders made as the path says).
   func save(_ window: NSWindow, _ path: String) {
-    guard let image = E2ECapture.windowImage(window), let png = E2ECapture.pngData(image) else {
+    guard let image = E2ESettledCapture.image(window, name: path).image, let png = E2ECapture.pngData(image) else {
       ctx.log("\(path): no image")
       return
     }
@@ -368,6 +368,13 @@ final class PixelKit {
   /// The main window at `pixel/kit/<name>`, and each popover or tooltip over it at `…-popover<i>`.
   func shoot(_ name: String) async {
     let path = "pixel/kit/" + name
+    // States a pointer left from an earlier step could hover (an A/A run: a download row's ✕, the side home's
+    // Extensions row and the shelf popover's emoji lit up in one of two runs): the pointer to an empty corner of the
+    // page first; the settled capture waits out the fade.
+    if ["downloads/list/flagged", "palette/side-home/rest", "popover/shelf-icon/open"].contains(where: { name.hasPrefix($0) }) {
+      await E2EInput.hover(to: NSPoint(x: w.frame.width - 24, y: 24), in: w)
+      await ctx.sleep(0.3)
+    }
     save(w, path)
     for (i, overlay) in Self.overlays(except: w).enumerated() { save(overlay, "\(path)-popover\(i)") }
   }

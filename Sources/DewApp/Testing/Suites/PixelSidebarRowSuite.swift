@@ -173,7 +173,7 @@ enum PixelSidebarRow {
   /// The sidebar (or `rect`) of the main window as `<surface>/<state>/<appearance>`.
   static func shoot(_ rig: Rig, _ surface: String, _ state: String, _ look: String, rect: NSRect? = nil) {
     let path = "\(surface)/\(state)/\(look)"
-    guard let image = E2ECapture.windowImage(rig.w) else { rig.ctx.log("pixel \(path): no image"); return }
+    guard let image = E2ESettledCapture.image(rig.w, name: path).image else { rig.ctx.log("pixel \(path): no image"); return }
     write(rig.ctx, image, path, context: true)
     guard let cut = crop(image, rig.w, rect ?? sidebarRect(rig)) else { rig.ctx.log("pixel \(path): no crop"); return }
     write(rig.ctx, cut, path)
@@ -182,8 +182,8 @@ enum PixelSidebarRow {
   /// A popover's own window as `<surface>/<state>/<appearance>`, the main window beside it for context.
   static func shootWindow(_ rig: Rig, _ window: NSWindow, _ surface: String, _ state: String, _ look: String) {
     let path = "\(surface)/\(state)/\(look)"
-    if let main = E2ECapture.windowImage(rig.w) { write(rig.ctx, main, path, context: true) }
-    guard let image = E2ECapture.windowImage(window) else { rig.ctx.log("pixel \(path): no popover image"); return }
+    if let main = E2ESettledCapture.image(rig.w, name: path).image { write(rig.ctx, main, path, context: true) }
+    guard let image = E2ESettledCapture.image(window, name: path).image else { rig.ctx.log("pixel \(path): no popover image"); return }
     rig.ctx.log("pixel \(path): window \(type(of: window)) frame \(NSStringFromRect(window.frame))")
     write(rig.ctx, image, path)
   }
