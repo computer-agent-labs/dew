@@ -303,10 +303,10 @@ enum TwinGradientMetal {
                 sourceSize: MTLSize(width: draw.pixels.width, height: draw.pixels.height, depth: 1),
                 to: drawable.texture, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
       blit.endEncoding()
+      buffer.present(drawable)
       buffer.commit()
-      buffer.waitUntilScheduled()
-      drawable.present()
-      return true
+      buffer.waitUntilCompleted()
+      return buffer.status == .completed
     }
   }
 

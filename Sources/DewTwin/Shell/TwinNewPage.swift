@@ -177,7 +177,6 @@ final class TwinNewPage: NSView {
       let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
       TwinGradientPath.draw(pixels) {
         if let metal = gradient as? CAMetalLayer {
-          metal.presentsWithTransaction = true
           if TwinGradientMetal.render(fill, pixels: pixels, scale: scale, into: metal) { return "metal-layer" }
         }
         if let out = TwinGradientMetal.render(fill, pixels: pixels, scale: scale) {
