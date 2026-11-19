@@ -438,6 +438,9 @@ final class TwinPromptCard: NSView {
     var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
     /// Its key caps (off where there's no room: `ContentModalActionButton(showsShortcuts: false)`).
     var showsKeys = true { didSet { if showsKeys != oldValue { shownCaps = nil; needsLayout = true } } }
+    /// At its natural width in a row (`ModalActionButtonView`, not skinny): the title 15 pt in, its key caps 5 pt after it,
+    /// not the title centred with the caps' room mirrored (the skinny style's).
+    var inRow = false { didSet { if inRow != oldValue { needsLayout = true } } }
 
     /// Its width at its ideal size: the title whole, 15 pt in, and its key caps after it mirrored before it.
     var idealWidth: CGFloat {
@@ -507,7 +510,7 @@ final class TwinPromptCard: NSView {
         glyph.contents = g.image
         glyph.contentsScale = g.scale
         glyphWidth = g.size.width + 5
-        let x = (bounds.width - glyphWidth - (s.width - 4)) / 2
+        let x = inRow ? 15 : (bounds.width - glyphWidth - (s.width - 4)) / 2
         glyph.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       } else if let spec = spec.icon,
                 let g = TwinIconGlyph.draw(spec, .init(color: hovering ? c.hoveredInk : c.ink, fontSize: 12, size: 20, height: 15),
@@ -517,10 +520,15 @@ final class TwinPromptCard: NSView {
         glyph.contents = g.image
         glyph.contentsScale = window?.backingScaleFactor ?? 2
         glyphWidth = 20
-        let box = CGRect(x: (bounds.width - 20 - (s.width - 4)) / 2, y: (bounds.height - 15) / 2, width: 20, height: 15)
+        let box = CGRect(x: inRow ? 15 : (bounds.width - 20 - (s.width - 4)) / 2, y: (bounds.height - 15) / 2, width: 20, height: 15)
         glyph.frame = g.frame.offsetBy(dx: box.minX, dy: box.minY)
       }
       let capsWidth = layoutCaps(ink: c.ink)
+      if inRow {
+        let x = spec.icon != nil && glyphWidth > 0 ? 15 + 20 - 2 : glyphWidth > 0 ? glyph.frame.maxX + 5 - 2 : 15 - 2
+        label.frame = CGRect(x: x, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+        return
+      }
       let labelX = spec.icon != nil && glyphWidth > 0 ? (bounds.width - 20 - (s.width - 4)) / 2 + 20 - 2
         : glyphWidth > 0 ? glyph.frame.maxX + 5 - 2 : (bounds.width - s.width) / 2
       let room = bounds.width - 26 - (capsWidth > 0 ? 2 * (capsWidth + 5) : 0)
