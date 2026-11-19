@@ -387,7 +387,9 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         let env = px.env
         ctx.onCleanup { env.keyboard.recording = nil }
         @MainActor func overlay(_ kind: String) -> NSWindow? {
-          NSApp.windows.first { $0 !== px.w && $0.isVisible && String(describing: type(of: $0)).contains(kind) }
+          // The bubble itself (a popover's shadow is a window of its own that never takes the keys).
+          NSApp.windows.first { $0 !== px.w && $0.isVisible && String(describing: type(of: $0)).contains(kind)
+            && (kind != "Popover" || $0.canBecomeKey) }
         }
         for look in PixelSettings.looks {
           await px.setLook(look)
