@@ -785,6 +785,8 @@ final class TwinModalSearchList: NSView {
   /// coming up 50 pt and fading in after `showAfter`.
   final class HintPill: NSView {
     private let glass: TwinPanelGlass
+    /// `panelOverlay`'s outline, 0.5 pt in (label colour at 5 %), as the dialog card's.
+    private let outline = TwinStillShapeLayer()
     private let icon = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "")
     private let hint: Hint
@@ -794,9 +796,15 @@ final class TwinModalSearchList: NSView {
       glass = TwinPanelGlass(app: app)
       super.init(frame: .zero)
       wantsLayer = true
-      glass.cornerRadius = 14
-      glass.rimInset = 1
+      // `panelOverlay(cornerRadius: 14)`: the glass clipped 1 pt in (r13) and the outline on the edge 0.5 pt in; the
+      // pill's glass ran to its frame, 1 px wider each side than today's, with no outline.
+      glass.cornerRadius = 13
+      glass.rimInset = 0
       addSubview(glass)
+      outline.fillColor = nil
+      outline.lineWidth = 1
+      outline.zPosition = 2
+      layer?.addSublayer(outline)
       // Over the glass (a sublayer of its own can end up under the subviews' layers: the 🔒 was hidden).
       icon.zPosition = 1
       layer?.addSublayer(icon)
@@ -841,8 +849,11 @@ final class TwinModalSearchList: NSView {
 
     override func layout() {
       super.layout()
-      glass.frame = bounds
+      glass.frame = bounds.insetBy(dx: 1, dy: 1)
       let appearance = effectiveAppearance
+      outline.frame = bounds
+      outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
+      outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
       if let drawn = TwinIconGlyph.draw(.symbol(hint.icon), .init(color: nil, fontSize: 24, size: 30, height: 30), cache: nil, offline: true,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         icon.contents = drawn.image
