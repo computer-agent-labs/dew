@@ -20,6 +20,12 @@ final class TwinDropOutline {
     layer.path = TwinShapes.continuous(rect.insetBy(dx: 1, dy: 1), radius: max(0, cornerRadius - 1))
     layer.fillColor = color.opacity(lit ? 0.12 : 0).cgColor(in: appearance)
     layer.strokeColor = color.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
+    // In a list row: where SwiftUI draws the path, before the cell's pixel snap (`TwinPixel.cellSnap`).
+    if let view = layer.superlayer?.delegate as? NSView {
+      let snap = TwinPixel.cellSnap(of: view)
+      let shift = snap == 0 ? CATransform3DIdentity : CATransform3DMakeTranslation(0, view.isFlipped ? -snap : snap, 0)
+      if !CATransform3DEqualToTransform(layer.transform, shift) { layer.transform = shift }
+    }
   }
 }
 
