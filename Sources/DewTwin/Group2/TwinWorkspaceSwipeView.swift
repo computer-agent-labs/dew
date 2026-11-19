@@ -191,7 +191,7 @@ final class TwinWorkspaceSwipeView: NSView {
     // Built while a swipe is under way (the fingers head its way): on screen, so its rows observe.
     if displayLink != nil { preview.rowsLive = true }
     preview.layoutSubtreeIfNeeded()
-    if displayLink != nil { Self.drawNow(preview) }
+    if displayLink != nil { drawNow(preview) }
     CATransaction.commit()
     previews[workspace.id] = preview
     offsets[workspace.id] = k
@@ -286,7 +286,7 @@ final class TwinWorkspaceSwipeView: NSView {
     for (id, preview) in previews where offsets[id] != 0 || cover?.id == id {
       preview.rowsLive = true
       preview.layoutSubtreeIfNeeded()
-      Self.drawNow(preview)
+      drawNow(preview)
     }
     // A neighbour not built yet (a swipe right after a switch) is built once the fingers head its way, once (never per
     // packet), so a swipe the other way never pays for it.
@@ -312,18 +312,31 @@ final class TwinWorkspaceSwipeView: NSView {
   /// Neighbours this swipe still lacks, by side.
   private var pending: [Int: Workspace] = [:]
 
-  /// Draws what a view and its subviews draw (their text) into their layers now. A preview waits beside the viewport, clipped
-  /// away, and the swipe brings it in by the strip's transform alone, so AppKit, which draws only what's visible, never
-  /// drew its labels: the workspace's name, Clear, New Page and the pages' titles were missing from the incoming preview,
-  /// its icons there. Views already drawn and unchanged are left alone.
-  static func drawNow(_ view: NSView) {
-    guard !view.isHidden else { return }
-    // The labels (controls) and whatever is marked to draw; plain containers draw nothing and get no backing store.
-    if let layer = view.layer, view.needsDisplay || (view is NSControl && layer.contents == nil) {
-      layer.setNeedsDisplay()
-      layer.displayIfNeeded()
+  /// Draws a preview's labels into their layers now. A preview waits beside the viewport, clipped away, and the swipe brings
+  /// it in by the strip's transform alone; AppKit draws only views it sees as visible, so its labels' layers stayed empty
+  /// (19 Nov: the incoming workspace's name, Clear, New Page and page titles were missing; the E2E log showed
+  /// every label with an empty visible rect and no contents, asking the layers to display changed nothing). The strip's
+  /// frame moves for an instant so the preview lies in the viewport, AppKit draws it there, and the strip goes back, in one
+  /// transaction (nothing on screen moves).
+  func drawNow(_ preview: NSView) {
+    guard preview.superview === strip else { return }
+    func markLabels(_ view: NSView) {
+      guard !view.isHidden else { return }
+      if view is NSControl { view.needsDisplay = true }
+      view.subviews.forEach(markLabels)
     }
-    for subview in view.subviews { drawNow(subview) }
+    markLabels(preview)
+    let saved = strip.frame.origin
+    // Mid-swipe the strip is translated: back to none for the draw, then as it was (the same transaction).
+    let transform = strip.layer?.transform ?? CATransform3DIdentity
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    strip.layer?.transform = CATransform3DIdentity
+    strip.setFrameOrigin(NSPoint(x: saved.x - preview.frame.minX, y: saved.y - preview.frame.minY))
+    preview.displayIfNeeded()
+    strip.setFrameOrigin(saved)
+    strip.layer?.transform = transform
+    CATransaction.commit()
   }
 
   func move(to x: CGFloat) {
