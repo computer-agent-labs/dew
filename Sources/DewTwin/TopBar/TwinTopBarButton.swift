@@ -123,8 +123,13 @@ final class TwinTopBarButton: NSView {
   /// The glyph, drawn in the ink resolved in this view's appearance (a layer's contents don't follow it by themselves).
   private func updateLook(animated: Bool) {
     let ink: NSColor = tint ?? (self.ink?.strong == true ? .labelColor : .secondaryLabelColor)
-    if let icon, let drawn = TwinIconGlyph.draw(icon, .init(color: ink, fontSize: Metrics.topBarSymbolSize, size: icon.isIconLike ? 20 : 16,
-                                                           height: icon.isIconLike ? 20 : 16, imageCornerRadius: 3),
+    // `TopBarItemButton`'s `IconGlyph(size: icon.isIconLike ? nil : 16)`: a glyph (a symbol, an emoji) at its own size, in
+    // no box; an image in a 16 pt one. Its width is the button's ideal width, which decides what folds into the "…" (a
+    // 20 pt box made each of the person's own commands 30 pt or more, not today's 23 or so: at 760 pt the twin folded one
+    // more of them).
+    let box: CGFloat = icon?.isIconLike == true ? 0 : 16
+    if let icon, let drawn = TwinIconGlyph.draw(icon, .init(color: ink, fontSize: Metrics.topBarSymbolSize, size: box, height: box,
+                                                           imageCornerRadius: 3),
                                                 cache: nil, offline: true, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
       glyph.removeAnimation(forKey: "twin.contents")
       glyph.contents = drawn.image
