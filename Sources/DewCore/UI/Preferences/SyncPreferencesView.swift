@@ -64,21 +64,29 @@ public struct AutoSyncGrid: View {
     self.select = select
   }
 
+  /// Narrower than the sheet's (Account beside the member card): titles may wrap, so every tile keeps two lines for its
+  /// title and two for its text, and the rows line up.
+  private var narrow: Bool { minimumTileWidth < Self.defaultMinimumTileWidth }
+  private var lines: Int? { narrow ? 2 : nil }
+
   public var body: some View {
     // Old `GridSelectView(paddingCompact: true)`: 10 pt spacing, 1 pt inset, r5.
     LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: minimumTileWidth), alignment: .top), count: AutoSyncOptions.tiles.count + 1),
               alignment: .center, spacing: 10) {
       ForEach(AutoSyncOptions.tiles, id: \.rawValue) { option in
         let tile = option.tile
-        PrefGridTile(icon: .symbol(tile.icon), title: tile.title, text: tile.text, selected: selection.contains(option)) {
+        PrefGridTile(icon: .symbol(tile.icon), title: tile.title, text: tile.text, textLines: lines, titleLines: lines,
+                     selected: selection.contains(option)) {
           select(selection.toggling(option))
         }
         .accessibilityIdentifier("\(idPrefix).\(tile.title)")
         .e2eFrame("\(idPrefix).\(tile.title)")
       }
-      PrefGridTile(icon: .custom(DewSymbol.incognito.rawValue), title: "Incognito", text: "Never synced", selected: false) {}
+      PrefGridTile(icon: .custom(DewSymbol.incognito.rawValue), title: "Incognito", text: "Never synced", textLines: lines,
+                   titleLines: lines, selected: false) {}
         .disabled(true)
-        .opacity(0.45)
+        // Readable (it says something), still plainly not a choice.
+        .opacity(narrow ? 0.62 : 0.45)
         .accessibilityIdentifier("\(idPrefix).Incognito")
         .e2eFrame("\(idPrefix).Incognito")
     }

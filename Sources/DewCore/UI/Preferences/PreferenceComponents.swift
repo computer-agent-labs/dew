@@ -244,19 +244,32 @@ public struct PrefGridTile: View {
   /// Set: every tile is the same size whatever its text. It fills its grid column, the title takes one line and the
   /// text this many (kept free when there is none, longer text ends in "…"), so a row of tiles lines up (import grid).
   public var textLines: Int?
+  /// Set: the title takes this many lines in every tile, kept free when it needs fewer, so the texts under titles of
+  /// different lengths share a line (Account's narrower Sync tiles).
+  public var titleLines: Int?
   public let selected: Bool
   public let action: () -> Void
   @State private var hovered = false
 
   public init(icon: IconSpec, title: String, help: String? = nil, text: String? = nil, textLines: Int? = nil,
-              selected: Bool, action: @escaping () -> Void) {
+              titleLines: Int? = nil, selected: Bool, action: @escaping () -> Void) {
     self.icon = icon
     self.title = title
     self.help = help
     self.text = text
     self.textLines = textLines
+    self.titleLines = titleLines
     self.selected = selected
     self.action = action
+  }
+
+  @ViewBuilder private var titleText: some View {
+    let text = Text(title).font(.system(size: 14, weight: .medium)).foregroundColor(.primary)
+    if let titleLines {
+      text.multilineTextAlignment(.center).lineLimit(titleLines, reservesSpace: true)
+    } else {
+      text.multilineTextAlignment(.center).lineLimit(textLines == nil ? nil : 1)
+    }
   }
 
   public var body: some View {
@@ -272,11 +285,7 @@ public struct PrefGridTile: View {
             .rotationEffect(.degrees(icon == .symbol("safari") ? -90 : 0))
           Spacer()
         }
-        Text(title)
-          .font(.system(size: 14, weight: .medium))
-          .multilineTextAlignment(.center)
-          .lineLimit(textLines == nil ? nil : 1)
-          .foregroundColor(.primary)
+        titleText
         if let textLines {
           // An empty Text takes no height even with reservesSpace, so a tile without text keeps its lines with a space.
           Text(text.flatMap { $0.isEmpty ? nil : $0 } ?? " ")
