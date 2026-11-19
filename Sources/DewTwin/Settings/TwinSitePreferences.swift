@@ -75,7 +75,9 @@ final class TwinSitePreferencesList: NSView {
   private let env: CommandEnvironment
   private let app: AppState
   private let showsTitle: Bool
-  private let side = NSView()
+  /// Flipped: its title, rows and hairline are laid out from the top (a plain NSView put the title at the bottom and
+  /// "Default" at the top in the Website settings modal).
+  private let side = TwinSettingsPage.Flipped()
   private let title = TwinLabel(labelWithString: "All websites")
   private let divider = TwinStillLayer()
   private let listScroll = NSScrollView()
