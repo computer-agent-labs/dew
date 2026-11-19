@@ -1081,6 +1081,9 @@ public final class BrowserActions {
     let shownSide = inPlace && tab === source.secondaryTab ? tab : nil
     // Into Quick the pages let go of their locks (`Workspace.settleIntoQuick`); Undo gives them back.
     let held = target.isQuick ? moved.map { ($0, $0.locked, $0.lockedURL) } : []
+    // Its folder is its old workspace's: it leaves it (kept, it came back into it when moved back before a relaunch, and
+    // loose after one). Undo puts it back in.
+    let membership = tab.membership
     source.removeFromTabs(tab)
     target.addToTabs(tab)
     if parent != nil { tab.parent = nil }
@@ -1090,6 +1093,7 @@ public final class BrowserActions {
       source.removeFromTabs(child)
       target.addToTabs(child)
     }
+    if membership != nil { tab.setMembership(nil) }
     let mainTaken = shownMain != nil ? showNeighbour(in: source, at: index, primary: true) : nil
     let sideTaken = shownSide != nil ? showNeighbour(in: source, at: index, primary: false) : nil
     if primary && target.primaryTab == nil { target.primaryTab = tab } else if !primary && target.secondaryTab == nil { target.secondaryTab = tab }
@@ -1121,6 +1125,7 @@ public final class BrowserActions {
         source.insertIntoTabs(child, at: index + 1 + offset)
         child.parent = tab
       }
+      if let membership { tab.setMembership(membership) }
       for (page, locked, lockedURL) in held where page.workspace === source {
         page.locked = locked
         page.lockedURL = lockedURL

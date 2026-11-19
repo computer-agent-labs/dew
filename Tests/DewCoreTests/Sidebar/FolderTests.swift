@@ -1426,6 +1426,25 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertTrue(FolderLayout.folder(of: a1) === f)
   }
 
+  /// A page moved to another workspace (its tile, Move to) leaves its folder, which is its old workspace's: moved back
+  /// it's loose, before a relaunch as after one. Undo puts it back in.
+  func testAPageMovedToAnotherWorkspaceLeavesItsFolderAndUndoPutsItBack() {
+    let a = tab("a"); let a1 = tab("a1", parent: a); tab("b")
+    let f = folder("F")
+    put(a, in: f)
+    FolderLayout.normalize(ws)
+    let other = Fixture.workspace("Other", in: library)
+    actions.moveTab(a, to: other)
+    XCTAssertNil(a.folderID)
+    XCTAssertNil(a1.folderID)
+    actions.moveTab(a, to: ws)
+    XCTAssertNil(FolderLayout.folder(of: a), "back as a loose page")
+    effects.performUndo()
+    effects.performUndo()
+    XCTAssertTrue(a.workspace === ws)
+    XCTAssertTrue(FolderLayout.folder(of: a) === f && FolderLayout.folder(of: a1) === f, "Undo: back in its folder")
+  }
+
   func testMovingPagesAsANewDividerIntoAnotherWorkspacesFolder() throws {
     let a = tab("a")
     let other = Fixture.workspace("Other", in: library)
