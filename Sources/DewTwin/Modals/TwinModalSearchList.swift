@@ -119,7 +119,7 @@ final class TwinModalSearchList: NSView {
     let font = NSFont.systemFont(ofSize: 14)
     let line = ceil(font.ascender - font.descender + font.leading)
     guard width < .greatestFiniteMagnitude / 2, !string.isEmpty else { return line }
-    let bounds = NSAttributedString(string: string, attributes: [.font: font])
+    let bounds = NSAttributedString(string: string, attributes: [.font: font, .paragraphStyle: wrapping])
       .boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
     return max(line, ceil(bounds.height))
   }
@@ -133,6 +133,16 @@ final class TwinModalSearchList: NSView {
     if capsWidth > 0 { w -= 10 + capsWidth }
     return max(0, w)
   }
+
+  /// How SwiftUI's `Text` breaks lines: the standard strategy, which pushes a word down rather than leave one alone on
+  /// the last line ("…appear in your / notification center", not "…your notification / center"). An NSTextField breaks
+  /// greedily unless told (the notification and colour scheme rows wrapped a word late).
+  static let wrapping: NSParagraphStyle = {
+    let p = NSMutableParagraphStyle()
+    p.lineBreakMode = .byWordWrapping
+    p.lineBreakStrategy = .standard
+    return p
+  }()
 
   /// A right text's width as SwiftUI lays it (`Text`, 14 pt, one line).
   static func rightTextWidth(_ string: String) -> CGFloat {
@@ -715,10 +725,11 @@ final class TwinModalSearchList: NSView {
       } else {
         right.isHidden = true
       }
-      title.stringValue = option.title
-      title.textColor = .labelColor
+      title.attributedStringValue = NSAttributedString(string: option.title, attributes: [
+        .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor, .paragraphStyle: TwinModalSearchList.wrapping])
       subtitle.isHidden = option.subtitle == nil
-      subtitle.stringValue = option.subtitle ?? ""
+      subtitle.attributedStringValue = NSAttributedString(string: option.subtitle ?? "", attributes: [
+        .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: TwinModalSearchList.wrapping])
       let wrap = TwinModalSearchList.textWidth(rowWidth: bounds.width, rightTextWidth: option.rightText.map(TwinModalSearchList.rightTextWidth),
                                                capsWidth: TwinModalSearchList.capsWidth(option, colors: colors, appearance: appearance, scale: scale))
       let th = TwinModalSearchList.textHeight(option.title, width: wrap)
