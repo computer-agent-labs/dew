@@ -117,6 +117,35 @@ enum PixelShell {
     // What the glass's key look follows (MaxGlassKeyLook: the window key, or its top owner key, or main and the app active).
     var top = window
     while let up = top.parent, up !== window { top = up }
+    // The big glass's own layer tree (its backdrop's parent, two levels): what each layer draws.
+    func describe(_ l: CALayer) -> String {
+      var parts = ["\(type(of: l)) \(Int(l.bounds.width))x\(Int(l.bounds.height)) op \(l.opacity)"]
+      if let c = l.backgroundColor, let comps = c.components { parts.append("bg \(comps.map { String(format: "%.3f", $0) }.joined(separator: ","))") }
+      if let f = l.compositingFilter { parts.append("comp \(f)") }
+      if let fs = l.filters, !fs.isEmpty { parts.append("filters \(fs.map { ($0 as AnyObject).value(forKey: "name") as? String ?? "?" })") }
+      if l.isHidden { parts.append("hidden") }
+      if String(describing: type(of: l)).contains("Backdrop") {
+        for key in ["scale", "marginWidth", "captureOnly", "allowsInPlaceFiltering", "ignoresOffscreenGroups",
+                    "disablesOccludedBackdropBlurs", "usesGlobalGroupNamespace", "windowServerAware", "zoom", "reducesCaptureBitDepth"] {
+          if let v = l.value(forKey: key) { parts.append("\(key) \(v)") }
+        }
+      }
+      if l.contents != nil { parts.append("contents") }
+      if l.mask != nil { parts.append("mask") }
+      return parts.joined(separator: " ")
+    }
+    func biggest(_ l: CALayer) -> CALayer? {
+      if String(describing: type(of: l)).contains("Backdrop"), l.bounds.width >= window.frame.width - 1 { return l }
+      for s in l.sublayers ?? [] { if let f = biggest(s) { return f } }
+      return nil
+    }
+    if let big = biggest(root), let parent = big.superlayer {
+      ctx.log("glass tree in \(what) (parent \(describe(parent))):")
+      for s in parent.sublayers ?? [] {
+        ctx.log("  \(describe(s))")
+        for t in (s.sublayers ?? []).prefix(6) { ctx.log("    \(describe(t))") }
+      }
+    }
     ctx.log("backdrops in \(what): \(lines.count); window key \(window.isKeyWindow) main \(window.isMainWindow) parent \(window.parent != nil) "
             + "owner key \(top.isKeyWindow) owner main \(top.isMainWindow) app active \(NSApp.isActive)")
     for line in lines.prefix(12) { ctx.log("  \(line)") }
