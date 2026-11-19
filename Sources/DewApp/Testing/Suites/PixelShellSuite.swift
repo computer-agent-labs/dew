@@ -107,8 +107,67 @@ enum PixelShell {
     await E2EInput.hover(to: NSPoint(x: content.bounds.midX + 120, y: content.bounds.midY - 60), in: w)
   }
 
-  /// Every backdrop layer in `window` (its glass's), with what decides what a capture shows of it: to tell the two apps'
-  /// glass apart in the log (the mini-window's glass captures differently).
+  /// Every backdrop layer in `window` (its glass's), with what decides what a capture shows of it: to tell two runs'
+  /// glass apart in the log (the mini-window's glass captures differently). Also what reaches RenderBox
+  /// for a 33-stop gradient fill (the New Page's): its call, centre/points, radius, flags and the stops' colours as
+  /// Float bits, and the display list's transforms around it. Hooks RBFill / RBDisplayList once per run; lines go to
+  /// `renderBoxLines`.
+  nonisolated(unsafe) static var renderBoxLines: [String] = []
+  nonisolated(unsafe) private static var renderBoxHooked = false
+
+  static func hookRenderBox() {
+    guard !renderBoxHooked else { return }
+    renderBoxHooked = true
+    _ = dlopen("/System/Library/PrivateFrameworks/RenderBox.framework/RenderBox", RTLD_NOW)
+    guard let fill = NSClassFromString("RBFill"), let list = NSClassFromString("RBDisplayList") else { return }
+    func stops(_ count: Int, _ colors: UnsafeRawPointer, _ locations: UnsafePointer<Double>) -> String {
+      let f = colors.assumingMemoryBound(to: Float.self)
+      return (0..<count).map { i in
+        String(format: "%.5f:%08x,%08x,%08x,%08x", locations[i], f[i * 4].bitPattern, f[i * 4 + 1].bitPattern, f[i * 4 + 2].bitPattern, f[i * 4 + 3].bitPattern)
+      }.joined(separator: " ")
+    }
+    typealias Radial = @convention(c) (AnyObject, Selector, CGPoint, Double, Double, Int, UnsafeRawPointer, UnsafePointer<Double>, UInt32) -> Void
+    typealias Axial = @convention(c) (AnyObject, Selector, CGPoint, CGPoint, Int, UnsafeRawPointer, UnsafePointer<Double>, UInt32) -> Void
+    typealias Concat = @convention(c) (AnyObject, Selector, CGAffineTransform) -> Void
+    typealias Shape = @convention(c) (AnyObject, Selector, AnyObject, AnyObject, Float, Int32) -> Void
+    let radialSel = NSSelectorFromString("setRadialGradientCenter:startRadius:endRadius:stopCount:colors:locations:flags:")
+    if let m = class_getInstanceMethod(fill, radialSel) {
+      let orig = unsafeBitCast(method_getImplementation(m), to: Radial.self)
+      let block: @convention(block) (AnyObject, CGPoint, Double, Double, Int, UnsafeRawPointer, UnsafePointer<Double>, UInt32) -> Void = { o, c, r0, r1, n, colors, locs, flags in
+        if n == 33, renderBoxLines.count < 40 { renderBoxLines.append("radial c \(c) r0 \(r0) r1 \(r1) flags \(flags) stops \(stops(n, colors, locs))") }
+        orig(o, radialSel, c, r0, r1, n, colors, locs, flags)
+      }
+      method_setImplementation(m, imp_implementationWithBlock(block))
+    }
+    let axialSel = NSSelectorFromString("setAxialGradientStartPoint:endPoint:stopCount:colors:locations:flags:")
+    if let m = class_getInstanceMethod(fill, axialSel) {
+      let orig = unsafeBitCast(method_getImplementation(m), to: Axial.self)
+      let block: @convention(block) (AnyObject, CGPoint, CGPoint, Int, UnsafeRawPointer, UnsafePointer<Double>, UInt32) -> Void = { o, a, b, n, colors, locs, flags in
+        if n == 33, renderBoxLines.count < 40 { renderBoxLines.append("axial \(a) -> \(b) flags \(flags) stops \(stops(n, colors, locs))") }
+        orig(o, axialSel, a, b, n, colors, locs, flags)
+      }
+      method_setImplementation(m, imp_implementationWithBlock(block))
+    }
+    let concatSel = NSSelectorFromString("concat:")
+    if let m = class_getInstanceMethod(list, concatSel) {
+      let orig = unsafeBitCast(method_getImplementation(m), to: Concat.self)
+      let block: @convention(block) (AnyObject, CGAffineTransform) -> Void = { o, t in
+        if renderBoxLines.count < 40, t != .identity { renderBoxLines.append("list concat \(t)") }
+        orig(o, concatSel, t)
+      }
+      method_setImplementation(m, imp_implementationWithBlock(block))
+    }
+    let shapeSel = NSSelectorFromString("drawShape:fill:alpha:blendMode:")
+    if let m = class_getInstanceMethod(list, shapeSel) {
+      let orig = unsafeBitCast(method_getImplementation(m), to: Shape.self)
+      let block: @convention(block) (AnyObject, AnyObject, AnyObject, Float, Int32) -> Void = { o, shape, f, alpha, mode in
+        if renderBoxLines.count < 40, alpha != 1 || mode != 0 { renderBoxLines.append("list drawShape alpha \(alpha) mode \(mode)") }
+        orig(o, shapeSel, shape, f, alpha, mode)
+      }
+      method_setImplementation(m, imp_implementationWithBlock(block))
+    }
+  }
+
   /// Every RenderBox / gradient layer in `window` with its frame in the window, scale, colour mode and pixel format,
   /// and the layers drawn after it that overlap it (to tell where the New Page gradient is drawn and what is over
   /// it).
@@ -284,11 +343,13 @@ enum PixelShell {
       await snap(r, "page-card", "typing")
 
       try await show(r, tabs[0])
+      hookRenderBox()
       env.run(.newPage)
       try await ctx.waitUntil("New Page shows", timeout: 5) { E2EViewFrames.frame("content.newPageBackground", in: r.w) != nil }
       await ctx.sleep(0.5)
       ctx.log("pixel frames newPageBackground \(E2EViewFrames.frame("content.newPageBackground", in: r.w).map { "\($0)" } ?? "-")")
       logGradientLayers(ctx, r.w, "blank")
+      for line in renderBoxLines { ctx.log("renderbox \(line)") }
       // The New Page's search field takes the keyboard: Esc would put it away, so the page is captured as it opens.
       await snap(r, "page-card", "blank", looks: [.light, .dark, .magic])
       await dismissCommandBar(r)
