@@ -176,7 +176,7 @@ final class TwinSetupView: NSView {
 
   /// The column shown: the page, and on the import page its stage.
   private var currentColumnKey: String {
-    if model.page == .look, system.editingCustomTheme { return "look.personal" }
+    if model.page == .look, system.editingCustomTheme { return "look.custom" }
     return model.page == .importData ? "import.\(model.importStage == .pick ? "pick" : "what")" : model.page.rawValue
   }
 
