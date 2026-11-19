@@ -12,6 +12,19 @@ extension UISuites {
            timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let rig = try await PageViewportRig.make(ctx)
       for mode in PageViewportRig.Mode.windowed { try await rig.check(mode) }
+      // Again at the sweeps' 1200 × 760 window (the captures' size), where the screen has room for it.
+      let w = rig.w
+      let frame = w.frame
+      ctx.onCleanup { w.setFrame(frame, display: true) }
+      let visible = try ctx.unwrap(w.screen ?? NSScreen.main, "a screen").visibleFrame
+      let sweep = NSRect(x: visible.minX, y: visible.maxY - 760, width: 1200, height: 760)
+      guard visible.width >= sweep.width, visible.height >= sweep.height else {
+        ctx.log("1200x760: the screen's visible frame \(NSStringFromRect(visible)) is smaller: not run")
+        return
+      }
+      w.setFrame(sweep, display: true)
+      try await ctx.waitUntil("the window is 1200x760", timeout: 3) { w.frame.size == sweep.size }
+      for mode in PageViewportRig.Mode.windowed { try await rig.check(mode, window: "1200x760") }
     }
 
     s.test("page viewport: in full screen, with the top bar and edge to edge in focus mode, the page is laid out at its card's inner size",
@@ -129,8 +142,8 @@ extension UISuites {
   }
 
   /// In `mode`, once the shell is at rest: each shown page (the side one in split screen) is its card's inner size.
-  func check(_ mode: Mode, fullScreen: Bool = false) async throws {
-    let label = fullScreen ? "full screen, \(mode.rawValue)" : mode.rawValue
+  func check(_ mode: Mode, fullScreen: Bool = false, window: String? = nil) async throws {
+    let label = (window.map { "\($0), " } ?? "") + (fullScreen ? "full screen, \(mode.rawValue)" : mode.rawValue)
     enter(mode)
     let pages: [(String, BrowserTab, Bool)] = mode == .split ? [("main", main, false), ("side", side, true)] : [("main", main, false)]
     try await ctx.waitUntil("\(label): the layout is in", timeout: 5) {
@@ -153,7 +166,7 @@ extension UISuites {
       ctx.expect(reading.viewport.map { abs($0.width - reading.wanted.width) < 1 && abs($0.height - reading.wanted.height) < 1 } == true,
                  "\(label): the \(name) page is laid out at its card's inner size (innerWidth × innerHeight)", "\(reading)")
       if let v = reading.viewport {
-        ctx.metric("page_viewport.\(fullScreen ? "fullscreen_" : "")\(mode.rawValue.replacingOccurrences(of: " ", with: "_")).\(name)_h", v.height, unit: "pt")
+        ctx.metric("page_viewport.\(window.map { "w\($0)_" } ?? "")\(fullScreen ? "fullscreen_" : "")\(mode.rawValue.replacingOccurrences(of: " ", with: "_")).\(name)_h", v.height, unit: "pt")
       }
     }
   }
