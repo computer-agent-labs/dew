@@ -18,8 +18,7 @@ final class TwinNewPage: NSView {
   /// The gradient: today's `Canvas` fill through RenderBox (`TwinSwiftUIGradient`, byte for byte, its dither tile
   /// anchored at this layer's origin as today's is at the Canvas's), or a picture Core Graphics draws when RenderBox
   /// can't be reached (1-2 levels off all over: no dither).
-  private let gradient: CALayer = TwinGradientPath.chosen == .renderbox ? TwinSwiftUIGradient.layer() ?? TwinStillLayer()
-    : TwinGradientPath.chosen == .public && TwinGradientPath.metalLayer ? CAMetalLayer() : TwinStillLayer()
+  private let gradient: CALayer = TwinGradientPath.chosen == .renderbox ? TwinSwiftUIGradient.layer() ?? TwinStillLayer() : TwinStillLayer()
   private var drawsWithRenderBox: Bool { !(gradient is TwinStillLayer) }
   /// Today's Canvas bytes: through RenderBox, or the public route's own shader.
   private var drawsTodaysBytes: Bool { drawsWithRenderBox || TwinGradientPath.chosen == .public }
@@ -176,9 +175,6 @@ final class TwinNewPage: NSView {
       fill.origin = CGPoint(x: 0, y: -reach)
       let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
       TwinGradientPath.draw(pixels) {
-        if let metal = gradient as? CAMetalLayer {
-          if TwinGradientMetal.render(fill, pixels: pixels, scale: scale, into: metal) { return "metal-layer" }
-        }
         if let out = TwinGradientMetal.render(fill, pixels: pixels, scale: scale) {
           gradient.contents = out.surface
           return "metal"

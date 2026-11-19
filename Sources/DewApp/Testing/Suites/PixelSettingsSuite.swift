@@ -287,14 +287,6 @@ final class PixelSettingsSuites: E2ESuiteProvider {
             CATransaction.commit()
             ctx.log("pixel nodim custom \(look.name): \(dims.count) dim layer(s) hidden")
             await px.shot("general-theme-cards/chosen-custom-nodim/\(look.name)", park: false)
-            // Diagnostic: the public gradient route's bytes shown three other ways, the dim still hidden.
-            if ProcessInfo.processInfo.environment["DEW_W178_DIAG_VARIANTS"] == "1" {
-              for variant in 1...3 where PixelShell.showPublicVariant(px.w, variant) {
-                await ctx.sleep(0.5)
-                await px.shot("general-theme-cards/chosen-custom-nodim-var\(variant)/\(look.name)", park: false)
-              }
-              _ = PixelShell.showPublicVariant(px.w, 0)
-            }
             CATransaction.begin(); CATransaction.setDisableActions(true)
             for l in dims { l.isHidden = false }
             CATransaction.commit()

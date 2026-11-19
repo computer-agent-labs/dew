@@ -2,7 +2,6 @@ import CoreGraphics
 import Foundation
 import IOSurface
 import Metal
-import QuartzCore
 
 /// The public route to today's SwiftUI gradient bytes: the twin's own Metal shader, compiled at run time with
 /// public API, does what RenderBox's `primitive_gradient_vertex` / `primitive_gradient_fragment` do (read from its Metal
@@ -20,12 +19,6 @@ enum TwinGradientMetal {
 
   /// Draws `fill` for a layer `pixels` big at `scale`; nil when Metal can't (no device, a shape this path doesn't
   /// handle: callers then draw on the CPU).
-  /// The same, presented through `layer` (a `CAMetalLayer`); false when Metal can't.
-  static func render(_ fill: TwinSwiftUIGradient.Fill, pixels: (width: Int, height: Int), scale: CGFloat, into layer: CAMetalLayer) -> Bool {
-    guard let renderer = Renderer.shared, let draw = Draw(fill, pixels: pixels, scale: scale) else { return false }
-    return renderer.render(draw, into: layer)
-  }
-
   static func render(_ fill: TwinSwiftUIGradient.Fill, pixels: (width: Int, height: Int), scale: CGFloat) -> Output? {
     guard let renderer = Renderer.shared, let draw = Draw(fill, pixels: pixels, scale: scale) else { return nil }
     return renderer.render(draw)
@@ -262,52 +255,6 @@ enum TwinGradientMetal {
     }
 
     private var padded: MTLTexture?
-
-    /// The same draw presented through a `CAMetalLayer` (Core Animation's image-queue path, as RenderBox's own
-    /// `RBImageQueueLayer` is) instead of a surface set as `contents` (`DEW_TWIN_GRADIENT_METAL_LAYER=1`).
-    func render(_ draw: Draw, into layer: CAMetalLayer) -> Bool {
-      lock.lock()
-      defer { lock.unlock() }
-      if padded.map({ $0.width != draw.surface.width || $0.height != draw.surface.height }) ?? true {
-        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: draw.surface.width, height: draw.surface.height, mipmapped: false)
-        td.usage = .renderTarget
-        td.storageMode = .private
-        padded = device.makeTexture(descriptor: td)
-      }
-      layer.device = device
-      layer.pixelFormat = .bgra8Unorm
-      layer.framebufferOnly = false
-      layer.colorspace = CGColorSpace(name: TwinGradientMetal.surfaceSpace)
-      layer.drawableSize = CGSize(width: draw.pixels.width, height: draw.pixels.height)
-      guard let padded, let drawable = layer.nextDrawable(), let buffer = queue.makeCommandBuffer() else { return false }
-      let pass = MTLRenderPassDescriptor()
-      pass.colorAttachments[0].texture = padded
-      pass.colorAttachments[0].loadAction = .clear
-      pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-      pass.colorAttachments[0].storeAction = .store
-      guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
-      encoder.setRenderPipelineState(pipeline)
-      draw.globals.withUnsafeBytes { bytes in
-        encoder.setVertexBytes(bytes.baseAddress!, length: bytes.count, index: 0)
-        encoder.setFragmentBytes(bytes.baseAddress!, length: bytes.count, index: 0)
-      }
-      draw.stops.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
-      encoder.setFragmentTexture(noise, index: 0)
-      for strip in draw.strips {
-        guard let indices = strip.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }) else { continue }
-        encoder.drawIndexedPrimitives(type: .triangleStrip, indexCount: strip.count, indexType: .uint16, indexBuffer: indices, indexBufferOffset: 0)
-      }
-      encoder.endEncoding()
-      guard let blit = buffer.makeBlitCommandEncoder() else { return false }
-      blit.copy(from: padded, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-                sourceSize: MTLSize(width: draw.pixels.width, height: draw.pixels.height, depth: 1),
-                to: drawable.texture, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
-      blit.endEncoding()
-      buffer.present(drawable)
-      buffer.commit()
-      buffer.waitUntilCompleted()
-      return buffer.status == .completed
-    }
   }
 
   /// The colour space the surface is tagged with (sRGB; a test harness tags it otherwise to see Core Animation read it).

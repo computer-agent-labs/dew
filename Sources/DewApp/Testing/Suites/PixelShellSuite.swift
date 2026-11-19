@@ -298,9 +298,7 @@ enum PixelShell {
 
   /// The twin's public gradient route's own bytes (its layer's IOSurface, sRGB), attached under the same name as
   /// today's RenderBox pixels (`rb-backdrop-<what>.png`) so the two shaders' output can be diffed apart from Core
-  /// Animation's compositing. `DEW_W178_DIAG_CADITHER=1` (diagnostic only, test code): also turns on Core Animation's
-  /// undocumented `contentsDither` on that layer, as RenderBox's image-queue layer has it, to see whether that is all a
-  /// wide-gamut screen's difference is.
+  /// Animation's compositing.
   static func attachPublicBackdrop(_ ctx: E2EContext, _ root: CALayer, _ frame: CGRect, _ what: String) {
     var found: CALayer?
     func walk(_ l: CALayer) {
@@ -315,10 +313,6 @@ enum PixelShell {
     guard let layer = found, let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == IOSurfaceGetTypeID() else {
       ctx.log("public backdrop \(what): no surface"); return
     }
-    if ProcessInfo.processInfo.environment["DEW_W178_DIAG_CADITHER"] == "1" {
-      layer.setValue(true, forKey: "contentsDither")
-      ctx.log("public backdrop \(what): diagnostic contentsDither on")
-    }
     let surface = unsafeBitCast(contents as CFTypeRef, to: IOSurfaceRef.self)
     IOSurfaceLock(surface, .readOnly, nil)
     defer { IOSurfaceUnlock(surface, .readOnly, nil) }
@@ -330,63 +324,6 @@ enum PixelShell {
     ctx.log("public backdrop \(what): \(w)x\(h) scale \(layer.contentsScale) opaque \(layer.isOpaque) gravity \(layer.contentsGravity.rawValue)")
     ctx.attach(png, name: "rb-backdrop-\(E2EContext.slug(what)).png")
   }
-
-  /// Diagnostic (`DEW_W178_DIAG_VARIANTS=1`, test code only): the public route's layer at the backdrop's frame, and
-  /// its surface's bytes shown other ways (`variant` 1: an sRGB CGImage; 2: the same with today's 9 undrawn top rows
-  /// transparent; 3: an RGBA-ordered IOSurface tagged sRGB), to find what Core Animation composites differently into a P3
-  /// screen. Returns false when there's nothing to swap.
-  static func showPublicVariant(_ window: NSWindow, _ variant: Int) -> Bool {
-    guard let frame = E2EViewFrames.frame("content.newPageBackground", in: window),
-          let root = window.contentView?.superview?.layer ?? window.contentView?.layer else { return false }
-    var found: CALayer?
-    func walk(_ l: CALayer) {
-      guard found == nil else { return }
-      if l.contents != nil, !l.isHidden {
-        let f = l.convert(l.bounds, to: root)
-        if abs(f.minX - frame.minX) <= 1, abs(f.width - frame.width) <= 1 { found = l; return }
-      }
-      for s in l.sublayers ?? [] { walk(s) }
-    }
-    walk(root)
-    guard let layer = found else { return false }
-    if originalContents[ObjectIdentifier(layer)] == nil, let c = layer.contents { originalContents[ObjectIdentifier(layer)] = c }
-    guard let original = originalContents[ObjectIdentifier(layer)], CFGetTypeID(original as CFTypeRef) == IOSurfaceGetTypeID() else { return false }
-    let surface = unsafeBitCast(original as CFTypeRef, to: IOSurfaceRef.self)
-    if variant == 0 { layer.contents = original; return true }
-    IOSurfaceLock(surface, .readOnly, nil)
-    defer { IOSurfaceUnlock(surface, .readOnly, nil) }
-    let w = IOSurfaceGetWidth(surface), h = IOSurfaceGetHeight(surface), bpr = IOSurfaceGetBytesPerRow(surface)
-    let src = IOSurfaceGetBaseAddress(surface).assumingMemoryBound(to: UInt8.self)
-    var rgba = [UInt8](repeating: 0, count: w * h * 4)
-    for y in 0..<h { for x in 0..<w {
-      let q = src + y * bpr + x * 4, o = (y * w + x) * 4
-      rgba[o] = q[2]; rgba[o + 1] = q[1]; rgba[o + 2] = q[0]; rgba[o + 3] = q[3]
-    } }
-    if variant == 2 { for i in 0..<(min(9, h) * w * 4) { rgba[i] = 0 } }
-    guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
-    CATransaction.begin(); CATransaction.setDisableActions(true)
-    defer { CATransaction.commit() }
-    if variant == 3 {
-      let props: [IOSurfacePropertyKey: Any] = [.width: w, .height: h, .bytesPerElement: 4, .pixelFormat: UInt32(0x5247_4241)]  // 'RGBA'
-      guard let s2 = IOSurface(properties: props) else { return false }
-      let ref = unsafeBitCast(s2, to: IOSurfaceRef.self)
-      if let list = space.copyPropertyList() { IOSurfaceSetValue(ref, kIOSurfaceColorSpace, list) }
-      IOSurfaceLock(ref, [], nil)
-      let dst = IOSurfaceGetBaseAddress(ref).assumingMemoryBound(to: UInt8.self), dbpr = IOSurfaceGetBytesPerRow(ref)
-      for y in 0..<h { rgba.withUnsafeBufferPointer { b in (dst + y * dbpr).update(from: b.baseAddress! + y * w * 4, count: w * 4) } }
-      IOSurfaceUnlock(ref, [], nil)
-      layer.contents = s2
-      return true
-    }
-    guard let provider = CGDataProvider(data: Data(rgba) as CFData),
-          let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: space,
-                              bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil,
-                              shouldInterpolate: false, intent: .defaultIntent) else { return false }
-    layer.contents = image
-    return true
-  }
-
-  nonisolated(unsafe) static var originalContents: [ObjectIdentifier: Any] = [:]
 
   /// The twin's render route as its flag asks (`DEW_TWIN_RENDER`, older `DEW_TWIN_GRADIENT`; `public` by default, as
   /// `TwinRenderPath`). Today's app ignores it and draws through RenderBox.
