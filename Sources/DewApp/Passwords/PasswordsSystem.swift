@@ -160,7 +160,7 @@ final class PasswordsSystem {
   /// Preferences › Passwords.
   func keyButtonAction(tabID: UUID) {
     if let pending = controller.pendingSaves[tabID], !showsSavePromptInTitleBar {
-      presentSaveModal(pending)
+      presentSaveModal(pending, for: tabID)
       return
     }
     if let host = SiteMatching.host(of: controller.mainFrameURL(tabID)), !controller.credentials(forPageHost: host).isEmpty {
@@ -230,12 +230,13 @@ final class PasswordsSystem {
   private func pendingSaveDidChange(_ tabID: UUID, _ pending: PasswordsController.PendingSave) {
     let keyWindowTabs = context.miniWindowTabID.map { [$0] } ?? [context.primaryTabID, context.secondaryTabID].compactMap { $0 }
     guard !showsSavePromptInTitleBar, env.modals.modal == nil, keyWindowTabs.contains(tabID) else { return }
-    presentSaveModal(pending)
+    presentSaveModal(pending, for: tabID)
   }
 
-  func presentSaveModal(_ pending: PasswordsController.PendingSave) {
+  func presentSaveModal(_ pending: PasswordsController.PendingSave, for tabID: UUID) {
     env.modals.present(.savePassword(host: pending.host, username: pending.username, password: pending.password, editing: pending.isUpdate),
                        keyboardShortcut: false)
+    controller.promptDidShow(for: tabID)
   }
 
   /// "Save password" in the modal / popover for the pending login of `host` + `username`.

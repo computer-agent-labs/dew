@@ -244,6 +244,16 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertTrue(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "u"))
     controller.tabDidClose(tab)
     XCTAssertFalse(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "u"), "nothing left pending once it closed")
+
+    // The prompt shows the page's first login; a second one on the page (its own form after a frame's) replaces the
+    // pending save, and the prompt still goes with the page.
+    send(controller, body)
+    controller.promptDidShow(for: tab)
+    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"v","password":"q"}"#,
+                      origin: URL(string: "https://gitlab.com"), isMainFrame: true, tabID: tab)
+    XCTAssertEqual(controller.pendingSaves[tab]?.host, "gitlab.com")
+    XCTAssertFalse(controller.isPromptOrphaned(byClosing: other, host: "github.com", username: "u"), "another page closing leaves it")
+    XCTAssertTrue(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "u"), "the page it was shown for closing takes it")
   }
 
   func testTwoStepLoginsUseTheRememberedUsername() {

@@ -62,6 +62,9 @@ public final class PasswordsController {
 
   public private(set) var suggestions: [UUID: Suggestion] = [:]
   public private(set) var pendingSaves: [UUID: PendingSave] = [:]
+  /// The page the save prompt was shown for, and the login it shows (`promptDidShow`). A later login on that page
+  /// replaces its pending save (a page's own form after its frame's), but the prompt still shows the first one.
+  private var promptedSave: (tabID: UUID, host: String, username: String)?
   public private(set) var tabsWithLoginFields: Set<UUID> = []
   /// Bumped whenever saved logins change (views reload lists).
   public private(set) var revision = 0
@@ -331,15 +334,24 @@ public final class PasswordsController {
     tabsWithLoginFields.remove(tabID)
   }
 
+  /// The save prompt now shows `tabID`'s pending login (`PasswordsSystem.presentSaveModal`).
+  public func promptDidShow(for tabID: UUID) {
+    promptedSave = pendingSaves[tabID].map { (tabID, $0.host, $0.username) }
+  }
+
   /// Whether closing `tabID` leaves the save prompt for `host` + `username` without a page: `tabID` has that login
-  /// pending and no other tab does. The prompt then goes with the page rather than staying over the next one
-  /// (`PasswordsSystem.tabDidClose`). Ask before `tabDidClose(tabID)`, which forgets the pending save.
+  /// pending, or the prompt was shown for it there (`promptDidShow`), and no other tab has it pending. The prompt then
+  /// goes with the page rather than staying over the next one (`PasswordsSystem.tabDidClose`). Ask before
+  /// `tabDidClose(tabID)`, which forgets the pending save.
   public func isPromptOrphaned(byClosing tabID: UUID, host: String, username: String) -> Bool {
-    guard let pending = pendingSaves[tabID], pending.host == host, pending.username == username else { return false }
+    let pending = pendingSaves[tabID].map { $0.host == host && $0.username == username } ?? false
+    let shownFor = promptedSave.map { $0.tabID == tabID && $0.host == host && $0.username == username } ?? false
+    guard pending || shownFor else { return false }
     return !pendingSaves.contains { $0.key != tabID && $0.value.host == host && $0.value.username == username }
   }
 
   public func tabDidClose(_ tabID: UUID) {
+    if promptedSave?.tabID == tabID { promptedSave = nil }
     tabDidNavigate(tabID)
     pendingSaves[tabID] = nil
     recentUsernames[tabID] = nil
