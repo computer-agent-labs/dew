@@ -775,6 +775,16 @@ final class TwinTitlePill: NSView {
     TwinLayerMotion.set(view, frame: frame, animation: layoutMotion)
   }
 
+  /// A label's inset before and after its words (NSTextField's cell): SwiftUI's `Text` has none.
+  static let textInset: CGFloat = 2
+
+  /// Moved without a new size, its glyphs and favicon snap to the pixels again (`TwinPixelSnap`).
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let moved = newOrigin != frame.origin
+    super.setFrameOrigin(newOrigin)
+    if moved { needsLayout = true; TwinPixelSnap.relayout(self) }
+  }
+
   override func layout() {
     super.layout()
     layoutRowClip()
@@ -813,8 +823,9 @@ final class TwinTitlePill: NSView {
       if let image = TwinSymbols.image(symbol, pointSize: 15, weight: .semibold, color: color, appearance: appearance, scale: scale) {
         if (focusIndicator.contents as AnyObject?) !== image.image { focusIndicator.contents = image.image }
         if focusIndicator.contentsScale != scale { focusIndicator.contentsScale = scale }
-        let frame = CGRect(x: left + (Self.iconWidth - image.size.width) / 2, y: (height - image.size.height) / 2,
-                           width: image.size.width, height: image.size.height)
+        // Its bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`).
+        let frame = TwinPixelSnap.snap(CGRect(x: left + (Self.iconWidth - image.size.width) / 2, y: (height - image.size.height) / 2,
+                                              width: image.size.width, height: image.size.height), in: self)
         if focusIndicator.frame != frame { focusIndicator.frame = frame }
         let host = CGRect(x: left, y: 0, width: Self.iconWidth, height: height)
         if focusHost.frame != host { focusHost.frame = host }
@@ -937,7 +948,9 @@ final class TwinTitlePill: NSView {
       shownGroupOpacity = CGFloat(opacity)
       titleGroup.alphaValue = CGFloat(opacity)
     }
-    let textWidth = measuredTitle?.width ?? 0
+    // The words' own width: a label measures 2 pt of inset each side (NSTextField's cell), which SwiftUI's `Text` hasn't.
+    // Counted in, the group was 4 pt wider than today's and, centred, sat 2 pt left of it (measured, 19 Nov).
+    let textWidth = max(0, (measuredTitle?.width ?? 0) - 2 * Self.textInset)
     // The breadcrumb: 13 pt medium at 50 % (70 % with the pointer on the pill's zones), 5 pt before the favicon.
     var crumbWidth: CGFloat = 0
     if let crumb = s.crumb {
@@ -961,9 +974,12 @@ final class TwinTitlePill: NSView {
     put(titleGroup, CGRect(x: x, y: 0, width: groupWidth, height: height))
     publishTitleGap(titleX: x, s)
     if shownCrumb > 0 { put(breadcrumb, CGRect(x: 0, y: 0, width: max(0, shownCrumb - 5), height: height)) }
-    put(favicon, CGRect(x: shownCrumb, y: (height - 15) / 2, width: 15, height: 15))
+    // On the pixels SwiftUI puts today's favicon on (`TwinPixelSnap`): centred in the 30 pt row, a 7.5 pt inset rounds.
+    put(favicon, TwinPixelSnap.snap(CGRect(x: shownCrumb, y: (height - 15) / 2, width: 15, height: 15), in: titleGroup))
     let textHeight = measuredTitle?.height ?? 0
-    put(title, CGRect(x: shownCrumb + 19, y: (height - textHeight) / 2, width: max(0, groupWidth - shownCrumb - 19), height: textHeight))
+    // The label's frame takes its inset back on each side, so its words start 4 pt after the favicon, as today's.
+    put(title, CGRect(x: shownCrumb + 19 - Self.textInset, y: (height - textHeight) / 2,
+                      width: max(0, groupWidth - shownCrumb - 19) + 2 * Self.textInset, height: textHeight))
     if miniWindow {
       if strike.bar.superlayer == nil { titleGroup.layer?.addSublayer(strike.bar) }
       title.wantsLayer = true
@@ -1456,6 +1472,13 @@ final class TwinPillTitleArea: NSView {
 /// opens the history menu (the release is then swallowed), dragged out it no longer looks held.
 @MainActor
 final class TwinNavButton: NSView {
+  /// Moved without a new size, its glyph snaps to the pixels again (`TwinPixelSnap` depends on where it is).
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let moved = newOrigin != frame.origin
+    super.setFrameOrigin(newOrigin)
+    if moved { needsLayout = true }
+  }
+
   var action: (() -> Void)?
   /// Held 0.5 s: the history menu, from the surface (`HistoryMenu.show`).
   var longPress: ((NSView, NSEvent) -> Void)?
@@ -1580,8 +1603,9 @@ final class TwinNavButton: NSView {
                                         scale: window?.backingScaleFactor ?? 2) else { return }
     glyph.contents = image.image
     glyph.contentsScale = image.scale
-    glyph.bounds = CGRect(origin: .zero, size: image.size)
-    glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    // Its bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`).
+    TwinPixelSnap.place(glyph, CGRect(x: bounds.midX - image.size.width / 2, y: bounds.midY - image.size.height / 2,
+                                      width: image.size.width, height: image.size.height), in: self)
     if forward { glyph.setAffineTransform(CGAffineTransform(rotationAngle: .pi)) }
   }
 
@@ -1656,6 +1680,13 @@ final class TwinNavButton: NSView {
 /// A button to accessibility, named by its symbol (SwiftUI's `Button { Image(systemName:) }`).
 @MainActor
 final class TwinPillIconButton: NSView {
+  /// Moved without a new size, its glyph snaps to the pixels again (`TwinPixelSnap` depends on where it is).
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let moved = newOrigin != frame.origin
+    super.setFrameOrigin(newOrigin)
+    if moved { needsLayout = true }
+  }
+
   var action: (() -> Void)?
   var symbol: String { didSet { if symbol != oldValue { symbolChanged() } } }
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
@@ -1753,16 +1784,18 @@ final class TwinPillIconButton: NSView {
                                            cache: nil, offline: true, appearance: appearance, scale: scale) else { return }
       glyph.contents = drawn.image
       glyph.contentsScale = scale
-      glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
-      glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      let size = drawn.frame.size
+      TwinPixelSnap.place(glyph, CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                                        width: size.width, height: size.height), in: self)
       return
     }
     guard let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: color, appearance: appearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
     glyph.contents = image.image
     glyph.contentsScale = image.scale
-    glyph.bounds = CGRect(origin: .zero, size: image.size)
-    glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    // Its bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`).
+    TwinPixelSnap.place(glyph, CGRect(x: bounds.midX - image.size.width / 2, y: bounds.midY - image.size.height / 2,
+                                      width: image.size.width, height: image.size.height), in: self)
   }
 
   override func updateTrackingAreas() {
