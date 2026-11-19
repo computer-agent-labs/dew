@@ -481,6 +481,13 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(thumbnail.map(\.title), ["Open Link as Subpage", "Open Link as Side Page", "Open Link in Separate Page", ""]
                    + imageOpenItems + ["", "Set as Workspace Icon"], "a linked image: the link's items first")
     XCTAssertTrue(thumbnail[3].isSeparator)
+
+    // Quick's icon is Dew's (`editWorkspace` leaves it): no item that would do nothing.
+    let quick = actions.ensureQuick()
+    let quickPage = actions.createTab(in: quick, url: URL(string: "https://q.com")!, switchToTab: false)!
+    runtime.ensureBrowser(for: quickPage)
+    XCTAssertEqual(runtime.contextMenuActions(for: quickPage, context: image("https://i.com/p.png")).map(\.title), imageOpenItems,
+                   "no Set as Workspace Icon in Quick")
   }
 
   func testOnlyAWebImageOnAPageThatIsntPrivateIsSentOut() {
