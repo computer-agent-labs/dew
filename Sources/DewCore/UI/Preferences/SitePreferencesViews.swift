@@ -46,18 +46,17 @@ struct WebsitePreferencesView: View {
     return SettingsPage(id: "websites") {
       SettingsGroup("Across all websites") {
         if let provider = defaultsProvider {
-          let install = provider.defaultInstall(.adBlocker)
-          SettingsPicker("Ad blocker", subtitle: install.map { $0.isInstalling ? "Installing \($0.name)…" : "\($0.name) isn't installed yet." }
-                           ?? "Blocks ads and trackers. Turn it off for one site from its popup.",
-                         selection: Binding(get: { _ = revision; return provider.currentAdBlocker }, set: { provider.setDefaultAdBlocker($0); revision += 1 }),
-                         choices: provider.adBlockerChoices.map { DewChoice($0.title, $0.id) })
-          .e2eFrame("preferences.websites.adBlocker")
-          if let install, !install.isInstalling {
-            // Offline, or the store or Chrome said no: the pick stays, ads show until it's in (Dew tries once a launch).
-            SettingsRow("Not installed yet", subtitle: "Ads show until \(install.name) is in. Dew tries again when it next opens.") {
-              SettingsButton("Try again", id: "websites.adBlocker.retry") { provider.retryDefaultInstall(.adBlocker) }
-            }
-            .e2eFrame("preferences.websites.adBlockerRetry")
+          // Didn't install (offline, the store or Chrome said no): the pick stays, and the row says so, with Try again.
+          let current = provider.currentAdBlocker
+          let blocking = provider.adBlockerChoices.first { $0.id == current && $0.isExtension }?.title
+          SettingsDefaultPicker("Ad blocker", subtitle: "Blocks ads and trackers. Turn it off for one site from its popup.",
+                                install: provider.defaultInstall(.adBlocker),
+                                meanwhile: blocking.map { "\($0) blocks ads until it's in." } ?? "Ads show until it's in.",
+                                id: "websites.adBlocker",
+                                selection: Binding(get: { _ = revision; return provider.currentAdBlocker }, set: { provider.setDefaultAdBlocker($0); revision += 1 }),
+                                choices: provider.adBlockerChoices.map { DewChoice($0.title, $0.id) }) {
+            provider.retryDefaultInstall(.adBlocker)
+            revision += 1
           }
         }
         SettingsPicker("Notifications from workspaces", subtitle: "Every workspace, only the one you're in, or none. Each website still asks first.",

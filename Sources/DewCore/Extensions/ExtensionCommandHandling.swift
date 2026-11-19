@@ -73,19 +73,22 @@ public protocol ExtensionDefaultsProviding: AnyObject {
   func setDefaultAdBlocker(_ id: String)
   /// Setup's pick: quiet. Dew's own ad blocker installs once the person leaves Browse in peace (`installDewAdBlocker`).
   func setDefaultInSetup(_ id: String, kind: ExtensionDefaultKind)
-  /// The pick's extension while it isn't in (Settings' and Setup's rows): installing, or not installed yet (with Try
-  /// again); nil when nothing waits.
+  /// The pick's extension while it isn't in (Settings' rows): installing, or it didn't install (with Try again); nil
+  /// when nothing waits.
   func defaultInstall(_ kind: ExtensionDefaultKind) -> DefaultExtensionInstall?
   /// Try again.
   func retryDefaultInstall(_ kind: ExtensionDefaultKind)
 }
 
-/// A default's extension still to come in, for Settings' and Setup's rows.
+/// A default's extension still to come in, for Settings' rows (`SettingsDefaultPicker`).
 public struct DefaultExtensionInstall: Equatable, Sendable {
   public var name: String
   public var isInstalling: Bool
-  public init(name: String, isInstalling: Bool) {
+  /// Its last try failed: the row shows the problem (while a retry runs too).
+  public var hasFailed: Bool
+  public init(name: String, isInstalling: Bool, hasFailed: Bool = false) {
     self.name = name
     self.isInstalling = isInstalling
+    self.hasFailed = hasFailed
   }
 }

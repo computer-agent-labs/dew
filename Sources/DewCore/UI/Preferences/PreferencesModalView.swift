@@ -308,19 +308,19 @@ struct PasswordsPreferencesView<Manager: View>: View {
       if provider != nil {
         SettingsGroup {
           if let provider {
-            let install = provider.defaultInstall(.passwordManager)
-            SettingsPicker("Password manager", subtitle: install.map { $0.isInstalling ? "Installing \($0.name)…" : "\($0.name) isn't installed yet." }
-                             ?? "Fills in and saves your logins, addresses and cards.",
-                           selection: Binding(get: { _ = revision; return provider.currentPasswordManager },
-                                              set: { provider.setDefaultPasswordManager($0); revision += 1 }),
-                           choices: provider.passwordManagerChoices.filter { $0.id != ExtensionDefaults.off }.map { DewChoice($0.title, $0.id) })
-            .e2eFrame("preferences.passwords.manager")
-            if let install, !install.isInstalling {
-              // Offline, or the store or Chrome said no: the pick stays (Dew tries once a launch).
-              SettingsRow("Not installed yet", subtitle: "Dew tries again when it next opens.") {
-                SettingsButton("Try again", id: "passwords.manager.retry") { provider.retryDefaultInstall(.passwordManager) }
-              }
-              .e2eFrame("preferences.passwords.managerRetry")
+            // Didn't install (offline, the store or Chrome said no): the pick stays, and the row says so, with Try again.
+            let current = provider.currentPasswordManager
+            let filling = provider.passwordManagerChoices.first { $0.id == current }?.title
+            SettingsDefaultPicker("Password manager", subtitle: "Fills in and saves your logins, addresses and cards.",
+                                  install: provider.defaultInstall(.passwordManager),
+                                  meanwhile: current == ExtensionDefaults.off || filling == nil ? "Nothing fills in your logins until it's in."
+                                    : "\(filling ?? "") fills in your logins until it's in.",
+                                  id: "passwords.manager",
+                                  selection: Binding(get: { _ = revision; return provider.currentPasswordManager },
+                                                     set: { provider.setDefaultPasswordManager($0); revision += 1 }),
+                                  choices: provider.passwordManagerChoices.filter { $0.id != ExtensionDefaults.off }.map { DewChoice($0.title, $0.id) }) {
+              provider.retryDefaultInstall(.passwordManager)
+              revision += 1
             }
           }
         }

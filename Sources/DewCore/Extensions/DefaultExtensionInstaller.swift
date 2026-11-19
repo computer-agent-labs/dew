@@ -29,6 +29,9 @@ public final class DefaultExtensionInstaller {
   public let id: String
   public let name: String
   public private(set) var state: State = .idle
+  /// Its last try failed, and it hasn't come in since: a retry (Try again, the next launch's) is still a problem being
+  /// fixed, not a first install (Settings keeps the "didn't install" banner, with a spinner).
+  public private(set) var hasFailed = false
 
   @ObservationIgnored let store: any WebStoreInstalling
   @ObservationIgnored let manifest: String?
@@ -57,6 +60,7 @@ public final class DefaultExtensionInstaller {
     state = .installing
     let outcome = await run()
     state = outcome
+    if case .failed = outcome { hasFailed = true } else { hasFailed = false }
     return outcome
   }
 

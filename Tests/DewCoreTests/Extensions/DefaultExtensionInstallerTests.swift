@@ -79,9 +79,11 @@ final class DefaultExtensionInstallerTests: XCTestCase {
     let state4 = await installer.install()
     XCTAssertEqual(state4, .failed("store unreachable"))
     XCTAssertEqual(store.installed, [])
+    XCTAssertTrue(installer.hasFailed, "Settings: didn't install, and a retry keeps saying so")
     store.unreachable = false
     let state5 = await installer.install()
     XCTAssertEqual(state5, .installed)
+    XCTAssertFalse(installer.hasFailed, "in: the row is normal again")
 
     // The account closing (or Dew quitting) ends it there: no store fetch.
     let closing = FakeStore()

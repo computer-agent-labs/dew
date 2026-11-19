@@ -21,10 +21,10 @@ extension ExtensionsSystem {
   /// Only once an install was tried this launch: running, or it didn't come in (before the launch's look, or with
   /// nothing tried, the rows say nothing).
   func defaultInstall(_ kind: ExtensionDefaultKind) -> DefaultExtensionInstall? {
-    guard let id = waitingID(kind), let state = defaultInstallers[id]?.state else { return nil }
-    switch state {
-    case .installing: return DefaultExtensionInstall(name: Self.name(id, model: model), isInstalling: true)
-    case .failed: return DefaultExtensionInstall(name: Self.name(id, model: model), isInstalling: false)
+    guard let id = waitingID(kind), let installer = defaultInstallers[id] else { return nil }
+    switch installer.state {
+    case .installing: return DefaultExtensionInstall(name: Self.name(id, model: model), isInstalling: true, hasFailed: installer.hasFailed)
+    case .failed: return DefaultExtensionInstall(name: Self.name(id, model: model), isInstalling: false, hasFailed: true)
     case .idle, .installed, .declined: return nil
     }
   }

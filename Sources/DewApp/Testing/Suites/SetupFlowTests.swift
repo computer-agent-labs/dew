@@ -321,7 +321,7 @@ extension DewAccountSuites {
         ctx.expect(env.context.webStoreTabID(for: bitwarden) == nil && env.context.tabs.count == tabsBefore, "no store page behind the setup")
         ctx.expectEqual(extensions.currentPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain until it's in")
         try await ctx.waitUntil("the store unreachable: not installed yet", timeout: 10) {
-          extensions.defaultInstall(.passwordManager) == DefaultExtensionInstall(name: "Bitwarden", isInstalling: false)
+          extensions.defaultInstall(.passwordManager) == DefaultExtensionInstall(name: "Bitwarden", isInstalling: false, hasFailed: true)
         }
         ctx.expectEqual(extensions.model.pendingDefaults[.passwordManager], bitwarden, "the pick stays for the next launch's try")
         extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)

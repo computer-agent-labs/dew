@@ -109,6 +109,98 @@ final class AdBlockerSuites: E2ESuiteProvider {
           ctx.expectEqual(again, ["adsense": "blocked", "gpt": "blocked"], "blocked again")
         }
       }
+
+      s.test("Settings: a default's extension that didn't install shows it in its row, with Try again (a spinner while it retries)",
+             timeout: 120, requires: [.shellDriver, .commandDriver, .realEngine]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let extensions = try ctx.unwrap(system.extensions, "extensions system")
+        let model = extensions.model
+        let env = system.env
+        let id = UBlockOriginLite.id
+        let bitwarden = ExtensionDefaults.passwordManagers[4].id
+        let blockerBefore = extensions.currentAdBlocker
+        let store = SettingsGateStore()
+        ctx.onCleanup {
+          store.open()
+          extensions.installsDefaultExtensions = false
+          extensions.defaultsStore = nil
+          extensions.defaultInstallers = [:]
+          env.modals.dismiss()
+          model.cancelExpectedInstall(bitwarden)
+          model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+          model.setDefaultAdBlocker(blockerBefore)
+        }
+
+        @MainActor func capture(_ category: PreferencesCategory, _ name: String) async {
+          if env.modals.modal != .accountPreferences(category) { env.modals.present(.accountPreferences(category)) }
+          await ctx.sleep(1)
+          ctx.capture(w, name)
+        }
+
+        try await ctx.step("the normal row: nothing waits") {
+          if model.info(id) != nil { try await model.uninstall(id) }
+          model.setDefaultAdBlocker(ExtensionDefaults.builtIn)
+          extensions.installsDefaultExtensions = true
+          extensions.defaultsStore = store
+          ctx.expect(extensions.defaultInstall(.adBlocker) == nil, "nothing tried")
+          await capture(.websiteSettings(.settings), "settings-adblocker-normal")
+        }
+
+        try await ctx.step("uBlock Origin Lite didn't install (the store unreachable): the row says so, with Try again") {
+          extensions.installDefaultsAtLaunch()
+          try await ctx.waitUntil("didn't install", timeout: 10) {
+            extensions.defaultInstall(.adBlocker).map { !$0.isInstalling } ?? false
+          }
+          ctx.expect(model.info(id) == nil, "not installed")
+          await capture(.websiteSettings(.settings), "settings-adblocker-failed")
+        }
+
+        try await ctx.step("Try again: a spinner while it retries, then it didn't install again") {
+          store.hold()
+          extensions.retryDefaultInstall(.adBlocker)
+          try await ctx.waitUntil("retrying", timeout: 5) { extensions.defaultInstall(.adBlocker)?.isInstalling == true }
+          await capture(.websiteSettings(.settings), "settings-adblocker-retrying")
+          store.open()
+          try await ctx.waitUntil("didn't install again", timeout: 10) {
+            extensions.defaultInstall(.adBlocker).map { !$0.isInstalling } ?? false
+          }
+          env.modals.dismiss()
+          await ctx.sleep(0.5)
+        }
+
+        try await ctx.step("a password manager picked (Bitwarden) didn't install: its row in Passwords & AutoFill says so") {
+          extensions.setDefaultInSetup(bitwarden, kind: .passwordManager)
+          try await ctx.waitUntil("didn't install", timeout: 10) {
+            extensions.defaultInstall(.passwordManager).map { !$0.isInstalling } ?? false
+          }
+          ctx.expectEqual(extensions.currentPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain until it's in")
+          await capture(.passwordManager, "settings-passwords-failed")
+        }
+      }
     }]
   }
+}
+
+/// The Chrome Web Store for Settings' failure captures: unreachable (nothing installs), and held while a retry's spinner
+/// is captured.
+@MainActor
+private final class SettingsGateStore: WebStoreInstalling {
+  private var held = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+
+  func hold() { held = true }
+  func open() {
+    held = false
+    waiters.forEach { $0.resume() }
+    waiters = []
+  }
+
+  func install(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String) { (false, "error:offline") }
+  func currentManifest(_ id: String) async -> WebStoreManifest.Lookup {
+    if held { await withCheckedContinuation { waiters.append($0) } }
+    return .unreachable
+  }
+  func permissionWarnings(forManifest manifest: String) async -> [String]? { nil }
+  func isInstalled(_ id: String) async -> Bool { false }
 }
