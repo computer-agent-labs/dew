@@ -350,8 +350,10 @@ final class TwinEditableDecor {
       surface.frame = frame
       let arriving = badge.superview !== container || !self.editing
       if badge.superview !== container { container.addSubview(badge, positioned: .above, relativeTo: surface) }
-      // Clear of the place's outline, which runs along the first button's edge and the buttons' tops.
-      badge.frame = CGRect(x: frame.minX + 1, y: frame.minY + 1, width: 14, height: 14)
+      // Clear of the place's outline, which runs along the first button's edge and the buttons' tops; moving with its
+      // button on the layout's curve (set at once it stood at its end while the button glided there).
+      TwinLayerMotion.set(badge, frame: CGRect(x: frame.minX + 1, y: frame.minY + 1, width: 14, height: 14),
+                          animation: arriving ? nil : motion)
       generation += 1
       if arriving, let layer = badge.layer {
         // `.transition(.scale.combined(with: .opacity))`, about its centre.
@@ -561,6 +563,8 @@ final class TwinButtonCluster: NSView {
         view = made
         views[item] = view
         addSubview(view, positioned: .below, relativeTo: overflow)
+        // Made at the row's start (its init frame): it arrives where it's laid out, not gliding in from there.
+        made.isHidden = true
       } else {
         continue
       }
@@ -720,6 +724,12 @@ final class TwinButtonCluster: NSView {
       if arriving || view.frame.isEmpty { TwinLayerMotion.set(view, frame: frame, animation: nil) } else { put(view, frame) }
       decors[item]?.update(editing: state.editing, dragged: state.dragged == item, visible: true, frame: frame, in: self,
                            motion: layoutMotion)
+      // One arriving under a change fades in where it lands (the HStack's insertion, `.opacity`), as the others glide.
+      if arriving, let motion = layoutMotion, let layer = view.layer {
+        let shown = CGFloat(layer.opacity)
+        TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil)
+        TwinLayerMotion.set(layer, "opacity", to: shown, animation: motion)
+      }
       x += width
     }
     if self.place == .topBar {
