@@ -118,8 +118,11 @@ final class TwinEmptyDropArea: NSView {
       ])
     }
     let inner = area.insetBy(dx: 18, dy: 18)
-    text.preferredMaxLayoutWidth = max(0, inner.width)
-    let ts = text.sizeThatFits(NSSize(width: max(0, inner.width), height: .greatestFiniteMagnitude))
+    // The label keeps 2 pt either side of its text (`TwinLabel`): its wrapping width is 4 pt wider than the text's, as
+    // today's `Text` wraps at the inner width itself (Quick's line broke a word early).
+    text.preferredMaxLayoutWidth = max(0, inner.width + 4)
+    let ts = text.sizeThatFits(NSSize(width: max(0, inner.width + 4), height: .greatestFiniteMagnitude))
+    let scale = window?.backingScaleFactor ?? 2
     // Side's icon: once the area is as tall as it'd need (a point short still fits).
     let showsIcon = section == .side
       && area.height + 2 * inset >= TabListRowMetrics.emptyDropAreaHeight(for: section, width: area.width, icon: true) - 1
@@ -133,8 +136,12 @@ final class TwinEmptyDropArea: NSView {
       iconHeight = image.size.height + 10
     }
     let stackTop = area.midY - (iconHeight + ts.height) / 2
-    if showsIcon { glyph.position = CGPoint(x: area.midX, y: stackTop + (iconHeight - 10) / 2) }
-    text.frame = CGRect(x: area.midX - ts.width / 2, y: stackTop + iconHeight, width: ts.width, height: ts.height)
+    // On whole pixels as SwiftUI places them; the text's own origin (2 pt inside the label's frame) is the rounded one.
+    if showsIcon, let size = glyph.bounds.size as CGSize? {
+      glyph.frame = TwinPixel.centred(size, on: CGPoint(x: area.midX, y: stackTop + (iconHeight - 10) / 2), scale: scale)
+    }
+    text.frame = CGRect(x: TwinPixel.round(area.midX - (ts.width - 4) / 2, scale: scale) - 2,
+                        y: TwinPixel.round(stackTop + iconHeight, scale: scale), width: ts.width, height: ts.height)
   }
 
   override func viewDidChangeEffectiveAppearance() {
