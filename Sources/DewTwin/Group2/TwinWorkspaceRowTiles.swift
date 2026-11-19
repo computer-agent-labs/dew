@@ -196,7 +196,9 @@ class TwinWorkspaceRowTileBase: NSView {
     let mirrored = layer.contentsAreFlipped() != isFlipped
     let corner = CGPoint(x: rect.minX, y: mirrored ? bounds.height - rect.maxY : rect.minY)
     let p = window.convertPointToBacking(convert(corner, to: nil))
-    let snapped = convert(window.convertPointFromBacking(CGPoint(x: p.x.rounded(), y: p.y.rounded())), from: nil)
+    // A half pixel goes right and down the screen, as SwiftUI rounds (the backing's y runs up: down is the lower pixel;
+    // 19 Nov: `.rounded()` took it up, every tile's glyph a pixel above today's at 1x).
+    let snapped = convert(window.convertPointFromBacking(CGPoint(x: (p.x + 0.5).rounded(.down), y: (p.y - 0.5).rounded(.up))), from: nil)
     return CGRect(origin: CGPoint(x: snapped.x, y: mirrored ? bounds.height - snapped.y - rect.height : snapped.y), size: rect.size)
   }
 
@@ -552,6 +554,9 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       badge.layer?.sublayerTransform = t
       badge.frame.origin.x += 6
       badge.frame.origin.y += 5
+      // On the window's pixels, as SwiftUI places the overlay (the tile sits at a fraction of a point; 19 Nov:
+      // the numbers were half a pixel left and up of today's).
+      if let layer { badge.frame = onWindowPixels(badge.frame, in: layer) }
     }
   }
 

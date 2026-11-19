@@ -104,6 +104,29 @@ final class TwinWorkspaceRowTitle: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// `rect` (this view's, top-down) moved so its top-left corner is on the window's pixels, as SwiftUI places an image: a
+  /// half-pixel goes right and down the screen (19 Nov: the 21 × 17 house centred in the 16 pt box sat at
+  /// −0.5 pt, half a pixel above today's at 1x). In the window's backing pixels, as the row's tiles do it
+  /// (`TwinWorkspaceRowTileBase.onWindowPixels`).
+  private func onWindowPixels(_ rect: CGRect) -> CGRect {
+    guard let window else { return rect }
+    let p = window.convertPointToBacking(convert(rect.origin, to: nil))
+    let snapped = convert(window.convertPointFromBacking(CGPoint(x: (p.x + 0.5).rounded(.down), y: (p.y - 0.5).rounded(.up))), from: nil)
+    return CGRect(origin: snapped, size: rect.size)
+  }
+
+  /// The icon's place before its snap, so a move of the title snaps it again without a layout.
+  private var iconUnsnapped: CGRect?
+
+  /// The title moved (not resized): its icon back onto the window's pixels.
+  private func resnapIcon() {
+    guard let iconUnsnapped else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    icon.frame = onWindowPixels(iconUnsnapped)
+    CATransaction.commit()
+  }
+
   /// What the title shows (WorkspaceRowTitleView's inputs), read in its observation and kept: `layout()` reads only this.
   private struct Shown: Equatable {
     var workspace: UUID?
@@ -241,7 +264,8 @@ final class TwinWorkspaceRowTitle: NSView {
     // The ⋯ (a page row's action: its whole box the button), the extensions moving over for it.
     let showsMore = settingsShown
     let moreFrame = CGRect(x: bounds.width - Metrics.tabPadding - Self.moreWidth, y: 0, width: Self.moreWidth, height: bounds.height)
-    more.frame = moreFrame
+    // `.padding(.vertical, Metrics.tabPadding)` round the button: its chip and its clicks inside that.
+    more.frame = moreFrame.insetBy(dx: 0, dy: Metrics.tabPadding)
     more.editing = editing != nil
     if shownSettings != showsMore {
       let animated = shownSettings != nil
@@ -314,7 +338,9 @@ final class TwinWorkspaceRowTitle: NSView {
       // The glyph's box, centred in the column (a wider glyph takes its own width).
       let w = max(box, drawn.frame.width)
       glyph = CGRect(x: column.midX - w / 2, y: (bounds.height - box) / 2, width: w, height: box)
-      icon.frame = drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY)
+      let place = drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY)
+      iconUnsnapped = place
+      icon.frame = onWindowPixels(place)
     }
     icon.isHidden = drawn == nil
     // The bubble: a 30 pt circle centred on the glyph itself.
@@ -387,6 +413,7 @@ final class TwinWorkspaceRowTitle: NSView {
     // The popover shows only beside a title in a window.
     if window != nil { sync() }
     needsLayout = true
+    resnapIcon()
   }
 
   // MARK: Keyboard (the workspaces button is a Button: Full Keyboard Access tabs to it, Space presses it)
@@ -412,6 +439,7 @@ final class TwinWorkspaceRowTitle: NSView {
     super.setFrameOrigin(newOrigin)
     // Moved without resizing (the applets above changed): the controller hears the new place.
     needsLayout = true
+    resnapIcon()
   }
 
   // MARK: Pointer
@@ -481,34 +509,25 @@ final class TwinWorkspaceRowTitle: NSView {
   }
 
   /// The ⋯ (`.buttonStyle(.tabIcon)`: a page row's ⋯, bold 13, upright dots), its tooltip "Workspace settings" while
-  /// hovered and the settings closed.
-  final class MoreButton: NSView {
+  /// hovered and the settings closed. The page rows' action button (`TwinTabActionButton`, today's `tabActionStyle(.icon)`):
+  /// primary 60 % at 85 % until hovered, on primary 8 % when hovered (19 Nov: it drew label / secondary dots
+  /// with no hover chip).
+  final class MoreButton: TwinTabActionButton {
     weak var app: AppState?
-    var action: (() -> Void)?
-    var isEnabledButton = false { didSet { if isEnabledButton != oldValue { TwinPointer.refresh(self) } } }
+    var isEnabledButton = false { didSet { isEnabled = isEnabledButton } }
     var editing = false { didSet { if editing != oldValue { tooltip?.dismiss() } } }
-    private let dots = TwinStillLayer()
-    private var tracking: NSTrackingArea?
-    private(set) var hovering = false
     private var tooltip: TwinToolTip?
 
-    override init(frame: NSRect) {
-      super.init(frame: frame)
-      wantsLayer = true
-      dots.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-      layer?.addSublayer(dots)
-      setAccessibilityElement(true)
-      setAccessibilityRole(.button)
+    init() {
+      super.init(symbol: "ellipsis", rotation: -.pi / 2)
+      isEnabled = false
       setAccessibilityLabel("Workspace settings")
       setAccessibilityIdentifier("workspaceTitle.settings")
       E2EViewFramesTwin.tag(self, "workspaceRow.settings")
-      TwinPointer.button(self) { [weak self] in self?.isEnabledButton ?? false }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
@@ -521,46 +540,12 @@ final class TwinWorkspaceRowTitle: NSView {
       }
     }
 
-    override func layout() {
-      super.layout()
-      let appearance = effectiveAppearance
-      if let image = TwinSymbols.image("ellipsis", pointSize: 13, weight: .bold, color: hovering ? .labelColor : .secondaryLabelColor,
-                                       appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-        dots.contents = image.image
-        dots.contentsScale = image.scale
-        dots.bounds = CGRect(origin: .zero, size: image.size)
-        dots.position = CGPoint(x: bounds.midX, y: bounds.midY)
-        dots.setAffineTransform(CGAffineTransform(rotationAngle: .pi / 2))
-      }
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { isEnabledButton ? super.hitTest(point) : nil }
-
-    override func updateTrackingAreas() {
-      super.updateTrackingAreas()
-      if let tracking { removeTrackingArea(tracking) }
-      // Pointer action: none — the hover look
-      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-      addTrackingArea(area)
-      tracking = area
-    }
-
-    // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
-    // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
       super.viewWillMove(toWindow: newWindow)
       // Gone from under the pointer (the settings closed with the title unhovered): no exit comes.
-      if newWindow == nil { hovering = false }
+      if newWindow == nil { resetHover() }
     }
-    // Pointer action: none — a button
-    override func mouseDown(with event: NSEvent) {}
-    // Pointer action: none — a button
-    override func mouseUp(with event: NSEvent) {
-      guard isEnabledButton, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-      action?()
-    }
+
     override func accessibilityPerformPress() -> Bool { action?(); return true }
   }
 
@@ -627,8 +612,9 @@ final class TwinWorkspaceRowTitle: NSView {
           return view
         }()
         view.cornerRadius = TwinWorkspaceRowTitle.bubble / 2
-        glassFill.layer?.backgroundColor = fill.cgColor(in: appearance)
-        glassFill.alphaValue = glassOpacity
+        // Today's FrameGlass: `fill.opacity(glassOpacity)` on one layer, as the row's rest background (measured 19 Nov).
+        glassFill.layer?.backgroundColor = fill.opacity(glassOpacity).cgColor(in: appearance)
+        glassFill.alphaValue = 1
         circle.isHidden = true
       } else {
         glass?.removeFromSuperview()

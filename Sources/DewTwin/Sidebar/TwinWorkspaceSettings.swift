@@ -16,7 +16,7 @@ import DewCore
 final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   private let app: AppState
   let workspace: Workspace
-  private let iconButton = TwinStandardButton()
+  private let iconButton = FocusableButton()
   private let iconLayer = TwinStillLayer()
   private let nameBox = TwinStillLayer()
   private let field: SidebarNSTextField
@@ -58,6 +58,9 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     var hasPages = false
     var accent = NSColor.clear
     var background = NSColor.clear
+    /// The name being typed (`WorkspaceLiveState.typedTitle`): today's field is bound to it, so a write from elsewhere
+    /// shows in the field.
+    var typedTitle = ""
 
     init() {}
 
@@ -72,6 +75,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       hasPages = !workspace.tabs.isEmpty
       accent = app.palette.accent
       background = app.palette.background
+      typedTitle = workspace.liveState.typedTitle
     }
   }
 
@@ -125,7 +129,9 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     field.usesSingleLineMode = true
     field.cell?.isScrollable = true
     field.placeholderString = "Enter title…"
-    field.stringValue = newTitle
+    // Today's `SidebarTextField(…, kerning: 0.1)`: the name as kerned text the field keeps while typing.
+    field.allowsEditingTextAttributes = true
+    setField(newTitle)
     field.delegate = self
     field.setAccessibilityIdentifier("workspaceTitle.rename")
     E2EViewFramesTwin.tag(field, "workspaceSettings.name")
@@ -156,6 +162,11 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
       self.shown = Shown(self)
+      // Today's `Bindable(workspace.liveState).typedTitle`: a name written elsewhere shows in the field.
+      if self.shown.typedTitle != self.newTitle {
+        self.newTitle = self.shown.typedTitle
+        self.setField(self.newTitle)
+      }
       self.update()
       self.fittingSizeChanged?()
     })
@@ -171,6 +182,36 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// The icon button as today's SwiftUI Button is with keyboard navigation on: a key view, the system's focus ring round
+  /// its 10 pt corners, Space presses it. SwiftUI focuses a popover's first focusable as it opens, so it has the ring then
+  /// (19 Nov: with keyboard navigation on, today's Workspace Settings showed the ring round
+  /// the icon in every capture).
+  final class FocusableButton: TwinStandardButton {
+    override var acceptsFirstResponder: Bool { FullKeyboardAccess.shared.isOn && isEnabled }
+    override var canBecomeKeyView: Bool { FullKeyboardAccess.shared.isOn && isEnabled }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill() }
+    override func keyDown(with event: NSEvent) {
+      if event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " " {
+        action?()
+        return
+      }
+      super.keyDown(with: event)
+    }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    // As it opens, the first key view takes the focus (today's popover focuses the icon button), unless the name is
+    // being typed (`editing == .title` gives the field the keyboard).
+    guard window != nil else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let window = self.window, FullKeyboardAccess.shared.isOn, self.editing != .title,
+            window.firstResponder === window || window.firstResponder == nil else { return }
+      window.makeFirstResponder(self.iconButton)
+    }
+  }
 
   private var editing: WorkspaceLiveState.EditingAttribute? { shown.editing }
   private var showCancel: Bool { newTitle.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -295,6 +336,12 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     return items
   }
 
+  /// The field's text as today's `SidebarTextField.apply` sets it: kerned 0.1, in its font, in the label colour.
+  private func setField(_ value: String) {
+    let font = field.font ?? .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .medium)
+    field.attributedStringValue = NSAttributedString(string: value, attributes: [.kern: 0.1, .font: font, .foregroundColor: NSColor.labelColor])
+  }
+
   func controlTextDidBeginEditing(_ notification: Notification) { field.configureEditor() }
   func controlTextDidChange(_ notification: Notification) {
     newTitle = field.stringValue
@@ -324,11 +371,11 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     if showSurpriseMe {
       let pick = RandomWorkspaceNames.all.randomElement() ?? ("…", "circle.fill")
       newTitle = pick.title
-      field.stringValue = newTitle
+      setField(newTitle)
       icon = pick.icon
     } else if showCancel {
       newTitle = workspace.title ?? ""
-      field.stringValue = newTitle
+      setField(newTitle)
       needsLayout = true
       return
     }
@@ -435,7 +482,9 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     }
     // The profile's button: under the picker 0, else its own (50 % while Incognito is on, `isEnabledButton`).
     Self.fade(profileButton, to: showsPicker ? 0 : (profileButton.isEnabledButton ? 1 : 0.5), motion: fadeMotion)
-    picker?.frame = CGRect(x: 15 - 12, y: y - 12, width: Self.width - 30 + 24, height: max(settingsHeight, 220) + 12)
+    // Today's editor is as wide as its ScrollView (280 pt and a legacy scroll bar), centred over the 280 pt section.
+    let scroller = TwinIconPicker.legacyScrollerWidth
+    picker?.frame = CGRect(x: 15 - 12 - scroller / 2, y: y - 12, width: Self.width - 30 + 24 + scroller, height: max(settingsHeight, 220) + 12)
     let ps = preferences.intrinsicContentSize
     preferences.frame = CGRect(x: 15 - 2, y: y, width: ps.width, height: ps.height)
     y += preferencesHeight + 12
@@ -443,7 +492,11 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: 15 - 2, y: y + (height - ls.height) / 2, width: ls.width, height: ls.height)
       Self.fade(label, to: showsPicker ? 0 : (dimmed ? 0.5 : 1), motion: fadeMotion)
-      help.frame = CGRect(x: label.frame.maxX - 2 + 8, y: y + (height - 16) / 2, width: 16, height: 16)
+      // 8 pt after the label's words at their own width (the label's frame is that rounded up), the origin on a pixel as
+      // SwiftUI's HStack places it (19 Nov: the "?" sat 0.74 px right and half a pixel high).
+      let words = label.attributedStringValue.length > 0 ? label.attributedStringValue.size().width
+        : (label.stringValue as NSString).size(withAttributes: [.font: label.font as Any]).width
+      help.frame = TwinPixel.origin(CGRect(x: 15 + words + 8, y: y + (height - 16) / 2, width: 16, height: 16), scale: window?.backingScaleFactor ?? 2)
       trailing.frame = CGRect(x: Self.width - 15 - size.width, y: y + (height - size.height) / 2, width: size.width, height: size.height)
       y += height + 12
     }
@@ -484,8 +537,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         glyph.contents = image.image
         glyph.contentsScale = image.scale
-        glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
-                             height: image.size.height)
+        glyph.frame = TwinPixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
       }
     }
   }
