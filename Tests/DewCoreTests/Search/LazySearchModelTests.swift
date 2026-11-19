@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import DewCore
 
@@ -597,6 +598,30 @@ final class LazySearchModelTests: XCTestCase {
     let text = makeModel()
     text.choose(at: 0)
     XCTAssertTrue(lastAction?.contains("google.com/search") == true, "copied words are searched: \(lastAction ?? "")")
+
+    // A copy marked concealed (a password manager's: Dew's own, 1Password's) isn't offered: ⏎ on the empty bar would
+    // search it.
+    context.copySecretToPasteboard("hunter2")
+    XCTAssertNotEqual(makeModel().flatOptions.first?.action, .pasteAndGo, "a copied secret isn't offered to Paste and go")
+    XCTAssertFalse(context.log.contains { $0.contains("hunter2") }, "the secret isn't recorded")
+  }
+
+  /// The real clipboard's side of it, on a private pasteboard: a secret Dew copies is marked concealed, transient and this
+  /// Mac's only, and Paste and go's count skips any concealed text, whoever copied it.
+  func testConcealedClipboardTextIsntOffered() throws {
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("dew-tests-\(UUID().uuidString)"))
+    defer { pasteboard.releaseGlobally() }
+    pasteboard.clearContents()
+    pasteboard.setString("pasta recipes", forType: .string)
+    XCTAssertEqual(SecretClipboard.offerableTextChangeCount(pasteboard), pasteboard.changeCount, "plain text is offered")
+    SecretClipboard.copy("hunter2", to: pasteboard)
+    XCTAssertNil(SecretClipboard.offerableTextChangeCount(pasteboard), "Dew's own secret")
+    XCTAssertEqual(pasteboard.string(forType: .string), "hunter2", "still pastes")
+    XCTAssertNotNil(pasteboard.availableType(from: [NSPasteboard.PasteboardType("org.nspasteboard.TransientType")]))
+    pasteboard.clearContents()
+    pasteboard.setString("correct-horse", forType: .string)
+    pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+    XCTAssertNil(SecretClipboard.offerableTextChangeCount(pasteboard), "another app's concealed copy")
   }
 
   /// ⌘⌥V / "Paste link as new page" opens the copied address; plain words aren't a link.

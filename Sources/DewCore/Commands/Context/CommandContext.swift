@@ -329,10 +329,14 @@ public protocol CommandContext: AnyObject {
   func toggleExtensionPopup(_ extensionID: String)
   func importUnpackedExtension()
   func copyToPasteboard(_ string: String)
+  /// A password or card number on the clipboard (`SecretClipboard.copy`): this Mac only, concealed and transient, so
+  /// clipboard managers don't keep it, Universal Clipboard doesn't send it, and Paste and Go doesn't offer it.
+  func copySecretToPasteboard(_ string: String)
   /// The clipboard's text, if any ("Paste link as new page").
   func pasteboardString() -> String?
-  /// The clipboard's change count while it holds text or a link, else nil. Reads only what kind of thing is there, not
-  /// the thing: Paste and Go offers its row without reading the clipboard (no paste prompt from macOS until it's picked).
+  /// The clipboard's change count while it holds text or a link that isn't marked concealed (a password manager's copy),
+  /// else nil. Reads only what kind of thing is there, not the thing: Paste and Go offers its row without reading the
+  /// clipboard (no paste prompt from macOS until it's picked), and never offers a secret (`SecretClipboard`).
   func pasteboardTextChangeCount() -> Int?
   /// Opens the system share sheet / Mail etc. for pages (backend-free part of sharing).
   func openURLExternally(_ url: URL)
@@ -531,10 +535,10 @@ public extension CommandContext {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(string, forType: .string)
   }
+  func copySecretToPasteboard(_ string: String) { SecretClipboard.copy(string, to: .general) }
   func pasteboardString() -> String? { NSPasteboard.general.string(forType: .string) }
-  func pasteboardTextChangeCount() -> Int? {
-    NSPasteboard.general.availableType(from: [.string, .URL]) == nil ? nil : NSPasteboard.general.changeCount
-  }
+  func pasteboardTextChangeCount() -> Int? { SecretClipboard.offerableTextChangeCount(.general) }
+
   func openURLExternally(_ url: URL) { NSWorkspace.shared.open(url) }
   func performAIAction(_ action: AIAction, tabID: UUID?) {
     showToast(ToastRequest(title: "Dew Agent is not available yet", subtitle: "This feature needs the Dew backend.", icon: "sparkles", sentiment: .negative))

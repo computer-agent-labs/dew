@@ -218,7 +218,7 @@ final class PasswordsSystem {
     Task { @MainActor in
       guard await authenticate(reason: "copy your credentials for \(credential.prettyHost) to your clipboard"),
             let password = try? controller.store.password(host: credential.host, username: credential.username) else { return }
-      context.copyToPasteboard(password)
+      context.copySecretToPasteboard(password)
       context.showToast(ToastRequest(title: "Password copied to clipboard", icon: "clipboard.fill", importance: .critical))
     }
   }

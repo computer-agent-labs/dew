@@ -151,19 +151,9 @@ final class AutofillSystem {
     Task { @MainActor in
       guard let passwords, await passwords.authenticate(reason: "copy your \(card.displayName) number to your clipboard"),
             let secret = try? controller.store.cardSecret(id: card.id) else { return }
-      Self.copyConcealed(secret.number)
+      passwords.context.copySecretToPasteboard(secret.number)
       passwords.context.showToast(ToastRequest(title: "Card number copied", icon: "clipboard.fill", importance: .critical))
     }
-  }
-
-  /// A card's number (or detail) on the clipboard for this Mac only: marked concealed and transient, so clipboard managers
-  /// that follow nspasteboard.org don't keep it and Universal Clipboard doesn't send it to other devices.
-  static func copyConcealed(_ string: String) {
-    let pasteboard = NSPasteboard.general
-    _ = pasteboard.prepareForNewContents(with: .currentHostOnly)
-    pasteboard.setString(string, forType: .string)
-    pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-    pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
   }
 
   func openSettings(_ kind: AutofillKind) {

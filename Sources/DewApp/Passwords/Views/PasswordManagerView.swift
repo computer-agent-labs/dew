@@ -242,8 +242,8 @@ struct CredentialDetailView: View {
     }
   }
 
-  private func copy(_ value: String, _ what: String) {
-    system.context.copyToPasteboard(value)
+  private func copy(_ value: String, _ what: String, secret: Bool) {
+    if secret { system.context.copySecretToPasteboard(value) } else { system.context.copyToPasteboard(value) }
     system.context.showToast(ToastRequest(title: "\(what) copied!", icon: "clipboard.fill", importance: .critical))
   }
 
@@ -359,7 +359,7 @@ struct CredentialDetailView: View {
         }
         .textFieldStyle(.plain)
         if !text.wrappedValue.isEmpty {
-          Button { copy(text.wrappedValue, title) } label: { Image(systemName: "doc.on.doc") }
+          Button { copy(text.wrappedValue, title, secret: secure) } label: { Image(systemName: "doc.on.doc") }
             .buttonStyle(.basic)
             .dewToolTip("Copy \(title.lowercased())")
         }
