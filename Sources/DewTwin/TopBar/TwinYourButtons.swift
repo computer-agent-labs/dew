@@ -207,15 +207,20 @@ final class TwinSpaceSlot: NSView {
 @MainActor
 enum TwinYourButtons {
   /// A place's dashed outline while customizing (`ButtonEditing.outline`): 8 pt continuous corners, 1 pt dashes of 3 and
-  /// 3, the primary at 30 %, inside the place's own frame.
-  static func outline(_ layer: CAShapeLayer, in rect: CGRect, shown: Bool, appearance: NSAppearance) {
+  /// 3, the primary at 30 %, inside the place's own frame. A place that grows or shrinks while customizing takes its outline
+  /// along on `motion` (the overlay's shape follows the buttons' frame on each frame of today's glide); one coming in is
+  /// drawn at once.
+  static func outline(_ layer: CAShapeLayer, in rect: CGRect, shown: Bool, appearance: NSAppearance, motion: Animation? = nil) {
+    let arriving = layer.isHidden
     layer.isHidden = !shown
     guard shown else { return }
     layer.fillColor = nil
     layer.lineWidth = 1
     layer.lineDashPattern = [3, 3]
-    layer.frame = rect
-    layer.path = TwinShapes.continuous(CGRect(origin: .zero, size: rect.size).insetBy(dx: 0.5, dy: 0.5), radius: 7.5)
+    let move = arriving ? nil : motion
+    TwinLayerMotion.set(layer, frame: rect, animation: move)
+    TwinLayerMotion.set(layer, path: TwinShapes.continuous(CGRect(origin: .zero, size: rect.size).insetBy(dx: 0.5, dy: 0.5), radius: 7.5),
+                        animation: move)
     layer.strokeColor = NSColor.labelColor.withAlphaComponent(0.3).cgColor(in: appearance)
   }
 
@@ -763,7 +768,7 @@ final class TwinButtonCluster: NSView {
       taggedAnchors = anchors
     }
     // While customizing: the outline inside the place's own frame; where drops land.
-    TwinYourButtons.outline(outline, in: bounds, shown: state.editing, appearance: appearance)
+    TwinYourButtons.outline(outline, in: bounds, shown: state.editing, appearance: appearance, motion: layoutMotion)
     let probe = barProbe ?? self
     if state.editing != registeredBar || state.editing {
       registeredBar = state.editing

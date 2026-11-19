@@ -306,7 +306,7 @@ final class TwinTitlePill: NSView {
     } else {
       decors[.builtIn(.backForward)]?.update(editing: false, dragged: false, visible: false, frame: .zero, in: self, motion: nil)
     }
-    TwinYourButtons.outline(editOutline, in: bounds, shown: s.editing, appearance: effectiveAppearance)
+    TwinYourButtons.outline(editOutline, in: bounds, shown: s.editing, appearance: effectiveAppearance, motion: layoutMotion)
     if s.editing != registeredBar || s.editing {
       registeredBar = s.editing
       app.buttonEditing.setBarProbe(self, present: s.editing, for: .titleBar)
