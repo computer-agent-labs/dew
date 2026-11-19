@@ -38,6 +38,10 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
   var currentPasswordManager: String { ExtensionDefaults.normalizedPasswordManager(model.settings.defaultPasswordManager) }
   var currentAdBlocker: String { model.settings.defaultAdBlocker }
 
+  func shownDefault(_ kind: ExtensionDefaultKind) -> String {
+    model.pendingDefaults[kind] ?? (kind == .adBlocker ? currentAdBlocker : currentPasswordManager)
+  }
+
   // MARK: Changing defaults
 
   /// Extension choices are activated everywhere and pinned. One not installed yet
