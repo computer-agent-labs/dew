@@ -178,8 +178,10 @@ final class RowHost: NSView {
 }
 
 /// Reusable table cell holding a row's view.
-final class HostingCellView: NSTableCellView {
+final class HostingCellView: NSTableCellView, TwinPixelSnapped {
   private var content: NSView?
+  /// How far its content was moved down to a whole window pixel (`placeContent`).
+  private(set) var pixelSnap: CGFloat = 0
   /// The row it was last given (tests: `rowsMismatchFreshReading`; TabListTable+SwiftUI.swift's has it too).
   var rowID: SidebarRow.RowID?
   /// The window's current workspace as its page rows read it (`RowCellCurrentWorkspace`; TabListTable+SwiftUI.swift's
@@ -231,7 +233,8 @@ final class HostingCellView: NSTableCellView {
     if let window, let height = window.contentView?.bounds.height {
       let top = height - convert(NSPoint(x: 0, y: isFlipped ? bounds.minY : bounds.maxY), to: nil).y
       let shift = TwinPixel.round(top, scale: window.backingScaleFactor) - top
-      if abs(shift) > 0.001 { frame.origin.y += isFlipped ? shift : -shift }
+      pixelSnap = abs(shift) > 0.001 ? shift : 0
+      frame.origin.y += isFlipped ? pixelSnap : -pixelSnap
     }
     if content.frame != frame { content.frame = frame }
   }
