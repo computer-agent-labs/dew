@@ -94,6 +94,27 @@ enum PixelShell {
     await E2EInput.hover(to: NSPoint(x: content.bounds.midX + 120, y: content.bounds.midY - 60), in: w)
   }
 
+  /// Every backdrop layer in `window` (its glass's), with what decides what a capture shows of it: to tell the two apps'
+  /// glass apart in the log (the mini-window's glass captures differently).
+  static func logBackdrops(_ ctx: E2EContext, _ window: NSWindow, _ what: String) {
+    guard let root = window.contentView?.superview?.layer ?? window.contentView?.layer else { return }
+    var lines: [String] = []
+    func walk(_ l: CALayer, _ depth: Int) {
+      let name = String(describing: type(of: l))
+      if name.contains("Backdrop") {
+        let enabled = (l.value(forKey: "enabled") as? Bool).map { "\($0)" } ?? "?"
+        let group = (l.value(forKey: "groupName") as? String) ?? "-"
+        let aware = (l.value(forKey: "windowServerAware") as? Bool).map { "\($0)" } ?? "?"
+        lines.append("\(name) depth \(depth) enabled \(enabled) aware \(aware) hidden \(l.isHidden) opacity \(l.opacity) "
+                     + "size \(Int(l.bounds.width))x\(Int(l.bounds.height)) group \(group) filters \(l.filters?.count ?? 0)")
+      }
+      for s in l.sublayers ?? [] { walk(s, depth + 1) }
+    }
+    walk(root, 0)
+    ctx.log("backdrops in \(what): \(lines.count)")
+    for line in lines.prefix(12) { ctx.log("  \(line)") }
+  }
+
   enum Look: String { case light, dark, magic }
 
   /// Captures `window` (the main window by default) in each look, as `pixel/shell/<surface>/<state>/<look>`. The pointer
@@ -304,6 +325,8 @@ enum PixelShell {
       mini.makeKeyAndOrderFront(nil)
       try await ctx.waitUntil("its page loaded", timeout: 10) { r.d.e2eBrowser(tabID: tabs[1])?.state.isLoading == false }
       await ctx.sleep(1.0)
+      logBackdrops(ctx, mini, "mini-window")
+      logBackdrops(ctx, r.w, "main window")
       await snap(r, "mini-window", "rest", window: mini)
       if let done = E2EViewFrames.frame("miniWindow.done.\(tabs[1])", in: mini) {
         await snap(r, "mini-window", "done-hover", window: mini, hover: NSPoint(x: done.midX, y: done.midY), settle: 0.6)
