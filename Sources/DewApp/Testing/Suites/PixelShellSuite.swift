@@ -35,8 +35,18 @@ enum PixelShell {
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     let rig = Rig(ctx: ctx, d: d, w: w, app: app, savedScheme: app.colorScheme)
     ctx.onCleanup { app.colorScheme = rig.savedScheme }
+    await dismissCommandBar(rig)
+    ctx.onCleanup { await dismissCommandBar(rig) }
     place(w)
     return rig
+  }
+
+  /// Puts away the command bar (a New Page's search, Lazy Search) if it's up: Esc, as a person would.
+  static func dismissCommandBar(_ r: Rig) async {
+    for _ in 0..<3 where E2EDrivers.commands?.e2eIsCommandBarOpen == true {
+      await E2EInput.press(.escape, in: r.w)
+      await r.ctx.sleep(0.4)
+    }
   }
 
   /// The window at one size and place (glass shows what's behind it, so the place matters too).
@@ -133,7 +143,7 @@ enum PixelShell {
       let r = try await rig(ctx)
       let env = try ctx.unwrap(r.app.commandSystem?.env, "command environment")
       let urls = [try tabPage(r, 4), try ctx.fixture("/slow", ["ms": "120000", "title": "Slow"]),
-                  URL(string: "http://127.0.0.1:9/")!, try ctx.fixture("/focus/autofocus.html")]
+                  URL(string: "http://127.0.0.1:9/")!, try tabPage(r, 15)]
       let (_, tabs) = try await workspace(r, "Pixel card", urls)
       try await show(r, tabs[0])
 
@@ -154,7 +164,7 @@ enum PixelShell {
 
       await r.d.e2eSelectTab(id: tabs[3])
       let field = try await ctx.readyBrowser(r.d, r.w, tabs[3], fixtureReady: false)
-      _ = try? await ctx.js(field, "(() => { const s = document.createElement('style'); s.textContent = '*{caret-color:transparent !important}'; document.documentElement.appendChild(s); document.querySelector('input,textarea,[contenteditable]')?.focus(); return true })()")
+      _ = try? await ctx.js(field, "(() => { const s = document.createElement('style'); s.textContent = '*{caret-color:transparent !important}'; document.documentElement.appendChild(s); const f = document.createElement('input'); f.style.cssText = 'margin:0 24px;font:16px system-ui;width:240px'; f.value = 'typing'; document.body.appendChild(f); f.focus(); return true })()")
       await ctx.sleep(1.0)
       await snap(r, "page-card", "typing")
 
@@ -163,6 +173,9 @@ enum PixelShell {
       try await ctx.waitUntil("New Page shows", timeout: 5) { E2EViewFrames.frame("content.newPageBackground", in: r.w) != nil }
       // The New Page's search field takes the keyboard: Esc would put it away, so the page is captured as it opens.
       await snap(r, "page-card", "blank", looks: [.light, .dark, .magic])
+      await dismissCommandBar(r)
+      if let id = r.d.e2eActiveTabID(), !tabs.contains(id) { await r.d.e2eCloseTab(id: id) }
+      await dismissCommandBar(r)
     }
 
     // 6. Split pages: both sides, either focused; the divider hovered and pressed.
@@ -388,44 +401,41 @@ enum PixelShell {
       await snap(r, "toasts", "keys")
     }
 
-    // 12. Drag previews: a page row mid-drag over the page, and over the split drop target.
-    s.test("shell: drag previews", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+    // 12. Drag previews: a page row mid-drag over the page, and over the split drop target; one drag per look, the look set
+    // before it starts (a preview takes its look as it opens).
+    s.test("shell: drag previews", timeout: 150, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
       let r = try await rig(ctx)
       let (_, tabs) = try await workspace(r, "Pixel drag", [try tabPage(r, 10), try tabPage(r, 11)])
       try await show(r, tabs[0])
-      await ctx.sleep(0.6)
-      let row = try ctx.unwrap(await ctx.rowFrame(r.d, tabs[1]), "row frame")
-      let press = NSPoint(x: row.minX + min(70, row.width / 3), y: row.midY)
-      let g = try await ctx.pressRow(r.d, r.w, tabs[1], at: press, readAt: row)
-      let content = try ctx.unwrap(r.w.contentView?.bounds, "content")
-      let over = NSPoint(x: content.midX + 40, y: content.midY + 40)
-      await g.move(to: over, duration: 0.4)
-      await g.hover(0.5)
       for look in [Look.light, .dark] {
         r.app.colorScheme = look == .light ? .light : .dark
-        await g.hover(0.9)
-        let name = "pixel/shell/drag/row-over-page/\(look.rawValue)"
-        ctx.capture(r.w, name)
-        let others = NSApp.windows.filter { $0 !== r.w && $0.isVisible && $0.frame.intersects(r.w.frame) }
-        for (i, panel) in others.enumerated() { ctx.capture(panel, "\(name)-panel\(i)") }
-      }
-      if let target = r.d.e2eSplitDropTargetFrame() {
-        await g.move(to: NSPoint(x: target.midX, y: target.midY), duration: 0.3)
-        for look in [Look.light, .dark] {
-          r.app.colorScheme = look == .light ? .light : .dark
-          await g.hover(0.9)
-          let name = "pixel/shell/drag/over-split-target/\(look.rawValue)"
+        await park(r)
+        await ctx.sleep(0.9)
+        let row = try ctx.unwrap(await ctx.rowFrame(r.d, tabs[1]), "row frame")
+        let press = NSPoint(x: row.minX + min(70, row.width / 3), y: row.midY)
+        let g = try await ctx.pressRow(r.d, r.w, tabs[1], at: press, readAt: row)
+        let content = try ctx.unwrap(r.w.contentView?.bounds, "content")
+        @MainActor func shot(_ state: String) {
+          let name = "pixel/shell/drag/\(state)/\(look.rawValue)"
           ctx.capture(r.w, name)
           let others = NSApp.windows.filter { $0 !== r.w && $0.isVisible && $0.frame.intersects(r.w.frame) }
           for (i, panel) in others.enumerated() { ctx.capture(panel, "\(name)-panel\(i)") }
         }
-      } else { ctx.log("no split drop target frame") }
-      // Back where it started before letting go: nothing moves.
-      await g.move(to: press, duration: 0.3)
-      await g.hover(0.3)
-      await g.release()
+        await g.move(to: NSPoint(x: content.midX + 40, y: content.midY + 40), duration: 0.4)
+        await g.hover(1.0)
+        shot("row-over-page")
+        if let target = r.d.e2eSplitDropTargetFrame() {
+          await g.move(to: NSPoint(x: target.midX, y: target.midY), duration: 0.3)
+          await g.hover(1.0)
+          shot("over-split-target")
+        } else { ctx.log("no split drop target frame") }
+        // Back where it started before letting go: nothing moves.
+        await g.move(to: press, duration: 0.3)
+        await g.hover(0.3)
+        await g.release()
+        await ctx.sleep(0.6)
+      }
       r.app.colorScheme = r.savedScheme
-      await ctx.sleep(0.5)
     }
   }
 }
