@@ -126,14 +126,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   private func restoreFrame(_ saved: NSRect?) {
     guard let window else { return }
-    if var frame = saved {
-      if let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(frame) }) ?? NSScreen.main {
-        let visible = screen.visibleFrame
-        frame.size.width = min(max(frame.width, Metrics.windowMinSize.width), visible.width)
-        frame.size.height = min(max(frame.height, Metrics.windowMinSize.height), visible.height)
-        frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
-        frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
-      }
+    if let saved {
+      let frame = WindowPlacement.restoredFrame(saved, displays: NSScreen.screens.map(\.visibleFrame), fallback: NSScreen.main?.visibleFrame,
+                                                minSize: Metrics.windowMinSize)
       window.setFrame(frame, display: false)
     } else if let screen = NSScreen.main {
       window.setFrame(screen.visibleFrame, display: false)
