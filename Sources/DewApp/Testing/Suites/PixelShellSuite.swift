@@ -252,8 +252,9 @@ enum PixelShell {
     }
     let root = window.contentView?.superview?.layer ?? window.contentView?.layer
     // The twin's public route (`DEW_TWIN_GRADIENT=public`) draws the same bytes with its own Metal shader into a
-    // surface: a plain layer with contents at the backdrop's frame, no RBLayer.
-    if ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT"] == "public" {
+    // surface: a plain layer with contents at the backdrop's frame, no RBLayer. A pair run hands the variable to today's
+    // app too, which still draws through RenderBox: either passes then.
+    if ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT"] == "public", !hasRenderBoxBackdrop(window, frame) {
       var shown: String?
       func find(_ l: CALayer) {
         guard shown == nil else { return }
@@ -283,6 +284,19 @@ enum PixelShell {
     ctx.log("backdrop path \(what): \(found.map { "RenderBox (\($0))" } ?? "NOT RenderBox (fallback)") frame \(frame)")
     return ctx.expect(found != nil, "the New Page backdrop (\(what)) is drawn by RenderBox",
                       "no RBLayer at the backdrop's frame \(frame): the twin fell back to Core Graphics (a RenderBox class or method missing?)")
+  }
+
+  /// Whether an RBLayer sits at `frame` in `window`.
+  static func hasRenderBoxBackdrop(_ window: NSWindow, _ frame: CGRect) -> Bool {
+    guard let root = window.contentView?.superview?.layer ?? window.contentView?.layer, let rbLayer = NSClassFromString("RBLayer") else { return false }
+    func walk(_ l: CALayer) -> Bool {
+      if l.isKind(of: rbLayer), !l.isHidden {
+        let f = l.convert(l.bounds, to: root)
+        if abs(f.minX - frame.minX) <= 1, abs(f.width - frame.width) <= 1, abs(f.height - frame.height) <= 1 { return true }
+      }
+      return (l.sublayers ?? []).contains(where: walk)
+    }
+    return walk(root)
   }
 
   /// Every RenderBox / gradient layer in `window` with its frame in the window, scale, colour mode and pixel format,
