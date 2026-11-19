@@ -383,7 +383,9 @@ struct PinnedExtensionsSettingsSection: View {
     let active = system.model.activeExtensions(in: workspaceID).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     VStack(alignment: .leading, spacing: 8) {
       Text("Extensions").font(.headline).fontWeight(.medium)
-      if active.isEmpty {
+      // Only once the engine has listed them: before its first listing after launch the list is empty, and "No
+      // extensions are on…" showed until it came, then went, the popover shrinking 24 pt.
+      if active.isEmpty && system.model.isInstalledListCurrent {
         // Installed but none on here: not "none installed".
         Text(system.model.installed.isEmpty ? "You have no extensions installed." : "No extensions are on in this workspace.")
           .foregroundColor(.secondary)

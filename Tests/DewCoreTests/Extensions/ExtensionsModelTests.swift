@@ -355,12 +355,14 @@ final class ExtensionsModelTests: XCTestCase {
     controller.installed = []
     controller.isInstalledListCurrent = false
     let relaunched = ExtensionsModel(controller: controller, persistence: persistence)
+    XCTAssertFalse(relaunched.isInstalledListCurrent, "not listed yet: views say nothing about what's installed")
     XCTAssertTrue(relaunched.isPinned(onePassword, in: work), "not listed yet: nothing pruned")
     XCTAssertTrue(relaunched.isPinned(grammar, in: work))
 
     controller.installed = installed
     controller.isInstalledListCurrent = true
     relaunched.reloadInstalled()
+    XCTAssertTrue(relaunched.isInstalledListCurrent, "listed")
     XCTAssertTrue(relaunched.isPinned(onePassword, in: work), "listed: pins kept")
     XCTAssertEqual(relaunched.scope(of: grammar, in: work), .workspace(work))
     XCTAssertTrue(relaunched.isPinned(grammar, in: work))

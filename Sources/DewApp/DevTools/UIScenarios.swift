@@ -51,6 +51,9 @@ enum UIScenarios {
   static var snapshotDir = URL(fileURLWithPath: "/tmp/dew-ui-snapshots")
   /// Extensions `wsextensions` pinned (its cleanup unpins only those).
   static var pinnedByScenario: [String] = []
+  /// The mock engine's extensions and their settings before `wssettingsunlisted` / `wssettingsnoneon` (their reset puts
+  /// them back).
+  static var extensionsBeforeScenario: (installed: [ExtensionInfo], settings: ExtensionSettings)?
   /// The incognito workspace the `wsoverview…` scenarios add.
   static var overviewIncognito: Workspace?
   /// The workspaces `wsoverviewlong…` adds, so the strip runs past the sheet (their reset deletes them).
@@ -240,7 +243,7 @@ enum UIScenarios {
   enum Scenario: String, CaseIterable {
     case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
-      wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
+      wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
       extghostback, extghostfloat, extghostinstall, extghostswitch, commandlocked, commandlockedside,
@@ -894,6 +897,20 @@ enum UIScenarios {
         }
         try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("wsiconanim-frames.txt"), atomically: true, encoding: .utf8)
       case .wssettings:
+        ws?.liveState.editingAttribute = .settings
+      case .wssettingsunlisted, .wssettingsnoneon:
+        // Workspace Settings before the engine's first listing after launch (nothing to say about extensions yet), and
+        // once listed with none on in the workspace (the line shows).
+        if let mock = (app.engine.underlying as? MockBrowserEngine)?.mockExtensions, let model = app.extensions?.model, let ws {
+          UIScenarios.extensionsBeforeScenario = (mock.installed, model.settings)
+          if self == .wssettingsunlisted {
+            mock.installed = []
+            mock.isInstalledListCurrent = false
+            model.reloadInstalled()
+          } else {
+            for info in model.activeExtensions(in: ws.id) { model.move(info.id, to: .disabled, from: ws.id) }
+          }
+        }
         ws?.liveState.editingAttribute = .settings
       case .wsrename:
         ws?.liveState.editingAttribute = .title
@@ -2030,6 +2047,16 @@ enum UIScenarios {
         for t in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: t.id) }
       case .wsicon, .wssettings, .wsrename, .wsiconanim:
         app.currentWorkspace?.liveState.editingAttribute = nil
+      case .wssettingsunlisted, .wssettingsnoneon:
+        app.currentWorkspace?.liveState.editingAttribute = nil
+        if let mock = (app.engine.underlying as? MockBrowserEngine)?.mockExtensions, let model = app.extensions?.model,
+           let before = UIScenarios.extensionsBeforeScenario {
+          mock.installed = before.installed
+          mock.isInstalledListCurrent = true
+          model.reloadInstalled()
+          model.replaceSettings(before.settings)
+        }
+        UIScenarios.extensionsBeforeScenario = nil
       case .rename:
         app.sidebar.renamingTabID = nil
       case .select:
