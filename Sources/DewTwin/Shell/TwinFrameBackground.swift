@@ -115,6 +115,7 @@ final class TwinFrameBackground: NSView {
         fill.removeFromSuperview()
         let glassView = TwinGlassView()
         glassView.overDesktop = true   // the frame sits right on the desktop (today's RootView)
+        glassView.clipsContent = false   // today's fill and accent aren't cut to the glass's shape
         glassContent.addSubview(fill)
         glassView.contentView = glassContent
         addSubview(glassView, positioned: .above, relativeTo: focusGlassView)
@@ -144,13 +145,12 @@ final class TwinFrameBackground: NSView {
       glassView.cornerRadius = cornerRadius
       glassContent.frame = glassView.bounds
       fill.frame = glassContent.bounds
-      fill.layer?.cornerRadius = cornerRadius
-      fill.layer?.cornerCurve = WindowCorners.layerCurve
+      // Square, as today's `ThemeFrameFill` and accent under `liquidGlass(in:)`: the window's corner mask rounds them.
+      fill.layer?.cornerRadius = 0
       fill.layer?.backgroundColor = look.background.cgColor(in: effectiveAppearance)
       accent.zPosition = 1
       accent.frame = glassContent.bounds
-      accent.cornerRadius = cornerRadius
-      accent.cornerCurve = WindowCorners.layerCurve
+      accent.cornerRadius = 0
       accent.backgroundColor = look.accent.opacity(0.35).cgColor(in: effectiveAppearance)
       TwinLayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : (dark ? look.darkFill : look.lightFill), animation: motion)
       TwinLayerMotion.set(accent, "opacity", to: focusGlass ? 1 : 0, animation: motion)
