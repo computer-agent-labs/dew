@@ -108,10 +108,10 @@ enum PixelTopBar {
 
   /// One capture of `region` as `name`, once it has settled: two grabs 0.15 s apart the same (a hover's spring, a
   /// fade), at most ~3 s, so of two runs' captures one never catches it mid-motion and the other at rest.
-  static func shot(_ ctx: E2EContext, _ sc: Scene, _ name: String, _ region: Region = .strip) async {
+  static func shot(_ ctx: E2EContext, _ sc: Scene, _ name: String, _ region: Region = .strip, settles: Bool = true) async {
     var last = grab(sc, region)
     var settled = false
-    for _ in 0..<20 {
+    for _ in 0..<(settles ? 20 : 0) {
       await ctx.sleep(0.15)
       let next = grab(sc, region)
       if let a = last, let b = next, a.0 == b.0 { settled = true; break }
@@ -204,7 +204,8 @@ enum PixelTopBar {
       // Held (light only: held past 0.5 s it opens the history menu), then let go: back to a, forward shows.
       let gesture = await E2EDragGesture.begin(at: try center(ctx, "topbar.back", in: sc.w), in: sc.w, hold: 0.05)
       await ctx.sleep(0.25)
-      await shot(ctx, sc, "pixel/topbar/back/held/light")
+      // At once: held past 0.5 s, back opens its history menu, whose tracking holds the app.
+      await shot(ctx, sc, "pixel/topbar/back/held/light", settles: false)
       await gesture.release()
       if !(await ctx.poll(timeout: 3, { sc.tab.url?.lastPathComponent == "a.html" })) {
         ctx.log("the release didn't go back: history.back()")
@@ -240,7 +241,7 @@ enum PixelTopBar {
       await ctx.sleep(0.6)
       let gesture = await E2EDragGesture.begin(at: try center(ctx, title, in: sc.w), in: sc.w, hold: 0.05)
       await ctx.sleep(0.3)
-      await shot(ctx, sc, "pixel/topbar/title/held/light")
+      await shot(ctx, sc, "pixel/topbar/title/held/light", settles: false)
       await gesture.release()
       let env = try ctx.unwrap(sc.app.commandSystem?.env, "command environment")
       try? await ctx.waitUntil("the command bar edits the address", timeout: 4) { env.modals.isPresented }
