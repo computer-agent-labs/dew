@@ -1020,12 +1020,23 @@ final class BrowserActionsTests: XCTestCase {
     Fixture.tab("https://z.com", in: w2)
     actions.goToWorkspace(number: 2)
     XCTAssertTrue(library.currentWorkspace === w2)
+    // The Preferred workspace for links from other apps goes with it, and comes back with its Undo.
+    library.defaultPagePreference.openInWorkspace = .workspace(workspaceId: w2.id.uuidString)
     actions.archiveWorkspace(w2)
     XCTAssertTrue(library.archivedWorkspaces.contains(w2))
     XCTAssertTrue(library.currentWorkspace === ws)
+    XCTAssertNil(library.defaultPagePreference.openInWorkspace)
     effects.performUndo()
     XCTAssertTrue(library.workspaces.contains(w2))
     XCTAssertTrue(library.currentWorkspace === w2)
+    XCTAssertEqual(library.defaultPagePreference.openInWorkspace, .workspace(workspaceId: w2.id.uuidString))
+
+    actions.deleteWorkspace(w2)
+    XCTAssertNil(library.defaultPagePreference.openInWorkspace)
+    effects.performUndo()
+    XCTAssertTrue(library.workspaces.contains(w2))
+    XCTAssertEqual(library.defaultPagePreference.openInWorkspace, .workspace(workspaceId: w2.id.uuidString),
+                   "the delete's Undo brings it back too")
   }
 
   func testCommandClickSelectionAddsActiveTabFirst() {

@@ -1451,7 +1451,7 @@ public final class BrowserActions {
     if !ws.isPrivate { Analytics.capture(.workspaceArchived) }
     let tabs = ws.tabs
     for tab in tabs { fx.unload(tab) }
-    WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
+    let detached = WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
     if library.currentWorkspace === ws { goToLastAccessedWorkspace() }
     if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library),
        !library.isShownInOtherWindow(fallback) { switchWorkspace(to: fallback) }
@@ -1460,6 +1460,7 @@ public final class BrowserActions {
     fx.registerUndo(title: "Workspace archived", stack: false, undo: { [weak self] in
       guard let self, ws.archivedTimestamp != nil else { return }
       WorkspaceArchivalUseCase.restoreArchived(ws, in: self.library, originalIndex: originalIndex)
+      WorkspaceArchivalUseCase.reattach(detached, to: ws)
       self.goToWorkspace(ws)
     }, cleanup: nil)
     fx.present(toast: .init(title: "Workspace archived", subtitle: ws.titleWithIcon(), icon: "archivebox.fill", showsUndo: true))
@@ -1478,8 +1479,9 @@ public final class BrowserActions {
     let originalIndex = library.workspaces.firstIndex(of: ws)
     let wasArchived = ws.archivedTimestamp != nil
     for tab in ws.tabs { fx.unload(tab) }
-    WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
-    // Its "always open in" rules go with it (nothing is kept); Undo brings them back.
+    let detached = WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
+    // Its "always open in" rules go with it (nothing is kept); Undo brings them back, and the
+    // Preferred workspace for links from other apps when it was this one.
     let rules = library.removeLinkRules(forWorkspace: ws.id)
     if library.currentWorkspace === ws { goToLastAccessedWorkspace() }
     if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library),
@@ -1495,6 +1497,7 @@ public final class BrowserActions {
       guard let self else { return }
       if wasArchived { self.library.addToArchivedWorkspaces(ws) } else { self.restoreDeletedWorkspace(ws, at: originalIndex) }
       self.library.insertLinkRules(rules)
+      WorkspaceArchivalUseCase.reattach(detached, to: ws)
       self.goToWorkspace(ws)
     }, cleanup: nil)
     if userInitiated {
