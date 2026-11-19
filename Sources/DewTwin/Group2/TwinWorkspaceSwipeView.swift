@@ -63,10 +63,7 @@ final class TwinWorkspaceSwipeView: NSView {
     live.clipsToBounds = false
     addSubview(live)
     viewport.wantsLayer = true
-    // Clipped by its layer only: AppKit then counts the previews waiting beside it as visible (inside the window) and
-    // draws their labels, which the swipe brings in by a transform it never sees (measured 19 Nov: the incoming
-    // preview had no text). What shows is still cut at the viewport's edge (`masksToBounds`).
-    viewport.clipsToBounds = false
+    viewport.clipsToBounds = true
     viewport.layer?.masksToBounds = true
     addSubview(viewport)
     strip.wantsLayer = true
@@ -194,7 +191,6 @@ final class TwinWorkspaceSwipeView: NSView {
     // Built while a swipe is under way (the fingers head its way): on screen, so its rows observe.
     if displayLink != nil { preview.rowsLive = true }
     preview.layoutSubtreeIfNeeded()
-    if displayLink != nil { drawNow(preview) }
     CATransaction.commit()
     previews[workspace.id] = preview
     offsets[workspace.id] = k
@@ -289,7 +285,6 @@ final class TwinWorkspaceSwipeView: NSView {
     for (id, preview) in previews where offsets[id] != 0 || cover?.id == id {
       preview.rowsLive = true
       preview.layoutSubtreeIfNeeded()
-      drawNow(preview)
     }
     // A neighbour not built yet (a swipe right after a switch) is built once the fingers head its way, once (never per
     // packet), so a swipe the other way never pays for it.
@@ -314,33 +309,6 @@ final class TwinWorkspaceSwipeView: NSView {
 
   /// Neighbours this swipe still lacks, by side.
   private var pending: [Int: Workspace] = [:]
-
-  /// Draws a preview's labels into their layers now. A preview waits beside the viewport, clipped away, and the swipe brings
-  /// it in by the strip's transform alone; AppKit draws only views it sees as visible, so its labels' layers stayed empty
-  /// (19 Nov: the incoming workspace's name, Clear, New Page and page titles were missing; the E2E log showed
-  /// every label with an empty visible rect and no contents, asking the layers to display changed nothing). The strip's
-  /// frame moves for an instant so the preview lies in the viewport, AppKit draws it there, and the strip goes back, in one
-  /// transaction (nothing on screen moves).
-  func drawNow(_ preview: NSView) {
-    guard preview.superview === strip else { return }
-    func markLabels(_ view: NSView) {
-      guard !view.isHidden else { return }
-      if view is NSControl { view.needsDisplay = true }
-      view.subviews.forEach(markLabels)
-    }
-    markLabels(preview)
-    let saved = strip.frame.origin
-    // Mid-swipe the strip is translated: back to none for the draw, then as it was (the same transaction).
-    let transform = strip.layer?.transform ?? CATransform3DIdentity
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    strip.layer?.transform = CATransform3DIdentity
-    strip.setFrameOrigin(NSPoint(x: saved.x - preview.frame.minX, y: saved.y - preview.frame.minY))
-    preview.displayIfNeeded()
-    strip.setFrameOrigin(saved)
-    strip.layer?.transform = transform
-    CATransaction.commit()
-  }
 
   func move(to x: CGFloat) {
     if x != 0, let workspace = pending.removeValue(forKey: x > 0 ? -1 : 1) { build(workspace, at: x > 0 ? -1 : 1) }
