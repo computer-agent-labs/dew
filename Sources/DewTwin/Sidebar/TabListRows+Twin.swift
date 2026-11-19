@@ -241,19 +241,8 @@ final class HostingCellView: NSTableCellView, TwinPixelSnapped {
     placeContent()
   }
 
-  /// The row view the cell is in, followed as the table moves it (a row inserted or gone above): the content's pixel
-  /// snap goes with it (`placeContent`).
-  private var rowViewMoves: NSObjectProtocol?
-  override func viewDidMoveToSuperview() {
-    super.viewDidMoveToSuperview()
-    if let rowViewMoves { NotificationCenter.default.removeObserver(rowViewMoves) }
-    rowViewMoves = nil
-    guard let rowView = superview else { return }
-    rowView.postsFrameChangedNotifications = true
-    rowViewMoves = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: rowView, queue: nil) { [weak self] _ in
-      MainActor.assumeIsolated { self?.placeContent() }
-    }
-  }
+  // (Not followed as the table moves the row: today's row keeps the rounding of its last layout when only its place
+  // changes, as a drag's rows making room do; re-snapped there, they sat a pixel low.)
 
   override func updateTrackingAreas() {
     let launchTally = TwinLaunchTally.begin()
