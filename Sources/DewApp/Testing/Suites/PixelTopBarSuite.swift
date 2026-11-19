@@ -141,6 +141,9 @@ enum PixelTopBar {
   /// `surface/state` in light and dark, `settle` seconds after each change of appearance.
   static func shoot(_ ctx: E2EContext, _ sc: Scene, _ surface: String, _ state: String, _ region: Region = .strip,
                     settle: Double = 0.8) async {
+    // The pill's and the title's frames, so a difference can be read as a layout one.
+    @MainActor func f(_ id: String) -> String { E2EViewFrames.frame(id, in: sc.w).map { "\($0)" } ?? "none" }
+    ctx.log("frames \(surface)/\(state): titleBar \(f("topbar.titleBar")) title \(f("topbar.title.\(sc.tab.id.uuidString)")) side \(f("topbar.side.titleBar"))")
     for scheme in appearances {
       sc.app.colorScheme = scheme
       await ctx.sleep(settle)
