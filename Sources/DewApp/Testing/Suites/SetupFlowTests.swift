@@ -489,6 +489,64 @@ extension DewAccountSuites {
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
     }
 
+    s.test("setup: a new account gets its mascot from its user id, on the Welcome card and in Settings › Account",
+           requires: ui) { ctx in
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      // Sign-up: the server makes the account now.
+      try await E2EDew.signIn(ctx, email: "setup-mascot@example.com", name: "Mascot Tester", newAccount: true)
+      let restore = SetupRestore(app: app)
+      ctx.onCleanup {
+        app.commandSystem?.env.modals.dismiss()
+        app.onboarding = nil
+        restore.restore()
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      let userID = try ctx.unwrap(backend.account.profile?.userID, "the new account's user id")
+      let mascot = MemberMascot.key(for: userID)
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      setup.allowsDockChange = false
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = setup
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      setup.model.go(to: .welcome)
+      _ = try await ctx.visibleControl("setup.memberName", in: w, "the member card's name")
+      ctx.expectEqual(setup.memberMascot, mascot, "the Welcome card shows the account's mascot (\(MemberMascot.name(mascot)))")
+      // The card in each look, flat and tilted as the pointer leaves its top-right corner, and with a two-line name.
+      for look in [ColorSchemeSetting.light, .dark] {
+        setup.colorScheme = look
+        try await Task.sleep(for: .milliseconds(500))
+        ctx.capture(w, "setup-welcome-mascot-\(look.rawValue)")
+        setup.memberCardTiltForSnapshots = CGPoint(x: 1, y: -1)
+        try await Task.sleep(for: .milliseconds(600))
+        ctx.capture(w, "setup-welcome-mascot-tilt-\(look.rawValue)")
+        setup.memberCardTiltForSnapshots = nil
+        setup.memberNameForSnapshots = "Alexandria Montgomery"
+        try await Task.sleep(for: .milliseconds(400))
+        ctx.capture(w, "setup-welcome-mascot-longname-\(look.rawValue)")
+        setup.memberNameForSnapshots = nil
+      }
+      setup.colorScheme = .light
+      setup.model.complete()
+      try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+      await Self.waitForWindowToSettle(w, ctx)
+
+      // Settings › Account: their member card on the left, with the same mascot, and who they are beside it.
+      app.commandSystem?.env.modals.present(.accountPreferences(.account))
+      _ = try await ctx.visibleControl("account.mascot", in: w, "the mascot's row in Settings › Account", timeout: 5)
+      ctx.expect(MemberMascot.keys.contains(mascot), "one of the 94", mascot)
+      for look in [ColorSchemeSetting.light, .dark] {
+        app.preferences.colorScheme = look
+        app.updatePalette()
+        await ctx.sleep(0.5)
+        ctx.capture(w, "account-mascot-\(look.rawValue)")
+      }
+    }
+
     s.test("setup: opened again mid-setup, Pick your apps shows the apps it already added as picked and never adds one twice",
            requires: ui) { ctx in
       try await E2EDew.resetMock(ctx)
