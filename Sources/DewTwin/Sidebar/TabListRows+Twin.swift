@@ -146,25 +146,7 @@ final class RowHost: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window != nil { SidebarCellCounters.rowHostsJoinedWindow += 1 }
-    placeContent()
   }
-
-  /// The row view the cell is in, followed as the table moves it (a row inserted or gone above): the content's pixel
-  /// snap goes with it (`placeContent`).
-  private var rowViewMoves: NSObjectProtocol?
-  override func viewDidMoveToSuperview() {
-    super.viewDidMoveToSuperview()
-    if let rowViewMoves { NotificationCenter.default.removeObserver(rowViewMoves) }
-    rowViewMoves = nil
-    guard let rowView = superview else { return }
-    rowView.postsFrameChangedNotifications = true
-    rowViewMoves = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: rowView, queue: nil) { [weak self] _ in
-      MainActor.assumeIsolated { self?.placeContent() }
-    }
-  }
-
-  /// A pinned row's copy has no pixel snap (`HostingCellView.placeContent`).
-  private func placeContent() {}
 
   /// Shows `content` afresh (a copy never starts out hovered).
   func setFresh(_ row: RowContent) {
