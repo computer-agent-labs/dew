@@ -855,7 +855,12 @@ final class TwinPeekButtons: NSView {
         glyph.contents = image.image
         glyph.contentsScale = image.scale
         glyph.bounds = CGRect(origin: .zero, size: image.size)
-        glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        // Centred with its top-left on a whole pixel, as SwiftUI places an image in its frame (centred exactly,
+        // the glyph fell between pixels and came out soft, half a pixel off today's).
+        let scale = window?.backingScaleFactor ?? 2
+        let origin = CGPoint(x: ((bounds.width - image.size.width) / 2 * scale).rounded() / scale,
+                             y: ((bounds.height - image.size.height) / 2 * scale).rounded() / scale)
+        glyph.position = CGPoint(x: origin.x + image.size.width / 2, y: origin.y + image.size.height / 2)
       }
     }
 
