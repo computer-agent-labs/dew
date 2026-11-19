@@ -124,12 +124,23 @@ enum TwinWorkspaceIcon {
         .withSymbolConfiguration(.init(pointSize: fontSize, weight: weight)) else { return nil }
       // Monochrome, as SwiftUI's foreground colour draws it (a one-colour palette filled a symbol's cut-outs).
       image.isTemplate = true
-      var size = image.size
-      if let maxGlyphWidth, size.width > maxGlyphWidth {
+      if let maxGlyphWidth, image.size.width > maxGlyphWidth {
+        // Too wide: today's `Image(systemName:).resizable().aspectRatio(contentMode: .fit)` at 6 pt less. A resizable
+        // symbol is fitted by its ink, not its image's padded box (measured 19 Nov: house.fill at 12.5 pt is 19 × 16
+        // with ink about 15 × 14; scaling the padded box drew the house a third smaller than today's).
         let target = maxGlyphWidth - 6
-        size = CGSize(width: target, height: size.height * target / size.width)
+        let inkRect = inkBounds(image, key: "\(name) \(fontSize) \(weight.rawValue)")
+        let k = target / max(1, inkRect.width)
+        let fitted = CGSize(width: target, height: inkRect.height * k)
+        return render(CGSize(width: max(box, ceil(fitted.width)), height: max(box, ceil(fitted.height))), box: boxSize, appearance: appearance,
+                      scale: scale) { rect in
+          // The whole image at k, placed so its ink is centred in the box (image y runs up from the bottom).
+          let whole = CGSize(width: image.size.width * k, height: image.size.height * k)
+          let origin = CGPoint(x: rect.midX - fitted.width / 2 - inkRect.minX * k, y: rect.midY - fitted.height / 2 - inkRect.minY * k)
+          TwinTint.draw(image, in: CGRect(origin: origin, size: whole), color: ink)
+        }
       }
-      let drawSize = size
+      let drawSize = image.size
       return render(CGSize(width: max(box, ceil(drawSize.width)), height: max(box, ceil(drawSize.height))), box: boxSize, appearance: appearance,
                     scale: scale) { rect in
         TwinTint.draw(image, in: CGRect(x: rect.midX - drawSize.width / 2, y: rect.midY - drawSize.height / 2, width: drawSize.width, height: drawSize.height),
@@ -145,6 +156,33 @@ enum TwinWorkspaceIcon {
         TwinTint.draw(image, in: target, color: ink)
       }
     }
+  }
+
+  private static var inkCache: [String: CGRect] = [:]
+
+  /// The symbol's ink inside its image (points, y up from the image's bottom), measured once from an 8x drawing: what a
+  /// resizable SF Symbol is fitted by in SwiftUI.
+  private static func inkBounds(_ image: NSImage, key: String) -> CGRect {
+    if let known = inkCache[key] { return known }
+    let whole = CGRect(origin: .zero, size: image.size)
+    let s: CGFloat = 8
+    let w = Int(ceil(image.size.width * s)), h = Int(ceil(image.size.height * s))
+    guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                                            bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue),
+          let cg = image.cgImage(forProposedRect: nil, context: nil, hints: [.ctm: AffineTransform(scale: s)]) else { return whole }
+    ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+    guard let data = ctx.data else { return whole }
+    let px = data.bindMemory(to: UInt8.self, capacity: w * h)
+    var minX = w, minY = h, maxX = -1, maxY = -1
+    for row in 0..<h { for col in 0..<w where px[row * w + col] > 0 {
+      minX = min(minX, col); maxX = max(maxX, col); minY = min(minY, row); maxY = max(maxY, row)
+    } }
+    guard maxX >= minX, maxY >= minY else { return whole }
+    // The context's rows run from its top: row 0 is the image's top edge.
+    let ink = CGRect(x: CGFloat(minX) / s, y: (CGFloat(h) - CGFloat(maxY + 1)) / s,
+                     width: CGFloat(maxX - minX + 1) / s, height: CGFloat(maxY - minY + 1) / s)
+    inkCache[key] = ink
+    return ink
   }
 
   private static func render(_ canvas: CGSize, box: CGSize, appearance: NSAppearance, scale: CGFloat, _ body: (CGRect) -> Void) -> Drawn? {
