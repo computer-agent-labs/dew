@@ -1965,6 +1965,13 @@ final class TwinBreadcrumb: NSView {
 /// semibold) 5 pt apart, 7 pt in, 21 pt tall, in `#d9d1ff` on fig at 16 % (r5).
 @MainActor
 final class TwinIncognitoTag: NSView {
+  /// Moved without a new size, its glyph and word snap to the pixels again (`TwinPixelSnap`).
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let moved = newOrigin != frame.origin
+    super.setFrameOrigin(newOrigin)
+    if moved { needsLayout = true }
+  }
+
   static let leading: CGFloat = 2
   static let symbolWidth: CGFloat = 13
   static let fontSize: CGFloat = 11.5
