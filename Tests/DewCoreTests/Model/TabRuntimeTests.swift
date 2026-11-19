@@ -519,6 +519,32 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(ws.secondaryTab === side, "shown in the split screen")
   }
 
+  /// Chromium remembers ⌘+ / ⌘− per site: a page going to another site leaves that site's zoom to it unless a row asks
+  /// for one. The page's level is still the last site's as it arrives, so the last site's ⌘+ isn't read as the next's.
+  func testAPageArrivingOnASiteSetsOnlyTheZoomARowAsksFor() async {
+    let tab = openTab("https://a.com")
+    let browser = mock(tab)
+    await nextTurn()
+    let cmdPlus = Foundation.log(1.1) / Foundation.log(1.2)
+    browser.setZoomLevel(cmdPlus)  // ⌘+ on a.com
+    browser.load(URL(string: "https://b.com/")!)
+    await nextTurn()
+    XCTAssertEqual(tab.url?.host(), "b.com")
+    XCTAssertEqual(browser.state.zoomLevel, cmdPlus, accuracy: 0.0001, "b.com's own remembered zoom isn't set to 100 %")
+
+    let site = PagePreference(host: "c.com")
+    site.zoomFactor = 1.25
+    library.addPagePreference(site)
+    browser.load(URL(string: "https://c.com/")!)
+    await nextTurn()
+    XCTAssertEqual(browser.state.zoomLevel, Foundation.log(1.25) / Foundation.log(1.2), accuracy: 0.0001, "a site's own zoom")
+
+    library.defaultPagePreference.zoomFactor = 0.9
+    browser.load(URL(string: "https://d.com/")!)
+    await nextTurn()
+    XCTAssertEqual(browser.state.zoomLevel, Foundation.log(0.9) / Foundation.log(1.2), accuracy: 0.0001, "a default that isn't 100 %")
+  }
+
   func testSetAsWorkspaceIconUsesTheImage() {
     let source = openTab("https://a.com")
     runtime.performContextMenuAction("image.workspaceIcon", tab: source, context: image("https://i.com/p.png"))

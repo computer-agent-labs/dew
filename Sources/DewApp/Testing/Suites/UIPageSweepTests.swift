@@ -2,10 +2,59 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// Using a web page, against the real engine: a site's question goes with the document that asked.
+/// Using a web page, against the real engine: ⌘+ zoom stays with its site, and a site's question goes
+/// with the document that asked.
 extension UISuites {
   func addPageSweepTests(_ s: E2ESuite) {
     let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
+
+    // Chromium remembers ⌘+ / ⌘− per site. The fixtures' 127.0.0.1 and localhost are two sites on one server.
+    s.test("page: ⌘+ zoom stays with its site when the page comes from another zoomed site", requires: web) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let home = try ctx.fixture("/nav/a.html")
+      let ip = try ctx.unwrap(home.host(), "the fixtures' host"), other = "localhost"
+      @MainActor func on(_ host: String, _ path: String) throws -> URL {
+        var c = try ctx.unwrap(URLComponents(url: try ctx.fixture(path), resolvingAgainstBaseURL: false), "url")
+        c.host = host
+        return try ctx.unwrap(c.url, "url")
+      }
+      let ids = try await ctx.workspace(d, "Zoom per site", tree: [("t", [])], urls: [home])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let b = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      let cmdPlus = Foundation.log(1.1) / Foundation.log(1.2)
+      @MainActor func go(_ url: URL) async throws {
+        b.load(url)
+        let host = ctx.jsString("\(url.host() ?? ""):\(url.port ?? 0)")
+        try await ctx.waitForJS(b, "location.host === \(host) && location.pathname === \(ctx.jsString(url.path)) && window.__ready === true")
+        // The page's level is read again once it has loaded.
+        try await ctx.waitUntil("loaded", timeout: 10) { !b.state.isLoading }
+        await ctx.sleep(0.5)
+      }
+      ctx.onCleanup {
+        // Both sites back to 100 % (Chromium keeps them in the test profile).
+        for host in [other, ip] {
+          guard let url = try? on(host, "/nav/a.html") else { continue }
+          b.load(url)
+          _ = await ctx.poll(timeout: 5) { b.state.url?.host() == host && !b.state.isLoading }
+          app.zoom(tab.id, .reset)
+          _ = await ctx.poll(timeout: 2) { abs(b.state.zoomLevel) < 0.01 }
+        }
+      }
+
+      try await go(try on(other, "/nav/b.html"))
+      app.zoom(tab.id, .zoomIn)
+      try await ctx.waitUntil("\(other) at 110 %", timeout: 5) { abs(b.state.zoomLevel - cmdPlus) < 0.01 }
+      try await go(try on(ip, "/nav/c.html"))
+      ctx.expect(abs(b.state.zoomLevel) < 0.01, "\(ip), never zoomed, is at 100 %", "level \(b.state.zoomLevel)")
+      app.zoom(tab.id, .zoomIn)
+      try await ctx.waitUntil("\(ip) at 110 %", timeout: 5) { abs(b.state.zoomLevel - cmdPlus) < 0.01 }
+      // Back on the first site from a zoomed one: its own 110 % (the last site's level set it to 100 %).
+      try await go(try on(other, "/nav/a.html"))
+      ctx.expect(abs(b.state.zoomLevel - cmdPlus) < 0.01, "\(other) is still at its 110 %", "level \(b.state.zoomLevel)")
+    }
 
     // Chromium drops a site's question when its document goes: the card goes with it.
     s.test("page: a site's question goes when its page reloads; Don't allow without Remember asks again", requires: web) { ctx in

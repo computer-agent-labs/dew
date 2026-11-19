@@ -1231,10 +1231,21 @@ public final class TabRuntime {
 
   /// Site zoom (Settings for <domain> › Zoom, else the default row): Chromium level = log(factor) / log(1.2). A private
   /// page reads the settings changed on private pages first (`BrowserLibrary.privatePagePreferences`).
-  func applySiteZoom(to browser: any BrowserHandle, url: URL?, isPrivate: Bool) {
-    let factor = library.pagePreference(for: url, isPrivate: isPrivate)?.zoomFactor ?? library.defaultPagePreference.zoomFactor ?? 1
+  ///
+  /// `arriving`: the page has just gone to another site. Without a zoom of the site's own and with the default row at
+  /// 100 %, the site keeps the zoom Chromium remembers for it (⌘+ / ⌘−, per site on this Mac). The page's zoom level is
+  /// still the last site's then (it's read again only once the page has loaded), so a zoom that's asked for is set
+  /// whatever it says: compared with it, the last site's ⌘+ set the next site to 100 %.
+  func applySiteZoom(to browser: any BrowserHandle, url: URL?, isPrivate: Bool, arriving: Bool = false) {
+    let own = library.pagePreference(for: url, isPrivate: isPrivate)?.zoomFactor
+    let factor = own ?? library.defaultPagePreference.zoomFactor ?? 1
     let level = factor > 0 ? Foundation.log(factor) / Foundation.log(1.2) : 0
-    if abs(browser.state.zoomLevel - level) > 0.0001 { browser.setZoomLevel(level) }
+    if arriving {
+      if own == nil, abs(level) <= 0.0001 { return }
+      browser.setZoomLevel(level)
+    } else if abs(browser.state.zoomLevel - level) > 0.0001 {
+      browser.setZoomLevel(level)
+    }
   }
 
   /// A site preference changed (nil host = the default row): re-apply zoom and "Load page as" to the open pages it
@@ -1407,7 +1418,7 @@ public final class TabRuntime {
         let hostChanged = PagePreference.normalizedHost(tab.url?.host()) != PagePreference.normalizedHost(url.host())
         tab.url = url
         offerKeptName(to: tab, at: url)
-        if hostChanged, let browser = browsers[tab.id] { applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab)) }
+        if hostChanged, let browser = browsers[tab.id] { applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), arriving: true) }
         if live.openingFromExternalLink {
           live.externalLinkRedirected = true
         } else if let clicked = live.miniWindowClickedURL, live.miniWindowID != nil {
