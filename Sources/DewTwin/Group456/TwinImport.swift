@@ -88,8 +88,29 @@ final class TwinSyncBrowserModalView: NSView {
 
   private var currentWidth: CGFloat { bounds.width > 0 ? bounds.width : Self.width }
 
+  /// The panel itself, centred in the frame the modal layer gives (548): as wide as what it shows and 20 pt each side,
+  /// as today's panel hugs `MigrateBrowserView` (`.frame(maxWidth: 385)` on Import from {Browser}, its progress and its
+  /// end; the grid and the extensions' list at the full width). Once, Import from Safari's panel was 548 pt wide here,
+  /// today's about 425.
+  private var panelRect: CGRect {
+    let w: CGFloat
+    switch flow.stage {
+    case .confirm, .importing, .finished: w = min(currentWidth, 385 + 40)
+    default: w = currentWidth
+    }
+    return CGRect(x: ((bounds.width - w) / 2).rounded(), y: 0, width: w, height: bounds.height)
+  }
+
   override var fittingSize: NSSize {
-    NSSize(width: currentWidth, height: ceil(content.height(width: currentWidth - 40) + 40))
+    let w = panelRect.width
+    return NSSize(width: currentWidth, height: ceil(content.height(width: w - 40) + 40))
+  }
+
+  /// Beside the panel, clicks go to what's under it (the modal layer's backdrop), as beside today's narrower panel.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let superview else { return super.hitTest(point) }
+    let local = convert(point, from: superview)
+    return panelRect.contains(local) ? super.hitTest(point) : nil
   }
 
   private func relayOut() {
@@ -100,15 +121,16 @@ final class TwinSyncBrowserModalView: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    glass?.frame = bounds
-    solid.frame = bounds
+    let panel = panelRect
+    glass?.frame = panel
+    solid.frame = panel
     solid.backgroundColor = colors.background.cgColor(in: appearance)
     // `.smoothCornerRadius(18, insetBy: 1)` with the outline `RoundedRectangle(18).inset(by: 0.5).stroke(primary 5 %)`.
     outline.frame = bounds
-    outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
+    outline.path = TwinShapes.continuous(panel.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
-    layer?.shadowPath = TwinShapes.continuous(bounds, radius: Self.cornerRadius)
-    content.frame = bounds.insetBy(dx: 20, dy: 20)
+    layer?.shadowPath = TwinShapes.continuous(panel, radius: Self.cornerRadius)
+    content.frame = panel.insetBy(dx: 20, dy: 20)
   }
 }
 
@@ -161,6 +183,9 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
     _ = flow.stage
     _ = flow.browsers
     _ = flow.browser
+    // The browser's key colour, which the image cache works out after a moment (the start button's tint, as today's
+    // `accent(for:)` read in the body): an early Import from Safari stayed in the theme's orange, today's turned blue.
+    if let browser = flow.browser { _ = importer.twinAccent(for: browser) }
     _ = flow.presetTypes
     _ = flow.access
     _ = flow.problem
@@ -999,8 +1024,11 @@ final class TwinImportStartButton: TwinStandardButton {
     let ss = subtitle.intrinsicContentSize
     let spacing: CGFloat = 0
     let top = (bounds.height - ts.height - spacing - ss.height) / 2
-    title.frame = CGRect(x: textX - 2, y: top, width: min(ts.width, textWidth + 4), height: ts.height)
-    subtitle.frame = CGRect(x: textX - 2, y: top + ts.height + spacing, width: min(ss.width, textWidth + 4), height: ss.height)
+    // `content` (TwinStandardButton's) isn't flipped: y from the bottom, so the title stays over the subtitle (once,
+    // "Nothing selected" drew above "Import from Safari").
+    let h = content.bounds.height
+    title.frame = CGRect(x: textX - 2, y: h - top - ts.height, width: min(ts.width, textWidth + 4), height: ts.height)
+    subtitle.frame = CGRect(x: textX - 2, y: h - (top + ts.height + spacing) - ss.height, width: min(ss.width, textWidth + 4), height: ss.height)
   }
 }
 
