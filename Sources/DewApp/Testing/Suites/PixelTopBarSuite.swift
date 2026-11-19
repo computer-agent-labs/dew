@@ -122,6 +122,22 @@ enum PixelTopBar {
     ctx.log("captured \(name) \(w)x\(h)\(settled ? "" : " (still changing)")")
   }
 
+  /// Another of our windows (a popover's), whole, once it has settled (as `shot`).
+  static func windowShot(_ ctx: E2EContext, _ window: NSWindow, _ name: String) async {
+    @MainActor func grab() -> Data? { E2ECapture.windowImage(window).flatMap { E2ECapture.pngData($0) } }
+    var last = grab()
+    var settled = false
+    for _ in 0..<20 {
+      await ctx.sleep(0.15)
+      let next = grab()
+      if let a = last, let b = next, a == b { settled = true; break }
+      last = next
+    }
+    guard let png = last else { ctx.log("capture \(name): no image"); return }
+    _ = ctx.attach(png, name: E2EContext.slug(name) + ".png")
+    ctx.log("captured \(name) (window)\(settled ? "" : " (still changing)")")
+  }
+
   /// `surface/state` in light and dark, `settle` seconds after each change of appearance.
   static func shoot(_ ctx: E2EContext, _ sc: Scene, _ surface: String, _ state: String, _ region: Region = .strip,
                     settle: Double = 0.8) async {
@@ -347,6 +363,33 @@ enum PixelTopBar {
       await ctx.sleep(1.2)
       await park(sc)
       await shoot(ctx, sc, "split", "side-row")
+    }
+
+    s.test("topbar: the tooltips of the bar's buttons and the title", timeout: 180, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      @MainActor func tip() -> NSWindow? {
+        NSApp.windows.first { $0.isVisible && $0.alphaValue > 0.95 && String(describing: type(of: $0)).contains("ToolTip") }
+      }
+      let titleID = "topbar.title.\(sc.tab.id.uuidString)"
+      let targets: [(String, String)] = [("topbar.sidebarToggle", "sidebar-toggle"), ("topbar.lazySearch", "lazy-search"),
+                                         (E2EViewFrames.frame(titleID, in: sc.w) != nil ? titleID : "topbar.titleBar", "title"),
+                                         ("topbar.button.link", "copy-link"), ("topbar.focusMode", "focus-mode"),
+                                         ("topbar.dewAgent", "dewAgent"), ("topbar.splitScreen", "side-page")]
+      for (id, name) in targets {
+        for scheme in appearances {
+          sc.app.colorScheme = scheme
+          await park(sc)
+          try? await ctx.waitUntil("no tooltip", timeout: 3) { tip() == nil }
+          await ctx.sleep(0.6)
+          guard E2EViewFrames.frame(id, in: sc.w) != nil else { ctx.log("no \(id) frame: tooltip \(name) not captured"); continue }
+          try await hover(ctx, sc, id)
+          guard await ctx.poll(timeout: 4, { tip() != nil }), let window = tip() else {
+            ctx.log("no tooltip for \(id) (\(scheme.rawValue))"); continue
+          }
+          await windowShot(ctx, window, "pixel/topbar/tooltip-\(name)/shown/\(scheme.rawValue)")
+        }
+      }
+      sc.app.colorScheme = .light
     }
 
     // Your buttons: captured and listed only, not fixed here.
