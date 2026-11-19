@@ -104,6 +104,20 @@ final class TwinWorkspaceRowTitle: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// `rect` (this view's, top-down) moved so its top-left corner is on the window's pixels, as SwiftUI places an image: a
+  /// half-pixel rounds down the screen (19 Nov: the 21 × 17 house centred in the 16 pt box sat at −0.5 pt, half
+  /// a pixel above today's at 1x).
+  private func onWindowPixels(_ rect: CGRect) -> CGRect {
+    guard let window else { return rect }
+    let scale = window.backingScaleFactor
+    let height = window.contentView?.bounds.height ?? window.frame.height
+    let corner = convert(rect.origin, to: nil)
+    let x = corner.x, top = height - corner.y
+    let dx = (floor(x * scale + 0.5) / scale) - x
+    let dy = (floor(top * scale + 0.5) / scale) - top
+    return rect.offsetBy(dx: dx, dy: dy)
+  }
+
   /// What the title shows (WorkspaceRowTitleView's inputs), read in its observation and kept: `layout()` reads only this.
   private struct Shown: Equatable {
     var workspace: UUID?
@@ -314,7 +328,7 @@ final class TwinWorkspaceRowTitle: NSView {
       // The glyph's box, centred in the column (a wider glyph takes its own width).
       let w = max(box, drawn.frame.width)
       glyph = CGRect(x: column.midX - w / 2, y: (bounds.height - box) / 2, width: w, height: box)
-      icon.frame = drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY)
+      icon.frame = onWindowPixels(drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY))
     }
     icon.isHidden = drawn == nil
     // The bubble: a 30 pt circle centred on the glyph itself.
