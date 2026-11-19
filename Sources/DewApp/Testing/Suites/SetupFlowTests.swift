@@ -532,44 +532,6 @@ extension DewAccountSuites {
       ctx.expect(card.maxX < name.minX, "the card stands left of the groups", "card \(card), name \(name)")
       await ctx.sleep(0.4)
       ctx.capture(w, "account-mascot")
-      // Hill climb only (DEW_MASCOT_CLIMB): each look, scrolled to the last group, and a long name and email.
-      if ProcessInfo.processInfo.environment["DEW_MASCOT_CLIMB"] != nil {
-        @MainActor func looks(_ tag: String) async {
-          for look in [ColorSchemeSetting.light, .dark] {
-            app.preferences.colorScheme = look
-            app.updatePalette()
-            await ctx.sleep(0.5)
-            ctx.capture(w, "account-card-\(tag)-\(look.rawValue)")
-          }
-          app.preferences.colorScheme = .light
-          app.updatePalette()
-        }
-        await looks("top")
-        // Held tilted toward each lower corner and the top edge, the shadow's worst cases at the sheet's bottom.
-        for (tag, point) in [("tilt-bl", CGPoint(x: -1, y: 1)), ("tilt-br", CGPoint(x: 1, y: 1)), ("tilt-top", CGPoint(x: 0, y: -1))] {
-          MemberCard.heldTiltForCaptures = point
-          app.commandSystem?.env.modals.dismiss()
-          await ctx.sleep(0.3)
-          app.commandSystem?.env.modals.present(.accountPreferences(.account))
-          _ = try await ctx.visibleControl("account.memberCard", in: w, "the card, \(tag)", timeout: 5)
-          await ctx.sleep(0.6)
-          ctx.capture(w, "account-card-\(tag)-light")
-        }
-        MemberCard.heldTiltForCaptures = nil
-        app.commandSystem?.env.modals.dismiss()
-        await ctx.sleep(0.3)
-        app.commandSystem?.env.modals.present(.accountPreferences(.account))
-        _ = try await ctx.visibleControl("account.delete", in: w, "Delete account", scrollingIn: "preferences.account.list")
-        await ctx.sleep(0.4)
-        ctx.capture(w, "account-card-scrolled-light")
-        app.commandSystem?.env.modals.dismiss()
-        backend.account.logOut()
-        try await E2EDew.signIn(ctx, email: "alexandria.montgomery-whitfield@example-company.com", name: "Alexandria Montgomery",
-                                newAccount: true)
-        app.commandSystem?.env.modals.present(.accountPreferences(.account))
-        _ = try await ctx.visibleControl("account.memberCard", in: w, "the long name's card", timeout: 5)
-        await looks("longname")
-      }
     }
 
     s.test("setup: opened again mid-setup, Pick your apps shows the apps it already added as picked and never adds one twice",

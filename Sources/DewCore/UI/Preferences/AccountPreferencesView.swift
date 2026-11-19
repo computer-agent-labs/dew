@@ -303,6 +303,19 @@ public struct AccountInfoRow: View {
     }
   }
 
+  /// Compact and too long for its line (Account's email beside the member card): the name before "@" ends in "…" and
+  /// "@domain" stays whole, so it still reads as your address (Copy copies all of it).
+  @ViewBuilder private var valueText: some View {
+    if compact, let at = text.lastIndex(of: "@"), at != text.startIndex {
+      HStack(spacing: 0) {
+        Text(verbatim: String(text[..<at])).lineLimit(1).truncationMode(.tail)
+        Text(verbatim: String(text[at...])).lineLimit(1).fixedSize()
+      }
+    } else {
+      Text(text)
+    }
+  }
+
   private var copyField: some View {
     Button {
       NSPasteboard.general.clearContents()
@@ -311,12 +324,9 @@ public struct AccountInfoRow: View {
       DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
     } label: {
       HStack(spacing: 5) {
-        Text(text)
+        valueText
           .font(compact ? SettingsMetrics.subtitleFont : .system(.body, design: .rounded))
           .foregroundColor(compact ? SettingsMetrics.secondaryText : .primary.opacity(0.8))
-          // Too long for its line: the middle goes, so both ends of an address stay (Copy copies all of it).
-          .lineLimit(compact ? 1 : nil)
-          .truncationMode(.middle)
         if !compact || hovered || copied {
           Spacer(minLength: 0)
           Image(systemName: copied ? "checkmark" : hovered ? "clipboard.fill" : "clipboard")
