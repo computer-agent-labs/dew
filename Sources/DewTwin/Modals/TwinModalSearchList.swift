@@ -1098,7 +1098,10 @@ final class TwinSpinner: NSView {
   private let emoji = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "")
   private let note = TwinWrapLabel(wrappingLabelWithString: "This could take up to a few minutes.")
-  private var dots = 0
+  /// Today's `.task` adds the first dot as the overlay appears, then one a second.
+  private var dots = 1
+  /// The note has sprung up (3 s on); until then it's held at 1 % on its centre.
+  private var noteGrown = false
   private var timer: Timer?
   private let started = Date()
   /// The palette's colours as last read.
@@ -1132,7 +1135,6 @@ final class TwinSpinner: NSView {
     addSubview(label)
     addSubview(note)
     note.wantsLayer = true
-    note.layer?.setValue(0.01, forKeyPath: "transform.scale")
     paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       self?.colors = colors
       self?.needsLayout = true
@@ -1172,8 +1174,12 @@ final class TwinSpinner: NSView {
 
   private func tick() {
     dots = (dots + 1) % 4
-    if Date().timeIntervalSince(started) >= 3, let layer = note.layer, (layer.value(forKeyPath: "transform.scale") as? CGFloat ?? 1) < 1 {
-      TwinLayerMotion.replace(layer, "transform.scale", to: 1, animation: AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.825)))
+    if !noteGrown, Date().timeIntervalSince(started) >= 3, let layer = note.layer {
+      noteGrown = true
+      let spring = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.825))
+      for key in ["transform.scale", "transform.translation.x", "transform.translation.y"] {
+        TwinLayerMotion.replace(layer, key, to: key == "transform.scale" ? 1 : 0, animation: spring)
+      }
     }
     needsLayout = true
   }
@@ -1206,5 +1212,16 @@ final class TwinSpinner: NSView {
     label.frame = CGRect(x: (bounds.width - ls.width) / 2, y: y, width: ls.width, height: ls.height)
     y += ls.height + 10
     note.frame = CGRect(x: (bounds.width - ns.width) / 2, y: y, width: ns.width, height: ns.height)
+    // `.scaleEffect(longAppear ? 1 : 0.01)` on its centre. Set again on each pass: the note's layer is AppKit's, and the
+    // scale set once in `init` was gone by the first capture (the note showed at once); the layer's
+    // anchor is its corner, so a translation keeps the 1 % note on its centre.
+    if !noteGrown, let layer = note.layer {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer.setValue(0.01, forKeyPath: "transform.scale")
+      layer.setValue(ns.width / 2 * 0.99, forKeyPath: "transform.translation.x")
+      layer.setValue(ns.height / 2 * 0.99, forKeyPath: "transform.translation.y")
+      CATransaction.commit()
+    }
   }
 }
