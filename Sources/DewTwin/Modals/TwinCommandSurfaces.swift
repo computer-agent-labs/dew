@@ -148,7 +148,9 @@ enum TwinCommandSurfaces {
       let level: CGFloat = dark ? 0.124 : 0.312
       return [fill(NSColor(srgbRed: level, green: level, blue: level, alpha: 1), dark ? 0.307 : 0.300, blend: nil, appearance: appearance)]
     }
-    let grey = NSColor(white: dark ? 0.4 : 0.6, alpha: 1)
+    // sRGB, as SwiftUI's `Color(white:)`: `NSColor(white:)` is a gamma 2.2 grey, ~1.5/255 lighter once in sRGB.
+    let level: CGFloat = dark ? 0.4 : 0.6
+    let grey = NSColor(srgbRed: level, green: level, blue: level, alpha: 1)
     // Over the whole window Core Animation's own luminosity reproduces today's `.blendMode(.luminosity)` (the shell
     // prompts' identical tone matched it to ±2), so the raw name, not `ciName`.
     let blackName = blend == .directA ? "colorBlendMode" : "luminosityBlendMode"
