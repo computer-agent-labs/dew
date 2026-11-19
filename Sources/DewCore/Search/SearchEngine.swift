@@ -70,6 +70,13 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     }
   }
 
+  /// Settings › General's "Search engine" choices: the ones a profile can start on, then the engine in use when it isn't
+  /// one of them (a custom one, picked in "Change search engine"), so the menu shows it checked rather than nothing.
+  public static func settingsChoices(current: SearchEngine) -> [SearchEngine] {
+    let engines = allCases.filter(\.usableAsInitialDefault)
+    return engines.contains(current) ? engines : engines + [current]
+  }
+
   public var usableAsInitialDefault: Bool {
     if case .custom = self { return false }
     return usableAsDefault

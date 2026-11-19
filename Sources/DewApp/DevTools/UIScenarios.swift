@@ -255,7 +255,7 @@ enum UIScenarios {
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
-      prefslook, prefslookdark, prefssitesearch, prefssitesearchdark, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
+      prefslook, prefslookdark, prefssitesearch, prefssitesearchdark, prefscustomengine, prefstranslatetyped, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
       themesolid, themesoliddark, themefloating, themefloatingdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
@@ -778,6 +778,15 @@ enum UIScenarios {
         if let env = app.commandSystem?.env {
           env.settings.settings.siteSearchShortcuts = ["hn": "https://hn.algolia.com/?q=%s", "yt": "https://music.youtube.com/search?q=%s"]
           env.modals.present(.accountPreferences(.siteSearch))
+        }
+        try? await Task.sleep(for: .milliseconds(500))
+      case .prefscustomengine, .prefstranslatetyped:
+        // Settings › General with a custom search engine (picked in "Change search engine"), or Settings › AI with a
+        // language typed in the translator: each menu shows the one in use.
+        if let env = app.commandSystem?.env {
+          env.settings.settings.preferredSearchEngine = .custom("https://kagi.com/search?q=[searchTerms]")
+          app.preferences.preferredLanguage = "Klingon"
+          env.modals.present(.accountPreferences(self == .prefscustomengine ? .general : .dewAgent))
         }
         try? await Task.sleep(for: .milliseconds(500))
       case .prefslook, .prefslookdark:
@@ -1890,6 +1899,10 @@ enum UIScenarios {
         app.commandSystem?.env.modals.dismiss()
         app.preferences.colorScheme = .magic
         app.updatePalette()
+      case .prefscustomengine, .prefstranslatetyped:
+        app.commandSystem?.env.modals.dismiss()
+        app.commandSystem?.env.settings.settings.preferredSearchEngine = .google
+        app.preferences.preferredLanguage = TranslationLanguage.defaultPreferred()
       case .prefssitesearch, .prefssitesearchdark:
         app.commandSystem?.env.modals.dismiss()
         app.commandSystem?.env.settings.settings.siteSearchShortcuts = [:]

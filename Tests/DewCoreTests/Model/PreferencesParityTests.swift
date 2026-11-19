@@ -167,6 +167,17 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(TranslationLanguage.all.contains { $0.name == "English (US)" && $0.icon == "🇺🇸" })
   }
 
+  /// Settings › AI › Translate into shows the language in use: one typed in the translator, or the Mac's own under a name
+  /// the list spells otherwise (Norwegian Bokmål), is one of its choices (it showed nothing).
+  func testTranslateIntoChoicesIncludeTheLanguageInUse() {
+    let names = TranslationLanguage.all.map(\.name)
+    XCTAssertEqual(TranslationLanguage.settingsChoices(current: "French").map(\.name), names)
+    for current in ["Klingon", TranslationLanguage.defaultPreferred(languageCode: "nb")] {
+      XCTAssertFalse(names.contains(current), current)
+      XCTAssertEqual(TranslationLanguage.settingsChoices(current: current).map(\.name), names + [current])
+    }
+  }
+
   // MARK: Allow Animations
 
   func testAllowAnimationsOffMakesAnimationsInstant() {

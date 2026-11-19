@@ -43,6 +43,16 @@ final class SearchEngineTests: XCTestCase {
     XCTAssertNil(SearchEngine.google.prepopulatedId)
   }
 
+  /// Settings › General's menu shows the engine in use: a custom one picked in "Change search engine" is one of its
+  /// choices (it showed nothing, and picking anything lost it).
+  func testSettingsChoicesIncludeTheEngineInUse() {
+    let initial = SearchEngine.allCases.filter(\.usableAsInitialDefault)
+    XCTAssertEqual(SearchEngine.settingsChoices(current: .google), initial)
+    let kagi = SearchEngine.custom("https://kagi.com/search?q=[searchTerms]")
+    XCTAssertEqual(SearchEngine.settingsChoices(current: kagi), initial + [kagi])
+    XCTAssertEqual(kagi.displayTitle, "Kagi (custom)")
+  }
+
   func testSearchTermsRoundTrip() {
     let url = SearchEngine.google.searchURL(for: "swift concurrency")!.absoluteString
     XCTAssertEqual(SearchEngine.google.searchTerms(in: url), "swift concurrency")
