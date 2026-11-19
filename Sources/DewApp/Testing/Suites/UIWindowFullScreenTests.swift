@@ -252,10 +252,22 @@ extension UISuites {
       await ctx.sleep(0.5)
       ctx.expectEqual(app.defaults.string(forKey: MiniWindowRegistry.sizeKey), NSStringFromSize(windowed),
                       "in full screen the size new ones take is still the windowed one")
-      // Closed in full screen (its close button there), as the close light closes it.
+      // Closed as the close light closes it, while it is still going into full screen (before `didEnterFullScreen`).
       app.effects.miniWindows.close(tabID: try ctx.unwrap(UUID(uuidString: id), "page id"))
       try await ctx.waitUntil("its window closes", timeout: 8) { d.e2eMiniWindow(tabID: id) == nil }
       try await ctx.waitUntil("out of its full-screen Space", timeout: 8) { !NSApp.windows.contains { $0.styleMask.contains(.fullScreen) } }
+      // And it stays closed: closed while still going into full screen, AppKit finished the entry, took it back out and
+      // ordered it back in as the exit ended and again on the Space change after, empty, and a Dock click then brought
+      // nothing back (`BrowserWindows.hasWindowOnScreen`).
+      @MainActor func miniOnScreen() -> [String] {
+        NSApp.windows.filter { $0 is MiniWindow && $0.isVisible }.map { "\(NSStringFromRect($0.frame)) delegate \($0.delegate != nil)" }
+      }
+      let gone = await ctx.poll(timeout: 4) { miniOnScreen().isEmpty }
+      await ctx.sleep(1.5)
+      ctx.expect(gone && miniOnScreen().isEmpty, "no mini-window is left on screen after it closed in full screen",
+                 miniOnScreen().joined(separator: "; "))
+      ctx.expect(w.isVisible && !w.isMiniaturized, "the browser window is still on screen")
+      if let screen = w.screen { ctx.captureScreen(screen, "mini-window-closed-in-full-screen-desktop") }
       try await ctx.clickRow(d, w, next)
       await d.e2eOpenMiniWindow(tabID: next)
       try await ctx.waitUntil("the next mini-window opens", timeout: 3) { d.e2eMiniWindow(tabID: next) != nil }
