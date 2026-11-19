@@ -172,7 +172,9 @@ final class TwinButtonListRow: NSView {
     }
     if let frame = iconFrame {
       iconLayer.setAffineTransform(.identity)
-      iconLayer.frame = frame.offsetBy(dx: x, dy: (h - boxHeight) / 2)
+      // On whole pixels, as SwiftUI places the glyph: a 17 pt box centred in the row sat half a pixel
+      // down and drew the pencil and the Z's over two pixels, lighter.
+      iconLayer.frame = TwinPixel.origin(frame.offsetBy(dx: x, dy: (h - boxHeight) / 2), scale: scale)
       if icon == .symbol("safari") { iconLayer.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
     }
     x += 20 + 8
@@ -198,7 +200,9 @@ final class TwinButtonListRow: NSView {
       end -= width + 8
     }
     let size = label.intrinsicContentSize
-    label.frame = CGRect(x: x, y: (h - size.height) / 2, width: max(0, min(size.width, end - x)), height: size.height)
+    // The words at x (the label's frame 2 pt left of them, its natural width holding the 2 pt either
+    // side); framed at x they sat 2 px right of today's.
+    label.frame = CGRect(x: x - 2, y: (h - size.height) / 2, width: max(0, min(size.width, end - x + 4)), height: size.height)
     if window?.firstResponder === self { noteFocusRingMaskChanged() }
   }
 
@@ -413,11 +417,19 @@ final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
     needsLayout = true
   }
 
+  /// In the popover now: its fill goes to the popover's frame view (`TwinPopoverFill`).
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    needsLayout = true
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    // Dew's own surface, as its modals and the command bar have, not the popover's see-through one.
+    // Dew's own surface, as its modals and the command bar have, not the popover's see-through one; under it and in the
+    // tip, the frame's frost today's `dewPopover` gives every content (`TwinPopoverFill.frost`: the tip showed nothing).
     layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    TwinPopoverFill.frost(app.palette, under: self)
     var y: CGFloat = 6
     divider.isHidden = editing
     for (i, row) in rows.enumerated() {

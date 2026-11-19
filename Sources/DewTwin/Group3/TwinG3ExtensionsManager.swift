@@ -240,7 +240,9 @@ final class TwinExtensionsManager: NSView {
       plus.isHidden = storeMode
       more.isHidden = !storeMode
       let p = plus.glyphSize
-      plus.frame = CGRect(x: bounds.width - p.width, y: (h - p.height) / 2, width: p.width, height: p.height)
+      // Centred on whole pixels as SwiftUI places them, a half going down: the + and the ⓘ sat 1 px high.
+      let scale = window?.backingScaleFactor ?? 2
+      plus.frame = CGRect(x: bounds.width - p.width, y: TwinPixel.round((h - p.height) / 2, scale: scale), width: p.width, height: p.height)
       more.frame = CGRect(x: bounds.width - 23, y: (h - 23) / 2, width: 23, height: 23)
       infoButton.isHidden = storeMode
       let lit = showInfo || infoHovered
@@ -255,7 +257,7 @@ final class TwinExtensionsManager: NSView {
       let rowWidth = tw + (storeMode ? 0 : 6 + i.width)
       let x = ((bounds.width - rowWidth) / 2).rounded()
       title.frame = CGRect(x: x - 2, y: (h - ceil(t.height)) / 2, width: tw + 4, height: ceil(t.height))
-      infoButton.frame = CGRect(x: x + tw + 6, y: (h - i.height) / 2, width: i.width, height: i.height)
+      infoButton.frame = CGRect(x: x + tw + 6, y: TwinPixel.round((h - i.height) / 2, scale: scale), width: i.width, height: i.height)
     }
   }
 
@@ -273,7 +275,7 @@ final class TwinExtensionsManager: NSView {
     private let bulb = TwinStillLayer()
     private let heading = twinG3Label("Extensions in Dew", font: TwinG3Fonts.rounded(17, .bold), alignment: .center, lines: 1)
     private var rows: [(NSTextField, NSTextField)] = []
-    private let button = NSTextField(labelWithString: "Got it!")
+    private let button = TwinLabel(labelWithString: "Got it!")
     private let buttonPlate = NSView()
     /// The theme's background (the port rule: read by `paletteObservation`, not in `layout()`).
     private var background: NSColor
@@ -1352,7 +1354,9 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
 
   func height(width: CGFloat) -> CGFloat {
     name.preferredMaxLayoutWidth = max(0, width - 20)
-    return 10 + 10 + 35 + 5 + ceil(name.intrinsicContentSize.height) + (needs.isHidden ? 0 : 5 + ceil(needs.intrinsicContentSize.height)) + 10 + 5
+    // 9 pt between the icon and the name, as today's VStack (5 pt spacing round a `Spacer(minLength: 0)`) draws it at 1x:
+    // measured (5 left every name 4 px high, 10 left it 1 px low and every tile 1 px tall).
+    return 10 + 10 + 35 + 9 + ceil(name.intrinsicContentSize.height) + (needs.isHidden ? 0 : 5 + ceil(needs.intrinsicContentSize.height)) + 10 + 5
   }
 
   private var pinTip: TwinToolTip?
@@ -1365,11 +1369,12 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
     needs.textColor = TwinG3Grayscale.color(.systemOrange, amount: grayscale, appearance: appearance)
     var y: CGFloat = 20
     icon.frame = CGRect(x: (bounds.width - 35) / 2, y: y, width: 35, height: 35)
-    // `Spacer(minLength: 0)` between the icon and the name: the name sits at the tile's bottom.
+    // `Spacer(minLength: 0)` between the icon and the name, the VStack's 5 pt either side of it: the name sits at the tile's
+    // bottom, at least 10 pt under the icon.
     name.preferredMaxLayoutWidth = max(0, bounds.width - 20)
     let n = ceil(name.intrinsicContentSize.height)
     let k = needs.isHidden ? 0 : 5 + ceil(needs.intrinsicContentSize.height)
-    y = max(y + 35 + 5, bounds.height - 15 - k - n)
+    y = max(y + 35 + 9, bounds.height - 15 - k - n)
     name.frame = CGRect(x: 10 - 2, y: y, width: bounds.width - 20 + 4, height: n)
     if !needs.isHidden {
       needs.frame = CGRect(x: 10 - 2, y: y + n + 5, width: bounds.width - 20 + 4, height: k - 5)

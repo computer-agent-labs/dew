@@ -603,7 +603,9 @@ final class TwinToolTipBubble: NSView {
   private let fill = TwinStillLayer()
   private let hairline = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
-  private let content = NSView()
+  /// Flipped: its rows are laid out top-down (a plain view put a single row 2.5 pt low and would list several
+  /// bottom-up).
+  private let content = TwinPasswordsFlipped()
   private static let fontSize: CGFloat = 13
 
   init() {
@@ -658,14 +660,16 @@ final class TwinToolTipBubble: NSView {
     let withCaps = tips.contains { !$0.shortcut.isEmpty }
     var rows: [Row] = []
     for tip in tips {
-      let label = TwinWrapLabel(wrappingLabelWithString: tip.title)
+      // Measured without the markdown's marks (`DewToolTipBubble.wraps(_:markdown:)`).
+      let wraps = Self.wraps(tip.markdown ? tip.title.filter { !"*_`".contains($0) } : tip.title)
+      // One line: a `TwinLabel`, whose natural width holds the cell's 2 pt either side; a wrapping label's didn't on
+      // macOS 26, so "Show left panel" broke after "Show" and its bubble came out 12 pt narrow.
+      let label: NSTextField = wraps ? TwinWrapLabel(wrappingLabelWithString: tip.title) : TwinLabel(labelWithString: tip.title)
       label.font = .systemFont(ofSize: fontSize)
       label.textColor = .labelColor
       label.isSelectable = false
       // `Text(LocalizedStringKey(tip.title))`: a Settings tile's explanation, its **bold**, *italic* and `code` runs.
       if tip.markdown { label.attributedStringValue = Self.markdown(tip.title) }
-      // Measured without the markdown's marks (`DewToolTipBubble.wraps(_:markdown:)`).
-      let wraps = Self.wraps(tip.markdown ? tip.title.filter { !"*_`".contains($0) } : tip.title)
       label.maximumNumberOfLines = wraps ? (tip.shortcut.isEmpty ? lines : min(lines, 3)) : 1
       label.preferredMaxLayoutWidth = wraps ? DewToolTipMetrics.maxTextWidth : 10_000
       var textSize = label.intrinsicContentSize
@@ -676,7 +680,9 @@ final class TwinToolTipBubble: NSView {
                          palette: palette, appearance: appearance, scale: scale)
       }
       let capsWidth = caps.reduce(0) { $0 + $1.layout.width }
-      let width = (icon != nil ? 25 : 0) + textSize.width - 4 + capsWidth
+      // `Spacer()` between the title and the keys whenever a row has keys: its least length is 8 pt (the bubble was 8 pt
+      // narrow, its keys hard against the words).
+      let width = (icon != nil ? 25 : 0) + textSize.width - 4 + (withCaps ? 8 : 0) + capsWidth
       let height = max(textSize.height, caps.map(\.layout.height).max() ?? 0, withCaps ? 20 : 0) + 6
       rows.append(Row(icon: icon, title: label, caps: caps, size: CGSize(width: width, height: max(height, withCaps ? 26 : 0))))
     }
@@ -737,7 +743,9 @@ final class TwinToolTipBubble: NSView {
     if content.superview == nil { addSubview(content) }
     emboss.light.zPosition = 5
     let (rows, size, withCaps) = Self.layOut(tips, lines: lines, palette: palette, appearance: appearance, scale: scale)
-    var y = (bubble.height - (size.height - (withCaps ? 4 : 12))) / 2
+    // The rows centred in the bubble, as SwiftUI centres the body in its 35 pt least height (the rows' own height, not
+    // the clamped size less the padding: one row with keys sat 2.5 pt off).
+    var y = (bubble.height - rows.reduce(0) { $0 + $1.size.height }) / 2
     var capLayers: [CALayer] = []
     for row in rows {
       var x: CGFloat = 10

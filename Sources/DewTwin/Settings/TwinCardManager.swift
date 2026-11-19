@@ -19,11 +19,14 @@ final class TwinCardManager: NSView {
   private let newButton = TwinStandardButton()
   private var newTip: TwinToolTip?
   private let newGlyph = TwinStillLayer()
-  private let card = NSView()
+  /// Flipped, as its frames are laid out top-down (a plain view put the header at the card's bottom, under the list).
+  private let card = TwinPasswordsFlipped()
   private let listScroll = NSScrollView()
   private let listColumn = TwinSettingsPage.Flipped()
   private let header = TwinLabel(labelWithString: "Saved cards")
   private let headerFill = TwinStillLayer()
+  /// The view holding `headerFill`, stacked under the header.
+  private let headerBack = TwinPasswordsFlipped()
   private let empty = TwinWrapLabel(wrappingLabelWithString: "No saved cards yet. Dew offers to save one when you pay with a card, or add one with +.")
   private var rows: [TwinAddressRow] = []
   private var selection: UUID?
@@ -66,9 +69,11 @@ final class TwinCardManager: NSView {
     listColumn.addSubview(empty)
     headerFill.cornerRadius = 8
     headerFill.cornerCurve = .continuous
-    card.layer?.addSublayer(headerFill)
     header.font = .systemFont(ofSize: 15, weight: .semibold)
     card.addSubview(header)
+    headerBack.wantsLayer = true
+    headerBack.layer?.addSublayer(headerFill)
+    card.addSubview(headerBack, positioned: .below, relativeTo: header)
     observation = TwinObservation(value: { [weak self] in self?.system.controller.revision }, changed: { [weak self] _ in
       guard let self else { return }
       if let s = self.selection, !self.all.contains(where: { $0.id == s }) {
@@ -220,6 +225,7 @@ final class TwinCardManager: NSView {
     header.textColor = .labelColor
     let hs = header.intrinsicContentSize
     let headerRect = CGRect(x: listRect.minX, y: 10, width: listRect.width, height: hs.height + 20)
+    headerBack.frame = card.bounds
     TwinLayerMotion.set(headerFill, frame: headerRect, animation: animation)
     headerFill.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance)
     header.frame = CGRect(x: headerRect.minX + 10 - 2, y: headerRect.minY + 10, width: hs.width, height: hs.height)

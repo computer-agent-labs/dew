@@ -451,6 +451,10 @@ final class DewPopover: NSObject {
   /// Fades the windows' content to `opacity` over `duration`, then `done` (`NSAnimationContext` on the windows' alpha in
   /// today's).
   private static func fade(_ windows: [NSWindow], to opacity: Float, duration: CFTimeInterval, done: @escaping @MainActor () -> Void) {
+    // The event being handled, when it's this one (a click, a key: its time is on the same clock as Core Animation's);
+    // else now.
+    let now = CACurrentMediaTime()
+    let start = NSApp.currentEvent.map { now - $0.timestamp < 0.5 && $0.timestamp <= now ? $0.timestamp : now } ?? now
     CATransaction.begin()
     CATransaction.setCompletionBlock { MainActor.assumeIsolated { done() } }
     for window in windows {
@@ -464,6 +468,14 @@ final class DewPopover: NSObject {
       fade.fromValue = from
       fade.toValue = opacity
       fade.duration = duration  // motion: the callers pass Motion.duration
+      // As today's `NSAnimationContext` fade of the window's alpha runs: eased in and out, and counted on the wall clock
+      // from the press or key that asked for it, not from Core Animation's commit. Today shows its popover as the event
+      // is handled and lays its content out after, so a popover whose content takes 100 ms is that far into its fade
+      // when it first draws (the "…" list: no fade seen); the twin lays its content out first and played the whole fade
+      // after it, linear.
+      fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      fade.beginTime = layer.convertTime(start, from: nil)
+      fade.fillMode = .backwards
       layer.add(fade, forKey: "dew.popover.fade")
     }
     CATransaction.commit()
@@ -811,7 +823,11 @@ final class DewPopoverFrameView: NSView {
     case .leading: CGPoint(x: t, y: 0)
     case .bottom, .trailing: .zero
     }
-    content?.frame = CGRect(origin: origin, size: body)
+    // On whole pixels, as SwiftUI lays today's content out: the tip is 10.75 pt long, and content 10.75 pt in drew every
+    // glyph and line of an AppKit popover over two pixels, lighter (the "…" list's icons and divider).
+    let scale = window?.backingScaleFactor ?? 2
+    content?.frame = CGRect(origin: CGPoint(x: TwinPixel.round(origin.x, scale: scale), y: TwinPixel.round(origin.y, scale: scale)),
+                            size: body)
   }
 
   /// Whether `layer`'s superlayers reach the window's own root layer: the top of a chain that stops short is a view's
@@ -1014,4 +1030,33 @@ final class DewPopoverFallbackFill: NSView {
 /// shared tests' anchor spots.
 final class DewPassthroughView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// SwiftUI's `popoverFill(color)` for a twin popover's content: the colour on the popover's frame view (the bubble's clip,
+/// the content's superview), so it covers the tip too, as today's fill bleeds into it. Painted on the content alone, the
+/// tip showed only its outline (the New extension! popover). Before the content is in a popover, it goes on the content
+/// itself. `frost(_:)`: the colour today's `dewPopover` gives content with no `popoverFill` of its own
+/// (`DewPopoverFallbackFill`: the theme's background at the frame's glass fill), as the "…" list has under its own body.
+@MainActor
+enum TwinPopoverFill {
+  static func apply(_ color: CGColor?, to content: NSView) {
+    guard let frameView = content.superview else {
+      content.wantsLayer = true
+      content.layer?.backgroundColor = color
+      return
+    }
+    frameView.wantsLayer = true
+    if frameView.layer?.backgroundColor != color { frameView.layer?.backgroundColor = color }
+    if content.layer?.backgroundColor != nil { content.layer?.backgroundColor = nil }
+  }
+
+  /// The frame's frost under `content` (on the frame view, over the tip), its own fill left as it is.
+  static func frost(_ palette: Palette, under content: NSView) {
+    guard let frameView = content.superview else { return }
+    let appearance = frameView.effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let color = palette.background.opacity(palette.frameGlassFillOpacity(dark: dark)).cgColor(in: appearance)
+    frameView.wantsLayer = true
+    if frameView.layer?.backgroundColor != color { frameView.layer?.backgroundColor = color }
+  }
 }
