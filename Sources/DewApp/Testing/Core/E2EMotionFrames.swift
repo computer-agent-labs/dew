@@ -17,10 +17,18 @@ import QuartzCore
 /// - **Other clocks** a surface runs on (a display link with its own timeline, e.g. the workspace row's drip): `also`,
 ///   told the clock's time at every step, through the surface's own hold hook.
 ///
-/// What it can't step: a layer animation whose `beginTime` is an absolute `CACurrentMediaTime()` (it starts late by the
-/// real time since the hold), timers and `asyncAfter` delays, child windows and popovers (their own root layers), the
-/// page's own content (the engine's compositor), and the text caret's blink. Keep those out of a motion's frames, or
-/// hide them in `before`.
+/// What it can't step (each runs in real time, so its frames depend on how long captures take):
+/// - AppKit's `NSAnimationContext.animate(SwiftUI.Animation)`: AppKit sets the view's value itself on each display frame,
+///   with no layer animation (measured: alpha 0.38, 0.74, 0.90 at +92, +183, +270 ms with the layer clock held).
+///   Today's ⌘T / ⌘K backdrop fades this way (`ModalBackdropNSView`), and `LayerSymbol` takes its curve from it.
+/// - A layer animation whose `beginTime` is an absolute `CACurrentMediaTime()` (it starts late by the real time since
+///   the hold; the twin's `Animation.caAnimation` delays, TwinTabRow's sweep).
+/// - Timers and `asyncAfter` delays, display links read against `CACurrentMediaTime()` (unless the surface has a hold
+///   hook for `also`), child windows and popovers (their own root layers), the page's own content (the engine's
+///   compositor), and the text caret's blink.
+/// For those the closest like-for-like is the sweep's slow-motion pass: `Motion.factor` × 8 in both apps (it scales
+/// every Motion length, the AppKit bridge's springs too) with real-time frames at matching fractions of the length.
+/// Keep them out of a motion's frames, or hide them in `before`.
 @MainActor
 final class E2EMotionClock {
   let window: NSWindow
@@ -113,19 +121,19 @@ final class E2EMotionClock {
   }
 
   /// Lets the clocks go: SwiftUI's run their animations to the end (and then follow the display again, as before the
-  /// hold), Core Animation's go on from the held moment. `also` clocks are the caller's to let go.
+  /// hold), and the window's layer clock is real time again (speed 1, no offset): what was mid-motion jumps to where real
+  /// time has it, usually its end. (Resuming from the held moment, as the typing clip does, would leave the window's layer
+  /// time behind real time for the rest of the run, and an animation begun at an absolute `CACurrentMediaTime()` would
+  /// start that much late.) `also` clocks are the caller's to let go.
   func release() {
     guard !released else { return }
     released = true
     // motion: not an animation's length: renders far enough past every motion's end that SwiftUI's held ones finish
     let past = 10.0
     for view in E2EMotionFrames.hostingViews(in: window) { view._renderForTest(interval: past) }
-    let reached = root.timeOffset
     root.speed = 1
     root.timeOffset = 0
     root.beginTime = 0
-    // motion: resumes the window's held clock where the frames left it; not an animation's length
-    root.beginTime = root.convertTime(CACurrentMediaTime(), from: nil) - reached
     CATransaction.flush()
   }
 }
