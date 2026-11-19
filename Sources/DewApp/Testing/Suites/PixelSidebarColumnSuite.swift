@@ -517,7 +517,7 @@ final class PixelSidebar {
   func save(_ surface: String, _ state: String, _ appearance: String) {
     let name = "pixel/sidebar-column/\(surface)/\(state)/\(appearance)"
     guard !E2EPrivacy.enabled else { ctx.log("\(name): not kept (private run)"); return }
-    guard let image = E2ECapture.windowImage(w) else { ctx.log("\(name): no image"); return }
+    guard let image = E2ESettledCapture.image(w, name: name).image else { ctx.log("\(name): no image"); return }
     let scale = CGFloat(image.width) / w.frame.width
     let sidebar = E2EViewFrames.frame("sidebar", in: w) ?? NSRect(x: 0, y: 0, width: 260, height: w.frame.height)
     // Window coordinates (bottom-left) to the image's (top-left): the sidebar's whole height, 1 pt past its edge (the page

@@ -638,6 +638,48 @@ enum PixelShell {
       await dismissCommandBar(r)
     }
 
+    // The page card's levitation shadow during resizes, the same steps in both apps (the twin's slices come from
+    // RenderBox under DEW_TWIN_RENDER=renderbox, its own Gaussian under cg): 40 resizes 1 pt apart at the largest card,
+    // setFrame + commit timed, then a live corner drag's frames.
+    s.test("shell: card shadow redraw timing", timeout: 150, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let r = try await rig(ctx)
+      let (_, tabs) = try await workspace(r, "Pixel shadow timing", [try tabPage(r, 4)])
+      try await show(r, tabs[0])
+      let saved = r.w.frame
+      defer { r.w.setFrame(saved, display: true) }
+      let screen = try ctx.unwrap(r.w.screen ?? NSScreen.main, "screen")
+      r.w.setFrame(screen.visibleFrame, display: true)
+      await ctx.sleep(1.0)
+      ctx.log("shadow timing: scale \(r.w.backingScaleFactor), window \(r.w.frame.size), \(String(format: "%.0f", 1000.0 / Double(max(30, screen.maximumFramesPerSecond)))) ms frames")
+      var steps: [Double] = []
+      let big = r.w.frame
+      for i in 0..<40 {
+        var f = big
+        f.size.width -= CGFloat(1 + i % 2)
+        let t0 = CACurrentMediaTime()
+        r.w.setFrame(f, display: true)
+        CATransaction.flush()
+        steps.append((CACurrentMediaTime() - t0) * 1000)
+        await ctx.sleep(0.05)
+      }
+      let sorted = steps.sorted()
+      ctx.log(String(format: "shadow timing: resize at the largest card, setFrame+commit ms: median %.2f p90 %.2f max %.2f (n %d)",
+                     sorted[sorted.count / 2], sorted[sorted.count * 9 / 10], sorted.last ?? 0, sorted.count))
+      ctx.metric("shadow.resize_largest_ms", samples: steps, unit: "ms")
+      r.w.setFrame(big, display: true)
+      await ctx.sleep(0.5)
+      let timer = E2EFrameTimer()
+      timer.start(on: try ctx.unwrap(r.w.contentView, "content view"), capacity: 600)
+      let live = await LagInput.dragCorner(of: r.w, through: [CGVector(dx: -400, dy: 200), .zero, CGVector(dx: -400, dy: 200), .zero], stepsPerLeg: 30)
+      let frames = timer.stop()
+      let held = frames.filter { $0 > timer.refreshMs * 1.5 }
+      ctx.log(String(format: "shadow timing: live resize %@, %d frames, %d held past 1.5 refreshes (%.1f ms), longest %.1f ms, total %.0f ms",
+                     live ? "ran" : "didn't start", frames.count, held.count, timer.refreshMs * 1.5, frames.max() ?? 0, frames.reduce(0, +)))
+      ctx.metric("shadow.live_resize_held_frames", samples: [Double(held.count)], unit: "count")
+      ctx.metric("shadow.live_resize_longest_ms", samples: [frames.max() ?? 0], unit: "ms")
+      ctx.expect(live, "the corner drag resized the window live")
+    }
+
     // 6. Split pages: both sides, either focused; the divider hovered and pressed.
     s.test("shell: split pages", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
       let r = try await rig(ctx)
