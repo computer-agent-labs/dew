@@ -636,6 +636,17 @@ enum PixelSidebarRow {
     }
     find(root)
     rig.ctx.log("previews: \(previews.count)")
+    // A label on screen for reference (the sidebar's own title or any drawn text field outside the previews).
+    var reference: NSTextField?
+    func firstField(_ v: NSView) {
+      guard reference == nil, v.identifier?.rawValue != E2EViewFrames.previewIdentifier else { return }
+      if let f = v as? NSTextField, !f.isHiddenOrHasHiddenAncestor, !f.visibleRect.isEmpty, !f.stringValue.isEmpty { reference = f; return }
+      v.subviews.forEach(firstField)
+    }
+    firstField(root)
+    if let f = reference {
+      rig.ctx.log("reference field '\(f.stringValue.prefix(20))' visible \(NSStringFromRect(f.visibleRect)) contents \(f.layer?.contents.map { "\(type(of: $0))" } ?? "nil") sublayers \(f.layer?.sublayers?.count ?? 0) canDrawSubviewsIntoLayer \(f.superview?.canDrawSubviewsIntoLayer ?? false)")
+    }
     for (k, preview) in previews.enumerated() {
       var fields: [NSTextField] = []
       func collect(_ v: NSView) { if let f = v as? NSTextField { fields.append(f) }; v.subviews.forEach(collect) }

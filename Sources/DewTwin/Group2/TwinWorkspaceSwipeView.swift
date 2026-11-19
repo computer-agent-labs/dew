@@ -63,7 +63,10 @@ final class TwinWorkspaceSwipeView: NSView {
     live.clipsToBounds = false
     addSubview(live)
     viewport.wantsLayer = true
-    viewport.clipsToBounds = true
+    // Clipped by its layer only: AppKit then counts the previews waiting beside it as visible (inside the window) and
+    // draws their labels, which the swipe brings in by a transform it never sees (measured 19 Nov: the incoming
+    // preview had no text). What shows is still cut at the viewport's edge (`masksToBounds`).
+    viewport.clipsToBounds = false
     viewport.layer?.masksToBounds = true
     addSubview(viewport)
     strip.wantsLayer = true
