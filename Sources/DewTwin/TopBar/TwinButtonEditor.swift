@@ -87,10 +87,14 @@ final class TwinButtonEditorLayer: NSView {
         return made
       }()
       // Centred on the main card, kept inside the window (a narrow one with the sidebar shown has the card off centre).
-      let width = min(TwinButtonEditorPanel.width, bounds.width - 16)
-      let mid = min(max(geometry.mainMidX, width / 2 + 8), bounds.width - width / 2 - 8)
+      let fullWidth = min(TwinButtonEditorPanel.width, bounds.width - 16)
+      let mid = min(max(geometry.mainMidX, fullWidth / 2 + 8), bounds.width - fullWidth / 2 - 8)
+      // Its edges on pixels, as SwiftUI places it (a card centred on a half point put the whole panel between pixels).
+      let scale = window?.backingScaleFactor ?? 2
+      let minX = ((mid - fullWidth / 2) * scale).rounded() / scale, maxX = ((mid + fullWidth / 2) * scale).rounded() / scale
+      let width = maxX - minX
       let height = panel.height(width: width)
-      let frame = CGRect(x: mid - width / 2, y: geometry.top, width: width, height: height)
+      let frame = CGRect(x: minX, y: geometry.top, width: width, height: height)
       let arriving = made || panel.isHidden || panel.leaving
       panel.isHidden = false
       panel.leaving = false
@@ -618,8 +622,11 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     let fieldHeight: CGFloat = 24
     let spaceWidth = space.idealWidth
     if apply {
+      // The chip's edges on pixels, as SwiftUI places a view (its width rounds with them: 72, not 72.3 nor 73).
+      let scale = window?.backingScaleFactor ?? 2
+      let spaceX = ((14 + inner - spaceWidth) * scale).rounded() / scale
       search.frame = CGRect(x: 14, y: y, width: max(0, inner - 8 - spaceWidth), height: fieldHeight)
-      space.frame = CGRect(x: 14 + inner - spaceWidth, y: y + (fieldHeight - 22) / 2, width: spaceWidth, height: 22)
+      space.frame = CGRect(x: spaceX, y: y + (fieldHeight - 22) / 2, width: 14 + inner - spaceX, height: 22)
     }
     y += fieldHeight
     let count = shown.results.count
@@ -1106,7 +1113,12 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    var idealWidth: CGFloat { ceil(9 + glyphSize.width + 5 + label.intrinsicContentSize.width + 9) }
+    /// `HStack(spacing: 5)` of the glyph and the words, 9 pt in: the words' own width (a `TwinLabel` is 2 pt wider either
+    /// side of its text). Unrounded, as SwiftUI's `.fixedSize()` gives it; the panel puts its edges on pixels.
+    var idealWidth: CGFloat { 9 + glyphSize.width + 5 + textWidth + 9 }
+
+    /// The words' width: the label's less its 2 pt either side.
+    private var textWidth: CGFloat { max(0, label.intrinsicContentSize.width - 4) }
 
     /// The whole chip is the button (its "Space" label doesn't take the click).
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
@@ -1132,16 +1144,19 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       fill.frame = bounds
       fill.path = TwinShapes.continuous(bounds, radius: 6)
       fill.fillColor = NSColor.labelColor.opacity(hover.hovering ? 0.09 : 0.05).cgColor(in: appearance)
+      let scale = window?.backingScaleFactor ?? 2
+      // SwiftUI puts each view's origin on a pixel: the glyph centred, the words 5 pt after it (their label 2 pt before).
+      func pixel(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
       var x: CGFloat = 9
       if let image = TwinSymbols.image("square.dashed", pointSize: 12, color: NSColor.labelColor.opacity(0.8), appearance: appearance,
-                                       scale: window?.backingScaleFactor ?? 2) {
+                                       scale: scale) {
         glyph.contents = image.image
         glyph.contentsScale = image.scale
-        glyph.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+        glyph.frame = CGRect(x: pixel(x), y: pixel((bounds.height - image.size.height) / 2), width: image.size.width, height: image.size.height)
         x += image.size.width + 5
       }
       let size = label.intrinsicContentSize
-      label.frame = CGRect(x: x, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+      label.frame = CGRect(x: pixel(x) - 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
     }
 
     override func updateTrackingAreas() {
