@@ -39,10 +39,12 @@ enum PixelShell {
     ctx.onCleanup { await dismissCommandBar(rig) }
     // Placed, and still at that size a moment later: right after launch the window's own frame restore can land after
     // the first place (the first test's window came out 680 or 682 pt tall).
-    for _ in 0..<10 {
+    for attempt in 0..<10 {
       let wanted = place(w)
       await ctx.sleep(0.2)
-      if w.contentView?.frame.size == wanted { break }
+      let frameWanted = w.frameRect(forContentRect: NSRect(origin: .zero, size: wanted)).size
+      ctx.log("place \(attempt): wanted \(wanted), window \(w.frame), content \(w.contentView?.frame ?? .zero)")
+      if w.contentView?.frame.size == wanted, w.frame.size == frameWanted { break }
     }
     return rig
   }
@@ -187,6 +189,7 @@ enum PixelShell {
       if let hover { await E2EInput.hover(to: hover, in: w) } else { await park(r, in: w) }
       await r.ctx.sleep(settle)
       let name = "pixel/shell/\(surface)/\(state)/\(look.rawValue)"
+      r.ctx.log("snap \(name): window \(w.frame) content \(w.contentView?.frame ?? .zero) screen \(w.screen?.visibleFrame ?? .zero)")
       if r.ctx.capture(w, name) == nil { r.ctx.log("no capture: \(name)") }
       if panels {
         let others = NSApp.windows.filter { $0 !== w && $0.isVisible && $0.frame.intersects(w.frame) && $0.level >= w.level }
