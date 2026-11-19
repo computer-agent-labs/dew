@@ -36,7 +36,12 @@ final class TwinMiniWindowRoot: NSView {
   /// over Chromium's error page and its "Your organization doesn't allow…", above "Still waiting…" and under the trouble
   /// card. Other errors keep Chromium's page, which retries by itself. A new card for each error (today's `.id(error)`).
   private var errorPage: (error: LoadError, view: TwinErrorPage)?
+  /// The page card's shadow, in a view of its own between the header and the page (`groundView`): a sublayer added to
+  /// this view's own layer went UNDER the glass's view (AppKit keeps its subviews' layers in their order, a raw sublayer
+  /// below them), where the glass's backdrop sampled the shadow and drew an opaque grey.
+  /// Today's `withElevation(.low)` is drawn over the glass, under the page.
   private let ground = TwinStillLayer()
+  private let groundView = TwinMiniWindowGround()
   private let outline = TwinStillShapeLayer()
   private var tip: TwinMiniWindowTip?
   /// ⌘F: over the top of the page, as in a pane.
@@ -82,7 +87,8 @@ final class TwinMiniWindowRoot: NSView {
     ground.shadowOpacity = 0.1
     ground.shadowRadius = 4
     ground.shadowOffset = CGSize(width: 0, height: 2)
-    layer?.addSublayer(ground)
+    groundView.layer?.addSublayer(ground)
+    addSubview(groundView)
     addSubview(host)
     outline.fillColor = nil
     outline.lineWidth = 1
@@ -422,6 +428,7 @@ final class TwinMiniWindowRoot: NSView {
     slowPage?.layer?.cornerRadius = max(0, radius - inset)
     errorPage?.view.frame = page
     errorPage?.view.layer?.cornerRadius = max(0, radius - inset)
+    groundView.frame = bounds
     ground.isHidden = fullscreen
     ground.frame = page
     ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: page.size), radius: max(0, radius - inset))
@@ -453,6 +460,23 @@ final class TwinMiniWindowRoot: NSView {
       tip.frame = CGRect(x: bounds.width - 10 - size.width, y: headerHeight + 4, width: size.width, height: size.height)
     }
   }
+}
+
+/// The holder of a mini-window's card shadow (`TwinMiniWindowRoot.ground`): flipped as the root, so the shadow's layer
+/// lies in the root's coordinates; never takes a click.
+@MainActor
+final class TwinMiniWindowGround: NSView {
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func isAccessibilityElement() -> Bool { false }
 }
 
 /// `MiniWindowBackground`: the stand-in desktop under it where the test runs want one, then the frame's glass with the
