@@ -419,6 +419,46 @@ extension DewAccountSuites {
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
     }
 
+    s.test("setup: a double-click on Continue or Back moves one step, not two",
+           requires: ui) { ctx in
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      try await E2EDew.signIn(ctx, email: "setup-double@example.com", name: "Double Tester", newAccount: true)
+      let restore = SetupRestore(app: app)
+      ctx.onCleanup {
+        app.onboarding = nil
+        restore.restore()
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      setup.allowsDockChange = false
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = setup
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
+      try await Task.sleep(for: .milliseconds(500))
+      @MainActor func doubleClick(_ id: String, _ what: String) async throws {
+        let frame = try await ctx.visibleControl(id, in: w, what)
+        await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w, clickCount: 2)
+        try await Task.sleep(for: .milliseconds(700))
+      }
+      try await doubleClick("setup.primary", "Continue on Pick your apps")
+      ctx.expectEqual(setup.model.page, .look, "a double-click on Continue moves one page: Pick your look")
+      setup.model.go(to: .basics)
+      try await Task.sleep(for: .milliseconds(500))
+      try await doubleClick("setup.primary", "Continue on Search your way")
+      ctx.expectEqual(setup.model.page, .browsing, "a double-click on Continue moves one page: Browse in peace")
+      try await doubleClick("setup.back", "Back on Browse in peace")
+      ctx.expectEqual(setup.model.page, .basics, "a double-click on Back moves one page: Search your way")
+      setup.model.complete()
+      try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+    }
+
     s.test("setup: opened again mid-setup, Pick your apps shows the apps it already added as picked and never adds one twice",
            requires: ui) { ctx in
       try await E2EDew.resetMock(ctx)

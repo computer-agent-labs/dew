@@ -40,7 +40,7 @@ struct SetupStepHeader: View {
     HStack(spacing: 12) {
       // Without a way back the chevron goes and the dots sit on the title's edge.
       if showsBack {
-      Button(action: back) {
+      Button { if !SetupPress.isRepeatClick { back() } } label: {
         Image(systemName: "chevron.left")
           .font(.system(size: 13, weight: .semibold))
           .foregroundStyle(.secondary)
@@ -94,7 +94,7 @@ struct SetupPrimaryButton: View {
   let action: () -> Void
 
   var body: some View {
-    Button(action: action) {
+    Button { if !SetupPress.isRepeatClick { action() } } label: {
       HStack(spacing: 7) {
         Text(title)
         if let icon { Image(systemName: icon).font(.system(size: 12, weight: .bold)) }
@@ -125,7 +125,7 @@ struct SetupSecondaryButton: View {
   let action: () -> Void
 
   var body: some View {
-    Button(title, action: action)
+    Button(title) { if !SetupPress.isRepeatClick { action() } }
       .buttonStyle(SignInCardButtonStyle(.quiet))
       .disabled(disabled)
       .e2eFrame(id)
@@ -324,7 +324,7 @@ struct SetupPromptCallout: View {
         if !actions.isEmpty {
           HStack(spacing: 14) {
             ForEach(actions) { action in
-              Button(action.title, action: action.run)
+              Button(action.title) { if !SetupPress.isRepeatClick { action.run() } }
                 .buttonStyle(.dewPlain)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(SetupColors.accent)
@@ -421,5 +421,17 @@ struct SetupListWell: View {
     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     shape.fill(dark ? Color.white.opacity(0.05) : Color.white.opacity(0.55))
       .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07), lineWidth: 0.5) }
+  }
+}
+
+/// The setup's step buttons (Continue, Back, the quiet one, a callout's) go on once per click: each step's main action
+/// sits where the one before had it, so a double-click's second click pressed the next step's button too (a page
+/// skipped, "Continue with Chrome" straight into the import, "Make Dew my default" past the welcome card).
+@MainActor
+enum SetupPress {
+  /// The press is the second (or a later) click of a multiple click.
+  static var isRepeatClick: Bool {
+    guard let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type) else { return false }
+    return event.clickCount > 1
   }
 }
