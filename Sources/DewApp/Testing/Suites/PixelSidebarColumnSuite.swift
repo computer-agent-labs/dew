@@ -260,10 +260,13 @@ final class PixelSidebarColumnSuites: E2ESuiteProvider {
         try await px.select(t["a"])
         await px.rest()
         let note = CrashNote(kind: .pageCrashed, runLaunchedAt: Date(timeIntervalSince1970: 1_763_510_400))
+        // The cards come in, and the update card's icon plays (its badge and arrow land 1.6 s in): captured at rest.
         await px.with({ px.app.crashNote = note }, undo: { px.app.crashNote = nil }) {
+          await ctx.sleep(2.0)
           await px.snap("cards", "crash-note")
         }
         await px.with({ px.app.readyUpdateVersion = "1.0.0" }, undo: { px.app.readyUpdateVersion = nil }) {
+          await ctx.sleep(2.0)
           await px.snap("cards", "update-ready")
         }
         // Widths: the narrowest, then a wide one.
