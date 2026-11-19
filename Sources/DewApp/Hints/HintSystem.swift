@@ -1493,7 +1493,9 @@ final class HintSystem {
     if step == .sidebar, HintLook.sidebarOneAtATime {
       return TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, locked: LockedSection.isEnabled)
     }
-    return TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: app.map(rowIsOn) ?? false)
+    // Set Up with Dew's card names what it would sort, as it is now.
+    let setup = step == .dewAgentSetup ? app.map { SetupCounts(library: $0.library) } : nil
+    return TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: app.map(rowIsOn) ?? false, setup: setup)
   }
 
   /// UI scenarios: the sidebar step's part their card shows.

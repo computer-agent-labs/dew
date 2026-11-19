@@ -1208,6 +1208,12 @@ final class HintEngineTests: XCTestCase {
     let setupOff = TourScript.copy(.dewAgentSetup, cohort: .imported, dewAgent: false)
     XCTAssertNil(setupOff.anchor)
     XCTAssertTrue(setupOff.body.hasSuffix("It needs AI on."), setupOff.body)
+    // It names what it would sort, live, and what Dew Agent reads to do it, before it starts.
+    let counted = TourScript.copy(.dewAgentSetup, cohort: .imported, setup: SetupCounts(pages: 214, bookmarks: 1_300))
+    XCTAssertEqual(counted.body, "Dew Agent can sort your 214 pages and 1,300 bookmarks into workspaces. It looks at them and how often you visit sites. Nothing moves until you say so.")
+    XCTAssertLessThanOrEqual(counted.body.count, TourScript.bodyLimit)
+    XCTAssertEqual(SetupCounts(pages: 0, bookmarks: 7_200).text, "your 5,000 of 7,200 bookmarks", "more than a setup reads: says so")
+    XCTAssertEqual(SetupCounts(pages: 1, bookmarks: 0).text, "your 1 page")
     // Hop: both keys (up and down), and the second half asks them back with the key that goes down.
     for row in [true, false] {
       let hop = TourScript.copy(.workspaces, cohort: .fresh, row: row)

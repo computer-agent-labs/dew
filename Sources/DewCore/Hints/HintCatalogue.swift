@@ -377,7 +377,8 @@ public enum TourScript {
     return locked ? all : all.filter { $0.2 != .sidebarLocked }
   }
 
-  public static func copy(_ step: TourStep, cohort: TourCohort, dewAgent: Bool = true, row: Bool = false) -> TourCopy {
+  /// `setup`: what Set Up with Dew would sort, for its card ("your 214 pages and 1,300 bookmarks").
+  public static func copy(_ step: TourStep, cohort: TourCohort, dewAgent: Bool = true, row: Bool = false, setup: SetupCounts? = nil) -> TourCopy {
     switch step {
     case .sidebar:
       let body = "Where does a page go? Wherever you drag it. The sidebar has \(row ? "three" : "two") parts, and each one tells you what it's for."
@@ -438,12 +439,14 @@ public enum TourScript {
                       bodyWithoutControl: "\(what) Type “Ask Dew” in Lazy Search.",
                       command: .toggleAssistant, anchor: .dewAgentButton)
     case .dewAgentSetup:
-      // Their imported pages, sorted by Dew Agent: it asks a few questions, then shows the plan before anything moves.
-      let what = "Dew Agent can put the pages you brought over into workspaces. You see the plan first, and nothing moves until you say so."
+      // Their pages and bookmarks, sorted by Dew Agent, by their live counts; what it reads, said before it starts: it
+      // asks a few questions, then shows the plan before anything moves.
+      let sorts = "Dew Agent can sort \((setup?.text ?? "your pages and bookmarks")) into workspaces."
+      let what = "\(sorts) It looks at them and how often you visit sites. Nothing moves until you say so."
       return dewAgent
         ? TourCopy(subtitle: "", title: "Let Dew Agent sort your pages", body: what, bodyWithoutKey: what, anchor: .dewAgentButton)
-        : TourCopy(subtitle: "", title: "Let Dew Agent sort your pages", body: "\(what) It needs AI on.",
-                   bodyWithoutKey: "\(what) It needs AI on.")
+        : TourCopy(subtitle: "", title: "Let Dew Agent sort your pages", body: "\(sorts) It needs AI on.",
+                   bodyWithoutKey: "\(sorts) It needs AI on.")
     case .finale:
       // What stays with them: tips that come when they fit, and asking. (Where Ask Dew is off: Lazy Search.)
       let body = dewAgent

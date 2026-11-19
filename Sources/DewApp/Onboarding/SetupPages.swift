@@ -732,6 +732,26 @@ private struct WelcomeColumn: View {
         .padding(.bottom, 20)
         .e2eFrame("setup.keepInDock")
       }
+      if system.offersSetup {
+        Button { system.setUpWithDew.toggle() } label: {
+          HStack(alignment: .top, spacing: 9) {
+            SetupCheckbox(on: system.setUpWithDew, size: 18)
+            VStack(alignment: .leading, spacing: 2) {
+              // The command's own name, "Set up with Dew", and one line.
+              Text("Set Up with Dew").font(.system(size: 13)).foregroundStyle(.primary)
+              // What it sorts, live, and what Dew Agent reads to do it.
+              Text("Sorts \(system.setupCounts.text), looking at them and how often you visit sites. You check it first.")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.dewPlain)
+        .accessibilityValue(Text(system.setUpWithDew ? "On" : "Off"))
+        .padding(.bottom, 20)
+        .e2eFrame("setup.setUpWithDew")
+      }
       SetupPrimaryButton(title: "Let’s go", icon: "arrow.right") { Task { await system.model.next() } }
       Color.clear.frame(height: SetupMetrics.secondaryRoom)
     }

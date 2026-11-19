@@ -80,12 +80,25 @@ final class OnboardingSystem {
   /// after an 8-page Arc import).
   static let setupMinimumPages = 1
 
-  /// The welcome card offers Set Up with Dew: an import from any browser brought pages. With AI off too
-  /// (2026-11-19): the walkthrough's card asks for AI to be turned on when it comes to it.
+  /// The welcome card offers Set Up with Dew: an import from any browser brought pages, or bookmarks a setup reads
+  /// and no tabs. With AI off too (2026-11-19): the walkthrough's card asks for AI to be
+  /// turned on when it comes to it.
   var offersSetup: Bool {
-    guard let summary = importSummary, summary.tabs >= Self.setupMinimumPages, let app else { return false }
-    return AppExtras.onboarding?.setUpWithDew(app) != nil
+    guard let summary = importSummary, let app, AppExtras.onboarding?.setUpWithDew(app) != nil else { return false }
+    return summary.tabs >= Self.setupMinimumPages || (summary.bookmarks > 0 && setupCounts.bookmarks > 0)
   }
+
+  /// What Set Up with Dew would sort, as the library is now (the tick's "your 214 pages and 1,300 bookmarks"): read
+  /// again only when Shelves or the import changed, as the card draws often.
+  var setupCounts: SetupCounts {
+    guard let library = app?.library else { return SetupCounts(pages: 0, bookmarks: 0) }
+    let key = "\(library.shelvesVersion)|\(importSummary?.tabs ?? -1)|\(library.workspaces.count)"
+    if let cached = cachedSetupCounts, cached.key == key { return cached.counts }
+    let counts = SetupCounts(library: library)
+    cachedSetupCounts = (key, counts)
+    return counts
+  }
+  @ObservationIgnored private var cachedSetupCounts: (key: String, counts: SetupCounts)?
   /// Dew is already in the Dock: the tick is left out (read when the welcome card shows).
   private(set) var isInDock = false
   /// Dew can be kept there: it's in an Applications folder (not run from its disk image or Downloads). Read with
