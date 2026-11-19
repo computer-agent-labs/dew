@@ -666,15 +666,24 @@ enum TwinWhatsNew {
 
     override var isFlipped: Bool { true }
 
-    private var hintWidth: CGFloat {
-      guard let hint else { return 0 }
-      if let hintLabel { return ceil(hintLabel.intrinsicContentSize.width) - 4 }
-      return hint == "return" ? 13 : 0
+    /// A text's own width, unrounded, as SwiftUI's `Text` lays it out (the field's 2 pt insets aside).
+    private static func textWidth(_ field: TwinLabel) -> CGFloat {
+      (field.stringValue as NSString).size(withAttributes: [.font: field.font ?? NSFont.systemFont(ofSize: 13)]).width
     }
 
+    /// The key hint's width: its text's, or the return symbol's own (11 pt medium), unrounded.
+    private var hintWidth: CGFloat {
+      guard let hint else { return 0 }
+      if let hintLabel { return Self.textWidth(hintLabel) }
+      guard hint == "return" else { return 0 }
+      let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium, scale: .medium)
+      return NSImage(systemSymbolName: "return", accessibilityDescription: nil)?.withSymbolConfiguration(config)?.size.width ?? 13
+    }
+
+    /// `UpdateCardButton`'s HStack: 16 + title + (18 + hint) + 16, laid out unrounded and snapped to whole points as
+    /// SwiftUI snaps the button's frame ("Got it ⏎" was 99 pt today, 98 with the title and symbol rounded apart).
     var width: CGFloat {
-      let w = ceil(label.intrinsicContentSize.width) - 4
-      return 16 + w + (hint == nil ? 0 : 18 + hintWidth) + 16
+      (16 + Self.textWidth(label) + (hint == nil ? 0 : 18 + hintWidth) + 16).rounded()
     }
 
     override func layout() {
@@ -689,7 +698,7 @@ enum TwinWhatsNew {
       hover.fillColor = NSColor.labelColor.withAlphaComponent(hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: 16 - 2, y: ((bounds.height - ls.height) / 2).rounded(), width: ls.width, height: ls.height)
-      var x = 16 + ceil(ls.width) - 4 + 18
+      var x = (16 + Self.textWidth(label) + 18).rounded()
       if let hintLabel {
         let hs = hintLabel.intrinsicContentSize
         hintLabel.frame = CGRect(x: x - 2, y: ((bounds.height - hs.height) / 2).rounded(), width: hs.width, height: hs.height)
