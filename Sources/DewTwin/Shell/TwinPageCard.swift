@@ -1020,9 +1020,12 @@ final class TwinPoppedOutPlaceholder: NSView {
       iconSize = image.size
     }
     let size = CGSize(width: max(iconSize.width + 20, ls.width), height: iconSize.height + 20 + 5 + ls.height)
-    stack.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
-    icon.position = CGPoint(x: size.width / 2, y: 10 + iconSize.height / 2)
-    label.frame = CGRect(x: (size.width - ls.width) / 2, y: iconSize.height + 20 + 5, width: ls.width, height: ls.height)
+    // Centred on whole pixels, as SwiftUI places the stack and each of its children.
+    let scale = window?.backingScaleFactor ?? 2
+    func pixel(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
+    stack.frame = CGRect(x: pixel((bounds.width - size.width) / 2), y: pixel((bounds.height - size.height) / 2), width: size.width, height: size.height)
+    icon.position = CGPoint(x: pixel((size.width - iconSize.width) / 2) + iconSize.width / 2, y: 10 + iconSize.height / 2)
+    label.frame = CGRect(x: pixel((size.width - ls.width) / 2), y: pixel(iconSize.height + 20 + 5), width: ls.width, height: ls.height)
   }
 
   /// `contentPulsing(hovering, intensity: .soft)`: an undamped 1 s spring between 1 and 1.02 while hovered; at rest at once
