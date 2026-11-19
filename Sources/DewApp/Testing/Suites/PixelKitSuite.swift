@@ -180,15 +180,15 @@ final class PixelKitSuites: E2ESuiteProvider {
             await ctx.sleep(0.4)
           }
         }
-        // The popover's fade in: its window every 30 ms from the moment it's asked for (timing, so a frame may drift).
+        // The popover's fade in and out, as numbers: a window's own capture leaves its alpha out (today fades the window,
+        // the twin its content layer), so the curve is read instead (`PixelKit.fadeCurve`).
         k.app.colorScheme = .light
         await ctx.sleep(0.6)
         stand.kind = .siteSettings
-        for i in 0..<8 {
-          if let popover = PixelKit.overlays(except: k.w).first { k.save(popover, String(format: "pixel/kit/popover/site-settings/fade-f%02d-light", i)) }
-          await ctx.sleep(0.03)
-        }
+        await k.fadeCurve("popover/site-settings/fade-in")
+        await ctx.sleep(0.5)
         stand.kind = nil
+        await k.fadeCurve("popover/site-settings/fade-out")
         try? await ctx.waitUntil("the fade's popover closes", timeout: 5) { PixelKit.overlays(except: k.w).isEmpty }
         spot.removeFromSuperview()
         k.finish()
@@ -224,12 +224,7 @@ final class PixelKitSuites: E2ESuiteProvider {
           await ctx.sleep(0.6)
           await k.before("overflow/list/open/\(look.name)-before")
           await E2EInput.click(at: NSPoint(x: dots.midX, y: dots.midY), in: k.w)
-          if look.name == "light" {
-            for i in 0..<8 {
-              if let list = PixelKit.overlays(except: k.w).first { k.save(list, String(format: "pixel/kit/overflow/list/fade-f%02d-light", i)) }
-              await ctx.sleep(0.03)
-            }
-          }
+          if look.name == "light" { await k.fadeCurve("overflow/list/fade-in") }
           try? await ctx.waitUntil("\(look.name): the list opens", timeout: 3) { !PixelKit.overlays(except: k.w).isEmpty }
           await ctx.sleep(0.8)
           await k.shoot("overflow/list/open/\(look.name)")
@@ -343,6 +338,24 @@ final class PixelKit {
   func before(_ name: String) async {
     await ctx.sleep(0.5)
     save(w, "pixel-aux/kit/" + name)
+  }
+
+  /// A popover's fade as numbers, at `pixel-aux/kit/<name>.txt`: every ~5 ms for 300 ms, the time and the opacity it shows
+  /// with (its window's alpha times its content layer's presented opacity: today fades the window, the twin the layer).
+  func fadeCurve(_ name: String) async {
+    let start = CACurrentMediaTime()
+    var lines: [String] = []
+    var last: NSWindow?
+    while CACurrentMediaTime() - start < 0.3 {
+      let window = Self.overlays(except: w).first ?? last
+      last = window
+      let shown = window.map { $0.isVisible ? Double($0.alphaValue) * Double($0.contentView?.layer?.presentation()?.opacity ?? $0.contentView?.layer?.opacity ?? 1) : 0 } ?? 0
+      lines.append(String(format: "%6.1f ms  %.3f", (CACurrentMediaTime() - start) * 1000, shown))
+      try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+    let folder = ctx.artifactDirectory.appendingPathComponent(("pixel-aux/kit/" + name as NSString).deletingLastPathComponent, isDirectory: true)
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    ctx.attach(Data((lines.joined(separator: "\n") + "\n").utf8), name: "pixel-aux/kit/" + name + ".txt")
   }
 
   /// The main window at `pixel/kit/<name>`, and each popover or tooltip over it at `…-popover<i>`.
