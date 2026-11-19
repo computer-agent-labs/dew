@@ -1489,6 +1489,47 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expect((flow.summary?.bookmarks ?? 0) >= 2, "Work's bookmarks came over too", "\(flow.summary?.bookmarks ?? 0) new")
       }
 
+      s.test("import: Chrome installed but never opened, its data kept by macOS → no Files & Folders wait, it says there's nothing", timeout: 60,
+             requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let protects = ImportBrowser.macOSProtectsBrowserData
+        // An empty home: no Chrome folder at all, as for a Chrome that was never opened.
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-import-empty-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let originalLocator = importer.locator
+        let originalOpener = importer.openSystemSettings
+        var opened: [URL] = []
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.forgetBrowserDataAllowed(.chrome)
+        importer.treatsFixtureHomeAsProtected = true
+        ImportBrowser.macOSProtectsBrowserData = true
+        importer.openSystemSettings = { opened.append($0) }
+        ctx.onCleanup {
+          importer.dismiss()
+          importer.locator = originalLocator
+          importer.openSystemSettings = originalOpener
+          importer.treatsFixtureHomeAsProtected = false
+          ImportBrowser.macOSProtectsBrowserData = protects
+          importer.forgetBrowserDataAllowed(.chrome)
+          try? FileManager.default.removeItem(at: home)
+        }
+        importer.presentImport(browser: .chrome)
+        try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+        let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+        ctx.expect(flow.access != .needsBrowserData, "no Files & Folders step for a browser with no data", "\(flow.access)")
+        // The count first (it ran beside the import before, and either could land first): nothing kept from Dew.
+        try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning }
+        ctx.expect(flow.problem == nil, "the count doesn't call it kept by macOS", "\(String(describing: flow.problem?.kind))")
+        importer.startImport(flow)
+        try await ctx.waitUntil("an answer", timeout: 10) { flow.problem != nil || flow.access == .waitingForBrowserData }
+        ctx.expectEqual(opened.count, 0, "System Settings not opened")
+        ctx.expectEqual(flow.problem?.kind, .nothingFound, "it says there's nothing to import")
+        await ctx.sleep(0.3)
+        ctx.capture(w, "import-chrome-no-data")
+      }
+
       s.test("import: closing the import while it waits for a System Settings switch says it stopped", timeout: 60,
              requires: [.shellDriver, .commandDriver]) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()

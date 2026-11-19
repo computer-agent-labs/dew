@@ -997,6 +997,15 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertFalse(scan.blocked)
   }
 
+  /// A browser macOS 27 protects but with no data folder (installed, never opened) isn't blocked: there's no switch for
+  /// it in Files & Folders, and the import waited for one for good.
+  func testAProtectedBrowserWithNoDataIsntBlocked() {
+    let saved = ImportBrowser.macOSProtectsBrowserData
+    defer { ImportBrowser.macOSProtectsBrowserData = saved }
+    ImportBrowser.macOSProtectsBrowserData = true
+    XCTAssertFalse(importer().scan(browser: .chrome).blocked)
+  }
+
   func testMissingBrowserFailsEverything() {
     let payload = importer().read(browser: .brave, profile: nil, types: [.history, .cookies], now: now)
     XCTAssertTrue(payload.succeeded.isEmpty)

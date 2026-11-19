@@ -167,7 +167,9 @@ final class ImportSystem {
   /// `types` (all it has) can be read.
   func initialPermission(for browser: ImportBrowser, types: Set<ImportDataType>? = nil) -> ImportPermission? {
     if browser.family == .safari { return canReadSafari(types ?? Set(browser.supportedTypes)) ? nil : .fullDiskAccess }
-    if browser.dataFolderIsProtected,
+    // A browser with no data folder (installed, never opened) has nothing for macOS to keep, and no switch for it in
+    // Files & Folders: no step, and the import says there's nothing to bring.
+    if browser.dataFolderIsProtected, locator.hasData(for: browser),
        treatsFixtureHomeAsProtected || locator.homeDirectory.standardizedFileURL == BrowserImportLocator().homeDirectory.standardizedFileURL {
       return browserDataAllowed.contains(browser.rawValue) ? nil : .browserData
     }

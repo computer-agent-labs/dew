@@ -259,7 +259,9 @@ public struct BrowserImporter: Sendable {
     let profiles = locator.profiles(for: browser)
     var scan = BrowserImportScan(browser: browser, profiles: profiles)
     guard let profile = profile ?? profiles.first else {
-      if browser.family == .safari || browser.dataFolderIsProtected, !ImportFileAccess.canList(locator.dataDirectory(for: browser)) {
+      // Kept from Dew, not missing: a browser with no data folder (installed, never opened) has nothing macOS keeps.
+      if browser.family == .safari || browser.dataFolderIsProtected, locator.hasData(for: browser),
+         !ImportFileAccess.canList(locator.dataDirectory(for: browser)) {
         scan.blocked = true
       }
       return scan
