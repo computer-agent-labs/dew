@@ -1,0 +1,396 @@
+import AppKit
+import DewCore
+
+/// Pixel captures, area "settings": Settings' every page and the states of its
+/// controls, the sign-in screens and the account rows, as window stills named `pixel/settings/<surface>/<state>/<look>`.
+/// Today's app and the AppKit twin run this same suite at one commit; a diff tool compares the
+/// stills exactly. It checks nothing about the app's behaviour: a state it can't reach is logged and left out (the diff
+/// counts it missing), never a failure, so one stuck surface doesn't lose the rest.
+///
+/// Every still: the window's content 1200 × 760, the pointer parked in the window's bottom-right corner, then 0.9 s for
+/// motion to end. A page's list is set to fixed offsets through its scroll view's clip view (0, then +360 pt steps), the
+/// same in both apps, so a still shows the same rows unless the rows themselves differ.
+final class PixelSettingsSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("pixel-settings", explicitOnly: true) { s in
+      s.summary = "Pixel sweep: Settings, sign-in and account stills for today's app vs the AppKit twin"
+      let shell: Set<E2ERequirement> = [.shellDriver, .captures]
+
+      s.test("settings: every tab, scrolled, light and dark; themes; tab and close hover", timeout: 420, requires: shell) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        // A tweak, so the Tweaks tab shows.
+        let library = px.app.library
+        let before = Set(library.tweaks.map(\.id))
+        _ = library.addTweak(TweakRecipe(name: "No Shorts", emoji: "🩳", kind: .page, scope: TweakWhere(site: "youtube.com"),
+                                         steps: [.object(["hide": .object(["role": .string("region"), "name": .string("Shorts")])])]),
+                             source: TweakSource(by: "Dew Agent", whileReading: "youtube.com"))
+        ctx.onCleanup { for t in library.tweaks where !before.contains(t.id) { library.removeTweak(id: t.id) } }
+
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          for tab in PixelSettings.tabs {
+            guard await px.open(tab.category, waitFor: "preferences.category.\(tab.category.name)") else { continue }
+            await px.shot("\(tab.slug)/top/\(look.name)")
+            if let list = tab.list {
+              for step in 1...tab.steps {
+                guard await px.scroll(list, to: CGFloat(step) * PixelSettings.scrollStep) else { break }
+                await px.shot("\(tab.slug)/s\(step)/\(look.name)")
+              }
+            }
+          }
+          // Hover: the Websites tab while General is chosen, then the red close button.
+          if await px.open(.general, waitFor: "preferences.category.Websites") {
+            await px.hover("preferences.category.Websites")
+            await px.shot("frame/tab-hover/\(look.name)", park: false)
+            await px.hover("preferences.close")
+            await px.shot("frame/close-hover/\(look.name)", park: false)
+          }
+        }
+        // Themes that change Settings (the accent): Magic, and custom light / dark.
+        await px.setScheme(.magic)
+        if await px.open(.general, waitFor: "preferences.category.General") { await px.shot("frame/theme/magic") }
+        let savedCustom = px.app.customTheme
+        ctx.onCleanup { px.app.customTheme = savedCustom }
+        for (name, appearance) in [("custom-light", CustomTheme.Appearance.light), ("custom-dark", .dark)] {
+          var theme = savedCustom
+          theme.appearance = appearance
+          px.app.customTheme = theme
+          await px.setScheme(.custom)
+          if await px.open(.general, waitFor: "preferences.category.General") { await px.shot("frame/theme/\(name)") }
+        }
+      }
+
+      s.test("settings: General's rows and controls (default browser, theme cards, app icon, a switch off, a button hovered)",
+             timeout: 300, requires: shell) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        let animations = px.app.boolPreference(.enableAnimations)
+        ctx.onCleanup { px.app.setBoolPreference(.enableAnimations, animations) }
+
+        await px.setLook(PixelSettings.looks[0])
+        for (name, status) in [("not-default", DefaultBrowserStatus.other), ("default", .dew)] {
+          DefaultBrowser.statusOverride = status
+          if await px.open(.general, waitFor: "preferences.general.list") { await px.shot("general-default-browser/\(name)/light") }
+        }
+        DefaultBrowser.statusOverride = .other
+
+        // Theme cards: the chosen one follows the theme; each scheme's own still is taken with it chosen.
+        for scheme in [ColorSchemeSetting.light, .dark, .system, .magic] {
+          await px.setScheme(scheme)
+          guard await px.open(.general, waitFor: "preferences.theme.\(scheme.rawValue)") else { continue }
+          _ = await px.reveal("preferences.theme.\(scheme.rawValue)", in: "preferences.general.list")
+          await px.shot("general-theme-cards/chosen-\(scheme.rawValue)/\(scheme == .dark ? "dark" : "light")")
+        }
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          guard await px.open(.general, waitFor: "preferences.general.list") else { continue }
+          if await px.reveal("preferences.theme.magic", in: "preferences.general.list") {
+            await px.hover("preferences.theme.magic")
+            await px.shot("general-theme-cards/hover/\(look.name)", park: false)
+          }
+          // App icon: the second choice picked (it's put back after).
+          let icons = UIAnchors.ids(prefix: "preferences.appIcon.", in: px.w)
+          if icons.count > 1, await px.reveal(icons[1], in: "preferences.general.list") {
+            await px.click(icons[1])
+            await px.shot("general-app-icon/second-chosen/\(look.name)")
+            await px.click(icons[0])
+          } else {
+            ctx.log("pixel: no second app icon choice (\(icons))")
+          }
+          // A switch off.
+          px.app.setBoolPreference(.enableAnimations, false)
+          if await px.open(.general, waitFor: "preferences.general.list"),
+             await px.reveal("preferences.toggle.Animations", in: "preferences.general.list") {
+            await px.shot("general-switch/off/\(look.name)")
+          }
+          px.app.setBoolPreference(.enableAnimations, animations)
+          // A button hovered.
+          if await px.open(.general, waitFor: "preferences.general.list"),
+             await px.reveal("preferences.button.editButtons", in: "preferences.general.list") {
+            await px.hover("preferences.button.editButtons")
+            await px.shot("general-button/hover/\(look.name)", park: false)
+          }
+        }
+      }
+
+      s.test("settings: the sheets over Settings (Site Search, Website data, Agent access, Waypoints, locked pages, restart)",
+             timeout: 300, requires: shell) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        let cookies = px.app.preferences.allowThirdPartyCookies
+        let (classic, ordered) = (px.app.boolPreference(.classicSidebar), px.app.boolPreference(.orderedLockedTabList))
+        ctx.onCleanup {
+          px.app.setBoolPreference(.allowThirdPartyCookies, cookies)
+          px.app.setBoolPreference(.classicSidebar, classic)
+          px.app.setBoolPreference(.orderedLockedTabList, ordered)
+        }
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          if await px.open(.siteSearch, waitFor: "preferences.siteSearch.list") {
+            await px.shot("sheet-site-search/top/\(look.name)")
+            if await px.scroll("preferences.siteSearch.list", to: PixelSettings.scrollStep) { await px.shot("sheet-site-search/s1/\(look.name)") }
+          }
+          if await px.open(.websiteSettings(.manageWebsiteData), waitFor: "preferences.sheet.dim") { await px.shot("sheet-website-data/rest/\(look.name)") }
+          if await px.open(.agentAccess, waitFor: "preferences.sheet.dim") { await px.shot("sheet-agent-access/empty/\(look.name)") }
+          for (name, status) in [("not-default", DefaultBrowserStatus.other), ("default", .dew)] {
+            DefaultBrowser.statusOverride = status
+            guard await px.open(.pagesAndLinks, waitFor: "preferences.pagesAndLinks.list") else { continue }
+            if name == "not-default" { await px.shot("pages-unavailable-row/not-default/\(look.name)") }
+            if await px.reveal("preferences.button.linkRules.manage", in: "preferences.pagesAndLinks.list") {
+              await px.click("preferences.button.linkRules.manage")
+              if await px.waitFor("preferences.sheet.waypoints") { await px.shot("sheet-waypoints/\(name)/\(look.name)") }
+            }
+          }
+          DefaultBrowser.statusOverride = .other
+          // Keep locked pages on top: its question.
+          px.app.setBoolPreference(.classicSidebar, true)
+          px.app.setBoolPreference(.orderedLockedTabList, false)
+          if await px.open(.pagesAndLinks, waitFor: "preferences.pagesAndLinks.list"),
+             await px.reveal("preferences.toggle.Auto-order locked pages", in: "preferences.pagesAndLinks.list") {
+            await px.click("preferences.toggle.Auto-order locked pages")
+            if await px.waitFor("modal.button.Organize my locked pages") { await px.shot("sheet-locked-pages/ask/\(look.name)") }
+          }
+          px.app.setBoolPreference(.classicSidebar, classic)
+          // Third-party cookies: "Preferences changed".
+          px.app.setBoolPreference(.allowThirdPartyCookies, cookies)
+          if await px.open(.websiteSettings(.settings), waitFor: "preferences.websites.list"),
+             await px.reveal("preferences.toggle.Third-party cookies", in: "preferences.websites.list") {
+            await px.click("preferences.toggle.Third-party cookies")
+            if await px.waitFor("modal.button.Later") { await px.shot("sheet-restart/ask/\(look.name)") }
+          }
+          px.app.setBoolPreference(.allowThirdPartyCookies, cookies)
+        }
+      }
+
+      s.test("settings: Shortcuts while recording keys", timeout: 180, requires: shell) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        let env = px.env
+        ctx.onCleanup { env.keyboard.recording = nil }
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          guard await px.open(.shortcuts, waitFor: "preferences.shortcuts.list") else { continue }
+          let rows = UIAnchors.ids(prefix: "preferences.shortcuts.row.", in: px.w)
+          guard let first = rows.first else { ctx.log("pixel: no Shortcuts rows"); continue }
+          env.keyboard.recording = (CommandID(String(first.dropFirst("preferences.shortcuts.row.".count))), nil)
+          await px.shot("shortcuts-row/recording/\(look.name)")
+          env.keyboard.recording = nil
+        }
+      }
+
+      s.test("settings: signed in against the mock backend (Account, profile), the sign-in modal's steps", timeout: 300,
+             requires: shell.union([.fixtures])) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        let backend = try E2EDew.backend(ctx)
+        try await E2EDew.resetMock(ctx)
+        ctx.onCleanup { backend.account.logOut() }
+        backend.account.logOut()
+
+        // Signed out: the Account tab is in the first test; here the sign-in modal's steps.
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          backend.account.logOut()
+          px.env.modals.present(.signIn)
+          await px.shot("signin-modal/start/\(look.name)")
+          let email = "pixel-\(look.name)@example.com"
+          try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": email, "name": "Pixel Tester"])
+          await backend.account.signIn(email: email)
+          if backend.account.signInStep == .waitingForCode(email: email) {
+            await px.shot("signin-modal/check-email/\(look.name)")
+            await backend.account.submitCode("000000")
+            await px.shot("signin-modal/wrong-code/\(look.name)")
+          } else {
+            ctx.log("pixel: no code step (\(backend.account.signInStep))")
+          }
+          px.env.modals.dismiss()
+          await ctx.sleep(0.4)
+          // A new account: the name it's asked for.
+          backend.account.logOut()
+          let fresh = "pixel-new-\(look.name)@example.com"
+          px.env.modals.present(.signIn)
+          await backend.account.signIn(email: fresh)
+          if backend.account.signInStep == .waitingForCode(email: fresh) {
+            await backend.account.submitCode(try await E2EDew.mailedCode(ctx, email: fresh))
+            if backend.account.signInStep == .askForName { await px.shot("signin-modal/ask-name/\(look.name)") }
+          }
+          px.env.modals.dismiss()
+          await ctx.sleep(0.4)
+        }
+
+        try await E2EDew.signIn(ctx, email: "pixel@example.com", name: "Pixel Tester")
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          if await px.open(.account, waitFor: "preferences.account.list") {
+            await px.shot("account-signed-in/top/\(look.name)")
+            if await px.scroll("preferences.account.list", to: PixelSettings.scrollStep) { await px.shot("account-signed-in/s1/\(look.name)") }
+          }
+          px.env.modals.dismiss()
+          await ctx.sleep(0.4)
+          px.env.modals.present(.profileView)
+          await px.shot("profile-modal/signed-in/\(look.name)")
+          px.env.modals.dismiss()
+          await ctx.sleep(0.4)
+        }
+      }
+
+      s.test("settings: Acknowledgements", timeout: 120, requires: shell) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          px.env.run(.openAcknowledgements)
+          await ctx.sleep(1.2)
+          await px.shot("acknowledgements/top/\(look.name)")
+        }
+      }
+    }]
+  }
+}
+
+/// The sweep's driver: one Settings still at a time.
+@MainActor
+final class PixelSettings {
+  struct Look { let name: String; let scheme: ColorSchemeSetting }
+  struct Tab { let slug: String; let category: PreferencesCategory; let list: String?; let steps: Int }
+
+  static let looks = [Look(name: "light", scheme: .light), Look(name: "dark", scheme: .dark)]
+  static let scrollStep: CGFloat = 360
+  static let tabs: [Tab] = [
+    Tab(slug: "general", category: .general, list: "preferences.general.list", steps: 3),
+    Tab(slug: "ai", category: .dewAgent, list: "preferences.dewAgent.list", steps: 3),
+    Tab(slug: "pages-and-links", category: .pagesAndLinks, list: "preferences.pagesAndLinks.list", steps: 2),
+    Tab(slug: "websites", category: .websiteSettings(.settings), list: "preferences.websites.list", steps: 2),
+    Tab(slug: "passwords", category: .passwordManager, list: nil, steps: 0),
+    Tab(slug: "profiles", category: .profiles, list: nil, steps: 0),
+    Tab(slug: "shortcuts", category: .shortcuts, list: "preferences.shortcuts.list", steps: 3),
+    Tab(slug: "tweaks", category: .tweaks, list: nil, steps: 0),
+    Tab(slug: "account", category: .account, list: "preferences.account.list", steps: 1),
+    Tab(slug: "advanced", category: .advanced, list: "preferences.advanced.list", steps: 2),
+  ]
+
+  let ctx: E2EContext
+  let w: NSWindow
+  let app: AppState
+  let env: CommandEnvironment
+  private let savedScheme: ColorSchemeSetting
+  private let savedSize: NSSize?
+
+  init(_ ctx: E2EContext) async throws {
+    self.ctx = ctx
+    let (_, w) = try await ctx.shell()
+    self.w = w
+    app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+    savedScheme = app.colorScheme
+    savedSize = w.contentView?.bounds.size
+    w.setContentSize(NSSize(width: 1200, height: 760))
+    await ctx.sleep(0.5)
+  }
+
+  func finish() {
+    env.modals.dismiss()
+    DefaultBrowser.statusOverride = nil
+    app.colorScheme = savedScheme
+    if let savedSize { w.setContentSize(savedSize) }
+  }
+
+  func setLook(_ look: Look) async { await setScheme(look.scheme) }
+
+  func setScheme(_ scheme: ColorSchemeSetting) async {
+    env.modals.dismiss()
+    app.colorScheme = scheme
+    await ctx.sleep(0.8)
+  }
+
+  /// Settings at `category`, opened afresh; false (logged) when `id` doesn't show.
+  func open(_ category: PreferencesCategory, waitFor id: String) async -> Bool {
+    env.modals.dismiss()
+    await ctx.sleep(0.3)
+    env.modals.present(.accountPreferences(category))
+    return await waitFor(id)
+  }
+
+  func waitFor(_ id: String, timeout: TimeInterval = 4) async -> Bool {
+    do {
+      try await ctx.waitUntil("\(id) on screen", timeout: timeout) { UIAnchors.frame(id, in: self.w) != nil }
+      return true
+    } catch {
+      ctx.log("pixel: \(id) never showed")
+      return false
+    }
+  }
+
+  /// Parks the pointer, lets motion end, captures as `pixel/settings/<name>`.
+  func shot(_ name: String, park: Bool = true) async {
+    if park, let content = w.contentView { await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 6, y: 6), in: w) }
+    await ctx.sleep(0.9)
+    w.displayIfNeeded()
+    CATransaction.flush()
+    await ctx.sleep(0.15)
+    ctx.capture(w, "pixel/settings/\(name)")
+  }
+
+  /// The pointer over `id`'s middle; the still after it is taken with `park: false`.
+  func hover(_ id: String) async {
+    guard let f = UIAnchors.visibleFrame(id, in: w) ?? UIAnchors.frame(id, in: w) else { ctx.log("pixel: can't hover \(id)"); return }
+    await E2EInput.hover(to: NSPoint(x: f.midX, y: f.midY), in: w)
+    await ctx.sleep(0.5)
+  }
+
+  func click(_ id: String) async {
+    guard let f = UIAnchors.visibleFrame(id, in: w) else { ctx.log("pixel: can't click \(id)"); return }
+    await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+    await ctx.sleep(0.4)
+  }
+
+  /// Brings `id` into its list's sight (the list's own scroll, as a person would), false when it never shows.
+  func reveal(_ id: String, in list: String) async -> Bool {
+    do {
+      _ = try await ctx.visibleControl(id, in: w, id, scrollingIn: list)
+      return true
+    } catch {
+      ctx.log("pixel: \(id) not in sight in \(list)")
+      return false
+    }
+  }
+
+  /// Sets `list`'s scroll view to `offset` points from its top (clamped to the end); false when it's already at its
+  /// end before this offset (nothing new to show) or there's no scroll view.
+  func scroll(_ list: String, to offset: CGFloat) async -> Bool {
+    guard let frame = UIAnchors.frame(list, in: w) else { ctx.log("pixel: no \(list)"); return false }
+    guard let scroll = Self.scrollView(covering: frame, in: w) else { ctx.log("pixel: no scroll view under \(list)"); return false }
+    let clip = scroll.contentView
+    guard let document = scroll.documentView else { return false }
+    let maxOffset = max(0, document.frame.height - clip.bounds.height)
+    let previous = offset - Self.scrollStep
+    guard previous < maxOffset - 0.5 else { return false }
+    let fromTop = min(offset, maxOffset)
+    let y = document.isFlipped ? fromTop : maxOffset - fromTop
+    clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+    scroll.reflectScrolledClipView(clip)
+    ctx.log("pixel: \(list) at \(fromTop) of \(maxOffset) (\(type(of: scroll)))")
+    await ctx.sleep(0.3)
+    return true
+  }
+
+  /// The scroll view whose visible part matches `frame` (window coordinates) best.
+  static func scrollView(covering frame: NSRect, in window: NSWindow) -> NSScrollView? {
+    guard let root = window.contentView?.superview ?? window.contentView else { return nil }
+    var best: (NSScrollView, CGFloat)?
+    func walk(_ view: NSView) {
+      if let s = view as? NSScrollView, !s.isHiddenOrHasHiddenAncestor {
+        let r = s.convert(s.bounds, to: nil)
+        let overlap = r.intersection(frame)
+        if !overlap.isNull, overlap.width > 0 {
+          let score = overlap.width * overlap.height - abs(r.width * r.height - frame.width * frame.height)
+          if best == nil || score > best!.1 { best = (s, score) }
+        }
+      }
+      for sub in view.subviews { walk(sub) }
+    }
+    walk(root)
+    return best?.0
+  }
+}
