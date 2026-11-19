@@ -157,7 +157,12 @@ final class TwinButtonEditorLayer: NSView {
   /// soft shadow), and the accent's line where it would land. Takes no clicks.
   private final class DragPreview: NSView {
     private let mark = TwinStillShapeLayer()
-    private let chip = NSVisualEffectView()
+    /// The chip (tagged `buttonEditor.dragging`): our regular material (today's `.regularMaterial`, never Apple's
+    /// `NSVisualEffectView`) in an 8 pt continuous corner, the glyph over it. The material is made on the first
+    /// drag (no blur in the window at rest).
+    private let chip = NSView(frame: CGRect(x: 0, y: 0, width: 30, height: 30))
+    private var material: TwinMaxMaterialView?
+    private let glyphHolder = NSView(frame: CGRect(x: 0, y: 0, width: 30, height: 30))
     private let glyph = TwinStillLayer()
     private let shadowLayer = TwinStillShapeLayer()
     private var shownItem: ButtonLayout.Item?
@@ -171,14 +176,14 @@ final class TwinButtonEditorLayer: NSView {
       shadowLayer.shadowOpacity = 0.2
       shadowLayer.shadowRadius = 6
       layer?.addSublayer(shadowLayer)
-      chip.material = .popover
-      chip.blendingMode = .withinWindow
-      chip.state = .active
       chip.wantsLayer = true
       chip.layer?.cornerRadius = 8
       chip.layer?.cornerCurve = .continuous
       chip.layer?.masksToBounds = true
-      chip.layer?.addSublayer(glyph)
+      glyphHolder.wantsLayer = true
+      glyphHolder.autoresizingMask = [.width, .height]
+      glyphHolder.layer?.addSublayer(glyph)
+      chip.addSubview(glyphHolder)
       addSubview(chip)
       mark.isHidden = true
       chip.isHidden = true
@@ -212,6 +217,16 @@ final class TwinButtonEditorLayer: NSView {
         mark.isHidden = true
       }
       let frame = CGRect(x: drag.location.x - 15, y: drag.location.y - 15, width: 30, height: 30)
+      if material == nil {
+        let made = TwinMaxMaterialView(frame: chip.bounds)
+        made.material = .popover
+        made.blendingMode = .withinWindow
+        made.state = .active
+        made.ownMaterial = .regular   // today's `.regularMaterial` here
+        made.autoresizingMask = [.width, .height]
+        chip.addSubview(made, positioned: .below, relativeTo: glyphHolder)
+        material = made
+      }
       chip.isHidden = false
       chip.frame = frame
       shadowLayer.isHidden = false

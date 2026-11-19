@@ -475,7 +475,8 @@ final class TwinMiniWindowBackground: NSView {
       addSubview(view)
       glass = view
     } else {
-      let blur = NSVisualEffectView()
+      // Today's `VisualEffectBackground(material: .fullScreenUI, blending: .behindWindow)`: our material, never Apple's.
+      let blur = TwinMaxMaterialView(frame: .zero)
       blur.material = .fullScreenUI
       blur.blendingMode = .behindWindow
       blur.state = .followsWindowActiveState
