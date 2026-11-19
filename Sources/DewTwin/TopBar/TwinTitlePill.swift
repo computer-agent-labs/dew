@@ -288,7 +288,16 @@ final class TwinTitlePill: NSView {
   /// title bar; any time, the "…"'s guide anchors (the folded built-ins').
   private func layoutYourButtons(_ s: Shown, fold: ButtonFold?, height: CGFloat) {
     guard showsOwnButtons else { return }
-    let nav = [back, forward].filter { !$0.isHidden && $0.isShown }.map(\.frame)
+    let shownNav = [back, forward].filter { !$0.isHidden && $0.isShown }
+    let nav = shownNav.map(\.frame)
+    // Back and forward a little smaller while customizing, as one (`.scaleEffect` on their pair, about its centre).
+    let navGroup = nav.first.map { first in nav.dropFirst().reduce(first) { $0.union($1) } }
+    for button in [back, forward] {
+      let on = s.editing && s.hasBackForward && shownNav.contains(button)
+      let scale = on ? ButtonEditing.glyphScale : 1
+      let shift = on ? (1 - scale) * ((navGroup?.midX ?? button.frame.midX) - button.frame.midX) : 0
+      button.setEditScale(scale, shift: shift, animation: layoutMotion)
+    }
     if s.editing, s.hasBackForward, let first = nav.first {
       let frame = nav.dropFirst().reduce(first) { $0.union($1) }
       navProbe.frame = frame
@@ -381,15 +390,25 @@ final class TwinTitlePill: NSView {
     })
     shown = readShown()
     laidCanGoBack = shown.pageCanGoBack
-    observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
+    observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] animation in
       guard let self else { return }
+      let wasEditing = self.shown.editing
       self.shown = self.readShown()
       self.applyShown()
       // `TopBarNavigation.animationWrapper(.interactiveSpring(), value: tab.liveState.canGoBack)`: back coming or going
       // moves the pill's insides (the title re-centring) on that spring, and back / forward scale and fade.
-      guard self.shown.pageCanGoBack != self.laidCanGoBack else { self.needsLayout = true; return }
-      self.laidCanGoBack = self.shown.pageCanGoBack
-      self.layoutMotion = AnimationPolicy.app(.interactiveSpring())
+      if self.shown.pageCanGoBack != self.laidCanGoBack {
+        self.laidCanGoBack = self.shown.pageCanGoBack
+        self.layoutMotion = AnimationPolicy.app(.interactiveSpring())
+      } else if self.shown.editing != wasEditing {
+        // Customizing starting or ending (`customizeButtons`' and `done`'s `withAppAnimation(.fastSnap)`): the buttons'
+        // glyphs shrink or grow, the −s and the outline come and go, on that curve, whichever of the bar's observations
+        // hears it first.
+        self.layoutMotion = AnimationPolicy.app(animation ?? .fastSnap)
+      } else {
+        self.needsLayout = true
+        return
+      }
       self.needsLayout = true
       self.layoutSubtreeIfNeeded()
       self.layoutMotion = nil
@@ -1443,6 +1462,11 @@ final class TwinNavButton: NSView {
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
   private let forward: Bool
   private let glyph = TwinStillLayer()
+  /// The glyph's holder, as big as the button: "Your buttons"' scale while customizing (`EditableButton`'s
+  /// `.scaleEffect(ButtonEditing.glyphScale)` on back and forward together), about their pair's centre.
+  private let editLayer = TwinStillLayer()
+  /// That scale and its sideways shift (toward the pair's centre).
+  private var edit = (scale: CGFloat(1), shift: CGFloat(0))
   private let surface = TopBarHistoryButtonNSView()
   private var hovering = false
   private var pressing = false
@@ -1460,7 +1484,8 @@ final class TwinNavButton: NSView {
     wantsLayer = true
     isHidden = true
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    layer?.addSublayer(glyph)
+    editLayer.addSublayer(glyph)
+    layer?.addSublayer(editLayer)
     surface.autoresizingMask = [.width, .height]
     addSubview(surface)
     surface.onHover = { [weak self] inside in
@@ -1503,9 +1528,53 @@ final class TwinNavButton: NSView {
     needsLayout = true
   }
 
+  /// "Your buttons" while customizing: back and forward at `scale` together, about their pair's centre (`shift`: this one's
+  /// move toward it). Today's `EditableButton` is on them only while customizing (`enabled: isEditing`), so starting and
+  /// ending switches its branch: the glyph at its old size fades out over the new one fading in, on `animation`, rather
+  /// than shrinking. A change of the shift alone (the pair gained or lost one) moves it on `animation`.
+  func setEditScale(_ scale: CGFloat, shift: CGFloat, animation: Animation?) {
+    guard scale != edit.scale || shift != edit.shift else { return }
+    let crossfade = scale != edit.scale
+    edit = (scale, shift)
+    let transform = CATransform3DScale(CATransform3DMakeTranslation(shift, 0, 0), scale, scale, 1)
+    guard crossfade, let motion = animation.flatMap({ AnimationPolicy.app($0) }), let root = layer, !isHidden else {
+      TwinLayerMotion.replace(editLayer, "transform", to: NSValue(caTransform3D: transform), animation: crossfade ? nil : animation)
+      if crossfade { TwinLayerMotion.set(editLayer, "opacity", to: 1, animation: nil) }
+      return
+    }
+    // A copy of the glyph as it shows now, fading out over it.
+    let shown = editLayer.presentation() ?? editLayer
+    let ghost = TwinStillLayer()
+    ghost.frame = editLayer.frame
+    ghost.transform = shown.transform
+    ghost.opacity = shown.opacity
+    let copy = TwinStillLayer()
+    copy.contents = glyph.contents
+    copy.contentsScale = glyph.contentsScale
+    copy.bounds = glyph.bounds
+    copy.position = glyph.position
+    copy.transform = (glyph.presentation() ?? glyph).transform
+    ghost.addSublayer(copy)
+    root.insertSublayer(ghost, above: editLayer)
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak ghost] in
+      MainActor.assumeIsolated { ghost?.removeFromSuperlayer() }
+    }
+    TwinLayerMotion.set(ghost, "opacity", to: 0, animation: motion, gated: false)
+    CATransaction.commit()
+    TwinLayerMotion.replace(editLayer, "transform", to: NSValue(caTransform3D: transform), animation: nil)
+    TwinLayerMotion.set(editLayer, "opacity", to: 0, animation: nil)
+    TwinLayerMotion.set(editLayer, "opacity", to: 1, animation: motion, gated: false)
+  }
+
   override func layout() {
     super.layout()
     surface.frame = bounds
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    editLayer.bounds = CGRect(origin: .zero, size: bounds.size)
+    editLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    CATransaction.commit()
     let color: NSColor = ink?.strong == true ? .labelColor : .secondaryLabelColor
     guard let image = TwinSymbols.image("chevron.left", pointSize: Metrics.topBarSymbolSize, color: color, appearance: effectiveAppearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
