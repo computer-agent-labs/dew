@@ -278,8 +278,13 @@ final class TwinMiniWindowRoot: NSView {
     }
   }
 
+  /// Over the page's top, its origin on a whole pixel where today's `.offset(x: pageFrame.minX, y: pageFrame.minY)` draws
+  /// the bar (the page sits half a point in, at the card's outline; a half goes up and left there, measured): the field
+  /// (an AppKit view) was a pixel low at 1x on the half point, while Done (a layer) wasn't.
   private var findFrame: CGRect {
-    CGRect(x: host.frame.minX, y: host.frame.minY, width: host.frame.width, height: findBar?.height ?? TwinFindBar.height)
+    let scale = window?.backingScaleFactor ?? 2
+    func pixel(_ v: CGFloat) -> CGFloat { (v * scale - 0.5).rounded(.up) / scale }
+    return CGRect(x: pixel(host.frame.minX), y: pixel(host.frame.minY), width: host.frame.width, height: findBar?.height ?? TwinFindBar.height)
   }
 
   /// What the page asks (open another app, JS dialogs, permissions, sign-in pop-ups…) shows here, where the page is; it
