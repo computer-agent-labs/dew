@@ -77,6 +77,13 @@ enum TwinIconGlyph {
 
   private static func custom(_ name: String, _ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     guard let image = DewImage.nsImage(named: name) else { return nil }
+    // A symbol asset as SwiftUI draws `Image(name).font(...)`: the symbol at the font's point size and weight (scaling the
+    // whole image, its padding with it, to 1.2 × the size drew Settings' AI tab glyph 18 × 19 px for today's 21 × 21 at
+    // 19 pt medium; measured 19 Nov).
+    if let symbol = image.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: style.fontSize, weight: style.weight)) {
+      return natural(symbol, box: CGSize(width: style.size, height: style.height), tint: style.color ?? .labelColor,
+                     appearance: appearance, scale: scale)
+    }
     // At the font's size (the catalog's symbols are drawn as text would be), never scaled to the box.
     let height = style.fontSize * 1.2
     let sized = NSImage(size: CGSize(width: image.size.width * height / max(1, image.size.height), height: height), flipped: false) { rect in
