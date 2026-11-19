@@ -37,6 +37,8 @@ final class TwinTitlePill: NSView {
   private let title = TwinPillTitleLabel(labelWithString: "")
   /// The title's size for its current words (measuring a text field on every layout was most of the top bar's time).
   private var measuredTitle: CGSize?
+  /// The title's words' own width (`measuredTitle`'s without the label's insets or rounding): what today's `Text` takes.
+  private var measuredWords: CGFloat = 0
   private let titleGroup = NSView()
   /// Over the title's zone: its tooltip, its accessibility ("Edit address"); clicks go to the pill.
   private let titleArea = TwinPillTitleArea()
@@ -927,12 +929,13 @@ final class TwinTitlePill: NSView {
     // Set and measured only when the words change: a page loading lays the top bar out many times a second.
     title.wantsLayer = true
     if s.showsURL {
-      let url = urlTitle(s.url, hovering: hoverZone == .center)
+      let (url, wordsWidth) = urlTitle(s.url, hovering: hoverZone == .center, scale: scale)
       if url != shownURLTitle || measuredTitle == nil {
         shownURLTitle = url
         title.attributedStringValue = url
         let size = title.intrinsicContentSize
         measuredTitle = CGSize(width: ceil(size.width), height: ceil(size.height))
+        measuredWords = wordsWidth
       }
       if let layer = title.layer { TwinLayerMotion.set(layer, "opacity", to: 1, animation: layoutMotion) }
     } else {
@@ -942,6 +945,8 @@ final class TwinTitlePill: NSView {
         title.stringValue = s.title
         let size = title.intrinsicContentSize
         measuredTitle = CGSize(width: ceil(size.width), height: ceil(size.height))
+        // The words' own width, unrounded, as SwiftUI's `Text` takes it (the label's is its cell's, rounded up, with insets).
+        measuredWords = title.attributedStringValue.size().width
       }
       // Set again only when it isn't already: setting it marks the text field for display, so the title drew again.
       if title.textColor != .labelColor { title.textColor = .labelColor }
@@ -956,7 +961,7 @@ final class TwinTitlePill: NSView {
     }
     // The words' own width: a label measures 2 pt of inset each side (NSTextField's cell), which SwiftUI's `Text` hasn't.
     // Counted in, the group was 4 pt wider than today's and, centred, sat 2 pt left of it (measured, 19 Nov).
-    let textWidth = max(0, (measuredTitle?.width ?? 0) - 2 * Self.textInset)
+    let textWidth = measuredWords
     // The breadcrumb: 13 pt medium at 50 % (70 % with the pointer on the pill's zones), 5 pt before the favicon.
     var crumbWidth: CGFloat = 0
     if let crumb = s.crumb {
@@ -985,8 +990,9 @@ final class TwinTitlePill: NSView {
     put(favicon, TwinPixelSnap.snap(CGRect(x: shownCrumb, y: (height - 15) / 2, width: 15, height: 15), in: titleGroup))
     let textHeight = measuredTitle?.height ?? 0
     // The label's frame takes its inset back on each side, so its words start 4 pt after the favicon, as today's.
+    // A point more than the words need, so a width rounded under them never cuts the last letter off.
     put(title, CGRect(x: shownCrumb + 19 - Self.textInset, y: (height - textHeight) / 2,
-                      width: max(0, groupWidth - shownCrumb - 19) + 2 * Self.textInset, height: textHeight))
+                      width: max(0, groupWidth - shownCrumb - 19) + 2 * Self.textInset + 1, height: textHeight))
     if miniWindow {
       if strike.bar.superlayer == nil { titleGroup.layer?.addSublayer(strike.bar) }
       title.wantsLayer = true
@@ -1372,23 +1378,40 @@ final class TwinTitlePill: NSView {
 
   /// `URLTitle` ("Show website address"): the scheme only while the pointer is on the title (60 %), the host medium at
   /// 80 %, the path at 60 %, the query and fragment at 62.5 % of that; body, one line.
-  private func urlTitle(_ url: URL?, hovering: Bool) -> NSAttributedString {
+  /// The address as today's `URLTitle` shows it, and its width. Today's is an `HStack(spacing: 0)` of one `Text` per part
+  /// (scheme, host, path, query, fragment): each measured alone, each placed at the sum of those before it rounded to
+  /// the pixel, no kerning from one to the next. One string here, so each part's last letter carries the kern that puts
+  /// the next where today's starts (measured 19 Nov: one run of text came out 3 pt narrower, its parts drifting).
+  private func urlTitle(_ url: URL?, hovering: Bool, scale: CGFloat) -> (NSAttributedString, CGFloat) {
     let regular = NSFont.systemFont(ofSize: 13), medium = NSFont.systemFont(ofSize: 13, weight: .medium)
     func ink(_ opacity: CGFloat) -> NSColor { NSColor.labelColor.opacity(self.ink?.textOpacity(opacity) ?? opacity) }
     let out = NSMutableAttributedString()
     guard let url, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
       out.append(NSAttributedString(string: url?.absoluteString ?? "", attributes: [.font: regular, .foregroundColor: NSColor.labelColor]))
-      return out
+      return (out, out.size().width)
     }
-    if hovering, let scheme = comps.scheme { out.append(NSAttributedString(string: "\(scheme)://", attributes: [.font: regular, .foregroundColor: ink(0.6)])) }
-    out.append(NSAttributedString(string: comps.host ?? "", attributes: [.font: medium, .foregroundColor: ink(0.8)]))
-    if !comps.path.isEmpty && comps.path != "/" { out.append(NSAttributedString(string: comps.path, attributes: [.font: regular, .foregroundColor: ink(0.6)])) }
-    if let q = comps.query { out.append(NSAttributedString(string: "?\(q)", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
-    if let f = comps.fragment { out.append(NSAttributedString(string: "#\(f)", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
+    var parts: [NSAttributedString] = []
+    if hovering, let scheme = comps.scheme { parts.append(NSAttributedString(string: "\(scheme)://", attributes: [.font: regular, .foregroundColor: ink(0.6)])) }
+    parts.append(NSAttributedString(string: comps.host ?? "", attributes: [.font: medium, .foregroundColor: ink(0.8)]))
+    if !comps.path.isEmpty && comps.path != "/" { parts.append(NSAttributedString(string: comps.path, attributes: [.font: regular, .foregroundColor: ink(0.6)])) }
+    if let q = comps.query { parts.append(NSAttributedString(string: "?\(q)", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
+    if let f = comps.fragment { parts.append(NSAttributedString(string: "#\(f)", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
+    parts = parts.filter { $0.length > 0 }
+    let widths = parts.map { $0.size().width }
+    var start: CGFloat = 0
+    for (i, part) in parts.enumerated() {
+      out.append(part)
+      start += widths[i]
+      guard i + 1 < parts.count else { break }
+      // Where the next part starts in one run of text, and where today's (its own view, on a whole pixel) does.
+      let natural = out.size().width
+      let wanted = (start * scale).rounded() / scale
+      out.addAttribute(.kern, value: wanted - natural, range: NSRange(location: out.length - 1, length: 1))
+    }
     let style = NSMutableParagraphStyle()
     style.lineBreakMode = .byTruncatingMiddle
     out.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: out.length))
-    return out
+    return (out, widths.reduce(0, +))
   }
 
   private func copyLinkNow() {
