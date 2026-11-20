@@ -414,7 +414,9 @@ final class TwinModalLayer: NSView {
         // A prompt card is r18, its glass 1 pt in (today's panelOverlay), bare or wrapped (`TwinG3Modal.isR18Panel`: import
         // passwords, save card, save address, add card, sign-in).
         : content is TwinPromptCard || (content as? TwinG3Modal)?.isR18Panel == true || wide ? 17 : 13
-      panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: placeMotion)
+      // A search list's hint pill isn't in it: the largest glass is (`glassPanelShadow`).
+      let panel = (content as? TwinModalSearchList).map { $0.cardFrame.offsetBy(dx: content.frame.minX, dy: content.frame.minY) } ?? content.frame
+      panelShadow.show([TwinCardShadow.Card(rect: panel.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: placeMotion)
     } else {
       panelShadow.isHidden = true
       TwinStub.notBuilt("modal elevation before macOS 26")

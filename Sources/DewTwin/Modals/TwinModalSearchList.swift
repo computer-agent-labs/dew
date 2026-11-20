@@ -482,6 +482,13 @@ final class TwinModalSearchList: NSView {
 
   private var hintHeight: CGFloat { hintView.map { $0.fittingSize.height + 6 } ?? 0 }
 
+  /// The card under the hint pill, in its own space: what `glassPanelShadow` shadows (the largest glass, so not the pill;
+  /// round both, the pill had the shadow over it and the gap between them none, edit-locked-url).
+  var cardFrame: CGRect {
+    let top = hintView.map { $0.fittingSize.height + 6 } ?? 0
+    return CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+  }
+
   /// The options under the field and their hairline, while shown.
   private var settingsHeight: CGFloat {
     guard showSettings, let settingsView else { return 0 }
