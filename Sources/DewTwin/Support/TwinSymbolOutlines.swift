@@ -40,9 +40,12 @@ enum TwinSymbolOutlines {
     "\(route.rawValue), table \(tableName.map { "\($0).txt, \(lines.count) entries" } ?? "none for this macOS")"
   }
 
+  /// The running macOS major.
+  static let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+
   /// The running macOS major's table, if the app carries one.
   private static let tableName: String? = {
-    let name = "TwinSymbolOutlines-\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)"
+    let name = "TwinSymbolOutlines-\(major)"
     return Bundle.main.url(forResource: name, withExtension: "txt") == nil ? nil : name
   }()
 
@@ -69,7 +72,8 @@ enum TwinSymbolOutlines {
     let bottomMargin: CGFloat
     /// At 100 pt, y down, its bounds at the origin.
     let outline: CGPath
-    /// SwiftUI's layout of the symbol (a macOS 27 table's entry); nil in a table fitted to AppKit's raster (26).
+    /// SwiftUI's layout of the symbol (a macOS 27 table's entry, and the few 26 ones AppKit's raster can't place: `link`);
+    /// nil for an entry fitted to AppKit's raster (26).
     var frame: Frame? = nil
     /// SwiftUI draws it as a picture at every size (fills "1i", macOS 27).
     var picture = false
@@ -194,7 +198,12 @@ enum TwinSymbolOutlines {
       if let frame = entry.frame {
         // macOS 27: a picture at 11, 13 and 17 pt at every weight, and for the symbols the table marks (every
         // multi-layer one: its layers' outlines filled in one ink).
-        let shape = entry.fills == 1 && !entry.picture && ![11, 13, 17].contains(pointSize)
+        // macOS 26 carries a few such entries too, for symbols whose outline AppKit's raster can't place (`link`: the
+        // title pill's copy-link glyph; a dump of SwiftUI's own layers: 76 of 76 shapes at the frame and to
+        // 0.002 pt). There SwiftUI's kinds are those of `drawsAsShape`, and where it draws a picture that picture is
+        // AppKit's image, so the twin keeps its bitmap.
+        guard major >= 27 || (entry.fills == 1 && drawsAsShape(pointSize: pointSize, weight: weight)) else { return nil }
+        let shape = entry.fills == 1 && !entry.picture && (major < 27 || ![11, 13, 17].contains(pointSize))
         return place(entry.outline, frame, pointSize: pointSize, scale: scale).map {
           Placed(path: $0.path, size: $0.size, isShape: shape, layers: entry.fills)
         }
