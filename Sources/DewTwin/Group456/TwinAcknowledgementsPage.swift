@@ -252,7 +252,9 @@ final class TwinAcknowledgementsPage: NSView, NSTextFieldDelegate {
     if filterBox.frame != box { filterBox.frame = box }
     let scale = window?.backingScaleFactor ?? 2
     var textX: CGFloat = 10
-    if let glyph = TwinSymbols.image("magnifyingglass", pointSize: 13.5, color: .secondaryLabelColor,
+    // The `Image` has no font of its own: the environment's body (13 pt), not the field's 13.5. At
+    // 13.5 it was wider and put the field's words 0.6 px right of today's.
+    if let glyph = TwinSymbols.image("magnifyingglass", pointSize: NSFont.systemFontSize, color: .secondaryLabelColor,
                                      appearance: effectiveAppearance, scale: scale) {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -260,7 +262,8 @@ final class TwinAcknowledgementsPage: NSView, NSTextFieldDelegate {
       filterIcon.contentsScale = glyph.scale
       filterIcon.frame = CGRect(x: 10, y: (box.height - glyph.size.height) / 2, width: glyph.size.width, height: glyph.size.height)
       CATransaction.commit()
-      textX = 10 + glyph.size.width + 8
+      // The field after it on a whole pixel, a half going right, as SwiftUI places it.
+      textX = TwinPixel.round(10 + glyph.size.width + 8, scale: scale)
     }
     filter.frame = CGRect(x: textX - 2, y: 7, width: max(0, box.width - textX - 8), height: fieldHeight)
     listTop = box.maxY
