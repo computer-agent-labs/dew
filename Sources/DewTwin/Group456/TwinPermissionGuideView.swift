@@ -854,10 +854,8 @@ final class TwinGuideBackButton: NSView {
     if let image = TwinSymbols.image("chevron.left", pointSize: 12, weight: .semibold, color: .secondaryLabelColor,
                                      appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glyph)
-      // Centred on the window's pixels as SwiftUI places the image (a half going down and right): centred on a half
-      // pixel, Core Animation drew it a pixel high.
-      glyph.frame = TwinPixelSnap.snap(CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
-                                              width: image.size.width, height: image.size.height), in: self)
+      glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
+                           width: image.size.width, height: image.size.height)
     }
   }
 
@@ -961,10 +959,8 @@ final class TwinNudgingArrow: NSView {
     if let image = TwinSymbols.image(pointsDown ? "arrow.down" : "arrow.up", pointSize: 13, weight: .heavy, color: .white, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glyph)
-      // Centred on the window's pixels as SwiftUI places the image (a half going down and right): centred on a half
-      // pixel, Core Animation drew it a pixel high.
-      glyph.frame = TwinPixelSnap.snap(CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
-                                              width: image.size.width, height: image.size.height), in: self)
+      glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
+                           width: image.size.width, height: image.size.height)
     }
   }
 }
@@ -1125,8 +1121,7 @@ final class TwinStepDots: NSView {
     for (k, capsule) in capsules.enumerated() {
       let i = k + 1
       let w: CGFloat = i == index ? 12 : 5
-      // On the window's pixels as SwiftUI places each `Capsule` (centred on a half pixel it was blurred over six rows).
-      capsule.frame = TwinPixelSnap.snap(CGRect(x: x, y: (bounds.height - 5) / 2, width: w, height: 5), in: self)
+      capsule.frame = CGRect(x: x, y: (bounds.height - 5) / 2, width: w, height: 5)
       capsule.backgroundColor = (i <= index ? accent : NSColor.labelColor.opacity(0.15)).cgColor(in: appearance)
       x += w + 3
     }
