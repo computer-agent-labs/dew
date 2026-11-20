@@ -349,18 +349,30 @@ final class TwinPromptCard: NSView {
   /// and isn't in this build."). The field keeps at least the column's width (its lines break where they broke), only
   /// moved so its middle is the `Text`'s; `TwinWrapLabel` snaps its origin, and the margins are whole points, so the
   /// snap lands where SwiftUI's does. nil text: the column as before.
-  static func centredTextFrame(_ text: NSAttributedString?, column: CGFloat, centre: CGFloat, y: CGFloat, height: CGFloat) -> CGRect {
-    guard let text, text.length > 0, let widest = widestLine(text, width: column) else {
-      return CGRect(x: centre - column / 2 - 2, y: y, width: column + 4, height: height)
-    }
+  ///
+  /// `wrapsFillColumn`: a `Text` without `.fixedSize(horizontal: false, vertical: true)` (the dialogs' titles) that wraps
+  /// takes the whole column, as the field did; only on one line is it its own width. Measured: the two-line
+  /// titles ("Change default / search engine", "An update / was found!") matched framed across the column and drew
+  /// 0.5 px right at their widest line's width, while the one-line "Send page" and every body text needed the widest line.
+  static func centredTextFrame(_ text: NSAttributedString?, column: CGFloat, centre: CGFloat, y: CGFloat, height: CGFloat,
+                               wrapsFillColumn: Bool = false) -> CGRect {
+    let whole = CGRect(x: centre - column / 2 - 2, y: y, width: column + 4, height: height)
+    guard let text, text.length > 0, let widest = widestLine(text, width: column) else { return whole }
+    if wrapsFillColumn, lineCount(text, width: column) > 1 { return whole }
     let w = min(ceil(widest - 0.001), column)
     let margin = ceil((column - w) / 2)
     return CGRect(x: centre - w / 2 - 2 - margin, y: y, width: w + 4 + 2 * margin, height: height)
   }
 
+  /// How many lines `text` takes at `width` (`widestLine`'s breaking).
+  static func lineCount(_ text: NSAttributedString, width: CGFloat) -> Int { lines(text, width: width).count }
+
   /// The widest line of `text` broken at `width` as SwiftUI's `Text` breaks it (the standard strategy), without the
   /// spaces a line ends with.
-  static func widestLine(_ text: NSAttributedString, width: CGFloat) -> CGFloat? {
+  static func widestLine(_ text: NSAttributedString, width: CGFloat) -> CGFloat? { lines(text, width: width).max() }
+
+  /// Each line's width (trailing spaces left out) of `text` broken at `width`.
+  private static func lines(_ text: NSAttributedString, width: CGFloat) -> [CGFloat] {
     let storage = NSTextStorage(attributedString: text)
     storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
       let style = ((value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
@@ -374,7 +386,7 @@ final class TwinPromptCard: NSView {
     manager.addTextContainer(container)
     storage.addLayoutManager(manager)
     manager.ensureLayout(for: container)
-    var widest: CGFloat?
+    var widths: [CGFloat] = []
     var index = 0
     let glyphs = manager.numberOfGlyphs
     while index < glyphs {
@@ -382,11 +394,10 @@ final class TwinPromptCard: NSView {
       manager.lineFragmentRect(forGlyphAt: index, effectiveRange: &range)
       let characters = manager.characterRange(forGlyphRange: range, actualGlyphRange: nil)
       let line = CTLineCreateWithAttributedString(storage.attributedSubstring(from: characters))
-      let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
-      widest = max(widest ?? 0, w)
+      widths.append(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)))
       index = NSMaxRange(range)
     }
-    return widest
+    return widths
   }
 
   /// The buttons' arrangement at a width (`ViewThatFits`): a row (with key caps) while both fit whole at one width, else
@@ -465,7 +476,7 @@ final class TwinPromptCard: NSView {
     if !title.isHidden {
       let wraps = title.maximumNumberOfLines == 0
       title.frame = Self.centredTextFrame(wraps ? title.attributedStringValue : nil, column: tw, centre: bounds.width / 2, y: y,
-                                          height: m.title)
+                                          height: m.title, wrapsFillColumn: true)
       y += m.title + (keyRowAlways || !titleKeys.isEmpty ? 8 : 0)
     }
     for cap in titleCaps { cap.removeFromSuperlayer() }
