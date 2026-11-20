@@ -7,7 +7,7 @@ import QuartzCore
 // note to answer it (`TwinMacOSAskingOverlay`). Each is a view in the preview
 // window's stack (`TwinPreviewWindow`), at its scaled place, its glass a view of its own (`TwinPreviewGlassPane`) with what
 // it shows drawn over the glass's fill in the window's points. The look tiles and the member card are the setup's
-// (`TwinSetupLookThumbnail`, `TwinSetupMemberCard`).
+// (`TwinSetupLookThumbnail`, `TwinMemberCardView`).
 
 /// Lazy Search over the page (SetupPreviewOverlays.swift's `PreviewLazySearch`, in AppKit): the page dimmed (black 30 %
 /// dark / 12 % light), and 20 pt under the page's top bar the bar on glass (508 pt wide, r18, ink 92 % / paper 90 %, a
