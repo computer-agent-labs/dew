@@ -523,10 +523,15 @@ final class TwinApplets: NSView {
     private let first = TwinLabel(labelWithString: "Add applets")
     private let second = TwinLabel(labelWithString: "")
     private let plus = TwinStillLayer()
+    /// `DEW_TWIN_RENDER=public`: the two lines drawn as SwiftUI draws them in the button at rest
+    /// (`TwinRestScaledWords`), the labels kept for their sizes and the box's name but not drawn.
+    private let restWords = TwinRestScaledWords.enabled ? [TwinRestScaledWords(), TwinRestScaledWords()] : []
 
     override init(frame: NSRect) {
       super.init(frame: frame)
       press = TwinPress(scale: 0.98)
+      for words in restWords { layer?.addSublayer(words.layer) }
+      if !restWords.isEmpty { first.alphaValue = 0; second.alphaValue = 0 }
       first.font = .systemFont(ofSize: 13)
       second.font = .systemFont(ofSize: 11)
       // Today's `Button` reads the lines it shows as its name ("Add applets, or drag a page here to pin it"): no texts of
@@ -588,6 +593,26 @@ final class TwinApplets: NSView {
         let x = TwinPixel.round((bounds.width - (ss.width - 4)) / 2, scale: scale)
         second.frame = CGRect(x: x - 2, y: y, width: ss.width, height: ss.height)
       }
+      if restWords.count == 2 {
+        // The words' own frames are the labels' minus their 2 pt padding; the button's label is the whole box.
+        let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+        for (words, (label, size)) in zip(restWords, [(first, CGFloat(13)), (second, CGFloat(11))]) {
+          words.layer.isHidden = label.isHidden
+          guard !label.isHidden else { continue }
+          words.update(label.stringValue, size: size, color: ink, frame: label.frame.insetBy(dx: 2, dy: 0), centre: centre,
+                       appearance: effectiveAppearance, scale: scale)
+        }
+      }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+      super.viewDidChangeBackingProperties()
+      needsLayout = true
     }
   }
 }

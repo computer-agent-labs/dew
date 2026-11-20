@@ -1,0 +1,91 @@
+import AppKit
+import CoreText
+
+/// Words as SwiftUI draws a `Text` inside a `BouncyButtonStyle` label at rest,
+/// with public API only (Core Text, Core Graphics, Core Animation). Not RenderBox: SwiftUI hands such a `Text` to Core
+/// Animation as its own layer, and the button's rest `.scaleEffect(0.9999)` is that layer's transform, so Core Animation's
+/// own filtering moves the words' edges by a level. Read once (macOS 26.6.2, 1x), and copied here:
+/// - **The picture:** an alpha-only bitmap of the glyphs, filled in the colour's grey at the colour's alpha (so primary at
+///   38 % stores 0.85 × 0.38), the line's baseline at `height − ascent + ½` from the bottom, glyph origin 0, subpixel
+///   positioning and quantisation on. Byte for byte SwiftUI's (0 of 1,168 for "Add applets" 13 pt). Core Animation tints
+///   it with the colour at full alpha; here the tint is baked into premultiplied BGRA, which composites the same.
+/// - **The layer:** the words' own frame (`Text`'s, the label's minus its 2 pt padding each side), anchor at its top-left,
+///   at `centre + k × (origin − centre)` with a scale `k` transform, `centre` being the button label's centre (the whole
+///   box), linear filters, not opaque.
+///
+/// Against SwiftUI's bouncy `Text`: 1 px of 30,488 over 7 cases
+/// (13/11 pt, 38/60/100 %, secondary) in light and dark; the twin's labels were 1,317. Only `DEW_TWIN_RENDER=public`
+/// (`TwinRenderPath`) uses it, and only the applets box's hint for now (`TwinApplets.AddBox`).
+@MainActor
+final class TwinRestScaledWords {
+  /// `BouncyButtonStyle`'s scale at rest.
+  static let restScale: CGFloat = 0.9999
+  static var enabled: Bool { TwinRenderPath.chosen == .public }
+
+  let layer = CALayer()
+  private var drawn: (String, CGFloat, CGColor, CGSize, CGFloat)?
+
+  init() {
+    layer.isOpaque = false
+    layer.anchorPoint = .zero
+    layer.contentsGravity = .topLeft
+    layer.actions = ["position": NSNull(), "bounds": NSNull(), "transform": NSNull(), "contents": NSNull(), "hidden": NSNull()]
+  }
+
+  /// `text` at `size` pt (system font) in `color`, in the words' own `frame` (the parent layer's coordinates), scaled at
+  /// rest about `centre` (the button label's centre, same coordinates).
+  func update(_ text: String, size: CGFloat, color: NSColor, frame: CGRect, centre: CGPoint, appearance: NSAppearance, scale: CGFloat) {
+    let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+    let resolved = color.cgColor(in: appearance).converted(to: srgb, intent: .defaultIntent, options: nil) ?? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+    let box = CGSize(width: ceil(frame.width * scale) / scale, height: ceil(frame.height * scale) / scale)
+    if drawn.map({ $0.0 != text || $0.1 != size || $0.2 != resolved || $0.3 != box || $0.4 != scale }) ?? true {
+      layer.contents = Self.picture(text, size: size, color: resolved, box: box, scale: scale)
+      layer.contentsScale = scale
+      drawn = (text, size, resolved, box, scale)
+    }
+    let k = Self.restScale
+    layer.bounds = CGRect(origin: .zero, size: box)
+    layer.position = CGPoint(x: centre.x + k * (frame.minX - centre.x), y: centre.y + k * (frame.minY - centre.y))
+    layer.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
+  }
+
+  /// SwiftUI's mask (above), tinted: premultiplied BGRA, the colour at full alpha times the mask.
+  static func picture(_ text: String, size: CGFloat, color: CGColor, box: CGSize, scale: CGFloat) -> CGImage? {
+    let width = Int((box.width * scale).rounded()), height = Int((box.height * scale).rounded())
+    guard width > 0, height > 0,
+          let mask = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                               bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
+    let c = color.components ?? [0, 0, 0, 1]
+    let rgb = c.count >= 4 ? Array(c[0..<3]) : [c[0], c[0], c[0]]
+    let alpha = c.last ?? 1
+    mask.scaleBy(x: scale, y: scale)
+    mask.setAllowsFontSubpixelPositioning(true)
+    mask.setShouldSubpixelPositionFonts(true)
+    mask.setAllowsFontSubpixelQuantization(true)
+    mask.setShouldSubpixelQuantizeFonts(true)
+    mask.setShouldAntialias(true)
+    mask.setFillColor(gray: (rgb[0] + rgb[1] + rgb[2]) / 3, alpha: alpha)
+    mask.textMatrix = .identity
+    let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size)]))
+    var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+    _ = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+    let baseline = box.height - ascent + 0.5
+    for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+      let count = CTRunGetGlyphCount(run)
+      var glyphs = [CGGlyph](repeating: 0, count: count), positions = [CGPoint](repeating: .zero, count: count)
+      CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+      CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+      guard let font = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] else { continue }
+      // swiftlint:disable:next force_cast
+      CTFontDrawGlyphs(font as! CTFont, glyphs, positions.map { CGPoint(x: $0.x, y: baseline + $0.y) }, count, mask)
+    }
+    guard let maskImage = mask.makeImage(),
+          let out = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+    let all = CGRect(x: 0, y: 0, width: width, height: height)
+    out.clip(to: all, mask: maskImage)
+    out.setFillColor(CGColor(srgbRed: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1))
+    out.fill(all)
+    return out.makeImage()
+  }
+}
