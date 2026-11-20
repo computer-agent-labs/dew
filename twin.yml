@@ -136,7 +136,7 @@ targets:
             - "Control/AgentStatusItem.swift"
             - "Control/UIPointPlayer+SwiftUI.swift"
             - "DevTools/PermissionGuideSnapshots.swift"
-            - "DevTools/SetupSnapshots.swift"
+            - "DevTools/SetupSnapshots+SwiftUI.swift"
             - "DevTools/UIScenarios+SwiftUI.swift"
             - "DewAgent/Help/GuidePlayer+SwiftUI.swift"
             - "Engine/SelfTestRunner+SwiftUI.swift"

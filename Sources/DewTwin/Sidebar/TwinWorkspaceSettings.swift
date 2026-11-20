@@ -720,3 +720,12 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
     closed?.popoverClosed()
   }
 }
+
+/// The twin's name for what shared code (the E2E) calls on today's settings popover (Rows/WorkspaceViews.swift's
+/// `WorkspaceSettingsPopover`): its statics are the twin's settings' own.
+enum WorkspaceSettingsPopover {
+  @discardableResult
+  @MainActor static func closedByClickOutside(_ workspace: Workspace, app: AppState) -> Bool {
+    TwinWorkspaceSettings.closedByClickOutside(workspace, app: app)
+  }
+}
