@@ -86,3 +86,24 @@ index 8eaa297..c0d4122 100644
    // Weak pointer factory for generating 'this' pointers that might live longer
    // than we do.
    // Note: This should remain the last member so it'll be destroyed and
+diff --git a/device/bluetooth/bluetooth_low_energy_adapter_apple.mm b/device/bluetooth/bluetooth_low_energy_adapter_apple.mm
+index 8b0b8a0..7d11bdd 100644
+--- a/device/bluetooth/bluetooth_low_energy_adapter_apple.mm
++++ b/device/bluetooth/bluetooth_low_energy_adapter_apple.mm
+@@ -133,7 +133,15 @@
+           initWithDelegate:low_energy_central_manager_delegate_
+                      queue:dispatch_get_main_queue()];
+     }
+-    TriggerSystemPermissionPrompt();
++    // Once per wait: callbacks pending means the prompt was already
++    // triggered, and they all run with the same answer. On Mac every trigger
++    // posts a call that blocks a BEST_EFFORT worker until the prompt is
++    // answered, and the thread pool runs two at most, so a second one would
++    // stop every other BEST_EFFORT task in the browser. Each Web Bluetooth
++    // chooser asks, and a page can ask again under the same click.
++    if (request_system_permission_callbacks_.size() == 1) {
++      TriggerSystemPermissionPrompt();
++    }
+   } else {
+     ui_task_runner_->PostTask(FROM_HERE,
+                               base::BindOnce(std::move(callback), status));
