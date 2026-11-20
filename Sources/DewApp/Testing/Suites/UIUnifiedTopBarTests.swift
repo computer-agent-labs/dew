@@ -921,7 +921,16 @@ extension UISuites {
     try await ctx.clickRow(d, w, tabID)
     let browser = try await ctx.readyBrowser(d, w, tabID)
     let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
-    try await ctx.waitUntil("the header's black", timeout: 8) { isBlack(band(tab)) }
+    if query["hover"] != nil {
+      // The header turns blue under the pointer: the real pointer, where an earlier test left it, can be over it.
+      let page = browser.view.convert(browser.view.bounds, to: nil)
+      await E2EInput.hover(to: NSPoint(x: page.midX, y: page.midY), in: w)
+    }
+    let black = await ctx.poll(timeout: 8) { isBlack(band(tab)) }
+    if !black {
+      let hovered = try? await browser.evaluateJavaScript("document.getElementById('header').matches(':hover')")
+      try ctx.require(false, "the header's black", "\(look(tab)), header hovered \(hovered ?? "?")")
+    }
     await ctx.sleep(1.5)
     return (browser, tab, w)
   }

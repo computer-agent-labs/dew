@@ -431,7 +431,12 @@ extension UISuites {
       let past = await hold(g, at: inView(container.side).minY - 5, for: 0.6)
       ctx.log("5 pt past the list's bottom edge for 0.6 s: Side \(past.side) pt")
       ctx.expect(past.side > 20, "the Side section scrolled down", "\(past)")
-      ctx.expect(d.e2eDragProjection()?.anchorTabID != nil, "a slot shows")
+      let projection = d.e2eDragProjection()
+      let pointer = NSPoint(x: x(), y: inView(container.side).minY - 5)
+      ctx.expect(projection?.anchorTabID != nil, "a slot shows",
+                 "target \(adapter.dragHoveredTarget() ?? "none"), outside \(projection?.outsideWindow ?? false), pointer \(pointer) "
+                   + "side part \(inView(container.side)), content \(w.contentView?.bounds.size ?? .zero), side scrolled "
+                   + "\(container.side.scroll.contentView.bounds.minY) of \(container.side.scroll.documentView.map { $0.frame.height - container.side.scroll.frame.height } ?? -1)")
       ctx.capture(w, "drag-scroll-past-bottom")
       await g.move(to: NSPoint(x: x(), y: inView(container.main).midY), duration: 0.25)
       await g.hover(0.15)

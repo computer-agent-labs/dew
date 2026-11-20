@@ -321,12 +321,10 @@ extension UISuites {
       // The narrow window with the sidebar docked and shown: the row, the bars and their "…", at rest and customizing (the
       // editor's panel stays in the window).
       do {
-        let floating = app.layout.leftPanelFloatingEnabled, shownBefore = app.layout.showLeftPanel, sidebarWidth = app.layout.leftPanelWidth
+        let sidebarLayout = E2ESidebarLayout(app.layout)
         defer {
           app.buttonEditing.done()
-          app.layout.leftPanelFloatingEnabled = floating
-          app.layout.showLeftPanel = shownBefore
-          app.layout.leftPanelWidth = sidebarWidth
+          sidebarLayout.restore(app.layout)
         }
         app.layout.leftPanelFloatingEnabled = false
         app.layout.showLeftPanel = true
@@ -487,14 +485,13 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let saved = app.preferences.buttonLayout, savedScheme = app.preferences.colorScheme
-      let savedWidth = app.layout.leftPanelWidth, savedFloating = app.layout.leftPanelFloatingEnabled
+      let sidebarLayout = E2ESidebarLayout(app.layout)
       defer {
         app.buttonEditing.done()
         app.preferences.buttonLayout = saved
         app.preferences.colorScheme = savedScheme
         app.updatePalette()
-        app.layout.leftPanelFloatingEnabled = savedFloating
-        app.layout.leftPanelWidth = savedWidth
+        sidebarLayout.restore(app.layout)
       }
       app.preferences.buttonLayout = .standard
       app.layout.leftPanelFloatingEnabled = false
@@ -705,14 +702,13 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let saved = app.preferences.buttonLayout, savedScheme = app.preferences.colorScheme
-      let savedWidth = app.layout.leftPanelWidth, savedFloating = app.layout.leftPanelFloatingEnabled
+      let sidebarLayout = E2ESidebarLayout(app.layout)
       defer {
         app.buttonEditing.done()
         app.preferences.buttonLayout = saved
         app.preferences.colorScheme = savedScheme
         app.updatePalette()
-        app.layout.leftPanelFloatingEnabled = savedFloating
-        app.layout.leftPanelWidth = savedWidth
+        sidebarLayout.restore(app.layout)
       }
       app.preferences.buttonLayout = .standard
       app.layout.leftPanelFloatingEnabled = false
@@ -836,13 +832,11 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let saved = app.preferences.buttonLayout
       let frame = w.frame
-      let floating = app.layout.leftPanelFloatingEnabled, shownBefore = app.layout.showLeftPanel, sidebarWidth = app.layout.leftPanelWidth
+      let sidebarLayout = E2ESidebarLayout(app.layout)
       defer {
         app.preferences.buttonLayout = saved
         w.setFrame(frame, display: true)
-        app.layout.leftPanelFloatingEnabled = floating
-        app.layout.showLeftPanel = shownBefore
-        app.layout.leftPanelWidth = sidebarWidth
+        sidebarLayout.restore(app.layout)
       }
       app.preferences.buttonLayout = .standard
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }

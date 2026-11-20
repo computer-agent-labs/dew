@@ -227,7 +227,14 @@ extension UISuites {
       let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let shared = try ctx.unwrap(app.library.workspaces.first(where: \.isSharedWithMe), "Shared with me workspace")
       let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
+      let previous = app.currentWorkspace
       let home = try ctx.unwrap(app.actions.createTab(in: shared, url: try ctx.fixture("/nav/a.html"), switchToTab: true), "return page")
+      // Its page goes, so Shared with me hides again, and the window goes back: left there, it stayed in the workspace
+      // column and was the workspace every later test's deleted one went back to.
+      ctx.onCleanup {
+        app.actions.removeTab(home, userInitiated: false, canUndo: false)
+        if let previous, app.library.workspaces.contains(previous) { app.actions.goToWorkspace(previous, userInitiated: false) }
+      }
       let homeID = home.id.uuidString
       _ = try await ctx.readyBrowser(d, w, homeID)
       for iteration in 0..<5 {

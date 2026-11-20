@@ -72,7 +72,7 @@ final class E2EContext {
   /// Directory for this test's artifacts (created lazily).
   var artifactDirectory: URL {
     let dir = runner.outputDirectory.appendingPathComponent("artifacts", isDirectory: true)
-      .appendingPathComponent(E2EContext.slug("\(suite)-\(test)"), isDirectory: true)
+      .appendingPathComponent(E2EContext.directoryName("\(suite)-\(test)"), isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
   }
@@ -267,5 +267,19 @@ final class E2EContext {
   static func slug(_ s: String) -> String {
     let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
     return String(s.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" })
+  }
+
+  /// `slug(name)` as a folder name macOS takes: a file name is at most 255 bytes, and a test's whole name can be longer
+  /// (every capture of such a test failed to save: "the file name … is invalid"). A longer one keeps its first part and
+  /// ends with a hash of the whole, so two long names that start alike still get folders of their own.
+  static func directoryName(_ name: String, maxBytes: Int = 200) -> String {
+    let full = slug(name)
+    guard full.utf8.count > maxBytes else { return full }
+    var hash: UInt64 = 0xcbf2_9ce4_8422_2325   // FNV-1a: the same folder for the same name in every run
+    for byte in full.utf8 { hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
+    let suffix = "-" + String(hash, radix: 16)
+    var head = Substring(full)
+    while head.utf8.count + suffix.utf8.count > maxBytes { head = head.dropLast() }
+    return String(head) + suffix
   }
 }

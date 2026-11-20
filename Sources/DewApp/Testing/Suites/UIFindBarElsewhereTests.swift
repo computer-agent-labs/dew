@@ -103,11 +103,17 @@ extension UISuites {
       let find = try ctx.unwrap(app.runtime.peekFind(for: p), "the Peek's find")
       let card = p.view.convert(p.view.bounds, to: nil)
       await E2EInput.click(at: NSPoint(x: card.midX, y: card.midY - 60), in: w)
-      await ctx.sleep(0.3)
+      // As in the mini-window: ⌘F once the click has given the page the keyboard. A page taking it after the bar opened
+      // (a busy Mac) took it from the bar's field.
+      try await ctx.waitUntil("the Peek's page has the keyboard", timeout: 3) {
+        (w.firstResponder as? NSView)?.isDescendant(of: p.view) == true
+      }
       ctx.expect(peek() != nil, "a click in the Peek's page keeps it")
       await E2EInput.press("f", modifiers: .command, in: w)
       try await ctx.waitUntil("⌘F: the Peek is finding", timeout: 3) { find.isFinding }
-      try await ctx.waitUntil("⌘F: its field has the keyboard", timeout: 3) { fieldFocused(in: w) }
+      let focused = await ctx.poll(timeout: 3) { fieldFocused(in: w) }
+      let holder = (w.firstResponder as? NSView).map { "\(type(of: $0))\($0.isDescendant(of: p.view) ? " in the Peek's page" : "")" }
+      try ctx.require(focused, "⌘F: its field has the keyboard", "the keyboard is with \(holder ?? "no view"), window key \(w.isKeyWindow)")
       await ctx.sleep(0.4)
       try expectBarOnTop(of: card, in: w, "Peek")
       ctx.expect(!mainTab.liveState.isFinding, "Peek: not the page under it")
