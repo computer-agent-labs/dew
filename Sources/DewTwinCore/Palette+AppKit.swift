@@ -5,12 +5,25 @@ import Observation
 
 extension ColorSchemeSetting {
   /// Appearance forced on web content: light/dark force it, system and magic follow the system
-  /// (magic does not force pages dark). nil = follow system.
+  /// (magic does not force pages dark). nil = follow system. Custom's is its own Light / Dark / Auto
+  /// (`CustomTheme.Appearance.webViewColorScheme`), so it's nil here.
   public var webViewColorScheme: ColorScheme? {
     switch self {
     case .light: return .light
     case .dark: return .dark
     case .system, .magic, .custom: return nil
+    }
+  }
+}
+
+extension CustomTheme.Appearance {
+  /// What web pages get (2026-11-18): Light and Dark force it, as the Light and Dark themes do; Auto follows the
+  /// Mac (nil).
+  public var webViewColorScheme: ColorScheme? {
+    switch self {
+    case .auto: return nil
+    case .light: return .light
+    case .dark: return .dark
     }
   }
 }
@@ -47,6 +60,12 @@ public final class Palette {
   public var showsWallpaper: Bool {
     didSet { if oldValue != showsWallpaper { recompute() } }
   }
+
+  /// A new-page background came or went (`TwinNewPage`, `TwinPageCard`): the wallpaper drives the colours while one is
+  /// on screen.
+  public func backdropAppeared() { showsWallpaper = true }
+
+  public func backdropDisappeared() { showsWallpaper = false }
 
   /// The window's frame is Liquid Glass (macOS 26+, not in full screen; `AppState.frameIsGlass`): the frame shows
   /// what's behind the window through glass tinted with `background`, so views drawn on it (the sidebar, the
@@ -137,7 +156,12 @@ public final class Palette {
   public var resolvedColorScheme: ColorScheme { preferredColorScheme ?? (systemIsDark ? .dark : .light) }
 
   /// Appearance forced on web content (nil = follow system; magic never forces it).
-  public var webContentColorScheme: ColorScheme? { setting.webViewColorScheme }
+  /// Appearance forced on web content (nil = follow system; magic never forces it; Personal's Light / Dark force it, its
+  /// Auto follows the system). The same in an incognito window: only Dew's chrome goes dark there, and the engine has one
+  /// scheme for every profile.
+  public var webContentColorScheme: ColorScheme? {
+    setting == .custom ? customTheme.appearance.webViewColorScheme : setting.webViewColorScheme
+  }
 
   // MARK: State
 
