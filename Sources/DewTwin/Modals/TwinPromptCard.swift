@@ -478,6 +478,10 @@ final class TwinPromptCard: NSView {
     var iconWidth: CGFloat { spec.icon == nil ? 0 : 20 }
     /// Off (`.disabled`): the arrow instead of the pointing hand; how it looks and clicks then is its owner's.
     var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+    /// A `.disabled(_:)` look (`StandardButtonStyle.disabledOpacity`, 0.5): SwiftUI's `.opacity` on the button's views
+    /// fades each part on its own, the fill (in its colour) and the title, glyph and key caps each over
+    /// it; the button's own `alphaValue` faded them as one picture.
+    var partsOpacity: CGFloat = 1 { didSet { if partsOpacity != oldValue { needsLayout = true } } }
     /// Its key caps (off where there's no room: `ContentModalActionButton(showsShortcuts: false)`).
     var showsKeys = true { didSet { if showsKeys != oldValue { shownCaps = nil; needsLayout = true } } }
     /// At its natural width in a row (`ModalActionButtonView`, not skinny): the title 15 pt in, its key caps 5 pt after it,
@@ -543,8 +547,12 @@ final class TwinPromptCard: NSView {
       shownPressed = pressed
       let fillMotion: Animation? = hoverChanged ? .interactiveSpring()
         : pressChanged ? (pressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)) : nil
-      TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
+      let shownFill = partsOpacity < 1 ? fill.opacity(partsOpacity) : fill
+      TwinLayerMotion.replace(layer!, "backgroundColor", to: shownFill.cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
       label.textColor = hovering ? c.hoveredInk : c.ink
+      label.alphaValue = partsOpacity
+      glyph.opacity = Float(partsOpacity)
+      caps.alphaValue = partsOpacity
       label.stringValue = spec.title
       let s = label.intrinsicContentSize
       var glyphWidth: CGFloat = 0

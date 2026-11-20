@@ -441,7 +441,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
   /// The parts for what it shows now, outside layout: the cards, the chips, the results.
   private func apply() {
     reset.isEnabled = !shown.layout.isStandard
-    reset.alphaValue = shown.layout.isStandard ? 0.5 : 1
+    reset.partsOpacity = shown.layout.isStandard ? 0.5 : 1
     // Shown when needed.
     let wanted = Set(shown.whenNeeded.map(\.id))
     for (id, chip) in chips where !wanted.contains(id) {
