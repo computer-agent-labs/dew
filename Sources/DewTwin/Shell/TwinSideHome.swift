@@ -629,9 +629,14 @@ final class TwinDownloadsSide: NSView {
       name.setIfChanged(nameText)
       let ns = name.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude))
       var detailText: NSAttributedString
+      var failed = false
       if shown.danger != .none, shown.isActive {
         detailText = NSAttributedString(string: shown.danger == .uncommon ? "Not commonly downloaded" : "May be harmful",
                                         attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.alert])
+      } else if case .failed = shown.state {
+        // Its toast goes after a while: the row still says it, else it read as a finished file without Show.
+        failed = true
+        detailText = NSAttributedString(string: "Couldn't download", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.alert])
       } else if let tidied = shown.tidied {
         detailText = NSAttributedString(string: tidied.original.lastPathComponent, attributes: [
           .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor,
@@ -642,6 +647,7 @@ final class TwinDownloadsSide: NSView {
                                         attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
       }
       detail.setIfChanged(detailText)
+      detail.setAccessibilityIdentifier(failed ? "sideView.downloads.failed" : "sideView.downloads.originalName")
       let ds = detail.intrinsicContentSize
       let textHeight = ns.height + ds.height
       let rowHeight = max(40, textHeight)
