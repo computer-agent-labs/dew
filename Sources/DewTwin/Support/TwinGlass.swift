@@ -77,14 +77,16 @@ final class TwinMaxGlassView: NSView {
   /// (`MaxGlassModifier.ours`) never clips: the glass and the veil are in the shape behind the content, the content as it
   /// is. The window's frame (`FrameBackground`) relies on that: its fill reaches the window's own corner mask, where a
   /// fill cut to the same radius left the anti-aliased corner pixels to what lies under it (a darker rim in light, a
-  /// lighter one in dark, every window capture). Off for the frame only; the veil keeps the shape (the clip's
-  /// corner radius rounds its background either way). Set through the view's own `clipsToBounds`, which AppKit applies to
-  /// the layer on its next update: the layer's `masksToBounds` alone was put back to true by AppKit, so the frame stayed
-  /// cut (a corner probe: the clip view, radius 16, masking; with it off the corner pixels are today's).
+  /// lighter one in dark, every window capture). Off for the frame only. Off, the clip has no corner radius at all
+  /// and the veil is a rounded layer of its own (`veil`): with the radius on the clip, the clip view went on cutting its
+  /// content at the window's corners however its `masksToBounds` and `clipsToBounds` were set (a corner probe:
+  /// the clip view, radius 16, masking; with the cut off, the corner pixels are today's value for value).
   var clipsContent = true {
     didSet {
       clip.clipsToBounds = clipsContent
       clip.layer?.masksToBounds = clipsContent
+      applyContrast()
+      needsLayout = true
     }
   }
 
@@ -115,6 +117,9 @@ final class TwinMaxGlassView: NSView {
   private let clip = NSView()
   /// Increase Contrast's edge (`MaxGlassContrastLook.edge`): made the first time it's wanted, hidden when not.
   private var edge: CALayer?
+  /// Increase Contrast's veil when the content isn't cut (`clipsContent` off): a layer of its own in the glass's shape, at
+  /// the bottom of the clip (under the content), so the clip itself carries no corner radius.
+  private var veil: CALayer?
   /// `MaxGlassDisplay`'s two flags, read in `displayFlags` (port rule 1); `applyContrast` reads only these.
   private var increaseContrast = false
   private var reduceTransparency = false
@@ -198,7 +203,29 @@ final class TwinMaxGlassView: NSView {
     let look = contrast
     // Over the backdrop, under the content: the clip is above `own` and holds the content (`MaxGlassModifier`'s
     // `content.background`, inside `MaxGlassBackground`).
-    clip.layer?.backgroundColor = look?.veil
+    if clipsContent {
+      clip.layer?.backgroundColor = look?.veil
+      veil?.isHidden = true
+    } else {
+      clip.layer?.backgroundColor = nil
+      if let colour = look?.veil {
+        let layer = veil ?? {
+          let layer = CALayer()
+          layer.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(),
+                           "hidden": NSNull()]
+          layer.zPosition = -1
+          clip.layer?.insertSublayer(layer, at: 0)
+          veil = layer
+          needsLayout = true
+          return layer
+        }()
+        layer.cornerCurve = circularCorners ? .circular : .continuous
+        layer.backgroundColor = colour
+        layer.isHidden = false
+      } else {
+        veil?.isHidden = true
+      }
+    }
     guard let look else {
       edge?.isHidden = true
       return
@@ -288,7 +315,12 @@ final class TwinMaxGlassView: NSView {
         own.outline = .rect(radius: cornerRadius, continuous: !circularCorners)
       }
       clip.frame = bounds
-      if clip.layer?.cornerRadius != cornerRadius { clip.layer?.cornerRadius = cornerRadius }
+      let clipRadius = clipsContent ? cornerRadius : 0
+      if clip.layer?.cornerRadius != clipRadius { clip.layer?.cornerRadius = clipRadius }
+      if let veil, !veil.isHidden {
+        veil.frame = clip.bounds
+        veil.cornerRadius = cornerRadius
+      }
       contentView?.frame = clip.bounds
     }
     if let edge, !edge.isHidden {
