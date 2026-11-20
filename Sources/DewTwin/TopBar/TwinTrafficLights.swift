@@ -162,11 +162,15 @@ final class TwinTrafficLights: NSView {
       wantsLayer = true
       for sublayer in [fill, ring, glyph] {
         sublayer.actions = ["contents": NSNull(), "path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(),
+                            "backgroundColor": NSNull(), "borderColor": NSNull(), "cornerRadius": NSNull(),
                             "bounds": NSNull(), "position": NSNull()]
         layer?.addSublayer(sublayer)
       }
-      ring.fillColor = nil
-      ring.lineWidth = 1
+      // SwiftUI draws today's `Circle().fill` and `Circle().strokeBorder(lineWidth: 1)` as plain layers: a background
+      // colour and a 1 pt border under a circular corner (a layer dump), not paths. A path's edge also tinted the
+      // pixel just past each light's top, bottom and sides (16 px a capture).
+      for sublayer in [fill, ring] { sublayer.cornerCurve = .circular }
+      ring.borderWidth = 1
       ring.compositingFilter = "multiplyBlendMode"
       glyph.compositingFilter = "multiplyBlendMode"
       glyph.opacity = 0
@@ -198,15 +202,16 @@ final class TwinTrafficLights: NSView {
       super.layout()
       let size = bounds.size
       let appearance = effectiveAppearance
-      fill.frame = bounds
-      fill.path = CGPath(ellipseIn: bounds, transform: nil)
       let motion = keyMotion
       keyMotion = nil
-      TwinLayerMotion.replace(fill, "fillColor", to: (isKey ? color : NSColor.gray.opacity(0.5)).cgColor(in: appearance), animation: motion)
+      fill.frame = bounds
+      fill.cornerRadius = size.width / 2
+      TwinLayerMotion.replace(fill, "backgroundColor", to: (isKey ? color : NSColor.gray.opacity(0.5)).cgColor(in: appearance),
+                              animation: motion)
+      // `strokeBorder`: the 1 pt line inside the circle, the layer's own border.
       ring.frame = bounds
-      // `strokeBorder`: the 1 pt line inside the circle.
-      ring.path = CGPath(ellipseIn: bounds.insetBy(dx: 0.5, dy: 0.5), transform: nil)
-      TwinLayerMotion.replace(ring, "strokeColor",
+      ring.cornerRadius = size.width / 2
+      TwinLayerMotion.replace(ring, "borderColor",
                               to: (isKey ? color.opacity(0.5) : NSColor.secondaryLabelColor.opacity(0.5)).cgColor(in: appearance),
                               animation: motion)
       // The glyph fits a box half the light (the minus √2 times that, as wide as the others' diagonal).
