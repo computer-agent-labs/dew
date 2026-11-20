@@ -1,5 +1,6 @@
 import AppKit
 import Accelerate
+import CoreImage
 import DewCore
 import QuartzCore
 
@@ -51,6 +52,8 @@ final class TwinCardShadow: NSView {
 
   /// Each card's eight pieces: its four corners at their own size, its four edges stretched along it, outside the card.
   private var pieceLayers: [[CALayer]] = []
+  /// The cards' corner pieces' own cut (`cornerCut`), made as needed: each card's four, in `pieceLayers`' order.
+  private var cornerMasks: [[CALayer]] = []
   private let maskLayer = TwinStillShapeLayer()
   private var cards: [Card] = []
 
@@ -118,7 +121,15 @@ final class TwinCardShadow: NSView {
     }
     while pieceLayers.count > cards.count { pieceLayers.removeLast().forEach { $0.removeFromSuperlayer() } }
     let reach = self.reach
-    for (layers, card) in zip(pieceLayers, cards) {
+    // A card's shadow reaching another card: the one mask, cutting every card out.
+    let overlaps = cards.indices.contains { i in
+      cards.indices.contains { j in i != j && cards[i].rect.insetBy(dx: -reach, dy: -reach).intersects(cards[j].rect) }
+    }
+    // The cards' own shadow, no card near another: each corner piece is today's uncut slice under Core Animation's cut
+    // of the card's corner (`cornerCut`), as today's mask cuts it on the GPU.
+    let ownCut = style == .levitation && !overlaps
+    for (k, (layers, card)) in zip(pieceLayers, cards).enumerated() {
+      layers.forEach { $0.mask = nil }
       guard let slice = Self.slice(style, cornerRadius: card.cornerRadius, coverRadius: card.coverRadius, dark: dark, scale: scale),
             card.rect.width >= 2 * slice.extent, card.rect.height >= 2 * slice.extent else {
         // A card smaller than two corners (a Lazy Search with one or two rows: 107 pt for the 128 the slices need) had no
@@ -136,14 +147,15 @@ final class TwinCardShadow: NSView {
       let frames = Self.pieceFrames(card.rect, reach: slice.reach, cap: slice.reach + slice.extent)
       for (index, piece) in layers.enumerated() {
         piece.isHidden = false
-        piece.contents = slice.pieces[index]
+        if ownCut, index < 4 {
+          piece.contents = slice.uncut[index]
+          piece.mask = cornerCut(card: k, corner: index, cap: slice.reach + slice.extent, reach: slice.reach, coverRadius: card.coverRadius)
+        } else {
+          piece.contents = slice.pieces[index]
+        }
         piece.contentsScale = scale
         TwinLayerMotion.set(piece, frame: frames[index], animation: animation, gated: gated)
       }
-    }
-    // A card's shadow reaching another card: the one mask, cutting every card out.
-    let overlaps = cards.indices.contains { i in
-      cards.indices.contains { j in i != j && cards[i].rect.insetBy(dx: -reach, dy: -reach).intersects(cards[j].rect) }
     }
     guard overlaps else {
       settleGeneration &+= 1
@@ -168,6 +180,41 @@ final class TwinCardShadow: NSView {
       motionEnds = max(motionEnds, CACurrentMediaTime() + animation.duration)
     }
     scheduleSettle()
+  }
+
+  /// A corner piece's cut, as today's (`CardLevitationShadow`'s `maskedOutside`: an opaque rectangle with the cards' cover
+  /// shapes taken out, `.destinationOut` in a compositing group, as the shadow's mask): the piece's mask is an opaque layer
+  /// composited `CISourceOutCompositing` over the card's cover, a layer in Core Animation's own corner (SwiftUI's
+  /// `RoundedRectangle` fill is that layer byte for byte). At 1x, macOS 26.6.2: today's
+  /// cut pixels exactly, radius 10 and 11, light, frame and dark grounds, every alpha; the slice cut in Core Graphics
+  /// (`cut`) was 1 level off on 8-98 px a corner (the path's coverage, and the alpha rounded before the blend).
+  /// The cover is bigger than the card's corner reaches into the piece, set at the card's corner, so it stays put while
+  /// the piece moves and resizes with the card.
+  private func cornerCut(card k: Int, corner: Int, cap: CGFloat, reach: CGFloat, coverRadius: CGFloat) -> CALayer {
+    while cornerMasks.count <= k {
+      cornerMasks.append((0..<4).map { _ in
+        let mask = TwinStillLayer()
+        let cover = TwinStillLayer()
+        cover.backgroundColor = CGColor(gray: 0, alpha: 1)
+        cover.cornerCurve = WindowCorners.layerCurve
+        let rest = TwinStillLayer()
+        rest.backgroundColor = CGColor(gray: 0, alpha: 1)
+        rest.compositingFilter = CIFilter(name: "CISourceOutCompositing")
+        mask.addSublayer(cover)
+        mask.addSublayer(rest)
+        return mask
+      })
+    }
+    let mask = cornerMasks[k][corner]
+    let side = 4 * cap
+    let near = cap - reach  // the card's far side of this piece, from the piece's own corner
+    let x = corner % 2 == 0 ? reach : near - side
+    let y = corner < 2 ? reach : near - side
+    mask.frame = CGRect(x: 0, y: 0, width: cap, height: cap)
+    mask.sublayers?[0].frame = CGRect(x: x, y: y, width: side, height: side)
+    mask.sublayers?[0].cornerRadius = coverRadius
+    mask.sublayers?[1].frame = mask.bounds
+    return mask
   }
 
   /// Bakes the cut once the cards have stood still for `settleQuiet` after their last motion (a later change starts over).
@@ -439,6 +486,8 @@ final class TwinCardShadow: NSView {
   /// A card's shadow, cut into its eight pieces (`pieceFrames`' order), and how far its corners reach into the card.
   struct Slice {
     var pieces: [CGImage]
+    /// The corner pieces before the cover is cut out (today's slice as it is), for `cornerCut`; the edges' are `pieces`'.
+    var uncut: [CGImage]
     var extent: CGFloat
     /// The style's reach in whole pixels.
     var reach: CGFloat
@@ -575,9 +624,11 @@ final class TwinCardShadow: NSView {
     // The cut-out: nothing under the card's cover shape, its edge antialiased as the mask's was.
     guard let cover = coverage(TwinShapes.roundedRect(CGRect(x: reach, y: reach, width: inner, height: inner), radius: coverRadius), alpha: 1)
     else { return nil }
+    let whole = total.map { UInt8(max(0, min(255, ($0 * 255).rounded()))) }
     for i in 0..<count { total[i] *= 1 - cover[i] }
     let alpha = total.map { UInt8(max(0, min(255, ($0 * 255).rounded()))) }
-    guard let image = blackImage(alpha: alpha, width: pixels, height: pixels) else { return nil }
+    guard let image = blackImage(alpha: alpha, width: pixels, height: pixels),
+          let uncutImage = blackImage(alpha: whole, width: pixels, height: pixels) else { return nil }
     // The pieces, in the image's pixels (top-down rows, as it shows).
     let r = Int((reach * scale).rounded())
     let c = Int(((reach + extent) * scale).rounded())
@@ -594,7 +645,8 @@ final class TwinCardShadow: NSView {
       CGRect(x: pixels - r, y: c, width: r, height: mid),
     ]
     let pieces = rects.compactMap { image.cropping(to: $0) }
-    guard pieces.count == rects.count else { return nil }
+    let uncut = rects.prefix(4).compactMap { uncutImage.cropping(to: $0) }
+    guard pieces.count == rects.count, uncut.count == 4 else { return nil }
     let uniform = rects.indices.map { index -> Bool in
       let x0 = Int(rects[index].minX), y0 = Int(rects[index].minY), w = Int(rects[index].width), h = Int(rects[index].height)
       switch index {
@@ -603,7 +655,7 @@ final class TwinCardShadow: NSView {
       default: return true
       }
     }
-    let slice = Slice(pieces: pieces, extent: extent, reach: reach, alpha: alpha, pixels: pixels, rects: rects, uniform: uniform)
+    let slice = Slice(pieces: pieces, uncut: uncut, extent: extent, reach: reach, alpha: alpha, pixels: pixels, rects: rects, uniform: uniform)
     slices[key] = slice
     return slice
   }
