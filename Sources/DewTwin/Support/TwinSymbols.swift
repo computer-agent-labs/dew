@@ -194,8 +194,10 @@ enum TwinSymbols {
     var weight: CGFloat
     var color: String
     var scale: CGFloat
-    /// The table's dark drawing (`TwinSymbolOutlines.hasDark`): only for the symbols that have one.
+    /// Drawn in dark, for the symbols drawn differently there (`TwinSymbolOutlines.drawnDifferentlyInDark`) only.
     var dark = false
+    /// Laid out on whole points (`TwinSymbolOutlines.placed`'s `pointGrid`).
+    var pointGrid = false
   }
 
   private static var cache: [Key: Rendered] = [:]
@@ -251,19 +253,21 @@ enum TwinSymbols {
     }
   }
 
-  /// `name` at `pointSize` in `color`, resolved in `appearance`; nil for an unknown symbol.
+  /// `name` at `pointSize` in `color`, resolved in `appearance`; nil for an unknown symbol. `pointGrid`: laid out as
+  /// SwiftUI lays out a symbol under a transform, on whole points (a pill button's rest `.scaleEffect(0.9999)`; the
+  /// macOS 27 table's rule at 1x, so the glyph sits where today's does at 2x too).
   static func image(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, color: NSColor,
-                    appearance: NSAppearance, scale: CGFloat) -> Rendered? {
+                    appearance: NSAppearance, scale: CGFloat, pointGrid: Bool = false) -> Rendered? {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("symbols.image", launchTally) }
     var resolved = color
     appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) ?? color }
     // SwiftUI draws a few symbols differently under the dark colour scheme (macOS 27): the table's dark drawing then.
-    let dark = TwinSymbolOutlines.route == .pdfpath && TwinSymbolOutlines.hasDark(name)
+    let dark = TwinSymbolOutlines.route == .pdfpath && TwinSymbolOutlines.drawnDifferentlyInDark.contains(name)
       && appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     let key = Key(name: name, pointSize: pointSize, weight: weight.rawValue,
                   color: "\(resolved.redComponent),\(resolved.greenComponent),\(resolved.blueComponent),\(resolved.alphaComponent)",
-                  scale: scale, dark: dark)
+                  scale: scale, dark: dark, pointGrid: pointGrid)
     if let cached = cache[key] { return cached }
     // Monochrome, as SwiftUI's `foregroundColor` draws a symbol: one colour over the whole glyph, its cut-outs left clear
     // (a one-colour palette painted every layer: `questionmark.circle.fill` came out a plain disc with no "?").
@@ -290,7 +294,8 @@ enum TwinSymbols {
     guard var cg = rep.cgImage else { return nil }
     // Dew's own symbols too (Dew Agent's sparkle, the incognito hat: DewCore's catalog), from the same table (symgen's
     // `bundle=`); today's SwiftUI draws them as shapes like SF Symbols.
-    let placed = TwinSymbolOutlines.placed(name, pointSize: pointSize, weight: weight, symbol: symbol, scale: scale, dark: dark)
+    let placed = TwinSymbolOutlines.placed(name, pointSize: pointSize, weight: weight, symbol: symbol, scale: scale, dark: dark,
+                                           pointGrid: pointGrid)
     let outline = placed.flatMap { $0.isShape ? $0.path : nil }
     func cgInk(_ color: NSColor) -> CGColor? {
       CGColor(colorSpace: extendedSRGB, components: [color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent])

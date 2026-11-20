@@ -214,6 +214,13 @@ enum TwinSymbolOutlines {
     return found
   }
   private static var darkNames: [String: Bool] = [:]
+
+  /// The symbols SwiftUI (and AppKit's symbol image) draw differently in dark, on macOS 26 and 27 alike (every
+  /// table name at 5 weights, ImageRenderer and NSImage, light against dark). In dark, one the table holds only in its light
+  /// drawing (26: circle.lefthalf.filled and pianokeys as shapes) isn't placed from it: the twin draws AppKit's bitmap, which
+  /// follows the appearance.
+  static let drawnDifferentlyInDark: Set<String> = ["face.smiling", "circle.lefthalf.filled", "pianokeys", "wand.and.stars",
+                                                     "wand.and.stars.inverse"]
   private static let weightNames = ["ultralight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"]
 
   private struct PlacedKey: Hashable {
@@ -221,6 +228,7 @@ enum TwinSymbolOutlines {
     var pointSize: CGFloat
     var weight: CGFloat
     var scale: CGFloat
+    var pointGrid = false
   }
 
   /// An outline placed for showing: in the symbol's image (26), or in SwiftUI's frame for it, `size` (27). Not
@@ -290,11 +298,15 @@ enum TwinSymbolOutlines {
 
   /// `outline`, and on macOS 27 the frame SwiftUI gives the symbol (the path is placed in that frame, not the image),
   /// also where SwiftUI draws it as a picture.
-  /// `dark`: in a dark appearance, the table's dark drawing of the symbol where it has one (`hasDark`).
-  static func placed(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, symbol: NSImage, scale: CGFloat, dark: Bool = false) -> Placed? {
+  /// `dark`: in a dark appearance, the table's dark drawing of the symbol where it has one (`hasDark`). `pointGrid`: laid
+  /// out on whole points, as SwiftUI lays out a symbol under a transform (`PressShrinkButtonStyle`'s rest
+  /// `.scaleEffect(0.9999)`): the 27 rule at 1x, the picture still made at `scale`.
+  static func placed(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, symbol: NSImage, scale: CGFloat, dark: Bool = false,
+                     pointGrid: Bool = false) -> Placed? {
     guard route == .pdfpath else { return nil }
+    if dark, drawnDifferentlyInDark.contains(name), !hasDark(name) { return nil }
     let tableName = dark && hasDark(name) ? "\(name):dark" : name
-    let key = PlacedKey(name: tableName, pointSize: pointSize, weight: weight.rawValue, scale: scale)
+    let key = PlacedKey(name: tableName, pointSize: pointSize, weight: weight.rawValue, scale: scale, pointGrid: pointGrid)
     if let known = placedCache[key] { return known }
     // Launch tally (`DEW_LAUNCH_MARKS=1`): the table read and each placement, inside `symbols.image`.
     let launchTally = TwinLaunchTally.begin()
@@ -304,7 +316,7 @@ enum TwinSymbolOutlines {
         // macOS 27: a picture at 11, 13 and 17 pt at every weight, and for the symbols the table marks (every
         // multi-layer one: its layers' outlines filled in one ink).
         let shape = entry.fills == 1 && !entry.picture && entry.drawing == nil && ![11, 13, 17].contains(pointSize)
-        return place(entry.outline, frame, pointSize: pointSize, scale: scale).map { at in
+        return place(entry.outline, frame, pointSize: pointSize, scale: pointGrid ? 1 : scale).map { at in
           Placed(path: at.path, size: at.size, isShape: shape, layers: entry.fills,
                  drawing: entry.drawing.flatMap { moved($0, at.move) })
         }
