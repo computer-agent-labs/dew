@@ -1052,6 +1052,8 @@ final class TwinWorkspaceColumnPreview: NSView {
     }
     private let hairline = TwinStillLayer()
     private let broom = TwinStillLayer()
+    /// The broom's picture from the build-time table, under `broom` (which carries the ink's alpha): `TwinBroomRaster`.
+    private let broomRaster = TwinStillLayer()
     private let clear = TwinLabel(labelWithString: "Clear")
 
     override init(frame: NSRect) {
@@ -1090,13 +1092,19 @@ final class TwinWorkspaceColumnPreview: NSView {
       clear.alphaValue = canClear ? 1 : 0.45
       var left = clearBox.minX
       broom.isHidden = !showsTidy
-      if showsTidy, let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
-         let tinted = TwinWorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: appearance, scale: scale) {
+      if showsTidy {
         let box = CGRect(x: clearBox.minX - 4 - 26, y: 0, width: 26, height: bounds.height)
-        broom.contents = tinted.image
-        broom.contentsScale = scale
         broom.frame = CGRect(x: box.midX - 7.5, y: box.midY - 7.5, width: 15, height: 15)
-        broom.opacity = canTidy ? 1 : 0.45
+        // SwiftUI's own raster of the SVG, from the build-time table, the 45 % on the picture's own layer.
+        if TwinBroomRaster.apply(DewSymbol.tidyBroom.rawValue, points: 15, scale: scale, ink: ink, appearance: appearance,
+                                 opacity: canTidy ? 1 : 0.45, to: broom, inner: broomRaster) {
+        } else if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
+                  let tinted = TwinWorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: appearance, scale: scale) {
+          TwinBroomRaster.leave(broom, inner: broomRaster)
+          broom.contents = tinted.image
+          broom.contentsScale = scale
+          broom.opacity = canTidy ? 1 : 0.45
+        }
         left = box.minX
       }
       // `TidyWaveLine`'s resting hairline: primary at 14 %, 0.5 pt, 7 pt in from the row's start, 8 pt before the buttons.
