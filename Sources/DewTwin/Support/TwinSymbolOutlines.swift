@@ -189,13 +189,13 @@ enum TwinSymbolOutlines {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("symbols.outline", launchTally) }
     let found: Placed? = entry(name, weight: weight).flatMap { entry in
-      guard entry.fills == 1 else { return nil }
       if let frame = entry.frame {
-        // macOS 27: a picture at 11, 13 and 17 pt at every weight, and for the symbols the table marks.
-        let shape = !entry.picture && ![11, 13, 17].contains(pointSize)
+        // macOS 27: a picture at 11, 13 and 17 pt at every weight, and for the symbols the table marks (every
+        // multi-layer one: its layers' outlines filled in one ink).
+        let shape = entry.fills == 1 && !entry.picture && ![11, 13, 17].contains(pointSize)
         return place(entry.outline, frame, pointSize: pointSize, scale: scale).map { Placed(path: $0.path, size: $0.size, isShape: shape) }
       }
-      guard drawsAsShape(pointSize: pointSize, weight: weight) else { return nil }
+      guard entry.fills == 1, drawsAsShape(pointSize: pointSize, weight: weight) else { return nil }
       return place(entry, pointSize: pointSize, symbol: symbol, scale: scale).map { Placed(path: $0, size: nil) }
     }
     placedCache[key] = found
