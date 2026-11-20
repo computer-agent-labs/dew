@@ -46,7 +46,7 @@ final class TwinSyncBrowserModalView: NSView {
     layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor
     layer?.shadowOpacity = 0.03
     layer?.shadowRadius = 3
-    layer?.shadowOffset = CGSize(width: 0, height: -1)
+    layer?.shadowOffset = TwinShadow.offset(down: 1, for: layer)
     if LiquidGlass.isAvailable {
       let glass = TwinPanelGlass(app: app)
       glass.cornerRadius = Self.cornerRadius

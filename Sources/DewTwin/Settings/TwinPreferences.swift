@@ -410,7 +410,7 @@ final class TwinPreferences: NSView {
       shadowLayer.shadowColor = NSColor.black.cgColor
       shadowLayer.shadowOpacity = 0.25
       shadowLayer.shadowRadius = 24
-      shadowLayer.shadowOffset = CGSize(width: 0, height: -10)
+      shadowLayer.shadowOffset = TwinShadow.offset(down: 10, for: shadowLayer)
       CATransaction.commit()
     }
   }

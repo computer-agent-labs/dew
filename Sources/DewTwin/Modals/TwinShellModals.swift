@@ -461,14 +461,14 @@ final class TwinPeek: NSView {
     ground.shadowColor = NSColor.black.cgColor
     ground.shadowOpacity = 0.3
     ground.shadowRadius = 10
-    ground.shadowOffset = CGSize(width: 0, height: 7)
     wideGround.actions = ground.actions
     wideGround.shadowColor = NSColor.black.cgColor
     wideGround.shadowOpacity = 0.09
     wideGround.shadowRadius = 80
-    wideGround.shadowOffset = CGSize(width: 0, height: 4)
     layer?.addSublayer(wideGround)
+    wideGround.shadowOffset = TwinShadow.offset(down: 4, for: wideGround)
     layer?.addSublayer(ground)
+    ground.shadowOffset = TwinShadow.offset(down: 7, for: ground)
     addSubview(page)
     outline.fillColor = nil
     outline.lineWidth = 1
@@ -1106,8 +1106,8 @@ final class TwinPopupStack: NSView {
       ground.shadowColor = NSColor.black.cgColor
       ground.shadowOpacity = 0.3
       ground.shadowRadius = 10
-      ground.shadowOffset = CGSize(width: 0, height: 7)
       layer?.addSublayer(ground)
+      ground.shadowOffset = TwinShadow.offset(down: 7, for: ground)
       addSubview(page)
       outline.fillColor = nil
       outline.lineWidth = 1

@@ -179,7 +179,7 @@ final class TwinSettingsLookPicture: NSView {
       face.shadow.shadowColor = NSColor.black.cgColor
       face.shadow.shadowOpacity = 0.1
       face.shadow.shadowRadius = 3
-      face.shadow.shadowOffset = CGSize(width: 0, height: 1)
+      face.shadow.shadowOffset = TwinShadow.offset(down: 1, for: face.shadow)
       face.clip.masksToBounds = true
       face.clip.cornerCurve = .continuous
       face.gradient.startPoint = CGPoint(x: 0, y: 0)

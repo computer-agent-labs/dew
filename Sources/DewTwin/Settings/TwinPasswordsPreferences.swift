@@ -700,7 +700,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     layer?.borderWidth = 1
     layer?.shadowOpacity = 1
     layer?.shadowRadius = 10
-    layer?.shadowOffset = CGSize(width: 0, height: -3)
+    layer?.shadowOffset = TwinShadow.offset(down: 3, for: layer)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
     heading.font = .systemFont(ofSize: 13, weight: .semibold)

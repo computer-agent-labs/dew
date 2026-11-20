@@ -673,7 +673,7 @@ final class TwinArchivedWorkspaceCard: NSView {
     let appearance = effectiveAppearance
     layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor(in: appearance)
     layer?.shadowRadius = 3
-    layer?.shadowOffset = CGSize(width: 0, height: isFlipped ? -2 : 2)
+    layer?.shadowOffset = TwinShadow.offset(down: 2, for: layer)
     TwinLayerMotion.set(layer!, "shadowOpacity", to: on ? 0.1 : 0, animation: spring)
     revive.cardHovered = on
     needsLayout = true

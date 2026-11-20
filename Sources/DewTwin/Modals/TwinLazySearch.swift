@@ -173,7 +173,7 @@ final class TwinLazySearch: NSView {
     layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor
     layer?.shadowOpacity = 0.03
     layer?.shadowRadius = 3
-    layer?.shadowOffset = CGSize(width: 0, height: 1)
+    layer?.shadowOffset = TwinShadow.offset(down: 1, for: layer)
     syncModelParts()
     setAccessibilityIdentifier("lazySearch")
     // Today's `.e2eFrame("lazySearch.card")`: the card's frame as laid out, not its press.

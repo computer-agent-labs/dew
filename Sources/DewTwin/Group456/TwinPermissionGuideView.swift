@@ -1257,7 +1257,7 @@ final class TwinDewRow: NSView, TwinGuidePiece {
                             gated: false)
     TwinLayerMotion.set(card, "shadowOpacity", to: on ? 0.16 : 0, animation: spring, gated: false)
     TwinLayerMotion.set(card, "shadowRadius", to: on ? 8 : 0, animation: spring, gated: false)
-    TwinLayerMotion.replace(card, "shadowOffset", to: NSValue(size: CGSize(width: 0, height: on ? 3 : 0)), animation: spring, gated: false)
+    TwinLayerMotion.replace(card, "shadowOffset", to: NSValue(size: TwinShadow.offset(down: on ? 3 : 0, for: card)), animation: spring, gated: false)
     guard !reduceMotion else { return }
     // 101.2 % about the centre, 1.5 pt up.
     let s: CGFloat = on ? 1.012 : 1

@@ -160,7 +160,7 @@ final class MissionControlOverlayView: NSView {
     cardShadow.frame = bounds
     cardShadow.shadowPath = shape
     cardShadow.shadowRadius = m.iconSide * 0.12
-    cardShadow.shadowOffset = CGSize(width: 0, height: -m.iconSide * 0.03)
+    cardShadow.shadowOffset = TwinShadow.offset(down: m.iconSide * 0.03, for: cardShadow)
     card.frame = bounds
     card.path = shape
     card.fillColor = look.background.withAlphaComponent(MissionControlOverlayMetrics.cardOpacity).cgColor(in: appearance)

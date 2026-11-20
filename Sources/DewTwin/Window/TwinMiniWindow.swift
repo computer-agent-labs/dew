@@ -89,8 +89,8 @@ final class TwinMiniWindowRoot: NSView {
     ground.shadowColor = NSColor.black.cgColor
     ground.shadowOpacity = 0.1
     ground.shadowRadius = 4
-    ground.shadowOffset = CGSize(width: 0, height: 2)
     groundView.layer?.addSublayer(ground)
+    ground.shadowOffset = TwinShadow.offset(down: 2, for: ground)
     addSubview(groundView)
     addSubview(host)
     outline.borderWidth = 1
@@ -1014,18 +1014,18 @@ final class TwinMiniWindowTip: NSView {
     layer?.shadowColor = NSColor.black.cgColor
     layer?.shadowOpacity = 0.3
     layer?.shadowRadius = 10
-    layer?.shadowOffset = CGSize(width: 0, height: -7)
+    layer?.shadowOffset = TwinShadow.offset(down: 7, for: layer)
     // `withElevation(.high)`'s faint wide shadow (9 % r80 4 down), outside the tip only, so it can't tint the accent.
     wide.actions = ["bounds": NSNull(), "position": NSNull()]
     wideShape.actions = ["bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull()]
     wideShape.shadowColor = NSColor.black.cgColor
     wideShape.shadowOpacity = 0.09
     wideShape.shadowRadius = 80
-    wideShape.shadowOffset = CGSize(width: 0, height: 4)
     wide.addSublayer(wideShape)
     wideMask.fillRule = .evenOdd
     wide.mask = wideMask
     layer?.insertSublayer(wide, at: 0)
+    wideShape.shadowOffset = TwinShadow.offset(down: 4, for: wideShape)
     titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
     keysLabel.font = .systemFont(ofSize: 12)
     let shortcuts = app.commandSystem?.env.shortcuts

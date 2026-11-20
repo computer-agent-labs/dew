@@ -721,7 +721,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     shadowLayer.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: cardFrame.size), radius: 15)
     shadowLayer.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor(in: appearance)
     shadowLayer.shadowRadius = 3
-    shadowLayer.shadowOffset = CGSize(width: 0, height: isFlipped ? -2 : 2)
+    shadowLayer.shadowOffset = TwinShadow.offset(down: 2, for: shadowLayer)
     let inner = card.bounds.insetBy(dx: 20, dy: 20)
     // Title (or its field) and the icon chip.
     let chipFrame = CGRect(x: inner.maxX - 28, y: inner.minY, width: 28, height: 28)

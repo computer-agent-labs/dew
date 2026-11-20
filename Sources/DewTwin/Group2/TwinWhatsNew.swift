@@ -309,7 +309,7 @@ enum TwinWhatsNew {
       background.shadowRadius = 30
       // 16 pt down. The card's view is flipped, so its layers' y runs down: -16 drew the shadow 16 pt up (176
       // against today's 202 just over the card's top edge, 189 against 164 under its bottom).
-      background.shadowOffset = CGSize(width: 0, height: 16)
+      background.shadowOffset = TwinShadow.offset(down: 16, for: background)
       edge.frame = bounds
       edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: TwinWhatsNew.cornerRadius - 0.5)
       edge.fillColor = nil

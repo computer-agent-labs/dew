@@ -241,7 +241,7 @@ final class TwinButtonEditorLayer: NSView {
       shadowLayer.isHidden = false
       shadowLayer.frame = frame
       shadowLayer.path = TwinShapes.continuous(CGRect(origin: .zero, size: frame.size), radius: 8)
-      shadowLayer.shadowOffset = CGSize(width: 0, height: (layer?.contentsAreFlipped() ?? true) ? 2 : -2)
+      shadowLayer.shadowOffset = TwinShadow.offset(down: 2, for: shadowLayer)
       if shownItem != drag.item {
         shownItem = drag.item
         let info = BarButtons.describe(drag.item, env: app.commandSystem?.env, library: app.library)
@@ -583,8 +583,8 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     surface.path = shape
     surface.fillColor = app.palette.background.cgColor(in: appearance)
     surface.shadowPath = shape
-    let down: CGFloat = (layer?.contentsAreFlipped() ?? true) ? 6 : -6
-    surface.shadowOffset = CGSize(width: 0, height: down)
+    let down: CGFloat = 6
+    surface.shadowOffset = TwinShadow.offset(down: down, for: surface)
     // The panel's `.shadow(color: .black.opacity(0.16), radius: 12, y: 6)` has no `compositingGroup()`, so SwiftUI draws it
     // under each thing in the panel too, not only under the panel: Reset and Done, the words, the cards, the search field,
     // the Space and the results each cast it (measured under today's Done: 10.6 % darker 1 pt below it, fading to 3 % 17 pt
@@ -594,14 +594,14 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       partLayer.shadowColor = NSColor.black.cgColor
       partLayer.shadowOpacity = 0.16
       partLayer.shadowRadius = 12
-      partLayer.shadowOffset = CGSize(width: 0, height: down)
+      partLayer.shadowOffset = TwinShadow.offset(down: down, for: partLayer)
     }
     // Reset and Done: their 8 pt continuous corners; Reset's at its 50 % while it's off, as its picture is.
     for (shadow, button) in zip(buttonShadows, [reset, done]) {
       shadow.frame = button.frame
       shadow.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: button.frame.size), radius: 8)
       shadow.shadowOpacity = Float(0.16 * button.alphaValue)
-      shadow.shadowOffset = CGSize(width: 0, height: down)
+      shadow.shadowOffset = TwinShadow.offset(down: down, for: shadow)
     }
     border.frame = bounds
     border.path = Self.shape(bounds.insetBy(dx: 0.25, dy: 0.25), radius: 13.75)

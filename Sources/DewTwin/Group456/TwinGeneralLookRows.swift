@@ -491,7 +491,6 @@ final class TwinSettingsChoiceTileBackground {
   init() {
     fill.shadowColor = NSColor.black.cgColor
     fill.shadowRadius = 4
-    fill.shadowOffset = CGSize(width: 0, height: 1)
     edge.fillColor = nil
     // Under the card's subviews.
     fill.zPosition = -2
@@ -500,6 +499,7 @@ final class TwinSettingsChoiceTileBackground {
 
   func install(in layer: CALayer?) {
     layer?.addSublayer(fill)
+    fill.shadowOffset = TwinShadow.offset(down: 1, for: fill)
     layer?.addSublayer(edge)
   }
 

@@ -48,9 +48,6 @@ final class TwinWorkspaceRowView: NSView {
   private var underlayLayer: CALayer? {
     return frameUnderlay.layer
   }
-  /// Shadow offsets are in the layers' own geometry: down is +y when flipped (the material's host is). Our glass's shadow
-  /// sublayer is offset by its path instead (`setShadowPath`): there the offset went up.
-  private var isFlippedLayerGeometry: Bool { materialHost.layer?.isGeometryFlipped ?? false }
   /// The tiles (masked to the row's shape).
   private let shelf = Flipped()
   /// The tiles (faded in after the material).
@@ -223,7 +220,7 @@ final class TwinWorkspaceRowView: NSView {
     shadowed.shadowColor = NSColor.black.cgColor
     shadowed.shadowOpacity = colors.dark ? 0.45 : 0.115
     shadowed.shadowRadius = 1.5
-    shadowed.shadowOffset = CGSize(width: 0.75, height: 1.25 * (isFlippedLayerGeometry ? 1 : -1))
+    shadowed.shadowOffset = TwinShadow.offset(down: 1.25, dx: 0.75, for: shadowed)
     // Offset by its path instead (`setShadowPath`), in the shape's own y-down coordinates: on this sublayer the offset
     // went up (a test Mac: mid-pour the band above the shape was darker, the one below not).
     materialShadow.shadowOffset = .zero

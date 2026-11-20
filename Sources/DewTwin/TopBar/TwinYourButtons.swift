@@ -81,7 +81,7 @@ final class TwinRemoveBadge: NSView {
     disc.path = CGPath(ellipseIn: discRect, transform: nil)
     disc.fillColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
     // `.shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)`, 0.5 pt down on screen.
-    disc.shadowOffset = CGSize(width: 0, height: (layer?.contentsAreFlipped() ?? true) ? 0.5 : -0.5)
+    disc.shadowOffset = TwinShadow.offset(down: 0.5, for: disc)
     let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image("minus.circle.fill", pointSize: 11, weight: .semibold, color: .secondaryLabelColor,
                                      appearance: appearance, scale: scale) {

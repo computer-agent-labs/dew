@@ -916,7 +916,7 @@ final class TwinWorkspaceOverview: NSView {
       layer?.shadowColor = NSColor.black.cgColor
       layer?.shadowOpacity = dark ? 0.4 : 0.16
       layer?.shadowRadius = 8
-      layer?.shadowOffset = CGSize(width: 0, height: -3)
+      layer?.shadowOffset = TwinShadow.offset(down: 3, for: layer)
       let midY = bounds.height / 2
       let gw = TwinWorkspaceOverview.place(glyph, symbol: symbolName, pointSize: 12, weight: .semibold,
                                            color: targeted ? accent : .secondaryLabelColor, x: 10, midY: midY, appearance: appearance, scale: scale)
@@ -1382,7 +1382,7 @@ extension TwinWorkspaceOverview {
       layer?.shadowColor = NSColor.black.cgColor
       if let l = layer { TwinLayerMotion.set(l, "shadowOpacity", to: raised ? (dark ? 0.35 : 0.1) : 0, animation: motion) }
       layer?.shadowRadius = 7
-      layer?.shadowOffset = CGSize(width: 0, height: -3)
+      layer?.shadowOffset = TwinShadow.offset(down: 3, for: layer)
       let embossOn = raised || embossFading
       emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: embossOn)
       if embossOn {

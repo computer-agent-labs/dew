@@ -586,7 +586,7 @@ final class TwinThemePickerView: NSView {
         dot.shadowColor = NSColor.black.cgColor
         dot.shadowOpacity = 0.22
         dot.shadowRadius = 4
-        dot.shadowOffset = CGSize(width: 0, height: 1.5)
+        dot.shadowOffset = TwinShadow.offset(down: 1.5, for: dot)
         dot.actions = ["position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(), "borderWidth": NSNull()]
         // `ForEach(…reversed())`: each later dot under the ones before, the main dot on top.
         dotsView.layer?.insertSublayer(dot, at: 0)
@@ -936,8 +936,8 @@ final class TwinThemePickerView: NSView {
       pill.shadowColor = NSColor.black.cgColor
       pill.shadowOpacity = 0.25
       pill.shadowRadius = 3
-      pill.shadowOffset = CGSize(width: 0, height: 1)
       layer?.addSublayer(pill)
+      pill.shadowOffset = TwinShadow.offset(down: 1, for: pill)
       setAccessibilityElement(true)
       setAccessibilityRole(.slider)
       setAccessibilityLabel("Intensity")
@@ -1100,12 +1100,12 @@ final class TwinThemePickerView: NSView {
       pointer.shadowColor = NSColor.black.cgColor
       pointer.shadowOpacity = 0.15
       pointer.shadowRadius = 1
-      pointer.shadowOffset = CGSize(width: 0, height: 0.5)
       pointerEdge.fillColor = nil
       pointerEdge.lineWidth = 1
       pointerEdge.strokeColor = NSColor.black.withAlphaComponent(0.25).cgColor
       pointer.addSublayer(pointerEdge)
       layer?.addSublayer(pointer)
+      pointer.shadowOffset = TwinShadow.offset(down: 0.5, for: pointer)
       setAccessibilityElement(true)
       setAccessibilityRole(.slider)
       setAccessibilityLabel("Grain")

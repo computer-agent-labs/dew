@@ -262,25 +262,30 @@ final class TwinG3Elevation {
   let ground = TwinStillLayer()
   private let wide = TwinStillLayer()
 
+  private let high: Bool
+
   init(high: Bool) {
+    self.high = high
     for layer in [ground, wide] { layer.shadowColor = NSColor.black.cgColor }
     if high {
       ground.shadowOpacity = 0.3
       ground.shadowRadius = 10
-      ground.shadowOffset = CGSize(width: 0, height: 7)
       wide.shadowOpacity = 0.09
       wide.shadowRadius = 80
-      wide.shadowOffset = CGSize(width: 0, height: 4)
     } else {
       ground.shadowOpacity = 0.1
       ground.shadowRadius = 4
-      ground.shadowOffset = CGSize(width: 0, height: 2)
     }
     ground.addSublayer(wide)
   }
 
   /// Under `host`'s other layers, in `host`'s coordinates.
-  func install(in host: CALayer) { host.insertSublayer(ground, at: 0) }
+  func install(in host: CALayer) {
+    host.insertSublayer(ground, at: 0)
+    // Down on screen, now it's in `host`'s tree: 7 pt (the wide one 4 pt) high, 2 pt low.
+    ground.shadowOffset = TwinShadow.offset(down: high ? 7 : 2, for: ground)
+    wide.shadowOffset = TwinShadow.offset(down: 4, for: wide)
+  }
 
   func show(_ path: CGPath?, in bounds: CGRect) {
     ground.isHidden = path == nil

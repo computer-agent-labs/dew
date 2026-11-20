@@ -481,10 +481,10 @@ final class TwinWorkspaceColumn: NSView {
       }
       dot.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "backgroundColor": NSNull(), "hidden": NSNull()]
       dot.cornerRadius = 4
-      dot.shadowOffset = CGSize(width: -1, height: -1)
       dot.shadowRadius = 2
       dot.shadowOpacity = 1
       layer?.addSublayer(dot)
+      dot.shadowOffset = TwinShadow.offset(down: 1, dx: -1, for: dot)
       addSubview(badge)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
