@@ -254,6 +254,9 @@ final class TwinWorkspaceSwipeView: NSView {
     return Double(differing) / Double(max(1, w * h))
   }
 
+  /// The current workspace's own preview is built, parked behind the real column (tests).
+  var currentPreviewBuilt: Bool { offsets.contains { $0.value == 0 && previews[$0.key] != nil } }
+
   /// The UI regression rejects a blank neighbour: the next one's preview has drawn something (test only: it renders it).
   var nextPreviewHasInk: Bool {
     guard let id = offsets.first(where: { $0.value == 1 })?.key, let previewHost = previews[id],

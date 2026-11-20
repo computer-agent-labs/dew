@@ -1173,7 +1173,9 @@ final class TwinTabRow: NSView {
       let fed = row.fed, titleFed = row.titleFed
       let notLoaded = fed?.notLoaded ?? tab.liveState.isNotLoaded
       faviconActive = !(common?.onlyColorLoadedTabIcons ?? app.preferences.onlyColorLoadedTabIcons) || highlighted || (!notLoaded && !(fed?.isNativePage ?? tab.isNativePage))
-      renaming = (common.map(\.renamingTabID) ?? app.sidebar.renamingTabID) == tab.id
+      // Only the list's own row renames its page (TabRowView's `!preview`): a swipe preview's copy (the current
+      // workspace's own, parked hidden behind the real column) would take the keys from the row's field as it opened.
+      renaming = !row.drawOnly && (common.map(\.renamingTabID) ?? app.sidebar.renamingTabID) == tab.id
       if let space {
         let chosen = space.selection
         selectMode = !chosen.isEmpty
