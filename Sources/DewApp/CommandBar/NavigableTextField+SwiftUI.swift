@@ -131,7 +131,9 @@ struct NavigableTextField: NSViewRepresentable {
     }
     coordinator.updateSuggestionsIfNeeded(options.autoCompleteSuggestions, allowComplete: options.allowComplete)
 
-    if modelChanged, !coordinator.isComposing, field.stringValue != text && coordinator.lastEditedText != text,
+    // Not while keys typed ahead of `text` wait for it (`modelTextBehind`): a render of a text caught up mid-burst (a
+    // space) would put back what was typed before the letters after it (a test Mac, 2026-11-20: "hello world" ended "hello").
+    if modelChanged, !coordinator.isComposing, !coordinator.isAheadOfModel, field.stringValue != text && coordinator.lastEditedText != text,
        field.stringValue != coordinator.currentSuggestion || coordinator.currentPrefix != text {
       field.stringValue = text
       coordinator.lastEditedText = text
@@ -271,6 +273,8 @@ struct NavigableTextField: NSViewRepresentable {
     static var catchUpAfter: TimeInterval = 0.06
 
     private var modelTextBehind = false
+    /// The field holds keys `text` hasn't caught up with yet.
+    var isAheadOfModel: Bool { modelTextBehind }
     private var suggestionBehind = false
     private let modelTextCatchUp = DelayedAction()
 

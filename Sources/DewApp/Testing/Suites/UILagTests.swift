@@ -478,6 +478,7 @@ extension UISuites {
         Thread.sleep(forTimeInterval: 0.3)
       }
       let letters = text.compactMap { E2EInput.Key.character($0) }
+      ctx.onCleanup { system.env.modals.dismiss() }
       try await ctx.step("a burst typed behind a busy main thread") {
         let model = try await open()
         let before = model.computeCount
