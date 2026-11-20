@@ -27,6 +27,11 @@ enum TwinSymbolOutlines {
     return route
   }()
 
+  /// The route and the table it read, for a test's log: "pdfpath, table TwinSymbolOutlines-27.txt, 2,410 entries".
+  static var routeNote: String {
+    "\(route.rawValue), table \(tableName.map { "\($0).txt, \(lines.count) entries" } ?? "none for this macOS")"
+  }
+
   /// The running macOS major's table, if the app carries one.
   private static let tableName: String? = {
     let name = "TwinSymbolOutlines-\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)"
