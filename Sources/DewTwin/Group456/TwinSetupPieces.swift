@@ -350,6 +350,10 @@ class TwinSetupButton: TwinSetupBox {
   /// False for a SwiftUI `.plain` button, which has no pointing hand (`.dewPlain` adds it).
   var pointsHand = true { didSet { if pointsHand != oldValue { TwinPointer.refresh(self) } } }
   private(set) var isPressed = false
+  /// The setup's step buttons (Continue, Back, the quiet one, a callout's) go on once per click (SetupPieces.swift's
+  /// `SetupPress`): each step's main action sits where the one before had it, so a double-click's second click pressed
+  /// the next step's button too (a page skipped, "Continue with Chrome" straight into the import).
+  var guardsRepeatClick = false
 
   init(press: Press, action: @escaping () -> Void) {
     self.press = press
@@ -392,7 +396,9 @@ class TwinSetupButton: TwinSetupBox {
   override func mouseUp(with event: NSEvent) {
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     setPressed(false)
-    if isEnabledButton, inside { action() }
+    // Only a click's own count: Return and VoiceOver's press come as no click (`SetupPress.isRepeatClick`).
+    // Pointer action: none — reads the press's click count; the buttons it guards carry their own actions
+    if isEnabledButton, inside, !(guardsRepeatClick && event.clickCount > 1) { action() }
   }
 
   private func setPressed(_ pressed: Bool) {
@@ -619,6 +625,7 @@ private final class TwinSetupBackButton: TwinSetupButton {
 
   init(action: @escaping () -> Void) {
     super.init(press: .signIn, action: action)
+    guardsRepeatClick = true
     layer?.addSublayer(disc)
     layer?.addSublayer(glyph)
     setAccessibilityLabel("Back")
@@ -717,6 +724,7 @@ final class TwinSetupPrimaryButton: TwinSetupButton {
     self.progress = progress
     self.id = id
     super.init(press: .action, action: action)
+    guardsRepeatClick = true
     fill.cornerCurve = .continuous
     fill.cornerRadius = 9
     fill.shadowOpacity = 1
@@ -849,6 +857,7 @@ final class TwinSetupSecondaryButton: TwinSetupButton {
     self.id = id
     label = TwinSetupText.line(title, font: .systemFont(ofSize: 13, weight: .medium), color: .secondaryLabelColor)
     super.init(press: .quiet, action: action)
+    guardsRepeatClick = true
     addSubview(label)
     setAccessibilityLabel(title)
     E2EViewFramesTwin.tag(self, id)
@@ -1410,6 +1419,7 @@ final class TwinSetupPromptCallout: TwinSetupBox {
     detailLabel = TwinSetupText.wrapping(TwinSetupText.markdown(detail, font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor))
     actionButtons = actions.map { action in
       let button = TwinSetupTextButton(title: action.title, action: action.run)
+      button.guardsRepeatClick = true
       E2EViewFramesTwin.tag(button, "setup.callout.\(action.id)")
       return button
     }
