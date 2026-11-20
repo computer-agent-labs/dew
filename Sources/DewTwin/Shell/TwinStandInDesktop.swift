@@ -39,11 +39,12 @@ final class TwinStandInDesktop: NSView {
 
   override func layout() {
     super.layout()
-    // Today's view sits in RootView's root, which ignores the safe area: its box is the title bar's height taller than
-    // the window, from the window's top down (seen in today's layer tree: the gradient layer at (0, -24, 1200,
-    // 704) in the window frame's y-up space, a 1200 x 680 window: 24 pt past its bottom edge), so the gradient runs
-    // corner to corner of that taller box.
-    let reach = reachesTitleBar ? titleBarReach : 0
+    // Today's view sits in RootView's root, which ignores the safe area: its box is taller than the window, from the
+    // window's top down (seen in today's layer tree: the gradient layer at (0, -24, 1200, 704) in the window
+    // frame's y-up space, a 1200 x 680 window whose title bar is 32 pt: 24 pt past its bottom edge), so the gradient runs
+    // corner to corner of that taller box. 24 is what today's root measured; the title bar's 32 put the colours
+    // further off (Dew Agent chat, same Mac: 5.95M px at 32, 4.46M at 24). Never more than the title bar (0 in full screen).
+    let reach = reachesTitleBar ? min(titleBarReach, Self.rootReach) : 0
     let box = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + reach)
     if gradient.frame != box || gradient.colors == nil {
       gradient.frame = box
@@ -57,7 +58,10 @@ final class TwinStandInDesktop: NSView {
     }
   }
 
-  /// The title bar's height (the safe area today's root extends into), 0 outside a window. `contentLayoutRect` is in the
+  /// How far today's root box reaches past the window (measured: 24 pt under a 32 pt title bar).
+  static let rootReach: CGFloat = 24
+
+  /// The title bar's height, 0 outside a window. `contentLayoutRect` is in the
   /// window's own space (y up), as the content view's bounds are under a full-size one.
   private var titleBarReach: CGFloat {
     guard let window, let content = window.contentView else { return 0 }
