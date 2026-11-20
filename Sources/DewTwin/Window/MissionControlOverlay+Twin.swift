@@ -31,7 +31,7 @@ final class MissionControlOverlayView: NSView {
 
   private let wash = CALayer()
   private let cardShadow = CAShapeLayer()
-  private let card = CAShapeLayer()
+  private let card = CALayer()
   private let cardEdge = CAShapeLayer()
   private let appIcon = CALayer()
   private let title = TwinLabel(labelWithString: MissionControlOverlayLines.title)
@@ -161,9 +161,9 @@ final class MissionControlOverlayView: NSView {
     cardShadow.shadowPath = shape
     cardShadow.shadowRadius = m.iconSide * 0.12
     cardShadow.shadowOffset = TwinShadow.offset(down: m.iconSide * 0.03, for: cardShadow)
-    card.frame = bounds
-    card.path = shape
-    card.fillColor = look.background.withAlphaComponent(MissionControlOverlayMetrics.cardOpacity).cgColor(in: appearance)
+    // Its fill: the layer's own background in Core Animation's continuous corner (TwinShapes.fill).
+    TwinShapes.fill(card, cardFrame, radius: m.cardRadius)
+    card.backgroundColor = look.background.withAlphaComponent(MissionControlOverlayMetrics.cardOpacity).cgColor(in: appearance)
     cardEdge.frame = bounds
     cardEdge.path = TwinShapes.continuous(cardFrame.insetBy(dx: 0.5, dy: 0.5), radius: max(0, m.cardRadius - 0.5))
     cardEdge.strokeColor = primary.withAlphaComponent(0.1).cgColor(in: appearance)

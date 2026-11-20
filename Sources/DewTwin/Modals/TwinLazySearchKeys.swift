@@ -15,10 +15,10 @@ final class TwinBarKeycap {
   static let travel: CGFloat = 2
 
   let layer = TwinStillLayer()
-  private let side = TwinStillShapeLayer()
+  private let side = TwinStillLayer()
   private let top = TwinStillLayer()
   private let glass = TwinStillGradientLayer()
-  private let tintFill = TwinStillShapeLayer()
+  private let tintFill = TwinStillLayer()
   private let rim = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
   private let glyph = TwinStillLayer()
@@ -89,19 +89,17 @@ final class TwinBarKeycap {
     size = CGSize(width: box.width, height: box.height + Self.travel)
     layer.bounds = CGRect(origin: .zero, size: size)
     // The side, the whole key's size.
-    side.frame = layer.bounds
-    side.path = TwinShapes.continuous(layer.bounds, radius: 5.5)
-    side.fillColor = NSColor.black.withAlphaComponent(dark ? 0.4 : 0.14).cgColor
+    TwinShapes.fill(side, layer.bounds, radius: 5.5)
+    side.backgroundColor = NSColor.black.withAlphaComponent(dark ? 0.4 : 0.14).cgColor
     // The top, on it (moved by its transform when pressed).
     top.bounds = CGRect(origin: .zero, size: box)
     top.position = CGPoint(x: box.width / 2, y: box.height / 2)
     let topRect = top.bounds
     glass.frame = topRect
     glass.colors = [NSColor.white.withAlphaComponent(dark ? 0.17 : 0.95).cgColor, NSColor.white.withAlphaComponent(dark ? 0.06 : 0.55).cgColor]
-    tintFill.frame = topRect
-    tintFill.path = TwinShapes.continuous(topRect, radius: 5)
+    TwinShapes.fill(tintFill, topRect, radius: 5)
     // Tinted: the colour through the glass (kept while it fades out).
-    if let tint { tintFill.fillColor = tint.opacity(dark ? 0.55 : 0.45).cgColor(in: appearance) }
+    if let tint { tintFill.backgroundColor = tint.opacity(dark ? 0.55 : 0.45).cgColor(in: appearance) }
     rim.frame = topRect
     rim.path = TwinShapes.continuous(topRect.insetBy(dx: 0.25, dy: 0.25), radius: 4.75)
     rim.strokeColor = NSColor.labelColor.opacity(dark ? 0.1 : 0.08).cgColor(in: appearance)
@@ -719,7 +717,7 @@ extension TwinLazySearch {
   @MainActor
   final class RowShelfChip {
     let layer = TwinStillLayer()
-    private let fill = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
     private let emboss = TwinEmboss()
     private let star = TwinStillLayer()
     private let text = TwinStillLayer()
@@ -750,9 +748,8 @@ extension TwinLazySearch {
       size = CGSize(width: fixed + textSize.width, height: 18)
       layer.bounds = CGRect(origin: .zero, size: size)
       let rect = layer.bounds
-      fill.frame = rect
-      fill.path = TwinShapes.continuous(rect, radius: 5)
-      fill.fillColor = accent.opacity(dark ? 0.32 : 0.2).cgColor(in: appearance)
+      TwinShapes.fill(fill, rect, radius: 5)
+      fill.backgroundColor = accent.opacity(dark ? 0.32 : 0.2).cgColor(in: appearance)
       emboss.update(rect: rect, cornerRadius: 5, dark: dark, isOn: true)
       if let starImage {
         starImage.apply(to: star)

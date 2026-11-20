@@ -23,6 +23,25 @@ enum TwinShapes {
     layer.cornerCurve = .continuous
   }
 
+  /// Several `fill(_:_:radius:)`s of one colour in `container` (its sublayers, made as needed and kept in order): what a
+  /// row of `RoundedRectangle(…).fill(c)` siblings is, where the twin drew them as one path. `container`'s own opacity
+  /// goes on each piece as it's drawn, not on the group (`allowsGroupOpacity` off), as one shape layer's did.
+  static func fills(_ container: CALayer, _ shapes: [(rect: CGRect, radius: CGFloat)], color: CGColor) {
+    container.allowsGroupOpacity = false
+    var pieces = container.sublayers ?? []
+    while pieces.count < shapes.count {
+      let piece = TwinStillLayer()
+      container.addSublayer(piece)
+      pieces.append(piece)
+    }
+    for (k, piece) in pieces.enumerated() {
+      piece.isHidden = k >= shapes.count
+      guard k < shapes.count else { continue }
+      fill(piece, shapes[k].rect, radius: shapes[k].radius)
+      piece.backgroundColor = color
+    }
+  }
+
   static func circular(_ rect: CGRect, radius: CGFloat) -> CGPath {
     let r = max(0, min(radius, rect.width / 2, rect.height / 2))
     return CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)

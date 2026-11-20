@@ -10,7 +10,7 @@ import DewCore
 @MainActor
 final class TwinSplitHandle: NSView {
   private let app: AppState
-  private let pill = TwinStillShapeLayer()
+  private let pill = TwinStillLayer()
   private var hovering = false
   private var dragStart: (width: CGFloat, x: CGFloat)?
   /// Whether this press has moved past `clickSlop`: from then on the panel follows the pointer, back inside it too.
@@ -28,8 +28,11 @@ final class TwinSplitHandle: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     pill.bounds = CGRect(x: 0, y: 0, width: 4, height: 40)
-    pill.path = TwinShapes.continuous(pill.bounds, radius: 2)
-    pill.actions = ["position": NSNull(), "bounds": NSNull(), "fillColor": NSNull(), "transform": NSNull(), "opacity": NSNull()]
+    // Today's `RoundedRectangle(cornerRadius: 5)` (circular, at most half the 4 pt width): the layer's own background in
+    // Core Animation's circular corner, SwiftUI's fill byte for byte.
+    pill.cornerRadius = 2
+    pill.cornerCurve = .circular
+    pill.actions = ["position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull(), "transform": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(pill)
     observation = TwinObservation(value: { [weak self] () -> TwinReads in
       var r = TwinReads()
@@ -71,7 +74,7 @@ final class TwinSplitHandle: NSView {
     let active = hovering || dragStart != nil
     let appearance = effectiveAppearance
     let spring = animated ? AnimationPolicy.app(.interactiveSpring()) : nil
-    TwinLayerMotion.replace(pill, "fillColor", to: (active ? fills.accent : fills.rest).cgColor(in: appearance),
+    TwinLayerMotion.replace(pill, "backgroundColor", to: (active ? fills.accent : fills.rest).cgColor(in: appearance),
                             animation: spring)
     TwinLayerMotion.replace(pill, "transform.scale.y", to: active ? 1.15 : 0.99, animation: spring)
     // The drag's own change isn't animated (only the hover is, `animationWrapper(_:value: hovering)`).

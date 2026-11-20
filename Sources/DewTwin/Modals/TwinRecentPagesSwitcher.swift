@@ -235,8 +235,8 @@ final class TwinRecentPagesSwitcher: NSView {
   final class Row: NSView {
     private let app: AppState
     var tap: (() -> Void)?
-    private let highlight = TwinStillShapeLayer()
-    private let plate = TwinStillShapeLayer()
+    private let highlight = TwinStillLayer()
+    private let plate = TwinStillLayer()
     private let icon = TwinStillLayer()
     private let title = TwinLabel(labelWithString: "")
     private let dash = TwinLabel(labelWithString: "–")
@@ -314,9 +314,8 @@ final class TwinRecentPagesSwitcher: NSView {
       setAccessibilitySelected(highlighted)
       // `LazySearchHighlight(tint: nil)` behind the whole row.
       highlight.isHidden = !highlighted
-      highlight.frame = bounds
-      highlight.path = TwinShapes.continuous(bounds, radius: 8)
-      highlight.fillColor = (ColorMath.isDark(appearance) ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.07)).cgColor
+      TwinShapes.fill(highlight, bounds, radius: 8)
+      highlight.backgroundColor = (ColorMath.isDark(appearance) ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.07)).cgColor
       var x: CGFloat = 12
       // `CommandRowIcon`: 16 pt in a 20 pt box (17 pt high for a glyph), turned for Safari's compass.
       let rowIcon = page.rowIcon
@@ -333,9 +332,8 @@ final class TwinRecentPagesSwitcher: NSView {
       }
       let plateRect = CGRect(x: box.midX - 10, y: box.midY - 10, width: 20, height: 20)
       plate.isHidden = !showsPlate
-      plate.frame = bounds
-      plate.path = TwinShapes.continuous(plateRect, radius: 5)
-      plate.fillColor = NSColor.white.withAlphaComponent(0.85).cgColor
+      TwinShapes.fill(plate, plateRect, radius: 5)
+      plate.backgroundColor = NSColor.white.withAlphaComponent(0.85).cgColor
       x += 20 + 12
       // The trailing glyphs, from the end.
       var end = width - 12

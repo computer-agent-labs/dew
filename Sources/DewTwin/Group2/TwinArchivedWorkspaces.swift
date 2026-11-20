@@ -929,7 +929,7 @@ final class TwinArchivedWorkspacePlaceholder: NSView {
   private let background: NSColor
   private let blurred: Bool
   private let card = TwinStillLayer()
-  private let bars = TwinStillShapeLayer()
+  private let bars = TwinStillLayer()
   private let border = TwinStillShapeLayer()
   private let picture = TwinStillLayer()
   /// The look `picture` was drawn for (appearance, scale, size).
@@ -986,24 +986,29 @@ final class TwinArchivedWorkspacePlaceholder: NSView {
   }
 
   /// The bars and chips, in the card's own top-down points.
-  private static func barsPath(in bounds: CGRect) -> CGPath {
+  private static func barShapes(in bounds: CGRect) -> [(rect: CGRect, radius: CGFloat)] {
     let inner = bounds.insetBy(dx: 20, dy: 20)
-    let path = CGMutablePath()
+    var shapes: [(rect: CGRect, radius: CGFloat)] = []
     var y = inner.minY + 6
-    path.addPath(TwinShapes.continuous(CGRect(x: inner.minX, y: y + 8, width: 70, height: 12), radius: 2))
-    path.addPath(TwinShapes.continuous(CGRect(x: inner.minX + 70 + 15, y: y, width: 28, height: 28), radius: 10))
+    shapes.append((CGRect(x: inner.minX, y: y + 8, width: 70, height: 12), 2))
+    shapes.append((CGRect(x: inner.minX + 70 + 15, y: y, width: 28, height: 28), 10))
     y += 28 + 6 + 13
     for _ in 0...5 {
-      path.addPath(TwinShapes.continuous(CGRect(x: inner.minX, y: y + (36 - 15) / 2, width: 15, height: 15), radius: 3.2))
-      path.addPath(TwinShapes.continuous(CGRect(x: inner.minX + 15 + 12, y: y + (36 - 8) / 2, width: 50, height: 8), radius: 2))
+      shapes.append((CGRect(x: inner.minX, y: y + (36 - 15) / 2, width: 15, height: 15), 3.2))
+      shapes.append((CGRect(x: inner.minX + 15 + 12, y: y + (36 - 8) / 2, width: 50, height: 8), 2))
       y += 36 + 4
     }
     let buttons = inner.maxY - TwinArchivedWorkspaces.buttonHeight
-    path.addPath(TwinShapes.continuous(CGRect(x: inner.minX, y: buttons, width: TwinArchivedWorkspaces.archiveButtonWidth,
-                                              height: TwinArchivedWorkspaces.buttonHeight), radius: 10))
-    path.addPath(TwinShapes.continuous(CGRect(x: inner.minX + TwinArchivedWorkspaces.archiveButtonWidth + 10, y: buttons,
-                                              width: inner.width - TwinArchivedWorkspaces.archiveButtonWidth - 10, height: TwinArchivedWorkspaces.buttonHeight),
-                                       radius: 10))
+    shapes.append((CGRect(x: inner.minX, y: buttons, width: TwinArchivedWorkspaces.archiveButtonWidth, height: TwinArchivedWorkspaces.buttonHeight), 10))
+    shapes.append((CGRect(x: inner.minX + TwinArchivedWorkspaces.archiveButtonWidth + 10, y: buttons,
+                          width: inner.width - TwinArchivedWorkspaces.archiveButtonWidth - 10, height: TwinArchivedWorkspaces.buttonHeight), 10))
+    return shapes
+  }
+
+  /// The same as one path (the blurred picture's drawing).
+  private static func barsPath(in bounds: CGRect) -> CGPath {
+    let path = CGMutablePath()
+    for shape in barShapes(in: bounds) { path.addPath(TwinShapes.continuous(shape.rect, radius: shape.radius)) }
     return path
   }
 
@@ -1028,8 +1033,8 @@ final class TwinArchivedWorkspacePlaceholder: NSView {
     border.path = TwinShapes.continuous(frame, radius: 15)
     border.strokeColor = fills.border
     bars.frame = card.bounds
-    bars.fillColor = fills.bars
-    bars.path = Self.barsPath(in: card.bounds)
+    // Each bar its own layer, today's `RoundedRectangle(…).fill`s (TwinShapes.fills).
+    TwinShapes.fills(bars, Self.barShapes(in: card.bounds), color: fills.bars)
   }
 
   /// Core Image in sRGB (as the layers composite), for `blurredPicture`.
