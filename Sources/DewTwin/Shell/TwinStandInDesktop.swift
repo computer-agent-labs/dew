@@ -14,6 +14,9 @@ final class TwinStandInDesktop: NSView {
   /// The four stops, sRGB components (today's `StandInDesktopView`).
   private static let stops: [[Double]] = [[0.12, 0.44, 0.85], [0.95, 0.69, 0.20], [0.17, 0.71, 0.45], [0.91, 0.25, 0.18]]
   private var stripes: [CALayer] = []
+  /// The main window's root (RootView's, which ignores the safe area) reaches up through the title bar; the mini-window's
+  /// and the setup snapshots' are laid over their own bounds (not measured there).
+  var reachesTitleBar = false { didSet { if reachesTitleBar != oldValue { needsLayout = true } } }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -38,14 +41,27 @@ final class TwinStandInDesktop: NSView {
 
   override func layout() {
     super.layout()
-    if gradient.frame != bounds || gradient.contents == nil {
-      gradient.frame = bounds
-      gradient.contents = Self.image(size: bounds.size, scale: window?.backingScaleFactor ?? 2)
+    // Today's view sits in RootView's root, which ignores the safe area: its box reaches the title bar's height above the
+    // window's top (seen in today's layer tree: the gradient layer at (0, -24, 1200, 704) in a 1200 x 680
+    // window), so the gradient runs corner to corner of that taller box and the window shows it from 24 pt down (
+    // laid over the window alone, the diagonal's colours landed up to 16 levels off).
+    let reach = reachesTitleBar ? titleBarReach : 0
+    let box = CGRect(x: 0, y: -reach, width: bounds.width, height: bounds.height + reach)
+    if gradient.frame != box || gradient.contents == nil {
+      gradient.frame = box
+      gradient.contents = Self.image(size: box.size, scale: window?.backingScaleFactor ?? 2)
       gradient.contentsScale = window?.backingScaleFactor ?? 2
     }
     for (index, stripe) in stripes.enumerated() {
       stripe.frame = CGRect(x: CGFloat(index) * 120, y: 0, width: 30, height: bounds.height)
     }
+  }
+
+  /// The title bar's height (the safe area today's root extends into), 0 outside a window. `contentLayoutRect` is in the
+  /// window's own space (y up), as the content view's bounds are under a full-size one.
+  private var titleBarReach: CGFloat {
+    guard let window, let content = window.contentView else { return 0 }
+    return max(0, content.bounds.height - window.contentLayoutRect.maxY).rounded()
   }
 
   /// Top left to bottom right in points. SwiftUI's `LinearGradient` blends its stops in Oklab, not in sRGB: blended in

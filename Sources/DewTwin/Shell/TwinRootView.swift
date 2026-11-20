@@ -250,6 +250,7 @@ final class TwinRootView: NSView {
     if state.showsStandInDesktop && !presence.showsWelcomeCard {
       if standInDesktop == nil {
         let view = TwinStandInDesktop()
+        view.reachesTitleBar = true
         view.frame = bounds
         // Over the wallpaper glass's picture, as in today's stack (the picture first, the stand-in in the shell).
         addSubview(view, positioned: maxGlassWallpaper == nil ? .below : .above, relativeTo: maxGlassWallpaper)
