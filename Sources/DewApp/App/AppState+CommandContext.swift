@@ -425,7 +425,7 @@ extension AppState: CommandContext {
   /// What File › Print prints: a Peek or a pop-up up over the page in the key window is what's in front (its own keys
   /// have no ⌘P, so it's the menu's), else the page.
   func printTarget(_ tabID: UUID) -> (any BrowserHandle)? {
-    if popupModalTabID != nil, case .popup(let handle, _) = keyWindowModals.current { return handle }
+    if popupModalTabID != nil, let popup = cards.focusedPopup { return popup.handle }
     return findTab(tabID).flatMap { runtime.browser(for: $0) }
   }
 
@@ -1132,8 +1132,8 @@ extension AppState: CommandContext {
   func importUnpackedExtension() { extensions?.loadUnpacked() }
 
   func handlePopup(_ popupID: UUID, action: PopupAction) {
-    let modals = keyWindowModals
-    guard case .popup(let handle, let sourceID) = modals.current else { return }
+    let modals = cards.focusedPresenter
+    guard case let (handle, sourceID)? = cards.focusedPopup else { return }
     let isPeek = runtime.isPeek(handle)
     // A Peek in a mini-window only closes or pops out to a mini-window of its own: no keeping it
     // as a page or sending it to split screen from there.
@@ -1178,7 +1178,7 @@ extension AppState: CommandContext {
   var isShowingTip: Bool { hints?.isShowingTip ?? false }
 
   /// The main window's; a mini-window's questions hold only its own keys (`isMiniWindowPrompting`).
-  var isShowingUIModal: Bool { modals.current != nil }
+  var isShowingUIModal: Bool { cards.anyShownInWindow }
 
   func isMiniWindowPrompting(_ tabID: UUID) -> Bool { effects.miniWindows.isPrompting(tabID) }
 
@@ -1188,22 +1188,22 @@ extension AppState: CommandContext {
     let miniTabID = miniWindowTabID
     if let miniTabID, effects.miniWindows.prompt(for: miniTabID)?.request != nil { return nil }
     if let commandModals = commandSystem?.env.modals, CommandModalLayer.showsContent(commandModals, miniWindowTabID: miniTabID) { return nil }
-    guard case .popup(let handle, _) = keyWindowModals.current else { return nil }
-    return Self.popupModalID(handle.id)
+    guard let popup = cards.focusedPopup else { return nil }
+    return Self.popupModalID(popup.handle.id)
   }
 
   /// The popup on top (`popupModalTabID`) is a Peek.
   var popupModalIsPeek: Bool { shownPeek != nil }
 
   var popupModalURL: URL? {
-    guard popupModalTabID != nil, case .popup(let handle, _) = keyWindowModals.current else { return nil }
-    return handle.state.url
+    guard popupModalTabID != nil, let popup = cards.focusedPopup else { return nil }
+    return popup.handle.state.url
   }
 
   /// The Peek on top in the key window, if one is.
   var shownPeek: (any BrowserHandle)? {
-    guard popupModalTabID != nil, case .popup(let handle, _) = keyWindowModals.current, runtime.isPeek(handle) else { return nil }
-    return handle
+    guard popupModalTabID != nil, let popup = cards.focusedPopup, runtime.isPeek(popup.handle) else { return nil }
+    return popup.handle
   }
 
   func startFindInPeek() {
@@ -1214,11 +1214,6 @@ extension AppState: CommandContext {
   }
 
   var peekIsFinding: Bool { shownPeek.flatMap { runtime.peekFind(for: $0) }?.isFinding == true }
-
-  /// The questions of the key window: the key mini-window's (`MiniWindowController.modals`), else the main window's.
-  var keyWindowModals: ModalPresenter {
-    miniWindowTabID.flatMap { effects.miniWindows.modals(for: $0) } ?? modals
-  }
 
   /// Stable pseudo tab id for a popup browser (popups have no model tab until adopted).
   static func popupModalID(_ id: BrowserID) -> UUID {
@@ -1270,7 +1265,7 @@ extension AppState: CommandContext {
 
   /// The popup modal behind a `popupModalID`, in the main window or a mini-window.
   func popupModalBrowser(id: UUID) -> (any BrowserHandle)? {
-    for presenter in [modals] + effects.miniWindowTabs.compactMap({ effects.miniWindows.modals(for: $0.id) }) {
+    for presenter in cards.presentersWithMiniWindows {
       for case .popup(let handle, _) in presenter.stack where Self.popupModalID(handle.id) == id { return handle }
     }
     return nil
@@ -1279,8 +1274,7 @@ extension AppState: CommandContext {
   /// A popup modal's page (it has no tab) whose view contains `responder`, in the main window or its mini-window.
   func popupModalBrowser(containing responder: NSResponder) -> (any BrowserHandle)? {
     guard let view = responder as? NSView else { return nil }
-    let presenters = [modals] + (view.window.flatMap { effects.miniWindows.tabID(for: $0) }.flatMap { effects.miniWindows.modals(for: $0) }.map { [$0] } ?? [])
-    for presenter in presenters {
+    for presenter in cards.presenters(for: view.window) {
       for case .popup(let handle, _) in presenter.stack where view.isDescendant(of: handle.view) { return handle }
     }
     return nil

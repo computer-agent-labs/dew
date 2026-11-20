@@ -664,7 +664,7 @@ extension UISuites {
       let scheme = app.colorScheme
       app.colorScheme = .light
       @MainActor func peek() -> (any BrowserHandle)? {
-        guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+        guard case .popup(let handle, _)? = app.cards.windowTop, app.runtime.isPeek(handle) else { return nil }
         return handle
       }
       @MainActor func closePeek() {

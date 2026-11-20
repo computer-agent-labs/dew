@@ -55,7 +55,7 @@ struct ModalLayerRoot: View {
 
   var body: some View {
     ZStack(alignment: .topLeading) {
-      if !app.requiresSignIn, app.modals.current != nil {
+      if !app.requiresSignIn, app.cards.windowTop != nil {
         GeometryReader { proxy in
           let geometry = ShellGeometry(ShellGeometry.Input(app: app, size: proxy.size))
           let motion = ShellMotionValues(geo: geometry, app: app)
@@ -120,7 +120,7 @@ final class ModalLayerHostingView: NSHostingView<ModalLayerRoot> {
     view.safeAreaRegions = []
     view.cards = cards
     view.clickThrough = { [weak app, weak view] in
-      guard let app, !app.requiresSignIn, let modal = app.modals.current else { return nil }
+      guard let app, !app.requiresSignIn, let modal = app.cards.windowTop else { return nil }
       guard let view else { return .zero }
       let geometry = ShellGeometry(ShellGeometry.Input(app: app, size: view.bounds.size))
       return ModalLayer.clickThrough(modal, geometry: geometry, app: app)

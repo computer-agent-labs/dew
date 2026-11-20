@@ -26,7 +26,7 @@ extension UISuites {
       ctx.onCleanup {
         system.env.setMappingMode(mode)
         system.env.settings.settings.enableSingleKeyShortcuts = savedSingleKeys
-        if let modals = app.effects.miniWindows.modals(for: miniTab.id), case .popup(let handle, _)? = modals.current {
+        if app.effects.miniWindows.modals(for: miniTab.id) != nil, case let modals = app.cards.presenter(focusedMiniWindow: miniTab.id), case .popup(let handle, _)? = modals.current {
           app.runtime.closePopup(handle)
           modals.dismissPopup(browserID: handle.id)
         }

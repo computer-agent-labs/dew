@@ -384,16 +384,16 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
         @MainActor func card(_ name: String, _ shows: @escaping @MainActor (ModalPresenter.Modal) -> Bool, trigger: () async throws -> Void) async throws {
           try await trigger()
           // A corner card at the window's top right.
-          try await ctx.waitUntil("the \(name) card", timeout: 30) { app.modals.all.last.map(shows) == true }
+          try await ctx.waitUntil("the \(name) card", timeout: 30) { app.cards.shownInWindow.last.map(shows) == true }
           await ctx.sleep(0.6)  // its appearance
           ctx.capture(w, "webkit-\(name)")
           // That card answered no (another may have come up meanwhile).
-          if let modal = app.modals.all.last(where: shows) {
-            app.modals.remove(id: modal.id)
+          if let modal = app.cards.shownInWindow.last(where: shows) {
+            app.cards.windowPresenter.remove(id: modal.id)
             ModalPresenter.answerDefault(modal)
           }
-          ctx.log("\(name): questions left \(app.modals.all.map(\.id))")
-          try await ctx.waitUntil("\(name) card gone", timeout: 10) { !app.modals.all.contains(where: shows) }
+          ctx.log("\(name): questions left \(app.cards.shownInWindow.map(\.id))")
+          try await ctx.waitUntil("\(name) card gone", timeout: 10) { !app.cards.shownInWindow.contains(where: shows) }
         }
         @MainActor func fire(_ script: String) async throws { _ = try await b.evaluateJavaScript("setTimeout(() => { \(script) }, 0); true") }
 

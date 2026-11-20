@@ -785,8 +785,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// click on its row (`TabRowView`).
   func unseenPopup(of tab: BrowserTab) -> (any BrowserHandle)? {
     guard tab.liveState.popupBrowserID != nil, let popup = app.runtime.popupHandle(for: tab) else { return nil }
-    let presenters = app.allWindows.map(\.modals) + miniWindowTabs.compactMap { miniWindows.modals(for: $0.id) }
-    return presenters.contains { $0.holds(popup) } ? nil : popup
+    return ModalCards.allPresenters(app).contains { $0.holds(popup) } ? nil : popup
   }
 
   /// "Open in" › a workspace: with "Remember for <site>" on, a rule
@@ -890,8 +889,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// The page whose popup is on top in the window in focus (this window, or one of its mini-windows).
   func pageWithPopupShown() -> BrowserTab? {
-    let modals = focusedMiniWindowTabID.flatMap { miniWindows.modals(for: $0) } ?? app.modals
-    guard case .popup(_, let sourceID) = modals.current else { return nil }
+    guard case .popup(_, let sourceID)? = app.cards.presenter(focusedMiniWindow: focusedMiniWindowTabID).current else { return nil }
     return app.library.tab(withID: sourceID)
   }
 

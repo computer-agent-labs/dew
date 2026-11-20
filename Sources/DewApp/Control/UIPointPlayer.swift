@@ -85,7 +85,7 @@ final class UIPointPlayer {
 
   static func isAsking(_ app: AppState) -> Bool {
     // Centred or in the corner.
-    let personOnly = app.modals.all.contains { modal in
+    let personOnly = app.cards.shownInWindow.contains { modal in
       if modal.isAgentQuestion || modal.isPermissionPrompt { return true }
       if case .setupPreview = modal { return true }
       return false

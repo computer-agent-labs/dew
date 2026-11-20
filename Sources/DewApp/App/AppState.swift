@@ -928,7 +928,7 @@ final class AppState {
     keyboardBeforeShellModal = nil
     selectionBeforeShellModal = nil
     DispatchQueue.main.async { [weak self] in
-      guard let self, !self.isClosed, self.modals.current == nil, !self.isCommandModalShowing, let window = self.window else { return }
+      guard let self, !self.isClosed, !self.cards.anyShownInWindow, !self.isCommandModalShowing, let window = self.window else { return }
       let now = Self.keyboardHolder(in: window)
       if let before, now === before { return }
       // A field of Dew's took it meanwhile (a click through a page question's backdrop to the sidebar): it stays there.
@@ -972,7 +972,7 @@ final class AppState {
   }
 
   /// Any modal (a page prompt or popup, or a command-bar modal) is up in the main window.
-  var isAnyModalShowing: Bool { modals.current != nil || isCommandModalShowing }
+  var isAnyModalShowing: Bool { cards.anyShownInWindow || isCommandModalShowing }
 
   /// A command modal (Settings, Lazy Search, ⌘K, the command system's alerts) is up in this window: only the active one,
   /// and not while it shows in a mini-window.
@@ -989,7 +989,7 @@ final class AppState {
   /// it) that leaves the shown sidebar usable (`leavesSidebarOpen`).
   var isSidebarUnderModal: Bool {
     if isCommandModalShowing { return true }
-    guard let modal = modals.current else { return false }
+    guard let modal = cards.windowTop else { return false }
     return !leavesSidebarOpen(modal)
   }
 

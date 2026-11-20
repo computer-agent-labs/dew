@@ -370,7 +370,7 @@ final class ButtonEditing {
   /// Returns the event to pass it on, nil when it ended customizing.
   func handle(_ event: NSEvent) -> NSEvent? {
     guard isEditing, let owner, let window = owner.window, event.window === window else { return event }
-    guard owner.modals.current == nil, owner.commandSystem?.env.modals.modal == nil else { return event }
+    guard !owner.cards.anyShownInWindow, owner.commandSystem?.env.modals.modal == nil else { return event }
     let field = window.firstResponder as? NSTextView
     if field?.hasMarkedText() == true { return event }
     switch event.keyCode {

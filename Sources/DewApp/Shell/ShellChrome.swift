@@ -398,7 +398,7 @@ struct ModalLayer: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
-    if let modal = app.modals.current {
+    if let modal = app.cards.windowTop {
       ZStack {
         // A page's question leaves the shown sidebar usable: a site asking for a permission as its page showed took the
         // next click on a workspace tile or page row (it only answered the question). A hidden sidebar is still laid out
@@ -462,7 +462,7 @@ struct ModalLayer: View {
   }
 
   /// A Peek is open in `app`'s window: its page cards shrink a little behind it.
-  static func peekShown(_ app: AppState) -> Bool { app.modals.current.map { isPeek($0, app: app) } ?? false }
+  static func peekShown(_ app: AppState) -> Bool { app.cards.windowTop.map { isPeek($0, app: app) } ?? false }
 
   /// A click beside `presenter`'s modal (the main window's or a mini-window's): no to a prompt; a Peek closes (with
   /// Undo); a popup asks "Close pop-up?" first, Cancel re-shows the popup.

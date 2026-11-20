@@ -2766,7 +2766,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
        app.signInIntro == nil,
        !app.workspaceRow.isVisible, !app.workspaceRow.swipe.isActive, app.workspaceRow.swipe.view?.isCovered != true,
        app.extensions?.popup?.placement != .anchored,
-       !(AppState.peekInRoot && app.modals.current != nil),
+       !(AppState.peekInRoot && app.cards.windowTop != nil),
        !(AppState.commandLayerInRoot && app.isCommandModalShowing),
        !(AppState.toastsInRoot && !app.toasts.toasts.isEmpty),
        let frameView = content.superview, let contentIndex = frameView.subviews.firstIndex(of: content),
@@ -2778,7 +2778,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       // The AppKit app draws its modal layers inside its root (`TwinRootView.shellModals`, its `TwinModalLayer` for
       // Settings, Lazy Search and ⌘K), not beside `content`: a modal over the list there covers it too. Today's sit among
       // the siblings above, so they're never inside `content` here.
-      let inRoot = [app.modals.current != nil ? app.shellModalLayer : nil, app.isCommandModalShowing ? app.commandLayerView : nil]
+      let inRoot = [app.cards.windowTop != nil ? app.shellModalLayer : nil, app.isCommandModalShowing ? app.commandLayerView : nil]
       for case let layer? in inRoot where layer.window === window && layer.isDescendant(of: content) && !layer.isHiddenOrHasHiddenAncestor {
         if let layerSuperview = layer.superview, layer.hitTest(layerSuperview.convert(point, from: nil)) != nil { return false }
       }

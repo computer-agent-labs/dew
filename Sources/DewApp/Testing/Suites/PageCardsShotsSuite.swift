@@ -123,7 +123,9 @@ final class PageCardsShotsSuites: E2ESuiteProvider {
         ctx.env.registerOwnWindow(again)
         @MainActor func live() -> (any BrowserHandle)? { scene.app.runtime.browser(for: page) }
         let shown = await ctx.poll(timeout: 5) { live()?.view.window === again }
-        ctx.log("popped out again: same browser \(live() === b), in the new mini-window \(shown), mini-window id \(page.liveState.miniWindowID != nil)")
+        ctx.log("popped out again: same browser \(live() === b), in the new mini-window \(shown), mini-window id \(page.liveState.miniWindowID != nil), "
+                + "its window \(live()?.view.window.map { "\(type(of: $0)) visible \($0.isVisible)" } ?? "none"), "
+                + "its container \(live()?.view.superview.map { "\(type(of: $0)) \(NSStringFromRect($0.frame))" } ?? "none")")
         try await Task.sleep(for: .milliseconds(900))
         ctx.capture(again, "17-mini-window-again-after-close-light")
         if let p = peek() { scene.app.runtime.closePeek(p); scene.app.effects.miniWindows.modals(for: page.id)?.dismissPopup(browserID: p.id) }
@@ -229,9 +231,9 @@ final class PageCardsShotsSuites: E2ESuiteProvider {
       try await Task.sleep(for: .milliseconds(600))
     }
 
-    /// The cards up anywhere: what the driver lists, and each mini-window's.
+    /// The cards up anywhere (every list `dew` and the tests can see), and the command system's.
     func cardIDs() -> [String] {
-      d.e2ePresentedModalIDs() + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }.flatMap(\.stack).map(\.id)
+      ModalCards.allPresenters(app).flatMap(\.stack).map(\.id) + d.e2ePresentedModalIDs()
     }
 
     /// Every card answered as a click beside it is, pop-ups closed.
@@ -240,10 +242,10 @@ final class PageCardsShotsSuites: E2ESuiteProvider {
       try? await Task.sleep(for: .milliseconds(500))
     }
 
-    /// Every presenter's cards (the window's, each mini-window's): a pop-up closed, the rest answered as a click beside.
+    /// Every list's cards (`ModalCards.allPresenters`): a pop-up closed, the rest answered as a click beside, so a scene
+    /// starts with none left from the one before.
     static func dismissAll(_ app: AppState) {
-      let presenters = [app.modals] + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
-      for presenter in presenters {
+      for presenter in ModalCards.allPresenters(app) {
         while let modal = presenter.current {
           if case .popup(let handle, _) = modal { app.runtime.closePopup(handle); presenter.dismissPopup(browserID: handle.id) } else { presenter.dismiss() }
         }

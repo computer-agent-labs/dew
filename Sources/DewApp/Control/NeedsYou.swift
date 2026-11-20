@@ -248,7 +248,7 @@ final class NeedsYou {
     case .window:
       guard let app = window(of: host) else { return true }
       if app.requiresSignIn || app.onboarding != nil || app.showsWelcomeCard { return true }
-      if app.modals.current != nil { return true }
+      if app.cards.anyShownInWindow { return true }
       if let commands = app.commandSystem, CommandModalLayer.showsContent(commands.env.modals) { return true }
       return false
     case .miniWindow(let tabID):

@@ -2171,7 +2171,7 @@ enum UIScenarios {
         for entry in app.downloads.activeEntries { entry.item?.cancel() }
       case .extasksformore, .extasksremoval:
         app.extensions?.answerExtensionPrompt(allow: false)
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+        app.cards.dismissAllInWindow()
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .extsyncadded, .extsyncaddedone, .extuninstalled, .extuninstalledsynced:
@@ -2179,7 +2179,7 @@ enum UIScenarios {
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .extneedsyoutoast, .extneedsyou, .extneedsyouprompt:
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+        app.cards.dismissAllInWindow()
         try? await (app.engine.underlying as? MockBrowserEngine)?.mockExtensions.acceptNewPermissions(ExtensionDefaults.recommendedAdBlockerID)
         if let ws = app.currentWorkspace, let model = app.extensions?.model {
           for id in UIScenarios.pinnedByScenario { model.setPinned(id, in: ws.id, pinned: false) }
@@ -2206,7 +2206,7 @@ enum UIScenarios {
       case .promptcam, .promptcamdark, .promptcammic, .promptcammicdark, .promptscreen, .promptscreendark,
            .promptnotescreen, .promptnotecammic, .promptnotemiconly, .promptnotescreendark, .promptnotecammicdark, .promptnotemiconlydark,
            .promptcamoldengine, .promptlocation, .promptnotifications, .promptclipboard:
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+        app.cards.dismissAllInWindow()
         SystemPermission.statusOverride = [:]
         app.preferences.colorScheme = .magic
         app.updatePalette()
@@ -2406,10 +2406,10 @@ enum UIScenarios {
         app.updatePalette()
       case .drag:
         app.dragController.finish()
-      case .popup, .confirm, .updateuptodate:
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+      case .popup, .confirm:
+        app.cards.dismissAllInWindow()
       case .popupdark:
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+        app.cards.dismissAllInWindow()
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .commandbar, .commandtyped, .commandpalette, .editurl, .commandlocked, .commandlockedside:
@@ -2505,12 +2505,10 @@ enum UIScenarios {
       case .preferences:
         app.commandSystem?.env.modals.dismiss()
       case .peek:
-        while app.modals.current != nil {
-          if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) } else { app.modals.dismiss() }
-        }
+        app.cards.dismissAllInWindow(closingPopups: true)
         if let t = app.currentWorkspace?.primaryTab { t.locked = false }
       case .hindsightread, .hindsightaddress:
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+        app.cards.dismissAllInWindow()
         if let t = app.currentWorkspace?.primaryTab, let url = UIScenarios.visitNameTabURL, t.url != url { app.runtime.navigate(t, to: url) }
         UIScenarios.visitNameTabURL = nil
         await app.services.hindsight?.turnOff()
@@ -2561,7 +2559,7 @@ enum UIScenarios {
       case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfpickerdark, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit, .shelfnameedit, .newshelfedit:
         if self == .shelfpickeralso { DemoContent.postOption(false, in: app) }
         ShelvesModalView.scenarioRows = .init()
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+        app.cards.dismissAllInWindow()
         if self == .shelvesexported { app.toasts.dismiss(id: ShelfExport.toastID) }
         // The picker, Shelves and the open-confirm are command modals, not page questions: closed too, so none leaks into
         // the next scene.

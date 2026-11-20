@@ -48,7 +48,7 @@ enum ToolTipGate {
   /// command modal drawn in this window (Lazy Search, Settings; not an extension's pop-up, a mini-window's modal or
   /// ⌥⌘N's bar, which are drawn elsewhere).
   private static func coveredByModal(_ app: AppState) -> Bool {
-    if app.modals.current != nil { return true }
+    if app.cards.anyShownInWindow { return true }
     guard app.isActiveWindow, let modals = app.commandSystem?.env.modals else { return false }
     return CommandModalLayer.showsContent(modals)
   }

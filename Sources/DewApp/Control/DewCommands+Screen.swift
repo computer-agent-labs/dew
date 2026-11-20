@@ -312,7 +312,7 @@ extension DewCommands {
   /// clicks, typing or keys from dew, as `dew dialog` refuses it.
   func requireNoSetupPreview() throws {
     let open = (try? app)?.allWindows ?? []
-    if open.contains(where: { if case .setupPreview = $0.modals.current { return true } else { return false } }) {
+    if open.contains(where: { if case .setupPreview = $0.cards.windowTop { return true } else { return false } }) {
       throw setupPreviewIsOpen()
     }
   }

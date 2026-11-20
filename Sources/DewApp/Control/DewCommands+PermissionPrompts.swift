@@ -106,7 +106,7 @@ extension DewCommands {
   func requireNoPermissionQuestion(in window: NSWindow? = nil) throws {
     guard let app = try? app else { return }
     let target = window.flatMap(windowState(of:)) ?? app.activeApp
-    let presenters = [target.modals] + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
+    let presenters = ModalCards.allPresenters(app, windows: [target])
     guard let presenter = presenters.first(where: { $0.current?.isPermissionPrompt == true }), let top = presenter.current else { return }
     throw Failure(DewPermissionPrompts.questionOpenMessage(wants: top.promptWants ?? "", tab: presenter.asker(of: top).map(Self.shortID)),
                   code: DewPermissionPrompts.personOnlyCode)
@@ -116,7 +116,7 @@ extension DewCommands {
   /// pages'): it never answers a question of the person's (their own page's permission, a confirm) by being first.
   func questionsInReach(_ app: AppState, _ open: [OpenQuestion]) -> [OpenQuestion] {
     guard let workspace = sessionWorkspace else { return open }
-    let windows = Set(app.allWindows.filter { $0.currentWorkspace === workspace }.map { ObjectIdentifier($0.modals) })
+    let windows = Set(app.allWindows.filter { $0.currentWorkspace === workspace }.map { ObjectIdentifier($0.cards.windowPresenter) })
     return open.filter { question in
       windows.contains(ObjectIdentifier(question.presenter))
         || question.tabID.flatMap { app.library.tab(withID: $0)?.workspace } === workspace

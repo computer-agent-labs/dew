@@ -95,13 +95,13 @@ extension DewCommands {
   /// running job's unseen pages', `NeedsYou.held`: listed and safely dismissed only).
   func questionPresenters(_ app: AppState) -> [ModalPresenter] {
     let windows = [app] + app.allWindows.filter { $0 !== app }
-    let all = windows.map(\.modals) + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
+    let all = ModalCards.allPresenters(app, windows: windows)
     // The key browser window's first (a window ordered forward without taking focus isn't the front one), then the
     // windows' order on screen (a key mini-window's before the active main window's), then any window not on screen.
     var ordered: [ModalPresenter] = []
     for window in [NSApp?.keyWindow].compactMap({ $0 }) + (NSApp?.orderedWindows ?? []) {
       let presenter = app.effects.miniWindows.tabID(for: window).flatMap { app.effects.miniWindows.modals(for: $0) }
-        ?? windows.first { $0.window === window }?.modals
+        ?? windows.first { $0.window === window }?.cards.windowPresenter
       if let presenter, !ordered.contains(where: { $0 === presenter }) { ordered.append(presenter) }
     }
     for presenter in all where !ordered.contains(where: { $0 === presenter }) { ordered.append(presenter) }

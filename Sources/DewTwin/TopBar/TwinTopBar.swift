@@ -955,7 +955,7 @@ final class TwinTopBar: NSView {
 @MainActor
 enum ModalLayerTwin {
   static func peekShown(_ app: AppState) -> Bool {
-    guard case .popup(let handle, _)? = app.modals.current else { return false }
+    guard case .popup(let handle, _)? = app.cards.windowTop else { return false }
     return app.runtime.isPeek(handle)
   }
 }

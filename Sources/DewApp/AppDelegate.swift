@@ -682,7 +682,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return firstLaunch && !LaunchAfterShow.sameTurn && !app.showsWelcomeCard
           && !wantsFullScreen
           && !hasPendingDewURL
-          && app.toasts.visibleToasts.isEmpty && app.modals.current == nil && !app.isCommandModalShowing
+          && app.toasts.visibleToasts.isEmpty && !app.cards.anyShownInWindow && !app.isCommandModalShowing
           && !showsRaccoon
       }
       let deferChromeForRestoredTab = firstLaunch && !LaunchAfterShow.sameTurn && !playsGlassIntro
@@ -1680,12 +1680,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // or take the keyboard from it.
     extensions.isQuestionShowing = { [weak self] in
       guard let app = self?.appState else { return false }
-      if !app.modals.all.isEmpty { return true }
-      // A needs-you card the window shows too (a held ask, a chat's).
-      let needsYou = app.services.needsYou
-      if !needsYou.cards(for: needsYou.host(of: app)).isEmpty { return true }
-      if let tabID = app.miniWindowTabID, !needsYou.cards(for: .miniWindow(tabID)).isEmpty { return true }
-      return app.miniWindowTabID.flatMap { app.effects.miniWindows.modals(for: $0)?.all.isEmpty == false } == true
+      return app.cards.questionInWindow || app.cards.questionInFocusedMiniWindow
     }
     extensions.setSidePopupVisible = { [weak self, weak extensions] visible in
       guard let app = self?.appState else { return }
@@ -1864,10 +1859,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// prompt stack, a card at the top right included: centred, What's New would hide it) or one of Dew's own
   /// (Help, Settings, Lazy Search, the report sheet).
   static func isFreeForWhatsNew(_ app: AppState) -> Bool {
-    // A needs-you card the window shows counts as a question too.
-    let needsYou = app.services.needsYou
-    return app.onboarding == nil && !app.requiresSignIn && app.modals.all.isEmpty && app.commandSystem?.env.modals.modal == nil
-      && needsYou.cards(for: needsYou.host(of: app)).isEmpty
+    app.onboarding == nil && !app.requiresSignIn && !app.cards.questionInWindow && app.commandSystem?.env.modals.modal == nil
   }
 
   /// Tries again when onboarding finishes, the person signs in or the modal closes (same rules; re-arms while still

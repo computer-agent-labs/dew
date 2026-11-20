@@ -82,7 +82,7 @@ struct RootView: View {
         // (`DEW_PEEK_IN_ROOT=1`) the shell's layer is gated here.
         if AppState.peekInRoot, !app.requiresSignIn {
           ModalLayer(geometry: geo)
-            .allowsHitTesting(app.modals.current != nil)
+            .allowsHitTesting(app.cards.windowTop != nil)
             .dewToolTipLayer(.modal)
         }
         // The command modals are drawn in a layer of their own beside this view, so the bar's updates (each key typed
@@ -688,15 +688,14 @@ private struct RootSideEffects: ViewModifier {
         if app.enforcesAccountGate {
           // The command modals are the active window's (every window runs this).
           if app.isActiveWindow { app.commandSystem?.env.modals.dismiss() }
-          // Centred and corner cards alike.
-          while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+          app.cards.dismissAllInWindow()
           if app.requiresSignIn {
             for tab in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: tab.id) }
           }
           app.refreshDisplayedTabs(immediately: true)
         }
       }
-      .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
+      .onChange(of: app.cards.windowTop?.id) { _, _ in app.updateMouseShield() }
       .onChange(of: app.buttonEditing.isEditing) { _, _ in app.updateMouseShield() }
       .onChange(of: app.currentWorkspace?.displayTitle, initial: true) { _, _ in app.updateWindowTitle() }
       .onChange(of: app.htmlFullscreenChanges) { _, _ in app.updateHTMLFullscreen() }
