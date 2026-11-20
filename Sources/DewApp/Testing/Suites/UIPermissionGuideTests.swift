@@ -231,18 +231,60 @@ extension UISuites {
                  "nothing without System Settings' window")
     }
 
-    s.test("permission guide: the strip docks inside System Settings along its bottom, from just over the sidebar") { ctx in
-      let screen = try ctx.unwrap(NSScreen.main?.visibleFrame, "screen")
-      let settings = NSRect(x: screen.minX + 100, y: screen.minY + 150, width: 715, height: 560)
-      let width = PermissionGuide.stripWidth(in: settings)
-      let strip = PermissionGuide.placement(for: CGSize(width: width, height: 110), in: settings)
-      ctx.expect(settings.contains(strip), "inside the window", "\(strip) in \(settings)")
-      ctx.expectEqual(strip.minY - settings.minY, PermissionGuide.stripInset, "along its bottom edge")
-      ctx.expectEqual(settings.maxX - strip.maxX, PermissionGuide.stripInset, "to its right edge")
-      ctx.expect(strip.minX < settings.minX + PermissionGuide.settingsSidebarWidth
-                   && strip.minX > settings.minX + PermissionGuide.settingsSidebarWidth - 60,
-                 "from just over the sidebar's edge (its ‹ under it)", "\(strip)")
+    s.test("permission guide: the strip docks below System Settings, as low as the screen allows when it's short of room") { ctx in
+      // A 1440 × 900 screen whose Dock takes the bottom 70 pt and the menu bar the top 25.
+      let visible = NSRect(x: 0, y: 70, width: 1440, height: 805)
+      let size = CGSize(width: PermissionGuide.stripWidth(in: NSRect(x: 0, y: 0, width: 715, height: 560)), height: 110)
+      let gap = PermissionGuide.stripGap, inset = PermissionGuide.stripInset
+      let lowest = visible.minY + inset   // as low as the strip goes: the inset above the Dock
+      /// `y`: the strip's bottom; `right`: how far its right edge is in from the window's.
+      struct Row { let label: String; let settings: NSRect; let y: CGFloat; let right: CGFloat }
+      let rows = [
+        Row(label: "room below", settings: NSRect(x: 100, y: 300, width: 715, height: 560), y: 300 - gap - 110, right: 0),
+        Row(label: "just room", settings: NSRect(x: 100, y: lowest + 110 + gap, width: 715, height: 560), y: lowest, right: 0),
+        // The gap closes first.
+        Row(label: "a few points short", settings: NSRect(x: 100, y: lowest + 110 + gap - 5, width: 715, height: 560), y: lowest, right: 0),
+        Row(label: "over the window by a point", settings: NSRect(x: 100, y: lowest + 110 - 1, width: 715, height: 560), y: lowest, right: 1),
+        Row(label: "over it by more than the inset", settings: NSRect(x: 100, y: 150, width: 715, height: 560), y: lowest, right: inset),
+        Row(label: "on the Dock's edge", settings: NSRect(x: 100, y: 70, width: 715, height: 620), y: lowest, right: inset),
+        Row(label: "zoomed to the screen's height", settings: NSRect(x: 100, y: 70, width: 715, height: 805), y: lowest, right: inset),
+        Row(label: "partly behind the Dock", settings: NSRect(x: 100, y: 20, width: 715, height: 560), y: lowest, right: inset),
+      ]
+      for row in rows {
+        let strip = PermissionGuide.placement(for: size, in: row.settings, visible: visible)
+        ctx.expect(visible.contains(strip), "\(row.label): on the screen, off the Dock", "\(strip) in \(visible)")
+        ctx.expectEqual(strip.minY, row.y, "\(row.label): as low as it can go, at most a gap under the window")
+        ctx.expectEqual(row.settings.maxX - strip.maxX, row.right, "\(row.label): its right edge")
+        // Never more over the window than it was inside along its bottom.
+        ctx.expect(strip.minY <= max(row.settings.minY, visible.minY) + inset, "\(row.label): never over more than inside", "\(strip)")
+        // Its ‹ under the sidebar's edge, its arrow and line under the pane's list.
+        ctx.expect(strip.minX < row.settings.minX + PermissionGuide.settingsSidebarWidth
+                     && strip.minX > row.settings.minX + PermissionGuide.settingsSidebarWidth - 60,
+                   "\(row.label): from just over the sidebar's edge", "\(strip)")
+      }
+      // Zoomed: exactly where it went inside before.
+      let zoomed = NSRect(x: 100, y: 70, width: 715, height: 805)
+      ctx.expectEqual(PermissionGuide.placement(for: size, in: zoomed, visible: visible),
+                      NSRect(x: zoomed.maxX - inset - size.width, y: zoomed.minY + inset, width: size.width, height: size.height),
+                      "zoomed: where the inside placement had it")
+      // A laptop screen with the Dock and an external one to its right without it: the screen with most of the window.
+      let laptop = (frame: NSRect(x: 0, y: 0, width: 1440, height: 900), visible: visible)
+      let external = (frame: NSRect(x: 1440, y: 0, width: 1920, height: 1080), visible: NSRect(x: 1440, y: 0, width: 1920, height: 1055))
+      for (label, minX, expected) in [("mostly on the laptop's", 1000.0, laptop.visible), ("mostly on the external", 1300.0, external.visible),
+                                      ("wholly on the external", 2000.0, external.visible)] {
+        // 150 pt up: room below on the external screen, none above the laptop's Dock.
+        let window = NSRect(x: minX, y: 150, width: 715, height: 560)
+        let screenVisible = PermissionGuide.visibleFrame(around: window, screens: [laptop, external])
+        ctx.expectEqual(screenVisible, expected, "two screens, a window \(label): that screen's visible part")
+        let strip = PermissionGuide.placement(for: size, in: window, visible: screenVisible)
+        ctx.expectEqual(strip.minY, expected == external.visible ? 150 - gap - 110 : lowest,
+                        "two screens, a window \(label): placed for that screen")
+      }
+      // Pushed past the screen's right edge: the strip stays on the screen.
+      let pushed = PermissionGuide.placement(for: size, in: NSRect(x: 1100, y: 300, width: 715, height: 560), visible: visible)
+      ctx.expectEqual(pushed.maxX, visible.maxX, "a window past the screen's edge: the strip kept on it")
       let alone = PermissionGuide.placement(for: CGSize(width: PermissionGuide.standaloneWidth, height: 110), in: nil)
+      let screen = try ctx.unwrap(NSScreen.main?.visibleFrame, "screen")
       ctx.expect(screen.insetBy(dx: -1, dy: -1).contains(alone), "no window: on its own, on screen", "\(alone)")
     }
 
@@ -276,9 +318,9 @@ extension UISuites {
         let panel = try ctx.unwrap(guide.window, "the guide's window")
         ctx.expect(panel.frame.width > 300 && panel.frame.height > 40, "the strip has its size", "\(panel.frame)")
         if let settings = SystemSettingsWindow.frame() {
-          ctx.expect(abs(panel.frame.minY - settings.minY - PermissionGuide.stripInset) < 1
-                       && abs(settings.maxX - panel.frame.maxX - PermissionGuide.stripInset) < 1,
-                     "docked on the window's bottom edge", "\(panel.frame) on \(settings)")
+          let placed = PermissionGuide.placement(for: panel.frame.size, in: settings)
+          ctx.expect(abs(panel.frame.minX - placed.minX) < 1 && abs(panel.frame.minY - placed.minY) < 1,
+                     "docked to the window (below it, or inside when the screen has no room)", "\(panel.frame) on \(settings)")
         }
         ctx.log("\(name): System Settings \(try settingsFrame()), guide \(panel.frame)")
         ctx.capture(panel, name)
@@ -296,7 +338,7 @@ extension UISuites {
         ctx.capture(panel, name)
       }
 
-      try await ctx.step("Full Disk Access: Settings opens on the pane, the strip docks in it with Dew to drag") {
+      try await ctx.step("Full Disk Access: Settings opens on the pane, the strip docks to it with Dew to drag") {
         // From System Settings closed, so it opens (and Dew says so) as it would for most people.
         if let running = SystemSettingsWindow.app {
           running.terminate()
@@ -318,36 +360,72 @@ extension UISuites {
         await ctx.sleep(2.5)   // the pane loads; the window settles
         let settings = try settingsFrame()
         let panel = try ctx.unwrap(guide.window?.frame, "guide frame")
-        ctx.expect(settings.contains(panel), "inside the window", "\(panel) vs \(settings)")
+        let lowest = PermissionGuide.visibleFrame(around: settings).minY + PermissionGuide.stripInset
+        ctx.expect(abs(panel.minY - max(settings.minY - PermissionGuide.stripGap - panel.height, lowest)) < 1,
+                   "below the window, or as low as the screen allows", "\(panel) vs \(settings)")
         try await dockedCapture("guide on System Settings - Full Disk Access")
       }
 
-      try await ctx.step("the guide follows System Settings' window as it moves") {
+      try await ctx.step("the guide follows System Settings' window as it moves: below it, inside at the screen's bottom") {
         guard AXIsProcessTrusted(), let pid = SystemSettingsWindow.app?.processIdentifier else {
           ctx.log("no Accessibility for this build: moving System Settings isn't checked")
           return
         }
         let before = try settingsFrame()
-        let guideBefore = try ctx.unwrap(guide.window?.frame, "guide frame")
         let app = AXUIElementCreateApplication(pid)
         var windows: CFTypeRef?
         AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windows)
         let window = try ctx.unwrap((windows as? [AXUIElement])?.first, "System Settings' AX window")
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-        var point = CGPoint(x: before.minX - 80, y: primaryHeight - before.maxY + 40)
-        let value = try ctx.unwrap(AXValueCreate(.cgPoint, &point), "position")
-        AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value)
-        try await ctx.waitUntil("moved", timeout: 3) { (SystemSettingsWindow.frame()?.minX ?? before.minX) != before.minX }
-        var last = ""
-        defer { ctx.log("follow: settings \(before) → …, guide \(guideBefore) → \(last)") }
-        try await ctx.waitUntil("the guide followed", timeout: 3) {
-          guard let settings = SystemSettingsWindow.frame(), let panel = guide.window?.frame else { return false }
-          last = "settings \(settings) guide \(panel) visible \(guide.window?.isVisible == true) docked \(guide.isDocked) "
-            + "front \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-")"
-          // Where it was in it: moved with it (or placed anew if the window reached the screen's edge).
-          let kept = abs((panel.minX - settings.minX) - (guideBefore.minX - before.minX)) < 2
-            && abs((panel.maxY - settings.maxY) - (guideBefore.maxY - before.maxY)) < 2
-          return kept || abs(panel.minX - PermissionGuide.placement(for: panel.size, in: settings).minX) < 2
+        let visible = PermissionGuide.visibleFrame(around: before)
+        /// Moves System Settings' window to `x`, its bottom at `bottom`, and waits for the strip to follow to its place
+        /// there. Fixed spots, not "where it was, nudged": the window doesn't drift
+        /// from run to run (it once crept to the screen's bottom on the E2E host, 40 pt a run).
+        @MainActor func move(x: CGFloat, bottom: CGFloat, _ what: String) async throws -> NSRect {
+          let y = bottom + before.height
+          var point = CGPoint(x: x, y: primaryHeight - y)
+          let value = try ctx.unwrap(AXValueCreate(.cgPoint, &point), "position")
+          var last = ""
+          defer { ctx.log("\(what): \(last)") }
+          try await ctx.waitUntil("moved, the guide followed: \(what)", timeout: 6) {
+            guard let settings = SystemSettingsWindow.frame(), let panel = guide.window?.frame else { return false }
+            last = "settings \(settings) guide \(panel) visible \(guide.window?.isVisible == true) docked \(guide.isDocked) "
+              + "front \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-")"
+            // Set again until it's there: a move while the pane still loads can be lost.
+            guard abs(settings.minX - x) < 2, abs(settings.minY - bottom) < 2 else {
+              AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value)
+              return false
+            }
+            let placed = PermissionGuide.placement(for: panel.size, in: settings)
+            return abs(panel.minX - placed.minX) < 2 && abs(panel.minY - placed.minY) < 2
+          }
+          // The window server shows the strip's move a frame or so later: a capture in the same tick has it where it was.
+          await ctx.sleep(0.3)
+          return try settingsFrame()
+        }
+        // The same spots every run, so captures from two builds compare.
+        let x = visible.minX + 120
+        // On the Dock's edge, a little short of room, then at the top, where the rest of the test goes on.
+        let lowest = visible.minY + PermissionGuide.stripInset
+        let low = try await move(x: x, bottom: visible.minY, "on the Dock's edge")
+        let lowStrip = try ctx.unwrap(guide.window?.frame, "guide frame")
+        ctx.expect(abs(lowStrip.minY - lowest) < 1 && low.contains(lowStrip), "on the Dock's edge: where it went inside",
+                   "\(lowStrip) in \(low)")
+        ctx.log("on the Dock's edge: \(lowStrip.maxY - low.minY) pt over the window")
+        try await dockedCapture("guide over System Settings - on the Dock's edge")
+        let short = try await move(x: x, bottom: visible.minY + 60, "a little short of room")
+        let shortStrip = try ctx.unwrap(guide.window?.frame, "guide frame")
+        ctx.expect(abs(shortStrip.minY - lowest) < 1 && abs(shortStrip.maxY - short.minY - (lowStrip.maxY - low.minY - 60)) < 1,
+                   "a little short of room: as low as it goes, over the window only by what it's short", "\(shortStrip) under \(short)")
+        ctx.log("a little short of room: \(shortStrip.maxY - short.minY) pt over the window")
+        try await dockedCapture("guide over System Settings - a little short of room")
+        let high = try await move(x: x, bottom: visible.maxY - before.height, "at the screen's top")
+        let strip = try ctx.unwrap(guide.window?.frame, "guide frame")
+        if high.minY - PermissionGuide.stripGap - strip.height >= lowest {
+          ctx.expect(abs(high.minY - PermissionGuide.stripGap - strip.maxY) < 1 && abs(high.maxX - strip.maxX) < 1,
+                     "room below: under the window, a gap below it, right edges lined up", "\(strip) under \(high)")
+        } else {
+          ctx.log("a screen too short for the strip under the window even at its top (\(visible)): nothing to check below")
         }
         try await dockedCapture("guide followed System Settings")
       }

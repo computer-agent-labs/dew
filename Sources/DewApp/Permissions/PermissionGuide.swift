@@ -5,7 +5,8 @@ import os
 import DewCore
 
 /// Walks the user through a System Settings privacy switch (`SystemPermission`): opens Settings on the pane and docks a strip
-/// inside its window, along its bottom edge (the pick, 2026-11-02: Codex's, following the window as it moves),
+/// below its window, following it as it moves (as the Finder guide sits below its panel; short of room, as low as the
+/// screen allows, over the window's bottom only by what it's short),
 /// saying the one thing to do there — drag Dew, a row like the list's, into a list that takes apps, else turn on the
 /// switch next to Dew — sees the grant by itself, celebrates it, and brings the user back to where they were, where the
 /// caller goes on (`onGranted`). A grant macOS only gives a reopened Dew gets
@@ -60,7 +61,7 @@ final class PermissionGuide {
   /// Whether System Settings (or a system agent over it) is in front, for the alert's watch (`isSettingsFront`; tests
   /// replace it).
   @ObservationIgnored var settingsIsFront: @MainActor () -> Bool = { PermissionGuide.isSettingsFront() }
-  /// System Settings' window was found and the strip is docked in it (else it stands on its own).
+  /// System Settings' window was found and the strip is docked to it (else it stands on its own).
   private(set) var isDocked = false
   /// System Settings was closed (or its window is gone) without the grant.
   private(set) var settingsGone = false
@@ -531,26 +532,50 @@ final class PermissionGuide {
   /// The left part of System Settings' window that is its sidebar (macOS 26: about 250 pt of 715); the panes' lists are
   /// right of it.
   static let settingsSidebarWidth: CGFloat = 250
-  /// How far the strip reaches over the sidebar (Codex's: its ‹ sits under the sidebar's edge), and its inset from the
-  /// window's edges.
+  /// How far the strip reaches over the sidebar (Codex's: its ‹ sits under the sidebar's edge), and its inset above the
+  /// Dock and, over the window, from its right edge.
   static let stripOverhang: CGFloat = 46
   static let stripInset: CGFloat = 8
+  /// The gap between System Settings' window and the strip below it (the Finder guide's, `ImportFolderGuide`).
+  static let stripGap: CGFloat = 10
 
   /// The strip's width in System Settings' `window`: the pane's, plus its overhang over the sidebar.
   static func stripWidth(in window: NSRect) -> CGFloat {
     max(360, window.width - settingsSidebarWidth + stripOverhang - stripInset)
   }
 
-  /// Where the strip goes: inside System Settings' `window`, along its bottom edge, from just over the sidebar to the
-  /// window's right edge (Codex's), the lists starting at the top above it. Without the window: the top right of the
-  /// screen with the pointer.
-  static func placement(for size: CGSize, in window: NSRect?) -> NSRect {
+  /// Where the strip goes: under System Settings' `window`, a gap below it, its right edge on the window's and its left
+  /// just over the sidebar's edge, so its arrow is under the pane's list (below the window, as the Finder guide is
+  /// below its panel). Short of room below on the window's screen (`visible`: the window low on the screen or over the
+  /// Dock), it sits as low as the screen allows, the inset above the Dock, over the window's bottom only by what it's
+  /// short; a window zoomed to the screen's height has it inside along its bottom, 8 pt in. Over the window its right
+  /// edge comes in with it, up to the inset, off the
+  /// window's rounded corner. The list stays above it either way, so the line's "above" and the arrow hold. Kept on
+  /// the screen sideways (a window pushed past the screen's edge). Without the window: the top right of the screen with
+  /// the pointer.
+  static func placement(for size: CGSize, in window: NSRect?, visible: NSRect? = nil) -> NSRect {
     guard let window else {
       let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
       let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
       return NSRect(x: visible.maxX - size.width - 20, y: visible.maxY - size.height - 20, width: size.width, height: size.height)
     }
-    return NSRect(x: window.maxX - stripInset - size.width, y: window.minY + stripInset, width: size.width, height: size.height)
+    let visible = visible ?? visibleFrame(around: window)
+    let y = max(window.minY - stripGap - size.height, visible.minY + stripInset)
+    let overlap = max(0, y + size.height - window.minY)
+    let x = window.maxX - size.width - min(overlap, stripInset)
+    return NSRect(x: min(max(x, visible.minX), visible.maxX - size.width), y: y, width: size.width, height: size.height)
+  }
+
+  /// The visible part (without the menu bar and the Dock) of the screen with most of `window` on it; none of it on any
+  /// screen: the main one's. `screens`: each screen's frame and visible part (tests give their own).
+  static func visibleFrame(around window: NSRect,
+                           screens: [(frame: NSRect, visible: NSRect)] = NSScreen.screens.map { ($0.frame, $0.visibleFrame) }) -> NSRect {
+    func overlap(_ frame: NSRect) -> CGFloat {
+      let part = frame.intersection(window)
+      return part.isNull ? 0 : part.width * part.height
+    }
+    if let best = screens.max(by: { overlap($0.frame) < overlap($1.frame) }), overlap(best.frame) > 0 { return best.visible }
+    return NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
   }
 
   /// The Mac's own appearance (System Settings follows it; Dew's windows may follow Dew's theme instead).
