@@ -577,8 +577,15 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
 
     override var isFlipped: Bool { true }
 
+    /// Today's `HStack(spacing: 5) { badge 16; Text; ⇕ }.padding(.horizontal, 7)`: a `Text` is as wide as its words rounded up
+    /// to a whole point, the symbol as wide as its image (9 pt for the 9 pt semibold ⇕). The twin had the label's frame − 4
+    /// and 8 for the ⇕: 5 pt narrower, so the trailing button sat 2 px right of today's (20 Nov; measured on
+    /// a Mac: SwiftUI's label 102 pt for "Personal").
+    private var wordsWidth: CGFloat { ceil(name.attributedStringValue.size().width) }
+    private var chevronWidth: CGFloat { chevron.bounds.width > 0 ? chevron.bounds.width : 9 }
+
     override var fittingSize: NSSize {
-      NSSize(width: 7 + 16 + 5 + (name.intrinsicContentSize.width - 4) + 5 + 8 + 7, height: 16 + 6)
+      NSSize(width: 7 + 16 + 5 + wordsWidth + 5 + chevronWidth + 7, height: 16 + 6)
     }
 
     func show(_ profile: BrowserProfile, appearance: NSAppearance, scale: CGFloat) {
@@ -618,8 +625,8 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       let iss = initial.intrinsicContentSize
       initial.frame = CGRect(x: badge.frame.midX - iss.width / 2, y: badge.frame.midY - iss.height / 2, width: iss.width, height: iss.height)
       let ns = name.intrinsicContentSize
-      name.frame = CGRect(x: badge.frame.maxX + 5 - 2, y: (bounds.height - ns.height) / 2, width: ns.width, height: ns.height)
-      chevron.position = CGPoint(x: name.frame.maxX - 2 + 5 + chevron.bounds.width / 2, y: bounds.midY)
+      name.place(text: CGRect(x: badge.frame.maxX + 5, y: (bounds.height - ns.height) / 2, width: wordsWidth, height: ns.height))
+      chevron.position = CGPoint(x: badge.frame.maxX + 5 + wordsWidth + 5 + chevronWidth / 2, y: bounds.midY)
     }
 
     override func updateTrackingAreas() {
