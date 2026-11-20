@@ -95,8 +95,10 @@ public enum AppScopes {
     return nil
   }
 
-  /// The app's places from history and open pages, most used first; one per place (its addresses merged).
-  public static func places(appID: String, history: [HistoryEntry], tabs: [TabSummary], limit: Int = 5000) -> [AppPlace] {
+  /// The app's places from history and open pages, most used first; one per place (its addresses merged). `isOpen` says
+  /// which of `tabs` make a place "open" (the others still name places, as history does).
+  public static func places(appID: String, history: [HistoryEntry], tabs: [TabSummary], limit: Int = 5000,
+                            isOpen: (TabSummary) -> Bool = { _ in true }) -> [AppPlace] {
     guard let app = app(id: appID) else { return [] }
     let scope = scope(for: appID)
     func belongs(_ url: URL) -> Bool { Self.app(for: url)?.id == app.id }
@@ -125,7 +127,7 @@ public enum AppScopes {
       }
     }
     // An open page by the title its app gave it, not a name the person gave the tab ("our slack" isn't a channel).
-    for tab in tabs { if let url = tab.url { add(url, tab.title.isEmpty ? tab.overriddenTitle ?? "" : tab.title, score: 0, lastVisit: tab.lastAccessed, open: true) } }
+    for tab in tabs { if let url = tab.url { add(url, tab.title.isEmpty ? tab.overriddenTitle ?? "" : tab.title, score: 0, lastVisit: tab.lastAccessed, open: isOpen(tab)) } }
     for entry in history { add(entry.url, entry.displayTitle, score: entry.visitScore, lastVisit: entry.lastVisit, open: false) }
     let places = order.compactMap { byKey[$0] }
     return Array(LazySearchRanking.stableSorted(places) { a, b in
