@@ -73,14 +73,15 @@ enum TwinSymbolOutlines {
     var frame: Frame? = nil
     /// SwiftUI draws it as a picture at every size (fills "1i", macOS 27).
     var picture = false
-    /// Its fills in drawing order with the parts each one's soft mask cuts out; nil when none cuts any (the
-    /// outline filled is the symbol).
+    /// Its fills in drawing order, each with its alpha and the parts its soft mask cuts out; nil for a single
+    /// plain fill (the outline filled is the symbol).
     var drawing: [Fill]? = nil
   }
 
-  /// One fill of a symbol and what its soft mask cuts out of it. SwiftUI's renderer draws a symbol's inner parts
-  /// (photo.fill's sun, terminal.fill's >_, character.bubble.fill's A, the gap round a slash or a badge) as a mask over
-  /// the fill, not as holes in its path: 1,535 of 3,920 symbol/weight pairs on macOS 26 and 27 alike.
+  /// One fill of a symbol, its alpha and what its soft mask cuts out of it. SwiftUI's renderer draws a symbol's
+  /// inner parts (photo.fill's sun, terminal.fill's >_, character.bubble.fill's A, the gap round a slash or a badge) as a
+  /// mask over the fill, not as holes in its path: 1,535 of 3,920 symbol/weight pairs on macOS 26 and 27 alike. Some
+  /// layers are lighter (tv's stand at 0.2471), and each fill is drawn over the ones before it, not merged into one path.
   struct Fill {
     struct Cut {
       let path: CGPath
@@ -89,6 +90,7 @@ enum TwinSymbolOutlines {
     }
     let body: CGPath
     let cuts: [Cut]
+    var alpha: CGFloat = 1
 
     func applying(_ t: CGAffineTransform) -> Fill? {
       var t = t
@@ -98,7 +100,7 @@ enum TwinSymbolOutlines {
         guard let path = cut.path.copy(using: &t) else { return nil }
         moved.append(Cut(path: path, clip: cut.clip?.applying(t)))
       }
-      return Fill(body: body, cuts: moved)
+      return Fill(body: body, cuts: moved, alpha: alpha)
     }
   }
 
@@ -149,8 +151,9 @@ enum TwinSymbolOutlines {
   }
 
   /// "fills \t ml \t mb \t M x y L x y C … Z" (26), or "fills \t xb xm1 xm2 xbox \t yb ym1 ym2 ybox \t path" with each
-  /// number its own field (27, `Frame`). A path with cut-outs gives each fill in drawing order, "F" between them,
-  /// each of its cut-outs after a "K", and a cut-out's clip rectangle after an "R" (x y w h).
+  /// number its own field (27, `Frame`). A symbol of several fills or with cut-outs gives each fill in drawing
+  /// order, "F" between them, each of its cut-outs after a "K", a cut-out's clip rectangle after an "R" (x y w h), and
+  /// the fill's alpha after an "A" where it's below 1.
   static func parse(_ rest: Substring) -> Entry? {
     let fields = rest.split(separator: "\t", omittingEmptySubsequences: false)
     guard fields.count == 4 || fields.count == 10, let fills = Int(fields[0].prefix(while: \.isNumber)) else { return nil }
@@ -161,11 +164,13 @@ enum TwinSymbolOutlines {
     // The outline: every fill's body as one path. `drawing`: the fills and their cut-outs, when there are any.
     let path = CGMutablePath()
     var drawing: [Fill] = []
-    var body = CGMutablePath(), cuts: [Fill.Cut] = [], cut: CGMutablePath?, clip: CGRect?
+    var body = CGMutablePath(), cuts: [Fill.Cut] = [], cut: CGMutablePath?, clip: CGRect?, alpha: CGFloat = 1
     var current: CGMutablePath { cut ?? body }
-    var hasCuts = false
+    var layered = false
     func endCut() { if let c = cut { cuts.append(Fill.Cut(path: c, clip: clip)) }; cut = nil; clip = nil }
-    func endFill() { endCut(); drawing.append(Fill(body: body, cuts: cuts)); path.addPath(body); body = CGMutablePath(); cuts = [] }
+    func endFill() {
+      endCut(); drawing.append(Fill(body: body, cuts: cuts, alpha: alpha)); path.addPath(body); body = CGMutablePath(); cuts = []; alpha = 1
+    }
     var tokens = fields[fields.count - 1].split(separator: " ")[...]
     func next() -> CGFloat? { tokens.popFirst().flatMap { Double($0) }.map { CGFloat($0) } }
     func point() -> CGPoint? { guard let x = next(), let y = next() else { return nil }; return CGPoint(x: x, y: y) }
@@ -176,18 +181,19 @@ enum TwinSymbolOutlines {
       case "Q": guard let c = point(), let p = point() else { return nil }; current.addQuadCurve(to: p, control: c)
       case "C": guard let c1 = point(), let c2 = point(), let p = point() else { return nil }; current.addCurve(to: p, control1: c1, control2: c2)
       case "Z": current.closeSubpath()
-      case "K": endCut(); cut = CGMutablePath(); hasCuts = true
+      case "K": endCut(); cut = CGMutablePath(); layered = true
+      case "A": guard let a = next() else { return nil }; alpha = a; layered = true
       case "R":
         guard cut != nil, let x = next(), let y = next(), let w = next(), let h = next() else { return nil }
         clip = CGRect(x: x, y: y, width: w, height: h)
-      case "F": endFill()
+      case "F": endFill(); layered = true
       default: return nil
       }
     }
     endFill()
     guard !path.isEmpty else { return nil }
     return Entry(fills: fills, leftMargin: frame == nil ? numbers[0] : 0, bottomMargin: frame == nil ? numbers[1] : 0, outline: path, frame: frame,
-                 picture: fields[0].hasSuffix("i"), drawing: hasCuts ? drawing : nil)
+                 picture: fields[0].hasSuffix("i"), drawing: layered ? drawing : nil)
   }
 
   /// Whether SwiftUI draws `Image(systemName:)` at this size and weight as a shape (1x, macOS 26.6.2):
@@ -216,10 +222,10 @@ enum TwinSymbolOutlines {
     var drawing: [Fill]? = nil
   }
 
-  /// `placed` filled in `color` into `ctx` (its space the placement's, y down): the outline, or each fill with its
-  /// cut-outs taken out of it as its soft mask takes them. Each fill with cut-outs goes through its own
-  /// transparency layer, so a cut-out clears that fill only, as the mask does; the whole symbol is one more layer at the
-  /// ink's alpha, so a see-through ink isn't doubled where the fills meet.
+  /// `placed` filled in `color` into `ctx` (its space the placement's, y down): the outline, or each fill over the ones
+  /// before it, at its alpha, with its cut-outs taken out of it as its soft mask takes them. Each fill with
+  /// cut-outs goes through its own transparency layer, so a cut-out clears that fill only, as the mask does; the whole
+  /// symbol is one more layer at the ink's alpha, so a see-through ink isn't doubled where the fills meet.
   static func fill(_ placed: Placed, in ctx: CGContext, color: CGColor) {
     guard let drawing = placed.drawing else {
       ctx.addPath(placed.path)
@@ -235,10 +241,12 @@ enum TwinSymbolOutlines {
     for fill in drawing {
       if fill.cuts.isEmpty {
         ctx.addPath(fill.body)
-        ctx.setFillColor(opaque)
+        ctx.setFillColor(opaque.copy(alpha: fill.alpha) ?? opaque)
         ctx.fillPath()
         continue
       }
+      ctx.saveGState()
+      ctx.setAlpha(fill.alpha)
       ctx.beginTransparencyLayer(auxiliaryInfo: nil)
       ctx.addPath(fill.body)
       ctx.setFillColor(opaque)
@@ -254,6 +262,7 @@ enum TwinSymbolOutlines {
       }
       ctx.setBlendMode(.normal)
       ctx.endTransparencyLayer()
+      ctx.restoreGState()
     }
     ctx.endTransparencyLayer()
   }
