@@ -99,6 +99,10 @@ final class TwinTitlePill: NSView {
   private var decors: [ButtonLayout.Item: TwinEditableDecor] = [:]
   /// The variant last laid out (what folds into the "…").
   private var laidFold: ButtonFold?
+  /// The right-hand buttons were laid out once: a button coming in after that fades in on `.transition(.opacity)` under
+  /// the layout's curve even on its first arrival (reload on the pill's first hover), as today's does; only the pill's
+  /// own first layout puts them at once (a new pill's buttons are there with it).
+  private var laidButtons = false
   private var overflowPopover: DewPopover?
   private var overflowList: TwinButtonOverflowList?
   private let editOutline = TwinStillShapeLayer()
@@ -884,7 +888,7 @@ final class TwinTitlePill: NSView {
       let view: NSView
       if let own = fixed[button] {
         let arriving = !own.isShown
-        own.show(true, animation: own.frame.isEmpty ? nil : layoutMotion)
+        own.show(true, animation: own.frame.isEmpty && !laidButtons ? nil : layoutMotion)
         if arriving { TwinLayerMotion.set(own, frame: frame, animation: nil) } else { put(own, frame) }
         view = own
       } else {
@@ -902,7 +906,7 @@ final class TwinTitlePill: NSView {
         if let pillButton = made as? TwinPillIconButton {
           // In on `.transition(.opacity)` at its place, as the fixed ones; turned back while leaving, from where it shows.
           let arriving = !pillButton.isShown || made.frame.isEmpty
-          pillButton.show(true, animation: made.frame.isEmpty ? nil : layoutMotion)
+          pillButton.show(true, animation: made.frame.isEmpty && !laidButtons ? nil : layoutMotion)
           if arriving { TwinLayerMotion.set(made, frame: frame, animation: nil) } else { put(made, frame) }
         } else {
           let arriving = made.isHidden || made.frame.isEmpty
@@ -917,6 +921,7 @@ final class TwinTitlePill: NSView {
                                        motion: layoutMotion)
       }
     }
+    laidButtons = true
     layoutYourButtons(s, fold: fold, height: height)
     // The title's zone (`titleClickArea`): between the left-hand controls and the right-hand buttons.
     let center = CGRect(x: left, y: 0, width: max(0, right - left), height: height)
