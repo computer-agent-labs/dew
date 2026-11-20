@@ -990,14 +990,18 @@ final class TwinWorkspaceColumnPreview: NSView {
         hat.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         x += image.size.width - 3 + TwinWorkspaceRowTitle.nameGap
       }
-      name.attributedStringValue = NSAttributedString(string: ws.title, attributes: [
-        .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
+      // The name's room less the HStack's 8 pt gap before its Spacer, cut as SwiftUI cuts (`TwinWorkspaceRowTitle`'s name,
+      // measured).
+      let room = max(0, bounds.width - Metrics.tabPadding - x - TwinWorkspaceRowTitle.nameGap)
+      let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+      name.attributedStringValue = NSAttributedString(string: TwinTailCut.cut(ws.title, attributes: [.font: font, .kern: 0.1], width: room), attributes: [
+        .font: font,
         .kern: 0.1,
         .foregroundColor: NSColor.labelColor.opacity(0.9),
+        .paragraphStyle: TwinWorkspaceRowTitle.clipping,
       ])
       let s = name.intrinsicContentSize
-      name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(s.height)) / 2, width: max(0, bounds.width - Metrics.tabPadding - x + 2),
-                          height: ceil(s.height))
+      name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(s.height)) / 2, width: room + 4, height: ceil(s.height))
     }
   }
 

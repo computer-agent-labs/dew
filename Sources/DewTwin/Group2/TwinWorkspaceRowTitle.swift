@@ -16,6 +16,12 @@ import DewCore
 @MainActor
 final class TwinWorkspaceRowTitle: NSView {
   private let app: AppState
+  /// The name's paragraph style: shown as `TwinTailCut` cut it, never cut again by AppKit.
+  static let clipping: NSParagraphStyle = {
+    let style = NSMutableParagraphStyle()
+    style.lineBreakMode = .byClipping
+    return style
+  }()
   /// The title's fill: a layer's own background in Core Animation's continuous corner, which is SwiftUI's
   /// `RoundedRectangle(style: .continuous).fill` byte for byte (measured: 0 px at six sizes; the
   /// twin's path, `TwinShapes.continuous`, was 33-54 levels off at every corner).
@@ -380,18 +386,26 @@ final class TwinWorkspaceRowTitle: NSView {
     }
     // The name: 15 pt semibold, kerned 0.1, primary at 90 % (quick workspaces' italic at 70 % went with them; Quick is one
     // inbox).
-    if shownName != shown.title {
-      shownName = shown.title
-      name.attributedStringValue = NSAttributedString(string: shown.title, attributes: [
-        .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
+    // Its room: today's `HStack(spacing: nameGap) { icon; [hat]; Text; Spacer(minLength: 0) }` puts the 8 pt gap before
+    // the Spacer too, so the name has the button's room less that gap (the twin's name was 6 pt wider).
+    let room = max(0, switcherFrame.maxX - x - Self.nameGap)
+    // Cut as SwiftUI cuts (`TwinTailCut`), shown as it is: AppKit's own tail cut keeps more of the words.
+    let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    let words = TwinTailCut.cut(shown.title, attributes: [.font: font, .kern: 0.1], width: room)
+    if shownName != words {
+      shownName = words
+      name.attributedStringValue = NSAttributedString(string: words, attributes: [
+        .font: font,
         .kern: 0.1,
         .foregroundColor: NSColor.labelColor.opacity(0.9),
+        .paragraphStyle: Self.clipping,
       ])
+      // Read whole, as SwiftUI's Text is read however it's cut.
+      name.setAccessibilityValue(shown.title)
     }
     let size = name.intrinsicContentSize
-    // All the room to the button's end (left-aligned, cut with … only past it): a width measured to the glyph cut the last letter.
-    name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(size.height)) / 2, width: max(0, switcherFrame.maxX - x + 2),
-                        height: ceil(size.height))
+    // The name's room, left-aligned (a label draws its words 2 pt in from its frame).
+    name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(size.height)) / 2, width: room + 4, height: ceil(size.height))
     scheduleReport()
   }
 
