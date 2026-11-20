@@ -23,6 +23,8 @@ final class TwinSetupStandInDesktop: NSView {
     return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
   }
   private var decodedPixels: CGFloat = 0
+  /// The decoded picture's width over its height (1: the square wallpaper).
+  private var aspect: CGFloat = 1
 
   private let picture = TwinStillLayer()
   private let fallback: TwinStandInDesktop?
@@ -52,11 +54,17 @@ final class TwinSetupStandInDesktop: NSView {
     fallback?.frame = bounds
     guard fallback == nil else { return }
     let scale = window?.backingScaleFactor ?? 2
-    picture.frame = bounds
     // A square picture filling the window: as many pixels on a side as the window's longer side has.
     let needed = max(bounds.width, bounds.height) * scale
-    guard needed > 0, needed > decodedPixels, let image = Self.wallpaper(pixels: needed) else { return }
-    decodedPixels = needed
-    picture.contents = image
+    if needed > 0, needed > decodedPixels, let image = Self.wallpaper(pixels: needed) {
+      decodedPixels = needed
+      aspect = CGFloat(image.width) / CGFloat(max(1, image.height))
+      picture.contents = image
+    }
+    // Aspect fill from the top left corner, not centred: today's `Image.resizable().aspectRatio(contentMode: .fill)` grows
+    // past the window in RootView's top-leading ZStack and is cut by the window, so the window shows the picture's top
+    // left (a 1200 × 680 window: its top 680 rows of a 1200 × 1200 fill; centred, the twin's was 260 pt lower).
+    let fill = max(bounds.width, bounds.height * aspect)
+    picture.frame = CGRect(x: 0, y: 0, width: fill, height: fill / aspect)
   }
 }
