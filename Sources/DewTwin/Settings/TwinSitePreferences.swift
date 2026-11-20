@@ -71,6 +71,14 @@ enum TwinWebsitePreferences {
 final class TwinSitePreferencesList: NSView {
   enum InitialSelection { case firstSite, defaultRow }
 
+  /// A site's row (`SitePreferenceRow`): its name's line (the title font's, as tall as a label in it: 16 pt for 13 pt) or
+  /// the 15 pt icon, 10 pt in above and below, 2 pt out. With 15 for the line, every row was 1 pt short of today's.
+  static let rowHeight: CGFloat = {
+    let probe = TwinLabel(labelWithString: "Default")
+    probe.font = TwinSettings.titleFont
+    return max(15, ceil(probe.intrinsicContentSize.height)) + 20 + 4
+  }()
+
   private let sites: SitePreferencesHost
   private let env: CommandEnvironment
   private let app: AppState
@@ -203,7 +211,7 @@ final class TwinSitePreferencesList: NSView {
     side.frame = CGRect(x: 0, y: 0, width: sideWidth, height: bounds.height)
     side.layer?.backgroundColor = colorFeed.colors.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
     var y: CGFloat = 10
-    let rowHeight: CGFloat = 15 + 20 + 4
+    let rowHeight = Self.rowHeight
     if showsTitle {
       let ts = title.intrinsicContentSize
       title.frame = CGRect(x: 10 + 10 - 2, y: y + 10, width: ts.width, height: ts.height)
@@ -245,7 +253,7 @@ extension TwinSitePreferencesList {
   /// Its height at its ideal size (`.fixedSize(horizontal: false, vertical: true)`, the Website settings modal): the
   /// column (its title, the sites up to 450 pt, Default under a hairline) beside the chosen site's settings, the taller.
   func fittingHeight(width: CGFloat) -> CGFloat {
-    let rowHeight: CGFloat = 15 + 20 + 4
+    let rowHeight = Self.rowHeight
     var column: CGFloat = 10
     if showsTitleForFitting {
       column += ceil(titleHeightForFitting) + 20 + 4
