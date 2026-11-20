@@ -2038,6 +2038,9 @@ final class TwinBreadcrumb: NSView {
                                           maxGlyphWidth: nil, appearance: appearance, scale: scale) {
       drawn.apply(to: icon)
       icon.contentsScale = scale
+      // Its frame unscaled: set under layout's rest scale, the bounds came out 1/0.9999 too big and the star was redrawn
+      // off its pixels. Layout scales it again.
+      icon.setAffineTransform(.identity)
       icon.frame = drawn.frame
     }
     // (Set only when it's different: setting a label's words lays the window out again.)
