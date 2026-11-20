@@ -1,5 +1,6 @@
 import CoreGraphics
 import DewCore
+import QuartzCore
 
 /// Shapes the twin draws (SwiftUI's `RoundedRectangle` and friends, as `CGPath`s).
 enum TwinShapes {
@@ -8,6 +9,18 @@ enum TwinShapes {
   /// before.
   static func roundedRect(_ rect: CGRect, radius: CGFloat) -> CGPath {
     WindowCorners.layerCurve == .continuous ? continuous(rect, radius: radius) : circular(rect, radius: radius)
+  }
+
+  /// SwiftUI's `RoundedRectangle(cornerRadius: radius, style: .continuous).fill(c)`, and `Capsule().fill(c)` (radius half
+  /// the shorter side), byte for byte: `layer` on `rect`, its own background in Core Animation's continuous corner, at
+  /// SwiftUI's radius (at most half the shorter side). Its fill is its `backgroundColor`; its sublayers and contents
+  /// aren't cut (no `masksToBounds`). Pixel sweep, harness at 1x: 0 px at every
+  /// whole-point size tried, rounded rects and capsules; `continuous(_:radius:)` filled in a shape layer was 33-54 levels
+  /// off at every corner, and a circular corner is no better. Strokes, dashes, masks and shadow paths stay on the path.
+  static func fill(_ layer: CALayer, _ rect: CGRect, radius: CGFloat) {
+    layer.frame = rect
+    layer.cornerRadius = max(0, min(radius, rect.width / 2, rect.height / 2))
+    layer.cornerCurve = .continuous
   }
 
   static func circular(_ rect: CGRect, radius: CGFloat) -> CGPath {

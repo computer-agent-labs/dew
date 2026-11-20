@@ -262,8 +262,8 @@ final class TwinApplets: NSView {
     private let app: AppState
     let tab: BrowserTab
     private let workspace: Workspace
-    private let chip = TwinStillShapeLayer()
-    private let tint = TwinStillShapeLayer()
+    private let chip = TwinStillLayer()
+    private let tint = TwinStillLayer()
     private let emboss = TwinEmboss()
     private let favicon: TwinFavicon
     private var hovered = false
@@ -293,7 +293,7 @@ final class TwinApplets: NSView {
       super.init(frame: .zero)
       wantsLayer = true
       layerUsesCoreImageFilters = true
-      for l in [chip, tint] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()] }
+      for l in [chip, tint] { l.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()] }
       layer?.addSublayer(emboss.shadow)
       layer?.addSublayer(chip)
       layer?.addSublayer(tint)
@@ -322,19 +322,16 @@ final class TwinApplets: NSView {
       let appearance = effectiveAppearance
       let dark = ColorMath.isDark(appearance)
       let radius = Metrics.tabRowCornerRadius
-      let path = TwinShapes.continuous(bounds, radius: radius)
-      chip.frame = bounds
-      chip.path = path
-      chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
-      tint.frame = bounds
-      tint.path = path
+      TwinShapes.fill(chip, bounds, radius: radius)
+      chip.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
+      TwinShapes.fill(tint, bounds, radius: radius)
       let lit: CGFloat = look.active ? 0.28 : (hovered && !look.dragging ? 0.14 : 0)
       // `appletTint`: the accent in Magic, else Main's colour (the accent). Eased on `value: hovered || active` (and the
       // drag's own change, as before); a theme switch or a new accent gives the new colour at once, as today's.
       let now = (lit: hovered || look.active, dragging: look.dragging)
       let eases = shownLit.map { $0.lit != now.lit || $0.dragging != now.dragging } ?? false
       shownLit = now
-      TwinLayerMotion.replace(tint, "fillColor", to: look.accent.opacity(lit).cgColor(in: appearance),
+      TwinLayerMotion.replace(tint, "backgroundColor", to: look.accent.opacity(lit).cgColor(in: appearance),
                               animation: eases ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
       emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
       favicon.frame = CGRect(x: (bounds.width - 18) / 2, y: (bounds.height - 18) / 2, width: 18, height: 18)

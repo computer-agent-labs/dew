@@ -40,7 +40,7 @@ final class TwinWorkspaceDragPreview: NSView {
   private let app: AppState
   private let workspace: Workspace
   private let tile: CGRect
-  private let fill = TwinStillShapeLayer()
+  private let fill = TwinStillLayer()
   private let icon = TwinStillLayer()
   private let corner = TwinStillLayer()
   private let cornerGlow = TwinStillLayer()
@@ -105,9 +105,8 @@ final class TwinWorkspaceDragPreview: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let palette = self.shown
-    fill.frame = bounds
-    fill.path = TwinShapes.continuous(tile, radius: 10)
-    fill.fillColor = palette.tile.cgColor(in: appearance)
+    TwinShapes.fill(fill, tile, radius: 10)
+    fill.backgroundColor = palette.tile.cgColor(in: appearance)
     fill.shadowColor = palette.accent.cgColor(in: appearance)
     fill.shadowOpacity = palette.showBadge ? 0.5 : 0
     fill.shadowRadius = 4
@@ -157,8 +156,8 @@ final class TwinWorkspaceDragPreview: NSView {
 final class TwinAppletDragPreview: NSView {
   private let app: AppState
   private let tileFrame: CGRect
-  private let chip = TwinStillShapeLayer()
-  private let tint = TwinStillShapeLayer()
+  private let chip = TwinStillLayer()
+  private let tint = TwinStillLayer()
   private let emboss = TwinEmboss()
   private let favicon: TwinFavicon
   /// `appletTint`'s accent, kept from its observation: `layout()` reads only this.
@@ -174,7 +173,7 @@ final class TwinAppletDragPreview: NSView {
     favicon = TwinFavicon(app: app)
     super.init(frame: CGRect(origin: .zero, size: panel))
     wantsLayer = true
-    for l in [chip, tint] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()] }
+    for l in [chip, tint] { l.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()] }
     layer?.addSublayer(emboss.shadow)
     layer?.addSublayer(chip)
     layer?.addSublayer(tint)
@@ -201,14 +200,11 @@ final class TwinAppletDragPreview: NSView {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let radius = Metrics.tabRowCornerRadius
-    let path = TwinShapes.continuous(tileFrame, radius: radius)
-    chip.frame = bounds
-    chip.path = path
-    chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
-    tint.frame = bounds
-    tint.path = path
+    TwinShapes.fill(chip, tileFrame, radius: radius)
+    chip.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
+    TwinShapes.fill(tint, tileFrame, radius: radius)
     // `appletTint`: the accent in Magic, else Main's colour (the accent).
-    tint.fillColor = accent.opacity(0.14).cgColor(in: appearance)
+    tint.backgroundColor = accent.opacity(0.14).cgColor(in: appearance)
     emboss.update(rect: tileFrame, cornerRadius: radius, dark: dark, isOn: true)
     favicon.frame = CGRect(x: tileFrame.midX - 9, y: tileFrame.midY - 9, width: 18, height: 18)
   }

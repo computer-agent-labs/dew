@@ -25,7 +25,7 @@ final class TwinFolderRow: NSView {
   private var pointer: TwinPointer?
   private let app: AppState
   private(set) var folder: PageFolder
-  private let fill = TwinStillShapeLayer()
+  private let fill = TwinStillLayer()
   private let emboss = TwinEmboss()
   private let caret = TwinTabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false)
   private let icon = TwinFolderIcon()
@@ -74,7 +74,7 @@ final class TwinFolderRow: NSView {
     TwinToolTipLane.mark(self)  // `FolderRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     pointer = TwinPointer(on: self)
     wantsLayer = true
-    fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(emboss.shadow)
     layer?.addSublayer(fill)
     layer?.addSublayer(emboss.light)
@@ -313,12 +313,11 @@ final class TwinFolderRow: NSView {
     let shown = self.shown
     let appearance = effectiveAppearance
     let pill = CGRect(x: 0, y: 2, width: bounds.width, height: Metrics.tabPillHeight)
-    fill.frame = bounds
-    fill.path = TwinShapes.continuous(pill, radius: Metrics.tabRowCornerRadius)
+    TwinShapes.fill(fill, pill, radius: Metrics.tabRowCornerRadius)
     // `SidebarTint.headerHover` (Main's colour is the accent in every scheme).
     let base = shown.accent
     let hoverTint = shown.neutral ? shown.frameHighlight : base.opacity(0.25 / 3)
-    fill.fillColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
+    fill.backgroundColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
     emboss.update(rect: pill, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: hovered)
     // Dragged: the row hidden, a dashed outline in its place, lit where it lands.
     let dragged = shown.dragged
@@ -351,7 +350,7 @@ final class TwinFolderRow: NSView {
                                    scale: window?.backingScaleFactor ?? 2)
     icon.show(icon: shown.icon, fallback: PageFolder.defaultSymbol, tint: shown.accent, open: !shown.collapsed)
     // A page in: the icon's bounce, the row's glow behind its fill.
-    dropIn.update(landings: shown.landings, bounce: icon.content, pill: fill.path ?? CGPath(rect: pill, transform: nil),
+    dropIn.update(landings: shown.landings, bounce: icon.content, pill: TwinShapes.continuous(pill, radius: Metrics.tabRowCornerRadius),
                   in: bounds, color: shown.accent, appearance: appearance)
     // ⋯ and ✓ while hovered, in the pill's 5 pt padding at its end. Their transition (sliding in 10 pt and fading) runs
     // under no animation today: the hover and the rename set their state plainly and nothing animates the actions, so

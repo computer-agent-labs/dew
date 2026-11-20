@@ -762,7 +762,7 @@ final class TwinWorkspaceColumnPreview: NSView {
     private var applets: [BrowserTab] = []
     private var edits = false
     private var shownOnce = false
-    private var tiles: [(chip: CAShapeLayer, emboss: TwinEmboss, favicon: TwinFavicon)] = []
+    private var tiles: [(chip: CALayer, emboss: TwinEmboss, favicon: TwinFavicon)] = []
     private let dashes = TwinStillShapeLayer()
     private let plus = TwinStillLayer()
     private let addTitle = TwinLabel(labelWithString: "Add applets")
@@ -801,8 +801,8 @@ final class TwinWorkspaceColumnPreview: NSView {
         gone.favicon.removeFromSuperview()
       }
       while tiles.count < applets.count {
-        let chip = TwinStillShapeLayer()
-        chip.actions = ["path": NSNull(), "fillColor": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        let chip = TwinStillLayer()
+        chip.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull()]
         let emboss = TwinEmboss()
         layer?.addSublayer(emboss.shadow)
         layer?.addSublayer(chip)
@@ -893,9 +893,8 @@ final class TwinWorkspaceColumnPreview: NSView {
         tile.emboss.update(rect: shown ? frames[index] : .zero, cornerRadius: radius, dark: dark, isOn: shown)
         guard shown else { continue }
         let frame = frames[index]
-        tile.chip.frame = bounds
-        tile.chip.path = TwinShapes.continuous(frame, radius: radius)
-        tile.chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
+        TwinShapes.fill(tile.chip, frame, radius: radius)
+        tile.chip.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
         tile.favicon.frame = CGRect(x: frame.midX - 9, y: frame.midY - 9, width: 18, height: 18)
       }
       // A free place: the dashed "+" (13 pt, primary at 28 %), when this set can take more.
