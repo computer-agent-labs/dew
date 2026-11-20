@@ -251,7 +251,7 @@ final class TwinWorkspaceActions: NSView {
   }
 
   /// The broom or Clear: a chip that fills while hovered.
-  final class ChipButton: NSView {
+  final class ChipButton: NSView, TwinHoversUnderModal {
     enum Kind { case broom, clear }
     let kind: Kind
     var action: (() -> Void)?

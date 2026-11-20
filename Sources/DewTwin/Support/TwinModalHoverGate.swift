@@ -12,6 +12,11 @@ import DewCore
 /// `TwinShellModalLayer`) and the toasts keep their own hover; so does the shown sidebar under a page's question where
 /// clicks go through the backdrop's hole (`isUnderDewModal(at:)`), and a command modal covers that too. Follows
 /// `AppState.isAnyModalShowing`, so toasts never stop it; mini-windows aren't touched (as today's).
+///
+/// Today's gate is the ROOT's (`RootHostingView`'s own tracking area): a sidebar row's `.onHover` runs in that row's own
+/// hosting view (`RowHostingView`, one per table cell), which the gate never reaches, so those still light under
+/// Settings (the New Page row under Settings' close button). Their twin views are `TwinHoversUnderModal` and keep
+/// their hover. The page rows don't: today's list hands their hover out only where nothing covers them (`isFrontmost`).
 @MainActor
 enum TwinModalHoverGate {
   /// Areas whose owner got its enter and no exit yet, and areas whose enter was held back (the owner thinks the pointer
@@ -87,7 +92,7 @@ enum TwinModalHoverGate {
 
   /// A view under a modal in its browser window at `windowPoint`, as today's `isUnderDewModal(at:)`.
   static func covers(_ view: NSView, at windowPoint: NSPoint) -> Bool {
-    guard let window = view.window, let controller = window.windowController as? MainWindowController,
+    guard !(view is TwinHoversUnderModal), let window = view.window, let controller = window.windowController as? MainWindowController,
           controller.app.isAnyModalShowing, !isModalOwn(view) else { return false }
     if controller.app.isCommandModalShowing { return true }
     // The shell's own modal: under it, except where its backdrop's hole lets clicks through (the shown sidebar under a
@@ -133,3 +138,9 @@ enum TwinModalHoverGate {
                                   trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()), userData: nil)
   }
 }
+
+/// A view `TwinModalHoverGate` leaves alone: its hover goes on under a modal, as its counterpart's in today's app, which
+/// hovers in a sidebar table cell's own hosting view (`RowHostingView`), out of the root gate's reach (9f504aedd). The
+/// New Page row (`CreatePageButtonView`) and the line's Tidy and Clear (`WorkspaceActionsRow`).
+@MainActor
+protocol TwinHoversUnderModal: NSView {}
