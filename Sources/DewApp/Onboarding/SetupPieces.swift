@@ -359,14 +359,14 @@ struct SetupPromptCallout: View {
     let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
     switch action.kind {
     case .link:
-      Button(action.title, action: action.run)
+      Button(action.title) { if !SetupPress.isRepeatClick { action.run() } }
         .buttonStyle(.dewPlain)
         .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(SetupColors.accent)
         .e2eFrame("setup.callout.\(action.id)")
     case .filled, .tinted:
       let filled = action.kind == .filled
-      Button(action: action.run) {
+      Button { if !SetupPress.isRepeatClick { action.run() } } label: {
         Text(action.title)
           .font(.system(size: 12, weight: .semibold))
           .foregroundStyle(filled ? SetupColors.onAccent : SetupColors.accent)
@@ -380,7 +380,7 @@ struct SetupPromptCallout: View {
       .buttonStyle(SignInPressStyle())
       .e2eFrame("setup.callout.\(action.id)")
     case .quiet:
-      Button(action: action.run) {
+      Button { if !SetupPress.isRepeatClick { action.run() } } label: {
         Text(action.title).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
           .lineLimit(1).fixedSize()
           .frame(height: 24)
