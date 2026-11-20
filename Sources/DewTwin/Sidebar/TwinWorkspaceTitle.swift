@@ -19,7 +19,9 @@ import DewCore
 @MainActor
 final class TwinWorkspaceTitle: NSView {
   private let app: AppState
-  private let fill = TwinStillShapeLayer()
+  /// The pill's fill: a layer's own background in Core Animation's continuous corner, SwiftUI's
+  /// `RoundedRectangle(style: .continuous).fill` byte for byte (`TwinWorkspaceRowTitle`'s fill).
+  private let fill = TwinStillLayer()
   private let title = TwinLabel(labelWithString: "")
   private let icon = TwinStillLayer()
   /// Incognito's hat and glasses before the name (14 pt, primary at 80 %).
@@ -57,7 +59,8 @@ final class TwinWorkspaceTitle: NSView {
     super.init(frame: .zero)
     TwinToolTipLane.mark(self)  // `WorkspaceTitleView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     wantsLayer = true
-    fill.actions = ["path": NSNull(), "fillColor": NSNull()]
+    fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull()]
+    fill.cornerCurve = .continuous
     layer?.addSublayer(fill)
     title.lineBreakMode = .byTruncatingTail
     title.maximumNumberOfLines = 1
@@ -261,7 +264,7 @@ final class TwinWorkspaceTitle: NSView {
     let appearance = effectiveAppearance
     let editing = shown.editing
     fill.frame = bounds
-    fill.path = TwinShapes.continuous(bounds, radius: Metrics.tabRowCornerRadius)
+    fill.cornerRadius = min(Metrics.tabRowCornerRadius, bounds.height / 2)
     let color: NSColor = pressed ? shown.frameHighlight.opacity(0.6)
       : editing || hovering && !shown.dragging ? shown.frameHighlight : .clear
     // `.animationWrapper(.interactiveSpring(), value: hovering)` over the pill's fill: a change in the layout the pointer
@@ -269,7 +272,7 @@ final class TwinWorkspaceTitle: NSView {
     // at once, as today's.
     let hoverChanged = fillHovering != nil && fillHovering != hovering
     fillHovering = hovering
-    TwinLayerMotion.replace(fill, "fillColor", to: color.cgColor(in: appearance), animation: hoverChanged ? AnimationPolicy.app(.interactiveSpring()) : nil)
+    TwinLayerMotion.replace(fill, "backgroundColor", to: color.cgColor(in: appearance), animation: hoverChanged ? AnimationPolicy.app(.interactiveSpring()) : nil)
     // Incognito: the hat and glasses first, 5 pt before the name.
     var hatWidth: CGFloat = 0
     if shown.isPrivate, hatSize != .zero {
