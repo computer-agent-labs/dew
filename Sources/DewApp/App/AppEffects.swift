@@ -636,9 +636,23 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     returnFromMiniWindow(tab)
   }
 
+  /// A New Page opened by a click (the sidebar's New Page and New Side Page rows, the side home's button, the list's
+  /// right-click New Page, a folder's or divider's New Page in Folder, `AppDelegate.newPage(_:)`) shows with its command
+  /// bar in one frame, as ⌘T's does (`AppState.newPage(inSide:)`): its row in the list and the page in the pane are made now, in
+  /// the click's turn, and the page left behind is hidden after that frame's commit. Before, the click's turn committed
+  /// the card alone over the old page; the list's rebuild and the pane's refresh (`didActivate`, next turn) came a commit
+  /// later, and the whole window changed again ~100 ms after the card. `DEW_NEWPAGE_OLD=1`: as before.
   func openCommandBarForNewPage(inSide: Bool) {
+    if !Self.newPageOld {
+      app.dragController.tabList?.flushPendingRebuild()
+      app.refreshDisplayedTabs(immediately: true, engineAfterCommit: true)
+    }
     app.openCommandBar?(CommandBarRequest(mode: .newPage(inSide: inSide)))
   }
+
+  /// `DEW_NEWPAGE_OLD=1` (read once): a New Page's click leaves its row and the pane to the next turn, as before. Flipped
+  /// in process by the E2E test of both arms.
+  static var newPageOld = ProcessInfo.processInfo.environment["DEW_NEWPAGE_OLD"] == "1"
 
   // MARK: TabRuntimeHost
 

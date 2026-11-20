@@ -1,0 +1,235 @@
+import AppKit
+import ApplicationServices
+import DewCore
+
+/// A click on the sidebar's New Page row shows the command bar's card, the New Page in the pane and its row in the list
+/// in one frame (`AppEffects.openCommandBarForNewPage`), as ⌘T does. Before (`DEW_NEWPAGE_OLD=1`, flipped in process
+/// here as `AppEffects.newPageOld`), the click's frame had the card alone over the page left behind, and the pane, the
+/// palette and the row came a commit later: the whole window changed again ~100 ms after the card (4.01).
+///
+/// 1,714 pages in 21 workspaces (`wso-speed`'s seed) + a front workspace of 31 pages, a loaded page shown. Both sidebar
+/// modes as timing runs have them (Classic sidebar on: column; off: row), both arms interleaved, first with no
+/// assistive app, then with the app's accessibility tree read before every click (an AX client, as a timing tool's).
+extension UISuites {
+  func addNewPageClickTests(_ s: E2ESuite) {
+    s.test("sidebar: a click on New Page shows its command bar, the New Page and its row in one frame, column and row, AX off and on (DEW_NEWPAGE_OLD=1 arm too: card first, the rest a commit later); same settled look, the field has the keyboard, Esc goes back",
+           timeout: 1200, requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+      try await Self.newPageClick(ctx)
+    }
+  }
+
+  @MainActor private static func axReadAll() -> Int {
+    var count = 0
+    func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+      var v: CFTypeRef?
+      return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+    func walk(_ e: AXUIElement, _ depth: Int) {
+      guard depth < 80 else { return }
+      count += 1
+      _ = attr(e, kAXRoleAttribute)
+      _ = attr(e, "AXIdentifier")
+      for child in (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { walk(child, depth + 1) }
+    }
+    walk(AXUIElementCreateApplication(getpid()), 0)
+    return count
+  }
+
+  /// The AppKit twin runs this test (its sidebar is `TwinSidebar`), as `AXDumpSuite.appKind` tells the apps apart.
+  private static var newPageClickInTwin: Bool { NSClassFromString("Dew.TwinSidebar") != nil }
+
+  private static func median(_ xs: [Double]) -> Double {
+    let s = xs.filter { !$0.isNaN }.sorted()
+    guard !s.isEmpty else { return .nan }
+    return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
+  }
+
+  @MainActor private static func newPageClick(_ ctx: E2EContext) async throws {
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let env = try ctx.unwrap(app.commandSystem, "command system").env
+    try ctx.require(E2ECapture.isAvailable, "window captures")
+    try await ctx.env.ensureForeground(w)
+    let undock = LagLayout.dock(app)
+    let saved = (classic: app.preferences.classicSidebar, anim: app.preferences.enableAnimations, old: AppEffects.newPageOld)
+    ctx.onCleanup {
+      AppEffects.newPageOld = saved.old
+      app.preferences.enableAnimations = saved.anim
+      app.preferences.classicSidebar = saved.classic
+      undock()
+    }
+    app.preferences.enableAnimations = true
+
+    let seeded = try await WorkspaceOverviewSpeedSuites.seed(ctx, app)
+    ctx.log("seeded \(seeded.sizes.count) workspaces, \(seeded.sizes.reduce(0, +)) pages")
+    // The seed goes with the test: later specs of the same run don't carry its 1,714 pages, nor its lock
+    // undo entries (they hold the deleted pages; a later Undo would take one).
+    ctx.onCleanup {
+      app.undoStack.removeAll { _ in true }
+      for workspace in app.library.workspaces where seeded.ids.contains(workspace.id) {
+        app.actions.deleteWorkspace(workspace, undoable: false, userInitiated: false)
+      }
+    }
+    // New pages list newest first: made in this order, S is the first page, right under the New Page row (in view).
+    let t = try await ctx.workspace(d, "New Page click", tree: (1...30).reversed().map { (String(format: "p%02d", $0), []) } + [("S", [])])
+    let pageS = try ctx.unwrap(UUID(uuidString: t["S"]).flatMap(app.findTab), "S")
+    let ws = try ctx.unwrap(pageS.workspace, "the front workspace")
+    // Read each time: the sidebar's list is made again when the mode changes (Classic sidebar off brings the workspace row).
+    @MainActor func tabList() throws -> TabListController { try ctx.unwrap(app.dragController.tabList, "tab list") }
+    let content = try ctx.unwrap(w.contentView, "content view")
+    let region = content.convert(content.bounds, to: nil)
+
+    @MainActor func live() -> Int { ws.tabs.filter { !$0.liveState.pendingDeletion }.count }
+    @MainActor func ready() async throws {
+      if env.modals.modal != nil {
+        await E2EInput.press(.escape, in: w)
+        _ = await ctx.poll(timeout: 3) { env.modals.modal == nil }
+      }
+      for page in ws.tabs where page.isFreshNewPage { app.actions.removeTab(page, userInitiated: false, canUndo: false) }
+      if app.currentWorkspace !== ws || ws.primaryTab !== pageS { await d.e2eSelectTab(id: pageS.id.uuidString) }
+      _ = try await ctx.readyBrowser(d, w, pageS.id.uuidString)
+      await E2EInput.move(to: NSPoint(x: content.bounds.maxX - 60, y: content.bounds.midY), in: w)
+      let list = try tabList()
+      _ = await ctx.poll(timeout: 2) {
+        list.tables.allSatisfy { table in
+          (0..<table.numberOfRows).allSatisfy { table.rowView(atRow: $0, makeIfNecessary: false)?.layer?.animationKeys()?.isEmpty ?? true }
+        }
+      }
+      await ctx.sleep(0.35)
+    }
+    @MainActor func newPageRow() throws -> NSPoint? {
+      let list = try tabList()
+      guard let index = list.rows.firstIndex(where: { $0.debugID == "create.main" }), let (table, row) = list.place(ofRow: index) else { return nil }
+      if !table.visibleRect.intersects(table.rect(ofRow: row)) { table.scrollRowToVisible(row) }
+      let frame = table.convert(table.rect(ofRow: row), to: nil)
+      return NSPoint(x: frame.minX + 70, y: frame.midY)
+    }
+
+    struct Click { var oneFrame: Bool; var first: Double; var still: Double; var settled: [UInt8]? }
+    var settledLooks: [String: [String: [UInt8]]] = [:]
+    var failures = 0
+
+    for axOn in [false, true] {
+      for (mode, classic) in [("column", true), ("row", false)] {
+        app.preferences.classicSidebar = classic
+        await ctx.sleep(1.0)
+        try await ready()
+        if axOn { ctx.log("\(mode): AX elements \(Self.axReadAll())") }
+        var clicks: [String: [Click]] = [:]
+        for round in 0..<5 {
+          for old in round % 2 == 0 ? [false, true] : [true, false] {
+            let arm = old ? "old" : "new"
+            AppEffects.newPageOld = old
+            try await ready()
+            let point = try ctx.unwrap(try newPageRow(), "\(mode): the New Page row")
+            let list = try tabList()
+            if axOn { _ = Self.axReadAll() }
+            await ctx.sleep(0.2)
+            let before = live()
+
+            // The first pass after a Core Animation commit with the card in the window: what else it carried.
+            final class Box { var cardPass: (pane: Bool, row: Bool)? }
+            let box = Box()
+            let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue,
+                                                              true, 2_000_100) { _, _ in
+              MainActor.assumeIsolated {
+                guard box.cardPass == nil, let field = CommandBarFieldRegistry.field, field.window === w, !field.isHiddenOrHasHiddenAncestor else { return }
+                let page = ws.primaryTab
+                // The row made in that pass (its row view laid out), not only in the list's data, and in row mode in view
+                // (right under the New Page button). Not "in view" in column mode: the button is the list's last row, kept
+                // on the bottom edge as a copy, and the new page's row comes right above it, just under the visible part;
+                // the list then slides to it (`trackActiveTab`, next turn), as for ⌘T.
+                let made = page.flatMap { list.rowIndex(ofTab: $0.id) }.flatMap(list.place(ofRow:)).map { place in
+                  place.table.rowView(atRow: place.row, makeIfNecessary: false) != nil
+                    && (mode == "column" || place.table.visibleRect.intersects(place.table.rect(ofRow: place.row)))
+                } == true
+                box.cardPass = (app.displayedPrimaryTab === page && page?.isFreshNewPage == true, page?.isFreshNewPage == true && made)
+              }
+            }!
+            let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: region, thumbnails: true), "sampler")
+            await ctx.sleep(0.15)
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+            // As the rig clicks: the pointer moved there with it, down and up at once (from the up).
+            if let e = E2EInput.mouseEvent(.mouseMoved, at: point, in: w, clickCount: 0, pressure: 0) { E2EInput.dispatch(e, via: .post) }
+            if let e = E2EInput.mouseEvent(.leftMouseDown, at: point, in: w) { E2EInput.dispatch(e, via: .post) }
+            let up = try ctx.unwrap(E2EInput.mouseEvent(.leftMouseUp, at: point, in: w, pressure: 0), "mouse up")
+            E2EInput.dispatch(up, via: .post)
+            let opened = await ctx.poll(timeout: 3) { env.modals.modal != nil && live() == before + 1 }
+            await ctx.sleep(1.3)
+            CFRunLoopObserverInvalidate(observer)
+            let samples = sampler.stop()
+            guard ctx.expect(opened, "\(mode) \(arm) r\(round): the click made a New Page and opened its bar", "pages \(before) → \(live())") else {
+              failures += 1
+              continue
+            }
+            ctx.expect(ws.primaryTab?.isFreshNewPage == true && app.displayedPrimaryTab === ws.primaryTab, "\(mode) \(arm) r\(round): the New Page shows")
+            ctx.expect(CommandBarFieldRegistry.field?.tookKeyboard == true, "\(mode) \(arm) r\(round): the bar's field has the keyboard")
+
+            // Window: the first capture that changed (≥ 2 of 64-wide cells by > 6 luma levels), and still: the last
+            // capture whose change, at the rate of a 120 Hz frame, moved ≥ 2 cells by > 6 (the rig's rule).
+            func luma(_ thumb: [UInt8]?) -> [Double]? {
+              guard let thumb, thumb.count >= 4 else { return nil }
+              return stride(from: 0, to: thumb.count - 3, by: 4).map { 0.299 * Double(thumb[$0]) + 0.587 * Double(thumb[$0 + 1]) + 0.114 * Double(thumb[$0 + 2]) }
+            }
+            let t0 = up.timestamp
+            var first = Double.nan, still = Double.nan
+            let lumas = samples.map { luma($0.thumb) }
+            if let baseIndex = samples.lastIndex(where: { $0.time < t0 }), let base = lumas[baseIndex] {
+              for i in (baseIndex + 1)..<samples.count {
+                guard let a = lumas[i - 1], let b = lumas[i] else { continue }
+                let scale = 8.333 / max(1, (samples[i].time - samples[i - 1].time) * 1000)
+                if first.isNaN, zip(base, b).filter({ abs($0 - $1) > 6 }).count >= 2 { first = (samples[i].time - t0) * 1000 }
+                if zip(a, b).filter({ abs($0 - $1) * scale > 6 }).count >= 2 { still = (samples[i].time - t0) * 1000 }
+              }
+            }
+            let card = box.cardPass ?? (false, false)
+            let click = Click(oneFrame: card.pane && card.row, first: first, still: still, settled: samples.last?.thumb)
+            ctx.log(String(format: "%@ %@ %@ r%d: card's commit carried the pane %@, the row %@; first change %.1f, still %.1f ms",
+                           mode, axOn ? "AX" : "no AX", arm, round, card.pane ? "yes" : "no", card.row ? "yes" : "no", first, still))
+            if round > 0 { clicks[arm, default: []].append(click) }
+            if settledLooks["\(mode)\(axOn)"]?[arm] == nil, let look = click.settled { settledLooks["\(mode)\(axOn)", default: [:]][arm] = look }
+
+            await E2EInput.press(.escape, in: w)
+            try await ctx.waitUntil("\(mode) \(arm) r\(round): Esc gives the New Page up, back on S", timeout: 5) {
+              env.modals.modal == nil && live() == before && ws.primaryTab === pageS
+            }
+          }
+        }
+
+        let tag = "\(mode) \(axOn ? "AX" : "no AX")"
+        let new = clicks["new"] ?? [], old = clicks["old"] ?? []
+        ctx.expect(new.allSatisfy(\.oneFrame), "\(tag): every click's card came in the same commit as the New Page and its row",
+                   "\(new.filter(\.oneFrame).count) of \(new.count)")
+        // The probe tells the arms apart: before, the card's commit had neither (the row and the pane came a commit later).
+        // Today's app only. The AppKit twin's old arm comes in one commit too: its views update in its update cycle's
+        // flush, just before the run loop waits (TwinUpdateCycle), after the click's next-turn refresh and row pass, so
+        // the bar's card never went out alone there. Logged for the twin, not checked.
+        if Self.newPageClickInTwin {
+          ctx.log("\(tag): twin, DEW_NEWPAGE_OLD=1: \(old.filter(\.oneFrame).count) of \(old.count) in one commit too (its update cycle runs after the next turn's refresh)")
+        } else {
+          ctx.expect(!old.isEmpty && old.filter(\.oneFrame).count < old.count,
+                     "\(tag): with DEW_NEWPAGE_OLD=1 the card's commit came without the New Page or its row",
+                     "\(old.filter(\.oneFrame).count) of \(old.count) had both")
+        }
+        let (nFirst, oFirst) = (Self.median(new.map(\.first)), Self.median(old.map(\.first)))
+        let (nStill, oStill) = (Self.median(new.map(\.still)), Self.median(old.map(\.still)))
+        ctx.log(String(format: "%@ medians (n %d / %d): first change %.1f vs old %.1f ms; still %.1f vs old %.1f ms (%+.1f)",
+                       tag, new.count, old.count, nFirst, oFirst, nStill, oStill, nStill - oStill))
+        let key = "\(mode)_\(axOn ? "ax" : "noax")"
+        ctx.metric("newpage_click.\(key).still.new", nStill)
+        ctx.metric("newpage_click.\(key).still.old", oStill)
+        ctx.metric("newpage_click.\(key).first.new", nFirst)
+        ctx.metric("newpage_click.\(key).first.old", oFirst)
+        // Timings are metrics only (4 clicks an arm; a late change ~650-740 ms after the click came in both arms on one
+        // Mac): the commit probe above tells the arms apart, and timing runs read the gain.
+        let looks = settledLooks["\(mode)\(axOn)"] ?? [:]
+        let diff = E2EScreenSampler.changedFraction(looks["new"], looks["old"])
+        ctx.expect((diff ?? 1) < 0.01, "\(tag): the settled window looks the same in both arms", diff.map { String(format: "%.3f %% of pixels", $0 * 100) } ?? "not compared")
+        ctx.metric("newpage_click.\(key).settled_diff_pct", (diff ?? .nan) * 100, unit: "%")
+      }
+    }
+    ctx.expect(failures == 0, "every click opened a New Page")
+    AppEffects.newPageOld = saved.old
+    try await ready()
+  }
+}
