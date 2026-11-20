@@ -564,9 +564,7 @@ final class TwinWorkspaceRowTitle: NSView {
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
-      clipsToBounds = false
       motion.wantsLayer = true
-      motion.clipsToBounds = false
       addSubview(motion)
       circle.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
       motion.layer?.addSublayer(emboss.shadow)
@@ -586,6 +584,11 @@ final class TwinWorkspaceRowTitle: NSView {
       super.layout()
       CATransaction.begin()
       CATransaction.setDisableActions(true)
+      // Unclipped, here, once it's in its window: the emboss's shadow reaches past the circle's square, and AppKit sets a
+      // view's clipsToBounds back to true when it's added, so the init's false never held
+      // (20 Nov 2026: the shadow was cut at the bubble's 30 pt square).
+      clipsToBounds = false
+      motion.clipsToBounds = false
       motion.frame = bounds
       // Scaled about its centre.
       motion.layer?.anchorPoint = CGPoint(x: 0.5, y: 0.5)
