@@ -192,8 +192,17 @@ final class TwinIncognitoNewPage: NSView {
         hat.frame = CGRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2 - 24, width: size.width, height: size.height)
       }
     }
+    // Today's `Text` sits in a `.frame(maxWidth: 380)` that is 380 wide, centred in it at its own width: its longest line
+    // counted up to the next whole point, on whole pixels; its lines are centred in that width. A
+    // wrapping label keeps 4 pt either side of its words. Centred in 380 its words drew 0.54 px right.
     let width = min(380, area.width)
-    let h = ceil(line.sizeThatFits(NSSize(width: width, height: .greatestFiniteMagnitude)).height)
-    line.frame = CGRect(x: area.midX - width / 2, y: area.maxY - 70 - h, width: width, height: h)
+    let longest = line.attributedStringValue.boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude),
+                                                          options: [.usesLineFragmentOrigin, .usesFontLeading]).width
+    let textWidth = min(width, ceil(longest))
+    // The field wraps a line that runs within ~0.2 pt of its room: a hair more then, so it keeps today's lines.
+    let room = textWidth - longest < 0.25 ? 0.5 : 0
+    let h = ceil(line.sizeThatFits(NSSize(width: textWidth + 8 + room, height: .greatestFiniteMagnitude)).height)
+    line.frame = CGRect(x: area.midX - width / 2 + (width - textWidth) / 2 - 4 - room / 2, y: area.maxY - 70 - h,
+                        width: textWidth + 8 + room, height: h)
   }
 }
