@@ -1230,9 +1230,16 @@ final class TwinRenameButton: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+  /// Its words' width as a SwiftUI `Text` takes it: up to the next whole point (the label's own
+  /// intrinsic width made "Cancel" a point wider than today's, measured 20 Nov).
+  private var wordsWidth: CGFloat {
+    ceil((label.stringValue as NSString).size(withAttributes: [.font: label.font ?? .systemFont(ofSize: 13, weight: .semibold)]).width)
+  }
+
   override var fittingSize: NSSize {
     let s = label.intrinsicContentSize
-    return NSSize(width: s.width - 4 + 20, height: s.height + 10)
+    // `StandardButtonStyle`'s 10 pt each side, 5 above and below.
+    return NSSize(width: wordsWidth + 20, height: s.height + 10)
   }
 
   func show(cancel: Bool, palette: Palette, appearance: NSAppearance) {
@@ -1264,7 +1271,8 @@ final class TwinRenameButton: NSView {
     defer { TwinLaunchTally.end("renameButton.layout", launchTally) }
     super.layout()
     let s = label.intrinsicContentSize
-    label.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+    let words = wordsWidth
+    label.place(text: CGRect(x: (bounds.width - words) / 2, y: (bounds.height - s.height) / 2, width: words, height: s.height))
   }
 
   override func updateTrackingAreas() {
