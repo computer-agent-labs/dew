@@ -38,10 +38,9 @@ enum TwinPixel {
     return CGRect(x: rect.minX, y: back.minY, width: rect.width, height: back.height)
   }
 
-  /// SwiftUI's frame for a thin shape in `view` (`rect` in its coordinates): both edges on whole window pixels, rounded
-  /// where SwiftUI would have the shape, before any pixel snap a list cell gave its row (`TwinPixelSnapped`): a row under
-  /// a section label starts on a half point in both apps; the twin's cell moves its content to the pixel, SwiftUI rounds
-  /// each view on its own (a 1.5 pt line there is one pixel, not two). nil when it rounds to nothing.
+  /// SwiftUI's frame for a thin shape in `view` (`rect` in its coordinates): both edges on whole pixels of the grid
+  /// SwiftUI lays it out on (`TwinPixelRoot`: the window's, or a list cell's own, as each of today's rows is a hosting
+  /// view of its own). nil when it rounds to nothing (a 0.5 pt line at 1x).
   @MainActor
   static func swiftUIEdges(_ rect: CGRect, in view: NSView) -> CGRect? {
     guard let window = view.window, let height = window.contentView?.bounds.height else {
@@ -49,36 +48,37 @@ enum TwinPixel {
       return bottom > top ? CGRect(x: rect.minX, y: top, width: rect.width, height: bottom - top) : nil
     }
     let scale = window.backingScaleFactor
-    let snap = cellSnap(of: view)
-    // Window y from the top of the content.
+    // The grid's top in window y from the top of the content.
+    let origin = gridTopLeftInWindow(of: view).map { height - $0.y } ?? 0
     func fromTop(_ y: CGFloat) -> CGFloat { height - view.convert(NSPoint(x: 0, y: y), to: nil).y }
     func back(_ t: CGFloat) -> CGFloat { view.convert(NSPoint(x: 0, y: height - t), from: nil).y }
-    let a = fromTop(rect.minY), b = fromTop(rect.maxY)
-    let top = round(min(a, b) - snap, scale: scale), bottom = round(max(a, b) - snap, scale: scale)
+    let a = fromTop(rect.minY) - origin, b = fromTop(rect.maxY) - origin
+    let top = round(min(a, b), scale: scale) + origin, bottom = round(max(a, b), scale: scale) + origin
     guard bottom > top else { return nil }
     let y0 = back(top), y1 = back(bottom)
     return CGRect(x: rect.minX, y: min(y0, y1), width: rect.width, height: abs(y1 - y0))
   }
 }
 
+/// A view whose content SwiftUI would lay out on a pixel grid of its own, starting at its top-left corner, instead of
+/// the window's: a list cell (`HostingCellView`), as each of today's rows is an `NSHostingView` of its own. A row under
+/// a section's 24.5 / 32.5 pt label starts on a half point; today's rows round their text, icons and thin lines from
+/// there, so they're drawn on the half point too (20 Nov: the twin rounded them in the window, a pixel
+/// apart and sharper, and drew Main's hairline that today's rounds away at 1x). `TwinTextPixels` and
+/// `TwinPixel.swiftUIEdges` round from the nearest one.
+@MainActor
+protocol TwinPixelRoot: NSView {}
+
 extension TwinPixel {
-  /// How far the list cells around `view` moved their content down to a whole pixel (`TwinPixelSnapped`), in points.
-  /// SwiftUI rounds a view's frame (text, icons) but draws a shape's path where it falls: a row's pill, its emboss and a
-  /// drag's dashed outline take this back (the outline sat a pixel low after the cell's snap).
+  /// The top-left corner (in the window, y up) of the grid `view` is laid out on: the nearest `TwinPixelRoot` around it;
+  /// nil for the window's own.
   @MainActor
-  static func cellSnap(of view: NSView) -> CGFloat {
-    var snap: CGFloat = 0
+  static func gridTopLeftInWindow(of view: NSView) -> NSPoint? {
     var up: NSView? = view
     while let v = up {
-      if let snapped = v as? TwinPixelSnapped { snap += snapped.pixelSnap }
+      if v is TwinPixelRoot { return v.convert(NSPoint(x: 0, y: v.isFlipped ? 0 : v.bounds.height), to: nil) }
       up = v.superview
     }
-    return snap
+    return nil
   }
-}
-
-/// A view that moved its content down to the next whole window pixel (`HostingCellView`): by how much, in points.
-@MainActor
-protocol TwinPixelSnapped: NSView {
-  var pixelSnap: CGFloat { get }
 }

@@ -816,6 +816,10 @@ final class TwinToasts: NSView {
       super.init(frame: .zero)
       wantsLayer = true
       layerUsesCoreImageFilters = true
+      // A card behind the front one fades each of its layers alone, as SwiftUI's `.opacity` does (an experiment:
+      // a red square under a 50 % white one at opacity 0.5 reads as each layer
+      // faded, masked and scaled too), not as one picture: its glass fill and emboss came out lighter.
+      layer?.allowsGroupOpacity = false
       content.wantsLayer = true
       addSubview(content)
       content.layer?.addSublayer(icon)
