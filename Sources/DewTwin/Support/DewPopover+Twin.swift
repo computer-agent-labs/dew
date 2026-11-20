@@ -790,7 +790,7 @@ final class DewPopoverFrameView: NSView {
       glass.outline = .path { [shape] rect in shape.path(in: rect) }
       glass.dark = dark
       rim.shape = { [shape] rect in shape.path(in: rect) }
-      bakeLight(shape: shape, size: size)
+      bakeLight(shape: shape, size: drawnSize(size))
     }
     applyContrast()
     chainRetries = 10
@@ -799,7 +799,17 @@ final class DewPopoverFrameView: NSView {
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    if let shape, let placed { bakeLight(shape: shape, size: placed.frame.size) }
+    if let shape, let placed { bakeLight(shape: shape, size: drawnSize(placed.frame.size)) }
+  }
+
+  /// The bubble's size as today's `DewPopoverChrome` draws its glass and rim: a SwiftUI frame, on whole pixels (a half
+  /// going up). The bubble is the body plus Apple's 10.75 pt tip, so a side tip makes it a fraction wide; SwiftUI's glass
+  /// and edge line reach the next pixel, where ours stopped 0.25 pt short and drew the right edge's line over two pixels
+  /// (the password generator's and the extension ghosts' popovers). The content's cut stays at the exact shape, as today's
+  /// mask (`bubblePath`).
+  private func drawnSize(_ size: CGSize) -> CGSize {
+    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    return CGSize(width: TwinPixel.round(size.width, scale: scale), height: TwinPixel.round(size.height, scale: scale))
   }
 
   /// The page rows' emboss light on the body (`EmbossedEdges.drawLight`, `TwinEmboss`'s picture), none where the tip
@@ -867,6 +877,8 @@ final class DewPopoverFrameView: NSView {
     guard let layout = placed, let bubblePath else { return }
     let size = layout.frame.size
     let bounds = CGRect(origin: .zero, size: size)
+    let drawn = CGRect(origin: .zero, size: drawnSize(size))
+    let drawnPath = shape.map { $0.path(in: drawn) } ?? bubblePath
     let t = DewPopoverLayout.tipStyle.length
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -890,11 +902,11 @@ final class DewPopoverFrameView: NSView {
         MainActor.assumeIsolated { self?.needsLayout = true }
       }
     }
-    light.frame = bounds
-    edge.frame = bounds
-    edge.path = bubblePath
-    edgeClip.frame = bounds
-    edgeClip.path = bubblePath
+    light.frame = drawn
+    edge.frame = drawn
+    edge.path = drawnPath
+    edgeClip.frame = drawn
+    edgeClip.path = drawnPath
     CATransaction.commit()
     // The body is the bubble without its tip; the content's fill reaches into the tip (`popoverFill`'s bleed).
     let origin: CGPoint = switch layout.side {
