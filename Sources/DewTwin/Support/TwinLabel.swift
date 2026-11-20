@@ -490,18 +490,22 @@ extension NSTextField {
 
 /// SwiftUI's placement of a `Text`: its origin on the window's pixel grid, a half going right and down.
 /// Rounded in the window's space, so a label in a container that sits on a
-/// fraction still lands on whole pixels; before it's in a window, left as asked (it's snapped once it arrives).
+/// fraction still lands on whole pixels; before it's in a window, left as given (it's snapped once it arrives). Inside a
+/// `TwinPixelRoot` (a list cell, as each of today's rows is a hosting view of its own) the grid starts at that view's
+/// top-left corner instead.
 @MainActor
 enum TwinTextPixels {
   static func snapped(_ frame: NSRect, in superview: NSView?) -> NSRect {
     guard let superview, let window = superview.window else { return frame }
     let scale = window.backingScaleFactor
     guard scale > 0 else { return frame }
-    // The top-left corner in the window (y up): x half to the right, y half down the screen (to the smaller y).
+    // The top-left corner in the window (y up): x half to the right, y half down the screen (to the smaller y), from
+    // the grid's own corner.
     let topLeft = NSPoint(x: frame.minX, y: superview.isFlipped ? frame.minY : frame.maxY)
     let inWindow = superview.convert(topLeft, to: nil)
-    let x = (inWindow.x * scale + 0.5).rounded(.down) / scale
-    let y = (inWindow.y * scale - 0.5).rounded(.up) / scale
+    let grid = TwinPixel.gridTopLeftInWindow(of: superview) ?? .zero
+    let x = ((inWindow.x - grid.x) * scale + 0.5).rounded(.down) / scale + grid.x
+    let y = ((inWindow.y - grid.y) * scale - 0.5).rounded(.up) / scale + grid.y
     guard abs(x - inWindow.x) > 0.001 || abs(y - inWindow.y) > 0.001 else { return frame }
     let back = superview.convert(NSPoint(x: x, y: y), from: nil)
     return NSRect(x: back.x, y: superview.isFlipped ? back.y : back.y - frame.height, width: frame.width, height: frame.height)

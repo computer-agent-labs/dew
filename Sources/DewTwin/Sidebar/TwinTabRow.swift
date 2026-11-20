@@ -1573,13 +1573,6 @@ final class TwinTabRow: NSView {
       dropOutline.fillColor = color.opacity(lit ? 0.12 : 0).cgColor(in: appearance)
       dropOutline.strokeColor = color.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
     }
-    // The pill, its emboss and the drag's outline where SwiftUI draws their paths, before the cell's pixel snap (which
-    // its text and icons keep, as SwiftUI rounds their frames).
-    let unsnap = TwinPixel.cellSnap(of: self)
-    let shapeShift = unsnap == 0 ? CATransform3DIdentity : CATransform3DMakeTranslation(0, -unsnap, 0)
-    for l in [fill, emboss.shadow, emboss.light, dropOutline] as [CALayer] where !CATransform3DEqualToTransform(l.transform, shapeShift) {
-      l.transform = shapeShift
-    }
     // Icon slot: 25 pt after 5 pt of padding; the favicon centred in it.
     let slot = CGRect(x: pillRect.minX + Metrics.tabPadding, y: pillRect.minY, width: Metrics.leftIconWidth, height: pillRect.height)
     // On whole pixels, as SwiftUI centres it (12.5 pt down goes to 13; Core Animation drew it a pixel higher).

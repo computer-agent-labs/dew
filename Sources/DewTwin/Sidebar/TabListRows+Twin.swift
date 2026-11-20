@@ -136,7 +136,7 @@ struct RowContent {
 }
 
 /// The view a pinned row's copy is drawn in (`TabListContainerView.Part`).
-final class RowHost: NSView {
+final class RowHost: NSView, TwinPixelRoot {
   private var content: NSView?
 
   /// Before it's added: sized by the list, not by its content.
@@ -160,10 +160,8 @@ final class RowHost: NSView {
 }
 
 /// Reusable table cell holding a row's view.
-final class HostingCellView: NSTableCellView, TwinPixelSnapped {
+final class HostingCellView: NSTableCellView, TwinPixelRoot {
   private var content: NSView?
-  /// How far its content was moved down to a whole window pixel (`placeContent`).
-  private(set) var pixelSnap: CGFloat = 0
   /// The row it was last given (tests: `rowsMismatchFreshReading`; TabListTable+SwiftUI.swift's has it too).
   var rowID: SidebarRow.RowID?
   /// The window's current workspace as its page rows read it (`RowCellCurrentWorkspace`; TabListTable+SwiftUI.swift's
@@ -206,30 +204,12 @@ final class HostingCellView: NSTableCellView, TwinPixelSnapped {
     placeContent()
   }
 
-  /// The row at the cell's bounds, moved down to the next whole pixel in the window when the cell starts between two:
-  /// SwiftUI lays every view out on whole pixels in the window (a half going down), and rows under a section's label
-  /// (24.5 / 32.5 pt) start on a half point, where the twin's text and icons were drawn a pixel off.
+  /// The row at the cell's bounds, where the table puts it: a row under a section's 24.5 / 32.5 pt label starts on a
+  /// half point, and today's hosting view keeps it there, laying its content out on a pixel grid from its own corner
+  /// (`TwinPixelRoot`). (The twin moved it to a whole window pixel until 20 Nov: its rows sat a pixel below today's.)
   private func placeContent() {
     guard let content else { return }
-    var frame = bounds
-    // Within its table: the half points come from the rows' heights (a section label's 24.5 / 32.5 pt). The list's own
-    // scroll isn't rounded again (today's rows keep the place they were laid out in as the list scrolls; measured: a
-    // drag's rows rounded in the window sat a pixel low).
-    var table: NSView? = superview
-    while let t = table, !(t is NSTableView) { table = t.superview }
-    if let window, let table {
-      let p = convert(NSPoint(x: 0, y: isFlipped ? bounds.minY : bounds.maxY), to: table)
-      let top = table.isFlipped ? p.y : table.bounds.height - p.y
-      let shift = TwinPixel.round(top, scale: window.backingScaleFactor) - top
-      // Not while a page is dragged: today's rows making room for it keep their unrounded places (snapped,
-      // every row of a drag sat a pixel below today's; measured, not explained).
-      let dragging = (NSApp.delegate as? AppDelegate)?.appState?.sidebar.tabDrag != nil
-      let snap = abs(shift) > 0.001 && !dragging ? shift : 0
-      // Its shapes take the snap back (`TwinPixel.cellSnap`): laid out again when it changes.
-      if snap != pixelSnap { pixelSnap = snap; content.needsLayout = true }
-      frame.origin.y += isFlipped ? pixelSnap : -pixelSnap
-    }
-    if content.frame != frame { content.frame = frame }
+    if content.frame != bounds { content.frame = bounds }
   }
 
   // Launch tally: the cell and its row joining the window (layers, tracking areas, tooltips), and its tracking areas.
@@ -242,20 +222,6 @@ final class HostingCellView: NSTableCellView, TwinPixelSnapped {
     super.viewDidMoveToWindow()
     if window != nil { SidebarCellCounters.rowHostsJoinedWindow += 1 }
     placeContent()
-  }
-
-  /// The row view the cell is in, followed as the table moves it (a row inserted or gone above): the content's pixel
-  /// snap goes with it (`placeContent`).
-  private var rowViewMoves: NSObjectProtocol?
-  override func viewDidMoveToSuperview() {
-    super.viewDidMoveToSuperview()
-    if let rowViewMoves { NotificationCenter.default.removeObserver(rowViewMoves) }
-    rowViewMoves = nil
-    guard let rowView = superview else { return }
-    rowView.postsFrameChangedNotifications = true
-    rowViewMoves = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: rowView, queue: nil) { [weak self] _ in
-      MainActor.assumeIsolated { self?.placeContent() }
-    }
   }
 
   override func updateTrackingAreas() {
@@ -332,6 +298,8 @@ extension TabListController {
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
     case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
     case .folderDropArea(let folder): return RowContent(app: app, kind: .folderDropArea(folder, card: row.card ?? .init(top: true, bottom: true)))
+    // The Agents workspace's hub rows (main bc51b0f88, `NewChatRowView`, `AgentHubHeaderRow`): its own port, pending.
+    default: return RowContent(app: app, kind: .notBuilt("the Agents hub's rows"))
     }
   }
 }
