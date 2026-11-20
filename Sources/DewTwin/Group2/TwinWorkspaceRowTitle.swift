@@ -390,16 +390,15 @@ final class TwinWorkspaceRowTitle: NSView {
     // the Spacer too, so the name has the button's room less that gap (the twin's name was 6 pt wider).
     let room = max(0, switcherFrame.maxX - x - Self.nameGap)
     // Cut as SwiftUI cuts (`TwinTailCut`), shown as it is: AppKit's own tail cut keeps more of the words.
-    let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-    let words = TwinTailCut.cut(shown.title, attributes: [.font: font, .kern: 0.1], width: room)
-    if shownName != words {
-      shownName = words
-      name.attributedStringValue = NSAttributedString(string: words, attributes: [
-        .font: font,
-        .kern: 0.1,
-        .foregroundColor: NSColor.labelColor.opacity(0.9),
-        .paragraphStyle: Self.clipping,
-      ])
+    let words = TwinTailCut.cut(shown.title, attributes: [
+      .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
+      .kern: 0.1,
+      .foregroundColor: NSColor.labelColor.opacity(0.9),
+      .paragraphStyle: Self.clipping,
+    ], width: room)
+    if shownName != words.string {
+      shownName = words.string
+      name.attributedStringValue = words
       // Read whole, as SwiftUI's Text is read however it's cut.
       name.setAccessibilityValue(shown.title)
     }

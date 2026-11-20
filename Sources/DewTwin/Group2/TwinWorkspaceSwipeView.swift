@@ -993,13 +993,12 @@ final class TwinWorkspaceColumnPreview: NSView {
       // The name's room less the HStack's 8 pt gap before its Spacer, cut as SwiftUI cuts (`TwinWorkspaceRowTitle`'s name,
       // measured).
       let room = max(0, bounds.width - Metrics.tabPadding - x - TwinWorkspaceRowTitle.nameGap)
-      let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-      name.attributedStringValue = NSAttributedString(string: TwinTailCut.cut(ws.title, attributes: [.font: font, .kern: 0.1], width: room), attributes: [
-        .font: font,
+      name.attributedStringValue = TwinTailCut.cut(ws.title, attributes: [
+        .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
         .kern: 0.1,
         .foregroundColor: NSColor.labelColor.opacity(0.9),
         .paragraphStyle: TwinWorkspaceRowTitle.clipping,
-      ])
+      ], width: room)
       let s = name.intrinsicContentSize
       name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(s.height)) / 2, width: room + 4, height: ceil(s.height))
     }
