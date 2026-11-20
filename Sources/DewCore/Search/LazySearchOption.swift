@@ -45,7 +45,8 @@ public enum LazySearchAction: Equatable, Sendable {
   case answerAgent(id: String, done: Bool, reply: String?)
   /// One agent's scope: stops it (its commands refused) or lets it go on.
   case stopAgent(id: String, stop: Bool)
-  /// A place in a web app (`AppScopes`): opened in that app's page (its applet, or an open page of it), else a new one.
+  /// A row of a web app's scope (`AppScopes`: a place, its search, an action): opened in the app's applet in this
+  /// workspace, else a new page; a place already open in a page here jumps to it (`LazySearchModel.appTarget`).
   case openInApp(url: URL, appID: String)
   /// The suggestion Dew offers (`Suggestions`): takes it.
   case suggestion(id: String)
@@ -237,6 +238,13 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
   public var agentID: String? {
     guard let range = id.range(of: "|agent:") else { return nil }
     return String(id[range.upperBound...])
+  }
+
+  /// A place's row in a web app's scope (`appScopeSections`), not its search or an action: only a place jumps to a page
+  /// that already shows it.
+  public var isAppPlace: Bool {
+    if case .openInApp = action { return id.contains("|place:") }
+    return false
   }
 
   /// Modifiers a row accepts.
