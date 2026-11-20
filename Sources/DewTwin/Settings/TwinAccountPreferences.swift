@@ -659,15 +659,17 @@ final class TwinAutoSyncGrid: NSView {
       return 15 + 28 + 8 + titleHeight(inner) + 8 + textHeight(inner) + 15
     }
 
-    /// Its lines' height, `lines` of them when kept (`.lineLimit(_:reservesSpace: true)`).
-    private func titleHeight(_ inner: NSSize) -> CGFloat {
-      guard let lines, let font = title.font else { return ceil(title.sizeThatFits(inner).height) }
-      return ceil(CGFloat(lines) * (font.ascender - font.descender + font.leading))
-    }
+    /// Its lines' height, `lines` of them when kept (`.lineLimit(_:reservesSpace: true)`): as tall as that many lines of
+    /// its own text take (never shorter than the words, which a field would cut to one line).
+    private func titleHeight(_ inner: NSSize) -> CGFloat { keptHeight(title, inner) }
+    private func textHeight(_ inner: NSSize) -> CGFloat { keptHeight(text, inner) }
 
-    private func textHeight(_ inner: NSSize) -> CGFloat {
-      guard let lines, let font = text.font else { return ceil(text.sizeThatFits(inner).height) }
-      return ceil(CGFloat(lines) * (font.ascender - font.descender + font.leading))
+    private func keptHeight(_ label: NSTextField, _ inner: NSSize) -> CGFloat {
+      let own = ceil(label.sizeThatFits(inner).height)
+      guard let lines, let font = label.font else { return own }
+      let probe = NSTextField(wrappingLabelWithString: Array(repeating: "Wg", count: lines).joined(separator: "\n"))
+      probe.font = font
+      return max(own, ceil(probe.sizeThatFits(NSSize(width: 1000, height: CGFloat.greatestFiniteMagnitude)).height))
     }
 
     override func layout() {
@@ -701,7 +703,7 @@ final class TwinAutoSyncGrid: NSView {
       text.textColor = .secondaryLabelColor
       // Kept lines: the words at the top of their room.
       let th = titleHeight(inner), xh = textHeight(inner)
-      let tw = min(th, ceil(title.sizeThatFits(inner).height)), xw = min(xh, ceil(text.sizeThatFits(inner).height))
+      let tw = ceil(title.sizeThatFits(inner).height), xw = ceil(text.sizeThatFits(inner).height)
       title.frame = CGRect(x: 8, y: 15 + 28 + 8, width: inner.width, height: tw)
       text.frame = CGRect(x: 8, y: 15 + 28 + 8 + th + 8, width: inner.width, height: xw)
     }
