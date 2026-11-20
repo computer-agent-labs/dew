@@ -399,6 +399,8 @@ enum PixelSidebarRow {
       if let cf = l.compositingFilter { s += " comp=\(cf)" }
       if let fs = l.filters, !fs.isEmpty { s += " filters=\(fs)" }
       if let fs = l.backgroundFilters, !fs.isEmpty { s += " bgfilters=\(fs.count)" }
+      if l.cornerRadius > 0 { s += String(format: " r=%.2f %@", l.cornerRadius, l.cornerCurve.rawValue) }
+      if let sh = l as? CAShapeLayer, let p = sh.path { let b = p.boundingBox; s += String(format: " path(%.1f,%.1f %.1fx%.1f)", b.minX, b.minY, b.width, b.height) }
       if l.mask != nil { s += " mask" }
       if l.shadowOpacity > 0 { s += String(format: " shadow=%.3f", l.shadowOpacity) }
       if let c = l.contents { s += " contents=\(type(of: c as AnyObject))" }
@@ -406,6 +408,21 @@ enum PixelSidebarRow {
       for sub in l.sublayers ?? [] { walk(sub, depth + 1) }
     }
     walk(root, 0)
+  }
+
+  /// Diagnosis only, with `DEW_PX_LAYERDUMP=1`: every view whose type names a bubble (the workspace title's), its
+  /// frame in the window and its layer tree.
+  static func logBubbles(_ ctx: E2EContext, _ root: NSView, _ label: String) {
+    guard ProcessInfo.processInfo.environment["DEW_PX_LAYERDUMP"] == "1" else { return }
+    func find(_ v: NSView) {
+      if String(describing: type(of: v)).contains("Bubble") {
+        let f = v.convert(v.bounds, to: nil)
+        ctx.log(String(format: "layers bubble %@: %@ in window (%.2f,%.2f %.2fx%.2f)", label, String(describing: type(of: v)), f.minX, f.minY, f.width, f.height))
+        logLayers(ctx, v, "bubble \(label)")
+      }
+      for sub in v.subviews { find(sub) }
+    }
+    find(root)
   }
 
   static func drip(_ ctx: E2EContext) async throws {
@@ -424,6 +441,7 @@ enum PixelSidebarRow {
         await ctx.sleep(0.4)
         shoot(rig, "drip", "open", String(format: "f%02d-%@", i, look))
         if i == dripTimes.count - 1 { logLayers(ctx, view, "drip open \(look) t=\(t)") }
+        if i == 3, let root = rig.w.contentView { logBubbles(ctx, root, "drip open \(look) t=\(t)") }
       }
       view.dripHeldAt = nil
       try await ctx.waitUntil("\(look): the row is out", timeout: 3) { rig.row.isInteractive }
