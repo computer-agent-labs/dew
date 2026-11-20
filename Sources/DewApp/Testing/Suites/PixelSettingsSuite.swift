@@ -224,7 +224,10 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           await ctx.sleep(0.4)
         }
 
-        try await E2EDew.signIn(ctx, email: "pixel@example.com", name: "Pixel Tester")
+        // The member card's mascot comes from the user id and its stamp from the first sign-in: pinned, so today and the
+        // twin draw the same card (the mock's random id gave each run its own mascot). 1 Oct 2026, 12:00 UTC.
+        try await E2EDew.signIn(ctx, email: "pixel@example.com", name: "Pixel Tester",
+                                pinned: ("0E2E0000-0000-4000-8000-000000000142", 1_790_856_000_000))
         for look in PixelSettings.looks {
           await px.setLook(look)
           if await px.open(.account, waitFor: "preferences.account.list") {
