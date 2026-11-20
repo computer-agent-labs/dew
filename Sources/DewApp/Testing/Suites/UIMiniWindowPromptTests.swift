@@ -15,6 +15,10 @@ extension UISuites {
       let questions = try ctx.unwrap(app.effects.miniWindows.modals(for: tab.id), "the mini-window's questions")
       let b = try ctx.unwrap(d.e2eBrowser(tabID: id), "page browser")
       try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      // Its steps act in the mini-window, so that's the window each step's foreground check holds: checked against the main
+      // window, the check made the main window key again before each step, and step 5's click into the pop-up's field was
+      // an activating click into a window without the keyboard, which the pop-up's page doesn't take.
+      ctx.guardWindow = mini
       // A sign-in pop-up left open by a failed step must not cover the next tests' main window.
       ctx.onCleanup {
         for presenter in [app.modals] + app.effects.miniWindowTabs.compactMap({ app.effects.miniWindows.modals(for: $0.id) }) {
@@ -102,6 +106,7 @@ extension UISuites {
         ctx.expect(questions.current?.isPopup == true, "the pop-up stays")
       }
 
+      ctx.guardWindow = w   // this step ends in the main window
       try await ctx.step("the page goes back to the main window and out again: its pop-up follows; finishing the sign-in closes it") {
         let popup = try ctx.unwrap(d.e2eBrowser(tabID: popupID), "pop-up browser")
         app.effects.returnFromMiniWindow(tab)

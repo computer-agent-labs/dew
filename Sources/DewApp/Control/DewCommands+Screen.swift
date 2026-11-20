@@ -309,6 +309,8 @@ extension DewCommands {
     try await requireAgentAccess(at: point, in: window)
     try await requireAgentAccessForCommandBarScript()
     await WindowInput.move(to: point, in: window, via: .send)
+    // With Dew in the background the sidebar's hover follows this point, not the person's pointer in their app.
+    AgentHoverPointer.moved(to: point, in: window)
     try requireNoAgentQuestion()
     try requireNoPermissionQuestion(in: window)
     try requireNoPause()

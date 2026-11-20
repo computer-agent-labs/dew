@@ -92,6 +92,73 @@ extension UISuites {
       created.liveState.editingAttribute = nil
     }
 
+    // A new workspace's settings, then its icon button: the popover grows for the icon picker at once.
+    // It kept the settings' height most times, its content centred in it, the name cut at the top and the grid after
+    // Favorites at the bottom, until a hover redrew the title: it only took its content's size when the title drew, which
+    // could come first (`DewPopoverHostingController`). Rounds at different delays once the settings stop moving. Then its glass
+    // and rim stayed short, the content running past the bubble's outline.
+    s.test("sidebar create menu: a new workspace's icon picker opens at its full size", requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let home = try await ctx.workspace(d, "Icon picker size", tree: [("i1", [])])
+      await d.e2eSelectTab(id: home["i1"])
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.4)
+      let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
+
+      for (round, delay) in [0.0, 0.05, 0.15, 0.4, 1.0].enumerated() {
+        let before = Set(app.library.workspaces.map(\.id))
+        await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
+        try await ctx.waitUntil("the menu opens", timeout: 3) { windowShowing("sidebar.createMenu.workspace") != nil }
+        await ctx.sleep(0.35)
+        let (rw, row) = try ctx.unwrap(windowShowing("sidebar.createMenu.workspace"), "New Workspace")
+        await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: rw)
+        try await ctx.waitUntil("a new workspace, its settings open", timeout: 4) {
+          (app.currentWorkspace.map { !before.contains($0.id) } ?? false) && windowShowing("workspaceSettings.icon") != nil
+        }
+        let created = try ctx.unwrap(app.currentWorkspace, "the new workspace")
+        ctx.onCleanup { if app.library.workspaces.contains(created) { app.actions.deleteWorkspace(created, undoable: false) } }
+        // Just after a launch the settings can change size a moment after they open, their extensions section filling in
+        // as the installed extensions load (it once opened 24 pt taller and shrank, 258 → 234 pt), and the popover follows
+        // its content, so a click where the icon button first was can miss it. Each round's delay starts once they stop
+        // moving (polled every 0.25 s).
+        var last: [CGRect]?
+        try await ctx.waitUntil("the settings stop moving", timeout: 3, poll: 0.25) {
+          let now = windowShowing("workspaceSettings.icon").map { [$0.0.frame, $0.1] }
+          defer { last = now }
+          return now != nil && now == last
+        }
+        await ctx.sleep(delay)
+        let (pw, icon) = try ctx.unwrap(windowShowing("workspaceSettings.icon"), "the icon button")
+        let settingsHeight = pw.frame.height
+        await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: pw)
+        try await ctx.waitUntil("the icon picker shows", timeout: 3) {
+          created.liveState.editingAttribute == .icon && E2EViewFrames.frame("workspaceSettings.iconPicker", in: pw) != nil
+        }
+        await ctx.sleep(0.5)
+        let bounds = try ctx.unwrap(pw.contentView?.bounds, "the popover's content")
+        let name = try ctx.unwrap(E2EViewFrames.frame("workspaceSettings.name", in: pw), "the name field")
+        let picker = try ctx.unwrap(E2EViewFrames.frame("workspaceSettings.iconPicker", in: pw), "the picker")
+        ctx.log("round \(round) (\(delay) s): settings \(settingsHeight) → popover \(pw.frame.size), name \(name), picker \(picker)")
+        ctx.expect(name.maxY <= bounds.maxY - 10 && picker.minY >= bounds.minY + 10,
+                   "round \(round): the name and the whole picker are inside the popover", "name \(name) picker \(picker) in \(bounds)")
+        // The bubble's glass and rim, drawn from the window view's top, fill the window (they once took the change twice
+        // and the outline ended above the picker's last rows).
+        let frameView = try ctx.unwrap(pw.contentView, "the popover's view")
+        let layers = frameView.subviews.map { "\(type(of: $0)) \($0.frame)" }
+        ctx.expect(frameView.frame.size == pw.frame.size && frameView.subviews.filter { $0.frame != frameView.bounds }.count <= 1,
+                   "round \(round): the bubble's glass and rim are the popover's size", "\(pw.frame.size): \(layers)")
+        _ = ctx.capture(pw, "new-workspace-icon-picker-\(round)")
+        created.liveState.editingAttribute = nil
+        app.actions.deleteWorkspace(created, undoable: false)
+        try await ctx.waitUntil("back on the first workspace", timeout: 4) {
+          d.e2eCurrentWorkspaceID() == home.ws && windowShowing("workspaceSettings.icon") == nil
+        }
+        await ctx.sleep(0.3)
+      }
+    }
+
     s.test("sidebar create menu: ↓ ↑ move through the rows, Return, Space and the keypad's Enter run New Folder; New Folder is off in Shared with me",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()

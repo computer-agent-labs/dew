@@ -24,9 +24,11 @@ extension WindowInput {
   /// so a posted move alone hovers a nested NSHostingView (sidebar rows in their NSTableView cells) only until that
   /// re-check sends it mouseExited at the real cursor's position (measured: entered at the posted point, exited at the
   /// cursor's). The window-sized root hosting view doesn't notice (the real cursor stays inside it), which is why tile
-  /// and toast hover seemed to work with posted moves. Warping needs no permission but only works while the app is
-  /// active; background runs never move the user's cursor: the posted event moves the test's own pointer there
-  /// (`E2EVirtualPointer`: the pointer location, tracking-area events, the window under it).
+  /// and toast hover seemed to work with posted moves. Warping needs no permission. It happens while the app is active,
+  /// or behind because the test put it there (`ActivationWatch.isBehindOnPurpose`: an inactive app's hover follows the
+  /// real pointer too, and without the warp a foreground run's hover with Dew behind never happened), never once
+  /// someone else took the front; background runs never move the user's cursor: the posted event moves the test's own
+  /// pointer there (`E2EVirtualPointer`: the pointer location, tracking-area events, the window under it).
   ///
   /// Typing hides the pointer until it moves (`NSCursor.setHiddenUntilMouseMoves`: Lazy Search's arrows, any text field),
   /// and a warp isn't a move: hidden, the pointer reached no hover for the rest of the run (measured on a test Mac: a
@@ -34,7 +36,7 @@ extension WindowInput {
   /// Where the window server gives the real pointer to another app's window (macOS 27's Notification Center over the
   /// main display, an alert), Dew sees no hover at all: that spot is noted (`coveredSpots`) and a failing test is ENV.
   static func hover(to point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) async {
-    if NSApp.isActive, !E2EBackground.enabled, let primary = NSScreen.screens.first {
+    if NSApp.isActive || ActivationWatch.isBehindOnPurpose, !E2EBackground.enabled, let primary = NSScreen.screens.first {
       NSCursor.setHiddenUntilMouseMoves(false)
       let screen = window.convertPoint(toScreen: point)
       CGWarpMouseCursorPosition(CGPoint(x: screen.x, y: primary.frame.maxY - screen.y))

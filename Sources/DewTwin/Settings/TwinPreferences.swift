@@ -717,6 +717,10 @@ enum TwinGeneralPreferences {
     }
     // Coming back from System Settings (or a link router's own) reads the default browser again.
     built.reloadsOnActivation()
+    // The theme alert's Change Theme opens the page at Look, Theme first (today's `SettingsScrollMark`).
+    if env.settingsScrollTarget == "settings.theme" {
+      built.opensScrolledTo = ("Look", { env.settingsScrollTarget = nil })
+    }
     page = built
     return built
   }

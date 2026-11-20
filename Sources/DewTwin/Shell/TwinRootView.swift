@@ -122,6 +122,8 @@ final class TwinRootView: NSView {
     state = ShellState(app)
     presence = Presence(app)
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
+    // Nothing under a modal hovers (today's RootHostingView, 9f504aedd).
+    TwinModalHoverGate.install()
     TwinRootView.announceOnce()
     TwinCountsWrites.watch(app)
     wantsLayer = true

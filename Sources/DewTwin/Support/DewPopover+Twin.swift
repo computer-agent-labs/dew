@@ -539,6 +539,9 @@ final class DewPopover: NSObject {
     let dark = ColorMath.isDark(panel.appearance ?? view.effectiveAppearance)
     frameView.apply(layout, shape: shape, body: body, dark: dark)
     if panel.frame != layout.frame { panel.setFrame(layout.frame, display: true) }
+    // The window's view at the window's size, whatever AppKit did with the frame (today's `fitView`, cea197374).
+    let windowSize = panel.contentRect(forFrameRect: panel.frame).size
+    if frameView.frame != CGRect(origin: .zero, size: windowSize) { frameView.frame = CGRect(origin: .zero, size: windowSize) }
     shadow?.show(shape, bubble: layout.frame, margin: Self.margin, dark: dark,
                  scale: parent.backingScaleFactor)
   }
@@ -867,7 +870,11 @@ final class DewPopoverFrameView: NSView {
     let t = DewPopoverLayout.tipStyle.length
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for view in [glass, veilView, clip, rim, overlay] as [NSView] { view.frame = bounds }
+    // The glass, rim and the layers over and under the content fill the window's view, as today's do (cea197374): AppKit
+    // puts the window on whole points (320.75 pt wide → 321), and its view takes the window's size (`DewPopover.place`).
+    // The clip keeps the bubble's own size.
+    for view in [glass, veilView, rim, overlay] as [NSView] where view.frame != self.bounds { view.frame = self.bounds }
+    clip.frame = bounds
     veil.frame = bounds
     veil.path = bubblePath
     mask.frame = clip.bounds

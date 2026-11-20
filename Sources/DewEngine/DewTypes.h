@@ -505,7 +505,14 @@ NS_SWIFT_UI_ACTOR
 /// Chromium asked Dew instead of making its own dialog (patch 0032): this answer is the install's only confirmation,
 /// so nobody to ask means no.
 @property(nonatomic, readonly) BOOL finalConfirmation;
+/// A Web Store theme, which Dew doesn't install: the engine has already declined it (the store's call ended as
+/// cancelled), so the app only says so, and any answer does nothing.
+@property(nonatomic, readonly) BOOL declinedTheme;
 - (void)respondInstall:(BOOL)install;
 @end
+
+/// Load unpacked's error for a theme's folder, which Dew doesn't load (ExtensionsController maps it to
+/// ThemeNotSupportedError).
+FOUNDATION_EXPORT NSString* const DewThemesNotSupported;
 
 NS_ASSUME_NONNULL_END

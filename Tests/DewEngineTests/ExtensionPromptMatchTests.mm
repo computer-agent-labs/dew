@@ -93,13 +93,22 @@ Prompt Ask(const char* kind, int browser_id, const char* extension_id = kExt) {
   XCTAssertTrue(RouteOf("uninstall", false, false, false) == Route::kRemovalPrompt);
 }
 
-// Chrome installs a Web Store theme without asking anyone: Dew asks first for a theme, and only then (Chrome asks too).
-- (void)testStoreCallGoesToChromeOnlyWhenChromeWillAsk {
-  XCTAssertTrue(StoreCallGoesToChrome(true, true, false, false));
-  XCTAssertFalse(StoreCallGoesToChrome(true, true, true, true), @"a theme");
-  XCTAssertTrue(StoreCallGoesToChrome(true, false, false, false), @"a manifest Dew can't read (comments), no theme key");
-  XCTAssertFalse(StoreCallGoesToChrome(true, false, false, true), @"a manifest Dew can't read, with a theme key");
-  XCTAssertFalse(StoreCallGoesToChrome(false, true, false, false), @"an engine without patch 0032");
+// A theme, or a manifest Dew can't read that may be one, is caught; a readable non-theme isn't, even naming "theme".
+- (void)testPossibleTheme {
+  XCTAssertTrue(IsPossibleTheme(true, true, true), @"a theme");
+  XCTAssertFalse(IsPossibleTheme(true, false, false), @"an extension");
+  XCTAssertFalse(IsPossibleTheme(true, false, true), @"a readable extension whose text has \"theme\" (a nested key)");
+  XCTAssertTrue(IsPossibleTheme(false, false, true), @"a manifest Dew can't read (comments), with the theme key");
+  XCTAssertFalse(IsPossibleTheme(false, false, false), @"a manifest Dew can't read, without it");
+}
+
+// Chrome installs a Web Store theme without asking anyone: Dew declines one on every engine, before it could reach
+// Chrome; an extension goes to Chrome only when Chrome will ask Dew (patch 0032).
+- (void)testStoreCallDeclinesThemesOnEveryEngine {
+  XCTAssertTrue(StoreCallOf(true, true) == StoreCall::kDeclineTheme, @"a theme, patch 0032");
+  XCTAssertTrue(StoreCallOf(false, true) == StoreCall::kDeclineTheme, @"a theme, an engine without patch 0032");
+  XCTAssertTrue(StoreCallOf(true, false) == StoreCall::kToChrome, @"an extension, patch 0032");
+  XCTAssertTrue(StoreCallOf(false, false) == StoreCall::kAskFirst, @"an extension, an engine without patch 0032");
 }
 
 @end

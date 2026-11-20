@@ -184,7 +184,11 @@ struct TabRowView: View {
             .padding(.leading, tabPadding)
         }
         pillButton
-        .offset(pressed ? Self.pressTravel : .zero)
+        // Drawn moved, not laid out moved: the whole pill takes the press as one picture. An `.offset` hands the travel
+        // to each piece of text to animate on its own, and the title, which never animates (`TabRowTitle`), jumped
+        // while the pill and its "double-click to rename" line glided. Only `pressed` drives it; the indent, the width
+        // and a recycled cell's new page move the pill as before.
+        .modifier(TabRowPressOffset(offset: pressed ? Self.pressTravel : .zero).ignoredByLayout())
         // Pointer action: none — the press look
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($mouseDown) { _, down, _ in down = true })
         .onChange(of: mouseDown) { _, down in press(down) }
@@ -542,6 +546,21 @@ struct TabRowView: View {
 }
 
 // MARK: - Pieces
+
+/// The pill's press travel (`TabRowView.pressTravel`), animated here and applied to the drawn pill, so the title's
+/// "never animate" guards can't make it jump.
+nonisolated private struct TabRowPressOffset: GeometryEffect {
+  var offset: CGSize
+
+  var animatableData: AnimatablePair<CGFloat, CGFloat> {
+    get { AnimatablePair(offset.width, offset.height) }
+    set { offset = CGSize(width: newValue.first, height: newValue.second) }
+  }
+
+  func effectValue(size _: CGSize) -> ProjectionTransform {
+    ProjectionTransform(CGAffineTransform(translationX: offset.width, y: offset.height))
+  }
+}
 
 /// L-shaped dot glyph (TabRowSubTabIndicator.swift).
 struct SubTabIndicator: View {

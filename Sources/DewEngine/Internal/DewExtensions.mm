@@ -13,6 +13,8 @@
 
 #include <dlfcn.h>
 
+#include "DewExtensionPromptMatch.h"
+
 using namespace dew;
 
 static NSArray<DewExtensionInfo*>* g_extensions = @[];
@@ -656,7 +658,28 @@ NSString* DewLoadUnpackedScript(NSString* path) {
            }];
 }
 
+NSString* const DewThemesNotSupported = @"Themes aren't supported in Dew.";
+
+BOOL DewManifestIsPossibleTheme(NSString* manifest) {
+  if (!manifest.length) {
+    return NO;
+  }
+  id object = [NSJSONSerialization JSONObjectWithData:[manifest dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+  const BOOL read = [object isKindOfClass:NSDictionary.class];
+  return dew::extprompts::IsPossibleTheme(read, read && object[@"theme"] != nil, [manifest containsString:@"\"theme\""]);
+}
+
 - (void)loadUnpackedExtensionAtPath:(NSString*)path completion:(void (^)(NSString*, NSString*))completion {
+  // A theme folder would load without a word (Chrome applies it to UI Dew never shows, and Dew lists only extensions):
+  // Dew adds no themes, so it isn't loaded.
+  NSString* manifest = [NSString stringWithContentsOfFile:[path stringByAppendingPathComponent:@"manifest.json"]
+                                                 encoding:NSUTF8StringEncoding
+                                                    error:nil];
+  if (DewManifestIsPossibleTheme(manifest)) {
+    Log("extensions: %s is a theme; not loaded", path.lastPathComponent.UTF8String);
+    completion(nil, DewThemesNotSupported);
+    return;
+  }
   __weak DewEngineCore* weakSelf = self;
   void (^finish)(NSString*, NSString*) = ^(NSString* identifier, NSString* error) {
     [weakSelf refreshExtensionsWithCompletion:^{

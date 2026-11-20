@@ -53,10 +53,12 @@ public struct SettingsPage<Content: View>: View {
     if fullLength {
       column.fixedSize(horizontal: false, vertical: true)
     } else {
-      ScrollView(.vertical, showsIndicators: false) { column }
-        .settingsBottomFade()
-        .e2eFrame(id.map { "preferences.\($0).list" } ?? "preferences.page")
-        .frame(height: SettingsMetrics.pageHeight)
+      ScrollViewReader { proxy in
+        ScrollView(.vertical, showsIndicators: false) { column.environment(\.settingsScrollProxy, proxy) }
+          .settingsBottomFade()
+          .e2eFrame(id.map { "preferences.\($0).list" } ?? "preferences.page")
+          .frame(height: SettingsMetrics.pageHeight)
+      }
     }
   }
 }
@@ -64,6 +66,30 @@ public struct SettingsPage<Content: View>: View {
 extension EnvironmentValues {
   /// A page's whole column, as tall as its content, with no scroll view (off-screen renders of what's below the fold).
   @Entry public var settingsPageFullLength = false
+  /// The page's scroller, for a `SettingsScrollMark` in it.
+  @Entry public var settingsScrollProxy: ScrollViewProxy? = nil
+}
+
+/// A zero-height mark a page opens scrolled to (at the top) when `active`, from its own appearing, then `done`. It goes
+/// outside any `SettingsGroup`'s rows, which are identified by position: an id among them isn't found.
+public struct SettingsScrollMark: View {
+  private let active: Bool
+  private let done: () -> Void
+  @Environment(\.settingsScrollProxy) private var proxy
+
+  public init(active: Bool, done: @escaping () -> Void) {
+    self.active = active
+    self.done = done
+  }
+
+  public var body: some View {
+    Color.clear.frame(height: 0).id("settings.scrollMark")
+      .onAppear {
+        guard active, let proxy else { return }
+        proxy.scrollTo("settings.scrollMark", anchor: .top)
+        done()
+      }
+  }
 }
 
 /// A named group: the label, then its rows in one rounded card with hairlines between them. `footer` is a grey note

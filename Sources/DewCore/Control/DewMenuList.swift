@@ -243,7 +243,7 @@ private struct DewMenuRowStyle: ButtonStyle {
     configuration.label
       .background(RoundedRectangle(cornerRadius: DewMenuList.rowRadius, style: .continuous)
         .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : selected ? 0.08 : 0)))
-      .animation(.easeOut(duration: 0.1), value: selected)
+      .animationWrapper(.easeOut(duration: 0.1), value: selected)
   }
 }
 

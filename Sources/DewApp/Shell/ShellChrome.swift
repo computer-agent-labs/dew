@@ -355,7 +355,7 @@ struct ModalLayer: View {
   /// question, else none (`.zero`). Top-left coordinates, the window's.
   static func clickThrough(_ modal: ModalPresenter.Modal, geometry: ShellGeometry, app: AppState) -> CGRect {
     let sidebar = geometry.sidebarPanelShown ? geometry.sidebarPanel ?? geometry.sidebar : geometry.sidebar
-    return app.modals.isPageQuestion(modal) && geometry.input.sidebarVisible ? sidebar : .zero
+    return app.leavesSidebarOpen(modal) ? sidebar : .zero
   }
 
   private static func isPeek(_ modal: ModalPresenter.Modal, app: AppState) -> Bool {

@@ -130,16 +130,13 @@ enum DewStorageMigration {
       // Ids as saving writes them (`UUID.uuidString`), whatever the JSON had.
       for (index, folder) in folders.enumerated() {
         guard let folderID = UUID(uuidString: folder.id)?.uuidString, seen.insert(folderID).inserted else { continue }
-        // In SQL, with this migration's columns: `FolderRecord` has gained ones the table gets later (`locked`).
-        try db.execute(sql: """
-          INSERT INTO folder (id, workspaceId, sortKey, name, icon, collapsed, anchorBefore, anchorAfter)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          """, arguments: [folderID, workspaceID, Double(index + 1), folder.name, folder.icon, folder.collapsed ?? false,
-                           folder.before, folder.after])
+        try insert(db, into: "folder", ["id": folderID, "workspaceId": workspaceID, "sortKey": Double(index + 1), "name": folder.name,
+                                        "icon": folder.icon, "collapsed": folder.collapsed ?? false, "anchorBefore": folder.before,
+                                        "anchorAfter": folder.after])
         for (i, d) in (folder.dividers ?? []).enumerated() {
           guard let dividerID = UUID(uuidString: d.id)?.uuidString, seen.insert(dividerID).inserted else { continue }
-          try DividerRecord(id: dividerID, folderId: folderID, sortKey: Double(i + 1), name: d.name, icon: d.icon, collapsed: d.collapsed ?? false,
-                            anchorBefore: d.before, anchorAfter: d.after).insert(db)
+          try insert(db, into: "divider", ["id": dividerID, "folderId": folderID, "sortKey": Double(i + 1), "name": d.name, "icon": d.icon,
+                                           "collapsed": d.collapsed ?? false, "anchorBefore": d.before, "anchorAfter": d.after])
         }
       }
     }
@@ -204,10 +201,11 @@ enum DewStorageMigration {
       let sites = p.sites.flatMap { $0.isEmpty ? nil : encode($0) }
       // Personal first, the others in their order.
       let sortKey = p.id == BrowserProfile.personalID ? 0 : Double(i + 1)
-      try ProfileRecord(id: p.id.uuidString, sortKey: sortKey, name: p.name, color: p.color, createdAt: p.createdAt, sites: sites).insert(db)
+      try insert(db, into: "profile", ["id": p.id.uuidString, "sortKey": sortKey, "name": p.name, "color": p.color, "createdAt": p.createdAt,
+                                       "sites": sites])
     }
     for id in Set((value("deletedProfileIds").flatMap { decode([String].self, $0) } ?? []).compactMap { UUID(uuidString: $0)?.uuidString }) {
-      try DeletedProfileRecord(id: id).insert(db)
+      try insert(db, into: "deletedProfile", ["id": id])
     }
 
     var appletIDs = Set<String>()
@@ -216,11 +214,12 @@ enum DewStorageMigration {
       guard let appletID = UUID(uuidString: a.id)?.uuidString, appletIDs.insert(appletID).inserted else { continue }
       let place = (places[a.scope ?? ""] ?? 0) + 1
       places[a.scope ?? ""] = place
-      try AppletRecord(id: appletID, scope: a.scope, sortKey: place, url: a.url, title: a.title, overriddenTitle: a.overriddenTitle,
-                       faviconURL: a.faviconURL, lastAccessed: a.lastAccessed, createdAt: a.createdAt, originWorkspaceId: a.originWorkspaceId,
-                       originPreviousTabId: a.originPreviousTabId, originParentTabId: a.originParentTabId,
-                       originPreviousSiblingId: a.originPreviousSiblingId, locked: a.locked ?? false, lockedURL: a.lockedURL,
-                       dewAgentReport: a.dewAgentReport).insert(db)
+      try insert(db, into: "applet", ["id": appletID, "scope": a.scope, "sortKey": place, "url": a.url, "title": a.title,
+                                      "overriddenTitle": a.overriddenTitle, "faviconURL": a.faviconURL, "lastAccessed": a.lastAccessed,
+                                      "createdAt": a.createdAt, "originWorkspaceId": a.originWorkspaceId,
+                                      "originPreviousTabId": a.originPreviousTabId, "originParentTabId": a.originParentTabId,
+                                      "originPreviousSiblingId": a.originPreviousSiblingId, "locked": a.locked ?? false,
+                                      "lockedURL": a.lockedURL, "dewAgentReport": a.dewAgentReport])
     }
 
     var ruleIDs = Set<String>()
@@ -228,17 +227,18 @@ enum DewStorageMigration {
       let id = (r.id ?? UUID()).uuidString
       guard ruleIDs.insert(id).inserted else { continue }
       let match = LinkRule.Match(rawValue: r.match ?? "") ?? .contains
-      try LinkRuleRecord(id: id, sortKey: Double(i + 1), match: match.rawValue, text: r.text, workspaceId: r.workspaceID.uuidString).insert(db)
+      try insert(db, into: "linkRule", ["id": id, "sortKey": Double(i + 1), "match": match.rawValue, "text": r.text,
+                                        "workspaceId": r.workspaceID.uuidString])
     }
 
     if let id = value("defaultProfileId"), UUID(uuidString: id) != nil {
-      try SettingRecord(key: SettingKey.defaultProfileId, value: encode(id)).insert(db)
+      try insert(db, into: "setting", ["key": SettingKey.defaultProfileId, "value": encode(id)])
     }
     if let mode = value("linkPreviewMode").flatMap(LinkPreviewMode.init(rawValue:)) {
-      try SettingRecord(key: SettingKey.linkPreviewMode, value: encode(mode.rawValue)).insert(db)
+      try insert(db, into: "setting", ["key": SettingKey.linkPreviewMode, "value": encode(mode.rawValue)])
     }
     if let pinned = value("globalPinnedExtensionIds").flatMap({ decode([String].self, $0) }), !pinned.isEmpty {
-      try SettingRecord(key: SettingKey.globalPinnedExtensionIds, value: encode(pinned)).insert(db)
+      try insert(db, into: "setting", ["key": SettingKey.globalPinnedExtensionIds, "value": encode(pinned)])
     }
     try db.execute(sql: "DELETE FROM appState WHERE key IN (\(oldKeys.map { _ in "?" }.joined(separator: ",")))",
                    arguments: StatementArguments(oldKeys))
@@ -260,13 +260,14 @@ enum DewStorageMigration {
       let popOuts: Int? = row["popOuts"]
       // The open-in value SigmaOS's Quick Search had is "Shared with me".
       let openIn: String? = (row["openIn"] as String?).map { $0 == "quickSearch" ? PagePreference.OpenInWorkspace.sharedWithMe.stringValue : $0 }
-      try SiteRecord(host: host, camera: permission(row["camera"]), microphone: permission(row["microphone"]),
-                     location: permission(row["location"]), notifications: permission(row["notifications"]),
-                     autoPlay: permission(row["autoPlay"]),
-                     adBlock: adBlock.map { $0 == 1 ? SiteRecord.on : SiteRecord.off },
-                     // Stored inverted: 0 was on.
-                     popOuts: popOuts.map { $0 == 0 ? SiteRecord.on : SiteRecord.off },
-                     zoomFactor: row["zoomFactor"], userAgent: row["userAgent"], openIn: openIn).insert(db)
+      let zoomFactor: Double? = row["zoomFactor"], userAgent: String? = row["userAgent"]
+      try insert(db, into: "site", ["host": host, "camera": permission(row["camera"]), "microphone": permission(row["microphone"]),
+                                    "location": permission(row["location"]), "notifications": permission(row["notifications"]),
+                                    "autoPlay": permission(row["autoPlay"]),
+                                    "adBlock": adBlock.map { $0 == 1 ? SiteRecord.on : SiteRecord.off },
+                                    // Stored inverted: 0 was on.
+                                    "popOuts": popOuts.map { $0 == 0 ? SiteRecord.on : SiteRecord.off },
+                                    "zoomFactor": zoomFactor, "userAgent": userAgent, "openIn": openIn])
     }
     try db.drop(table: "pagePreference")
   }
@@ -293,6 +294,18 @@ enum DewStorageMigration {
       try update.execute(arguments: [UUID().uuidString, id])
     }
     try db.create(index: "historyVisit_on_uuid", on: "historyVisit", columns: ["uuid"], unique: true)
+  }
+
+  // MARK: Rows
+
+  /// A row with this migration's columns, in SQL. The app's records (`AppletRecord`, `FolderRecord`, …) gain columns that
+  /// their tables get in later migrations (`v10`'s `folder.locked`, `v17`'s applet names), and a record's `insert` would
+  /// write them here, before they exist: the migration, and the launch, would fail on any database it moves.
+  private static func insert(_ db: Database, into table: String, _ values: KeyValuePairs<String, (any DatabaseValueConvertible)?>) throws {
+    let columns = values.map { $0.key.quotedDatabaseIdentifier }.joined(separator: ", ")
+    let marks = values.map { _ in "?" }.joined(separator: ", ")
+    try db.execute(sql: "INSERT INTO \(table.quotedDatabaseIdentifier) (\(columns)) VALUES (\(marks))",
+                   arguments: StatementArguments(values.map(\.value)))
   }
 
   // MARK: JSON

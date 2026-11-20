@@ -714,8 +714,8 @@ final class TwinPreviewWindow: NSView {
       let icon = spec.applets.indices.contains(index) ? spec.applets[index] : nil
       if let icon {
         // The app's own tile (`AppletTileSurface`, main's b457d072f): the light chip over the sidebar's glass (white 6 %
-        // dark, 42 % light), in the applets' emboss.
-        TwinPreviewEmbossed.draw("\(key).tile", in: g, frame: local, fill: NSColor.white.withAlphaComponent(t.dark ? 0.06 : 0.42), d: d)
+        // dark, 42 % light), in the applets' emboss (today's `.embossed()`, `TwinEmboss`'s pictures).
+        TwinPreviewAppletEmboss.draw("\(key).tile", in: g, frame: local, fill: NSColor.white.withAlphaComponent(t.dark ? 0.06 : 0.42), d: d)
         TwinPreviewFavicon.draw("\(key).icon", icon, size: 18, in: g, origin: CGPoint(x: (width - 18) / 2, y: (height - 18) / 2), d: d)
       } else {
         TwinPreviewCarvedCard.draw("\(key).well", in: g, frame: local, fill: t.folderCard, cornerRadius: radius, d: d)
@@ -1335,6 +1335,37 @@ enum TwinPreviewEmbossed {
                                            colors: [NSColor.white.withAlphaComponent(0.55), NSColor.white.withAlphaComponent(0)], d: d)
     light.startPoint = CGPoint(x: 0.5, y: 0)
     light.endPoint = CGPoint(x: 0.5, y: 0.5)
+  }
+}
+
+/// An applet tile's chip in the applets' emboss (SignInAppPreview.swift's `.fill(…).embossed()`, Embossed.swift's
+/// `EmbossedEdges`): the shadow outside the shape only (black 11.5 % light / 45 % dark, blur 1.5, 0.75 right and 1.25
+/// down), the fill, and the light inside the edge, the shadow and the light as `TwinEmboss`'s baked pictures at the
+/// picture's ink scale. A layer shadow under the translucent chip (42 % white) showed through it, greyer on screen than
+/// in the theme cards' stills (`render(in:)` blurs a shadow in device pixels, unscaled), so their live copy and still
+/// parted (19–20 % of Light's, Magic's and Personal's pixels).
+@MainActor
+enum TwinPreviewAppletEmboss {
+  static func draw(_ key: String, in parent: CALayer, frame: CGRect, fill: NSColor, cornerRadius: CGFloat = Metrics.tabRowCornerRadius,
+                   d: TwinPreviewDraw) {
+    let reach = TwinEmboss.reach
+    if let image = TwinEmboss.shadowImage(size: frame.size, cornerRadius: cornerRadius, dark: d.dark, scale: d.ink) {
+      picture("\(key).shadow", image, in: parent,
+              origin: CGPoint(x: frame.minX - reach, y: frame.minY - reach), scale: d.ink, d: d)
+    }
+    d.shape("\(key).chip", in: parent, frame: frame, path: TwinShapes.continuous(CGRect(origin: .zero, size: frame.size), radius: cornerRadius),
+            fill: fill)
+    if let image = TwinEmboss.lightImage(size: frame.size, cornerRadius: cornerRadius, dark: d.dark, scale: d.ink) {
+      picture("\(key).light", image, in: parent, origin: frame.origin, scale: d.ink, d: d)
+    }
+  }
+
+  private static func picture(_ key: String, _ image: CGImage, in parent: CALayer, origin: CGPoint, scale: CGFloat, d: TwinPreviewDraw) {
+    let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+    let layer = d.layers.layer(key, in: parent, frame: CGRect(origin: origin, size: size)) { TwinStillLayer() }
+    d.layers.contents(layer, image)
+    layer.contentsScale = scale
+    layer.contentsGravity = .resize
   }
 }
 

@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 import XCTest
 @testable import DewCore
@@ -183,6 +184,65 @@ final class DewPopoverTests: XCTestCase {
     XCTAssertTrue(shadow.isVisible)
     XCTAssertGreaterThan(shadow.frame.maxY, screen.visibleFrame.maxY)   // reaches past the top line, as placed
     XCTAssertEqual(shadow.frame, window.frame.insetBy(dx: -DewPopover.margin, dy: -DewPopover.margin))
+  }
+
+  @Observable fileprivate final class Grows { var tall = false }
+
+  /// SwiftUI content whose size changes with nothing else drawing (a new workspace's icon picker): the bubble follows it,
+  /// its glass and rim too. `NSHostingController` tells no one its `preferredContentSize` changed, so the popover kept
+  /// the old size.
+  func testItTakesItsSwiftUIContentsNewSize() throws {
+    let (parent, anchor) = makeParent()
+    let model = Grows()
+    let popover = DewPopover()
+    popover.animates = false
+    // The body reads `model` itself, so its change reaches the hosting view and nothing else.
+    popover.contentViewController = DewPopoverHostingController(rootView: GrowingContent(model: model))
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
+    defer { popover.close(); parent.close() }
+    let window = try XCTUnwrap(popover.window)
+    XCTAssertEqual(window.frame.height, 60, accuracy: 0.5)
+    model.tall = true
+    let deadline = Date().addingTimeInterval(2)
+    while abs(window.frame.height - 160) > 0.5, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    XCTAssertEqual(window.frame.height, 160, accuracy: 0.5)
+    let content = try XCTUnwrap(popover.contentViewController?.view)
+    XCTAssertEqual(content.frame.height, 160, accuracy: 0.5)
+    // The bubble's glass and rim fill the window: placed again from inside its content's layout pass, the window's view
+    // took the change twice (60 → 260 pt), the bubble drawn at its top, its outline ending above the content.
+    let frameView = try XCTUnwrap(window.contentView)
+    XCTAssertEqual(frameView.frame, CGRect(origin: .zero, size: window.frame.size))
+    for view in frameView.subviews where view !== content.superview {
+      XCTAssertEqual(view.frame, frameView.bounds, "\(type(of: view))")
+    }
+    // Placed again the same (its content laid out again for a hover, a scroll, a keystroke) it does nothing, though its
+    // layout is 190.75 pt wide and AppKit made the window 191; moved by something else, it's put back.
+    let placements = popover.placements
+    let frame = window.frame
+    popover.reposition()
+    popover.reposition()
+    XCTAssertEqual(popover.placements, placements)
+    window.setFrameOrigin(NSPoint(x: frame.minX + 40, y: frame.minY + 40))
+    popover.reposition()
+    XCTAssertEqual(popover.placements, placements + 1)
+    XCTAssertEqual(window.frame, frame)
+    // Shrunk, it ends at its content's size: the shrink's setFrame displays at once, and in that pass AppKit resized the
+    // window from its view's constraints (60 → 100 pt), the glass 40 pt above the content.
+    model.tall = false
+    let shrinkDeadline = Date().addingTimeInterval(2)
+    while abs(window.frame.height - 60) > 0.5, Date() < shrinkDeadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    XCTAssertEqual(window.frame.height, 60, accuracy: 0.5)
+    XCTAssertEqual(content.frame.height, 60, accuracy: 0.5)
+    XCTAssertEqual(frameView.frame, CGRect(origin: .zero, size: window.frame.size))
+    for view in frameView.subviews where view !== content.superview {
+      XCTAssertEqual(view.frame, frameView.bounds, "\(type(of: view))")
+    }
+  }
+
+  private struct GrowingContent: View {
+    let model: Grows
+    var body: some View { Color.clear.frame(width: 180, height: model.tall ? 160 : 60) }
   }
 
   func testEscClosesATransientOneAndTellsTheDelegateThenItsContentLeavesTheWindow() throws {

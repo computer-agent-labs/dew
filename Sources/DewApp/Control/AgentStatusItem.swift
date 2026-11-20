@@ -52,7 +52,7 @@ final class AgentStatusItem: NSObject {
     guard let button = item?.button else { return }
     let popover = self.popover ?? DewPopover()
     popover.behavior = .transient
-    popover.contentViewController = NSHostingController(rootView: AgentsPanel().dewPopoverFallbackFill())
+    popover.contentViewController = DewPopoverHostingController(rootView: AgentsPanel().dewPopoverFallbackFill())
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     self.popover = popover
   }

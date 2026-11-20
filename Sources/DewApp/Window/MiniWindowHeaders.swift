@@ -186,17 +186,18 @@ struct MiniWindowActionButtonStyle: ButtonStyle {
 /// no hover fill, tooltip or pointing hand until the pointer left the window; AppKit areas over the same button, key-only
 /// ones included, got every enter and move). Activating Dew or moving the keyboard away and back revived it only
 /// sometimes, and would take focus; this changes nothing about focus. Hover only: clicks pass through to the button.
-private struct MiniWindowHoverSurface: NSViewRepresentable {
+/// The title pill's zones and buttons and the close and minimise lights have theirs from it too, in a mini-window.
+struct MiniWindowHoverSurface: NSViewRepresentable {
+  /// Its pointing hand, over a button (SwiftUI's goes with its hover); not over a zone that only lights.
+  var pointer = true
   var onHover: @MainActor (Bool) -> Void
 
-  func makeNSView(context: Context) -> MiniWindowHoverNSView {
-    let view = MiniWindowHoverNSView()
-    // Over the glyph, it keeps its pointing hand (SwiftUI's goes with its hover).
-    view.pointer = true
-    return view
-  }
+  func makeNSView(context: Context) -> MiniWindowHoverNSView { MiniWindowHoverNSView() }
 
-  func updateNSView(_ view: MiniWindowHoverNSView, context: Context) { view.onHover = onHover }
+  func updateNSView(_ view: MiniWindowHoverNSView, context: Context) {
+    view.onHover = onHover
+    view.pointer = pointer
+  }
 }
 
 final class MiniWindowHoverNSView: TopBarTrackingNSView {
@@ -289,8 +290,9 @@ private struct MiniWindowTrafficLightButton: View {
       if let action {
         Button(action: action) { light }
           .buttonStyle(.dewPlain)
-          // Pointer action: none — the hover look
-          .onHover { hovered = $0 }
+          // Its glyph from AppKit's hover, as the fig light's (`nativeZoomButton`): SwiftUI's can go dead for a whole
+          // mini-window (`MiniWindowHoverSurface`), its pointing hand with it.
+          .overlay(MiniWindowHoverSurface(onHover: { hovered = $0 }))
           .accessibilityLabel(label ?? "")
       } else {
         light.nativeZoomButton { hovered = $0 }

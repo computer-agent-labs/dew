@@ -478,6 +478,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
       NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: name, object: nil)
     }
+    // `dew ui`'s pointer, with Dew in the background, started or stopped counting as the hover's (`AgentHoverPointer`).
+    NotificationCenter.default.addObserver(self, selector: #selector(agentPointerChanged), name: AgentHoverPointer.didChange, object: nil)
     trackHoverInputs()
     rowFeed?.linkView = { [weak self] in self?.container }
   }
@@ -1759,13 +1761,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     let window = table?.window
     let reused = pointerMoved ? uncoveredTab : nil
-    let target = window.flatMap { hoverTarget(at: $0.mouseLocationOutsideOfEventStream, in: $0, uncovered: reused) }
+    let target = window.flatMap { hoverTarget(at: AgentHoverPointer.pointer(in: $0), in: $0, uncovered: reused) }
     if let target, target.tab === reused { scheduleCoverRecheck() } else { uncoveredTab = target?.tab }
     app.sidebar.hover.set(target?.tab, zone: target?.zone ?? .none)
     hoverCard.hoverChanged(target.map { ($0.tab, $0.pill) }, in: window, sidebar: sidebarColumnInWindow)
     let reusedItem = pointerMoved && !SidebarDragFixes.hoverQueriesEachMove ? uncoveredFolderItem : nil
     let folderItem = target == nil
-      ? window.flatMap { folderItemHover(at: $0.mouseLocationOutsideOfEventStream, in: $0, uncovered: reusedItem) } : nil
+      ? window.flatMap { folderItemHover(at: AgentHoverPointer.pointer(in: $0), in: $0, uncovered: reusedItem) } : nil
     if let folderItem, folderItem == reusedItem { scheduleCoverRecheck() } else { uncoveredFolderItem = folderItem }
     // The row closed or opened under a still pointer (a click on it) counts too: the peek starts or ends then, not only
     // when the pointer comes onto the row (otherwise a folder closed by a click would never peek).
@@ -1803,7 +1805,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// `uncovered`: a folder or divider whose row is known to be uncovered (`isFrontmost` isn't asked again for it).
   func folderItemHover(at point: NSPoint, in window: NSWindow, uncovered: UUID? = nil) -> UUID? {
     guard !stopped, workspace != nil, !app.sidebar.isDragging, app.layout.sidebarVisible, window.isVisible,
-          !window.isMiniaturized, window.occlusionState.contains(.visible) else { return nil }
+          !window.isMiniaturized, window.occlusionState.contains(.visible) || AgentHoverPointer.counts else { return nil }
     for table in tables where table.window === window && !table.isHiddenOrHasHiddenAncestor {
       let local = table.convert(point, from: nil)
       guard table.visibleRect.contains(local) else { continue }
@@ -1827,7 +1829,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func hoverTarget(at point: NSPoint, in window: NSWindow, uncovered: BrowserTab? = nil)
     -> (tab: BrowserTab, zone: SidebarRowHover, pill: CGRect)? {
     guard !stopped, workspace != nil, !app.sidebar.isDragging, app.layout.sidebarVisible, window.isVisible,
-          !window.isMiniaturized, window.occlusionState.contains(.visible) else { return nil }
+          !window.isMiniaturized, window.occlusionState.contains(.visible) || AgentHoverPointer.counts else { return nil }
     for table in tables where table.window === window && !table.isHiddenOrHasHiddenAncestor {
       let local = table.convert(point, from: nil)
       // Only the part in view: the pinned New Page row sits over the rows past the scroll view's bottom edge.
@@ -1852,10 +1854,14 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   /// Nothing over the list at `point` (window coordinates): no other window, and nothing of this window's own that
   /// takes the pointer there (a modal's backdrop, an extension popup). Tracking areas see the pointer through both.
+  /// `dew ui`'s pointer (`AgentHoverPointer`) is in Dew's window wherever the person's app is: only Dew's own windows cover it
+  /// (an occluded window's rows hover for it too, above).
   private func isFrontmost(_ table: NSTableView, at point: NSPoint, in window: NSWindow) -> Bool {
     SidebarCellCounters.hoverWindowQueries += 1
-    guard NSWindow.windowNumber(at: window.convertPoint(toScreen: point), belowWindowWithWindowNumber: 0) == window.windowNumber,
-          let content = window.contentView else { return false }
+    let front = AgentHoverPointer.counts
+      ? AgentHoverPointer.isFrontmostOfOwnWindows(window, at: point)
+      : NSWindow.windowNumber(at: window.convertPoint(toScreen: point), belowWindowWithWindowNumber: 0) == window.windowNumber
+    guard front, let content = window.contentView else { return false }
     // From the frame view, as a click goes: the toast layer sits beside the content view there (`ToastLayer`).
     return (content.superview ?? content).hitTest(point)?.isDescendant(of: table) == true
   }
@@ -1925,6 +1931,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard let window = note.object as? NSWindow, window === table?.window else { return }
     scheduleHoverReconcile()
   }
+
+  @objc private func agentPointerChanged() { scheduleHoverReconcile() }
 
   // MARK: New Page row kept in view
 

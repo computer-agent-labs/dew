@@ -133,12 +133,23 @@ final class ModalLayerHostingView: NSHostingView<ModalLayerRoot> {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard let through = clickThrough() else { return nil }
-    if !through.isEmpty {
-      var local = convert(point, from: superview)
-      if !isFlipped { local.y = bounds.height - local.y }
-      if through.contains(local), !cards.rects.contains(where: { $0.contains(local) }) { return nil }
-    }
+    if lets(convert(point, from: superview), through: through) { return nil }
     return super.hitTest(point)
+  }
+
+  /// A click at `windowPoint` goes through the modal shown to what's under it (the shown sidebar under a page's
+  /// question, beside its card); false with no modal. The root's hover asks it too (`RootHostingView`).
+  func letsThrough(windowPoint: NSPoint) -> Bool {
+    guard let through = clickThrough() else { return false }
+    return lets(convert(windowPoint, from: nil), through: through)
+  }
+
+  /// `point` (this view's coordinates) is in `through` and on no card. Rectangles only: no SwiftUI hit test.
+  private func lets(_ point: NSPoint, through: CGRect) -> Bool {
+    guard !through.isEmpty else { return false }
+    var local = point
+    if !isFlipped { local.y = bounds.height - local.y }
+    return through.contains(local) && !cards.rects.contains { $0.contains(local) }
   }
 
   /// The modal layer in `view`'s tree (the window's frame view), if it has one (tests).

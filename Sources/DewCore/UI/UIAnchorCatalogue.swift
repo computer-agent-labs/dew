@@ -67,6 +67,7 @@ extension UIAnchors {
     Entry("preferences.close", "Closes the Settings window."),
     Entry("preferences.shortcuts.search", "Search shortcuts, in Settings › Shortcuts: finds a command to change its keys."),
     Entry("preferences.shortcuts.row.<command>", "A command's row in Settings › Shortcuts: click its keys to record new ones."),
+    Entry("preferences.shortcuts.clash.<command>", "Under a command's title in Settings › Shortcuts: the other command that has the same keys."),
     Entry("preferences.waypoints", "Set waypoints…, in Settings › Pages & Links: opens the waypoints, where links from a site open."),
   ]
 

@@ -813,9 +813,10 @@ struct TitleBarPill: View {
     .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { edges.pillMinX = $0; publishTitleGap() }
     .modifier(MiniWindowPillHover(on: miniWindow, hovering: hoveringTitle == .center, pressing: pressingTitle))
     // Pointer action: none — the hover look
-    .onHover { hoveringButtons = $0 }
+    .modifier(PillHover(appKit: miniWindow, pointer: false) { hoveringButtons = $0 })
     .dewToolTip([DewToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
                             shortcut: app.keycaps(side ? .editSidePageLink : .editMainPageLink))],
+                externalHover: miniWindow ? hoveringButtons : nil,
                 // On the title, which a click opens to replace the page; not on the pill's 5 pt edges, which only light it
                 // (crossing one on the way to a button flashed it).
                 showWhen: hoveringTitle == .center)
@@ -936,7 +937,8 @@ struct TitleBarPill: View {
                             enabled: isEditing && showsNavigation)
         }
         // Pointer action: none — the hover look
-        Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoverZone(.left, $0) }
+        Color.clear.frame(width: 5).contentShape(Rectangle())
+          .modifier(PillHover(appKit: miniWindow, pointer: false) { hoverZone(.left, $0) })
         if showFocusIndicator {
           Image(systemName: showsTyping ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill"))
             .foregroundColor(ink?.accent(side ? palette.accentAlt : palette.accent) ?? (side ? palette.accentAlt : palette.accent))
@@ -954,7 +956,8 @@ struct TitleBarPill: View {
           pillButton(button, folded: fold?.folded ?? [])
         }
         // Pointer action: none — the hover look
-        Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoverZone(.right, $0) }
+        Color.clear.frame(width: 5).contentShape(Rectangle())
+          .modifier(PillHover(appKit: miniWindow, pointer: false) { hoverZone(.right, $0) })
       }
       .layoutPriority(-1)
     }
@@ -1014,7 +1017,7 @@ struct TitleBarPill: View {
     // The title's room ("Your buttons": it keeps `ButtonFit.titleMinimum` before buttons fold).
     .e2eFrame("\(miniWindow ? "miniWindow" : side ? "topbar.side" : "topbar").titleArea")
     // Pointer action: none — the hover look
-    .onHover { hoverZone(.center, $0) }
+    .modifier(PillHover(appKit: miniWindow) { hoverZone(.center, $0) })
     .dewPointerStyle(.link)
   }
 
@@ -1104,10 +1107,9 @@ struct TitleBarPill: View {
     }()
     return TitleBarIconButton(icon: info.icon, accent: side ? palette.accentAlt : palette.accent,
                               highlighted: button == .translator || (button == .pip && tab.liveState.isInPictureInPicture),
-                              action: info.action)
+                              tip: [info.tip], appKitHover: miniWindow, action: info.action)
       .frame(width: iconWidth, height: 30)
       .e2eFrame("\(miniWindow ? "miniWindow" : side ? "topbar.side" : "topbar").button.\(info.icon)")
-      .dewToolTip([info.tip])
       .transition(.opacity)
   }
 
@@ -1130,10 +1132,23 @@ private struct TitleBarIconButton: View {
   var layer = false
   let accent: Color
   var highlighted = false
+  /// Its tooltip, when it shows one of its own (a pill's built-ins: reload, Picture in Picture, passwords, translate,
+  /// copy link); the others' is laid on from outside.
+  var tip: [DewToolTip]?
+  /// Its hover from AppKit (a mini-window's pill, `PillHover`), the tooltip's with it.
+  var appKitHover = false
   let action: () -> Void
   @State private var hovering = false
 
   var body: some View {
+    if let tip {
+      button.dewToolTip(tip, externalHover: appKitHover ? hovering : nil)
+    } else {
+      button
+    }
+  }
+
+  @ViewBuilder private var button: some View {
     let ink = hovering || highlighted ? self.ink?.accent(accent, opacity: 0.8) ?? accent.opacity(0.8) : self.ink?.icon ?? .secondary
     Button(action: action) {
       Group {
@@ -1155,7 +1170,31 @@ private struct TitleBarIconButton: View {
     .buttonStyle(PressShrinkButtonStyle())
     .dewPointerStyle(.link)
     // Pointer action: none — the hover look
-    .onHover { hovering = $0 }
+    .modifier(PillHover(appKit: appKitHover) { hovering = $0 })
+  }
+}
+
+/// The title pill's hover, the whole pill's, a zone's or a button's: SwiftUI's in the main window; in a mini-window
+/// AppKit's (`MiniWindowHoverSurface`), as the header's buttons have it there: SwiftUI's hover can go dead for a whole
+/// mini-window while AppKit's tracking areas still hear the pointer. Not in the main window, where the floating sidebar
+/// can lie over the pill in the same view and an AppKit area under it would still hear the pointer.
+private struct PillHover: ViewModifier {
+  let appKit: Bool
+  /// The pointing hand, over a button or the title (a zone that only lights has none). Without it the surface goes
+  /// behind (a tracking area hears the pointer there too), so the whole pill's never lies over back and forward's
+  /// AppKit surfaces, which take their own clicks.
+  var pointer = true
+  let onHover: @MainActor (Bool) -> Void
+
+  func body(content: Content) -> some View {
+    if appKit, pointer {
+      content.overlay(MiniWindowHoverSurface(onHover: onHover))
+    } else if appKit {
+      content.background(MiniWindowHoverSurface(pointer: false, onHover: onHover))
+    } else {
+      // Pointer action: none — the hover look
+      content.onHover { onHover($0) }
+    }
   }
 }
 

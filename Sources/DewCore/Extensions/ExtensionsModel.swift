@@ -42,6 +42,9 @@ public final class ExtensionsModel {
   @ObservationIgnored public let controller: any ExtensionsController
   @ObservationIgnored private let persistence: any ExtensionSettingsPersistence
   public private(set) var installed: [ExtensionInfo] = []
+  /// `controller.isInstalledListCurrent` as of the last `reloadInstalled()`, observable: until the engine's first listing
+  /// after launch (and after a failed one) `installed` is empty, not "nothing installed", so views say nothing about it.
+  public private(set) var isInstalledListCurrent = false
 
   /// Names as Dew shows them (the catalogue name for known extensions).
   static func withDisplayNames(_ infos: [ExtensionInfo]) -> [ExtensionInfo] {
@@ -78,6 +81,7 @@ public final class ExtensionsModel {
   /// Re-reads `controller.installed` (call from `controller.onChange`).
   public func reloadInstalled() {
     installed = Self.withDisplayNames(controller.installed)
+    isInstalledListCurrent = controller.isInstalledListCurrent
     var changed = false
     for info in installed where !settings.knownIDs.contains(info.id) {
       settings.knownIDs.append(info.id)

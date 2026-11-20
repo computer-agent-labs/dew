@@ -7,6 +7,8 @@ import AppKit
 final class TwinPointer: NSResponder {
   private let wants: () -> Bool
   private weak var view: NSView?
+  /// The view whose pointer it is (`TwinModalHoverGate`: no pointing hand under a modal).
+  var trackedView: NSView? { view }
 
   /// Puts the area on `view` (it follows the view's visible rect by itself); `wants` says whether the hand shows now.
   init(on view: NSView, wants: @escaping () -> Bool = { true }) {

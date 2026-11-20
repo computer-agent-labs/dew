@@ -1055,11 +1055,13 @@ final class TwinPinnedExtensionsSection: NSView {
   private struct Shown: Equatable {
     var active: [ExtensionInfo]
     var noneInstalled: Bool
+    var listed: Bool
     var pinned: [String]
   }
 
   private func readShown() -> Shown {
     Shown(active: system.model.activeExtensions(in: workspaceID), noneInstalled: system.model.installed.isEmpty,
+          listed: system.model.isInstalledListCurrent,
           pinned: system.model.pinnedExtensions(in: workspaceID).map(\.id))
   }
 
@@ -1067,7 +1069,9 @@ final class TwinPinnedExtensionsSection: NSView {
 
   private func sync() {
     let active = system.model.activeExtensions(in: workspaceID).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    empty.isHidden = !active.isEmpty
+    // Only once the engine has listed them (today's `isInstalledListCurrent`): before its first listing after launch the
+    // list is empty, and "No extensions are on…" showed until it came, then went, the popover shrinking 24 pt.
+    empty.isHidden = !active.isEmpty || !system.model.isInstalledListCurrent
     empty.stringValue = system.model.installed.isEmpty ? "You have no extensions installed." : "No extensions are on in this workspace."
     var keep: Set<String> = []
     ordered = active.map { info in
