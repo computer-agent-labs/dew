@@ -103,8 +103,6 @@ final class TwinPermissionGuideView: NSView {
   let guide: PermissionGuide
   /// What moves as it docks (the panel's content view stays the panel's size).
   private let strip = TwinGuideFlipped()
-  private let fill = TwinStillShapeLayer()
-  private let edge = TwinStillShapeLayer()
   private let back = TwinGuideBackButton()
   private var backTip: TwinToolTip?
   private var items: [TwinGuidePiece] = []
@@ -137,14 +135,13 @@ final class TwinPermissionGuideView: NSView {
     strip.layer?.cornerRadius = 16
     strip.layer?.cornerCurve = .continuous
     strip.layer?.opacity = 0
-    for l in [fill, edge] {
-      l.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull()]
-    }
-    edge.fillColor = nil
-    edge.lineWidth = 1
-    edge.zPosition = 20
-    strip.layer?.addSublayer(fill)
-    strip.layer?.addSublayer(edge)
+    // The window background and the primary 12 % edge inside it are the strip layer's own, cut by Core Animation's
+    // continuous corner: the curve SwiftUI's `RoundedRectangle(cornerRadius: 16, style: .continuous)` fill, its
+    // `strokeBorder` and its `clipShape` come out as here. The twin's path (`TwinShapes.continuous`), filled and
+    // stroked in shape layers under the clip, left the corners up to 73 levels thinner (measured:
+    // 304 → 176 px a strip, every level within 4).
+    strip.layer?.borderWidth = 1
+    strip.layer?.actions = ["backgroundColor": NSNull(), "borderColor": NSNull()]
     addSubview(strip)
     back.action = { [weak guide] in guide?.backToDew() }
     back.setAccessibilityLabel("Back to \(Self.appName)")
@@ -400,13 +397,9 @@ final class TwinPermissionGuideView: NSView {
     let appearance = effectiveAppearance
     let shape = CGRect(origin: .zero, size: size)
     strip.frame = shape
-    fill.frame = shape
-    fill.path = TwinShapes.continuous(shape, radius: 16)
-    fill.fillColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
-    edge.frame = shape
-    // `strokeBorder`: inside the shape.
-    edge.path = TwinShapes.continuous(shape.insetBy(dx: 0.5, dy: 0.5), radius: 15.5)
-    edge.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+    strip.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
+    // `strokeBorder`: inside the shape (a layer's border is drawn inside its bounds), over the content, as the overlay is.
+    strip.layer?.borderColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
     // `HStack(alignment: .center, spacing: 10)`, 14 pt in, 12 above and below.
     let inner = max(showsBack ? 28 : 0, contentHeight)
     var x: CGFloat = 14
