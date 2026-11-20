@@ -169,6 +169,8 @@ enum TwinSymbolOutlines {
     let path: CGPath
     let size: CGSize?
     var isShape = true
+    /// Its layers (a multi-layer symbol's are filled as one path here).
+    var layers = 1
   }
 
   private static var placedCache: [PlacedKey: Placed?] = [:]
@@ -193,7 +195,9 @@ enum TwinSymbolOutlines {
         // macOS 27: a picture at 11, 13 and 17 pt at every weight, and for the symbols the table marks (every
         // multi-layer one: its layers' outlines filled in one ink).
         let shape = entry.fills == 1 && !entry.picture && ![11, 13, 17].contains(pointSize)
-        return place(entry.outline, frame, pointSize: pointSize, scale: scale).map { Placed(path: $0.path, size: $0.size, isShape: shape) }
+        return place(entry.outline, frame, pointSize: pointSize, scale: scale).map {
+          Placed(path: $0.path, size: $0.size, isShape: shape, layers: entry.fills)
+        }
       }
       guard entry.fills == 1, drawsAsShape(pointSize: pointSize, weight: weight) else { return nil }
       return place(entry, pointSize: pointSize, symbol: symbol, scale: scale).map { Placed(path: $0, size: nil) }
