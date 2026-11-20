@@ -102,6 +102,8 @@ final class AppState {
   let layout: LayoutState
   let focus: AppFocusState
   let rightPanel: RightPanelState
+  /// The private side's objects for this window (`AppExtras`; `dewAgentField` in `Private/`), one per type.
+  @ObservationIgnored let extras = ExtrasBag()
   /// This window's shortcuts cheat sheet, kept built after its first showing (`KeptCheatSheet`).
   @ObservationIgnored var keptCheatSheet: KeptCheatSheet?
   let toasts: ToastCenter
