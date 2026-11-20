@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import ImageIO
 
 /// The stand-in desktop under the sign-in and setup card in snapshots (DevTools/UIScenarios+SwiftUI.swift's
 /// `SetupStandInDesktop`, in AppKit): the Mac's purple wallpaper (what the design mocks were rendered over), filling the
@@ -13,12 +12,11 @@ final class TwinSetupStandInDesktop: NSView {
     .map { URL(fileURLWithPath: "/System/Library/Desktop Pictures/\($0)") }
     .first { FileManager.default.fileExists(atPath: $0.path) }
 
-  /// The wallpaper at its own size, decoded once it first shows (only while a stand-in desktop shows: snapshots and E2E).
-  /// Shrunk by Core Animation with mipmaps (`trilinear`), as today's SwiftUI `Image` draws it: decoded small by ImageIO
-  /// (a thumbnail at the window's pixels), every pixel of it came out a level off today's.
-  private static let wallpaper: CGImage? = wallpaperURL.flatMap { url in
-    CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
-  }
+  /// The wallpaper as today's `SetupStandInDesktop` loads it (an `NSImage` of the file), made only while a stand-in desktop
+  /// shows (snapshots and E2E). Drawn from AppKit's own layer contents for it and shrunk by Core Animation with mipmaps, as
+  /// SwiftUI's `Image` draws it: decoded small by ImageIO (an 8-bit thumbnail at the window's pixels), and at full size in
+  /// 8 bits, every pixel of it came out a level off today's (today's is dithered).
+  private static let wallpaper: NSImage? = wallpaperURL.flatMap { NSImage(contentsOf: $0) }
 
   private let picture = TwinStillLayer()
   private let fallback: TwinStandInDesktop?
@@ -49,8 +47,12 @@ final class TwinSetupStandInDesktop: NSView {
     fallback?.frame = bounds
     guard fallback == nil else { return }
     guard let image = Self.wallpaper else { return }
-    if picture.contents == nil { picture.contents = image }
-    let aspect = CGFloat(image.width) / CGFloat(max(1, image.height))
+    let scale = window?.backingScaleFactor ?? 2
+    if picture.contents == nil {
+      picture.contents = image.layerContents(forContentsScale: scale)
+      picture.contentsScale = image.recommendedLayerContentsScale(scale)
+    }
+    let aspect = image.size.width / max(1, image.size.height)
     // Aspect fill from the top left corner, not centred: today's `Image.resizable().aspectRatio(contentMode: .fill)` grows
     // past the window in RootView's top-leading ZStack and is cut by the window, so the window shows the picture's top
     // left (a 1200 × 680 window: its top 680 rows of a 1200 × 1200 fill; centred, the twin's was 260 pt lower).
