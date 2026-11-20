@@ -1554,5 +1554,379 @@ extension UISuites {
         try await ctx.waitUntil("the person's own key is use", timeout: 3) { hints.ledger.lastEventAt != before }
       }
     }
+
+    // MARK: The walkthrough's variants, filmed for review
+
+    // Every way through the tour, filmed, to review each branch, Show me and the moves between steps: each card once
+    // its words are in, and frames 0.15, 0.5 and 1 s after each press, with a manifest of
+    // what each card said and offered. Review captures, not checks: a step that doesn't move on is logged and done by
+    // Show me instead, so one odd step doesn't hide the rest.
+
+    /// One variant's film: its name, a running count for the captures' order, and the manifest.
+    final class TourFilm {
+      let variant: String
+      var n = 0
+      var lines: [[String: Any]] = []
+      init(_ variant: String) { self.variant = variant }
+    }
+
+    /// The person's way through: the cards' own buttons, or what the cards ask for (keys, clicks).
+    enum TourWay { case showMe, own }
+
+    @MainActor func cardButtons(_ w: NSWindow) -> [String] {
+      ["tour.card.skip", "tour.card.showMe", "tour.card.finish", "tour.card.goAhead", "tour.card.notNow"].filter { onCard(w, $0) != nil }
+    }
+
+    @MainActor func cardWords(_ parts: [HintTextPart]) -> String {
+      parts.map { part -> String in
+        switch part {
+        case .text(let s): s
+        case .keys(let k): "[" + k.joined() + "]"
+        case .icon(let i): "{" + i + "}"
+        }
+      }.joined()
+    }
+
+    /// The card as it is now, as a manifest line.
+    @MainActor func noteCard(_ ctx: E2EContext, _ film: TourFilm, _ app: AppState, _ hints: HintSystem, _ w: NSWindow,
+                             capture: String, moment: String, next: String) {
+      var line: [String: Any] = ["variant": film.variant, "capture": capture, "moment": moment, "next": next,
+                                 "buttons": cardButtons(w), "panelOnScreen": cardPanel(w) != nil,
+                                 "workspace": app.currentWorkspace?.isPlayground == true ? "Playground" : (app.currentWorkspace?.displayTitle ?? "none"),
+                                 "dewAgentOpen": app.rightPanel.showing && app.rightPanel.sideViewType == .assistant,
+                                 "lazySearchLine": hints.lazySearchLine ?? "", "tourRunning": hints.isTourRunning]
+      if let c = hints.tourCard {
+        line["step"] = c.step.rawValue
+        line["title"] = c.title
+        line["subtitle"] = c.subtitle
+        line["body"] = cardWords(c.bodyParts)
+        line["keys"] = c.keys
+        line["dots"] = "\(c.stepIndex)/\(c.stepCount)"
+        line["hidden"] = c.hidden
+        line["needsAI"] = c.needsAI
+        line["demo"] = c.demo
+        line["resumed"] = c.resumed
+        line["anchor"] = c.anchor?.rawValue ?? ""
+      } else {
+        line["step"] = hints.tourStep?.rawValue ?? "none"
+        line["card"] = "none"
+      }
+      if let panel = cardPanel(w) {
+        let f = w.convertFromScreen(panel.frame)
+        line["panelInWindow"] = "\(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height))"
+      }
+      film.lines.append(line)
+      if let data = try? JSONSerialization.data(withJSONObject: line, options: [.sortedKeys]), let text = String(data: data, encoding: .utf8) {
+        ctx.log("MANIFEST " + text)
+      }
+    }
+
+    /// The card that's up, once its words are in (the glass is there from its first frame, the words come over it),
+    /// captured with its manifest line.
+    @MainActor func filmCard(_ ctx: E2EContext, _ film: TourFilm, _ app: AppState, _ hints: HintSystem, _ w: NSWindow, next: String) async {
+      let up = await ctx.poll(timeout: 6) {
+        hints.tourCard.map { !$0.hidden } == true && cardPanel(w) != nil && !cardButtons(w).isEmpty
+      }
+      if !up { ctx.log("FILM \(film.variant): no card with buttons on screen after 6 s (step \(hints.tourStep?.rawValue ?? "none"), hidden \(hints.tourCard?.hidden.description ?? "no card"))") }
+      await ctx.sleep(0.9)
+      film.n += 1
+      let step = hints.tourCard?.step.rawValue ?? hints.tourStep?.rawValue ?? "none"
+      let name = String(format: "%@-%02d-%@-settled", film.variant, film.n, step)
+      ctx.capture(w, name)
+      noteCard(ctx, film, app, hints, w, capture: name, moment: "settled", next: next)
+    }
+
+    /// A press, and the frames after it.
+    @MainActor func filmPress(_ ctx: E2EContext, _ film: TourFilm, _ app: AppState, _ hints: HintSystem, _ w: NSWindow, _ label: String,
+                              moments: [TimeInterval] = [0.15, 0.5, 1.0], _ press: () async throws -> Void) async throws {
+      let from = hints.tourCard?.step.rawValue ?? hints.tourStep?.rawValue ?? "none"
+      try await press()
+      var at: TimeInterval = 0
+      for moment in moments {
+        await ctx.sleep(moment - at)
+        at = moment
+        film.n += 1
+        let name = String(format: "%@-%02d-%@-after-%@-%04.2fs", film.variant, film.n, from, label, moment)
+        ctx.capture(w, name)
+        noteCard(ctx, film, app, hints, w, capture: name, moment: "after \(label) +\(moment)s", next: "")
+      }
+    }
+
+    /// A command's own key, pressed with the keyboard on the window.
+    @MainActor func pressKey(_ ctx: E2EContext, _ env: CommandEnvironment, _ w: NSWindow, _ id: CommandID) async throws {
+      let key = try ctx.unwrap(env.shortcuts.shortcuts(for: id).first, "\(id)'s key")
+      w.makeFirstResponder(nil)
+      await LagInput.press(key, in: w)
+    }
+
+    /// Everything a variant changes, put back after it: AI, Classic sidebar, the window's size.
+    @MainActor func tourVariant(_ ctx: E2EContext, _ name: String, rowAndLocked: Bool, aiOn: Bool, width: CGFloat? = nil) async throws
+      -> (NSWindow, AppState, HintSystem, CommandEnvironment, TourFilm) {
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      let ai = try ctx.unwrap(app.backend?.ai, "AI controls")
+      let wasOn = ai.enabled, chatWasOn = ai.isSwitchedOn(.chat), wasClassic = app.preferences.classicSidebar
+      let frame = w.frame
+      let film = TourFilm(name)
+      ctx.onCleanup {
+        ctx.attachJSON(film.lines, name: "\(name)-manifest.json")
+        if hints.isTourRunning { hints.tourSkip() }
+        ai.enabled = wasOn
+        ai.set(.chat, on: chatWasOn)
+        app.rightPanel.showing = false
+        app.setBoolPreference(.classicSidebar, wasClassic)
+        w.setFrame(frame, display: true)
+        await ctx.sleep(0.4)
+      }
+      app.setBoolPreference(.classicSidebar, !rowAndLocked)
+      if aiOn {
+        ai.enabled = true
+        ai.set(.chat, on: true)
+      } else {
+        ai.enabled = false
+      }
+      let screen = w.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+      let wide = width ?? max(frame.width, min(1240, screen.width - 20))
+      if wide != frame.width {
+        w.setFrame(NSRect(x: max(screen.minX, min(frame.minX, screen.maxX - wide)), y: frame.minY, width: wide, height: frame.height), display: true)
+      }
+      await ctx.sleep(0.5)
+      _ = try await ctx.workspace(d, "Tour \(name) home", tree: [("mine", []), ("ours", [])])
+      ctx.log("FILM \(name): window \(Int(w.frame.width))x\(Int(w.frame.height)), row \(app.workspaceRow?.isOn == true), locked \(LockedSection.isEnabled), AI \(ai.isOn(.chat))")
+      return (w, app, hints, env, film)
+    }
+
+    /// The tour from the card that's up to its end (or `skipAt`), the person's `way`.
+    /// `hopKeyDuringShowMe`: on "Hop between them", Show me, then the person's own ⌘↓ while Show me is still away.
+    @MainActor func driveTour(_ ctx: E2EContext, _ film: TourFilm, _ app: AppState, _ hints: HintSystem, _ w: NSWindow,
+                              _ env: CommandEnvironment, way: TourWay, skipAt: TourStep? = nil, hopKeyDuringShowMe: Bool = false,
+                              stopAt: TourStep? = nil) async throws {
+      var rounds = 0
+      @MainActor func showMe(_ label: String = "showMe", moments: [TimeInterval] = [0.15, 0.5, 1.0]) async throws {
+        try await filmPress(ctx, film, app, hints, w, label, moments: moments) { try await clickOnCard(ctx, hints, w, "tour.card.showMe") }
+      }
+      while hints.isTourRunning, let step = hints.tourStep, rounds < 40 {
+        rounds += 1
+        if step == stopAt { return }
+        let before = hints.tourCard
+        let inPlayground = app.currentWorkspace?.isPlayground == true
+        if step == skipAt {
+          await filmCard(ctx, film, app, hints, w, next: "Skip tour")
+          try await filmPress(ctx, film, app, hints, w, "skipTour", moments: [0.15, 0.5, 1.0, 2.0]) {
+            try await clickOnCard(ctx, hints, w, "tour.card.skip")
+          }
+          try await wait(ctx, hints, "Skip tour ended it", timeout: 5) { !hints.isTourRunning }
+          return
+        }
+        switch step {
+        case .finale:
+          await filmCard(ctx, film, app, hints, w, next: way == .own ? "Return" : "Start browsing")
+          try await filmPress(ctx, film, app, hints, w, way == .own ? "return" : "startBrowsing", moments: [0.15, 0.5, 1.0, 2.0]) {
+            if way == .own { E2EInput.pressNow(.returnKey, in: w) } else { try await clickOnCard(ctx, hints, w, "tour.card.finish") }
+          }
+          try await wait(ctx, hints, "the tour ended", timeout: 5) { !hints.isTourRunning }
+          return
+        case .sidebar:
+          await filmCard(ctx, film, app, hints, w, next: "Next")
+          try await showMe("next")
+        case .dewAgentSetup:
+          if hints.tourCard?.needsAI == true {
+            await filmCard(ctx, film, app, hints, w, next: "Turn on AI")
+            try await filmPress(ctx, film, app, hints, w, "turnOnAI", moments: [0.15, 0.5, 1.0, 2.0]) {
+              try await clickOnCard(ctx, hints, w, "tour.card.goAhead")
+            }
+          } else if way == .own {
+            await filmCard(ctx, film, app, hints, w, next: "Not now")
+            try await filmPress(ctx, film, app, hints, w, "notNow") { try await clickOnCard(ctx, hints, w, "tour.card.notNow") }
+          } else {
+            await filmCard(ctx, film, app, hints, w, next: "Set up my browser (in Dew Agent's list)")
+            // ("Set up my browser" in Dew Agent's list.)
+            let prompt = "dewAgent.chat.example.Set up my browser"
+            _ = await ctx.poll(timeout: 6) { E2EViewFrames.frame(prompt, in: w) != nil }
+            try await filmPress(ctx, film, app, hints, w, "pickSetupPrompt", moments: [0.15, 0.5, 1.0, 2.0, 3.0]) {
+              if let f = E2EViewFrames.frame(prompt, in: w) {
+                await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+              } else {
+                ctx.log("FILM \(film.variant): no \"Set up my browser\" in Dew Agent's list; picked through the tour instead")
+                _ = hints.tourDewAgentSetupPicked(in: app)
+              }
+            }
+            // The mock's setup asks its questions and waits for answers (the setup-dew-agent specs cover it): its end comes
+            // as Apply or Not now would.
+            if hints.tourStep == .dewAgentSetup {
+              ctx.log("FILM \(film.variant): the setup is running (card hidden \(hints.tourCard?.hidden.description ?? "no card")); its end stood in")
+              hints.send(.tourStepDone(.dewAgentSetup))
+            }
+          }
+        case .askDew:
+          if hints.tourCard?.needsAI == true {
+            await filmCard(ctx, film, app, hints, w, next: "Turn on AI")
+            try await showMe("turnOnAI", moments: [0.15, 0.5, 1.0, 2.0])
+          } else if way == .own {
+            await filmCard(ctx, film, app, hints, w, next: "Dew Agent's key")
+            try await filmPress(ctx, film, app, hints, w, "key-toggleAssistant", moments: [0.15, 0.5, 1.0, 2.0]) {
+              try await pressKey(ctx, env, w, .toggleAssistant)
+            }
+          } else {
+            await filmCard(ctx, film, app, hints, w, next: "Show me")
+            try await showMe(moments: [0.15, 0.5, 1.0, 2.0])
+          }
+        case .lazySearch where way == .own:
+          await filmCard(ctx, film, app, hints, w, next: "Lazy Search's key, type “page two”, Return")
+          try await filmPress(ctx, film, app, hints, w, "key-lazySearch", moments: [0.15, 0.5]) { try await pressKey(ctx, env, w, .lazySearch) }
+          _ = await ctx.poll(timeout: 3) { env.modals.modal != nil }
+          try await filmPress(ctx, film, app, hints, w, "type-page-two", moments: [0.4, 1.0]) { await E2EInput.type("page two", in: w) }
+          try await filmPress(ctx, film, app, hints, w, "return") { E2EInput.pressNow(.returnKey, in: w) }
+        case .done where way == .own:
+          await filmCard(ctx, film, app, hints, w, next: "Done's key")
+          try await filmPress(ctx, film, app, hints, w, "key-done") { try await pressKey(ctx, env, w, .doneMainPage) }
+        case .split where way == .own:
+          await filmCard(ctx, film, app, hints, w, next: "Send to side's key")
+          try await filmPress(ctx, film, app, hints, w, "key-sendToSide") { try await pressKey(ctx, env, w, .sendToSideView) }
+        case .workspaceRow where way == .own:
+          await filmCard(ctx, film, app, hints, w, next: "a click on the workspace's name")
+          try await filmPress(ctx, film, app, hints, w, "click-workspaceName") {
+            if let f = HintAnchors.visibleFrame(.workspaceRow, in: w) {
+              await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+            } else {
+              ctx.log("FILM \(film.variant): the workspace's name isn't on screen to click")
+            }
+          }
+        case .workspaces where way == .own:
+          if inPlayground {
+            await filmCard(ctx, film, app, hints, w, next: "Previous workspace's key")
+            try await filmPress(ctx, film, app, hints, w, "key-previousWorkspace", moments: [0.15, 0.5, 1.0, 2.0]) {
+              try await pressKey(ctx, env, w, .previousWorkspace)
+            }
+          } else {
+            // Away: the key the card names for the way back.
+            let shown = hints.tourCard?.keys ?? []
+            let next = env.shortcuts.keycaps(for: .nextWorkspace), previous = env.shortcuts.keycaps(for: .previousWorkspace)
+            let back: CommandID = shown.suffix(1) == next.suffix(1) ? .nextWorkspace : shown.suffix(1) == previous.suffix(1) ? .previousWorkspace : .nextWorkspace
+            ctx.log("FILM \(film.variant): away in \(app.currentWorkspace?.displayTitle ?? "?"); the card names \(shown.joined()); next is \(next.joined()), previous \(previous.joined()); pressing \(back)")
+            await filmCard(ctx, film, app, hints, w, next: "the key the card names (\(back))")
+            try await filmPress(ctx, film, app, hints, w, "key-back-\(back)", moments: [0.15, 0.5, 1.0, 2.0]) { try await pressKey(ctx, env, w, back) }
+          }
+        case .workspaces:
+          await filmCard(ctx, film, app, hints, w, next: hopKeyDuringShowMe ? "Show me, then ⌘↓ while it's away" : "Show me")
+          if hopKeyDuringShowMe {
+            try await filmPress(ctx, film, app, hints, w, "showMe", moments: [0.15, 0.6]) { try await clickOnCard(ctx, hints, w, "tour.card.showMe") }
+            ctx.log("FILM \(film.variant): Show me went to \(app.currentWorkspace?.displayTitle ?? "?"); the card names \(hints.tourCard?.keys.joined() ?? "-"), demo \(hints.tourCard?.demo == true)")
+            try await filmPress(ctx, film, app, hints, w, "key-nextWorkspace-during-showMe", moments: [0.15, 0.5, 1.0, 1.8, 2.6, 3.4]) {
+              try await pressKey(ctx, env, w, .nextWorkspace)
+            }
+            ctx.log("FILM \(film.variant): after ⌘↓ in \(app.currentWorkspace?.isPlayground == true ? "the Playground" : app.currentWorkspace?.displayTitle ?? "?"); the card names \(hints.tourCard?.keys.joined() ?? "-")")
+          } else {
+            // Show me goes there and comes back by itself: frames through both.
+            try await showMe(moments: [0.15, 0.5, 1.0, 1.6, 2.2, 2.8, 3.4, 4.0])
+          }
+          _ = await ctx.poll(timeout: 6) { hints.tourStep != .workspaces || !hints.isTourRunning }
+          if hints.tourStep == .workspaces, app.currentWorkspace?.isPlayground != true {
+            // (Left away: the next round asks the way back.)
+            continue
+          }
+        default:
+          await filmCard(ctx, film, app, hints, w, next: "Show me")
+          try await showMe()
+        }
+        // The press moved the card on (another step, the sidebar's next part, Turn on AI's card asking again).
+        let moved = await ctx.poll(timeout: 8) {
+          !hints.isTourRunning || hints.tourStep != step || (hints.tourCard != before && hints.tourCard?.hidden == false)
+        }
+        if !moved {
+          ctx.log("FILM \(film.variant): \(step.rawValue) didn't move on after the person's press; Show me instead")
+          if onCard(w, "tour.card.showMe") != nil {
+            try await showMe("showMe-fallback")
+            _ = await ctx.poll(timeout: 8) { !hints.isTourRunning || hints.tourStep != step }
+          } else {
+            hints.send(.tourStepDone(step))
+          }
+        }
+      }
+    }
+
+    /// Straight to `target`: the steps before it said done, as the person's own doing would.
+    @MainActor func jumpTo(_ ctx: E2EContext, _ hints: HintSystem, _ target: TourStep) async {
+      while hints.isTourRunning, let step = hints.tourStep, step != target, step != .finale {
+        hints.send(.tourStepDone(step))
+        await ctx.sleep(0.4)
+      }
+    }
+
+    s.test("tips-variants: v1 fresh, row and Locked, AI on, Set Up with Dew kept: Show me and Next on every card, the setup's prompt picked",
+           timeout: 360, requires: [.shellDriver, .fixtures]) { ctx in
+      let (w, app, hints, env, film) = try await tourVariant(ctx, "v1", rowAndLocked: true, aiOn: true)
+      ctx.expect(hints.setupFinished(cohort: .fresh, tour: true, dewAgentSetup: true), "the tour runs")
+      try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      try await driveTour(ctx, film, app, hints, w, env, way: .showMe)
+      ctx.expect(!hints.isTourRunning, "it ran to its end")
+    }
+
+    s.test("tips-variants: v2 imported, row and Locked, AI off, Set Up with Dew kept: the person's own keys and clicks, Turn on AI, Not now, Return",
+           timeout: 360, requires: [.shellDriver, .fixtures]) { ctx in
+      let (w, app, hints, env, film) = try await tourVariant(ctx, "v2", rowAndLocked: true, aiOn: false)
+      ctx.expect(hints.setupFinished(cohort: .imported, tour: true, dewAgentSetup: true), "the tour runs")
+      try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      try await driveTour(ctx, film, app, hints, w, env, way: .own)
+      ctx.expect(!hints.isTourRunning, "it ran to its end")
+    }
+
+    s.test("tips-variants: v3 fresh, Classic sidebar (no row, no Locked), AI on, no Set Up with Dew: Show me throughout",
+           timeout: 360, requires: [.shellDriver, .fixtures]) { ctx in
+      let (w, app, hints, env, film) = try await tourVariant(ctx, "v3", rowAndLocked: false, aiOn: true)
+      ctx.expect(hints.setupFinished(cohort: .fresh, tour: true, dewAgentSetup: false), "the tour runs")
+      try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      try await driveTour(ctx, film, app, hints, w, env, way: .showMe)
+      ctx.expect(!hints.isTourRunning, "it ran to its end")
+    }
+
+    s.test("tips-variants: v4 a narrow window (no two-at-once step), Skip tour at Hop between them",
+           timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
+      let (w, app, hints, env, film) = try await tourVariant(ctx, "v4", rowAndLocked: true, aiOn: true, width: 900)
+      ctx.expect(hints.setupFinished(cohort: .fresh, tour: true, dewAgentSetup: true), "the tour runs")
+      try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      try await driveTour(ctx, film, app, hints, w, env, way: .showMe, skipAt: .workspaces)
+      await ctx.sleep(1)
+      film.n += 1
+      ctx.capture(w, String(format: "v4-%02d-after-skip-3s", film.n))
+      noteCard(ctx, film, app, hints, w, capture: "after skip", moment: "+3s", next: "")
+    }
+
+    s.test("tips-variants: v5 Hop between them: Show me then ⌘↓ while it's away; and ⌘↓ first, then the key the card names",
+           timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
+      let (w, app, hints, env, film) = try await tourVariant(ctx, "v5", rowAndLocked: true, aiOn: true)
+      // A workspace after the Playground, for ⌘↓ to reach.
+      let d = try await ctx.shell().0
+      _ = try await ctx.workspace(d, "Tour v5 later", tree: [("later", [])])
+      ctx.expect(hints.setupFinished(cohort: .fresh, tour: true, dewAgentSetup: false), "the tour runs")
+      try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      await jumpTo(ctx, hints, .workspaces)
+      try await driveTour(ctx, film, app, hints, w, env, way: .showMe, hopKeyDuringShowMe: true, stopAt: .split)
+      hints.tourSkip()
+      await ctx.sleep(0.8)
+
+      // Again, the person's own ⌘↓ first.
+      ctx.expect(hints.setupFinished(cohort: .fresh, tour: true, dewAgentSetup: false), "the tour runs again")
+      try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      await jumpTo(ctx, hints, .workspaces)
+      await filmCard(ctx, film, app, hints, w, next: "⌘↓ (Next workspace)")
+      try await filmPress(ctx, film, app, hints, w, "key-nextWorkspace-first", moments: [0.15, 0.5, 1.0, 2.0]) {
+        try await pressKey(ctx, env, w, .nextWorkspace)
+      }
+      ctx.log("FILM v5: ⌘↓ first went to \(app.currentWorkspace?.isPlayground == true ? "the Playground" : app.currentWorkspace?.displayTitle ?? "?"); the card names \(hints.tourCard?.keys.joined() ?? "-")")
+      try await driveTour(ctx, film, app, hints, w, env, way: .own, stopAt: .split)
+    }
+
+    s.test("tips-variants: v6 a tour picked up again after a launch, mid-way",
+           timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
+      let (w, app, hints, env, film) = try await tourVariant(ctx, "v6", rowAndLocked: true, aiOn: true)
+      ctx.expect(hints.setupFinished(cohort: .fresh, tour: true, dewAgentSetup: true), "the tour runs")
+      try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      try await driveTour(ctx, film, app, hints, w, env, way: .showMe, stopAt: .done)
+      hints.launched(ordinary: true)
+      try await wait(ctx, hints, "the card says it picked up where it was", timeout: 8) { hints.tourCard?.resumed == true && hints.tourCard?.hidden == false }
+      try await driveTour(ctx, film, app, hints, w, env, way: .showMe, skipAt: .workspaces)
+    }
   }
 }
