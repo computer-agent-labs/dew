@@ -644,6 +644,9 @@ enum TwinWhatsNew {
     private let hintSymbol = TwinStillLayer()
     private let hint: String?
     private let hintInk: NSColor
+    /// Resolved in layout with `cgColor(in:)`: a Display P3 accent kept unclamped, as SwiftUI blends it (the Got it
+    /// button's corners).
+    private var fillColor = NSColor.clear
     private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
 
     init(title: String, hint: String?, fill: NSColor, ink: NSColor, hintInk: NSColor, action: @escaping () -> Void) {
@@ -656,7 +659,7 @@ enum TwinWhatsNew {
       for l in [self.fill, hover] { l.actions = ["path": NSNull(), "fillColor": NSNull()] }
       layer?.addSublayer(self.fill)
       layer?.addSublayer(hover)
-      self.fill.fillColor = fill.cgColor
+      fillColor = fill
       label.stringValue = title
       label.font = .systemFont(ofSize: 13, weight: .semibold)
       label.textColor = ink
@@ -711,6 +714,7 @@ enum TwinWhatsNew {
       let shape = TwinShapes.continuous(bounds, radius: 9)
       fill.frame = bounds
       fill.path = shape
+      fill.fillColor = fillColor.cgColor(in: effectiveAppearance)
       hover.frame = bounds
       hover.path = shape
       hover.fillColor = NSColor.labelColor.withAlphaComponent(hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
