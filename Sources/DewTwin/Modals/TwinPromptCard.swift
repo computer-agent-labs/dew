@@ -635,12 +635,13 @@ final class TwinPromptCard: NSView {
         // `layoutPriority(-1)`, so they give way first. The title takes all it needs up to the caps; what's left goes to
         // the mirror, then to the two spacers alike: centred while the mirror fits whole, else against the caps. Mirrored
         // whole on both sides, "Use DuckDuckGo as default!" was cut ("…as defa…") where today's shows it all.
-        let inner = bounds.width - 26
+        // `ActionButtonStyle`'s 15 pt either side (the caps end 15 pt in: measured, the title against them ends there).
+        let inner = bounds.width - 30
         let right = capsWidth > 0 ? capsWidth + 5 : 0
         let tw = min(s.width - 4, max(0, inner - right))
         let rest = max(0, inner - right - tw)
         let mirror = min(right, rest)
-        label.frame = CGRect(x: 13 + mirror + (rest - mirror) / 2 - 2, y: (bounds.height - s.height) / 2, width: tw + 4, height: s.height)
+        label.frame = CGRect(x: 15 + mirror + (rest - mirror) / 2 - 2, y: (bounds.height - s.height) / 2, width: tw + 4, height: s.height)
         return
       }
       let room = bounds.width - 26 - (capsWidth > 0 ? 2 * (capsWidth + 5) : 0)
