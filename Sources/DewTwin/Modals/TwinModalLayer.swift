@@ -774,7 +774,8 @@ enum TwinCommandDialogs {
       return backendStub(title: "Opening \(appName)", icon: .symbol("arrow.up.forward.app.fill"), text: "This isn't in this build.", env: env, app: app)
     case .quitting:
       return TwinPromptCard(app: app, title: "Quitting Dew?", iconSpec: .symbol("👋"), titleKeys: ["command", "Q"],
-                            text: "Hold or double tap ⌘Q to quit the app.", buttons: [], keyRowAlways: false, identifier: "modal.dialog")
+                            text: "Hold or double tap ⌘Q to quit the app.", buttons: [], keyRowAlways: false, emptyButtonRow: true,
+                            identifier: "modal.dialog")
     case .setSearchEngine(let engine):
       return TwinPromptCard(app: app, title: "Change default search engine", iconSpec: engine.icon,
                             text: "Set **\(engine.name)** as your default search engine?", buttons: buttons([

@@ -88,6 +88,9 @@ final class TwinPromptCard: NSView {
   /// `ContentModalCard(width: nil)`: as wide as its frame (Dew Agent's Help card spans the chat); `cardWidth` is then only
   /// what `fittingSize` measures at.
   private let fillsWidth: Bool
+  /// `ModalDialogView`'s button row with no buttons (the quitting nudge): an empty `VStack` still takes the card's 20 pt
+  /// spacing, so the card ends 20 pt lower than its text's padding (the twin's card was 22 pt short with its key row).
+  private let emptyButtonRow: Bool
   /// `ContentModalCard.buttonsSideBySide` (with two buttons).
   private let sideBySide: Bool
 
@@ -101,7 +104,9 @@ final class TwinPromptCard: NSView {
   /// a symbol) in `iconColor` (the accent by default), key caps under the title.
   init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, iconFlipped: Bool = false, titleKeys: [String] = [],
        text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil, width: CGFloat = TwinPromptCard.width,
-       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], keyRowAlways: Bool = true, identifier: String) {
+       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], keyRowAlways: Bool = true,
+       emptyButtonRow: Bool = false, identifier: String) {
+    self.emptyButtonRow = emptyButtonRow
     self.app = app
     cardWidth = width
     self.fillsWidth = fillsWidth
@@ -421,7 +426,7 @@ final class TwinPromptCard: NSView {
     if !titleKeys.isEmpty { h += keysHeight }
     if m.text > 0 { h += 18 + m.text + (contentSpacing == nil ? 18 : 0) }
     if content != nil { h += (contentSpacing ?? 20) + m.content }
-    if m.buttons > 0 { h += 20 + m.buttons }
+    if m.buttons > 0 || emptyButtonRow { h += 20 + m.buttons }
     return h + 20
   }
 
