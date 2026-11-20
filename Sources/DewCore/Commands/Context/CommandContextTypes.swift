@@ -222,6 +222,8 @@ public struct ChromeState: Sendable, Hashable {
   public var walkthroughComplete: Bool
   /// Walkthrough "pages" step hides Top Hits / Active Media / Workspaces / Recent sections.
   public var walkthroughOnPagesStep: Bool
+  /// The right panel shows (or is opening on) the split screen, the Side page, and nothing else in its place.
+  public var splitScreenShowing = false
 
   public init(leftPanelShowing: Bool = true, leftPanelFloating: Bool = false, rightPanelShowing: Bool = false, sideView: SideViewKind? = nil,
               topBarShowing: Bool = true, focusMode: Bool = false, isSmallWindow: Bool = false,

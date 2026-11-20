@@ -184,6 +184,8 @@ public final class PreviewCommandContext: CommandContext {
     closeTab(tabID, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
   }
 
+  public func dropNewPageAfterSidePick(_ tabID: UUID, sideBefore: UUID?) { record("dropNewPageAfterSidePick(\(tabID))") }
+
   public func renameTab(_ tabID: UUID, title: String) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) {
       tabs[i].overriddenTitle = title.isEmpty ? nil : title

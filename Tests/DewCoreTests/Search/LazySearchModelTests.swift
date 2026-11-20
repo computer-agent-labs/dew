@@ -810,6 +810,18 @@ final class LazySearchModelTests: XCTestCase {
     model.choose(at: model.flatOptions.firstIndex { $0.title == "The Verge" }!)
     XCTAssertEqual(lastAction, "duplicateTabHere(\(context.tabs[4].id),side:false)")
     XCTAssertEqual(context.currentWorkspaceID, current, "not gone to the page (goToTab switches workspace)")
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("dropNewPageAfterSidePick") }, "into Main: nothing more")
+
+    // ⌘⇧⏎ over a New Page in Main (Q's, ⌘T's): the copy goes into Side, then that New Page is handed over to go
+    // (not left in Main).
+    let newPage = try! XCTUnwrap(context.primaryTabID)
+    context.tabs[context.tabs.firstIndex { $0.id == newPage }!].isFreshNewPage = true
+    let side = makeModel()
+    side.searchText = "verge"
+    env.keyboard.currentModifiers = [.command, .shift]
+    side.choose(at: side.flatOptions.firstIndex { $0.title == "The Verge" }!)
+    XCTAssertEqual(Array(context.log.filter { $0.hasPrefix("duplicateTabHere") || $0.hasPrefix("dropNewPageAfterSidePick") }.suffix(2)), ["duplicateTabHere(\(context.tabs[4].id),side:true)",
+                                                  "dropNewPageAfterSidePick(\(newPage))"])
   }
 
   // MARK: Ask Dew (the row's ⏎)

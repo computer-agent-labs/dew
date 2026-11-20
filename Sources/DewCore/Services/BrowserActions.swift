@@ -144,6 +144,25 @@ public final class BrowserActions {
     returnFromQuick(to: quickSource)
   }
 
+  /// A page picked into Side from the command bar of a New Page in Main (Q's, ⌘T's; ⇧⏎, a copy by ⌘⇧⏎): that New Page
+  /// goes, unused, as Esc's would, and Main goes back to the page it showed before, in Quick or not: a duplicate into
+  /// Side mustn't leave an unused New Page in Main. The keyboard stays on the Side page. Only when the pick put another
+  /// page in Side
+  /// (`sideBefore` is what the split screen showed as the bar opened, nil while it was closed): a ⇧ command row with
+  /// Side already in front changes nothing.
+  /// With no other Main page of that workspace to show (as Esc's successor), the New Page stays: an empty pane is no
+  /// better.
+  public func dropNewPageAfterSidePick(_ tab: BrowserTab, sideBefore: UUID?) {
+    guard tab.isFreshNewPage, !tab.displayInSideView, let workspace = tab.workspace, workspace.primaryTab === tab,
+          workspace.liveState.focusedOn == .secondary, let side = workspace.secondaryTab, side.id != sideBefore,
+          !side.isFreshNewPage else { return }
+    let mainLeft = navigationList(workspace, primary: true)
+      .contains { $0 !== tab && !$0.isFreshNewPage && !$0.liveState.pendingDeletion }
+    guard mainLeft || pageBefore(tab, in: workspace) != nil else { return }
+    pruneFreshNewPage(tab)
+    if workspace.secondaryTab === side { workspace.liveState.focusedOn = .secondary }
+  }
+
   private func switchWorkspace(to workspace: Workspace) {
     let previous = library.currentWorkspace
     guard previous !== workspace else { return }
