@@ -184,14 +184,15 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   override var isFlipped: Bool { true }
 
   /// The icon button as today's SwiftUI Button is with keyboard navigation on: a key view, the system's focus ring round
-  /// its 10 pt corners, Space presses it. SwiftUI focuses a popover's first focusable as it opens, so it has the ring then
+  /// its bounds as a plain rectangle (the style's 10 pt radius rounds only its background; 20 Nov: today's
+  /// ring has square corners, the twin's rounded ones were ~60 px off a capture), Space presses it. SwiftUI focuses a popover's first focusable as it opens, so it has the ring then
   /// (19 Nov: with keyboard navigation on, today's Workspace Settings showed the ring round
   /// the icon in every capture).
   final class FocusableButton: TwinStandardButton {
     override var acceptsFirstResponder: Bool { FullKeyboardAccess.shared.isOn && isEnabled }
     override var canBecomeKeyView: Bool { FullKeyboardAccess.shared.isOn && isEnabled }
     override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill() }
+    override func drawFocusRingMask() { NSBezierPath(rect: bounds).fill() }
     override func keyDown(with event: NSEvent) {
       if event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " " {
         action?()
