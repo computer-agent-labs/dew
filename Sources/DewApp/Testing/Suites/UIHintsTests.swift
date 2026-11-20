@@ -1621,6 +1621,25 @@ extension UISuites {
       }
     }
 
+    /// The window as captured, with the card's panel drawn over it from its own views: in an automated run the window
+    /// server's picture of the panel has the glass but not the words (they come in on an animation that a window off the
+    /// shown screen never plays), while a drawing of its views has them as they are now.
+    @MainActor func filmCapture(_ ctx: E2EContext, _ w: NSWindow, _ name: String) {
+      guard let base = E2ECapture.windowImage(w) else { return ctx.log("FILM capture \(name): no image") }
+      var image = base
+      if let panel = cardPanel(w), let card = E2ECapture.drawnWindowImage(panel),
+         let space = CGColorSpace(name: CGColorSpace.sRGB),
+         let draw = CGContext(data: nil, width: base.width, height: base.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+        let scale = CGFloat(base.width) / max(w.frame.width, 1)
+        draw.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
+        let f = w.convertFromScreen(panel.frame)
+        draw.draw(card, in: CGRect(x: f.minX * scale, y: f.minY * scale, width: f.width * scale, height: f.height * scale))
+        image = draw.makeImage() ?? base
+      }
+      if let png = E2ECapture.pngData(image) { _ = ctx.attach(png, name: E2EContext.slug(name) + ".png") }
+    }
+
     /// The card that's up, once its words are in (the glass is there from its first frame, the words come over it),
     /// captured with its manifest line.
     @MainActor func filmCard(_ ctx: E2EContext, _ film: TourFilm, _ app: AppState, _ hints: HintSystem, _ w: NSWindow, next: String) async {
@@ -1632,7 +1651,7 @@ extension UISuites {
       film.n += 1
       let step = hints.tourCard?.step.rawValue ?? hints.tourStep?.rawValue ?? "none"
       let name = String(format: "%@-%02d-%@-settled", film.variant, film.n, step)
-      ctx.capture(w, name)
+      filmCapture(ctx, w, name)
       noteCard(ctx, film, app, hints, w, capture: name, moment: "settled", next: next)
     }
 
@@ -1647,7 +1666,7 @@ extension UISuites {
         at = moment
         film.n += 1
         let name = String(format: "%@-%02d-%@-after-%@-%04.2fs", film.variant, film.n, from, label, moment)
-        ctx.capture(w, name)
+        filmCapture(ctx, w, name)
         noteCard(ctx, film, app, hints, w, capture: name, moment: "after \(label) +\(moment)s", next: "")
       }
     }
@@ -1722,6 +1741,18 @@ extension UISuites {
         switch step {
         case .finale:
           await filmCard(ctx, film, app, hints, w, next: way == .own ? "Return" : "Start browsing")
+          if hints.tourCard == nil || onCard(w, "tour.card.finish") == nil {
+            // Held back (a sign-in card over the window, say): said, and filmed a while longer.
+            let up = await ctx.poll(timeout: 20) { onCard(w, "tour.card.finish") != nil }
+            var state = hints.state()
+            state["ledger"] = nil
+            ctx.log("FILM \(film.variant): the last card \(up ? "came after a wait" : "never came in 26 s"); requiresSignIn \(app.services.requiresSignIn); Tips \(DewCommands.json(state).replacingOccurrences(of: "\n", with: " "))")
+            await filmCard(ctx, film, app, hints, w, next: "Start browsing")
+            if !up {
+              hints.tourFinish()
+              return
+            }
+          }
           try await filmPress(ctx, film, app, hints, w, way == .own ? "return" : "startBrowsing", moments: [0.15, 0.5, 1.0, 2.0]) {
             if way == .own { E2EInput.pressNow(.returnKey, in: w) } else { try await clickOnCard(ctx, hints, w, "tour.card.finish") }
           }
@@ -1889,7 +1920,7 @@ extension UISuites {
       try await driveTour(ctx, film, app, hints, w, env, way: .showMe, skipAt: .workspaces)
       await ctx.sleep(1)
       film.n += 1
-      ctx.capture(w, String(format: "v4-%02d-after-skip-3s", film.n))
+      filmCapture(ctx, w, String(format: "v4-%02d-after-skip-3s", film.n))
       noteCard(ctx, film, app, hints, w, capture: "after skip", moment: "+3s", next: "")
     }
 
