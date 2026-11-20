@@ -5,8 +5,6 @@ import DewCore
 @MainActor
 enum CommandBarFieldRegistry {
   static weak var field: NavigableNSTextField?
-  /// The command bar's field gives the model keys it typed ahead (`NavigableTextField.Coordinator.catchUpModelText`).
-  static func catchUpTypedAhead() { (field?.delegate as? NavigableTextField.Coordinator)?.catchUpModelText() }
   /// The field of the presentation (`ModalCenter.modalID`) took the keyboard (`KeyboardMonitor` hands it the keys typed
   /// while the bar was opening).
   static var fieldTookKeyboard: ((_ session: UUID?) -> Void)?
