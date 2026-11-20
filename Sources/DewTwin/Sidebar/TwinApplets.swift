@@ -435,7 +435,13 @@ final class TwinApplets: NSView {
 
     override func layout() {
       super.layout()
-      outline.frame = bounds
+      outline.bounds = bounds
+      outline.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      // The bouncy button's rest `.scaleEffect(0.9999)`, which SwiftUI puts on the outline's own layer about the label's
+      // centre (the whole box): Core Animation's filtering of it moves the dashes' edges by a level.
+      // Not while held (the press is the view's then).
+      let k = TwinRestScaledWords.enabled && !press.isPressed ? TwinRestScaledWords.restScale : 1
+      outline.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
       outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Metrics.tabRowCornerRadius - 0.5)
       outline.strokeColor = NSColor.labelColor.opacity(hovered ? 0.32 : 0.2).cgColor(in: effectiveAppearance)
       outline.lineDashPattern = hovered ? nil : [3, 3]
