@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import DewCore
 
 /// A folder's row (Rows/FolderRowViews.swift's `FolderRowView`, in AppKit): in a 40 pt row, a 36 pt pill that takes half
@@ -768,44 +769,74 @@ final class TwinCardSlice: NSView {
     var scale: CGFloat
   }
 
-  /// The carve as one picture, in the slice's own top-down points: the outline (3 pt) blurred as CIGaussianBlur's 1.6
-  /// radius blurred it (a shadow blur of twice that), nudged 0.6 pt right and 1.1 pt down, inside the card's shape only.
-  /// The outline is drawn far off the picture and only its shadow lands in it, so the picture is the blur alone.
+  /// The carve as one picture, in the slice's own top-down points, as today's modifiers draw it: the outline stroked 3 pt,
+  /// blurred (`.blur(radius: 1.6)`: Core Image's Gaussian with the radius as its sigma, see TwinCardShadow), moved
+  /// (`.offset(x: 0.6, y: 1.1)`, which SwiftUI puts on whole pixels: 1 right and 1 down at 1x), then cut to the card's
+  /// shape (`.mask(shape)`, not moved). Pixel sweep, 20 Nov 2026: a Core Graphics shadow blur of twice the radius at the
+  /// exact offset drew the carve wider and a level light along the card's top and left edges.
   static func bakeCarve(size: CGSize, scale: CGFloat, outline: CGPath, clip: CGPath, ink: CGColor) -> CGImage? {
     let w = Int((size.width * scale).rounded(.up)), h = Int((size.height * scale).rounded(.up))
-    guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
-          let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-    // Points, y down (the slice's own coordinates), the picture's first row at its top.
-    context.scaleBy(x: scale, y: scale)
-    context.translateBy(x: 0, y: size.height)
-    context.scaleBy(x: 1, y: -1)
-    context.addPath(clip)
-    context.clip()
-    // A shadow's offset and blur are in the picture's pixels, y up, whatever the drawing's transform.
-    let far: CGFloat = 4 * max(size.width, size.height) + 100
-    context.setShadow(offset: CGSize(width: (far + 0.6) * scale, height: -1.1 * scale), blur: 2 * 1.6 * scale, color: ink)
-    context.translateBy(x: -far, y: 0)
-    context.addPath(outline)
-    context.setLineWidth(3)
-    context.setStrokeColor(CGColor(gray: 0, alpha: 1))
-    context.strokePath()
-    return context.makeImage()
+    guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+    func context() -> CGContext? {
+      guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+      // Points, y down (the slice's own coordinates), the picture's first row at its top.
+      c.scaleBy(x: scale, y: scale)
+      c.translateBy(x: 0, y: size.height)
+      c.scaleBy(x: 1, y: -1)
+      return c
+    }
+    // The stroke, moved by the whole-pixel offset (a blur doesn't care whether it moves before or after).
+    guard let sharp = context() else { return nil }
+    sharp.translateBy(x: (0.6 * scale).rounded() / scale, y: (1.1 * scale).rounded() / scale)
+    sharp.addPath(outline)
+    sharp.setLineWidth(3)
+    sharp.setStrokeColor(ink)
+    sharp.strokePath()
+    guard let stroke = sharp.makeImage() else { return nil }
+    let extent = CGRect(x: 0, y: 0, width: w, height: h)
+    let blurred = CIImage(cgImage: stroke).applyingGaussianBlur(sigma: Double(1.6 * scale))
+    guard let soft = carveBlurContext.createCGImage(blurred.cropped(to: extent), from: extent), let out = context() else { return nil }
+    out.addPath(clip)
+    out.clip()
+    // Back to the picture's own pixels (rows top-down, as `makeImage` gave them) to draw the blur unscaled.
+    out.translateBy(x: 0, y: size.height)
+    out.scaleBy(x: 1 / scale, y: -1 / scale)
+    out.draw(soft, in: extent)
+    return out.makeImage()
   }
 
-  /// A rect with continuous-looking corners only at the top or the bottom (`UnevenRoundedRectangle`).
+  private static let carveBlurContext: CIContext = {
+    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
+  }()
+
+  /// A rect with continuous corners only at the top or the bottom, as `UnevenRoundedRectangle(style: .continuous)`: each
+  /// corner as `TwinShapes.continuous` draws it (it reaches 1.52866 × its radius along each edge), a radius too big for
+  /// the rect reduced so the corners fit. Pixel sweep, 20 Nov 2026: circular arcs made the card's corners rounder.
   static func path(_ rect: CGRect, top: CGFloat, bottom: CGFloat) -> CGPath {
     let path = CGMutablePath()
-    let t = min(top, rect.width / 2, rect.height / 2), b = min(bottom, rect.width / 2, rect.height / 2)
-    path.move(to: CGPoint(x: rect.minX + t, y: rect.minY))
-    path.addLine(to: CGPoint(x: rect.maxX - t, y: rect.minY))
-    if t > 0 { path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.minY + t), radius: t) }
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - b))
-    if b > 0 { path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.maxX - b, y: rect.maxY), radius: b) }
-    path.addLine(to: CGPoint(x: rect.minX + b, y: rect.maxY))
-    if b > 0 { path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.maxY - b), radius: b) }
-    path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + t))
-    if t > 0 { path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.minX + t, y: rect.minY), radius: t) }
+    guard rect.width > 0, rect.height > 0 else { return path }
+    let k: CGFloat = 1.52866483
+    let both = top > 0 && bottom > 0
+    let limit = min(rect.width / 2, both ? rect.height / 2 : rect.height) / k
+    let t = max(0, min(top, limit)), b = max(0, min(bottom, limit))
+    let (minX, minY, maxX, maxY) = (rect.minX, rect.minY, rect.maxX, rect.maxY)
+    func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+    // One corner at `c`, from along `u` (the edge we arrive on, unit vector away from the corner) to along `v`.
+    func corner(_ c: CGPoint, _ u: CGVector, _ v: CGVector, _ r: CGFloat) {
+      func q(_ a: CGFloat, _ bb: CGFloat) -> CGPoint { p(c.x + (u.dx * a + v.dx * bb) * r, c.y + (u.dy * a + v.dy * bb) * r) }
+      guard r > 0 else { path.addLine(to: c); return }
+      path.addLine(to: q(k, 0))
+      path.addCurve(to: q(0.63149606, 0.07491100), control1: q(1.08849323, 0), control2: q(0.86840689, 0))
+      path.addCurve(to: q(0.07491100, 0.63149606), control1: q(0.37282392, 0.16906933), control2: q(0.16906933, 0.37282392))
+      path.addCurve(to: q(0, k), control1: q(0, 0.86840689), control2: q(0, 1.08849323))
+    }
+    path.move(to: p(maxX, (minY + maxY) / 2))
+    corner(p(maxX, maxY), CGVector(dx: 0, dy: -1), CGVector(dx: -1, dy: 0), b)
+    corner(p(minX, maxY), CGVector(dx: 1, dy: 0), CGVector(dx: 0, dy: -1), b)
+    corner(p(minX, minY), CGVector(dx: 0, dy: 1), CGVector(dx: 1, dy: 0), t)
+    corner(p(maxX, minY), CGVector(dx: -1, dy: 0), CGVector(dx: 0, dy: 1), t)
     path.closeSubpath()
     return path
   }
