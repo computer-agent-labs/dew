@@ -580,7 +580,10 @@ final class TwinPromptCard: NSView {
       let rightCaps = capsWidth > 0 ? capsWidth + 5 : 0
       let spare = bounds.width - 30 - (s.width - 4) - rightCaps
       if glyphWidth == 0, spare < rightCaps {
-        let x = 15 + max(0, spare)
+        // 2 pt short of the mirror's room, as measured (the step card's "Don't allow": its words 2 px left
+        // of flush, 2 px more before esc): the key caps' ZStack stretches (its clear plate `.frame(maxWidth: .infinity)`)
+        // and the stack's spacers keep a point each.
+        let x = 15 + max(0, spare - 2)
         label.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: min(s.width - 4, bounds.width - 30 - rightCaps) + 4, height: s.height)
         return
       }
