@@ -2269,7 +2269,9 @@ final class TwinTabRow: NSView {
   /// row's observation sees the rename start or end (`syncRename`); layout only places it.
   private func updateRename(frame: CGRect) {
     title.isHidden = renameField != nil || shown.dragged
-    renameField?.frame = frame
+    // Placed by its alignment rect, as SwiftUI places today's `SidebarTextField`: its words 2 pt right
+    // of today's otherwise (measured 20 Nov).
+    if let renameField { renameField.frame = renameField.frame(forAlignmentRect: frame) }
   }
 
   /// The rename started or ended (`shown.renaming`): the field comes, with what to start from, or goes.
