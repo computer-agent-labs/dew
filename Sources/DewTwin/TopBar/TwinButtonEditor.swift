@@ -165,7 +165,7 @@ final class TwinButtonEditorLayer: NSView {
   /// `ButtonDragPreview`: the button under the pointer (its glyph, 30 pt, on the regular material in an 8 pt corner with a
   /// soft shadow), and the accent's line where it would land. Takes no clicks.
   private final class DragPreview: NSView {
-    private let mark = TwinStillShapeLayer()
+    private let mark = TwinStillLayer()
     /// The chip (tagged `buttonEditor.dragging`): our regular material (today's `.regularMaterial`, never Apple's
     /// `NSVisualEffectView`) in an 8 pt continuous corner, the glyph over it. The material is made on the first
     /// drag (no blur in the window at rest).
@@ -219,9 +219,9 @@ final class TwinButtonEditorLayer: NSView {
       let appearance = effectiveAppearance
       if let rect = editing.mark(for: editing.target(at: drag.location, for: drag)) {
         mark.isHidden = false
-        mark.frame = rect
-        mark.path = CGPath(roundedRect: CGRect(origin: .zero, size: rect.size), cornerWidth: rect.width / 2, cornerHeight: rect.width / 2, transform: nil)
-        mark.fillColor = app.palette.accent.cgColor(in: appearance)
+        // Today's `Capsule().fill(accent)` (TwinShapes.fill).
+        TwinShapes.fill(mark, rect, radius: min(rect.width, rect.height) / 2)
+        mark.backgroundColor = app.palette.accent.cgColor(in: appearance)
       } else {
         mark.isHidden = true
       }

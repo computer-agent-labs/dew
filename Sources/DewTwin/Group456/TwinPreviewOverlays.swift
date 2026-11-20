@@ -278,7 +278,7 @@ final class TwinMacOSAskingOverlay: NSView {
   static let text = "Answer macOS’s prompt"
   private let dim = TwinStillLayer()
   private let capsuleShadow = TwinStillLayer()
-  private let capsule = TwinStillShapeLayer()
+  private let capsule = TwinStillLayer()
   private let border = TwinStillShapeLayer()
   private let canvas = TwinPreviewCanvas()
   private let spinner = TwinStillShapeLayer()
@@ -343,9 +343,9 @@ final class TwinMacOSAskingOverlay: NSView {
     capsuleShadow.shadowOpacity = dark ? 0.4 : 0.18
     capsuleShadow.shadowRadius = 16 * s
     capsuleShadow.shadowOffset = CGSize(width: 0, height: 6 * s * TwinPreviewShadow.down)
-    capsule.frame = bounds
-    capsule.path = path
-    capsule.fillColor = (dark ? TwinSetupColors.ink : TwinSetupColors.paper).cgColor
+    // Today's `Capsule().fill`: the layer's own background in Core Animation's continuous corner (TwinShapes.fill).
+    TwinShapes.fill(capsule, viewPill, radius: viewPill.height / 2)
+    capsule.backgroundColor = (dark ? TwinSetupColors.ink : TwinSetupColors.paper).cgColor
     // `strokeBorder`: the line inside the edge.
     let inner = viewPill.insetBy(dx: 0.5 * s, dy: 0.5 * s)
     border.frame = bounds
