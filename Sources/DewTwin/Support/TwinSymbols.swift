@@ -193,6 +193,32 @@ enum TwinSymbols {
     return out
   }
 
+  /// AppKit's `symbol` drawn at the top left of SwiftUI's `frame` in a given ink, when its glyph lines up with `outline`
+  /// filled there (every pixel within two levels); nil when it doesn't.
+  private static func appKitFill(_ symbol: NSImage, in frame: CGSize, scale: CGFloat, appearance: NSAppearance,
+                                 outline: CGPath) -> ((CGColor) -> CGImage?)? {
+    let size = symbol.size
+    let w = Int((frame.width * scale).rounded(.up)), h = Int((frame.height * scale).rounded(.up))
+    guard w > 0, h > 0 else { return nil }
+    let at = CGRect(x: 0, y: frame.height - size.height, width: size.width, height: size.height)
+    let appKit = TwinSymbolOutlines.coverage(w: w, h: h, scale: scale) { _ in
+      TwinTint.draw(symbol, in: at, color: .black)
+    }
+    let filled = TwinSymbolOutlines.coverage(w: w, h: h, scale: scale) { ctx in
+      ctx.translateBy(x: 0, y: frame.height)
+      ctx.scaleBy(x: 1, y: -1)
+      ctx.addPath(outline)
+      ctx.setFillColor(gray: 0, alpha: 1)
+      ctx.fillPath()
+    }
+    guard zip(appKit, filled).allSatisfy({ abs(Int($0) - Int($1)) <= 2 }) else { return nil }
+    return { color in
+      TwinRaster.draw(size: frame, scale: scale, appearance: appearance) {
+        TwinTint.draw(symbol, in: at, color: NSColor(cgColor: color) ?? .black)
+      }
+    }
+  }
+
   /// `name` at `pointSize` in `color`, resolved in `appearance`; nil for an unknown symbol.
   static func image(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, color: NSColor,
                     appearance: NSAppearance, scale: CGFloat) -> Rendered? {
@@ -226,19 +252,51 @@ enum TwinSymbols {
       TwinTint.draw(symbol, in: CGRect(origin: .zero, size: size), color: resolved)
     }
     NSGraphicsContext.restoreGraphicsState()
-    guard let cg = rep.cgImage else { return nil }
-    let outline = system == nil ? nil : TwinSymbolOutlines.outline(name, pointSize: pointSize, weight: weight, symbol: symbol, scale: scale)
-    let ink = outline == nil ? nil : CGColor(colorSpace: extendedSRGB, components: [resolved.redComponent, resolved.greenComponent,
-                                                                                    resolved.blueComponent, resolved.alphaComponent])
+    guard var cg = rep.cgImage else { return nil }
+    let placed = system == nil ? nil : TwinSymbolOutlines.placed(name, pointSize: pointSize, weight: weight, symbol: symbol, scale: scale)
+    let outline = placed.flatMap { $0.isShape ? $0.path : nil }
+    func cgInk(_ color: NSColor) -> CGColor? {
+      CGColor(colorSpace: extendedSRGB, components: [color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent])
+    }
+    let ink = outline == nil ? nil : cgInk(resolved)
+    // macOS 27: the symbol takes SwiftUI's frame, not AppKit's image (TwinSymbolOutlines.Frame), and its bitmaps are the
+    // outline filled in it, as SwiftUI's pictures are there.
+    var frameSize = size
+    var swiftFill: ((CGColor) -> CGImage?)?
+    if let placed, let swiftFrame = placed.size {
+      frameSize = swiftFrame
+      swiftFill = { color in
+        TwinRaster.draw(size: swiftFrame, scale: scale, appearance: appearance) {
+          guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+          ctx.translateBy(x: 0, y: swiftFrame.height)
+          ctx.scaleBy(x: 1, y: -1)
+          ctx.addPath(placed.path)
+          ctx.setFillColor(color)
+          ctx.fillPath()
+        }
+      }
+      // A multi-layer symbol: AppKit's image at the frame's top left where its glyph lines up with SwiftUI's (within two
+      // levels of the outline filled), as SwiftUI's picture of it is AppKit's there (a test Mac: circle.circle,
+      // arrow.down.circle and ellipsis at 16 pt exact); else the outline filled (ellipsis at 13 pt: AppKit's sits
+      // elsewhere in its box, 204 levels off).
+      if placed.layers > 1, let symbolFill = appKitFill(symbol, in: swiftFrame, scale: scale, appearance: appearance, outline: placed.path) {
+        swiftFill = symbolFill
+      }
+      if let filled = cgInk(resolved).flatMap({ swiftFill?($0) }) { cg = filled }
+    }
     // Not a shape: the glyph in the ink made opaque, for the layer's opacity (a see-through ink only; an opaque one is
     // `image` already).
     var opaque: CGImage? = nil
     if outline == nil, system != nil, TwinSymbolOutlines.route == .pdfpath, resolved.alphaComponent < 1 {
-      opaque = TwinRaster.draw(size: size, scale: scale, appearance: appearance) {
-        TwinTint.draw(symbol, in: CGRect(origin: .zero, size: size), color: resolved.withAlphaComponent(1))
+      if let swiftFill {
+        opaque = cgInk(resolved.withAlphaComponent(1)).flatMap { swiftFill($0) }
+      } else {
+        opaque = TwinRaster.draw(size: size, scale: scale, appearance: appearance) {
+          TwinTint.draw(symbol, in: CGRect(origin: .zero, size: size), color: resolved.withAlphaComponent(1))
+        }
       }
     }
-    let rendered = Rendered(image: cg, size: size, scale: scale, outline: outline, ink: ink, opaqueImage: opaque,
+    let rendered = Rendered(image: cg, size: frameSize, scale: scale, outline: outline, ink: ink, opaqueImage: opaque,
                             inkAlpha: resolved.alphaComponent)
     cache[key] = rendered
     return rendered
