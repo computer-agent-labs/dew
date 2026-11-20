@@ -514,6 +514,9 @@ enum TwinWhatsNew {
     private var markers: [NSView] = []
     private var checks: [CALayer] = []
     private let lineGap: CGFloat
+    /// Under the heading: 6 pt for both kinds (a release's `VStack(spacing: 6)` holds its heading and its lines' own
+    /// 8-apart stack). Pixel sweep, 20 Nov: 8 put Earlier updates' first line 2 pt low.
+    private let headingGap: CGFloat = 6
     private let bottom: CGFloat
     private let top: CGFloat
     private let marker: Marker
@@ -588,7 +591,7 @@ enum TwinWhatsNew {
       }
       for (index, label) in labels.enumerated() {
         label.preferredMaxLayoutWidth = textWidth(width)
-        h += (index > 0 || heading != nil ? lineGap : 0) + ceil(label.intrinsicContentSize.height)
+        h += (index > 0 ? lineGap : heading != nil ? headingGap : 0) + ceil(label.intrinsicContentSize.height)
       }
       return h + bottom
     }
@@ -604,7 +607,7 @@ enum TwinWhatsNew {
       }
       let tw = textWidth(bounds.width)
       for (index, label) in labels.enumerated() {
-        if index > 0 || heading != nil { y += lineGap }
+        if index > 0 { y += lineGap } else if heading != nil { y += headingGap }
         label.preferredMaxLayoutWidth = tw
         let lh = ceil(label.intrinsicContentSize.height)
         label.frame = CGRect(x: markerColumn + markerGap - 2, y: y, width: tw + 4, height: lh)
