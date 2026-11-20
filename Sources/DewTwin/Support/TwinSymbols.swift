@@ -76,6 +76,8 @@ enum TwinSymbols {
     /// The picture the symbol sits in (its layer's contents' size; zero: the symbol's own) and where in it (y down).
     private var canvas: CGSize = .zero
     private var offset: CGPoint = .zero
+    /// A fit while in no view's tree waits for the next turn of the run loop to be done again.
+    private var refitPending = false
 
     override init() {
       super.init()
@@ -120,10 +122,40 @@ enum TwinSymbols {
 
     override func resize(withOldSuperlayerSize size: CGSize) { fit() }
 
+    /// Whether `layer`'s space runs down the screen in its window, read from the view tree (`TwinShadow.runsDown`'s rule:
+    /// the nearest view's `isFlipped`, turned by each geometry-flipped plain layer on the way), and whether a view was
+    /// found. `contentsAreFlipped()` gives that only once AppKit has flipped the view's layer in its window: read while a
+    /// row was still being built, it turned the symbol upside down for good (the workspace title's
+    /// house and the top bar's search glyph, upside down in the first light capture).
+    private static func runsDown(_ layer: CALayer) -> (down: Bool, inView: Bool) {
+      var flips = false
+      var current: CALayer? = layer
+      while let l = current {
+        if let view = l.delegate as? NSView {
+          let id = ObjectIdentifier(l)
+          let own = MainActor.assumeIsolated { view.layer.map(ObjectIdentifier.init) == id ? view.isFlipped : nil }
+          if let own { return (own != flips, true) }
+        }
+        if l.isGeometryFlipped { flips.toggle() }
+        current = l.superlayer
+      }
+      return (flips, false)
+    }
+
     private func fit() {
       guard let superlayer, size.width > 0, size.height > 0 else { return }
-      let flipped = contentsAreFlipped()
-      let superFlipped = superlayer.contentsAreFlipped()
+      let own = Self.runsDown(self), host = Self.runsDown(superlayer)
+      let flipped = own.inView ? own.down : contentsAreFlipped()
+      let superFlipped = host.inView ? host.down : superlayer.contentsAreFlipped()
+      if !own.inView, !refitPending {
+        // In no view's tree yet (its layer not added): fitted again on the next turn of the run loop, once it is.
+        refitPending = true
+        nonisolated(unsafe) weak var shape = self
+        DispatchQueue.main.async {
+          shape?.refitPending = false
+          if let shape, Self.runsDown(shape).inView { shape.fit() }
+        }
+      }
       let picture = canvas.width > 0 && canvas.height > 0 ? canvas : size
       let r = TwinSymbols.gravityRect(superlayer.contentsGravity, content: picture, in: superlayer.bounds, flipped: superFlipped)
       let kx = r.width / picture.width, ky = r.height / picture.height
