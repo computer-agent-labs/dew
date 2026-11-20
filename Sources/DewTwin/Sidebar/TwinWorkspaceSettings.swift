@@ -592,9 +592,10 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       let color = Self.color(profile.color)
       badge.backgroundColor = color.cgColor(in: appearance)
       initial.stringValue = profile.initial
-      initial.textColor = NSColor.white.readable(on: color)
+      letterColor = NSColor.white.readable(on: color)
       name.stringValue = profile.name
       name.textColor = NSColor.labelColor.opacity(hovering ? 0.9 : 0.7)
+      fadePieces()
       setAccessibilityLabel(profile.name)
       if let image = TwinSymbols.image("chevron.up.chevron.down", pointSize: 9, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
                                        scale: scale) {
@@ -639,9 +640,24 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     }
 
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; name.textColor = NSColor.labelColor.opacity(0.9) }
+    override func mouseEntered(with event: NSEvent) { hovering = true; name.textColor = NSColor.labelColor.opacity(0.9); fadePieces() }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; name.textColor = NSColor.labelColor.opacity(0.7) }
+    override func mouseExited(with event: NSEvent) { hovering = false; name.textColor = NSColor.labelColor.opacity(0.7); fadePieces() }
+
+    /// `.buttonStyle(.basic)`: today's label at 70 % (90 % hovered), and SwiftUI's `.opacity` reaches each piece on its
+    /// own: the badge, its letter over it and the ⇕ each at that opacity, the name in its colour.
+    /// The twin had only the name faded (the ⇕ read 148 for today's 109 in dark, 0.7 of it is 110).
+    private func fadePieces() {
+      let a: Float = hovering ? 0.9 : 0.7
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      badge.opacity = a
+      chevron.opacity = a
+      CATransaction.commit()
+      // The letter's opacity in its colour (a fade by alphaValue rounds a level apart).
+      initial.textColor = letterColor.opacity(Double(a))
+    }
+    private var letterColor: NSColor = .white
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { if isEnabledButton { action?() } }
   }
