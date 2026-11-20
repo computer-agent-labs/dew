@@ -43,8 +43,14 @@ public final class CommandEnvironment {
     public var modifierDoubleTap: TimeInterval = KeyboardModeState.doubleTapInterval
     public var modalChooseDelay: TimeInterval = 0.3
     public var modalCelebrateDelay: TimeInterval = 0.5
+    /// A ⌘T this soon after Lazy Search opened by itself for a just-named workspace keeps it open
+    /// (`newPageAfterNamingWorkspace`).
+    public var newPageAfterNamingKeepsOpen: TimeInterval = 2
     public init() {}
   }
+
+  /// When Lazy Search last opened by itself for a just-named workspace (system uptime), until the next ⌘T.
+  var openedAfterNamingAt: TimeInterval?
 
   /// The active browser window's (more windows: `retarget(to:)` when another one becomes active).
   public private(set) var context: any CommandContext

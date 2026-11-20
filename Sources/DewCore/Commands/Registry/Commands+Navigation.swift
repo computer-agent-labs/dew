@@ -594,7 +594,11 @@ public extension CommandEnvironment {
   /// closes the bar and leaves the blank New Page shown): back on the page ⌘T was pressed on. Not from
   /// ⌥⌘N's bar or a mini-window's address bar, which leave the main window alone, as their Esc does.
   func newPageCommand(inSide: Bool) {
+    let rightAfterNaming = openedAfterNamingAt.map { ProcessInfo.processInfo.systemUptime - $0 < timing.newPageAfterNamingKeepsOpen } ?? false
+    openedAfterNamingAt = nil
     if !inSide, case .lazySearch(let request)? = modals.modal {
+      // Opened by itself as the new workspace was named: the ⌘T pressed out of habit right behind it doesn't close it.
+      if rightAfterNaming { return }
       if !request.opensInMiniWindow, !modals.showingInMiniWindow { modalCenterLazySearchClickOut(keyboardShortcut: true) }
       modals.dismiss()
       return
@@ -607,6 +611,14 @@ public extension CommandEnvironment {
       context.newPage(inSide: inSide)
     }
     presentLazySearch(inSide: inSide, createLastTab: true)
+  }
+
+  /// A new workspace was just named (Return in its settings): Lazy Search opens there by itself, as ⌘T opens it
+  /// so the new workspace starts with a page. A ⌘T pressed right behind it out of habit keeps it open
+  /// (`Timing.newPageAfterNamingKeepsOpen`).
+  func newPageAfterNamingWorkspace() {
+    newPageCommand(inSide: false)
+    if case .lazySearch? = modals.modal { openedAfterNamingAt = ProcessInfo.processInfo.systemUptime }
   }
 
   /// Toggles a tab (and its children) in the multi-select selection.

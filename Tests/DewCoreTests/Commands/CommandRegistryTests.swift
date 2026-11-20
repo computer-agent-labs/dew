@@ -264,6 +264,21 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)))
   }
 
+  /// Lazy Search opened by itself as a new workspace was named: the ⌘T pressed out of habit right behind it keeps it
+  /// open; a later ⌘T closes it as usual.
+  func testNewPageRightAfterNamingAWorkspaceKeepsLazySearchOpen() {
+    env.newPageAfterNamingWorkspace()
+    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)))
+    env.run(.newPage)
+    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)), "the habitual ⌘T keeps it open")
+    env.run(.newPage)
+    XCTAssertNil(env.modals.modal, "only that first ⌘T")
+    env.timing.newPageAfterNamingKeepsOpen = 0
+    env.newPageAfterNamingWorkspace()
+    env.run(.newPage)
+    XCTAssertNil(env.modals.modal, "past the window, ⌘T closes it")
+  }
+
   /// A fresh New Page that is there but not shown (one the person locked) is shown again, not made twice.
   func testNewPageReusesAFreshNewPageThatIsNotShown() {
     let page = context.primaryTabID

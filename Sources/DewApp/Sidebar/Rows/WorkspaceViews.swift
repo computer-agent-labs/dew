@@ -462,8 +462,11 @@ struct WorkspaceSettingsPopover: View {
       newTitle = workspace.title ?? ""
       return
     }
+    // Naming a workspace just created to be named finishes making it: Lazy Search opens in it (nothing in it yet).
+    let finishesNew = workspace.liveState.untouchedSinceCreated != nil && workspace.onlyContainsFreshNewPage
     app.actions.editWorkspace(workspace, title: newTitle, icon: icon ?? workspace.icon ?? "")
     workspace.liveState.editingAttribute = nil
+    if finishesNew, workspace === app.currentWorkspace { app.commandSystem?.env.newPageAfterNamingWorkspace() }
   }
 
   private func exitAction() {
