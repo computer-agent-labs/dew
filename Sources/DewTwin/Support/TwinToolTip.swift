@@ -611,7 +611,9 @@ final class TwinToolTipBubble: NSView {
   init() {
     super.init(frame: .zero)
     wantsLayer = true
-    layerUsesCoreImageFilters = true
+    // No `layerUsesCoreImageFilters`: nothing in the bubble needs Core Image (our glass and rim use Core Animation's
+    // filters), and with it the glass fill's colour came out a level off in blue, as an opaque fill under alphaValue
+    // does (light 255,252,250 for today's 249 at alpha 166; dark 31 for 29), where the popovers' same fill matches.
     content.wantsLayer = true
     hairline.fillColor = nil
     hairline.lineWidth = 0.5
