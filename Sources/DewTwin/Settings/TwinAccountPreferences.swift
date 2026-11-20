@@ -617,6 +617,9 @@ final class TwinAutoSyncGrid: NSView {
       if let lines {
         self.title.maximumNumberOfLines = lines
         self.text.maximumNumberOfLines = lines
+        // `.lineLimit(lines)`: words past the kept lines end in "…".
+        self.title.cell?.truncatesLastVisibleLine = true
+        self.text.cell?.truncatesLastVisibleLine = true
       }
       self.title.alignment = .center
       self.title.stringValue = title
@@ -661,13 +664,20 @@ final class TwinAutoSyncGrid: NSView {
 
     /// Its lines' height, `lines` of them when kept (`.lineLimit(_:reservesSpace: true)`).
     private func titleHeight(_ inner: NSSize) -> CGFloat {
-      guard let lines, let font = title.font else { return ceil(title.sizeThatFits(inner).height) }
+      guard let lines, let font = title.font else { return Self.wrapped(title, inner) }
       return ceil(CGFloat(lines) * (font.ascender - font.descender + font.leading))
     }
 
     private func textHeight(_ inner: NSSize) -> CGFloat {
-      guard let lines, let font = text.font else { return ceil(text.sizeThatFits(inner).height) }
+      guard let lines, let font = text.font else { return Self.wrapped(text, inner) }
       return ceil(CGFloat(lines) * (font.ascender - font.descender + font.leading))
+    }
+
+    /// The label's words wrapped at `inner`'s width, every line: `sizeThatFits` on a wrapping field with no
+    /// `preferredMaxLayoutWidth` measured one line, so a two-line title or text beside the card showed its first line
+    /// only ("Workspaces" for "Workspaces & Pages", "Stay logged" for "Stay logged in everywhere").
+    private static func wrapped(_ label: NSTextField, _ inner: NSSize) -> CGFloat {
+      ceil(label.cell?.cellSize(forBounds: NSRect(origin: .zero, size: inner)).height ?? label.sizeThatFits(inner).height)
     }
 
     override func layout() {
@@ -701,7 +711,7 @@ final class TwinAutoSyncGrid: NSView {
       text.textColor = .secondaryLabelColor
       // Kept lines: the words at the top of their room.
       let th = titleHeight(inner), xh = textHeight(inner)
-      let tw = min(th, ceil(title.sizeThatFits(inner).height)), xw = min(xh, ceil(text.sizeThatFits(inner).height))
+      let tw = min(th, Self.wrapped(title, inner)), xw = min(xh, Self.wrapped(text, inner))
       title.frame = CGRect(x: 8, y: 15 + 28 + 8, width: inner.width, height: tw)
       text.frame = CGRect(x: 8, y: 15 + 28 + 8 + th + 8, width: inner.width, height: xw)
     }
