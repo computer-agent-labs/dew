@@ -273,8 +273,8 @@ class TwinImportStage: NSView, TwinListRow {
 
 // MARK: - The browser grid
 
-/// "Choose a browser to import from:" (16 pt medium, secondary, centred in a 35 pt row; "Maybe later" at the right in the
-/// setup), 20 pt over the grid: three columns at least 150 pt wide (8 pt apart, rows 10 pt apart, top-aligned, 1 pt in), a tile per
+/// "Choose a browser to import from:" (16 pt medium, secondary, centred in its line; a 35 pt row with "Maybe later" at
+/// the right in the setup), 20 pt over the grid: three columns at least 150 pt wide (8 pt apart, rows 10 pt apart, top-aligned, 1 pt in), a tile per
 /// browser found on this Mac (else every one) and SigmaOS's data when there is some.
 @MainActor
 final class TwinImportChooser: TwinImportStage {
@@ -338,9 +338,10 @@ final class TwinImportChooser: TwinImportStage {
     needsLayout = true
   }
 
-  /// `.frame(maxHeight: 35)` on an HStack that starts with a `Color.clear` (which takes any height offered): the row is
-  /// always 35 pt, the title and "Maybe later" centred in it.
-  private var headerHeight: CGFloat { 35 }
+  /// `.frame(maxHeight: 35)` on an HStack that starts with a `Color.clear`: in the modal the row is asked for its own
+  /// height, so it's the title's line (16 pt medium: 19 pt; the twin's 35 put the grid 16 pt lower); with "Maybe
+  /// later" (the setup) 35 pt, the title and the button centred in it.
+  private var headerHeight: CGFloat { skip == nil ? TwinTextLine.height(header.font ?? .systemFont(ofSize: 16, weight: .medium)) : 35 }
 
   private func columnWidth(_ width: CGFloat) -> CGFloat { max(150, (width - 2 - 16) / 3) }
 
@@ -445,7 +446,9 @@ final class TwinPrefGridTile: NSView {
       self.title.lineBreakMode = .byTruncatingTail
       self.title.cell?.truncatesLastVisibleLine = true
       self.text.maximumNumberOfLines = textLines
-      self.text.lineBreakMode = .byTruncatingTail
+      // Wrapped, "…" at the end of the last line (`lineLimit(textLines)`): `.byTruncatingTail` on a field keeps it to one
+      // line, which cut "2 spaces · 7 pinned · 4 favorites" after its first line.
+      self.text.lineBreakMode = .byWordWrapping
       self.text.cell?.truncatesLastVisibleLine = true
     }
     addSubview(self.text)
