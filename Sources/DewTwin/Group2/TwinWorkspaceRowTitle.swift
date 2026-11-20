@@ -338,7 +338,9 @@ final class TwinWorkspaceRowTitle: NSView {
       // The glyph's box, centred in the column (a wider glyph takes its own width).
       let w = max(box, drawn.frame.width)
       glyph = CGRect(x: column.midX - w / 2, y: (bounds.height - box) / 2, width: w, height: box)
-      let place = drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY)
+      var place = drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY)
+      // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
+      if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
       iconUnsnapped = place
       icon.frame = onWindowPixels(place)
     }

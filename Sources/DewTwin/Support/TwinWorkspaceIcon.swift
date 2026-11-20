@@ -18,6 +18,15 @@ enum TwinWorkspaceIcon {
     var symbol: TwinSymbols.Rendered? = nil
     var symbolOrigin: CGPoint = .zero
 
+    /// For an SF Symbol at its own size: where `frame` starts across so the symbol's own frame is centred on `midX`, as
+    /// today's `SidebarIconView(ignoreSizeForIcons: true)` lays it out (`.frame(height:)` only, then centred in its
+    /// column: the glyph's width, not the box's). Centring the box and snapping the glyph inside it put an odd-width glyph
+    /// half a point over, a pixel right of today's on screen (house.fill, 21 pt, in the workspace
+    /// title's 25 pt column). Nil for anything else.
+    func ownWidthMinX(centredOn midX: CGFloat) -> CGFloat? {
+      symbol.map { midX - $0.size.width / 2 - symbolOrigin.x }
+    }
+
     /// Shows the icon in `layer`, sized to `frame`: an SF Symbol as `TwinSymbols` shows it (a shape layer with its
     /// outline, `DEW_TWIN_SYMBOLS=pdfpath`), anything else as `image`. Clear it with `TwinSymbols.clear(_:)` before the
     /// layer shows something else.

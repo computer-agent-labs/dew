@@ -977,7 +977,10 @@ final class TwinWorkspaceColumnPreview: NSView {
         let w = max(box, drawn.frame.width)
         drawn.apply(to: icon)
         icon.contentsScale = scale
-        icon.frame = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: (bounds.height - box) / 2)
+        var place = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: (bounds.height - box) / 2)
+        // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
+        if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
+        icon.frame = place
       }
       var x = column.maxX + TwinWorkspaceRowTitle.nameGap
       hat.isHidden = !(ws.isPrivate && !ws.incognitoIcon)
