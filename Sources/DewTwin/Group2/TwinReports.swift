@@ -1260,7 +1260,10 @@ final class TwinReports: NSView {
         env.modals.present(.report(ReportRequest(kind: .idea)))
       }),
     ]
-    content.trailing = TwinPromptCard.ActionButton(app: app, spec: .init(title: "Done", role: .cancelAction) { env.modals.dismiss() })
+    let done = TwinPromptCard.ActionButton(app: app, spec: .init(title: "Done", role: .cancelAction) { env.modals.dismiss() })
+    // A plain `ActionButtonStyle(.cancelAction)` button, not `ModalActionButtonView`: no "esc" after its title.
+    done.showsKeys = false
+    content.trailing = done
     let dialog = TwinWideDialog(app: app, title: "Your reports", iconSpec: .symbol("tray.full.fill"),
                                 text: "What you've sent, and what the Dew team says. Open one to read it or answer.",
                                 content: content, identifier: "reports.list")
@@ -1638,6 +1641,7 @@ final class TwinReportThread: NSView {
       let back = TwinPromptCard.ActionButton(app: app, spec: .init(title: "‹ Your reports", role: .secondaryAction, testID: "report.thread.back",
                                                                   shortcutEnabled: false) { [weak owner] in owner?.goBack() })
       let done = TwinPromptCard.ActionButton(app: app, spec: .init(title: "Done", role: .cancelAction) { [weak owner] in owner?.done() })
+      done.showsKeys = false  // a plain `ActionButtonStyle` button: no "esc" after its title
       backButton = back
       doneButton = done
       let row = ButtonRow(leading: back, trailing: done)
