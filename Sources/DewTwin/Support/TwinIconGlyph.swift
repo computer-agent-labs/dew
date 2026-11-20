@@ -223,26 +223,45 @@ enum TwinIconGlyph {
     guard !widths.isEmpty else { return nil }
     let rowWidth = widths.reduce(0, +) + CGFloat(widths.count - 1) * 2
     let capHeight = (before + after).map(\.layout.height).max() ?? keySize
-    let canvas = CGSize(width: rowWidth, height: capHeight + keySize / 3)
     let box = CGSize(width: style.size, height: style.height)
-    return render(canvas, box: canvas, appearance: appearance, scale: scale) { rect in
+    // Laid out as SwiftUI lays the HStack out (points from the box's top left, y down): the row centred on the box, a
+    // sixth of a cap above, each cap centred on the row, every origin on a pixel (a half going right and down). Each cap's
+    // picture at its own pixels: squeezed into its layout box on a canvas of a fractional height, the caps came out a
+    // pixel low and shaded differently.
+    let row = CGPoint(x: (box.width - rowWidth) / 2, y: (box.height - (capHeight + keySize / 3)) / 2 + keySize / 6)
+    enum Item { case cap(TwinKeycap.Drawn), label(NSAttributedString) }
+    var items: [(item: Item, rect: CGRect)] = []
+    var x: CGFloat = 0
+    func place(_ cap: TwinKeycap.Drawn) {
+      let at = CGPoint(x: halfUp(row.x + x, scale: scale), y: halfUp(row.y + (capHeight - cap.layout.height) / 2, scale: scale))
+      items.append((.cap(cap), CGRect(x: at.x - cap.margin, y: at.y - cap.margin, width: CGFloat(cap.image.width) / scale,
+                                      height: CGFloat(cap.image.height) / scale)))
+      x += cap.layout.width + 2
+    }
+    before.forEach(place)
+    if let label {
+      let s = label.size()
+      items.append((.label(label), CGRect(x: halfUp(row.x + x + 4, scale: scale), y: halfUp(row.y + (capHeight - s.height) / 2, scale: scale),
+                                          width: s.width, height: s.height)))
+      x += ceil(s.width) + 8 + 2
+    }
+    after.forEach(place)
+    let bounds = items.map(\.rect).reduce(items[0].rect) { $0.union($1) }
+    // On whole pixels, so nothing in it is resampled.
+    let frame = CGRect(x: (bounds.minX * scale).rounded(.down) / scale, y: (bounds.minY * scale).rounded(.down) / scale,
+                       width: 0, height: 0)
+    let size = CGSize(width: ((bounds.maxX - frame.minX) * scale).rounded(.up) / scale, height: ((bounds.maxY - frame.minY) * scale).rounded(.up) / scale)
+    return render(size, box: size, appearance: appearance, scale: scale) { rect in
       guard let context = NSGraphicsContext.current?.cgContext else { return }
-      var x = rect.minX
-      let midY = rect.midY
-      func draw(_ cap: TwinKeycap.Drawn) {
-        context.draw(cap.image, in: CGRect(x: x - cap.margin, y: midY - cap.layout.height / 2 - cap.margin,
-                                           width: cap.layout.width + 2 * cap.margin, height: cap.layout.height + 2 * cap.margin))
-        x += cap.layout.width + 2
+      for (item, r) in items {
+        // The picture's y runs up.
+        let at = CGRect(x: rect.minX + r.minX - frame.minX, y: rect.maxY - (r.minY - frame.minY) - r.height, width: r.width, height: r.height)
+        switch item {
+        case .cap(let cap): context.draw(cap.image, in: at)
+        case .label(let label): label.draw(at: at.origin)
+        }
       }
-      before.forEach(draw)
-      if let label {
-        let s = label.size()
-        label.draw(at: CGPoint(x: x + 4, y: midY - s.height / 2))
-        x += ceil(s.width) + 8 + 2
-      }
-      after.forEach(draw)
-    }.map { Drawn(image: $0.image, frame: CGRect(x: (box.width - canvas.width) / 2, y: (box.height - canvas.height) / 2,
-                                                  width: canvas.width, height: canvas.height), scale: scale) }
+    }.map { Drawn(image: $0.image, frame: CGRect(origin: frame.origin, size: size), scale: scale) }
   }
 
   /// `plateOn`: a page's site icon (`.favicon`), which may get `FaviconPlate` on that appearance: a black (or white)
