@@ -481,18 +481,23 @@ final class TwinAckDisclosure: TwinAckLine {
   override func layout() {
     super.layout()
     let scale = window?.backingScaleFactor ?? 2
+    // The `Image`'s frame is the symbol's own size: the name follows it 10 pt on (a fixed 7 pt put every name 2 px left of
+    // today's at 1x), and it's centred in the row on a whole pixel, a half going down (on the half it drew 0.5 px high).
+    var chevronWidth: CGFloat = 7
     if let g = TwinSymbols.image("chevron.right", pointSize: 10, weight: .semibold, color: .tertiaryLabelColor,
                                  appearance: effectiveAppearance, scale: scale) {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       chevron.contents = g.image
       chevron.contentsScale = g.scale
+      let frame = TwinPixel.centred(g.size, on: CGPoint(x: 14 + g.size.width / 2, y: bounds.midY), scale: scale)
+      chevron.setAffineTransform(.identity)
       chevron.bounds = CGRect(origin: .zero, size: g.size)
-      chevron.position = CGPoint(x: 14 + g.size.width / 2, y: bounds.midY)
+      chevron.position = CGPoint(x: frame.midX, y: frame.midY)
       chevron.setAffineTransform(isOpen ? CGAffineTransform(rotationAngle: .pi / 2) : .identity)
       CATransaction.commit()
+      chevronWidth = g.size.width
     }
-    let chevronWidth: CGFloat = 7
     let x = 14 + chevronWidth + 10
     let sub = TwinUnpackedText.size(subtitle)
     let available = max(0, bounds.width - x - 14)
