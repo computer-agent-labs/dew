@@ -162,6 +162,38 @@ enum SetupSnapshots {
     try? await Task.sleep(for: .milliseconds(800))
   }
 
+  /// The import window waiting for the Files & Folders switch, its step in the browser card's lower part:
+  /// `<name>-chrome.png` and `<name>-edge.png` in light (each in its browser's tint), `<name>-chrome-dark.png`.
+  static func runImportWaiting(app: AppState, window: NSWindow, name: String) async {
+    guard let importer = (NSApp.delegate as? AppDelegate)?.importer else { return }
+    if restore == nil, let home = try? FixtureChromeHome.make() {
+      // Edge reads the same Chromium profile.
+      try? FileManager.default.copyItem(at: home.appendingPathComponent("Library/Application Support/Google/Chrome"),
+                                        to: home.appendingPathComponent("Library/Application Support/Microsoft Edge"))
+      let locator = importer.locator
+      importer.locator = BrowserImportLocator(homeDirectory: home)
+      restore = {
+        importer.locator = locator
+        try? FileManager.default.removeItem(at: home)
+      }
+    }
+    defer { NSApp.appearance = nil }
+    for (browser, appearance, suffix) in [(ImportBrowser.chrome, NSAppearance.Name.aqua, "chrome"), (.edge, .aqua, "edge"),
+                                          (.chrome, .darkAqua, "chrome-dark")] {
+      NSApp.appearance = NSAppearance(named: appearance)
+      importer.dismiss()
+      try? await Task.sleep(for: .milliseconds(500))
+      importer.presentImport(browser: browser)
+      await until { importer.currentFlow?.stage == .confirm && importer.currentFlow?.browser == browser }
+      try? await Task.sleep(for: .milliseconds(1200))
+      guard let flow = importer.currentFlow else { continue }
+      flow.selectedTypes = [.history, .bookmarks]
+      flow.access = .waitingForBrowserData
+      try? await Task.sleep(for: .milliseconds(1100))
+      WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent("\(name)-\(suffix).png"))
+    }
+  }
+
   private static func withMagic(_ app: AppState, _ body: () async -> Void) async {
     let oldScheme = app.preferences.colorScheme
     app.colorScheme = .magic

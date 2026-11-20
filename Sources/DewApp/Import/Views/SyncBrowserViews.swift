@@ -114,63 +114,70 @@ struct MigrateBrowserView: View {
   private var confirm: some View {
     let browser = flow.browser ?? .chrome
     let hasData = importer.hasData(browser)
+    // Waiting for the Files & Folders switch: the step hangs off the browser's card, its lower part (`waitingTray`).
+    let waiting = !importing && flow.problem == nil && flow.access == .waitingForBrowserData
+    let bottomRadius: CGFloat = waiting ? 0 : 10
     return VStack(spacing: 10) {
-      ZStack(alignment: .trailing) {
-        Button {
-          importer.startImport(flow)
-        } label: {
-          HStack(spacing: 15) {
-            ZStack {
-              RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.white.opacity(0.8))
-              IconGlyph(icon: importer.icon(for: browser), font: .system(size: 28), size: 32)
-                .foregroundColor(.primary)
-            }
-            .frame(width: 45, height: 45)
+      VStack(spacing: 0) {
+        ZStack(alignment: .trailing) {
+          Button {
+            importer.startImport(flow)
+          } label: {
+            HStack(spacing: 15) {
+              ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                  .fill(Color.white.opacity(0.8))
+                IconGlyph(icon: importer.icon(for: browser), font: .system(size: 28), size: 32)
+                  .foregroundColor(.primary)
+              }
+              .frame(width: 45, height: 45)
 
-            VStack(alignment: .leading) {
-              Text(importing ? "Importing from \(browser.displayName)…" : "Import from \(browser.displayName)")
-                .font(.title2.weight(.semibold))
-                .foregroundColor(.primary)
-              Text(hasData ? subtitle(browser) : "No \(browser.displayName) data found on this Mac")
-                .foregroundColor(.secondary)
-                .lineLimit(1)
+              VStack(alignment: .leading) {
+                Text(importing ? "Importing from \(browser.displayName)…" : "Import from \(browser.displayName)")
+                  .font(.title2.weight(.semibold))
+                  .foregroundColor(.primary)
+                Text(hasData ? subtitle(browser) : "No \(browser.displayName) data found on this Mac")
+                  .foregroundColor(.secondary)
+                  .lineLimit(1)
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .padding(8)
+            .padding(.trailing, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
           }
-          .padding(8)
-          .padding(.trailing, 20)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.simple(importer.accent(for: browser) ?? theme.accent))
-        .layoutPriority(2)
-        .disabled(busy || !hasData || flow.nothingSelected)
-        .accessibilityIdentifier("import.start")
+          .buttonStyle(.simple(importer.accent(for: browser) ?? theme.accent))
+          .layoutPriority(2)
+          .disabled(busy || !hasData || flow.nothingSelected)
+          .accessibilityIdentifier("import.start")
 
-        Button {
-          flow.showOptions = true
-        } label: {
-          Image(systemName: "slider.horizontal.3")
+          Button {
+            flow.showOptions = true
+          } label: {
+            Image(systemName: "slider.horizontal.3")
+          }
+          .opacity(hoveredOptions || flow.showOptions ? 0.6 : 1)
+          .rotationEffect(.degrees(90))
+          .buttonStyle(.dewPlain)
+          .font(.system(size: 20).weight(.semibold))
+          .frame(maxWidth: .infinity, alignment: .trailing)
+          .cmdHover { hoveredOptions = $0 }
+          .padding(.trailing, 13)
+          .animationWrapper(.easeInOut(duration: 0.1), value: hoveredOptions || flow.showOptions)
+          .dewPopover(isPresented: $flow.showOptions, arrowEdge: .trailing) {
+            ImportOptionsView(importer: importer, flow: flow)
+          }
+          .disabled(busy)
+          .frame(width: 50)
+          .dewToolTip([DewToolTip("Import options")])
+          .accessibilityLabel("Import options")
         }
-        .opacity(hoveredOptions || flow.showOptions ? 0.6 : 1)
-        .rotationEffect(.degrees(90))
-        .buttonStyle(.dewPlain)
-        .font(.system(size: 20).weight(.semibold))
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .cmdHover { hoveredOptions = $0 }
-        .padding(.trailing, 13)
-        .animationWrapper(.easeInOut(duration: 0.1), value: hoveredOptions || flow.showOptions)
-        .dewPopover(isPresented: $flow.showOptions, arrowEdge: .trailing) {
-          ImportOptionsView(importer: importer, flow: flow)
-        }
-        .disabled(busy)
-        .frame(width: 50)
-        .dewToolTip([DewToolTip("Import options")])
-        .accessibilityLabel("Import options")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 10, bottomLeadingRadius: bottomRadius,
+                                          bottomTrailingRadius: bottomRadius, topTrailingRadius: 10, style: .continuous))
+        if waiting { waitingTray(browser) }
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .smoothCornerRadius(10)
 
       if importing {
         progress
@@ -179,7 +186,7 @@ struct MigrateBrowserView: View {
       } else if flow.access == .waitingForFullDiskAccess {
         waitingForFullDiskAccess
       } else if flow.access == .waitingForBrowserData {
-        waitingForBrowserData(browser)
+        EmptyView()  // in the card (`waitingTray`)
       } else if flow.access == .authorizingFolder {
         note("Choose **Authorize** in the window that opened.")
       } else if flow.access == .checking {
@@ -307,12 +314,21 @@ struct MigrateBrowserView: View {
     .padding(.bottom, 5)
   }
 
-  private func waitingForBrowserData(_ browser: ImportBrowser) -> some View {
-    VStack(spacing: 8) {
-      note("Dew needs access to **\(browser.appName)**'s data. Turn it on in System Settings.")
+  /// Waiting for the Files & Folders switch: the browser card's lower part, a lighter tint of its colour, with the
+  /// step's own buttons (the browser's tint, as the card). The guide strip over System Settings says which switch.
+  private func waitingTray(_ browser: ImportBrowser) -> some View {
+    let tint = importer.accent(for: browser) ?? theme.accent
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .firstTextBaseline, spacing: 7) {
+        Image(systemName: "lock.fill")
+          .font(.system(size: 11, weight: .semibold))
+        Text(.init("Dew needs access to **\(browser.appName)**'s data. Turn it on in System Settings."))
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .foregroundColor(.secondary)
       HStack(spacing: 8) {
         Button("Open System Settings") { importer.openSettings(for: .browserData) }
-          .buttonStyle(.simple(theme.accent, slim: true))
+          .buttonStyle(.simple(tint, slim: true))
         Button("Try again") { importer.allowAccess(flow) { importer.startImport(flow) } }
           .buttonStyle(.simple(secondaryButtonColor, slim: true))
         if flow.mayNeedRelaunch {
@@ -320,9 +336,14 @@ struct MigrateBrowserView: View {
             .buttonStyle(.simple(secondaryButtonColor, slim: true))
         }
       }
+      .padding(.leading, 18)
     }
-    .frame(maxWidth: .infinity)
-    .padding(.bottom, 5)
+    .padding(.horizontal, 14)
+    .padding(.top, 11)
+    .padding(.bottom, 12)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(tint.opacity(0.13))
+    .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 10, bottomTrailingRadius: 10, style: .continuous))
   }
 
   @ViewBuilder private func retryButton(_ problem: ImportProblem, primary: Bool) -> some View {

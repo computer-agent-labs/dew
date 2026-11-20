@@ -266,7 +266,7 @@ enum UIScenarios {
       guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed,
       guidedark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
-      setupchromeauthorize, importchromeauthorize,
+      setupchromeauthorize, importchromeauthorize, importchromewaiting,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       promptlocation, promptnotifications, promptclipboard, promptcamoldengine,
@@ -705,6 +705,8 @@ enum UIScenarios {
         await SetupSnapshots.runApps(app: app, window: window)
       case .setupchromeauthorize, .importchromeauthorize:
         await SetupSnapshots.runChromeAuthorize(app: app, window: window, inSetup: self == .setupchromeauthorize, name: rawValue)
+      case .importchromewaiting:
+        await SetupSnapshots.runImportWaiting(app: app, window: window, name: rawValue)
       case .emptyworkspace:
         app.actions.createWorkspace(title: "Empty", icon: "🌱", goTo: true)
         try? await Task.sleep(for: .milliseconds(600))  // the wallpaper cross-fade (0.3 s)
@@ -1909,7 +1911,7 @@ enum UIScenarios {
         let v = app.displayedPrimaryTab.flatMap { app.runtime.browser(for: $0)?.view }
         let log = "afterEsc fullscreenTab=\(!app.htmlFullscreenTabs.isEmpty) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.map { $0.convert($0.bounds, to: nil) } ?? .zero)\n"
         if let h = FileHandle(forWritingAtPath: "/tmp/dew-ui-htmlfs.txt") { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
-      case .onboarding, .setup, .setupapps, .setupchromeauthorize, .importchromeauthorize:
+      case .onboarding, .setup, .setupapps, .setupchromeauthorize, .importchromeauthorize, .importchromewaiting:
         app.onboarding = nil
         app.commandSystem?.importer?.dismiss()
         SetupSnapshots.undo()
