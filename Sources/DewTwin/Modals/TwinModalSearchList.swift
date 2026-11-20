@@ -482,6 +482,13 @@ final class TwinModalSearchList: NSView {
 
   private var hintHeight: CGFloat { hintView.map { $0.fittingSize.height + 6 } ?? 0 }
 
+  /// The card under the hint pill, in its own space: what `glassPanelShadow` shadows (the largest glass, so not the pill;
+  /// round both, the pill had the shadow over it and the gap between them none, edit-locked-url).
+  var cardFrame: CGRect {
+    let top = hintView.map { $0.fittingSize.height + 6 } ?? 0
+    return CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+  }
+
   /// The options under the field and their hairline, while shown.
   private var settingsHeight: CGFloat {
     guard showSettings, let settingsView else { return 0 }
@@ -529,8 +536,12 @@ final class TwinModalSearchList: NSView {
     }
     let field = navigable.field
     let fh = field.intrinsicContentSize.height
-    // By its alignment rect, as SwiftUI places a TextField: its cell's own inset falls outside it.
-    field.frame = field.frame(forAlignmentRect: CGRect(x: x, y: rowMid - fh / 2, width: max(0, fieldEnd - x), height: fh))
+    // By its alignment rect, as SwiftUI places a TextField: its cell's own inset falls outside it. The rect's origin on a
+    // whole pixel, a half going right and down, as SwiftUI places it: the row's 20.5 pt start
+    // left it on a half and its words drew half a pixel left of today's at 1x (change-search-engine, notifications).
+    let scale = window?.backingScaleFactor ?? 2
+    let fx = TwinPixel.round(x, scale: scale), fy = TwinPixel.round(rowMid - fh / 2, scale: scale)
+    field.frame = field.frame(forAlignmentRect: CGRect(x: fx, y: fy, width: max(0, fieldEnd - fx), height: fh))
     done.isHidden = !(celebrating && taskComplete != nil)
     if !done.isHidden {
       let ds = done.intrinsicContentSize

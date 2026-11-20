@@ -71,6 +71,14 @@ enum TwinWebsitePreferences {
 final class TwinSitePreferencesList: NSView {
   enum InitialSelection { case firstSite, defaultRow }
 
+  /// A site's row (`SitePreferenceRow`): its name's line (the title font's, as tall as a label in it: 16 pt for 13 pt) or
+  /// the 15 pt icon, 10 pt in above and below, 2 pt out. With 15 for the line, every row was 1 pt short of today's.
+  static let rowHeight: CGFloat = {
+    let probe = TwinLabel(labelWithString: "Default")
+    probe.font = TwinSettings.titleFont
+    return max(15, ceil(probe.intrinsicContentSize.height)) + 20 + 4
+  }()
+
   private let sites: SitePreferencesHost
   private let env: CommandEnvironment
   private let app: AppState
@@ -203,7 +211,7 @@ final class TwinSitePreferencesList: NSView {
     side.frame = CGRect(x: 0, y: 0, width: sideWidth, height: bounds.height)
     side.layer?.backgroundColor = colorFeed.colors.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
     var y: CGFloat = 10
-    let rowHeight: CGFloat = 15 + 20 + 4
+    let rowHeight = Self.rowHeight
     if showsTitle {
       let ts = title.intrinsicContentSize
       title.frame = CGRect(x: 10 + 10 - 2, y: y + 10, width: ts.width, height: ts.height)
@@ -219,7 +227,9 @@ final class TwinSitePreferencesList: NSView {
     if showsTitle, let d = defaultRow {
       bottom -= rowHeight + 10
       d.frame = CGRect(x: 10, y: bottom + 10, width: 150, height: rowHeight)
-      divider.frame = CGRect(x: 0, y: bottom, width: sideWidth, height: 1)
+      // `VStack(spacing: 0) { Divider; row.padding(.top, 10) }`: the 1 pt line, then 10 pt, then the row (it sat in the gap,
+      // 1 px low).
+      divider.frame = CGRect(x: 0, y: bottom - 1, width: sideWidth, height: 1)
       divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
     }
     let listHeight = min(450, max(0, bottom - y))
@@ -245,7 +255,7 @@ extension TwinSitePreferencesList {
   /// Its height at its ideal size (`.fixedSize(horizontal: false, vertical: true)`, the Website settings modal): the
   /// column (its title, the sites up to 450 pt, Default under a hairline) beside the chosen site's settings, the taller.
   func fittingHeight(width: CGFloat) -> CGFloat {
-    let rowHeight: CGFloat = 15 + 20 + 4
+    let rowHeight = Self.rowHeight
     var column: CGFloat = 10
     if showsTitleForFitting {
       column += ceil(titleHeightForFitting) + 20 + 4
@@ -753,7 +763,8 @@ final class TwinSitePreferencesView: NSView {
   }
 
   func height(width: CGFloat) -> CGFloat {
-    var h: CGFloat = 12 + max(ceil(title.intrinsicContentSize.height), 15)
+    // The header row is as tall as its Reset button too (`layout`'s): without it the card ended 3 pt short of today's.
+    var h: CGFloat = 12 + max(ceil(title.intrinsicContentSize.height), resetLabel.intrinsicContentSize.height + 4, 15)
     if let card = suggestionCard, card.suggestion != nil { h += 10 + card.height(width: width - 28) }
     for item in items {
       switch item {
@@ -815,10 +826,20 @@ final class TwinSitePreferencesView: NSView {
         y += 10
         let ch = control.intrinsicContentSize.height
         let h = max(26, ch)
-        control.frame = CGRect(x: 14 + inner - width, y: y + (h - ch) / 2, width: width, height: ch)
+        // A picker in `.frame(width:)`: as wide as its widest choice (a pop-up's own width; measured: Auto-Play's "Allow"
+        // picker is 111 pt, Load page as's "Dew" 96), at most the slot, centred there on a whole pixel (at the slot's full
+        // width they were 9-24 pt wider than today's).
+        let slotX = 14 + inner - width
+        if let popup = control as? NSPopUpButton {
+          let cw = min(width, ceil(popup.intrinsicContentSize.width))
+          let x = TwinPixel.round(slotX + (width - cw) / 2, scale: window?.backingScaleFactor ?? 2)
+          control.frame = CGRect(x: x, y: y + (h - ch) / 2, width: cw, height: ch)
+        } else {
+          control.frame = CGRect(x: slotX, y: y + (h - ch) / 2, width: width, height: ch)
+        }
         label.textColor = .labelColor
         let ls = label.intrinsicContentSize
-        label.frame = CGRect(x: 14 - 2, y: y + (h - ls.height) / 2, width: min(ls.width, max(0, control.frame.minX - 10 - 14 + 4)), height: ls.height)
+        label.frame = CGRect(x: 14 - 2, y: y + (h - ls.height) / 2, width: min(ls.width, max(0, slotX - 10 - 14 + 4)), height: ls.height)
         y += h
       case let .tweak(emoji, name, note, toggle, _):
         y += 10

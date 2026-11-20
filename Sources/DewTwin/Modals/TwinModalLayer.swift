@@ -361,6 +361,11 @@ final class TwinModalLayer: NSView {
       height = content.fittingSize.height
     } else if content is TwinModalSearchList || content is TwinRenameTabModal || content is TwinAppletPicker || content is TwinPreferences
                 || content is TwinG3Modal {
+      // The sign-in card gets the window's height less its top (the padding over it), and fits its texts to that.
+      if let signIn = content as? TwinSignInModal {
+        signIn.maxHeight = bounds.height - ModalLayout.topOffset(for: modal, windowHeight: bounds.height)
+          - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0) - signIn.extraTop(windowHeight: bounds.height)
+      }
       height = content.fittingSize.height
     } else {
       height = dimensions.height ?? content.fittingSize.height
@@ -418,7 +423,9 @@ final class TwinModalLayer: NSView {
         // A prompt card is r18, its glass 1 pt in (today's panelOverlay), bare or wrapped (`TwinG3Modal.isR18Panel`: import
         // passwords, save card, save address, add card, sign-in).
         : content is TwinPromptCard || (content as? TwinG3Modal)?.isR18Panel == true || wide ? 17 : 13
-      panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: placeMotion)
+      // A search list's hint pill isn't in it: the largest glass is (`glassPanelShadow`).
+      let panel = (content as? TwinModalSearchList).map { $0.cardFrame.offsetBy(dx: content.frame.minX, dy: content.frame.minY) } ?? content.frame
+      panelShadow.show([TwinCardShadow.Card(rect: panel.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: placeMotion)
     } else {
       panelShadow.isHidden = true
       TwinStub.notBuilt("modal elevation before macOS 26")
@@ -771,7 +778,8 @@ enum TwinCommandDialogs {
       return backendStub(title: "Opening \(appName)", icon: .symbol("arrow.up.forward.app.fill"), text: "This isn't in this build.", env: env, app: app)
     case .quitting:
       return TwinPromptCard(app: app, title: "Quitting Dew?", iconSpec: .symbol("👋"), titleKeys: ["command", "Q"],
-                            text: "Hold or double tap ⌘Q to quit the app.", buttons: [], keyRowAlways: false, identifier: "modal.dialog")
+                            text: "Hold or double tap ⌘Q to quit the app.", buttons: [], keyRowAlways: false, emptyButtonRow: true,
+                            identifier: "modal.dialog")
     case .setSearchEngine(let engine):
       return TwinPromptCard(app: app, title: "Change default search engine", iconSpec: engine.icon,
                             text: "Set **\(engine.name)** as your default search engine?", buttons: buttons([

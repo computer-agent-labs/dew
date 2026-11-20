@@ -252,14 +252,17 @@ final class TwinAcknowledgementsPage: NSView, NSTextFieldDelegate {
     if filterBox.frame != box { filterBox.frame = box }
     let scale = window?.backingScaleFactor ?? 2
     var textX: CGFloat = 10
-    if let glyph = TwinSymbols.image("magnifyingglass", pointSize: 13.5, color: .secondaryLabelColor,
+    // The `Image` has no font of its own: the environment's body (13 pt), not the field's 13.5. At
+    // 13.5 it was wider and put the field's words 0.6 px right of today's.
+    if let glyph = TwinSymbols.image("magnifyingglass", pointSize: NSFont.systemFontSize, color: .secondaryLabelColor,
                                      appearance: effectiveAppearance, scale: scale) {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       glyph.apply(to: filterIcon)
       filterIcon.frame = CGRect(x: 10, y: (box.height - glyph.size.height) / 2, width: glyph.size.width, height: glyph.size.height)
       CATransaction.commit()
-      textX = 10 + glyph.size.width + 8
+      // The field after it on a whole pixel, a half going right, as SwiftUI places it.
+      textX = TwinPixel.round(10 + glyph.size.width + 8, scale: scale)
     }
     filter.frame = CGRect(x: textX - 2, y: 7, width: max(0, box.width - textX - 8), height: fieldHeight)
     listTop = box.maxY
@@ -429,8 +432,17 @@ class TwinAckLine: NSView {
       slice.masksToBounds = true
       slice.path = TwinShapes.continuous(rect, radius: card.top || card.bottom ? 14 : 0)
       slice.fillColor = NSColor.textBackgroundColor.opacity(0.78).cgColor(in: appearance)
-      let px = 1 / (window?.backingScaleFactor ?? 2)
-      divider.frame = CGRect(x: 14, y: bounds.height - max(px, 0.5), width: max(0, bounds.width - 14), height: max(px, 0.5))
+      // A 0.5 pt `Rectangle`: SwiftUI rounds its edges to pixels, so at 1x it isn't drawn at all; the
+      // twin's 1 px line showed under every row where today's shows none.
+      // Today's rows lie on whole points, so at 1x it never shows; the twin's row can sit on a fraction in the window (its
+      // words snap, its frame doesn't: the dark look's dividers still showed), so 1x is decided by the scale alone.
+      let scale = window?.backingScaleFactor ?? 2
+      let line = CGRect(x: 14, y: bounds.height - 0.5, width: max(0, bounds.width - 14), height: 0.5)
+      if scale >= 2, let edges = TwinPixel.edges(line, in: layer, scale: scale) {
+        divider.frame = edges
+      } else {
+        divider.isHidden = true
+      }
       divider.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
     }
     CATransaction.commit()
@@ -480,17 +492,22 @@ final class TwinAckDisclosure: TwinAckLine {
   override func layout() {
     super.layout()
     let scale = window?.backingScaleFactor ?? 2
+    // The `Image`'s frame is the symbol's own size: the name follows it 10 pt on (a fixed 7 pt put every name 2 px left of
+    // today's at 1x), and it's centred in the row on a whole pixel, a half going down (on the half it drew 0.5 px high).
+    var chevronWidth: CGFloat = 7
     if let g = TwinSymbols.image("chevron.right", pointSize: 10, weight: .semibold, color: .tertiaryLabelColor,
                                  appearance: effectiveAppearance, scale: scale) {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       g.apply(to: chevron)
+      let frame = TwinPixel.centred(g.size, on: CGPoint(x: 14 + g.size.width / 2, y: bounds.midY), scale: scale)
+      chevron.setAffineTransform(.identity)
       chevron.bounds = CGRect(origin: .zero, size: g.size)
-      chevron.position = CGPoint(x: 14 + g.size.width / 2, y: bounds.midY)
+      chevron.position = CGPoint(x: frame.midX, y: frame.midY)
       chevron.setAffineTransform(isOpen ? CGAffineTransform(rotationAngle: .pi / 2) : .identity)
       CATransaction.commit()
+      chevronWidth = g.size.width
     }
-    let chevronWidth: CGFloat = 7
     let x = 14 + chevronWidth + 10
     let sub = TwinUnpackedText.size(subtitle)
     let available = max(0, bounds.width - x - 14)

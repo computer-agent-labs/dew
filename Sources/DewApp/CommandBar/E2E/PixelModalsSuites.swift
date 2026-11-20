@@ -139,6 +139,10 @@ final class PixelModals {
       env.modals.dismiss()
       NSApp.appearance = NSAppearance(named: look)
       self.look = name
+      // The pointer in the window's bottom-right corner, over the white page: where the run left it sat over the bar's
+      // third row, and a list redrawn under it took that row's hover in one app or the other, run to run (today's app
+      // highlighted row 1 or row 3 between two runs; the twin row 3 every time): the stills then differed by the band.
+      if let content = window.contentView { await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 6, y: 6), in: window) }
       // The window and the modals redraw in the new look (lsclimb: 0.4 s caught some light shots still dark).
       await ctx.sleep(1.5)
       await shot("backdrop", ctx.test.replacingOccurrences(of: "modals-", with: ""), settle: 0)

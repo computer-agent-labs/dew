@@ -169,14 +169,17 @@ final class TwinRecentPagesSwitcher: NSView {
     let headerHeight = h + 16
     let listHeight = min(count * Self.rowHeight, max(Self.rowHeight, size.height - 32 - 44))
     let cardHeight = 8 + headerHeight + listHeight + 8
-    let top = max(16, (size.height - min(count * Self.rowHeight + 44, size.height - 32)) / 2)
+    // `.padding(.top, …)` of half the gap: SwiftUI puts the card on a whole pixel (a half going down). Left on the half,
+    // the card's rows and words drew a pixel high and blurred over two (an odd window height: recent-pages/held).
+    let top = TwinPixel.round(max(16, (size.height - min(count * Self.rowHeight + 44, size.height - 32)) / 2),
+                              scale: window?.backingScaleFactor ?? 2)
     let frame = CGRect(x: ((size.width - width) / 2).rounded(), y: top, width: width, height: cardHeight)
     card.frame = frame
     // `.clipShape(r14)` then `panelOverlay(cornerRadius: 14)`: clipped 1 pt in (r13), its 1 pt outline 0.5 pt in.
     clip.frame = card.bounds.insetBy(dx: 1, dy: 1)
     clip.layer?.cornerRadius = 13
     lightFill.frame = CGRect(x: -1, y: -1, width: frame.width, height: frame.height)
-    lightFill.backgroundColor = ColorMath.isDark(appearance) ? nil : NSColor(white: 0.957, alpha: 0.94).cgColor
+    lightFill.backgroundColor = ColorMath.isDark(appearance) ? nil : NSColor(srgbRed: 0.957, green: 0.957, blue: 0.957, alpha: 0.94).cgColor
     glass.frame = CGRect(x: -1, y: -1, width: frame.width, height: frame.height)
     outline.frame = card.bounds
     outline.path = TwinShapes.continuous(card.bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)

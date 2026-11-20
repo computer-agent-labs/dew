@@ -89,6 +89,9 @@ final class TwinPromptCard: NSView {
   /// `ContentModalCard(width: nil)`: as wide as its frame (Dew Agent's Help card spans the chat); `cardWidth` is then only
   /// what `fittingSize` measures at.
   private let fillsWidth: Bool
+  /// `ModalDialogView`'s button row with no buttons (the quitting nudge): an empty `VStack` still takes the card's 20 pt
+  /// spacing, so the card ends 20 pt lower than its text's padding (the twin's card was 22 pt short with its key row).
+  private let emptyButtonRow: Bool
   /// `ContentModalCard.buttonsSideBySide` (with two buttons).
   private let sideBySide: Bool
 
@@ -102,7 +105,9 @@ final class TwinPromptCard: NSView {
   /// a symbol) in `iconColor` (the accent by default), key caps under the title.
   init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, iconFlipped: Bool = false, titleKeys: [String] = [],
        text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil, width: CGFloat = TwinPromptCard.width,
-       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], keyRowAlways: Bool = true, identifier: String) {
+       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], keyRowAlways: Bool = true,
+       emptyButtonRow: Bool = false, identifier: String) {
+    self.emptyButtonRow = emptyButtonRow
     self.app = app
     cardWidth = width
     self.fillsWidth = fillsWidth
@@ -337,6 +342,65 @@ final class TwinPromptCard: NSView {
             contentHeight, buttonsHeight)
   }
 
+  /// A centred title's or text's field, framed as SwiftUI frames the `Text` in `ModalDialogPageContent` /
+  /// `ContentModalPageContent`: the `Text` is as wide as its widest line (counted up to a whole point), centred in the
+  /// column, and its origin then lies on the window's pixel grid (a half to the right); each line is centred in that
+  /// width. A field framed across the whole column centred its lines there instead, so a text whose widest line counts
+  /// up to an odd width drew every line half a pixel left of today's at 1x (the backend stubs' "This needs the Dew backend
+  /// and isn't in this build."). The field keeps at least the column's width (its lines break where they broke), only
+  /// moved so its middle is the `Text`'s; `TwinWrapLabel` snaps its origin, and the margins are whole points, so the
+  /// snap lands where SwiftUI's does. nil text: the column as before.
+  ///
+  /// `wrapsFillColumn`: a `Text` without `.fixedSize(horizontal: false, vertical: true)` (the dialogs' titles) that wraps
+  /// takes the whole column, as the field did; only on one line is it its own width. Measured: the two-line
+  /// titles ("Change default / search engine", "An update / was found!") matched framed across the column and drew
+  /// 0.5 px right at their widest line's width, while the one-line "Send page" and every body text needed the widest line.
+  static func centredTextFrame(_ text: NSAttributedString?, column: CGFloat, centre: CGFloat, y: CGFloat, height: CGFloat,
+                               wrapsFillColumn: Bool = false) -> CGRect {
+    let whole = CGRect(x: centre - column / 2 - 2, y: y, width: column + 4, height: height)
+    guard let text, text.length > 0, let widest = widestLine(text, width: column) else { return whole }
+    if wrapsFillColumn, lineCount(text, width: column) > 1 { return whole }
+    let w = min(ceil(widest - 0.001), column)
+    let margin = ceil((column - w) / 2)
+    return CGRect(x: centre - w / 2 - 2 - margin, y: y, width: w + 4 + 2 * margin, height: height)
+  }
+
+  /// How many lines `text` takes at `width` (`widestLine`'s breaking).
+  static func lineCount(_ text: NSAttributedString, width: CGFloat) -> Int { lines(text, width: width).count }
+
+  /// The widest line of `text` broken at `width` as SwiftUI's `Text` breaks it (the standard strategy), without the
+  /// spaces a line ends with.
+  static func widestLine(_ text: NSAttributedString, width: CGFloat) -> CGFloat? { lines(text, width: width).max() }
+
+  /// Each line's width (trailing spaces left out) of `text` broken at `width`.
+  private static func lines(_ text: NSAttributedString, width: CGFloat) -> [CGFloat] {
+    let storage = NSTextStorage(attributedString: text)
+    storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+      let style = ((value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+      style.lineBreakStrategy = .standard
+      style.lineBreakMode = .byWordWrapping
+      storage.addAttribute(.paragraphStyle, value: style, range: range)
+    }
+    let manager = NSLayoutManager()
+    let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0
+    manager.addTextContainer(container)
+    storage.addLayoutManager(manager)
+    manager.ensureLayout(for: container)
+    var widths: [CGFloat] = []
+    var index = 0
+    let glyphs = manager.numberOfGlyphs
+    while index < glyphs {
+      var range = NSRange()
+      manager.lineFragmentRect(forGlyphAt: index, effectiveRange: &range)
+      let characters = manager.characterRange(forGlyphRange: range, actualGlyphRange: nil)
+      let line = CTLineCreateWithAttributedString(storage.attributedSubstring(from: characters))
+      widths.append(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)))
+      index = NSMaxRange(range)
+    }
+    return widths
+  }
+
   /// The buttons' arrangement at a width (`ViewThatFits`): a row (with key caps) while both fit whole at one width, else
   /// stacked, with key caps while the widest fits with them.
   private func buttonRow(_ inner: CGFloat) -> (row: Bool, caps: Bool) {
@@ -374,7 +438,7 @@ final class TwinPromptCard: NSView {
     if !titleKeys.isEmpty { h += keysHeight }
     if m.text > 0 { h += 18 + m.text + (contentSpacing == nil ? 18 : 0) }
     if content != nil { h += (contentSpacing ?? 20) + m.content }
-    if m.buttons > 0 { h += 20 + m.buttons }
+    if m.buttons > 0 || emptyButtonRow { h += 20 + m.buttons }
     return h + 20
   }
 
@@ -408,9 +472,10 @@ final class TwinPromptCard: NSView {
     }
     y += 12
     let tw = textWidth(inner)
-    let textX = (bounds.width - tw) / 2 - 2
     if !title.isHidden {
-      title.frame = CGRect(x: textX, y: y, width: tw + 4, height: m.title)
+      let wraps = title.maximumNumberOfLines == 0
+      title.frame = Self.centredTextFrame(wraps ? title.attributedStringValue : nil, column: tw, centre: bounds.width / 2, y: y,
+                                          height: m.title, wrapsFillColumn: true)
       y += m.title + (keyRowAlways || !titleKeys.isEmpty ? 8 : 0)
     }
     for cap in titleCaps { cap.removeFromSuperlayer() }
@@ -425,7 +490,7 @@ final class TwinPromptCard: NSView {
     }
     if !text.isHidden {
       y += 18
-      text.frame = CGRect(x: textX, y: y, width: tw + 4, height: m.text)
+      text.frame = Self.centredTextFrame(text.attributedStringValue, column: tw, centre: bounds.width / 2, y: y, height: m.text)
       y += m.text + (contentSpacing == nil ? 18 : 0)
     }
     if let content {
@@ -609,6 +674,20 @@ final class TwinPromptCard: NSView {
       }
       let labelX = spec.icon != nil && glyphWidth > 0 ? (bounds.width - 20 - (s.width - 4)) / 2 + 20 - 2
         : glyphWidth > 0 ? glyph.frame.maxX + 5 - 2 : (bounds.width - s.width) / 2
+      if glyphWidth == 0 {
+        // `ModalActionButtonView` (skinny): the mirrored caps before the title are invisible, `minWidth: 0` and
+        // `layoutPriority(-1)`, so they give way first. The title takes all it needs up to the caps; what's left goes to
+        // the mirror, then to the two spacers alike: centred while the mirror fits whole, else against the caps. Mirrored
+        // whole on both sides, "Use DuckDuckGo as default!" was cut ("…as defa…") where today's shows it all.
+        // `ActionButtonStyle`'s 15 pt either side (the caps end 15 pt in: measured, the title against them ends there).
+        let inner = bounds.width - 30
+        let right = capsWidth > 0 ? capsWidth + 5 : 0
+        let tw = min(s.width - 4, max(0, inner - right))
+        let rest = max(0, inner - right - tw)
+        let mirror = min(right, rest)
+        label.frame = CGRect(x: 15 + mirror + (rest - mirror) / 2 - 2, y: (bounds.height - s.height) / 2, width: tw + 4, height: s.height)
+        return
+      }
       let room = bounds.width - 26 - (capsWidth > 0 ? 2 * (capsWidth + 5) : 0)
       label.frame = CGRect(x: max(labelX, (bounds.width - room) / 2 - 2), y: (bounds.height - s.height) / 2, width: min(s.width, room + 4), height: s.height)
     }

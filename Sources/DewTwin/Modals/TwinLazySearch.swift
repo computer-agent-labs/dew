@@ -1120,7 +1120,7 @@ final class TwinLazySearch: NSView {
     clip.layer?.cornerRadius = 13
     TwinLayerMotion.set(glass, frame: CGRect(x: -1, y: -1, width: size.width, height: size.height), animation: cardMotion)
     TwinLayerMotion.set(lightFill, frame: glass.frame, animation: cardMotion)
-    lightFill.layer?.backgroundColor = ColorMath.isDark(appearance) ? NSColor.clear.cgColor : NSColor(white: 0.957, alpha: 0.94).cgColor
+    lightFill.layer?.backgroundColor = ColorMath.isDark(appearance) ? NSColor.clear.cgColor : NSColor(srgbRed: 0.957, green: 0.957, blue: 0.957, alpha: 0.94).cgColor
     TwinLayerMotion.set(outline, frame: bounds, animation: cardMotion)
     TwinLayerMotion.set(outline, path: TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5), animation: cardMotion)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)

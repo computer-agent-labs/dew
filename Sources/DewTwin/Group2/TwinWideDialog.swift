@@ -278,12 +278,10 @@ extension TwinPromptCard.ActionButton {
   /// `inRow` too (the title 15 pt in, not centred).
   var naturalWidth: CGFloat {
     inRow = true
-    let label = TwinLabel(labelWithString: accessibilityLabel() ?? "")
-    label.font = .systemFont(ofSize: 13, weight: .semibold)
-    let base = label.intrinsicContentSize.width - 4 + iconWidth + 30
-    // `idealWidth` mirrors the caps and their 5 pt on both sides (the skinny style): half of what it adds is theirs once.
-    let caps = max(0, (idealWidth - base) / 2)
-    return ceil(base + caps)
+    // `idealWidth` counts the caps and their 5 pt once (7dd131965: the mirror before a skinny button's title only centres
+    // it). Halving them again, as when it counted them twice, made every row button half its caps short: "Got it! ⏎",
+    // "Later esc" and "Done esc" drew their caps over their titles (reports, alerts).
+    return ceil(idealWidth)
   }
 }
 
