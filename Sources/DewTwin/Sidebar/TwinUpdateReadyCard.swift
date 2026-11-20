@@ -15,6 +15,9 @@ final class TwinEmbossedCard: NSView {
   /// A circle's (the restart button's): its accent wash and hover light over the glass.
   private let wash = TwinStillShapeLayer()
   var washColor: NSColor? { didSet { if washColor != oldValue { needsLayout = true } } }
+  /// A true circle (`EmbossedGlassCircle`'s `Circle()` fills), not the continuous corner: that one caps a 24 pt shape's
+  /// corners at 7.9 pt, a rounded square (measured 20 Nov: the restart button).
+  var isCircle = false { didSet { if isCircle != oldValue { needsLayout = true } } }
   /// The palette's part of the look, kept from its observation: `layout()` reads only this.
   private struct Shown: Equatable {
     var glassFrame = false
@@ -80,7 +83,7 @@ final class TwinEmbossedCard: NSView {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let look = shown
-    let path = TwinShapes.continuous(bounds, radius: min(cornerRadius, bounds.height / 2))
+    let path = isCircle ? CGPath(ellipseIn: bounds, transform: nil) : TwinShapes.continuous(bounds, radius: min(cornerRadius, bounds.height / 2))
     if #available(macOS 26, *), let view = glass as? TwinGlassView {
       view.frame = bounds
       view.cornerRadius = min(cornerRadius, bounds.height / 2)
@@ -100,7 +103,7 @@ final class TwinEmbossedCard: NSView {
     wash.frame = bounds
     wash.path = path
     wash.fillColor = washColor?.cgColor(in: appearance)
-    emboss.update(rect: bounds, cornerRadius: min(cornerRadius, bounds.height / 2), dark: dark, isOn: true)
+    emboss.update(rect: bounds, cornerRadius: min(cornerRadius, bounds.height / 2), dark: dark, isOn: true, circle: isCircle)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -294,8 +297,11 @@ final class TwinUpdateReadyCard: NSView {
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: icon.frame.maxX + 6 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
     }
-    button.frame = CGRect(x: bounds.width - trailing - Self.buttonSize, y: (bounds.height - Self.buttonSize) / 2, width: Self.buttonSize,
-                          height: Self.buttonSize)
+    // On the pixel SwiftUI picks, a half going right and down: 8.5 pt from the right and from the top
+    // (today's E2E frame: x 275, y 18; the twin's 274.5, 18.5).
+    let scale = window?.backingScaleFactor ?? 2
+    button.frame = CGRect(x: TwinPixel.round(bounds.width - trailing - Self.buttonSize, scale: scale),
+                          y: TwinPixel.round((bounds.height - Self.buttonSize) / 2, scale: scale), width: Self.buttonSize, height: Self.buttonSize)
     spinner.frame = button.frame
     check.frame = button.frame
   }
@@ -446,6 +452,7 @@ final class TwinUpdateReadyCard: NSView {
       let dark = ColorMath.isDark(appearance)
       circle.frame = bounds
       circle.cornerRadius = bounds.height / 2
+      circle.isCircle = true
       // The accent's wash, and hovered a little more light: one layer of their sum (white over the wash).
       let wash = self.accent.opacity(0.22)
       circle.washColor = hovering ? NSColor.white.opacity(dark ? 0.08 : 0.3).flattened(over: wash) : wash
