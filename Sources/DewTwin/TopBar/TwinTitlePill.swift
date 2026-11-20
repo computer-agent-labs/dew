@@ -1951,6 +1951,10 @@ final class TwinBreadcrumb: NSView {
   private let press = TwinPress(scale: 0.95)
   private var iconBox: CGFloat = 16
   private(set) var naturalWidth: CGFloat = 0
+  /// `DEW_TWIN_RENDER=public`: the name and "/" as SwiftUI draws them under `PressShrinkButtonStyle`'s rest scale
+  /// (`TwinRestScaledWords`), over the labels, which keep their sizes and a cut name.
+  private let restWords = TwinRestScaledWords.enabled ? [TwinRestScaledWords(), TwinRestScaledWords()] : []
+  private var ink: NSColor = .labelColor
   /// "/" as the breadcrumb draws it (15 pt medium), measured once.
   private static let slashWidth: CGFloat = {
     let label = TwinLabel(labelWithString: "/")
@@ -1979,6 +1983,7 @@ final class TwinBreadcrumb: NSView {
     slash.setAccessibilityElement(false)
     addSubview(name)
     addSubview(slash)
+    for words in restWords { layer?.addSublayer(words.layer) }
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     TwinPointer.button(self)
@@ -2020,6 +2025,7 @@ final class TwinBreadcrumb: NSView {
     if name.stringValue != title ?? "" { name.stringValue = title ?? "" }
     name.textColor = ink
     slash.textColor = ink
+    self.ink = ink
     setAccessibilityLabel(title ?? "")
     naturalWidth = iconBox + 4 + (name.intrinsicContentSize.width - 4) + 4 + 1 + (slash.intrinsicContentSize.width - 4) + 1
     needsLayout = true
@@ -2038,6 +2044,26 @@ final class TwinBreadcrumb: NSView {
     let ns = name.intrinsicContentSize
     let nameX = iconBox + 4
     name.frame = CGRect(x: nameX - 2, y: (h - ns.height) / 2, width: max(0, min(ns.width, slashX + 2 - 1 - 4 - nameX + 4)), height: ns.height)
+    // At rest, as SwiftUI draws the label inside `pressShrink`: each piece on its own layer, scaled 0.9999 about the
+    // label's centre (the whole breadcrumb). Not while held, nor with the name cut short.
+    guard restWords.count == 2 else { return }
+    let words = !press.isPressed && name.frame.width >= ns.width && !name.stringValue.isEmpty
+    let k = TwinRestScaledWords.restScale
+    let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+    if words {
+      let p = icon.position
+      icon.position = CGPoint(x: centre.x + k * (p.x - centre.x), y: centre.y + k * (p.y - centre.y))
+    }
+    icon.setAffineTransform(words ? CGAffineTransform(scaleX: k, y: k) : .identity)
+    name.alphaValue = words ? 0 : 1
+    slash.alphaValue = words ? 0 : 1
+    let scale = window?.backingScaleFactor ?? 2
+    for (rest, (label, size)) in zip(restWords, [(name, CGFloat(13)), (slash, CGFloat(15))]) {
+      rest.layer.isHidden = !words
+      guard words else { continue }
+      rest.update(label.stringValue, size: size, weight: .medium, color: ink, frame: label.frame.insetBy(dx: 2, dy: 0), centre: centre,
+                  appearance: effectiveAppearance, scale: scale)
+    }
   }
 
   // Pointer action: none — a button
