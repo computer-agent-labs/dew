@@ -277,6 +277,18 @@ final class CommandRegistryTests: XCTestCase {
     env.newPageAfterNamingWorkspace()
     env.run(.newPage)
     XCTAssertNil(env.modals.modal, "past the window, ⌘T closes it")
+    env.timing.newPageAfterNamingKeepsOpen = 2
+    // A ⌘T that opened it before the naming's own opening ran: left open.
+    env.run(.newPage)
+    env.newPageAfterNamingWorkspace()
+    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)), "already open: left open")
+    env.modals.dismiss()
+    // Opened by itself, closed, another bar opened: ⌘T closes that one.
+    env.newPageAfterNamingWorkspace()
+    env.modals.dismiss()
+    env.presentLazySearch()
+    env.run(.newPage)
+    XCTAssertNil(env.modals.modal, "another presentation's ⌘T isn't held")
   }
 
   /// A fresh New Page that is there but not shown (one the person locked) is shown again, not made twice.

@@ -1069,6 +1069,11 @@ final class BrowserActionsTests: XCTestCase {
     let plain = actions.createWorkspace(title: "", icon: "")
     actions.editWorkspace(plain, title: "Work")
     XCTAssertEqual(named.count, 1, "a workspace made without its name field doesn't")
+    let unnamed = actions.createUntitledWorkspace()
+    actions.editWorkspace(unnamed, icon: "star")
+    unnamed.liveState.editingAttribute = nil
+    actions.editWorkspace(unnamed, title: "Later")
+    XCTAssertEqual(named.count, 1, "its settings closed unnamed: a name given later doesn't")
   }
 
   func testCommandClickSelectionAddsActiveTabFirst() {

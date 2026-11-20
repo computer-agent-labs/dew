@@ -394,14 +394,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     commandSystem = commands
     app.commandSystem = commands
     app.historyIndex.didChange = { [weak commands] reloaded in commands?.historyDidChange(reloaded: reloaded) }
-    // A new workspace got its first name, however its settings closed (Return, a click outside, Esc): Lazy Search opens
+    // A new workspace got its first name, however its settings closed (Return, Save, a click outside): Lazy Search opens
     // in it, once those settings are gone, while the active window shows it and it holds nothing yet.
     // (Actions are shared by every window; the command system acts on the active one.)
+    // A click outside that kept the name is still down: checked once it's released (its row's tap may switch away).
     app.actions.onNamedAfterCreating = { [weak app, weak commands] ws in
-      DispatchQueue.main.async {
+      @MainActor func open() {
         guard let app, let commands, commands.env.context.currentWorkspaceID == ws.id, ws.onlyContainsFreshNewPage,
               ws.liveState.editingAttribute == nil, app.library.workspaces.contains(ws) else { return }
         commands.env.newPageAfterNamingWorkspace()
+      }
+      guard NSEvent.pressedMouseButtons != 0 else { return DispatchQueue.main.async { open() } }
+      Task { @MainActor in
+        var waited = 0
+        while NSEvent.pressedMouseButtons != 0, waited < 300 { try? await Task.sleep(for: .milliseconds(10)); waited += 1 }
+        try? await Task.sleep(for: .milliseconds(30))   // the release's own action (a row's tap) first
+        open()
       }
     }
     let env = commands.env

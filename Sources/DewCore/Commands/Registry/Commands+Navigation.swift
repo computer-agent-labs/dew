@@ -594,8 +594,11 @@ public extension CommandEnvironment {
   /// closes the bar and leaves the blank New Page shown): back on the page ⌘T was pressed on. Not from
   /// ⌥⌘N's bar or a mini-window's address bar, which leave the main window alone, as their Esc does.
   func newPageCommand(inSide: Bool) {
-    let rightAfterNaming = openedAfterNamingAt.map { ProcessInfo.processInfo.systemUptime - $0 < timing.newPageAfterNamingKeepsOpen } ?? false
-    openedAfterNamingAt = nil
+    // Still the presentation that opened by itself, a moment ago (not another bar opened since).
+    let rightAfterNaming = openedAfterNaming.map {
+      $0.modalID == modals.modalID && ProcessInfo.processInfo.systemUptime - $0.at < timing.newPageAfterNamingKeepsOpen
+    } ?? false
+    openedAfterNaming = nil
     if !inSide, case .lazySearch(let request)? = modals.modal {
       // Opened by itself as the new workspace was named: the ⌘T pressed out of habit right behind it doesn't close it.
       if rightAfterNaming { return }
@@ -617,8 +620,10 @@ public extension CommandEnvironment {
   /// so the new workspace starts with a page. A ⌘T pressed right behind it out of habit keeps it open
   /// (`Timing.newPageAfterNamingKeepsOpen`).
   func newPageAfterNamingWorkspace() {
+    // A ⌘T pressed before this ran already opened it: left open (toggling would close it).
+    if case .lazySearch? = modals.modal { return }
     newPageCommand(inSide: false)
-    if case .lazySearch? = modals.modal { openedAfterNamingAt = ProcessInfo.processInfo.systemUptime }
+    if case .lazySearch? = modals.modal { openedAfterNaming = (ProcessInfo.processInfo.systemUptime, modals.modalID) }
   }
 
   /// Toggles a tab (and its children) in the multi-select selection.

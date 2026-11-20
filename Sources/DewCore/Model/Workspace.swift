@@ -368,7 +368,8 @@ public final class WorkspaceLiveState {
   public var selection: [BrowserTab] = []
   public var editingAttribute: EditingAttribute? {
     // Its settings closed: a click outside them later never cancels it.
-    didSet { if editingAttribute == nil { untouchedSinceCreated = nil } }
+    // A first name it didn't get by then (an icon only, Esc on one with folders) no longer opens Lazy Search later.
+    didSet { if editingAttribute == nil { untouchedSinceCreated = nil; awaitsFirstName = false } }
   }
   /// What a workspace created to be named (`BrowserActions.createWorkspace(editTitle:)`) started with, kept while the
   /// settings that opened for it stay open: a click outside them cancels it as Esc does unless one of these changed

@@ -524,8 +524,12 @@ extension UISuites {
         await ctx.sleep(0.4)
         created.liveState.editingAttribute = .title
         try await ctx.waitUntil("its name field has the keyboard", timeout: 4) { nameFieldHasKeyboard() }
+        await E2EInput.press(Character("a"), modifiers: .command, in: key())
+        await E2EInput.type("Trip renamed", in: key(), interval: 0.03)
         await E2EInput.press(.returnKey, in: key())
-        try await ctx.waitUntil("its settings close", timeout: 3) { created.liveState.editingAttribute == nil }
+        try await ctx.waitUntil("its settings close, renamed", timeout: 3) {
+          created.liveState.editingAttribute == nil && created.title == "Trip renamed"
+        }
         await ctx.sleep(0.5)
         ctx.expect(system.env.modals.modal == nil, "no Lazy Search for a rename")
       }

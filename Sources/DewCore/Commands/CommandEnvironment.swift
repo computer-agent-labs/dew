@@ -49,8 +49,9 @@ public final class CommandEnvironment {
     public init() {}
   }
 
-  /// When Lazy Search last opened by itself for a just-named workspace (system uptime), until the next ⌘T.
-  var openedAfterNamingAt: TimeInterval?
+  /// When Lazy Search last opened by itself for a just-named workspace (system uptime) and that presentation's id, until
+  /// the next ⌘T.
+  var openedAfterNaming: (at: TimeInterval, modalID: UUID)?
 
   /// The active browser window's (more windows: `retarget(to:)` when another one becomes active).
   public private(set) var context: any CommandContext
