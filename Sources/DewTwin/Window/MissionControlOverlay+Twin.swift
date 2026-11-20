@@ -160,7 +160,7 @@ final class MissionControlOverlayView: NSView {
     cardShadow.frame = bounds
     cardShadow.shadowPath = shape
     cardShadow.shadowRadius = m.iconSide * 0.12
-    cardShadow.shadowOffset = CGSize(width: 0, height: -m.iconSide * 0.03)
+    cardShadow.shadowOffset = TwinShadow.offset(down: m.iconSide * 0.03, for: cardShadow)
     card.frame = bounds
     card.path = shape
     card.fillColor = look.background.withAlphaComponent(MissionControlOverlayMetrics.cardOpacity).cgColor(in: appearance)
@@ -200,11 +200,11 @@ final class MissionControlOverlayView: NSView {
       if let drawn = TwinWorkspaceIcon.draw(icon, loaded: look.loaded, color: ink, fontSize: m.workspaceSize * 0.85, weight: .regular,
                                             box: row.iconSide, imageCornerRadius: m.workspaceSize * 0.2, maxGlyphWidth: nil,
                                             appearance: appearance, scale: scale) {
-        workspaceIcon.contents = drawn.image
+        drawn.apply(to: workspaceIcon)
         workspaceIcon.contentsScale = scale
         workspaceIcon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
       } else {
-        workspaceIcon.contents = nil
+        TwinSymbols.clear(workspaceIcon); workspaceIcon.contents = nil
       }
       workspaceTitle.font = row.font
       workspaceTitle.textColor = ink

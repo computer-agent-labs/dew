@@ -30,18 +30,30 @@ enum TwinSymbols {
     /// out at later); with `DEW_TWIN_SYMBOLS=bitmap`, `image` as the contents. A layer given a symbol this way is
     /// cleared with `TwinSymbols.clear(_:)` before it shows something else or nothing.
     func apply(to layer: CALayer) {
-      guard outline != nil || opaqueImage != nil else {
+      guard isLayered else {
         TwinSymbols.clear(layer)
         layer.contents = image
         layer.contentsScale = scale
         return
       }
+      apply(to: layer, in: size, at: .zero)
+    }
+
+    /// Whether `apply(to:)` shows the symbol as a sublayer (an outline, or the opaque glyph at the ink's alpha) rather
+    /// than as `image`.
+    var isLayered: Bool { outline != nil || opaqueImage != nil }
+
+    /// The symbol as a sublayer of `layer` when the layer's contents would be a picture of `canvas` points with the
+    /// symbol's image at `origin` in it (from its top left, y down): `TwinIconGlyph` / `TwinWorkspaceIcon` pictures
+    /// with a symbol in them. `isLayered` only; the caller shows its own picture otherwise.
+    func apply(to layer: CALayer, in canvas: CGSize, at origin: CGPoint) {
       layer.contents = nil
       let shape = layer.sublayers?.first(where: { $0 is Shape }) as? Shape ?? {
         let shape = Shape()
         layer.insertSublayer(shape, at: 0)
         return shape
       }()
+      shape.place(in: canvas, at: origin)
       if let outline, let ink {
         shape.show(outline, size: size, ink: ink, scale: scale)
       } else if let opaqueImage {
@@ -61,6 +73,9 @@ enum TwinSymbols {
     private var outline: CGPath?
     private var flippedOutline: CGPath?
     private var size: CGSize = .zero
+    /// The picture the symbol sits in (its layer's contents' size; zero: the symbol's own) and where in it (y down).
+    private var canvas: CGSize = .zero
+    private var offset: CGPoint = .zero
 
     override init() {
       super.init()
@@ -73,6 +88,11 @@ enum TwinSymbols {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    func place(in canvas: CGSize, at offset: CGPoint) {
+      self.canvas = canvas
+      self.offset = offset
+    }
 
     func show(_ outline: CGPath, size: CGSize, ink: CGColor, scale: CGFloat) {
       if self.outline !== outline {
@@ -103,10 +123,16 @@ enum TwinSymbols {
     private func fit() {
       guard let superlayer, size.width > 0, size.height > 0 else { return }
       let flipped = contentsAreFlipped()
-      let r = TwinSymbols.gravityRect(superlayer.contentsGravity, content: size, in: superlayer.bounds, flipped: superlayer.contentsAreFlipped())
+      let superFlipped = superlayer.contentsAreFlipped()
+      let picture = canvas.width > 0 && canvas.height > 0 ? canvas : size
+      let r = TwinSymbols.gravityRect(superlayer.contentsGravity, content: picture, in: superlayer.bounds, flipped: superFlipped)
+      let kx = r.width / picture.width, ky = r.height / picture.height
+      // The symbol's image in the picture: `offset` from its top left (y down), "top" being maxY in an unflipped layer.
+      let x = r.minX + offset.x * kx
+      let y = superFlipped ? r.minY + offset.y * ky : r.maxY - (offset.y + size.height) * ky
       bounds = CGRect(origin: .zero, size: size)
-      position = r.origin
-      setAffineTransform(r.size == size ? .identity : CGAffineTransform(scaleX: r.width / size.width, y: r.height / size.height))
+      position = CGPoint(x: x, y: y)
+      setAffineTransform(kx == 1 && ky == 1 ? .identity : CGAffineTransform(scaleX: kx, y: ky))
       path = flipped ? outline : flippedOutline
     }
   }

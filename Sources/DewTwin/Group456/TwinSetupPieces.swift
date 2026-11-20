@@ -720,8 +720,8 @@ final class TwinSetupPrimaryButton: TwinSetupButton {
     fill.cornerRadius = 9
     fill.shadowOpacity = 1
     fill.shadowRadius = 8
-    fill.shadowOffset = CGSize(width: 0, height: 3)
     layer?.addSublayer(fill)
+    fill.shadowOffset = TwinShadow.offset(down: 3, for: fill)
     progressClip.cornerCurve = .continuous
     progressClip.cornerRadius = 9
     progressClip.masksToBounds = true
@@ -1036,7 +1036,6 @@ final class TwinSetupEmbossed {
     shape.shadowColor = NSColor.black.cgColor
     shape.shadowOpacity = 0.14
     shape.shadowRadius = 1.5
-    shape.shadowOffset = CGSize(width: 0.5, height: 1)
     rimMask.fillColor = nil
     rimMask.lineWidth = 1
     rimMask.strokeColor = NSColor.black.cgColor
@@ -1048,6 +1047,7 @@ final class TwinSetupEmbossed {
 
   func install(in host: CALayer) {
     host.addSublayer(shape)
+    shape.shadowOffset = TwinShadow.offset(down: 1, dx: 0.5, for: shape)
     host.addSublayer(rim)
   }
 
@@ -1291,10 +1291,10 @@ final class TwinSetupSwitch: TwinSetupDecor {
     knob.shadowColor = NSColor.black.cgColor
     knob.shadowOpacity = 0.2
     knob.shadowRadius = 1
-    knob.shadowOffset = CGSize(width: 0, height: 0.5)
     knob.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 14, height: 14), transform: nil)
     knob.shadowPath = knob.path
     layer?.addSublayer(knob)
+    knob.shadowOffset = TwinShadow.offset(down: 0.5, for: knob)
   }
 
   @available(*, unavailable)
@@ -1549,7 +1549,7 @@ final class TwinSetupAppIcon: TwinSetupDecor {
       body.shadowColor = NSColor.black.cgColor
       body.shadowOpacity = 0.14
       body.shadowRadius = size / 40 + 0.6
-      body.shadowOffset = CGSize(width: 0, height: size / 60 + 0.3)
+      body.shadowOffset = TwinShadow.offset(down: size / 60 + 0.3, for: body)
       let plateSide = size * 0.8
       plate.frame = bounds
       plate.path = TwinShapes.continuous(CGRect(x: box.midX - plateSide / 2, y: box.midY - plateSide / 2, width: plateSide, height: plateSide),
@@ -1591,7 +1591,7 @@ final class TwinSetupIconCluster: TwinSetupDecor {
       holder.layer?.shadowColor = NSColor.black.cgColor
       holder.layer?.shadowOpacity = index == 0 ? 0.22 : 0.12
       holder.layer?.shadowRadius = index == 0 ? 1.6 : 1
-      holder.layer?.shadowOffset = CGSize(width: 0, height: 0.8)
+      holder.layer?.shadowOffset = TwinShadow.offset(down: 0.8, for: holder.layer)
       let app = TwinSetupAppIcon(image: images[index], size: icon, fallback: "globe")
       app.frame = CGRect(x: 0, y: 0, width: icon, height: icon)
       holder.addSubview(app)

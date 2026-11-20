@@ -266,8 +266,7 @@ final class TwinShelves: NSView {
     let header = headerHeight(appearance: appearance, scale: scale)
     var iconWidth: CGFloat = 0
     if let image = booksSymbol(appearance: appearance, scale: scale) {
-      booksIcon.contents = image.image
-      booksIcon.contentsScale = image.scale
+      image.apply(to: booksIcon)
       iconWidth = image.size.width
       let x = (bounds.width - (iconWidth + 8 + ts.width - 4)) / 2
       booksIcon.frame = CGRect(x: x, y: y + (header - image.size.height) / 2, width: image.size.width, height: image.size.height)
@@ -722,7 +721,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     shadowLayer.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: cardFrame.size), radius: 15)
     shadowLayer.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor(in: appearance)
     shadowLayer.shadowRadius = 3
-    shadowLayer.shadowOffset = CGSize(width: 0, height: isFlipped ? -2 : 2)
+    shadowLayer.shadowOffset = TwinShadow.offset(down: 2, for: shadowLayer)
     let inner = card.bounds.insetBy(dx: 20, dy: 20)
     // Title (or its field) and the icon chip.
     let chipFrame = CGRect(x: inner.maxX - 28, y: inner.minY, width: 28, height: 28)
@@ -1165,12 +1164,11 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     }
 
     /// The icon drawn (its page's, as the cache has it now) for `layout()` to place.
-    private var iconDrawn: (image: CGImage, scale: CGFloat, frame: CGRect)?
+    private var iconDrawn: TwinIconGlyph.Drawn?
     private func drawIcon() {
       let scale = window?.backingScaleFactor ?? 2
       iconDrawn = TwinIconGlyph.draw(page.rowIcon, .init(color: nil, fontSize: 13, size: 15, height: 15, imageCornerRadius: 3.2),
                                      cache: app.commandSystem?.imageCache, offline: false, appearance: effectiveAppearance, scale: scale)
-        .map { ($0.image, scale, $0.frame) }
       needsLayout = true
     }
 
@@ -1283,8 +1281,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     override func layout() {
       super.layout()
       if let drawn = iconDrawn {
-        icon.contents = drawn.image
-        icon.contentsScale = drawn.scale
+        drawn.apply(to: icon)
         icon.frame = drawn.frame.offsetBy(dx: 0, dy: (bounds.height - 15) / 2)
       }
       var right = bounds.width
@@ -1413,7 +1410,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       drawn = TwinIconGlyph.draw(icon, .init(color: nil, fontSize: 15, weight: .medium, size: 18, height: 18),
                                  cache: app?.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale)
       if let drawn {
-        TwinSymbols.clear(glyph); glyph.contents = drawn.image
+        drawn.apply(to: glyph)
         glyph.contentsScale = scale
       }
       layer?.backgroundColor = NSColor.accentComplement.opacity(0.15).cgColor(in: appearance)

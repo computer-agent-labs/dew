@@ -345,7 +345,7 @@ final class TwinAgentPointing: NSView {
     group.shadowColor = NSColor.black.cgColor
     group.shadowOpacity = dark ? 0.4 : 0.16
     group.shadowRadius = 1.5
-    group.shadowOffset = CGSize(width: 0, height: -0.5)
+    group.shadowOffset = TwinShadow.offset(down: 0.5, for: group)
     var lines: [CAShapeLayer] = []
     var heads: [CAShapeLayer] = []
     if lightEdge {

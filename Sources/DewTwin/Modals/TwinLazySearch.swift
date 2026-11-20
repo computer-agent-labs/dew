@@ -173,7 +173,7 @@ final class TwinLazySearch: NSView {
     layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor
     layer?.shadowOpacity = 0.03
     layer?.shadowRadius = 3
-    layer?.shadowOffset = CGSize(width: 0, height: 1)
+    layer?.shadowOffset = TwinShadow.offset(down: 1, for: layer)
     syncModelParts()
     setAccessibilityIdentifier("lazySearch")
     // Today's `.e2eFrame("lazySearch.card")`: the card's frame as laid out, not its press.
@@ -428,7 +428,11 @@ final class TwinLazySearch: NSView {
     /// The answer row whose credit its ⓘ opened (`LazySearchModel.openCredit`).
     var openCredit: String?
 
-    struct Drawn { var image: CGImage; var frame: CGRect; var safari: Bool }
+    struct Drawn {
+      var glyph: TwinIconGlyph.Drawn
+      var safari: Bool
+      var frame: CGRect { glyph.frame }
+    }
   }
 
   /// The model's state a row draws from, as plain values (its actions still go to the model, through the bar).
@@ -508,7 +512,7 @@ final class TwinLazySearch: NSView {
     }
     if let drawn = headerDrawn ?? TwinIconGlyph.draw(.symbol("magnifyingglass"), .init(color: .labelColor, fontSize: 20, weight: .medium, size: 20, height: 20),
                                                      cache: nil, offline: false, appearance: appearance, scale: scale) {
-      s.headerIcon = Shown.Drawn(image: drawn.image, frame: drawn.frame, safari: headerSpec == .symbol("safari"))
+      s.headerIcon = Shown.Drawn(glyph: drawn, safari: headerSpec == .symbol("safari"))
       s.headerIconSpec = headerDrawn != nil ? headerSpec : .symbol("magnifyingglass")
     }
     s.picking = model.isPickingHistory
@@ -1139,8 +1143,7 @@ final class TwinLazySearch: NSView {
     let headerY: CGFloat = -1 + bannerHeight
     let iconX: CGFloat = 20.5 + 4 - 1
     if let drawn = shown.headerIcon {
-      headerIcon.contents = drawn.image
-      headerIcon.contentsScale = scale
+      drawn.glyph.apply(to: headerIcon)
       // Leading in its 25 pt frame, centred on the 60 pt header.
       let box = CGRect(x: iconX, y: headerY + (Self.headerHeight - 20) / 2, width: 20, height: 20)
       headerIcon.setAffineTransform(.identity)
@@ -1399,7 +1402,7 @@ final class TwinLazySearch: NSView {
                            cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
       }) {
         icon.isHidden = false
-        icon.contents = drawn.image
+        drawn.apply(to: icon)
         icon.contentsScale = scale
         icon.setAffineTransform(.identity)
         icon.frame = drawn.frame.offsetBy(dx: iconBox.minX, dy: iconBox.minY)
@@ -1566,8 +1569,7 @@ final class TwinLazySearch: NSView {
            }) {
           iconRoom = 3 + 16
           subtitleIcon.isHidden = false
-          subtitleIcon.contents = drawn.image
-          subtitleIcon.contentsScale = scale
+          drawn.apply(to: subtitleIcon)
           let textWidth = max(0, min(ss.width - 4, end - sx - 2 - iconRoom))
           subtitleIcon.frame = drawn.frame.offsetBy(dx: sx + 2 + textWidth + 3, dy: (height - 16) / 2)
         }
@@ -1892,7 +1894,7 @@ final class TwinLazySearch: NSView {
                            cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
       }) {
         icon.isHidden = false
-        icon.contents = drawn.image
+        drawn.apply(to: icon)
         icon.contentsScale = scale
         icon.frame = drawn.frame.offsetBy(dx: x, dy: (height - boxHeight) / 2)
       } else {
@@ -2076,7 +2078,7 @@ extension TwinLazySearch {
                            cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
       }) {
         icon.isHidden = false
-        icon.contents = drawn.image
+        drawn.apply(to: icon)
         icon.contentsScale = scale
         icon.frame = drawn.frame.offsetBy(dx: x, dy: (height - boxHeight) / 2)
       } else {
@@ -2680,7 +2682,7 @@ extension TwinLazySearch {
                              cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
         }) {
           icon.isHidden = false
-          icon.contents = drawn.image
+          drawn.apply(to: icon)
           icon.contentsScale = scale
           icon.frame = drawn.frame.offsetBy(dx: slot.minX, dy: (height - (isIconLike ? 17 : 20)) / 2)
         } else {

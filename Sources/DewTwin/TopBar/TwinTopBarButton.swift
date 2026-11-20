@@ -144,7 +144,7 @@ final class TwinTopBarButton: NSView {
                                                 cache: nil, offline: true, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
       glyph.removeAnimation(forKey: "twin.contents")
       TwinSymbols.clear(glyph)
-      glyph.contents = drawn.image
+      drawn.apply(to: glyph)
       glyph.contentsScale = window?.backingScaleFactor ?? 2
       glyphSize = drawn.frame.size
       alphaValue = isEnabled ? 1 : StandardButtonMetrics.disabledOpacity

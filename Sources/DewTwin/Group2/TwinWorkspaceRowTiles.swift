@@ -519,7 +519,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
                                           maxGlyphWidth: 20 * Self.iconScale, appearance: appearance, scale: scale)
         .map({ key.grayed ? TwinWorkspaceIcon.grayed($0, light: !ColorMath.isDark(appearance)) : $0 }) {
       drawnIcon = (key, drawn, Self.emojiOverflow(iconShown, loaded: shown.loaded))
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
     }
     if let drawnIcon {

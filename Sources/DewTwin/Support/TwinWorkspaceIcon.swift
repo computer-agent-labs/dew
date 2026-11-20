@@ -12,6 +12,25 @@ enum TwinWorkspaceIcon {
     let image: CGImage
     /// From the box's top left (a glyph overflows its box, centred).
     let frame: CGRect
+    var scale: CGFloat = 2
+    /// An SF Symbol at its own size: the symbol, and where its image is in `image` (points from the top left), so
+    /// `apply(to:)` can show it as SwiftUI does (`TwinSymbols.Rendered`).
+    var symbol: TwinSymbols.Rendered? = nil
+    var symbolOrigin: CGPoint = .zero
+
+    /// Shows the icon in `layer`, sized to `frame`: an SF Symbol as `TwinSymbols` shows it (a shape layer with its
+    /// outline, `DEW_TWIN_SYMBOLS=pdfpath`), anything else as `image`. Clear it with `TwinSymbols.clear(_:)` before the
+    /// layer shows something else.
+    func apply(to layer: CALayer) {
+      if let symbol, symbol.isLayered {
+        symbol.apply(to: layer, in: frame.size, at: symbolOrigin)
+        layer.contentsScale = scale
+        return
+      }
+      TwinSymbols.clear(layer)
+      layer.contents = image
+      layer.contentsScale = scale
+    }
   }
 
   /// Today's `grayedOutWorkspaceIcon` on an always-there workspace's icon while it's empty (Quick, `Workspace.isGrayedOut`),
@@ -33,7 +52,8 @@ enum TwinWorkspaceIcon {
     ctx.draw(image, in: rect)
     if light { darken(ctx, by: 0.45) }
     guard let out = ctx.makeImage() else { return drawn }
-    return Drawn(image: out, frame: drawn.frame)
+    // The picture itself, never the symbol's shape: the gray is baked into it.
+    return Drawn(image: out, frame: drawn.frame, scale: drawn.scale)
   }
 
   /// `.brightness(-amount)` on the context's pixels, as `TwinShelfPlaceholder.dimmed` reads it (Core Image's
@@ -133,27 +153,42 @@ enum TwinWorkspaceIcon {
       // Monochrome, as SwiftUI's foreground colour draws it (a one-colour palette filled a symbol's cut-outs).
       image.isTemplate = true
       if let maxGlyphWidth, image.size.width > maxGlyphWidth {
-        // Too wide: today's `Image(systemName:).resizable().aspectRatio(contentMode: .fit)` at 6 pt less. A resizable
-        // symbol is fitted by its ink, not its image's padded box (measured 19 Nov: house.fill at 12.5 pt is 19 × 16
-        // with ink about 15 × 14; scaling the padded box drew the house a third smaller than today's).
+        // Too wide: today's `Image(systemName:).resizable().aspectRatio(contentMode: .fit)` at 6 pt less. SwiftUI fits a
+        // resizable symbol by (w − 4) : (h − 2) of its image's size, the image 2 pt in at each side and 1 pt at the top
+        // and bottom of that frame (a rule that held 8 of 8; house.fill 12.5 pt in 15 pt 186 against
+        // the ink fit's 5,007, the `</>` tile glyph and star.fill closer too). The frame's origin on a pixel, as SwiftUI
+        // places a view.
         let target = maxGlyphWidth - 6
-        let inkRect = inkBounds(image, key: "\(name) \(fontSize) \(weight.rawValue)")
-        let k = target / max(1, inkRect.width)
-        let fitted = CGSize(width: target, height: inkRect.height * k)
-        return render(CGSize(width: max(box, ceil(fitted.width)), height: max(box, ceil(fitted.height))), box: boxSize, appearance: appearance,
-                      scale: scale) { rect in
-          // The whole image at k, placed so its ink is centred in the box (image y runs up from the bottom).
-          let whole = CGSize(width: image.size.width * k, height: image.size.height * k)
-          let origin = CGPoint(x: rect.midX - fitted.width / 2 - inkRect.minX * k, y: rect.midY - fitted.height / 2 - inkRect.minY * k)
-          TwinTint.draw(image, in: CGRect(origin: origin, size: whole), color: ink)
-        }
+        let s = image.size
+        let k = target / max(1, s.width - 4)
+        let fitted = CGSize(width: target, height: (s.height - 2) * k)
+        let at = CGPoint(x: TwinIconGlyph.halfUp((box - fitted.width) / 2, scale: scale), y: TwinIconGlyph.halfUp((box - fitted.height) / 2, scale: scale))
+        // The whole image, from the box's top left (y down).
+        let whole = CGRect(x: at.x - 2 * k, y: at.y - k, width: s.width * k, height: s.height * k)
+        let px = { (v: CGFloat, up: Bool) in ((v * scale).rounded(up ? .up : .down)) / scale }
+        let frame = CGRect(x: min(0, px(whole.minX, false)), y: min(0, px(whole.minY, false)), width: 0, height: 0)
+        let canvas = CGSize(width: max(box, px(whole.maxX, true)) - frame.minX, height: max(box, px(whole.maxY, true)) - frame.minY)
+        guard let drawn = render(canvas, box: canvas, appearance: appearance, scale: scale, { rect in
+          // The picture's y runs up.
+          TwinTint.draw(image, in: CGRect(x: rect.minX + whole.minX - frame.minX, y: rect.maxY - (whole.minY - frame.minY) - whole.height,
+                                          width: whole.width, height: whole.height), color: ink)
+        }) else { return nil }
+        return Drawn(image: drawn.image, frame: CGRect(origin: frame.origin, size: canvas), scale: scale)
       }
-      let drawSize = image.size
-      return render(CGSize(width: max(box, ceil(drawSize.width)), height: max(box, ceil(drawSize.height))), box: boxSize, appearance: appearance,
-                    scale: scale) { rect in
-        TwinTint.draw(image, in: CGRect(x: rect.midX - drawSize.width / 2, y: rect.midY - drawSize.height / 2, width: drawSize.width, height: drawSize.height),
+      // At its own size, centred on the box with its origin on a pixel as SwiftUI places a view (a half going right and
+      // down; drawn on the half, the glyph came out blurred a pixel left).
+      let s = image.size
+      let at = CGPoint(x: TwinIconGlyph.halfUp((box - s.width) / 2, scale: scale), y: TwinIconGlyph.halfUp((box - s.height) / 2, scale: scale))
+      let frame = CGRect(x: min(0, at.x), y: min(0, at.y), width: max(box, at.x + s.width) - min(0, at.x),
+                         height: max(box, at.y + s.height) - min(0, at.y))
+      guard let drawn = render(frame.size, box: frame.size, appearance: appearance, scale: scale, { rect in
+        // The picture's y runs up.
+        TwinTint.draw(image, in: CGRect(x: rect.minX + at.x - frame.minX, y: rect.maxY - (at.y - frame.minY) - s.height, width: s.width, height: s.height),
                       color: ink)
-      }
+      }) else { return nil }
+      let symbol = TwinSymbols.image(name, pointSize: fontSize, weight: weight, color: ink, appearance: appearance, scale: scale)
+      return Drawn(image: drawn.image, frame: frame, scale: scale, symbol: symbol.flatMap { $0.size == s ? $0 : nil },
+                   symbolOrigin: CGPoint(x: at.x - frame.minX, y: at.y - frame.minY))
     case .custom(let symbol):
       guard let image = DewImage.nsImage(named: symbol.rawValue) else { return nil }
       let height = fontSize * 1.2
@@ -164,33 +199,6 @@ enum TwinWorkspaceIcon {
         TwinTint.draw(image, in: target, color: ink)
       }
     }
-  }
-
-  private static var inkCache: [String: CGRect] = [:]
-
-  /// The symbol's ink inside its image (points, y up from the image's bottom), measured once from an 8x drawing: what a
-  /// resizable SF Symbol is fitted by in SwiftUI.
-  private static func inkBounds(_ image: NSImage, key: String) -> CGRect {
-    if let known = inkCache[key] { return known }
-    let whole = CGRect(origin: .zero, size: image.size)
-    let s: CGFloat = 8
-    let w = Int(ceil(image.size.width * s)), h = Int(ceil(image.size.height * s))
-    guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
-                                            bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue),
-          let cg = image.cgImage(forProposedRect: nil, context: nil, hints: [.ctm: AffineTransform(scale: s)]) else { return whole }
-    ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-    guard let data = ctx.data else { return whole }
-    let px = data.bindMemory(to: UInt8.self, capacity: w * h)
-    var minX = w, minY = h, maxX = -1, maxY = -1
-    for row in 0..<h { for col in 0..<w where px[row * w + col] > 0 {
-      minX = min(minX, col); maxX = max(maxX, col); minY = min(minY, row); maxY = max(maxY, row)
-    } }
-    guard maxX >= minX, maxY >= minY else { return whole }
-    // The context's rows run from its top: row 0 is the image's top edge.
-    let ink = CGRect(x: CGFloat(minX) / s, y: (CGFloat(h) - CGFloat(maxY + 1)) / s,
-                     width: CGFloat(maxX - minX + 1) / s, height: CGFloat(maxY - minY + 1) / s)
-    inkCache[key] = ink
-    return ink
   }
 
   private static func render(_ canvas: CGSize, box: CGSize, appearance: NSAppearance, scale: CGFloat, _ body: (CGRect) -> Void) -> Drawn? {
@@ -206,6 +214,6 @@ enum TwinWorkspaceIcon {
     NSGraphicsContext.restoreGraphicsState()
     guard let image = rep.cgImage else { return nil }
     return Drawn(image: image, frame: CGRect(x: (box.width - canvas.width) / 2, y: (box.height - canvas.height) / 2,
-                                             width: canvas.width, height: canvas.height))
+                                             width: canvas.width, height: canvas.height), scale: scale)
   }
 }

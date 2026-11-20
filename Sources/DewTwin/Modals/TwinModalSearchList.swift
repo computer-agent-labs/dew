@@ -716,7 +716,7 @@ final class TwinModalSearchList: NSView {
       var x: CGFloat = 20
       icon.isHidden = iconDrawn == nil
       if let drawn = iconDrawn {
-        icon.contents = drawn.image
+        TwinSymbols.clear(icon); icon.contents = drawn.image
         icon.contentsScale = drawn.scale
         icon.frame = drawn.frame.offsetBy(dx: x, dy: (bounds.height - 30) / 2)
       }
@@ -856,7 +856,7 @@ final class TwinModalSearchList: NSView {
       outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
       if let drawn = TwinIconGlyph.draw(.symbol(hint.icon), .init(color: nil, fontSize: 24, size: 30, height: 30), cache: nil, offline: true,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-        icon.contents = drawn.image
+        drawn.apply(to: icon)
         icon.contentsScale = window?.backingScaleFactor ?? 2
         icon.frame = drawn.frame.offsetBy(dx: 10, dy: 5)
       }
@@ -1198,7 +1198,7 @@ final class TwinRenameTabModal: NSView {
     well.frame = CGRect(x: 20.5, y: mid - 15.5, width: 31, height: 31)
     well.backgroundColor = background.highlighted(.low).cgColor(in: appearance)
     if let drawn = iconDrawn {
-      icon.contents = drawn.image
+      TwinSymbols.clear(icon); icon.contents = drawn.image
       icon.contentsScale = drawn.scale
       icon.frame = drawn.frame.offsetBy(dx: well.frame.midX - 12.5, dy: well.frame.midY - 12.5)
     }
@@ -1328,7 +1328,7 @@ final class TwinSpinner: NSView {
     var emojiSize = CGSize(width: 55, height: 55)
     if let drawn = TwinIconGlyph.draw(.symbol(reason.emoji), .init(color: nil, fontSize: 50, weight: .bold, size: 55, height: 55), cache: nil, offline: true,
                                       appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      emoji.contents = drawn.image
+      drawn.apply(to: emoji)
       emoji.contentsScale = window?.backingScaleFactor ?? 2
       emojiSize = drawn.frame.size
     }

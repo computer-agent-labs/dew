@@ -972,7 +972,7 @@ final class TwinWorkspaceColumnPreview: NSView {
       if let drawn = TwinWorkspaceIcon.draw(workspaceIcon, loaded: ws.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
                                             maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
         let w = max(box, drawn.frame.width)
-        icon.contents = drawn.image
+        drawn.apply(to: icon)
         icon.contentsScale = scale
         icon.frame = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: (bounds.height - box) / 2)
       }

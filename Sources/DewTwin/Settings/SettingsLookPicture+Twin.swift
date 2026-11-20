@@ -179,7 +179,6 @@ final class TwinSettingsLookPicture: NSView {
       face.shadow.shadowColor = NSColor.black.cgColor
       face.shadow.shadowOpacity = 0.1
       face.shadow.shadowRadius = 3
-      face.shadow.shadowOffset = CGSize(width: 0, height: 1)
       face.clip.masksToBounds = true
       face.clip.cornerCurve = .continuous
       face.gradient.startPoint = CGPoint(x: 0, y: 0)
@@ -190,6 +189,8 @@ final class TwinSettingsLookPicture: NSView {
       for part in [face.base, face.gradient, face.grain, face.tint, face.image] { face.clip.addSublayer(part) }
       for part in [face.shadow, face.clip, face.edge] { face.holder.addSublayer(part) }
       layer?.addSublayer(face.holder)
+      // 1 pt down on screen, now it's in the view's tree.
+      face.shadow.shadowOffset = TwinShadow.offset(down: 1, for: face.shadow)
       faces.append(face)
     }
     while faces.count > stills.count { faces.removeLast().holder.removeFromSuperlayer() }

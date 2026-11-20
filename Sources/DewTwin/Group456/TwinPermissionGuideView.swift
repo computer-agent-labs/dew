@@ -772,7 +772,7 @@ final class TwinGuideActionButton: NSView {
     caps.frame.origin = CGPoint(x: capsX, y: (bounds.height - TwinActionKeyCaps.height) / 2)
     if let symbol, let g = TwinIconGlyph.draw(.symbol(symbol), .init(color: c.ink, fontSize: 12, size: 15, height: 15), cache: nil, offline: true,
                                                appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      TwinSymbols.clear(glyph); glyph.contents = g.image
+      g.apply(to: glyph)
       glyph.contentsScale = window?.backingScaleFactor ?? 2
       glyph.frame = g.frame.offsetBy(dx: x + 2.5, dy: (bounds.height - 15) / 2)
     }
@@ -1257,7 +1257,7 @@ final class TwinDewRow: NSView, TwinGuidePiece {
                             gated: false)
     TwinLayerMotion.set(card, "shadowOpacity", to: on ? 0.16 : 0, animation: spring, gated: false)
     TwinLayerMotion.set(card, "shadowRadius", to: on ? 8 : 0, animation: spring, gated: false)
-    TwinLayerMotion.replace(card, "shadowOffset", to: NSValue(size: CGSize(width: 0, height: on ? 3 : 0)), animation: spring, gated: false)
+    TwinLayerMotion.replace(card, "shadowOffset", to: NSValue(size: TwinShadow.offset(down: on ? 3 : 0, for: card)), animation: spring, gated: false)
     guard !reduceMotion else { return }
     // 101.2 % about the centre, 1.5 pt up.
     let s: CGFloat = on ? 1.012 : 1

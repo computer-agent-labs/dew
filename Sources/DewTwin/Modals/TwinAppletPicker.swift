@@ -403,6 +403,7 @@ final class TwinAppletPicker: NSView {
 
     private func drawFavicon(size: CGFloat, at origin: CGPoint, appearance: NSAppearance, scale: CGFloat) {
       if let image = faviconImage, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+        TwinSymbols.clear(favicon)
         favicon.contents = cg
         favicon.contentsGravity = .resizeAspect
         favicon.frame = CGRect(origin: origin, size: CGSize(width: size, height: size))
@@ -410,8 +411,8 @@ final class TwinAppletPicker: NSView {
         favicon.cornerCurve = .continuous
         favicon.masksToBounds = true
       } else if let globe = TwinSymbols.image("globe", pointSize: size * 0.8, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        favicon.contents = globe.image
         favicon.contentsGravity = .resizeAspect
+        globe.apply(to: favicon)
         favicon.masksToBounds = false
         favicon.cornerRadius = 0
         favicon.frame = CGRect(x: origin.x + size * 0.1, y: origin.y + size * 0.1, width: size * 0.8, height: size * 0.8)

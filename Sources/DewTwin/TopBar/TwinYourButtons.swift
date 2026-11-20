@@ -81,9 +81,8 @@ final class TwinRemoveBadge: NSView {
     disc.path = CGPath(ellipseIn: discRect, transform: nil)
     disc.fillColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
     // `.shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)`, 0.5 pt down on screen.
-    // The badge is flipped, so its sublayers' y runs down: +0.5 is down (the -0.5 contentsAreFlipped()
-    // gave drew it up: in a capture, the chips' badges darker over the disc and lighter under it than today's).
-    disc.shadowOffset = CGSize(width: 0, height: 0.5)
+    // 0.5 pt down the screen (`TwinShadow.offset`; the old -0.5 drew it up).
+    disc.shadowOffset = TwinShadow.offset(down: 0.5, for: disc)
     let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image("minus.circle.fill", pointSize: 11, weight: .semibold, color: .secondaryLabelColor,
                                      appearance: appearance, scale: scale) {

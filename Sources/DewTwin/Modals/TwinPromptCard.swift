@@ -81,7 +81,8 @@ final class TwinPromptCard: NSView {
   /// from them (placed by `layout()`).
   private var colors: TwinPaletteColors
   private var paletteObservation: TwinObservation?
-  private var drawnIcon: (image: CGImage, scale: CGFloat, frame: CGRect, prime: Bool)?
+  /// `prime`: the symbol at its own size (`symbol`); otherwise `glyph`, placed by its frame.
+  private var drawnIcon: (frame: CGRect, prime: Bool, symbol: TwinSymbols.Rendered?, glyph: TwinIconGlyph.Drawn?)?
   static let width = Metrics.modalWidthSkinny
   /// `ContentModalCard(width:)`: skinny unless given (Set up with Dew's preview is 720 pt).
   let cardWidth: CGFloat
@@ -190,11 +191,11 @@ final class TwinPromptCard: NSView {
     let scale = window?.backingScaleFactor ?? 2
     if case .symbol(let name) = iconSpec, !IconTextKind.isSingleEmoji(name),
        let image = TwinSymbols.image(name, pointSize: 30, weight: .semibold, color: iconColor ?? colors.accent, appearance: appearance, scale: scale) {
-      drawnIcon = (image.image, image.scale, CGRect(origin: .zero, size: image.size), true)
+      drawnIcon = (CGRect(origin: .zero, size: image.size), true, image, nil)
     } else if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: iconColor ?? colors.accent, fontSize: 30, weight: .semibold, size: 30, height: 30,
                                                              palette: app.palette),
                                              cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
-      drawnIcon = (drawn.image, scale, drawn.frame, false)
+      drawnIcon = (drawn.frame, false, nil, drawn)
     } else {
       drawnIcon = nil
     }
@@ -393,15 +394,13 @@ final class TwinPromptCard: NSView {
     if iconSpec != nil {
       let box = CGRect(x: (bounds.width - 30) / 2, y: y + 10, width: 30, height: 30)
       icon.setAffineTransform(.identity)
-      if let drawn = drawnIcon, drawn.prime {
-        icon.contents = drawn.image
-        icon.contentsScale = drawn.scale
+      if let drawn = drawnIcon, drawn.prime, let symbol = drawn.symbol {
+        symbol.apply(to: icon)
         // `ContentIconPrime`: the symbol at its own size (`.fixedSize()`), centred on the 30 pt box, not shrunk into it.
         let s = drawn.frame.size
         icon.frame = CGRect(x: box.midX - s.width / 2, y: box.midY - s.height / 2, width: s.width, height: s.height)
-      } else if let drawn = drawnIcon {
-        icon.contents = drawn.image
-        icon.contentsScale = drawn.scale
+      } else if let drawn = drawnIcon, let glyph = drawn.glyph {
+        glyph.apply(to: icon)
         icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
       }
       if iconFlipped { icon.setAffineTransform(CGAffineTransform(scaleX: -1, y: 1)) }
@@ -461,6 +460,9 @@ final class TwinPromptCard: NSView {
     private let spec: Button
     private let label = TwinLabel(labelWithString: "")
     private let glyph = TwinStillLayer()
+    /// The fill while `partsOpacity` fades it: a layer of its own at that opacity (SwiftUI's `.opacity` fades each layer;
+    /// in the colour it came out a level off).
+    private let dimFill = TwinStillLayer()
     private var hovering = false
     private var pressed = false
     /// Hovered and pressed as last laid out: only a change of them eases the fill, as today's
@@ -479,6 +481,9 @@ final class TwinPromptCard: NSView {
     var iconWidth: CGFloat { spec.icon == nil ? 0 : 20 }
     /// Off (`.disabled`): the arrow instead of the pointing hand; how it looks and clicks then is its owner's.
     var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+    /// A `.disabled(_:)` look (`StandardButtonStyle.disabledOpacity`, 0.5): SwiftUI's `.opacity` on the button's views
+    /// fades each part on its own, the fill (a layer at that opacity) and the title, glyph and key caps each over it; the button's own `alphaValue` faded them as one picture (the editor's Reset).
+    var partsOpacity: CGFloat = 1 { didSet { if partsOpacity != oldValue { needsLayout = true } } }
     /// Its key caps (off where there's no room: `ContentModalActionButton(showsShortcuts: false)`).
     var showsKeys = true { didSet { if showsKeys != oldValue { shownCaps = nil; needsLayout = true } } }
     /// At its natural width in a row (`ModalActionButtonView`, not skinny): the title 15 pt in, its key caps 5 pt after it,
@@ -544,8 +549,24 @@ final class TwinPromptCard: NSView {
       shownPressed = pressed
       let fillMotion: Animation? = hoverChanged ? .interactiveSpring()
         : pressChanged ? (pressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)) : nil
-      TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
+      if partsOpacity < 1 {
+        if dimFill.superlayer == nil {
+          dimFill.cornerRadius = 8
+          dimFill.cornerCurve = .continuous
+          layer?.insertSublayer(dimFill, at: 0)
+        }
+        layer?.backgroundColor = nil
+        dimFill.frame = bounds
+        dimFill.backgroundColor = fill.cgColor(in: appearance)
+        dimFill.opacity = Float(partsOpacity)
+      } else {
+        dimFill.removeFromSuperlayer()
+        TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
+      }
       label.textColor = hovering ? c.hoveredInk : c.ink
+      label.alphaValue = partsOpacity
+      glyph.opacity = Float(partsOpacity)
+      caps.alphaValue = partsOpacity
       label.stringValue = spec.title
       let s = label.intrinsicContentSize
       var glyphWidth: CGFloat = 0
@@ -561,7 +582,7 @@ final class TwinPromptCard: NSView {
                                            cache: nil, offline: true, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         // In its 20 × 15 frame, the title right after it (`HStack(spacing: 0)`), the two centred together.
         if glyph.superlayer == nil { layer?.addSublayer(glyph) }
-        TwinSymbols.clear(glyph); glyph.contents = g.image
+        g.apply(to: glyph)
         glyph.contentsScale = window?.backingScaleFactor ?? 2
         glyphWidth = 20
         let box = CGRect(x: inRow ? 15 : (bounds.width - 20 - (s.width - 4)) / 2, y: (bounds.height - 15) / 2, width: 20, height: 15)
@@ -857,8 +878,7 @@ final class TwinPermissionRows: NSView {
       y = max(y, top + 18)
       if apply, let image = TwinSymbols.image(rows[index].icon, pointSize: 13, color: .secondaryLabelColor, appearance: effectiveAppearance,
                                               scale: window?.backingScaleFactor ?? 2) {
-        icons[index].contents = image.image
-        icons[index].contentsScale = image.scale
+        image.apply(to: icons[index])
         icons[index].frame = CGRect(x: (20 - image.size.width) / 2, y: top + (18 - image.size.height) / 2, width: image.size.width, height: image.size.height)
       }
     }
@@ -953,8 +973,7 @@ final class TwinConfirmationItems: NSView {
       y = max(y, top + 18)
       if apply, let image = TwinSymbols.image(items[index].icon, pointSize: 13, weight: .medium, color: .secondaryLabelColor,
                                               appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-        icons[index].contents = image.image
-        icons[index].contentsScale = image.scale
+        image.apply(to: icons[index])
         icons[index].frame = CGRect(x: (20 - image.size.width) / 2, y: top + (18 - image.size.height) / 2, width: image.size.width, height: image.size.height)
       }
     }

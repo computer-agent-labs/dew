@@ -241,7 +241,7 @@ final class TwinButtonEditorLayer: NSView {
       shadowLayer.isHidden = false
       shadowLayer.frame = frame
       shadowLayer.path = TwinShapes.continuous(CGRect(origin: .zero, size: frame.size), radius: 8)
-      shadowLayer.shadowOffset = CGSize(width: 0, height: (layer?.contentsAreFlipped() ?? true) ? 2 : -2)
+      shadowLayer.shadowOffset = TwinShadow.offset(down: 2, for: shadowLayer)
       if shownItem != drag.item {
         shownItem = drag.item
         let info = BarButtons.describe(drag.item, env: app.commandSystem?.env, library: app.library)
@@ -250,7 +250,7 @@ final class TwinButtonEditorLayer: NSView {
                                                            size: info.icon.isIconLike ? 20 : 16, height: info.icon.isIconLike ? 20 : 16,
                                                            imageCornerRadius: 3),
                                           cache: nil, offline: true, appearance: appearance, scale: scale) {
-          TwinSymbols.clear(glyph); glyph.contents = drawn.image
+          drawn.apply(to: glyph)
           glyph.contentsScale = scale
           glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
         }
@@ -449,7 +449,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
   /// The parts for what it shows now, outside layout: the cards, the chips, the results.
   private func apply() {
     reset.isEnabled = !shown.layout.isStandard
-    reset.alphaValue = shown.layout.isStandard ? 0.5 : 1
+    reset.partsOpacity = shown.layout.isStandard ? 0.5 : 1
     // Shown when needed.
     let wanted = Set(shown.whenNeeded.map(\.id))
     for (id, chip) in chips where !wanted.contains(id) {
@@ -591,11 +591,10 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     surface.path = shape
     surface.fillColor = app.palette.background.cgColor(in: appearance)
     surface.shadowPath = shape
-    // 6 pt down. The panel's view is flipped, so its sublayers' y runs down: a positive offset is down
-    // (`contentsAreFlipped()` said no, and the -6 drew the shadow up over the top bar: in a capture, the band over the
-    // panel 15 levels darker than today's and the one under it 13 lighter, the sides equal).
+    // 6 pt down the screen (TwinShadow.offset reads which way this layer's y runs; the hand-set -6 drew the
+    // shadow up over the top bar).
     let down: CGFloat = 6
-    surface.shadowOffset = CGSize(width: 0, height: down)
+    surface.shadowOffset = TwinShadow.offset(down: down, for: surface)
     // The panel's `.shadow(color: .black.opacity(0.16), radius: 12, y: 6)` has no `compositingGroup()`, so SwiftUI draws it
     // under each thing in the panel too, not only under the panel: Reset and Done, the words, the cards, the search field,
     // the Space and the results each cast it (measured under today's Done: 10.6 % darker 1 pt below it, fading to 3 % 17 pt
@@ -606,15 +605,14 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       partsLayer.shadowColor = NSColor.black.cgColor
       partsLayer.shadowOpacity = 0.16
       partsLayer.shadowRadius = 12
-      // 6 pt down: a flipped view's layer draws a positive offset down (the capture above).
-      partsLayer.shadowOffset = CGSize(width: 0, height: 6)
+      partsLayer.shadowOffset = TwinShadow.offset(down: down, for: partsLayer)
     }
     // Reset and Done: their 8 pt continuous corners; Reset's at its 50 % while it's off, as its picture is.
     for (shadow, button) in zip(buttonShadows, [reset, done]) {
       shadow.frame = button.frame
       shadow.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: button.frame.size), radius: 8)
       shadow.shadowOpacity = Float(0.16 * button.alphaValue)
-      shadow.shadowOffset = CGSize(width: 0, height: down)
+      shadow.shadowOffset = TwinShadow.offset(down: down, for: shadow)
     }
     border.frame = bounds
     border.path = Self.shape(bounds.insetBy(dx: 0.25, dy: 0.25), radius: 13.75)
@@ -839,7 +837,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       if let drawn = TwinIconGlyph.draw(icon, .init(color: NSColor.labelColor.opacity(0.8), fontSize: 16, size: 20, height: boxHeight,
                                                     imageCornerRadius: 3, templateRendering: true),
                                         cache: nil, offline: true, appearance: appearance, scale: scale) {
-        iconLayer.contents = drawn.image
+        drawn.apply(to: iconLayer)
         iconLayer.contentsScale = scale
         // Its bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`).
         TwinPixelSnap.place(iconLayer, drawn.frame.offsetBy(dx: 10, dy: 6 + (17 - boxHeight) / 2), in: self)

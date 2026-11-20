@@ -231,7 +231,7 @@ final class TwinAgentPointer: NSView {
     glyph.shadowColor = NSColor.black.cgColor
     glyph.shadowOpacity = 0.3
     glyph.shadowRadius = 2
-    glyph.shadowOffset = CGSize(width: 0, height: -1)
+    glyph.shadowOffset = TwinShadow.offset(down: 1, for: glyph)
     tagView.wantsLayer = true
     tagView.layer?.cornerRadius = Metrics.tabRowCornerRadius
     tagView.layer?.cornerCurve = .continuous

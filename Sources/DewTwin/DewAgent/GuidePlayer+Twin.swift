@@ -411,10 +411,10 @@ final class TwinGuideCardGlass: NSView {
     // The shadow: its shape's shadow alone (no contents), cut out where the shape is, so it never shows through the glass.
     outerShadow.shadowColor = NSColor.black.cgColor
     outerShadow.shadowRadius = 3
-    outerShadow.shadowOffset = CGSize(width: 0, height: -1.5)
     shadowMask.fillRule = .evenOdd
     outerShadow.mask = shadowMask
     layer?.addSublayer(outerShadow)
+    outerShadow.shadowOffset = TwinShadow.offset(down: 1.5, for: outerShadow)
     glassHost.wantsLayer = true
     glassHost.layer?.mask = glassMask
     if #available(macOS 26, *), LiquidGlass.isAvailable {

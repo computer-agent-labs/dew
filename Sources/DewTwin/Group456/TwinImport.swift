@@ -51,7 +51,7 @@ final class TwinSyncBrowserModalView: NSView {
     layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor
     layer?.shadowOpacity = 0.03
     layer?.shadowRadius = 3
-    layer?.shadowOffset = CGSize(width: 0, height: -1)
+    layer?.shadowOffset = TwinShadow.offset(down: 1, for: layer)
     if LiquidGlass.isAvailable {
       let glass = TwinPanelGlass(app: app)
       glass.cornerRadius = Self.cornerRadius
@@ -522,7 +522,7 @@ final class TwinPrefGridTile: NSView {
     icon.setAffineTransform(.identity)
     if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: nil, fontSize: 28, size: 28, height: 28, imageCornerRadius: 3),
                                       cache: cache, offline: false, appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
     }
@@ -1054,7 +1054,7 @@ final class TwinImportStartButton: TwinStandardButton {
     tile.backgroundColor = NSColor.white.withAlphaComponent(0.8).cgColor
     if let iconSpec, let drawn = TwinIconGlyph.draw(iconSpec, .init(color: .labelColor, fontSize: 28, size: 32, height: 32), cache: cache,
                                                     offline: false, appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: tileFrame.midX - 16, dy: tileFrame.midY - 16)
     }
@@ -2247,7 +2247,7 @@ final class TwinImportExtensionRow: NSView {
     let box = CGRect(x: 10, y: (bounds.height - 28) / 2, width: 28, height: 28)
     if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 18, size: 24, height: 24), cache: cache, offline: false,
                                       appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: box.midX - 12, dy: box.midY - 12)
     }
@@ -2332,7 +2332,7 @@ final class TwinImportDialogPage: NSView {
     let scale = window?.backingScaleFactor ?? 2
     if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: colors.accent, fontSize: 30, weight: .semibold, size: 30, height: 30),
                                       cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: (bounds.width - 30) / 2, dy: 10)
     }

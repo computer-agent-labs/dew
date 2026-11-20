@@ -125,8 +125,8 @@ private final class TwinSetupThumbWindow: TwinSetupDecor {
     glowShadow.shadowColor = NSColor.black.cgColor
     glowShadow.shadowOpacity = 0.1
     glowShadow.shadowRadius = 3
-    glowShadow.shadowOffset = CGSize(width: 0, height: 1)
     layer?.addSublayer(glowShadow)
+    glowShadow.shadowOffset = TwinShadow.offset(down: 1, for: glowShadow)
     clip.layer?.masksToBounds = true
     clip.layer?.cornerCurve = .continuous
     clip.layer?.addSublayer(base)
@@ -400,13 +400,13 @@ final class TwinSetupMemberCard: TwinSetupDecor {
       grape.shadowPath = shape
       grape.shadowColor = TwinSetupColors.grape.withAlphaComponent(dark ? 0.45 : 0.3).cgColor
       grape.shadowRadius = 34
-      grape.shadowOffset = CGSize(width: 0, height: 22)
+      grape.shadowOffset = TwinShadow.offset(down: 22, for: grape)
     }
     shadowDark.frame = bounds
     shadowDark.shadowPath = shape
     shadowDark.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.35 : 0.12).cgColor
     shadowDark.shadowRadius = 6
-    shadowDark.shadowOffset = CGSize(width: 0, height: 4)
+    shadowDark.shadowOffset = TwinShadow.offset(down: 4, for: shadowDark)
     // The glows, clipped to the card: their picture, drawn again only for another look or screen scale.
     glows.frame = card
     glowPicture.frame = glows.bounds
@@ -514,7 +514,7 @@ final class TwinSetupMiniLogo: TwinSetupDecor {
     picture.shadowColor = NSColor.black.cgColor
     picture.shadowOpacity = dark ? 0.3 : 0.12
     picture.shadowRadius = tile / 24 + 0.6
-    picture.shadowOffset = CGSize(width: 0, height: tile / 40 + 0.3)
+    picture.shadowOffset = TwinShadow.offset(down: tile / 40 + 0.3, for: picture)
     edge.frame = bounds
     edge.path = TwinSetupLayers.border(CGRect(x: 0, y: 0, width: tile, height: tile), radius: tile * 0.225, lineWidth: 0.5)
     edge.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.07)).cgColor

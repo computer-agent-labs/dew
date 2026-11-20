@@ -163,11 +163,11 @@ final class TwinButtonListRow: NSView {
       if let drawn = TwinIconGlyph.draw(icon, .init(color: NSColor.labelColor.opacity(0.8), fontSize: 16, size: 20, height: boxHeight,
                                                     imageCornerRadius: 3, templateRendering: true),
                                         cache: nil, offline: true, appearance: appearance, scale: scale) {
-        iconLayer.contents = drawn.image
+        drawn.apply(to: iconLayer)
         iconLayer.contentsScale = scale
         iconFrame = drawn.frame
       } else {
-        iconLayer.contents = nil
+        TwinSymbols.clear(iconLayer); iconLayer.contents = nil
       }
     }
     if let frame = iconFrame {
