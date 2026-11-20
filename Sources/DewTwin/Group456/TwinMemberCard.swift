@@ -79,6 +79,9 @@ final class TwinMemberCardView: NSView {
   private var pointer = CGPoint.zero
   private var lifted = false
   private var tracking: NSTrackingArea?
+  /// The turn and lift shown, on today's spring (`.spring(response: 0.35, dampingFraction: 0.8)` on `tilt` and `lift`).
+  private var spring = TwinMemberCardSpring()
+  private var link: CADisplayLink?
   private var drawnKey: String?
   private var logoObservation: TwinObservation?
 
@@ -183,7 +186,8 @@ final class TwinMemberCardView: NSView {
     let parts = MemberCard.parts(content)
     nameProbe.frame = parts.name.offsetBy(dx: card.minX, dy: card.minY)
     mascotProbe.frame = parts.mascot.intersection(CGRect(origin: .zero, size: MemberCard.size)).offsetBy(dx: card.minX, dy: card.minY)
-    applyTilt(animated: false)
+    // Where the spring is now (a layout pass mid-motion never cuts it short; the shadow's ink follows the look).
+    showTilt()
   }
 
   private var isDark: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
@@ -200,28 +204,68 @@ final class TwinMemberCardView: NSView {
 
   // MARK: Tilt
 
-  /// The card's turn and lift now, and its soft shadow, on the spring when `animated`.
+  /// The card's turn and lift go to where the pointer puts them: on today's spring when `animated` (and animations are
+  /// on), else at once.
   private func applyTilt(animated: Bool) {
-    let tilt = fixedTilt ?? (tilts && lifted ? pointer : .zero)
-    let lift: CGFloat = fixedTilt != nil || (tilts && lifted) ? 1 : 0
+    let target = TwinMemberCardSpring.State(tilt: fixedTilt ?? (tilts && lifted ? pointer : .zero),
+                                            lift: fixedTilt != nil || (tilts && lifted) ? 1 : 0)
+    guard animated, AnimationPolicy.app.enabled else {
+      spring.snap(to: target)
+      stopLink()
+      showTilt()
+      return
+    }
+    // A change mid-motion carries on from where the card is now, at its speed (SwiftUI's spring merges so).
+    spring.advance(to: CACurrentMediaTime())
+    spring.target = target
+    if spring.settled {
+      stopLink()
+      showTilt()
+    } else if link == nil {
+      let made = displayLink(target: TwinMemberCardLink(self), selector: #selector(TwinMemberCardLink.tick(_:)))
+      made.add(to: .main, forMode: .common)
+      link = made
+    }
+  }
+
+  fileprivate func frameTick(_ link: CADisplayLink) {
+    spring.advance(to: link.targetTimestamp)
+    if spring.settled {
+      stopLink()
+    }
+    showTilt()
+  }
+
+  private func stopLink() {
+    link?.invalidate()
+    link = nil
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      // Off screen it can't tick: it shows where it was going.
+      spring.snap(to: spring.target)
+      stopLink()
+      showTilt()
+    }
+  }
+
+  /// The card at the spring's turn and lift now, and its soft shadow, drawn as today's body draws them for that
+  /// `tilt` and `lift` (the spring moves those two values; everything else follows from them each frame).
+  private func showTilt() {
+    let tilt = spring.now.tilt, lift = spring.now.lift
     let size = MemberCard.size
-    var t = CATransform3DIdentity
-    // `rotation3DEffect(perspective: 0.45)`: the vanishing point 0.45 of the card's longer side's reciprocal.
-    t.m34 = -0.45 / max(size.width, size.height)
-    t = CATransform3DRotate(t, CGFloat(-tilt.x * MemberCard.maxTilt) * .pi / 180, 0, 1, 0)
-    // y down here, as in SwiftUI: a pointer at the bottom brings the bottom edge forward.
-    t = CATransform3DRotate(t, CGFloat(tilt.y * MemberCard.maxTilt) * .pi / 180, 1, 0, 0)
-    t = CATransform3DScale(t, 1 + 0.025 * lift, 1 + 0.025 * lift, 1)
-    let motion: Animation? = animated ? AnimationPolicy.app(.spring(response: 0.35, dampingFraction: 0.8)) : nil
-    TwinLayerMotion.replace(container, "transform", to: NSValue(caTransform3D: t), animation: motion)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    container.transform = MemberCard.tiltTransform(tilt: tilt, lift: lift)
     // From 30 pt below its top, 14 pt in from each side, so none shows above it; away from the pointer as it lifts.
-    let dark = isDark
     let w = (size.width - 28) * (1 + 0.04 * lift), h = (size.height - 24) * (1 + 0.04 * lift)
     let center = CGPoint(x: size.width / 2 - tilt.x * 10, y: size.height / 2 + 18 + 10 + 14 * lift - 4 * tilt.y)
     let rect = CGRect(x: center.x - w / 2, y: center.y - h / 2, width: w, height: h)
-    let path = CGPath(roundedRect: rect, cornerWidth: 20, cornerHeight: 20, transform: nil)
-    TwinLayerMotion.replace(deep, "shadowPath", to: path, animation: motion)
-    TwinLayerMotion.set(deep, "shadowOpacity", to: CGFloat((dark ? 0.55 : 0.16) * (0.55 + 0.3 * lift)), animation: motion)
+    deep.shadowPath = TwinShapes.continuous(rect, radius: 20)
+    deep.shadowOpacity = Float((isDark ? 0.55 : 0.16) * (0.55 + 0.3 * lift))
+    CATransaction.commit()
   }
 
   override func updateTrackingAreas() {
@@ -260,7 +304,102 @@ final class TwinMemberCardView: NSView {
   }
 }
 
+/// The display link's target (a link holds its target strongly; this one holds the card weakly).
+@MainActor
+private final class TwinMemberCardLink: NSObject {
+  weak var view: TwinMemberCardView?
+  init(_ view: TwinMemberCardView) { self.view = view }
+  @objc func tick(_ link: CADisplayLink) { view?.frameTick(link) }
+}
+
+/// The card's turn (`tilt`, −1…1 each way) and lift (0…1) on today's spring: SwiftUI's `.spring(response: 0.35,
+/// dampingFraction: 0.8)` under `Motion.scaled`, a damped spring of mass 1 (stiffness (2π / 0.35)², damping 4π · 0.8 /
+/// 0.35) run at `1 / Motion.effectiveFactor` speed. A new target mid-motion keeps the values and their speed, as SwiftUI's
+/// springs merge; each value moves on its own, stepped exactly (the spring's closed form) to each frame's time.
+@MainActor
+struct TwinMemberCardSpring {
+  struct State: Equatable {
+    var tilt: CGPoint = .zero
+    var lift: CGFloat = 0
+  }
+
+  private(set) var now = State()
+  var target = State()
+  /// Per second: the tilt's x and y, and the lift.
+  private var velocity = (x: 0.0, y: 0.0, lift: 0.0)
+  private var time: CFTimeInterval?
+
+  static let response = 0.35
+  static let dampingFraction = 0.8
+
+  /// Within a thousandth of the target, nearly still: the motion is over (a thousandth of 13° is 0.013°).
+  var settled: Bool {
+    abs(now.tilt.x - target.tilt.x) < 1e-3 && abs(now.tilt.y - target.tilt.y) < 1e-3 && abs(now.lift - target.lift) < 1e-3
+      && abs(velocity.x) < 1e-2 && abs(velocity.y) < 1e-2 && abs(velocity.lift) < 1e-2
+  }
+
+  mutating func snap(to state: State) {
+    target = state
+    now = state
+    velocity = (0, 0, 0)
+    time = nil
+  }
+
+  /// The values at `to` (a frame's time): the spring run from the last step's time.
+  /// At rest it only notes the time, so a new target's motion starts from the moment it was set.
+  mutating func advance(to t: CFTimeInterval) {
+    let last = time
+    // A frame's time is ahead of now (the link steps to when its frame shows): never step the same stretch twice.
+    time = max(t, last ?? t)
+    guard let last, !settled else { return }
+    let factor = Motion.effectiveFactor
+    let dt = max(0, t - last) / (factor > 0 ? factor : 1)
+    guard dt > 0 else { return }
+    (now.tilt.x, velocity.x) = Self.step(now.tilt.x, velocity.x, toward: target.tilt.x, dt)
+    (now.tilt.y, velocity.y) = Self.step(now.tilt.y, velocity.y, toward: target.tilt.y, dt)
+    (now.lift, velocity.lift) = Self.step(now.lift, velocity.lift, toward: target.lift, dt)
+    if settled {
+      now = target
+      velocity = (0, 0, 0)
+    }
+  }
+
+  /// The underdamped spring's closed form: `value` with `speed` after `dt` seconds toward `target`.
+  private static func step(_ value: CGFloat, _ speed: Double, toward target: CGFloat, _ dt: Double) -> (CGFloat, Double) {
+    let w0 = 2 * Double.pi / response, zeta = dampingFraction
+    let a = zeta * w0, wd = w0 * (1 - zeta * zeta).squareRoot()
+    let x0 = Double(value - target), v0 = speed
+    let e = exp(-a * dt), c = cos(wd * dt), s = sin(wd * dt)
+    let x = e * (x0 * c + (v0 + a * x0) / wd * s)
+    let v = e * (v0 * c - (a * v0 + w0 * w0 * x0) / wd * s)
+    return (target + CGFloat(x), v)
+  }
+}
+
 extension MemberCard {
+  /// Today's turn and lift (`scaleEffect(1 + 0.025 · lift)`, then `rotation3DEffect` about y by −x · 13°, then about x by
+  /// y · 13°, each at perspective 0.45), about the card's middle. Each `rotation3DEffect` is a flat projection (SwiftUI's
+  /// `ProjectionTransform`, 3 × 3): the second turns the first's flattened picture, so the two are concatenated
+  /// flattened, in that order, not as one 3D rotation (at a corner's full tilt that differs by about 10 pt).
+  static func tiltTransform(tilt: CGPoint, lift: CGFloat) -> CATransform3D {
+    var perspective = CATransform3DIdentity
+    // `rotation3DEffect(perspective: 0.45)`: the vanishing point 0.45 of the card's longer side's reciprocal.
+    perspective.m34 = -0.45 / max(size.width, size.height)
+    func flat(_ t: CATransform3D) -> CATransform3D {
+      var f = t
+      // A flat picture: z in is 0 and z out is dropped (x, y and w are the 3 × 3 projection's).
+      f.m13 = 0; f.m23 = 0; f.m43 = 0
+      f.m31 = 0; f.m32 = 0; f.m33 = 1; f.m34 = 0
+      return f
+    }
+    let aboutY = flat(CATransform3DConcat(CATransform3DMakeRotation(CGFloat(-tilt.x * maxTilt) * .pi / 180, 0, 1, 0), perspective))
+    // y down here, as in SwiftUI: a pointer at the bottom brings the bottom edge forward.
+    let aboutX = flat(CATransform3DConcat(CATransform3DMakeRotation(CGFloat(tilt.y * maxTilt) * .pi / 180, 1, 0, 0), perspective))
+    let scale = CATransform3DMakeScale(1 + 0.025 * lift, 1 + 0.025 * lift, 1)
+    // Row vectors: the scale first, then the turn about y, then about x.
+    return CATransform3DConcat(CATransform3DConcat(scale, aboutY), aboutX)
+  }
+
   /// Room round the card's picture for its contact shadow and hairline.
   static let pictureMargin: CGFloat = 8
   /// The ink of the name and the Dew mark: light (the setup's ink) and dark.
@@ -422,14 +561,14 @@ extension MemberCard {
       if !still && !reduceTransparency { grain(cg, dark: dark) }
       let parts = parts(content)
       nameText(content.name, dark: dark).text.draw(with: parts.name, options: [.usesLineFragmentOrigin, .usesFontLeading])
-      // Pixel art, scaled without smoothing; the card's edge cuts its right side off.
-      if let mascot = DewImage.nsImage(named: MemberMascot.assetName(content.mascot)),
-         let image = mascot.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+      // Pixel art, scaled without smoothing; the card's edge cuts its right side off. Its asset keeps its vector data
+      // (an SVG), so today's `Image` draws the paths at the card's size: drawn here the same, not a picture of it
+      // scaled (a 512 px raster resampled without smoothing to 472 px dropped columns and rows of its "pixels").
+      if let mascot = DewImage.nsImage(named: MemberMascot.assetName(content.mascot)) {
         cg.saveGState()
         cg.interpolationQuality = .none
-        cg.translateBy(x: parts.mascot.minX, y: parts.mascot.maxY)
-        cg.scaleBy(x: 1, y: -1)
-        cg.draw(image, in: CGRect(origin: .zero, size: parts.mascot.size))
+        mascot.draw(in: parts.mascot, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                    hints: [.interpolation: NSNumber(value: NSImageInterpolation.none.rawValue)])
         cg.restoreGState()
       }
       petBox(cg, content.mascot, in: parts.box)
@@ -494,17 +633,18 @@ extension MemberCard {
     cg.fill(specks.dark.map { CGRect(origin: $0, size: CGSize(width: 1, height: 1)) })
   }
 
-  /// `MemberPetBox`: dark ink on white (r4), inside a 2 pt dark border with a 1 pt dark line 4 pt in (r1).
+  /// `MemberPetBox`: dark ink on white (r4), inside a 2 pt dark border with a 1 pt dark line 4 pt in (r1); continuous
+  /// corners, each `strokeBorder` inset by half its width (its radius with it).
   private static func petBox(_ cg: CGContext, _ key: String, in rect: CGRect) {
     cg.saveGState()
-    cg.addPath(CGPath(roundedRect: rect, cornerWidth: 4, cornerHeight: 4, transform: nil))
+    cg.addPath(TwinShapes.continuous(rect, radius: 4))
     cg.setFillColor(NSColor.white.cgColor)
     cg.fillPath()
-    cg.addPath(CGPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerWidth: 3, cornerHeight: 3, transform: nil))
+    cg.addPath(TwinShapes.continuous(rect.insetBy(dx: 1, dy: 1), radius: 3))
     cg.setStrokeColor(petInk.cgColor)
     cg.setLineWidth(2)
     cg.strokePath()
-    cg.addPath(CGPath(roundedRect: rect.insetBy(dx: 4.5, dy: 4.5), cornerWidth: 1, cornerHeight: 1, transform: nil))
+    cg.addPath(TwinShapes.continuous(rect.insetBy(dx: 4.5, dy: 4.5), radius: 0.5))
     cg.setLineWidth(1)
     cg.strokePath()
     cg.restoreGState()
@@ -515,7 +655,7 @@ extension MemberCard {
 
   /// `MemberStamp`: "MEMBER SINCE" (8.5 pt bold, 1.4 tracking) over the month and year (the brand font Bold 17, 0.6), 2 pt apart,
   /// 10 × 7 / 6 pt in, a 2 pt border (r7) and a 0.75 pt ring 2.75 pt outside it (r9.5), in mandarin ink at 88 %, turned
-  /// −7°; 20 pt in from the left and 22 up from the bottom.
+  /// −7°; 20 pt in from the left and 22 up from the bottom. Continuous corners, as today's `RoundedRectangle`s.
   private static func stamp(_ cg: CGContext, _ date: Date, dark: Bool) {
     let ink = dark ? NSColor(srgbRed: 1, green: 180 / 255, blue: 114 / 255, alpha: 1) : NSColor(srgbRed: 233 / 255, green: 120 / 255, blue: 28 / 255, alpha: 1)
     let caption = NSAttributedString(string: "MEMBER SINCE", attributes: [.font: NSFont.systemFont(ofSize: 8.5, weight: .bold), .kern: 1.4, .foregroundColor: ink])
@@ -533,11 +673,11 @@ extension MemberCard {
     let local = CGRect(x: -box.width / 2, y: -box.height / 2, width: box.width, height: box.height)
     cg.setStrokeColor(ink.cgColor)
     cg.setLineWidth(2)
-    cg.addPath(CGPath(roundedRect: local.insetBy(dx: 1, dy: 1), cornerWidth: 6, cornerHeight: 6, transform: nil))
+    cg.addPath(TwinShapes.continuous(local.insetBy(dx: 1, dy: 1), radius: 6))
     cg.strokePath()
     cg.setLineWidth(0.75)
     let ring = local.insetBy(dx: -2.75 + 0.375, dy: -2.75 + 0.375)
-    cg.addPath(CGPath(roundedRect: ring, cornerWidth: 9.5 - 0.375, cornerHeight: 9.5 - 0.375, transform: nil))
+    cg.addPath(TwinShapes.continuous(ring, radius: 9.5 - 0.375))
     cg.strokePath()
     caption.draw(at: CGPoint(x: local.minX + 10, y: local.minY + 7))
     value.draw(at: CGPoint(x: local.minX + 10, y: local.minY + 7 + cs.height + 2))
@@ -652,14 +792,10 @@ enum MascotSheet {
       paragraph.lineBreakMode = .byTruncatingTail
       for (index, mascot) in MemberMascot.all.enumerated() {
         let x = 16 + CGFloat(index % columns) * (cell.width + 8), y = 16 + CGFloat(index / columns) * (cell.height + 10)
-        if let image = DewImage.nsImage(named: MemberMascot.assetName(mascot.key))?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-          cg.saveGState()
-          cg.interpolationQuality = .none
-          cg.translateBy(x: x + 9, y: y + 100)
-          cg.scaleBy(x: 1, y: -1)
-          cg.draw(image, in: CGRect(x: 0, y: 0, width: 100, height: 100))
-          cg.restoreGState()
-        }
+        // Its vector paths at 100 pt, as the card draws them.
+        DewImage.nsImage(named: MemberMascot.assetName(mascot.key))?
+          .draw(in: CGRect(x: x + 9, y: y, width: 100, height: 100), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                hints: [.interpolation: NSNumber(value: NSImageInterpolation.none.rawValue)])
         NSAttributedString(string: "\(index + 1). \(mascot.name)\n\(mascot.description)",
                            attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: ink, .paragraphStyle: paragraph])
           .draw(with: CGRect(x: x, y: y + 104, width: cell.width, height: 28), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])

@@ -617,6 +617,9 @@ final class TwinAutoSyncGrid: NSView {
       if let lines {
         self.title.maximumNumberOfLines = lines
         self.text.maximumNumberOfLines = lines
+        // `.lineLimit(lines)`: words past the kept lines end in "…".
+        self.title.cell?.truncatesLastVisibleLine = true
+        self.text.cell?.truncatesLastVisibleLine = true
       }
       self.title.alignment = .center
       self.title.stringValue = title
