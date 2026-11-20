@@ -911,6 +911,11 @@ final class TwinWorkspaceRowView: NSView {
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
+      // Today's still background is an NSHostingView, whose layer has group opacity off: while it fades in over the moving
+      // shape (the drip's last moments) each piece takes the opacity on its own, straight onto what's under it. Faded as a
+      // group, the fill went through an 8-bit offscreen pass and came out a level apart (light 247,245,244 for 245; dark
+      // 36,39,44 for 38,45; layer trees of both apps logged at t = 0.72 s).
+      layer?.allowsGroupOpacity = false
       fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(emboss.shadow)
       layer?.addSublayer(fill)

@@ -33,6 +33,10 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
   private let glass = TwinStillLayer()
   private let field = NSTextField()
   private let scroll = NSScrollView()
+  /// Today's `.e2eFrame("workspaceSettings.iconPicker")` sits on the editor's VStack: from the tabs' top, 12 pt in at each
+  /// side, down to the editor's bottom (no padding under its ScrollView). Tagging the whole view put the frame 12 pt higher,
+  /// and the suite's click for the search field (52 pt under the frame's top) landed above the field.
+  private let e2eArea = E2EArea()
   private let grid: Grid
   let width: CGFloat
   /// The Custom tab's (`storeIcon(from:)`, and a pasted link: an image, or the site's icon).
@@ -102,7 +106,10 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     addSubview(scroll)
     grid.pick = { [weak self] value in self?.onPick(value) }
     // `.e2eFrame("workspaceSettings.iconPicker")` on the workspace's editor.
-    if sections { E2EViewFramesTwin.tag(self, "workspaceSettings.iconPicker") }
+    if sections {
+      addSubview(e2eArea, positioned: .below, relativeTo: nil)
+      E2EViewFramesTwin.tag(e2eArea, "workspaceSettings.iconPicker")
+    }
     apply(readShown())
     observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in
       guard let self else { return }
@@ -181,16 +188,30 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
   }
 
+  /// The grid's rows fit under the search without scrolling (no legacy scroll bar then): a grid tab with legacy scrollers.
+  private func fitsWithoutScroller(tabHeight: CGFloat) -> Bool {
+    guard tab < 2, Self.legacyScrollerWidth > 0 else { return false }
+    let fieldBox = field.intrinsicContentSize.height + 12
+    let room = bounds.height - (12 + tabHeight + 8 + fieldBox + 8)
+    return grid.contentHeight <= room
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
     let accent = shown.accent
     var y: CGFloat = 12
-    let tabsWidth = bounds.width - 24 - (hasDefault ? defaultButton.intrinsicContentSize.width + 16 : 0)
-    let tabWidth = tabsWidth / CGFloat(tabButtons.count)
     let tabHeight: CGFloat = sections ? 30 : 28
+    // The workspace editor: today's VStack is as wide as its widest piece, the ScrollView, which is the 280 pt grid plus a
+    // legacy scroll bar only while the grid overflows it. Short results (a search) leave no bar, and the VStack, 280 wide,
+    // is centred in the editor: tabs, search and grid 8 pt in from each side (20 Nov: the twin kept the
+    // bar's room, so "cat"'s tabs, field and results sat 8 px left of today's).
+    let side = 12 + (sections && fitsWithoutScroller(tabHeight: tabHeight) ? Self.legacyScrollerWidth / 2 : 0)
+    e2eArea.frame = CGRect(x: side, y: y, width: max(0, bounds.width - 2 * side), height: max(0, bounds.height - y))
+    let tabsWidth = bounds.width - 2 * side - (hasDefault ? defaultButton.intrinsicContentSize.width + 16 : 0)
+    let tabWidth = tabsWidth / CGFloat(tabButtons.count)
     for (i, button) in tabButtons.enumerated() {
-      button.frame = CGRect(x: 12 + CGFloat(i) * tabWidth, y: y, width: tabWidth, height: tabHeight)
+      button.frame = CGRect(x: side + CGFloat(i) * tabWidth, y: y, width: tabWidth, height: tabHeight)
       button.show(selected: i == tab, accent: accent, appearance: appearance)
     }
     tabHighlight.backgroundColor = accent.opacity(0.1).cgColor(in: appearance)
@@ -232,7 +253,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     drop.isHidden = true
     link.isHidden = true
     let fh = field.intrinsicContentSize.height
-    let box = CGRect(x: 12, y: y, width: bounds.width - 24, height: fh + 12)
+    let box = CGRect(x: side, y: y, width: bounds.width - 2 * side, height: fh + 12)
     searchBox.frame = box
     searchBox.backgroundColor = shown.background.highlighted(.low).cgColor(in: appearance)
     if let image = TwinSymbols.image("magnifyingglass", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
@@ -253,16 +274,22 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       // bars beside the grid (the editor is that much wider: `TwinIconPicker.legacyScrollerWidth`), the columns centred in
       // the 280 pt and the sections' headers at its leading edge (measured 19 Nov: the grid and headers sat 8 and
       // 30 px right of today's on a Mac without a trackpad).
-      let width = bounds.width - 24
+      let width = bounds.width - 2 * side
       // Down to the editor's bottom: today's VStack has no room under its ScrollView (the twin's stopped 12 pt short and
       // cut the next section's header).
-      scroll.frame = CGRect(x: 12, y: y, width: width, height: max(0, bounds.height - y))
-      grid.contentWidth = width - Self.legacyScrollerWidth
+      scroll.frame = CGRect(x: side, y: y, width: width, height: max(0, bounds.height - y))
+      // The grid stays 280 (`.frame(width: 280)`), whether or not the bar is there.
+      grid.contentWidth = bounds.width - 24 - Self.legacyScrollerWidth
       grid.frame = CGRect(x: 0, y: 0, width: grid.contentWidth, height: max(grid.contentHeight, scroll.bounds.height))
     } else {
       scroll.frame = CGRect(x: (bounds.width - grid.columnsWidth) / 2, y: y, width: grid.columnsWidth + 15, height: max(0, bounds.height - y - 12))
       grid.frame = CGRect(x: 0, y: 0, width: grid.columnsWidth, height: max(grid.contentHeight, scroll.bounds.height))
     }
+  }
+
+  /// An empty rect that carries a tag and never takes the pointer.
+  private final class E2EArea: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
   }
 
   /// The search's ⓧ (`xmark.circle.fill`, secondary, at the field's size; `.dewPlain`: the pointing hand).

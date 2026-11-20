@@ -184,14 +184,15 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   override var isFlipped: Bool { true }
 
   /// The icon button as today's SwiftUI Button is with keyboard navigation on: a key view, the system's focus ring round
-  /// its 10 pt corners, Space presses it. SwiftUI focuses a popover's first focusable as it opens, so it has the ring then
+  /// its bounds as a plain rectangle (the style's 10 pt radius rounds only its background; 20 Nov: today's
+  /// ring has square corners, the twin's rounded ones were ~60 px off a capture), Space presses it. SwiftUI focuses a popover's first focusable as it opens, so it has the ring then
   /// (19 Nov: with keyboard navigation on, today's Workspace Settings showed the ring round
   /// the icon in every capture).
   final class FocusableButton: TwinStandardButton {
     override var acceptsFirstResponder: Bool { FullKeyboardAccess.shared.isOn && isEnabled }
     override var canBecomeKeyView: Bool { FullKeyboardAccess.shared.isOn && isEnabled }
     override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill() }
+    override func drawFocusRingMask() { NSBezierPath(rect: bounds).fill() }
     override func keyDown(with event: NSEvent) {
       if event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " " {
         action?()
@@ -575,17 +576,25 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
 
     override var isFlipped: Bool { true }
 
+    /// Today's `HStack(spacing: 5) { badge 16; Text; ⇕ }.padding(.horizontal, 7)`: a `Text` is as wide as its words rounded up
+    /// to a whole point, the symbol as wide as its image (9 pt for the 9 pt semibold ⇕). The twin had the label's frame − 4
+    /// and 8 for the ⇕: 5 pt narrower, so the trailing button sat 2 px right of today's (20 Nov; measured on
+    /// a Mac: SwiftUI's label 102 pt for "Personal").
+    private var wordsWidth: CGFloat { ceil(name.attributedStringValue.size().width) }
+    private var chevronWidth: CGFloat { chevron.bounds.width > 0 ? chevron.bounds.width : 9 }
+
     override var fittingSize: NSSize {
-      NSSize(width: 7 + 16 + 5 + (name.intrinsicContentSize.width - 4) + 5 + 8 + 7, height: 16 + 6)
+      NSSize(width: 7 + 16 + 5 + wordsWidth + 5 + chevronWidth + 7, height: 16 + 6)
     }
 
     func show(_ profile: BrowserProfile, appearance: NSAppearance, scale: CGFloat) {
       let color = Self.color(profile.color)
       badge.backgroundColor = color.cgColor(in: appearance)
       initial.stringValue = profile.initial
-      initial.textColor = NSColor.white.readable(on: color)
+      letterColor = NSColor.white.readable(on: color)
       name.stringValue = profile.name
       name.textColor = NSColor.labelColor.opacity(hovering ? 0.9 : 0.7)
+      fadePieces()
       setAccessibilityLabel(profile.name)
       if let image = TwinSymbols.image("chevron.up.chevron.down", pointSize: 9, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
                                        scale: scale) {
@@ -615,8 +624,8 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       let iss = initial.intrinsicContentSize
       initial.frame = CGRect(x: badge.frame.midX - iss.width / 2, y: badge.frame.midY - iss.height / 2, width: iss.width, height: iss.height)
       let ns = name.intrinsicContentSize
-      name.frame = CGRect(x: badge.frame.maxX + 5 - 2, y: (bounds.height - ns.height) / 2, width: ns.width, height: ns.height)
-      chevron.position = CGPoint(x: name.frame.maxX - 2 + 5 + chevron.bounds.width / 2, y: bounds.midY)
+      name.place(text: CGRect(x: badge.frame.maxX + 5, y: (bounds.height - ns.height) / 2, width: wordsWidth, height: ns.height))
+      chevron.position = CGPoint(x: badge.frame.maxX + 5 + wordsWidth + 5 + chevronWidth / 2, y: bounds.midY)
     }
 
     override func updateTrackingAreas() {
@@ -629,9 +638,24 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     }
 
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; name.textColor = NSColor.labelColor.opacity(0.9) }
+    override func mouseEntered(with event: NSEvent) { hovering = true; name.textColor = NSColor.labelColor.opacity(0.9); fadePieces() }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; name.textColor = NSColor.labelColor.opacity(0.7) }
+    override func mouseExited(with event: NSEvent) { hovering = false; name.textColor = NSColor.labelColor.opacity(0.7); fadePieces() }
+
+    /// `.buttonStyle(.basic)`: today's label at 70 % (90 % hovered), and SwiftUI's `.opacity` reaches each piece on its
+    /// own: the badge, its letter over it and the ⇕ each at that opacity, the name in its colour.
+    /// The twin had only the name faded (the ⇕ read 148 for today's 109 in dark, 0.7 of it is 110).
+    private func fadePieces() {
+      let a: Float = hovering ? 0.9 : 0.7
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      badge.opacity = a
+      chevron.opacity = a
+      CATransaction.commit()
+      // The letter's opacity in its colour (a fade by alphaValue rounds a level apart).
+      initial.textColor = letterColor.opacity(Double(a))
+    }
+    private var letterColor: NSColor = .white
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { if isEnabledButton { action?() } }
   }
