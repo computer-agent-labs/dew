@@ -137,7 +137,9 @@ enum TwinWhatsNew {
       layer?.addSublayer(background)
       layer?.addSublayer(edge)
       logo.contentsGravity = .resizeAspect
-      logo.minificationFilter = .trilinear
+      // Sampled straight from the 512 px tile, no mipmaps, as today's `.interpolation(.high)` image comes out (measured
+      // 20 Nov: today's 44 pt logo matched linear sampling 1.15 levels on average, trilinear 2.6).
+      logo.minificationFilter = .linear
       layer?.addSublayer(logo)
       layer?.addSublayer(logoEdge)
       title.font = .systemFont(ofSize: 22, weight: .bold)
