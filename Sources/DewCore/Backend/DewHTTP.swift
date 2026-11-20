@@ -66,6 +66,9 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
   case invalidInput(String)
   /// Settings › AI has the feature off, or "AI" itself (nil): nothing was sent.
   case aiOff(AIFeature?)
+  /// The server's `ai_history`: the model's provider refused the chat's own history (thinking it made, replayed where it
+  /// no longer holds). Asking again sends the same history, so only a new chat goes on.
+  case aiHistory
 
   public var errorDescription: String? {
     switch self {
@@ -78,6 +81,7 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
     case .invalidInput(let reason): return reason
     case .aiOff(let feature?): return "\(feature.title) is off in Settings › AI."
     case .aiOff(nil): return "AI is off in Settings › AI."
+    case .aiHistory: return "This chat can't go on. Start a new chat to keep going."
     }
   }
 
@@ -91,6 +95,15 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
     if let error = error as? DewAPIError { return error }
     if let error = error as? URLError { return .transport(error.localizedDescription) }
     return .transport(String(describing: error))
+  }
+
+  /// A non-2xx answer: `.aiHistory` for the server's `ai_history`, else `.http` with the server's message.
+  static func response(status: Int, data: Data) -> DewAPIError {
+    if status == 400, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+       let error = object["error"] as? [String: Any], error["code"] as? String == "ai_history" {
+      return .aiHistory
+    }
+    return .http(status: status, message: serverMessage(data))
   }
 
   /// `{"error": {"message"}}` (Dew), `{"error": "…"}`, or the first 200 characters of the body.

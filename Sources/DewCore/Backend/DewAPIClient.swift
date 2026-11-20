@@ -129,7 +129,7 @@ public struct DewAPIClient: Sendable {
 
   static func check(_ data: Data, _ response: HTTPURLResponse) throws {
     guard (200..<300).contains(response.statusCode) else {
-      throw DewAPIError.http(status: response.statusCode, message: DewAPIError.serverMessage(data))
+      throw DewAPIError.response(status: response.statusCode, data: data)
     }
   }
 
