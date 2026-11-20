@@ -13,12 +13,35 @@ import AppKit
 ///
 /// It reads the view tree: the nearest view up the layer's tree flips it (a view's own layer runs as the view's
 /// `isFlipped`), and each plain layer on the way with `isGeometryFlipped` (the layer itself included) turns it once
-/// more. A layer in no view yet (a sublayer not added) is taken as unflipped: set its shadow once it's added.
+/// more. A layer in no view yet (a sublayer not added) is taken as unflipped and looked at again on the next turn of
+/// the run loop; still, set its shadow once it's added.
 @MainActor
 enum TwinShadow {
   /// The `shadowOffset` that puts `layer`'s shadow `down` points down the screen and `dx` to the right.
   static func offset(down: CGFloat, dx: CGFloat = 0, for layer: CALayer) -> CGSize {
-    CGSize(width: dx, height: runsDown(layer) ? down : -down)
+    let offset = CGSize(width: dx, height: runsDown(layer) ? down : -down)
+    if view(of: layer) == nil {
+      // Not in a view's tree yet (set before `addSublayer`): taken as unflipped now, and looked at again on the next
+      // turn of the run loop, once the caller has added it, unless something set another offset meanwhile.
+      DispatchQueue.main.async { [weak layer] in
+        guard let layer, layer.shadowOffset == offset, view(of: layer) != nil else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.shadowOffset = CGSize(width: dx, height: runsDown(layer) ? down : -down)
+        CATransaction.commit()
+      }
+    }
+    return offset
+  }
+
+  /// The view whose layer `layer` is or sits under, if any.
+  private static func view(of layer: CALayer) -> NSView? {
+    var current: CALayer? = layer
+    while let l = current {
+      if let view = l.delegate as? NSView, view.layer === l { return view }
+      current = l.superlayer
+    }
+    return nil
   }
 
   /// `offset(down:dx:for:)` for a view's layer that may not be made yet (`layer?.shadowOffset`): zero then.
