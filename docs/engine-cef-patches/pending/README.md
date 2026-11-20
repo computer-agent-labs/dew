@@ -35,9 +35,11 @@ from an adapter power change) does nothing. In `device/bluetooth/bluetooth_low_e
 the same answer): on Mac each trigger posts 0031's `pairedDevices` call, which holds one of the thread pool's two
 BEST_EFFORT slots until the alert is answered, and every chooser (a page may call `requestDevice()` again under the same
 click; Chromium doesn't consume the activation) and WebAuthn asks, so two would stop every other BEST_EFFORT task in the
-browser. It keeps out of 0031's hunk, so 0031 still reverse-checks for the source-state check. No export, no CEF file,
-no app change. Not covered: Web Serial's Bluetooth serial ports (its chooser reaches the same adapter by another path).
-Upstreamable with a test (a fake adapter whose permission stays undetermined).
+browser. It keeps out of 0031's hunk, so 0031 still reverse-checks for the source-state check. An alert that ends with
+no state change would leave later choosers and phone sign-ins waiting (Cancel works) instead of asking again; not seen
+on macOS 27, where a dismissal is a denial. No export, no CEF file, no app change. Not covered: Web Serial's Bluetooth
+serial ports (its chooser reaches the same adapter by another path). Upstreamable with a test (a fake adapter whose
+permission stays undetermined).
 
 0022 (external message pump), 0026 (native form signal) and 0027
 (main frames at 60 Hz switched live, for High refresh rate; written for 158) went straight to the top level with the
