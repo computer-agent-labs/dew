@@ -77,7 +77,16 @@ final class TwinAccountInfoRow: NSView {
   override var isFlipped: Bool { true }
 
   private var headerHeight: CGFloat { max(ceil(title.intrinsicContentSize.height), sub.isHidden ? 0 : ceil(sub.intrinsicContentSize.height)) }
-  private var fieldHeight: CGFloat { max(ceil(value.intrinsicContentSize.height), 16) + 10 }
+  /// The copy field: its HStack as tall as its tallest piece, the value's line or the clipboard symbol (`.body.weight(
+  /// .medium)`, taller than the line), 5 pt in above and below, its edges on whole pixels. With the line alone (16 pt)
+  /// it was ~2 pt short of today's.
+  private var fieldHeight: CGFloat {
+    let symbol = copied ? "checkmark" : hovering ? "clipboard.fill" : "clipboard"
+    let scale = window?.backingScaleFactor ?? 2
+    let glyph = TwinSymbols.image(symbol, pointSize: 13, weight: .medium, color: .secondaryLabelColor, appearance: effectiveAppearance,
+                                  scale: scale)?.size.height ?? 16
+    return TwinPixel.round(max(ceil(value.intrinsicContentSize.height), glyph) + 10, scale: scale)
+  }
 
   override var fittingSize: NSSize { NSSize(width: 260, height: headerHeight + 2 + fieldHeight) }
 
