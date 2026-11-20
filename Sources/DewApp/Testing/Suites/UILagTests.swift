@@ -449,6 +449,55 @@ extension UISuites {
       app.actions.goToWorkspace(start)
     }
 
+    // Return in a new workspace's name opens Lazy Search there, typing goes into it, and the ⌘T a person presses out of
+    // habit right behind keeps it open. Renaming a workspace already in use opens nothing.
+    s.test("workspace: naming a new workspace with Return opens Lazy Search in it; a ⌘T right behind keeps it open",
+           timeout: 60, requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
+      let restore = LagLayout.dock(app)
+      defer { restore() }
+      let start = try ctx.unwrap(app.currentWorkspace, "the current workspace")
+      defer { app.actions.goToWorkspace(start) }
+      @MainActor func key() -> NSWindow { NSApp.keyWindow ?? w }
+      @MainActor func nameFieldHasKeyboard() -> Bool {
+        guard let (pw, _) = windowShowing("workspaceSettings.name") else { return false }
+        return pw.isKeyWindow && (pw.firstResponder as? NSTextView)?.isFieldEditor == true
+      }
+      let created = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
+      ctx.onCleanup { if app.library.workspaces.contains(created) { app.actions.deleteWorkspace(created, undoable: false) } }
+      try await ctx.step("Return in the new workspace's name opens Lazy Search") {
+        try await ctx.waitUntil("its name field has the keyboard", timeout: 4) { nameFieldHasKeyboard() }
+        await E2EInput.type("Trip", in: key(), interval: 0.03)
+        await E2EInput.press(.returnKey, in: key())
+        try await ctx.waitUntil("Lazy Search opens with its field taking the keyboard", timeout: 3) {
+          system.currentLazySearchModel != nil && CommandBarFieldRegistry.field?.currentEditor() != nil
+        }
+        ctx.expectEqual(created.title, "Trip", "the workspace has its name")
+        ctx.expect(app.currentWorkspace === created, "in the new workspace")
+      }
+      try await ctx.step("a ⌘T right behind keeps it open, and typing goes into it") {
+        await E2EInput.press(Character("t"), modifiers: .command, in: key())
+        await ctx.sleep(0.3)
+        ctx.expect(system.currentLazySearchModel != nil, "⌘T pressed out of habit keeps Lazy Search open")
+        await E2EInput.type("hello", in: key(), interval: 0.04)
+        try await ctx.waitUntil("the letters show in its field", timeout: 2) { CommandBarFieldRegistry.field?.stringValue == "hello" }
+        await E2EInput.press(.escape, in: key())
+        try await ctx.waitUntil("Esc closes it", timeout: 3) { system.env.modals.modal == nil }
+        await ctx.sleep(0.4)
+      }
+      try await ctx.step("renaming a workspace already in use opens nothing") {
+        created.liveState.editingAttribute = .title
+        try await ctx.waitUntil("its name field has the keyboard", timeout: 4) { nameFieldHasKeyboard() }
+        await E2EInput.press(.returnKey, in: key())
+        try await ctx.waitUntil("its settings close", timeout: 3) { created.liveState.editingAttribute == nil }
+        await ctx.sleep(0.5)
+        ctx.expect(system.env.modals.modal == nil, "no Lazy Search for a rename")
+      }
+    }
+
     // Follow-up to the test above (2026-10-27): growing, the page is resized once at the start and Chromium paints the
     // strip it grows by a frame or two later; about 1 run in 15 on a large profile showed one white frame there. On a
     // dark page (kept busy, so its paints come late), what shows in that strip before the page paints it is the page's
