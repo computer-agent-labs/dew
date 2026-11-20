@@ -104,8 +104,9 @@ struct TourCardView: View {
                       ink: ink, grouped: HintLook.dots == .footer && HintLook.footer == .grouped)
         } else {
           HintActions(quiet: .init(title: "Skip tour", id: "tour.card.skip", perform: skip),
-                      // (The sidebar step has nothing to do but read: "Next".)
-                      main: .init(title: model.step == .sidebar ? "Next" : "Show me", id: "tour.card.showMe", perform: showMe),
+                      // (The sidebar step has nothing to do but read: "Next". Show me's own hop back: nothing to press.)
+                      main: model.demo ? nil
+                        : .init(title: model.step == .sidebar ? "Next" : "Show me", id: "tour.card.showMe", perform: showMe),
                       ink: ink, grouped: HintLook.dots == .footer && HintLook.footer == .grouped)
         }
       }

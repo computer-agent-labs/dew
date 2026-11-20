@@ -334,13 +334,16 @@ public struct TourCopy: Sendable, Equatable {
   /// `{keys2}`: `command2`'s keycaps.
   public var bodyAway: String?
   public var bodyAwayWithoutKey: String?
+  /// The second half while Show me does it (it went there itself, and comes back by itself): no ask, no keys.
+  public var bodyDemo: String?
   public var command: CommandID?
   /// `{keys2}`: a second command's keycaps (the next workspace beside the previous one).
   public var command2: CommandID?
   public var anchor: HintAnchorID?
 
-  /// `away`: the step's second half (`bodyAway`).
-  public func text(hasKey: Bool, hasControl: Bool = true, away: Bool = false) -> String {
+  /// `away`: the step's second half (`bodyAway`); `demo`: Show me is doing it (`bodyDemo`).
+  public func text(hasKey: Bool, hasControl: Bool = true, away: Bool = false, demo: Bool = false) -> String {
+    if away, demo, let bodyDemo { return bodyDemo }
     if away, let bodyAway { return hasKey ? bodyAway : bodyAwayWithoutKey ?? bodyAway }
     if hasKey || !body.contains("{keys}") { return body }
     return hasControl ? bodyWithoutKey : bodyWithoutControl ?? bodyWithoutKey
@@ -407,11 +410,14 @@ public enum TourScript {
       // Playground.
       let back = "That's a hop! Now come back to the Playground. Click it, or press {keys2}."
       let backWithoutKey = "That's a hop! Now come back to the Playground. Click it, or swipe back."
+      // Show me goes there and back by itself (its second half showed Show me, then went on by
+      // itself; it is timed so it reads clearly).
+      let demo = "That's a hop to another workspace. And now back to the Playground…"
       if row {
         return TourCopy(subtitle: "Move between them", title: "Hop between them",
                         body: "Click one to go there. You can also swipe two fingers across the sidebar, or press {keys}/{keys2} to go up and down. Try it.",
                         bodyWithoutKey: "Click one to go there. You can also swipe two fingers across the sidebar. Try it.",
-                        bodyAway: back, bodyAwayWithoutKey: backWithoutKey,
+                        bodyAway: back, bodyAwayWithoutKey: backWithoutKey, bodyDemo: demo,
                         command: .previousWorkspace, command2: .nextWorkspace, anchor: .homeWorkspaceTile)
       }
       let body = cohort == .imported
@@ -421,7 +427,7 @@ public enum TourScript {
         ? "Your spaces came over as workspaces, one for each project. Click one, or swipe, to go there. Try it."
         : "One place for all your projects and their pages. Click one, or swipe, to go there. Try it."
       return TourCopy(subtitle: "Group your pages", title: "Workspaces", body: body, bodyWithoutKey: without,
-                      bodyAway: back, bodyAwayWithoutKey: backWithoutKey,
+                      bodyAway: back, bodyAwayWithoutKey: backWithoutKey, bodyDemo: demo,
                       command: .previousWorkspace, command2: .nextWorkspace, anchor: .homeWorkspaceTile)
     case .split:
       // (Sent to the side with the keys, or with a drag to the right side.)

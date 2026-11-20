@@ -144,6 +144,8 @@ final class HintSystem {
     /// "Hop between them": they went to another workspace; the step is done when they are back in the Playground
     /// (the steps after it are there).
     var hopped = false
+    /// Show me hopped for them: the card there says it's coming back by itself, with no Show me (`TourCopy.bodyDemo`).
+    var hopDemo = false
     /// The sidebar step one part at a time (`HintLook.sidebarOneAtATime`): the part its card is on.
     var sidebarPart = 0
     /// Set Up with Dew's "Go ahead": it runs, its card is down, and the finale waits for it to settle.
@@ -1167,11 +1169,13 @@ final class HintSystem {
         }
         guard app.currentWorkspace !== playground else { return }
         self.tour?.hopped = true
+        self.tour?.hopDemo = true
         if rowIsOn(app) { app.workspaceRow?.pinOpen() }
         refreshTour()
-        // …and back by itself, once they have seen where it went (the card there says so meanwhile).
+        // …and back by itself, once they have seen where it went (the card there says so meanwhile, with no button):
+        // long enough to read the card and see the other workspace's pages.
         Task { @MainActor [weak self] in
-          try? await Task.sleep(for: .seconds(1.2))
+          try? await Task.sleep(for: Self.hopDemoPause)
           guard let self, let tour = self.tour, tour.step == .workspaces, tour.hopped, tour.app === app,
                 let playground = self.services?.actions.playground, app.currentWorkspace !== playground else { return }
           self.tourShowMe()
@@ -1528,6 +1532,7 @@ final class HintSystem {
     if app.currentWorkspace !== playground {
       // There: the card stays, and asks them back (the row with it, where the tile to click is).
       self.tour?.hopped = true
+      self.tour?.hopDemo = false
       if rowIsOn(app) { app.workspaceRow?.pinOpen() }
       refreshTour()
     } else if tour.hopped {
@@ -1535,6 +1540,9 @@ final class HintSystem {
       send(.tourStepDone(.workspaces))
     }
   }
+
+  /// Show me's hop: how long it stays in the other workspace before coming back.
+  static let hopDemoPause: Duration = .seconds(2.2)
 
   /// The workspaces are a row that opens from the workspace's name in this window (Classic sidebar off).
   private func rowIsOn(_ app: AppState) -> Bool { app.workspaceRow?.isOn == true }
@@ -1609,7 +1617,7 @@ final class HintSystem {
       tourQuickLooks = 0
     }
     let model = tourModel(run.step, cohort: run.cohort, resumed: run.resumed, hidden: hidden, window: window.windowNumber,
-                          pointsAtControl: pointsAtControl)
+                          pointsAtControl: pointsAtControl, hopDemo: run.hopDemo)
     if tourCard != model { tourCard = model }
     // While the first step has Lazy Search open the card steps aside, and Lazy Search says the step itself.
     let line = run.step == .lazySearch && run.prepared && lazySearchOpen && inPlayground ? copy.inLazySearch : nil
@@ -1635,7 +1643,7 @@ final class HintSystem {
 
   /// A step's card with its words and keys as they are now. (UI scenarios build theirs here too.)
   func tourModel(_ step: TourStep, cohort: TourCohort, resumed: Bool, hidden: Bool, window: Int,
-                 pointsAtControl: Bool = true) -> TourCardModel {
+                 pointsAtControl: Bool = true, hopDemo: Bool = false) -> TourCardModel {
     let shownApp = services?.windows.open.first { $0.window?.windowNumber == window }
     let copy = tourCopy(step, cohort: cohort, app: shownApp)
     setRowTargets(inWindow: window)
@@ -1649,7 +1657,8 @@ final class HintSystem {
       && services?.actions.playground != nil
     // A sentence that names two keys needs both.
     let hasKey = away ? !keys2.isEmpty : !keys.isEmpty && (copy.command2 == nil || !keys2.isEmpty)
-    let text = copy.text(hasKey: hasKey, hasControl: pointsAtControl, away: away)
+    let demo = away && hopDemo && copy.bodyDemo != nil
+    let text = copy.text(hasKey: hasKey, hasControl: pointsAtControl, away: away, demo: demo)
     // Two keys with the same modifiers side by side say them once: "⌘ ↑/↓".
     if text.contains("{keys}/{keys2}"), keys.count > 1, keys2.count == keys.count, keys.dropLast() == keys2.dropLast() {
       keys2 = Array(keys2.suffix(1))
@@ -1662,7 +1671,7 @@ final class HintSystem {
                          bodyParts: HintText.parts(text, keys: shownKeys, keys2: shownKeys2),
                          keys: shownKeys + shownKeys2, anchor: anchor, windowNumber: window, resumed: resumed, hidden: hidden,
                          stepIndex: steps.firstIndex(of: step).map { $0 + 1 } ?? 0, stepCount: steps.count,
-                         needsAI: step == .dewAgentSetup && !askDewOn)
+                         needsAI: step == .dewAgentSetup && !askDewOn, demo: demo)
   }
 
   /// The tour is over (finished, skipped, or given up after a second launch): its card goes, the sidebar is as it was,
@@ -1902,6 +1911,8 @@ struct TourCardModel: Equatable {
   var stepCount: Int
   /// Set Up with Dew's card with AI off: its button turns AI on.
   var needsAI = false
+  /// Show me is doing the step's second half by itself (the hop back): no Show me meanwhile.
+  var demo = false
 }
 
 /// A hint's sentence and its `{keys}` placeholder, in the shapes its surfaces need.
