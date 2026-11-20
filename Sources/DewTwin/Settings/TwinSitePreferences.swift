@@ -815,10 +815,19 @@ final class TwinSitePreferencesView: NSView {
         y += 10
         let ch = control.intrinsicContentSize.height
         let h = max(26, ch)
-        control.frame = CGRect(x: 14 + inner - width, y: y + (h - ch) / 2, width: width, height: ch)
+        // A picker in `.frame(width:)`: as wide as its chosen title (SwiftUI's menu picker sizes to what it shows), centred
+        // in that slot on a whole pixel (all at the slot's width, "Allow" and "Dew" were 10-20 pt wider than today's).
+        let slotX = 14 + inner - width
+        if let popup = control as? NSPopUpButton {
+          let cw = min(width, TwinSettingsRowView.chosenWidth(popup))
+          let x = TwinPixel.round(slotX + (width - cw) / 2, scale: window?.backingScaleFactor ?? 2)
+          control.frame = CGRect(x: x, y: y + (h - ch) / 2, width: cw, height: ch)
+        } else {
+          control.frame = CGRect(x: slotX, y: y + (h - ch) / 2, width: width, height: ch)
+        }
         label.textColor = .labelColor
         let ls = label.intrinsicContentSize
-        label.frame = CGRect(x: 14 - 2, y: y + (h - ls.height) / 2, width: min(ls.width, max(0, control.frame.minX - 10 - 14 + 4)), height: ls.height)
+        label.frame = CGRect(x: 14 - 2, y: y + (h - ls.height) / 2, width: min(ls.width, max(0, slotX - 10 - 14 + 4)), height: ls.height)
         y += h
       case let .tweak(emoji, name, note, toggle, _):
         y += 10
