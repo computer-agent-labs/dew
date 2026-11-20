@@ -1074,6 +1074,11 @@ class TwinTabActionButton: NSView {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("actionButton.layout", launchTally) }
     super.layout()
+    // Unclipped: AppKit's clip (on again once the view is in a window) has Core Animation draw the rounded fill through a
+    // mask round the press layer, its continuous corners up to a level off today's `.background(…).smoothCornerRadius`,
+    // which is the layer's own rounded background byte for byte (measured: 0 px unclipped, 32-88 px
+    // clipped). The glyph sits well inside the box, so the clip cut nothing else.
+    if clipsToBounds { clipsToBounds = false }
     let appearance = effectiveAppearance
     let lit = hovering || forcedHover
     // `.animationWrapper(.easeInOut(duration: 0.1), value: hovering)`: the fill and the glyph's 85 % → 100 % ease (they

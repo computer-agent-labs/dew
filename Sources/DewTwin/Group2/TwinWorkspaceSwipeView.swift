@@ -990,14 +990,17 @@ final class TwinWorkspaceColumnPreview: NSView {
         hat.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         x += image.size.width - 3 + TwinWorkspaceRowTitle.nameGap
       }
-      name.attributedStringValue = NSAttributedString(string: ws.title, attributes: [
+      // The name's room less the HStack's 8 pt gap before its Spacer, cut as SwiftUI cuts (`TwinWorkspaceRowTitle`'s name,
+      // measured).
+      let room = max(0, bounds.width - Metrics.tabPadding - x - TwinWorkspaceRowTitle.nameGap)
+      name.attributedStringValue = TwinTailCut.cut(ws.title, attributes: [
         .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
         .kern: 0.1,
         .foregroundColor: NSColor.labelColor.opacity(0.9),
-      ])
+        .paragraphStyle: TwinWorkspaceRowTitle.clipping,
+      ], width: room)
       let s = name.intrinsicContentSize
-      name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(s.height)) / 2, width: max(0, bounds.width - Metrics.tabPadding - x + 2),
-                          height: ceil(s.height))
+      name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(s.height)) / 2, width: room + 4, height: ceil(s.height))
     }
   }
 
@@ -1052,6 +1055,8 @@ final class TwinWorkspaceColumnPreview: NSView {
     }
     private let hairline = TwinStillLayer()
     private let broom = TwinStillLayer()
+    /// The broom's picture from the build-time table, under `broom` (which carries the ink's alpha): `TwinBroomRaster`.
+    private let broomRaster = TwinStillLayer()
     private let clear = TwinLabel(labelWithString: "Clear")
 
     override init(frame: NSRect) {
@@ -1090,13 +1095,19 @@ final class TwinWorkspaceColumnPreview: NSView {
       clear.alphaValue = canClear ? 1 : 0.45
       var left = clearBox.minX
       broom.isHidden = !showsTidy
-      if showsTidy, let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
-         let tinted = TwinWorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: appearance, scale: scale) {
+      if showsTidy {
         let box = CGRect(x: clearBox.minX - 4 - 26, y: 0, width: 26, height: bounds.height)
-        broom.contents = tinted.image
-        broom.contentsScale = scale
         broom.frame = CGRect(x: box.midX - 7.5, y: box.midY - 7.5, width: 15, height: 15)
-        broom.opacity = canTidy ? 1 : 0.45
+        // SwiftUI's own raster of the SVG, from the build-time table, the 45 % on the picture's own layer.
+        if TwinBroomRaster.apply(DewSymbol.tidyBroom.rawValue, points: 15, scale: scale, ink: ink, appearance: appearance,
+                                 opacity: canTidy ? 1 : 0.45, to: broom, inner: broomRaster) {
+        } else if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
+                  let tinted = TwinWorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: appearance, scale: scale) {
+          TwinBroomRaster.leave(broom, inner: broomRaster)
+          broom.contents = tinted.image
+          broom.contentsScale = scale
+          broom.opacity = canTidy ? 1 : 0.45
+        }
         left = box.minX
       }
       // `TidyWaveLine`'s resting hairline: primary at 14 %, 0.5 pt, 7 pt in from the row's start, 8 pt before the buttons.
