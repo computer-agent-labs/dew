@@ -488,7 +488,9 @@ final class TwinAutoSyncGrid: NSView {
       tiles.append(view)
     }
     let incognito = Tile(app: app, icon: .image(DewSymbol.incognito.rawValue), title: "Incognito", text: "Never synced", selected: false, action: nil)
-    incognito.alphaValue = 0.45
+    // `.disabled(true).opacity(0.45)` on a `.dewPlain` (system `.plain`) button, which draws a disabled label at about half
+    // opacity too: the tile comes to ~22.5 % (measured: its title 203 on 250, the twin's 45 % drew 154).
+    incognito.alphaValue = 0.45 * 0.5
     incognito.setAccessibilityIdentifier("\(idPrefix).Incognito")
     E2EViewFramesTwin.tag(incognito, "\(idPrefix).Incognito")
     tiles.append(incognito)
