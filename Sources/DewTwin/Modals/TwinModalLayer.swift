@@ -342,6 +342,10 @@ final class TwinModalLayer: NSView {
       return
     }
     let dimensions = ModalLayout.dimensions(for: modal)
+    // The import panel is offered what's left under its top, as today's layer pads the panel down from the window's top
+    // (its title row gives way first when the grid doesn't fit: `TwinImportChooser.headerHeight`).
+    (content as? TwinSyncBrowserModalView)?.offeredHeight = bounds.height - ModalLayout.topOffset(for: modal, windowHeight: bounds.height)
+      - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
     // A dialog card is its own width (`ModalDialogView`'s frame), centred.
     // A wide dialog is 590 pt (`ModalDialogStyle.wide`), centred on its modal's box, which may be narrower.
     let wide = content is TwinWideDialog || content is TwinAutoSyncModal || content is TwinMoveLinkRulesModal
