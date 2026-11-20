@@ -104,13 +104,8 @@ extension UISuites {
       }
       panel.sideViewType = .extensions
       panel.showing = true
-      // With nothing installed it opens on the store, which has no ?: Back leaves it.
-      let back = try await ctx.visibleControl("extensions.back", in: w, "the panel's Back")
-      if E2EViewFrames.frame("extensions.info.toggle", in: w) == nil {
-        await E2EInput.click(at: NSPoint(x: back.midX, y: back.midY), in: w)
-      }
+      let toggle = try await ctx.visibleControl("extensions.info.toggle", in: w, "the ? by Extensions")
       if E2EViewFrames.frame("extensions.info", in: w) == nil {
-        let toggle = try await ctx.visibleControl("extensions.info.toggle", in: w, "the ? by Extensions")
         await E2EInput.click(at: NSPoint(x: toggle.midX, y: toggle.midY), in: w)
       }
       let card = try await ctx.visibleControl("extensions.info", in: w, "the info card")
