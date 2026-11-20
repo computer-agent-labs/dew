@@ -169,14 +169,12 @@ final class TwinIncognitoNewPage: NSView {
     let area = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset))
     if let glass {
       glass.frame = area
-      // As the incognito frame's glass (TwinFrameBackground: the colour opaque, its 94 % on the layer's opacity), which matches
-      // today's `FrameGlass` there; the 94 % in the colour came out a level short in blue over the whole page.
-      fill.layer?.backgroundColor = InkGlass.newPage.cgColor
-      fill.alphaValue = InkGlass.glassFillOpacity
+      // The opacity in the colour, as today's `FrameGlass`.
+      fill.layer?.backgroundColor = InkGlass.newPage.cgColor.copy(alpha: InkGlass.newPage.cgColor.alpha * InkGlass.glassFillOpacity)
+      fill.alphaValue = 1
     } else {
       fill.frame = area
       fill.layer?.backgroundColor = InkGlass.newPage.cgColor
-      fill.alphaValue = 1
     }
     let scale = window?.backingScaleFactor ?? 2
     if let base = DewImage.nsImage(named: DewSymbol.incognito.rawValue),
