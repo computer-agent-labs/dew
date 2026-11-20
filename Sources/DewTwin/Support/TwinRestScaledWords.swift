@@ -15,7 +15,8 @@ import CoreText
 ///
 /// Against SwiftUI's bouncy `Text`: 1 px of 30,488 over 7 cases
 /// (13/11 pt, 38/60/100 %, secondary) in light and dark; the twin's labels were 1,317. Only `DEW_TWIN_RENDER=public`
-/// (`TwinRenderPath`) uses it, and only the applets box's hint for now (`TwinApplets.AddBox`).
+/// (`TwinRenderPath`) uses it: the applets box's hint (`TwinApplets.AddBox`) and the top bar's title (13 pt medium,
+/// 0 px against SwiftUI's for three titles, its group's 80 % as the layer's own opacity or its parent's).
 @MainActor
 final class TwinRestScaledWords {
   /// `BouncyButtonStyle`'s scale at rest.
@@ -23,7 +24,7 @@ final class TwinRestScaledWords {
   static var enabled: Bool { TwinRenderPath.chosen == .public }
 
   let layer = CALayer()
-  private var drawn: (String, CGFloat, CGColor, CGSize, CGFloat)?
+  private var drawn: (String, CGFloat, CGFloat, CGColor, CGSize, CGFloat)?
 
   init() {
     layer.isOpaque = false
@@ -34,14 +35,15 @@ final class TwinRestScaledWords {
 
   /// `text` at `size` pt (system font) in `color`, in the words' own `frame` (the parent layer's coordinates), scaled at
   /// rest about `centre` (the button label's centre, same coordinates).
-  func update(_ text: String, size: CGFloat, color: NSColor, frame: CGRect, centre: CGPoint, appearance: NSAppearance, scale: CGFloat) {
+  func update(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, frame: CGRect, centre: CGPoint,
+              appearance: NSAppearance, scale: CGFloat) {
     let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
     let resolved = color.cgColor(in: appearance).converted(to: srgb, intent: .defaultIntent, options: nil) ?? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
     let box = CGSize(width: ceil(frame.width * scale) / scale, height: ceil(frame.height * scale) / scale)
-    if drawn.map({ $0.0 != text || $0.1 != size || $0.2 != resolved || $0.3 != box || $0.4 != scale }) ?? true {
-      layer.contents = Self.picture(text, size: size, color: resolved, box: box, scale: scale)
+    if drawn.map({ $0.0 != text || $0.1 != size || $0.2 != weight.rawValue || $0.3 != resolved || $0.4 != box || $0.5 != scale }) ?? true {
+      layer.contents = Self.picture(text, size: size, weight: weight, color: resolved, box: box, scale: scale)
       layer.contentsScale = scale
-      drawn = (text, size, resolved, box, scale)
+      drawn = (text, size, weight.rawValue, resolved, box, scale)
     }
     let k = Self.restScale
     layer.bounds = CGRect(origin: .zero, size: box)
@@ -50,7 +52,7 @@ final class TwinRestScaledWords {
   }
 
   /// SwiftUI's mask (above), tinted: premultiplied BGRA, the colour at full alpha times the mask.
-  static func picture(_ text: String, size: CGFloat, color: CGColor, box: CGSize, scale: CGFloat) -> CGImage? {
+  static func picture(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: CGColor, box: CGSize, scale: CGFloat) -> CGImage? {
     let width = Int((box.width * scale).rounded()), height = Int((box.height * scale).rounded())
     guard width > 0, height > 0,
           let mask = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
@@ -66,7 +68,7 @@ final class TwinRestScaledWords {
     mask.setShouldAntialias(true)
     mask.setFillColor(gray: (rgb[0] + rgb[1] + rgb[2]) / 3, alpha: alpha)
     mask.textMatrix = .identity
-    let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size)]))
+    let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]))
     var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
     _ = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
     let baseline = box.height - ascent + 0.5

@@ -40,6 +40,9 @@ final class TwinTitlePill: NSView {
   /// The title's words' own width (`measuredTitle`'s without the label's insets), rounded up to the pixel as today's `Text`.
   private var measuredWords: CGFloat = 0
   private let titleGroup = NSView()
+  /// `DEW_TWIN_RENDER=public`: the title's words as SwiftUI draws them under `pressShrink`'s rest scale (
+  /// `TwinRestScaledWords`), over the label, which keeps their size, their name and the words when they don't fit.
+  private let restTitle = TwinRestScaledWords.enabled ? TwinRestScaledWords() : nil
   /// Over the title's zone: its tooltip, its accessibility ("Edit address"); clicks go to the pill.
   private let titleArea = TwinPillTitleArea()
   /// Held, the title presses in (`pressShrink(pressingTitle, scale: 0.97)`).
@@ -177,6 +180,7 @@ final class TwinTitlePill: NSView {
     titleGroup.addSubview(breadcrumb)
     titleGroup.addSubview(favicon)
     titleGroup.addSubview(title)
+    if let restTitle { titleGroup.layer?.addSublayer(restTitle.layer) }
     hoverFill.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(hoverFill)
     breadcrumb.action = { [weak app] in
@@ -1017,6 +1021,22 @@ final class TwinTitlePill: NSView {
     // A point more than the words need, so a width rounded under them never cuts the last letter off.
     put(title, CGRect(x: shownCrumb + 19 - Self.textInset, y: (height - textHeight) / 2,
                       width: max(0, groupWidth - shownCrumb - 19) + 2 * Self.textInset + 1, height: textHeight))
+    // The words as today's `Text` is drawn inside `pressShrink` at rest: its own layer, in the primary at the text's
+    // opacity, scaled 0.9999 about the favicon-and-title stack's centre (measured: 0 px for three titles, light;
+    // the group's 80 % stays the group's). Only a plain title shown whole, not held: else the label as before.
+    if let restTitle {
+      let words = !s.showsURL && !miniWindow && !titlePress.isPressed && groupWidth >= natural && textHeight > 0 && !s.title.isEmpty
+      restTitle.layer.isHidden = !words
+      if words {
+        let stack = CGRect(x: shownCrumb, y: 0, width: 15 + 4 + textWidth, height: height)
+        restTitle.update(s.title, size: 13, weight: .medium, color: NSColor.labelColor.opacity(textOpacity),
+                         frame: CGRect(x: shownCrumb + 19, y: (height - textHeight) / 2, width: textWidth, height: textHeight),
+                         centre: CGPoint(x: stack.midX, y: stack.midY), appearance: appearance, scale: scale)
+      }
+      if let layer = title.layer, words || layer.opacity == 0 {
+        TwinLayerMotion.set(layer, "opacity", to: words ? 0 : CGFloat(s.showsURL ? 1 : textOpacity), animation: nil)
+      }
+    }
     if miniWindow {
       if strike.bar.superlayer == nil { titleGroup.layer?.addSublayer(strike.bar) }
       title.wantsLayer = true
