@@ -142,6 +142,8 @@ final class AdBlockerSuites: E2ESuiteProvider {
           if model.info(id) != nil { try await model.uninstall(id) }
           model.setDefaultAdBlocker(ExtensionDefaults.builtIn)
           extensions.installsDefaultExtensions = true
+          // The install test before this one leaves its real-store installer cached: drop it, so this store is the one asked.
+          extensions.defaultInstallers = [:]
           extensions.defaultsStore = store
           ctx.expect(extensions.defaultInstall(.adBlocker) == nil, "nothing tried")
           await capture(.websiteSettings(.settings), "settings-adblocker-normal")
