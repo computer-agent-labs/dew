@@ -1074,6 +1074,113 @@ extension UISuites {
       try await ctx.waitUntil("Dew Agent is in the title bar", timeout: 3) { app.preferences.buttonLayout.place(of: .dewAgent) == .titleBar }
     }
 
+    // The title pill folding its buttons as the docked sidebar came back (a narrow window widened, the shell's fastSnap)
+    // drew the fold it switched to from `ViewThatFits`'s unplaced place: the title's click area 2^45 pt wide at x −2^44
+    // (AppKit's clamp of an infinite frame), off the window for about 0.3 s.
+    s.test("your buttons: as the title pill folds and unfolds with the sidebar coming back, every view stays laid out where it goes, and its hover still fades",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let panel = app.rightPanel
+      let (wasType, wasShowing) = (panel.sideViewType, panel.showing)
+      let frame = w.frame
+      let page = try await LagPage.red(ctx, d, w, "Folded pill")
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.tabs.contains { d.e2eBrowser(tabID: $0.id.uuidString)?.view === page } },
+                                     "the page's workspace")
+      let tabID = try ctx.unwrap(workspace.tabs.first { d.e2eBrowser(tabID: $0.id.uuidString)?.view === page }, "the page").id
+      ctx.onCleanup {
+        w.setFrame(frame, display: true)
+        workspace.liveState.focusedOn = .primary
+        if panel.isShowingOrOpening { app.toggleSplitScreen() }
+        panel.sideViewType = wasType
+        panel.showing = wasShowing
+      }
+      // Docked: the sidebar comes back as the window widens past the small-window width, on the shell's animation.
+      let restoreSidebar = LagLayout.dock(app)
+      ctx.onCleanup { restoreSidebar() }
+      await ctx.sleep(0.5)
+      /// The pill's "…" (its default buttons fold only Copy link): shown while it has folded.
+      @MainActor func folded() -> Bool { E2EViewFrames.frame("topbar.overflow.titleBar", in: w) != nil }
+      /// The window by its corner to 600 × 380 pt and set back to its size: whether the pill folded while narrow, and
+      /// unfolded with the docked sidebar back once wide.
+      @MainActor func narrowAndBack() async -> (folded: Bool, unfolded: Bool, docked: Bool) {
+        let inside = w.contentRect(forFrameRect: w.frame).size
+        _ = await LagInput.dragCorner(of: w, dx: 600 - inside.width, dy: inside.height - 380)
+        await ctx.sleep(0.8)
+        let narrow = folded()
+        w.setFrame(frame, display: true)
+        await ctx.sleep(0.8)
+        return (narrow, !folded(), app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled)
+      }
+      // Each phase folds the pill while narrow and unfolds it as the sidebar comes back: it tests a fold.
+      @MainActor final class Outcomes { var by: [String: (folded: Bool, unfolded: Bool, docked: Bool)] = [:] }
+      let outcome = Outcomes()
+      let phases: [(String, @MainActor () async throws -> Void)] = [
+        ("one page", { outcome.by["one page"] = await narrowAndBack() }),
+        ("side panel", {
+          panel.sideViewType = .home
+          if !panel.showing { panel.showing = true }
+          try await ctx.waitUntil("the side panel shows", timeout: 5) { panel.showing }
+          await ctx.sleep(0.5)
+          outcome.by["side panel"] = await narrowAndBack()
+        }),
+        ("split screen", {
+          let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                          displayInSideView: true), "side page")
+          try await ctx.waitUntil("the split screen shows the side page", timeout: 10) {
+            panel.showing && d.e2eBrowser(tabID: side.id.uuidString)?.view.window === w
+          }
+          await ctx.sleep(0.8)
+          outcome.by["split screen"] = await narrowAndBack()
+        }),
+      ]
+      for (name, run) in phases {
+        let bad = try await WindowLayoutScan.during(w, run)
+        ctx.expect(bad.isEmpty, "\(name): no view laid out at an infinite or absurd place", bad.joined(separator: "; "))
+        let o = outcome.by[name]
+        ctx.log("\(name): folded while narrow \(o?.folded == true), unfolded once wide \(o?.unfolded == true), sidebar docked \(o?.docked == true)")
+        ctx.expect(o?.docked == true, "\(name): the sidebar came back docked")
+        ctx.expect(o?.folded == true && o?.unfolded == true, "\(name): the pill folded while narrow and unfolded as the sidebar came back",
+                   "folded \(o?.folded == true), unfolded \(o?.unfolded == true)")
+      }
+
+      // Its hover still fades: reload comes into the pill on the pill's hover animation, with frames between. Slowed down
+      // (`Motion.factor` 4: the fade's 10–90 % takes about 40–300 ms instead of 8–56), read from the window server
+      // without saving each frame. A hover the run's pointer didn't deliver (reload never came) is tried again.
+      let factor = Motion.factor
+      Motion.factor = 4
+      ctx.onCleanup { Motion.factor = factor }
+      let away = try ctx.unwrap(page.superview.map { $0.convert(NSPoint(x: page.frame.midX, y: page.frame.midY), to: nil) }, "the page")
+      var fade: (before: Double, after: Double, fractions: [Double])?
+      for attempt in 1...3 where fade == nil {
+        await E2EInput.hover(to: away, in: w)
+        await ctx.sleep(1)
+        let link = try ctx.unwrap(UIAnchors.frame("topbar.button.link", in: w), "copy link")
+        let title = try ctx.unwrap(UIAnchors.frame("topbar.title.\(tabID.uuidString)", in: w), "the title")
+        let reload = NSRect(x: link.minX - 28, y: link.minY, width: 26, height: link.height)
+        let before = try ctx.unwrap(ctx.capture(w, "hover \(attempt) before").map { WindowLayoutScan.luma($0, reload, in: w) }, "a capture")
+        await E2EInput.hover(to: NSPoint(x: title.midX, y: title.midY), in: w)
+        var samples: [Double] = []
+        for _ in 0..<12 {
+          await ctx.sleep(0.03)
+          if let image = E2ECapture.windowImage(w) { samples.append(WindowLayoutScan.luma(image, reload, in: w)) }
+        }
+        await ctx.sleep(1.2)
+        guard E2EViewFrames.frame("topbar.button.arrow.clockwise", in: w) != nil else {
+          ctx.log("hover \(attempt): reload didn't come (the pointer's hover didn't reach the pill)")
+          continue
+        }
+        let after = try ctx.unwrap(ctx.capture(w, "hover \(attempt) after").map { WindowLayoutScan.luma($0, reload, in: w) }, "a capture")
+        fade = (before, after, samples.map { abs(after - before) < 0.01 ? 0 : ($0 - before) / (after - before) })
+      }
+      let hover = try ctx.unwrap(fade, "reload in the pill once the title is hovered")
+      ctx.log(String(format: "hover: reload's place luma %.2f → %.2f, every 30 ms: ", hover.before, hover.after)
+              + hover.fractions.map { String(format: "%.2f", $0) }.joined(separator: " "))
+      ctx.expect(abs(hover.after - hover.before) > 1, "hovered, reload shows in the pill", String(format: "%.2f → %.2f", hover.before, hover.after))
+      ctx.expect(hover.fractions.contains { $0 > 0.1 && $0 < 0.9 }, "it fades in, with frames between, not in one step",
+                 hover.fractions.map { String(format: "%.2f", $0) }.joined(separator: " "))
+    }
+
     // At no width may what folds flip back and forth (a risk over an 8 pt band, with a download's group).
     s.test("your buttons: stepping a narrow window's width 1 pt at a time, what folds holds still at every width",
            timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
@@ -1322,5 +1429,55 @@ extension E2EContext {
       last = now
     }
     try await clickRow(d, w, id)
+  }
+}
+
+/// Every view in a window, checked at the end of each main run-loop pass while `work` runs: the ones laid out at a
+/// non-finite or absurd place (AppKit clamps an infinite one to ±2^44 pt, an infinite width to 2^45), named with the E2E
+/// or guide anchor they carry.
+@MainActor enum WindowLayoutScan {
+  static func during(_ w: NSWindow, _ work: @MainActor () async throws -> Void) async rethrows -> [String] {
+    final class Seen { var bad: [String] = [] }
+    let seen = Seen()
+    func scan(_ view: NSView) {
+      let f = view.frame
+      if ![f.minX, f.minY, f.width, f.height].allSatisfy({ $0.isFinite && abs($0) < 1e7 }) {
+        let id = Mirror(reflecting: view).children.first { $0.label == "id" }?.value as? String
+        let line = "\(type(of: view))\(id.map { " \"\($0)\"" } ?? "") \(NSStringFromRect(f))"
+        if !seen.bad.contains(line), seen.bad.count < 8 { seen.bad.append(line) }
+      }
+      for sub in view.subviews { scan(sub) }
+    }
+    guard let root = w.contentView?.superview ?? w.contentView else { return [] }
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_002) { _, _ in
+      MainActor.assumeIsolated { scan(root) }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+    try await work()
+    scan(root)
+    return seen.bad
+  }
+
+  /// The mean luma (0–255) of `rect` (window points) in a capture of `w`.
+  static func luma(_ image: CGImage, _ rect: NSRect, in w: NSWindow) -> Double {
+    let scale = CGFloat(image.width) / w.frame.width
+    let crop = CGRect(x: rect.minX * scale, y: (w.frame.height - rect.maxY) * scale, width: rect.width * scale,
+                      height: rect.height * scale).integral
+    guard let part = image.cropping(to: crop), part.width > 0, part.height > 0 else { return -1 }
+    var pixels = [UInt8](repeating: 0, count: part.width * part.height * 4)
+    let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+      guard let context = CGContext(data: buffer.baseAddress, width: part.width, height: part.height, bitsPerComponent: 8,
+                                    bytesPerRow: part.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+      context.draw(part, in: CGRect(x: 0, y: 0, width: part.width, height: part.height))
+      return true
+    }
+    guard drawn else { return -1 }
+    var sum = 0.0
+    for i in stride(from: 0, to: pixels.count, by: 4) {
+      sum += 0.299 * Double(pixels[i]) + 0.587 * Double(pixels[i + 1]) + 0.114 * Double(pixels[i + 2])
+    }
+    return sum / Double(part.width * part.height)
   }
 }
