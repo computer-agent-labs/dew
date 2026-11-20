@@ -536,8 +536,12 @@ final class TwinModalSearchList: NSView {
     }
     let field = navigable.field
     let fh = field.intrinsicContentSize.height
-    // By its alignment rect, as SwiftUI places a TextField: its cell's own inset falls outside it.
-    field.frame = field.frame(forAlignmentRect: CGRect(x: x, y: rowMid - fh / 2, width: max(0, fieldEnd - x), height: fh))
+    // By its alignment rect, as SwiftUI places a TextField: its cell's own inset falls outside it. The rect's origin on a
+    // whole pixel, a half going right and down, as SwiftUI places it: the row's 20.5 pt start
+    // left it on a half and its words drew half a pixel left of today's at 1x (change-search-engine, notifications).
+    let scale = window?.backingScaleFactor ?? 2
+    let fx = TwinPixel.round(x, scale: scale), fy = TwinPixel.round(rowMid - fh / 2, scale: scale)
+    field.frame = field.frame(forAlignmentRect: CGRect(x: fx, y: fy, width: max(0, fieldEnd - fx), height: fh))
     done.isHidden = !(celebrating && taskComplete != nil)
     if !done.isHidden {
       let ds = done.intrinsicContentSize
