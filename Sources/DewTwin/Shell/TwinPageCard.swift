@@ -428,10 +428,11 @@ final class TwinPageCard: NSView {
              neighbour: CGRect? = nil) {
     self.peek = peek
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
-    let clip = card.insetBy(dx: inset, dy: inset)
+    // `ShellGeometry.cardClip`, as PaneCard: finite for any card, even one narrower than its outline (a window dragged to
+    // its smallest; `CGRect.null` put the page at x = −∞).
+    let (clip, inClip) = ShellGeometry.cardClip(card: card, content: content, inset: inset)
     let oldTop = contentInClip.minY, oldBand = bandHeight
-    contentInClip = CGRect(x: content.minX - clip.minX + inset, y: content.minY - clip.minY + inset,
-                           width: content.width - 2 * inset, height: content.height - 2 * inset)
+    contentInClip = inClip
     contentRadius = max(0, cornerRadius - inset)
     bandHeight = band
     cardInRoot = card
