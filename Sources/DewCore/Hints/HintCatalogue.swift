@@ -439,6 +439,11 @@ public enum TourScript {
       // What to ask it: how to do something, to change something, or to get tasks done. Lazy Search finds "Ask
       // Dew Agent" by name.
       let what = "Not sure how to do something? Want a setting changed, or a task done for you?"
+      // AI off: Dew Agent is still where to ask, once it's on; its button turns AI on.
+      guard dewAgent else {
+        let off = "\(what) Ask Dew. It needs AI on first."
+        return TourCopy(subtitle: "Nothing to memorise", title: "Just ask Dew", body: off, bodyWithoutKey: off)
+      }
       return TourCopy(subtitle: "Nothing to memorise", title: "Just ask Dew",
                       body: "\(what) Press {keys} and ask Dew.",
                       bodyWithoutKey: "\(what) Click Dew Agent up here and ask.",
@@ -448,9 +453,11 @@ public enum TourScript {
       // Their pages and bookmarks, sorted by Dew Agent, by their live counts; what it reads, said before it starts: it
       // asks a few questions, then shows the plan before anything moves.
       let sorts = "Dew Agent can sort \((setup?.text ?? "your pages and bookmarks")) into workspaces."
-      let what = "\(sorts) It looks at them and how often you visit sites. Nothing moves until you say so."
+      // The card points at the prompt in Dew Agent's list: picking it is the go-ahead.
+      // What it reads, said before it starts, in the tour's room.
+      let what = "\(sorts) It reads them and your site visits. Pick “Set up my browser”."
       return dewAgent
-        ? TourCopy(subtitle: "", title: "Let Dew Agent sort your pages", body: what, bodyWithoutKey: what, anchor: .dewAgentButton)
+        ? TourCopy(subtitle: "", title: "Let Dew Agent sort your pages", body: what, bodyWithoutKey: what, anchor: .dewAgentSetupPrompt)
         : TourCopy(subtitle: "", title: "Let Dew Agent sort your pages", body: "\(sorts) It needs AI on.",
                    bodyWithoutKey: "\(sorts) It needs AI on.")
     case .finale:

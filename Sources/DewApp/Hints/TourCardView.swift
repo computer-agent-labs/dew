@@ -98,15 +98,18 @@ struct TourCardView: View {
         if model.step == .finale {
           HintActions(main: .init(title: "Done", id: "tour.card.finish", perform: finish), ink: ink)
         } else if model.step == .dewAgentSetup {
-          // Theirs to answer: no Show me, and no Skip tour (Not now is the way past it).
+          // Theirs to answer: no Show me, and no Skip tour (Not now is the way past it). The way on is the prompt in
+          // Dew Agent's list the card points at; with AI off, "Turn on AI" first.
           HintActions(quiet: .init(title: "Not now", id: "tour.card.notNow", perform: notNow),
-                      main: .init(title: model.needsAI ? "Turn on AI" : "Go ahead", id: "tour.card.goAhead", perform: goAhead),
+                      main: model.needsAI ? .init(title: "Turn on AI", id: "tour.card.goAhead", perform: goAhead) : nil,
                       ink: ink, grouped: HintLook.dots == .footer && HintLook.footer == .grouped)
         } else {
           HintActions(quiet: .init(title: "Skip tour", id: "tour.card.skip", perform: skip),
                       // (The sidebar step has nothing to do but read: "Next". Show me's own hop back: nothing to press.)
                       main: model.demo ? nil
-                        : .init(title: model.step == .sidebar ? "Next" : "Show me", id: "tour.card.showMe", perform: showMe),
+                        // (Ask Dew with AI off: its Show me turns AI on first.)
+                        : .init(title: model.needsAI ? "Turn on AI" : model.step == .sidebar ? "Next" : "Show me", id: "tour.card.showMe",
+                                perform: showMe),
                       ink: ink, grouped: HintLook.dots == .footer && HintLook.footer == .grouped)
         }
       }

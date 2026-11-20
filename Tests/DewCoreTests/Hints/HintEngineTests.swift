@@ -1203,14 +1203,21 @@ final class HintEngineTests: XCTestCase {
     XCTAssertFalse(TourScript.copy(.finale, cohort: .fresh, dewAgent: false).body.contains("Dew Agent"), "Ask Dew off: not named")
     XCTAssertEqual(TourStep.allCases, [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .dewAgentSetup, .finale],
                    "ask last, then Set Up with Dew")
-    // Set Up with Dew points at Dew Agent; with AI off it points at nothing and says AI must be on (its button turns it on).
-    XCTAssertEqual(TourScript.copy(.dewAgentSetup, cohort: .imported).anchor, .dewAgentButton)
+    // Set Up with Dew points at its prompt in Dew Agent's list; with AI off it points at nothing and says AI must be on (its
+    // button turns it on). Ask Dew the same: the step stays with AI off.
+    XCTAssertEqual(TourScript.copy(.dewAgentSetup, cohort: .imported).anchor, .dewAgentSetupPrompt)
+    let askOff = TourScript.copy(.askDew, cohort: .fresh, dewAgent: false)
+    XCTAssertNil(askOff.anchor)
+    XCTAssertTrue(askOff.body.hasSuffix("It needs AI on first."), askOff.body)
+    XCTAssertLessThanOrEqual(askOff.body.count, TourScript.bodyLimit)
     let setupOff = TourScript.copy(.dewAgentSetup, cohort: .imported, dewAgent: false)
     XCTAssertNil(setupOff.anchor)
     XCTAssertTrue(setupOff.body.hasSuffix("It needs AI on."), setupOff.body)
     // It names what it would sort, live, and what Dew Agent reads to do it, before it starts.
     let counted = TourScript.copy(.dewAgentSetup, cohort: .imported, setup: SetupCounts(pages: 214, bookmarks: 1_300))
-    XCTAssertEqual(counted.body, "Dew Agent can sort your 214 pages and 1,300 bookmarks into workspaces. It looks at them and how often you visit sites. Nothing moves until you say so.")
+    XCTAssertEqual(counted.body, "Dew Agent can sort your 214 pages and 1,300 bookmarks into workspaces. It reads them and your site visits. Pick “Set up my browser”.")
+    let most = TourScript.copy(.dewAgentSetup, cohort: .imported, setup: SetupCounts(pages: 12_345, bookmarks: 7_200))
+    XCTAssertLessThanOrEqual(most.body.count, TourScript.bodyLimit, most.body)
     XCTAssertLessThanOrEqual(counted.body.count, TourScript.bodyLimit)
     XCTAssertEqual(SetupCounts(pages: 0, bookmarks: 7_200).text, "your 5,000 of 7,200 bookmarks", "more than a setup reads: says so")
     XCTAssertEqual(SetupCounts(pages: 1, bookmarks: 0).text, "your 1 page")

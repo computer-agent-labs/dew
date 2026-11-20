@@ -366,6 +366,8 @@ final class HintPresenter {
     // (A row's ✓ is as tall as the row's inside.)
     case .practiceDoneButton: Metrics.leftIconWidth
     case .lazySearchButton, .dewAgentButton: Metrics.topBarButtonHeight
+    // (A prompt row in Dew Agent's list: one line of 13 pt with its padding.)
+    case .dewAgentSetupPrompt: 28
     case .tidyBroom, .clearButton: WorkspaceActionsRow.height
     // (In the sidebar's bottom bar it's a corner button; in the workspace column, a tile.)
     case .allWorkspacesButton: 24
@@ -393,6 +395,8 @@ final class HintPresenter {
     case .sidebarLocked, .sidebarPages, .sidebarSide: 10
     case .practiceDoneButton: Metrics.tabActionCornerRadius
     case .allWorkspacesButton: 10
+    // (`DewAgentChatButton`'s.)
+    case .dewAgentSetupPrompt: 8
     }
   }
 

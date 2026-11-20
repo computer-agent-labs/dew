@@ -150,6 +150,9 @@ final class HintSystem {
     var sidebarPart = 0
     /// Set Up with Dew's "Go ahead": it runs, its card is down, and the finale waits for it to settle.
     var dewAgentSetupRunning = false
+    /// Set Up with Dew's step opened Dew Agent's chat, a new one, so its prompt is in the list the card points at (once:
+    /// closed by the person, it stays closed).
+    var dewAgentSetupOpened = false
   }
   @ObservationIgnored private var tour: TourRun?
   /// The person asked for this tour themselves (Help › Restart walkthrough): it runs with Tips off too.
@@ -1189,6 +1192,8 @@ final class HintSystem {
       }
     case .askDew:
       guard let app = tour.app, app === keyApp else { return }
+      // AI off: its button is "Turn on AI". AI and Ask Dew come on, and the card asks again.
+      guard askDewOn else { return turnOnAI() }
       // Opens Dew Agent's chat itself (its key explains a selection on the page instead, when there is one). What's asked
       // there is the person's own: nothing is typed or sent for them.
       if !Self.showsDewAgent(app) { actions.hints.automated { AppExtras.hints?.showAskDew(in: app, list: false) } }
@@ -1205,16 +1210,9 @@ final class HintSystem {
   /// goes, and the finale comes once it's settled (applied, Not now, or left). With AI off the button is "Turn on AI":
   /// AI and Ask Dew come on, and the card asks again.
   func tourDewAgentSetupGoAhead() {
-    guard let services, var run = tour, run.step == .dewAgentSetup, run.prepared, !run.dewAgentSetupRunning,
+    guard var run = tour, run.step == .dewAgentSetup, run.prepared, !run.dewAgentSetupRunning,
           let app = run.app, app === keyApp else { return }
-    guard askDewOn else {
-      if let ai = services.backend?.ai {
-        ai.enabled = true
-        ai.set(.chat, on: true)
-      }
-      refreshTour()
-      return
-    }
+    guard askDewOn else { return turnOnAI() }
     defaults.removeObject(forKey: Self.dewAgentSetupKey)
     guard let hints = AppExtras.hints else { return send(.tourStepDone(.dewAgentSetup)) }
     run.dewAgentSetupRunning = true
@@ -1226,6 +1224,23 @@ final class HintSystem {
     }
   }
 
+  /// A Dew Agent step's "Turn on AI" (AI off): AI and Ask Dew come on, and the card asks again.
+  private func turnOnAI() {
+    if let ai = services?.backend?.ai {
+      ai.enabled = true
+      ai.set(.chat, on: true)
+    }
+    refreshTour()
+  }
+
+  /// Dew Agent's Set Up with Dew bubble (`DewAgentSuggestionBubbles`), picked in the tour's window while its Set Up with
+  /// Dew Agent step is up: that step's way on, as the card's Go ahead was. False otherwise: it starts as the command does.
+  func tourDewAgentSetupPicked(in app: AppState) -> Bool {
+    guard let run = tour, run.step == .dewAgentSetup, run.prepared, run.app === app else { return false }
+    tourDewAgentSetupGoAhead()
+    return true
+  }
+
   /// Set Up with Dew's card, "Not now": on to the finale. (It stays in Lazy Search and Help as the command.)
   func tourDewAgentSetupNotNow() {
     guard tour?.step == .dewAgentSetup else { return }
@@ -1235,6 +1250,12 @@ final class HintSystem {
 
   /// Ask Dew is on (Settings › AI) in a build that has Dew Agent: the chat opens, and the top bar has its button. Off,
   /// the tour has no Dew Agent step.
+  /// Dew Agent is in this build (its chat and the backend): the tour has its steps, with AI off too.
+  private var dewAgentAvailable: Bool {
+    guard let services else { return false }
+    return AppExtras.hints?.hasChat(services) == true && services.backend != nil
+  }
+
   private var askDewOn: Bool {
     guard let services, AppExtras.hints?.hasChat(services) == true, let backend = services.backend else { return false }
     return backend.ai.isOn(.chat)
@@ -1347,7 +1368,8 @@ final class HintSystem {
         // the Locked section it is Pages and Side.)
         if !rowIsOn(app) { out.insert(.workspaceRow) }
         let comesBackTo = home() ?? (app.currentWorkspace?.isPlayground == true ? nil : app.currentWorkspace)
-        if !askDewOn || comesBackTo?.isPrivate == true { out.insert(.askDew) }
+        // Ask Dew is everyone's, with AI off too: its card asks for AI first. Not without Dew Agent in the build.
+        if !dewAgentAvailable || comesBackTo?.isPrivate == true { out.insert(.askDew) }
         // Set Up with Dew only when its tick was kept (with AI off too: the card asks for it).
         if !dewAgentSetupWanted { out.insert(.dewAgentSetup) }
         run.leftOut = out
@@ -1397,8 +1419,8 @@ final class HintSystem {
           withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
         }
       case .askDew:
-        // Ask Dew is off (Settings › AI): a door that's shut isn't advertised. On to the last card.
-        if !askDewOn || run.leftOut?.contains(.askDew) == true {
+        // No Dew Agent in this build: on to the last card. (With AI off the card asks for it: `TourCardModel.needsAI`.)
+        if !dewAgentAvailable || run.leftOut?.contains(.askDew) == true {
           run.leftOut = (run.leftOut ?? []).union([.askDew])
           tour = run
           return send(.tourStepDone(.askDew))
@@ -1484,9 +1506,15 @@ final class HintSystem {
     }
     if run.step == .askDew {
       // Dew Agent is open in the tour's window (its key, its button, "Ask Dew" in Lazy Search, "Show me"): they found
-      // where to ask. Asking is theirs to do: the step never waits for a question or an answer. Turned off
-      // meanwhile, or gone to an incognito workspace: the step goes.
-      if Self.showsDewAgent(app) || !askDewOn || app.currentWorkspace?.isPrivate == true { return send(.tourStepDone(.askDew)) }
+      // where to ask. Asking is theirs to do: the step never waits for a question or an answer. Gone to an incognito
+      // workspace: the step goes. (AI off: the card asks for it.)
+      if Self.showsDewAgent(app) || app.currentWorkspace?.isPrivate == true { return send(.tourStepDone(.askDew)) }
+    }
+    if run.step == .dewAgentSetup, askDewOn, !run.dewAgentSetupRunning, !run.dewAgentSetupOpened, run.prepared,
+       app.currentWorkspace?.isPrivate != true, let hints = AppExtras.hints, hints.hasChat(app.services) {
+      // Its prompt is in Dew Agent's list, open in this window.
+      actions.hints.automated { hints.showAskDew(in: app, list: true) }
+      tour?.dewAgentSetupOpened = true
     }
     updateTourCard(run, in: app)
   }
@@ -1562,7 +1590,7 @@ final class HintSystem {
       var now: Set<TourStep> = []
       if let app = keyApp, !splitFits(app) { now.insert(.split) }
       if keyApp.map(rowIsOn) != true { now.insert(.workspaceRow) }
-      if !askDewOn { now.insert(.askDew) }
+      if !dewAgentAvailable { now.insert(.askDew) }
       if !dewAgentSetupWanted { now.insert(.dewAgentSetup) }
       out = now
     }
@@ -1671,7 +1699,7 @@ final class HintSystem {
                          bodyParts: HintText.parts(text, keys: shownKeys, keys2: shownKeys2),
                          keys: shownKeys + shownKeys2, anchor: anchor, windowNumber: window, resumed: resumed, hidden: hidden,
                          stepIndex: steps.firstIndex(of: step).map { $0 + 1 } ?? 0, stepCount: steps.count,
-                         needsAI: step == .dewAgentSetup && !askDewOn, demo: demo)
+                         needsAI: (step == .dewAgentSetup || step == .askDew) && !askDewOn, demo: demo)
   }
 
   /// The tour is over (finished, skipped, or given up after a second launch): its card goes, the sidebar is as it was,

@@ -143,6 +143,8 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   /// The exact control a tour step asks for, circled: the ✓ on the practice page's row, and the tile of the workspace
   /// the person goes back to.
   case practiceDoneButton, homeWorkspaceTile
+  /// "Set up my browser" in Dew Agent's list (`DewAgentEmptyState`): the tour's Set Up with Dew step points at it.
+  case dewAgentSetupPrompt
 }
 
 /// What the app is like at the moment an event arrives.

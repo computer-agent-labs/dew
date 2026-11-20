@@ -75,7 +75,7 @@ enum HintAnchors {
       guard let item = targets[window.windowNumber]?[id] else { return nil }
       key = Self.key(id, of: item)
     case .lazySearchButton, .workspaceRow, .tidyBroom, .clearButton, .dewAgentButton, .allWorkspacesButton, .sidebarParts,
-         .sidebarLocked, .sidebarPages, .sidebarSide:
+         .sidebarLocked, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt:
       key = Self.key(id)
     }
     // A part of the sidebar is the one in the sidebar that shows: the workspace swipe keeps the neighbouring
