@@ -768,7 +768,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       text.font = .systemFont(ofSize: 13)
       addSubview(text)
       let copy = TwinBasicButton(symbol: "doc.on.doc")
-      copy.action = { [weak self] in self?.copyValue(title) }
+      copy.action = { [weak self] in self?.copyValue(title, secret: secure) }
       copy.setAccessibilityLabel("Copy \(title.lowercased())")
       addSubview(copy)
       fieldTips.append(TwinToolTip(on: copy, app: app, text: { "Copy \(title.lowercased())" }))
@@ -826,8 +826,9 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     needsLayout = true
   }
 
-  private func copyValue(_ key: String) {
-    system.context.copyToPasteboard(value(key))
+  /// A password goes on the clipboard concealed and for this Mac only (`copySecretToPasteboard`, SecretClipboard).
+  private func copyValue(_ key: String, secret: Bool) {
+    if secret { system.context.copySecretToPasteboard(value(key)) } else { system.context.copyToPasteboard(value(key)) }
     system.context.showToast(ToastRequest(title: "\(key) copied!", icon: "clipboard.fill", importance: .critical))
   }
 

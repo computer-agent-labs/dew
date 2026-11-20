@@ -411,7 +411,8 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
 
   private func copyValue(_ title: String) {
     guard let context = system.passwords?.context else { return }
-    AutofillSystem.copyConcealed(value(title))
+    // Concealed and for this Mac only (SecretClipboard).
+    context.copySecretToPasteboard(value(title))
     context.showToast(ToastRequest(title: "\(title) copied!", icon: "clipboard.fill", importance: .critical))
   }
 
