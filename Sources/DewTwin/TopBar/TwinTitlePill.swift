@@ -1033,6 +1033,25 @@ final class TwinTitlePill: NSView {
                          frame: CGRect(x: shownCrumb + 19, y: (height - textHeight) / 2, width: textWidth, height: textHeight),
                          centre: CGPoint(x: stack.midX, y: stack.midY), appearance: appearance, scale: scale)
       }
+      // The favicon's picture under the same scale about the same centre (its layers, through the view layer's
+      // `sublayerTransform`: AppKit keeps the view layer's own transform), as SwiftUI scales its image layer.
+      if let faviconLayer = favicon.layer {
+        var rest = CATransform3DIdentity
+        if words {
+          let k = TwinRestScaledWords.restScale
+          let c = favicon.convert(CGPoint(x: shownCrumb + (15 + 4 + textWidth) / 2, y: height / 2), from: titleGroup)
+          // About the layer's anchor point (a view layer's is its corner): v → k·v + (1 − k)(c − anchor).
+          let a = CGPoint(x: faviconLayer.anchorPoint.x * faviconLayer.bounds.width + faviconLayer.bounds.minX,
+                          y: faviconLayer.anchorPoint.y * faviconLayer.bounds.height + faviconLayer.bounds.minY)
+          let dx = (1 - k) * (c.x - a.x), dy = (1 - k) * (c.y - a.y)
+          rest = CATransform3DConcat(CATransform3DMakeScale(k, k, 1), CATransform3DMakeTranslation(dx, dy, 0))
+        }
+        if !CATransform3DEqualToTransform(faviconLayer.sublayerTransform, rest) {
+          CATransaction.begin(); CATransaction.setDisableActions(true)
+          faviconLayer.sublayerTransform = rest
+          CATransaction.commit()
+        }
+      }
       if let layer = title.layer, words || layer.opacity == 0 {
         TwinLayerMotion.set(layer, "opacity", to: words ? 0 : CGFloat(s.showsURL ? 1 : textOpacity), animation: nil)
       }
