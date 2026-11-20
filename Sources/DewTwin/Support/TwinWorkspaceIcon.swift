@@ -116,8 +116,16 @@ enum TwinWorkspaceIcon {
     case .emoji(let emoji):
       let text = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: weight)])
       let t = text.size()
-      return render(CGSize(width: max(box, ceil(t.width)), height: max(box, ceil(t.height))), box: boxSize, appearance: appearance, scale: scale) { rect in
-        text.draw(at: CGPoint(x: rect.midX - t.width / 2, y: rect.midY - t.height / 2))
+      // Today's emoji is a `Text` at its natural size centred in the box: its frame is the text's size rounded up to whole
+      // points (shared causes 29, 33), its origin on the pixel grid with a half going right and DOWN (cause 2). The
+      // twin centred the unrounded size, so the bitmap glyph was drawn on a fraction of a pixel: resampled, its ink a
+      // row high (every sidebar's workspace tile). The line sits at the frame's top.
+      let frame = CGSize(width: ceil(t.width), height: ceil(t.height))
+      return render(CGSize(width: max(box, frame.width), height: max(box, frame.height)), box: boxSize, appearance: appearance, scale: scale) { rect in
+        // The context's y runs up: the frame's top is its maxY; a half pixel goes down the screen, to the smaller y.
+        let x = ((rect.midX - frame.width / 2) * scale + 0.5).rounded(.down) / scale
+        let top = ((rect.midY + frame.height / 2) * scale - 0.5).rounded(.up) / scale
+        text.draw(at: CGPoint(x: x, y: top - t.height))
       }
     case .symbol(let name):
       guard var image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
