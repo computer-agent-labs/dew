@@ -966,7 +966,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     })
     let controller = NSViewController()
     controller.view = view
-    view.frame = CGRect(x: 0, y: 0, width: 270, height: 12 + 28 + 8 + 30 + 8 + 260 + 12)
+    view.frame = CGRect(x: 0, y: 0, width: 270, height: view.popoverHeight)
     let popover = DewPopover()
     popover.contentViewController = controller
     popover.contentSize = view.frame.size
