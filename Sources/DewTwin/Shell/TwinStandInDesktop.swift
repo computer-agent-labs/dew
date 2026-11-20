@@ -14,7 +14,7 @@ final class TwinStandInDesktop: NSView {
   /// The four stops, sRGB components (today's `StandInDesktopView`).
   private static let stops: [[Double]] = [[0.12, 0.44, 0.85], [0.95, 0.69, 0.20], [0.17, 0.71, 0.45], [0.91, 0.25, 0.18]]
   private var stripes: [CALayer] = []
-  /// The main window's root (RootView's, which ignores the safe area) reaches up through the title bar; the mini-window's
+  /// The main window's root (RootView's, which ignores the safe area) is the title bar's height taller; the mini-window's
   /// and the setup snapshots' are laid over their own bounds (not measured there).
   var reachesTitleBar = false { didSet { if reachesTitleBar != oldValue { needsLayout = true } } }
 
@@ -41,12 +41,12 @@ final class TwinStandInDesktop: NSView {
 
   override func layout() {
     super.layout()
-    // Today's view sits in RootView's root, which ignores the safe area: its box reaches the title bar's height above the
-    // window's top (seen in today's layer tree: the gradient layer at (0, -24, 1200, 704) in a 1200 x 680
-    // window), so the gradient runs corner to corner of that taller box and the window shows it from 24 pt down (
-    // laid over the window alone, the diagonal's colours landed up to 16 levels off).
+    // Today's view sits in RootView's root, which ignores the safe area: its box is the title bar's height taller than
+    // the window, from the window's top down (seen in today's layer tree: the gradient layer at (0, -24, 1200,
+    // 704) in the window frame's y-up space, a 1200 x 680 window: 24 pt past its bottom edge), so the gradient runs
+    // corner to corner of that taller box.
     let reach = reachesTitleBar ? titleBarReach : 0
-    let box = CGRect(x: 0, y: -reach, width: bounds.width, height: bounds.height + reach)
+    let box = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + reach)
     if gradient.frame != box || gradient.contents == nil {
       gradient.frame = box
       gradient.contents = Self.image(size: box.size, scale: window?.backingScaleFactor ?? 2)
