@@ -115,9 +115,11 @@ extension AppState: CommandContext {
   var focusedPageHost: String? { focusedTab?.url?.host() }
 
   var chrome: ChromeState {
-    ChromeState(leftPanelShowing: layout.showLeftPanel, leftPanelFloating: layout.leftPanelFloatingEnabled,
-                rightPanelShowing: rightPanel.isShowingOrOpening, sideView: sideViewKind, topBarShowing: layout.currentShowTopBar,
-                focusMode: focus.focusMode, isSmallWindow: layout.isSmallWindow)
+    var chrome = ChromeState(leftPanelShowing: layout.showLeftPanel, leftPanelFloating: layout.leftPanelFloatingEnabled,
+                             rightPanelShowing: rightPanel.isShowingOrOpening, sideView: sideViewKind,
+                             topBarShowing: layout.currentShowTopBar, focusMode: focus.focusMode, isSmallWindow: layout.isSmallWindow)
+    chrome.splitScreenShowing = rightPanel.isShowingOrOpening && rightPanel.sideViewType == .sideWebView
+    return chrome
   }
 
   /// Opening counts as showing (`RightPanelState.isShowingOrOpening`): a command run right after another's open sees it.
@@ -225,6 +227,11 @@ extension AppState: CommandContext {
   func discardNewPage(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     actions.discardNewPage(tab)
+  }
+
+  func dropNewPageAfterSidePick(_ tabID: UUID, sideBefore: UUID?) {
+    guard let tab = findTab(tabID) else { return }
+    actions.dropNewPageAfterSidePick(tab, sideBefore: sideBefore)
   }
 
   // MARK: Applets

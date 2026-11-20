@@ -88,6 +88,10 @@ public protocol CommandContext: AnyObject {
   /// An unused New Page is given up (Esc on its command bar): it goes as one left for another page does, without an
   /// Undo or "It's locked!" (one made in a locked folder is locked from the start), back to what was shown before it.
   func discardNewPage(_ tabID: UUID)
+  /// A page picked into Side from a Main New Page's command bar: that New Page goes as Esc's would, Main back on the page
+  /// it showed before (`BrowserActions.dropNewPageAfterSidePick`); `sideBefore` is what the split screen showed as the bar
+  /// opened (nil while it was closed).
+  func dropNewPageAfterSidePick(_ tabID: UUID, sideBefore: UUID?)
   func renameTab(_ tabID: UUID, title: String)
   func setTabLocked(_ tabIDs: [UUID], locked: Bool)
   func editLockedURL(_ tabID: UUID, urlString: String)

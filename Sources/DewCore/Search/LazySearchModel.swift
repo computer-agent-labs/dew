@@ -613,6 +613,13 @@ public final class LazySearchModel {
     let side = openInSide
     let here = openHere
     let duplicate = secondaryAction == .duplicate
+    // Into Side from the main window's bar over a New Page in Main (Q's, ⌘T's): once the pick is done and the bar closed,
+    // that New Page goes if Side took the keyboard on another page (`BrowserActions.dropNewPageAfterSidePick`).
+    let newPageUnder = side && !opensInMiniWindow && targetTabID == nil
+      ? ctx.primaryTab.flatMap { $0.isFreshNewPage ? $0.id : nil } : nil
+    // What the split screen showed as the bar opened (nil while it was closed: ⇧⏎ reopening it on its page is a pick too).
+    let sideBefore = ctx.chrome.splitScreenShowing ? ctx.secondaryTabID : nil
+    defer { if disabled, let newPageUnder { ctx.dropNewPageAfterSidePick(newPageUnder, sideBefore: sideBefore) } }
     // The kind of row picked, never the text (docs/analytics.md).
     Analytics.capture(.lazySearchUsed(result: option.action.analyticsKind))
 
