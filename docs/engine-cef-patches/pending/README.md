@@ -19,6 +19,19 @@ one-time camera / microphone grant (`SessionModel::ONE_TIME`, kept by `OneTimePe
 context so 0018 still reverse-checks for the source-state check) and `cef/libcef/browser/media_access_query.cc`. Without
 it the app keeps its old prompts ("Always allow" / "Not now"). Built and self-tested in an 8127 tree (2026-11-19).
 
+Waiting now: `0034-web-bluetooth-chooser-asks-os-permission-first.patch` (no freeze behind macOS's first Bluetooth
+alert). A site's `navigator.bluetooth.requestDevice()` while Dew's Bluetooth answer is still
+undetermined stopped the whole browser until the alert was answered: the chooser's first look at the adapter
+(`GetDevices()`, `IsPowered()`) runs `BluetoothAdapterMac::LazyInitialize()` on the UI thread, whose IOBluetooth calls
+wait for the answer. Google Chrome 157 freezes the same way (upstream). In
+`content/browser/bluetooth/bluetooth_device_chooser_controller.cc`: with the status undetermined the chooser asks
+through `BluetoothAdapter::RequestSystemPermission()` (the call WebAuthn's `BleAdapterManager` uses: a CBCentralManager
+on the main queue raises the alert, and 0031's CONTINUE_ON_SHUTDOWN task touches IOBluetooth off the UI thread), stays
+up and touches nothing until the answer, then checks again: denied shows the chooser's not-allowed state, allowed (or
+still undetermined after a dismissed alert, as `BleAdapterManager` treats it) goes on to scanning as before. Once per
+chooser; a rescan while waiting does nothing. No export, no CEF file, no app change. Not covered: Web Serial's
+Bluetooth serial ports (its chooser reaches the same adapter by another path). Upstreamable as it stands.
+
 0022 (external message pump), 0026 (native form signal) and 0027
 (main frames at 60 Hz switched live, for High refresh rate; written for 158) went straight to the top level with the
 move to CEF 158 (see `../REFIT.md`).

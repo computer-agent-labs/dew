@@ -1,0 +1,88 @@
+diff --git a/content/browser/bluetooth/bluetooth_device_chooser_controller.cc b/content/browser/bluetooth/bluetooth_device_chooser_controller.cc
+index 7097da8..6abdb4b 100644
+--- a/content/browser/bluetooth/bluetooth_device_chooser_controller.cc
++++ b/content/browser/bluetooth/bluetooth_device_chooser_controller.cc
+@@ -340,6 +340,11 @@ void BluetoothDeviceChooserController::GetDevice(
+ }
+ 
+ void BluetoothDeviceChooserController::CheckAdapterAndStartGettingDevices() {
++  // Waiting for the OS's answer (below): nothing to check until it comes.
++  if (awaiting_os_permission_) {
++    return;
++  }
++
+   if (adapter_->GetOsPermissionStatus() ==
+       device::BluetoothAdapter::PermissionStatus::kDenied) {
+     chooser_->SetAdapterPresence(
+@@ -354,6 +359,27 @@ void BluetoothDeviceChooserController::CheckAdapterAndStartGettingDevices() {
+     return;
+   }
+ 
++  // The OS hasn't been asked yet. On macOS the adapter's first use below
++  // (GetDevices(), IsPowered(): its lazy initialization, IOBluetooth) waits on
++  // the UI thread until the person answers the system's Bluetooth alert, so the
++  // whole browser stops, quit included. Ask through RequestSystemPermission(),
++  // which raises the alert without blocking, keep the chooser up, and check
++  // again once it's answered. Asked once per chooser: an answer that leaves the
++  // status undetermined (the alert dismissed) goes on as before, as
++  // BleAdapterManager does.
++  if (!os_permission_requested_ &&
++      adapter_->GetOsPermissionStatus() ==
++          device::BluetoothAdapter::PermissionStatus::kUndetermined) {
++    os_permission_requested_ = true;
++    awaiting_os_permission_ = true;
++    adapter_->RequestSystemPermission(
++        base::IgnoreArgs<device::BluetoothAdapter::PermissionStatus>(
++            base::BindOnce(
++                &BluetoothDeviceChooserController::OnOsPermissionAnswered,
++                weak_ptr_factory_.GetWeakPtr())));
++    return;
++  }
++
+   device_ids_.clear();
+   PopulateConnectedDevices();
+   if (!chooser_) {
+@@ -373,6 +399,16 @@ void BluetoothDeviceChooserController::CheckAdapterAndStartGettingDevices() {
+                                                       &prompt_info_);
+ }
+ 
++void BluetoothDeviceChooserController::OnOsPermissionAnswered() {
++  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
++  awaiting_os_permission_ = false;
++  if (!chooser_) {
++    return;
++  }
++  device_ids_.clear();
++  CheckAdapterAndStartGettingDevices();
++}
++
+ void BluetoothDeviceChooserController::AddFilteredDevice(
+     const device::BluetoothDevice& device) {
+   if (!chooser_) {
+diff --git a/content/browser/bluetooth/bluetooth_device_chooser_controller.h b/content/browser/bluetooth/bluetooth_device_chooser_controller.h
+index 8eaa297..c0d4122 100644
+--- a/content/browser/bluetooth/bluetooth_device_chooser_controller.h
++++ b/content/browser/bluetooth/bluetooth_device_chooser_controller.h
+@@ -121,6 +121,10 @@ class CONTENT_EXPORT BluetoothDeviceChooserController final {
+   // to re-check the adapter status when it has changed.
+   void CheckAdapterAndStartGettingDevices();
+ 
++  // RequestSystemPermission()'s callback: the OS's Bluetooth alert was
++  // answered. Checks the adapter again.
++  void OnOsPermissionAnswered();
++
+   // Populates the chooser with the GATT connected devices.
+   void PopulateConnectedDevices();
+ 
+@@ -188,6 +192,11 @@ class CONTENT_EXPORT BluetoothDeviceChooserController final {
+   // The device ids that are currently shown in the chooser.
+   std::unordered_set<std::string> device_ids_;
+ 
++  // Whether this chooser asked the OS for Bluetooth permission, and whether
++  // that answer is still to come.
++  bool os_permission_requested_ = false;
++  bool awaiting_os_permission_ = false;
++
+   // Weak pointer factory for generating 'this' pointers that might live longer
+   // than we do.
+   // Note: This should remain the last member so it'll be destroyed and
