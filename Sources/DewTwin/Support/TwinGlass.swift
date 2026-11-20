@@ -78,8 +78,15 @@ final class TwinMaxGlassView: NSView {
   /// is. The window's frame (`FrameBackground`) relies on that: its fill reaches the window's own corner mask, where a
   /// fill cut to the same radius left the anti-aliased corner pixels to what lies under it (a darker rim in light, a
   /// lighter one in dark, every window capture). Off for the frame only; the veil keeps the shape (the clip's
-  /// corner radius rounds its background either way).
-  var clipsContent = true { didSet { clip.layer?.masksToBounds = clipsContent } }
+  /// corner radius rounds its background either way). Set through the view's own `clipsToBounds`, which AppKit applies to
+  /// the layer on its next update: the layer's `masksToBounds` alone was put back to true by AppKit, so the frame stayed
+  /// cut (a corner probe: the clip view, radius 16, masking; with it off the corner pixels are today's).
+  var clipsContent = true {
+    didSet {
+      clip.clipsToBounds = clipsContent
+      clip.layer?.masksToBounds = clipsContent
+    }
+  }
 
   /// The corners as circular arcs (SwiftUI's `Circle()` / `.circular`), not continuous: a 30 pt glass with radius 15 is then
   /// a circle, where continuous corners made a rounded square (the workspace title's bubble, `FrameGlass(shape: Circle())`;
@@ -117,6 +124,7 @@ final class TwinMaxGlassView: NSView {
     super.init(frame: frame)
     wantsLayer = true
     clip.wantsLayer = true
+    clip.clipsToBounds = true
     clip.layer?.masksToBounds = true
     clip.layer?.cornerCurve = .continuous
     // Follows the glass's size at once too (layout sets it again): a caller that sizes the glass, then its content, in
