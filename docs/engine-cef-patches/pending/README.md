@@ -4,7 +4,19 @@ A patch here is on main but not yet in the release engine (`ThirdParty/cef/<dist
 release build): `scripts/build-codec-cef.sh` and the publisher's check only read `docs/engine-cef-patches/*.patch`,
 so releases go out without it. The app must fall back when the patch's exports are missing.
 
-Waiting now: nothing. 0006 (system passkeys), 0029 (passkeys from a phone or a security key), 0030 (find
+Waiting now: 0035 (extension installs into a profile with no page, test 412). Dew copies its extensions into
+separate-cookies workspaces' profiles, into the shared one from such a workspace, and from a private page or an import.
+It made each copy through a hidden Web Store page in that profile, and in Europe Google's consent page
+(consent.google.com) stood in the way. `dew_webstore_install_v1` installs a store extension the way the store's own
+install does once the person said yes: WebstoreInstaller with the no-prompt approval, the store's signed CRX, marked as
+from the store. `dew_unpacked_load_v1` loads an unpacked one as "Load unpacked" does. Both are two new files plus
+two `cef/BUILD.gn` lines, and one exception in CEF's download delegate: CEF rejects a download with no CEF browser of
+its own (`OnDownloadCreated`), so it lets the Web Store installer's (`DownloadSource::EXTENSION_INSTALLER`) through to
+Chrome's installer. No Chromium file is edited. 0035 is independent of 0033 (allow once) and 0034 (Web Bluetooth
+asks macOS first): it took the next free number, and none needs another. Unlike the patches above, Dew's side (its own
+PR) doesn't fall back: there's no hidden store page any more, so that PR lands only once 0035 is in the release engine.
+
+Before that, 0006 (system passkeys), 0029 (passkeys from a phone or a security key), 0030 (find
 scrolls to its match), 0031 (no quit hang behind macOS's Bluetooth alert) and 0032 (extension prompts asked in
 Dew) moved to the top level together on 2026-11-19, with the official 158 engine that
 holds them (`4C4C4482-5555-3144-A199-B203A2B6FFE2`); their stories are in `../README.md`.

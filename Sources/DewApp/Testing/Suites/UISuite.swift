@@ -198,6 +198,9 @@ final class UISuites: E2ESuiteProvider {
         let r = try await ctx.drag(d, w, t["A"], toPoint: NSPoint(x: plus.midX, y: plus.midY), expectTarget: "newWorkspaceButton")
         try await ctx.waitUntil("new workspace created", timeout: 3) { d.e2eWorkspaces().count > before.count }
         let created = d.e2eWorkspaces().first { !before.contains($0.id) }
+        // It goes with the test, as `ctx.workspace`'s do: left, every later test of a full run had a "127.0.0.1"
+        // workspace in the column, and other tests' pages ended up in it.
+        if let id = created?.id { ctx.onLateCleanup { await d.e2eDeleteWorkspace(id: id) } }
         ctx.expectEqual(created?.tabs.map(\.id), [t["A"]], "new workspace holds the dropped tab")
         // An ordinary workspace named for the page's site, not a random quick one. Dew Agent may rename it.
         ctx.expect(created?.isSpecial == false, "an ordinary workspace")

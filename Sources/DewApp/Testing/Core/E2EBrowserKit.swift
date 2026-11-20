@@ -260,8 +260,15 @@ extension E2EContext {
 
   /// Forgets the fixture site's camera / microphone answer (an Allow stays for the site), so getUserMedia prompts.
   func forgetMediaPermission(profile: ProfileKind = .shared) throws {
+    try forgetSitePermissions([.camera, .microphone], profile: profile)
+  }
+
+  /// Forgets the fixture site's answers for `kinds`. Every fixture shares one site, and an Allow Chromium keeps for it
+  /// (notifications can't be allowed for one visit: `respond(.allow, remember: false)` still saves it) outranks Dew's
+  /// default for every site, so a later test's Never read "granted".
+  func forgetSitePermissions(_ kinds: [ContentSettingKind], profile: ProfileKind = .shared) throws {
     let site = try fixture("/")
-    for kind in [ContentSettingKind.camera, .microphone] { engine.setContentSetting(kind, origin: site, value: .default, profile: profile) }
+    for kind in kinds { engine.setContentSetting(kind, origin: site, value: .default, profile: profile) }
   }
 
   /// Creates a browser in a (new or given) test window, makes it visible/active and optionally waits for load.

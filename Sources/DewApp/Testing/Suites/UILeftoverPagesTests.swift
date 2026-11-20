@@ -109,6 +109,9 @@ extension UISuites {
         opened = []
         _ = try await ctx.js(b, "location.href = \(ctx.jsString(link)), true", userGesture: true)
         try await ctx.waitUntil("\"Open <app>?\" asked again", timeout: 5) { asked() }
+        // Esc is its Cancel's shortcut, there once the card is on screen: pressed as the question was only asked, it went
+        // to the window before the card had it.
+        try await ctx.waitUntil("its Cancel on screen", timeout: 3) { E2EViewFrames.frame("promptModal.button.Cancel", in: w) != nil }
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("Esc cancels", timeout: 3) { !asked() }
         ctx.expect(opened.isEmpty, "nothing opened")

@@ -22,8 +22,8 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       _ = try await ctx.workspace(d, "Bottom", tree: [("a", [])])
       try await ctx.env.ensureForeground(w)
-      let before = app.layout.leftPanelWidth
-      ctx.onCleanup { app.layout.leftPanelWidth = before }
+      let sidebarLayout = E2ESidebarLayout(app.layout)
+      ctx.onCleanup { sidebarLayout.restore(app.layout) }
       app.layout.leftPanelWidth = Metrics.sidebarDefaultWidth
       @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
       try await ctx.waitUntil("Lazy Search is on screen over the wider sidebar", timeout: 3) {
@@ -69,8 +69,8 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       _ = try await ctx.workspace(d, "Widths", tree: [("a", [])])
       try await ctx.env.ensureForeground(w)
-      let before = app.layout.leftPanelWidth
-      ctx.onCleanup { app.layout.leftPanelWidth = before }
+      let sidebarLayout = E2ESidebarLayout(app.layout)
+      ctx.onCleanup { sidebarLayout.restore(app.layout) }
       @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
       for width in [LayoutState.minLeftPanelWidth, 240, Metrics.sidebarDefaultWidth] {
         app.layout.leftPanelWidth = width
@@ -96,10 +96,10 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
       _ = try await ctx.workspace(d, "Widths Quick", tree: [("a", [])])
-      let width = app.layout.leftPanelWidth, previous = app.currentWorkspace
+      let sidebarLayout = E2ESidebarLayout(app.layout), previous = app.currentWorkspace
       ctx.onCleanup {
         app.sidebar.liveResizeWidth = nil
-        app.layout.leftPanelWidth = width
+        sidebarLayout.restore(app.layout)
         if let previous { app.actions.goToWorkspace(previous) }
       }
       app.layout.leftPanelWidth = LayoutState.maxLeftPanelWidth
@@ -219,8 +219,8 @@ extension UISuites {
         ctx.expect(others.allSatisfy { E2EViewFrames.frame($0, in: w) == nil }, "\(words): only its own control shows")
       }
       // At the narrowest sidebar it still stays in the pages' column (the rows' pills, inside the list's bleed).
-      let width = app.layout.leftPanelWidth
-      ctx.onCleanup { app.layout.leftPanelWidth = width }
+      let sidebarLayout = E2ESidebarLayout(app.layout)
+      ctx.onCleanup { sidebarLayout.restore(app.layout) }
       app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
       try await ctx.waitUntil("the sidebar is at its narrowest", timeout: 3) {
         E2EViewFrames.frame("sidebar", in: w).map { abs($0.maxX - LayoutState.minLeftPanelWidth) < 0.5 } == true
@@ -231,7 +231,7 @@ extension UISuites {
       ctx.expect(narrow.minX >= column.minX - 0.5 && narrow.maxX <= column.maxX + 0.5, "at the narrowest the card stays in the pages' column",
                  "card \(narrow), column \(column)")
       _ = ctx.capture(w, "bottom-update-card-narrowest")
-      app.layout.leftPanelWidth = width
+      sidebarLayout.restore(app.layout)
       app.readyUpdateVersion = nil
       try await ctx.waitUntil("the card went", timeout: 3) { E2EViewFrames.frame("sidebar.updateReady", in: w) == nil }
       // Check for updates' answer with no update ready: the card shows for it, in the same place, and goes with it.
@@ -263,12 +263,8 @@ extension UISuites {
 
       // With the sidebar hidden, Check for updates holds it out for the answer (`UpdateCardReveal`), for 5 s after the
       // latest one, then lets it go. (A background run: Dew stands in as the active app.)
-      let (hiddenWidth, hiddenFloating) = (app.layout.leftPanelWidth, app.layout.leftPanelFloatingEnabled)
-      let restoreSidebar = {
-        app.layout.leftPanelFloatingEnabled = hiddenFloating
-        app.layout.leftPanelWidth = hiddenWidth
-      }
-      ctx.onCleanup { app.layout.updateHoldsSidebar = false; restoreSidebar() }
+      let hiddenLayout = E2ESidebarLayout(app.layout)
+      ctx.onCleanup { app.layout.updateHoldsSidebar = false; hiddenLayout.restore(app.layout) }
       app.layout.toggleLeftPanel(focusMode: false)
       try await ctx.waitUntil("the sidebar is hidden", timeout: 3) { !app.layout.sidebarVisible }
       let reveal = UpdateCardReveal(services: app.services)
@@ -290,7 +286,7 @@ extension UISuites {
       reveal.cardChanged(to: .ready)
       try await ctx.waitUntil("the sidebar is let go 5 s after the answer", timeout: 3) { !app.layout.updateHoldsSidebar }
       ctx.expect(!app.layout.sidebarVisible, "the hidden sidebar goes back")
-      restoreSidebar()
+      hiddenLayout.restore(app.layout)
 
       // A split screen with more pages than fit: its New Side Page row is pinned in the bottom place.
       for id in o.suffix(30) { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }

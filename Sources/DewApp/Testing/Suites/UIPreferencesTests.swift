@@ -63,6 +63,8 @@ extension UISuites {
       }
       app.setBoolPreference(.showLinksOnHover, false)
       app.setBoolPreference(.enableAutoHideTopbar, false)
+      // Never and Show all set the default for every site: an answer kept for the fixture site outranks it.
+      try ctx.forgetSitePermissions([.notifications])
 
       let page = try await ctx.workspace(d, "Prefs", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
       let tabID = try ctx.unwrap(UUID(uuidString: page["a"]), "tab id")

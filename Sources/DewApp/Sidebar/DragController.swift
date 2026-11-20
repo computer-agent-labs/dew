@@ -613,6 +613,9 @@ final class DragController {
         local.y = whole >= 0 ? table.rect(ofRow: whole).minY + 0.5 : labelBottom + 0.5
         underHeader = true
       }
+      if table.numberOfRows > 0 {
+        local.y = DragEdgeScroll.rowY(local.y, rowsEnd: table.rect(ofRow: table.numberOfRows - 1).maxY)
+      }
       var index = table.row(at: local)
       guard index >= 0, var row = tabList.row(index, in: table) else { return nil }
       // A section's label is the top of its pages: Main's and the Side section's stand for their New Page button (the

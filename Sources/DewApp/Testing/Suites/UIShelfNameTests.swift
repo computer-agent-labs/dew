@@ -20,6 +20,9 @@ extension UISuites {
       DemoContent.clearShelves(app: app)
       ctx.onCleanup {
         ShelvesModalView.scenarioRows = .init()
+        // Shelves is the command layer's modal (`env.modals`), not one of the page's questions (`app.modals`): left
+        // open, the next test's keys went to it.
+        env.modals.dismiss()
         while app.modals.current != nil { app.modals.dismiss() }
         DemoContent.clearShelves(app: app)
         app.preferences.colorScheme = scheme
