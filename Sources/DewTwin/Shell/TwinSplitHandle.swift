@@ -59,7 +59,10 @@ final class TwinSplitHandle: NSView {
 
   /// Places the handle's hit area round `frame` (the pill's), as SplitHandleView's offset does.
   func place(handle frame: CGRect, gutterWidth: CGFloat, motion: Animation?) {
-    let area = CGRect(x: frame.minX - (gutterWidth - 4) / 2, y: frame.minY - 20, width: gutterWidth, height: 80)
+    // Its origin on a pixel, as SwiftUI places the offset view: a card of an odd height put the pill on a half point and
+    // it was drawn half a pixel high, its ends up to 30 levels off (typing-look captures in a 664 pt window).
+    let unsnapped = CGRect(x: frame.minX - (gutterWidth - 4) / 2, y: frame.minY - 20, width: gutterWidth, height: 80)
+    let area = superview.map { TwinPixelSnap.snap(unsnapped, in: $0) } ?? unsnapped
     TwinLayerMotion.set(self, frame: area, animation: motion)
     pill.position = CGPoint(x: gutterWidth / 2, y: 40)
     // Moved out from under the pointer (the split closed, the window resized): no longer hovered, as SwiftUI's `onHover`
