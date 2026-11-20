@@ -16,12 +16,6 @@ import DewCore
 @MainActor
 final class TwinWorkspaceRowTitle: NSView {
   private let app: AppState
-  /// A paragraph style that cuts with "…" at the end (a name too long for its row).
-  static let truncatingTail: NSParagraphStyle = {
-    let style = NSMutableParagraphStyle()
-    style.lineBreakMode = .byTruncatingTail
-    return style
-  }()
   /// The title's fill: a layer's own background in Core Animation's continuous corner, which is SwiftUI's
   /// `RoundedRectangle(style: .continuous).fill` byte for byte (measured: 0 px at six sizes; the
   /// twin's path, `TwinShapes.continuous`, was 33-54 levels off at every corner).
@@ -391,9 +385,6 @@ final class TwinWorkspaceRowTitle: NSView {
       name.attributedStringValue = NSAttributedString(string: shown.title, attributes: [
         .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
         .kern: 0.1,
-        // The cut in the string's own paragraph style: set only on the label, an attributed string's word wrapping wins and
-        // the name is clipped with no "…" (seen with a long name).
-        .paragraphStyle: Self.truncatingTail,
         .foregroundColor: NSColor.labelColor.opacity(0.9),
       ])
     }

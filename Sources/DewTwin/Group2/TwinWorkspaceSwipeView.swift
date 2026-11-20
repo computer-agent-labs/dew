@@ -994,8 +994,6 @@ final class TwinWorkspaceColumnPreview: NSView {
       name.attributedStringValue = NSAttributedString(string: ws.title, attributes: [
         .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
         .kern: 0.1,
-        // The cut in the string's own paragraph style (on the label alone the name was clipped, no "…").
-        .paragraphStyle: TwinWorkspaceRowTitle.truncatingTail,
         .foregroundColor: NSColor.labelColor.opacity(0.9),
       ])
       let s = name.intrinsicContentSize
