@@ -149,7 +149,7 @@ final class TwinWorkspaceRowPress {
 class TwinWorkspaceRowTileBase: NSView {
   let app: AppState
   let controller: WorkspaceRowController
-  let chip = TwinStillShapeLayer()
+  let chip = TwinStillLayer()
   let ring = TwinStillShapeLayer()
   let press = TwinWorkspaceRowPress()
   var tooltip: TwinToolTip?
@@ -165,7 +165,7 @@ class TwinWorkspaceRowTileBase: NSView {
     self.controller = controller
     super.init(frame: .zero)
     wantsLayer = true
-    chip.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    chip.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(chip)
     ring.actions = ["path": NSNull(), "strokeColor": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull()]
     ring.fillColor = nil
@@ -497,9 +497,8 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     // the frame's hover chip while hovered (not during a drag).
     let lit = isSelected || shown.dropTarget || isDragPlaceholder
     let on = lit || shown.hovered && !shown.sidebarDragging
-    chip.frame = bounds
-    chip.path = TwinShapes.continuous(cell, radius: WorkspaceRowSlots.cellRadius)
-    chip.fillColor = (lit ? shown.tileColor : shown.frameHighlight).cgColor(in: appearance)
+    TwinShapes.fill(chip, cell, radius: WorkspaceRowSlots.cellRadius)
+    chip.backgroundColor = (lit ? shown.tileColor : shown.frameHighlight).cgColor(in: appearance)
     // `.animationWrapper(.easeOut(duration: 0.12), value: isHovered)`.
     let motion = shownOn == nil || shownOn == on ? nil : AnimationPolicy.app(.easeOut(duration: 0.12))
     shownOn = on

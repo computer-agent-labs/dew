@@ -1856,7 +1856,7 @@ final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
 final class TwinShelfPlaceholder: NSView {
   private let app: AppState
   private let card = TwinShelfCard.Flipped()
-  private let bars = TwinStillShapeLayer()
+  private let bars = TwinStillLayer()
   private let border = TwinStillShapeLayer()
   /// The palette's colours as last read.
   private var colors: TwinPaletteColors
@@ -1910,20 +1910,20 @@ final class TwinShelfPlaceholder: NSView {
     border.path = TwinShapes.continuous(frame, radius: 15)
     border.strokeColor = NSColor.secondaryLabelColor.opacity(0.2).cgColor(in: appearance)
     bars.frame = card.bounds
-    bars.fillColor = Self.dimmed(NSColor.secondaryLabelColor.opacity(0.1), by: 0.02, in: appearance).cgColor
     let inner = card.bounds.insetBy(dx: 20, dy: 20)
-    let path = CGMutablePath()
+    // Each bar its own layer, today's `RoundedRectangle(…).fill(bar)`s (TwinShapes.fills).
+    var shapes: [(rect: CGRect, radius: CGFloat)] = []
     // The header row (28 pt, 6 pt above and below): the title's bar centred on it, the chip at the right.
     var y = inner.minY + 6
-    path.addPath(TwinShapes.continuous(CGRect(x: inner.minX, y: y + 8, width: 70, height: 12), radius: 2))
-    path.addPath(TwinShapes.continuous(CGRect(x: inner.maxX - 28, y: y, width: 28, height: 28), radius: 10))
+    shapes.append((CGRect(x: inner.minX, y: y + 8, width: 70, height: 12), 2))
+    shapes.append((CGRect(x: inner.maxX - 28, y: y, width: 28, height: 28), 10))
     y += 28 + 6 + 13
     for _ in 0...5 {
-      path.addPath(TwinShapes.continuous(CGRect(x: inner.minX, y: y + (36 - 15) / 2, width: 15, height: 15), radius: 3.2))
-      path.addPath(TwinShapes.continuous(CGRect(x: inner.minX + 15 + 12, y: y + (36 - 8) / 2, width: 50, height: 8), radius: 2))
+      shapes.append((CGRect(x: inner.minX, y: y + (36 - 15) / 2, width: 15, height: 15), 3.2))
+      shapes.append((CGRect(x: inner.minX + 15 + 12, y: y + (36 - 8) / 2, width: 50, height: 8), 2))
       y += 36 + 13
     }
-    bars.path = path
+    TwinShapes.fills(bars, shapes, color: Self.dimmed(NSColor.secondaryLabelColor.opacity(0.1), by: 0.02, in: appearance).cgColor)
   }
 
   override func isAccessibilityElement() -> Bool { false }

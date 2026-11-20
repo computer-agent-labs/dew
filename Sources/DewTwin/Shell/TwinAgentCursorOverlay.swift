@@ -109,7 +109,7 @@ final class TwinAgentCursorOverlay: NSView {
 /// Motion: it appears and fades without moving.
 @MainActor
 final class TwinAgentTargetBox: NSView {
-  private let fill = TwinStillShapeLayer()
+  private let fill = TwinStillLayer()
   private let edge = TwinStillShapeLayer()
   private let brackets = TwinStillShapeLayer()
   private var fadeTimer: Timer?
@@ -145,9 +145,8 @@ final class TwinAgentTargetBox: NSView {
     let radius = AgentCursorBox.radius(frame)
     self.frame = frame
     let local = CGRect(origin: .zero, size: frame.size)
-    fill.frame = local
-    fill.path = TwinShapes.continuous(local, radius: radius)
-    fill.fillColor = colour.withAlphaComponent(0.06).cgColor
+    TwinShapes.fill(fill, local, radius: radius)
+    fill.backgroundColor = colour.withAlphaComponent(0.06).cgColor
     let path = TwinAgentShapes.brackets(in: local, radius: radius)
     brackets.frame = local
     brackets.path = path

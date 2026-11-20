@@ -114,7 +114,7 @@ enum TwinWhatsNew {
     private var monitor: Any?
     private(set) var showingEarlier = TwinWhatsNew.opensOnEarlier
 
-    private let background = TwinStillShapeLayer()
+    private let background = TwinStillLayer()
     private let edge = TwinStillShapeLayer()
     private let logo = TwinStillLayer()
     private let logoEdge = TwinStillShapeLayer()
@@ -133,7 +133,7 @@ enum TwinWhatsNew {
       super.init(frame: CGRect(x: 0, y: 0, width: TwinWhatsNew.width, height: 1))
       wantsLayer = true
       layer?.masksToBounds = false
-      for l in [background, edge, logoEdge] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull()] }
+      for l in [background, edge, logoEdge] as [CALayer] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "backgroundColor": NSNull()] }
       layer?.addSublayer(background)
       layer?.addSublayer(edge)
       logo.contentsGravity = .resizeAspect
@@ -300,12 +300,11 @@ enum TwinWhatsNew {
       let x = TwinWhatsNew.inset
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      // The card: its fill, its shadow (the shape's alone), its 1 pt edge inside.
-      let shape = TwinShapes.continuous(bounds, radius: TwinWhatsNew.cornerRadius)
-      background.frame = bounds
-      background.path = shape
-      background.fillColor = TwinWhatsNew.color(inks.card).cgColor
-      background.shadowPath = shape
+      // The card: its fill (the layer's own background in Core Animation's continuous corner, TwinShapes.fill), its
+      // shadow (the shape's alone), its 1 pt edge inside.
+      TwinShapes.fill(background, bounds, radius: TwinWhatsNew.cornerRadius)
+      background.backgroundColor = TwinWhatsNew.color(inks.card).cgColor
+      background.shadowPath = TwinShapes.continuous(bounds, radius: TwinWhatsNew.cornerRadius)
       background.shadowColor = NSColor.black.cgColor
       background.shadowOpacity = 0.35
       background.shadowRadius = 30
@@ -638,8 +637,8 @@ enum TwinWhatsNew {
   /// after the title; primary 6 % over it while hovered.
   final class UpdateButton: NSView {
     private let action: () -> Void
-    private let fill = TwinStillShapeLayer()
-    private let hover = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
+    private let hover = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "")
     private let hintLabel: TwinLabel?
     private let hintSymbol = TwinStillLayer()
@@ -657,7 +656,7 @@ enum TwinWhatsNew {
       hintLabel = hint.flatMap { $0 == "return" ? nil : TwinLabel(labelWithString: $0) }
       super.init(frame: .zero)
       wantsLayer = true
-      for l in [self.fill, hover] { l.actions = ["path": NSNull(), "fillColor": NSNull()] }
+      for l in [self.fill, hover] { l.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull()] }
       layer?.addSublayer(self.fill)
       layer?.addSublayer(hover)
       fillColor = fill
@@ -712,13 +711,10 @@ enum TwinWhatsNew {
       super.layout()
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      let shape = TwinShapes.continuous(bounds, radius: 9)
-      fill.frame = bounds
-      fill.path = shape
-      fill.fillColor = fillColor.cgColor(in: effectiveAppearance)
-      hover.frame = bounds
-      hover.path = shape
-      hover.fillColor = NSColor.labelColor.withAlphaComponent(hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
+      TwinShapes.fill(fill, bounds, radius: 9)
+      fill.backgroundColor = fillColor.cgColor(in: effectiveAppearance)
+      TwinShapes.fill(hover, bounds, radius: 9)
+      hover.backgroundColor = NSColor.labelColor.withAlphaComponent(hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: 16 - 2, y: ((bounds.height - ls.height) / 2).rounded(), width: ls.width, height: ls.height)
       var x = (16 + Self.textWidth(label) + 18).rounded()

@@ -899,7 +899,7 @@ final class TwinWorkspaceRowView: NSView {
   /// `WorkspaceRowRestBackground`: the row's colour (the frame's glass at its fill on a glass frame) with the page rows' own
   /// emboss, `bleed` inside its frame all round for the shadow. Never takes the pointer.
   final class RestBackground: NSView {
-    private let fill = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
     private let emboss = TwinEmboss()
     private var glass: NSView?
     private let glassFill = TwinGlassFillView()
@@ -913,7 +913,7 @@ final class TwinWorkspaceRowView: NSView {
       // group, the fill went through an 8-bit offscreen pass and came out a level apart (light 247,245,244 for 245; dark
       // 36,39,44 for 38,45; layer trees of both apps logged at t = 0.72 s).
       layer?.allowsGroupOpacity = false
-      fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(emboss.shadow)
       layer?.addSublayer(fill)
       layer?.addSublayer(emboss.light)
@@ -954,7 +954,7 @@ final class TwinWorkspaceRowView: NSView {
         glass?.removeFromSuperview()
         glass = nil
         fill.isHidden = false
-        fill.fillColor = color.cgColor(in: appearance)
+        fill.backgroundColor = color.cgColor(in: appearance)
       }
       needsLayout = true
     }
@@ -964,8 +964,7 @@ final class TwinWorkspaceRowView: NSView {
       let shape = bounds.insetBy(dx: TwinWorkspaceRowView.bleed, dy: TwinWorkspaceRowView.bleed)
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      fill.frame = bounds
-      fill.path = TwinShapes.continuous(shape, radius: TwinWorkspaceRowView.cornerRadius)
+      TwinShapes.fill(fill, shape, radius: TwinWorkspaceRowView.cornerRadius)
       glass?.frame = shape
       glassFill.frame = glass?.bounds ?? .zero
       emboss.update(rect: shape, cornerRadius: TwinWorkspaceRowView.cornerRadius, dark: dark, isOn: true)

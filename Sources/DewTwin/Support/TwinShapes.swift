@@ -1,5 +1,6 @@
 import CoreGraphics
 import DewCore
+import QuartzCore
 
 /// Shapes the twin draws (SwiftUI's `RoundedRectangle` and friends, as `CGPath`s).
 enum TwinShapes {
@@ -8,6 +9,37 @@ enum TwinShapes {
   /// before.
   static func roundedRect(_ rect: CGRect, radius: CGFloat) -> CGPath {
     WindowCorners.layerCurve == .continuous ? continuous(rect, radius: radius) : circular(rect, radius: radius)
+  }
+
+  /// SwiftUI's `RoundedRectangle(cornerRadius: radius, style: .continuous).fill(c)`, and `Capsule().fill(c)` (radius half
+  /// the shorter side), byte for byte: `layer` on `rect`, its own background in Core Animation's continuous corner, at
+  /// SwiftUI's radius (at most half the shorter side). Its fill is its `backgroundColor`; its sublayers and contents
+  /// aren't cut (no `masksToBounds`). Pixel sweep, harness at 1x: 0 px at every
+  /// whole-point size tried, rounded rects and capsules; `continuous(_:radius:)` filled in a shape layer was 33-54 levels
+  /// off at every corner, and a circular corner is no better. Strokes, dashes, masks and shadow paths stay on the path.
+  static func fill(_ layer: CALayer, _ rect: CGRect, radius: CGFloat) {
+    layer.frame = rect
+    layer.cornerRadius = max(0, min(radius, rect.width / 2, rect.height / 2))
+    layer.cornerCurve = .continuous
+  }
+
+  /// Several `fill(_:_:radius:)`s of one colour in `container` (its sublayers, made as needed and kept in order): what a
+  /// row of `RoundedRectangle(…).fill(c)` siblings is, where the twin drew them as one path. `container`'s own opacity
+  /// goes on each piece as it's drawn, not on the group (`allowsGroupOpacity` off), as one shape layer's did.
+  static func fills(_ container: CALayer, _ shapes: [(rect: CGRect, radius: CGFloat)], color: CGColor) {
+    container.allowsGroupOpacity = false
+    var pieces = container.sublayers ?? []
+    while pieces.count < shapes.count {
+      let piece = TwinStillLayer()
+      container.addSublayer(piece)
+      pieces.append(piece)
+    }
+    for (k, piece) in pieces.enumerated() {
+      piece.isHidden = k >= shapes.count
+      guard k < shapes.count else { continue }
+      fill(piece, shapes[k].rect, radius: shapes[k].radius)
+      piece.backgroundColor = color
+    }
   }
 
   static func circular(_ rect: CGRect, radius: CGFloat) -> CGPath {

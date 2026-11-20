@@ -361,7 +361,7 @@ final class TwinWorkspaceColumn: NSView {
   final class Tile: NSView {
     private let app: AppState
     let workspace: Workspace
-    private let fill = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
     /// Open in another window, pressed into the glass (`PressedInGlass`; group 2's, as the row's tile).
     private let glass = TwinPressedInGlass()
     private let icon = TwinStillLayer()
@@ -468,7 +468,7 @@ final class TwinWorkspaceColumn: NSView {
         if self.workspace.isQuick { return [DewToolTip(self.workspace.displayTitle, shortcut: self.app.keycaps(.goToQuick))] }
         return [DewToolTip(self.workspace.displayTitle, shortcut: self.number.map { self.app.keycaps(.goToWorkspace($0 - 1)) } ?? [])]
       }
-      fill.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
+      fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "opacity": NSNull()]
       layer?.addSublayer(fill)
       layer?.insertSublayer(glass, above: fill)
       icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
@@ -526,9 +526,8 @@ final class TwinWorkspaceColumn: NSView {
       let dropTarget = shown.dropTarget
       let hovered = hovering && !shown.sidebarDragging
       let color = selected || dropTarget || isPlaceholder ? shown.tile : shown.frameHighlight
-      fill.frame = bounds
-      fill.path = TwinShapes.continuous(bounds, radius: 10)
-      fill.fillColor = (isPlaceholder ? color.opacity(0.4) : color).cgColor(in: appearance)
+      TwinShapes.fill(fill, bounds, radius: 10)
+      fill.backgroundColor = (isPlaceholder ? color.opacity(0.4) : color).cgColor(in: appearance)
       fill.opacity = selected || dropTarget || hovered || isPlaceholder ? 1 : 0
       // An unread workspace's tile glows in the accent (50 %, r4).
       fill.shadowColor = shown.accent.cgColor(in: appearance)
@@ -820,7 +819,7 @@ final class NewWorkspaceTile: NSView {
   private var pulsing = false { didSet { if pulsing != oldValue { TwinPulse.set(pulsing, on: content) } } }
   /// The chip and the glyph, the layer the pulse scales.
   private let content = TwinStillLayer()
-  private let chip = TwinStillShapeLayer()
+  private let chip = TwinStillLayer()
   private let glyph = TwinStillLayer()
   private var hovering = false
   private var tracking: NSTrackingArea?
@@ -836,7 +835,7 @@ final class NewWorkspaceTile: NSView {
     super.init(frame: frame)
     E2EViewFramesTwin.anchor(self, "sidebar.newWorkspace")  // today's uiAnchor sidebar.newWorkspace on NewWorkspaceButton
     wantsLayer = true
-    chip.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
+    chip.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(content)
     content.addSublayer(chip)
     content.addSublayer(glyph)
@@ -866,9 +865,8 @@ final class NewWorkspaceTile: NSView {
     }
     // `showHover`: hovered while nothing is dragged, or a dragged page over it.
     let showHover = (hovering && !shown.sidebarDragging) || shown.highlighted
-    chip.frame = bounds
-    chip.path = TwinShapes.continuous(bounds, radius: 10)
-    chip.fillColor = shown.colors.frameHighlight.cgColor(in: appearance)
+    TwinShapes.fill(chip, bounds, radius: 10)
+    chip.backgroundColor = shown.colors.frameHighlight.cgColor(in: appearance)
     chip.opacity = showHover ? 1 : (shown.pulse ? 0.5 : 0)
     // Today's `.foregroundColor(.secondary).opacity(0.5)`: the secondary label's ink at its own alpha, times 0.5. A palette
     // colour's alpha is applied twice in a symbol's picture (the ＋ had half today's ink), so the glyph is

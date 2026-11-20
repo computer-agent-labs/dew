@@ -80,10 +80,8 @@ final class TwinTopBarButton: NSView {
     }
     layer?.addSublayer(content)
     content.addSublayer(glyph)
-    for l in [track, bar] {
-      l.cornerRadius = 1
-      content.addSublayer(l)
-    }
+    // Today's `Capsule().fill`s: Core Animation's continuous corner at half the height (TwinShapes.fill).
+    for l in [track, bar] { content.addSublayer(l) }
     setAccessibilityIdentifier(identifier)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
@@ -195,9 +193,9 @@ final class TwinTopBarButton: NSView {
     bar.isHidden = !showsBar
     if let progress {
       let x = (size.width - 25) / 2
-      track.frame = CGRect(x: x, y: glyphSize.height + 2, width: 25, height: 2)
+      TwinShapes.fill(track, CGRect(x: x, y: glyphSize.height + 2, width: 25, height: 2), radius: 1)
       track.backgroundColor = NSColor.gray.withAlphaComponent(0.4).cgColor
-      bar.frame = CGRect(x: x, y: glyphSize.height + 2, width: 25 * max(0, min(1, progress)), height: 2)
+      TwinShapes.fill(bar, CGRect(x: x, y: glyphSize.height + 2, width: 25 * max(0, min(1, progress)), height: 2), radius: 1)
       bar.backgroundColor = progressTint.cgColor(in: effectiveAppearance)
     }
     placeProgressProbe(showsBar: showsBar, contentSize: size)

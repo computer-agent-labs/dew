@@ -1402,7 +1402,7 @@ struct TwinSetupCalloutAction: Identifiable {
 final class TwinSetupCalloutButton: TwinSetupButton {
   let kind: TwinSetupCalloutAction.Kind
   private let label: NSTextField
-  private let fill = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let fill = TwinSetupLayers.quiet(TwinStillLayer())
 
   init(_ action: TwinSetupCalloutAction) {
     kind = action.kind
@@ -1435,10 +1435,10 @@ final class TwinSetupCalloutButton: TwinSetupButton {
     case .filled: label.textColor = TwinSetupColors.onAccent
     case .quiet: label.textColor = .secondaryLabelColor
     }
-    fill.frame = bounds
-    fill.path = kind == .filled || kind == .tinted ? TwinShapes.continuous(bounds, radius: 7) : nil
-    fill.fillColor = kind == .filled ? TwinSetupColors.accent.cgColor(in: appearance)
-      : TwinSetupColors.accent.opacity(0.16).cgColor(in: appearance)
+    // The layer's own background in Core Animation's continuous corner (TwinShapes.fill); none for a link or quiet one.
+    TwinShapes.fill(fill, bounds, radius: 7)
+    fill.backgroundColor = kind == .filled ? TwinSetupColors.accent.cgColor(in: appearance)
+      : kind == .tinted ? TwinSetupColors.accent.opacity(0.16).cgColor(in: appearance) : nil
     let s = TwinSetupText.size(label)
     TwinSetupText.place(label, x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
   }
@@ -1454,7 +1454,7 @@ final class TwinSetupCalloutButton: TwinSetupButton {
 final class TwinSetupPromptCallout: TwinSetupBox {
   let icon: String
   let done: Bool
-  private let backdrop = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let backdrop = TwinSetupLayers.quiet(TwinStillLayer())
   private let edge = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private let disc = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private let glyph = TwinSetupLayers.quiet(TwinStillLayer())
@@ -1507,9 +1507,8 @@ final class TwinSetupPromptCallout: TwinSetupBox {
     let appearance = effectiveAppearance
     let dark = isDark
     let tint: NSColor = done ? .systemGreen : TwinSetupColors.accent
-    backdrop.frame = bounds
-    backdrop.path = TwinShapes.continuous(bounds, radius: 11)
-    backdrop.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.55).cgColor
+    TwinShapes.fill(backdrop, bounds, radius: 11)
+    backdrop.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.55).cgColor
     edge.frame = bounds
     edge.path = TwinSetupLayers.border(bounds, radius: 11, lineWidth: 1)
     edge.strokeColor = tint.opacity(0.35).cgColor(in: appearance)
@@ -1583,9 +1582,9 @@ final class TwinSetupAppIcon: TwinSetupDecor {
   let size: CGFloat
   let fallback: String
   private let body = TwinSetupLayers.quiet(TwinStillLayer())
-  private let plate = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let plate = TwinSetupLayers.quiet(TwinStillLayer())
   private let picture = TwinSetupLayers.quiet(TwinStillLayer())
-  private let well = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let well = TwinSetupLayers.quiet(TwinStillLayer())
   private let glyph = TwinSetupLayers.quiet(TwinStillLayer())
 
   init(image: NSImage?, size: CGFloat = 28, fallback: String = "globe") {
@@ -1629,17 +1628,15 @@ final class TwinSetupAppIcon: TwinSetupDecor {
       body.shadowRadius = size / 40 + 0.6
       body.shadowOffset = TwinShadow.offset(down: size / 60 + 0.3, for: body)
       let plateSide = size * 0.8
-      plate.frame = bounds
-      plate.path = TwinShapes.continuous(CGRect(x: box.midX - plateSide / 2, y: box.midY - plateSide / 2, width: plateSide, height: plateSide),
-                                         radius: plateSide * 0.225)
-      plate.fillColor = NSColor.white.withAlphaComponent(isDark ? 0.92 : 1).cgColor
+      TwinShapes.fill(plate, CGRect(x: box.midX - plateSide / 2, y: box.midY - plateSide / 2, width: plateSide, height: plateSide),
+                      radius: plateSide * 0.225)
+      plate.backgroundColor = NSColor.white.withAlphaComponent(isDark ? 0.92 : 1).cgColor
       picture.frame = box
       picture.contents = image.layerContents(forContentsScale: scale)
       picture.contentsScale = scale
     } else {
-      well.frame = bounds
-      well.path = TwinShapes.continuous(box, radius: size * 0.22)
-      well.fillColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+      TwinShapes.fill(well, box, radius: size * 0.22)
+      well.backgroundColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
       if let g = TwinSymbols.image(fallback, pointSize: size * 0.45, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
         g.apply(to: glyph)
         glyph.frame = CGRect(x: box.midX - g.size.width / 2, y: box.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
@@ -1700,7 +1697,7 @@ final class TwinSetupIconCluster: TwinSetupDecor {
 /// hairline in light, 5 % with a white 8 % one in dark.
 @MainActor
 final class TwinSetupListWell: TwinSetupDecor {
-  private let shape = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let shape = TwinSetupLayers.quiet(TwinStillLayer())
   private let hairline = TwinSetupLayers.quiet(TwinStillShapeLayer())
 
   override init(frame frameRect: NSRect) {
@@ -1717,9 +1714,8 @@ final class TwinSetupListWell: TwinSetupDecor {
   override func layout() {
     super.layout()
     let dark = isDark
-    shape.frame = bounds
-    shape.path = TwinShapes.continuous(bounds, radius: 12)
-    shape.fillColor = NSColor.white.withAlphaComponent(dark ? 0.05 : 0.55).cgColor
+    TwinShapes.fill(shape, bounds, radius: 12)
+    shape.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.05 : 0.55).cgColor
     hairline.frame = bounds
     hairline.path = TwinSetupLayers.border(bounds, radius: 12, lineWidth: 0.5)
     hairline.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.07)).cgColor

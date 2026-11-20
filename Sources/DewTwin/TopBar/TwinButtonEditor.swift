@@ -165,7 +165,7 @@ final class TwinButtonEditorLayer: NSView {
   /// `ButtonDragPreview`: the button under the pointer (its glyph, 30 pt, on the regular material in an 8 pt corner with a
   /// soft shadow), and the accent's line where it would land. Takes no clicks.
   private final class DragPreview: NSView {
-    private let mark = TwinStillShapeLayer()
+    private let mark = TwinStillLayer()
     /// The chip (tagged `buttonEditor.dragging`): our regular material (today's `.regularMaterial`, never Apple's
     /// `NSVisualEffectView`) in an 8 pt continuous corner, the glyph over it. The material is made on the first
     /// drag (no blur in the window at rest).
@@ -219,9 +219,9 @@ final class TwinButtonEditorLayer: NSView {
       let appearance = effectiveAppearance
       if let rect = editing.mark(for: editing.target(at: drag.location, for: drag)) {
         mark.isHidden = false
-        mark.frame = rect
-        mark.path = CGPath(roundedRect: CGRect(origin: .zero, size: rect.size), cornerWidth: rect.width / 2, cornerHeight: rect.width / 2, transform: nil)
-        mark.fillColor = app.palette.accent.cgColor(in: appearance)
+        // Today's `Capsule().fill(accent)` (TwinShapes.fill).
+        TwinShapes.fill(mark, rect, radius: min(rect.width, rect.height) / 2)
+        mark.backgroundColor = app.palette.accent.cgColor(in: appearance)
       } else {
         mark.isHidden = true
       }
@@ -774,7 +774,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
   /// lines at 10 pt under it, 1 pt apart, 10 pt in from the leading edge (8 trailing), 6 pt from the top and bottom, on
   /// the primary at 5 % (8 % hovered, Hidden's) in an 8 pt continuous corner.
   class Card: NSView {
-    let fill = TwinStillShapeLayer()
+    let fill = TwinStillLayer()
     let iconLayer = TwinStillLayer()
     let title = TwinLabel(labelWithString: "")
     var lines: [TwinLabel] = []
@@ -830,9 +830,8 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      fill.frame = bounds
-      fill.path = TwinShapes.continuous(bounds, radius: 8)
-      fill.fillColor = NSColor.labelColor.opacity(hoverable && hovering ? 0.08 : 0.05).cgColor(in: appearance)
+      TwinShapes.fill(fill, bounds, radius: 8)
+      fill.backgroundColor = NSColor.labelColor.opacity(hoverable && hovering ? 0.08 : 0.05).cgColor(in: appearance)
       let boxHeight: CGFloat = icon.isIconLike ? 17 : 20
       if let drawn = TwinIconGlyph.draw(icon, .init(color: NSColor.labelColor.opacity(0.8), fontSize: 16, size: 20, height: boxHeight,
                                                     imageCornerRadius: 3, templateRendering: true),
@@ -1167,7 +1166,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
   final class SpaceChip: NSView {
     private unowned let app: AppState
     var action: (() -> Void)?
-    private let fill = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
     private let glyph = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "Space")
     /// Hovered once the pointer moves onto it (`onHover`).
@@ -1230,9 +1229,8 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      fill.frame = bounds
-      fill.path = TwinShapes.continuous(bounds, radius: 6)
-      fill.fillColor = NSColor.labelColor.opacity(hover.hovering ? 0.09 : 0.05).cgColor(in: appearance)
+      TwinShapes.fill(fill, bounds, radius: 6)
+      fill.backgroundColor = NSColor.labelColor.opacity(hover.hovering ? 0.09 : 0.05).cgColor(in: appearance)
       let scale = window?.backingScaleFactor ?? 2
       // SwiftUI puts each view's origin on a pixel: the glyph centred, the words 5 pt after it (their label 2 pt before).
       func pixel(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }

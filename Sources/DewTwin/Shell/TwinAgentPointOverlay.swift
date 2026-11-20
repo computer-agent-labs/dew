@@ -268,9 +268,9 @@ final class TwinAgentPointing: NSView {
     holder.shadowRadius = 4
     holder.shadowOffset = .zero
     let local = CGRect(origin: .zero, size: box.size)
-    let fill = TwinStillShapeLayer()
-    fill.path = TwinShapes.continuous(local, radius: radius)
-    fill.fillColor = colour.withAlphaComponent(0.05).cgColor
+    let fill = TwinStillLayer()
+    TwinShapes.fill(fill, local, radius: radius)
+    fill.backgroundColor = colour.withAlphaComponent(0.05).cgColor
     holder.addSublayer(fill)
     let brackets = TwinAgentShapes.brackets(in: local, radius: radius)
     if lightEdge {

@@ -2522,7 +2522,7 @@ final class TwinImportFolderGuideView: NSView {
   private let label: NSTextField
   private let dots: TwinStepDots?
   private var arrow: TwinNudgingArrow?
-  private let fill = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let fill = TwinSetupLayers.quiet(TwinStillLayer())
   private let edge = TwinSetupLayers.quiet(TwinStillShapeLayer())
   var width: CGFloat? { didSet { if width != oldValue { needsLayout = true } } }
   var pointsDown = false { didSet { if pointsDown != oldValue || arrow == nil { makeArrow() } } }
@@ -2586,9 +2586,8 @@ final class TwinImportFolderGuideView: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    fill.frame = bounds
-    fill.path = TwinShapes.continuous(bounds, radius: 16)
-    fill.fillColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
+    TwinShapes.fill(fill, bounds, radius: 16)
+    fill.backgroundColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
     edge.frame = bounds
     edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 15.5)
     edge.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)

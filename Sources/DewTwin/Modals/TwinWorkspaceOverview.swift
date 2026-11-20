@@ -179,7 +179,8 @@ final class TwinWorkspaceOverview: NSView {
     // The search.
     searchBox.wantsLayer = true
     fieldBox.lineWidth = 0.5
-    fieldBox.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    fieldBox.actions = ["path": NSNull(), "backgroundColor": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    fieldBox.fillColor = nil
     searchBox.layer?.addSublayer(fieldBox)
     glassGlyph.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
     searchBox.layer?.addSublayer(glassGlyph)
@@ -519,9 +520,11 @@ final class TwinWorkspaceOverview: NSView {
     let fieldWidth = max(0, min(380, bounds.width - 2 * inset - 2 * 178))
     searchBox.frame = CGRect(x: (bounds.width - fieldWidth) / 2, y: 18, width: fieldWidth, height: 38)
     let box = searchBox.bounds
-    fieldBox.frame = box
+    // The fill is the layer's own background in Core Animation's continuous corner (TwinShapes.fill); the strokeBorder
+    // stays on the path.
+    TwinShapes.fill(fieldBox, box, radius: 10)
     fieldBox.path = TwinShapes.continuous(box.insetBy(dx: 0.25, dy: 0.25), radius: 10)
-    fieldBox.fillColor = NSColor.labelColor.opacity(dark ? 0.05 : 0.035).cgColor(in: appearance)
+    fieldBox.backgroundColor = NSColor.labelColor.opacity(dark ? 0.05 : 0.035).cgColor(in: appearance)
     fieldBox.strokeColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
     var fx: CGFloat = 12
     if let image = TwinSymbols.image("magnifyingglass", pointSize: 14, weight: .medium, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
@@ -844,7 +847,7 @@ final class TwinWorkspaceOverview: NSView {
     private let shape = TwinStillShapeLayer()
     private let glyph = TwinWorkspaceOverview.still()
     private let title = TwinLabel(labelWithString: "")
-    private let badge = TwinStillShapeLayer()
+    private let badge = TwinStillLayer()
     private let badgeLabel = TwinLabel(labelWithString: "")
     private var dragging: WorkspaceOverviewState.Dragging?
     private var targeted = false
@@ -857,7 +860,9 @@ final class TwinWorkspaceOverview: NSView {
       self.app = app
       super.init(frame: .zero)
       wantsLayer = true
-      for l in [shape, badge] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()] }
+      for l in [shape, badge] as [CALayer] {
+        l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      }
       shape.lineWidth = 0.5
       layer?.addSublayer(shape)
       layer?.addSublayer(glyph)
@@ -908,9 +913,12 @@ final class TwinWorkspaceOverview: NSView {
       let dark = ColorMath.isDark(appearance)
       let accent = colors.accent
       let path = TwinShapes.continuous(bounds, radius: Metrics.tabRowCornerRadius)
-      shape.frame = bounds
+      // `shape.fill(theme.background)`: the layer's own background in Core Animation's continuous corner (TwinShapes.fill);
+      // its `strokeBorder` (0.5 pt) stays on the path.
+      TwinShapes.fill(shape, bounds, radius: Metrics.tabRowCornerRadius)
+      shape.backgroundColor = colors.background.cgColor(in: appearance)
       shape.path = TwinShapes.continuous(bounds.insetBy(dx: 0.25, dy: 0.25), radius: Metrics.tabRowCornerRadius - 0.25)
-      shape.fillColor = colors.background.cgColor(in: appearance)
+      shape.fillColor = nil
       shape.strokeColor = NSColor.labelColor.opacity(dark ? 0.16 : 0.1).cgColor(in: appearance)
       layer?.shadowPath = path
       layer?.shadowColor = NSColor.black.cgColor
@@ -926,9 +934,8 @@ final class TwinWorkspaceOverview: NSView {
       if !badge.isHidden {
         let bx = title.frame.maxX - 2 + 8
         let rect = CGRect(x: bx, y: midY - 8, width: badgeWidth, height: 16)
-        badge.frame = bounds
-        badge.path = TwinShapes.continuous(rect, radius: 8)
-        badge.fillColor = accent.cgColor(in: appearance)
+        TwinShapes.fill(badge, rect, radius: 8)  // `Capsule().fill(theme.accent)`
+        badge.backgroundColor = accent.cgColor(in: appearance)
         badgeLabel.textColor = NSColor.white.readable(on: accent, minimum: Contrast.icon)
         TwinWorkspaceOverview.place(badgeLabel, x: bx + 5, midY: midY)
       }
@@ -1004,8 +1011,8 @@ extension TwinWorkspaceOverview {
     private lazy var stroke = TwinStillShapeLayer()
     private lazy var dropOutline = TwinDropOutline()
     private lazy var footer = PassThrough()
-    private lazy var footerPill = TwinStillShapeLayer()
-    private lazy var footerLit = TwinStillShapeLayer()
+    private lazy var footerPill = TwinStillLayer()
+    private lazy var footerLit = TwinStillLayer()
     private lazy var footerLabel = TwinLabel(labelWithString: "Drop pages here")
     private var observation: TwinObservation?
     private var raiseObservation: TwinObservation?
@@ -1144,7 +1151,7 @@ extension TwinWorkspaceOverview {
       footer.layer?.opacity = 0
       footer.alphaValue = 0
       for l in [footerPill, footerLit] {
-        l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        l.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
         footer.layer?.addSublayer(l)
       }
       footerLabel.font = .systemFont(ofSize: 12, weight: .medium)
@@ -1410,13 +1417,10 @@ extension TwinWorkspaceOverview {
       dropOutline.update(overlay.bounds, in: overlay.bounds, color: colors.accent, lit: isTarget, cornerRadius: radius, appearance: appearance)
       TwinLayerMotion.set(dropOutline.layer, "opacity", to: allowed ? 1 : 0, animation: motion)
       footer.frame = CGRect(x: 10, y: bounds.height - 10 - 36, width: max(0, bounds.width - 20), height: 36)
-      let pill = TwinShapes.continuous(footer.bounds, radius: Metrics.tabRowCornerRadius)
-      footerPill.frame = footer.bounds
-      footerPill.path = pill
-      footerPill.fillColor = colors.background.cgColor(in: appearance)
-      footerLit.frame = footer.bounds
-      footerLit.path = pill
-      footerLit.fillColor = colors.accent.opacity(isTarget ? 0.12 : 0).cgColor(in: appearance)
+      TwinShapes.fill(footerPill, footer.bounds, radius: Metrics.tabRowCornerRadius)
+      footerPill.backgroundColor = colors.background.cgColor(in: appearance)
+      TwinShapes.fill(footerLit, footer.bounds, radius: Metrics.tabRowCornerRadius)
+      footerLit.backgroundColor = colors.accent.opacity(isTarget ? 0.12 : 0).cgColor(in: appearance)
       footerLabel.textColor = colors.accent.highlighted(.mild)
       let fs = footerLabel.intrinsicContentSize
       footerLabel.frame = CGRect(x: (footer.bounds.width - fs.width) / 2, y: (36 - fs.height) / 2, width: fs.width, height: fs.height)
@@ -1858,7 +1862,7 @@ extension TwinWorkspaceOverview {
   final class Chip: Base {
     private let app: AppState
     private let symbol: String
-    private let capsule = TwinStillShapeLayer()
+    private let capsule = TwinStillLayer()
     private let glyph = TwinWorkspaceOverview.still()
     private let label: TwinLabel
     private var tip: TwinToolTip?
@@ -1869,7 +1873,7 @@ extension TwinWorkspaceOverview {
       label = TwinLabel(labelWithString: title)
       super.init(frame: .zero)
       wantsLayer = true
-      capsule.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      capsule.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(capsule)
       layer?.addSublayer(glyph)
       label.font = .systemFont(ofSize: 10.5, weight: .medium)
@@ -1895,9 +1899,8 @@ extension TwinWorkspaceOverview {
       super.layout()
       let appearance = effectiveAppearance
       let dark = ColorMath.isDark(appearance)
-      capsule.frame = bounds
-      capsule.path = TwinShapes.continuous(bounds, radius: bounds.height / 2)
-      capsule.fillColor = NSColor.labelColor.opacity(dark ? 0.09 : 0.06).cgColor(in: appearance)
+      TwinShapes.fill(capsule, bounds, radius: bounds.height / 2)  // `Capsule().fill`
+      capsule.backgroundColor = NSColor.labelColor.opacity(dark ? 0.09 : 0.06).cgColor(in: appearance)
       let midY = bounds.height / 2
       let w = TwinWorkspaceOverview.place(glyph, symbol: symbol, pointSize: 8, weight: .semibold, color: .secondaryLabelColor, x: 5, midY: midY,
                                           appearance: appearance, scale: window?.backingScaleFactor ?? 2)

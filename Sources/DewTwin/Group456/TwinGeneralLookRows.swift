@@ -492,7 +492,7 @@ final class TwinSettingsChoiceTile: NSView {
 /// accent's 1.5 pt ring. Changes show at once (no animation today).
 @MainActor
 final class TwinSettingsChoiceTileBackground {
-  private let fill = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let fill = TwinSetupLayers.quiet(TwinStillLayer())
   private let edge = TwinSetupLayers.quiet(TwinStillShapeLayer())
 
   init() {
@@ -513,18 +513,18 @@ final class TwinSettingsChoiceTileBackground {
   func update(bounds: CGRect, on: Bool, hovered: Bool, dark: Bool, accent: NSColor, appearance: NSAppearance) {
     let radius: CGFloat = 12
     let shape = TwinShapes.continuous(bounds, radius: radius)
-    fill.frame = bounds
+    // The fill: the layer's own background in Core Animation's continuous corner (TwinShapes.fill).
+    TwinShapes.fill(fill, bounds, radius: radius)
     edge.frame = bounds
-    fill.path = shape
     if on {
-      fill.fillColor = NSColor.white.withAlphaComponent(dark ? 0.13 : 0.85).cgColor
+      fill.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.13 : 0.85).cgColor
       fill.shadowPath = shape
       fill.shadowOpacity = dark ? 0.25 : 0.08
       edge.lineWidth = 1.5
       edge.path = TwinSetupLayers.border(bounds, radius: radius, lineWidth: 1.5)
       edge.strokeColor = accent.cgColor(in: appearance)
     } else {
-      fill.fillColor = NSColor.white.withAlphaComponent(dark ? (hovered ? 0.1 : 0.06) : (hovered ? 0.75 : 0.55)).cgColor
+      fill.backgroundColor = NSColor.white.withAlphaComponent(dark ? (hovered ? 0.1 : 0.06) : (hovered ? 0.75 : 0.55)).cgColor
       fill.shadowPath = nil
       fill.shadowOpacity = 0
       edge.lineWidth = 0.5

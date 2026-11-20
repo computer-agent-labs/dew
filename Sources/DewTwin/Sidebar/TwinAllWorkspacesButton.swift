@@ -11,7 +11,7 @@ import DewCore
 final class TwinAllWorkspacesButton: NSView {
   private let app: AppState
   let compact: Bool
-  private let chip = TwinStillShapeLayer()
+  private let chip = TwinStillLayer()
   private let glyph = TwinClutterBoxGlyph()
   private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
   private var tracking: NSTrackingArea?
@@ -36,7 +36,7 @@ final class TwinAllWorkspacesButton: NSView {
     self.compact = compact
     super.init(frame: .zero)
     wantsLayer = true
-    chip.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
+    chip.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(chip)
     layer?.addSublayer(glyph.layer)
     setAccessibilityRole(.button)
@@ -72,9 +72,8 @@ final class TwinAllWorkspacesButton: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let lit = (hovering && !shown.dragging) || shown.isOpen
-    chip.frame = bounds
-    chip.path = TwinShapes.continuous(bounds, radius: compact ? SidebarCornerButton.radius : 10)
-    chip.fillColor = shown.frameHighlight.cgColor(in: appearance)
+    TwinShapes.fill(chip, bounds, radius: compact ? SidebarCornerButton.radius : 10)
+    chip.backgroundColor = shown.frameHighlight.cgColor(in: appearance)
     chip.opacity = lit ? 1 : 0
     // A box stuffed with pages, its lid up on the pile: lit, the lid lifts and the pages hop.
     let size: CGFloat = compact ? 20 * SidebarCornerButton.scale : 22

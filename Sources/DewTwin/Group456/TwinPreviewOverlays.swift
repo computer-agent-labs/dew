@@ -214,10 +214,10 @@ final class TwinDefaultBrowserAlert: NSView {
   }
 
   private static func capsule(_ rect: CGRect, fill: CGColor) -> CALayer {
-    let shape = TwinStillShapeLayer()
-    shape.frame = rect
-    shape.path = TwinShapes.continuous(CGRect(origin: .zero, size: rect.size), radius: rect.height / 2)
-    shape.fillColor = fill
+    // Today's `Capsule().fill`: the layer's own background in Core Animation's continuous corner (TwinShapes.fill).
+    let shape = TwinStillLayer()
+    TwinShapes.fill(shape, rect, radius: rect.height / 2)
+    shape.backgroundColor = fill
     return shape
   }
 
@@ -251,10 +251,9 @@ final class TwinDefaultBrowserAlert: NSView {
     group.shadowRadius = size / 40 + 0.6
     group.shadowOffset = CGSize(width: 0, height: (size / 60 + 0.3) * TwinPreviewShadow.down)
     let plateSize = size * 0.8
-    let plate = TwinStillShapeLayer()
-    plate.frame = CGRect(x: (size - plateSize) / 2, y: (size - plateSize) / 2, width: plateSize, height: plateSize)
-    plate.path = TwinShapes.continuous(CGRect(x: 0, y: 0, width: plateSize, height: plateSize), radius: plateSize * 0.225)
-    plate.fillColor = NSColor.white.withAlphaComponent(dark ? 0.92 : 1).cgColor
+    let plate = TwinStillLayer()
+    TwinShapes.fill(plate, CGRect(x: (size - plateSize) / 2, y: (size - plateSize) / 2, width: plateSize, height: plateSize), radius: plateSize * 0.225)
+    plate.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.92 : 1).cgColor
     group.addSublayer(plate)
     if let image {
       let picture = TwinStillLayer()
@@ -279,7 +278,7 @@ final class TwinMacOSAskingOverlay: NSView {
   static let text = "Answer macOS’s prompt"
   private let dim = TwinStillLayer()
   private let capsuleShadow = TwinStillLayer()
-  private let capsule = TwinStillShapeLayer()
+  private let capsule = TwinStillLayer()
   private let border = TwinStillShapeLayer()
   private let canvas = TwinPreviewCanvas()
   private let spinner = TwinStillShapeLayer()
@@ -344,9 +343,9 @@ final class TwinMacOSAskingOverlay: NSView {
     capsuleShadow.shadowOpacity = dark ? 0.4 : 0.18
     capsuleShadow.shadowRadius = 16 * s
     capsuleShadow.shadowOffset = CGSize(width: 0, height: 6 * s * TwinPreviewShadow.down)
-    capsule.frame = bounds
-    capsule.path = path
-    capsule.fillColor = (dark ? TwinSetupColors.ink : TwinSetupColors.paper).cgColor
+    // Today's `Capsule().fill`: the layer's own background in Core Animation's continuous corner (TwinShapes.fill).
+    TwinShapes.fill(capsule, viewPill, radius: viewPill.height / 2)
+    capsule.backgroundColor = (dark ? TwinSetupColors.ink : TwinSetupColors.paper).cgColor
     // `strokeBorder`: the line inside the edge.
     let inner = viewPill.insetBy(dx: 0.5 * s, dy: 0.5 * s)
     border.frame = bounds

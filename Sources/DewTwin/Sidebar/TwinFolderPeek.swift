@@ -733,7 +733,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
   final class PageRow: NSView {
     let page: BrowserTab
     private let app: AppState
-    private let fill = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
     private let shine = TwinStillGradientLayer()
     private let shineMask = TwinStillShapeLayer()
     private let favicon: TwinFavicon
@@ -751,7 +751,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
       favicon = TwinFavicon(app: app)
       super.init(frame: .zero)
       wantsLayer = true
-      fill.actions = ["path": NSNull(), "fillColor": NSNull()]
+      fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull()]
       layer?.addSublayer(fill)
       shine.mask = shineMask
       shineMask.fillColor = nil
@@ -836,10 +836,8 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
       let isShown = shown.isShown
       let selectedTint = shown.selectedTint
       let hoverTint = shown.hoverTint
-      let path = TwinShapes.continuous(bounds, radius: TwinFolderPeekList.pillRadius)
-      fill.frame = bounds
-      fill.path = path
-      fill.fillColor = (isShown ? selectedTint : (isPicked || isHovered ? hoverTint : .clear)).cgColor(in: appearance)
+      TwinShapes.fill(fill, bounds, radius: TwinFolderPeekList.pillRadius)
+      fill.backgroundColor = (isShown ? selectedTint : (isPicked || isHovered ? hoverTint : .clear)).cgColor(in: appearance)
       shine.isHidden = !isShown
       shine.frame = bounds
       shine.colors = [NSColor.white.withAlphaComponent(0.08).cgColor, NSColor.white.withAlphaComponent(0).cgColor]

@@ -782,9 +782,9 @@ final class TwinPeekButtons: NSView {
     private let app: AppState
     private let symbol: String
     private let action: () -> Void
-    private let fill = TwinStillShapeLayer()
-    private let tint = TwinStillShapeLayer()
-    private let hover = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
+    private let tint = TwinStillLayer()
+    private let hover = TwinStillLayer()
     private let emboss = TwinEmboss()
     private let glyph = TwinStillLayer()
     /// Held: pressed into the glass (`PressedInGlass`), over the glyph as today's overlay.
@@ -811,7 +811,7 @@ final class TwinPeekButtons: NSView {
         return r
       }, changed: { [weak self] _ in self?.takeColors() })
       wantsLayer = true
-      for l in [fill, tint, hover] as [CALayer] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()] }
+      for l in [fill, tint, hover] as [CALayer] { l.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()] }
       layer?.addSublayer(emboss.shadow)
       layer?.addSublayer(fill)
       layer?.addSublayer(tint)
@@ -850,10 +850,9 @@ final class TwinPeekButtons: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let radius = Metrics.tabRowCornerRadius
-      let path = TwinShapes.continuous(bounds, radius: radius)
-      for l in [fill, tint, hover] { l.frame = bounds; l.path = path }
-      fill.fillColor = fillColor.cgColor(in: appearance)
-      tint.fillColor = tintColor.cgColor(in: appearance)
+      for l in [fill, tint, hover] { TwinShapes.fill(l, bounds, radius: radius) }
+      fill.backgroundColor = fillColor.cgColor(in: appearance)
+      tint.backgroundColor = tintColor.cgColor(in: appearance)
       // The emboss stays laid out pressed too: the face fades it (`face`) instead of hiding it.
       emboss.update(rect: bounds, cornerRadius: radius, dark: ColorMath.isDark(appearance), isOn: true)
       face(animation: nil)
@@ -880,7 +879,7 @@ final class TwinPeekButtons: NSView {
       }
       TwinLayerMotion.set(pressedIn, "opacity", to: pressed ? 1 : 0, animation: animation)
       for l in [emboss.shadow, emboss.light] { TwinLayerMotion.set(l, "opacity", to: pressed ? 0 : 1, animation: animation) }
-      TwinLayerMotion.replace(hover, "fillColor", to: NSColor.labelColor.opacity(hovering && !pressed ? 0.06 : 0).cgColor(in: appearance),
+      TwinLayerMotion.replace(hover, "backgroundColor", to: NSColor.labelColor.opacity(hovering && !pressed ? 0.06 : 0).cgColor(in: appearance),
                               animation: animation)
     }
 

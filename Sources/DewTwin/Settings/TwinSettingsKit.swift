@@ -865,7 +865,7 @@ final class TwinSettingsInstallStrip: NSView {
   private let buttonLabel: TwinLabel?
   private let spinner: NSProgressIndicator?
   private let installing: TwinLabel?
-  private let fill = CAShapeLayer()
+  private let fill = CALayer()
 
   /// The row's subtitle as a problem Dew is fixing: ⚠︎ and the words, in Dew's orange (`SettingsRowText`'s `warning`).
   static func warning(_ subtitle: String) -> NSAttributedString {
@@ -951,9 +951,8 @@ final class TwinSettingsInstallStrip: NSView {
     let appearance = effectiveAppearance
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    fill.frame = bounds
-    fill.path = TwinShapes.continuous(bounds, radius: 7)
-    fill.fillColor = Swatch.orange.opacity(0.12).cgColor(in: appearance)
+    TwinShapes.fill(fill, bounds, radius: 7)
+    fill.backgroundColor = Swatch.orange.opacity(0.12).cgColor(in: appearance)
     CATransaction.commit()
     text.textColor = NSColor.labelColor.opacity(0.75)
     let t = trailingSize
