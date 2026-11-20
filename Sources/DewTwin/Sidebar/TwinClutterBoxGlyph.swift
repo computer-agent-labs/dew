@@ -79,8 +79,10 @@ final class TwinClutterBoxGlyph {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer.frame = frame
-    // Its sublayers top-down, as the drawing is (whichever way the view it's in runs).
-    if !layer.contentsAreFlipped() { layer.isGeometryFlipped.toggle() }
+    // Its sublayers top-down, as the drawing is (whichever way the view it's in runs), read from the view tree:
+    // `contentsAreFlipped()` is only right once AppKit has flipped the view's layer in its window, so a box placed
+    // before that stayed upside down (the sidebar's bottom bar, in a first light capture).
+    if !TwinShadow.runsDown(layer) { layer.isGeometryFlipped.toggle() }
     size = min(frame.width, frame.height)
     let scale = size / 24
     drawing.position = CGPoint(x: 0, y: scale)
