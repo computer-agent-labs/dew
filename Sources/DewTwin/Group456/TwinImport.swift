@@ -30,6 +30,11 @@ final class TwinSyncBrowserModalView: NSView {
   private let outline = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private let content: TwinMigrateBrowserView
   private var closed = false
+  /// The height today's modal layer offers the panel (the window under its top), set by the modal layer before it asks
+  /// for `fittingSize`; nil: as much as it likes.
+  var offeredHeight: CGFloat? {
+    didSet { content.offeredHeight = offeredHeight.map { $0 - 40 } }
+  }
   /// The theme's colours (the port rule: read by `paletteObservation`, not in `layout()`).
   private var colors: TwinPaletteColors
   private var paletteObservation: TwinObservation?
@@ -132,6 +137,11 @@ final class TwinSyncBrowserModalView: NSView {
 final class TwinMigrateBrowserView: NSView, TwinListRow {
   enum Shown: Equatable { case chooser, confirm, extensions }
 
+  /// The height the panel's inside is offered (`TwinSyncBrowserModalView.offeredHeight`, its 20 pt padding off).
+  var offeredHeight: CGFloat? {
+    didSet { if offeredHeight != oldValue { (stage as? TwinImportChooser)?.offeredHeight = offeredHeight } }
+  }
+
   private let app: AppState
   let importer: ImportSystem
   let flow: ImportFlow
@@ -217,7 +227,10 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
       shown = want
       let view: TwinImportStage
       switch want {
-      case .chooser: view = TwinImportChooser(app: app, importer: importer, flow: flow, onSkip: onSkip)
+      case .chooser:
+        let chooser = TwinImportChooser(app: app, importer: importer, flow: flow, onSkip: onSkip)
+        chooser.offeredHeight = offeredHeight
+        view = chooser
       case .confirm: view = TwinImportConfirm(app: app, importer: importer, flow: flow, onSkip: onSkip)
       case .extensions: view = TwinImportExtensionsListView(app: app, importer: importer, flow: flow)
       }
@@ -273,8 +286,8 @@ class TwinImportStage: NSView, TwinListRow {
 
 // MARK: - The browser grid
 
-/// "Choose a browser to import from:" (16 pt medium, secondary, centred in its line; a 35 pt row with "Maybe later" at
-/// the right in the setup), 20 pt over the grid: three columns at least 150 pt wide (8 pt apart, rows 10 pt apart, top-aligned, 1 pt in), a tile per
+/// "Choose a browser to import from:" (16 pt medium, secondary, centred in a row of up to 35 pt; "Maybe later" at the
+/// right in the setup), 20 pt over the grid: three columns at least 150 pt wide (8 pt apart, rows 10 pt apart, top-aligned, 1 pt in), a tile per
 /// browser found on this Mac (else every one) and SigmaOS's data when there is some.
 @MainActor
 final class TwinImportChooser: TwinImportStage {
@@ -338,10 +351,22 @@ final class TwinImportChooser: TwinImportStage {
     needsLayout = true
   }
 
-  /// `.frame(maxHeight: 35)` on an HStack that starts with a `Color.clear`: in the modal the row is asked for its own
-  /// height, so it's the title's line (16 pt medium: 19 pt; the twin's 35 put the grid 16 pt lower); with "Maybe
-  /// later" (the setup) 35 pt, the title and the button centred in it.
-  private var headerHeight: CGFloat { skip == nil ? TwinTextLine.height(header.font ?? .systemFont(ofSize: 16, weight: .medium)) : 35 }
+  /// The height the chooser is offered (the modal layer's room under the panel's top, the padding off); nil: all it likes.
+  var offeredHeight: CGFloat? {
+    didSet { if offeredHeight != oldValue { needsLayout = true } }
+  }
+
+  /// `.frame(maxHeight: 35)` on an HStack that starts with a `Color.clear` (it takes any height up to 35): 35 pt while the
+  /// grid fits in what the modal offers, and giving way first when it doesn't, down to the title's own line (16 pt
+  /// medium: 19 pt), the grid never shrinking (thirteen browsers in a 680 pt window, today's row 19 pt, the
+  /// twin's 35 put the grid 16 pt lower; three browsers fit, and both rows were 35).
+  private func headerHeight(width: CGFloat) -> CGFloat {
+    guard let offered = offeredHeight else { return 35 }
+    let line = TwinTextLine.height(header.font ?? .systemFont(ofSize: 16, weight: .medium))
+    let rows = rowHeights(width)
+    let grid = rows.reduce(0, +) + CGFloat(max(rows.count - 1, 0)) * 10 + 2
+    return min(35, max(line, offered - 20 - grid))
+  }
 
   private func columnWidth(_ width: CGFloat) -> CGFloat { max(150, (width - 2 - 16) / 3) }
 
@@ -355,13 +380,13 @@ final class TwinImportChooser: TwinImportStage {
   override func height(width: CGFloat) -> CGFloat {
     let rows = rowHeights(width)
     let grid = rows.reduce(0, +) + CGFloat(max(rows.count - 1, 0)) * 10 + 2
-    return headerHeight + 20 + grid
+    return headerHeight(width: width) + 20 + grid
   }
 
   override func layout() {
     super.layout()
     let width = bounds.width
-    let hh = headerHeight
+    let hh = headerHeight(width: width)
     let hs = header.intrinsicContentSize
     header.frame = CGRect(x: (width - hs.width) / 2, y: (hh - hs.height) / 2, width: hs.width, height: hs.height)
     if let skip {
