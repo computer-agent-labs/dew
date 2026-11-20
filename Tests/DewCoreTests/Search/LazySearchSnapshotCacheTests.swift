@@ -194,11 +194,12 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     // A re-index under way when history is reloaded publishes nothing: built from the list before, it holds them.
     let cache = env.lazySearchCache
     let before = context.history
-    let reindex = Task { await cache.prewarmIndexes(history: before, pendingTabIDs: [], now: Date()) }
-    for _ in 0..<3 { await Task.yield() }
-    context.history.removeFirst(10)
-    cache.forgetIndexedHistory()
-    await reindex.value
+    cache.builtForTests = { [unowned self] in
+      self.context.history.removeFirst(10)
+      cache.forgetIndexedHistory()
+    }
+    await cache.prewarmIndexes(history: before, pendingTabIDs: [], now: Date())
+    cache.builtForTests = nil
     XCTAssertNil(cache.indexedHistory, "the re-index the reload overtook isn't read")
     XCTAssertFalse(cache.isIndexed(before))
   }

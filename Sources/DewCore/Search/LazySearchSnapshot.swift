@@ -320,11 +320,13 @@ public struct LazySearchSnapshot: Sendable {
   @MainActor
   public static func prewarm(_ env: CommandEnvironment) async {
     let ctx = env.context
+    // A reload while the history read here is merged and tokenised makes it stale: the re-index then publishes nothing.
+    let reloads = env.lazySearchCache.reloads
     let history = sortedByScore(await env.lazySearchCache.prewarmHistory(ctx.historyEntries(), merging: env.syntheticHistory))
     let shown = excludingPrivate(workspaces: ctx.workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: ctx.tabs,
                                  recentlyClosedTabs: ctx.recentlyClosedTabs)
     let pending = pendingTabIDs(tabs: shown.tabs, recentlyClosedTabs: shown.recentlyClosedTabs)
-    await env.lazySearchCache.prewarmIndexes(history: history, pendingTabIDs: pending, now: env.now())
+    await env.lazySearchCache.prewarmIndexes(history: history, pendingTabIDs: pending, now: env.now(), reloadsAtStart: reloads)
   }
 
   /// Builds ★'s index (`ShelfIndex`) for Shelves as they are now, off the main actor, so the next presentation finds it

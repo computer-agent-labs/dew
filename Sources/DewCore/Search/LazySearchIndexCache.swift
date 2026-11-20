@@ -73,8 +73,10 @@ public final class LazySearchIndexCache {
   /// Everything is published together at the end, so an opening meanwhile still finds the last indexed history whole
   /// (its tokens too); and nothing is, when history was reloaded meanwhile (`forgetIndexedHistory`): built from the
   /// list before, it may hold removed pages.
-  public func prewarmIndexes(history: [HistoryEntry], pendingTabIDs: Set<UUID>, now: Date) async {
-    let generation = reloads
+  /// `reloadsAtStart`: `reloads` when `history` was read, if that was before an await (`LazySearchSnapshot.prewarm`).
+  public func prewarmIndexes(history: [HistoryEntry], pendingTabIDs: Set<UUID>, now: Date, reloadsAtStart: Int? = nil) async {
+    let generation = reloadsAtStart ?? reloads
+    guard generation == reloads else { return }
     if isIndexed(history), siteIndexHistory.matches(history), domainCache?.fingerprint == Self.domainFingerprint(history, now: now) {
       indexedHistory = history
       return   // already built for this history
@@ -93,6 +95,7 @@ public final class LazySearchIndexCache {
               candidates: LazySearchSnapshot.HistoryCandidates(allOf: history, historyTokens: tokens),
               sites: SiteSearch.SiteIndex(history: history))
     }.value
+    builtForTests?()
     guard generation == reloads else { return }
     for (id, cached) in built.retitled where table[id]?.title != cached.title { table[id] = cached }
     tokenisedHistory = ArrayIdentity(history)
@@ -124,7 +127,9 @@ public final class LazySearchIndexCache {
   }
 
   /// Reloads so far (`forgetIndexedHistory`): a re-index a reload overtook publishes nothing.
-  private var reloads = 0
+  public private(set) var reloads = 0
+  /// Tests: runs when a re-index's lists are built, before they're published (a reload landing then).
+  var builtForTests: (@MainActor () -> Void)?
 
   /// `history` was indexed in full on the main actor (a capture): it's the one to read while a newer one waits.
   func noteIndexed(_ history: [HistoryEntry]) {
