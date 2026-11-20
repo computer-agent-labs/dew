@@ -226,9 +226,9 @@ enum TwinSymbols {
   }
 
   /// AppKit's `symbol` drawn at the top left of SwiftUI's `frame` in a given ink, when its glyph lines up with `outline`
-  /// filled there (every pixel within two levels); nil when it doesn't.
+  /// filled there, its cut-outs taken out (every pixel within two levels); nil when it doesn't.
   private static func appKitFill(_ symbol: NSImage, in frame: CGSize, scale: CGFloat, appearance: NSAppearance,
-                                 outline: CGPath) -> ((CGColor) -> CGImage?)? {
+                                 outline: TwinSymbolOutlines.Placed) -> ((CGColor) -> CGImage?)? {
     let size = symbol.size
     let w = Int((frame.width * scale).rounded(.up)), h = Int((frame.height * scale).rounded(.up))
     guard w > 0, h > 0 else { return nil }
@@ -239,9 +239,7 @@ enum TwinSymbols {
     let filled = TwinSymbolOutlines.coverage(w: w, h: h, scale: scale) { ctx in
       ctx.translateBy(x: 0, y: frame.height)
       ctx.scaleBy(x: 1, y: -1)
-      ctx.addPath(outline)
-      ctx.setFillColor(gray: 0, alpha: 1)
-      ctx.fillPath()
+      TwinSymbolOutlines.fill(outline, in: ctx, color: CGColor(gray: 0, alpha: 1))
     }
     guard zip(appKit, filled).allSatisfy({ abs(Int($0) - Int($1)) <= 2 }) else { return nil }
     return { color in
@@ -304,16 +302,15 @@ enum TwinSymbols {
           guard let ctx = NSGraphicsContext.current?.cgContext else { return }
           ctx.translateBy(x: 0, y: swiftFrame.height)
           ctx.scaleBy(x: 1, y: -1)
-          ctx.addPath(placed.path)
-          ctx.setFillColor(color)
-          ctx.fillPath()
+          // Its cut-outs taken out (photo.fill's sun, terminal.fill's >_, a slash's gap).
+          TwinSymbolOutlines.fill(placed, in: ctx, color: color)
         }
       }
       // A multi-layer symbol: AppKit's image at the frame's top left where its glyph lines up with SwiftUI's (within two
       // levels of the outline filled), as SwiftUI's picture of it is AppKit's there (a test Mac: circle.circle,
       // arrow.down.circle and ellipsis at 16 pt exact); else the outline filled (ellipsis at 13 pt: AppKit's sits
       // elsewhere in its box, 204 levels off).
-      if placed.layers > 1, let symbolFill = appKitFill(symbol, in: swiftFrame, scale: scale, appearance: appearance, outline: placed.path) {
+      if placed.layers > 1, let symbolFill = appKitFill(symbol, in: swiftFrame, scale: scale, appearance: appearance, outline: placed) {
         swiftFill = symbolFill
       }
       if let filled = cgInk(resolved).flatMap({ swiftFill?($0) }) { cg = filled }
