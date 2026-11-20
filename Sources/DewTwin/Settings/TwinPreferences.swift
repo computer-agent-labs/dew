@@ -378,7 +378,7 @@ final class TwinPreferences: NSView {
                             buttons: buttons, identifier: "modal.dialog")
     }
     return TwinPromptCard(app: app, title: operation.presentedTitle, iconSpec: operation.presentedIcon, text: operation.message,
-                          buttons: buttons, identifier: "modal.dialog")
+                          buttons: buttons, keyRowAlways: false, identifier: "modal.dialog")
   }
 
   /// A dialog over Settings with its shadow (black 25 %, 24 pt, 10 pt down), at the card's own size.

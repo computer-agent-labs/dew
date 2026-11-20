@@ -17,7 +17,9 @@ enum TwinProfileModal {
                           text: profile.createdAt.map { "Signed up on \($0.formatted(date: .long, time: .omitted))" },
                           buttons: [TwinPromptCard.Button(title: "Account settings", role: .mainAction) { [env] in
                             env.modals.present(.accountPreferences(.account))
-                          }], content: TwinG3Stack([row], spacing: 10), identifier: "modal.profile")
+                          }], content: TwinG3Stack([row], spacing: 10),
+                          // `ModalDialogView`: no empty key row, so no 8 pt under the title ("Signed up on …" sat 8 px low).
+                          keyRowAlways: false, identifier: "modal.profile")
   }
 }
 
