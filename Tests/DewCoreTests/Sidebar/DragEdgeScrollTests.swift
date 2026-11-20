@@ -62,6 +62,15 @@ final class DragEdgeScrollTests: XCTestCase {
     XCTAssertFalse(tracker.isInZone)
   }
 
+  /// Scrolled to its end, the Side section showed 0.3 pt more than its rows, and the point the bottom zone puts half a
+  /// point inside its edge fell on no row: the slot went, and a release cancelled the drop.
+  func testAPointJustUnderTheLastRowIsOnIt() {
+    XCTAssertEqual(DragEdgeScroll.rowY(592.8, rowsEnd: 592.5), 592, "0.3 pt under the rows: the last row")
+    XCTAssertEqual(DragEdgeScroll.rowY(592.5, rowsEnd: 592.5), 592, "on the rows' end: the last row")
+    XCTAssertEqual(DragEdgeScroll.rowY(593.6, rowsEnd: 592.5), 593.6, "room under a short list's rows stays room")
+    XCTAssertEqual(DragEdgeScroll.rowY(300, rowsEnd: 592.5), 300, "over the rows: where it is")
+  }
+
   /// A short part has none: Main's only page dragged to the Side section's label in a two-page workspace, Main a few
   /// points taller than its part as the drag's rows come in, would scroll Main by them.
   func testAShortPartHasNoZones() {
