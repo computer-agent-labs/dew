@@ -301,8 +301,14 @@ final class TwinPermissionGuideView: NSView {
       // System Settings closed, or back in Dew without the switch. Screen Recording and Full Disk Access turned on with
       // macOS's own "Later" are seen only by a reopened Dew: "isn't on yet", and the reopen from here too.
       if guide.settingsGone || guide.waitingInDew {
+        // Files & Folders names what the switch is for: reading the other browser's data.
+        let stillOff = if case .filesAndFolders(let app) = permission {
+          "**\(appName)** still can't read **\(app)**'s data."
+        } else {
+          "**\(name)** is still off for **\(appName)**."
+        }
         var pieces: [TwinGuidePiece] = [
-          line("gone", icon: nil, text: permission.macOSMayRelaunch ? "**\(name)** isn't on yet." : "**\(name)** is still off for **\(appName)**.",
+          line("gone", icon: nil, text: permission.macOSMayRelaunch ? "**\(name)** isn't on yet." : stillOff,
                step: guide.settingsGone ? nil : request.step),
           actions(primary: ("Open System Settings", { [weak guide] in guide?.reopenSettings() }),
                   secondary: ("Not now", { [weak guide] in guide?.cancel() })),
