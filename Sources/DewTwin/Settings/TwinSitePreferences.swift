@@ -227,7 +227,9 @@ final class TwinSitePreferencesList: NSView {
     if showsTitle, let d = defaultRow {
       bottom -= rowHeight + 10
       d.frame = CGRect(x: 10, y: bottom + 10, width: 150, height: rowHeight)
-      divider.frame = CGRect(x: 0, y: bottom, width: sideWidth, height: 1)
+      // `VStack(spacing: 0) { Divider; row.padding(.top, 10) }`: the 1 pt line, then 10 pt, then the row (it sat in the gap,
+      // 1 px low).
+      divider.frame = CGRect(x: 0, y: bottom - 1, width: sideWidth, height: 1)
       divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
     }
     let listHeight = min(450, max(0, bottom - y))
@@ -824,11 +826,12 @@ final class TwinSitePreferencesView: NSView {
         y += 10
         let ch = control.intrinsicContentSize.height
         let h = max(26, ch)
-        // A picker in `.frame(width:)`: as wide as its chosen title (SwiftUI's menu picker sizes to what it shows), centred
-        // in that slot on a whole pixel (all at the slot's width, "Allow" and "Dew" were 10-20 pt wider than today's).
+        // A picker in `.frame(width:)`: as wide as its widest choice (a pop-up's own width; measured: Auto-Play's "Allow"
+        // picker is 111 pt, Load page as's "Dew" 96), at most the slot, centred there on a whole pixel (at the slot's full
+        // width they were 9-24 pt wider than today's).
         let slotX = 14 + inner - width
         if let popup = control as? NSPopUpButton {
-          let cw = min(width, TwinSettingsRowView.chosenWidth(popup))
+          let cw = min(width, ceil(popup.intrinsicContentSize.width))
           let x = TwinPixel.round(slotX + (width - cw) / 2, scale: window?.backingScaleFactor ?? 2)
           control.frame = CGRect(x: x, y: y + (h - ch) / 2, width: cw, height: ch)
         } else {
