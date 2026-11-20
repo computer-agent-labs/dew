@@ -753,7 +753,8 @@ final class TwinSitePreferencesView: NSView {
   }
 
   func height(width: CGFloat) -> CGFloat {
-    var h: CGFloat = 12 + max(ceil(title.intrinsicContentSize.height), 15)
+    // The header row is as tall as its Reset button too (`layout`'s): without it the card ended 3 pt short of today's.
+    var h: CGFloat = 12 + max(ceil(title.intrinsicContentSize.height), resetLabel.intrinsicContentSize.height + 4, 15)
     if let card = suggestionCard, card.suggestion != nil { h += 10 + card.height(width: width - 28) }
     for item in items {
       switch item {
