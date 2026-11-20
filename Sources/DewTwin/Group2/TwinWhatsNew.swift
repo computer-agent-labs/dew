@@ -459,8 +459,9 @@ enum TwinWhatsNew {
       scroll.layer?.mask = fade
       CATransaction.commit()
       let black = NSColor.black
-      // The layer isn't flipped: its start (y 0) is the bottom.
-      let colors = [black.withAlphaComponent(below ? 0 : 1).cgColor, black.cgColor, black.cgColor, black.withAlphaComponent(above ? 0 : 1).cgColor]
+      // Its start (y 0) is the top: the scroll view's layer is flipped. Pixel sweep, 20 Nov: with the bottom first, the
+      // first line faded while more was below, and the last one once scrolled to the end.
+      let colors = [black.withAlphaComponent(above ? 0 : 1).cgColor, black.cgColor, black.cgColor, black.withAlphaComponent(below ? 0 : 1).cgColor]
       TwinLayerMotion.replace(fade, "colors", to: colors, animation: animated && changed ? AnimationPolicy.app(.easeOut(duration: 0.15)) : nil)
     }
   }
