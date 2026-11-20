@@ -1852,6 +1852,7 @@ final class TwinPillIconButton: NSView {
       let size = drawn.frame.size
       TwinPixelSnap.place(glyph, CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
                                         width: size.width, height: size.height), in: self)
+      restScale()
       return
     }
     // `.body.bold()` is 13 pt semibold for a symbol (above).
@@ -1861,6 +1862,19 @@ final class TwinPillIconButton: NSView {
     // Its bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`).
     TwinPixelSnap.place(glyph, CGRect(x: bounds.midX - image.size.width / 2, y: bounds.midY - image.size.height / 2,
                                       width: image.size.width, height: image.size.height), in: self)
+    restScale()
+  }
+
+  /// `PressShrinkButtonStyle`'s rest: `pressShrink` keeps the label at `.scaleEffect(0.9999)`, which SwiftUI puts on the
+  /// glyph's own layer as a transform about the label's centre (the button's: its label fills it).
+  /// Core Animation's filtering of that transform moves the glyph's edges by a level, so the twin's glyph carries it.
+  /// Not while held or in the editor's scale (those transforms are the glyph's then).
+  private func restScale() {
+    guard editScale == 1, !press.isPressed else { return }
+    let k = TwinRestScaledWords.restScale
+    let c = CGPoint(x: bounds.midX, y: bounds.midY), p = glyph.position
+    glyph.position = CGPoint(x: c.x + k * (p.x - c.x), y: c.y + k * (p.y - c.y))
+    glyph.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
   }
 
   override func updateTrackingAreas() {
