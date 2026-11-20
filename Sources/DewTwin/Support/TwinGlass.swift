@@ -73,6 +73,18 @@ final class TwinMaxGlassView: NSView {
 
   var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
 
+  /// The corners as circular arcs (SwiftUI's `Circle()` / `.circular`), not continuous: a 30 pt glass with radius 15 is then
+  /// a circle, where continuous corners made a rounded square (the workspace title's bubble, `FrameGlass(shape: Circle())`;
+  /// 20 Nov). Off by default.
+  var circularCorners = false {
+    didSet {
+      guard circularCorners != oldValue else { return }
+      clip.layer?.cornerCurve = circularCorners ? .circular : .continuous
+      edge?.cornerCurve = circularCorners ? .circular : .continuous
+      needsLayout = true
+    }
+  }
+
   /// The glass sits right on the desktop (the frame, the sign-in and setup cards, the incognito new page) or on the
   /// frame's glass (the sidebar's cards, workspace row, update card): today's `maxGlassOverDesktop`.
   var overDesktop = false { didSet { if overDesktop != oldValue { arrange() } } }
@@ -179,7 +191,7 @@ final class TwinMaxGlassView: NSView {
       let line = CALayer()
       line.actions = ["bounds": NSNull(), "position": NSNull(), "borderColor": NSNull(), "borderWidth": NSNull(),
                       "cornerRadius": NSNull(), "hidden": NSNull()]
-      line.cornerCurve = .continuous
+      line.cornerCurve = circularCorners ? .circular : .continuous
       // Over the content: a layer added by hand sits under the subviews' layers otherwise (as `TwinPanelGlass`'s rim).
       line.zPosition = 1
       layer?.addSublayer(line)
@@ -234,7 +246,7 @@ final class TwinMaxGlassView: NSView {
     #endif
     case .own:
       let glass = MaxGlassView(frame: bounds)
-      glass.outline = .rect(radius: cornerRadius, continuous: true)
+      glass.outline = .rect(radius: cornerRadius, continuous: !circularCorners)
       glass.dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
       glass.parked = TwinSidebar.isParked(self)
       addSubview(glass)
@@ -257,7 +269,7 @@ final class TwinMaxGlassView: NSView {
     } else {
       if let own {
         own.frame = bounds
-        own.outline = .rect(radius: cornerRadius, continuous: true)
+        own.outline = .rect(radius: cornerRadius, continuous: !circularCorners)
       }
       clip.frame = bounds
       if clip.layer?.cornerRadius != cornerRadius { clip.layer?.cornerRadius = cornerRadius }
