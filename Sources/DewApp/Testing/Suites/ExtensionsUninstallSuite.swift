@@ -159,10 +159,17 @@ final class ExtensionsUninstallSuites: E2ESuiteProvider {
             ctx.capture(w, "\(label)-uninstall-question")
             let buttons = question.presentedButtons { env.modals.dismiss() }
             ctx.expectEqual(buttons.map(\.title), ["Uninstall", "Cancel"], "Uninstall or Cancel")
+            let name = try ctx.unwrap(model.info(id)?.name, "its name")
+            let earlierToasts = Set(app.toasts.toasts.map(\.id))
             try ctx.unwrap(buttons.first { $0.title == "Uninstall" }, "Uninstall button").action()
-            // The toast comes once Dew is done with it (gone from Chrome's list, default and records cleared).
+            // Done is the "… was uninstalled" toast: Dew shows it once it's done with it. Gone from the list and the
+            // default back to Dew's own come earlier (Chrome's "removed" event, while the engine's uninstall is still
+            // awaited); the icon is deleted after, just before the toast, and is checked below.
             let done = await ctx.poll(timeout: 30, interval: 0.1) {
               model.info(id) == nil && extensions.currentPasswordManager == ExtensionDefaults.builtIn
+                && app.toasts.toasts.contains {
+                  !earlierToasts.contains($0.id) && $0.title.hasPrefix(name) && $0.title.hasSuffix("uninstalled")
+                }
             }
             ctx.log("\(label): toasts: \(app.toasts.visibleToasts.map(\.title))")
             if !done {
