@@ -211,6 +211,12 @@ public final class AIControls {
   /// The feature's own switch, whatever "AI" is.
   public func isSwitchedOn(_ feature: AIFeature) -> Bool { switches[feature] ?? feature.defaultOn }
 
+  /// Its own switch is off and is all that keeps it off: turning that on makes it on ("AI" and the feature it works
+  /// through are on). What Dew Agent's turn-on card offers (`DewAgentFeatureOffers`).
+  public func canTurnOn(_ feature: AIFeature) -> Bool {
+    enabled && !isSwitchedOn(feature) && feature.requires.map(isSwitchedOn) != false
+  }
+
   public func set(_ feature: AIFeature, on: Bool) {
     guard switches[feature] != on else { return }
     switches[feature] = on
