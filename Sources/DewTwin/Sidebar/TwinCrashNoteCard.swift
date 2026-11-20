@@ -231,8 +231,7 @@ final class TwinCrashNoteCard: NSView {
       layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.07 : 0).cgColor(in: appearance)
       if let image = TwinSymbols.image("xmark", pointSize: 9.5, weight: .bold, color: NSColor.secondaryLabelColor.opacity(0.9),
                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: image.size)
         glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
       }

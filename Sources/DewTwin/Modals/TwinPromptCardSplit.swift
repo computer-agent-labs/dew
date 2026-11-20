@@ -182,8 +182,7 @@ extension TwinPromptCard {
                              width: min(s.width, room + 4), height: s.height)
         if let symbol, let g = TwinSymbols.image(symbol, pointSize: 11, weight: .bold, color: ink, appearance: appearance,
                                                  scale: window?.backingScaleFactor ?? 2) {
-          glyph.contents = g.image
-          glyph.contentsScale = g.scale
+          g.apply(to: glyph)
           glyph.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: (bounds.height - g.size.height) / 2,
                                width: g.size.width, height: g.size.height)
         }

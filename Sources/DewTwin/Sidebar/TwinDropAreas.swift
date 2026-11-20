@@ -142,8 +142,7 @@ final class TwinEmptyDropArea: NSView {
     glyph.isHidden = !showsIcon
     if showsIcon, let image = TwinSymbols.image("rectangle.righthalf.inset.fill.arrow.right", pointSize: 22, color: ink,
                                                 appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
       iconHeight = image.size.height + 10
     }

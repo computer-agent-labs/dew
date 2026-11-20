@@ -157,8 +157,7 @@ final class TwinArchivedWorkspaces: NSView {
     let ts = title.intrinsicContentSize
     var iconWidth: CGFloat = 0
     if let image = TwinSymbols.image("tray.full.fill", pointSize: 22, weight: .bold, color: colors.accent, appearance: appearance, scale: scale) {
-      trayIcon.contents = image.image
-      trayIcon.contentsScale = image.scale
+      image.apply(to: trayIcon)
       iconWidth = image.size.width
       let x = (bounds.width - (iconWidth + 8 + ts.width - 4)) / 2
       trayIcon.frame = CGRect(x: x, y: y + (row - image.size.height) / 2, width: image.size.width, height: image.size.height)
@@ -259,8 +258,7 @@ final class TwinArchivedWorkspaces: NSView {
       label.textColor = ink
       if let image = TwinSymbols.image(hovering ? "trash.fill" : "trash", pointSize: 13, weight: .semibold, color: ink, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: 10 + (16 - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
       }
       let s = label.intrinsicContentSize
@@ -309,8 +307,7 @@ extension TwinArchivedWorkspaces {
       var x: CGFloat = 10
       if let image = TwinSymbols.image("chevron.left", pointSize: 13, weight: .medium, color: .labelColor, appearance: effectiveAppearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         x += image.size.width
       }
@@ -486,8 +483,7 @@ final class TwinArchivedWorkspaceCard: NSView {
     if !when.isHidden {
       var x: CGFloat = 0
       if let image = TwinSymbols.image("clock", pointSize: 10, weight: .semibold, color: NSColor.secondaryLabelColor.opacity(0.5), appearance: appearance, scale: scale) {
-        clock.contents = image.image
-        clock.contentsScale = image.scale
+        image.apply(to: clock)
         clock.frame = CGRect(x: 0, y: (16 - image.size.height) / 2, width: image.size.width, height: image.size.height)
         x = image.size.width + 4
       }
@@ -725,8 +721,7 @@ final class TwinArchivedWorkspaceCard: NSView {
       label.frame = CGRect(x: -2, y: 2, width: s.width, height: s.height)
       if let iconName, let image = TwinSymbols.image(iconName, pointSize: 14, weight: .medium, color: color, appearance: effectiveAppearance,
                                                      scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: s.width - 4 + 6, y: 2 + (s.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
       }
     }
@@ -773,8 +768,7 @@ final class TwinArchivedWorkspaceCard: NSView {
       var right = bounds.width
       lock.isHidden = !tab.isLocked
       if tab.isLocked, let image = TwinSymbols.image("lock.fill", pointSize: 11, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        lock.contents = image.image
-        lock.contentsScale = image.scale
+        image.apply(to: lock)
         lock.frame = CGRect(x: right - image.size.width, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         right -= image.size.width + 10
       }
@@ -913,8 +907,7 @@ final class TwinArchivedWorkspaceCard: NSView {
       super.layout()
       if let image = TwinSymbols.image(hovering ? "trash.fill" : "trash", pointSize: 16, weight: .semibold, color: ink,
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
       }
     }

@@ -1126,8 +1126,7 @@ final class TwinImportOptionsButton: NSView {
     super.layout()
     guard let image = TwinSymbols.image("slider.horizontal.3", pointSize: 20, weight: .semibold, color: .labelColor, appearance: effectiveAppearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
-    glyph.contents = image.image
-    glyph.contentsScale = image.scale
+    image.apply(to: glyph)
     glyph.bounds = CGRect(origin: .zero, size: image.size)
     // Laid out unturned (`.rotationEffect` doesn't change the frame), turned about its centre.
     glyph.position = CGPoint(x: bounds.width - image.size.width / 2, y: bounds.midY)
@@ -2240,8 +2239,7 @@ final class TwinImportExtensionRow: NSView {
       // `Label(…, systemImage: "checkmark")`: the check 5 pt before the words.
       if statusGlyph.superlayer != nil,
          let g = TwinSymbols.image("checkmark", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        statusGlyph.contents = g.image
-        statusGlyph.contentsScale = g.scale
+        g.apply(to: statusGlyph)
         statusGlyph.frame = CGRect(x: right - 5 - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         right = statusGlyph.frame.minX
       }

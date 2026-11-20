@@ -481,8 +481,7 @@ final class TwinCardFace: NSView {
     var x: CGFloat = 10
     if let image = TwinSymbols.image("creditcard.fill", pointSize: 20, color: colors.accent, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      symbol.contents = image.image
-      symbol.contentsScale = image.scale
+      image.apply(to: symbol)
       symbol.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
       x += image.size.width + 10
     }

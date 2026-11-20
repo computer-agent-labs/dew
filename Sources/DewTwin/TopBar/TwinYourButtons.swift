@@ -85,8 +85,7 @@ final class TwinRemoveBadge: NSView {
     let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image("minus.circle.fill", pointSize: 11, weight: .semibold, color: .secondaryLabelColor,
                                      appearance: appearance, scale: scale) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
       glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
     }

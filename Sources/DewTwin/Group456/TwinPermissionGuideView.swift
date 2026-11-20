@@ -772,7 +772,7 @@ final class TwinGuideActionButton: NSView {
     caps.frame.origin = CGPoint(x: capsX, y: (bounds.height - TwinActionKeyCaps.height) / 2)
     if let symbol, let g = TwinIconGlyph.draw(.symbol(symbol), .init(color: c.ink, fontSize: 12, size: 15, height: 15), cache: nil, offline: true,
                                                appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = g.image
+      TwinSymbols.clear(glyph); glyph.contents = g.image
       glyph.contentsScale = window?.backingScaleFactor ?? 2
       glyph.frame = g.frame.offsetBy(dx: x + 2.5, dy: (bounds.height - 15) / 2)
     }
@@ -854,8 +854,7 @@ final class TwinGuideBackButton: NSView {
     circle.fillColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
     if let image = TwinSymbols.image("chevron.left", pointSize: 12, weight: .semibold, color: .secondaryLabelColor,
                                      appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                            width: image.size.width, height: image.size.height)
     }
@@ -960,8 +959,7 @@ final class TwinNudgingArrow: NSView {
     circle.fillColor = accent.cgColor(in: appearance)
     if let image = TwinSymbols.image(pointsDown ? "arrow.down" : "arrow.up", pointSize: 13, weight: .heavy, color: .white, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                            width: image.size.width, height: image.size.height)
     }
@@ -1055,8 +1053,7 @@ final class TwinSuccessBadge: NSView {
     circle.fillColor = accent.cgColor(in: appearance)
     if let image = TwinSymbols.image("checkmark", pointSize: size * 0.5, weight: .heavy, color: .white, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.frame = CGRect(x: (size - image.size.width) / 2, y: (size - image.size.height) / 2, width: image.size.width, height: image.size.height)
     }
     for (i, dot) in dots.enumerated() {
@@ -1299,8 +1296,7 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     var right = bounds.width - 12
     if state == .draggable, let g = TwinSymbols.image("line.3.horizontal", pointSize: 12, weight: .semibold,
                                                       color: .tertiaryLabelColor, appearance: appearance, scale: scale) {
-      handle.contents = g.image
-      handle.contentsScale = g.scale
+      g.apply(to: handle)
       handle.frame = CGRect(x: right - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       right -= g.size.width + 10
     }

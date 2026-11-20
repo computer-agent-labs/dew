@@ -345,8 +345,7 @@ final class TwinUpdateReadyCard: NSView {
       super.layout()
       if let image = TwinSymbols.image("checkmark", pointSize: 12, weight: .bold, color: .secondaryLabelColor,
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-        mark.contents = image.image
-        mark.contentsScale = image.scale
+        image.apply(to: mark)
         mark.bounds = CGRect(origin: .zero, size: image.size)
         mark.position = CGPoint(x: bounds.midX, y: bounds.midY)
       }
@@ -452,8 +451,7 @@ final class TwinUpdateReadyCard: NSView {
       circle.washColor = hovering ? NSColor.white.opacity(dark ? 0.08 : 0.3).flattened(over: wash) : wash
       if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .bold, color: self.accent, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        arrow.contents = image.image
-        arrow.contentsScale = image.scale
+        image.apply(to: arrow)
         arrow.bounds = CGRect(origin: .zero, size: image.size)
         arrow.position = CGPoint(x: bounds.midX, y: bounds.midY)
       }

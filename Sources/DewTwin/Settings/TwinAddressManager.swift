@@ -184,8 +184,7 @@ final class TwinAddressManager: NSView {
     newButton.color = colors.background.highlighted(.low)
     newButton.radius = 5
     if let g = TwinSymbols.image("plus", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      newGlyph.contents = g.image
-      newGlyph.contentsScale = g.scale
+      g.apply(to: newGlyph)
       newGlyph.frame = CGRect(x: (32 - g.size.width) / 2, y: (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
     search.frame = CGRect(x: 0, y: (bar - fs.height) / 2, width: max(0, newButton.frame.minX - 6), height: fs.height)
@@ -284,8 +283,7 @@ final class TwinAddressRow: NSView {
     let appearance = effectiveAppearance
     layer?.backgroundColor = accent.opacity((isSelected ? 1 : hovering ? 0.6 : 0) * 0.4).cgColor(in: appearance)
     if let g = TwinSymbols.image(rowSymbol, pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      icon.contents = g.image
-      icon.contentsScale = g.scale
+      g.apply(to: icon)
       icon.frame = CGRect(x: 10 + (20 - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
     title.textColor = .labelColor
@@ -545,8 +543,7 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
     layer?.shadowColor = NSColor.black.opacity(0.15).cgColor
     let inner = bounds.insetBy(dx: 20, dy: 20)
     if let g = TwinSymbols.image("house.fill", pointSize: 20, color: colors.accent, appearance: appearance, scale: scale) {
-      icon.contents = g.image
-      icon.contentsScale = g.scale
+      g.apply(to: icon)
       icon.frame = CGRect(x: inner.minX + (30 - g.size.width) / 2, y: inner.minY + (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
     heading.stringValue = draft.isEmpty && draft.label.isEmpty ? "New address" : draft.title
@@ -591,8 +588,7 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
       for f in line {
         var fx = x
         if let symbol = f.spec.icon, let g = TwinSymbols.image(symbol, pointSize: 13, color: NSColor.secondaryLabelColor.opacity(0.7), appearance: appearance, scale: scale) {
-          f.iconLayer.contents = g.image
-          f.iconLayer.contentsScale = g.scale
+          g.apply(to: f.iconLayer)
           f.iconLayer.isHidden = false
           fx += 20 + 8
           f.iconLayer.frame = CGRect(x: x + (20 - g.size.width) / 2, y: y + 8, width: g.size.width, height: g.size.height)

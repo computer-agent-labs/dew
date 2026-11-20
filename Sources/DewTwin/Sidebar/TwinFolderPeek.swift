@@ -624,8 +624,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
     let appearance = effectiveAppearance
     if let image = TwinSymbols.image("magnifyingglass", pointSize: 12, weight: .medium, color: .secondaryLabelColor, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      glassGlyph.contents = image.image
-      glassGlyph.contentsScale = image.scale
+      image.apply(to: glassGlyph)
       glassGlyph.frame = CGRect(x: 12, y: (38 - image.size.height) / 2, width: image.size.width, height: image.size.height)
     }
     let fh = field.intrinsicContentSize.height

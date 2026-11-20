@@ -483,8 +483,7 @@ final class TwinUnpackedChevron: NSView {
     else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    glyph.contents = g.image
-    glyph.contentsScale = g.scale
+    g.apply(to: glyph)
     glyph.bounds = CGRect(origin: .zero, size: g.size)
     glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
     CATransaction.commit()

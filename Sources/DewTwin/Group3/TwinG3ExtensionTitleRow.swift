@@ -975,8 +975,7 @@ final class TwinExtensionNavButton: NSView {
     var gw: CGFloat = 0
     if let icon, let g = TwinSymbols.image(icon, pointSize: bloated ? 12 : 13, weight: .semibold, color: c.foreground, appearance: appearance,
                                            scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = g.image
-      glyph.contentsScale = g.scale
+      g.apply(to: glyph)
       gw = g.size.width + 4
       let x = ((bounds.width - gw - (l.width - 4)) / 2).rounded()
       glyph.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
@@ -1304,8 +1303,7 @@ final class TwinExtensionSettingsTile: NSView {
       if let g = TwinSymbols.image(pinned ? "pin.fill" : "pin", pointSize: 7.5, weight: .bold,
                                    color: pinned ? background : NSColor.labelColor.opacity(0.55), appearance: appearance,
                                    scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = g.image
-        glyph.contentsScale = g.scale
+        g.apply(to: glyph)
         glyph.frame = CGRect(x: (15 - g.size.width) / 2, y: (15 - g.size.height) / 2, width: g.size.width, height: g.size.height)
       }
       setAccessibilityLabel(pinned ? "Unpin \(name)" : "Pin \(name)")
@@ -1382,8 +1380,7 @@ final class TwinAddExtensionTile: NSView {
                             animation: hoverChanged ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
     if let g = TwinSymbols.image("plus", pointSize: 14, weight: .medium, color: NSColor.labelColor.opacity(0.75), appearance: appearance,
                                  scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = g.image
-      glyph.contentsScale = g.scale
+      g.apply(to: glyph)
       glyph.frame = CGRect(x: (tile.width - g.size.width) / 2, y: (tile.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
   }

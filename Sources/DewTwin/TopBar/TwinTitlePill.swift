@@ -1652,8 +1652,7 @@ final class TwinNavButton: NSView {
     let color: NSColor = ink?.strong == true ? .labelColor : .secondaryLabelColor
     guard let image = TwinSymbols.image("chevron.left", pointSize: Metrics.topBarSymbolSize, color: color, appearance: effectiveAppearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
-    glyph.contents = image.image
-    glyph.contentsScale = image.scale
+    image.apply(to: glyph)
     // Its bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`).
     TwinPixelSnap.place(glyph, CGRect(x: bounds.midX - image.size.width / 2, y: bounds.midY - image.size.height / 2,
                                       width: image.size.width, height: image.size.height), in: self)
@@ -1842,7 +1841,7 @@ final class TwinPillIconButton: NSView {
       guard let drawn = TwinIconGlyph.draw(icon, .init(color: .labelColor, fontSize: 13, weight: .semibold, size: box,
                                                        height: box, imageCornerRadius: 3),
                                            cache: nil, offline: true, appearance: appearance, scale: scale) else { return }
-      glyph.contents = drawn.image
+      TwinSymbols.clear(glyph); glyph.contents = drawn.image
       glyph.contentsScale = scale
       let size = drawn.frame.size
       TwinPixelSnap.place(glyph, CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
@@ -1852,8 +1851,7 @@ final class TwinPillIconButton: NSView {
     // `.body.bold()` is 13 pt semibold for a symbol (above).
     guard let image = TwinSymbols.image(symbol, pointSize: 13, weight: .semibold, color: color, appearance: appearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
-    glyph.contents = image.image
-    glyph.contentsScale = image.scale
+    image.apply(to: glyph)
     // Its bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`).
     TwinPixelSnap.place(glyph, CGRect(x: bounds.midX - image.size.width / 2, y: bounds.midY - image.size.height / 2,
                                       width: image.size.width, height: image.size.height), in: self)
@@ -2081,8 +2079,7 @@ final class TwinIncognitoTag: NSView {
     let start = (bounds.width - (Self.symbolWidth + 5 + Self.wordWidth)) / 2
     if let image = TwinSymbols.image(DewSymbol.incognito.rawValue, pointSize: 12.5, color: InkGlass.tagText, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      symbol.contents = image.image
-      symbol.contentsScale = image.scale
+      image.apply(to: symbol)
       // Its bitmap 1:1 on whole pixels (`TwinPixelSnap`), a half pixel going up: today's glyph and word sit a pixel higher
       // than a centre rounded down the tag (19 Nov: both measured 0.85 px under today's).
       TwinPixelSnap.place(symbol, CGRect(x: start + (Self.symbolWidth - image.size.width) / 2,

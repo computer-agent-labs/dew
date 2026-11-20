@@ -315,8 +315,7 @@ final class TwinWorkspaceTitle: NSView {
     // ⋯ turned upright, in the page rows' icon slot at the end; it slides in from 6 pt as it fades in (0.12 s ease).
     if let image = TwinSymbols.image("ellipsis", pointSize: 13, weight: .regular, color: .secondaryLabelColor, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      more.contents = image.image
-      more.contentsScale = image.scale
+      image.apply(to: more)
       more.bounds = CGRect(origin: .zero, size: image.size)
       more.position = CGPoint(x: bounds.width - Metrics.tabPadding - Metrics.leftIconWidth / 2, y: bounds.midY)
       more.setAffineTransform(CGAffineTransform(rotationAngle: .pi / 2))

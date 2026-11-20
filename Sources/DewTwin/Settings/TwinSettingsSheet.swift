@@ -227,8 +227,7 @@ final class TwinSettingsPanelSheet: NSView {
       super.layout()
       if let image = TwinSymbols.image("xmark", pointSize: 12, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: bounds.width - image.size.width, y: (bounds.height - image.size.height) / 2, width: image.size.width,
                              height: image.size.height)
       }

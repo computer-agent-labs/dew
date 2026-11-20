@@ -3,12 +3,131 @@ import DewCore
 
 /// SF Symbols as layer contents (SwiftUI's `Image(systemName:)` with `.font(.system(size:weight:))` and a foreground
 /// style): rendered once per symbol, size, weight, colour, appearance and scale.
+///
+/// SwiftUI puts most symbols on screen as a `CAShapeLayer` with the glyph's outline, and only a
+/// shape layer gives its bytes: the same outline drawn into a bitmap, by Core Graphics or by Core Animation offscreen,
+/// stays a level or more apart on the edges. So a layer showing a symbol takes it with `apply(to:)`, which hands it a
+/// shape layer when `TwinSymbolOutlines` has the outline. The other symbols SwiftUI draws as an image tinted on the
+/// layer (the D and I kinds): `apply(to:)` gives those the glyph in the ink made opaque, with the ink's alpha as
+/// the layer's opacity, which is SwiftUI's bytes for the system greys. `image` (today's bitmap, always made) is for
+/// drawing a symbol into something else.
 @MainActor
 enum TwinSymbols {
   struct Rendered {
     let image: CGImage
     let size: CGSize
     let scale: CGFloat
+    /// The glyph's outline in the image (points, y down), and its ink, when SwiftUI draws it as a shape
+    /// (`TwinSymbolOutlines`, `DEW_TWIN_SYMBOLS=pdfpath`).
+    let outline: CGPath?
+    let ink: CGColor?
+    /// Not a shape (`DEW_TWIN_SYMBOLS=pdfpath`): the glyph in the ink made opaque, shown at `inkAlpha`.
+    let opaqueImage: CGImage?
+    let inkAlpha: CGFloat
+
+    /// Shows the symbol in `layer`, as SwiftUI does: a sublayer with the outline (or the opaque glyph at the ink's
+    /// alpha), placed where the layer would show `image` as its contents (its contents gravity, at any size it's laid
+    /// out at later); with `DEW_TWIN_SYMBOLS=bitmap`, `image` as the contents. A layer given a symbol this way is
+    /// cleared with `TwinSymbols.clear(_:)` before it shows something else or nothing.
+    func apply(to layer: CALayer) {
+      guard outline != nil || opaqueImage != nil else {
+        TwinSymbols.clear(layer)
+        layer.contents = image
+        layer.contentsScale = scale
+        return
+      }
+      layer.contents = nil
+      let shape = layer.sublayers?.first(where: { $0 is Shape }) as? Shape ?? {
+        let shape = Shape()
+        layer.insertSublayer(shape, at: 0)
+        return shape
+      }()
+      if let outline, let ink {
+        shape.show(outline, size: size, ink: ink, scale: scale)
+      } else if let opaqueImage {
+        shape.show(opaqueImage, size: size, opacity: inkAlpha, scale: scale)
+      }
+    }
+  }
+
+  /// Takes a symbol `apply(to:)` gave `layer` off it.
+  nonisolated static func clear(_ layer: CALayer) {
+    layer.sublayers?.first { $0 is Shape }?.removeFromSuperlayer()
+  }
+
+  /// A symbol's outline over its layer: where the layer's contents would be drawn (`contentsGravity` in its bounds,
+  /// refitted whenever they change), y down as SwiftUI's paths are, flipped for a layer that isn't. Never animated.
+  final class Shape: CAShapeLayer {
+    private var outline: CGPath?
+    private var flippedOutline: CGPath?
+    private var size: CGSize = .zero
+
+    override init() {
+      super.init()
+      actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull(),
+                 "anchorPoint": NSNull(), "contents": NSNull(), "contentsScale": NSNull(), "hidden": NSNull(), "opacity": NSNull()]
+      anchorPoint = .zero
+    }
+
+    override init(layer: Any) { super.init(layer: layer) }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ outline: CGPath, size: CGSize, ink: CGColor, scale: CGFloat) {
+      if self.outline !== outline {
+        self.outline = outline
+        var flip = CGAffineTransform(translationX: 0, y: size.height).scaledBy(x: 1, y: -1)
+        flippedOutline = outline.copy(using: &flip)
+      }
+      self.size = size
+      contents = nil
+      opacity = 1
+      fillColor = ink
+      contentsScale = scale
+      fit()
+    }
+
+    func show(_ image: CGImage, size: CGSize, opacity: CGFloat, scale: CGFloat) {
+      outline = nil
+      flippedOutline = nil
+      self.size = size
+      contents = image
+      self.opacity = Float(opacity)
+      contentsScale = scale
+      fit()
+    }
+
+    override func resize(withOldSuperlayerSize size: CGSize) { fit() }
+
+    private func fit() {
+      guard let superlayer, size.width > 0, size.height > 0 else { return }
+      let flipped = contentsAreFlipped()
+      let r = TwinSymbols.gravityRect(superlayer.contentsGravity, content: size, in: superlayer.bounds, flipped: superlayer.contentsAreFlipped())
+      bounds = CGRect(origin: .zero, size: size)
+      position = r.origin
+      setAffineTransform(r.size == size ? .identity : CGAffineTransform(scaleX: r.width / size.width, y: r.height / size.height))
+      path = flipped ? outline : flippedOutline
+    }
+  }
+
+  /// Where a layer draws contents of `content` points in `bounds` for `gravity` (Core Animation's rule; `flipped`: the
+  /// layer's y runs down, so "top" is its minY).
+  nonisolated static func gravityRect(_ gravity: CALayerContentsGravity, content: CGSize, in bounds: CGRect, flipped: Bool) -> CGRect {
+    let w = content.width, h = content.height
+    switch gravity {
+    case .resize: return bounds
+    case .resizeAspect, .resizeAspectFill:
+      let k = gravity == .resizeAspect ? min(bounds.width / w, bounds.height / h) : max(bounds.width / w, bounds.height / h)
+      return CGRect(x: bounds.midX - w * k / 2, y: bounds.midY - h * k / 2, width: w * k, height: h * k)
+    default:
+      let g = gravity.rawValue.lowercased()
+      let x = g.hasSuffix("left") || g == "left" ? bounds.minX : g.hasSuffix("right") || g == "right" ? bounds.maxX - w : bounds.midX - w / 2
+      let top = g.hasPrefix("top"), bottom = g.hasPrefix("bottom")
+      // Unflipped, "top" is maxY.
+      let y = top ? (flipped ? bounds.minY : bounds.maxY - h) : bottom ? (flipped ? bounds.maxY - h : bounds.minY) : bounds.midY - h / 2
+      return CGRect(x: x, y: y, width: w, height: h)
+    }
   }
 
   private struct Key: Hashable {
@@ -20,6 +139,8 @@ enum TwinSymbols {
   }
 
   private static var cache: [Key: Rendered] = [:]
+
+  private static let extendedSRGB = CGColorSpace(name: CGColorSpace.extendedSRGB)!
 
   private static var spoken: [String: (isSymbol: Bool, name: String?)] = [:]
 
@@ -61,8 +182,8 @@ enum TwinSymbols {
     // (a one-colour palette painted every layer: `questionmark.circle.fill` came out a plain disc with no "?").
     let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight, scale: .medium)
     // An SF Symbol, else one of Dew's own (`DewSymbol`, DewCore's catalog: Dew Agent's sparkle).
-    guard let symbol = (NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? DewImage.nsImage(named: name))?
-      .withSymbolConfiguration(config) else {
+    let system = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+    guard let symbol = (system ?? DewImage.nsImage(named: name))?.withSymbolConfiguration(config) else {
       return nil
     }
     symbol.isTemplate = true
@@ -80,7 +201,19 @@ enum TwinSymbols {
     }
     NSGraphicsContext.restoreGraphicsState()
     guard let cg = rep.cgImage else { return nil }
-    let rendered = Rendered(image: cg, size: size, scale: scale)
+    let outline = system == nil ? nil : TwinSymbolOutlines.outline(name, pointSize: pointSize, weight: weight, symbol: symbol, scale: scale)
+    let ink = outline == nil ? nil : CGColor(colorSpace: extendedSRGB, components: [resolved.redComponent, resolved.greenComponent,
+                                                                                    resolved.blueComponent, resolved.alphaComponent])
+    // Not a shape: the glyph in the ink made opaque, for the layer's opacity (a see-through ink only; an opaque one is
+    // `image` already).
+    var opaque: CGImage? = nil
+    if outline == nil, system != nil, TwinSymbolOutlines.route == .pdfpath, resolved.alphaComponent < 1 {
+      opaque = TwinRaster.draw(size: size, scale: scale, appearance: appearance) {
+        TwinTint.draw(symbol, in: CGRect(origin: .zero, size: size), color: resolved.withAlphaComponent(1))
+      }
+    }
+    let rendered = Rendered(image: cg, size: size, scale: scale, outline: outline, ink: ink, opaqueImage: opaque,
+                            inkAlpha: resolved.alphaComponent)
     cache[key] = rendered
     return rendered
   }

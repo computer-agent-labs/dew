@@ -215,7 +215,7 @@ final class TwinTrafficLights: NSView {
                                        scale: window?.backingScaleFactor ?? 2) {
         let fit = min(box / image.size.width, box / image.size.height)
         let drawn = CGSize(width: image.size.width * fit, height: image.size.height * fit)
-        glyph.contents = image.image
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2, width: drawn.width, height: drawn.height)
       }
       zoom?.frame = bounds

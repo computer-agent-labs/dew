@@ -457,8 +457,7 @@ final class TwinSelectableRow: NSView, TwinListRow, TwinAccentedRow {
     var end = bounds.width - 14
     check.isHidden = !selected
     if selected, let c = TwinSymbols.image("checkmark", pointSize: 13, color: accent, appearance: appearance, scale: scale) {
-      check.contents = c.image
-      check.contentsScale = c.scale
+      c.apply(to: check)
       check.frame = CGRect(x: end - c.size.width, y: (bounds.height - c.size.height) / 2, width: c.size.width, height: c.size.height)
       end = check.frame.minX
     }
@@ -953,8 +952,7 @@ final class TwinTweakRow: NSView, TwinListRow, TwinAccentedRow, NSPopoverDelegat
     var end = toggleSwitch.frame.minX - 8
     if !tweak.versions.isEmpty, let g = TwinSymbols.image("clock.arrow.circlepath", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
       let r = versionsRect
-      versions.contents = g.image
-      versions.contentsScale = g.scale
+      g.apply(to: versions)
       versions.frame = CGRect(x: r.midX - g.size.width / 2, y: r.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
       if versionsTip == nil { versionsTip = TwinToolTip(on: versionsHost, app: app, text: { "Versions" }) }
       versionsHost.frame = r
@@ -963,8 +961,7 @@ final class TwinTweakRow: NSView, TwinListRow, TwinAccentedRow, NSPopoverDelegat
     nameRect = CGRect(x: 14, y: 7, width: max(0, end - 14), height: max(0, bounds.height - 14))
     check.isHidden = !selected
     if selected, let c = TwinSymbols.image("checkmark", pointSize: 13, color: accent, appearance: appearance, scale: scale) {
-      check.contents = c.image
-      check.contentsScale = c.scale
+      c.apply(to: check)
       check.frame = CGRect(x: end - c.size.width, y: (bounds.height - c.size.height) / 2, width: c.size.width, height: c.size.height)
       end = check.frame.minX
     }

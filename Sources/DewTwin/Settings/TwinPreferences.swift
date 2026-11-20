@@ -497,7 +497,7 @@ final class TwinPreferences: NSView {
       layer?.backgroundColor = accent.opacity(isSelected ? 0.1 : (hovering ? 0.05 : 0)).cgColor(in: appearance)
       if let drawn = TwinIconGlyph.draw(category.icon, .init(color: color, fontSize: 19, weight: .medium, size: 26, height: 26), cache: nil, offline: true,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = drawn.image
+        TwinSymbols.clear(glyph); glyph.contents = drawn.image
         glyph.contentsScale = window?.backingScaleFactor ?? 2
         // On the window's pixel grid as SwiftUI places the image (a half to the right and down; on a half it drew a pixel
         // off and blurred).
@@ -569,8 +569,7 @@ final class TwinPreferences: NSView {
       fill.backgroundColor = NSColor.mildDanger.cgColor(in: effectiveAppearance)
       if let image = TwinSymbols.image("multiply", pointSize: 8, weight: .bold, color: NSColor.black.withAlphaComponent(0.5), appearance: effectiveAppearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
                              height: image.size.height)
       }

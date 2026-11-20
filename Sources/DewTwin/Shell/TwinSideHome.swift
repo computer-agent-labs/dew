@@ -324,8 +324,7 @@ final class TwinSplitHome: NSView {
       let scale = window?.backingScaleFactor ?? 2
       var x: CGFloat = 10
       if let image = TwinSymbols.image(icon, pointSize: 17, weight: .semibold, color: .labelColor, appearance: appearance, scale: scale) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: image.size)
         glyph.position = CGPoint(x: x + image.size.width / 2, y: bounds.midY)
         x += image.size.width + 5 + 5
@@ -785,7 +784,7 @@ final class TwinPlainButton: NSView {
     var x: CGFloat = 0
     if let g = symbolImage() {
       glyph.isHidden = false
-      glyph.contents = g.image
+      TwinSymbols.clear(glyph); glyph.contents = g.image
       glyph.contentsScale = g.scale
       glyph.frame = TwinPixel.origin(CGRect(x: 0, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height),
                                      scale: window?.backingScaleFactor ?? 2)

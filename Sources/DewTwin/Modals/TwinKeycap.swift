@@ -38,8 +38,7 @@ enum TwinKeycap {
   static func slashLayer(pointSize: CGFloat, color: NSColor, appearance: NSAppearance, scale: CGFloat, flipped: Bool) -> (layer: CALayer, size: CGSize)? {
     guard let image = TwinSymbols.image("minus", pointSize: pointSize, weight: .medium, color: color, appearance: appearance, scale: scale) else { return nil }
     let l = TwinStillLayer()
-    l.contents = image.image
-    l.contentsScale = image.scale
+    image.apply(to: l)
     l.bounds = CGRect(origin: .zero, size: image.size)
     // Clockwise on screen: a positive turn where y runs down, a negative one where it runs up.
     l.setAffineTransform(CGAffineTransform(rotationAngle: (flipped ? 1 : -1) * 120 * .pi / 180))

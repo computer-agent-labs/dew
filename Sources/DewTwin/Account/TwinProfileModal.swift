@@ -107,8 +107,7 @@ final class TwinAccountInfoRow: NSView {
       let opacity: CGFloat = hovering ? 0.4 : 0.2
       let icon = self.icon, right = end
       let place = {
-        icon.contents = g.image
-        icon.contentsScale = g.scale
+        g.apply(to: icon)
         icon.frame = CGRect(x: right - g.size.width, y: field.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
       }
       // The clipboard filling as it's hovered crossfades on the hover's fast snap, as today's swaps the image under

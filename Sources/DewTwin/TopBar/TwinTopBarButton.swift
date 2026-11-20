@@ -143,6 +143,7 @@ final class TwinTopBarButton: NSView {
                                                            imageCornerRadius: 3),
                                                 cache: nil, offline: true, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
       glyph.removeAnimation(forKey: "twin.contents")
+      TwinSymbols.clear(glyph)
       glyph.contents = drawn.image
       glyph.contentsScale = window?.backingScaleFactor ?? 2
       glyphSize = drawn.frame.size
@@ -151,14 +152,16 @@ final class TwinTopBarButton: NSView {
     }
     if let image = TwinSymbols.image(symbol, pointSize: Metrics.topBarSymbolSize, color: ink, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      // LayerSymbol: a new symbol or ink fades over on the change's curve, in the render server; else at once.
+      // LayerSymbol: a new symbol or ink fades over on the change's curve, in the render server (the bitmap fades); else
+      // at once, as SwiftUI draws it (`apply(to:)`: a shape layer for most).
       if animated, let motion = changeMotion, glyph.contents != nil {
+        TwinSymbols.clear(glyph)
         TwinLayerMotion.replace(glyph, "contents", to: image.image, animation: motion)
+        glyph.contentsScale = image.scale
       } else {
         glyph.removeAnimation(forKey: "twin.contents")
-        glyph.contents = image.image
+        image.apply(to: glyph)
       }
-      glyph.contentsScale = image.scale
       glyphSize = image.size
     }
     alphaValue = isEnabled ? 1 : StandardButtonMetrics.disabledOpacity

@@ -229,15 +229,14 @@ final class TwinAccountProfileRow: NSView {
     avatar.frame = CGRect(x: 14, y: (bounds.height - size) / 2, width: size, height: size)
     if let url = profile.profileURL, let image = TwinAvatarImages.cached(url) {
       // The picture fills the circle (a first layout before it came drew the letter, unclipped).
-      avatar.contents = image
+      TwinSymbols.clear(avatar); avatar.contents = image
       avatar.contentsScale = scale
       avatar.contentsGravity = .resizeAspectFill
       avatar.masksToBounds = true
     } else if let letter = TwinSymbols.image(profile.initialSymbol, pointSize: size, weight: .regular,
                                              color: Self.tint(for: profile.email), appearance: appearance, scale: scale) {
       // The letter keeps its own size, centred in the 40 pt frame (unclipped).
-      avatar.contents = letter.image
-      avatar.contentsScale = letter.scale
+      letter.apply(to: avatar)
       avatar.contentsGravity = .center
       avatar.masksToBounds = false
     }
