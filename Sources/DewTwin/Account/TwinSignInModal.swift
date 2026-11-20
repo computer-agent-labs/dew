@@ -676,12 +676,16 @@ final class TwinSignInModal: TwinG3Modal {
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
     container?.frame = bounds
     var y = Self.padding
+    let scale = window?.backingScaleFactor ?? 2
     for (k, r) in rows.enumerated() {
       if k > 0 { y += r.spacing }
       let s = r.size(columnWidth)
       let w = r.full ? columnWidth : min(columnWidth, s.width)
       let x = Self.padding + (r.full ? 0 : ((columnWidth - w) / 2).rounded())
-      r.view.frame = CGRect(x: x, y: y, width: w, height: s.height)
+      // Each row on a whole pixel, a half going down, as SwiftUI places a VStack's children (the stack's running total
+      // kept exact): the 40 pt symbol's fractional height left every row under it off the grid, and the button and the
+      // links drew a pixel lower than today's (check email, wrong code).
+      r.view.frame = CGRect(x: x, y: TwinPixel.round(y, scale: scale), width: w, height: s.height)
       y += s.height
     }
   }
@@ -804,6 +808,12 @@ private final class TwinSignInModalText: NSView, TwinSignInModalPiece {
     if mode != .line { label.preferredMaxLayoutWidth = bounds.width }
     // The cell draws its text 2 pt in; SwiftUI's Text doesn't.
     label.frame = CGRect(x: -2, y: 0, width: bounds.width + 4, height: bounds.height)
+    // Centred lines: framed as SwiftUI frames the `Text` (as wide as its widest line, centred, on the pixel grid), else
+    // every line sat half a pixel left of today's whenever that width counts up to an odd number.
+    if mode == .centred, !compressed {
+      label.frame = TwinPromptCard.centredTextFrame(label.attributedStringValue, column: bounds.width, centre: bounds.width / 2, y: 0,
+                                                    height: bounds.height)
+    }
   }
 }
 
