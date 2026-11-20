@@ -620,8 +620,9 @@ public extension CommandEnvironment {
   /// so the new workspace starts with a page. A ⌘T pressed right behind it out of habit keeps it open
   /// (`Timing.newPageAfterNamingKeepsOpen`).
   func newPageAfterNamingWorkspace() {
-    // A ⌘T pressed before this ran already opened it: left open (toggling would close it).
-    if case .lazySearch? = modals.modal { return }
+    // A ⌘T pressed before this ran already opened it: left open (toggling would close it). Anything else opened meanwhile
+    // (the click that kept the name, on Add applets): left in front.
+    guard modals.modal == nil else { return }
     newPageCommand(inSide: false)
     if case .lazySearch? = modals.modal { openedAfterNaming = (ProcessInfo.processInfo.systemUptime, modals.modalID) }
   }

@@ -289,6 +289,10 @@ final class CommandRegistryTests: XCTestCase {
     env.presentLazySearch()
     env.run(.newPage)
     XCTAssertNil(env.modals.modal, "another presentation's ⌘T isn't held")
+    // Something else opened meanwhile stays in front.
+    env.modals.present(.accountPreferences(.shortcuts))
+    env.newPageAfterNamingWorkspace()
+    XCTAssertEqual(env.modals.modal, .accountPreferences(.shortcuts), "another modal isn't replaced")
   }
 
   /// A fresh New Page that is there but not shown (one the person locked) is shown again, not made twice.
