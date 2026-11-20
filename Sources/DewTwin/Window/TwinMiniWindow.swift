@@ -1009,6 +1009,9 @@ final class TwinMiniWindowTip: NSView {
     self.dismiss = dismiss
     super.init(frame: .zero)
     wantsLayer = true
+    // Unclipped: a view that clips to its bounds (AppKit's default here) masks its layer once it has a corner radius,
+    // and the mask cut both shadows away (no shadow at all in the twin's capture).
+    clipsToBounds = false
     layer?.cornerRadius = 9
     layer?.cornerCurve = .continuous
     layer?.shadowColor = NSColor.black.cgColor

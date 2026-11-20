@@ -397,6 +397,25 @@ enum PixelShell {
     r.app.colorScheme = r.savedScheme
   }
 
+
+  /// TEMPORARY: every layer with a shadow in the window, and what above it could cut it off.
+  @MainActor static func shadowProbe(_ ctx: E2EContext, _ window: NSWindow, _ label: String) {
+    guard let top = window.contentView?.superview?.layer ?? window.contentView?.layer else { ctx.log("shadow probe \(label): no layer"); return }
+    func walk(_ l: CALayer, _ depth: Int) {
+      if l.shadowOpacity > 0 {
+        var chain: [String] = []
+        var p: CALayer? = l
+        while let q = p {
+          chain.append("\(type(of: q))[\(q.delegate.map { String(describing: type(of: $0)) } ?? "-")] f=\(q.frame) clip=\(q.masksToBounds) mask=\(q.mask != nil) op=\(q.opacity) hid=\(q.isHidden) z=\(q.zPosition) flt=\(q.filters?.count ?? 0)")
+          p = q.superlayer
+        }
+        ctx.log("shadow probe \(label): op=\(l.shadowOpacity) r=\(l.shadowRadius) off=\(l.shadowOffset) path=\(l.shadowPath != nil) color=\(l.shadowColor.map { "\($0.components ?? [])" } ?? "nil") bg=\(l.backgroundColor != nil) contents=\(l.contents != nil) :: " + chain.joined(separator: " <- "))
+      }
+      for sub in l.sublayers ?? [] { walk(sub, depth + 1) }
+    }
+    walk(top, 0)
+  }
+
   static func add(_ s: E2ESuite) {
     // 1-2. The window's frame and the page card with a loaded page; the solid frame; focus mode.
     s.test("shell: window frame and loaded page", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
@@ -535,6 +554,7 @@ enum PixelShell {
       live.findQuery = "qzxjv"
       live.isFinding = true
       try await ctx.waitUntil("no matches", timeout: 5) { live.findResult?.isFinal == true && live.findResult?.matchCount == 0 }
+      shadowProbe(ctx, r.w, "find-bar-no-matches")
       await snap(r, "find-bar", "no-matches")
     }
 
@@ -628,6 +648,7 @@ enum PixelShell {
       try await ctx.waitUntil("its page loaded", timeout: 10) { r.d.e2eBrowser(tabID: id)?.state.isLoading == false }
       await ctx.sleep(1.0)
       let tip = E2EViewFrames.frame("miniWindow.tip.\(id)", in: mini) != nil
+      shadowProbe(ctx, mini, "external-tip")
       await snap(r, "mini-window", tip ? "external-tip" : "external", window: mini)
       if tip, let dismiss = E2EViewFrames.frame("miniWindow.tip.dismiss", in: mini) {
         await E2EInput.hover(to: NSPoint(x: dismiss.midX, y: dismiss.midY), in: mini)
@@ -731,7 +752,7 @@ enum PixelShell {
           let name = "pixel/shell/drag/\(state)/\(look.rawValue)"
           ctx.capture(r.w, name)
           let others = NSApp.windows.filter { $0 !== r.w && $0.isVisible && $0.frame.intersects(r.w.frame) }
-          for (i, panel) in others.enumerated() { ctx.capture(panel, "\(name)-panel\(i)") }
+          for (i, panel) in others.enumerated() { ctx.capture(panel, "\(name)-panel\(i)"); shadowProbe(ctx, panel, "\(name)-panel\(i)") }
         }
         await g.move(to: NSPoint(x: content.midX + 40, y: content.midY + 40), duration: 0.4)
         await g.hover(1.0)
