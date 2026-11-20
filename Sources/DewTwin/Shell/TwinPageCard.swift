@@ -44,6 +44,11 @@ final class TwinPageCard: NSView {
     // in its layout pass).
     if !leaving, held.any { settle() }
   }
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    // Shown again: the root's next pass places the card, which makes the page it held back while hidden (`attach`).
+    superview?.needsLayout = true
+  }
   override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
   override func accessibilityChildren() -> [Any]? { leaving ? [] : super.accessibilityChildren() }
   override func accessibilityHitTest(_ point: NSPoint) -> Any? { leaving ? nil : super.accessibilityHitTest(point) }
@@ -52,7 +57,10 @@ final class TwinPageCard: NSView {
   /// for a page goes only while the pane still shows that page.
   private lazy var attach: TwinPageAttach = {
     let attach = TwinPageAttach(container: self.container, role: .pane)
-    attach.stillShows = { [weak self] tab in self?.liveTab === tab }
+    // Not while the card is hidden (under the sign-in or setup card): today's RootView has no shell there, so no page is
+    // made, and a page loaded under the setup took its live title into the setup's preview ("Login | Figma" for Arc's
+    // "Figma – Launch site"). Made once the card shows again (`viewDidUnhide`).
+    attach.stillShows = { [weak self] tab in self?.liveTab === tab && self?.isHiddenOrHasHiddenAncestor == false }
     return attach
   }()
   /// A new page's backdrop, up under the band (made when first needed).
