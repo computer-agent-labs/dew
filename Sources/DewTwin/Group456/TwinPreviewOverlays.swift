@@ -214,10 +214,10 @@ final class TwinDefaultBrowserAlert: NSView {
   }
 
   private static func capsule(_ rect: CGRect, fill: CGColor) -> CALayer {
-    let shape = TwinStillShapeLayer()
-    shape.frame = rect
-    shape.path = TwinShapes.continuous(CGRect(origin: .zero, size: rect.size), radius: rect.height / 2)
-    shape.fillColor = fill
+    // Today's `Capsule().fill`: the layer's own background in Core Animation's continuous corner (TwinShapes.fill).
+    let shape = TwinStillLayer()
+    TwinShapes.fill(shape, rect, radius: rect.height / 2)
+    shape.backgroundColor = fill
     return shape
   }
 
@@ -251,10 +251,9 @@ final class TwinDefaultBrowserAlert: NSView {
     group.shadowRadius = size / 40 + 0.6
     group.shadowOffset = CGSize(width: 0, height: (size / 60 + 0.3) * TwinPreviewShadow.down)
     let plateSize = size * 0.8
-    let plate = TwinStillShapeLayer()
-    plate.frame = CGRect(x: (size - plateSize) / 2, y: (size - plateSize) / 2, width: plateSize, height: plateSize)
-    plate.path = TwinShapes.continuous(CGRect(x: 0, y: 0, width: plateSize, height: plateSize), radius: plateSize * 0.225)
-    plate.fillColor = NSColor.white.withAlphaComponent(dark ? 0.92 : 1).cgColor
+    let plate = TwinStillLayer()
+    TwinShapes.fill(plate, CGRect(x: (size - plateSize) / 2, y: (size - plateSize) / 2, width: plateSize, height: plateSize), radius: plateSize * 0.225)
+    plate.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.92 : 1).cgColor
     group.addSublayer(plate)
     if let image {
       let picture = TwinStillLayer()

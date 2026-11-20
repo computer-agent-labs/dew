@@ -533,7 +533,7 @@ final class TwinThemePickerView: NSView {
     private let ended: () -> Void
     /// The preset row's page to show (+ shows the gradients; − back to one colour, the single colours).
     var presetPage: ((Int) -> Void)?
-    private let ground = TwinStillShapeLayer()
+    private let ground = TwinStillLayer()
     private let specks = TwinStillLayer()
     /// The dots' own view, under − and + (the dots' layers in it, the main one on top).
     private let dotsView = TwinThemePickerPanel.Probe()
@@ -621,9 +621,8 @@ final class TwinThemePickerView: NSView {
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       let size = TwinThemePickerView.canvasSize
-      ground.frame = bounds
-      ground.path = TwinShapes.continuous(CGRect(origin: .zero, size: size), radius: 16)
-      ground.fillColor = NSColor.labelColor.opacity(dark ? 0.06 : 0.04).cgColor(in: appearance)
+      TwinShapes.fill(ground, CGRect(origin: .zero, size: size), radius: 16)
+      ground.backgroundColor = NSColor.labelColor.opacity(dark ? 0.06 : 0.04).cgColor(in: appearance)
       specks.frame = CGRect(origin: CGPoint(x: 0, y: -Self.lift), size: size)
       if specksKey.map({ $0.dark != dark || $0.scale != scale }) ?? true {
         specksKey = (dark, scale)

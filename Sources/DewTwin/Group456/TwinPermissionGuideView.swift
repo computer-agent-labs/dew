@@ -1086,6 +1086,7 @@ final class TwinStepDots: NSView {
     for _ in 1...max(count, 1) {
       let capsule = TwinStillLayer()
       capsule.cornerRadius = 2.5
+      capsule.cornerCurve = .continuous  // today's `Capsule().fill`: Core Animation's continuous corner (TwinShapes.fill)
       capsule.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
       layer?.addSublayer(capsule)
       capsules.append(capsule)
