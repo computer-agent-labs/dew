@@ -863,16 +863,24 @@ final class TwinPreviewWindow: NSView {
     case .newPage:
       // Personal: the Custom theme's backdrop in place of the day's.
       let look = spec.customTheme?.newPageLook(dark: t.dark) ?? NewPageBackdrop.pick(on: Date()).look(dark: t.dark)
-      // Today's `NewPageBackdropView` in the page's frame, clipped: its Canvas fill through RenderBox, as the New Page draws
-      // it (`TwinSwiftUIGradient`: the dither anchored at this layer's origin), in the preview's own frame and at the
-      // preview's pixel scale; Core Animation's gradient only where RenderBox can't be reached.
+      // Today's `NewPageBackdropView` in the page's frame, clipped (no safe-area reach): its Canvas bytes, drawn as the New
+      // Page draws them on the chosen route (`DEW_TWIN_RENDER`), in the preview's own frame and at the preview's pixel
+      // scale. `public` (the default): the twin's Metal shader (`TwinGradientMetal`), never opaque, pinned top-left,
+      // as `TwinNewPage` (the default no longer reaches RenderBox, and this fell back to Core Animation's
+      // gradient, about 64k px a setup capture). `renderbox`: RenderBox itself. `cg`: Core Animation's gradient.
+      let fill = TwinNewPage.fill(look, in: area.size)
+      if TwinGradientPath.chosen == .public {
+        let backdrop = d.layers.layer("page.new", in: card, frame: area) { TwinPreviewPublicGradient.make() }
+        backdrop.show(fill, size: area.size, scale: d.ink)
+        break
+      }
       let backdrop = d.layers.layer("page.new", in: card, frame: area) { TwinSwiftUIGradient.layer() ?? TwinStillGradientLayer() }
       if let gradient = backdrop as? CAGradientLayer {
         TwinPreviewNewPage.paint(gradient, look: look, size: area.size)
       } else {
         backdrop.masksToBounds = true
         if backdrop.contentsScale != d.ink { backdrop.contentsScale = d.ink; backdrop.setNeedsDisplay() }
-        TwinSwiftUIGradient.set(TwinNewPage.fill(look, in: area.size), on: backdrop)
+        TwinSwiftUIGradient.set(fill, on: backdrop)
       }
     case .adDemo:
       drawAdDemo(area: area, in: card, t: t, d: d)
@@ -1452,6 +1460,40 @@ enum TwinPreviewNewPage {
       gradient.startPoint = center
       gradient.endPoint = CGPoint(x: center.x + radii.width, y: center.y + radii.height)
     }
+  }
+}
+
+/// The preview's New Page backdrop on the public route: `TwinNewPage`'s public picture (the twin's Metal shader doing
+/// RenderBox's arithmetic, `TwinGradientMetal`; the CPU only for a shape it doesn't port) for the page's frame at the
+/// preview's pixel scale. Like SwiftUI's drawing layer it's never opaque and its picture is pinned top-left; it's drawn
+/// again only when the fill, the size or the scale changes (each step of the setup builds the picture again).
+@MainActor
+final class TwinPreviewPublicGradient: TwinStillLayer {
+  private var drawn: (fill: TwinSwiftUIGradient.Fill, pixels: Int, height: Int, scale: CGFloat)?
+
+  static func make() -> TwinPreviewPublicGradient {
+    TwinGradientMetal.warmUp()
+    let layer = TwinPreviewPublicGradient()
+    layer.isOpaque = false
+    layer.contentsGravity = .topLeft
+    layer.masksToBounds = true
+    return layer
+  }
+
+  func show(_ fill: TwinSwiftUIGradient.Fill, size: CGSize, scale: CGFloat) {
+    guard size.width > 0, size.height > 0 else { return }
+    let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
+    if let drawn, drawn.fill == fill, drawn.pixels == pixels.width, drawn.height == pixels.height, drawn.scale == scale { return }
+    TwinGradientPath.draw(pixels) {
+      if let out = TwinGradientMetal.render(fill, pixels: pixels, scale: scale) {
+        contents = out.surface
+        return "metal"
+      }
+      contents = TwinPublicGradient.image(fill, pixels: pixels, scale: scale)
+      return "cpu"
+    }
+    contentsScale = scale
+    drawn = (fill, pixels.width, pixels.height, scale)
   }
 }
 
