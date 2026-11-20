@@ -555,8 +555,9 @@ final class TwinCardShadow: NSView {
     }
     // The layers' coverage, composited: each over the ones before it (`a + below × (1 − a)`), all black. The cards' own
     // style is today's `ImageRenderer` slice drawn by RenderBox (`TwinRenderBoxShadow`, exact: today's bytes on every Mac),
-    // when today's slice is this one (the same canvas: its corners reach the corner's extent); otherwise, and for the
-    // other styles (today's are live `.shadow`s) or with `DEW_TWIN_RENDER=public|cg`, the twin's own Gaussian.
+    // when today's slice is this one (the same canvas: its corners reach the corner's extent); `DEW_TWIN_RENDER=public`
+    // (the default) draws it with the twin's Metal port of RenderBox's blur (`TwinBlurMetal`); otherwise, and for the
+    // other styles (today's are live `.shadow`s) or with `DEW_TWIN_RENDER=cg`, the twin's own Gaussian.
     var total = [Float](repeating: 0, count: count)
     if let picture = renderBoxSlice(style, cornerRadius: cornerRadius, dark: dark, scale: scale, side: side, inner: inner, reach: reach,
                                     extent: extent), picture.width == pixels, picture.height == pixels {
