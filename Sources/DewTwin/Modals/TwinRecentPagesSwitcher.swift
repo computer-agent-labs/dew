@@ -179,7 +179,7 @@ final class TwinRecentPagesSwitcher: NSView {
     clip.frame = card.bounds.insetBy(dx: 1, dy: 1)
     clip.layer?.cornerRadius = 13
     lightFill.frame = CGRect(x: -1, y: -1, width: frame.width, height: frame.height)
-    lightFill.backgroundColor = ColorMath.isDark(appearance) ? nil : NSColor(white: 0.957, alpha: 0.94).cgColor
+    lightFill.backgroundColor = ColorMath.isDark(appearance) ? nil : NSColor(srgbRed: 0.957, green: 0.957, blue: 0.957, alpha: 0.94).cgColor
     glass.frame = CGRect(x: -1, y: -1, width: frame.width, height: frame.height)
     outline.frame = card.bounds
     outline.path = TwinShapes.continuous(card.bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
