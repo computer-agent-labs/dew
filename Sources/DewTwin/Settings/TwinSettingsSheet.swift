@@ -83,6 +83,8 @@ enum TwinLinkRulesCopy {
 final class TwinSettingsPanelSheet: NSView {
   private let shadowLayer = TwinStillShapeLayer()
   private let glass: TwinPanelGlass
+  /// `panelOverlay`'s clip, 1 pt in, as Settings' own (`TwinPreferences.glassClip`).
+  private let glassClip = NSView()
   private let edge = TwinStillShapeLayer()
   private let title = TwinLabel(labelWithString: "")
   private let subtitle = TwinWrapLabel(wrappingLabelWithString: "")
@@ -102,7 +104,11 @@ final class TwinSettingsPanelSheet: NSView {
     layer?.addSublayer(shadowLayer)
     glass.cornerRadius = SettingsMetrics.sheetRadius
     glass.rimInset = 1
-    addSubview(glass)
+    glassClip.wantsLayer = true
+    glassClip.layer?.masksToBounds = true
+    glassClip.layer?.cornerCurve = .continuous
+    glassClip.addSubview(glass)
+    addSubview(glassClip)
     self.title.stringValue = title
     self.title.font = .systemFont(ofSize: 15, weight: .semibold)
     self.title.setAccessibilityRole(.staticText)
@@ -158,7 +164,9 @@ final class TwinSettingsPanelSheet: NSView {
     edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: SettingsMetrics.sheetRadius - 0.5)
     edge.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
     CATransaction.commit()
-    glass.frame = bounds
+    glassClip.frame = bounds.insetBy(dx: 1, dy: 1)
+    glassClip.layer?.cornerRadius = SettingsMetrics.sheetRadius - 1
+    glass.frame = CGRect(x: -1, y: -1, width: bounds.width, height: bounds.height)
     let inner = bounds.insetBy(dx: 20, dy: 0)
     // The header: the title over its subtitle, ✕ (24 pt) at the top right, 10 pt from the text.
     let closeSize: CGFloat = 24
