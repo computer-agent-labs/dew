@@ -1895,12 +1895,14 @@ final class TwinPillIconButton: NSView {
       return
     }
     // `.body.bold()` is 13 pt semibold for a symbol (above).
+    let scale = window?.backingScaleFactor ?? 2
     guard let image = TwinSymbols.image(symbol, pointSize: 13, weight: .semibold, color: color, appearance: appearance,
-                                        scale: window?.backingScaleFactor ?? 2) else { return }
+                                        scale: scale) else { return }
     image.apply(to: glyph)
-    // Its bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`).
-    TwinPixelSnap.place(glyph, CGRect(x: bounds.midX - image.size.width / 2, y: bounds.midY - image.size.height / 2,
-                                      width: image.size.width, height: image.size.height), in: self)
+    // Centred as SwiftUI centres it (a picture by its box: on macOS 27 at 2x today's translator glyph sat 5 pt into its
+    // 24 pt button and the twin's frame-centred one 4), its bitmap 1:1 on today's pixels
+    // (`TwinPixelSnap`).
+    TwinPixelSnap.place(glyph, CGRect(origin: image.origin(centredIn: bounds, scale: scale), size: image.size), in: self)
     restScale()
   }
 
