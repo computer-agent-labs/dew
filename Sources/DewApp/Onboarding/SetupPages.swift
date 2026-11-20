@@ -739,8 +739,9 @@ private struct WelcomeColumn: View {
             VStack(alignment: .leading, spacing: 2) {
               // The command's own name, "Set up with Dew", and one line.
               Text("Set Up with Dew").font(.system(size: 13)).foregroundStyle(.primary)
-              // What it sorts, live, and what Dew Agent reads to do it.
-              Text("Sorts \(system.setupCounts.text), looking at them and how often you visit sites. You check it first.")
+              // What it sorts, live (the shorter line since 2026-11-20). What Dew Agent reads is
+              // on the walkthrough's card that starts it.
+              Text("Sorts \(system.setupCounts.text). You check it first.")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
