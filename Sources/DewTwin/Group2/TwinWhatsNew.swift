@@ -393,6 +393,8 @@ enum TwinWhatsNew {
     private let scroll = NSScrollView()
     private let stack = TwinCappedScroll.Stack()
     private let fade = TwinStillGradientLayer()
+    /// The rows' laid-out height (at the width the scroller leaves them).
+    private var laidHeight: CGFloat = 0
     private var moreAbove = false
     private var moreBelow = false
 
@@ -403,7 +405,8 @@ enum TwinWhatsNew {
       scroll.drawsBackground = false
       scroll.hasVerticalScroller = true
       scroll.autohidesScrollers = true
-      scroll.scrollerStyle = .overlay
+      // The Mac's scroller style, as SwiftUI's ScrollView: a legacy scroller (no trackpad) sits beside the rows and takes
+      // its width from them.
       scroll.documentView = stack
       scroll.wantsLayer = true
       scroll.contentView.postsBoundsChangedNotifications = true
@@ -424,6 +427,8 @@ enum TwinWhatsNew {
       needsLayout = true
     }
 
+    /// The list's height at `width` with no scroller beside it: what sizes the notes area (today measures a hidden copy
+    /// outside its ScrollView, 12 pt short of the area's width).
     func contentHeight(width: CGFloat) -> CGFloat { stack.height(for: rowsWidth(width)) }
 
     func scrollToTop() {
@@ -436,14 +441,20 @@ enum TwinWhatsNew {
     override func layout() {
       super.layout()
       scroll.frame = bounds
-      let h = contentHeight(width: bounds.width)
-      stack.frame = CGRect(x: 0, y: 0, width: rowsWidth(bounds.width), height: max(h, bounds.height))
+      // A legacy scroller shows (and narrows the rows) only while the list is longer than the area.
+      var width = bounds.width
+      if scroll.scrollerStyle == .legacy, contentHeight(width: width) > bounds.height + 0.5 {
+        width -= NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+      }
+      laidHeight = stack.height(for: rowsWidth(width))
+      stack.frame = CGRect(x: 0, y: 0, width: rowsWidth(width), height: max(laidHeight, bounds.height))
+      scroll.tile()
       updateFade(animated: false)
     }
 
     private func updateFade(animated: Bool) {
       let clip = scroll.contentView.bounds
-      let total = contentHeight(width: bounds.width)
+      let total = laidHeight
       let below = clip.maxY < total - 1
       let above = clip.minY > 1
       let changed = below != moreBelow || above != moreAbove
