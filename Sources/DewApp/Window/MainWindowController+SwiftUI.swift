@@ -125,9 +125,9 @@ final class RootHostingView<Content: View>: NSHostingView<Content> {
   // MARK: Hover under a modal or inside self-tracked areas
 
   /// A modal is up in this window (`AppState.isAnyModalShowing`: the shell's own, or a command modal in the active
-  /// window) and the pointer isn't where a click goes through it (the shown sidebar under a page's question), OR the
-  /// pointer is strictly inside an uncovered live web page or AppKit tab list that owns its own tracking areas, and
-  /// SwiftUI was told the pointer left. AppKit sends the root's tracking area its moves whatever is drawn
+  /// window), or the pointer is over a page under its own card (`PageCards.covers`), OR the pointer is strictly inside
+  /// an uncovered live web page or AppKit tab list that owns its own tracking areas, and SwiftUI was told the pointer
+  /// left. AppKit sends the root's tracking area its moves whatever is drawn
   /// over it, and SwiftUI hit-tests only its own tree, so without this a sidebar or top-bar button under Settings'
   /// backdrop still hovered, and moving the pointer across a web page or tab list walked the entire root SwiftUI tree
   /// on every 60-120 Hz mouse-moved event. Read on each move, not observed: a modal's open or close doesn't update the
@@ -245,12 +245,9 @@ enum RootHoverBypass {
 }
 
 extension NSView {
-  /// As `isUnderDewModal`, but not at `windowPoint` where a click goes through the shell's modal to the shown sidebar
-  /// under a page's question (`ModalLayerHostingView.letsThrough`), with no command modal over it: hover follows the
-  /// clicks there.
+  /// As `isUnderDewModal`, and also over a page under its own card (`PageCards`): hover follows the clicks there.
   func isUnderDewModal(at windowPoint: NSPoint) -> Bool {
-    guard let controller = window?.windowController as? MainWindowController, controller.app.isAnyModalShowing else { return false }
-    if controller.app.isCommandModalShowing { return true }
-    return (controller.modalLayer as? ModalLayerHostingView)?.letsThrough(windowPoint: windowPoint) != true
+    guard let window, let controller = window.windowController as? MainWindowController else { return false }
+    return controller.app.isAnyModalShowing || PageCards.covers(windowPoint: windowPoint, in: window)
   }
 }

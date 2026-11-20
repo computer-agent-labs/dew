@@ -22,13 +22,13 @@ extension UISuites {
       let tab = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap(app.findTab), "page")
       _ = try await ctx.js(b, "(setTimeout(function () { document.getElementById('confirm').click(); }, 0), true)")
       try await ctx.waitUntil("the dialog shows", timeout: 5) {
-        if case .jsDialog? = app.modals.current { return true } else { return false }
+        if case .jsDialog? = app.cards.top { return true } else { return false }
       }
       var other = try ctx.unwrap(URLComponents(url: try ctx.fixture("/nav/b.html"), resolvingAgainstBaseURL: false), "fixture URL")
       other.host = "localhost"
       app.runtime.navigate(tab, to: try ctx.unwrap(other.url, "the other site"))
       try await ctx.waitUntil("the dialog went with the page", timeout: 10) {
-        !app.modals.stack.contains { if case .jsDialog = $0 { return true } else { return false } }
+        !app.cards.shownInWindow.contains { if case .jsDialog = $0 { return true } else { return false } }
       }
       try await ctx.waitUntil("the other site loaded", timeout: 15) {
         guard let state = d.e2eBrowser(tabID: tree["page"])?.state else { return false }

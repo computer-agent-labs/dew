@@ -106,7 +106,9 @@ extension DewCommands {
   func requireNoPermissionQuestion(in window: NSWindow? = nil) throws {
     guard let app = try? app else { return }
     let target = window.flatMap(windowState(of:)) ?? app.activeApp
-    let presenters = ModalCards.allPresenters(app, windows: [target])
+    // The lists drawn now (the window's own, its shown pages', the mini-windows'): a question on a hidden page waits
+    // with its page and can't be pressed.
+    let presenters = target.cards.presentersWithMiniWindows
     guard let presenter = presenters.first(where: { $0.current?.isPermissionPrompt == true }), let top = presenter.current else { return }
     throw Failure(DewPermissionPrompts.questionOpenMessage(wants: top.promptWants ?? "", tab: presenter.asker(of: top).map(Self.shortID)),
                   code: DewPermissionPrompts.personOnlyCode)

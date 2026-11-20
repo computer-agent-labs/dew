@@ -625,7 +625,13 @@ extension DewCommands {
       // where key events only reach the key window.
       if shortcut.modifiers.isEmpty, let field = window.firstResponder as? NSTextView, let command = Self.textCommands[shortcut.key] {
         // No key event goes through the window: a card's fields get their Tab links here (`linkLayerFields`).
-        if shortcut.key == .tab { (window as? MainWindow)?.linkLayerFields(around: field) }
+        if shortcut.key == .tab {
+          if let main = window as? MainWindow {
+            main.linkLayerFields(around: field)
+          } else if let owner = field.delegate as? NSView, let cards = PageCardsLayerView.containing(owner) {
+            MainWindow.linkFields(in: cards)   // a page's card in a mini-window or full screen
+          }
+        }
         field.doCommand(by: command)
         try? await Task.sleep(for: .milliseconds(30))
         continue

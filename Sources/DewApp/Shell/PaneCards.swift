@@ -562,6 +562,13 @@ struct PaneContent: View {
       // A swipe chain under way: isolated so `PaneContent` doesn't subscribe to `presentationHold` or `Palette` on normal pages.
       PanePresentationCover(topInset: topInset)
     }
+    .overlay {
+      // The page's own cards (its pop-up, its questions, its alerts: `PageCards`), over everything drawn on the page, as
+      // the window's modal layer was. Not for a page shown elsewhere (a mini-window, full screen: its cards are there).
+      if let tab, tab.dewPage == nil, !tab.isNewPage, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow {
+        PageCardsLayer(tabID: tab.id, cornerRadius: cornerRadius)
+      }
+    }
   }
 
   @ViewBuilder
@@ -784,6 +791,9 @@ struct BrowserHostView: NSViewRepresentable {
   var containerSize: CGSize?
   /// The mini-window's host: the only one that shows a popped-out page (the main pane never re-claims it).
   var isMiniWindow = false
+  /// That mini-window's id: it shows the page only while it is the page's mini-window (one closing as the page pops out
+  /// again, updated late by a change it still observes, would take the page back from the new one).
+  var miniWindowID: UUID?
   /// The HTML fullscreen window's host: the only one that shows its page while it is there.
   var isFullscreenWindow = false
   /// Behind a Peek: the page cut back by this on every side (`BrowserContainerView.cutBack`).
@@ -891,7 +901,7 @@ struct BrowserHostView: NSViewRepresentable {
     view.cutBack(by: cutBack, cornerRadius: cornerRadius)
     // Ownership: a page in its fullscreen window belongs to that window's host, a popped-out page to its mini-window's
     // host, otherwise to the main pane. The other hosts release it (never re-claim), whichever SwiftUI updates first.
-    guard !tab.liveState.pendingDeletion, Self.owns(tab, isMiniWindow: isMiniWindow, isFullscreenWindow: isFullscreenWindow) else {
+    guard !tab.liveState.pendingDeletion, Self.owns(tab, isMiniWindow: isMiniWindow, miniWindowID: miniWindowID, isFullscreenWindow: isFullscreenWindow) else {
       view.show(nil, frame: contentFrame)
       return
     }
@@ -904,12 +914,12 @@ struct BrowserHostView: NSViewRepresentable {
       // Creating a browser mutates observable state; never do it inside a view update.
       view.show(nil, frame: contentFrame)
       let runtime = self.runtime, tab = self.tab, frame = contentFrame, containerSize = self.containerSize
-      let isMiniWindow = self.isMiniWindow, isFullscreenWindow = self.isFullscreenWindow
+      let isMiniWindow = self.isMiniWindow, miniWindowID = self.miniWindowID, isFullscreenWindow = self.isFullscreenWindow
       DispatchQueue.main.async { [weak view] in
         MainActor.assumeIsolated {
           // A later update (or dismantle) owns the container now. Check before creating or attaching any browser.
           guard let view, coordinator.updateGeneration == generation,
-                !tab.liveState.pendingDeletion, Self.owns(tab, isMiniWindow: isMiniWindow, isFullscreenWindow: isFullscreenWindow),
+                !tab.liveState.pendingDeletion, Self.owns(tab, isMiniWindow: isMiniWindow, miniWindowID: miniWindowID, isFullscreenWindow: isFullscreenWindow),
                 let b = SwitchCost.measure("browser.create", { runtime.ensureBrowser(for: tab) }) else { return }
           LaunchMarks.mark("page.firstEngineView")
           // The probe may not have moved yet (an animated update's page still starts at its top.
@@ -919,10 +929,11 @@ struct BrowserHostView: NSViewRepresentable {
     }
   }
 
-  private static func owns(_ tab: BrowserTab, isMiniWindow: Bool, isFullscreenWindow: Bool) -> Bool {
+  private static func owns(_ tab: BrowserTab, isMiniWindow: Bool, miniWindowID: UUID?, isFullscreenWindow: Bool) -> Bool {
     // In the engine's own fullscreen window (WebKit's), the page's view stays where it was: the engine put its
     // placeholder there and gives the page back to it.
     if tab.liveState.inFullscreenWindow, !tab.liveState.inEngineFullscreenWindow { return isFullscreenWindow }
+    if isMiniWindow, let miniWindowID { return !isFullscreenWindow && tab.liveState.miniWindowID == miniWindowID }
     return !isFullscreenWindow && (tab.liveState.miniWindowID != nil) == isMiniWindow
   }
 

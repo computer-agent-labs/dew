@@ -472,11 +472,11 @@ final class NeedsYou {
     }
   }
 
-  /// Every presenter a page question can be in now: the held one, each window's, each mini-window's.
+  /// Every presenter a page question can be in now: the held one, each window's, each mini-window's, each page's own.
   private var presenters: [ModalPresenter] {
     guard let services else { return [held] }
     let windows = services.windows?.open.filter { !$0.isClosed }.map(\.modals) ?? []
-    return [held] + windows + services.miniWindows.tabs.compactMap { services.miniWindows.modals(for: $0.id) }
+    return [held] + windows + services.miniWindows.tabs.compactMap { services.miniWindows.modals(for: $0.id) } + PageCards.allPresenters
   }
 
   /// The questions a held question's page asked, in whichever presenter they are now (`automatic`: Dew's own ending).
@@ -570,6 +570,17 @@ final class NeedsYou {
       guard let tabID = presenter.asker(of: modal), tabIDs.contains(tabID), let tab = services.library.tab(withID: tabID),
             let job = jobs.runningJobID(of: tab, services: services) else { continue }
       moveToHeld(modal, tab: tab, job: job, from: presenter)
+    }
+  }
+
+  /// The pages `tabIDs` left the screen (another page or workspace shown, the close light): in each page's own list
+  /// (`PageCards`), a running job's page's held kinds go back to the list unanswered, and its other page questions
+  /// are answered as a click beside them.
+  func pagesLeft(_ tabIDs: Set<UUID>) {
+    for tabID in tabIDs {
+      guard let list = PageCards.existingPresenter(for: tabID) else { continue }
+      holdQuestions(of: [tabID], from: list)
+      list.dismissQuestions(of: [tabID])
     }
   }
 

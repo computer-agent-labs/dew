@@ -188,7 +188,7 @@ extension UISuites {
       // measured); the mailto step runs only where a mail handler is set.
       let (second, two) = try await openLink("/dialogs/index.html")
       let b = try ctx.unwrap(d.e2eBrowser(tabID: second.id.uuidString), "page browser")
-      let questions = try ctx.unwrap(app.effects.miniWindows.modals(for: second.id), "its questions")
+      let questions = PageCards.presenter(for: second.id)
       try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
       await HIDInput.click(try await ctx.windowPoint(for: "#alert", handle: b), in: two)
       try await ctx.waitUntil("the alert shows", timeout: 5) { if case .jsDialog? = questions.current { return true } else { return false } }
@@ -222,7 +222,7 @@ extension UISuites {
       try await ctx.waitUntil("Return answers it; the pop-up is back", timeout: 4) { questions.current?.isPopup == true }
       try await closeLight(two)
       try await ctx.waitUntil("the second mini-window closes", timeout: 4) { d.e2eMiniWindow(tabID: second.id.uuidString) == nil }
-      while case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+      while case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
       await ctx.sleep(0.5)
 
       // The next link's ✓ and "Keep in", and a page popped out of the sidebar: pip.exit and ✓.

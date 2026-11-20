@@ -73,7 +73,7 @@ final class E2EShellAdapter: E2EShellDriving {
 
   /// The window's modals (prompts, popups) then the command system's modal (Lazy Search, alerts, "Quitting Dew?").
   func e2ePresentedModalIDs() -> [String] {
-    var ids = app?.cards.shownInWindow.map(\.id) ?? []
+    var ids = app?.cards.presentersWithMiniWindows.flatMap(\.stack).map(\.id) ?? []
     if let modal = app?.commandSystem?.env.modals.modal {
       ids.append(modal == .quitting ? "cmd.Quitting Dew?" : "cmd.\(modal)")
     }

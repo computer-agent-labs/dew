@@ -27,7 +27,7 @@ extension AppState {
     live.willRemoveTabs = { [weak self] tabs in
       guard let self else { return }
       // Closed on the other Mac: not marked done here, so their pop-ups are closed as a closed page's are.
-      for tab in tabs { self.effects.closePopup(ofClosed: tab); self.effects.unload(tab) }
+      for tab in tabs { PageCards.pageClosed(tab, app: self); self.effects.unload(tab) }
       self.dropUndoSteps(removedPages: Set(tabs.map(\.id)), pageWorkspaces: Set(tabs.compactMap { $0.workspace?.id }), deletedWorkspaces: [])
     }
     live.willRemoveWorkspaces = { [weak self] workspaces in

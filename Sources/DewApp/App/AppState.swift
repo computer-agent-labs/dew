@@ -453,17 +453,15 @@ final class AppState {
                                         focusedSecondary: currentWorkspace?.liveState.focusedOn == .secondary)
   }
 
-  /// A landing during the hold: the cover takes that workspace's colour, and the questions of the pages left (the ones
-  /// shown, and those of the workspaces passed through) go, as a shown switch would dismiss them.
+  /// A landing during the hold: the cover takes that workspace's colour. (The pages passed through keep their cards:
+  /// a page's cards are its own, `PageCards`.)
   func holdLanded() {
     guard var hold = presentationHold, let ws = currentWorkspace else { return }
     let here = Set([ws.primaryTab, ws.secondaryTab].compactMap { $0?.id })
     let left = hold.landed.union([displayedPrimaryTab, displayedSecondaryTab].compactMap { $0?.id }).subtracting(here)
-    if !left.isEmpty {
-      // A running job's page's held kind goes back to the needs-you list unanswered.
-      services.needsYou.holdQuestions(of: left, from: modals)
-      modals.dismissQuestions(of: left)
-    }
+    // A running job's page's held kind goes back to the needs-you list unanswered; its other questions
+    // are answered as at a pane leave (`NeedsYou.pagesLeft`).
+    services.needsYou.pagesLeft(left)
     hold.landed.formUnion(here)
     hold.cover = holdCover()
     if hold != presentationHold { presentationHold = hold }
@@ -573,32 +571,11 @@ final class AppState {
         if !left.isEmpty { self.releaseKeysFromPagesLeftBehind() }
         if hadPrimaryBrowser { self.attachPrimaryBrowserImmediately?(primary) }
       }
-      // A page's pop-up doesn't stay over the page shown now: it would take every click in the window (another window's
-      // action took this one to another workspace with a page's pop-up up). It stays open with its page, unseen, and
-      // comes back with it (below). First, so the questions the pop-up asked (filed under its page) go below.
-      let hidPopups = !left.isEmpty && self.modals.hidePopups(of: left)
-      // A question a page asked (a site permission) doesn't stay over the page or workspace gone to from the sidebar. A
-      // running job's page's held kind goes back to the needs-you list unanswered instead.
-      if !left.isEmpty {
-        self.services.needsYou.holdQuestions(of: left, from: self.modals)
-        self.modals.dismissQuestions(of: left)
-      }
-      if hidPopups {
-        self.updateMouseShield()
-        // Its page may already show in another window (two windows swapping workspaces): over it there, now.
-        for other in self.allWindows where other !== self && !other.isClosed && !other.requiresSignIn {
-          for tab in [other.displayedPrimaryTab, other.displayedSecondaryTab].compactMap({ $0 })
-          where left.contains(tab.id) && tab.liveState.miniWindowID == nil {
-            if let popup = self.effects.unseenPopup(of: tab) { other.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
-          }
-        }
-      }
-      // A page shown again brings back its pop-up left unseen (its mini-window closed with the close light).
-      if !self.requiresSignIn {
-        for tab in [primary, secondary].compactMap({ $0 }) where tab.liveState.miniWindowID == nil {
-          if let popup = self.effects.unseenPopup(of: tab) { self.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
-        }
-      }
+      // A page's cards (its pop-up, its alerts) go and come back with it, wherever it shows (`PageCards`): nothing to
+      // move here, and its page's hover was set with them. A question a page asked (a site permission) doesn't stay for
+      // the page or workspace gone to from the sidebar; a running job's page's held kind goes back to the needs-you
+      // list unanswered instead.
+      if !left.isEmpty { self.services.needsYou.pagesLeft(left) }
       // A held question whose page shows now moves into this window; a chat's ask whose chat shows now goes (`NeedsYou`).
       self.services.needsYou.panesChanged()
       if engineAfterCommit, Self.defersEngineUntilCommitted {
@@ -972,7 +949,7 @@ final class AppState {
   }
 
   /// Any modal (a page prompt or popup, or a command-bar modal) is up in the main window.
-  var isAnyModalShowing: Bool { cards.anyShownInWindow || isCommandModalShowing }
+  var isAnyModalShowing: Bool { cards.coversWindow || isCommandModalShowing }
 
   /// A command modal (Settings, Lazy Search, ⌘K, the command system's alerts) is up in this window: only the active one,
   /// and not while it shows in a mini-window.
@@ -981,17 +958,9 @@ final class AppState {
     return commandModals.modal != nil && !commandModals.showingInMiniWindow
   }
 
-  /// `modal` (the shell's) leaves the shown sidebar usable: a page's question, with the sidebar shown. Clicks there go
-  /// through its backdrop (`ModalLayer.clickThrough`), and the sidebar's hover with them.
-  func leavesSidebarOpen(_ modal: ModalPresenter.Modal) -> Bool { modals.isPageQuestion(modal) && layout.sidebarVisible }
-
-  /// A modal covers the sidebar, so its rows don't hover: any modal, except a page's question alone (no command modal over
-  /// it) that leaves the shown sidebar usable (`leavesSidebarOpen`).
-  var isSidebarUnderModal: Bool {
-    if isCommandModalShowing { return true }
-    guard let modal = cards.windowTop else { return false }
-    return !leavesSidebarOpen(modal)
-  }
+  /// A modal covers the sidebar, so its rows don't hover: a command modal or one of the window's own (a page's cards
+  /// cover only its page).
+  var isSidebarUnderModal: Bool { isCommandModalShowing || cards.coversWindow }
 
   /// After a switch the page becomes first responder at once, in the switch's turn (as Chromium's `BrowserView` restores
   /// the new tab's focus in `OnActiveTabChanged`), unless the user is typing in our chrome (rename field, command bar) or
@@ -1009,7 +978,7 @@ final class AppState {
     guard !requiresSignIn, onboarding == nil, !isAnyModalShowing, !buttonEditing.isEditing,
           sidebar.renamingTabID == nil, sidebar.renamingFolderItemID == nil,
           currentWorkspace?.liveState.editingAttribute == nil,
-          let tab = focusedTab, !tab.isNewPage, let window else { return }
+          let tab = focusedTab, !tab.isNewPage, !PageCards.hasCard(tab.id), let window else { return }
     guard window.isKeyWindow else {
       focusWhenKey = true
       return

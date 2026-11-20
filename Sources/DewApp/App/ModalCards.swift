@@ -1,10 +1,12 @@
 import AppKit
 import DewCore
 
-/// What the shell asks about the cards up in a browser window (`ModalPresenter`: a page's pop-up, a site's question, an
-/// alert, Dew's own questions, Peek), by what it wants to know rather than where the cards are kept. Every reader goes
-/// through here: the presenters (one per browser window, `AppState.modals`; one per mini-window,
-/// `MiniWindowController.modals`) are read directly only by the code that presents into them and draws them.
+/// What the shell asks about the cards up in a browser window, by what it wants to know rather than where the cards are
+/// kept. Every reader goes through here: the lists (`ModalPresenter`) are read directly only by the code that presents
+/// into them and draws them. Two kinds of list:
+/// - the window's own (`AppState.modals`; a mini-window's, `MiniWindowController.modals`): Dew's questions (What's New,
+///   an agent's question, a confirmation, the setup preview) and Peek, over the whole window;
+/// - each page's (`PageCards`): its pop-up, its site's questions, its alerts, over that page wherever it shows.
 @MainActor
 struct ModalCards {
   let app: AppState
@@ -13,32 +15,56 @@ struct ModalCards {
   /// card is never "the" modal).
   var windowTop: ModalPresenter.Modal? { app.modals.current }
 
-  /// Some centred card is up in this browser window, whoever asked: hover, tooltips, the zoom button, the page's keyboard
-  /// focus and Dew's own offers stand down. Corner cards take no keyboard and count for nothing here.
-  var anyShownInWindow: Bool { app.modals.current != nil }
+  /// One of the window's own centred cards is up: it covers the whole window (the sidebar's and top bar's hover,
+  /// tooltips and the zoom button stand down). A page's card covers only its page; a corner card takes nothing.
+  var coversWindow: Bool { windowTop != nil }
 
-  /// A question is showing in this browser window, centred or at the top right, a needs-you card it shows included (a
-  /// held ask, a chat's): What's New waits, and an extension's popup doesn't open by itself over it.
+  /// The pages this window shows now, in its panes.
+  private var shownPages: [UUID] { [app.displayedPrimaryTab, app.displayedSecondaryTab].compactMap { $0?.id } }
+
+  /// Some card is up in this browser window, the window's own centred card or a shown page's: the page's keyboard focus
+  /// and Dew's own offers wait. Corner cards take no keyboard and count for nothing here.
+  var anyShownInWindow: Bool { coversWindow || shownPages.contains(where: PageCards.hasCard) }
+
+  /// A question is showing in this browser window: one of its own (centred or at the top right), a needs-you card it
+  /// shows (a held ask, a chat's), or a shown page's card. What's New waits, and an extension's popup doesn't open by
+  /// itself over it. A hidden page's cards wait unseen and count for nothing.
   var questionInWindow: Bool {
     let needsYou = app.services.needsYou
-    return !app.modals.all.isEmpty || !needsYou.cards(for: needsYou.host(of: app)).isEmpty
+    return !app.modals.all.isEmpty || !needsYou.cards(for: needsYou.host(of: app)).isEmpty || shownPages.contains(where: PageCards.hasCard)
   }
 
-  /// The key mini-window shows a question: one of its cards, or a needs-you card of its own.
+  /// The key mini-window shows a question: one of its own cards, a needs-you card of its own, or its page's card.
   var questionInFocusedMiniWindow: Bool {
     guard let tabID = app.miniWindowTabID else { return false }
-    if !app.services.needsYou.cards(for: .miniWindow(tabID)).isEmpty { return true }
+    if !app.services.needsYou.cards(for: .miniWindow(tabID)).isEmpty || PageCards.hasCard(tabID) { return true }
     return app.effects.miniWindows.modals(for: tabID)?.all.isEmpty == false
   }
 
-  /// The list the keys and menu commands act on (Esc, Return, a pop-up's commands, Print): the key mini-window's,
-  /// else this window's.
+  /// The card on top of the focused page's list (the key mini-window's page, else this window's focused pane's).
+  var focusedPageCard: ModalPresenter.Modal? {
+    let page = app.miniWindowTabID ?? app.focusedTab?.id
+    return page.flatMap(PageCards.existingPresenter(for:))?.current
+  }
+
+  /// The list the keys and menu commands act on (Esc, Return, a pop-up's commands, Print): the key mini-window's, else
+  /// this window's; its own when a centred card is up there (Peek), else its focused page's when that has one.
   var focusedPresenter: ModalPresenter { presenter(focusedMiniWindow: app.miniWindowTabID) }
 
-  /// The list in focus when `tabID`'s mini-window is the one in focus (nil: this window).
+  /// The list in focus when `tabID`'s mini-window is the one in focus (nil: this window, its focused pane's page).
   func presenter(focusedMiniWindow tabID: UUID?) -> ModalPresenter {
-    tabID.flatMap { app.effects.miniWindows.modals(for: $0) } ?? app.modals
+    let own = tabID.flatMap { app.effects.miniWindows.modals(for: $0) } ?? app.modals
+    if own.current != nil { return own }
+    let page = tabID ?? app.focusedTab?.id
+    if let pageList = page.flatMap(PageCards.existingPresenter(for:)), pageList.current != nil { return pageList }
+    return own
   }
+
+  /// The list on top in this browser window: its own when a card is up there, else its focused page's.
+  var topList: ModalPresenter { presenter(focusedMiniWindow: nil) }
+
+  /// The card on top in this browser window (`topList`'s).
+  var top: ModalPresenter.Modal? { topList.current }
 
   /// The card on top of `focusedPresenter`.
   var focusedTop: ModalPresenter.Modal? { focusedPresenter.current }
@@ -49,31 +75,48 @@ struct ModalCards {
     return (handle, sourceTabID)
   }
 
-  /// This window's list, then its mini-windows' (a popped-out page's cards show there).
+  /// This window's list, its shown pages', then its mini-windows' and their pages' (a popped-out page's cards show there).
   var presentersWithMiniWindows: [ModalPresenter] {
-    [app.modals] + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
+    let minis = app.effects.miniWindowTabs
+    return [app.modals] + shownPages.compactMap(PageCards.existingPresenter(for:))
+      + minis.compactMap { app.effects.miniWindows.modals(for: $0.id) } + minis.compactMap { PageCards.existingPresenter(for: $0.id) }
   }
 
-  /// The lists a view in `window` can be under: this window's, and the mini-window's when `window` is one.
+  /// The lists a view in `window` can be under: this window's, the mini-window's when `window` is one, and every page's,
+  /// hidden pages' too (whichever holds the pop-up). Only to find the pop-up a responder is in
+  /// (`AppState.popupModalBrowser(containing:)`).
   func presenters(for window: NSWindow?) -> [ModalPresenter] {
-    [app.modals] + (window.flatMap { app.effects.miniWindows.tabID(for: $0) }.flatMap { app.effects.miniWindows.modals(for: $0) }.map { [$0] } ?? [])
+    let mini = window.flatMap { app.effects.miniWindows.tabID(for: $0) }.flatMap { app.effects.miniWindows.modals(for: $0) }
+    return [app.modals] + (mini.map { [$0] } ?? []) + PageCards.allPresenters
   }
 
-  /// Every browser window's list, then each mini-window's: everything `dew` and the tests can see.
+  /// The lists of the pages this window shows now, its main pane's first.
+  var shownPageLists: [ModalPresenter] { shownPages.compactMap(PageCards.existingPresenter(for:)) }
+
+  /// Every browser window's list, each followed by its shown pages', then each mini-window's and its page's, then every
+  /// other page's (hidden pages, their cards waiting): everything `dew` and the tests can see.
   static func allPresenters(_ app: AppState, windows: [AppState]? = nil) -> [ModalPresenter] {
-    (windows ?? app.allWindows).map(\.modals) + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
+    var lists: [ModalPresenter] = []
+    for window in windows ?? app.allWindows { lists += [window.modals] + window.cards.shownPageLists }
+    for tab in app.effects.miniWindowTabs {
+      lists += [app.effects.miniWindows.modals(for: tab.id), PageCards.existingPresenter(for: tab.id)].compactMap { $0 }
+    }
+    for list in PageCards.allPresenters where !lists.contains(where: { $0 === list }) { lists.append(list) }
+    return lists
   }
 
-  /// Every card held for this browser window, centred and at the top right, oldest first (what `dew` and the tests look
-  /// through).
-  var shownInWindow: [ModalPresenter.Modal] { app.modals.all }
+  /// Every card held for this browser window, centred and at the top right, then its shown pages' (what `dew` and the
+  /// tests look through).
+  var shownInWindow: [ModalPresenter.Modal] {
+    app.modals.all + shownPages.compactMap(PageCards.existingPresenter(for:)).flatMap(\.all)
+  }
 
-  /// This window's own list (Dew's questions, Peek; where a page's card goes while its page shows here).
+  /// This window's own list.
   var windowPresenter: ModalPresenter { app.modals }
 
-  /// Every card of this window's list, centred and at the top right, newest first, taken down as a click beside it does
-  /// (a pop-up stays open, unseen: its page shows it again; `closingPopups`: it closes), as the account gate and the UI
-  /// scenarios need.
+  /// Every card of this window's list (centred and at the top right, newest first) and of its shown pages' taken down as
+  /// a click beside it does, as the account gate and the UI scenarios need. A page's pop-up stays up with its page
+  /// (`closingPopups`: it closes); one in the window's list stays open, unseen, and shows again with its page.
   func dismissAllInWindow(closingPopups: Bool = false) {
     while let modal = app.modals.all.last {
       if closingPopups, case .popup(let handle, _) = modal {
@@ -81,6 +124,18 @@ struct ModalCards {
         app.modals.dismissPopup(browserID: handle.id)
       } else {
         app.modals.dismissNewest()
+      }
+    }
+    for list in shownPages.compactMap(PageCards.existingPresenter(for:)) {
+      for modal in list.all.reversed() {
+        if case .popup(let handle, _) = modal {
+          guard closingPopups else { continue }
+          app.runtime.closePopup(handle)
+          list.dismissPopup(browserID: handle.id)
+        } else {
+          list.remove(id: modal.id)
+          ModalPresenter.answerDefault(modal)
+        }
       }
     }
   }

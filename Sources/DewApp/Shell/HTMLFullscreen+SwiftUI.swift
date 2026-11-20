@@ -23,6 +23,9 @@ struct HTMLFullscreenRootView: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
           PageTroubleOverlay(tab: tab, contentFrame: CGRect(origin: .zero, size: proxy.size))
             .frame(width: proxy.size.width, height: proxy.size.height)
+          // The page's own cards (an alert, a question, its pop-up: `PageCards`) show over it here, where it is.
+          PageCardsLayer(tabID: tab.id)
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
       }
       .frame(width: proxy.size.width, height: proxy.size.height)

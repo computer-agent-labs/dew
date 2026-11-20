@@ -1137,6 +1137,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Mini-window: what its page asks shows there, not in the main window (UIMiniWindowPromptTests.swift)
       addMiniWindowPromptTests(s)
+      addPageCardsTests(s)
 
       // MARK: Mini-window: extensions see its page as the active tab (UIMiniWindowExtensionTests.swift)
       addMiniWindowExtensionTests(s)

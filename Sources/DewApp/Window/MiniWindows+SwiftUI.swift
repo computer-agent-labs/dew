@@ -7,6 +7,8 @@ import SwiftUI
 
 struct MiniWindowRootView: View {
   let tab: BrowserTab
+  /// This mini-window's id (`MiniWindowController.id`): its page shows here while it is the page's mini-window.
+  let miniWindowID: UUID
   let prompt: MiniWindowPrompt
   let modals: ModalPresenter
   let window: MiniWindowState
@@ -19,8 +21,8 @@ struct MiniWindowRootView: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
-  /// "Open subpage?" or a question of the page.
-  private var pageQuestionShowing: Bool { prompt.request != nil || modals.current != nil }
+  /// "Open subpage?", a card of the window's (a Peek) or of the page (`PageCards`).
+  private var pageQuestionShowing: Bool { prompt.request != nil || modals.current != nil || PageCards.hasCard(tab.id) }
 
   private var commandModalShowing: Bool {
     app.commandSystem.map { CommandModalLayer.showsContent($0.env.modals, miniWindowTabID: tab.id) } ?? false
@@ -66,7 +68,7 @@ struct MiniWindowRootView: View {
             .offset(x: cardFrame.minX, y: cardFrame.minY)
         }
         BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: pageFrame.size),
-                        cornerRadius: pageRadius, isMiniWindow: true, cutBack: peekInset,
+                        cornerRadius: pageRadius, isMiniWindow: true, miniWindowID: miniWindowID, cutBack: peekInset,
                         browserGeneration: tab.liveState.browserGeneration)
           .frame(width: pageFrame.width, height: pageFrame.height)
           .overlay {
@@ -136,6 +138,12 @@ struct MiniWindowRootView: View {
         .animationWrapper(FindBarView.slide, value: tab.liveState.isFinding)
         // A question or a modal over the page covers the find bar too (not the header, whose tooltips stay).
         .dewToolTipsHidden(pageQuestionShowing || commandModalShowing)
+        // The page's own cards (its pop-up, its questions, its alerts: `PageCards`), over the page, as in a pane.
+        // Only while this is the page's mini-window: one closing as the page pops out again keeps its hands off.
+        PageCardsLayer(tabID: tab.liveState.miniWindowID == miniWindowID ? tab.id : nil, cornerRadius: pageRadius, style: .miniWindow,
+                       keysBlocked: prompt.request != nil || modals.current != nil || commandModalShowing)
+          .frame(width: pageFrame.width, height: pageFrame.height)
+          .offset(x: pageFrame.minX, y: pageFrame.minY)
         // Persistent container: it takes clicks only while a question shows (SwiftUI hit-tests views in their removal
         // transition — the first click after answering would otherwise hit the fading scrim, see r6 notes).
         ZStack {
@@ -149,8 +157,7 @@ struct MiniWindowRootView: View {
             }
             .transition(.opacity)
           } else if let modal = modals.current, peek == nil {
-            // What the page asks (open another app, JS dialogs, permissions, sign-in pop-ups…) shows here, where the
-            // page is, not in the main window.
+            // One of this window's own cards (not a Peek's): the page's own are in its card layer, below.
             ZStack {
               Color.black.opacity(0.1)
                 .contentShape(Rectangle())
@@ -265,7 +272,7 @@ struct MiniWindowRootView: View {
 extension MiniWindowController {
   /// The window's content: the page, its bar and its overlays (`MiniWindowRootView`).
   func makeRootView(tab: BrowserTab) -> NSView {
-    let root = MiniWindowRootView(tab: tab, prompt: prompt, modals: modals, window: state, workspaceList: workspaceList,
+    let root = MiniWindowRootView(tab: tab, miniWindowID: id, prompt: prompt, modals: modals, window: state, workspaceList: workspaceList,
                                   setFullScreen: { [weak self] on in
                                     guard let window = self?.window, window.styleMask.contains(.fullScreen) != on else { return }
                                     window.toggleFullScreen(nil)

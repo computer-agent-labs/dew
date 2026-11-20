@@ -17,7 +17,7 @@ final class AXContainerIDSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("axids", explicitOnly: true) { s in
       s.summary = "The elements that carry a container's accessibility id, per state (no checks): today's app vs the twin"
-      s.test("pages: new page, title bar, error card, raccoon offer, trouble, slow page, popped out, HTML fullscreen",
+      s.test("pages: new page, title bar, error card, raccoon offer, trouble, slow page, agent marker, popped out, HTML fullscreen",
              timeout: 300, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
         try await AXContainerIDsRun(ctx).pages()
       }
@@ -204,7 +204,7 @@ final class AXContainerIDsRun {
     try await ctx.clickRow(d, w, t["a"])
     _ = try await ctx.readyBrowser(d, w, t["a"])
     let tabID = try ctx.unwrap(UUID(uuidString: t["a"]), "page a")
-    ctx.onCleanup { _ = app.modals.take(for: tabID) }
+    ctx.onCleanup { _ = app.modals.take() }
     let cases: [(String, ModalPresenter.Modal)] = [
       ("modal.httpAuth", .httpAuth(StandInAuth())),
       ("modal.externalProtocol", .externalProtocol(StandInProtocol())),
@@ -216,7 +216,7 @@ final class AXContainerIDsRun {
         try await ctx.waitUntil("\(id) up", timeout: 5) { app.modals.all.last?.id == modal.id }
         await settle()
         dump(id, ids: [(id, nil)], in: w)
-        _ = app.modals.take(for: tabID)
+        _ = app.modals.take()
         await ctx.sleep(0.6)
       }
     }

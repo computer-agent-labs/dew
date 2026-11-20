@@ -8,22 +8,28 @@ import SwiftUI
 
 /// Handles key-downs addressed to the hosting window while the view is on screen (modal Return/Esc, which must work
 /// even while a page browser is first responder). The handler returns `true` to consume the event. Events that
-/// complete IME composition (marked text in the first responder) are never intercepted.
+/// complete IME composition (marked text in the first responder) are never intercepted. Not in a card that doesn't take
+/// the keys (`modalTakesKeys`: another page's card in split view).
 struct ContentKeyMonitor: NSViewRepresentable {
   let handler: @MainActor (NSEvent) -> Bool
 
   func makeNSView(context: Context) -> MonitorView {
     let view = MonitorView()
     view.handler = handler
+    view.takesKeys = context.environment.modalTakesKeys
     return view
   }
 
-  func updateNSView(_ view: MonitorView, context: Context) { view.handler = handler }
+  func updateNSView(_ view: MonitorView, context: Context) {
+    view.handler = handler
+    view.takesKeys = context.environment.modalTakesKeys
+  }
 
   static func dismantleNSView(_ view: MonitorView, coordinator: ()) { view.stop() }
 
   final class MonitorView: NSView {
     var handler: (@MainActor (NSEvent) -> Bool)?
+    var takesKeys = true
     private var monitor: Any?
 
     override func viewDidMoveToWindow() {
@@ -38,7 +44,7 @@ struct ContentKeyMonitor: NSViewRepresentable {
       monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
         nonisolated(unsafe) let event = event
         let consumed = MainActor.assumeIsolated { () -> Bool in
-          guard let self, let window = self.window, event.window === window else { return false }
+          guard let self, self.takesKeys, let window = self.window, event.window === window else { return false }
           if let editor = window.firstResponder as? NSTextView, editor.hasMarkedText() { return false }
           return self.handler?(event) == true
         }

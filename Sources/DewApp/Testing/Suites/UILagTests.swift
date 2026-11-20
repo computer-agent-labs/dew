@@ -83,8 +83,9 @@ extension UISuites {
     }
 
     // The 1-in-20 tile click the perf study saw: a page of the shown workspace asked for a site permission as it showed,
-    // and the question's backdrop, over the whole window, took the click (it only answered the question).
-    s.test("lag: a page's permission question doesn't take a click on a workspace tile or the page; leaving the page answers it", timeout: 120,
+    // and the question's backdrop, over the whole window, took the click (it only answered the question). A page's
+    // question covers only its page (`PageCards`): it stays with the page, unanswered, and shows again with it.
+    s.test("lag: a page's permission question doesn't take a click on a workspace tile; it stays with its page", timeout: 120,
            requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -95,7 +96,10 @@ extension UISuites {
       let asking = try await ctx.workspace(d, "Asking", tree: [("q", []), ("r", [])], urls: [try ctx.fixture("/theme/none.html")])
       try await ctx.clickRow(d, w, asking["q"])
       let b = try await ctx.readyBrowser(d, w, asking["q"], fixtureReady: false)
-      @MainActor func asked() -> Bool { app.modals.all.contains { if case .permission = $0 { true } else { false } } }
+      let asker = try ctx.unwrap(UUID(uuidString: asking["q"]), "the asking page")
+      @MainActor func asked() -> Bool {
+        if case .permission = PageCards.existingPresenter(for: asker)?.current { return true } else { return false }
+      }
       @MainActor func ask() async throws {
         _ = try await ctx.js(b, "(Notification.requestPermission(), true)", userGesture: true)
         try await ctx.waitUntil("the page's permission question shows", timeout: 5) { asked() }
@@ -112,7 +116,7 @@ extension UISuites {
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace")
       app.modals.dismissNewest()
 
-      // A click on another workspace's tile: it goes there, and the question of the page left behind is answered.
+      // A click on another workspace's tile: it goes there; the question stays with the page left behind, unanswered.
       try await ask()
       let tile = try await ctx.visibleWorkspaceTile(d, w, away.ws)
       await E2EInput.hover(to: NSPoint(x: tile.midX, y: tile.midY), in: w)
@@ -120,20 +124,19 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
       let switched = await ctx.poll(timeout: 2, interval: 0.01) { d.e2eCurrentWorkspaceID() == away.ws }
       ctx.expect(switched, "the tile click goes to its workspace with the question up")
-      ctx.expect(!asked() && app.modals.all.isEmpty, "the question of the page left behind is gone")
+      ctx.expect(asked() && !app.cards.anyShownInWindow, "the question stays with the page left behind, not over this one")
       let state = try? await ctx.js(b, "Notification.permission")
-      ctx.expectEqual(state?.string, "default", "it was answered 'not now' (not allowed, not blocked)")
+      ctx.expectEqual(state?.string, "default", "it isn't answered (not allowed, not blocked)")
 
-      // A click on another page's row in the shown sidebar, through the question's backdrop (ModalCardArea's hole,
-      // the twin's TwinShellModalLayer.hitTest): the row takes it, its page shows as on any row click, and the question
-      // of the page left is answered.
+      // Back on its page, the question is up again over it. A click on another page's row in the shown sidebar (outside
+      // the page's card): the row takes it, its page shows as on any row click, and the question stays with its page.
       await d.e2eSelectWorkspace(id: asking.ws)
       try await ctx.waitUntil("the asking page shows again", timeout: 5) { ctx.isDisplayed(d, w, asking["q"]) }
-      try await ask()
+      ctx.expect(asked() && app.cards.anyShownInWindow, "the question is back over its page")
       try await ctx.clickRow(d, w, asking["r"])
       let rowSwitched = await ctx.poll(timeout: 3, interval: 0.01) { ctx.isDisplayed(d, w, asking["r"]) }
       ctx.expect(rowSwitched, "the row click goes to its page with the question up")
-      ctx.expect(!asked() && app.modals.all.isEmpty, "the question of the page left is gone (row click)")
+      ctx.expect(asked() && !app.cards.anyShownInWindow, "the question stays with its page (row click)")
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace (row click)")
 
       // The sidebar hidden (focus mode): it's still laid out, over the page's left part: a click on that part of the

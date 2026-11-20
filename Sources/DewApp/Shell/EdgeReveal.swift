@@ -332,13 +332,13 @@ final class EdgeRevealController {
 }
 
 extension AppState {
-  /// Pages under the revealed floating sidebar's panel, a modal or the pointer on a Tips card don't get hover events
-  /// (old `_ignoresMouseMoveEvents`).
+  /// Pages under the revealed floating sidebar's panel, one of the window's modals or the pointer on a Tips card don't get
+  /// hover events, nor a page under its own card (`PageCards`).
   func updateMouseShield() {
     let covered = (layout.leftPanelFloatingEnabled && layout.showLeftPanel) || isAnyModalShowing || buttonEditing.isEditing
       || pointerOnHintCard
     for tab in [displayedPrimaryTab, displayedSecondaryTab].compactMap({ $0 }) {
-      runtime.browser(for: tab)?.setIgnoresMouseMoves(covered)
+      runtime.browser(for: tab)?.setIgnoresMouseMoves(covered || PageCards.hasCard(tab.id))
     }
   }
 }

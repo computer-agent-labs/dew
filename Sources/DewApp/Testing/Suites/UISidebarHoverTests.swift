@@ -177,7 +177,7 @@ extension UISuites {
       // A modal over the list: no row is hovered under it; closing it gives the hover back.
       app.actions.confirmClearWorkspace(try ctx.unwrap(app.currentWorkspace, "workspace"))
       try await ctx.waitUntil("no row hovered under the modal", timeout: 2) { hoveredID() == nil }
-      app.modals.dismiss()
+      app.cards.topList.dismiss()
       try await ctx.waitUntil("the row hovered again once the modal is gone", timeout: 3) { hoveredID() == next }
       // Settings too (a command modal, in its own layer): no row hovered under it; closed, the hover is back.
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")

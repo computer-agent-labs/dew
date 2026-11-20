@@ -44,11 +44,11 @@ enum ToolTipGate {
     track(app)
   }
 
-  /// A modal is up over the main window's controls: one of the shell's (Peek, a pop-up, a page's question), or a
-  /// command modal drawn in this window (Lazy Search, Settings; not an extension's pop-up, a mini-window's modal or
-  /// ⌥⌘N's bar, which are drawn elsewhere).
+  /// A modal is up over the main window's controls: one of the window's own (Peek, Dew's questions; a page's card covers
+  /// only its page), or a command modal drawn in this window (Lazy Search, Settings; not an extension's pop-up, a
+  /// mini-window's modal or ⌥⌘N's bar, which are drawn elsewhere).
   private static func coveredByModal(_ app: AppState) -> Bool {
-    if app.cards.anyShownInWindow { return true }
+    if app.cards.coversWindow { return true }
     guard app.isActiveWindow, let modals = app.commandSystem?.env.modals else { return false }
     return CommandModalLayer.showsContent(modals)
   }

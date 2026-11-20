@@ -484,7 +484,7 @@ extension UISuites {
       app.tips.resetAll()
 
       let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/opener.html", makeKey: false)
-      let questions = try ctx.unwrap(app.effects.miniWindows.modals(for: tab.id), "the mini-window's questions")
+      let questions = PageCards.presenter(for: tab.id)
       let b = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "page browser")
       let id = tab.id.uuidString
       try await ctx.waitUntil("the tip shows", timeout: 3) { E2EViewFrames.frame("miniWindow.tip.\(id)", in: mini) != nil }

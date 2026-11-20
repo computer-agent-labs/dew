@@ -156,11 +156,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       // page shown by `dew select` or an agent): Chromium's focus restore for it would end that field's editing, and
       // AppKit ends it before asking the page. The page doesn't get the keys then; Chromium is still told.
       if app.engine.holdsPageFocus, app.webArea(containing: responder) != nil { return false }
-      guard app.isAnyModalShowing else { return true }
       // Chromium's CommitPending can focus a replacement renderer without asking CEF's OnSetFocus. A modal owns
-      // input until dismissed; web popups and native controls remain eligible because they are not the main panes.
-      return app.webArea(containing: responder) == nil
+      // input until dismissed; web popups and native controls remain eligible because they are not the main panes. A
+      // page's card owns its page's input only: the other pane's page takes the keyboard.
+      if app.isAnyModalShowing { return app.webArea(containing: responder) == nil }
+      switch app.webArea(containing: responder) {
+      case .primary?: return !PageCards.hasCard(app.displayedPrimaryTab?.id)
+      case .secondary?: return !PageCards.hasCard(app.displayedSecondaryTab?.id)
+      default: return true
+      }
     }
+
+    window.responderDidChange = { [weak app] responder in app?.focusPane(ofCardResponder: responder) }
 
     // While the shell slides, the pages' hidden engine windows stay put and move once after (`setPageWindowMovesHeld`).
     window.shellMotionChanged = { [weak app, weak window] moving in

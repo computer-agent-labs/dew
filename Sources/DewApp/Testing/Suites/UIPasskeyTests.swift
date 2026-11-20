@@ -18,9 +18,9 @@ extension UISuites {
       try await ctx.clickRow(d, w, tree["p"])
       _ = try await ctx.readyBrowser(d, w, tree["p"])
       let tabID = try ctx.unwrap(app.activeTabID, "the page's tab")
-      ctx.onCleanup { _ = app.modals.take(for: tabID) }
+      ctx.onCleanup { _ = app.modals.take() }
       @MainActor func shown() -> (any PasskeyRequest)? {
-        if case .passkey(let r)? = app.modals.current { return r } else { return nil }
+        if case .passkey(let r)? = app.cards.top { return r } else { return nil }
       }
 
       let request = StandInPasskey()
@@ -111,7 +111,7 @@ extension UISuites {
       try ctx.require(opened.status == 0, "dew open", opened.stderr)
       let tabID = try ctx.unwrap(app.activeTabID, "the page's tab")
       let request = StandInPasskey()
-      ctx.onCleanup { _ = app.modals.take(for: tabID) }
+      ctx.onCleanup { _ = app.modals.take() }
       app.modals.present(.passkey(request), for: tabID)
       let listed = await dewArgs(["dialog"])
       ctx.expect(listed.status == 0 && listed.stdout.contains("github.com asks for a passkey"), "dew dialog lists it", listed.stdout)
@@ -122,7 +122,7 @@ extension UISuites {
       }
       let asked = await dewArgs(["dialog", "ask"])
       ctx.expect(asked.status != 0, "dew dialog ask isn't for it", asked.stderr)
-      ctx.expect(request.actions.isEmpty && app.modals.current?.id == ModalPresenter.Modal.passkey(request).id, "nothing answered, still up")
+      ctx.expect(request.actions.isEmpty && app.cards.top?.id == ModalPresenter.Modal.passkey(request).id, "nothing answered, still up")
       let dismissed = await dewArgs(["dialog", "dismiss"])
       ctx.expect(dismissed.status == 0, "dew dialog dismiss", dismissed.stderr)
       ctx.expectEqual(request.actions, [.cancel], "it cancelled the request")
@@ -143,9 +143,9 @@ extension UISuites {
       let tree = try await ctx.workspace(d, "Passkeys", tree: [("p", [])], urls: [try ctx.unwrap(page.url, "localhost URL")])
       try await ctx.clickRow(d, w, tree["p"])
       let b = try await ctx.readyBrowser(d, w, tree["p"])
-      ctx.onCleanup { while !app.modals.all.isEmpty { app.modals.dismissNewest() } }
+      ctx.onCleanup { while app.cards.top != nil { app.cards.topList.dismiss() } }
       @MainActor func shown() -> (any PasskeyRequest)? {
-        if case .passkey(let r)? = app.modals.current { return r } else { return nil }
+        if case .passkey(let r)? = app.cards.top { return r } else { return nil }
       }
       let chromiumWindows = Set(NSApp.windows.filter { $0.className.contains("NativeWidget") }.map(ObjectIdentifier.init))
       _ = try await ctx.js(b, "(document.getElementById('key').click(), true)", userGesture: true)
@@ -164,7 +164,7 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: cancel.midX, y: cancel.midY), in: w)
       let r = try await ctx.waitForJS(b, "window.__result.key", timeout: 10)
       ctx.expect(r["ok"].bool == false && r["error"].string == "NotAllowedError", "cancelled: the site's call fails", r.brief())
-      try await ctx.waitUntil("nothing is left over the page", timeout: 3) { app.modals.current == nil }
+      try await ctx.waitUntil("nothing is left over the page", timeout: 3) { app.cards.top == nil }
     }
   }
 }

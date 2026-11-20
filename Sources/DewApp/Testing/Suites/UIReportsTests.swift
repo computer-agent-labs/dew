@@ -137,7 +137,7 @@ extension UISuites {
       try await E2EDew.signIn(ctx, email: "fixed@example.com", name: "Fixed")
       ctx.onCleanup {
         env.modals.dismiss()
-        app.modals.dismiss()
+        app.cards.topList.dismiss()
       }
 
       // Sent from build 43; the Dew team marks it fixed in 44 (0.0.41), with what the fix is.

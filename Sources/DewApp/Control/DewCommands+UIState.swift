@@ -91,18 +91,26 @@ extension DewCommands {
   }
 
   /// Where pages' questions show: `app`'s window first (the one `dew` acts on by default), then every other open window
-  /// (an agent session's own), then the mini-windows, then the questions held for the person in needs-you cards (a
-  /// running job's unseen pages', `NeedsYou.held`: listed and safely dismissed only).
+  /// (an agent session's own), then the mini-windows, each followed by its pages' own cards, then hidden pages', then
+  /// the questions held for the person in needs-you cards (a running job's unseen pages', `NeedsYou.held`: listed and
+  /// safely dismissed only).
   func questionPresenters(_ app: AppState) -> [ModalPresenter] {
     let windows = [app] + app.allWindows.filter { $0 !== app }
     let all = ModalCards.allPresenters(app, windows: windows)
     // The key browser window's first (a window ordered forward without taking focus isn't the front one), then the
     // windows' order on screen (a key mini-window's before the active main window's), then any window not on screen.
     var ordered: [ModalPresenter] = []
+    // Each window's own list is followed by its pages' (the shown pages', or the mini-window's page's).
     for window in [NSApp?.keyWindow].compactMap({ $0 }) + (NSApp?.orderedWindows ?? []) {
-      let presenter = app.effects.miniWindows.tabID(for: window).flatMap { app.effects.miniWindows.modals(for: $0) }
-        ?? windows.first { $0.window === window }?.cards.windowPresenter
-      if let presenter, !ordered.contains(where: { $0 === presenter }) { ordered.append(presenter) }
+      let lists: [ModalPresenter]
+      if let tabID = app.effects.miniWindows.tabID(for: window) {
+        lists = [app.effects.miniWindows.modals(for: tabID), PageCards.existingPresenter(for: tabID)].compactMap { $0 }
+      } else if let shown = windows.first(where: { $0.window === window }) {
+        lists = [shown.cards.windowPresenter] + shown.cards.shownPageLists
+      } else {
+        continue
+      }
+      for list in lists where !ordered.contains(where: { $0 === list }) { ordered.append(list) }
     }
     for presenter in all where !ordered.contains(where: { $0 === presenter }) { ordered.append(presenter) }
     return ordered + [app.services.needsYou.held]

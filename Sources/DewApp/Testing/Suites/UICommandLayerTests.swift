@@ -275,19 +275,18 @@ extension UISuites {
         try await close(cover)
         await expectHover("once \(cover.name) closes", true)
       }
-      // A page's question leaves the shown sidebar usable (clicks go through its backdrop there): the sidebar's buttons
-      // and page rows hover as they take clicks; the top bar's don't. A passkey: a site's permission is a corner card
-      // now, over no backdrop.
+      // A page's question covers only its page (`PageCards`): the sidebar's buttons, the window's top bar and the page
+      // rows hover as they take clicks.
       let tabID = try ctx.unwrap(UUID(uuidString: ids["h"]), "the page")
-      app.modals.present(.passkey(StandInPasskey()), for: tabID)
-      try await ctx.waitUntil("the page's question shows", timeout: 5) { app.isAnyModalShowing }
+      let pageCards = PageCards.presenter(for: tabID)
+      pageCards.present(.permission(LongHostPermission(origin: URL(string: "https://hover.example/")), tabTitle: nil), for: tabID)
+      try await ctx.waitUntil("the page's question shows", timeout: 5) { PageCards.hasCard(tabID) }
       await ctx.sleep(0.8)
-      ctx.expect(app.modals.current.map { app.leavesSidebarOpen($0) } == true, "a page's question, the sidebar shown")
-      let sidebarButton = await look(controls[0].0, controls[0].1, "under a page's question")
-      ctx.expect(sidebarButton > 5, "\(controls[0].0) hovers under a page's question", String(format: "%.2f", sidebarButton))
-      let topBarButton = await look(controls[1].0, controls[1].1, "under a page's question")
-      ctx.expect(topBarButton >= 0 && topBarButton < 2, "\(controls[1].0) doesn't hover under a page's question",
-                 String(format: "%.2f", topBarButton))
+      ctx.expect(!app.isAnyModalShowing, "a page's question doesn't cover the window")
+      for (name, frame) in controls {
+        let lit = await look(name, frame, "under a page's question")
+        ctx.expect(lit > 5, "\(name) hovers under a page's question", String(format: "%.2f", lit))
+      }
       let row = try ctx.unwrap(await ctx.rowFrame(d, ids["h"]), "the page's row")
       await E2EInput.hover(to: away, in: w)
       await ctx.sleep(0.3)
@@ -295,8 +294,8 @@ extension UISuites {
       let rowLit = await ctx.poll(timeout: 2) { app.sidebar.hover.tab?.id == tabID }
       ctx.log("under a page's question: the page's row hovered \(rowLit)")
       ctx.expect(rowLit, "the page's row hovers under a page's question")
-      while !app.modals.all.isEmpty { app.modals.dismissNewest() }
-      try await ctx.waitUntil("the page's question closes", timeout: 5) { !app.isAnyModalShowing }
+      while pageCards.current != nil { pageCards.dismiss() }
+      try await ctx.waitUntil("the page's question closes", timeout: 5) { !PageCards.hasCard(tabID) }
       await ctx.sleep(0.6)
 
       // Lit as Settings opens over it: the next move (3 pt) ends the look, as the pointer leaving would.

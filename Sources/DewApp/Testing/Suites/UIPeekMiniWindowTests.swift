@@ -70,7 +70,7 @@ extension UISuites {
 
       // 1. ⌘⌥-click: Peek in the mini-window, not the main window; the page cut back; 2 buttons beside the card.
       let p = try await open("⌘⌥-click")
-      ctx.expect(app.modals.current == nil, "nothing shows in the main window")
+      ctx.expect(app.cards.top == nil, "nothing shows in the main window")
       ctx.expect(p.view.window === mini, "the Peek's page is in the mini-window")
       ctx.expect(children().isEmpty, "no subpage")
       try await ctx.waitUntil("it opened like an eye", timeout: 3) { p.view.superview?.layer?.mask == nil }

@@ -20,9 +20,9 @@ extension UISuites {
       let tree = try await ctx.workspace(d, "Devices", tree: [("p", [])], urls: [try ctx.fixture("/dialogs/devices.html")])
       try await ctx.clickRow(d, w, tree["p"])
       let b = try await ctx.readyBrowser(d, w, tree["p"])
-      ctx.onCleanup { while !app.modals.all.isEmpty { app.modals.dismissNewest() } }
+      ctx.onCleanup { while app.cards.top != nil { app.cards.topList.dismiss() } }
       @MainActor func chooser() -> (any DeviceChooserRequest)? {
-        if case .deviceChooser(let r)? = app.modals.corner.last { return r } else { return nil }
+        if case .deviceChooser(let r)? = app.cards.top { return r } else { return nil }
       }
       _ = try await ctx.js(b, "(document.getElementById('usb').click(), true)", userGesture: true)
       try await ctx.waitUntil("Dew's device chooser shows", timeout: 10) { chooser() != nil }
@@ -30,11 +30,10 @@ extension UISuites {
       ctx.expect(!state.title.isEmpty, "it has Chromium's title", state.title)
       await ctx.sleep(0.4)
       ctx.capture(w, "device-chooser")
-      ctx.expect(app.modals.current == nil, "nothing centred: it's a corner card")
-      app.modals.dismissNewest()
+      app.cards.topList.dismiss()
       let r = try await ctx.waitForJS(b, "window.__result.usb", timeout: 10)
       ctx.expect(r["ok"].bool == false && r["error"].string == "NotFoundError", "dismissed: the site's request fails", r.brief())
-      ctx.expect(app.modals.all.isEmpty, "nothing is left over the page")
+      ctx.expect(app.cards.top == nil, "nothing is left over the page")
     }
   }
 }
@@ -338,52 +337,50 @@ private final class StandInFileQuestion: FileAccessQuestion {
 }
 
 extension UISuites {
-  /// A page's questions move between the main window and its mini-window (`ModalPresenter.take` / `present`): a chooser
-  /// its page stops asking goes from wherever it shows then.
+  /// A page's questions are its own (`PageCards`): a chooser its page stops asking goes, wherever the page shows then.
   func addSiteDeviceMoveTests(_ s: E2ESuite) {
-    s.test("prompts: a device chooser that moved to another window's questions goes when its page stops asking", requires: []) { ctx in
-      let main = ModalPresenter()
-      let mini = ModalPresenter()
+    s.test("prompts: a device chooser goes when its page stops asking", requires: []) { ctx in
+      let list = ModalPresenter()
       let tab = UUID()
       let chooser = StandInChooser()
-      main.present(.deviceChooser(chooser), for: tab)
-      for modal in main.take(for: tab) { mini.present(modal, for: tab) }
-      ctx.expect(main.all.isEmpty && !mini.all.isEmpty, "it moved with its page")
-      ctx.expect(mini.current == nil && mini.isInCorner(.deviceChooser(chooser)), "a corner card in the mini-window too")
+      list.present(.deviceChooser(chooser), for: tab)
+      ctx.expect(list.current != nil, "it shows")
       chooser.onClose?()
-      ctx.expect(mini.all.isEmpty && main.all.isEmpty, "the page stopped asking: it is gone from the window it moved to")
+      ctx.expect(list.current == nil, "the page stopped asking: it is gone")
     }
 
-    // A pop-up's questions stay on it; once it goes, what its page asked meanwhile is at the top right.
-    s.test("prompts: a question asked while its page's pop-up is up moves to the top right once the pop-up goes", requires: []) { ctx in
-      let presenter = ModalPresenter()
+    // A pop-up's questions stay on it; once it goes, what its page asked meanwhile is the page's next
+    // card, centred over the page (`PageCards`).
+    s.test("prompts: a question asked while its page's pop-up is up is the page's next card once the pop-up goes", requires: []) { ctx in
+      let presenter = ModalPresenter(usesCorner: false)
       let tab = UUID()
       let popup = MockBrowserEngine().createBrowser(BrowserConfig(initialURL: URL(string: "about:blank")))
       presenter.present(.popup(popup, sourceTabID: tab), for: tab)
       let chooser = ModalPresenter.Modal.deviceChooser(StandInChooser())
       presenter.present(chooser, for: tab)
       ctx.expect(!presenter.isInCorner(chooser), "centred with the pop-up while it's up")
-      // The pop-up going to another document takes its document's open-app question with
-      // it, through the runtime's hook as the app wires it (`onPopupDocumentLoadStarted`; TabRuntimeTests checks the
-      // runtime calls it once per pop-up document), in a window's own questions: answered Cancel, once.
+      // The pop-up going to another document takes its document's open-app question with it, through the runtime's
+      // hook as the app wires it (`onPopupDocumentLoadStarted`; TabRuntimeTests checks the runtime calls it once per
+      // pop-up document), in its page's own cards: answered Cancel, once.
       if let app = (NSApp.delegate as? AppDelegate)?.appState, let hook = app.runtime.onPopupDocumentLoadStarted {
         let earlier = StandInPopupProtocol(popup: popup)
         let earlierModal = ModalPresenter.Modal.externalProtocol(earlier)
-        app.modals.present(earlierModal, for: tab)
-        ctx.onCleanup { app.modals.remove(id: earlierModal.id) }
+        let pageCards = PageCards.presenter(for: tab)
+        pageCards.present(earlierModal, for: tab)
+        ctx.onCleanup { pageCards.remove(id: earlierModal.id) }
         hook(popup)
         hook(popup)
-        ctx.expect(!app.modals.owns(earlierModal.id), "the pop-up's earlier document's open-app question went when it navigated")
+        ctx.expect(!pageCards.owns(earlierModal.id), "the pop-up's earlier document's open-app question went when it navigated")
         ctx.expectEqual(earlier.answers, ["cancel"], "answered Cancel, exactly once")
       } else {
         try ctx.fail("the app's pop-up document hook isn't wired")
       }
-      // An open-app question the pop-up itself asked goes with it, never to the opener's corner.
+      // An open-app question the pop-up itself asked goes with it, never left over its opener.
       let launcher = StandInPopupProtocol(popup: popup)
       let opens = ModalPresenter.Modal.externalProtocol(launcher)
       presenter.present(opens, for: tab)
       presenter.dismissPopup(popup)
-      ctx.expect(presenter.isInCorner(chooser) && presenter.current == nil, "at the top right once it went, nothing centred")
+      ctx.expect(presenter.current?.id == chooser.id && !presenter.isInCorner(chooser), "the page's next card once it went, centred")
       ctx.expect(presenter.owns(chooser.id), "still asking")
       ctx.expect(!presenter.owns(opens.id), "the pop-up's own open-app question went with it")
       ctx.expectEqual(launcher.answers, ["cancel"], "answered Cancel, never opened")
@@ -406,11 +403,12 @@ extension UISuites {
       let tabID = try ctx.unwrap(app.activeTabID, "the page's tab")
       let chooser = StandInChooser()
       let files = StandInFileQuestion()
-      ctx.onCleanup { _ = app.modals.take(for: tabID) }
+      let pageCards = PageCards.presenter(for: tabID)
+      ctx.onCleanup { _ = pageCards.take() }
       for (label, modal, answered) in [("device chooser", ModalPresenter.Modal.deviceChooser(chooser), { !chooser.answers.isEmpty }),
                                        ("file question", ModalPresenter.Modal.fileAccess(files), { !files.answers.isEmpty })] {
         try await ctx.step(label) {
-          app.modals.present(modal, for: tabID)
+          pageCards.present(modal, for: tabID)
           for verb in ["accept", "allow", "yes"] {
             let r = await dewArgs(["dialog", verb])
             ctx.expect(r.status == DewPermissionPrompts.personOnlyCode && r.stderr.contains("only the person"),
@@ -420,8 +418,8 @@ extension UISuites {
           ctx.expectEqual(picked.status, DewPermissionPrompts.personOnlyCode, "naming a device doesn't pick it either")
           let asked = await dewArgs(["dialog", "ask"])
           ctx.expect(asked.status != 0 && asked.stderr.contains("they answer it in Dew"), "dew dialog ask isn't for it yet", asked.stderr)
-          ctx.expect(!answered() && app.modals.all.last?.id == modal.id, "nothing was answered and it's still up")
-          _ = app.modals.take(for: tabID)
+          ctx.expect(!answered() && pageCards.current?.id == modal.id, "nothing was answered and it's still up")
+          _ = pageCards.take()
         }
       }
     }

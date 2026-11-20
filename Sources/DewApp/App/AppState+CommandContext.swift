@@ -1178,7 +1178,7 @@ extension AppState: CommandContext {
   var isShowingTip: Bool { hints?.isShowingTip ?? false }
 
   /// The main window's; a mini-window's questions hold only its own keys (`isMiniWindowPrompting`).
-  var isShowingUIModal: Bool { cards.anyShownInWindow }
+  var isShowingUIModal: Bool { cards.coversWindow || cards.focusedPageCard != nil }
 
   func isMiniWindowPrompting(_ tabID: UUID) -> Bool { effects.miniWindows.isPrompting(tabID) }
 

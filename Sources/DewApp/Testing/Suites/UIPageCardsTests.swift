@@ -1,0 +1,339 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+/// A page's cards (its pop-up, its site's questions, its alerts) are its own (`PageCards`): each shows
+/// over its page wherever the page shows and dims only that page; in split view each page has its own; a question stays
+/// with its page, unanswered, while the page is hidden; an alert goes and comes back with its page, in the main window
+/// and from a mini-window. Each step fails on the window-wide cards before it (one list per window, its follow rules).
+extension UISuites {
+  /// The page that asks for its location, from the fixtures' other origin: the specs before these ask this origin for
+  /// notifications, and Chromium stops a site asking for a permission after its third "not now" (its embargo).
+  static func askingPage(_ ctx: E2EContext) throws -> URL {
+    let fixtures = try ctx.unwrap(ctx.fixtures, "fixture server")
+    return try ctx.unwrap(fixtures.altOrigin.map { _ in fixtures.url("/agent/permissions.html", alt: true) }, "the fixtures' other origin")
+  }
+
+  func addPageCardsTests(_ s: E2ESuite) {
+    s.test("page cards: a page's question is drawn in its pane's card layer, over the page", timeout: 60,
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Page cards layer", tree: [("asker", [])], urls: [try Self.askingPage(ctx)])
+      try await ctx.clickRow(d, w, t["asker"])
+      let asker = try await ctx.readyBrowser(d, w, t["asker"], fixtureReady: false)
+      ctx.onCleanup { app.cards.dismissAllInWindow(closingPopups: true) }
+      _ = try await ctx.js(asker, "(document.getElementById('locate').click(), 1)", userGesture: true)
+      try await ctx.waitUntil("the question shows", timeout: 6) { d.e2ePresentedModalIDs().contains { $0.hasPrefix("perm.") } }
+      await ctx.sleep(0.5)
+      @MainActor func layers(in view: NSView) -> [PageCardsLayerView] {
+        (view as? PageCardsLayerView).map { [$0] } ?? view.subviews.flatMap { layers(in: $0) }
+      }
+      let all = layers(in: try ctx.unwrap(w.contentView?.superview, "frame view"))
+      for layer in all {
+        ctx.log("layer \(layer.tabID?.uuidString.prefix(8) ?? "none") frame \(NSStringFromRect(layer.convert(layer.bounds, to: nil))) "
+                + "subviews \(layer.subviews.map { NSStringFromRect($0.frame) }) hidden \(layer.isHiddenOrHasHiddenAncestor)")
+      }
+      ctx.log("hosts made \(PageCards.hostsMade); this page's host \(PageCards.host(for: UUID(uuidString: t["asker"])!).map { NSStringFromRect($0.frame) } ?? "none")")
+      let page = asker.view.convert(asker.view.bounds, to: nil)
+      let holding = all.first { $0.tabID?.uuidString == t["asker"] && !$0.subviews.isEmpty }
+      ctx.expect(holding != nil, "the page's card layer holds its card")
+      if let holding {
+        let frame = holding.convert(holding.bounds, to: nil)
+        ctx.expect(frame.contains(CGRect(x: page.midX - 10, y: page.midY - 10, width: 20, height: 20)), "it is over the page",
+                   "\(frame) vs page \(page)")
+      }
+      ctx.capture(w, "page-card-layer-question")
+    }
+
+
+    s.test("page cards: in split view each page's card shows over its own page, both at once; the other page takes clicks",
+           timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Page cards split", tree: [("main", []), ("side", [])],
+                                      urls: [try ctx.fixture("/popup/opener.html"), try Self.askingPage(ctx)])
+      try await ctx.clickRow(d, w, t["main"])
+      let main = try await ctx.readyBrowser(d, w, t["main"])
+      let sideTab = try ctx.unwrap(app.library.tab(withID: UUID(uuidString: t["side"])!), "the side page")
+      let workspace = try ctx.unwrap(app.currentWorkspace, "workspace")
+      app.actions.setSecondary(sideTab, in: workspace)
+      app.effects.setSplitScreen(open: true)
+      ctx.onCleanup { app.effects.setSplitScreen(open: false) }
+      try await ctx.waitUntil("the side page shows", timeout: 8) {
+        d.e2eBrowser(tabID: t["side"]).map { $0.view.window === w && !$0.state.isLoading } ?? false
+      }
+      let side = try ctx.unwrap(d.e2eBrowser(tabID: t["side"]), "side browser")
+      ctx.onCleanup { app.cards.dismissAllInWindow(closingPopups: true) }
+
+      try await ctx.step("the side page asks: the main page still takes a click") {
+        _ = try await ctx.js(side, "(document.getElementById('locate').click(), 1)", userGesture: true)
+        try await ctx.waitUntil("the side page's question shows", timeout: 6) { d.e2ePresentedModalIDs().contains { $0.hasPrefix("perm.") } }
+        await ctx.sleep(0.5)
+        _ = try await ctx.js(main, "(window.__clicks = 0, document.addEventListener('mousedown', function () { window.__clicks++ }), 1)")
+        let frame = main.view.convert(main.view.bounds, to: nil)
+        await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.maxY - 80), in: w)
+        try await ctx.waitForJS(main, "window.__clicks > 0", timeout: 3)
+        ctx.expect(d.e2ePresentedModalIDs().contains { $0.hasPrefix("perm.") }, "the side page's question is still up")
+        ctx.capture(w, "split-question-over-side-page")
+      }
+
+      try await ctx.step("the main page's pop-up shows over it with the side page's question still up") {
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: main), in: w)
+        try await ctx.waitUntil("the pop-up's page is in the window", timeout: 6) {
+          d.e2ePresentedPopupTabID().flatMap(d.e2eBrowser(tabID:))?.view.window === w
+        }
+        let popup = try ctx.unwrap(d.e2ePresentedPopupTabID().flatMap(d.e2eBrowser(tabID:)), "the pop-up")
+        ctx.expect(d.e2ePresentedModalIDs().contains { $0.hasPrefix("perm.") }, "the side page's question is still up too")
+        let popupFrame = popup.view.convert(popup.view.bounds, to: nil)
+        let sideFrame = side.view.convert(side.view.bounds, to: nil)
+        ctx.expect(!popupFrame.intersects(sideFrame), "the pop-up is over the main page, not the side page",
+                   "\(popupFrame) vs side \(sideFrame)")
+        await ctx.sleep(0.5)
+        ctx.capture(w, "split-popup-main-question-side")
+      }
+    }
+
+    s.test("page cards: a site's question and an alert go and come back with their page", timeout: 120,
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Page cards switch", tree: [("asker", []), ("other", [])],
+                                      urls: [try Self.askingPage(ctx), try ctx.fixture("/tab", ["n": "other"])])
+      try await ctx.clickRow(d, w, t["asker"])
+      let asker = try await ctx.readyBrowser(d, w, t["asker"], fixtureReady: false)
+      ctx.onCleanup { app.cards.dismissAllInWindow(closingPopups: true) }
+      @MainActor func shown(_ prefix: String) -> Bool { d.e2ePresentedModalIDs().contains { $0.hasPrefix(prefix) } }
+
+      try await ctx.step("a site's question stays with its page, unanswered, and is back with it") {
+        _ = try await ctx.js(asker, "(document.getElementById('locate').click(), 1)", userGesture: true)
+        try await ctx.waitUntil("the question shows", timeout: 6) { shown("perm.") }
+        try await ctx.clickRow(d, w, t["other"])
+        try await ctx.waitUntil("the other page shows", timeout: 5) { ctx.isDisplayed(d, w, t["other"]) }
+        await ctx.sleep(0.4)
+        ctx.expect(!shown("perm."), "no question over the other page")
+        let state = try await ctx.js(asker, "Notification.permission")
+        ctx.expectEqual(state.string, "default", "it isn't answered while its page is hidden")
+        try await ctx.clickRow(d, w, t["asker"])
+        try await ctx.waitUntil("the asking page shows again", timeout: 5) { ctx.isDisplayed(d, w, t["asker"]) }
+        try await ctx.waitUntil("its question is back over it", timeout: 3) { shown("perm.") }
+        app.cards.dismissAllInWindow()
+        try await ctx.waitUntil("answered", timeout: 3) { !shown("perm.") }
+      }
+
+      try await ctx.step("an alert goes with its page and comes back with it") {
+        _ = try await ctx.js(asker, "(setTimeout(function () { alert('Hello from the page') }, 0), 1)")
+        try await ctx.waitUntil("the alert shows", timeout: 6) { shown("js.") }
+        try await ctx.clickRow(d, w, t["other"])
+        try await ctx.waitUntil("the other page shows", timeout: 5) { ctx.isDisplayed(d, w, t["other"]) }
+        await ctx.sleep(0.4)
+        ctx.expect(!shown("js."), "no alert over the other page")
+        ctx.capture(w, "alert-page-switched-away")
+        try await ctx.clickRow(d, w, t["asker"])
+        try await ctx.waitUntil("the asking page shows again", timeout: 5) { ctx.isDisplayed(d, w, t["asker"]) }
+        try await ctx.waitUntil("its alert is back over it", timeout: 3) { shown("js.") }
+        await E2EInput.press(.returnKey, in: w)
+        try await ctx.waitUntil("Return answers it", timeout: 3) { !shown("js.") }
+      }
+    }
+
+    s.test("page cards: Return goes to the card on top: the window's own over a page's alert; dew ui isn't refused for a hidden page's question",
+           timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { [self] ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let t = try await ctx.workspace(d, "Page cards keys", tree: [("asker", []), ("other", [])],
+                                      urls: [try Self.askingPage(ctx), try ctx.fixture("/tab", ["n": "other"])])
+      try await ctx.clickRow(d, w, t["asker"])
+      let asker = try await ctx.readyBrowser(d, w, t["asker"], fixtureReady: false)
+      ctx.onCleanup { app.cards.dismissAllInWindow(closingPopups: true) }
+      @MainActor func shown(_ prefix: String) -> Bool { d.e2ePresentedModalIDs().contains { $0.hasPrefix(prefix) } }
+
+      try await ctx.step("a page's alert, then one of the window's own cards over it: Return answers the window's") {
+        _ = try await ctx.js(asker, "(setTimeout(function () { alert('Behind') }, 0), 1)")
+        try await ctx.waitUntil("the page's alert shows", timeout: 6) { shown("js.") }
+        var pressed = false
+        app.modals.present(.confirmation(ConfirmationRequest(title: "Over the page", message: "The window's own card.", icon: "questionmark.circle",
+                                                             buttons: [.init(title: "OK", style: .main) { [weak app] in
+                                                               pressed = true
+                                                               app?.modals.remove(id: "confirm.Over the page")
+                                                             }])))
+        await ctx.sleep(0.6)
+        await E2EInput.press(.returnKey, in: w)
+        try await ctx.waitUntil("Return answers the window's card", timeout: 3) { pressed }
+        ctx.expect(shown("js."), "the page's alert, under it, is still up (not answered by the same Return)")
+        await E2EInput.press(.returnKey, in: w)
+        try await ctx.waitUntil("the next Return answers the alert", timeout: 3) { !shown("js.") }
+      }
+
+      try await ctx.step("a hidden page's question doesn't refuse dew ui") {
+        // Notifications: the specs before this one asked this origin for its location three times (Chromium's embargo).
+        _ = try await ctx.js(asker, "(document.getElementById('notify').click(), 1)", userGesture: true)
+        try await ctx.waitUntil("the question shows", timeout: 6) { shown("perm.") }
+        try await ctx.clickRow(d, w, t["other"])
+        try await ctx.waitUntil("the other page shows", timeout: 5) { ctx.isDisplayed(d, w, t["other"]) }
+        let (dew, _) = try await dewTool(ctx, delegate)
+        let r = await dew(["ui", "key", "escape"])
+        ctx.expect(r.status != DewPermissionPrompts.personOnlyCode, "dew ui isn't refused for a question no one can see", "\(r.status) \(r.stderr)")
+        ctx.expect(PageCards.hasCard(UUID(uuidString: t["asker"])), "the hidden page's question is still waiting with its page")
+      }
+    }
+
+    s.test("page cards: a click into the side page's pop-up makes it the focused pane: the pop-up's commands act on it, not the main page",
+           timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Page cards focus", tree: [("main", []), ("side", [])],
+                                      urls: [try ctx.fixture("/tab", ["n": "main"]), try ctx.fixture("/popup/opener.html")])
+      try await ctx.clickRow(d, w, t["main"])
+      let main = try await ctx.readyBrowser(d, w, t["main"])
+      let sideTab = try ctx.unwrap(app.library.tab(withID: UUID(uuidString: t["side"])!), "the side page")
+      app.actions.setSecondary(sideTab, in: try ctx.unwrap(app.currentWorkspace, "workspace"))
+      app.effects.setSplitScreen(open: true)
+      ctx.onCleanup { app.effects.setSplitScreen(open: false); app.cards.dismissAllInWindow(closingPopups: true) }
+      try await ctx.waitUntil("the side page shows", timeout: 8) {
+        d.e2eBrowser(tabID: t["side"]).map { $0.view.window === w && !$0.state.isLoading } ?? false
+      }
+      let side = try ctx.unwrap(d.e2eBrowser(tabID: t["side"]), "side browser")
+      try await ctx.waitForJS(side, "window.__ready === true", timeout: 10)
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: side), in: w)
+      try await ctx.waitUntil("the side page's pop-up shows", timeout: 6) {
+        d.e2ePresentedPopupTabID().flatMap(d.e2eBrowser(tabID:))?.view.window === w
+      }
+      let popup = try ctx.unwrap(d.e2ePresentedPopupTabID().flatMap(d.e2eBrowser(tabID:)), "the pop-up")
+      try await ctx.waitForJS(popup, "window.__ready === true", timeout: 10)
+      let mainFrame = main.view.convert(main.view.bounds, to: nil)
+      await E2EInput.click(at: NSPoint(x: mainFrame.midX, y: mainFrame.midY), in: w)
+      try await ctx.waitUntil("the main pane is focused", timeout: 3) { app.focusedTab?.id.uuidString == t["main"] }
+      let popupFrame = popup.view.convert(popup.view.bounds, to: nil)
+      await E2EInput.click(at: NSPoint(x: popupFrame.midX, y: popupFrame.midY), in: w)
+      try await ctx.waitUntil("the click into the pop-up focuses the side pane", timeout: 3) { app.focusedTab?.id.uuidString == t["side"] }
+      ctx.expect(app.popupModalTabID != nil, "the pop-up's commands are live (the focused pane's pop-up)")
+      // The pop-up's Close (its Done key: ⌘W is a Peek's alone), as its key runs it.
+      app.commandSystem?.env.run(.closePopup, keyboardShortcut: true)
+      try await ctx.waitUntil("Close closes the pop-up", timeout: 4) { d.e2ePresentedPopupTabID() == nil }
+      ctx.expect(app.library.tab(withID: UUID(uuidString: t["main"])!) != nil, "the main page is still open")
+      ctx.expect(app.library.tab(withID: UUID(uuidString: t["side"])!) != nil, "the side page is still open")
+    }
+
+    s.test("page cards: Tab moves between a sign-in card's fields in a mini-window", timeout: 90,
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/tab")
+      ctx.guardWindow = mini
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "page browser")
+      // From the fixtures' other origin: a sign-in here is remembered for the origin, and the prompt-card specs sign in on
+      // the usual one.
+      let fixtures = try ctx.unwrap(ctx.fixtures, "fixture server")
+      let signIn = try ctx.unwrap(fixtures.altOrigin.map { _ in fixtures.url("/auth/basic?user=dew&pass=os", alt: true) }, "the other origin")
+      b.load(signIn)
+      try await ctx.waitUntil("the sign-in card shows in the mini-window", timeout: 10) {
+        if case .httpAuth? = PageCards.existingPresenter(for: tab.id)?.current { return true } else { return false }
+      }
+      await ctx.sleep(0.5)
+      @MainActor func inPassword() -> Bool { (mini.firstResponder as? NSTextView)?.delegate is NSSecureTextField }
+      await E2EInput.type("dew", in: mini)
+      await E2EInput.press(.tab, in: mini)
+      try await ctx.waitUntil("Tab: the password field", timeout: 2) { inPassword() }
+      await E2EInput.type("os", in: mini)
+      await E2EInput.press(.returnKey, in: mini)
+      try await ctx.waitUntil("signed in with what was typed", timeout: 10) { tab.title == "Authorized" }
+    }
+
+    s.test("page cards: in split view a Return typed in the main page doesn't answer the side page's question; typed sign-in text survives a switch",
+           timeout: 150, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let fixtures = try ctx.unwrap(ctx.fixtures, "fixture server")
+      ctx.onCleanup { app.effects.setSplitScreen(open: false); app.cards.dismissAllInWindow(closingPopups: true) }
+      @MainActor func shown(_ prefix: String) -> Bool { d.e2ePresentedModalIDs().contains { $0.hasPrefix(prefix) } }
+
+      try await ctx.step("split: the side page asks; a Return in the main page is the main page's") {
+        let t = try await ctx.workspace(d, "Page cards split keys", tree: [("main", []), ("side", [])],
+                                        urls: [try ctx.fixture("/tab", ["n": "main"]), try Self.askingPage(ctx)])
+        try await ctx.clickRow(d, w, t["main"])
+        let main = try await ctx.readyBrowser(d, w, t["main"])
+        let sideTab = try ctx.unwrap(app.library.tab(withID: UUID(uuidString: t["side"])!), "the side page")
+        app.actions.setSecondary(sideTab, in: try ctx.unwrap(app.currentWorkspace, "workspace"))
+        app.effects.setSplitScreen(open: true)
+        try await ctx.waitUntil("the side page shows", timeout: 8) {
+          d.e2eBrowser(tabID: t["side"]).map { $0.view.window === w && !$0.state.isLoading } ?? false
+        }
+        let side = try ctx.unwrap(d.e2eBrowser(tabID: t["side"]), "side browser")
+        _ = try await ctx.js(side, "(document.getElementById('notify').click(), 1)", userGesture: true)
+        try await ctx.waitUntil("the side page's question shows", timeout: 6) { shown("perm.") }
+        _ = try await ctx.js(main, "(window.__enters = 0, document.addEventListener('keydown', function (e) { if (e.key === 'Enter') window.__enters++ }), 1)")
+        let frame = main.view.convert(main.view.bounds, to: nil)
+        await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.maxY - 80), in: w)
+        try await ctx.waitUntil("the main pane is focused", timeout: 3) { app.focusedTab?.id.uuidString == t["main"] }
+        await ctx.sleep(0.3)
+        await E2EInput.press(.returnKey, in: w)
+        try await ctx.waitForJS(main, "window.__enters > 0", timeout: 3)
+        await ctx.sleep(0.3)
+        ctx.expect(shown("perm."), "the side page's question is still up: the Return wasn't its")
+        app.effects.setSplitScreen(open: false)
+      }
+
+      try await ctx.step("a sign-in card's typed username is still there after switching away and back") {
+        let signIn = try ctx.unwrap(fixtures.altOrigin.map { _ in fixtures.url("/auth/basic?user=kept&pass=typed", alt: true) }, "the other origin")
+        let t = try await ctx.workspace(d, "Page cards typed", tree: [("auth", []), ("other", [])],
+                                        urls: [signIn, try ctx.fixture("/tab", ["n": "other"])])
+        let authID = try ctx.unwrap(UUID(uuidString: t["auth"]), "auth id")
+        try await ctx.clickRow(d, w, t["auth"])
+        try await ctx.waitUntil("the sign-in card shows", timeout: 10) {
+          if case .httpAuth? = PageCards.existingPresenter(for: authID)?.current { return true } else { return false }
+        }
+        @MainActor func usernameField() -> NSTextField? {
+          guard let host = PageCards.host(for: authID) else { return nil }
+          var found: [NSTextField] = []
+          func collect(_ v: NSView) {
+            if let f = v as? NSTextField, f.isEditable, !(f is NSSecureTextField) { found.append(f) }
+            v.subviews.forEach(collect)
+          }
+          collect(host)
+          return found.first
+        }
+        try await ctx.waitUntil("its username field has the keyboard", timeout: 3) {
+          guard let field = usernameField(), let editor = w.firstResponder as? NSTextView else { return false }
+          return editor.delegate as? NSTextField === field
+        }
+        await E2EInput.type("kept", in: w)
+        try await ctx.waitUntil("typed", timeout: 2) { usernameField()?.stringValue == "kept" }
+        try await ctx.clickRow(d, w, t["other"])
+        try await ctx.waitUntil("the other page shows", timeout: 5) { ctx.isDisplayed(d, w, t["other"]) }
+        try await ctx.clickRow(d, w, t["auth"])
+        try await ctx.waitUntil("the sign-in page shows again with its card", timeout: 5) { ctx.isDisplayed(d, w, t["auth"]) && usernameField()?.window === w }
+        ctx.expectEqual(usernameField()?.stringValue, "kept", "the typed username is still there")
+      }
+    }
+
+    s.test("page cards: a mini-window closed with its close light keeps its page's alert with the page", timeout: 120,
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/dialogs/index.html")
+      let id = tab.id.uuidString
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: id), "page browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      ctx.guardWindow = mini
+      @MainActor func alertUp() -> Bool { d.e2ePresentedModalIDs().contains { $0.hasPrefix("js.") } }
+      _ = try await ctx.js(b, "(setTimeout(function () { document.getElementById('alert').click(); }, 0), true)")
+      try await ctx.waitUntil("the alert shows in the mini-window", timeout: 5) { alertUp() }
+      ctx.guardWindow = w
+      app.effects.closeMiniWindow(tab)
+      try await ctx.waitUntil("the mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
+      await ctx.sleep(0.4)
+      ctx.expect(app.cards.shownInWindow.allSatisfy { if case .jsDialog = $0 { return false } else { return true } },
+                 "no alert over the main window's page")
+      ctx.capture(w, "main-window-after-close-light-with-alert")
+      app.actions.goToTab(tab)
+      try await ctx.waitUntil("the page shows in the main window", timeout: 5) { b.view.window === w }
+      try await ctx.waitUntil("its alert shows over it there", timeout: 3) {
+        app.cards.shownInWindow.contains { if case .jsDialog = $0 { return true } else { return false } }
+      }
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitForJS(b, "window.__result.alertDone === true", timeout: 5)
+    }
+  }
+}

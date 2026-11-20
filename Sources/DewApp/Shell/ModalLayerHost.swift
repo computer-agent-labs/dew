@@ -29,8 +29,7 @@ import SwiftUI
 /// the pointer" checks hit-test from the frame view, as a click goes.
 ///
 /// While no modal shows the view takes no click or hover; while one shows it takes them all (the backdrop covers the
-/// window), except over the shown sidebar under a page's question (`ModalLayer.clickThrough`) beside its card
-/// (`ModalCardArea`), as in the root.
+/// window). A page's own cards aren't here: they show over the page, in its card layer (`PageCards`).
 /// `DEW_PEEK_IN_ROOT=1` (also on with `DEW_COMMAND_LAYER_IN_ROOT=1` and the ladder) keeps the layer in the root
 /// (`AppState.peekInRoot`).
 extension ModalLayer {
@@ -51,7 +50,6 @@ extension ModalLayer {
 /// colour scheme the root prefers, the animation policy).
 struct ModalLayerRoot: View {
   let app: AppState
-  let cards: ModalCardBox
 
   var body: some View {
     ZStack(alignment: .topLeading) {
@@ -62,16 +60,12 @@ struct ModalLayerRoot: View {
           ModalLayer(geometry: geometry)
             .dewToolTipLayer(.modal)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-            .coordinateSpace(.named(ModalCardArea.coordinateSpace))
             // The root's `.transaction` override for a focus-mode toggle doesn't reach here: its curve, innermost, as there.
             .animationWrapper(.slowSmooth, value: app.focus.focusMode)
             // Not keyed to the window's key state: the whole-root animations switch turns `peekInRoot` on.
             .modifier(ShellAnimations(values: motion))
         }
       }
-    }
-    .onPreferenceChange(ModalCardArea.Key.self) { [cards] rects in
-      MainActor.assumeIsolated { cards.rects = rects }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .environment(\.colorScheme, app.showsWelcomeCard ? app.palette.signInColorScheme : app.palette.resolvedColorScheme)
@@ -84,29 +78,9 @@ struct ModalLayerRoot: View {
   }
 }
 
-/// Where a page's question card lies (`PresentedModalView` in `ModalLayer`), in the layer's coordinate space: over the
-/// sidebar a click goes through to (`ModalLayer.clickThrough`), the card still takes it, as it did above the backdrop's
-/// hole in the root.
-enum ModalCardArea {
-  static let coordinateSpace = "dew.modalLayer"
-
-  struct Key: PreferenceKey {
-    static let defaultValue: [CGRect] = []
-    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value.append(contentsOf: nextValue()) }
-  }
-}
-
-/// The frames `ModalCardArea.Key` reports, written from the layer's SwiftUI graph and read by its hit test; not observed.
-@MainActor
-final class ModalCardBox {
-  var rects: [CGRect] = []
-}
-
-/// Takes clicks and hover only while a UI-track modal shows, and then not over the part a click goes through to
-/// (`clickThrough`, top-left window coordinates; nil: no modal) unless a card lies there (`cards`).
+/// Takes clicks and hover only while one of the window's modals shows.
 final class ModalLayerHostingView: NSHostingView<ModalLayerRoot> {
-  var clickThrough: () -> CGRect? = { nil }
-  var cards = ModalCardBox()
+  var showsModal: () -> Bool = { false }
   /// Layout passes of the modal layer (perf harness: what the root's `SidebarCellCounters.rootLayouts` no longer counts).
   static var layouts = 0
 
@@ -114,16 +88,12 @@ final class ModalLayerHostingView: NSHostingView<ModalLayerRoot> {
   /// `DEW_PEEK_IN_ROOT=1`.
   @MainActor static func make(app: AppState) -> ModalLayerHostingView? {
     guard !AppState.peekInRoot else { return nil }
-    let cards = ModalCardBox()
-    let view = ModalLayerHostingView(rootView: ModalLayerRoot(app: app, cards: cards))
+    let view = ModalLayerHostingView(rootView: ModalLayerRoot(app: app))
     view.sizingOptions = []
     view.safeAreaRegions = []
-    view.cards = cards
-    view.clickThrough = { [weak app, weak view] in
-      guard let app, !app.requiresSignIn, let modal = app.cards.windowTop else { return nil }
-      guard let view else { return .zero }
-      let geometry = ShellGeometry(ShellGeometry.Input(app: app, size: view.bounds.size))
-      return ModalLayer.clickThrough(modal, geometry: geometry, app: app)
+    view.showsModal = { [weak app] in
+      guard let app else { return false }
+      return !app.requiresSignIn && app.cards.windowTop != nil
     }
     return view
   }
@@ -134,24 +104,7 @@ final class ModalLayerHostingView: NSHostingView<ModalLayerRoot> {
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    guard let through = clickThrough() else { return nil }
-    if lets(convert(point, from: superview), through: through) { return nil }
-    return super.hitTest(point)
-  }
-
-  /// A click at `windowPoint` goes through the modal shown to what's under it (the shown sidebar under a page's
-  /// question, beside its card); false with no modal. The root's hover asks it too (`RootHostingView`).
-  func letsThrough(windowPoint: NSPoint) -> Bool {
-    guard let through = clickThrough() else { return false }
-    return lets(convert(windowPoint, from: nil), through: through)
-  }
-
-  /// `point` (this view's coordinates) is in `through` and on no card. Rectangles only: no SwiftUI hit test.
-  private func lets(_ point: NSPoint, through: CGRect) -> Bool {
-    guard !through.isEmpty else { return false }
-    var local = point
-    if !isFlipped { local.y = bounds.height - local.y }
-    return through.contains(local) && !cards.rects.contains { $0.contains(local) }
+    showsModal() ? super.hitTest(point) : nil
   }
 
   /// The modal layer in `view`'s tree (the window's frame view), if it has one (tests).

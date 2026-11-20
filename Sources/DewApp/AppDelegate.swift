@@ -1588,9 +1588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       passwords?.popupDidNavigate(popup)
       // Open-app questions the popup's previous document asked: Cancel, wherever they show.
       guard let app else { return }
-      for presenter in app.allWindows.map(\.modals) + app.effects.miniWindowTabs.compactMap({ app.effects.miniWindows.modals(for: $0.id) }) {
-        presenter.popupNavigated(popup)
-      }
+      for presenter in ModalCards.allPresenters(app) { presenter.popupNavigated(popup) }
     }
     app.runtime.onPopupGone = { [weak passwords] popup in passwords?.popupGone(popup) }
     passwords.pageOfBrowser = { [weak app] browser in app?.runtime.tab(for: browser)?.id }
@@ -1621,6 +1619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       app?.updateNotificationMuting()
     }
     app.runtime.onBrowserGone = { [weak passwords, weak app] id in
+      PageCards.browserGone(id)
       AgentPresence.shared.changePointings { $0.pageChanged(id) }
       DewWorldContexts.shared.forget(id)
       passwords?.tabDidClose(id)

@@ -38,15 +38,15 @@ extension UISuites {
       ctx.onCleanup {
         system.env.setMappingMode(mode)
         tab.locked = false
-        if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+        if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
+        while app.cards.top != nil { app.cards.topList.dismiss() }
       }
       system.env.setMappingMode(.modern)
       // Every mouse-down the page gets (the first click after a Peek closes must be one of them).
       _ = try await ctx.js(b, "(window.__downs = 0, document.addEventListener('mousedown', () => { window.__downs++ }, true), true)")
 
       @MainActor func peek() -> (any BrowserHandle)? {
-        guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+        guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
         return handle
       }
       @MainActor func whole() -> Bool { b.view.superview?.layer?.mask == nil }
@@ -134,7 +134,7 @@ extension UISuites {
       start = counts()
       let downs = try await ctx.js(b, "window.__downs").int ?? -1
       await E2EInput.press(.escape, in: w)
-      try await ctx.waitUntil("Esc closes the Peek", timeout: 3) { peek() == nil && app.modals.current == nil }
+      try await ctx.waitUntil("Esc closes the Peek", timeout: 3) { peek() == nil && app.cards.top == nil }
       let pageRect = b.view.convert(b.view.bounds, to: nil)
       await E2EInput.click(at: NSPoint(x: pageRect.minX + 24, y: pageRect.minY + 24), in: w)
       try await ctx.waitUntil("the first click after the Peek closed reaches the page", timeout: 3) {
@@ -148,7 +148,7 @@ extension UISuites {
       let shown = again.view.convert(again.view.bounds, to: nil)
       start = counts()
       await E2EInput.click(at: NSPoint(x: shown.minX - 14, y: shown.midY), in: w)
-      try await ctx.waitUntil("a click beside closes the Peek", timeout: 3) { peek() == nil && app.modals.current == nil }
+      try await ctx.waitUntil("a click beside closes the Peek", timeout: 3) { peek() == nil && app.cards.top == nil }
       await ctx.sleep(0.5)
       _ = report("close_click_beside", since: start)
 
@@ -166,7 +166,7 @@ extension UISuites {
       // 5b. A pop-up with a size (window.open with features), shown as the layer's pop-up card: counts only.
       try await ctx.waitUntil("the page is whole (pop-up)", timeout: 3) { whole() }
       @MainActor func popup() -> (any BrowserHandle)? {
-        guard case .popup(let handle, _)? = app.modals.current, !app.runtime.isPeek(handle) else { return nil }
+        guard case .popup(let handle, _)? = app.cards.top, !app.runtime.isPeek(handle) else { return nil }
         return handle
       }
       start = counts()
@@ -176,10 +176,10 @@ extension UISuites {
         await ctx.sleep(0.6)
         _ = report("popup", since: start)
         app.runtime.closePopup(handle)
-        app.modals.dismissPopup(browserID: handle.id)
-        try await ctx.waitUntil("the pop-up card closes", timeout: 3) { app.modals.current == nil }
+        app.cards.topList.dismissPopup(browserID: handle.id)
+        try await ctx.waitUntil("the pop-up card closes", timeout: 3) { app.cards.top == nil }
       } else {
-        ctx.log("no pop-up card for window.open with features (\(String(describing: app.modals.current))): no pop-up counts")
+        ctx.log("no pop-up card for window.open with features (\(String(describing: app.cards.top))): no pop-up counts")
       }
 
       // 6. A page's prompt() card in the same layer takes the keys from the page.
@@ -189,7 +189,7 @@ extension UISuites {
       _ = try await ctx.js(b, "setTimeout(function () { var a = prompt('Name?', ''); document.title = 'Answered ' + a; }, 0), true")
       start = counts()
       try await ctx.waitUntil("prompt()'s card shows", timeout: 10) {
-        if case .jsDialog? = app.modals.current { return true } else { return false }
+        if case .jsDialog? = app.cards.top { return true } else { return false }
       }
       await ctx.sleep(0.5)
       _ = report("prompt_shown", since: start)
