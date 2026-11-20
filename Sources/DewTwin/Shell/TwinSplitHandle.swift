@@ -13,6 +13,10 @@ final class TwinSplitHandle: NSView {
   private let pill = TwinStillShapeLayer()
   private var hovering = false
   private var dragStart: (width: CGFloat, x: CGFloat)?
+  /// Whether this press has moved past `clickSlop`: from then on the panel follows the pointer, back inside it too.
+  private var dragMoved = false
+  /// How far a press may move and still be a click (a trackpad click can drift a point or two).
+  private static let clickSlop: CGFloat = 3
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
   /// The pill's two fills, read outside layout (`place` runs in the root's layout pass: port rule 1).
@@ -108,6 +112,12 @@ final class TwinSplitHandle: NSView {
   // Pointer action: split-resize
   override func mouseDragged(with event: NSEvent) {
     guard let start = dragStart else { return }
+    // A press, or a click that drifts a point or two, sets no width: it would save the width the window fitted the panel
+    // to as the one chosen (`RightPanelState.fitToWindow` gives the chosen one back in a wider window).
+    if !dragMoved {
+      guard abs(event.locationInWindow.x - start.x) >= Self.clickSlop else { return }
+      dragMoved = true
+    }
     app.rightPanel.dividerDragging = true
     // The panel follows the pointer: no animation, and none of the root's implicit ones (a spring on every drag event
     // re-laid out the window and resized both pages on each of its frames, today's comment).
@@ -120,6 +130,7 @@ final class TwinSplitHandle: NSView {
   override func mouseUp(with event: NSEvent) {
     guard dragStart != nil else { return }
     dragStart = nil
+    dragMoved = false
     update(animated: false)
     app.rightPanel.dividerDragging = false
     withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
