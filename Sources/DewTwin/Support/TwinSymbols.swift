@@ -285,7 +285,9 @@ enum TwinSymbols {
     }
     NSGraphicsContext.restoreGraphicsState()
     guard var cg = rep.cgImage else { return nil }
-    let placed = system == nil ? nil : TwinSymbolOutlines.placed(name, pointSize: pointSize, weight: weight, symbol: symbol, scale: scale)
+    // Dew's own symbols too (Dew Agent's sparkle, the incognito hat: DewCore's catalog), from the same table (symgen's
+    // `bundle=`); today's SwiftUI draws them as shapes like SF Symbols.
+    let placed = TwinSymbolOutlines.placed(name, pointSize: pointSize, weight: weight, symbol: symbol, scale: scale)
     let outline = placed.flatMap { $0.isShape ? $0.path : nil }
     func cgInk(_ color: NSColor) -> CGColor? {
       CGColor(colorSpace: extendedSRGB, components: [color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent])
