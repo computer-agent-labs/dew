@@ -648,10 +648,28 @@ final class TwinSignInModal: TwinG3Modal {
     return h
   }
 
-  override var fittingSize: NSSize { NSSize(width: Self.width, height: ceil(contentHeight() + 2 * Self.padding)) }
+  /// The room under the card's top in its window (`CommandModalLayer`'s `.padding(.top, …)` leaves the window's height
+  /// less that to the card), nil for none. A taller card has its wrapping texts on one line, cut with an ellipsis, as
+  /// SwiftUI's VStack compresses a `Text` it can't give its height (the welcome card in a 680 pt window: today's
+  /// "Sync your workspaces and pages across your Macs, …" on one line; the twin's two lines put every row under
+  /// them 14 px lower).
+  var maxHeight: CGFloat? { didSet { if maxHeight != oldValue { needsLayout = true } } }
+
+  private func fitTexts() {
+    let texts = rows.compactMap { $0.view as? TwinSignInModalText }
+    for text in texts { text.compressed = false }
+    guard let maxHeight, contentHeight() + 2 * Self.padding > maxHeight else { return }
+    for text in texts { text.compressed = true }
+  }
+
+  override var fittingSize: NSSize {
+    fitTexts()
+    return NSSize(width: Self.width, height: ceil(contentHeight() + 2 * Self.padding))
+  }
 
   override func layout() {
     super.layout()
+    fitTexts()
     glass.frame = bounds.insetBy(dx: 1, dy: 1)
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
@@ -705,9 +723,29 @@ private final class TwinSignInModalText: NSView, TwinSignInModalPiece {
 
   private let label: NSTextField
   private let mode: Mode
+  private let text: NSAttributedString
+
+  /// On one line, cut with an ellipsis (`TwinSignInModal.maxHeight`): a wrapping text's only.
+  var compressed = false {
+    didSet {
+      guard compressed != oldValue, mode != .line else { return }
+      // The break mode in the string's paragraph style: set on the label, an attributed string drops it.
+      let string = NSMutableAttributedString(attributedString: text)
+      string.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: string.length)) { value, range, _ in
+        let style = ((value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+        style.lineBreakMode = compressed ? .byTruncatingTail : .byWordWrapping
+        string.addAttribute(.paragraphStyle, value: style, range: range)
+      }
+      label.maximumNumberOfLines = compressed ? 1 : 0
+      label.lineBreakMode = compressed ? .byTruncatingTail : .byWordWrapping
+      label.attributedStringValue = string
+      needsLayout = true
+    }
+  }
 
   init(_ text: NSAttributedString, mode: Mode) {
     self.mode = mode
+    self.text = text
     label = mode == .line ? TwinLabel(labelWithString: "") : TwinWrapLabel(wrappingLabelWithString: "")
     super.init(frame: .zero)
     label.isSelectable = false
@@ -751,6 +789,9 @@ private final class TwinSignInModalText: NSView, TwinSignInModalPiece {
     case .centred:
       label.preferredMaxLayoutWidth = width
       return CGSize(width: width, height: ceil(label.intrinsicContentSize.height))
+    case .block where compressed:
+      label.preferredMaxLayoutWidth = width
+      return CGSize(width: min(width, ceil(label.attributedStringValue.size().width) + 1), height: ceil(label.intrinsicContentSize.height))
     case .block:
       let w = min(width, ceil(label.attributedStringValue.size().width) + 1)
       label.preferredMaxLayoutWidth = w

@@ -357,6 +357,11 @@ final class TwinModalLayer: NSView {
       height = content.fittingSize.height
     } else if content is TwinModalSearchList || content is TwinRenameTabModal || content is TwinAppletPicker || content is TwinPreferences
                 || content is TwinG3Modal {
+      // The sign-in card gets the window's height less its top (the padding over it), and fits its texts to that.
+      if let signIn = content as? TwinSignInModal {
+        signIn.maxHeight = bounds.height - ModalLayout.topOffset(for: modal, windowHeight: bounds.height)
+          - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0) - signIn.extraTop(windowHeight: bounds.height)
+      }
       height = content.fittingSize.height
     } else {
       height = dimensions.height ?? content.fittingSize.height
