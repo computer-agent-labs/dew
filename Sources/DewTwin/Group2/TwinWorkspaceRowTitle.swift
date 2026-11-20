@@ -359,7 +359,13 @@ final class TwinWorkspaceRowTitle: NSView {
     // glyph's top-right corner.
     dot.isHidden = !(shown.othersUnread && !shown.rowVisible)
     dot.backgroundColor = shown.accent.cgColor(in: appearance)
-    dot.frame = CGRect(x: glyph.maxX - 5 + 4, y: glyph.minY - 3, width: 5, height: 5)
+    // Its corner is the icon's frame's: an SF Symbol's is `WorkspaceIconGlyph`'s `.frame(maxWidth: box + 6)` (the whole
+    // 24 pt the 25 pt column offers it), not the glyph's own width (the dot sat 2 px left of today's).
+    var dotRight = glyph.maxX
+    if case .symbolOrEmoji(let name)? = shown.icon, case .symbol = SidebarGlyph.resolve(name) {
+      dotRight = column.midX + (box + 6) / 2
+    }
+    dot.frame = onWindowPixels(CGRect(x: dotRight - 5 + 4, y: glyph.minY - 3, width: 5, height: 5))
     // Incognito with an icon of its own: the hat and glasses after the icon (14 pt, primary at 80 %), 3 pt closer to the name.
     var x = column.maxX + Self.nameGap
     hat.isHidden = !(shown.isPrivate && !shown.incognitoIcon)
