@@ -42,7 +42,9 @@ final class TwinThemePickerRow: NSView, TwinListRow {
   private let thumbnail: ((ColorSchemeSetting, CGFloat) -> NSView)?
   /// Opens the theme picker (Custom's card, picked or not); nil: Custom is only picked.
   private let editCustom: (() -> Void)?
-  private let text = TwinSettingsRowText(title: "Theme", subtitle: "How the window around your pages looks.")
+  private let text: TwinSettingsRowText
+  /// An incognito workspace is current: the looks can't be picked, and the row says why (`ThemePickerRow.locked`).
+  private let locked: Bool
   private var tiles: [(look: ColorSchemeSetting, tile: TwinSettingsChoiceTile)] = []
   private var fallbacks: [TwinLookSwatch] = []
   /// The theme as last read (nil until the row is in a window).
@@ -50,11 +52,14 @@ final class TwinThemePickerRow: NSView, TwinListRow {
   /// The selection and the palette the cards are drawn in (`CommandTheme(palette)`), while in a window.
   private var observation: TwinObservation?
 
-  init(app: AppState, selection: Selection, thumbnail: ((ColorSchemeSetting, CGFloat) -> NSView)?, editCustom: (() -> Void)?) {
+  init(app: AppState, selection: Selection, thumbnail: ((ColorSchemeSetting, CGFloat) -> NSView)?, editCustom: (() -> Void)?,
+       locked: Bool = false) {
     self.app = app
     self.selection = selection
     self.thumbnail = thumbnail
     self.editCustom = editCustom
+    self.locked = locked
+    text = TwinSettingsRowText(title: "Theme", subtitle: locked ? ThemePickerView.incognitoMessage : "How the window around your pages looks.")
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(text)
@@ -94,6 +99,8 @@ final class TwinThemePickerRow: NSView, TwinListRow {
   }
 
   private func pick(_ look: ColorSchemeSetting) {
+    // `.disabled(locked)`.
+    guard !locked else { return }
     selection.set(look)
     if look == .custom { editCustom?() }
     // Today's `revision += 1`: the row reads the theme again at once.

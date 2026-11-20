@@ -613,7 +613,7 @@ enum TwinGeneralPreferences {
     // five setup pictures.
     let theme = TwinThemePickerRow(app: app, selection: .init(get: { ctx.colorScheme }, set: { ctx.colorScheme = $0 }),
                                    thumbnail: { look, w in TwinSettingsLookPicture(app: app, look: look, width: w) },
-                                   editCustom: { ctx.showThemePicker() })
+                                   editCustom: { ctx.showThemePicker() }, locked: ctx.themeLockedByIncognito)
     let appIcon = TwinAppIconPickerRow(app: app, choices: AppIconController.shared.choices)
     let built = TwinSettingsPage(app: app, id: "general") {
       let status = ctx.defaultBrowserStatus
