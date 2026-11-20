@@ -35,7 +35,10 @@ enum TwinRenderBoxShadow {
     switch TwinRenderPath.chosen {
     case .renderbox: picture = render(request)
     case .public:
-      picture = TwinBlurMetal.alpha(canvas: canvas, card: card, cornerRadius: cornerRadius, continuous: continuous, layers: layers, scale: scale)
+      // Today's own bytes from the build-time table (`TwinShadowSlices`), else the twin's Metal port of the blur.
+      picture = TwinShadowSlices.alpha(canvas: canvas, card: card, cornerRadius: cornerRadius, continuous: continuous,
+                                       layers: layers.map { ($0.alpha, $0.blur, $0.y) }, scale: scale)
+        ?? TwinBlurMetal.alpha(canvas: canvas, card: card, cornerRadius: cornerRadius, continuous: continuous, layers: layers, scale: scale)
     case .cg: picture = nil
     }
     guard let picture else { return nil }
