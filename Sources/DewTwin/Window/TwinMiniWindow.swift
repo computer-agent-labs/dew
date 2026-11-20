@@ -1014,10 +1014,6 @@ final class TwinMiniWindowTip: NSView {
     clipsToBounds = false
     layer?.cornerRadius = 9
     layer?.cornerCurve = .continuous
-    layer?.shadowColor = NSColor.black.cgColor
-    layer?.shadowOpacity = 0.3
-    layer?.shadowRadius = 10
-    layer?.shadowOffset = CGSize(width: 0, height: -7)
     // `withElevation(.high)`'s faint wide shadow (9 % r80 4 down), outside the tip only, so it can't tint the accent.
     wide.actions = ["bounds": NSNull(), "position": NSNull()]
     wideShape.actions = ["bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull()]
@@ -1100,6 +1096,15 @@ final class TwinMiniWindowTip: NSView {
     let appearance = effectiveAppearance
     let accent = self.accent
     layer?.backgroundColor = accent.cgColor(in: appearance)
+    // `withElevation(.high)`'s near shadow (30 % r10 7 down) on its own layer, set here, once it's in its window: AppKit
+    // resets a view's own layer shadow set before the view is added (measured:
+    // shadowOpacity 0 after addSubview), so the shadow set in init never showed.
+    layer?.shadowColor = NSColor.black.cgColor
+    layer?.shadowOpacity = 0.3
+    layer?.shadowRadius = 10
+    // 7 down the screen: +y is down where the layer's contents are flipped (TwinShadow.offset reads the same), which
+    // it can tell now it's in its view tree.
+    layer?.shadowOffset = CGSize(width: 0, height: layer?.contentsAreFlipped() == true ? 7 : -7)
     layoutWideShadow()
     let ink = NSColor.white.readable(on: accent)
     titleLabel.textColor = ink
