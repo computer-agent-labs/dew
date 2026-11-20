@@ -868,6 +868,13 @@ final class MiniWindow: StaysClosedWindow {
   // Takes the keyboard whenever it is open (never once closed: `StaysClosedWindow`).
   override var canBecomeKey: Bool { !isClosed }
 
+  /// Never under `Metrics.miniWindowMin`: its root NSHostingView clears the window's content minimum to 0 × 0, as the
+  /// main window's does (`MainWindow.contentMinSize`).
+  override var contentMinSize: NSSize {
+    get { super.contentMinSize }
+    set { super.contentMinSize = MainWindow.floored(newValue, at: Metrics.miniWindowMin) }
+  }
+
   var acceptsResponder: ((NSResponder?) -> Bool)?
 
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {

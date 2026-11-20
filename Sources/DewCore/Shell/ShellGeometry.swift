@@ -97,6 +97,16 @@ public struct ShellGeometry: Equatable, Sendable {
     cardCornerRadius(windowCornerRadius: windowCornerRadius) - cardOutlineInset
   }
 
+  /// A page card's clip, `inset` inside its outline (`PaneCard`), and its page's frame in the clip's coordinates, shrunk
+  /// by the inset on each side: exactly the clip when the page doesn't extend under a floating top bar (it was 1 pt left /
+  /// up of it, which left a 1 pt blank strip on the right and bottom edges). Finite for any card, even one narrower than
+  /// its outline (`CGRect.insetWithin`).
+  public static func cardClip(card: CGRect, content: CGRect, inset: CGFloat) -> (clip: CGRect, content: CGRect) {
+    let clip = card.insetWithin(dx: inset, dy: inset)
+    return (clip, CGRect(x: content.minX - clip.minX + inset, y: content.minY - clip.minY + inset,
+                         width: max(0, content.width - 2 * inset), height: max(0, content.height - 2 * inset)))
+  }
+
   public var input: Input
   public var margin: CGFloat
   public var cornerRadius: CGFloat
@@ -218,7 +228,7 @@ public extension ShellGeometry {
   static let peekWidthShare: CGFloat = 0.82
 
   /// `rect`, a page card, as it's cut back behind a Peek: one gutter in on every side (its page stays put).
-  static func peekShrunk(_ rect: CGRect) -> CGRect { rect.insetBy(dx: margin, dy: margin) }
+  static func peekShrunk(_ rect: CGRect) -> CGRect { rect.insetWithin(dx: margin, dy: margin) }
 
   /// Peek: the link's page in a card centred over the page card it was opened from, its
   /// buttons in a column in the strip on its right, at its top. The strips are at least wide enough for the column.
@@ -263,5 +273,18 @@ extension ShellGeometry.Input {
               edgeToEdge: edgeToEdge,
               topBarShift: layout.shiftTopBarAmount(hasNotch: hasNotch),
               windowCornerRadius: layout.windowCornerRadius)
+  }
+}
+
+public extension CGRect {
+  /// `insetBy(dx:dy:)` for a card or its page: a rect too small for the inset ends as a line or point at its centre rather
+  /// than `CGRect.null`, whose origin is infinite. A page card can be laid out narrower than its 1 pt outline (no room
+  /// beside a side panel that doesn't fit, `testSideCardNeverCoversTheDockedSidebar`); its clip as `CGRect.null` put the
+  /// page and everything framed from it at x = −∞, and the page's engine window was given a frame AppKit refuses with an
+  /// exception, which ended the app (a window dragged to its smallest).
+  func insetWithin(dx: CGFloat, dy: CGFloat) -> CGRect {
+    let width = size.width - 2 * dx, height = size.height - 2 * dy
+    return CGRect(x: width >= 0 ? minX + dx : midX, y: height >= 0 ? minY + dy : midY,
+                  width: max(0, width), height: max(0, height))
   }
 }

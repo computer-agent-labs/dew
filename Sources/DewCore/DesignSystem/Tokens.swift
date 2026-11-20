@@ -79,7 +79,8 @@ public enum Metrics {
   // MARK: Windows
   /// Below this width the sidebar is forced to floating.
   public static let smallWindowThreshold: CGFloat = 1000
-  public static let windowMinSize = CGSize(width: 700, height: 400)
+  /// 600 wide fits a half-screen tile (or Split View) on a 1280 pt display, 380 tall about a quarter tile on an 800 pt one.
+  public static let windowMinSize = CGSize(width: 600, height: 380)
   public static let onboardingWindowMinSize = CGSize(width: 1000, height: 750)
   /// The signed-out window: the sign-in card, not resizable.
   public static let signInWindowSize = CGSize(width: 940, height: 560)
