@@ -1025,11 +1025,13 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
       layer?.addSublayer(refusalIcon)
       flags = Self.held(env)
       refusal.stringValue = Self.refused(env) ?? ""
+      anchorRefusal()
       redraw()
       observation = TwinObservation(value: { [weak self] in self.map { Self.held($0.env) + [Self.refused($0.env) ?? ""] } ?? [] }, changed: { [weak self] _ in
         guard let self else { return }
         self.flags = Self.held(self.env)
         self.refusal.stringValue = Self.refused(self.env) ?? ""
+        self.anchorRefusal()
         self.redraw()
         let size = self.fittingSize
         if size != self.frame.size {
@@ -1044,6 +1046,11 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    /// The refusal's anchor (`.uiAnchor("preferences.shortcuts.refused")`) only while it shows.
+    private func anchorRefusal() {
+      if refusal.stringValue.isEmpty { E2EViewFramesTwin.untag(refusal) } else { E2EViewFramesTwin.tag(refusal, "preferences.shortcuts.refused") }
+    }
 
     /// Why the last keys were refused, if they were.
     private static func refused(_ env: CommandEnvironment) -> String? {
