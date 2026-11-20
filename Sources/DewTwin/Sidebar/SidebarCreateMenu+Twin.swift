@@ -467,7 +467,7 @@ final class SidebarCreateMenu: NSView {
     /// Mirrors the commands' own checks (`CommandEnvironment.run` doesn't look at a row's disabled flag).
     @MainActor func isEnabled(in app: AppState) -> Bool {
       switch self {
-      case .folder: app.currentWorkspace.map { !$0.isSharedWithMe } ?? false
+      case .folder: app.canMakeNewFolder
       case .applet: app.editsApplets && app.appletPlacesLeft > 0
       default: true
       }
