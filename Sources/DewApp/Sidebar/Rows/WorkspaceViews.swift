@@ -462,11 +462,8 @@ struct WorkspaceSettingsPopover: View {
       newTitle = workspace.title ?? ""
       return
     }
-    // Naming a workspace just created to be named finishes making it: Lazy Search opens in it (nothing in it yet).
-    let finishesNew = workspace.liveState.untouchedSinceCreated != nil && workspace.onlyContainsFreshNewPage
     app.actions.editWorkspace(workspace, title: newTitle, icon: icon ?? workspace.icon ?? "")
     workspace.liveState.editingAttribute = nil
-    if finishesNew, workspace === app.currentWorkspace { app.commandSystem?.env.newPageAfterNamingWorkspace() }
   }
 
   private func exitAction() {
@@ -493,6 +490,12 @@ struct WorkspaceSettingsPopover: View {
   @discardableResult
   static func closedByClickOutside(_ workspace: Workspace, app: AppState) -> Bool {
     let cancels = cancelsOnClickOutside(workspace)
+    // A typed name is kept, here first (`onDisappear` keeps it too): settings closed by their attribute can go without
+    // their content hearing onDisappear. Kept, it's the new workspace's first name, and Lazy Search opens in it.
+    let typed = workspace.liveState.typedTitle.trimmingCharacters(in: .whitespaces)
+    if !cancels, !typed.isEmpty, typed != workspace.title {
+      app.actions.editWorkspace(workspace, title: typed, icon: workspace.icon ?? "")
+    }
     workspace.liveState.editingAttribute = nil
     guard cancels else { return false }
     app.actions.deleteWorkspace(workspace, undoable: false)

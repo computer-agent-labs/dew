@@ -450,7 +450,8 @@ extension UISuites {
     }
 
     // Return in a new workspace's name opens Lazy Search there, typing goes into it, and the ⌘T a person presses out of
-    // habit right behind keeps it open. Renaming a workspace already in use opens nothing.
+    // habit right behind keeps it open. A name kept by a click outside opens it too. Esc while creating the workspace
+    // cancels it, and a rename of one in use opens nothing.
     s.test("workspace: naming a new workspace with Return opens Lazy Search in it; a ⌘T right behind keeps it open",
            timeout: 60, requires: shell) { ctx in
       let (_, w) = try await ctx.shell()
@@ -488,7 +489,39 @@ extension UISuites {
         try await ctx.waitUntil("Esc closes it", timeout: 3) { system.env.modals.modal == nil }
         await ctx.sleep(0.4)
       }
+      @MainActor func newWorkspace(typing name: String) async throws -> Workspace {
+        let ws = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
+        ctx.onCleanup { if app.library.workspaces.contains(ws) { app.actions.deleteWorkspace(ws, undoable: false) } }
+        try await ctx.waitUntil("its name field has the keyboard", timeout: 4) { nameFieldHasKeyboard() }
+        await E2EInput.type(name, in: key(), interval: 0.03)
+        return ws
+      }
+      @MainActor func lazySearchOpens(_ what: String) async throws {
+        try await ctx.waitUntil("\(what): Lazy Search opens with its field taking the keyboard", timeout: 3) {
+          system.currentLazySearchModel != nil && CommandBarFieldRegistry.field?.currentEditor() != nil
+        }
+        await E2EInput.press(.escape, in: key())
+        try await ctx.waitUntil("Esc closes it", timeout: 3) { system.env.modals.modal == nil }
+        await ctx.sleep(0.4)
+      }
+      try await ctx.step("a name kept by a click outside opens Lazy Search too") {
+        let ws = try await newWorkspace(typing: "Clicked")
+        // What a click outside the settings runs (`NewWorkspaceClickCancel`, the popover's close).
+        WorkspaceSettingsPopover.closedByClickOutside(ws, app: app)
+        try await lazySearchOpens("click outside")
+        ctx.expectEqual(ws.title, "Clicked", "the typed name is kept")
+      }
+      // Esc while creating a workspace doesn't create it, so nothing opens.
+      try await ctx.step("Esc after typing a name cancels the new workspace and opens nothing") {
+        let ws = try await newWorkspace(typing: "Escaped")
+        await E2EInput.press(.escape, in: key())
+        try await ctx.waitUntil("Esc cancels the new workspace", timeout: 3) { !app.library.workspaces.contains(ws) }
+        await ctx.sleep(0.5)
+        ctx.expect(system.env.modals.modal == nil, "no Lazy Search for a cancelled workspace")
+      }
       try await ctx.step("renaming a workspace already in use opens nothing") {
+        app.actions.goToWorkspace(created)
+        await ctx.sleep(0.4)
         created.liveState.editingAttribute = .title
         try await ctx.waitUntil("its name field has the keyboard", timeout: 4) { nameFieldHasKeyboard() }
         await E2EInput.press(.returnKey, in: key())

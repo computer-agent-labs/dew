@@ -1053,6 +1053,24 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertNil(used.liveState.editingAttribute, "its name field closes")
   }
 
+  /// A workspace created to be named tells the app once, when it first gets a name, whichever way its settings closed
+  /// (the app opens Lazy Search in it); an icon alone, a later rename, or a workspace made without its name field don't.
+  func testAWorkspaceCreatedToBeNamedReportsItsFirstNameOnce() {
+    var named: [Workspace] = []
+    actions.onNamedAfterCreating = { named.append($0) }
+    let fresh = actions.createUntitledWorkspace()
+    actions.editWorkspace(fresh, icon: "star")
+    actions.editWorkspace(fresh, title: "  ")
+    XCTAssertTrue(named.isEmpty, "no name yet")
+    actions.editWorkspace(fresh, title: "Trip", icon: "star")
+    XCTAssertEqual(named.map(\.id), [fresh.id], "its first name")
+    actions.editWorkspace(fresh, title: "Trip 2")
+    XCTAssertEqual(named.count, 1, "a rename later doesn't")
+    let plain = actions.createWorkspace(title: "", icon: "")
+    actions.editWorkspace(plain, title: "Work")
+    XCTAssertEqual(named.count, 1, "a workspace made without its name field doesn't")
+  }
+
   func testCommandClickSelectionAddsActiveTabFirst() {
     let a = tab("a"); let b = tab("b"); tab("b1", parent: b)
     actions.goToTab(a)

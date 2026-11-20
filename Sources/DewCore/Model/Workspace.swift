@@ -374,6 +374,9 @@ public final class WorkspaceLiveState {
   /// settings that opened for it stay open: a click outside them cancels it as Esc does unless one of these changed
   /// (`WorkspaceSettingsPopover.closedByClickOutside`). Nil for any other workspace, and once those settings close.
   @ObservationIgnored public var untouchedSinceCreated: CreatedLook?
+  /// Created to be named and not named yet (`BrowserActions.createWorkspace(editTitle:)`): its first name, however its
+  /// settings close (Return, a click outside, Esc), finishes making it (`BrowserActions.onNamedAfterCreating`).
+  @ObservationIgnored public var awaitsFirstName = false
   /// The name being typed in its settings popover, not saved yet: a click outside them reads it
   /// (`WorkspaceSettingsPopover.closedByClickOutside`).
   public var typedTitle = ""

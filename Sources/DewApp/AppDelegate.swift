@@ -394,6 +394,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     commandSystem = commands
     app.commandSystem = commands
     app.historyIndex.didChange = { [weak commands] reloaded in commands?.historyDidChange(reloaded: reloaded) }
+    // A new workspace got its first name, however its settings closed (Return, a click outside, Esc): Lazy Search opens
+    // in it, once those settings are gone, while the active window shows it and it holds nothing yet.
+    // (Actions are shared by every window; the command system acts on the active one.)
+    app.actions.onNamedAfterCreating = { [weak app, weak commands] ws in
+      DispatchQueue.main.async {
+        guard let app, let commands, commands.env.context.currentWorkspaceID == ws.id, ws.onlyContainsFreshNewPage,
+              ws.liveState.editingAttribute == nil, app.library.workspaces.contains(ws) else { return }
+        commands.env.newPageAfterNamingWorkspace()
+      }
+    }
     let env = commands.env
     commands.resolver.miniWindowTabID = { [weak app] window in app?.effects.miniWindows.tabID(for: window) }
     // Each browser window's own panes and questions (more windows: the responder's window's).

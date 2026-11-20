@@ -70,6 +70,9 @@ public final class BrowserActions {
   /// them when Names is on (`createWorkspace(movingIn:)`).
   @ObservationIgnored public var onWorkspaceMadeForPages: (@MainActor (Workspace) -> Void)?
   @ObservationIgnored public var onWorkspaceEdited: (@MainActor (Workspace) -> Void)?
+  /// A workspace created to be named got its first name (`WorkspaceLiveState.awaitsFirstName`): the app opens Lazy
+  /// Search in it.
+  @ObservationIgnored public var onNamedAfterCreating: (@MainActor (Workspace) -> Void)?
   /// The pages of a workspace that just turned incognito (`pagesTurnedPrivate`): the Dew Agent chat drops their reads.
   @ObservationIgnored public var onPagesTurnedPrivate: (@MainActor ([BrowserTab]) -> Void)?
   /// A workspace that just turned incognito: its Dew Agent chat's run stops, pages or none (nothing more of it goes out).
@@ -1312,6 +1315,7 @@ public final class BrowserActions {
     if editTitle {
       ws.liveState.editingAttribute = .title
       ws.liveState.untouchedSinceCreated = .init(ws)
+      ws.liveState.awaitsFirstName = true
     }
     return ws
   }
@@ -1407,6 +1411,8 @@ public final class BrowserActions {
     let wasPrivate = ws.isPrivate
     if let title { ws.title = title }
     if let icon { ws.icon = icon }
+    let firstNamed = ws.liveState.awaitsFirstName && ws.title?.trimmingCharacters(in: .whitespaces).isEmpty == false
+    if firstNamed { ws.liveState.awaitsFirstName = false }
     if let iconURL { ws.iconURL = iconURL }
     if let isPrivate { ws.isPrivate = isPrivate }
     if ws.isPrivate && !wasPrivate {
@@ -1417,6 +1423,7 @@ public final class BrowserActions {
     if userInitiated { ws.closesWhenEmpty = false }
     workspaceProfileChanged(ws, from: profileBefore, parent: parentBefore)
     onWorkspaceEdited?(ws)
+    if firstNamed { onNamedAfterCreating?(ws) }
   }
 
   /// Esc on a workspace's name field: it closes, and a new workspace (never named, nothing in it but a fresh New Page) is
