@@ -504,6 +504,24 @@ final class TwinBasicButton: NSView {
     }
   }
 
+  /// A title led by a symbol (SwiftUI's `Label(_:systemImage:)`): the symbol as a template image in the text, so it takes
+  /// the title's colour.
+  func setTitle(symbol: String, title: String, font: NSFont) {
+    let text = NSMutableAttributedString()
+    if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: font.pointSize, weight: .regular)) {
+      image.isTemplate = true
+      let attachment = NSTextAttachment()
+      attachment.image = image
+      text.append(NSAttributedString(attachment: attachment))
+      text.append(NSAttributedString(string: " "))
+    }
+    text.append(NSAttributedString(string: title))
+    text.addAttribute(.font, value: font, range: NSRange(location: 0, length: text.length))
+    label.attributedStringValue = text
+    needsLayout = true
+  }
+
   /// Another colour for its glyph (Send's accent once there's text).
   func setColor(_ new: NSColor) {
     color = new
