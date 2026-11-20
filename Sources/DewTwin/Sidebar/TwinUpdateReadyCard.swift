@@ -297,10 +297,11 @@ final class TwinUpdateReadyCard: NSView {
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: icon.frame.maxX + 6 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
     }
-    // 8.5 pt down on the pixel SwiftUI picks (a half going down).
+    // On the pixel SwiftUI picks, a half going right and down: 8.5 pt from the right and from the top
+    // (today's E2E frame: x 275, y 18; the twin's 274.5, 18.5).
     let scale = window?.backingScaleFactor ?? 2
-    button.frame = CGRect(x: bounds.width - trailing - Self.buttonSize, y: TwinPixel.round((bounds.height - Self.buttonSize) / 2, scale: scale),
-                          width: Self.buttonSize, height: Self.buttonSize)
+    button.frame = CGRect(x: TwinPixel.round(bounds.width - trailing - Self.buttonSize, scale: scale),
+                          y: TwinPixel.round((bounds.height - Self.buttonSize) / 2, scale: scale), width: Self.buttonSize, height: Self.buttonSize)
     spinner.frame = button.frame
     check.frame = button.frame
   }
