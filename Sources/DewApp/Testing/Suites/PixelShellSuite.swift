@@ -544,7 +544,9 @@ enum PixelShell {
     // slices) have drawn, the twin hasn't touched RenderBox: its two ways in mark the process (`DEW_TWIN_RENDERBOX_TOUCHED`)
     // and the gradient's runtime RBLayer class doesn't exist. Whether RenderBox is loaded is only logged: macOS 26.6.2 loads
     // it into every AppKit process (a 10-line AppKit app included). Today's app draws with it through SwiftUI: logged.
-    s.test("twin: no RenderBox by default", timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+    // The setup preview's New Page backdrop is the other way to the gradient, so setup is opened to its
+    // Look step (the preview drawn) before the check, too.
+    s.test("twin: no RenderBox by default", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let r = try await rig(ctx)
       let env = try ctx.unwrap(r.app.commandSystem?.env, "command environment")
       let (_, tabs) = try await workspace(r, "Pixel render", [try tabPage(r, 4)])
@@ -552,6 +554,18 @@ enum PixelShell {
       env.run(.newPage)
       try await ctx.waitUntil("New Page shows", timeout: 5) { E2EViewFrames.frame("content.newPageBackground", in: r.w) != nil }
       await ctx.sleep(1.0)
+      await dismissCommandBar(r)
+      ctx.onCleanup {
+        r.app.onboarding = nil
+        SetupSnapshots.undo()
+      }
+      let system = try ctx.unwrap(SetupSnapshots.makeSystem(app: r.app), "setup system")
+      r.app.onboarding = system
+      try await ctx.waitUntil("setup's sources", timeout: 10) { !system.sources.isEmpty }
+      system.leaveImport()
+      try await ctx.waitUntil("setup preview shows", timeout: 10) { E2EViewFrames.frame("setup.preview", in: r.w) != nil }
+      await ctx.sleep(1.0)
+      ctx.log("render: setup page \(system.model.page.rawValue), preview \(E2EViewFrames.frame("setup.preview", in: r.w).map { "\($0)" } ?? "-")")
       let images = (0..<_dyld_image_count()).map { String(cString: _dyld_get_image_name($0)) }
       let loaded = images.contains { $0.contains("/RenderBox.framework/") }
       let module = String(reflecting: PixelShellSuites.self).split(separator: ".").first.map(String.init) ?? ""
@@ -569,6 +583,9 @@ enum PixelShell {
           ctx.expect(!gradientLayerClass, "the twin made no RenderBox layer class (route \(asked))")
         }
       }
+      r.app.onboarding = nil
+      SetupSnapshots.undo()
+      await ctx.sleep(0.6)
       await dismissCommandBar(r)
       if let id = r.d.e2eActiveTabID(), !tabs.contains(id) { await r.d.e2eCloseTab(id: id) }
       await dismissCommandBar(r)
