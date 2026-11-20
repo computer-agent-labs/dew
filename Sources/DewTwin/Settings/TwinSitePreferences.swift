@@ -669,19 +669,6 @@ final class TwinSitePreferencesView: NSView {
   private func build() {
     title.stringValue = editor.title
     section("Preferences")
-    let provider = env.extensions as? any ExtensionDefaultsProviding
-    if (provider?.currentAdBlocker ?? ExtensionDefaults.builtIn) == ExtensionDefaults.builtIn {
-      let toggle = NSSwitch()
-      toggle.controlSize = .small
-      toggle.state = editor.adBlockOn ? .on : .off
-      TwinAccent.apply(app.palette.accent, to: toggle)  // `.tint(theme.accent)`
-      let target = TwinSettingsRowView.ActionTarget { [weak toggle, editor] in editor.setAdBlock(toggle?.state == .on) }
-      toggle.target = target
-      toggle.action = #selector(TwinSettingsRowView.ActionTarget.run)
-      objc_setAssociatedObject(toggle, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
-      toggle.setAccessibilityLabel("Dew Ad Blocker")
-      row("Dew Ad Blocker", control: toggle, width: toggle.intrinsicContentSize.width)
-    }
     let zooms = Array(5..<21).map { $0 * 10 }
     row("Zoom", control: popup(zooms.map { "\($0)%" }, selected: zooms.firstIndex(of: editor.zoomPercent) ?? 5, label: "Zoom") { [editor] in
       editor.setZoomPercent(zooms[$0])
@@ -718,7 +705,6 @@ final class TwinSitePreferencesView: NSView {
     }
     for item in items {
       guard case let .row(_, control, _) = item else { continue }
-      if let toggle = control as? NSSwitch { toggle.state = editor.adBlockOn ? .on : .off; continue }
       guard let popup = control as? NSPopUpButton else { continue }
       switch popup.accessibilityLabel() {
       case "Zoom": popup.selectItem(at: zooms.firstIndex(of: editor.zoomPercent) ?? 5)

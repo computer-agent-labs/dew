@@ -378,6 +378,7 @@ final class BrowserActionsTests: XCTestCase {
   @discardableResult
   private func tab(_ n: String, parent: BrowserTab? = nil) -> BrowserTab { Fixture.tab("https://\(n).com", title: n, in: ws, parent: parent) }
   private var order: [String] { ws.tabs.map { $0.title ?? "" } }
+  private func parentOf(_ n: String) -> String? { ws.tabs.first { $0.title == n }?.parent?.title }
 
   func testRemoveActiveTabSelectsNextThenPreviousAndUndoRestores() {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
@@ -428,6 +429,15 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(effects.confirmations.last?.title, "It's locked!")
     effects.confirmations.last?.buttons.first?.action()
     XCTAssertFalse(a.locked)
+
+    // Its subpages marked as done from the question are one Undo.
+    let b = tab("b"); b.locked = true
+    tab("b1", parent: b); tab("b2", parent: b)
+    actions.removeTab(b)
+    effects.confirmations.last?.buttons.first { $0.title == "Mark 2 subpages as done" }?.action()
+    XCTAssertEqual(order, ["a", "b"])
+    effects.performUndo()
+    XCTAssertEqual(order, ["a", "b", "b1", "b2"], "one Undo brings both back")
   }
 
   func testCleanUpIsOneUndo() {
@@ -437,6 +447,31 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(order, ["a"])
     effects.performUndo()
     XCTAssertEqual(order, ["a", "b", "c", "d"], "stacked undo restores the whole batch")
+
+    // Its first target the shown, unused New Page (it goes with nothing to undo): the batch doesn't take an older,
+    // unrelated step back with it.
+    let x = tab("x")
+    actions.removeTab(x)
+    actions.goToTab(ws.tabs[1])
+    actions.newPage(openCommandBar: false)
+    XCTAssertTrue(ws.primaryTab?.isFreshNewPage == true)
+    actions.clearWorkspace(ws)
+    XCTAssertEqual(order, ["a"])
+    effects.performUndo()
+    XCTAssertEqual(order, ["a", "b", "c", "d"], "x, marked as done before, stays done")
+  }
+
+  /// ⌘Z after Indent (⌥→) of a page with subpages: the page and its subpages as they were, the subpages under it.
+  func testUndoingIndentOfAPageWithSubpagesPutsItsFamilyBack() {
+    tab("p"); let t = tab("t"); tab("t1", parent: t); tab("t2", parent: t); tab("q")
+    actions.makeSubtab(t)
+    XCTAssertEqual(order, ["p", "t", "t1", "t2", "q"])
+    XCTAssertEqual(parentOf("t2"), "p")
+    effects.performUndo()
+    XCTAssertEqual(order, ["p", "t", "t1", "t2", "q"])
+    XCTAssertNil(t.parent)
+    XCTAssertEqual(parentOf("t1"), "t")
+    XCTAssertEqual(parentOf("t2"), "t")
   }
 
   /// A Side page's Side subpages go with it, and come back with it as pages (they stayed pending deletion: in the list,
@@ -538,6 +573,21 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertFalse(a.liveState.pendingDeletion)
     XCTAssertTrue(library.currentWorkspace === ws)
     XCTAssertTrue(ws.primaryTab === a)
+  }
+
+  /// Clear history: the closed pages leave Recent Pages (their titles and addresses were still listed and searchable),
+  /// and their closes' Undo still brings them back.
+  func testClearingHistoryForgetsTheClosedPagesButNotTheirUndo() {
+    let a = tab("a"), b = tab("b")
+    actions.goToTab(a)
+    actions.removeTab(b)
+    XCTAssertTrue(actions.recentlyClosed.contains { $0 === b })
+    actions.historyCleared()
+    XCTAssertTrue(actions.recentlyClosed.isEmpty, "no longer listed or searchable")
+    XCTAssertFalse(actions.restoreClosedPage(b.id), "nor picked from Recent Pages")
+    effects.performUndo()
+    XCTAssertFalse(b.liveState.pendingDeletion, "⌘Z / ⇧⌘T still bring it back")
+    XCTAssertTrue(b.workspace === ws)
   }
 
   /// A closed page picked from Recent Pages comes back where it was (here: the Side pane of a workspace the window has
@@ -970,12 +1020,60 @@ final class BrowserActionsTests: XCTestCase {
     Fixture.tab("https://z.com", in: w2)
     actions.goToWorkspace(number: 2)
     XCTAssertTrue(library.currentWorkspace === w2)
+    // The Preferred workspace for links from other apps goes with it, and comes back with its Undo.
+    library.defaultPagePreference.openInWorkspace = .workspace(workspaceId: w2.id.uuidString)
     actions.archiveWorkspace(w2)
     XCTAssertTrue(library.archivedWorkspaces.contains(w2))
     XCTAssertTrue(library.currentWorkspace === ws)
+    XCTAssertNil(library.defaultPagePreference.openInWorkspace)
     effects.performUndo()
     XCTAssertTrue(library.workspaces.contains(w2))
     XCTAssertTrue(library.currentWorkspace === w2)
+    XCTAssertEqual(library.defaultPagePreference.openInWorkspace, .workspace(workspaceId: w2.id.uuidString))
+
+    actions.deleteWorkspace(w2)
+    XCTAssertNil(library.defaultPagePreference.openInWorkspace)
+    effects.performUndo()
+    XCTAssertTrue(library.workspaces.contains(w2))
+    XCTAssertEqual(library.defaultPagePreference.openInWorkspace, .workspace(workspaceId: w2.id.uuidString),
+                   "the delete's Undo brings it back too")
+  }
+
+  /// Esc on a workspace's name field cancels a new one; one that holds pages, never named, keeps them.
+  func testEscOnAnUnnamedWorkspacesNameCancelsItOnlyWhileNothingIsInIt() {
+    let fresh = actions.createUntitledWorkspace()
+    actions.cancelNaming(fresh)
+    XCTAssertFalse(library.workspaces.contains(fresh), "a new workspace is cancelled")
+
+    let used = actions.createUntitledWorkspace()
+    Fixture.tab("https://kept.com", in: used)
+    actions.cancelNaming(used)
+    XCTAssertTrue(library.workspaces.contains(used), "an unnamed workspace with a page stays")
+    XCTAssertEqual(used.tabs.count, 1)
+    XCTAssertNil(used.liveState.editingAttribute, "its name field closes")
+  }
+
+  /// A workspace created to be named tells the app once, when it first gets a name, whichever way its settings closed
+  /// (the app opens Lazy Search in it); an icon alone, a later rename, or a workspace made without its name field don't.
+  func testAWorkspaceCreatedToBeNamedReportsItsFirstNameOnce() {
+    var named: [Workspace] = []
+    actions.onNamedAfterCreating = { named.append($0) }
+    let fresh = actions.createUntitledWorkspace()
+    actions.editWorkspace(fresh, icon: "star")
+    actions.editWorkspace(fresh, title: "  ")
+    XCTAssertTrue(named.isEmpty, "no name yet")
+    actions.editWorkspace(fresh, title: "Trip", icon: "star")
+    XCTAssertEqual(named.map(\.id), [fresh.id], "its first name")
+    actions.editWorkspace(fresh, title: "Trip 2")
+    XCTAssertEqual(named.count, 1, "a rename later doesn't")
+    let plain = actions.createWorkspace(title: "", icon: "")
+    actions.editWorkspace(plain, title: "Work")
+    XCTAssertEqual(named.count, 1, "a workspace made without its name field doesn't")
+    let unnamed = actions.createUntitledWorkspace()
+    actions.editWorkspace(unnamed, icon: "star")
+    unnamed.liveState.editingAttribute = nil
+    actions.editWorkspace(unnamed, title: "Later")
+    XCTAssertEqual(named.count, 1, "its settings closed unnamed: a name given later doesn't")
   }
 
   func testCommandClickSelectionAddsActiveTabFirst() {

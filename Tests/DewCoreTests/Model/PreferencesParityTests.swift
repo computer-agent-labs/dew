@@ -167,6 +167,17 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(TranslationLanguage.all.contains { $0.name == "English (US)" && $0.icon == "🇺🇸" })
   }
 
+  /// Settings › AI › Translate into shows the language in use: one typed in the translator, or the Mac's own under a name
+  /// the list spells otherwise (Norwegian Bokmål), is one of its choices (it showed nothing).
+  func testTranslateIntoChoicesIncludeTheLanguageInUse() {
+    let names = TranslationLanguage.all.map(\.name)
+    XCTAssertEqual(TranslationLanguage.settingsChoices(current: "French").map(\.name), names)
+    for current in ["Klingon", TranslationLanguage.defaultPreferred(languageCode: "nb")] {
+      XCTAssertFalse(names.contains(current), current)
+      XCTAssertEqual(TranslationLanguage.settingsChoices(current: current).map(\.name), names + [current])
+    }
+  }
+
   // MARK: Allow Animations
 
   func testAllowAnimationsOffMakesAnimationsInstant() {
@@ -194,6 +205,20 @@ final class PreferencesParityTests: XCTestCase {
       prefs.colorScheme = setting
       sync.applyColorScheme()
       XCTAssertEqual(engine.colorScheme, expected, "\(setting)")
+    }
+    // The Custom theme's Light / Dark reach pages as the Light and Dark themes do; its Auto follows the Mac
+    // (pages that always followed the Mac under Custom would stay light with 🌙 on a light Mac).
+    prefs.colorScheme = .custom
+    for (appearance, expected) in [(CustomTheme.Appearance.dark, BrowserColorScheme.dark), (.light, .light), (.auto, .system)] {
+      prefs.customTheme.appearance = appearance
+      sync.applyColorScheme()
+      XCTAssertEqual(engine.colorScheme, expected, "Custom, \(appearance)")
+      // The palette says the same, in an incognito window too (the engine has one scheme for every profile).
+      for incognito in [false, true] {
+        let palette = Palette(setting: .custom, incognito: incognito)
+        palette.customTheme = prefs.customTheme
+        XCTAssertEqual(palette.webContentColorScheme, appearance.webViewColorScheme, "\(appearance), incognito \(incognito)")
+      }
     }
   }
 

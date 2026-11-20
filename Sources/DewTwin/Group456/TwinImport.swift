@@ -825,7 +825,7 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
     if let permission = problem.settingsPermission {
       buttons.append(TwinSimpleButton(title: "Open System Settings", color: retryFirst ? secondaryButtonColor : app.palette.accent, slim: true) { [weak self] in
         guard let self else { return }
-        if permission == .fullDiskAccess { self.importer.allowFullDiskAccess(self.flow) } else { self.importer.openSettings(for: permission) }
+        if permission == .keychain { self.importer.openSettings(for: permission) } else { self.importer.allowInSettings(self.flow) }
       })
     }
     if !retryFirst, let retry = retryButton(problem, primary: problem.settingsPermission == nil) { buttons.append(retry) }

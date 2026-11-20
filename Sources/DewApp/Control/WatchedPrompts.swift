@@ -39,6 +39,7 @@ final class WatchedPermissionRequest: PermissionRequest, WatchedPrompt {
 
   var origin: URL? { base.origin }
   var kinds: Set<PermissionKind> { base.kinds }
+  var canAllowOnce: Bool { base.canAllowOnce }
   var wants: String { DewPermissionPrompts.wants(kinds) }
   var outcome: DewPermissionPrompts.Outcome? { answer.outcome }
 
@@ -62,6 +63,7 @@ final class WatchedMediaCaptureRequest: MediaCaptureRequest, WatchedPrompt {
   var kinds: Set<MediaCaptureKind> { base.kinds }
   var site: URL? { base.site }
   var macOSTurnedOff: Set<MediaCaptureKind> { base.macOSTurnedOff }
+  var canAllowOnce: Bool { base.canAllowOnce }
   var wants: String { DewPermissionPrompts.wants(kinds) }
   var outcome: DewPermissionPrompts.Outcome? { answer.outcome }
 

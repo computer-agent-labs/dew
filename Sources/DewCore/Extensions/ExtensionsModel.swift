@@ -59,6 +59,28 @@ public final class ExtensionsModel {
   public var newlyInstalledID: String?
   /// Scope chosen in the install prompt, applied when the extension shows up in `installed`.
   @ObservationIgnored private var pendingScopes: [String: ExtensionScope] = [:]
+  /// A password manager / ad blocker picked as the default and waiting for its install (`pickDefault`). Kept in the
+  /// settings: an install that didn't finish is tried again at the next launch (`DefaultExtensionInstalls`).
+  public private(set) var pendingDefaults: [ExtensionDefaultKind: String] {
+    get {
+      var picks: [ExtensionDefaultKind: String] = [:]
+      for (key, id) in settings.pendingDefaults { if let kind = ExtensionDefaultKind(rawValue: key) { picks[kind] = id } }
+      return picks
+    }
+    set { settings.pendingDefaults = Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.rawValue, $0.value) }) }
+  }
+  /// Installs Dew runs by itself for a pick (`beginSilentInstall`), by extension id: the kind and the pick they're for
+  /// (`ExtensionDefaults.builtIn` for Dew's own ad blocker, else the id).
+  @ObservationIgnored private var silentInstalls: [String: (kind: ExtensionDefaultKind, pick: String)] = [:]
+  /// Silent installs whose pick moved on before they landed: they land off, and Dew uninstalls them (it put them there,
+  /// unasked, and they weren't there before).
+  @ObservationIgnored private var withdrawnInstalls: Set<String> = []
+  /// The uninstall of withdrawn installs that landed (tests wait on it).
+  public private(set) var withdrawnUninstall: Task<Void, Never>?
+  /// None's uninstall of uBlock Origin Lite while it runs (`pickDefault`).
+  public private(set) var adBlockerRemoval: Task<Void, Never>?
+  /// Whether this run checked the saved defaults against Chrome's list (`reloadInstalled`).
+  @ObservationIgnored private var checkedSavedDefaults = false
   /// Expected installs that don't become `newlyInstalledID` (an import's: no "New extension!" popover for each).
   @ObservationIgnored private var quietInstalls: Set<String> = []
   /// Apply workspace scoping to Chrome's enable state (a faithful mapping).
@@ -83,15 +105,41 @@ public final class ExtensionsModel {
     installed = Self.withDisplayNames(controller.installed)
     isInstalledListCurrent = controller.isInstalledListCurrent
     var changed = false
+    var withdrawn: [String] = []
     for info in installed where !settings.knownIDs.contains(info.id) {
       settings.knownIDs.append(info.id)
       changed = true
+      // An import's uBlock Origin Lite landing while the ad blocker is None (switched off in Setup while the import
+      // downloaded, say): None holds, as for a copy that was there first (`removeDewAdBlocker`). The person's own Add
+      // (announced) stays.
+      let importedAfterNone = info.id == ExtensionDefaults.recommendedAdBlockerID && settings.defaultAdBlocker == ExtensionDefaults.off
+        && pendingScopes[info.id] != nil && quietInstalls.contains(info.id)
+      if withdrawnInstalls.remove(info.id) != nil || importedAfterNone {
+        // Its pick moved on while it installed: it lands off, and goes.
+        silentInstalls[info.id] = nil
+        pendingScopes[info.id] = nil
+        quietInstalls.remove(info.id)
+        apply(.disabled, to: info.id)
+        withdrawn.append(info.id)
+        continue
+      }
+      silentInstalls[info.id] = nil
       if let scope = pendingScopes.removeValue(forKey: info.id) {
         apply(scope, to: info.id)
         if quietInstalls.remove(info.id) == nil { newlyInstalledID = info.id }
       } else if info.isEnabled, scope(of: info.id, in: nil) == .disabled {
         // Installed outside Dew (first launch, import, engine default flow): active everywhere.
         settings.globalActiveIDs.append(info.id)
+      }
+      // Picked as the default before it was installed (this run or an earlier one): it takes over now.
+      for (kind, id) in pendingDefaults where id == info.id {
+        setDefault(id, kind: kind)
+        pendingDefaults[kind] = nil
+      }
+    }
+    if !withdrawn.isEmpty {
+      withdrawnUninstall = Task { [weak self] in
+        for id in withdrawn { try? await self?.uninstall(id) }
       }
     }
     // Uninstalled extensions leave every list, judged on Chrome's list only: before the engine's first listing (the
@@ -103,6 +151,27 @@ public final class ExtensionsModel {
     }
     let ids = Set(installed.map(\.id))
     let before = settings
+    // A default removed outside Dew (dew://extensions) hands back to Dew's own, as `uninstall` does; a pick not
+    // installed yet (never known) waits for its install.
+    let gone = Set(settings.knownIDs.filter { !ids.contains($0) })
+    // Once a run: a saved default that's neither installed nor waiting for its install hands back to Dew's own. Earlier
+    // builds saved a pick before its install, so a declined or abandoned one stayed the default: no password manager at
+    // all. An installed but disabled one stays.
+    if !checkedSavedDefaults {
+      checkedSavedDefaults = true
+      func neverInstalled(_ id: String, _ kind: ExtensionDefaultKind) -> Bool {
+        id != ExtensionDefaults.builtIn && id != ExtensionDefaults.off && !ids.contains(id) && pendingDefaults[kind] != id
+      }
+      if neverInstalled(ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager), .passwordManager) {
+        settings.defaultPasswordManager = ExtensionDefaults.builtIn
+      }
+      if neverInstalled(settings.defaultAdBlocker, .adBlocker) { settings.defaultAdBlocker = ExtensionDefaults.builtIn }
+    }
+    if gone.contains(ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager)) { settings.defaultPasswordManager = ExtensionDefaults.builtIn }
+    if gone.contains(settings.defaultAdBlocker) {
+      // Dew's own (uBlock Origin Lite) removed: ads show, as after Dew's Uninstall (Dew's own would install it again).
+      settings.defaultAdBlocker = settings.defaultAdBlocker == ExtensionDefaults.recommendedAdBlockerID ? ExtensionDefaults.off : ExtensionDefaults.builtIn
+    }
     // An uninstalled extension is forgotten too: installed again, it's a new install (the prompt's choice applies;
     // otherwise a reinstalled extension would keep no scope at all and reach no workspace, nor any other profile).
     settings.knownIDs.removeAll { !ids.contains($0) }
@@ -274,7 +343,11 @@ public final class ExtensionsModel {
     settings.knownIDs.removeAll { $0 == id }
     Analytics.capture(.extensionRemoved)
     if ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager) == id { settings.defaultPasswordManager = ExtensionDefaults.builtIn }
-    if settings.defaultAdBlocker == id { settings.defaultAdBlocker = ExtensionDefaults.builtIn }
+    // Dew's own blocker (uBlock Origin Lite) removed: ads show (Dew's own again would install it again); another
+    // blocker: Dew's own takes over.
+    if settings.defaultAdBlocker == id {
+      settings.defaultAdBlocker = id == ExtensionDefaults.recommendedAdBlockerID ? ExtensionDefaults.off : ExtensionDefaults.builtIn
+    }
     pendingScopes[id] = nil
     if newlyInstalledID == id { newlyInstalledID = nil }
     save()
@@ -282,20 +355,103 @@ public final class ExtensionsModel {
 
   /// Scope to apply once an install approved in the Dew prompt completes. `announce`: it becomes `newlyInstalledID` (the
   /// "New extension!" popover, a default's setup); an import's extensions come in quietly.
+  /// An install the person asked for (the install prompt, an import) is theirs: a silent install of the same extension
+  /// whose pick moved on no longer decides where it lands, and it isn't uninstalled.
   public func expectInstall(_ id: String, scope: ExtensionScope, announce: Bool = true) {
+    silentInstalls[id] = nil
+    withdrawnInstalls.remove(id)
+    setExpected(id, scope: scope, announce: announce)
+  }
+
+  private func setExpected(_ id: String, scope: ExtensionScope, announce: Bool) {
     pendingScopes[id] = scope
     if announce { quietInstalls.remove(id) } else { quietInstalls.insert(id) }
+  }
+
+  /// Dew installs `id` by itself for the `kind` pick `pick`: on everywhere when it lands, with no "New extension!"
+  /// popover, unless the pick moves on first (`pickDefault`).
+  public func beginSilentInstall(_ id: String, kind: ExtensionDefaultKind, forPick pick: String) {
+    withdrawnInstalls.remove(id)
+    setExpected(id, scope: .global, announce: false)
+    silentInstalls[id] = (kind, pick)
+  }
+
+  /// A silent install whose pick moved on (it would land off and go).
+  public func isWithdrawn(_ id: String) -> Bool { withdrawnInstalls.contains(id) }
+
+  /// A silent install that reported it didn't come in. Declined ("Don't allow"): forgotten. Failed: kept, since the
+  /// engine can still finish it (`DefaultExtensionInstaller`'s late landing), and then it still follows the pick.
+  public func silentInstallDidNotLand(_ id: String, declined: Bool) {
+    guard declined else { return }
+    silentInstalls[id] = nil
+    if withdrawnInstalls.remove(id) != nil { cancelExpectedInstall(id) }
   }
 
   /// An expected install that won't happen (declined, or it failed): a later install of it is an ordinary one.
   public func cancelExpectedInstall(_ id: String) {
     pendingScopes[id] = nil
     quietInstalls.remove(id)
+    guard pendingDefaults.values.contains(id) else { return }
+    for (kind, pending) in pendingDefaults where pending == id { pendingDefaults[kind] = nil }
+    save()
+  }
+
+  /// A password manager / ad blocker picked as the default (Setup, Settings, the choosers). One that's installed (or
+  /// Dew's own, or none) is the default at once; one that isn't waits for its install (`pendingDefaults`) and the
+  /// default stays what it was until then, so a declined or abandoned install leaves Dew Keychain filling and saving
+  /// (before, the pick switched at once: no password manager at all until it was installed). Returns whether it's the
+  /// default now.
+  @discardableResult
+  public func pickDefault(_ id: String, kind: ExtensionDefaultKind) -> Bool {
+    if let waiting = pendingDefaults.removeValue(forKey: kind), waiting != id { cancelExpectedInstall(waiting) }
+    // A silent install for another pick of this kind is withdrawn (it lands off and goes); one for this pick, picked
+    // again before it landed, lands on everywhere again.
+    for (installID, install) in silentInstalls where install.kind == kind {
+      let forThisPick = install.pick == id || installID == id
+      if forThisPick { withdrawnInstalls.remove(installID) } else { withdrawnInstalls.insert(installID) }
+      pendingScopes[installID] = forThisPick ? .global : .disabled
+      quietInstalls.insert(installID)
+    }
+    guard id == ExtensionDefaults.builtIn || id == ExtensionDefaults.off || info(id) != nil else {
+      pendingDefaults[kind] = id
+      expectInstall(id, scope: .global)
+      save()
+      return false
+    }
+    setDefault(id, kind: kind)
+    if kind == .adBlocker, id == ExtensionDefaults.off { removeDewAdBlocker() }
+    return true
+  }
+
+  /// None (show ads): uBlock Origin Lite goes, whoever installed it (Dew, an import, the store); picked again, Dew installs
+  /// it again. Off first, so ads show at once, and stay shown if Chrome refuses the uninstall (None again tries again).
+  /// One still on its way in lands off and goes (withdrawn above).
+  private func removeDewAdBlocker() {
+    let id = ExtensionDefaults.recommendedAdBlockerID
+    guard adBlockerRemoval == nil, info(id) != nil else { return }
+    apply(.disabled, to: id)
+    adBlockerRemoval = Task { [weak self] in
+      guard let self else { return }
+      do {
+        try await uninstall(id)
+      } catch {
+        Self.log.error("extensions: None couldn't uninstall uBlock Origin Lite: \(String(describing: error), privacy: .public)")
+      }
+      adBlockerRemoval = nil
+    }
+  }
+
+  private func setDefault(_ id: String, kind: ExtensionDefaultKind) {
+    switch kind {
+    case .passwordManager: setDefaultPasswordManager(id)
+    case .adBlocker: setDefaultAdBlocker(id)
+    }
   }
 
   public func dismissNewExtension() { newlyInstalledID = nil }
 
 
+  /// Sets the value as it is; picks go through `pickDefault`.
   public func setDefaultPasswordManager(_ value: String) {
     settings.defaultPasswordManager = value
     save()

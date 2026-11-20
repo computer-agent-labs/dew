@@ -90,7 +90,7 @@ public enum SiteSearchKeywords {
 
   /// The site an address searches, named as Lazy Search's chip names it.
   public static func siteName(_ address: String) -> String {
-    SearchEngine.custom(address.replacingOccurrences(of: "%s", with: "[searchTerms]")).name
+    SearchEngine.custom(address).name
   }
 }
 

@@ -376,6 +376,18 @@ public enum AutofillPageScript {
       if (!candidates || !candidates.length) return;
       candidates = candidates.filter(function (v) { return typeof v === 'string' && v; }).slice(0, 4);
       if (!candidates.length) return;
+      // A number split across boxes: each takes the next digits, as many as it holds (Chromium's split fill). Only
+      // boxes too short for the whole number are parts: two full-length boxes (a "confirm card number") each get it.
+      var digits = candidates[0].replace(/\D/g, ''), at = 0;
+      if (type === 'cc-number' && t[type].length > 1 &&
+          t[type].every(function (el) { return el.maxLength > 0 && el.maxLength < digits.length; })) {
+        t[type].forEach(function (el) {
+          var part = digits.slice(at, at + el.maxLength);
+          at += part.length;
+          if (part && (el === focused || isEmpty(el))) setText(el, part);
+        });
+        return;
+      }
       t[type].forEach(function (el) {
         if (el !== focused && !isEmpty(el)) return;
         if (el.tagName === 'SELECT') setSelect(el, candidates); else setText(el, pickText(el, type, candidates, values, info.formatOf(el)));

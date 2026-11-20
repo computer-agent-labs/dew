@@ -242,6 +242,34 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertEqual(b.library.workspace(withID: work.id)?.title, "Renamed offline")
   }
 
+  /// A save that fails carries live sync's state for its changes too (an edit made offline, still to push): it's written
+  /// with the next save, so the edit is still pending after a relaunch.
+  func testLiveSyncsStateFromAFailedSaveIsWrittenByTheNextOne() async throws {
+    let (work, _, _) = try await furnish(a)
+    try await a.start()
+    server.offline = true
+    a.clock += 10
+    try await a.database.writer.write { db in
+      try db.execute(sql: """
+        CREATE TRIGGER failLive BEFORE INSERT ON liveRecord BEGIN SELECT RAISE(ABORT, 'no room'); END;
+        CREATE TRIGGER failLiveUpdates BEFORE UPDATE ON liveRecord BEGIN SELECT RAISE(ABORT, 'no room'); END;
+        """)
+    }
+    work.title = "Renamed offline"
+    await a.session.flush()?.value
+    try await a.database.writer.write { db in try db.execute(sql: "DROP TRIGGER failLive; DROP TRIGGER failLiveUpdates") }
+    await a.session.waitForWrites()
+    let key = "workspace/\(work.id.uuidString)"
+    let saved = try await a.database.writer.read { db in try LiveRecordRow.fetchOne(db, key: key) }
+    XCTAssertNotNil(saved?.pending, "the next save wrote the pending rename's state")
+    try await a.relaunch()
+    XCTAssertNotNil(a.live.state.pending[key], "the pending rename came back from the database")
+    server.offline = false
+    try await a.round()
+    try await b.start()
+    XCTAssertEqual(b.library.workspace(withID: work.id)?.title, "Renamed offline")
+  }
+
   /// Another account's data opens in this process (`DewBackend.stop`, the account switch in place): the sync half-way
   /// is cancelled with its push, the pending edit stays in this data's database for this account, and nothing of it
   /// syncs again however it's asked.

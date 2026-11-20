@@ -741,11 +741,12 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertEqual(shown(), ["#main", "──", "+", "a", "#side", "🔒s", "──side", "+side"])
   }
 
-  /// Dew Agent names a page locked by Lock itself, not the pages locked with their folder or by a drop.
-  func testOnlyLockItselfAsksForAName() {
+  /// Dew Agent names a page locked by Lock itself or by a drop (on the Locked section, or a slot above the hairline), not the
+  /// pages locked with their folder, nor a locked page dropped among the locked ones again.
+  func testLockAndADropThatLocksAskForAName() {
     var named: [String] = []
     actions.onTabLocked = { named.append($0.title ?? "") }
-    let a = tab("a"); let b = tab("b"); let c = tab("c"); tab("l", locked: true)
+    let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d"); let l = tab("l", locked: true)
     let f = folder("F"); put(b, in: f)
     actions.toggleLock(a, notify: false)
     actions.setLocked(true, for: f)
@@ -753,7 +754,22 @@ final class LockedSectionTests: XCTestCase {
     drag.enterLockedSection(in: ws)
     TabDropResolver.dropOnLockedSection(session: drag, actions: actions)
     XCTAssertTrue(a.locked && b.locked && c.locked)
-    XCTAssertEqual(named, ["a"])
+    XCTAssertEqual(named, ["a", "c"])
+    let onSlot = TabDragSession(draggingTab: d)
+    onSlot.updateVertical(over: l, fractionY: 0.8)
+    TabDropResolver.dropOnList(onSlot, actions: actions)
+    XCTAssertTrue(d.locked, "dropped above the hairline")
+    let again = TabDragSession(draggingTab: c)
+    again.updateVertical(over: l, fractionY: 0.2)
+    TabDropResolver.dropOnList(again, actions: actions)
+    XCTAssertTrue(c.locked)
+    XCTAssertEqual(named, ["a", "c", "d"], "a locked page moved among the locked ones isn't named again")
+    let e = tab("e")
+    let inFolder = TabDragSession(draggingTab: e)
+    inFolder.updateVertical(over: b, fractionY: 0.8)
+    TabDropResolver.dropOnList(inFolder, actions: actions)
+    XCTAssertTrue(e.locked && e.membership?.folderID == f.id, "dropped in the locked folder")
+    XCTAssertEqual(named, ["a", "c", "d"], "a page dropped in a locked folder isn't named, as the folder's lock names none")
   }
 
   // MARK: Existing data, and a Mac on an earlier build

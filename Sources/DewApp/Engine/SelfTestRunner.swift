@@ -182,6 +182,8 @@ final class SelfTestRunner {
     case "dashlane": await suiteDashlane()
     case "restore-write": await suiteRestoreWrite()
     case "restore-verify": await suiteRestoreVerify()
+    case "allowonce-write": await suiteAllowOnceWrite()
+    case "allowonce-verify": await suiteAllowOnceVerify()
     case "chrometabs": await suiteChromeTabs()
     case "chrometabs-multi": await suiteChromeTabsMulti()
     case "webstore": await suiteWebStore()

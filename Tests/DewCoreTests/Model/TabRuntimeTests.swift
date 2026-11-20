@@ -23,6 +23,10 @@ final class TabRuntimeTests: XCTestCase {
     func pageInFocusedMiniWindow() -> BrowserTab? { focusedMiniWindowPage }
     var focusedWindowPage: BrowserTab?
     func pageInFocusedWindow() -> BrowserTab? { focusedWindowPage }
+    var questionsEnded: [UUID] = []
+    func pageQuestionsEnded(of tab: BrowserTab) { questionsEnded.append(tab.id) }
+    var fullScreenPeeks: [any BrowserHandle] = []
+    func peekWentFullScreen(_ popup: any BrowserHandle) { fullScreenPeeks.append(popup) }
   }
 
   var engine: MockBrowserEngine!
@@ -479,6 +483,13 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(thumbnail.map(\.title), ["Open Link as Subpage", "Open Link as Side Page", "Open Link in Separate Page", ""]
                    + imageOpenItems + ["", "Set as Workspace Icon"], "a linked image: the link's items first")
     XCTAssertTrue(thumbnail[3].isSeparator)
+
+    // Quick's icon is Dew's (`editWorkspace` leaves it): no item that would do nothing.
+    let quick = actions.ensureQuick()
+    let quickPage = actions.createTab(in: quick, url: URL(string: "https://q.com")!, switchToTab: false)!
+    runtime.ensureBrowser(for: quickPage)
+    XCTAssertEqual(runtime.contextMenuActions(for: quickPage, context: image("https://i.com/p.png")).map(\.title), imageOpenItems,
+                   "no Set as Workspace Icon in Quick")
   }
 
   func testOnlyAWebImageOnAPageThatIsntPrivateIsSentOut() {
@@ -515,6 +526,32 @@ final class TabRuntimeTests: XCTestCase {
     let side = ws.tabs.first { $0.url?.lastPathComponent == "side.png" }
     XCTAssertEqual(side?.displayInSideView, true)
     XCTAssertTrue(ws.secondaryTab === side, "shown in the split screen")
+  }
+
+  /// Chromium remembers ⌘+ / ⌘− per site: a page going to another site leaves that site's zoom to it unless a row asks
+  /// for one. The page's level is still the last site's as it arrives, so the last site's ⌘+ isn't read as the next's.
+  func testAPageArrivingOnASiteSetsOnlyTheZoomARowAsksFor() async {
+    let tab = openTab("https://a.com")
+    let browser = mock(tab)
+    await nextTurn()
+    let cmdPlus = Foundation.log(1.1) / Foundation.log(1.2)
+    browser.setZoomLevel(cmdPlus)  // ⌘+ on a.com
+    browser.load(URL(string: "https://b.com/")!)
+    await nextTurn()
+    XCTAssertEqual(tab.url?.host(), "b.com")
+    XCTAssertEqual(browser.state.zoomLevel, cmdPlus, accuracy: 0.0001, "b.com's own remembered zoom isn't set to 100 %")
+
+    let site = PagePreference(host: "c.com")
+    site.zoomFactor = 1.25
+    library.addPagePreference(site)
+    browser.load(URL(string: "https://c.com/")!)
+    await nextTurn()
+    XCTAssertEqual(browser.state.zoomLevel, Foundation.log(1.25) / Foundation.log(1.2), accuracy: 0.0001, "a site's own zoom")
+
+    library.defaultPagePreference.zoomFactor = 0.9
+    browser.load(URL(string: "https://d.com/")!)
+    await nextTurn()
+    XCTAssertEqual(browser.state.zoomLevel, Foundation.log(0.9) / Foundation.log(1.2), accuracy: 0.0001, "a default that isn't 100 %")
   }
 
   func testSetAsWorkspaceIconUsesTheImage() {
@@ -633,6 +670,40 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(runtime.isPeek(peek))
     XCTAssertTrue(host.popups[0].1 === source)
     XCTAssertTrue(ws.primaryTab === source, "the locked page stays")
+  }
+
+  func testAPeeksFullScreenGoesToTheHostAfterTheEnginesReportAndNoOtherPagesDoes() async throws {
+    let source = lockedTab("https://roadmap.test")
+    mock(source).simulateWindowOpen(url: URL(string: "https://video.test/watch")!, disposition: .newForegroundTab)
+    let page = openTab("https://a.test")
+    mock(page).simulateWindowOpen(url: URL(string: "https://accounts.test")!, disposition: .newPopup,
+                                  features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await nextTurn()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source) as? MockBrowserHandle)
+    let popup = try XCTUnwrap(runtime.popupHandle(for: page) as? MockBrowserHandle)
+    XCTAssertTrue(runtime.isPeek(peek))
+    XCTAssertFalse(runtime.isPeek(popup))
+    peek.simulateHTMLFullscreen(true)
+    popup.simulateHTMLFullscreen(true)
+    mock(page).simulateHTMLFullscreen(true)
+    XCTAssertTrue(host.fullScreenPeeks.isEmpty, "not inside the engine's report: keeping it moves its view")
+    await nextTurn()
+    XCTAssertEqual(host.fullScreenPeeks.map(\.id), [peek.id], "only the Peek's, once")
+    // Gone from Peek before the turn (closed with Esc, kept): nothing to make a page of.
+    peek.simulateHTMLFullscreen(false)
+    peek.simulateHTMLFullscreen(true)
+    runtime.closePeek(peek)
+    await nextTurn()
+    XCTAssertEqual(host.fullScreenPeeks.count, 1, "a closed Peek isn't made a page")
+    // In and out of full screen within the turn: it stays a Peek.
+    mock(source).simulateWindowOpen(url: URL(string: "https://video.test/clip")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let again = try XCTUnwrap(runtime.popupHandle(for: source) as? MockBrowserHandle)
+    XCTAssertTrue(runtime.isPeek(again))
+    again.simulateHTMLFullscreen(true)
+    again.simulateHTMLFullscreen(false)
+    await nextTurn()
+    XCTAssertEqual(host.fullScreenPeeks.count, 1, "a page in and out of full screen within the turn stays a Peek")
   }
 
   func testANormalPagesLinkStillOpensAPageAndASitePopupIsNoPeek() async throws {
@@ -774,6 +845,41 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(ws.primaryTab === kept)
     XCTAssertFalse(runtime.isPeek(peek))
     XCTAssertNil(source.liveState.popupBrowserID)
+  }
+
+  /// A site's question (a permission, the camera) is its document's: Chromium drops it when another document commits
+  /// (a reload, a link) or the browser goes, and its card goes then too (it stayed, its Allow answering nothing).
+  func testAPagesQuestionsEndWithTheDocumentThatAsked() async {
+    let tab = openTab("https://asks.test/")
+    let other = openTab("https://quiet.test/")
+    let browser = mock(tab)
+    await nextTurn()
+    host.questionsEnded = []
+    runtime.reload(tab)
+    await nextTurn()
+    XCTAssertEqual(host.questionsEnded, [tab.id], "a reload")
+    browser.load(URL(string: "https://asks.test/next")!)
+    await nextTurn()
+    XCTAssertEqual(host.questionsEnded, [tab.id, tab.id], "a link")
+    runtime.unload(tab)
+    XCTAssertEqual(host.questionsEnded, [tab.id, tab.id, tab.id], "its browser closed")
+    XCTAssertFalse(host.questionsEnded.contains(other.id), "not another page's")
+  }
+
+  /// A right-click on a link in a Peek: Chrome's "Open link in new tab" is left out there too, so Dew's link items show
+  /// and open the link from the page under the Peek, as a ⌘-click in it does. Not the page's own items (Dew Agent, agents).
+  func testALinkInAPeekHasTheOpenLinkItems() async throws {
+    let source = lockedTab("https://roadmap.test")
+    runtime.contextMenuProviders["dewAgent.chat"] = PageContextMenuProvider(items: { _, _ in [ContextMenuAction(id: "dewAgent.ask", title: "Ask Dew…")] },
+                                                                         perform: { _, _, _ in })
+    mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let peek = try XCTUnwrap(runtime.popupHandle(for: source))
+    let link = ContextMenuContext(linkURL: URL(string: "https://figma.test/other")!)
+    let items = peek.delegate?.browser(peek, contextMenuActionsFor: link) ?? []
+    XCTAssertEqual(items.map(\.title), ["Open Link as Subpage", "Open Link as Side Page", "Open Link in Separate Page"])
+    peek.delegate?.browser(peek, didSelectContextMenuAction: "link.separatePage", context: link)
+    XCTAssertTrue(ws.tabs.contains { $0.url?.absoluteString == "https://figma.test/other" }, "opened as a page")
   }
 
   /// A Peek's page has no tab: its find results go to the Peek's own find, which ends once it is kept as a page.

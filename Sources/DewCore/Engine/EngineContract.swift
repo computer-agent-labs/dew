@@ -307,7 +307,14 @@ public enum PermissionDecision: Sendable { case allow, deny, dismiss }
 @MainActor public protocol PermissionRequest: AnyObject {
   var origin: URL? { get }
   var kinds: Set<PermissionKind> { get }
+  /// An Allow without `remember` lasts this visit only (Chrome's "Allow this time": location). False: Chrome can't grant
+  /// a kind of it once (notifications, clipboard) or the engine can't, and an Allow is kept for the site.
+  var canAllowOnce: Bool { get }
   func respond(_ decision: PermissionDecision, remember: Bool)
+}
+
+public extension PermissionRequest {
+  var canAllowOnce: Bool { false }
 }
 
 public struct FindResult: Sendable, Equatable {
@@ -591,11 +598,15 @@ public enum MediaCaptureKind: String, Sendable, CaseIterable { case camera, micr
   /// The camera / microphone of the request macOS has turned off for the app, where the app can take the user to System
   /// Settings for them after its prompt (empty otherwise).
   var macOSTurnedOff: Set<MediaCaptureKind> { get }
+  /// Camera / microphone of a known site: an Allow without `remember` lasts this visit only (Chrome's "Allow this time",
+  /// in memory, ended by Chrome). False: an Allow is kept for the site (an engine without it, screen sharing).
+  var canAllowOnce: Bool { get }
   func respond(allowed: Set<MediaCaptureKind>, remember: Bool)
 }
 
 public extension MediaCaptureRequest {
   var macOSTurnedOff: Set<MediaCaptureKind> { [] }
+  var canAllowOnce: Bool { false }
 }
 
 public enum ActivationReason: Sendable, Equatable {
@@ -1142,6 +1153,10 @@ public enum BrowserColorScheme: Sendable {
   /// The content setting that applies to `origin` now: its own, else the profile's default (`.default`: unknown).
   /// Camera / microphone also hold what the site's prompts were answered (not in the site's settings row).
   func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue
+  /// Camera / microphone `origin` has for this visit only (Chrome's "Allow this time", Chromium patch 0033):
+  /// `contentSetting` reads it as `.allow`, but nothing keeps it and it ends with the visit. False otherwise, and on an
+  /// engine without the patch.
+  func contentSettingIsAllowedOnce(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> Bool
   /// Delete an isolated profile's data (profile deleted): its browsers close, its cookies and cache go at once and its
   /// folder, site storage too, at the next launch; an incognito context: close its browsers.
   /// Cookie / data calls on an incognito context that doesn't exist (no open page) do nothing and never create one.

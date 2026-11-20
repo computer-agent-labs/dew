@@ -318,13 +318,16 @@ public final class SitePreferenceEditor {
   }
 
   /// Camera / microphone allowed or blocked in the site's prompt (kept by the engine for the page's profile, not in
-  /// the row) when that isn't what the row gives: shown, so it can be changed or reset.
+  /// the row) when that isn't what the row gives: shown, so it can be changed or reset. An Allow for this visit only
+  /// isn't kept, so it isn't shown: the row's value is what stays, and choosing Allow keeps one.
   private func answeredPermission(_ kind: SitePermissionKind) -> PagePreference.Permission? {
     guard kind == .camera || kind == .microphone, let engine else { return nil }
     let row = rowPermission(kind)
     for origin in pageOrigin.map({ [$0] }) ?? origins {  // the page's own when known (not another "www." variant's)
       let answered: PagePreference.Permission?
-      switch engine.contentSetting(kind.contentSetting, origin: origin, profile: pageProfile ?? profile) {
+      let profile = pageProfile ?? profile
+      switch engine.contentSetting(kind.contentSetting, origin: origin, profile: profile) {
+      case .allow where engine.contentSettingIsAllowedOnce(kind.contentSetting, origin: origin, profile: profile): answered = nil
       case .allow: answered = .always
       case .block: answered = .deny
       default: answered = nil
@@ -332,11 +335,6 @@ public final class SitePreferenceEditor {
       if let answered, answered != row { return answered }
     }
     return nil
-  }
-
-  public var adBlockOn: Bool {
-    _ = revision
-    return (preference.adBlockSetting ?? defaultPreference.adBlockSetting ?? .on) == .on
   }
 
   public var popOutOn: Bool {
@@ -374,7 +372,6 @@ public final class SitePreferenceEditor {
     mutate(setting: [kind.contentSetting]) { SitePreferenceRules.setPermission(kind, value, on: $0) }
   }
 
-  public func setAdBlock(_ on: Bool) { mutate(setting: [.ads]) { $0.adBlockSetting = on ? .on : .off } }
   public func setPopOut(_ on: Bool) { mutate { $0.popOutSetting = on ? .on : .off } }
   public func setZoomPercent(_ percent: Int) { mutate { $0.zoomFactor = Double(percent) / 100 } }
   /// The site's own zoom, nil for none (the default row's then): what a suggestion's Undo puts back.

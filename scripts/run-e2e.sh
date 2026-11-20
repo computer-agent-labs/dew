@@ -312,11 +312,12 @@ run_app() {
     // A quit Apple event instead of ⌘Q (quit-logout: as macOS logs out; quit-event: none, as the Dock or a script).
     const eventReason = fs.existsSync(out + "/quit-event-sent") ? fs.readFileSync(out + "/quit-event-sent", "utf8").trim() : null;
     // The close light of the last browser window instead (quit-close-light): it closes everything and AppKit quits.
-    const closeLight = fs.existsSync(out + "/quit-close-light-sent");
+    const systemClose = fs.existsSync(out + "/quit-system-close-sent");
+    const closeLight = fs.existsSync(out + "/quit-close-light-sent") || systemClose;
     const namedSuite = fs.existsSync(out + "/quit-suite") ? fs.readFileSync(out + "/quit-suite", "utf8").trim() : "";
     const quitSuite = namedSuite.startsWith("quit-") ? namedSuite
       : closeLight ? "quit-close-light" : eventReason === null ? "quit-clean" : eventReason === "none" ? "quit-event" : "quit-logout";
-    const quitWhat = closeLight ? "the close light" : eventReason === null ? "⌘Q" : "the quit Apple event";
+    const quitWhat = systemClose ? "the window’s own close request" : closeLight ? "the close light" : eventReason === null ? "⌘Q" : "the quit Apple event";
     if (eventReason !== null) {
       let reply = null;
       try { reply = JSON.parse(fs.readFileSync(out + "/quit-event-reply.json", "utf8")); } catch {}
@@ -520,8 +521,9 @@ if [[ -n "$SOURCE_PROFILE" ]]; then
     exit 4
   fi
 fi
-# Input a test left held (a modifier key, a drag's button), let go by the runner after that test (E2EHeldModifiers).
-for f in "$DEST"/*/held-input.txt(N); do
+# Input a test left held (a modifier key, a drag's button), let go by the runner after that test (E2EHeldModifiers), and
+# browser windows a test left open, closed after it (E2ELeftoverWindows).
+for f in "$DEST"/*/(held-input|left-windows).txt(N); do
   while IFS= read -r line; do log "⚠︎ ${line#* }"; done < "$f"
 done
 REPORTS=()

@@ -273,8 +273,6 @@ NS_SWIFT_UI_ACTOR
 - (void)setContextMenuTestAutoSelect:(nullable NSString*)title;
 /// Test hook: asks the page to answer now (the "not responding" watch's question), as after a person's input.
 - (void)testAskPageToAnswer;
-/// Tests: an acceptor looks for a Chrome confirmation dialog for `budget` seconds, as after an approved store install.
-- (void)testAcceptChromeDialogWithin:(NSTimeInterval)budget;
 
 /// Diagnostics for tests: number of subviews Chromium re-attached to the ghost window, ghost frame, etc.
 - (NSDictionary<NSString*, id>*)debugInfo;

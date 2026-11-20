@@ -1,12 +1,13 @@
 import AppKit
 
-/// The open panel that lets Dew read a folder macOS keeps private (Safari's data): it opens on the folder, its button
-/// says "Authorize", and only that folder can be chosen.
+/// The open panel that lets Dew read a folder macOS keeps private (Safari's data, and on macOS 27 Chrome's, Brave's,
+/// Edge's and Firefox's data folders: `ImportBrowser.dataFolderIsProtected`): it opens on the
+/// folder, its button says "Authorize", and only that folder can be chosen.
 /// Choosing it lets Dew read the folder from then on, with no trip to System Settings (tried on macOS 26.7: the
 /// grant outlasts relaunches and rebuilds; a parent folder such as `~/Library` opens nothing). macOS keeps that grant on
 /// the folder itself (its `com.apple.macl` attribute, which SIP protects), for the bundle id and team: it isn't in TCC,
-/// never shows in System Settings, no `tccutil reset` clears it, and Dew can't take it back. A restart may end it
-/// (not verified). The guide under the panel (`ImportFolderGuide`) says what Authorize does.
+/// never shows in System Settings, no `tccutil reset` clears it, and Dew can't take it back. It outlasts a restart
+/// (Chrome's folder, macOS 27.2). The guide under the panel (`ImportFolderGuide`) says what Authorize does.
 @MainActor
 enum ImportFolderPanel {
   /// The panel up now, if any.
@@ -17,7 +18,7 @@ enum ImportFolderPanel {
 
   /// What the panel's guide says (`ImportFolderGuide`): what Authorize does, and which folder of how many.
   struct Prompt {
-    /// "Click **Authorize** to import your bookmarks and history".
+    /// "Click **Authorize** to import your bookmarks and history", "Click **Authorize** to import from Google Chrome".
     let line: String
     let step: (index: Int, count: Int)?
   }

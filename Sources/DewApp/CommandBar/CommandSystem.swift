@@ -35,7 +35,7 @@ final class CommandSystem {
 
   /// - Parameters:
   ///   - userDataDirectory: settings persist to `<dir>/commands.json` (isolated per `--user-data-dir`).
-  ///   - networkSuggestions: fetch Google suggestions (disabled for tests/snapshots).
+  ///   - networkSuggestions: fetch the search engine's own suggestions (disabled for tests/snapshots).
   init(context: any CommandContext, userDataDirectory: URL, networkSuggestions: Bool = true) {
     let translator = SystemKeyTranslator()
     let env = CommandEnvironment(context: context,
@@ -66,7 +66,8 @@ final class CommandSystem {
     // Whatever view shows it (Rename, a modal's list): a private page's icon never goes to the network, not even through
     // the cache's own fallback.
     imageCache.isOfflineOnly = { [weak env] url in (env?.context as? AppState)?.isPrivateIcon(url) ?? false }
-    self.suggestionsClient = networkSuggestions ? GoogleSuggestionsClient() : NoSuggestionsClient()
+    // Each engine's own suggestions (none for most), never Google's for another engine.
+    self.suggestionsClient = networkSuggestions ? WebSuggestionsClient() : NoSuggestionsClient()
     env.focusSnapshotProvider = { [weak resolver] in
       resolver?.snapshot(for: NSApp.keyWindow) ?? KeyboardFocusSnapshot()
     }
@@ -83,8 +84,9 @@ final class CommandSystem {
     }
     // A key opened the bar: its card is laid out now, so its field takes the keyboard before the next key is read.
     monitor.layOutCommandBar = { [weak self] in self?.modalHostingView?.layoutSubtreeIfNeeded() }
-    env.modalDismissing = { [weak self] modal in
-      if modal == .workspaceOverview { self?.hideModalLayerUntilCommitted() }
+    env.modalDismissing = { [weak self] modal, next in
+      if modal == .workspaceOverview, next == nil { self?.hideModalLayerUntilCommitted() }
+      self?.passwords?.autofill?.modalDismissing(modal)
     }
   }
 
@@ -131,6 +133,9 @@ final class CommandSystem {
   func install() {
     resolver.isBrowserWindow = { $0 is MainWindow }
     monitor.install()
+    // History is re-indexed off the main actor after each change (`historyDidChange`): an opening reads the last one
+    // indexed meanwhile.
+    LazySearchSnapshot.opensOnIndexedHistory = ProcessInfo.processInfo.environment["DEW_COMMAND_OPEN_OLD"] != "1"
     prewarmLazySearch(after: 1)
     // ★'s index follows Shelves: rebuilt off the main actor after each change, not by the next ⌘K.
     env.context.shelfLibrary?.onShelvesChange = { [weak self] in
@@ -209,8 +214,10 @@ final class CommandSystem {
   }
 
   /// History changed (visit recorded, reload): re-index it for Lazy Search once browsing settles, off the main actor, so
-  /// the next presentation doesn't rebuild the history-derived lists itself.
-  func historyDidChange() {
+  /// the next presentation doesn't rebuild the history-derived lists itself (meanwhile it reads the history as last
+  /// indexed). A reload can have removed pages: until it's indexed, the next presentation indexes it itself.
+  func historyDidChange(reloaded: Bool = false) {
+    if reloaded { env.lazySearchCache.forgetIndexedHistory() }
     historyRewarm.schedule(after: 2) { [weak self] in self?.prewarmLazySearch() }
   }
 

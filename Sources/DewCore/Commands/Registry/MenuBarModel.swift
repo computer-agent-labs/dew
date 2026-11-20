@@ -37,6 +37,14 @@ public struct MenuBarModel: Sendable, Equatable {
   }
 
   public var menus: [Menu]
+  /// Keys of standard items the app builds inside a system group, by name ("findNext", "findPrevious": the Find group's
+  /// ⌘G and ⇧⌘G); a name missing has no key (`CommandEnvironment.standardMenuKey`).
+  public var systemKeys: [String: Shortcut]
+
+  public init(menus: [Menu], systemKeys: [String: Shortcut] = [:]) {
+    self.menus = menus
+    self.systemKeys = systemKeys
+  }
 }
 
 // MARK: - Patching a built menu
@@ -46,7 +54,7 @@ public extension MenuBarModel {
   /// instead of being built again: the same menus with the same items in the same order. A remap only changes
   /// shortcuts; an item added, gone, moved or of another kind needs a new build.
   func canPatch(to other: MenuBarModel) -> Bool {
-    menus.count == other.menus.count && zip(menus, other.menus).allSatisfy { old, new in
+    systemKeys == other.systemKeys && menus.count == other.menus.count && zip(menus, other.menus).allSatisfy { old, new in
       old.title == new.title && old.items.count == new.items.count && zip(old.items, new.items).allSatisfy { $0.sameSlot(as: $1) }
     }
   }
@@ -62,11 +70,11 @@ public extension MenuBarModel.Item {
     }
   }
 
-  /// The same place in the menu: same id, kind and pipeline flag; a system item also the same title (the app builds
-  /// it from its title, so a new title needs a new build).
+  /// The same place in the menu: same id, kind and pipeline flag; a system item also the same title and key (the app
+  /// builds it from those, so a new title or key needs a new build).
   func sameSlot(as other: MenuBarModel.Item) -> Bool {
     guard id == other.id, kind == other.kind, handledByPipeline == other.handledByPipeline else { return false }
-    return takesTitleAndShortcut || title == other.title
+    return takesTitleAndShortcut || (title == other.title && shortcut == other.shortcut)
   }
 
   /// Writes this item's title and key equivalent on `item`, made for an item in the same slot: what a new menu item
@@ -114,8 +122,8 @@ public extension CommandEnvironment {
         .separator("app.sep2"),
         .init(id: "services", title: "Services", kind: .system("services")),
         .separator("app.sep3"),
-        .init(id: "hide", title: "Hide Dew", kind: .system("hide"), shortcut: Shortcut("h", .command)),
-        .init(id: "hideOthers", title: "Hide Others", kind: .system("hideOthers"), shortcut: Shortcut("h", [.command, .option])),
+        .init(id: "hide", title: "Hide Dew", kind: .system("hide"), shortcut: standardMenuKey(Shortcut("h", .command))),
+        .init(id: "hideOthers", title: "Hide Others", kind: .system("hideOthers"), shortcut: standardMenuKey(Shortcut("h", [.command, .option]))),
         .init(id: "showAll", title: "Show All", kind: .system("showAll")),
         .separator("app.sep4"),
         // ⌘Q is intercepted by the pipeline (hold / double-tap to quit).
@@ -135,8 +143,8 @@ public extension CommandEnvironment {
         .init(id: "pasteWithoutFormatting", title: "Paste without formatting", kind: .command(.pasteAndMatchStyle), shortcut: Shortcut("v", [.command, .shift])),
         .init(id: "selectAll", title: "Select All", kind: .standardAction("selectAll:"), shortcut: Shortcut("a", .command)),
         .separator("edit.sep2"),
-        // Find… → startFind(active tab); Find Next/Previous → start find + next/previous match.
-        .init(id: "find", title: "Find", kind: .system("find")),
+        // Find… → startFind(active tab), on Find in page's keys; Find Next/Previous → start find + next/previous match.
+        .init(id: "find", title: "Find", kind: .system("find"), shortcut: shortcuts.displayShortcut(for: .findText)),
         .init(id: "spelling", title: "Spelling and Grammar", kind: .system("spelling")),
         .init(id: "substitutions", title: "Substitutions", kind: .system("substitutions")),
         .init(id: "transformations", title: "Transformations", kind: .system("transformations")),
@@ -161,7 +169,18 @@ public extension CommandEnvironment {
       .init(title: "Help", items: [
         commandItem(.showHelp, "Dew Help"),
       ]),
-    ])
+    ], systemKeys: [
+      "findNext": standardMenuKey(Shortcut("g", .command)),
+      "findPrevious": standardMenuKey(Shortcut("g", [.command, .shift])),
+    ].compactMapValues { $0 })
+  }
+
+  /// A standard menu item's key (Hide ⌘H, Find Next ⌘G…), unless the person's shortcuts give it to one of Dew's
+  /// commands: then the item has none, so their command runs, also while a page's field is typed in (where the menu is
+  /// asked first). Menu keys follow remaps.
+  func standardMenuKey(_ key: Shortcut) -> Shortcut? {
+    let taken = shortcuts.standardMapping.entries.contains { !DefaultShortcuts.systemWide.contains($0.id) && $0.shortcuts.contains(key) }
+    return taken ? nil : key
   }
 }
 

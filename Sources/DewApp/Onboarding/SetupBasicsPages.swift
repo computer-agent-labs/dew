@@ -94,7 +94,8 @@ struct BrowsingColumn: View {
 }
 
 /// Passwords: what fills them in now, and a click opens the choices in Dew's glass under the row. A choice runs once the
-/// glass has gone, so an extension's Web Store page (`ExtensionsSystem.adoptDefault`) opens with nothing over it.
+/// glass has gone. An extension not installed yet installs quietly behind the setup, with no store page
+/// (`DefaultExtensionInstalls`); the row shows the pick at once, as it will once it's in (Dew Keychain fills meanwhile).
 private struct SetupPasswordsRow: View {
   let system: OnboardingSystem
   @State private var open = false
@@ -102,7 +103,7 @@ private struct SetupPasswordsRow: View {
 
   var body: some View {
     let provider = system.extensionDefaults
-    let current = provider?.currentPasswordManager ?? ExtensionDefaults.builtIn
+    let current = provider?.shownDefault(.passwordManager) ?? ExtensionDefaults.builtIn
     let choice = provider?.passwordManagerChoices.first { $0.id == current }
     SetupSettingRow(id: "setup.basics.passwords", title: "Passwords", detail: detail(current, name: choice?.title),
                     chevron: true, action: { open.toggle() }) {
@@ -128,7 +129,7 @@ private struct SetupPasswordsRow: View {
     return provider.passwordManagerChoices.map { choice in
       SetupMenuChoice(id: choice.id, title: choice.title, subtitle: choice.id == ExtensionDefaults.builtIn ? "Built in, synced with iCloud" : nil,
                       icon: choice.id == ExtensionDefaults.builtIn ? nil : choice.icon, logo: choice.id == ExtensionDefaults.builtIn,
-                      selected: choice.id == current) { provider.setDefaultPasswordManager(choice.id) }
+                      selected: choice.id == current) { provider.setDefaultInSetup(choice.id, kind: .passwordManager) }
     }
   }
 

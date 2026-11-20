@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import DewCore
 
@@ -184,8 +185,12 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(model.handleTab())
     XCTAssertEqual(model.filter, .command)
     XCTAssertEqual(model.modeEntryCount, 1, "the bar bounces on Tab into every command")
+    model.highlightedIndex = 3
     model.stepBack()
     XCTAssertNil(model.filter, "⌫ on the empty field goes back")
+    // …to the empty bar's first row (the page you were last on), not the row the commands' highlight was on: Enter there
+    // ran a workspace or a command.
+    XCTAssertEqual(model.highlightedIndex, 0)
 
     // With text typed, Tab goes where the highlighted row goes, and only there: GitHub's row to its places.
     let typing = makeModel()
@@ -593,6 +598,30 @@ final class LazySearchModelTests: XCTestCase {
     let text = makeModel()
     text.choose(at: 0)
     XCTAssertTrue(lastAction?.contains("google.com/search") == true, "copied words are searched: \(lastAction ?? "")")
+
+    // A copy marked concealed (a password manager's: Dew's own, 1Password's) isn't offered: ⏎ on the empty bar would
+    // search it.
+    context.copySecretToPasteboard("hunter2")
+    XCTAssertNotEqual(makeModel().flatOptions.first?.action, .pasteAndGo, "a copied secret isn't offered to Paste and go")
+    XCTAssertFalse(context.log.contains { $0.contains("hunter2") }, "the secret isn't recorded")
+  }
+
+  /// The real clipboard's side of it, on a private pasteboard: a secret Dew copies is marked concealed, transient and this
+  /// Mac's only, and Paste and go's count skips any concealed text, whoever copied it.
+  func testConcealedClipboardTextIsntOffered() throws {
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("dew-tests-\(UUID().uuidString)"))
+    defer { pasteboard.releaseGlobally() }
+    pasteboard.clearContents()
+    pasteboard.setString("pasta recipes", forType: .string)
+    XCTAssertEqual(SecretClipboard.offerableTextChangeCount(pasteboard), pasteboard.changeCount, "plain text is offered")
+    SecretClipboard.copy("hunter2", to: pasteboard)
+    XCTAssertNil(SecretClipboard.offerableTextChangeCount(pasteboard), "Dew's own secret")
+    XCTAssertEqual(pasteboard.string(forType: .string), "hunter2", "still pastes")
+    XCTAssertNotNil(pasteboard.availableType(from: [NSPasteboard.PasteboardType("org.nspasteboard.TransientType")]))
+    pasteboard.clearContents()
+    pasteboard.setString("correct-horse", forType: .string)
+    pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+    XCTAssertNil(SecretClipboard.offerableTextChangeCount(pasteboard), "another app's concealed copy")
   }
 
   /// ⌘⌥V / "Paste link as new page" opens the copied address; plain words aren't a link.
@@ -656,6 +685,24 @@ final class LazySearchModelTests: XCTestCase {
       invalid.searchText = text
       XCTAssertFalse(invalid.flatOptions.contains { isGoTo($0) }, "\(text): no Go to")
     }
+  }
+
+  /// An address typed or pasted with a space after it is still Go to (it searched Google for "example.com"); a word and a
+  /// colon nothing opens is a search (Go to "site:reddit.com" led, and Enter opened a blank page).
+  func testAddressWithASpaceGoesToAndAWordWithAColonSearches() {
+    let model = makeModel()
+    model.searchText = "example.com "
+    XCTAssertTrue(isGoTo(model.flatOptions.first), "\(model.flatOptions.map(\.title))")
+    XCTAssertEqual(model.flatOptions.first?.title, "example.com")
+    model.choose(at: 0)
+    XCTAssertEqual(lastAction, "createTab(http://example.com,side:false,last:false)")
+
+    let search = makeModel()
+    search.searchText = "site:reddit.com"
+    XCTAssertFalse(search.flatOptions.contains { isGoTo($0) }, "\(search.flatOptions.map(\.title))")
+    XCTAssertTrue(isSearch(search.flatOptions.first))
+    search.choose(at: 0)
+    XCTAssertEqual(lastAction, "createTab(https://www.google.com/search?q=site:reddit.com,side:false,last:false)")
   }
 
   func testReplaceAndSplitLocks() {
@@ -899,6 +946,11 @@ final class LazySearchModelTests: XCTestCase {
     model.choose(at: 0)
     XCTAssertEqual(lastAction, "changeSettingFromSearch(theme,dark)")
     XCTAssertNil(env.modals.modal, "the bar closes")
+    // In an incognito workspace the theme doesn't change: Settings opens there, and says why.
+    context.workspaces[0].isPrivate = true
+    let incognito = makeModel()
+    incognito.searchText = "dark mode"
+    XCTAssertEqual(rows(incognito, "Settings").first?.action, .setting(key: "theme", value: nil, verb: "Open"), "in incognito")
   }
 
   func testTurnOffSaysWhatToChangeASwitchTo() {
@@ -1273,6 +1325,13 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(rows(model, "Bookface")[1].subtitle, "– Post")
     model.choose(at: 0)
     XCTAssertEqual(lastAction, "omnibox(ext,hel,current:false,side:false)")
+
+    // ⌫ on the empty field leaves it, as every mode (it only left by the chip's click).
+    let leaving = makeModel()
+    leaving.searchText = "bf "
+    XCTAssertEqual(leaving.omniboxExtension?.id, "ext")
+    leaving.stepBack()
+    XCTAssertNil(leaving.omniboxExtension)
   }
 
   // MARK: Locks & suggestions
@@ -1305,6 +1364,18 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(client.queries.value, ["swi"], "the first request was cancelled by the next keystroke")
     XCTAssertEqual(model.searchSuggestions, ["swi suggestion"])
     XCTAssertTrue(model.autoCompleteSuggestions.contains("swi suggestion"))
+  }
+
+  /// The bar asks for the engine searches go to (a DuckDuckGo user's typing went to Google).
+  func testSuggestionsAreAskedOfTheSearchEngine() async throws {
+    env.settings.settings.preferredSearchEngine = .duckDuckGo
+    let client = FakeEngineSuggestions()
+    let model = makeModel(suggestions: client)
+    model.suggestionsDebounce = 0
+    model.searchText = "swi"
+    for _ in 0..<200 where client.asked.value.isEmpty { await Task.yield() }
+    XCTAssertEqual(client.asked.value.map(\.engine), [.duckDuckGo])
+    XCTAssertEqual(client.asked.value.map(\.query), ["swi"])
   }
 
   func testNoSuggestionsInPrivateWorkspacesOrFilters() async throws {
@@ -1626,6 +1697,18 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(rows(model, "Folders").map(\.title), ["Trip to Rome"])
     model.searchText = "rome paris"
     XCTAssertTrue(rows(model, "Folders").isEmpty)
+  }
+}
+
+private final class FakeEngineSuggestions: EngineSuggestionsFetching, @unchecked Sendable {
+  let asked = LockedBox<[(query: String, engine: SearchEngine)]>([])
+  func suggestions(for query: String, engine: SearchEngine) async throws -> [String] {
+    asked.value.append((query, engine))
+    return []
+  }
+  func suggestions(for query: String) async throws -> [String] {
+    XCTFail("the bar names its engine")
+    return []
   }
 }
 

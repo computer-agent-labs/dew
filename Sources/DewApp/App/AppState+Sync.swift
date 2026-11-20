@@ -26,7 +26,8 @@ extension AppState {
     live.cookies = LiveCookies(store: EngineCookieStore(engine: engine))
     live.willRemoveTabs = { [weak self] tabs in
       guard let self else { return }
-      for tab in tabs { self.effects.unload(tab) }
+      // Closed on the other Mac: not marked done here, so their pop-ups are closed as a closed page's are.
+      for tab in tabs { self.effects.closePopup(ofClosed: tab); self.effects.unload(tab) }
       self.undoStack.removeAll { _ in true }
     }
     live.didApply = { [weak self] summary in self?.finishLiveSync(summary) }

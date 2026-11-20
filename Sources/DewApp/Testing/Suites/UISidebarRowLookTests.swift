@@ -8,6 +8,36 @@ import DewCore
 /// loading; and a click, a ⌘-click and a double-click do what they did.
 extension UISuites {
   func addSidebarRowLookTests(_ s: E2ESuite) {
+    // A double-click's rename flickered shut in every workspace the workspace row keeps a
+    // preview of. The current workspace's own preview, parked hidden behind the real column, drew the page's row too,
+    // and its rename field took the keys from the list's as it opened, ending the rename.
+    s.test("sidebar: a double-click's rename stays open, with the keys, while the workspace row keeps a preview of the workspace",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let t = try await ctx.workspace(d, "Rename beside its preview", tree: [("a", []), ("b", [])])
+      _ = try await ctx.workspace(d, "Rename neighbour", tree: [("x", [])])
+      await d.e2eSelectWorkspace(id: t.ws)
+      try await ctx.env.ensureForeground(w)
+      await d.e2eSelectTab(id: t["a"])
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      try await ctx.waitUntil("the workspace's own preview is built behind the column", timeout: 10) {
+        row.swipe.view?.currentPreviewBuilt == true
+      }
+      ctx.onCleanup { app.sidebar.renamingTabID = nil }
+      let f = try ctx.unwrap(await ctx.rowFrame(d, t["b"]), "row b")
+      await E2EInput.click(at: NSPoint(x: f.minX + min(70, f.width / 3), y: f.midY), in: w, clickCount: 2)
+      try await ctx.waitUntil("the double-click renames b", timeout: 3) { app.sidebar.renamingTabID?.uuidString == t["b"] }
+      await ctx.sleep(0.8)
+      let editor = w.firstResponder as? NSTextView
+      let field = editor?.delegate as? SidebarNSTextField
+      ctx.expect(app.sidebar.renamingTabID?.uuidString == t["b"], "b is still being renamed 0.8 s later",
+                 app.sidebar.renamingTabID?.uuidString ?? "nil")
+      ctx.expect(field != nil && field?.isHiddenOrHasHiddenAncestor == false, "the list's rename field has the keys",
+                 String(describing: w.firstResponder.map { type(of: $0) }))
+    }
+
     s.test("sidebar: a page row looks the same with its tap button as with the old button: plain, selected, hovered and loading",
            requires: [.shellDriver, .fixtures, .captures]) { ctx in
       let (d, w) = try await ctx.shell()

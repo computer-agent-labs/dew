@@ -84,6 +84,28 @@ public final class ModelChangeLog {
     public var library = false
   }
 
+  /// What a drain took out is changed again: its save didn't go through (`SessionStore`), so the next one writes these
+  /// items as they are then. Items changed since stay as they are (the same objects); recorded even inside
+  /// `withoutRecording`, which only keeps new changes out.
+  public func markChangedAgain(_ d: Drained) {
+    let wasEmpty = isEmpty
+    for tab in d.tabs { dirtyTabs[ObjectIdentifier(tab)] = tab }
+    for workspace in d.workspaces { dirtyWorkspaces[ObjectIdentifier(workspace)] = workspace }
+    for folder in d.folders { dirtyFolders[ObjectIdentifier(folder)] = folder }
+    for divider in d.dividers { dirtyDividers[ObjectIdentifier(divider)] = divider }
+    for tab in d.applets { dirtyApplets[ObjectIdentifier(tab)] = tab }
+    dirtyProfiles.formUnion(d.profiles)
+    for site in d.sites { dirtySites[ObjectIdentifier(site)] = site }
+    removedSites.formUnion(d.removedSites)
+    dirtyLinkRules.formUnion(d.linkRules)
+    dirtyTweaks.formUnion(d.tweaks)
+    dirtyBookmarks.formUnion(d.bookmarks)
+    dirtySettings.formUnion(d.settings)
+    currentWorkspaceDirty = currentWorkspaceDirty || d.currentWorkspace
+    libraryDirty = libraryDirty || d.library
+    if wasEmpty && !isEmpty { onFirstChange?() }
+  }
+
   public func drain() -> Drained {
     let d = Drained(tabs: Array(dirtyTabs.values), workspaces: Array(dirtyWorkspaces.values), folders: Array(dirtyFolders.values),
                     dividers: Array(dirtyDividers.values), applets: Array(dirtyApplets.values), profiles: dirtyProfiles,

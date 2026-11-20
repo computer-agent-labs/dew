@@ -40,7 +40,7 @@ struct SetupStepHeader: View {
     HStack(spacing: 12) {
       // Without a way back the chevron goes and the dots sit on the title's edge.
       if showsBack {
-      Button(action: back) {
+      Button { if !SetupPress.isRepeatClick { back() } } label: {
         Image(systemName: "chevron.left")
           .font(.system(size: 13, weight: .semibold))
           .foregroundStyle(.secondary)
@@ -94,7 +94,7 @@ struct SetupPrimaryButton: View {
   let action: () -> Void
 
   var body: some View {
-    Button(action: action) {
+    Button { if !SetupPress.isRepeatClick { action() } } label: {
       HStack(spacing: 7) {
         Text(title)
         if let icon { Image(systemName: icon).font(.system(size: 12, weight: .bold)) }
@@ -125,7 +125,7 @@ struct SetupSecondaryButton: View {
   let action: () -> Void
 
   var body: some View {
-    Button(title, action: action)
+    Button(title) { if !SetupPress.isRepeatClick { action() } }
       .buttonStyle(SignInCardButtonStyle(.quiet))
       .disabled(disabled)
       .e2eFrame(id)
@@ -290,10 +290,15 @@ struct SetupRowBadge: View {
   }
 }
 
-/// A small text button in a callout ("Try again", "Open Settings").
+/// An action in a callout ("Try again", "Open Settings").
 struct SetupCalloutAction: Identifiable {
+  /// `link`: mandarin text, side by side with the others. A wait's one row (three links crammed in one row would
+  /// wrap): `filled`, the step to take, and `tinted` beside it, as small buttons; `quiet`, grey text at the
+  /// row's end, the way out.
+  enum Kind { case link, filled, tinted, quiet }
   let title: String
   let id: String
+  var kind = Kind.link
   let run: () -> Void
 }
 
@@ -312,38 +317,77 @@ struct SetupPromptCallout: View {
     let dark = colorScheme == .dark
     let tint = done ? Color.green : SetupColors.accent
     let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-    HStack(alignment: .center, spacing: 7) {
+    HStack(alignment: .top, spacing: 9) {
+      // On the title's line, not floating in the middle of a tall callout.
       Image(systemName: icon)
-        .font(.system(size: 12, weight: .bold))
+        .font(.system(size: 9.5, weight: .bold))
         .foregroundStyle(done ? Color.white : SetupColors.onAccent)
-        .frame(width: 22, height: 22)
+        .frame(width: 18, height: 18)
         .background(Circle().fill(done ? Color.green : SetupColors.accent))
-      VStack(alignment: .leading, spacing: 1) {
+      VStack(alignment: .leading, spacing: 0) {
         Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
-        Text(LocalizedStringKey(detail)).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          .frame(minHeight: 18)
+        Text(LocalizedStringKey(detail)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineSpacing(2)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.top, 2)
         if !actions.isEmpty {
-          HStack(spacing: 14) {
-            ForEach(actions) { action in
-              Button(action.title, action: action.run)
-                .buttonStyle(.dewPlain)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(SetupColors.accent)
-                .e2eFrame("setup.callout.\(action.id)")
+          let links = actions.allSatisfy { $0.kind == .link }
+          HStack(spacing: links ? 14 : 8) {
+            ForEach(actions.filter { $0.kind != .quiet }) { button($0) }
+            if actions.contains(where: { $0.kind == .quiet }) {
+              Spacer(minLength: 8)
+              ForEach(actions.filter { $0.kind == .quiet }) { button($0) }
             }
           }
-          .padding(.top, 5)
+          .padding(.top, links ? 5 : 10)
         }
       }
       Spacer(minLength: 0)
     }
     // The disc and the text on the lists' columns (disc centre 19 pt in, text 37 pt in).
-    .padding(.leading, 8)
-    .padding(.trailing, 11)
-    .padding(.vertical, 9)
+    .padding(.leading, 10)
+    .padding(.trailing, 12)
+    .padding(.vertical, 12)
     .background {
       // The list's own neutral glass, only its edge tinted: the colour is the disc's.
       shape.fill(dark ? Color.white.opacity(0.06) : Color.white.opacity(0.55))
         .overlay { shape.strokeBorder(tint.opacity(0.35), lineWidth: 1) }
+    }
+  }
+
+  @ViewBuilder private func button(_ action: SetupCalloutAction) -> some View {
+    let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+    switch action.kind {
+    case .link:
+      Button(action.title) { if !SetupPress.isRepeatClick { action.run() } }
+        .buttonStyle(.dewPlain)
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(SetupColors.accent)
+        .e2eFrame("setup.callout.\(action.id)")
+    case .filled, .tinted:
+      let filled = action.kind == .filled
+      Button { if !SetupPress.isRepeatClick { action.run() } } label: {
+        Text(action.title)
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundStyle(filled ? SetupColors.onAccent : SetupColors.accent)
+          .lineLimit(1)
+          .fixedSize()
+          .padding(.horizontal, 10)
+          .frame(height: 24)
+          .background(shape.fill(filled ? SetupColors.accent : SetupColors.accent.opacity(0.16)))
+          .contentShape(shape)
+      }
+      .buttonStyle(SignInPressStyle())
+      .e2eFrame("setup.callout.\(action.id)")
+    case .quiet:
+      Button { if !SetupPress.isRepeatClick { action.run() } } label: {
+        Text(action.title).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+          .lineLimit(1).fixedSize()
+          .frame(height: 24)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(SignInPressStyle())
+      .e2eFrame("setup.callout.\(action.id)")
     }
   }
 }
@@ -421,5 +465,20 @@ struct SetupListWell: View {
     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     shape.fill(dark ? Color.white.opacity(0.05) : Color.white.opacity(0.55))
       .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07), lineWidth: 0.5) }
+  }
+}
+
+/// The setup's step buttons (Continue, Back, the quiet one, a callout's) go on once per click: each step's main action
+/// sits where the one before had it, so a double-click's second click pressed the next step's button too (a page
+/// skipped, "Continue with Chrome" straight into the import, "Make Dew my default" past the welcome card).
+@MainActor
+enum SetupPress {
+  /// The press is the second (or a later) click of a multiple click. Only a click just now: a press that comes as no
+  /// event (VoiceOver's) finds the last one received, maybe an old double-click elsewhere.
+  static var isRepeatClick: Bool {
+    guard let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type),
+          ProcessInfo.processInfo.systemUptime - event.timestamp < NSEvent.doubleClickInterval else { return false }
+    // Pointer action: none — reads the press's click count; the buttons it guards carry their own actions
+    return event.clickCount > 1
   }
 }

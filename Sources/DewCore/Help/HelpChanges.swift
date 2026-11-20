@@ -184,6 +184,7 @@ public enum HelpShortcutRules {
   /// Why `shortcut` can't be used, or nil. `glyphs` writes it as the person reads it.
   public static func problem(_ shortcut: Shortcut, glyphs: String, singleKeysOff: Bool) -> String? {
     let plain = Shortcut(shortcut.key, shortcut.modifiers)
+    if plain.quitsDew { return "\(glyphs) quits Dew." }
     if macOS.contains(plain) { return "\(glyphs) belongs to macOS." }
     if editing.contains(plain) { return "\(glyphs) is for copying, pasting and undoing text everywhere." }
     if bare.contains(plain) { return "\(glyphs) on its own is for pages and text fields." }

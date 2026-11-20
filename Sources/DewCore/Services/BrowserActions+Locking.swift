@@ -8,8 +8,8 @@ extension BrowserActions {
 
   /// Sets the page's lock where it is, without moving it (a drop already put it in its place; `toggleLock` moves it).
   /// Locked, it keeps the address it has; a New Page has none yet and takes its first one (`BrowserTab.url`). Dew Agent
-  /// names a page only when it's locked by Lock itself (`onTabLocked`, `setLocked`), not one locked with its folder or
-  /// by where it was dropped.
+  /// names a page locked by Lock itself (`onTabLocked`, `setLocked`) or by a drop (`applyDroppedLock`), not one locked
+  /// here with its folder.
   /// A Main page unlocked lets go of its locked subpages: they stay above the hairline, pages of their own, as nothing
   /// under it is locked (`LockedSection`; the caller's `FolderLayout.normalize` puts them there).
   /// With Classic sidebar on, nothing: a drop, a folder or a section doesn't change a page's lock there.
@@ -29,6 +29,15 @@ extension BrowserActions {
         LockedSection.promote(child)
       }
     }
+  }
+
+  /// A page a drop locks (on the Locked section, a slot above the hairline, the split screen's locked pages) takes the
+  /// lock as `applyLock` gives it, and Dew Agent names it as Lock does (`onTabLocked`: moving a page into Locked renames
+  /// it too). One already locked, or unlocked by the drop, isn't named.
+  public func applyDroppedLock(_ locked: Bool, to tab: BrowserTab) {
+    let wasLocked = tab.locked
+    applyLock(locked, to: tab)
+    if !wasLocked, tab.locked { onTabLocked?(tab) }
   }
 
   /// The folder takes `locked`, and so does every page in it that isn't a subpage (wherever it is now: the split screen

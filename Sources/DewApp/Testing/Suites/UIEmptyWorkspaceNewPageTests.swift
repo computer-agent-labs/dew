@@ -30,7 +30,10 @@ extension UISuites {
         await ctx.sleep(0.3)
         app.actions.editWorkspace(ws, title: "Projects", icon: "🧹")
         ws.liveState.editingAttribute = nil
-        try await ctx.waitUntil("empty: only the New Page button", timeout: 3) { rows() == ["create.main"] }
+        // Named, Lazy Search opens in it by itself; given up here, to start from the empty workspace.
+        try await ctx.waitUntil("named: Lazy Search opens in it", timeout: 3) { lazySearchOpen() }
+        env.modals.clickOut(keyboardShortcut: true)
+        try await ctx.waitUntil("empty: only the New Page button", timeout: 3) { !lazySearchOpen() && rows() == ["create.main"] }
         await ctx.sleep(0.3)   // the title drawn with its name
         _ = ctx.capture(w, "\(shot)-1-empty")
 

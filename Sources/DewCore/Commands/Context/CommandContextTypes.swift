@@ -270,12 +270,15 @@ public struct ToastRequest: Sendable, Hashable {
   public var shortcutText: String?
   public var showDismiss: Bool
   public var primary: Bool
+  /// A file the toast is about: it gets "Show in Finder" (a saved member card).
+  public var revealURL: URL?
 
   public init(id: String? = nil, title: String, subtitle: String? = nil, icon: String? = nil, importance: ToastImportance = .normal,
               sentiment: ToastSentiment = .default, decaying: Bool = false, shortcut: Shortcut? = nil, shortcutText: String? = nil,
-              showDismiss: Bool = true, primary: Bool = true) {
+              showDismiss: Bool = true, primary: Bool = true, revealURL: URL? = nil) {
     self.id = id; self.title = title; self.subtitle = subtitle; self.icon = icon; self.importance = importance; self.sentiment = sentiment
     self.decaying = decaying; self.shortcut = shortcut; self.shortcutText = shortcutText; self.showDismiss = showDismiss; self.primary = primary
+    self.revealURL = revealURL
   }
 
   /// A Dew Agent feature asked for on a private page (nothing of private browsing goes to the backend). Passive

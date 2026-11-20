@@ -70,6 +70,7 @@ public final class MockBrowserEngine: BrowserEngine {
   }
   public func flushCookies(profile: ProfileKind) async {}
   public func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
+    allowedOnce[profile]?.remove("\(kind.rawValue)|\(origin.absoluteString)")
     contentSettings["\(kind.rawValue)|\(origin.absoluteString)"] = value
     profileContentSettings[profile, default: [:]]["\(kind.rawValue)|\(origin.absoluteString)"] = value
   }
@@ -85,6 +86,17 @@ public final class MockBrowserEngine: BrowserEngine {
 
   public func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue {
     profileContentSettings[profile]?["\(kind.rawValue)|\(origin.absoluteString)"] ?? .default
+  }
+  /// One-time grants (`simulateAllowOnce`), per profile: an Allow `contentSetting` reads, ended by any write there.
+  private var allowedOnce: [ProfileKind: Set<String>] = [:]
+  /// The page's prompt was allowed for this visit only (Chrome's "Allow this time").
+  public func simulateAllowOnce(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) {
+    setContentSetting(kind, origin: origin, value: .allow, profile: profile)
+    allowedOnce[profile, default: []].insert("\(kind.rawValue)|\(origin.absoluteString)")
+  }
+  public func contentSettingIsAllowedOnce(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> Bool {
+    allowedOnce[profile]?.contains("\(kind.rawValue)|\(origin.absoluteString)") == true
+      && contentSetting(kind, origin: origin, profile: profile) == .allow
   }
   public func deleteProfileData(_ profile: ProfileKind) async {}
   public private(set) var deletedWebsiteData: [(sites: [String], profile: ProfileKind)] = []
@@ -987,9 +999,13 @@ public final class MockExternalProtocolRequest: ExternalProtocolRequest {
 public final class MockPermissionRequest: PermissionRequest {
   public let origin: URL?
   public let kinds: Set<PermissionKind>
+  /// What a test says the engine can grant once (`PermissionRequest.canAllowOnce`).
+  public var canAllowOnce = false
   public private(set) var decision: PermissionDecision?
   public private(set) var remembered = false
   init(origin: URL?, kinds: Set<PermissionKind>) { self.origin = origin; self.kinds = kinds }
+  /// A request no page made (UI scenarios, tests).
+  public static func make(origin: URL?, kinds: Set<PermissionKind>) -> MockPermissionRequest { .init(origin: origin, kinds: kinds) }
   public func respond(_ decision: PermissionDecision, remember: Bool) {
     guard self.decision == nil else { return }
     self.decision = decision; remembered = remember
@@ -1003,9 +1019,15 @@ public final class MockMediaCaptureRequest: MediaCaptureRequest {
   public let site: URL?
   /// What a test says macOS keeps from the app (`MediaCaptureRequest.macOSTurnedOff`).
   public var macOSTurnedOff: Set<MediaCaptureKind> = []
+  /// What a test says the engine can grant once (`MediaCaptureRequest.canAllowOnce`).
+  public var canAllowOnce = false
   public private(set) var allowed: Set<MediaCaptureKind>?
+  public private(set) var remembered = false
   public init(origin: URL?, kinds: Set<MediaCaptureKind>, site: URL? = nil) { self.origin = origin; self.kinds = kinds; self.site = site }
-  public func respond(allowed: Set<MediaCaptureKind>, remember: Bool) { if self.allowed == nil { self.allowed = allowed } }
+  public func respond(allowed: Set<MediaCaptureKind>, remember: Bool) {
+    guard self.allowed == nil else { return }
+    self.allowed = allowed; remembered = remember
+  }
 }
 
 @MainActor

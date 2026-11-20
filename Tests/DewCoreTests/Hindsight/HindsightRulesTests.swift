@@ -38,6 +38,9 @@ final class HindsightRulesTests: XCTestCase {
     XCTAssertEqual(HindsightSites.category(of: URL(string: "https://www.icloud.com/mail/")!), .mail)
     XCTAssertEqual(HindsightSites.category(of: URL(string: "https://x.com/messages/123")!), .chat)
     XCTAssertNil(HindsightSites.category(of: URL(string: "https://x.com/someone/status/1")!))
+    // Microsoft's newer hosts for Outlook and Teams on the web.
+    XCTAssertEqual(HindsightSites.category(of: URL(string: "https://outlook.cloud.microsoft/mail/inbox")!), .mail)
+    XCTAssertEqual(HindsightSites.category(of: URL(string: "https://teams.cloud.microsoft/v2/")!), .chat)
   }
 
   func testTheKeepPeriodIsARuleNotAStamp() {
@@ -114,6 +117,17 @@ final class HindsightRulesTests: XCTestCase {
     XCTAssertEqual(reading.tick(at: start.addingTimeInterval(14)), [.init(tabID: tab, url: next)])
     reading.closed(tab)
     XCTAssertEqual(reading.tick(at: start.addingTimeInterval(200)), [])
+  }
+
+  func testWhatsReadWhilePausedDoesntAddUpTowardAKeepAfterIt() {
+    var reading = HindsightReading()
+    _ = reading.setFront(tab, url: url, at: start, paused: true)
+    XCTAssertEqual(reading.setFront(tab, url: url, at: start.addingTimeInterval(30), paused: true), [], "nothing kept during the pause")
+    XCTAssertEqual(reading.setFront(tab, url: url, at: start.addingTimeInterval(32)), [], "the pause is over")
+    XCTAssertEqual(reading.setFront(nil, url: nil, at: start.addingTimeInterval(33)), [], "1 s read since isn't 10")
+    _ = reading.setFront(tab, url: url, at: start.addingTimeInterval(40))
+    XCTAssertEqual(reading.tick(at: start.addingTimeInterval(48)), [], "1 s + 8 s")
+    XCTAssertEqual(reading.tick(at: start.addingTimeInterval(49)), [.init(tabID: tab, url: url)], "10 s read outside the pause")
   }
 
   func testAPostponedKeepIsDueAgain() {

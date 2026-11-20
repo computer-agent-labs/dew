@@ -263,7 +263,8 @@ public struct LazySearchSection: Identifiable, Equatable, Sendable {
 /// Text → URL for "Go to" / "Search".
 public enum SearchNavigation {
   public static func url(for text: String, engine: SearchEngine, forceSearch: Bool) -> URL? {
-    var search = text
+    // Spaces or a line break around a pasted address ("example.com ") don't make it a search.
+    var search = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if URL.isWebsite(search) && !forceSearch {
       // `host:port` reads as a scheme (`example.com:8080/a`) or doesn't parse (`127.0.0.1:8765/a`): it has none.
       let scheme = URL.isHostWithPort(search) ? nil : URL(string: search)?.scheme

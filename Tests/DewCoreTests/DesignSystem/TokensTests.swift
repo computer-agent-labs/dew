@@ -11,6 +11,8 @@ final class TokensTests: XCTestCase {
       let name = DewFont.brandPostScriptName(for: weight)
       XCTAssertEqual(NSFont(name: name, size: 12)?.fontName, name)
     }
+    // The member card's pixel font (the mascot's pet name).
+    XCTAssertEqual(NSFont(name: DewFont.pixelPostScriptName, size: 9)?.fontName, DewFont.pixelPostScriptName)
   }
 
   /// Found (ed3d5bd9e): the applet tiles, the page favicons and the footer's workspace title share one

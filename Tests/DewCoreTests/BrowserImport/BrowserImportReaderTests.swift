@@ -945,12 +945,14 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(payload.history.map(\.url), ["https://openai.com/", "https://chatgpt.com/"])
   }
 
-  /// macOS 27 guards Chrome, Brave, Edge and Firefox: every kind needs the "access data from …" OK first, then the
-  /// Keychain for cookies and passwords. Safari needs Full Disk Access; Arc and Zen nothing but the Keychain (Arc).
+  /// macOS 27 guards Chrome, Brave, Edge and Firefox (their folder's Authorize panel, else Files & Folders) and no
+  /// other browser: every kind needs it first, then the Keychain for cookies and passwords. Safari needs its folders
+  /// (Full Disk Access); Arc and Zen nothing but the Keychain (Arc). Before 27, none is guarded.
   func testPermissionsPerBrowserAndKind() {
     let saved = ImportBrowser.macOSProtectsBrowserData
     defer { ImportBrowser.macOSProtectsBrowserData = saved }
     ImportBrowser.macOSProtectsBrowserData = true
+    XCTAssertEqual(Set(ImportBrowser.allCases.filter(\.dataFolderIsProtected)), [.chrome, .brave, .edge, .firefox])
     XCTAssertEqual(ImportBrowser.chrome.permissions(for: .history), [.browserData])
     XCTAssertEqual(ImportBrowser.chrome.permissions(for: .cookies), [.browserData, .keychain])
     XCTAssertEqual(ImportBrowser.chrome.permissions(for: [.passwords, .cookies, .history]), [.browserData, .keychain])
@@ -962,7 +964,7 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(ImportBrowser.safari.permissions(for: [.history, .bookmarks]), [.fullDiskAccess])
     ImportBrowser.macOSProtectsBrowserData = false
     XCTAssertEqual(ImportBrowser.chrome.permissions(for: .cookies), [.keychain])
-    XCTAssertFalse(ImportBrowser.chrome.dataFolderIsProtected)
+    XCTAssertEqual(ImportBrowser.allCases.filter(\.dataFolderIsProtected), [])
   }
 
   /// The folders a Safari import asks the user to authorize: `~/Library/Safari` for history and bookmarks, the
@@ -995,6 +997,15 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(scan.counts[.cookies], 6, "sites with cookies, counted without the Keychain")
     XCTAssertEqual(scan.counts[.extensions], 1)
     XCTAssertFalse(scan.blocked)
+  }
+
+  /// A browser macOS 27 protects but with no data folder (installed, never opened) isn't blocked: there's no switch for
+  /// it in Files & Folders, and the import waited for one for good.
+  func testAProtectedBrowserWithNoDataIsntBlocked() {
+    let saved = ImportBrowser.macOSProtectsBrowserData
+    defer { ImportBrowser.macOSProtectsBrowserData = saved }
+    ImportBrowser.macOSProtectsBrowserData = true
+    XCTAssertFalse(importer().scan(browser: .chrome).blocked)
   }
 
   func testMissingBrowserFailsEverything() {

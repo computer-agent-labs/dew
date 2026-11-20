@@ -126,14 +126,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   private func restoreFrame(_ saved: NSRect?) {
     guard let window else { return }
-    if var frame = saved {
-      if let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(frame) }) ?? NSScreen.main {
-        let visible = screen.visibleFrame
-        frame.size.width = min(max(frame.width, Metrics.windowMinSize.width), visible.width)
-        frame.size.height = min(max(frame.height, Metrics.windowMinSize.height), visible.height)
-        frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
-        frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
-      }
+    if let saved {
+      let frame = WindowPlacement.restoredFrame(saved, displays: NSScreen.screens.map(\.visibleFrame), fallback: NSScreen.main?.visibleFrame,
+                                                minSize: Metrics.windowMinSize)
       window.setFrame(frame, display: false)
     } else if let screen = NSScreen.main {
       window.setFrame(screen.visibleFrame, display: false)
@@ -365,6 +360,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // Left for the sign-in card: the next launch still opens in full screen once signed in.
     if app.isActiveWindow, !leavingFullScreenForSignIn { app.defaults.set(false, forKey: Self.fullScreenKey) }
     if leavingFullScreenForSignIn { updateSignInCard() }
+  }
+
+  /// The system's close button (full screen) and a script's `close window` close the last browser window as its close
+  /// light does (`BrowserWindows.shouldClose`).
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    app.services.windows.shouldClose(app)
   }
 
   func windowWillClose(_ notification: Notification) {

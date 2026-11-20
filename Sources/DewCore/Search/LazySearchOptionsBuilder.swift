@@ -55,7 +55,7 @@ struct LazySearchOptionsBuilder {
     var scored: [Scored] = []
 
     if let goTo = goToText() {
-      let isAddress = URL.isWebsite(text) || URL.isLocalPath(text)
+      let isAddress = URL.isWebsite(addressText) || URL.isLocalPath(addressText)
       let rank = snapshot.domains.firstIndex(of: goTo)
       let score = LazySearchScoring.goToScore(typedIsAddress: isAddress, domainRank: rank)
       scored.append(Scored(score: max(score, 1), kind: .goTo, option: goToOption(goTo)))
@@ -127,7 +127,7 @@ struct LazySearchOptionsBuilder {
     var sections: [LazySearchSection] = []
     if !leads.isEmpty { sections.append(section("", leads.map { relabel($0.option, section: "Best") })) }
     // Nobody searches a full address ("https://…", as ⌘L shows the page's): no Search row then.
-    let fullAddress = text.contains("://") && URL.isWebsite(text)
+    let fullAddress = addressText.contains("://") && URL.isWebsite(addressText)
     if !fullAddress {
       var rows = searchSection().options
       // A question or an instruction ("what does this page say about refunds", "summarize the reviews") is also offered
@@ -752,9 +752,13 @@ struct LazySearchOptionsBuilder {
   /// "Go to" text: a known domain offered inline, a website, or a local path ending in "/".
   private func goToText() -> String? {
     if let suggestion = model.currentAutocompleteSuggestion, snapshot.domainSet.contains(suggestion) { return suggestion }
-    if URL.isWebsite(text) || URL.isLocalPath(text) { return text }
+    if URL.isWebsite(addressText) || URL.isLocalPath(addressText) { return addressText }
     return nil
   }
+
+  /// What's typed as an address: without the spaces or line break around it ("example.com " pasted is Go to, not a
+  /// search for it).
+  private var addressText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   private func goToOption(_ urlString: String) -> LazySearchOption {
     let websiteURL = urlString.components(separatedBy: "://").count == 1 ? "https://\(urlString)" : urlString

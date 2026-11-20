@@ -29,7 +29,10 @@ public struct HindsightReading: Sendable {
 
   /// The page in front changed (nil: none, Dew isn't the active app, its window isn't key, a sheet covers it...).
   /// Returns what's due: the page that left, when it was read on since its last keep.
-  public mutating func setFront(_ tabID: UUID?, url: URL?, at now: Date) -> [Due] {
+  /// `paused` (Hindsight paused): no page counts as in front, so what's read meanwhile doesn't add up toward a keep after
+  /// the pause either.
+  public mutating func setFront(_ tabID: UUID?, url: URL?, at now: Date, paused: Bool = false) -> [Due] {
+    if paused { return setFront(nil, url: nil, at: now) }
     if let front, front.tabID == tabID, pages[front.tabID]?.url == url { return tick(at: now) }
     var due = settle(at: now, leaving: true)
     front = nil

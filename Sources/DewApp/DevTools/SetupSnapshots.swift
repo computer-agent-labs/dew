@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import SwiftUI
 
 /// `--ui-scenario=setup` and `setupapps` (each on a fresh profile): every page of the setup in the card, in light and
 /// dark, named like the design mocks (`S2-import-light.png` …): the Arc path from the browsers to the welcome card (Look
@@ -33,7 +34,9 @@ enum SetupSnapshots {
     system.allowsDefaultBrowserChange = false
     system.allowsDockChange = false
     system.dock = NoDock()
-    system.accountForSnapshots = ("Ada", DateComponents(calendar: .current, year: 2026, month: 10, day: 1).date)
+    system.memberCardFollowsPointer = false
+    // A user id that draws Nibbles, the raccoon with a cookie (`MemberMascotTests`).
+    system.accountForSnapshots = ("Ada", DateComponents(calendar: .current, year: 2026, month: 10, day: 1).date, "snapshot-member-142")
     system.defaultBrowserForSnapshots = SetupImport.appURL(.arc, in: importer)
     system.refreshDefaultBrowser()
     return system
@@ -77,8 +80,21 @@ enum SetupSnapshots {
       await shot("S5-personalize", window)
       await system.model.next()
       await shot("S6-default", window)
-      system.model.advance()
+      // Straight to Welcome: the steps before it have grown (Browse in peace), so one more step no longer reaches it.
+      system.model.go(to: .welcome)
       await shot("S7-welcome", window)
+      #if DEBUG
+      // The card as the pointer leaves it at the top-right corner of its side.
+      system.memberCardTiltForSnapshots = CGPoint(x: 1, y: -1)
+      await shot("S7-welcome-tilt", window)
+      system.memberCardTiltForSnapshots = nil
+      // A name that takes two lines, pushing the mascot down.
+      system.memberNameForSnapshots = "Alexandria Montgomery"
+      await shot("S7-welcome-longname", window)
+      system.memberNameForSnapshots = nil
+      // Every member-card mascot as the app draws it, with its words, light and dark.
+      for dark in [false, true] { MascotSheet.write(dark: dark) }
+      #endif
     }
   }
 
@@ -95,6 +111,102 @@ enum SetupSnapshots {
       system.leaveImport()
       for id in ["gmail", "google calendar", "slack", "spotify"] { system.togglePick(id) }
       await shot("S3-apps", window)
+    }
+  }
+
+  /// macOS 27's Authorize step for Chrome (light): the real folder panel and its guide strip over Setup's "What comes
+  /// over" (`setupchromeauthorize`) or the import window (`importchromeauthorize`), then the card that says the
+  /// panel was closed. The fixture's Chrome folder stands in for the kept one (locked until the panel is up); the
+  /// panel never authorizes. `<name>-panel.png`: the screen under the window, the panel and its strip (the panel's own
+  /// drawing is the panel service's, so a capture of Dew's windows gets it blank; this needs Screen Recording and a
+  /// shown desktop: a foreground run). `<name>.png` (the scenario's own capture): the card after it's closed.
+  static func runChromeAuthorize(app: AppState, window: NSWindow, inSetup: Bool, name: String) async {
+    guard let importer = (NSApp.delegate as? AppDelegate)?.importer else { return }
+    NSApp.appearance = NSAppearance(named: .aqua)
+    let system = inSetup ? makeSystem(app: app) : nil
+    if !inSetup, restore == nil, let home = try? FixtureChromeHome.make() {
+      let locator = importer.locator
+      importer.locator = BrowserImportLocator(homeDirectory: home)
+      restore = {
+        importer.locator = locator
+        try? FileManager.default.removeItem(at: home)
+      }
+    }
+    let protects = ImportBrowser.macOSProtectsBrowserData, authorize = importer.authorizeFolder
+    let chrome = importer.locator.dataDirectory(for: .chrome)
+    ImportBrowser.macOSProtectsBrowserData = true
+    importer.treatsFixtureHomeAsProtected = true
+    try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
+    importer.authorizeFolder = { folder, prompt in
+      // Readable again for the panel's own listing; closed below without Authorize.
+      try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+      return await ImportFolderPanel.authorize(folder, prompt: prompt)
+    }
+    defer {
+      ImportFolderPanel.cancel()
+      try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
+      ImportBrowser.macOSProtectsBrowserData = protects
+      importer.treatsFixtureHomeAsProtected = false
+      importer.authorizeFolder = authorize
+      NSApp.appearance = nil
+    }
+    let flow: ImportFlow?
+    if let system {
+      app.onboarding = system
+      await until { !system.sources.isEmpty }
+      system.chooseSource(.chrome)
+      await system.showWhatComesOver()
+      system.importFlow?.selectedTypes.subtract([.passwords, .cookies])
+      try? await Task.sleep(for: .milliseconds(800))
+      system.bringItOver()
+      flow = system.importFlow
+    } else {
+      importer.presentImport(browser: .chrome)
+      try? await Task.sleep(for: .milliseconds(800))
+      flow = importer.currentFlow
+      flow?.selectedTypes = [.history, .bookmarks]
+      if let flow { importer.startImport(flow) }
+    }
+    await until { NSApp.windows.contains { $0 is NSOpenPanel && $0.isVisible } }
+    try? await Task.sleep(for: .milliseconds(1500))
+    if let panel = NSApp.windows.first(where: { $0 is NSOpenPanel && $0.isVisible }) {
+      let area = ([window, panel] + (panel.childWindows ?? [])).map(\.frame).reduce(NSRect.null) { $0.union($1) }
+      WindowSnapshot.writeScreen(area.insetBy(dx: -24, dy: -24), to: UIScenarios.snapshotDir.appendingPathComponent("\(name)-panel.png"))
+    }
+    ImportFolderPanel.cancel()
+    await until { flow?.problem != nil }
+    try? await Task.sleep(for: .milliseconds(800))
+  }
+
+  /// The import window waiting for the Files & Folders switch, its step in the browser card's lower part:
+  /// `<name>-chrome.png` and `<name>-edge.png` in light (each in its browser's tint), `<name>-chrome-dark.png`.
+  static func runImportWaiting(app: AppState, window: NSWindow, name: String) async {
+    guard let importer = (NSApp.delegate as? AppDelegate)?.importer else { return }
+    if restore == nil, let home = try? FixtureChromeHome.make() {
+      // Edge reads the same Chromium profile.
+      try? FileManager.default.copyItem(at: home.appendingPathComponent("Library/Application Support/Google/Chrome"),
+                                        to: home.appendingPathComponent("Library/Application Support/Microsoft Edge"))
+      let locator = importer.locator
+      importer.locator = BrowserImportLocator(homeDirectory: home)
+      restore = {
+        importer.locator = locator
+        try? FileManager.default.removeItem(at: home)
+      }
+    }
+    defer { NSApp.appearance = nil }
+    for (browser, appearance, suffix) in [(ImportBrowser.chrome, NSAppearance.Name.aqua, "chrome"), (.edge, .aqua, "edge"),
+                                          (.chrome, .darkAqua, "chrome-dark")] {
+      NSApp.appearance = NSAppearance(named: appearance)
+      importer.dismiss()
+      try? await Task.sleep(for: .milliseconds(500))
+      importer.presentImport(browser: browser)
+      await until { importer.currentFlow?.stage == .confirm && importer.currentFlow?.browser == browser }
+      try? await Task.sleep(for: .milliseconds(1200))
+      guard let flow = importer.currentFlow else { continue }
+      flow.selectedTypes = [.history, .bookmarks]
+      flow.access = .waitingForBrowserData
+      try? await Task.sleep(for: .milliseconds(1100))
+      WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent("\(name)-\(suffix).png"))
     }
   }
 
@@ -131,3 +243,39 @@ enum SetupSnapshots {
     func add(_ appURL: URL, bundleID: String?) -> Bool { false }
   }
 }
+
+#if DEBUG
+/// Snapshots: the 94 member-card mascots (`MemberMascot.all`, in order) on a sheet, each drawn as the card draws it
+/// (pixel art, no smoothing, on the card's tint) with its pet name and what it shows under it (`mascots-light.png`,
+/// `mascots-dark.png`).
+private struct MascotSheet: View {
+  let dark: Bool
+
+  var body: some View {
+    LazyVGrid(columns: Array(repeating: GridItem(.fixed(118), spacing: 8), count: 10), spacing: 10) {
+      ForEach(Array(MemberMascot.all.enumerated()), id: \.offset) { index, mascot in
+        VStack(spacing: 4) {
+          DewImage.mascot(mascot.key).resizable().interpolation(.none).aspectRatio(contentMode: .fit)
+            .frame(width: 100, height: 100)
+          Text(verbatim: "\(index + 1). \(mascot.name)\n\(mascot.description)")
+            .font(.system(size: 10, weight: .medium)).lineLimit(2).truncationMode(.tail)
+            .multilineTextAlignment(.center).frame(width: 118, height: 28, alignment: .top)
+        }
+      }
+    }
+    .padding(16)
+    .foregroundStyle(dark ? Color.white.opacity(0.85) : Color.black.opacity(0.75))
+    .background(Swatch.peachCarbon.opacity(dark ? 0.9 : 1))
+    .background(dark ? Color.black : Color.white)
+    .environment(\.colorScheme, dark ? .dark : .light)
+  }
+
+  @MainActor static func write(dark: Bool) {
+    let renderer = ImageRenderer(content: MascotSheet(dark: dark))
+    renderer.scale = 1
+    guard let cg = renderer.cgImage,
+          let data = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { return }
+    try? data.write(to: UIScenarios.snapshotDir.appendingPathComponent("mascots-\(dark ? "dark" : "light").png"))
+  }
+}
+#endif

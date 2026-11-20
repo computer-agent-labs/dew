@@ -30,6 +30,27 @@ final class SavedAddressTests: XCTestCase {
     XCTAssertTrue(home.sameContents(as: SavedAddress(label: "Other", fullName: "jane appleseed", street: "12 Main St\nApt 4", city: "Springfield",
                                                      region: "il", postcode: "62704", country: "United States", phone: "+1 217 555 0100",
                                                      email: "JANE@example.com")))
+
+    // What filling `home` leaves in a form and its submit reports: both street lines on one line, the country's code (a
+    // short text field) and the state's name (a select's text), the phone as the page formats it. Nothing new: no
+    // "Save address?" (a second entry) and no "Update address?".
+    let filled = SavedAddress(fullName: "Jane Appleseed", street: "12 Main St, Apt 4", city: "Springfield", region: "Illinois",
+                              postcode: "62704", country: "US", phone: "+1 (217) 555-0100", email: "jane@example.com")
+    XCTAssertTrue(home.sameContents(as: filled), "the same address in the form's spellings")
+    XCTAssertTrue(home.isSamePlace(as: filled), "street lines joined on one line are the same street")
+    var national = filled
+    national.phone = "217 5550100"
+    XCTAssertTrue(home.sameContents(as: national), "a phone box without the country code")
+    national.email = "jane.a@example.com"
+    XCTAssertEqual(home.merging(national).phone, home.phone, "an update keeps the saved +1")
+    var newPhone = filled
+    newPhone.phone = "+1 217 555 0199"
+    XCTAssertFalse(home.sameContents(as: newPhone))
+    let updated = home.merging(newPhone)
+    XCTAssertEqual(updated.phone, "+1 217 555 0199", "a new detail is taken")
+    XCTAssertEqual([updated.street, updated.region, updated.country], [home.street, home.region, home.country],
+                   "the saved spellings stay where the form only wrote them differently")
+    XCTAssertFalse(home.sameContents(as: SavedAddress(street: "12 Main St, Apt 5", city: "Springfield", region: "IL", postcode: "62704")))
   }
 
   func testDecodesOlderEntries() throws {

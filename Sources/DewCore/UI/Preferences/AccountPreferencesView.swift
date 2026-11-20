@@ -1,32 +1,48 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Settings › Account: avatar, name, email with "Signed in with …", "Log out" (with a confirmation); "Bring over your
 /// SigmaOS data" while SigmaOS is on this Mac and something of it hasn't come over (`SigmaOSOffer`); the check-in's last error
-/// with "Retry"; then Sync; last, "Delete account" (`DELETE /v1/me`, after a confirmation). Signed out: the one way in
+/// with "Retry"; then Sync; last, "Delete account" (`DELETE /v1/me`, after a confirmation). Signed in, their member card
+/// stands on the left and those groups scroll beside it (Arc's Settings). Signed out: the one way in
 /// ("Sign in"), for Sync and Dew Agent too. No membership: Dew has no plans (2026-10-30).
 struct AccountPreferencesView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let env: CommandEnvironment
   @Environment(\.settingsSheets) private var sheets
+  @Environment(\.memberCardLogo) private var cardLogo
+  @Environment(\.colorScheme) private var colorScheme
+  /// The Share button's own view, for the share menu to open from.
+  @State private var shareAnchor = ShareAnchor.Box()
 
   var body: some View {
     if let backend = env.backend {
       let account = backend.account
-      SettingsPage(id: "account") {
-        if account.isSignedIn, let profile = account.profile {
-          signedIn(profile, account: account, backend: backend)
-          if let sync = backend.sync {
-            SyncSettingsGroups(backend: backend, sync: sync)
-          }
-          deleteAccountGroup(profile, account: account)
-        } else {
-          signedOut(account)
-          // What to sync and the local backups stay reachable signed out (restoring needs no account). Signed in
-          // before the check-in brought the profile: the cloud row too.
-          if let sync = backend.sync {
-            SyncSettingsGroups(backend: backend, sync: sync, signedIn: account.isSignedIn)
+      let profile = account.isSignedIn ? account.profile : nil
+      // The card only with a user id: before the check-in brings it (an old cached profile), none, so never a
+      // stand-in mascot. One page either way, so its scroll position survives the card arriving.
+      let cardFor = profile.flatMap { profile in profile.userID.flatMap { $0.isEmpty ? nil : (profile, $0) } }
+      HStack(alignment: .top, spacing: cardFor == nil ? 0 : Self.cardGap) {
+        if let card = cardFor {
+          memberCard(card.0, userID: card.1)
+        }
+        SettingsPage(id: "account") {
+          if let profile {
+            signedIn(profile, account: account, backend: backend)
+            if let sync = backend.sync {
+              SyncSettingsGroups(backend: backend, sync: sync,
+                                 minimumTileWidth: cardFor == nil ? AutoSyncGrid.defaultMinimumTileWidth : Self.narrowTileWidth)
+            }
+            deleteAccountGroup(profile, account: account)
+          } else {
+            signedOut(account)
+            // What to sync and the local backups stay reachable signed out (restoring needs no account). Signed in
+            // before the check-in brought the profile: the cloud row too.
+            if let sync = backend.sync {
+              SyncSettingsGroups(backend: backend, sync: sync, signedIn: account.isSignedIn)
+            }
           }
         }
       }
@@ -45,28 +61,22 @@ struct AccountPreferencesView: View {
       HStack(spacing: 12) {
         AccountAvatar(profile: profile, size: Self.avatarSize)
         VStack(alignment: .leading, spacing: 3) {
-          Text(profile.name.isEmpty ? profile.email : profile.name)
+          Text(profile.name.trimmingCharacters(in: .whitespaces).isEmpty ? profile.email : profile.name)
             .font(.system(size: 15, weight: .semibold))
+            // One line beside the card: a long email loses its middle, not its end.
+            .lineLimit(1)
+            .truncationMode(.middle)
             .e2eFrame("account.name")
-          // One line when it fits; a long email takes its own line, the method under it.
-          ViewThatFits(in: .horizontal) {
-            HStack(spacing: 0) {
-              AccountInfoRow(title: "", text: profile.email, copyable: true, compact: true)
+          // Always one line, so the row keeps its height: a long email (beside the member card) loses its middle
+          // first; the sign-in method stays whole.
+          HStack(spacing: 0) {
+            AccountInfoRow(title: "", text: profile.email, copyable: true, compact: true)
+              .layoutPriority(-1)
+            if let method = profile.signInMethod {
+              Text(" · Signed in with \(method.displayName)")
+                .font(SettingsMetrics.subtitleFont)
+                .foregroundColor(SettingsMetrics.secondaryText)
                 .fixedSize()
-              if let method = profile.signInMethod {
-                Text(" · Signed in with \(method.displayName)")
-                  .font(SettingsMetrics.subtitleFont)
-                  .foregroundColor(SettingsMetrics.secondaryText)
-                  .fixedSize()
-              }
-            }
-            VStack(alignment: .leading, spacing: 1) {
-              AccountInfoRow(title: "", text: profile.email, copyable: true, compact: true)
-              if let method = profile.signInMethod {
-                Text("Signed in with \(method.displayName)")
-                  .font(SettingsMetrics.subtitleFont)
-                  .foregroundColor(SettingsMetrics.secondaryText)
-              }
             }
           }
         }
@@ -102,8 +112,120 @@ struct AccountPreferencesView: View {
   /// The letter avatar or picture, at the size of the row's two lines of text.
   static let avatarSize: CGFloat = 40
 
+  /// Their member card (Welcome's, as in Arc's Settings): pinned at the top-left, level with the first group, while the
+  /// groups scroll beside it. Its mascot is the account's own (`MemberMascot`).
+  private func memberCard(_ profile: DewAccount.Profile, userID: String) -> some View {
+    let name = MemberCard.name(for: profile), mascot = MemberMascot.key(for: userID)
+    return VStack(spacing: 16) {
+      MemberCard(name: name, memberSince: profile.createdAt, mascot: mascot, idPrefix: "account")
+        .frame(width: MemberCard.size.width, height: MemberCard.size.height)
+        .e2eFrame("account.memberCard")
+      // Share and download, as under Arc's card: a picture of the card, in this window's look.
+      // The Settings rows' own buttons (Log out, Delete account): the same bordered look and padding, icons only, each
+      // named in its tooltip.
+      HStack(spacing: 8) {
+        cardButton("square.and.arrow.up", "Share your member card", id: "account.card.share") {
+          share(name: name, memberSince: profile.createdAt, mascot: mascot)
+        }
+        .background(ShareAnchor(box: shareAnchor))
+        cardButton("doc.on.doc", "Copy your member card", id: "account.card.copy") {
+          copy(name: name, memberSince: profile.createdAt, mascot: mascot)
+        }
+        cardButton("arrow.down.to.line", "Save your member card", id: "account.card.download") {
+          download(name: name, memberSince: profile.createdAt, mascot: mascot)
+        }
+      }
+    }
+    .padding(.top, 4)
+    .frame(height: SettingsMetrics.pageHeight, alignment: .top)
+  }
 
+  private func cardButton(_ symbol: String, _ label: String, id: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol)
+        .font(.system(size: 13, weight: .medium))
+        .frame(width: 16, height: 16)
+    }
+    .buttonStyle(Self.cardButtonStyle)
+    .fixedSize()
+    .dewToolTip(label)
+    .accessibilityLabel(label)
+    .e2eFrame(id)
+  }
 
+  /// The Settings buttons' fill and corner, with the same 6 pt all round the icon: 28 pt squares.
+  private static var cardButtonStyle: StandardButtonStyle {
+    var style = StandardButtonStyle.simple(.secondary, slim: true)
+    style.horizontalPadding = 6
+    style.verticalPadding = 6
+    return style
+  }
+
+  /// The picture on the clipboard, as a PNG and an image, for pasting into a message or a doc.
+  private func copy(name: String, memberSince: Date?, mascot: String) {
+    guard let png = cardPNG(name: name, memberSince: memberSince, mascot: mascot), let image = NSImage(data: png) else {
+      return cardFailed(nil, verb: "copy")
+    }
+    let board = NSPasteboard.general
+    board.clearContents()
+    guard board.writeObjects([image]), board.setData(png, forType: .png) else { return cardFailed(nil, verb: "copy") }
+    env.context.showToast(ToastRequest(title: "Copied your member card", icon: "doc.on.doc", sentiment: .positive))
+  }
+
+  private func cardPNG(name: String, memberSince: Date?, mascot: String) -> Data? {
+    MemberCard.png(name: name, memberSince: memberSince, mascot: mascot, dark: colorScheme == .dark, logo: cardLogo)
+  }
+
+  /// The share menu from the Share button, with the card as a named PNG file.
+  private func share(name: String, memberSince: Date?, mascot: String) {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Dew member card", isDirectory: true)
+    let url = folder.appendingPathComponent(MemberCard.fileName(for: name))
+    do {
+      guard let png = cardPNG(name: name, memberSince: memberSince, mascot: mascot) else { throw CocoaError(.fileWriteUnknown) }
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try png.write(to: url, options: .atomic)
+    } catch {
+      return cardFailed(error, verb: "share")
+    }
+    guard let anchor = shareAnchor.view else { return }
+    NSSharingServicePicker(items: [url]).show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+  }
+
+  /// Saved where downloads go (Settings › General › Save downloads to); "Ask each time" asks where, starting in Downloads.
+  private func download(name: String, memberSince: Date?, mascot: String) {
+    guard let png = cardPNG(name: name, memberSince: memberSince, mascot: mascot) else { return cardFailed(CocoaError(.fileWriteUnknown)) }
+    let fileName = MemberCard.fileName(for: name)
+    let url: URL
+    // A folder that's gone (moved, an unplugged drive) asks too.
+    if let folder = env.context.downloadsFolder, FileManager.default.fileExists(atPath: folder.path) {
+      url = MemberCard.freeURL(in: folder, fileName: fileName)
+    } else {
+      let panel = NSSavePanel()
+      panel.allowedContentTypes = [.png]
+      panel.nameFieldStringValue = fileName
+      panel.directoryURL = Preferences.defaultDownloadsFolder
+      guard panel.runModal() == .OK, let chosen = panel.url else { return }
+      url = chosen
+    }
+    do {
+      try png.write(to: url, options: .atomic)
+    } catch {
+      return cardFailed(error)
+    }
+    env.context.showToast(ToastRequest(title: "Saved your member card", subtitle: url.lastPathComponent, icon: "arrow.down.circle",
+                                       sentiment: .positive, revealURL: url))
+  }
+
+  private func cardFailed(_ error: Error?, verb: String = "save") {
+    env.context.showToast(ToastRequest(title: "Couldn't \(verb) your member card",
+                                       subtitle: error?.localizedDescription,
+                                       icon: "exclamationmark.triangle.fill", sentiment: .negative))
+  }
+
+  /// From the card to the groups: a group's own spacing.
+  static let cardGap = SettingsMetrics.groupSpacing
+  /// Sync's tiles beside the card: three across the narrower column (744 − 256 − 24 = 464 pt; 436 inside the row).
+  static let narrowTileWidth: CGFloat = 130
   private func confirmLogOut(_ account: DewAccount) {
     let modals = env.modals
     // Over Settings: Settings stays, on Account, signed out or not (it closed, and Cancel opened it again).
@@ -281,6 +403,20 @@ public struct AccountInfoRow: View {
     }
   }
 
+  /// Compact and too long for its line (Account's email beside the member card): the name before "@" ends in "…" and
+  /// "@domain" stays whole, so it still reads as your address (Copy copies all of it).
+  @ViewBuilder private var valueText: some View {
+    if compact, let at = text.lastIndex(of: "@"), at != text.startIndex {
+      HStack(spacing: 0) {
+        Text(verbatim: String(text[..<at])).lineLimit(1).truncationMode(.tail)
+        // Shortened last, but still able to (a very long domain).
+        Text(verbatim: String(text[at...])).lineLimit(1).truncationMode(.tail).layoutPriority(1)
+      }
+    } else {
+      Text(text)
+    }
+  }
+
   private var copyField: some View {
     Button {
       NSPasteboard.general.clearContents()
@@ -289,14 +425,12 @@ public struct AccountInfoRow: View {
       DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
     } label: {
       HStack(spacing: 5) {
-        Text(text)
+        valueText
           .font(compact ? SettingsMetrics.subtitleFont : .system(.body, design: .rounded))
           .foregroundColor(compact ? SettingsMetrics.secondaryText : .primary.opacity(0.8))
-          // Too long for its line: the middle goes, so both ends of an address stay (Copy copies all of it).
-          .lineLimit(compact ? 1 : nil)
-          .truncationMode(.middle)
         if !compact || hovered || copied {
-          Spacer(minLength: 0)
+          // Compact (Account's line): no spacer, so hovering never widens the field past its icon.
+          if !compact { Spacer(minLength: 0) }
           Image(systemName: copied ? "checkmark" : hovered ? "clipboard.fill" : "clipboard")
             .font(compact ? .system(size: 10, weight: .medium) : .body.weight(.medium))
             .foregroundColor(.secondary)
@@ -317,4 +451,18 @@ public struct AccountInfoRow: View {
     .accessibilityLabel("Copy \(text)")
     .animationWrapper(.fastSnap, value: hovered)
   }
+}
+
+/// A view behind a SwiftUI button that AppKit can open a menu from (the share menu needs a real view to point at).
+struct ShareAnchor: NSViewRepresentable {
+  final class Box { weak var view: NSView? }
+  let box: Box
+
+  func makeNSView(context: Context) -> NSView {
+    let view = NSView()
+    box.view = view
+    return view
+  }
+
+  func updateNSView(_ view: NSView, context: Context) { box.view = view }
 }

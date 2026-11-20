@@ -132,6 +132,37 @@ final class PasswordsControllerTests: XCTestCase {
     }
   }
 
+  /// The title-bar key button lists the page's logins (`.viewCredentials`) as soon as the page reports a login form; a
+  /// pick fills that form even when no field was clicked yet (before, "No login form found").
+  func testAPickFromTheKeyButtonFillsTheReportedFormWithoutAFocus() throws {
+    let controller = makeController()
+    send(controller, #"{"type":"fields","token":"subframe0001","hasPassword":true}"#, origin: "https://login.github.com", main: false)
+    send(controller, #"{"type":"fields","token":"\#(token)","hasPassword":true}"#)
+    send(controller, #"{"type":"fields","token":"subframe0002","hasPassword":true}"#, origin: "https://login.github.com", main: false)
+    let octo = SavedCredential(host: "github.com", username: "octo")
+    XCTAssertTrue(controller.canFill(tabID: tab, credential: octo))
+    try controller.fill(tabID: tab, credential: octo)
+    let script = try XCTUnwrap(scripts.last)
+    XCTAssertTrue(script.contains(#""action":"fill""#))
+    XCTAssertTrue(script.contains(#""token":"\#(token)""#), "the main frame's form, not a sub-frame reported after it")
+    XCTAssertTrue(script.contains(#""targetOrigin":"https:\/\/github.com""#))
+
+    // A form only in another site's frame is never a target.
+    let other = makeController()
+    send(other, #"{"type":"fields","token":"\#(token)","hasPassword":true}"#, origin: "https://evil.example", main: false)
+    XCTAssertTrue(other.tabsWithLoginFields.contains(tab))
+    XCTAssertFalse(other.canFill(tabID: tab, credential: octo))
+    XCTAssertThrowsError(try other.fill(tabID: tab, credential: octo)) {
+      XCTAssertEqual($0 as? PasswordsController.FillError, .noLoginField)
+    }
+
+    // The form belongs to its document.
+    controller.tabDidNavigate(tab)
+    XCTAssertThrowsError(try controller.fill(tabID: tab, credential: octo)) {
+      XCTAssertEqual($0 as? PasswordsController.FillError, .noLoginField)
+    }
+  }
+
   func testSavePrompt() throws {
     let controller = makeController()
     var prompts: [PasswordsController.PendingSave] = []
@@ -244,6 +275,16 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertTrue(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "u"))
     controller.tabDidClose(tab)
     XCTAssertFalse(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "u"), "nothing left pending once it closed")
+
+    // The prompt shows the page's first login; a second one on the page (its own form after a frame's) replaces the
+    // pending save, and the prompt still goes with the page.
+    send(controller, body)
+    controller.promptDidShow(for: tab)
+    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"v","password":"q"}"#,
+                      origin: URL(string: "https://gitlab.com"), isMainFrame: true, tabID: tab)
+    XCTAssertEqual(controller.pendingSaves[tab]?.host, "gitlab.com")
+    XCTAssertFalse(controller.isPromptOrphaned(byClosing: other, host: "github.com", username: "u"), "another page closing leaves it")
+    XCTAssertTrue(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "u"), "the page it was shown for closing takes it")
   }
 
   func testTwoStepLoginsUseTheRememberedUsername() {

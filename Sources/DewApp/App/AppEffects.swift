@@ -147,6 +147,16 @@ final class ModalPresenter {
     gone.forEach(Self.answerDefault)
   }
 
+  /// The pop-ups of these pages (they left this window's panes: another page or workspace shown here, the page moved to
+  /// another window) leave the window's questions without closing: each stays open with its page, unseen, until the page
+  /// shows again (`AppEffects.unseenPopup(of:)`). Returns whether any went.
+  @discardableResult
+  func hidePopups(of tabIDs: Set<UUID>) -> Bool {
+    let before = stack.count
+    stack.removeAll { if case .popup(_, let source) = $0 { return tabIDs.contains(source) } else { return false } }
+    return stack.count != before
+  }
+
   /// The alert, confirm or prompt `tabID`'s page is waiting on.
   func jsDialog(of tabID: UUID) -> Modal? {
     stack.first { if case .jsDialog = $0 { return askers[$0.id] == tabID } else { return false } }
@@ -379,8 +389,18 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func dismissModal() { app.modals.dismiss() }
   func unload(_ tab: BrowserTab) {
     miniWindows.close(tabID: tab.id)
+    if tab.liveState.pendingDeletion { closePopup(ofClosed: tab) }
     // A closed page (marked done before its unload): its browser closes after the window's commit.
     app.runtime.unload(tab, afterCommit: tab.liveState.pendingDeletion)
+  }
+
+  /// A closed page's pop-up closes with it (closed by `dew`, an agent, another window, a sync, its own script). Its card
+  /// left the window with the page (`ModalPresenter.hidePopups(of:)`), and nothing would show the page again to bring it
+  /// back: it stayed open, unseen, until quit. As a mini-window's Done closes its page's pop-up.
+  func closePopup(ofClosed tab: BrowserTab) {
+    guard let popup = app.runtime.popupHandle(for: tab) else { return }
+    app.runtime.closePopup(popup)
+    if let windows = app.services.windows { windows.popupDidClose(popup) } else { popupDidClose(popup) }
   }
 
   /// The group move's offer: how many links the profile's other workspaces have, with "Choose…"
@@ -556,7 +576,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
                                actionTitle: "Change", action: { [weak self, weak tab] in
       guard let self, let tab, tab.workspace != nil, !tab.liveState.pendingDeletion else { return }
       self.openLinkMiniWindow(for: tab, alreadyOpen: alreadyOpen)
-      Task { @MainActor [weak self] in self?.miniWindows.toggleWorkspaceList(tabID: tab.id) }
+      // At once: the list waits for its ⌄ to be in the new window (a Task's turn could still come before it).
+      self.miniWindows.showWorkspaceList(tabID: tab.id)
     }))
   }
 
@@ -668,6 +689,37 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     modals(for: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
   }
 
+  /// A Peek's page went full screen: it's kept as a proper subpage, as a ⌘-click makes one and as Keep as page does, a
+  /// subpage of the page it was opened from (an applet's: a page where its links go), and its full screen shows as that
+  /// page's. A Peek in a mini-window does what ⌘-click's "Open subpage?" Yes does there, without asking: the
+  /// mini-window folds back into the main window, the subpage opens there, and it goes full screen from there.
+  func peekWentFullScreen(_ popup: any BrowserHandle, from source: BrowserTab) {
+    let modals = modals(for: source)
+    modals.dismissPopup(browserID: popup.id)
+    @MainActor func keep(in window: AppState) {
+      window.runtime.keepPeek(popup)
+      window.refreshDisplayedTabs(immediately: true)
+      window.updateMouseShield()
+    }
+    if modals !== app.modals {
+      foldBackMiniWindow(of: source.id, source: source, then: keep(in:))
+    } else {
+      keep(in: app)
+    }
+  }
+
+  /// ⌘-click's "Open subpage?" Yes in a mini-window, and a Peek's full screen there (`peekWentFullScreen`): the main
+  /// window showing the page's workspace (the active one, shown again if it was closed) takes the mini-window's page
+  /// back without showing it, and its questions; `open` opens the subpage in that window, which then comes forward.
+  private func foldBackMiniWindow(of tabID: UUID, source: BrowserTab?, then open: (AppState) -> Void) {
+    let windows = app.services.windows!
+    if windows.active?.isClosed != false { windows.showActiveWindow() }
+    let target = source?.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
+    miniWindows.close(tabID: tabID, handingPromptsTo: target.modals, showingPage: false)
+    open(target)
+    windows.showActiveWindow()
+  }
+
   /// The mini-window in focus: the key one; behind another app (no key window), the one that was key last.
   var focusedMiniWindowTabID: UUID? {
     NSApp.keyWindow == nil ? miniWindows.lastKeyMiniWindowTabID : app.miniWindowTabID
@@ -744,12 +796,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
         .init(title: "Cancel", style: .cancel) { [weak prompt] in prompt?.answer(false) },
       ])) { [weak self, weak source] open in
       guard open, let self else { decide(false); return }
-      let windows = self.app.services.windows!
-      if windows.active?.isClosed != false { windows.showActiveWindow() }
-      let target = source?.workspace.flatMap(windows.window(showing:)) ?? self.app.activeApp
-      self.miniWindows.close(tabID: tabID, handingPromptsTo: target.modals, showingPage: false)
-      decide(true)
-      windows.showActiveWindow()
+      self.foldBackMiniWindow(of: tabID, source: source) { _ in decide(true) }
     }
     return true
   }
@@ -787,6 +834,14 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       return
     }
     modals(for: tab).present(.httpAuth(httpAuth), for: tab?.id)
+  }
+
+  /// The page's site permission and camera questions go with the document that asked (a reload, a link, its browser
+  /// closed): Chromium no longer waits on them, and a card left up answered nothing. Not while a pop-up of the page is up
+  /// (`isPageQuestion`: its questions are the pop-up's).
+  func pageQuestionsEnded(of tab: BrowserTab) {
+    app.modals.dismissQuestions(of: [tab.id])
+    miniWindows.modals(for: tab.id)?.dismissQuestions(of: [tab.id])
   }
   func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) {
     if let tab, turnedDownForJob(tab, "untrusted certificate") { certificateError.respond(proceed: false); return }

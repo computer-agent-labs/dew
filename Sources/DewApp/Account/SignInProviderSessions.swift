@@ -57,7 +57,7 @@ final class SignInProviders {
     })
   }
 
-  func google(config: DewBackendConfig, over window: NSWindow?) async throws -> (idToken: String, nonce: String) {
+  func google(config: DewBackendConfig, over window: NSWindow?) async throws -> GoogleSignIn.Grant {
     guard !isWorking else { throw DewAPIError.invalidInput("A sign-in is already in progress.") }
     isWorking = true
     let session = GoogleSignInSession(config: config)

@@ -140,64 +140,6 @@ static BOOL IsGhost(NSWindow* w) {
   return [objc_getAssociatedObject(w, kGhostMarkerKey) boolValue];
 }
 
-static const void* kBackgroundDialogNeedsUserKey = &kBackgroundDialogNeedsUserKey;
-
-// Automatic profile mirrors already have Dew's approval. Their Chrome confirmation sheets must not take
-// keyboard input from the user's window while the existing acceptor waits for Chrome's install-button delay.
-// Keep ordinary page dialogs and the visible fallback interactive.
-static BOOL IsBackgroundInstallDialog(NSWindow* w) {
-  if ([objc_getAssociatedObject(w, kBackgroundDialogNeedsUserKey) boolValue]) { return NO; }
-  DewBrowser* owner = GhostOwner(w.sheetParent) ?: GhostOwner(w.parentWindow);
-  return owner.autoApproveStoreInstalls;
-}
-
-// The Chrome confirmation dialog an acceptor (-acceptChromeDialogWithin:) is pressing: kept nearly invisible and
-// click-through until it is accepted or shown to the user. Chromium restores a new window's alpha to 1 when its first
-// frame arrives (AlphaInsteadOfCATransaction), so the alpha is held here rather than set once.
-static const void* kAcceptingDialogKey = &kAcceptingDialogKey;
-static const CGFloat kAcceptingDialogAlpha = 0.02;
-// Acceptors still waiting for their dialog to appear.
-static NSInteger g_dialogAcceptorsSearching = 0;
-
-// Marked when Chromium shows them (activationIndependence), before an acceptor has picked its dialog: any other
-// window marked meanwhile gets its normal look back once no acceptor is searching.
-static NSHashTable<NSWindow*>* MarkedAtShow() {
-  static NSHashTable* t = [NSHashTable weakObjectsHashTable];
-  return t;
-}
-
-// The dialog an acceptor has picked (it alone restores it); the others marked at show time are restored once no
-// acceptor is searching.
-static const void* kPickedDialogKey = &kPickedDialogKey;
-
-static BOOL IsAcceptingDialog(NSWindow* w) {
-  return [objc_getAssociatedObject(w, kAcceptingDialogKey) boolValue];
-}
-
-// Whether Chromium wants a held window to ignore the mouse (its own setting, before the hold and any it asks for during
-// it): what it gets back when the hold ends, so a non-interactive overlay stays one (and hidden).
-static const void* kWantsIgnoresMouseKey = &kWantsIgnoresMouseKey;
-
-static BOOL WantsIgnoresMouse(NSWindow* w) {
-  NSNumber* wanted = objc_getAssociatedObject(w, kWantsIgnoresMouseKey);
-  return wanted ? wanted.boolValue : w.ignoresMouseEvents;
-}
-
-static void SetAcceptingDialog(NSWindow* w, BOOL accepting) {
-  if (accepting && !IsAcceptingDialog(w)) {
-    objc_setAssociatedObject(w, kWantsIgnoresMouseKey, @(w.ignoresMouseEvents), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    w.ignoresMouseEvents = YES;  // pressed through accessibility; a click there goes to what's behind (not held yet:
-                                 // Chromium's own setting stays the one remembered)
-  }
-  objc_setAssociatedObject(w, kAcceptingDialogKey, accepting ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  if (!accepting) {
-    objc_setAssociatedObject(w, kWantsIgnoresMouseKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);  // the live value again
-  }
-  if (accepting) {
-    w.alphaValue = kAcceptingDialogAlpha;  // clamped by the setAlphaValue: hook from now on
-  }
-}
-
 // Chromium windows shown without activating the app while Dew was in the background. They open behind the app
 // in front; when Dew comes forward they come forward with it (clicking one Dew window brings only that one), so a page
 // waiting on its dialog isn't left waiting on one the user can't see.
@@ -216,7 +158,7 @@ static void RememberShownBehind(NSWindow* w) {
                                                      queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification*) {
                                                   for (NSWindow* b in ShownBehind().allObjects) {
-                                                    if (b.isVisible && !IsGhost(b) && !IsAcceptingDialog(b)) {
+                                                    if (b.isVisible && !IsGhost(b)) {
                                                       [b orderFront:nil];
                                                     }
                                                   }
@@ -230,43 +172,8 @@ static void RememberShownBehind(NSWindow* w) {
 // bar), and only because the user is working in it.
 static BOOL UserWorksInDewPanel(void) {
   NSWindow* key = NSApp.keyWindow;
-  return key && key.isVisible && !IsGhost(key) && !IsAcceptingDialog(key) &&
+  return key && key.isVisible && !IsGhost(key) &&
          ![objc_getAssociatedObject(key, kShownBehindKey) boolValue];
-}
-
-// A Views dialog attached to a ghost (sheet or child) while an acceptor searches may be the one it picks: held nearly
-// invisible from before its first frame, like one shown then (activationIndependence), and given its normal look back by
-// the same sweep if no acceptor picks it.
-static void MarkIfAcceptorMayPick(NSWindow* parent, NSWindow* dialog) {
-  if (g_dialogAcceptorsSearching > 0 && dialog && !dialog.isVisible && IsGhost(parent) && !IsGhost(dialog) &&
-      [NSStringFromClass(dialog.class) isEqualToString:@"NativeWidgetMacNSWindow"] && !DewIsHeldExtensionPrompt(dialog)) {
-    SetAcceptingDialog(dialog, YES);
-    [MarkedAtShow() addObject:dialog];
-  }
-}
-
-// An extension's own confirmation Dew took (DewExtensionPrompts.mm): held click-through and nearly invisible (never
-// key, kept out of the acceptors' sweep and search); only its answer orders it in.
-static const void* kHeldPromptKey = &kHeldPromptKey;
-
-BOOL DewIsHeldExtensionPrompt(NSWindow* w) {
-  return w && [objc_getAssociatedObject(w, kHeldPromptKey) boolValue];
-}
-
-void DewHoldExtensionPrompt(NSWindow* w) {
-  objc_setAssociatedObject(w, kHeldPromptKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  [MarkedAtShow() removeObject:w];
-  objc_setAssociatedObject(w, kPickedDialogKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  SetAcceptingDialog(w, YES);
-}
-
-BOOL DewIsInternalPageWindow(NSWindow* w) {
-  DewBrowser* owner = w ? GhostOwner(w) : nil;
-  return owner && owner.isInternal;
-}
-
-NSInteger DewDialogAcceptorsSearching(void) {
-  return g_dialogAcceptorsSearching;
 }
 
 static BOOL GhostKeyAllowed(NSWindow* w) {
@@ -359,28 +266,7 @@ static void HandKeyBack(NSWindow* from) {
   }
 }
 
-// What ShouldSuppressOverlay hides, asked of a window the acceptor might take for Chrome's dialog (held windows are
-// exempt there, so it can't have marked one shown while an acceptor searched): a bubble of an adopted window's hidden
-// toolbar, or one of its non-interactive overlays. Chrome's own dialogs are top-level or centred, and never are.
-static BOOL IsChromeUIOfAdoptedWindowIn(NSWindow* w, NSWindow* parent) {
-  if (!parent || !IsGhost(parent) || IsGhost(w) || ![NSStringFromClass(w.class) containsString:@"NativeWidget"] ||
-      ![GhostOwner(parent) hasForeignWindow]) {
-    return NO;
-  }
-  const DewChromeUIPlacement placement = ChromeUIPlacement(w, parent);
-  return placement == DewChromeUIHidden || (placement == DewChromeUIOutside && WantsIgnoresMouse(w));
-}
-
-static BOOL IsChromeUIOfAdoptedWindow(NSWindow* w) {
-  return IsChromeUIOfAdoptedWindowIn(w, w.parentWindow);
-}
-
 static BOOL ShouldSuppressOverlay(NSWindow* child) {
-  // Chrome's confirmation an acceptor is pressing (kept nearly invisible by its own rules), or shown to the person after
-  // all: never hidden as Chrome UI.
-  if (IsAcceptingDialog(child) || [objc_getAssociatedObject(child, kBackgroundDialogNeedsUserKey) boolValue]) {
-    return NO;
-  }
   if (IsSuppressedOverlay(child)) {
     return YES;
   }
@@ -452,120 +338,11 @@ static BOOL IsOrClaimGhost(NSWindow* w) {
   return NO;
 }
 
-// The window server's own alpha for a window, as Chromium's modal animations set it (CGSSetWindowAlpha, private).
-static void SetWindowServerAlpha(NSWindow* w, CGFloat alpha) {
-  typedef int32_t (*SetAlphaFn)(int32_t connection, int32_t window, float alpha);
-  typedef int32_t (*ConnectionFn)(void);
-  static SetAlphaFn setAlpha = (SetAlphaFn)dlsym(RTLD_DEFAULT, "CGSSetWindowAlpha");
-  static ConnectionFn connection = (ConnectionFn)dlsym(RTLD_DEFAULT, "_CGSDefaultConnection");
-  if (setAlpha && connection && w.windowNumber > 0) {
-    setAlpha(connection(), (int32_t)w.windowNumber, (float)alpha);
-  }
-}
-
-// Chrome's modal dialogs (the Web Store install confirmation, uninstall and re-enable ones, an extension's own) come
-// and go with ConstrainedWindowAnimationShow / Hide / Pulse, which set the window server's alpha directly
-// (CGSSetWindowAlpha: a fade from 0, then 1 at the end), never through -setAlphaValue:, so past the hold above: the
-// dialog an acceptor held at 0.02 faded in and stayed fully visible until it was pressed, though AppKit still read
-// 0.02 (measured: the window server's alpha 0.06 → 0.86 within 120 ms, 156 and 158 alike). For a window held nearly
-// invisible, the animation's steps leave the window server's alpha at the window's own: no fade, no warp.
-// Set on an animation once one of its steps ran Chromium's own code (a warp may be on the window from then).
-static const void* kModalAnimationRanKey = &kModalAnimationRanKey;
-
-static BOOL ModalAnimationRan(id animation) {
-  return [objc_getAssociatedObject(animation, kModalAnimationRanKey) boolValue];
-}
-
-// Whether this step of `animation` keeps `w` held. Besides a window already held, a dialog appearing while an acceptor
-// searches is taken here as activationIndependence takes one (shown inactive, with Dew behind or activation suppressed,
-// it isn't asked): only by a Show none of whose steps ran Chromium's code yet, so a modal already on screen (pulsed, or
-// closing) is never taken, and a window is never left with a warp a skipped end step would have cleared.
-static BOOL HoldAgainstModalAnimation(id animation, NSWindow* w) {
-  if (!w || IsGhost(w)) {
-    return NO;
-  }
-  if (IsAcceptingDialog(w) || DewIsHeldExtensionPrompt(w)) {
-    return YES;
-  }
-  static Class show = NSClassFromString(@"ConstrainedWindowAnimationShow");
-  if (g_dialogAcceptorsSearching > 0 && show && [animation isKindOfClass:show] && !ModalAnimationRan(animation) &&
-      [NSStringFromClass(w.class) isEqualToString:@"NativeWidgetMacNSWindow"] && !IsChromeUIOfAdoptedWindow(w)) {
-    SetAcceptingDialog(w, YES);
-    [MarkedAtShow() addObject:w];
-    return YES;
-  }
-  return NO;
-}
-
-static NSWindow* ModalAnimationWindow(id animation) {
-  id w = nil;
-  @try {
-    w = [animation valueForKey:@"window"];
-  } @catch (NSException*) {
-  }
-  return [w isKindOfClass:NSWindow.class] ? w : nil;
-}
-
-static void InstallModalAnimationHooks(void) {
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    int installed = 0;
-    NSMutableArray<NSString*>* missing = [NSMutableArray array];
-    for (NSString* name in @[ @"ConstrainedWindowAnimationShow", @"ConstrainedWindowAnimationHide", @"ConstrainedWindowAnimationPulse" ]) {
-      Class cls = NSClassFromString(name);
-      for (NSString* step in @[ @"setWindowStateForStart", @"setWindowStateForValue:", @"setWindowStateForEnd" ]) {
-        SEL sel = NSSelectorFromString(step);
-        if (!cls || !class_getInstanceMethod(cls, sel)) {
-          [missing addObject:[NSString stringWithFormat:@"%@.%@", name, step]];
-          continue;
-        }
-        installed++;
-        const BOOL end = [step isEqualToString:@"setWindowStateForEnd"];
-        if ([step hasSuffix:@":"]) {
-          Hook(cls, sel, ^id(IMP orig) {
-            return ^(id self, float progress) {
-              NSWindow* w = ModalAnimationWindow(self);
-              if (HoldAgainstModalAnimation(self, w)) {
-                SetWindowServerAlpha(w, w.alphaValue);
-                return;
-              }
-              objc_setAssociatedObject(self, kModalAnimationRanKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-              ((void (*)(id, SEL, float))orig)(self, sel, progress);
-            };
-          });
-          continue;
-        }
-        Hook(cls, sel, ^id(IMP orig) {
-          return ^(id self) {
-            NSWindow* w = ModalAnimationWindow(self);
-            if (HoldAgainstModalAnimation(self, w)) {
-              // Held after Chromium's steps ran (picked mid-fade): its end step still clears their warp.
-              if (end && ModalAnimationRan(self)) {
-                ((void (*)(id, SEL))orig)(self, sel);
-              }
-              SetWindowServerAlpha(w, w.alphaValue);
-              return;
-            }
-            objc_setAssociatedObject(self, kModalAnimationRanKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            ((void (*)(id, SEL))orig)(self, sel);
-          };
-        });
-      }
-    }
-    // A class or step renamed in an engine update shows here: Chrome's modal dialogs would fade in past the hold again.
-    Log("modal animation hooks: %d of 9 installed%s%s", installed, missing.count ? "; missing " : "",
-        [missing componentsJoinedByString:@", "].UTF8String);
-  });
-}
-
 static void InstallGhostWindowHooks(Class cls) {
-  InstallModalAnimationHooks();
   // Never key, except during DewBrowser.activate (a synchronous key round-trip that makes Chrome's
   // BrowserList::SetLastActive follow the Dew tab).
   Hook(cls, @selector(canBecomeKeyWindow), ^id(IMP orig) {
     return ^BOOL(NSWindow* self) {
-      // An extension's confirmation Dew took never gets the keyboard: Return there would press its default button.
-      if (IsBackgroundInstallDialog(self) || DewIsHeldExtensionPrompt(self)) { return NO; }
       if (IsGhost(self)) {
         return GhostKeyAllowed(self);
       }
@@ -603,7 +380,6 @@ static void InstallGhostWindowHooks(Class cls) {
   });
   Hook(cls, @selector(makeKeyWindow), ^id(IMP orig) {
     return ^(NSWindow* self) {
-      if (IsBackgroundInstallDialog(self)) { return; }
       if (IsGhost(self) && !GhostKeyAllowed(self)) {
         return;
       }
@@ -625,13 +401,6 @@ static void InstallGhostWindowHooks(Class cls) {
   // never reorder/activate the ghost; tell the owner, which asks the app.
   Hook(cls, @selector(makeKeyAndOrderFront:), ^id(IMP orig) {
     return ^(NSWindow* self, id sender) {
-      if (DewTakeExtensionPromptBeforeShow(self)) {
-        return;  // an extension's own confirmation: Dew asks (DewExtensionPrompts.mm)
-      }
-      if (IsBackgroundInstallDialog(self)) {
-        [self orderFront:sender];
-        return;
-      }
       const BOOL wasGhost = IsGhost(self);
       if (!wasGhost && self.parentWindow && ShouldSuppressOverlay(self)) {
         [self orderFront:sender];  // a bubble in an adopted window's hidden Chrome UI: shown (transparent), never key
@@ -652,17 +421,6 @@ static void InstallGhostWindowHooks(Class cls) {
     return ^bool(NSWindow* self) {
       if (IsOrClaimGhost(self)) {
         return true;
-      }
-      // An extension's own confirmation is taken as Chromium shows it (it may come as a child of Dew's window, which no
-      // hook here sees ordered in): held click-through and nearly invisible, never key, until Dew's prompt answers it.
-      if (DewTakeExtensionPromptBeforeShow(self) && DewIsHeldExtensionPrompt(self)) {
-        return true;
-      }
-      // A Chrome confirmation Dew already approved (Web Store install), shown as its own window because the page sits
-      // in Dew's window: it's pressed without being seen, so it's held nearly invisible from its first frame.
-      if (g_dialogAcceptorsSearching > 0 && !self.isVisible && !DewIsHeldExtensionPrompt(self)) {
-        SetAcceptingDialog(self, YES);
-        [MarkedAtShow() addObject:self];
       }
       // Dew alone decides when it comes forward: Chromium activates the app to show a window (a dialog, a
       // chooser, DevTools…) unless the window is activation-independent, past AppActivation. While Dew isn't the
@@ -704,9 +462,6 @@ static void InstallGhostWindowHooks(Class cls) {
   // child windows.
   Hook(cls, @selector(orderWindow:relativeTo:), ^id(IMP orig) {
     return ^(NSWindow* self, NSWindowOrderingMode place, NSInteger other) {
-      if (place != NSWindowOut && DewTakeExtensionPromptBeforeShow(self)) {
-        return;
-      }
       if (place != NSWindowOut && !self.isVisible && !self.parentWindow && !GhostOrderingAllowed(self) &&
           IsOrClaimGhost(self)) {
         return;
@@ -719,44 +474,24 @@ static void InstallGhostWindowHooks(Class cls) {
   Hook(cls, @selector(setAlphaValue:), ^id(IMP orig) {
     return ^(NSWindow* self, CGFloat alpha) {
       const BOOL hide = IsGhost(self) || ShouldSuppressOverlay(self);
-      const CGFloat value = hide ? 0.0 : (IsAcceptingDialog(self) ? MIN(alpha, kAcceptingDialogAlpha) : alpha);
-      ((void (*)(id, SEL, CGFloat))orig)(self, @selector(setAlphaValue:), value);
+      ((void (*)(id, SEL, CGFloat))orig)(self, @selector(setAlphaValue:), hide ? 0.0 : alpha);
     };
   });
-  // Click-through stays: the dialog an acceptor is pressing, and a hidden overlay or bubble of an adopted Chrome window
-  // (Chromium makes a widget take the mouse again once its show animation ends: the zoom bubble, measured, was
-  // transparent but clickable 20 ms after it showed).
+  // Click-through stays for a hidden overlay or bubble of an adopted Chrome window (Chromium makes a widget take the
+  // mouse again once its show animation ends: the zoom bubble, measured, was transparent but clickable 20 ms after it
+  // showed).
   Hook(cls, @selector(setIgnoresMouseEvents:), ^id(IMP orig) {
     return ^(NSWindow* self, BOOL ignores) {
-      if (IsAcceptingDialog(self)) {
-        objc_setAssociatedObject(self, kWantsIgnoresMouseKey, @(ignores), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      }
       const BOOL hidden = !ignores && !IsGhost(self) && IsSuppressedOverlay(self) && ShouldSuppressOverlay(self);
-      ((void (*)(id, SEL, BOOL))orig)(self, @selector(setIgnoresMouseEvents:), ignores || IsAcceptingDialog(self) || hidden);
+      ((void (*)(id, SEL, BOOL))orig)(self, @selector(setIgnoresMouseEvents:), ignores || hidden);
     };
   });
   Hook(cls, @selector(addChildWindow:ordered:), ^id(IMP orig) {
     return ^(NSWindow* self, NSWindow* child, NSWindowOrderingMode place) {
-      (void)DewTakeExtensionPromptAttaching(child, self);
-      // Chrome UI of an adopted window isn't held: F66 hides it at once, and the acceptor never takes it for its dialog.
-      if (!IsChromeUIOfAdoptedWindowIn(child, self)) {
-        MarkIfAcceptorMayPick(self, child);
-      }
       ((void (*)(id, SEL, NSWindow*, NSWindowOrderingMode))orig)(self, @selector(addChildWindow:ordered:), child, place);
       if (IsGhost(self) && child && ShouldSuppressOverlay(child)) {
         child.alphaValue = 0.0;
       }
-    };
-  });
-  // Chrome's browser-modal dialogs (extension install / uninstall / re-enable confirmations) are sheets of the page's
-  // window, attached before they're shown: marked as at show time (activationIndependence) while an acceptor searches.
-  Hook(cls, @selector(beginSheet:completionHandler:), ^id(IMP orig) {
-    return ^(NSWindow* self, NSWindow* sheet, void (^handler)(NSModalResponse)) {
-      // An extension's own confirmation as a sheet of its page's ghost (a popup in Dew's window): taken and held, still
-      // attached as Chrome expects, until Dew's prompt answers it.
-      (void)DewTakeExtensionPromptAttaching(sheet, self);
-      MarkIfAcceptorMayPick(self, sheet);
-      ((void (*)(id, SEL, NSWindow*, id))orig)(self, @selector(beginSheet:completionHandler:), sheet, handler);
     };
   });
   for (NSString* name in @[ @"orderFront:", @"orderFrontRegardless" ]) {
@@ -765,14 +500,14 @@ static void InstallGhostWindowHooks(Class cls) {
     Hook(cls, sel, ^id(IMP orig) {
       if (hasArg) {
         return ^(NSWindow* self, id sender) {
-          if (DewTakeExtensionPromptBeforeShow(self) || (IsOrClaimGhost(self) && !GhostOrderingAllowed(self))) {
+          if (IsOrClaimGhost(self) && !GhostOrderingAllowed(self)) {
             return;
           }
           ((void (*)(id, SEL, id))orig)(self, sel, sender);
         };
       }
       return ^(NSWindow* self) {
-        if (DewTakeExtensionPromptBeforeShow(self) || (IsOrClaimGhost(self) && !GhostOrderingAllowed(self))) {
+        if (IsOrClaimGhost(self) && !GhostOrderingAllowed(self)) {
           return;
         }
         ((void (*)(id, SEL))orig)(self, sel);
@@ -1333,12 +1068,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSURL* _hoverURL;
   NSSize _autoSize;
   BOOL _closed;
-  NSString* _lastInstallDialogResult;
   // Patch 0026: the renderer's last report of its native form signal (DEW_MSG_NATIVE_FORM_SIGNAL), for diagnostics.
   NSString* _nativeFormSignalRenderer;
-  BOOL _ghostShownForInstallDialog;  // ordered in by -showGhostForInstallDialogIfNeeded, until its dialog is gone
-  BOOL _lastInstallDialogClickThrough;  // the dialog still ignored the mouse at every press
-  void (^_endInstallDialogSearch)(void);  // set while an acceptor searches: no dialog is coming (the page's call ended)
   id _hostOcclusionObserver;  // NSArray of notification observers on the host window
   BOOL _awaitingHostVisible;
   BOOL _loggedOversize;
@@ -2814,6 +2545,65 @@ static void ScheduleChromiumOcclusionUpdate() {
   }
 }
 
+// Whether a window in front of `window` in WindowServer's order now covers its frame, by the checker's own test of what
+// can cover (`-windowCanOccludeOtherWindows:`). Unknown (no such test, `window` not listed): YES, the checker's answer.
+static BOOL CoveredInWindowServerOrder(id checker, NSWindow* window) {
+  SEL canOcclude = NSSelectorFromString(@"windowCanOccludeOtherWindows:");
+  NSArray<NSNumber*>* numbers = [NSWindow windowNumbersWithOptions:0];  // this app's, front to back
+  if (![checker respondsToSelector:canOcclude] || ![numbers containsObject:@(window.windowNumber)]) {
+    return YES;
+  }
+  for (NSNumber* number in numbers) {
+    if (number.integerValue == window.windowNumber) {
+      return NO;
+    }
+    NSWindow* front = [NSApp windowWithWindowNumber:number.integerValue];
+    if (front.isVisible && ((BOOL (*)(id, SEL, id))objc_msgSend)(checker, canOcclude, front) &&
+        NSContainsRect(front.frame, window.frame)) {
+      return YES;
+    }
+  }
+  return YES;
+}
+
+// Chromium's occlusion checker (its own test of what covers a window, beside macOS's) counts a window as covered when
+// the key or main window at its level contains its frame, even listed behind it: it takes the window list for stale
+// then (a window made active before WindowServer reorders, ⌘`). A mini-window in front of the main window, which stays
+// key and main, would be "covered": its pages marked occluded, and a pop-up shown there again (after its own question)
+// hidden, so the first click on its page would only make the window key. A window macOS says is on screen is covered
+// only when one in front of it in WindowServer's order now covers it. Only a "covered" answer is asked again: one the
+// checker gives as not covered, or with the displays asleep, stands.
+static void InstallOcclusionCheckerHook(void) {
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    Class cls = NSClassFromString(@"WebContentsOcclusionCheckerMac");
+    SEL sel = NSSelectorFromString(@"isWindowOccluded:windowList:");
+    Ivar asleep = cls ? class_getInstanceVariable(cls, "_displaysAreAsleep") : nullptr;
+    if (!cls || !class_getInstanceMethod(cls, sel) || !asleep) {
+      // A selector or ivar renamed in an engine update shows here: mini-windows over the main window read as covered again.
+      Log("occlusion checker hook: not installed (WebContentsOcclusionCheckerMac changed)");
+      return;
+    }
+    const ptrdiff_t asleepOffset = ivar_getOffset(asleep);
+    Hook(cls, sel, ^id(IMP orig) {
+      return ^BOOL(id self, NSWindow* window, NSArray* list) {
+        const BOOL occluded = ((BOOL (*)(id, SEL, id, id))orig)(self, sel, window, list);
+        const BOOL displaysAsleep = *(BOOL*)((uint8_t*)(__bridge void*)self + asleepOffset);
+        if (!occluded || displaysAsleep || !(window.occlusionState & NSWindowOcclusionStateVisible)) {
+          return occluded;
+        }
+        const BOOL covered = CoveredInWindowServerOrder(self, window);
+        static NSUInteger uncovered = 0;
+        if (!covered && (++uncovered <= 3 || uncovered % 50 == 0)) {
+          Log("occlusion checker: a window in front was counted as covered; not covered in WindowServer's order "
+              "(%lu so far)", (unsigned long)uncovered);
+        }
+        return covered;
+      };
+    });
+  });
+}
+
 // `ScheduleChromiumOcclusionUpdate` once this pass's commit is done, once however many pages asked: the checker asks
 // WindowServer for the window list (twice, 10 + 7 ms) and ran inside the frame of a page coming back (Esc out of ⌘T, any
 // page switch).
@@ -2840,6 +2630,7 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   [self syncGeometry];
   [self observeFirstResponder];
   if (_hostView.window) {
+    InstallOcclusionCheckerHook();
     ScheduleChromiumOcclusionUpdateAfterCommit();
   }
   if (_wantsFocus && _hostView.window) {
@@ -4451,13 +4242,6 @@ static NSColor* ParseCSSColor(NSString* s) {
       [self webStoreInstallRequested:ToNS(args->GetString(1))];
       return;
     }
-    if (args->GetString(0).ToString() == "__dew.installEnded" && frame && frame->IsMain() &&
-        [ToURL(frame->GetURL()).host isEqualToString:@"chromewebstore.google.com"]) {
-      // Chrome's beginInstallWithManifest3 answered (after its dialog, or refusing before showing one).
-      Log("webstore: the page's install call ended (%s)", args->GetString(1).ToString().c_str());
-      [self endInstallDialogSearch];
-      return;
-    }
     NSURL* origin = nil;
     if (frame) {
       NSURL* fu = ToURL(frame->GetURL());
@@ -5480,10 +5264,6 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   });
 }
 
-- (void)testAcceptChromeDialogWithin:(NSTimeInterval)budget {
-  [self acceptChromeDialogWithin:budget];
-}
-
 - (void)testAskPageToAnswer {
   [self askPageToAnswer];
 }
@@ -6316,7 +6096,8 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
 
 // Chrome parents its confirmation dialogs (e.g. extension uninstall from the management page) to the browser's
 // window and does not show them while that window is off screen. The ghost is alpha 0 and ignores the mouse, so
-// ordering it in is invisible to the user and lets Chrome show (and us accept) the dialog.
+// ordering it in is invisible to the user and lets Chrome show the dialog: on an engine without patch 0032, where
+// Chrome's own dialog asks the person (with 0032 Chrome asks Dew and makes none).
 - (void)setGhostOnScreenForDialogs:(BOOL)on {
   if (!_ghostNSWindow || _closed) {
     return;
@@ -6335,9 +6116,6 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
 // MARK: Chrome Web Store install requests
 
 static NSData* DewPNGData(NSData* data);
-static id DewFindAcceptButton(NSWindow* dialog);
-static BOOL DewAXPress(id node);
-static NSString* DewAXString(id node, NSString* attribute);
 
 - (void)webStoreInstallRequested:(NSString*)json {
   NSDictionary* d = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
@@ -6355,58 +6133,35 @@ static NSString* DewAXString(id node, NSString* attribute);
   }
   NSString* iconString = [d[@"icon"] isKindOfClass:NSString.class] ? d[@"icon"] : @"";
   NSString* manifest = [d[@"manifest"] isKindOfClass:NSString.class] ? d[@"manifest"] : nil;
+  // A private page is off the record, where Chrome refuses installs (completeInstall: "Apps cannot be installed in
+  // guest/incognito mode"): Dew asks, then installs it into the shared profile (every workspace's source; the private
+  // page's own context runs the shared profile's extensions) and completes the page's call without Chrome.
+  const BOOL privatePage = _profileKind == DewProfileKindIncognito && !_autoApproveStoreInstalls && manifest.length;
   __weak DewBrowser* weakSelf = self;
   void (^respond)(BOOL) = ^(BOOL install) {
     DewBrowser* s2 = weakSelf;
     if (!s2 || s2->_closed) {
       return;
     }
-    if (install && s2->_profileKind == DewProfileKindIncognito && !s2->_autoApproveStoreInstalls && manifest.length) {
-      // A private page is off the record, where Chrome refuses installs (completeInstall: "Apps cannot be installed in
-      // guest/incognito mode"): the engine installs it into the shared profile (every workspace's source; the private
-      // page's own context runs the shared profile's extensions), then completes the page's call without Chrome.
-      [s2->_engine installWebStoreExtensionInSharedProfile:identifier
-                                                  manifest:manifest
-                                                      name:name
-                                                completion:^(BOOL installed, NSString*) {
-                                                  DewBrowser* s3 = weakSelf;
-                                                  if (!s3 || s3->_closed) {
-                                                    return;
-                                                  }
-                                                  NSString* js = [NSString stringWithFormat:@"window.__dewInstallResume && window.__dewInstallResume(%@, %@)",
-                                                                                            seq, installed ? @"'handled'" : @"false"];
-                                                  [s3 evaluateJavaScript:js userGesture:YES completion:^(NSString*, NSString*){}];
-                                                }];
+    if (!install) {
+      NSString* script = [NSString stringWithFormat:@"window.__dewInstallResume && window.__dewInstallResume(%@, false)", seq];
+      [s2 evaluateJavaScript:script userGesture:YES completion:^(NSString*, NSString*){}];
       return;
     }
-    if (install) {
-      [s2 showGhostForInstallDialogIfNeeded];
-      [s2 acceptChromeDialogWithin:20];
-      [s2->_engine suppressPostInstallTabsFor:60];
-      // Approved in a workspace with separate cookies: the shared profile (the source for every profile) gets it
-      // too, so Dew lists it and the extension sync applies its workspace scope.
-      if (s2->_profileKind == DewProfileKindIsolated && !s2->_autoApproveStoreInstalls && manifest.length) {
-        [s2->_engine mirrorWebStoreInstallToSharedProfile:identifier
-                                                  manifest:manifest
-                                                      name:name
-                                               fromProfile:s2->_profileIdentifier ?: @"default"];
-      }
-    }
-    NSString* script = [NSString stringWithFormat:@"window.__dewInstallResume && window.__dewInstallResume(%@, %@)", seq,
-                                                   install ? @"true" : @"false"];
-    [s2 evaluateJavaScript:script
-               userGesture:YES
-                completion:^(NSString* json, NSString* error) {
-                  // The page's call is gone (it navigated away, or the store reloaded): Chrome shows no dialog.
-                  if (install && ![json isEqualToString:@"true"]) {
-                    Log("webstore: the page's install call couldn't resume (%s); no Chrome dialog is coming",
-                        (json ?: error ?: @"no result").UTF8String);
-                    [weakSelf endInstallDialogSearch];
-                  }
-                }];
+    [s2->_engine installWebStoreExtensionInSharedProfile:identifier
+                                                manifest:manifest
+                                                    name:name
+                                              completion:^(BOOL installed, NSString*) {
+                                                DewBrowser* s3 = weakSelf;
+                                                if (!s3 || s3->_closed) {
+                                                  return;
+                                                }
+                                                NSString* js = [NSString stringWithFormat:@"window.__dewInstallResume && window.__dewInstallResume(%@, %@)",
+                                                                                          seq, installed ? @"'handled'" : @"false"];
+                                                [s3 evaluateJavaScript:js userGesture:YES completion:^(NSString*, NSString*){}];
+                                              }];
   };
-  const dew::extprompts::StoreCall call =
-      dew::extprompts::StoreCallOf(DewEngineAsksExtensionPrompts(), DewManifestIsPossibleTheme(manifest));
+  const dew::extprompts::StoreCall call = dew::extprompts::StoreCallOf(DewManifestIsPossibleTheme(manifest), privatePage);
   if (call == dew::extprompts::StoreCall::kDeclineTheme) {
     // A theme (or possibly one: a manifest Dew can't read with the key): never installed, on any engine. The page's call
     // ends as cancelled, so the store's button is as it was, and the app says why (not for an engine-internal page,
@@ -6425,12 +6180,12 @@ static NSString* DewAXString(id node, NSString* attribute);
     }
     return;
   }
-  if (call == dew::extprompts::StoreCall::kToChrome &&
-      !(_profileKind == DewProfileKindIncognito && !_autoApproveStoreInstalls && manifest.length)) {
-    // Chromium asks Dew itself once its own checks pass (patch 0032, -chromeAsksInstall:), with what it will grant, and
-    // makes no dialog: the page's call goes on now. An engine-internal store page's installs are answered by what the
-    // engine expected (DewExpectChromeExtensionPrompt). A private page keeps the path above: Chrome can't install there.
-    if (!_autoApproveStoreInstalls) {
+  if (call == dew::extprompts::StoreCall::kToChrome) {
+    // The page's call goes on now. With patch 0032 Chromium asks Dew itself once its own checks pass
+    // (-chromeAsksInstall:), with what it will grant, and makes no dialog; an engine-internal store page's installs are
+    // answered by what the engine expected (DewExpectChromeExtensionPrompt). An engine without the patch shows Chrome's
+    // own dialog.
+    if (!_autoApproveStoreInstalls && DewEngineAsksExtensionPrompts()) {
       if (!_storeInstallsAsked) {
         _storeInstallsAsked = [NSMutableDictionary dictionary];
       }
@@ -6444,11 +6199,6 @@ static NSString* DewAXString(id node, NSString* attribute);
                       Log("webstore: the page's install call couldn't resume (%s)", (json ?: error ?: @"no result").UTF8String);
                     }
                   }];
-    return;
-  }
-  if (_autoApproveStoreInstalls) {
-    // Engine-internal store page (extension sync): no Dew prompt, the app already chose these extensions.
-    respond(YES);
     return;
   }
   [self deliverInstallRequest:identifier name:name permissions:permissions icon:iconString final:NO respond:respond];
@@ -6538,301 +6288,6 @@ static NSData* DewPNGData(NSData* data) {
   }
   NSBitmapImageRep* rep = [NSBitmapImageRep imageRepWithData:data];
   return rep ? [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
-}
-
-// Chrome shows its own confirmation after webstorePrivate.beginInstallWithManifest3 (and management.uninstall or
-// enabling an extension with new permissions from the internal management page) — a Views dialog window. Dew already asked the user, so the engine keeps that dialog invisible and
-// presses its accept button after Chrome's anti-clickjacking delay. If that doesn't work within the budget the
-// dialog is made visible so the user can answer it.
-NSInteger DewActiveDialogAcceptors = 0;
-
-// A page that isn't in a window on screen (a page behind another, or not shown yet) gets Chrome's dialog as a sheet of
-// its own Chrome window, the ghost, and Chrome keeps that sheet hidden while the ghost is off screen
-// (NativeWidgetNSWindowBridge waits for a hidden parent): the acceptor never saw it, the store's button kept spinning,
-// and the dialog appeared, unanswered, whenever the page was shown later. Such a page's ghost is ordered in for the
-// dialog (invisible and click-through, as for the engine's own store and management pages) until the dialog is gone.
-// A page in Dew's window gets the dialog as a window of its own (WebContentsViewMac::GetTopLevelNativeWindow is then
-// Dew's window, which isn't Chrome's), so nothing is needed there.
-- (void)showGhostForInstallDialogIfNeeded {
-  if (!_ghostNSWindow || _closed || _ghostShownForInstallDialog) {
-    return;
-  }
-  NSWindow* chromeParent = _webContentsView.window ?: _ghostNSWindow;
-  if (chromeParent != _ghostNSWindow || _ghostNSWindow.isVisible) {
-    return;
-  }
-  Log("webstore: page %ld isn't on screen; its Chrome window is ordered in (invisible) for Chrome's install dialog",
-      (long)_handleIdentifier);
-  _ghostShownForInstallDialog = YES;
-  [self setGhostOnScreenForDialogs:YES];
-}
-
-- (void)endGhostForInstallDialog:(NSWindow*)dialog {
-  if (!_ghostShownForInstallDialog) {
-    return;
-  }
-  if (!_closed && dialog.isVisible) {
-    // Shown to the user: a sheet of the ghost, lost if the ghost goes now. Wait until it's answered.
-    __weak DewBrowser* weakSelf = self;
-    __weak NSWindow* weakDialog = dialog;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      [weakSelf endGhostForInstallDialog:weakDialog];
-    });
-    return;
-  }
-  _ghostShownForInstallDialog = NO;
-  [self setGhostOnScreenForDialogs:NO];
-}
-
-// The page's install call ended or never resumed: an acceptor still searching stops (a dialog already found is pressed
-// as usual), so it doesn't hold, or press, another Chromium window shown in the remaining seconds.
-- (void)endInstallDialogSearch {
-  if (_endInstallDialogSearch) {
-    _endInstallDialogSearch();
-  }
-}
-
-- (void)acceptChromeDialogWithin:(NSTimeInterval)budget {
-  DewActiveDialogAcceptors++;
-  g_dialogAcceptorsSearching++;
-  __block BOOL searching = YES;
-  __block BOOL searchEnded = NO;
-  __block BOOL clickThrough = YES;
-  void (^endSearch)(void) = ^{
-    searchEnded = YES;
-  };
-  _endInstallDialogSearch = endSearch;
-  NSMutableSet<NSValue*>* known = [NSMutableSet set];
-  for (NSWindow* w in NSApp.windows) {
-    [known addObject:[NSValue valueWithNonretainedObject:w]];
-  }
-  NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:budget];
-  __weak DewBrowser* weakSelf = self;
-  __block NSWindow* dialog = nil;
-  __block NSDate* seenAt = nil;
-  __block NSDate* lastPressAt = nil;
-  __block int loggedButton = 0;
-  __block int presses = 0;
-  // Chrome's InputEventActivationProtector ignores a press within the double-click interval of the dialog being shown
-  // AND any press within that interval of the previous one ("rapid repeat"). Pressing every tick (150 ms) therefore
-  // kept failing forever once the first press was early; presses are spaced by more than the interval instead.
-  const NSTimeInterval cooldown = MAX(0.5, NSEvent.doubleClickInterval) + 0.15;
-  __block NSWindow* previousKey = NSApp.keyWindow;
-  __block void (^tick)(void);
-  void (^finish)(BOOL) = ^(BOOL accepted) {
-    DewBrowser* s = weakSelf;
-    if (searching) {
-      searching = NO;
-      g_dialogAcceptorsSearching = MAX(0, g_dialogAcceptorsSearching - 1);
-    }
-    if (dialog) {
-      objc_setAssociatedObject(dialog, kPickedDialogKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    if (g_dialogAcceptorsSearching == 0) {
-      for (NSWindow* w in MarkedAtShow().allObjects) {
-        if (w != dialog && IsAcceptingDialog(w) && ![objc_getAssociatedObject(w, kPickedDialogKey) boolValue]) {
-          const BOOL ignores = WantsIgnoresMouse(w);
-          SetAcceptingDialog(w, NO);
-          w.ignoresMouseEvents = ignores;  // as Chromium had it: a non-interactive overlay stays one
-          w.alphaValue = 1;
-        }
-      }
-      [MarkedAtShow() removeAllObjects];
-    }
-    if (dialog && !accepted && dialog.isVisible) {
-      objc_setAssociatedObject(dialog, kBackgroundDialogNeedsUserKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      SetAcceptingDialog(dialog, NO);
-      dialog.ignoresMouseEvents = NO;
-      dialog.alphaValue = 1;  // let the user answer Chrome's dialog
-      [dialog makeKeyWindow];
-      if (NSApp.isActive) {
-        [dialog orderFront:nil];  // not left under another app's window when Dew came forward while it was pressed
-      } else {
-        RememberShownBehind(dialog);  // comes forward with Dew
-      }
-    }
-    [s endGhostForInstallDialog:dialog];
-    if (accepted && !s.autoApproveStoreInstalls && previousKey && previousKey.isVisible && !IsGhost(previousKey)) {
-      [previousKey makeKeyWindow];
-    }
-    if (s) {
-      s->_lastInstallDialogResult = accepted ? @"accepted" : (dialog ? @"shown-to-user" : @"no-dialog");
-      s->_lastInstallDialogClickThrough = dialog && clickThrough;
-      if (s->_endInstallDialogSearch == endSearch) {
-        s->_endInstallDialogSearch = nil;
-      }
-    }
-    if (tick) {
-      DewActiveDialogAcceptors = MAX(0, DewActiveDialogAcceptors - 1);
-    }
-    tick = nil;
-  };
-  tick = ^{
-    DewBrowser* s = weakSelf;
-    if (!s || s->_closed) {
-      finish(NO);
-      return;
-    }
-    if (!dialog && searchEnded) {
-      finish(NO);
-      return;
-    }
-    if (!dialog) {
-      for (NSWindow* w in NSApp.windows) {
-        // An extension's own confirmation (permissions.request, uninstallSelf) is Dew's prompt's to answer, never an
-        // acceptor's (its "Remove" would be pressed as an uninstall's); nor is Chrome UI of an adopted window.
-        if ([known containsObject:[NSValue valueWithNonretainedObject:w]] || IsGhost(w) || !w.isVisible ||
-            DewIsHeldExtensionPrompt(w) || DewLooksLikeExtensionPrompt(w) || IsSuppressedOverlay(w) ||
-            IsChromeUIOfAdoptedWindow(w)) {
-          continue;
-        }
-        // Chrome's browser-modal dialog: the first new Views window after the approval.
-        NSWindow* parent = w.parentWindow;
-        if ([NSStringFromClass(w.class) containsString:@"NativeWidgetMacNSWindow"]) {
-          Log("webstore: Chrome install dialog %s parent=%s frame=%s", NSStringFromClass(w.class).UTF8String,
-              parent ? NSStringFromClass(parent.class).UTF8String : "none", NSStringFromRect(w.frame).UTF8String);
-          dialog = w;
-          seenAt = [NSDate date];
-          Log("background-install focus: automatic=%d parent=%s sheet=%s parentOwner=%d sheetOwner=%d guarded=%d",
-              s->_autoApproveStoreInstalls,
-              w.parentWindow ? NSStringFromClass(w.parentWindow.class).UTF8String : "nil",
-              w.sheetParent ? NSStringFromClass(w.sheetParent.class).UTF8String : "nil",
-              GhostOwner(w.parentWindow).autoApproveStoreInstalls, GhostOwner(w.sheetParent).autoApproveStoreInstalls,
-              IsBackgroundInstallDialog(w));
-          // Nearly invisible but not fully transparent: Chrome ignores presses on dialogs it considers occluded or
-          // shown less than a double-click interval ago (InputEventActivationProtector).
-          SetAcceptingDialog(dialog, YES);
-          objc_setAssociatedObject(dialog, kPickedDialogKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-          if (searching) {
-            searching = NO;
-            g_dialogAcceptorsSearching = MAX(0, g_dialogAcceptorsSearching - 1);
-          }
-          break;
-        }
-      }
-    } else if (DewIsHeldExtensionPrompt(dialog) || DewLooksLikeExtensionPrompt(dialog)) {
-      // Picked before its contents could be read, and it's an extension's own confirmation (Dew's prompt answers it):
-      // never pressed or made key here; this acceptor looks for its own dialog again.
-      Log("chrome dialog: the window picked is an extension's own confirmation; looking further");
-      objc_setAssociatedObject(dialog, kPickedDialogKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      [known addObject:[NSValue valueWithNonretainedObject:dialog]];
-      dialog = nil;
-      seenAt = nil;
-      if (!searching) {  // searching again: windows shown meanwhile are held as its dialog may be
-        searching = YES;
-        g_dialogAcceptorsSearching++;
-      }
-    } else if (!dialog.isVisible) {
-      finish(YES);
-      return;
-    } else {
-      if (!dialog.isKeyWindow && !IsBackgroundInstallDialog(dialog)) {
-        [dialog makeKeyWindow];
-      }
-      if (-seenAt.timeIntervalSinceNow > cooldown && (!lastPressAt || -lastPressAt.timeIntervalSinceNow > cooldown)) {
-        id button = DewFindAcceptButton(dialog);
-        NSString* title = DewAXString(button, NSAccessibilityTitleAttribute) ?: DewAXString(button, NSAccessibilityDescriptionAttribute);
-        if (!dialog.ignoresMouseEvents || dialog.alphaValue > kAcceptingDialogAlpha + 0.001) {
-          clickThrough = NO;  // a click at the dialog's place would have reached it
-        }
-        BOOL pressed = button ? DewAXPress(button) : NO;
-        if (pressed) {
-          lastPressAt = [NSDate date];
-          presses++;
-        }
-        if (!loggedButton || (pressed && loggedButton == 1) || presses == 2) {
-          loggedButton = pressed ? 2 : 1;
-          Log("chrome dialog: key=%d accept button=%s pressed=%d (press %d)", dialog.isKeyWindow,
-              (title ?: @"(none)").UTF8String, pressed, presses);
-        }
-      }
-    }
-    if (deadline.timeIntervalSinceNow < 0) {
-      finish(NO);
-      return;
-    }
-    void (^next)(void) = tick;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      if (next) {
-        next();
-      }
-    });
-  };
-  tick();
-}
-
-// Accessibility helpers tolerant of Chromium's AX objects (AXPlatformNodeCocoa implements only part of the
-// NSAccessibility protocol; the legacy attribute API is the common denominator).
-static id DewAXAttribute(id node, NSString* attribute) {
-  @try {
-    if ([node respondsToSelector:@selector(accessibilityAttributeValue:)]) {
-      return [node accessibilityAttributeValue:attribute];
-    }
-  } @catch (NSException*) {
-  }
-  return nil;
-}
-
-static NSArray* DewAXChildren(id node) {
-  @try {
-    if ([node respondsToSelector:@selector(accessibilityChildren)]) {
-      NSArray* c = [node accessibilityChildren];
-      if (c.count) {
-        return c;
-      }
-    }
-  } @catch (NSException*) {
-  }
-  id c = DewAXAttribute(node, NSAccessibilityChildrenAttribute);
-  return [c isKindOfClass:NSArray.class] ? c : @[];
-}
-
-static NSString* DewAXString(id node, NSString* attribute) {
-  id v = DewAXAttribute(node, attribute);
-  return [v isKindOfClass:NSString.class] ? v : nil;
-}
-
-static BOOL DewAXPress(id node) {
-  @try {
-    if ([node respondsToSelector:@selector(isAccessibilityEnabled)] && ![node isAccessibilityEnabled]) {
-      return NO;  // e.g. Chrome's install button during its anti-clickjacking delay
-    }
-    if ([node respondsToSelector:@selector(accessibilityPerformPress)]) {
-      return [node accessibilityPerformPress];
-    }
-    if ([node respondsToSelector:@selector(accessibilityPerformAction:)]) {
-      [node accessibilityPerformAction:NSAccessibilityPressAction];
-      return YES;
-    }
-  } @catch (NSException*) {
-  }
-  return NO;
-}
-
-// The dialog's accept button: a known label (Chrome's IDS_EXTENSION_PROMPT_INSTALL_BUTTON_*, the uninstall prompt's
-// "Remove", the re-enable prompt's IDS_EXTENSION_PROMPT_RE_ENABLE_BUTTON), else the trailing button of the button row
-// (macOS order is Cancel, OK).
-static id DewFindAcceptButton(NSWindow* dialog) {
-  NSMutableArray* buttons = [NSMutableArray array];
-  NSMutableArray* stack = [NSMutableArray arrayWithObject:dialog];
-  NSUInteger visited = 0;
-  while (stack.count && visited < 2000) {
-    id node = stack.firstObject;
-    [stack removeObjectAtIndex:0];
-    visited++;
-    if (node != dialog && [DewAXString(node, NSAccessibilityRoleAttribute) isEqualToString:NSAccessibilityButtonRole]) {
-      [buttons addObject:node];
-    }
-    [stack addObjectsFromArray:DewAXChildren(node)];
-  }
-  for (id b in buttons) {
-    NSString* title = DewAXString(b, NSAccessibilityTitleAttribute) ?: DewAXString(b, NSAccessibilityDescriptionAttribute);
-    if ([title isEqualToString:@"Add extension"] || [title isEqualToString:@"Add app"] || [title isEqualToString:@"Add theme"] ||
-        [title isEqualToString:@"Install"] || [title isEqualToString:@"Remove"] || [title isEqualToString:@"Re-enable"]) {
-      return b;
-    }
-  }
-  return buttons.lastObject;
 }
 
 // MARK: File drag test hook
@@ -6960,11 +6415,9 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"handle"] = @(_handleIdentifier);
   d[@"discarded"] = @(_discarded);
   d[@"awaitingDocument"] = @(_awaitingDocument);
-  d[@"lastInstallDialogResult"] = _lastInstallDialogResult ?: @"";
   d[@"chromeAsksExtensionPrompts"] = @(DewEngineAsksExtensionPrompts());
   d[@"viewsDialogWindowsMade"] = @(DewViewsDialogWindowsMade());
   d[@"nativeFormSignalRenderer"] = _nativeFormSignalRenderer ?: @"";
-  d[@"lastInstallDialogClickThrough"] = @(_lastInstallDialogClickThrough);
   d[@"cefId"] = @(self.cefIdentifier);
   d[@"reparented"] = @(_compositorView.superview == _container && _webContentsView.superview == _container);
   d[@"reattachCount"] = @(_reattachCount);

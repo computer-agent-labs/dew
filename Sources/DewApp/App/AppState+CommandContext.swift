@@ -286,16 +286,14 @@ extension AppState: CommandContext {
   func moveTabDown(_ tabID: UUID) { findTab(tabID).map { actions.moveTabDown($0) } }
   func makeSubtab(_ tabID: UUID) { findTab(tabID).map { actions.makeSubtab($0) } }
 
+  var canMakeNewFolder: Bool { currentWorkspace.map(actions.canMakeNewFolder(in:)) ?? false }
   func newFolder() {
     // Folders in Quick too (Organize makes them there); not in Shared with me.
-    guard let ws = currentWorkspace, !ws.isSharedWithMe else { return }
-    if ws.isSelectMode, let grouping = actions.group(ws.liveState.selection) {
-      switch grouping {
-      case .folder(let folder): sidebar.renamingFolderItemID = folder.id
-      case .divider(let divider): sidebar.renamingFolderItemID = divider.id
-      }
-    } else if let folder = actions.createFolder(in: ws) {
-      sidebar.renamingFolderItemID = folder.id
+    guard let ws = currentWorkspace else { return }
+    switch actions.newFolder(in: ws) {
+    case .folder(let folder)?: sidebar.renamingFolderItemID = folder.id
+    case .divider(let divider)?: sidebar.renamingFolderItemID = divider.id
+    case nil: break
     }
   }
   func removeSubtab(_ tabID: UUID) { findTab(tabID).map { actions.removeSubtab($0) } }
@@ -349,7 +347,13 @@ extension AppState: CommandContext {
     guard let tab = findTab(tabID) else { return }
     AppExtras.appChat?.startPick(tab, hiding: false, in: self)
   }
-  func printPage(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.printPage() }
+  func printPage(_ tabID: UUID) { printTarget(tabID)?.printPage() }
+  /// What File › Print prints: a Peek or a pop-up up over the page in the key window is what's in front (its own keys
+  /// have no ⌘P, so it's the menu's), else the page.
+  func printTarget(_ tabID: UUID) -> (any BrowserHandle)? {
+    if popupModalTabID != nil, case .popup(let handle, _) = keyWindowModals.current { return handle }
+    return findTab(tabID).flatMap { runtime.browser(for: $0) }
+  }
 
   func evaluatePageScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {
     guard let browser = findTab(tabID).flatMap({ runtime.browser(for: $0) }) ?? popupModalBrowser(id: tabID) else { return }
@@ -509,7 +513,22 @@ extension AppState: CommandContext {
 
   func openNewWindow() { services.windows.openNewWindow() }
 
-  func closeWindow() { services.windows.close(self) }
+  /// Close Window (⇧⌘W, File › Close Window) with a mini-window in front closes that mini-window, as its close light
+  /// does (quietly, its page kept in its workspace); otherwise this browser window (the last one: everything, and the
+  /// app quits). It went to the browser window behind a key mini-window, and with only one browser window quit Dew.
+  /// Dew's other windows in front (DevTools, a page's full-screen video) aren't covered: Close Window still closes the
+  /// browser window.
+  func closeWindow() {
+    if var key = NSApp.keyWindow {
+      while let up = key.sheetParent ?? key.parent { key = up }
+      if let mini = effects.miniWindows.controller(for: key) {
+        // Through its controller, never a library lookup that could miss and close the browser window behind instead.
+        if let tab = mini.tab { effects.closeMiniWindow(tab) } else { key.close() }
+        return
+      }
+    }
+    services.windows.close(self)
+  }
 
   func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool) {
     guard let tab = findTab(tabID) else { return }
@@ -554,8 +573,11 @@ extension AppState: CommandContext {
     // a ✕ and never auto-dismissed.)
     // The request's key (the shortcut nudge's "Hit ⌥ N", "Shortcuts disabled"'s "Hold fn") was dropped here, so the
     // nudge said "try the Dew way" without naming the key.
+    let reveal = toast.revealURL.map { url in
+      Toast.Action(title: "Show in Finder", plain: true) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    }
     toasts.post(Toast(id: toast.id ?? UUID().uuidString, title: toast.title, text: toast.subtitle ?? "",
-                      icon: toast.icon ?? Toast.defaultIcon, iconColorRole: role,
+                      icon: toast.icon ?? Toast.defaultIcon, iconColorRole: role, action: reveal,
                       keys: toast.shortcut?.strings ?? [], keysLabel: toast.shortcutText))
   }
 
@@ -578,6 +600,7 @@ extension AppState: CommandContext {
   var colorScheme: ColorSchemeSetting {
     get { preferences.colorScheme }
     set {
+      guard !themeLockedByIncognito else { return }
       preferences.colorScheme = newValue
       updatePalette()
     }
@@ -586,11 +609,16 @@ extension AppState: CommandContext {
   var customTheme: CustomTheme {
     get { preferences.customTheme }
     set {
+      guard !themeLockedByIncognito else { return }
       preferences.customTheme = newValue
       updatePalette()
     }
   }
 
+  /// Incognito's window keeps its own dark look: the theme isn't changed from there (another Mac's sync still is).
+  var themeLockedByIncognito: Bool { showsIncognito }
+
+  /// In incognito the picker shows `ThemePickerView.incognitoMessage` and stays on the theme in use.
   func showThemePicker() {
     if preferences.colorScheme != .custom { colorScheme = .custom }
     commandSystem?.env.modals.dismiss()
@@ -806,6 +834,8 @@ extension AppState: CommandContext {
   }
 
   func clearHistory() {
+    // The pages closed lately go from Recent Pages with it (their Undo stays).
+    actions.historyCleared()
     Task { @MainActor in
       try? await history.clear()
       liveSync?.historyCleared(since: nil)

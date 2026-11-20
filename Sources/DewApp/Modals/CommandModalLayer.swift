@@ -451,6 +451,8 @@ struct CommandModalContent: View {
                            },
                            // Sign in over Settings, which stays on Account (2026-11-18).
                            signIn: { close in AnyView(SignInModalView(close: close)) })
+        // Account's member card: the app icon they picked, kept current as the Dock's is (pick and Mac mode).
+        .environment(\.memberCardLogo, AnyView(DewLogoImage()))
 
     case .preferencesList:
       if let sites = system.sitePreferences {
@@ -482,7 +484,7 @@ struct CommandModalContent: View {
                       buttons: content.buttons, style: large ? .wide : .skinny)
 
     case .quitting:
-      ModalDialogView(title: "Quitting Dew?", icon: .symbol("👋"), text: "Hold or double tap ⌘Q to quit the app.",
+      ModalDialogView(title: "Quitting Dew?", icon: .symbol("👋"), text: AlertCatalogue.quitting(activeDownloads: env.context.activeDownloadCount),
                       keyboardShortcuts: ["command", "Q"])
 
     case .setSearchEngine(let engine):

@@ -64,6 +64,14 @@ final class CommandRegistryTests: XCTestCase {
     }
   }
 
+  /// New Folder with selected pages, when none of them can go in a folder (Side pages only), is disabled in
+  /// the command bar as in the "+" menu.
+  func testNewFolderIsDisabledWhenItCantMakeOne() {
+    XCTAssertEqual(env.paletteCommands().first { $0.id == .newFolder }?.row.disabled, false)
+    context.canMakeNewFolder = false
+    XCTAssertEqual(env.paletteCommands().first { $0.id == .newFolder }?.row.disabled, true)
+  }
+
   /// Unlock side page needs a locked side page: it isn't available with no split screen open.
   func testUnlockSidePageNeedsALockedSidePage() {
     func disabled(_ id: CommandID) -> Bool? { env.paletteCommands().first { $0.id == id }?.row.disabled }
@@ -256,6 +264,37 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)))
   }
 
+  /// Lazy Search opened by itself as a new workspace was named: the ⌘T pressed out of habit right behind it keeps it
+  /// open; a later ⌘T closes it as usual.
+  func testNewPageRightAfterNamingAWorkspaceKeepsLazySearchOpen() {
+    env.newPageAfterNamingWorkspace()
+    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)))
+    env.run(.newPage)
+    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)), "the habitual ⌘T keeps it open")
+    env.run(.newPage)
+    XCTAssertNil(env.modals.modal, "only that first ⌘T")
+    env.timing.newPageAfterNamingKeepsOpen = 0
+    env.newPageAfterNamingWorkspace()
+    env.run(.newPage)
+    XCTAssertNil(env.modals.modal, "past the window, ⌘T closes it")
+    env.timing.newPageAfterNamingKeepsOpen = 2
+    // A ⌘T that opened it before the naming's own opening ran: left open.
+    env.run(.newPage)
+    env.newPageAfterNamingWorkspace()
+    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)), "already open: left open")
+    env.modals.dismiss()
+    // Opened by itself, closed, another bar opened: ⌘T closes that one.
+    env.newPageAfterNamingWorkspace()
+    env.modals.dismiss()
+    env.presentLazySearch()
+    env.run(.newPage)
+    XCTAssertNil(env.modals.modal, "another presentation's ⌘T isn't held")
+    // Something else opened meanwhile stays in front.
+    env.modals.present(.accountPreferences(.shortcuts))
+    env.newPageAfterNamingWorkspace()
+    XCTAssertEqual(env.modals.modal, .accountPreferences(.shortcuts), "another modal isn't replaced")
+  }
+
   /// A fresh New Page that is there but not shown (one the person locked) is shown again, not made twice.
   func testNewPageReusesAFreshNewPageThatIsNotShown() {
     let page = context.primaryTabID
@@ -299,6 +338,18 @@ final class CommandRegistryTests: XCTestCase {
     context.tabs[0].childIDs = [context.tabs[1].id, context.tabs[2].id]
     env.closeSubpages(of: parent, source: .app)
     XCTAssertEqual(context.stackFlags, [false, true])
+
+    // "It's locked!" › "Mark 2 subpages as done": one batch too.
+    context = PreviewCommandContext.sample()
+    env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    let locked = context.tabs[0].id
+    context.tabs[0].isLocked = true
+    context.tabs[1].parentID = locked; context.tabs[2].parentID = locked
+    context.tabs[0].childIDs = [context.tabs[1].id, context.tabs[2].id]
+    env.markDone(.tab(locked), source: .app)
+    guard case .sensitiveOperation(let question) = env.modals.modal else { return XCTFail("It's locked! asks") }
+    question.buttons.first { $0.title == "Mark 2 subpages as done" }?.action()
+    XCTAssertEqual(context.stackFlags, [false, true], "the locked page's subpages marked as done are one Undo")
   }
 
   func testEscapeOnLazySearchRemovesFreshNewPage() {
@@ -460,6 +511,31 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(file.items.map(\.title), ["New Window", "Close Window", "", "Print"], "no New/Save/Close on ⌘N / ⌘S / ⌘W")
     XCTAssertEqual(file.items.first?.shortcut, Shortcut("n", [.command, .option]))
     XCTAssertEqual(file.items[1].shortcut, Shortcut("w", [.command, .shift]))
+  }
+
+  /// The standard items' keys follow remaps too (sweep, 2026-11-18): Edit › Find… takes Find in page's keys, and Find
+  /// Next / Previous and Hide Dew / Hide Others give way to a key the person gave a command. They kept ⌘F / ⌘G / ⌘H, which
+  /// won over the person's command while a page's field was typed in (the menu is asked first there).
+  func testStandardMenuKeysFollowRemaps() {
+    func item(_ id: String) -> MenuBarModel.Item? { env.menuBarModel().menus.flatMap(\.items).first { $0.id == id } }
+    XCTAssertEqual(item("find")?.shortcut, Shortcut("f", .command))
+    XCTAssertEqual(item("hide")?.shortcut, Shortcut("h", .command))
+    XCTAssertEqual(item("hideOthers")?.shortcut, Shortcut("h", [.command, .option]))
+    XCTAssertEqual(env.menuBarModel().systemKeys, ["findNext": Shortcut("g", .command), "findPrevious": Shortcut("g", [.command, .shift])])
+    let before = env.menuBarModel()
+
+    env.shortcuts.setShortcuts([Shortcut("f", [.command, .shift])], for: .findText)
+    env.shortcuts.setShortcuts([Shortcut("g", .command), Shortcut("h", .command)], for: .printPage)
+    XCTAssertEqual(item("find")?.shortcut, Shortcut("f", [.command, .shift]), "Find… on Find in page's own keys")
+    XCTAssertNil(item("hide")?.shortcut, "⌘H is Print's now")
+    XCTAssertEqual(item("hideOthers")?.shortcut, Shortcut("h", [.command, .option]))
+    XCTAssertEqual(env.menuBarModel().systemKeys, ["findPrevious": Shortcut("g", [.command, .shift])], "⌘G is Print's now")
+    XCTAssertFalse(before.canPatch(to: env.menuBarModel()), "the menu is built again with the new keys")
+
+    env.shortcuts.resetAll()
+    XCTAssertEqual(item("find")?.shortcut, Shortcut("f", .command))
+    XCTAssertEqual(item("hide")?.shortcut, Shortcut("h", .command))
+    XCTAssertTrue(before.canPatch(to: env.menuBarModel()))
   }
 
   /// View ▸ Actual Size / Zoom In / Zoom Out: the zoom commands, with the active set's shortcuts and rebinds, greyed

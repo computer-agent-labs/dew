@@ -46,9 +46,18 @@ struct WebsitePreferencesView: View {
     return SettingsPage(id: "websites") {
       SettingsGroup("Across all websites") {
         if let provider = defaultsProvider {
-          SettingsPicker("Ad blocker", subtitle: "Blocks ads and trackers. Each website can turn it off below.",
-                         selection: Binding(get: { _ = revision; return provider.currentAdBlocker }, set: { provider.setDefaultAdBlocker($0); revision += 1 }),
-                         choices: provider.adBlockerChoices.map { DewChoice($0.title, $0.id) })
+          // Didn't install (offline, the store or Chrome said no): the pick stays, and the row says so, with Try again.
+          let current = provider.currentAdBlocker
+          let blocking = provider.adBlockerChoices.first { $0.id == current && $0.isExtension }?.title
+          SettingsDefaultPicker("Ad blocker", subtitle: "Blocks ads and trackers. Turn it off for one site from its popup.",
+                                install: provider.defaultInstall(.adBlocker),
+                                meanwhile: blocking.map { "\($0) blocks ads until it's in." } ?? "Ads show until it's in.",
+                                id: "websites.adBlocker",
+                                selection: Binding(get: { _ = revision; return provider.currentAdBlocker }, set: { provider.setDefaultAdBlocker($0); revision += 1 }),
+                                choices: provider.adBlockerChoices.map { DewChoice($0.title, $0.id) }) {
+            provider.retryDefaultInstall(.adBlocker)
+            revision += 1
+          }
         }
         SettingsPicker("Notifications from workspaces", subtitle: "Every workspace, only the one you're in, or none. Each website still asks first.",
                        selection: Binding(get: { _ = revision; return ctx.notificationSetting }, set: { ctx.notificationSetting = $0; revision += 1 }),
@@ -91,7 +100,7 @@ extension PreferencesCategory.WebsiteSection {
   }
 }
 
-/// Old `PagePreferencesView`: title + Reset, Preferences (Dew Ad Blocker, Zoom), Permissions (Location,
+/// Old `PagePreferencesView`: title + Reset, Preferences (the ad blocker's popup, Zoom), Permissions (Location,
 /// Notifications, Camera, Microphone, Auto-Play), Compatibility ("Load page as") and, in the popover, Website data. A
 /// site's "Add to workspace" and "Open in mini-window" went to Preferences › External links (the rules, the preview
 /// mode; 2026-10-29).
@@ -147,13 +156,19 @@ public struct SitePreferencesView: View {
 
       sectionTitle("Preferences")
       VStack(spacing: 10) {
-        if ((env?.extensions as? any ExtensionDefaultsProviding)?.currentAdBlocker ?? ExtensionDefaults.builtIn) == ExtensionDefaults.builtIn {
-          row(icon: "hand.raised.fill", title: "Dew Ad Blocker") {
-            Toggle("Dew Ad Blocker", isOn: Binding(get: { editor.adBlockOn }, set: { editor.setAdBlock($0) }))
-              .toggleStyle(.switch)
-              .controlSize(.small)
-              .labelsHidden()
-              .tint(theme.accent)
+        // The ad blocker is an extension (uBlock Origin Lite, Dew's): its popup turns it off for this site.
+        if tabID != nil, let provider = env?.extensions as? any ExtensionDefaultsProviding,
+           let blocker = provider.adBlockerChoices.first(where: { $0.id == provider.currentAdBlocker && $0.isExtension }) {
+          row(icon: "hand.raised.fill", title: "Ad blocker on this site") {
+            Button {
+              if let closePopover { closePopover() } else { dismiss() }
+              env?.extensions?.toggleExtensionPopup(blocker.id)
+            } label: {
+              Text("\(blocker.title)…").font(.callout).padding(.horizontal, 3)
+            }
+            .buttonStyle(.simple(theme.accent, slim: true))
+            .accessibilityLabel("Ad blocker on this site")
+            .e2eFrame("sitePreferences.adBlocker")
           }
         }
         row(icon: "plus.magnifyingglass", title: "Zoom") {

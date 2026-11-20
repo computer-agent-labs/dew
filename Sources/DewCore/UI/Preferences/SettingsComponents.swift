@@ -28,6 +28,8 @@ public enum SettingsMetrics {
   public static let groupLabelFont = Font.system(size: 12, weight: .semibold)
   /// Subtitles and labels: a little brighter than `.secondary`, so they read on the dark glass.
   public static let secondaryText = Color.primary.opacity(0.62)
+  /// A problem Dew is fixing, nothing lost (a default's extension that didn't install): Dew's orange, not the alert red.
+  public static let warningText = Color.brandOrange
 }
 
 /// A tab's content: the groups in a column that scrolls inside the fixed page height, with a soft fade at the bottom.
@@ -141,17 +143,19 @@ public struct SettingsGroup<Content: View>: View {
 public struct SettingsRow<Control: View>: View {
   private let title: String
   private let subtitle: String?
+  private let warning: Bool
   private let control: Control
 
-  public init(_ title: String, subtitle: String? = nil, @ViewBuilder control: () -> Control) {
+  public init(_ title: String, subtitle: String? = nil, warning: Bool = false, @ViewBuilder control: () -> Control) {
     self.title = title
     self.subtitle = subtitle
+    self.warning = warning
     self.control = control()
   }
 
   public var body: some View {
     HStack(alignment: .center, spacing: 12) {
-      SettingsRowText(title: title, subtitle: subtitle)
+      SettingsRowText(title: title, subtitle: subtitle, warning: warning)
       Spacer(minLength: 8)
       control
     }
@@ -166,14 +170,17 @@ extension SettingsRow where Control == EmptyView {
   }
 }
 
-/// A row's title over its grey subtitle.
+/// A row's title over its grey subtitle. `warning`: the subtitle is a problem Dew is fixing (orange, with ⚠︎; a default's
+/// extension that didn't install, `SettingsDefaultPicker`).
 public struct SettingsRowText: View {
   let title: String
   let subtitle: String?
+  let warning: Bool
 
-  public init(title: String, subtitle: String? = nil) {
+  public init(title: String, subtitle: String? = nil, warning: Bool = false) {
     self.title = title
     self.subtitle = subtitle
+    self.warning = warning
   }
 
   public var body: some View {
@@ -182,10 +189,17 @@ public struct SettingsRowText: View {
         .font(SettingsMetrics.titleFont)
         .foregroundColor(.primary)
       if let subtitle, !subtitle.isEmpty {
-        Text(subtitle)
-          .font(SettingsMetrics.subtitleFont)
-          .foregroundColor(SettingsMetrics.secondaryText)
-          .fixedSize(horizontal: false, vertical: true)
+        if warning {
+          (Text(Image(systemName: "exclamationmark.triangle.fill")) + Text(" ") + Text(subtitle))
+            .font(SettingsMetrics.subtitleFont)
+            .foregroundColor(SettingsMetrics.warningText)
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+          Text(subtitle)
+            .font(SettingsMetrics.subtitleFont)
+            .foregroundColor(SettingsMetrics.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+        }
       }
     }
   }
@@ -289,13 +303,15 @@ public struct SettingsPicker<Selection: Hashable>: View {
   private let subtitle: String?
   private let id: String?
   private let width: CGFloat
+  private let warning: Bool
   @Binding private var selection: Selection
   private let choices: [DewChoice<Selection>]
 
-  public init(_ title: String, subtitle: String? = nil, id: String? = nil, width: CGFloat = SettingsMetrics.pickerWidth,
-              selection: Binding<Selection>, choices: [DewChoice<Selection>]) {
+  public init(_ title: String, subtitle: String? = nil, warning: Bool = false, id: String? = nil,
+              width: CGFloat = SettingsMetrics.pickerWidth, selection: Binding<Selection>, choices: [DewChoice<Selection>]) {
     self.title = title
     self.subtitle = subtitle
+    self.warning = warning
     self.id = id
     self.width = width
     _selection = selection
@@ -303,7 +319,7 @@ public struct SettingsPicker<Selection: Hashable>: View {
   }
 
   public var body: some View {
-    SettingsRow(title, subtitle: subtitle) {
+    SettingsRow(title, subtitle: subtitle, warning: warning) {
       // Right-aligned in its slot, so every control in a card ends on the same edge.
       // Neutral, like a system menu: the accent is kept for switches, the selected tab and one primary button.
       DewPicker(selection: $selection, choices: choices)

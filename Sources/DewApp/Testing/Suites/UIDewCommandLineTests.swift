@@ -245,6 +245,19 @@ extension UISuites {
       ctx.expectEqual(env.shortcuts.shortcuts(for: .goToQuick), [Shortcut("9", [.control, .option, .shift])], "dew shortcuts set")
       _ = await dew("shortcuts", "reset", "goToQuick")
       ctx.expect(env.shortcuts.isDefault(.goToQuick), "dew shortcuts reset")
+      // ⌘Q and ⌥⌘Q quit before any shortcut runs: refused as in Settings › Shortcuts, the keys unchanged. One saved
+      // before (or synced) can still be removed.
+      for verb in ["set", "add"] {
+        for quit in ["cmd+q", "opt+cmd+q"] {
+          let refused = await dew("shortcuts", verb, "goToQuick", quit)
+          ctx.expect(refused.status != 0 && refused.stderr.contains("quits Dew"), "dew shortcuts \(verb) \(quit) is refused", refused.stderr)
+        }
+      }
+      ctx.expect(env.shortcuts.isDefault(.goToQuick), "refused keys leave the command's keys")
+      env.shortcuts.setShortcuts([Shortcut("q", .command)], for: .goToQuick)
+      ctx.expectEqual(await dew("shortcuts", "remove", "goToQuick", "cmd+q").status, 0, "dew shortcuts remove takes a saved ⌘Q off")
+      ctx.expectEqual(env.shortcuts.shortcuts(for: .goToQuick), [], "the saved ⌘Q is gone")
+      _ = await dew("shortcuts", "reset", "goToQuick")
       // Q's id before Quick was one inbox still names it (an alias wherever an id comes in).
       _ = await dew("shortcuts", "set", "createEphemeralWorkspace", "ctrl+opt+shift+8")
       ctx.expectEqual(env.shortcuts.shortcuts(for: .goToQuick), [Shortcut("8", [.control, .option, .shift])],

@@ -160,7 +160,7 @@ final class PasswordsSystem {
   /// Preferences › Passwords.
   func keyButtonAction(tabID: UUID) {
     if let pending = controller.pendingSaves[tabID], !showsSavePromptInTitleBar {
-      presentSaveModal(pending)
+      presentSaveModal(pending, for: tabID)
       return
     }
     if let host = SiteMatching.host(of: controller.mainFrameURL(tabID)), !controller.credentials(forPageHost: host).isEmpty {
@@ -218,7 +218,7 @@ final class PasswordsSystem {
     Task { @MainActor in
       guard await authenticate(reason: "copy your credentials for \(credential.prettyHost) to your clipboard"),
             let password = try? controller.store.password(host: credential.host, username: credential.username) else { return }
-      context.copyToPasteboard(password)
+      context.copySecretToPasteboard(password)
       context.showToast(ToastRequest(title: "Password copied to clipboard", icon: "clipboard.fill", importance: .critical))
     }
   }
@@ -230,12 +230,13 @@ final class PasswordsSystem {
   private func pendingSaveDidChange(_ tabID: UUID, _ pending: PasswordsController.PendingSave) {
     let keyWindowTabs = context.miniWindowTabID.map { [$0] } ?? [context.primaryTabID, context.secondaryTabID].compactMap { $0 }
     guard !showsSavePromptInTitleBar, env.modals.modal == nil, keyWindowTabs.contains(tabID) else { return }
-    presentSaveModal(pending)
+    presentSaveModal(pending, for: tabID)
   }
 
-  func presentSaveModal(_ pending: PasswordsController.PendingSave) {
+  func presentSaveModal(_ pending: PasswordsController.PendingSave, for tabID: UUID) {
     env.modals.present(.savePassword(host: pending.host, username: pending.username, password: pending.password, editing: pending.isUpdate),
                        keyboardShortcut: false)
+    controller.promptDidShow(for: tabID)
   }
 
   /// "Save password" in the modal / popover for the pending login of `host` + `username`.
@@ -270,36 +271,14 @@ final class PasswordsSystem {
     }
   }
 
-  /// What an import saved, and why the first row that didn't save failed.
-  struct ImportResult: Sendable {
-    var saved = 0
-    var failed = 0
-    var firstFailure: String?
-  }
+  /// Another browser's logins (the import's): a login already saved here stays as it is; returns how many were added.
+  func importRows(_ rows: [PasswordCSV.Row]) async -> Int { await importLogins(rows, keepingSaved: true).saved }
 
-  /// Imports parsed rows off the main actor; returns how many were saved.
-  func importRows(_ rows: [PasswordCSV.Row]) async -> Int { await importLogins(rows).saved }
-
-  /// Imports parsed rows off the main actor. Passwords count as imported (no more "From Safari, Chrome…" row) once
-  /// one was saved.
-  func importLogins(_ rows: [PasswordCSV.Row]) async -> ImportResult {
+  /// Imports parsed rows off the main actor (`PasswordStore.importLogins`). Passwords count as imported (no more "From
+  /// Safari, Chrome…" row) once one was saved.
+  func importLogins(_ rows: [PasswordCSV.Row], keepingSaved: Bool = false) async -> PasswordImportResult {
     let store = controller.store
-    let result = await Task.detached(priority: .userInitiated) { () -> ImportResult in
-      // A login saved before keeps its label (a CSV has none).
-      let labels = Dictionary(((try? store.credentials()) ?? []).map { ($0.id, $0.label) }) { first, _ in first }
-      var result = ImportResult()
-      for row in rows {
-        let id = SavedCredential(host: SiteMatching.normalizedHost(row.host) ?? row.host, username: row.username).id
-        do {
-          try store.upsert(host: row.host, username: row.username, password: row.password, label: labels[id] ?? "")
-          result.saved += 1
-        } catch {
-          result.failed += 1
-          if result.firstFailure == nil { result.firstFailure = String(describing: error) }
-        }
-      }
-      return result
-    }.value
+    let result = await Task.detached(priority: .userInitiated) { store.importLogins(rows, keepingSaved: keepingSaved) }.value
     if result.saved > 0 { importedPasswords = true }
     controller.storeDidChange()
     return result

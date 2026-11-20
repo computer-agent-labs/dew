@@ -76,13 +76,13 @@ final class SitePreferenceEditorTests: XCTestCase {
 
   func testResetOfASiteAndOfTheDefault() {
     let site = SitePreferenceEditor(host: "example.com", store: store, engine: engine)
-    site.setAdBlock(false)
+    site.setPopOut(false)
     site.setUserAgent("Chrome")
-    XCTAssertFalse(site.adBlockOn)
+    XCTAssertFalse(site.popOutOn)
     XCTAssertEqual(site.userAgent, "Chrome")
     site.reset()
     XCTAssertTrue(store.sitePreferences.isEmpty)
-    XCTAssertTrue(site.adBlockOn)
+    XCTAssertTrue(site.popOutOn)
     XCTAssertNil(site.userAgent)
 
     let defaults = SitePreferenceEditor(host: nil, store: store, engine: engine)
@@ -120,18 +120,15 @@ final class SitePreferenceEditorTests: XCTestCase {
     XCTAssertEqual(editor.permission(.camera), .always, "the prompt's answer is shown")
     XCTAssertTrue(editor.canReset, "and can be reset although the site has no row")
     editor.setZoomPercent(150)
-    editor.setAdBlock(false)
     editor.setPopOut(false)
     editor.setUserAgent("Chrome")
     editor.setPermission(.microphone, .deny)
     XCTAssertEqual(engine.contentSettings[camera], .allow)
-    XCTAssertEqual(engine.contentSettings["ads|https://meet.google.com"], .allow, "ad blocking off: what the edit set")
     XCTAssertEqual(engine.contentSettings[microphone], .block)
     XCTAssertEqual(editor.permission(.microphone), .deny)
 
     // The row goes when it matches the default again: that removal decides nothing about the camera.
     editor.setZoomPercent(100)
-    editor.setAdBlock(true)
     editor.setPopOut(true)
     editor.setUserAgent(nil)
     editor.setPermission(.microphone, .ask)
@@ -158,6 +155,20 @@ final class SitePreferenceEditorTests: XCTestCase {
     editor.setZoomPercent(100)  // the row now matches the default and goes
     XCTAssertTrue(store.sitePreferences.isEmpty)
     XCTAssertEqual(engine.contentSettings["camera|https://meet.example"], .allow)
+  }
+
+  func testAnAllowForThisVisitOnlyIsntShownAsKept() {
+    // The page's prompt allowed the camera for this visit only (Chrome's "Allow this time"): Chrome reads it as allowed,
+    // but nothing keeps it, so the site menu shows what stays (Ask me first), and choosing Allow keeps one.
+    let site = URL(string: "https://meet.example")!
+    engine.simulateAllowOnce(.camera, origin: site, profile: .shared)
+    let editor = SitePreferenceEditor(host: "meet.example", store: store, engine: engine)
+    XCTAssertEqual(editor.permission(.camera), .ask, "not shown as the site's Allow")
+    XCTAssertFalse(editor.canReset, "nothing kept to reset")
+    editor.setPermission(.camera, .always)
+    XCTAssertEqual(editor.permission(.camera), .always)
+    XCTAssertEqual(engine.contentSettings["camera|https://meet.example"], .allow)
+    XCTAssertFalse(engine.contentSettingIsAllowedOnce(.camera, origin: site, profile: .shared), "kept now")
   }
 
   func testARemovedRowTakesItsOwnNeverAlong() {

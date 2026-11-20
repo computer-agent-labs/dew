@@ -3,7 +3,7 @@ import DewCore
 import ObjectiveC
 
 /// Main window subclass: Esc must not leave full screen.
-final class MainWindow: NSWindow {
+final class MainWindow: StaysClosedWindow {
   override func cancelOperation(_ sender: Any?) {}
 
   // MARK: Cursor rects through a shell motion
@@ -342,7 +342,7 @@ final class MainWindow: NSWindow {
     if aSelector == Selector(("undo:")) || aSelector == Selector(("redo:")) { return false }
     return super.responds(to: aSelector)
   }
-  override var canBecomeKey: Bool { true }
+  override var canBecomeKey: Bool { !isClosed }
 
   /// The root's layout passes up to the window's first frame, with the size each ran at and its time (E2E: one pass, at
   /// the frame it opens at; `MainWindowController.init`). The frame comes first and the content after, so nothing lays
@@ -383,7 +383,7 @@ final class MainWindow: NSWindow {
 
   /// Held back while a mini-window from ⌥⌘N's bar comes forward (`MiniWindowRegistry.requestActivation(on:)`).
   var heldForMiniWindow = false
-  override var canBecomeMain: Bool { !heldForMiniWindow }
+  override var canBecomeMain: Bool { !isClosed && !heldForMiniWindow }
 }
 
 extension NSWindow {

@@ -8,6 +8,10 @@ import os
 public protocol TabRuntimeHost: AnyObject {
   /// A page-initiated popup (window.open with features) should be shown in the popup modal for `source`.
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab)
+  /// The page in the Peek `popup` went full screen (a video's full-screen button, `requestFullscreen()` after a click):
+  /// the host makes it a page of its own, where a ⌘-click would have put it, and it goes full screen from there
+  /// Called a turn after the engine's report, never inside it.
+  func peekWentFullScreen(_ popup: any BrowserHandle)
   /// A popup's browser closed (window.close()).
   func popupDidClose(_ popup: any BrowserHandle)
   /// Document PiP window (documentPictureInPicture.requestWindow()).
@@ -49,10 +53,14 @@ public protocol TabRuntimeHost: AnyObject {
   func externalLinkDidRedirect(_ tab: BrowserTab)
   /// A click on a page in a mini-window took it to `clicked` (`TabLiveState.miniWindowClickedURL`).
   func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL)
+  /// The page's document that asked its questions (a site permission, the camera) is gone: another document committed
+  /// (a reload, a link), or its browser closed or was freed. Its questions go, answered as a click beside them is.
+  func pageQuestionsEnded(of tab: BrowserTab)
 }
 
 public extension TabRuntimeHost {
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {}
+  func peekWentFullScreen(_ popup: any BrowserHandle) {}
   func popupDidClose(_ popup: any BrowserHandle) {}
   func presentPictureInPictureWindow(_ browser: any BrowserHandle, for source: BrowserTab?) {}
   func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool { false }
@@ -76,6 +84,7 @@ public extension TabRuntimeHost {
   func linkHovered(_ url: URL?, in tab: BrowserTab?) {}
   func externalLinkDidRedirect(_ tab: BrowserTab) {}
   func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL) {}
+  func pageQuestionsEnded(of tab: BrowserTab) {}
 }
 
 /// Binds model tabs to engine browsers: lazy creation, visibility/activation, state mirroring
@@ -405,6 +414,7 @@ public final class TabRuntime {
     toolbarLookSerials[tab.id] = nil
     appliedUserAgents[tab.id] = nil
     errorRetry.forget(tab.id)
+    host?.pageQuestionsEnded(of: tab)
     onBrowserGone?(tab.id)
     tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
     pendingTabs[tab.id] = nil
@@ -532,6 +542,7 @@ public final class TabRuntime {
     typedTabs.remove(tab.id)
     hiddenSince[tab.id] = nil
     toolbarHolds[tab.id] = nil
+    host?.pageQuestionsEnded(of: tab)
     onBrowserGone?(tab.id)
     let live = tab.liveState
     live.isDiscarded = true
@@ -921,6 +932,18 @@ public final class TabRuntime {
     return tab
   }
 
+  /// Chromium let the page in the Peek `popup` go full screen, inside the card: the host makes it a page of its own (a
+  /// turn later: moving it re-hosts its view, not inside the engine's report), whose full screen the shell presents as
+  /// any page's. The same browser: the video plays on, where it was. Not once the Peek has gone (closed, kept, sent on),
+  /// nor when its page has left full screen meanwhile (a page in and out within the turn stays a Peek).
+  private func peekWentFullScreen(_ popup: any BrowserHandle) {
+    let id = registeredID(of: popup)
+    Task { @MainActor [weak self, weak popup] in
+      guard let self, let popup, self.peeks.contains(id), popup.state.isFullscreen else { return }
+      self.host?.peekWentFullScreen(popup)
+    }
+  }
+
   // MARK: Suspension
 
   /// Frees pages that are hidden and either idle > 12 h or not among the 10 most recently accessed: in place when the
@@ -1233,10 +1256,21 @@ public final class TabRuntime {
 
   /// Site zoom (Settings for <domain> › Zoom, else the default row): Chromium level = log(factor) / log(1.2). A private
   /// page reads the settings changed on private pages first (`BrowserLibrary.privatePagePreferences`).
-  func applySiteZoom(to browser: any BrowserHandle, url: URL?, isPrivate: Bool) {
-    let factor = library.pagePreference(for: url, isPrivate: isPrivate)?.zoomFactor ?? library.defaultPagePreference.zoomFactor ?? 1
+  ///
+  /// `arriving`: the page has just gone to another site. Without a zoom of the site's own and with the default row at
+  /// 100 %, the site keeps the zoom Chromium remembers for it (⌘+ / ⌘−, per site on this Mac). The page's zoom level is
+  /// still the last site's then (it's read again only once the page has loaded), so a zoom that's asked for is set
+  /// whatever it says: compared with it, the last site's ⌘+ set the next site to 100 %.
+  func applySiteZoom(to browser: any BrowserHandle, url: URL?, isPrivate: Bool, arriving: Bool = false) {
+    let own = library.pagePreference(for: url, isPrivate: isPrivate)?.zoomFactor
+    let factor = own ?? library.defaultPagePreference.zoomFactor ?? 1
     let level = factor > 0 ? Foundation.log(factor) / Foundation.log(1.2) : 0
-    if abs(browser.state.zoomLevel - level) > 0.0001 { browser.setZoomLevel(level) }
+    if arriving {
+      if own == nil, abs(level) <= 0.0001 { return }
+      browser.setZoomLevel(level)
+    } else if abs(browser.state.zoomLevel - level) > 0.0001 {
+      browser.setZoomLevel(level)
+    }
   }
 
   /// A site preference changed (nil host = the default row): re-apply zoom and "Load page as" to the open pages it
@@ -1281,7 +1315,8 @@ public final class TabRuntime {
       request.respond(allowed: [], remember: false)
     } else if kinds.allSatisfy({ rowValue($0) == .always }), request.macOSTurnedOff.isEmpty {
       // (macOS keeping one from the app: the engine asks in the app's prompt instead, now that the row is written.)
-      request.respond(allowed: kinds, remember: false)
+      // Kept, as the row says (not "this time only").
+      request.respond(allowed: kinds, remember: true)
     } else {
       return false
     }
@@ -1409,7 +1444,7 @@ public final class TabRuntime {
         let hostChanged = PagePreference.normalizedHost(tab.url?.host()) != PagePreference.normalizedHost(url.host())
         tab.url = url
         offerKeptName(to: tab, at: url)
-        if hostChanged, let browser = browsers[tab.id] { applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab)) }
+        if hostChanged, let browser = browsers[tab.id] { applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), arriving: true) }
         if live.openingFromExternalLink {
           live.update(\.externalLinkRedirected, to: true)
         } else if let clicked = live.miniWindowClickedURL, live.miniWindowID != nil {
@@ -1669,6 +1704,7 @@ public final class TabRuntime {
       signInPageLoaded(browser)
     }
     if changed.contains(.preferredSize), unparentedPopups.contains(registeredID(of: browser)) { popupContentSizeChanged(browser) }
+    if changed.contains(.fullscreen), browser.state.isFullscreen, peeks.contains(registeredID(of: browser)) { peekWentFullScreen(browser) }
     guard let tab = tab(for: browser) else { return }
     apply(browser.state, to: tab, changed: changed)
   }
@@ -2589,6 +2625,7 @@ public final class TabRuntime {
       runtime?.leavingPages.remove(id)
       guard let runtime, let tab = runtime.tab(for: browser) else { return }
       tab.liveState.documentGeneration &+= 1
+      runtime.host?.pageQuestionsEnded(of: tab)  // the last document's: Chromium dropped them (its card's Allow did nothing)
       tab.liveState.update(\.mediaDismissed, to: false)  // another document: its media is something else
       if tab.liveState.mediaSession == nil { tab.liveState.update(\.mediaPausedAt, to: nil) }  // kept for the ✕ only
       runtime.holdToolbar(of: tab)
@@ -2677,12 +2714,17 @@ public final class TabRuntime {
       runtime.typedTabs.insert(tab.id)
     }
     func browser(_ browser: any BrowserHandle, contextMenuActionsFor context: ContextMenuContext) -> [ContextMenuAction] {
-      guard let runtime, let tab = runtime.tab(for: browser) else { return [] }
-      return runtime.contextMenuActions(for: tab, context: context)
+      guard let runtime else { return [] }
+      if let tab = runtime.tab(for: browser) { return runtime.contextMenuActions(for: tab, context: context) }
+      // A Peek's or a pop-up's page: Chrome's "Open link in new tab" is left out there too, so these are its only ways.
+      guard let source = runtime.popupSource(of: browser) else { return [] }
+      return runtime.contextMenuActions(for: source, context: context, keys: TabRuntime.popupContextMenuKeys)
     }
     func browser(_ browser: any BrowserHandle, didSelectContextMenuAction id: String, context: ContextMenuContext) {
-      guard let runtime, let tab = runtime.tab(for: browser) else { return }
-      runtime.performContextMenuAction(id, tab: tab, context: context)
+      guard let runtime else { return }
+      if let tab = runtime.tab(for: browser) { return runtime.performContextMenuAction(id, tab: tab, context: context) }
+      guard let source = runtime.popupSource(of: browser) else { return }
+      runtime.performContextMenuAction(id, tab: source, context: context, keys: TabRuntime.popupContextMenuKeys)
     }
 
     /// Preferences › Advanced "File download location".

@@ -62,7 +62,13 @@ public final class PasswordsController {
 
   public private(set) var suggestions: [UUID: Suggestion] = [:]
   public private(set) var pendingSaves: [UUID: PendingSave] = [:]
+  /// The page the save prompt was shown for, and the login it shows (`promptDidShow`). A later login on that page
+  /// replaces its pending save (a page's own form after its frame's), but the prompt still shows the first one.
+  private var promptedSave: (tabID: UUID, host: String, username: String)?
   public private(set) var tabsWithLoginFields: Set<UUID> = []
+  /// The login form each tab reported (`fields`), same site as its page, the main frame's first: what a pick from the
+  /// title-bar key button's list fills when no field was focused yet.
+  @ObservationIgnored private var reportedForms: [UUID: (token: String, frameOrigin: String, isMainFrame: Bool)] = [:]
   /// Bumped whenever saved logins change (views reload lists).
   public private(set) var revision = 0
   public var isActive: Bool
@@ -142,8 +148,12 @@ public final class PasswordsController {
     guard isActive, let message = PasswordsPageMessage.decode(body), let origin, let frameHost = SiteMatching.host(of: origin),
           let frameOrigin = Self.originString(origin) else { return true }
     switch message {
-    case .fields:
+    case let .fields(token, _):
       tabsWithLoginFields.insert(tabID)
+      if let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), SiteMatching.sameSite(pageHost, frameHost),
+         !(reportedForms[tabID]?.isMainFrame == true && !isMainFrame) {
+        reportedForms[tabID] = (token, frameOrigin, isMainFrame)
+      }
 
     case let .focus(token, field, rect, dpr, empty, typed):
       guard empty else { hide(tabID: tabID, token: token); return true }
@@ -278,21 +288,28 @@ public final class PasswordsController {
     case noLoginField, notSameSite, missingPassword
   }
 
-  /// Fills `credential` into the field the tab last reported (after the app authenticated the user).
+  /// Where a fill for the tab goes: the field it last reported focused, else the login form it reported.
+  private func fillTarget(_ tabID: UUID) -> (token: String, frameOrigin: String)? {
+    if let suggestion = suggestions[tabID] { return (suggestion.token, suggestion.frameOrigin) }
+    return reportedForms[tabID].map { ($0.token, $0.frameOrigin) }
+  }
+
+  /// Fills `credential` into the field the tab last reported (after the app authenticated the user), or, with no field
+  /// focused yet (a pick from the title-bar key button's list), into the login form the page reported.
   public func fill(tabID: UUID, credential: SavedCredential) throws {
-    guard let suggestion = suggestions[tabID] else { throw FillError.noLoginField }
+    guard let target = fillTarget(tabID) else { throw FillError.noLoginField }
     guard let pageURL = mainFrameURL(tabID), let pageOrigin = Self.originString(pageURL), let pageHost = SiteMatching.host(of: pageURL),
-          let frameHost = SiteMatching.host(of: URL(string: suggestion.frameOrigin)),
+          let frameHost = SiteMatching.host(of: URL(string: target.frameOrigin)),
           SiteMatching.sameSite(pageHost, frameHost), SiteMatching.sameSite(credential.host, frameHost) else { throw FillError.notSameSite }
     guard let password = try? store.password(host: credential.host, username: credential.username) else { throw FillError.missingPassword }
-    runScript(tabID, PasswordsPageScript.dispatchScript(.fill(origin: suggestion.frameOrigin, pageOrigin: pageOrigin, token: suggestion.token,
+    runScript(tabID, PasswordsPageScript.dispatchScript(.fill(origin: target.frameOrigin, pageOrigin: pageOrigin, token: target.token,
                                                               username: credential.username, password: password)))
   }
 
   /// Whether the tab has a login field that can take `credential` (the credentials modal's "Fill main page").
   public func canFill(tabID: UUID, credential: SavedCredential) -> Bool {
-    guard let suggestion = suggestions[tabID], let pageHost = SiteMatching.host(of: mainFrameURL(tabID)),
-          let frameHost = SiteMatching.host(of: URL(string: suggestion.frameOrigin)) else { return false }
+    guard let target = fillTarget(tabID), let pageHost = SiteMatching.host(of: mainFrameURL(tabID)),
+          let frameHost = SiteMatching.host(of: URL(string: target.frameOrigin)) else { return false }
     return SiteMatching.sameSite(pageHost, frameHost) && SiteMatching.sameSite(credential.host, frameHost)
   }
 
@@ -328,18 +345,28 @@ public final class PasswordsController {
   public func tabDidNavigate(_ tabID: UUID) {
     cancelHide(tabID)
     suggestions[tabID] = nil
+    reportedForms[tabID] = nil
     tabsWithLoginFields.remove(tabID)
   }
 
+  /// The save prompt now shows `tabID`'s pending login (`PasswordsSystem.presentSaveModal`).
+  public func promptDidShow(for tabID: UUID) {
+    promptedSave = pendingSaves[tabID].map { (tabID, $0.host, $0.username) }
+  }
+
   /// Whether closing `tabID` leaves the save prompt for `host` + `username` without a page: `tabID` has that login
-  /// pending and no other tab does. The prompt then goes with the page rather than staying over the next one
-  /// (`PasswordsSystem.tabDidClose`). Ask before `tabDidClose(tabID)`, which forgets the pending save.
+  /// pending, or the prompt was shown for it there (`promptDidShow`), and no other tab has it pending. The prompt then
+  /// goes with the page rather than staying over the next one (`PasswordsSystem.tabDidClose`). Ask before
+  /// `tabDidClose(tabID)`, which forgets the pending save.
   public func isPromptOrphaned(byClosing tabID: UUID, host: String, username: String) -> Bool {
-    guard let pending = pendingSaves[tabID], pending.host == host, pending.username == username else { return false }
+    let pending = pendingSaves[tabID].map { $0.host == host && $0.username == username } ?? false
+    let shownFor = promptedSave.map { $0.tabID == tabID && $0.host == host && $0.username == username } ?? false
+    guard pending || shownFor else { return false }
     return !pendingSaves.contains { $0.key != tabID && $0.value.host == host && $0.value.username == username }
   }
 
   public func tabDidClose(_ tabID: UUID) {
+    if promptedSave?.tabID == tabID { promptedSave = nil }
     tabDidNavigate(tabID)
     pendingSaves[tabID] = nil
     recentUsernames[tabID] = nil

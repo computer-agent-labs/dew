@@ -103,6 +103,11 @@ public final class AccountScopedEngine: BrowserEngine {
     return wrapped.contentSetting(kind, origin: origin, profile: profile)
   }
 
+  public func contentSettingIsAllowedOnce(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> Bool {
+    guard !refuse() else { return false }
+    return wrapped.contentSettingIsAllowedOnce(kind, origin: origin, profile: profile)
+  }
+
   public func deleteProfileData(_ profile: ProfileKind) async {
     guard !refuse() else { return }
     await wrapped.deleteProfileData(profile)

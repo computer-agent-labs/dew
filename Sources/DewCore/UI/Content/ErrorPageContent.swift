@@ -47,6 +47,8 @@ public struct ErrorPageContent: Equatable, Sendable {
     public static let connectionFailed = -104
     public static let nameNotResolved = -105
     public static let internetDisconnected = -106
+    /// ERR_NAME_RESOLUTION_FAILED: no DNS answer at all (the Wi-Fi dropped), unlike -105's "no such host".
+    public static let nameResolutionFailed = -137
     public static let sslProtocolError = -107
     public static let addressUnreachable = -109
     public static let sslClientAuthCertNeeded = -110
@@ -96,7 +98,7 @@ public struct ErrorPageContent: Equatable, Sendable {
     case NetError.connectionRefused, NetError.connectionFailed, NetError.addressUnreachable:
       return .init(icon: "💥", title: "Website is down!",
                    text: "The servers for \(site) seem to be down. Maybe contact them?", action: .reload)
-    case NetError.connectionReset, NetError.networkChanged, NetError.connectionClosed:
+    case NetError.connectionReset, NetError.networkChanged, NetError.connectionClosed, NetError.nameResolutionFailed:
       return .init(icon: "😭", title: "Internet dropped!",
                    text: "Oops, your internet connection seems to have temporarily dropped.", action: .reload)
     case NetError.tooManyRedirects:

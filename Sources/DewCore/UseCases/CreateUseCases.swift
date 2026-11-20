@@ -241,12 +241,24 @@ public enum MoveWorkspaceUseCase {
 /// Archive / unarchive / delete graph mutations and undo index math.
 @MainActor
 public enum WorkspaceArchivalUseCase {
-  public static func detachPagePreferences(for workspace: Workspace, in library: BrowserLibrary) {
+  /// The rows that opened pages in `workspace` open them nowhere in particular now; returns those rows, for an Undo to
+  /// point back (`reattach`).
+  @discardableResult
+  public static func detachPagePreferences(for workspace: Workspace, in library: BrowserLibrary) -> [PagePreference] {
+    var detached: [PagePreference] = []
     for pref in library.pagePreferencesArray + [library.defaultPagePreference] {
       if case .workspace(let workspaceId) = pref.openInWorkspace, UUID(uuidString: workspaceId) == workspace.id {
         pref.openInWorkspace = nil
+        detached.append(pref)
       }
     }
+    return detached
+  }
+
+  /// Undo of a delete or archive: the rows `detachPagePreferences` let go of open pages in `workspace` again, unless
+  /// they were pointed somewhere else meanwhile.
+  public static func reattach(_ prefs: [PagePreference], to workspace: Workspace) {
+    for pref in prefs where pref.openInWorkspace == nil { pref.openInWorkspace = .workspace(workspaceId: workspace.id.uuidString) }
   }
 
   public static func fallbackCurrentWorkspace(in library: BrowserLibrary) -> Workspace? {

@@ -64,7 +64,35 @@ public protocol ExtensionDefaultsProviding: AnyObject {
   var adBlockerChoices: [ExtensionDefaultChoice] { get }
   /// Normalised id of the default password manager (`ExtensionDefaults.builtIn`, `.off` or an extension id).
   var currentPasswordManager: String { get }
+  /// `ExtensionDefaults.builtIn` (Dew's, uBlock Origin Lite, not installed yet), `.off`, or an extension id (uBlock
+  /// Origin Lite's once Dew installed it).
   var currentAdBlocker: String { get }
+  /// A pick in the app (Settings, the choosers): one not installed yet installs in the background, and says so once
+  /// it's in (or couldn't be).
   func setDefaultPasswordManager(_ id: String)
   func setDefaultAdBlocker(_ id: String)
+  /// Setup's pick: quiet. Dew's own ad blocker installs once the person leaves Browse in peace (`installDewAdBlocker`).
+  func setDefaultInSetup(_ id: String, kind: ExtensionDefaultKind)
+  /// What Setup's rows show as picked: a pick still installing (`ExtensionsModel.pendingDefaults`), else the default.
+  /// Display only: the default (what fills in, what blocks) stays the current one until the pick's install is in.
+  /// (Settings shows the default, with "Installing <name>…" under it.)
+  func shownDefault(_ kind: ExtensionDefaultKind) -> String
+  /// The pick's extension while it isn't in (Settings' rows): installing, or it didn't install (with Try again); nil
+  /// when nothing waits.
+  func defaultInstall(_ kind: ExtensionDefaultKind) -> DefaultExtensionInstall?
+  /// Try again.
+  func retryDefaultInstall(_ kind: ExtensionDefaultKind)
+}
+
+/// A default's extension still to come in, for Settings' rows (`SettingsDefaultPicker`).
+public struct DefaultExtensionInstall: Equatable, Sendable {
+  public var name: String
+  public var isInstalling: Bool
+  /// Its last try failed: the row shows the problem (while a retry runs too).
+  public var hasFailed: Bool
+  public init(name: String, isInstalling: Bool, hasFailed: Bool = false) {
+    self.name = name
+    self.isInstalling = isInstalling
+    self.hasFailed = hasFailed
+  }
 }

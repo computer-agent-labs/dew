@@ -388,6 +388,48 @@ extension UISuites {
       ctx.expect(first.currentWorkspace?.id.uuidString == a.ws && second.currentWorkspace === workspaceB, "each window keeps its workspace")
     }
 
+    // Found: File › Close Window with a mini-window in front closed the browser window behind it (with one
+    // browser window, every window: Dew quit), and ⇧⌘W there did nothing. Two browser windows here, so that bug
+    // fails the test without quitting the run.
+    s.test("windows: Close Window in a mini-window, from the menu or ⇧⌘W, closes that mini-window, its page kept, and leaves the browser windows",
+           timeout: 60, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let a = try await ctx.workspace(d, "Close mini", tree: [("a", []), ("pop", [])],
+                                      urls: [try ctx.fixture("/tab", ["n": "71"]), try ctx.fixture("/tab", ["n": "72"])])
+      await d.e2eSelectWorkspace(id: a.ws)
+      first.openNewWindow()
+      try await ctx.waitUntil("a second window opens", timeout: 4) { windows.open.count == 2 && windows.active !== first }
+      let second = try ctx.unwrap(windows.active, "second window's state")
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      try await ctx.env.ensureForeground(w)
+      try await ctx.waitUntil("the first window is active", timeout: 3) { windows.active === first }
+
+      let pop = try ctx.unwrap(first.library.tab(withID: try ctx.unwrap(UUID(uuidString: a["pop"]), "pop id")), "page to pop out")
+      ctx.onCleanup { first.services.miniWindows.close(tabID: pop.id) }
+      let closeItem = try ctx.unwrap(Self.menuItem(representing: CommandID.closeWindow.rawValue), "File › Close Window")
+      for how in ["the menu", "⇧⌘W"] {
+        first.effects.openMiniWindows(for: [pop])
+        try await ctx.waitUntil("its mini-window is open (\(how))", timeout: 5) { d.e2eMiniWindow(tabID: a["pop"]) != nil }
+        let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: a["pop"]), "mini-window")
+        try await ctx.env.ensureForeground(mini)
+        try await ctx.waitUntil("the mini-window is key (\(how))", timeout: 3) { mini.isKeyWindow }
+        if how == "the menu" {
+          let menu = try ctx.unwrap(closeItem.menu, "its menu")
+          menu.performActionForItem(at: menu.index(of: closeItem))
+        } else {
+          await E2EInput.press("w", modifiers: [.command, .shift], in: mini)
+        }
+        let closed = await ctx.poll(timeout: 3) { !first.services.miniWindows.isOpen(pop) }
+        ctx.expect(closed, "\(how) closes the mini-window")
+        ctx.expect(!first.isClosed && !second.isClosed, "\(how) leaves both browser windows open")
+        ctx.expect(first.library.tab(withID: pop.id) != nil, "its page stays in its workspace (\(how))")
+        guard closed, !first.isClosed, !second.isClosed else { return }
+      }
+    }
+
     // A window made active in full screen left the next launch's first window the previous window's
     // frame to come out of full screen to.
     s.test("windows: a full-screen window made active is the next launch's frame out of full screen", timeout: 60,
@@ -478,5 +520,17 @@ extension UISuites {
       }
       ctx.capture(w2, "windows-restored-second")
     }
+  }
+
+  /// The menu bar's item running a Dew command (`MenuBarBuilder`: its id in `representedObject`).
+  @MainActor static func menuItem(representing raw: String) -> NSMenuItem? {
+    func find(_ menu: NSMenu) -> NSMenuItem? {
+      for item in menu.items {
+        if item.representedObject as? String == raw { return item }
+        if let sub = item.submenu, let found = find(sub) { return found }
+      }
+      return nil
+    }
+    return NSApp.mainMenu.flatMap(find)
   }
 }

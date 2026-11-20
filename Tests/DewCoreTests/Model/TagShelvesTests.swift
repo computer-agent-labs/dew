@@ -413,6 +413,14 @@ final class TagShelvesTests: XCTestCase {
     runtime.goBack(tab)
     XCTAssertEqual(tab.titleForTabRow, "My GitHub")
 
+    // Its rename field opened and left by a click, the name as it was: no rename, it's still the visit's.
+    actions.endRename(tab, typed: "My GitHub")
+    XCTAssertTrue(tab.overriddenTitleFromVisit)
+    runtime.navigate(tab, to: URL(string: "https://other.example/article")!)
+    XCTAssertEqual(tab.titleForTabRow, "Other – article", "it goes with the page")
+    runtime.goBack(tab)
+    XCTAssertEqual(tab.titleForTabRow, "My GitHub")
+
     // Cleared in the sidebar, it stays cleared on a reload; a name the person gave stays too.
     actions.renameTab(tab, as: "")
     browser.reload(ignoringCache: false)

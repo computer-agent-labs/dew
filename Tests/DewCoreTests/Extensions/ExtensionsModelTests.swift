@@ -254,9 +254,154 @@ final class ExtensionsModelTests: XCTestCase {
     try await model.uninstall(ubol)
     XCTAssertNil(model.info(onePassword))
     XCTAssertEqual(model.settings.defaultPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain takes over")
-    XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.builtIn, "Dew Ad Blocker takes over")
+    XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off, "Dew's own blocker removed: ads show, not a reinstall")
     XCTAssertFalse(model.settings.globalPinnedIDs.contains(onePassword))
     XCTAssertFalse(model.settings.knownIDs.contains(onePassword), "forgotten: installed again it's a new install")
+  }
+
+  /// A password manager / ad blocker picked before it's installed becomes the default only once it is; until then the
+  /// default stays (Dew Keychain keeps filling), and a declined install leaves it so.
+  func testAPickNotInstalledYetWaitsForItsInstall() {
+    let bitwarden = ExtensionDefaults.passwordManagers[4].id
+    XCTAssertFalse(model.pickDefault(bitwarden, kind: .passwordManager))
+    XCTAssertEqual(model.settings.defaultPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain until it's installed")
+    XCTAssertEqual(model.pendingDefaults[.passwordManager], bitwarden)
+    model.cancelExpectedInstall(bitwarden)  // the install prompt answered no
+    XCTAssertNil(model.pendingDefaults[.passwordManager])
+    XCTAssertEqual(model.settings.defaultPasswordManager, ExtensionDefaults.builtIn)
+
+    // Its install didn't finish before a quit: the pick is kept, and the next launch's install makes it the default.
+    let persistence = InMemoryExtensionSettingsPersistence()
+    model = ExtensionsModel(controller: controller, persistence: persistence)
+    model.pickDefault(bitwarden, kind: .passwordManager)
+    model = ExtensionsModel(controller: controller, persistence: persistence)
+    XCTAssertEqual(model.pendingDefaults[.passwordManager], bitwarden, "still waiting at the next launch")
+    XCTAssertEqual(model.settings.defaultPasswordManager, ExtensionDefaults.builtIn)
+    controller.installed.append(ExtensionInfo(id: bitwarden, name: "Bitwarden", version: "1", description: "", isEnabled: true, iconPNG: nil,
+                                              hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: []))
+    model.reloadInstalled()
+    XCTAssertEqual(model.settings.defaultPasswordManager, bitwarden, "installed: it takes over")
+    XCTAssertEqual(model.scope(of: bitwarden, in: work), .global)
+    XCTAssertNil(model.pendingDefaults[.passwordManager])
+
+    // An installed pick, or Dew's own, is the default at once; a later pick replaces one still waiting.
+    XCTAssertTrue(model.pickDefault(ubol, kind: .adBlocker))
+    XCTAssertEqual(model.settings.defaultAdBlocker, ubol)
+    XCTAssertFalse(model.pickDefault("not.installed.blocker", kind: .adBlocker))
+    XCTAssertTrue(model.pickDefault(ExtensionDefaults.off, kind: .adBlocker))
+    XCTAssertNil(model.pendingDefaults[.adBlocker])
+    XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off)
+  }
+
+  func testASilentInstallWhosePickMovedOnLandsOffAndGoes() async throws {
+    // Dew's own ad blocker installing, None picked before it lands: it lands off and Dew uninstalls it (before, it came
+    // on everywhere: the setting said None and ads were blocked).
+    let ubolInfo = try XCTUnwrap(controller.installed.first { $0.id == ubol })
+    controller.installed.removeAll { $0.id == ubol }
+    model.reloadInstalled()
+    model.pickDefault(ExtensionDefaults.builtIn, kind: .adBlocker)
+    model.beginSilentInstall(ubol, kind: .adBlocker, forPick: ExtensionDefaults.builtIn)
+    model.pickDefault(ExtensionDefaults.off, kind: .adBlocker)
+    controller.installed.append(ubolInfo)
+    model.reloadInstalled()
+    XCTAssertEqual(model.scope(of: ubol, in: work), .disabled, "landed off")
+    XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off)
+    await model.withdrawnUninstall?.value
+    XCTAssertFalse(controller.installed.contains { $0.id == ubol }, "and uninstalled")
+
+    // A password manager picked, then another before it landed: the same.
+    let bitwarden = ExtensionDefaults.passwordManagers[4].id
+    let bitwardenInfo = ExtensionInfo(id: bitwarden, name: "Bitwarden", version: "1", description: "", isEnabled: true, iconPNG: nil,
+                                      hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: [])
+    XCTAssertFalse(model.pickDefault(bitwarden, kind: .passwordManager))
+    model.beginSilentInstall(bitwarden, kind: .passwordManager, forPick: bitwarden)
+    XCTAssertTrue(model.pickDefault(onePassword, kind: .passwordManager))
+    controller.installed.append(bitwardenInfo)
+    model.reloadInstalled()
+    XCTAssertEqual(model.scope(of: bitwarden, in: work), .disabled)
+    XCTAssertEqual(model.settings.defaultPasswordManager, onePassword)
+    await model.withdrawnUninstall?.value
+    XCTAssertFalse(controller.installed.contains { $0.id == bitwarden })
+
+    // Picked away and back before it landed: it's the pick again, and lands on everywhere as the default.
+    XCTAssertFalse(model.pickDefault(bitwarden, kind: .passwordManager))
+    model.beginSilentInstall(bitwarden, kind: .passwordManager, forPick: bitwarden)
+    model.pickDefault(ExtensionDefaults.builtIn, kind: .passwordManager)
+    XCTAssertFalse(model.pickDefault(bitwarden, kind: .passwordManager))
+    controller.installed.append(bitwardenInfo)
+    model.reloadInstalled()
+    XCTAssertEqual(model.scope(of: bitwarden, in: work), .global)
+    XCTAssertEqual(model.settings.defaultPasswordManager, bitwarden)
+    XCTAssertTrue(controller.installed.contains { $0.id == bitwarden })
+
+    // The person's own copy (an import's, or their "Add to Dew") arriving while a withdrawn silent install is out: it's
+    // theirs, so it lands where they asked and stays (before, it was switched off and uninstalled).
+    try await model.uninstall(bitwarden)
+    XCTAssertTrue(model.pickDefault(onePassword, kind: .passwordManager))
+    XCTAssertFalse(model.pickDefault(bitwarden, kind: .passwordManager))
+    model.beginSilentInstall(bitwarden, kind: .passwordManager, forPick: bitwarden)
+    XCTAssertTrue(model.pickDefault(ExtensionDefaults.builtIn, kind: .passwordManager))
+    XCTAssertTrue(model.isWithdrawn(bitwarden))
+    model.expectInstall(bitwarden, scope: .global, announce: false)  // the import's
+    controller.installed.append(bitwardenInfo)
+    model.reloadInstalled()
+    await model.withdrawnUninstall?.value
+    XCTAssertEqual(model.scope(of: bitwarden, in: work), .global, "the import's: on everywhere")
+    XCTAssertTrue(controller.installed.contains { $0.id == bitwarden }, "and kept")
+
+    // A silent install that reported a failure and then landed late still follows the pick: None picked meanwhile, it
+    // lands off and goes (before, it came on everywhere).
+    try await model.uninstall(ubol)
+    model.pickDefault(ExtensionDefaults.builtIn, kind: .adBlocker)
+    model.beginSilentInstall(ubol, kind: .adBlocker, forPick: ExtensionDefaults.builtIn)
+    model.silentInstallDidNotLand(ubol, declined: false)
+    model.pickDefault(ExtensionDefaults.off, kind: .adBlocker)
+    controller.installed.append(ubolInfo)
+    model.reloadInstalled()
+    XCTAssertEqual(model.scope(of: ubol, in: work), .disabled)
+    await model.withdrawnUninstall?.value
+    XCTAssertFalse(controller.installed.contains { $0.id == ubol })
+  }
+
+  /// None uninstalls uBlock Origin Lite, whoever installed it, rather than keeping it off for "on again".
+  func testNoneUninstallsUBlockOriginLiteWhoeverInstalledIt() async throws {
+    let ubolInfo = try XCTUnwrap(controller.installed.first { $0.id == ubol })
+    let rows: [(name: String, pickBefore: String)] = [
+      ("the blocker", ubol),
+      ("the person's own copy, Dew's own the setting", ExtensionDefaults.builtIn),
+    ]
+    for row in rows {
+      if model.info(ubol) == nil {
+        controller.installed.append(ubolInfo)
+        model.reloadInstalled()
+      }
+      XCTAssertTrue(model.pickDefault(row.pickBefore, kind: .adBlocker), row.name)
+      XCTAssertTrue(model.pickDefault(ExtensionDefaults.off, kind: .adBlocker), row.name)
+      XCTAssertEqual(model.scope(of: ubol, in: work), .disabled, "\(row.name): off at once")
+      let removal = try XCTUnwrap(model.adBlockerRemoval, "\(row.name): uninstalling")
+      await removal.value
+      XCTAssertFalse(controller.installed.contains { $0.id == ubol }, "\(row.name): uninstalled")
+      XCTAssertNil(model.adBlockerRemoval)
+      XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off, "\(row.name): ads show")
+    }
+    XCTAssertTrue(model.pickDefault(ExtensionDefaults.off, kind: .adBlocker))
+    XCTAssertNil(model.adBlockerRemoval, "nothing to uninstall")
+
+    // An import's copy landing after None (switched off in Setup while the import downloaded): None holds, it lands off
+    // and goes (before, it came on everywhere with the setting at None). The person's own Add (announced) stays.
+    let landings: [(name: String, announce: Bool, stays: Bool)] = [
+      ("the import's", false, false),
+      ("the person's own Add", true, true),
+    ]
+    for landing in landings {
+      model.expectInstall(ubol, scope: .global, announce: landing.announce)
+      controller.installed.append(ubolInfo)
+      model.reloadInstalled()
+      await model.withdrawnUninstall?.value
+      XCTAssertEqual(controller.installed.contains { $0.id == ubol }, landing.stays, landing.name)
+      XCTAssertEqual(model.scope(of: ubol, in: work), landing.stays ? .global : .disabled, landing.name)
+      XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off, "\(landing.name): still None")
+    }
   }
 
   func testReinstalledAfterAnUninstallItIsANewInstallAgain() async throws {
@@ -274,11 +419,38 @@ final class ExtensionsModelTests: XCTestCase {
 
   func testUninstalledOutsideDewItIsForgottenToo() {
     // Gone from Chrome's list without Dew's Uninstall (dew://extensions, a copied profile without its files): installed
-    // again, it's a new install.
+    // again, it's a new install. A default gone that way hands back to Dew's own, as Dew's Uninstall does (before, the
+    // removed extension stayed the default: no password manager at all); one picked but not installed yet stays.
+    model.setDefaultAdBlocker(ubol)
+    let bitwarden = ExtensionDefaults.passwordManagers[4].id
+    model.setDefaultPasswordManager(bitwarden)
     controller.installed.removeAll { $0.id == ubol }
     model.reloadInstalled()
     XCTAssertFalse(model.settings.knownIDs.contains(ubol))
     XCTAssertTrue(model.settings.knownIDs.contains(onePassword))
+    XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off, "Dew's own blocker removed: ads show, not a reinstall")
+    XCTAssertEqual(model.settings.defaultPasswordManager, bitwarden, "a pick waiting for its install stays")
+  }
+
+  /// A default an earlier build saved before its install, which never came, hands back to Dew's own once Chrome's list
+  /// is current; an installed but disabled default stays.
+  func testASavedDefaultNeverInstalledHandsBackToDewsOwn() {
+    var saved = ExtensionSettings()
+    saved.defaultPasswordManager = "bitwarden"   // legacy raw value of a password manager that isn't installed
+    saved.defaultAdBlocker = "cjpalhdlnbpafiamejdnhcphjbkeiagm"
+    controller.isInstalledListCurrent = false
+    let stale = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(saved))
+    XCTAssertEqual(stale.settings.defaultPasswordManager, "bitwarden", "not before Chrome's list is current")
+    controller.isInstalledListCurrent = true
+    stale.reloadInstalled()
+    XCTAssertEqual(stale.settings.defaultPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain again")
+    XCTAssertEqual(stale.settings.defaultAdBlocker, ExtensionDefaults.builtIn, "Dew Ad Blocker again")
+
+    saved.defaultPasswordManager = grammar   // installed, disabled in Chrome
+    saved.defaultAdBlocker = ExtensionDefaults.off
+    let kept = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(saved))
+    XCTAssertEqual(kept.settings.defaultPasswordManager, grammar, "installed but disabled stays")
+    XCTAssertEqual(kept.settings.defaultAdBlocker, ExtensionDefaults.off, "None stays")
   }
 
   func testARefusedUninstallChangesNothing() async {

@@ -6,15 +6,14 @@
 //  - Web Store extensions: a real Web Store install in that profile. An internal page on chromewebstore.google.com
 //    in the profile calls webstorePrivate.beginInstallWithManifest3 with the manifest of the shared profile's copy
 //    (Chrome's "loose" check only rejects new permissions, so an older manifest still matches the current CRX) and
-//    completeInstall. The store hook (DewEngineCore kWebStoreInterceptScript) auto-approves on that internal page and
-//    Chrome's install dialog is accepted like for user installs. The copy updates from the store on its own.
+//    completeInstall. The store hook (DewEngineCore kWebStoreInterceptScript) lets that internal page's call go on, and
+//    Chrome's question (patch 0032) is answered yes for exactly that extension. The copy updates from the store on its own.
 //  - Unpacked extensions: developerPrivate.loadUnpacked with the same directory (file chooser answered).
 //  - Enable state: active in the workspace (global ∪ workspace scope) → enabled, the other shared ones disabled.
 //  - Extensions the shared profile no longer has are uninstalled (only when the shared list is known).
 // Extension data (logins, settings, storage) stays per profile by design: e.g. a password manager signs in once per
 // separate-cookies workspace.
-// Chrome dialogs (install / uninstall confirmation) are one at a time: syncs and mirror installs run as serialized
-// jobs, and each dialog operation waits for user-initiated dialog acceptances to finish.
+// Chrome's confirmations (install / uninstall) are one at a time: syncs and mirror installs run as serialized jobs.
 #import "DewInternal.h"
 
 using namespace dew;
@@ -118,17 +117,6 @@ void DewForgetProfileExtensionStates(void) {
   for (void (^fail)(void) in failures) {
     dispatch_async(dispatch_get_main_queue(), fail);
   }
-}
-
-/// Runs `block` once no Chrome dialog acceptance is in progress (user installs / uninstalls), at most after 30 s.
-static void WhenNoDialog(void (^block)(void), int attempt = 0) {
-  if (DewActiveDialogAcceptors <= 0 || attempt > 150) {
-    block();
-    return;
-  }
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-    WhenNoDialog(block, attempt + 1);
-  });
 }
 
 /// evaluateJavaScript with the JSON result decoded (string, number, bool, array, dictionary).
@@ -390,14 +378,13 @@ static NSString* StoreInstallScript(NSString* identifier, NSString* manifest, NS
                  manifest:(NSString*)manifest
                      name:(NSString*)name
                completion:(void (^)(NSString* result))completion {
-  WhenNoDialog(^{
-    [store setGhostOnScreenForDialogs:YES];
-    // With patch 0032 Chrome asks Dew instead of its dialog: yes for exactly this extension from this page.
-    DewExpectChromeExtensionPrompt(store, @"install", identifier, 120);
-    Eval(store, StoreInstallScript(identifier, manifest, name), YES, ^(id value, NSString* error) {
-      [store setGhostOnScreenForDialogs:NO];
-      completion([value isKindOfClass:NSString.class] ? value : (error ?: @"no result"));
-    });
+  [store setGhostOnScreenForDialogs:YES];
+  // With patch 0032 Chrome asks Dew instead of its dialog: yes for exactly this extension from this page. Without it
+  // Chrome's own dialog asks, a sheet of the store page's ghost ordered in for it.
+  DewExpectChromeExtensionPrompt(store, @"install", identifier, 120);
+  Eval(store, StoreInstallScript(identifier, manifest, name), YES, ^(id value, NSString* error) {
+    [store setGhostOnScreenForDialogs:NO];
+    completion([value isKindOfClass:NSString.class] ? value : (error ?: @"no result"));
   });
 }
 
@@ -534,8 +521,8 @@ static BOOL StoreResultMayInstall(NSString* result) {
                             // Chrome asks Dew instead of its dialog (patch 0032): yes for exactly this re-enable.
                             DewExpectChromeExtensionPrompt(page, @"reenable", identifier, 15);
                           } else if (accepting) {
+                            // Without the patch Chrome's own dialog asks, a sheet of the page's ghost: ordered in for it.
                             [page setGhostOnScreenForDialogs:YES];
-                            [page acceptChromeDialogWithin:10];
                           }
                           Eval(page, js, YES, ^(id value, NSString* error) {
                             if (accepting) {
@@ -546,11 +533,7 @@ static BOOL StoreResultMayInstall(NSString* result) {
                             next();
                           });
                         };
-                        if (accepting) {
-                          WhenNoDialog(run);
-                        } else {
-                          run();
-                        }
+                        run();
                       }];
 }
 
@@ -567,15 +550,11 @@ static BOOL StoreResultMayInstall(NSString* result) {
                           next();
                           return;
                         }
-                        WhenNoDialog(^{
-                          // Chrome confirms uninstalls from its WebUI; Dew already decided: accept it (invisible), or
-                          // with patch 0032, answer Chrome's question for exactly this removal.
+                        {
+                          // Chrome confirms uninstalls from its WebUI; Dew already decided: with patch 0032 Chrome's
+                          // question for exactly this removal is answered yes. Without it Chrome's own dialog asks.
                           [page setGhostOnScreenForDialogs:YES];
-                          if (DewEngineAsksExtensionPrompts()) {
-                            DewExpectChromeExtensionPrompt(page, @"uninstall", identifier, 15);
-                          } else {
-                            [page acceptChromeDialogWithin:10];
-                          }
+                          DewExpectChromeExtensionPrompt(page, @"uninstall", identifier, 15);
                           NSString* js = [NSString stringWithFormat:@"chrome.management.uninstall(%@, {showConfirmDialog: true}).then(() => "
                                                                      "'ok', e => 'error:' + e.message)",
                                                                     DewJSONStringLiteral(identifier)];
@@ -592,7 +571,7 @@ static BOOL StoreResultMayInstall(NSString* result) {
                                           next();
                                         }];
                           });
-                        });
+                        }
                       }];
 }
 

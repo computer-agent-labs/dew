@@ -12,6 +12,8 @@ export function createAccountRoutes(ctx) {
   let nextApple = {email: 'apple-user@example.com', sub: '001234.apple-sub.0001', name: 'Apple Tester', autoSubmitMs: 400};
   const googleCodes = new Map();
   const origin = () => ctx.origin();
+  // Where the stand-in Google page sends the browser back (the real server's DEW_SITE_URL + /auth/google/return).
+  const googleReturnURI = () => `${origin()}/mock-api/auth/google/return`;
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
   const claims = (jwt) => { try { return JSON.parse(Buffer.from(String(jwt).split('.')[1], 'base64url').toString('utf8')); } catch { return null; } };
 
@@ -112,7 +114,58 @@ export function createAccountRoutes(ctx) {
         return ctx.send(res, 204, '');
       }
     }
-    // --- Google: the real Chromium window and PKCE exchange, against a stand-in authorize page --------------------
+    // --- Google through Dew's server (its `googleStart`, `googleReturn`, `googleCodeSignIn`): the
+    // start goes on to the stand-in authorize page below, which comes back to the return, which goes on to the app's
+    // listener; the app then hands the code, its PKCE verifier and the nonce to the server, which exchanges the code.
+    if (m === 'GET' && path === '/auth/google/start') {
+      const q = r.q;
+      const state = q.get('state') || '';
+      const port = /^(\d{4,5})\.[A-Za-z0-9_-]{43}$/.exec(state)?.[1];
+      if (!port) return sendHTML(res, 400, '<h1>Sign-in didn\'t finish</h1>');
+      if (!/^[A-Za-z0-9_-]{22,128}$/.test(q.get('nonce') || '') || !/^[A-Za-z0-9_-]{43}$/.test(q.get('code_challenge') || '')
+          || (q.get('code_challenge_method') || 'S256') !== 'S256') {
+        // The app is waiting on its listener: it hears at once.
+        const back = new URL(`http://127.0.0.1:${port}/google-return`);
+        back.searchParams.set('state', state);
+        back.searchParams.set('error', 'failed');
+        res.writeHead(303, {Location: back.href, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'});
+        res.end();
+        return true;
+      }
+      const target = new URL(`${origin()}/mock-api/__google/auth`);
+      for (const [key, value] of Object.entries({client_id: 'mock-web-client', redirect_uri: googleReturnURI(), response_type: 'code',
+        scope: 'openid email profile', prompt: 'select_account', state, nonce: q.get('nonce'), code_challenge: q.get('code_challenge'),
+        code_challenge_method: 'S256'})) target.searchParams.set(key, value);
+      res.writeHead(302, {Location: target.href, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'});
+      res.end();
+      return true;
+    }
+    if (m === 'GET' && path === '/auth/google/return') {
+      const port = /^(\d{4,5})\.[A-Za-z0-9_-]{43}$/.exec(r.q.get('state') || '')?.[1];
+      if (!port) return sendHTML(res, 400, '<h1>Sign-in didn\'t finish</h1>');
+      const target = new URL(`http://127.0.0.1:${port}/google-return`);
+      target.searchParams.set('state', r.q.get('state'));
+      if (r.q.get('code') && !r.q.get('error')) target.searchParams.set('code', r.q.get('code'));
+      else target.searchParams.set('error', r.q.get('error') === 'access_denied' ? 'cancelled' : 'failed');
+      res.writeHead(303, {Location: target.href, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'});
+      res.end();
+      return true;
+    }
+    if (m === 'POST' && path === '/v1/auth/google/code') {
+      const b = body();
+      const grant = googleCodes.get(String(b.code || ''));
+      const challenge = createHash('sha256').update(String(b.codeVerifier || '')).digest('base64url');
+      if (!grant || grant.redirect !== googleReturnURI() || grant.challenge !== challenge) {
+        return ctx.sendError(res, 401, 'invalid_grant', 'That sign-in didn\'t work. Try again.');
+      }
+      googleCodes.delete(String(b.code));
+      if (grant.nonce !== createHash('sha256').update(String(b.nonce || '')).digest('hex')) {
+        return ctx.sendError(res, 401, 'invalid_token', 'That sign-in didn\'t work. Try again.');
+      }
+      return signIn(res, {provider: 'google', subject: 'mock-google-sub', email: 'google-user@example.com', name: 'Google Tester'});
+    }
+
+    // --- Google's stand-in authorize page and token endpoint (the iOS app exchanges the code itself, against these) -
     if (m === 'GET' && path === '/__google/auth') {
       if (r.q.get('response_type') !== 'code' || r.q.get('code_challenge_method') !== 'S256') return sendJSON(res, 400, {error: 'invalid_request'});
       const redirect = new URL(r.q.get('redirect_uri'));

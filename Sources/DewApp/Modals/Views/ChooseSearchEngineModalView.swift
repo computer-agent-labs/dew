@@ -37,18 +37,18 @@ struct ChooseSearchEngineModalView: View {
 
 /// `.editCustomSearchEngine`. Empty query → "Go back" to the chooser; otherwise a
 /// single row previewing the entered URL (favicon, capitalised site name or "Custom Engine", the template as
-/// subtitle; `[searchTerms]` is appended automatically when the URL has a query without it) that saves the template.
+/// subtitle; `%s` is appended automatically when the URL has a query without it) that saves the template.
 struct EditCustomSearchEngineModalView: View {
   @Environment(\.commandEnvironment) private var env
 
   private var initialText: String {
-    guard let engine = env?.settings.settings.preferredSearchEngine, case .custom(let template) = engine else { return "" }
-    return template
+    guard let engine = env?.settings.settings.preferredSearchEngine, case .custom = engine else { return "" }
+    return engine.displaySubtitle
   }
 
   var body: some View {
     ModalSearchList(
-      placeholder: SearchEngine.google.searchURLTemplate,
+      placeholder: SearchEngine.google.searchURLTemplate.replacingOccurrences(of: SearchEngine.legacyPlaceholder, with: SearchEngine.placeholder),
       initialText: initialText,
       iconName: "magnifyingglass",
       celebratingCompletion: true,
@@ -59,17 +59,13 @@ struct EditCustomSearchEngineModalView: View {
             env?.modals.present(.changeSearchEngine)
           }]
         }
-        var query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         // A web address: "kagi.com/search?q=" gets https://; "hello" isn't one (it was saved, and every search went nowhere).
-        if !query.contains("://") { query = "https://" + query }
-        guard let url = URL(string: query), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              let host = url.host(), host.contains(".") || host == "localhost" else { return [] }
-        if let urlQuery = url.query, !urlQuery.isEmpty, !query.contains("[searchTerms]") {
-          query += "[searchTerms]"
-        }
+        // "%s" is where the words go; "[searchTerms]" is read as it (`SearchEngine.customTemplate`).
+        guard let custom = SearchEngine.customTemplate(typed: query) else { return [] }
+        let query = custom.template, url = custom.url
         // Without a place for the words every search would open the same page.
-        guard query.contains("[searchTerms]") else {
-          return [ModalOption(title: "Put [searchTerms] where the words go", subtitle: query, icon: .favicon(page: url, fallback: "globe"),
+        guard query.contains(SearchEngine.placeholder) else {
+          return [ModalOption(title: "Put %s where the words go", subtitle: query, icon: .favicon(page: url, fallback: "globe"),
                               disabled: true) {}]
         }
         return [ModalOption(title: url.websiteName?.capitalizingFirstLetter() ?? "Custom Engine", subtitle: query,

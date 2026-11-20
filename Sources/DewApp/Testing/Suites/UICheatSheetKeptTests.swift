@@ -182,5 +182,42 @@ extension UISuites {
                  "\(open1.cheatSheet) then \(open2.cheatSheet)")
       try await toggle(open: false)
     }
+
+    // With Side Page off (how every sheet starts) only the side page's own shortcuts are hidden, not every one with ⇧
+    // (a rule from when ⇧ always meant the side page): Close window ⇧⌘W, Show all workspaces and incognito stay.
+    s.test("side views: the cheat sheet lists ⇧ shortcuts (Close window ⇧⌘W); Side Page adds the side page's own",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let panel = app.rightPanel
+      let (wasType, wasShowing, wasOld) = (panel.sideViewType, panel.showing, RightPanelOpen.old)
+      RightPanelOpen.old = false
+      ctx.onCleanup {
+        panel.showing = false
+        panel.sideViewType = wasType
+        if wasShowing { panel.showing = true }
+        RightPanelOpen.old = wasOld
+      }
+      let t = try await ctx.workspace(d, "Cheat sheet shift", tree: [("p", [])], urls: [try ctx.fixture("/tab", ["n": "83"])])
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
+      try await ctx.clickRow(d, w, t["p"])
+      if panel.showing { panel.showing = false; await ctx.sleep(0.8) }
+      app.toggleSideView(.cheatSheet)
+      try await ctx.waitUntil("the cheat sheet shows", timeout: 3) { panel.showing && panel.sideViewType == .cheatSheet }
+      let kept = try ctx.unwrap(app.keptCheatSheet, "the kept cheat sheet")
+      try await ctx.waitUntil("it drew its rows", timeout: 3) { !kept.model.drawnKeycaps.isEmpty }
+      ctx.expect(!kept.model.includeSplitScreen, "Side Page starts off")
+      let closeKeys = env.shortcuts.shortcuts(for: .closeWindow)
+      ctx.expect(closeKeys.contains { $0.modifiers.contains(.shift) }, "Close window has a ⇧ key", "\(closeKeys)")
+      ctx.expect(kept.model.drawnKeycaps[CommandID.closeWindow.rawValue] != nil, "Close window (⇧⌘W) is listed with Side Page off")
+      ctx.expect(kept.model.drawnKeycaps[CommandID.doneSidePage.rawValue] == nil, "the side page's own Done isn't")
+      kept.model.includeSplitScreen = true
+      _ = await ctx.poll(timeout: 2) { kept.model.drawnKeycaps[CommandID.doneSidePage.rawValue] != nil }
+      ctx.expect(kept.model.drawnKeycaps[CommandID.doneSidePage.rawValue] != nil, "Side Page on: the side page's Done is listed")
+      ctx.expect(kept.model.drawnKeycaps[CommandID.closeWindow.rawValue] != nil, "Side Page on: Close window still is")
+      _ = ctx.capture(w, "cheatsheet-side-page-on")
+      kept.model.includeSplitScreen = false
+    }
   }
 }

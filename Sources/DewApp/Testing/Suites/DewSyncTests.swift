@@ -28,7 +28,8 @@ final class DewSyncSuites: E2ESuiteProvider {
           sync.setAutoSync(savedAutoSync, showNotification: false)
         }
         @MainActor func click(_ id: String) async throws {
-          let f = try await ctx.visibleControl(id, in: w, id)
+          // Account's tiles scroll with its list (narrower beside the member card); the Auto Sync sheet has no list.
+          let f = try await ctx.visibleControl(id, in: w, id, scrollingIn: id.hasPrefix("preferences.") ? "preferences.account.list" : nil)
           await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
         }
         // A page to sync.

@@ -100,9 +100,14 @@ struct PermissionGuideView: View {
         // macOS's own "Later" are seen only by a reopened Dew: "isn't on yet", and the reopen from here too (System
         // Settings closed said "still off" and had no reopen).
         if guide.settingsGone || guide.waitingInDew {
-          line(icon: nil, text: permission.macOSMayRelaunch
-               ? "**\(permission.paneShortName)** isn't on yet."
-               : "**\(permission.paneShortName)** is still off for **\(appName)**.", step: guide.settingsGone ? nil : request.step)
+          // Files & Folders names what the switch is for: reading the other browser's data.
+          let stillOff = if case .filesAndFolders(let app) = permission {
+            "**\(appName)** still can't read **\(app)**'s data."
+          } else {
+            "**\(permission.paneShortName)** is still off for **\(appName)**."
+          }
+          line(icon: nil, text: permission.macOSMayRelaunch ? "**\(permission.paneShortName)** isn't on yet." : stillOff,
+               step: guide.settingsGone ? nil : request.step)
           actions(primary: ("Open System Settings", { guide.reopenSettings() }), secondary: ("Not now", { guide.cancel() }))
           // Turned on, but seen only by a reopened Dew (macOS's own "Later" chosen): the reopen from here too.
           if permission.macOSMayRelaunch {

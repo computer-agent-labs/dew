@@ -188,8 +188,8 @@ public final class RightPanelState {
     set { applyWidth(newValue, updatesContent: true) }
   }
 
-  /// The width an open goes to now: `savedWidth`, capped at the window's share for the side view (`maxWidth`); 0 when that
-  /// is under `minWidth` (it wouldn't open). Where a closed side view kept in the window waits (`SidePaneCard.parked`).
+  /// The width an open goes to now: `savedWidth`, capped at the window's share for the side view (`maxWidth`); 0 when the
+  /// saved width is under `minWidth` (it wouldn't open). Where a closed side view kept in the window waits (`SidePaneCard.parked`).
   public var openWidth: CGFloat { clampedWidth(savedWidth) }
 
   /// Frame width of the side content. Leads `width` when opening and trails it when closing.
@@ -198,9 +198,11 @@ public final class RightPanelState {
   /// Drag-to-split hover mode: the panel overlays the main card while a main tab is dragged over it.
   public var showHover: Bool = false
 
-  /// `windowWidth × sideViewType.maxFraction`, or `.infinity` when the window width is unknown.
+  /// `windowWidth × sideViewType.maxFraction`, or `.infinity` when the window width is unknown; never under `minWidth`.
+  /// Downloads takes 22% of the window, under the minimum below 909 pt: it opens at the minimum there, as
+  /// `fitToWindow` keeps an open one, rather than not opening at all.
   public var maxWidth: CGFloat {
-    (windowWidthProvider() ?? .infinity) * sideViewType.maxFraction
+    max(Self.minWidth, (windowWidthProvider() ?? .infinity) * sideViewType.maxFraction)
   }
 
   /// Handle-drag rubber band: past `maxWidth` the width grows as `max + sqrt(overshoot)`.

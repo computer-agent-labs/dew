@@ -35,6 +35,28 @@ final class PasswordCSVTests: XCTestCase {
     XCTAssertThrowsError(try PasswordCSV.credentials(fromCSV: "")) { XCTAssertEqual($0 as? PasswordCSV.ParseError, .empty) }
   }
 
+  /// Another browser's logins never replace one saved here (a password changed in Dew since stays), the first copy within
+  /// an import wins, and only what was added counts; a file's rows replace what's there, as before.
+  func testABrowserImportKeepsLoginsSavedHereAndCountsWhatItAdded() throws {
+    let rows = [
+      PasswordCSV.Row(host: "https://github.com/login", username: "me", password: "old"),
+      PasswordCSV.Row(host: "linear.app", username: "a@b.c", password: "first"),
+      PasswordCSV.Row(host: "linear.app", username: "a@b.c", password: "second"),
+    ]
+    let seed = [(SavedCredential(host: "github.com", username: "me", label: "work"), "changed in Dew")]
+
+    let browser = InMemoryPasswordStore(seed)
+    XCTAssertEqual(browser.importLogins(rows, keepingSaved: true), PasswordImportResult(saved: 1, kept: 2))
+    XCTAssertEqual(try browser.password(host: "github.com", username: "me"), "changed in Dew")
+    XCTAssertEqual(try browser.password(host: "linear.app", username: "a@b.c"), "first")
+    XCTAssertEqual(browser.importLogins(rows, keepingSaved: true), PasswordImportResult(saved: 0, kept: 3), "again: nothing new")
+
+    let file = InMemoryPasswordStore(seed)
+    XCTAssertEqual(file.importLogins(rows, keepingSaved: false), PasswordImportResult(saved: 3))
+    XCTAssertEqual(try file.password(host: "github.com", username: "me"), "old")
+    XCTAssertEqual(try file.credentials().first { $0.host == "github.com" }?.label, "work", "a saved login keeps its label")
+  }
+
   func testExportRoundTrips() throws {
     let entries: [(credential: SavedCredential, password: String)] = [
       (SavedCredential(host: "www.github.com", username: "octo", label: "work"), "a\"b,c"),
@@ -101,6 +123,36 @@ final class SiteMatchingTests: XCTestCase {
     XCTAssertEqual(SiteMatching.credentials(all, forPageHost: "github.com").map(\.username), ["octo", "zed", "amy"])
     XCTAssertEqual(SiteMatching.credentials(all, forPageHost: "github.com", typedUsername: "Ze").map(\.username), ["zed", "octo", "amy"])
   }
+}
+
+final class PasswordStoreEditTests: XCTestCase {
+  /// Settings › Passwords' Save after editing a login's website or username: the login moves, and a save the Keychain
+  /// refuses (a denied access prompt) leaves the original where it was rather than deleting it first.
+  func testEditingALoginMovesItAndARefusedSaveKeepsTheOriginal() throws {
+    let store = RefusingPasswordStore([(SavedCredential(host: "github.com", username: "octo"), "hunter2")])
+    let original = SavedCredential(host: "github.com", username: "octo")
+    try store.replace(original, host: "gist.github.com", username: "octo", password: "hunter2", label: "")
+    XCTAssertEqual(try store.credentials().map(\.host), ["gist.github.com"])
+
+    store.refusesSaves = true
+    let moved = SavedCredential(host: "gist.github.com", username: "octo")
+    XCTAssertThrowsError(try store.replace(moved, host: "github.com", username: "octocat", password: "hunter3", label: ""))
+    XCTAssertEqual(try store.password(host: "gist.github.com", username: "octo"), "hunter2", "the login wasn't lost")
+  }
+}
+
+/// The in-memory store, refusing saves on demand (the Keychain refusing an add).
+private final class RefusingPasswordStore: PasswordStore, @unchecked Sendable {
+  private let inner: InMemoryPasswordStore
+  var refusesSaves = false
+  init(_ seed: [(SavedCredential, String)]) { inner = InMemoryPasswordStore(seed) }
+  func credentials() throws -> [SavedCredential] { try inner.credentials() }
+  func password(host: String, username: String) throws -> String? { try inner.password(host: host, username: username) }
+  func save(host: String, username: String, password: String, label: String) throws {
+    if refusesSaves { throw PasswordStoreError.keychain(-128) }
+    try inner.save(host: host, username: username, password: password, label: label)
+  }
+  func delete(host: String, username: String) throws { try inner.delete(host: host, username: username) }
 }
 
 final class KeychainPasswordStoreQueryTests: XCTestCase {

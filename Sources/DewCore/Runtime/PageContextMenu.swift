@@ -16,15 +16,23 @@ public struct PageContextMenuProvider {
 }
 
 extension TabRuntime {
-  /// Every provider's items for a right-click in `tab`, a separator between providers.
-  public func contextMenuActions(for tab: BrowserTab, context: ContextMenuContext) -> [ContextMenuAction] {
-    let groups = contextMenuProviders.keys.sorted().compactMap { contextMenuProviders[$0]?.items(tab, context) }.filter { !$0.isEmpty }
+  /// The providers a Peek's or a pop-up's page shows, for the page under it (`popupSource(of:)`): its links and images
+  /// open from that page, as a ⌘-click in it does. Not the ones about the page itself (Dew Agent, agents): it has no tab.
+  static let popupContextMenuKeys: Set<String> = [linkContextMenuKey, imageContextMenuKey]
+
+  /// Every provider's items for a right-click in `tab`, a separator between providers (`keys`: only those providers).
+  public func contextMenuActions(for tab: BrowserTab, context: ContextMenuContext, keys: Set<String>? = nil) -> [ContextMenuAction] {
+    let groups = providerKeys(keys).compactMap { contextMenuProviders[$0]?.items(tab, context) }.filter { !$0.isEmpty }
     return Array(groups.joined(separator: [ContextMenuAction.separator]))
   }
 
+  private func providerKeys(_ keys: Set<String>?) -> [String] {
+    contextMenuProviders.keys.sorted().filter { keys?.contains($0) ?? true }
+  }
+
   /// Runs the picked item's provider.
-  public func performContextMenuAction(_ id: String, tab: BrowserTab, context: ContextMenuContext) {
-    for key in contextMenuProviders.keys.sorted() {
+  public func performContextMenuAction(_ id: String, tab: BrowserTab, context: ContextMenuContext, keys: Set<String>? = nil) {
+    for key in providerKeys(keys) {
       guard let provider = contextMenuProviders[key], provider.items(tab, context).contains(where: { $0.id == id }) else { continue }
       provider.perform(id, tab, context)
       return

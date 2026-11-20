@@ -451,8 +451,22 @@ final class AppState {
       if self.displayedPrimaryTab !== primary || self.displayedSecondaryTab !== secondary { SwitchCost.count("refresh.changedPanes") }
       if self.displayedPrimaryTab !== primary { self.displayedPrimaryTab = primary }
       if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
+      // A page's pop-up doesn't stay over the page shown now: it would take every click in the window (another window's
+      // action took this one to another workspace with a page's pop-up up). It stays open with its page, unseen, and
+      // comes back with it (below). First, so the questions the pop-up asked (filed under its page) go below.
+      let hidPopups = !left.isEmpty && self.modals.hidePopups(of: left)
       // A question a page asked (a site permission) doesn't stay over the page or workspace gone to from the sidebar.
       if !left.isEmpty { self.modals.dismissQuestions(of: left) }
+      if hidPopups {
+        self.updateMouseShield()
+        // Its page may already show in another window (two windows swapping workspaces): over it there, now.
+        for other in self.allWindows where other !== self && !other.isClosed && !other.requiresSignIn {
+          for tab in [other.displayedPrimaryTab, other.displayedSecondaryTab].compactMap({ $0 })
+          where left.contains(tab.id) && tab.liveState.miniWindowID == nil {
+            if let popup = self.effects.unseenPopup(of: tab) { other.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
+          }
+        }
+      }
       // A page shown again brings back its pop-up left unseen (its mini-window closed with the close light).
       if !self.requiresSignIn {
         for tab in [primary, secondary].compactMap({ $0 }) where tab.liveState.miniWindowID == nil {

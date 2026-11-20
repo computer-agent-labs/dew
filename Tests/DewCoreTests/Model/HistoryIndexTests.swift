@@ -37,8 +37,12 @@ final class HistoryIndexTests: XCTestCase {
     try await store.recordVisit(.init(url: a, title: "A"))
     try await store.recordVisit(.init(url: b, title: "B"))
     let index = HistoryIndex()
+    // A reload can drop pages (the command bar stops reading what it indexed before); a visit only adds or moves one.
+    var changes: [Bool] = []
+    index.didChange = { changes.append($0) }
     await index.load(from: store)
     XCTAssertEqual(index.entries.map(\.url), [a, b])
+    XCTAssertEqual(changes, [true], "a load is a reload")
 
     let ws = UUID(), tab = UUID()
     for _ in 0..<2 {
@@ -53,6 +57,7 @@ final class HistoryIndexTests: XCTestCase {
     let rc = try await store.recordVisit(.init(url: c, title: "C"))!
     index.noteVisit(rc, tabID: nil)
     XCTAssertEqual(index.entries.map(\.url), [b, a, c], "new item inserted after equal/higher scores")
+    XCTAssertEqual(changes, [true, false, false, false], "visits aren't reloads")
     let fresh = try await store.indexSnapshot()
     XCTAssertEqual(fresh.entries.map(\.url), index.entries.map(\.url), "incremental == reload")
   }

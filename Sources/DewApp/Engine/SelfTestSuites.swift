@@ -445,11 +445,17 @@ extension SelfTestRunner {
     t.handle.load(fixture("permissions.html"))
     _ = await waitLoaded(t.handle)
     harness.permissionLog.removeAll()
-    harness.permissionHandler = { r in r.respond(r.kinds.contains(.notifications) ? .allow : .deny, remember: false) }
+    // Notifications can't be granted once in Chrome: its prompt offers only "Always allow" (canAllowOnce false).
+    var notifOnce: [Bool] = []
+    harness.permissionHandler = { r in
+      if r.kinds.contains(.notifications) { notifOnce.append(r.canAllowOnce) }
+      r.respond(r.kinds.contains(.notifications) ? .allow : .deny, remember: true)
+    }
     let geo = await eval(t.handle, "geo()")
     check("geolocation-denied", geo == "\"err:1\"" && harness.permissionLog.contains { $0.contains("geolocation") }, "geo=\(geo ?? "nil") log=\(harness.permissionLog)")
     let notif = await eval(t.handle, "notif()", gesture: true)
-    check("notifications-allowed", notif == "\"granted\"", "result=\(notif ?? "nil") log=\(harness.permissionLog)")
+    check("notifications-allowed", notif == "\"granted\"" && notifOnce == [false],
+          "result=\(notif ?? "nil") canAllowOnce=\(notifOnce) log=\(harness.permissionLog)")
     // Chrome's permission page buttons are off (Google Meet's <usermedia>): an Allow through the CEF prompt aborted the app.
     let elements = await eval(t.handle, "['usermedia', 'camera', 'microphone', 'geolocation'].map(n => document.createElement(n).constructor.name).join()")
     check("permission-elements-off", elements == "\"HTMLUnknownElement,HTMLUnknownElement,HTMLUnknownElement,HTMLUnknownElement\"",
@@ -464,7 +470,7 @@ extension SelfTestRunner {
     forgetMediaPermission(t.handle)
     var asked: [String] = []
     func kindList(_ kinds: Set<MediaCaptureKind>) -> String { kinds.map { "\($0)" }.sorted().joined(separator: "+") }
-    harness.mediaHandler = { r in asked.append(kindList(r.kinds)); r.respond(allowed: r.kinds, remember: false) }
+    harness.mediaHandler = { r in asked.append(kindList(r.kinds)); r.respond(allowed: r.kinds, remember: true) }
     let v0 = Date()
     let videoOnly = await eval(t.handle, "cam(true, false)", gesture: true)
     notes.append("gUM video-only=\(videoOnly ?? "nil") in \(Int(Date().timeIntervalSince(v0) * 1000)) ms")
@@ -478,7 +484,8 @@ extension SelfTestRunner {
     micCheck("getusermedia-allowed", cam == "\"ok:audio,video\"", "result=\(cam ?? "nil") log=\(harness.permissionLog)")
     micCheck("capture-state", capturing, "camera=\(t.handle.state.isCapturingCamera) mic=\(t.handle.state.isCapturingMicrophone)")
     _ = await eval(t.handle, "stopCam()")
-    // An Allow is the site's: the camera + microphone request after the two single ones is answered without asking.
+    // An Allow with "Remember for this site" is the site's: the camera + microphone request after the two single ones is
+    // answered without asking.
     micCheck("getusermedia-allowed-asks-once", asked == ["camera", "microphone"], "prompts=\(asked)")
     // Chrome knows it too (Meet's flow, "Mic not found" without): with the stream stopped, the page lists each device
     // with an id and gets those exact devices without a prompt; navigator.permissions says granted.
@@ -527,7 +534,7 @@ extension SelfTestRunner {
     check("getusermedia-frame-names-page", askedBy == [fixtures.host() ?? ""] && framed == "\"err:NotAllowedError\"",
           "prompt for \(askedBy), frame result=\(framed ?? "nil")")
     // Mixed: the camera is the site's already, only the microphone is asked; "Don't allow" + remember blocks just it.
-    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
+    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: true) }
     _ = await eval(t.handle, "cam(true, false)", gesture: true)
     _ = await eval(t.handle, "stopCam()")
     asked = []
@@ -582,6 +589,7 @@ extension SelfTestRunner {
     DewEngineBootstrap.fakeDeviceAnswerDelay = 0
     check("getusermedia-late-answer-loses-to-edit", edited == "\"err:NotAllowedError\"" && elsewhere == "\"ok:video\"",
           "edited here → \(edited ?? "nil"); edited in another profile → \(elsewhere ?? "nil")")
+    await checkAllowOnce(t)
     forgetMediaPermission(t.handle)
     var screenKinds: Set<MediaCaptureKind> = []
     harness.mediaHandler = { r in screenKinds = r.kinds; r.respond(allowed: r.kinds, remember: false) }
@@ -1867,18 +1875,22 @@ extension SelfTestRunner {
     try? await ext.setEnabled(probeID, enabled: true)
     let enabled = ext.installed.first { $0.id == probeID }?.isEnabled == true
     check("disable-enable", disabled && enabled && changes > c0, "disabled=\(disabled) enabled=\(enabled) changes=\(changes - c0)")
+    // Chrome confirms a removal from its WebUI: with patch 0032 it asks Dew, which expected it, and makes no dialog.
+    // Without the patch Chrome's own dialog asks, and a person answers it.
+    guard DewEngineBootstrap.asksExtensionPrompts else {
+      envBlocked("uninstall", "engine without patch 0032: Chrome's own dialog asks, and a person answers it")
+      ext.onChange = nil
+      return
+    }
     var uninstallError = ""
     let madeBefore = DewEngineBootstrap.viewsDialogWindowsMade
     do { try await ext.uninstall(probeID) } catch { uninstallError = "\(error)" }
     let gone = await waitUntil(4) { !ext.installed.contains { $0.id == probeID } }
     check("uninstall", gone, "installed=\(ext.installed.map(\.id)) error=\(uninstallError)")
-    // Chrome confirms a removal from its WebUI: with patch 0032 it asks Dew, which expected it, and makes no dialog.
     let madeRemoving = DewEngineBootstrap.viewsDialogWindowsMade - madeBefore
     let watcher = DewEngineBootstrap.viewsDialogWatcherInstalled  // without it, 0 means nothing
     metrics["extensions.uninstallChromeDialogWindowsMade"] = Double(madeRemoving)
-    if DewEngineBootstrap.asksExtensionPrompts {
-      check("uninstall-no-chrome-dialog-made", watcher && madeRemoving == 0, "Chrome Views dialog windows made: \(madeRemoving) (counted: \(watcher))")
-    }
+    check("uninstall-no-chrome-dialog-made", watcher && madeRemoving == 0, "Chrome Views dialog windows made: \(madeRemoving) (counted: \(watcher))")
     ext.onChange = nil
   }
 
@@ -2014,8 +2026,9 @@ extension SelfTestRunner {
   // MARK: Chrome Web Store install (network)
 
   /// uBlock Origin Lite through the real Chrome Web Store: "Add to Dew" (the store's "Add to Chrome", renamed by the
-  /// engine) → onInstallRequest (decline, then approve)
-  /// → Chrome's install flow (its dialog accepted by the engine) → listed in `installed`.
+  /// engine) → Chrome's install flow, which asks Dew (patch 0032: onInstallRequest, declined, then approved; Chrome makes
+  /// no dialog) → listed in `installed`. On an engine without the patch Chrome's own dialog asks a person: the install
+  /// checks are ENV there.
   func suiteWebStore() async {
     let ext = engine.extensions
     let uBOL = "ddkjiahejlhfcafbddmgiahcphecmpfh"
@@ -2048,7 +2061,10 @@ extension SelfTestRunner {
     // The store's button can be there before its handler is: click again until it asks (at most 3 times). A slow
     // handler can then ask twice: the first request is the one answered, the others are declined.
     // With patch 0032 Chrome asks Dew and makes no dialog at all, declined or approved.
-    let asks = DewEngineBootstrap.asksExtensionPrompts
+    guard DewEngineBootstrap.asksExtensionPrompts else {
+      envBlocked("webstore-install", "engine without patch 0032: Chrome's own dialog asks, and a person answers it")
+      return
+    }
     let madeBefore = DewEngineBootstrap.viewsDialogWindowsMade
     var click1: String?
     var got1 = false
@@ -2067,53 +2083,35 @@ extension SelfTestRunner {
     let notInstalled = !ext.installed.contains { $0.id == uBOL }
     let hasButtonAgain = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 10)
     check("webstore-decline", notInstalled && hasButtonAgain == "true", "installed=\(!notInstalled) button=\(hasButtonAgain ?? "nil")")
-    // Approve: Chrome downloads and installs; the engine accepts Chrome's own dialog.
+    // Approve: Chrome downloads and installs.
     let t0 = Date()
     let base2 = requests.count
     let click2 = await eval(tab.handle, clickJS, gesture: true)
     let got2 = await waitUntil(15) { requests.count > base2 }
     let activation = await ActivationWatch.start()
-    // Chrome's dialog for a page in Dew's window is a window of its own: held nearly invisible from its first frame
-    // until it's pressed. Sampled every millisecond, so a dialog seen for a moment fails too (the end-of-install look
-    // below never sees one already pressed).
+    // No Chrome window on screen meanwhile: sampled every millisecond (the window server's alpha too), so one seen for a
+    // moment fails.
     let dialogSampler = ForeignWindowSampler(exclude: [harness.window], seenOnly: true)
     dialogSampler.start()
     if got2 { requests[base2].respond(install: true) }
-    // The screen while Chrome's dialog is up (it shows about 0.2 s after the approval and is pressed 0.8 s after that):
-    // the artifact a failure is read by.
-    Task { @MainActor in
-      try? await Task.sleep(nanoseconds: 650_000_000)
-      let url = output.appendingPathComponent("engine-webstore-install-dialog-held.png")
-      if WindowCapture.write(WindowCapture.captureOwnWindows(over: harness.window), to: url) { artifacts.append(url.lastPathComponent) }
-    }
     let installed = await waitUntil(60) { ext.installed.contains { $0.id == uBOL } }
     for extra in requests.dropFirst(base2 + 1) { extra.respond(install: false) }
     await sleepSeconds(1)
     dialogSampler.stop()
     activation.stop()
-    // Without 0032 the window server's alpha of Chrome's held dialog must have been read (else a pass is hollow); with
-    // it there is no dialog to read, and webstore-no-chrome-dialog-made checks that none was made.
-    check("webstore-install-dialog-never-shown", got2 && dialogSampler.problems.isEmpty && (asks || dialogSampler.serverReads > 0),
-          "seen=\(dialogSampler.problems.prefix(6)) samples=\(dialogSampler.samples) windowServerReads=\(dialogSampler.serverReads)")
-    // Approving in Dew's prompt must not bring a Dew in the background forward: Chrome's dialog for a page in Dew's
-    // window is a window of its own, and Chromium activated the app to show it.
+    check("webstore-install-dialog-never-shown", got2 && dialogSampler.problems.isEmpty,
+          "seen=\(dialogSampler.problems.prefix(6)) samples=\(dialogSampler.samples)")
+    // Approving in Dew's prompt must not bring a Dew in the background forward.
     checkActivation("webstore-install", activation)
     metrics["webstore.installMs"] = Date().timeIntervalSince(t0) * 1000
     let info = ext.installed.first { $0.id == uBOL }
-    let d = DewEngineBootstrap.diagnostics(tab.handle)
     let strayDialogs = NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") }
     let madeInStore = DewEngineBootstrap.viewsDialogWindowsMade - madeBefore
     let watcher = DewEngineBootstrap.viewsDialogWatcherInstalled  // without it, 0 means nothing
-    metrics["webstore.chromeDialogWindowsMade"] = Double(madeInStore)  // before 0032: Chrome's dialog, held and pressed
-    if asks {
-      check("webstore-no-chrome-dialog-made", watcher && madeInStore == 0, "Chrome Views dialog windows made while declining and installing: \(madeInStore) (counted: \(watcher))")
-    } else {
-      // Nearly invisible and click-through until pressed: a click at its place goes to what's behind.
-      check("webstore-install-dialog-click-through", d["lastInstallDialogClickThrough"] as? Bool == true,
-            "clickThrough=\(d["lastInstallDialogClickThrough"] ?? "?") dialog=\(d["lastInstallDialogResult"] ?? "?")")
-    }
+    metrics["webstore.chromeDialogWindowsMade"] = Double(madeInStore)
+    check("webstore-no-chrome-dialog-made", watcher && madeInStore == 0, "Chrome Views dialog windows made while declining and installing: \(madeInStore) (counted: \(watcher))")
     check("webstore-install", got2 && installed && info?.isEnabled == true && (info?.iconPNG?.count ?? 0) > 100,
-          "click=\(click2 ?? "nil") installed=\(installed) info=\(info.map { "\($0.name)@\($0.version) en=\($0.isEnabled) icon=\($0.iconPNG?.count ?? 0)" } ?? "nil") dialog=\(d["lastInstallDialogResult"] ?? "?") stray=\(strayDialogs.map { $0.className }) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+          "click=\(click2 ?? "nil") installed=\(installed) info=\(info.map { "\($0.name)@\($0.version) en=\($0.isEnabled) icon=\($0.iconPNG?.count ?? 0)" } ?? "nil") stray=\(strayDialogs.map { $0.className }) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
     await sleepSeconds(1.5)
     let alive = await eval(tab.handle, "document.readyState")
     check("webstore-no-crash", alive != nil && !tab.handle.state.isCrashed, "readyState=\(alive ?? "nil") key=\(NSApp.keyWindow?.className ?? "nil")")
@@ -2130,11 +2128,13 @@ extension SelfTestRunner {
   }
 
   /// "Add to Dew" on a store page behind another (`dew open --background`, then `dew click --tab`): the page has no
-  /// window, so Chrome's dialog is a sheet of the page's own Chrome window (the ghost), and Chrome kept it hidden while
-  /// that window was off screen: never accepted, the store's button spinning, the dialog shown whenever the page was.
-  /// Checks the install completes unattended, the dialog never shows, the app isn't activated, and the page's Chrome
-  /// window goes back off screen.
+  /// window. Checks Chrome asks Dew (patch 0032) and the install completes with no Chrome dialog made or shown and the
+  /// app not activated. ENV on an engine without the patch, where Chrome's own dialog asks a person.
   func installFromStorePageBehind(_ id: String, profile: ProfileKind, prefix: String) async {
+    guard DewEngineBootstrap.asksExtensionPrompts else {
+      envBlocked("\(prefix)-install-from-page-behind", "engine without patch 0032: Chrome's own dialog asks, and a person answers it")
+      return
+    }
     let ext = engine.extensions
     var requests: [any ExtensionInstallRequest] = []
     ext.onInstallRequest = { requests.append($0) }
@@ -2160,7 +2160,6 @@ extension SelfTestRunner {
     var shown: [String] = []
     let dialogSampler = ForeignWindowSampler(exclude: [harness.window], seenOnly: true)  // the window server's alpha too
     dialogSampler.start()
-    let asks = DewEngineBootstrap.asksExtensionPrompts
     let madeBefore = DewEngineBootstrap.viewsDialogWindowsMade
     let t0 = Date()
     requests.first?.respond(install: true)
@@ -2177,24 +2176,14 @@ extension SelfTestRunner {
     dialogSampler.stop()
     shown += dialogSampler.problems.prefix(6)
     activation.stop()
-    let d = DewEngineBootstrap.diagnostics(tab.handle)
     let button = await eval(tab.handle, "[...document.querySelectorAll('button')].map(b => (b.innerText || '').trim()).filter(t => /Dew|Chrome/.test(t)).join('|')")
-    // With patch 0032 there is no dialog to accept: Chrome asked Dew.
-    check("\(prefix)-install-from-page-behind", loaded && asked && !inWindow && installed && (asks || "\(d["lastInstallDialogResult"] ?? "")" == "accepted"),
-          "loaded=\(loaded) click=\(click ?? "nil") asked=\(asked) inWindow=\(inWindow) installed=\(installed) dialog=\(d["lastInstallDialogResult"] ?? "?") button=\(button ?? "nil") ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
-    check("\(prefix)-page-behind-dialog-never-shown", shown.isEmpty && (asks || dialogSampler.serverReads > 0),
-          "shown=\(shown) samples=\(dialogSampler.samples) windowServerReads=\(dialogSampler.serverReads)")
+    check("\(prefix)-install-from-page-behind", loaded && asked && !inWindow && installed,
+          "loaded=\(loaded) click=\(click ?? "nil") asked=\(asked) inWindow=\(inWindow) installed=\(installed) button=\(button ?? "nil") ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+    check("\(prefix)-page-behind-dialog-never-shown", shown.isEmpty, "shown=\(shown) samples=\(dialogSampler.samples)")
     let madeBehind = DewEngineBootstrap.viewsDialogWindowsMade - madeBefore
     let watcher = DewEngineBootstrap.viewsDialogWatcherInstalled  // without it, 0 means nothing
     metrics["\(prefix).behindChromeDialogWindowsMade"] = Double(madeBehind)
-    if asks {
-      check("\(prefix)-page-behind-no-chrome-dialog-made", watcher && madeBehind == 0, "Chrome Views dialog windows made: \(madeBehind) (counted: \(watcher))")
-    } else {
-      check("\(prefix)-page-behind-dialog-click-through", d["lastInstallDialogClickThrough"] as? Bool == true,
-            "clickThrough=\(d["lastInstallDialogClickThrough"] ?? "?")")
-    }
-    let ghostOff = await waitUntil(3) { DewEngineBootstrap.diagnostics(tab.handle)["ghostWindowVisible"] as? Bool == false }
-    check("\(prefix)-page-behind-chrome-window-back-off-screen", ghostOff, "ghostWindowVisible=\(DewEngineBootstrap.diagnostics(tab.handle)["ghostWindowVisible"] ?? "?")")
+    check("\(prefix)-page-behind-no-chrome-dialog-made", watcher && madeBehind == 0, "Chrome Views dialog windows made: \(madeBehind) (counted: \(watcher))")
     checkActivation("\(prefix)-page-behind", activation)
   }
 
@@ -2951,16 +2940,13 @@ extension SelfTestRunner {
 @MainActor
 final class ForeignWindowSampler {
   private let exclude: [NSWindow]
-  /// Only what a person would see: for a window the engine takes on purpose, key and click-through by design (Chrome's
-  /// install dialog an acceptor presses, held at alpha 0.02, which nobody sees), only an alpha above 0.05 counts.
+  /// Only what a person would see: a window's alpha above 0.05, in AppKit or the window server (Chromium's modal
+  /// animations set the window server's directly); key and mouse aren't sampled.
   private let seenOnly: Bool
   private var timer: Timer?
   private var observers: [NSObjectProtocol] = []
   private(set) var problems: [String] = []
   private(set) var samples = 0
-  /// Seen-only: how often the window server's alpha of a visible Chromium window other than a ghost was read: the
-  /// dialog, ghosts being on screen at alpha 0 during an install (0: it never saw the dialog, so a pass would be hollow).
-  private(set) var serverReads = 0
   private let t0 = Date()
   init(exclude: [NSWindow], seenOnly: Bool = false) {
     self.exclude = exclude
@@ -3005,7 +2991,6 @@ final class ForeignWindowSampler {
         // The window server's own alpha for it, which is what's on screen: checked every 10 samples (the list costs more).
         if samples % 10 == 0, let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(w.windowNumber)) as? [[String: Any]])?.first,
            let a = info[kCGWindowAlpha as String] as? Double {
-          if !DewEngineBootstrap.isGhostWindow(w) { serverReads += 1 }
           if a > 0.05 { note("window server alpha=\(a) (window \(w.alphaValue)) \(w.className) frame=\(w.frame)") }
         }
         continue
@@ -3422,22 +3407,6 @@ extension SelfTestRunner {
             "setZoom=\(res ?? "nil") \(noTopUI ? "no top UI (0019): " : "")bubble=\(shown) \(chromeUIWindowCounts(bu)) hostKey=\(harness.window.isKeyWindow) samples=\(bubbleSampler.samples) chromeWindow=\(bubbleSampler.problems.prefix(4))")
       _ = await eval(control.handle, "zoomTab(\(id), 1)", gesture: true)
 
-      // While an acceptor looks for Chrome's install dialog (after an approved store install), a toolbar bubble of a
-      // Chrome-created tab is not taken for it: never pressed, never "shown to the user" when the time is up.
-      // (with patch 0019 Chrome makes no zoom bubble there, so there is nothing to skip; the check still holds.)
-      await sleepSeconds(2.5)  // the zoom bubble above has closed
-      let pickSampler = ForeignWindowSampler(exclude: [harness.window])
-      DewEngineBootstrap.testAcceptChromeDialog(control.handle, within: 2.5)
-      pickSampler.start()
-      let zoomed = await eval(control.handle, "zoomTab(\(id), 1.25)", gesture: true)
-      _ = await waitUntil(5) { (DewEngineBootstrap.diagnostics(control.handle)["lastInstallDialogResult"] as? String ?? "").isEmpty == false }
-      await sleepSeconds(0.5)
-      pickSampler.stop()
-      let pickResult = DewEngineBootstrap.diagnostics(control.handle)["lastInstallDialogResult"] as? String ?? "?"
-      check("chrometab-acceptor-skips-toolbar-bubble", zoomed == "\"1.25\"" && pickResult == "no-dialog" && pickSampler.problems.isEmpty,
-            "setZoom=\(zoomed ?? "nil") acceptor=\(pickResult) \(chromeUIWindowCounts(bu)) chromeWindow=\(pickSampler.problems.prefix(4))")
-      _ = await eval(control.handle, "zoomTab(\(id), 1)", gesture: true)
-
       // Chrome's UI changing after adoption stays out of the page: the insets follow Chromium's layout. HTML full screen
       // in a Chrome-created tab: Chrome hides its toolbar there and shows it again on the way out, so the top inset goes
       // down and back up.
@@ -3533,7 +3502,7 @@ extension SelfTestRunner {
       }
       _ = await closeChromeTab(br, control: control)
     } else {
-      for name in ["chrometab-extension-apis", "chrometab-toolbar-bubble-hidden", "chrometab-acceptor-skips-toolbar-bubble", "chrometab-chrome-ui-fullscreen", "chrometab-chrome-ui-settles", "chrometab-no-passkey-ui", "chrometab-tab-modal-dialog-shown"] {
+      for name in ["chrometab-extension-apis", "chrometab-toolbar-bubble-hidden", "chrometab-chrome-ui-fullscreen", "chrometab-chrome-ui-settles", "chrometab-no-passkey-ui", "chrometab-tab-modal-dialog-shown"] {
         check(name, false, "no Chrome-created tab: " + br.detail.joined(separator: " | "))
       }
     }
@@ -3908,6 +3877,89 @@ extension SelfTestRunner {
     await sleepSeconds(120)
   }
 
+  /// "Allow this time" across a crash (`Tests/Fixtures/engine/run-allowonce-relaunch.sh`), phase 1: the camera and
+  /// location allowed once on one site, the camera kept ("Remember for this site") on another as the control. Once Chrome
+  /// has written its preferences (it does within 10 s of a change), they hold the kept one and never the one-time ones;
+  /// then the script kills the app (SIGKILL) and `allowonce-verify` relaunches on the same profile.
+  func suiteAllowOnceWrite() async {
+    let kept = harness.newTab(url: altFixture("permissions.html"))
+    _ = await waitLoaded(kept.handle)
+    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: true) }
+    let keptResult = await eval(kept.handle, "cam(true, false)", gesture: true)
+    _ = await eval(kept.handle, "stopCam()")
+    let t = harness.newTab(url: fixture("permissions.html"))
+    _ = await waitLoaded(t.handle)
+    var offered: [Bool] = []
+    harness.mediaHandler = { r in offered.append(r.canAllowOnce); r.respond(allowed: r.kinds, remember: false) }
+    let onceResult = await eval(t.handle, "cam(true, false)", gesture: true)
+    _ = await eval(t.handle, "stopCam()")
+    harness.permissionHandler = { r in offered.append(r.canAllowOnce); r.respond(.allow, remember: false) }
+    _ = await eval(t.handle, "geo()")
+    let media = await eval(t.handle, Self.mediaPermissionStateJS)
+    // Chrome's setting, not navigator.permissions: that says "prompt" while macOS keeps Location from the app.
+    let geo = mediaSite(t.handle).map { engine.contentSetting(.geolocation, origin: $0, profile: t.handle.profile) }
+    harness.mediaHandler = nil
+    harness.permissionHandler = nil
+    guard let onceSite = mediaSite(t.handle), let keptSite = mediaSite(kept.handle) else {
+      return check("allow-once-write", false, "no sites: \(String(describing: t.handle.state.url)) \(String(describing: kept.handle.state.url))")
+    }
+    guard offered == [true, true] else {
+      return envBlocked("allow-once-write", "engine without Chromium patch 0033 (canAllowOnce \(offered))")
+    }
+    check("allow-once-write", keptResult == "\"ok:video\"" && onceResult == "\"ok:video\""
+          && (media ?? "").hasPrefix("\"granted,") && geo == .allow,
+          "kept \(keptSite): \(keptResult ?? "nil"); once \(onceSite): \(onceResult ?? "nil"), \(media ?? "nil"), location \(String(describing: geo))")
+    let sites = ["once": onceSite.absoluteString, "kept": keptSite.absoluteString]
+    try? JSONSerialization.data(withJSONObject: sites).write(to: allowOnceSitesFile)
+    await sleepSeconds(14)
+    // Chrome's preferences on disk: camera / location exceptions with an Allow (1), by host and port.
+    let root = harness.options.dataDirectory.appendingPathComponent("Chromium", isDirectory: true)
+    var allowed: [String: Set<String>] = [:]
+    let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }
+      .filter { $0.lastPathComponent == "Preferences" } ?? []
+    for file in files {
+      guard let data = try? Data(contentsOf: file),
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let exceptions = ((json["profile"] as? [String: Any])?["content_settings"] as? [String: Any])?["exceptions"] as? [String: Any]
+      else { continue }
+      for type in ["media_stream_camera", "media_stream_mic", "geolocation", "geolocation_with_options"] {
+        for (pattern, value) in exceptions[type] as? [String: Any] ?? [:] where (value as? [String: Any])?["setting"] as? Int == 1 {
+          allowed[type, default: []].insert(pattern)
+        }
+      }
+    }
+    func hostPort(_ url: URL) -> String { "\(url.host() ?? "?"):\(url.port ?? 0)" }
+    let keptOnDisk = allowed["media_stream_camera", default: []].contains { $0.contains(hostPort(keptSite)) }
+    let onceOnDisk = allowed.values.flatMap { $0 }.filter { $0.contains(hostPort(onceSite)) }
+    check("allow-once-not-in-preferences", keptOnDisk && onceOnDisk.isEmpty,
+          "\(files.count) Preferences files; kept \(hostPort(keptSite)) on disk: \(keptOnDisk); one-time on disk: \(onceOnDisk)")
+    try? "ready".write(to: output.appendingPathComponent("allowonce-write-ready"), atomically: true, encoding: .utf8)
+    // Written early so the killed run still leaves a report.
+    try? JSONSerialization.data(withJSONObject: ["checks": checks.map { ["name": $0.name, "status": $0.status, "detail": $0.detail] }])
+      .write(to: output.appendingPathComponent("engine-selftest-allowonce-write-partial.json"))
+    await sleepSeconds(120)
+  }
+
+  /// Phase 2 of `allowonce-write`, on the same profile after the kill: the one-time camera and location are gone, the
+  /// kept camera is still allowed.
+  func suiteAllowOnceVerify() async {
+    let t = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(t.handle)
+    guard let data = try? Data(contentsOf: allowOnceSitesFile),
+          let sites = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+          let once = sites["once"].flatMap(URL.init(string:)), let kept = sites["kept"].flatMap(URL.init(string:)) else {
+      return check("allow-once-gone-after-relaunch", false, "phase 1 left no sites (\(allowOnceSitesFile.path))")
+    }
+    let profile = t.handle.profile
+    let camera = engine.contentSetting(.camera, origin: once, profile: profile)
+    let location = engine.contentSetting(.geolocation, origin: once, profile: profile)
+    let keptCamera = engine.contentSetting(.camera, origin: kept, profile: profile)
+    check("allow-once-gone-after-relaunch", camera != .allow && location != .allow && keptCamera == .allow,
+          "one-time \(once): camera \(camera), location \(location); kept \(kept): camera \(keptCamera)")
+  }
+
+  var allowOnceSitesFile: URL { harness.options.dataDirectory.appendingPathComponent("allowonce-sites.json") }
+
   /// Phase 2: relaunch on the same profile. Chromium must not create any browser by itself — neither at startup nor
   /// when the first page opens (that is when Chrome's SessionService used to restore its last session).
   func suiteRestoreVerify() async {
@@ -3935,6 +3987,117 @@ extension SelfTestRunner {
 extension SelfTestRunner {
   /// "<camera>,<microphone>,<cameras with an id>,<microphones with an id>" as the page sees them (navigator.permissions,
   /// enumerateDevices): "granted,granted,1,1" once allowed, "prompt,prompt,0,0" before.
+  static let geolocationStateJS = "navigator.permissions.query({name: 'geolocation'}).then(p => p.state)"
+
+  /// "Remember for this site" off: an Allow is Chrome's "Allow this time" (Chromium patch 0033), kept in memory only. The
+  /// page reads it as allowed while the visit lasts (permissions, device ids, the next request without a prompt), a site
+  /// row's "Ask me first" doesn't end it, and it ends when the visit does (the tab goes to another site) or with a
+  /// Website settings edit, never coming back. Camera and location; an engine without the patch reports ENV.
+  func checkAllowOnce(_ t: HarnessTab) async {
+    let home = t.handle.state.url ?? fixture("permissions.html")
+    func arrive(_ h: any BrowserHandle, _ url: URL) async {
+      h.load(url)
+      _ = await evalWait(h, "location.host + ':' + (typeof cam)",
+                         equals: "\"\(url.host() ?? ""):\(url.port ?? 0):function\"", timeout: 8)
+    }
+    func leaveAndReturn(_ h: (any BrowserHandle)? = nil) async {
+      for url in [altFixture("permissions.html"), home] { await arrive(h ?? t.handle, url) }
+    }
+    func fields(_ state: String?) -> [String] { (state ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\"")).components(separatedBy: ",") }
+    guard let site = mediaSite(t.handle) else { return check("allow-once-site", false, "no site for \(home)") }
+    forgetMediaPermission(t.handle)
+    var asked: [String] = []
+    var offered: [Bool] = []
+    harness.mediaHandler = { r in
+      asked.append(r.kinds.map { "\($0)" }.sorted().joined(separator: "+"))
+      offered.append(r.canAllowOnce)
+      r.respond(allowed: r.kinds, remember: false)
+    }
+    let first = await eval(t.handle, "cam(true, false)", gesture: true)
+    _ = await eval(t.handle, "stopCam()")
+    guard offered.first == true else {
+      harness.mediaHandler = nil
+      return envBlocked("getusermedia-allow-once", "engine without Chromium patch 0033: an Allow is kept (\"Always allow\"); offered=\(offered)")
+    }
+    let during = await eval(t.handle, Self.mediaPermissionStateJS)
+    let again = await eval(t.handle, "cam(true, false)", gesture: true)
+    _ = await eval(t.handle, "stopCam()")
+    // The site's own row says "Ask me first": not an edit, so the newer one-time Allow stands (asked once only).
+    engine.reconcileContentSetting(.camera, origin: site, value: .ask, profile: t.handle.profile)
+    let afterRow = await eval(t.handle, Self.mediaPermissionStateJS)
+    let d = fields(during)
+    check("getusermedia-allow-once", first == "\"ok:video\"" && again == "\"ok:video\"" && asked == ["camera"]
+          && d.count == 4 && d[0] == "granted" && d[2] != "0" && fields(afterRow).first == "granted",
+          "first=\(first ?? "nil") again=\(again ?? "nil") prompts=\(asked) during=\(during ?? "nil") after row Ask=\(afterRow ?? "nil")")
+    // The visit ends (the tab goes to another site and back): asked again, as a new visit.
+    await leaveAndReturn()
+    let after = await eval(t.handle, Self.mediaPermissionStateJS)
+    asked = []
+    harness.mediaHandler = { r in asked.append(r.kinds.map { "\($0)" }.sorted().joined(separator: "+")); r.respond(allowed: [], remember: false) }
+    let next = await eval(t.handle, "cam(true, false)", gesture: true)
+    check("getusermedia-allow-once-ends-with-visit", fields(after).first == "prompt" && next == "\"err:NotAllowedError\"" && asked == ["camera"],
+          "after leaving: \(after ?? "nil"); next request \(next ?? "nil") prompts=\(asked)")
+    // A Website settings edit made while it lasts wins, and the one-time Allow doesn't come back when the edit is undone.
+    harness.mediaHandler = { r in r.respond(allowed: r.kinds, remember: false) }
+    _ = await eval(t.handle, "cam(true, false)", gesture: true)
+    _ = await eval(t.handle, "stopCam()")
+    let granted = await eval(t.handle, Self.mediaPermissionStateJS)
+    engine.setContentSetting(.camera, origin: site, value: .block, profile: t.handle.profile)
+    let never = await eval(t.handle, Self.mediaPermissionStateJS)
+    engine.setContentSetting(.camera, origin: site, value: .default, profile: t.handle.profile)
+    let reset = await eval(t.handle, Self.mediaPermissionStateJS)
+    check("getusermedia-allow-once-loses-to-edit", fields(granted).first == "granted" && fields(never).first == "denied"
+          && fields(reset).first == "prompt", "once \(granted ?? "nil") → Never \(never ?? "nil") → Ask \(reset ?? "nil")")
+    harness.mediaHandler = nil
+
+    // Location: the prompt's Allow without "Remember" (Chrome's AcceptThisTime through the CEF prompt).
+    engine.setContentSetting(.geolocation, origin: site, value: .default, profile: t.handle.profile)
+    var geoOffered: [Bool] = []
+    harness.permissionHandler = { r in
+      if r.kinds.contains(.geolocation) { geoOffered.append(r.canAllowOnce) }
+      r.respond(.allow, remember: false)
+    }
+    // What the page gets depends on the Mac: with macOS Location undecided for the app, navigator.permissions says
+    // "prompt" for an allowed site and geo() finds no position (err:3); with it off, "denied" and err:1
+    // (GeolocationPermissionContextSystem). So Chrome's own setting for the site, one-time grants included, is checked.
+    let geo = await eval(t.handle, "geo()")
+    let geoDuring = engine.contentSetting(.geolocation, origin: site, profile: t.handle.profile)
+    let geoPage = await eval(t.handle, Self.geolocationStateJS)
+    await leaveAndReturn()
+    let geoAfter = engine.contentSetting(.geolocation, origin: site, profile: t.handle.profile)
+    check("geolocation-allow-once", geoOffered == [true] && geoDuring == .allow && geoAfter != .allow,
+          "offered=\(geoOffered) geo()=\(geo ?? "nil") during=\(geoDuring) (page: \(geoPage ?? "nil")) after leaving=\(geoAfter)")
+    harness.permissionHandler = nil
+
+    // A private page: its own off-the-record profile ends the one-time grant with the visit too, and the regular profile
+    // never sees it.
+    let p = harness.newTab(url: home, profile: .incognito(id: "selftest-allow-once"))
+    _ = await evalWait(p.handle, "location.host + ':' + (typeof cam)",
+                       equals: "\"\(home.host() ?? ""):\(home.port ?? 0):function\"", timeout: 8)
+    var privateAsked = 0
+    var privateOffered: [Bool] = []
+    harness.mediaHandler = { r in privateAsked += 1; privateOffered.append(r.canAllowOnce); r.respond(allowed: r.kinds, remember: false) }
+    let privateFirst = await eval(p.handle, "cam(true, false)", gesture: true)
+    _ = await eval(p.handle, "stopCam()")
+    let privateDuring = await eval(p.handle, Self.mediaPermissionStateJS)
+    let privateSetting = engine.contentSetting(.camera, origin: site, profile: p.handle.profile)
+    let privateOnce = engine.contentSettingIsAllowedOnce(.camera, origin: site, profile: p.handle.profile)
+    let regular = engine.contentSetting(.camera, origin: site, profile: t.handle.profile)
+    let regularPage = await eval(t.handle, Self.mediaPermissionStateJS)
+    await leaveAndReturn(p.handle)
+    let privateAfter = await eval(p.handle, Self.mediaPermissionStateJS)
+    harness.mediaHandler = { r in privateAsked += 1; r.respond(allowed: [], remember: false) }
+    let privateNext = await eval(p.handle, "cam(true, false)", gesture: true)
+    check("getusermedia-allow-once-private", privateOffered == [true] && privateFirst == "\"ok:video\""
+          && fields(privateDuring).first == "granted" && privateSetting == .allow && privateOnce
+          && regular != .allow && fields(regularPage).first == "prompt"
+          && fields(privateAfter).first == "prompt" && privateNext == "\"err:NotAllowedError\"" && privateAsked == 2,
+          "private: \(privateFirst ?? "nil") \(privateDuring ?? "nil") setting=\(privateSetting) once=\(privateOnce); regular \(regular), "
+            + "page \(regularPage ?? "nil"); private after leaving \(privateAfter ?? "nil"), next \(privateNext ?? "nil"), asked \(privateAsked)")
+    harness.mediaHandler = nil
+    harness.closeTab(p)
+  }
+
   static let mediaPermissionStateJS = """
     Promise.all([navigator.permissions.query({name: 'camera'}), navigator.permissions.query({name: 'microphone'}),
                  navigator.mediaDevices.enumerateDevices()])

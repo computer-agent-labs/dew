@@ -241,8 +241,8 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
-      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
+    case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
+      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, miniwindow,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
@@ -255,18 +255,21 @@ enum UIScenarios {
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
-      prefslook, prefslookdark, prefssitesearch, prefssitesearchdark, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
-      themesolid, themesoliddark, themefloating, themefloatingdark,
+      prefslook, prefslookdark, prefssitesearch, prefssitesearchdark, prefscustomengine, prefstranslatetyped, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
+      themepickerprivate, themepickerprivatemacdark, themesolid, themesoliddark, themefloating, themefloatingdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
       peek, wshud, sitesettings, importsheet, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
-      guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed, guidedark,
+      guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed,
+      guidedark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
+      setupchromeauthorize, importchromeauthorize, importchromewaiting,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
+      promptlocation, promptnotifications, promptclipboard, promptcamoldengine,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       extlaunch, extlaunchdark, swipechain,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
@@ -317,7 +320,8 @@ enum UIScenarios {
         }
         if self == .extneedsyouprompt { app.extensions?.reviewNewPermissions(ubol) }
         try? await Task.sleep(for: .milliseconds(500))
-      case .guidedrop, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidegranted, .guidelater, .guideindew, .guiderelaunch, .guideclosed, .guidedark:
+      case .guidedrop, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidefoldersindew, .guidefoldersclosed, .guidegranted, .guidelater, .guideindew,
+           .guiderelaunch, .guideclosed, .guidedark:
         // The guide's strip in each of its states, docked in a stand-in for System Settings' window
         // (`PermissionGuideSnapshots`: `<name>-docked.png`, `<name>-guide.png`).
         typealias R = PermissionGuide.Request
@@ -342,6 +346,12 @@ enum UIScenarios {
         case .guidefolders:
           await PermissionGuideSnapshots.run(R(permission: .filesAndFolders(appName: "Google Chrome")),
                                              phase: .waiting, pane: .filesAndFolders, name: rawValue, dir: dir)
+        case .guidefoldersindew, .guidefoldersclosed:
+          // Files & Folders: back in Dew with Chrome's switch still off (Dew tries again as it comes to the front), or
+          // System Settings closed while it waits.
+          await PermissionGuideSnapshots.run(R(permission: .filesAndFolders(appName: "Google Chrome")), phase: .waiting,
+                                             settingsGone: self == .guidefoldersclosed, waitingInDew: self == .guidefoldersindew,
+                                             pane: .filesAndFolders, name: rawValue, dir: dir)
         case .guidegranted:
           await PermissionGuideSnapshots.run(R(permission: .camera), phase: .granted,
                                              pane: .camera, name: rawValue, dir: dir)
@@ -396,8 +406,19 @@ enum UIScenarios {
         app.updatePalette()
         PermissionGuide.shared.onOpening?(true)
         try? await Task.sleep(for: .milliseconds(700))
+      case .promptlocation, .promptnotifications, .promptclipboard:
+        // A site's location / notifications / clipboard prompt: location can be allowed this visit only (its "Remember for
+        // this site"), the others only for good ("Always allow").
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        let kind: PermissionKind = self == .promptlocation ? .geolocation : self == .promptnotifications ? .notifications : .clipboard
+        let request = MockPermissionRequest.make(origin: URL(string: "https://maps.example"), kinds: [kind])
+        request.canAllowOnce = kind == .geolocation
+        app.modals.present(.permission(request, tabTitle: "Maps"))
+        try? await Task.sleep(for: .milliseconds(500))
       case .promptcam, .promptcamdark, .promptcammic, .promptcammicdark, .promptscreen, .promptscreendark,
-           .promptnotescreen, .promptnotecammic, .promptnotemiconly, .promptnotescreendark, .promptnotecammicdark, .promptnotemiconlydark:
+           .promptnotescreen, .promptnotecammic, .promptnotemiconly, .promptnotescreendark, .promptnotecammicdark, .promptnotemiconlydark,
+           .promptcamoldengine:
         // A site's camera / microphone / screen prompt, with and without macOS's note under the list (`PermissionRowsView`).
         app.preferences.colorScheme = rawValue.hasSuffix("dark") ? .dark : .light
         app.updatePalette()
@@ -406,7 +427,7 @@ enum UIScenarios {
         var kinds: Set<MediaCaptureKind> = [.camera]
         var turnedOff: Set<MediaCaptureKind> = []
         switch name {
-        case "promptcam": SystemPermission.statusOverride = [.camera: .granted]
+        case "promptcam", "promptcamoldengine": SystemPermission.statusOverride = [.camera: .granted]
         case "promptcammic":
           kinds = [.camera, .microphone]
           SystemPermission.statusOverride = [.camera: .granted, .microphone: .granted]
@@ -427,6 +448,8 @@ enum UIScenarios {
         }
         let request = MockMediaCaptureRequest(origin: site, kinds: kinds, site: kinds.contains(.screenVideo) ? nil : site)
         request.macOSTurnedOff = turnedOff
+        // An engine with Chromium patch 0033 grants camera / microphone this visit only; "promptcamoldengine" is one without.
+        request.canAllowOnce = !kinds.contains(.screenVideo) && self != .promptcamoldengine
         app.modals.present(.mediaCapture(request, tabTitle: "Meet", isPrivate: false))
         try? await Task.sleep(for: .milliseconds(500))
       case .main:
@@ -471,6 +494,17 @@ enum UIScenarios {
         // At rest even with the pointer resting over the stack (hover only reports changes).
         app.toasts.isHovered = self == .toastshover
         try? await Task.sleep(for: .milliseconds(self == .toastshover ? 900 : 600))
+      case .savefailed, .savefaileddark:
+        // A save that didn't go through (a full disk): the sticky warning, then the other failures' wording above it.
+        if self == .savefaileddark {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
+        app.toasts.post(AppServices.saveFailureToast(.other))
+        app.toasts.post(Toast(id: "ui.toast.saveFailed.disk", title: AppServices.saveFailureToast(.diskFull).title,
+                              text: AppServices.saveFailureToast(.diskFull).text, icon: "exclamationmark.triangle.fill",
+                              iconColorRole: .failure, sticky: true))
+        try? await Task.sleep(for: .milliseconds(600))
       case .toastkeys, .toastkeysdark:
         // Key caps in a toast's action, as `ShortcutStore.keycaps` spells them: ⌘Z, and three-key ⇧⌘K and ⌥⌘←,
         // in a fanned-out stack.
@@ -669,6 +703,10 @@ enum UIScenarios {
         await SetupSnapshots.run(app: app, window: window)
       case .setupapps:
         await SetupSnapshots.runApps(app: app, window: window)
+      case .setupchromeauthorize, .importchromeauthorize:
+        await SetupSnapshots.runChromeAuthorize(app: app, window: window, inSetup: self == .setupchromeauthorize, name: rawValue)
+      case .importchromewaiting:
+        await SetupSnapshots.runImportWaiting(app: app, window: window, name: rawValue)
       case .emptyworkspace:
         app.actions.createWorkspace(title: "Empty", icon: "🌱", goTo: true)
         try? await Task.sleep(for: .milliseconds(600))  // the wallpaper cross-fade (0.3 s)
@@ -780,6 +818,15 @@ enum UIScenarios {
           env.modals.present(.accountPreferences(.siteSearch))
         }
         try? await Task.sleep(for: .milliseconds(500))
+      case .prefscustomengine, .prefstranslatetyped:
+        // Settings › General with a custom search engine (picked in "Change search engine"), or Settings › AI with a
+        // language typed in the translator: each menu shows the one in use.
+        if let env = app.commandSystem?.env {
+          env.settings.settings.preferredSearchEngine = .custom("https://kagi.com/search?q=[searchTerms]")
+          app.preferences.preferredLanguage = "Klingon"
+          env.modals.present(.accountPreferences(self == .prefscustomengine ? .general : .dewAgent))
+        }
+        try? await Task.sleep(for: .milliseconds(500))
       case .prefslook, .prefslookdark:
         // Settings › General scrolled to Look: the theme's cards, in the Light (or Dark) theme.
         app.preferences.colorScheme = self == .prefslookdark ? .dark : .light
@@ -789,7 +836,7 @@ enum UIScenarios {
         UIScenarios.scrollToBottom(in: window.contentView)
         try? await Task.sleep(for: .milliseconds(300))
       case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs,
-           .themesolid, .themesoliddark, .themefloating, .themefloatingdark:
+           .themesolid, .themesoliddark, .themefloating, .themefloatingdark, .themepickerprivate, .themepickerprivatemacdark:
         // The Custom theme (Arc's picker on Magic's HSLuv rails): Sunrise's two colours (Mandarin to Blush) at the default
         // intensity, some grain; light or dark; the picker open, or the window alone, a new page, or Settings' Theme cards;
         // or its fill on the solid frame, or in the floating sidebar's panel (ThemeFrameFill's other two places).
@@ -801,6 +848,18 @@ enum UIScenarios {
         app.updatePalette()
         switch self {
         case .themepicker, .themepickerdark: app.showsThemePicker = true
+        case .themepickerprivate, .themepickerprivatemacdark:
+          // In an incognito workspace, on a light or a dark Mac: Edit theme shows its message in place of the controls.
+          if self == .themepickerprivatemacdark {
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            try? await Task.sleep(for: .milliseconds(300))
+          }
+          let ws = app.actions.createPrivateWorkspace()
+          if let t = app.actions.createTab(in: ws, url: URL(string: "https://news.ycombinator.com/")!, switchToTab: true) {
+            app.runtime.ensureBrowser(for: t)
+          }
+          try? await Task.sleep(for: .milliseconds(600))
+          app.showThemePicker()
         case .themenewpage: _ = app.newPage(inSide: false)
         case .themeprefs:
           app.commandSystem?.env.modals.present(.accountPreferences(.general))
@@ -853,9 +912,18 @@ enum UIScenarios {
       case .editurl:
         if let t = app.focusedTab { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: t.id))) }
       case .downloads:
-        (app.engine.underlying as? MockBrowserEngine)?.simulateDownload(filename: "Quarterly report.pdf", duration: .seconds(30))
+        // One that failed (the connection dropped), under one still running.
+        let mock = app.engine.underlying as? MockBrowserEngine
+        mock?.simulateDownload(filename: "Holiday photos.zip", duration: .milliseconds(200), fails: true)
+        mock?.simulateDownload(filename: "Quarterly report.pdf", duration: .seconds(30))
         app.rightPanel.sideViewType = .downloadManager
         app.rightPanel.showing = true
+        try? await Task.sleep(for: .seconds(1))
+      case .quitdownloads:
+        // ⌘Q's first press while a download runs: "Quitting Dew?" says it will stop.
+        (app.engine.underlying as? MockBrowserEngine)?.simulateDownload(filename: "Quarterly report.pdf", duration: .seconds(30))
+        try? await Task.sleep(for: .milliseconds(500))
+        app.commandSystem?.env.modals.present(.quitting)
       case .flaggeddownload:
         // Safe Browsing flags two downloads (Chrome holds them): the warning toasts and the downloads view rows.
         let mock = app.engine.underlying as? MockBrowserEngine
@@ -1796,6 +1864,9 @@ enum UIScenarios {
     @MainActor
     func reset(app: AppState) async {
       switch self {
+      case .quitdownloads:
+        if app.commandSystem?.env.modals.modal == .quitting { app.commandSystem?.env.modals.dismiss() }
+        for entry in app.downloads.activeEntries { entry.item?.cancel() }
       case .extasksformore, .extasksremoval:
         app.extensions?.answerExtensionPrompt(allow: false)
         while app.modals.current != nil { app.modals.dismiss() }
@@ -1822,12 +1893,14 @@ enum UIScenarios {
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .promptcam, .promptcamdark, .promptcammic, .promptcammicdark, .promptscreen, .promptscreendark,
-           .promptnotescreen, .promptnotecammic, .promptnotemiconly, .promptnotescreendark, .promptnotecammicdark, .promptnotemiconlydark:
+           .promptnotescreen, .promptnotecammic, .promptnotemiconly, .promptnotescreendark, .promptnotecammicdark, .promptnotemiconlydark,
+           .promptcamoldengine, .promptlocation, .promptnotifications, .promptclipboard:
         while app.modals.current != nil { app.modals.dismiss() }
         SystemPermission.statusOverride = [:]
         app.preferences.colorScheme = .magic
         app.updatePalette()
-      case .guidedrop, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidegranted, .guidelater, .guideindew, .guiderelaunch, .guideclosed, .guidedark:
+      case .guidedrop, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidefoldersindew, .guidefoldersclosed, .guidegranted, .guidelater, .guideindew,
+           .guiderelaunch, .guideclosed, .guidedark:
         PermissionGuide.shared.cancel()
         if self == .guidedark { PermissionGuide.appearanceOverride = nil }
       case .htmlfullscreen:
@@ -1838,8 +1911,9 @@ enum UIScenarios {
         let v = app.displayedPrimaryTab.flatMap { app.runtime.browser(for: $0)?.view }
         let log = "afterEsc fullscreenTab=\(!app.htmlFullscreenTabs.isEmpty) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.map { $0.convert($0.bounds, to: nil) } ?? .zero)\n"
         if let h = FileHandle(forWritingAtPath: "/tmp/dew-ui-htmlfs.txt") { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
-      case .onboarding, .setup, .setupapps:
+      case .onboarding, .setup, .setupapps, .setupchromeauthorize, .importchromeauthorize, .importchromewaiting:
         app.onboarding = nil
+        app.commandSystem?.importer?.dismiss()
         SetupSnapshots.undo()
         NSApp.appearance = nil
       case .whatsnew, .whatsnewearlier:
@@ -1890,15 +1964,23 @@ enum UIScenarios {
         app.commandSystem?.env.modals.dismiss()
         app.preferences.colorScheme = .magic
         app.updatePalette()
+      case .prefscustomengine, .prefstranslatetyped:
+        app.commandSystem?.env.modals.dismiss()
+        app.commandSystem?.env.settings.settings.preferredSearchEngine = .google
+        app.preferences.preferredLanguage = TranslationLanguage.defaultPreferred()
       case .prefssitesearch, .prefssitesearchdark:
         app.commandSystem?.env.modals.dismiss()
         app.commandSystem?.env.settings.settings.siteSearchShortcuts = [:]
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs,
-           .themesolid, .themesoliddark, .themefloating, .themefloatingdark:
+           .themesolid, .themesoliddark, .themefloating, .themefloatingdark, .themepickerprivate, .themepickerprivatemacdark:
         app.commandSystem?.env.modals.dismiss()
         app.showsThemePicker = false
+        if [.themepickerprivate, .themepickerprivatemacdark].contains(self) {
+          for ws in app.library.workspaces where ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
+          if self == .themepickerprivatemacdark { NSApp.appearance = nil }
+        }
         if [.themesolid, .themesoliddark].contains(self) { app.forcesSolidFrame = false }
         if [.themefloating, .themefloatingdark].contains(self) {
           app.layout.showLeftPanel = false
@@ -2034,10 +2116,10 @@ enum UIScenarios {
       case .dark:
         app.preferences.colorScheme = .magic
         app.updatePalette()
-      case .toasts, .toastshover, .toastsdark, .toastkeys, .toastkeysdark:
+      case .toasts, .toastshover, .toastsdark, .toastkeys, .toastkeysdark, .savefailed, .savefaileddark:
         app.toasts.clearAll()
         app.toasts.isHovered = false
-        if self == .toastsdark || self == .toastkeysdark {
+        if self == .toastsdark || self == .toastkeysdark || self == .savefaileddark {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
@@ -2595,6 +2677,20 @@ enum WindowSnapshot {
     guard let cg = image(of: window) else { return false }
     let rep = NSBitmapImageRep(cgImage: cg)
     guard let data = rep.representation(using: .png, properties: [:]) else { return false }
+    return (try? data.write(to: url)) != nil
+  }
+
+  /// The screen in `rect` (AppKit coordinates), every window on it: what another process draws into one of ours (the
+  /// open panel's service) too. Needs Screen Recording.
+  @discardableResult
+  static func writeScreen(_ rect: NSRect, to url: URL) -> Bool {
+    guard let handle = dlopen(nil, RTLD_NOW), let sym = dlsym(handle, "CGWindowListCreateImage") else { return false }
+    let fn = unsafeBitCast(sym, to: CreateImage.self)
+    let top = NSScreen.screens.first?.frame.height ?? 0
+    let flipped = CGRect(x: rect.minX, y: top - rect.maxY, width: rect.width, height: rect.height)
+    // kCGWindowListOptionOnScreenOnly = 1 << 0, kCGNullWindowID, BestResolution = 1 << 3
+    guard let cg = fn(flipped, 1 << 0, 0, 1 << 3)?.takeRetainedValue(),
+          let data = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { return false }
     return (try? data.write(to: url)) != nil
   }
 }

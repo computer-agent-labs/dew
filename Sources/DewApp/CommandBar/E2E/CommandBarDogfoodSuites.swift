@@ -73,6 +73,23 @@ extension CommandTrackSuites {
         guard case .search = model.flatOptions.first?.action else { try ctx.fail("Search is the first row") }
       }
 
+      // Bug sweep: "site:reddit.com" led as Go to and opened a blank page; "example.com " searched Google.
+      // (Expectations, not failures: the captures are the before/after pair.)
+      try await ctx.step("a word and a colon: Search first, no Go to") {
+        let model = try await typeInBar("site:reddit.com")
+        ctx.expect(!model.flatOptions.contains { if case .goTo = $0.action { return true } else { return false } }, "no Go to row")
+        if case .search = model.flatOptions.first?.action {} else { ctx.expect(false, "Search is the first row") }
+        await ctx.sleep(0.3)
+        ctx.capture(w, "word-colon-searches")
+      }
+
+      try await ctx.step("an address with a space after it: Go to first") {
+        let model = try await typeInBar("example.com ")
+        if case .goTo = model.flatOptions.first?.action {} else { ctx.expect(false, "Go to is the first row") }
+        await ctx.sleep(0.3)
+        ctx.capture(w, "address-space-goes-to")
+      }
+
       try await ctx.step("a host that doesn't resolve, with a port: Go to, and the error card") {
         let host = "dew-e2e-does-not-exist.invalid:\(port)/find/many.html"
         let tab = try await goTo(host)
@@ -97,6 +114,13 @@ extension CommandTrackSuites {
       ctx.log("\(model.flatOptions.count) rows")
       await ctx.sleep(1)
       ctx.capture(w, "command-bar-list-clipped")
+      // ⌫ back to the empty bar: its first row is highlighted, not the commands' fifth (bug sweep, 2026-11-18).
+      model.highlightedIndex = 4
+      model.stepBack()
+      try await ctx.waitUntil("the empty bar", timeout: 3) { model.filter == nil }
+      ctx.expectEqual(model.highlightedIndex, 0, "the first row")
+      await ctx.sleep(0.5)
+      ctx.capture(w, "back-from-commands-highlight")
       system.env.modals.dismiss()
       try await ctx.waitUntil("Lazy Search closed", timeout: 3) { system.currentLazySearchModel == nil }
     }

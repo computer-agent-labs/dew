@@ -568,9 +568,13 @@ struct ExtensionRequestPromptView: View {
   var body: some View {
     let name = request.extensionID.flatMap { system.model.info($0)?.name } ?? request.extensionName
     let permissions = request.kind == .permissions
+    // Dew's own install's prompt: "Don't allow" is the no, and takes no Esc (Esc closes it with no answer).
+    let explicitNo = request is any UnansweredPromptHandling
     let buttons = permissions ? [
       ContentModalButton(title: "Allow", role: .mainAction) { [system] in system.answerExtensionPrompt(allow: true) },
-      ContentModalButton(title: "Deny", role: .cancelAction) { [system] in system.answerExtensionPrompt(allow: false) },
+      ContentModalButton(title: explicitNo ? "Don't allow" : "Deny", role: .cancelAction, shortcutEnabled: !explicitNo) { [system] in
+        system.answerExtensionPrompt(allow: false)
+      },
     ] : [
       // Keeping it is the default (⏎ / Esc); removing takes a click.
       ContentModalButton(title: "Keep it", role: .mainAction) { [system] in system.answerExtensionPrompt(allow: false) },

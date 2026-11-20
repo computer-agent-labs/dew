@@ -333,6 +333,71 @@ extension UISuites {
       _ = ctx.capture(w, "shortcuts-clash")
       ctx.expect(UIAnchors.frame("preferences.shortcuts.clash.\(CommandID.deleteWorkspace.rawValue)", in: w) != nil, "the row names Close window")
     }
+
+    // ⌘Q quits before any shortcut runs, so a command recorded on it never ran. The recording refuses it and says why
+    // (the key itself: `KeyEventPipelineTests.testRecordingRefusesTheQuitKeys`; here the popover and the store in the app).
+    s.test("shortcuts: recording ⌘Q in Settings › Shortcuts is refused, says why and keeps the command's keys", requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      let store = env.shortcuts
+      let saved = env.settings.settings
+      let appearance = NSApp.appearance
+      ctx.onCleanup {
+        env.keyboard.recording = nil
+        env.modals.dismiss()
+        env.settings.settings = saved
+        store.rebuild()
+        NSApp.appearance = appearance
+      }
+      NSApp.appearance = NSAppearance(named: .aqua)
+      let own = Shortcut("u", [.command, .option])
+      store.setShortcuts([own], for: .deleteWorkspace)
+      for quit in [Shortcut("q", .command), Shortcut("q", [.command, .option])] {
+        store.update(quit, replacing: own, for: .deleteWorkspace)
+        ctx.expect(store.shortcuts(for: .deleteWorkspace) == [own], "\(store.glyphs(for: quit)) isn't saved")
+      }
+
+      env.modals.present(.accountPreferences(.shortcuts))
+      try await ctx.waitUntil("the Shortcuts list", timeout: 5) { UIAnchors.frame("preferences.shortcuts.list", in: w) != nil }
+      let list = try ctx.unwrap(UIAnchors.frame("preferences.shortcuts.list", in: w), "the list")
+      let rowAnchor = "preferences.shortcuts.row.\(CommandID.deleteWorkspace.rawValue)"
+      @MainActor func rowInSight() -> NSRect? {
+        UIAnchors.frame(rowAnchor, in: w).flatMap { list.insetBy(dx: -1, dy: 1).contains($0) ? $0 : nil }
+      }
+      for _ in 0..<40 where rowInSight() == nil {
+        await E2EInput.smoothScroll(dy: -(list.height / 3), at: NSPoint(x: list.midX, y: list.midY), in: w, duration: 0.15)
+        await ctx.sleep(0.1)
+      }
+      try await ctx.waitUntil("Delete workspace's row in sight", timeout: 2) { rowInSight() != nil }
+      @MainActor func popover() -> NSWindow? { NSApp.windows.first { $0 !== w && $0.isVisible && $0.className.contains("Popover") } }
+      // The popover is a window of its own (a capture of the main window leaves it out).
+      @MainActor func capturePopover(_ name: String) { if let popover = popover() { _ = ctx.capture(popover, name) } }
+
+      // Recording the row's keys; ⌘Q pressed (what the pipeline does with it: noted, and the recording goes on).
+      env.keyboard.recording = (.deleteWorkspace, own)
+      try await ctx.waitUntil("the Recording shortcut popover", timeout: 3) { popover() != nil }
+      await ctx.sleep(0.4)
+      capturePopover("shortcuts-recording-popover")
+      let recordingHeight = popover()?.frame.height
+      ctx.expect(popover().flatMap { UIAnchors.frame("preferences.shortcuts.refused", in: $0) } == nil, "no refusal before a refused key")
+      env.keyboard.recordingRefused = Shortcut("q", .command)
+      try await ctx.waitUntil("the popover says ⌘Q quits Dew", timeout: 3) {
+        popover().flatMap { UIAnchors.frame("preferences.shortcuts.refused", in: $0) } != nil
+      }
+      await ctx.sleep(0.4)
+      capturePopover("shortcuts-cmd-q-refused-popover")
+      // The popover grows by the note (in the slot under the title, 8 below it), so the padding under it is the padding over
+      // the title; kept its first size, the note was squeezed against its bottom edge.
+      if let before = recordingHeight, let popover = popover(), let note = UIAnchors.frame("preferences.shortcuts.refused", in: popover) {
+        ctx.expect(popover.frame.height >= before + note.height - 0.5, "the popover grows by the note",
+                   "\(before) → \(popover.frame.height), note \(note.height)")
+      }
+      _ = ctx.capture(w, "shortcuts-cmd-q-refused")
+      ctx.expect(store.shortcuts(for: .deleteWorkspace) == [own], "the command keeps its keys")
+      // Esc (or any key taken) ends the recording, and the note with it.
+      env.keyboard.recording = nil
+      ctx.expect(env.keyboard.recordingRefused == nil, "the note goes with the recording")
+    }
   }
 }
 

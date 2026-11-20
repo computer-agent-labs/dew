@@ -90,9 +90,22 @@ final class CardAutofillControllerTests: XCTestCase {
   private var pending: [AutofillController.PendingCardSave] = []
   private let visa = SavedCard(number: "4242424242424242", nickname: "Work", expMonth: 4, expYear: 2028)
 
-  private func makeController() -> AutofillController {
-    let store = InMemoryAutofillStore(cards: [(visa, CardSecret(number: "4242424242424242", nameOnCard: "Jane Appleseed"))])
-    let controller = AutofillController(store: store)
+  /// Refuses card saves as a Keychain error would; the rest in memory.
+  private final class RefusingCardStore: AutofillStore, @unchecked Sendable {
+    let base: InMemoryAutofillStore
+    init(_ base: InMemoryAutofillStore) { self.base = base }
+    func addresses() throws -> [SavedAddress] { try base.addresses() }
+    func saveAddress(_ address: SavedAddress) throws { try base.saveAddress(address) }
+    func deleteAddress(id: UUID) throws { try base.deleteAddress(id: id) }
+    func cards() throws -> [SavedCard] { try base.cards() }
+    func cardSecret(id: UUID) throws -> CardSecret? { try base.cardSecret(id: id) }
+    func saveCard(_ card: SavedCard, secret: CardSecret) throws { throw AutofillStoreError.keychain(errSecInteractionNotAllowed) }
+    func deleteCard(id: UUID) throws { try base.deleteCard(id: id) }
+  }
+
+  private func makeController(refusesCards: Bool = false) -> AutofillController {
+    let memory = InMemoryAutofillStore(cards: [(visa, CardSecret(number: "4242424242424242", nameOnCard: "Jane Appleseed"))])
+    let controller = AutofillController(store: refusesCards ? RefusingCardStore(memory) : memory)
     controller.deliver = { [unowned self] _, _, script in scripts.append(script) }
     controller.acceptDelay = 0
     controller.lastPersonFocusInput = { _ in Date() }
@@ -151,6 +164,33 @@ final class CardAutofillControllerTests: XCTestCase {
     let count = pending.count
     submit(controller, number: "5555555555554444", name: "Jane")
     XCTAssertEqual(pending.count, count, "Not now: not asked again in the tab")
+
+    // A checkout's card and address, "Save card?" closed with Esc: both go, so answering a later prompt in the tab
+    // doesn't bring the card's back. One answered first: closing it changes nothing.
+    func checkout(_ controller: AutofillController) {
+      submit(controller, number: "378282246310005", name: "Jane")
+      send(controller, #"{"type":"submit","token":"\#(token)","kind":"address","address":{"name":"Bob","street":"5 Elm St","city":"Shelbyville"}}"#)
+    }
+    checkout(controller)
+    XCTAssertNotNil(controller.pendingCardSaves[tab])
+    XCTAssertNotNil(controller.pendingSaves[tab])
+    XCTAssertTrue(controller.savePromptClosed(tabID: tab, card: true))
+    XCTAssertNil(controller.pendingCardSaves[tab])
+    XCTAssertNil(controller.pendingSaves[tab], "Esc drops the address too")
+    controller.tabDidClose(tab)
+    checkout(controller)
+    try controller.confirmCardSave(tabID: tab)
+    XCTAssertFalse(controller.savePromptClosed(tabID: tab, card: true), "answered: the prompt closing is no Esc")
+    XCTAssertNotNil(controller.pendingSaves[tab], "the address still asks")
+
+    // "Save card" refused by the Keychain: still an answer, so the address still asks; the card asks again when sent again.
+    let refusing = makeController(refusesCards: true)
+    checkout(refusing)
+    XCTAssertThrowsError(try refusing.confirmCardSave(tabID: tab))
+    XCTAssertFalse(refusing.savePromptClosed(tabID: tab, card: true), "a refused save is no Esc")
+    XCTAssertNotNil(refusing.pendingSaves[tab], "the address still asks")
+    submit(refusing, number: "378282246310005", name: "Jane")
+    XCTAssertNotNil(refusing.pendingCardSaves[tab], "not declined: sent again, it asks again")
   }
 }
 

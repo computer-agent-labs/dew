@@ -378,12 +378,16 @@ public final class WorkspaceLiveState {
   public var selection: [BrowserTab] = []
   public var editingAttribute: EditingAttribute? {
     // Its settings closed: a click outside them later never cancels it.
-    didSet { if editingAttribute == nil { untouchedSinceCreated = nil } }
+    // A first name it didn't get by then (an icon only, Esc on one with folders) no longer opens Lazy Search later.
+    didSet { if editingAttribute == nil { untouchedSinceCreated = nil; awaitsFirstName = false } }
   }
   /// What a workspace created to be named (`BrowserActions.createWorkspace(editTitle:)`) started with, kept while the
   /// settings that opened for it stay open: a click outside them cancels it as Esc does unless one of these changed
   /// (`WorkspaceSettingsPopover.closedByClickOutside`). Nil for any other workspace, and once those settings close.
   @ObservationIgnored public var untouchedSinceCreated: CreatedLook?
+  /// Created to be named and not named yet (`BrowserActions.createWorkspace(editTitle:)`): its first name, however its
+  /// settings close (Return, a click outside, Esc), finishes making it (`BrowserActions.onNamedAfterCreating`).
+  @ObservationIgnored public var awaitsFirstName = false
   /// The name being typed in its settings popover, not saved yet: a click outside them reads it
   /// (`WorkspaceSettingsPopover.closedByClickOutside`).
   public var typedTitle = ""

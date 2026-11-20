@@ -1,0 +1,33 @@
+<!doctype html>
+<html data-fixture="autofill.e2e-checkout-card">
+<head>
+<meta charset="utf-8">
+<title>One-page checkout — AutoFill fixture</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; width: 520px; margin-top: 16px; }
+  label { display: flex; flex-direction: column; gap: 4px; font: 13px system-ui; color: #555; }
+  label.wide { grid-column: span 2; }
+  input { font: 15px system-ui; padding: 8px; border: 1px solid #bbb; border-radius: 6px; background: #fff; }
+  button { grid-column: span 2; font: 15px system-ui; padding: 10px; }
+</style>
+</head>
+<body>
+<h1>Checkout</h1>
+<p>A shipping address and a card in one form, sent once: Dew asks "Save card?", then "Save address?".</p>
+<form id="checkout" action="/autofill/e2e-checkout-card.html?submitted=1" method="get"
+      onsubmit="event.preventDefault(); F.report('submitted', (window.__result.submitted || 0) + 1);">
+  <label class="wide">Full name <input id="name" autocomplete="shipping name"></label>
+  <label class="wide">Street address <input id="a1" autocomplete="shipping address-line1"></label>
+  <label>City <input id="city" autocomplete="shipping address-level2"></label>
+  <label>ZIP <input id="zip" autocomplete="shipping postal-code"></label>
+  <label class="wide">Card number <input id="num" autocomplete="cc-number" inputmode="numeric"></label>
+  <label>Expiry (MM/YY) <input id="exp" autocomplete="cc-exp"></label>
+  <label>Security code <input id="cvc" autocomplete="cc-csc" inputmode="numeric"></label>
+  <button id="buy" type="submit">Place order</button>
+</form>
+<script>F.ready();</script>
+</body>
+</html>

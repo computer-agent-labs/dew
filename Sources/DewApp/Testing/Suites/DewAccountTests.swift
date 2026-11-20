@@ -32,51 +32,42 @@ final class DewAccountSuites: E2ESuiteProvider {
     [E2ESuite("account") { s in
       s.summary = "Dew account: sign-in (emailed code and link, Apple, Google), check-in, Account tab, log out, SigmaOS import — mock server"
 
-      s.test("Google callback: background reply and cancellation resolve once without a main-actor crash") { ctx in
-        let url = URL(string: "https://example.test/callback?code=fixture")!
-        var answers: [Result<URL, any Error>] = []
-        let reply = WebAuthenticationReply { answers.append($0) }
-        let callback = reply.callback
-        await Task.detached { callback(url, nil); callback(nil, nil) }.value
-        try await ctx.waitUntil("the background reply reached the main actor", timeout: 3) { !answers.isEmpty }
-        await ctx.sleep(0.1)
-        ctx.expectEqual(answers.count, 1, "duplicate framework callbacks cannot resume twice")
-        ctx.expectEqual(try answers.first?.get(), url, "successful callback delivered")
-        var cancellations = 0
-        let cancelled = WebAuthenticationReply { _ in cancellations += 1 }
-        cancelled.finish(.failure(CancellationError()))
-        let late = cancelled.callback
-        await Task.detached { late(url, nil) }.value
-        await ctx.sleep(0.1)
-        ctx.expectEqual(cancellations, 1, "late callback after cancellation is ignored")
-      }
-
-      s.test("Google browser fallback: real redirect, PKCE exchange and account sign-in", requires: [.realEngine, .fixtures]) { ctx in
+      // The server's start page, its stand-in for Google, the way back caught before it loads, and the code exchanged
+      // by the server: "Continue with Google" when the default browser is a Dew.
+      s.test("Google in Dew's window: the server's start, Google's page and the way back sign in", requires: [.realEngine, .fixtures]) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)
         backend.account.logOut()
         defer { backend.account.logOut() }
-        let google = GoogleSignIn(config: backend.config)
-        let state = UUID().uuidString
-        let verifier = GoogleSignIn.makeVerifier()
-        let window = GoogleBrowserSignInWindow(engine: ctx.engine)
-        ctx.onCleanup { window.cancel() }
-        var answers: [Result<URL, any Error>] = []
-        let nonce = AppleSignInResponse.makeNonce()
-        window.start(url: google.authorizeURL(state: state, verifier: verifier, nonceHash: nonce.hash), over: nil) { answers.append($0) }
-        try await ctx.waitUntil("Chromium captures the Google redirect", timeout: 15) { !answers.isEmpty }
-        let redirect = try ctx.unwrap(answers.first, "authorization reply").get()
-        let code = try GoogleSignIn.code(fromRedirect: redirect, state: state)
-        let idToken = try await google.idToken(code: code, verifier: verifier)
-        let email = AppleSignInResponse.claims(ofJWT: idToken)?["email"] as? String
-        ctx.expectEqual(email, "google-user@example.com", "Google's ID token returned after a valid PKCE exchange")
-        await backend.account.signInWithGoogle(idToken: idToken, nonce: nonce.raw)
-        ctx.expect(backend.account.isSignedIn, "Google's ID token signs in to the mock server")
-        ctx.expectEqual(backend.account.profile?.email, email, "the authorized Google account is used")
-        window.cancel()
-        ctx.expectEqual(answers.count, 1, "closing after success cannot reply again")
-        let exchange = try await E2EDew.requests(ctx, path: "/__google/token")
-        ctx.expectEqual(exchange.count, 1, "one code exchange")
+        let session = GoogleSignInSession(config: backend.config, inDew: true)
+        ctx.onCleanup { session.cancel() }
+        let grant = try await session.start(over: nil)
+        await backend.account.signInWithGoogle(grant)
+        ctx.expect(backend.account.isSignedIn, "Google's code signs in to the mock server")
+        ctx.expectEqual(backend.account.profile?.email, "google-user@example.com", "the authorized Google account is used")
+        ctx.expectEqual(try await E2EDew.requests(ctx, path: "/v1/auth/google/code").count, 1, "one code exchange, by the server")
+        ctx.expectEqual(try await E2EDew.requests(ctx, path: "/__google/token").count, 0, "the app never asks Google itself")
+      }
+
+      // A hidden WebKit view stands in for the default browser, so the test stays off the user's screen and browser.
+      s.test("Google in a browser: the server sends the browser back to this Mac's listener, and the code signs in", requires: [.fixtures]) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        backend.account.logOut()
+        defer { backend.account.logOut() }
+        let browser = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+        var answers: [Result<GoogleSignIn.Grant, any Error>] = []
+        let flow = GoogleBrowserSignIn(config: backend.config)
+        ctx.onCleanup { flow.cancel() }
+        flow.start(open: { browser.load(URLRequest(url: $0)) }) { answers.append($0) }
+        try await ctx.waitUntil("the answer reaches the listener", timeout: 15) { !answers.isEmpty }
+        await backend.account.signInWithGoogle(try ctx.unwrap(answers.first, "Google's answer").get())
+        ctx.expectEqual(backend.account.profile?.email, "google-user@example.com", "the code signs in to the mock server")
+        try await ctx.waitUntil("the tab no longer shows the code in its address", timeout: 5) {
+          browser.url?.path == "/" && browser.url?.query == nil
+        }
+        flow.cancel()
+        ctx.expectEqual(answers.count, 1, "answers once")
       }
 
       // A hidden WebKit view stands in for Safari, so the test stays off the user's screen and out of their browser.
@@ -108,37 +99,24 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expectEqual(answers.count, 1, "answers once")
       }
 
-      s.test("Google browser fallback: cancel and a queued callback complete only once") { ctx in
+      s.test("Google window: cancel and a queued answer complete only once") { ctx in
         let engine = MockBrowserEngine()
         let window = GoogleBrowserSignInWindow(engine: engine)
         var answers: [Result<URL, any Error>] = []
-        window.start(url: URL(string: "https://accounts.google.com")!, over: nil) { answers.append($0) }
+        let way = URL(string: "http://127.0.0.1:5555/google-return?state=st&code=C")!
+        window.start(url: URL(string: "https://accounts.google.com")!, over: nil, isReturn: { $0 == way }) { answers.append($0) }
         let handle = engine.createBrowser(BrowserConfig(initialURL: nil))
         defer { handle.close(force: true) }
-        let request = NavigationRequest(url: URL(string: "\(DewBackendConfig.googleRedirectURI)?state=st&code=C")!,
-                                        isMainFrame: true, userGesture: false, isRedirect: true, transition: "link")
-        ctx.expectEqual(window.browser(handle, decidePolicyFor: request), .cancel, "the callback never opens another app")
+        let other = NavigationRequest(url: URL(string: "https://accounts.google.com/signin")!, isMainFrame: true, userGesture: false, isRedirect: true, transition: "link")
+        ctx.expectEqual(window.browser(handle, decidePolicyFor: other), .allow, "Google's own pages load")
+        let request = NavigationRequest(url: way, isMainFrame: true, userGesture: false, isRedirect: true, transition: "link")
+        ctx.expectEqual(window.browser(handle, decidePolicyFor: request), .cancel, "the way back is caught, not loaded")
         window.cancel()
         await ctx.sleep(0.1)
         ctx.expectEqual(answers.count, 1, "queued callback after cancellation is ignored")
         if case .failure(let error) = answers.first {
           ctx.expectEqual(error as? DewAPIError, .invalidInput("Google sign-in was cancelled."), "cancellation is preserved")
         } else { ctx.expect(false, "cancellation must win over the late callback") }
-      }
-
-      s.test("Google session: Dew as default browser completes authorization", requires: [.realEngine, .fixtures]) { ctx in
-        let backend = try E2EDew.backend(ctx)
-        let browserID = NSWorkspace.shared.urlForApplication(toOpen: backend.config.googleAuthorizeURL)
-          .flatMap { Bundle(url: $0)?.bundleIdentifier }
-        guard let appID = Bundle.main.bundleIdentifier, browserID == appID else {
-          try ctx.skip("this regression requires Dew as the default browser; it does not change the default")
-        }
-        let session = GoogleSignInSession(config: backend.config)
-        ctx.onCleanup { session.cancel() }
-        let google = try await session.start(over: NSApp.keyWindow)
-        let claims = AppleSignInResponse.claims(ofJWT: google.idToken)
-        ctx.expectEqual(claims?["email"] as? String, "google-user@example.com", "the provider completes instead of returning the authorize URL")
-        ctx.expectEqual(claims?["sub"] as? String, "mock-google-sub", "the callback is exchanged for Google's ID token")
       }
 
       s.test("Google window: Command shortcuts copy, paste into a password, select all and undo", requires: [.realEngine, .fixtures, .foreground]) { ctx in
@@ -878,7 +856,8 @@ final class DewAccountSuites: E2ESuiteProvider {
         try await E2EDew.signIn(ctx, email: "delete@example.com", name: "Delete Me")
         let workspaces = app.library.workspaces.count, pages = app.library.allTabs.count
         env.modals.present(.accountPreferences(.account))
-        let delete = try await ctx.visibleControl("account.delete", in: w, "Delete account")
+        // Beside the member card the groups are narrower: it can be below the fold.
+        let delete = try await ctx.visibleControl("account.delete", in: w, "Delete account", scrollingIn: "preferences.account.list")
         await E2EInput.click(at: NSPoint(x: delete.midX, y: delete.midY), in: w)
         try await ctx.waitUntil("the confirmation shows over Settings", timeout: 3) {
           E2EViewFrames.frame("modal.button.Delete account", in: w) != nil && env.modals.modal == .accountPreferences(.account)

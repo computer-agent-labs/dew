@@ -1,3 +1,6 @@
+#if canImport(AppKit)
+import AppKit
+#endif
 import Darwin
 import Foundation
 
@@ -76,8 +79,10 @@ public extension URL {
     return secondLevelDomainComponents.first
   }
 
-  /// Old `URL.isWebsite(_:)`: parses; with a scheme → website (`localhost:3000`, `foo:bar`); otherwise the host
-  /// (text up to the first "/") must end in a known TLD with valid host characters, or be localhost/IPv4/IPv6.
+  /// Whether the text is a website: parses; with a scheme → website when it's an address (`opensAsAddress`: "://", the
+  /// browser's own schemes, one an app opens), not any word before a colon (`site:reddit.com`, `re: lunch`); otherwise
+  /// the host (text up to the first "/") must end in a known TLD (any case) with valid host characters (letters beyond
+  /// ASCII too: `münchen.de`), or be localhost/IPv4/IPv6.
   /// A host with a port (`127.0.0.1:8765/a`, `example.com:8080`) is a website too, though it has no scheme; a dotted host
   /// with a port that isn't a valid one (`tab127.0.0.1:8765`) is neither a website nor a scheme.
   static func isWebsite(_ text: String) -> Bool {
@@ -86,14 +91,50 @@ public extension URL {
       if host.contains(".") { return false }
     }
     guard let url = URL(string: text) else { return false }
-    guard url.scheme == nil else { return true }
+    if let scheme = url.scheme { return opensAsAddress(text, scheme: scheme) }
     guard let host = text.split(separator: "/").first else { return false }
     let hostDomain = host.split(separator: ".")
-    if hostDomain.count > 1, let tld = hostDomain.last, TopLevelDomains.all.contains(String(tld)),
-       (host.addingPercentEncoding(withAllowedCharacters: .urlHostAllowed) ?? "") == host {
+    if hostDomain.count > 1, let tld = hostDomain.last, TopLevelDomains.all.contains(tld.lowercased()), isHostText(host) {
       return true
     }
     return host.split(separator: ":").first.map { String($0).isIPAddress } ?? false
+  }
+
+  /// Text with a scheme that is an address: "://" in it (`https://…`, `zoommtg://…`), or with nothing but the address
+  /// (no spaces) a scheme the browser loads itself or an app on this Mac opens (`mailto:`, `about:`, `spotify:track:…`).
+  /// Any other word before a colon is a search: `site:reddit.com`, `define:word`, `re: lunch` led the list as Go to, and
+  /// Enter opened a blank page (Chromium found no app for the scheme and did nothing).
+  private static func opensAsAddress(_ text: String, scheme: String) -> Bool {
+    if text.contains("://") { return true }
+    guard !text.contains(where: \.isWhitespace) else { return false }
+    let scheme = scheme.lowercased()
+    return browserSchemes.contains(scheme) || appOpensScheme(scheme)
+  }
+
+  /// Schemes Chromium or Dew load themselves, or hand to the Mac's own apps, written without "//".
+  private static let browserSchemes: Set<String> = [
+    "http", "https", "file", "ftp", "about", "data", "blob", "javascript", "view-source", "mailto", "tel", "sms",
+    "chrome", "chrome-extension", "dew",
+  ]
+
+  /// Whether an app on this Mac opens addresses with the scheme (lowercased). Tests stand in their own.
+  nonisolated(unsafe) static var appOpensScheme: @Sendable (String) -> Bool = launchServicesOpensScheme
+
+  static let launchServicesOpensScheme: @Sendable (String) -> Bool = { scheme in
+    #if canImport(AppKit)
+    guard let url = URL(string: "\(scheme):") else { return false }
+    return NSWorkspace.shared.urlForApplication(toOpen: url) != nil
+    #else
+    return false
+    #endif
+  }
+
+  /// A host as typed: ASCII host characters, or letters and digits beyond ASCII (an internationalised name, which the
+  /// address carries as punycode).
+  private static func isHostText(_ host: Substring) -> Bool {
+    host.unicodeScalars.allSatisfy { scalar in
+      scalar.isASCII ? CharacterSet.urlHostAllowed.contains(scalar) : scalar.properties.isAlphabetic || scalar.properties.numericType != nil
+    }
   }
 
   /// `host:port` with an optional path, query or fragment and no scheme: `127.0.0.1:8765/a`, `localhost:3000`,
