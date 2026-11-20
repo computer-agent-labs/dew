@@ -433,8 +433,14 @@ class TwinAckLine: NSView {
       slice.masksToBounds = true
       slice.path = TwinShapes.continuous(rect, radius: card.top || card.bottom ? 14 : 0)
       slice.fillColor = NSColor.textBackgroundColor.opacity(0.78).cgColor(in: appearance)
-      let px = 1 / (window?.backingScaleFactor ?? 2)
-      divider.frame = CGRect(x: 14, y: bounds.height - max(px, 0.5), width: max(0, bounds.width - 14), height: max(px, 0.5))
+      // A 0.5 pt `Rectangle`: SwiftUI rounds its edges to pixels, so at 1x it isn't drawn at all; the
+      // twin's 1 px line showed under every row where today's shows none.
+      let line = CGRect(x: 14, y: bounds.height - 0.5, width: max(0, bounds.width - 14), height: 0.5)
+      if let edges = TwinPixel.edges(line, in: layer, scale: window?.backingScaleFactor ?? 2) {
+        divider.frame = edges
+      } else {
+        divider.isHidden = true
+      }
       divider.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
     }
     CATransaction.commit()
