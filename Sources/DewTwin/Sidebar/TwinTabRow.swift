@@ -2454,11 +2454,11 @@ extension TwinTabRow: NSTextFieldDelegate {
   }
 
   /// A click away keeps what was typed, as Return does; Dew Agent's suggestion left untouched isn't saved (only Return takes
-  /// it; typed onto, it's the person's).
+  /// it; typed onto, it's the person's). Nor is a name left as it was (`endRename`).
   func controlTextDidEndEditing(_ notification: Notification) {
     guard isRenaming else { return }
     if !renameWithDew || renameText != dewAgentSuggestion {
-      app.actions.renameTab(tab, as: renameText.trimmingCharacters(in: .whitespaces))
+      app.actions.endRename(tab, typed: renameText.trimmingCharacters(in: .whitespaces))
     }
     app.sidebar.renamingTabID = nil
   }
