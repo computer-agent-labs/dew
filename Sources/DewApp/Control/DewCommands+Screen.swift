@@ -508,6 +508,8 @@ extension DewCommands {
       // A field's own keys (Return, Esc, arrows, Tab) as the field's commands: they work with Dew in the background,
       // where key events only reach the key window.
       if shortcut.modifiers.isEmpty, let field = window.firstResponder as? NSTextView, let command = Self.textCommands[shortcut.key] {
+        // No key event goes through the window: a card's fields get their Tab links here (`linkLayerFields`).
+        if shortcut.key == .tab { (window as? MainWindow)?.linkLayerFields(around: field) }
         field.doCommand(by: command)
         try? await Task.sleep(for: .milliseconds(30))
         continue
