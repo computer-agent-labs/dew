@@ -435,8 +435,11 @@ class TwinAckLine: NSView {
       slice.fillColor = NSColor.textBackgroundColor.opacity(0.78).cgColor(in: appearance)
       // A 0.5 pt `Rectangle`: SwiftUI rounds its edges to pixels, so at 1x it isn't drawn at all; the
       // twin's 1 px line showed under every row where today's shows none.
+      // Today's rows lie on whole points, so at 1x it never shows; the twin's row can sit on a fraction in the window (its
+      // words snap, its frame doesn't: the dark look's dividers still showed), so 1x is decided by the scale alone.
+      let scale = window?.backingScaleFactor ?? 2
       let line = CGRect(x: 14, y: bounds.height - 0.5, width: max(0, bounds.width - 14), height: 0.5)
-      if let edges = TwinPixel.edges(line, in: layer, scale: window?.backingScaleFactor ?? 2) {
+      if scale >= 2, let edges = TwinPixel.edges(line, in: layer, scale: scale) {
         divider.frame = edges
       } else {
         divider.isHidden = true
