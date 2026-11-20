@@ -185,7 +185,10 @@ final class TwinButtonListRow: NSView {
                                      appearance: appearance, scale: scale) {
       trailing.isHidden = false
       image.apply(to: trailing)
-      trailing.frame = CGRect(x: end - image.size.width, y: (h - image.size.height) / 2, width: image.size.width, height: image.size.height)
+      // Its symbol on the pixels SwiftUI draws today's on (`TwinPixelSnap`): centred in the row, a + or ✓ of a
+      // fractional height sat between two pixels, softer.
+      TwinPixelSnap.place(trailing, CGRect(x: end - image.size.width, y: (h - image.size.height) / 2, width: image.size.width,
+                                           height: image.size.height), in: self)
       end -= image.size.width + 8
     } else {
       trailing.isHidden = true
@@ -229,6 +232,8 @@ final class TwinButtonListRow: NSView {
     let moved = newOrigin != frame.origin
     super.setFrameOrigin(newOrigin)
     if moved, window != nil { hover.placed() }
+    // Moved, its + or ✓ snaps to the pixels again (`TwinPixelSnap` depends on where it is).
+    if moved { needsLayout = true }
   }
 
   // Pointer action: none — the hover look
