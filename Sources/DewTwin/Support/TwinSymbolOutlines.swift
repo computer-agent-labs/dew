@@ -73,6 +73,33 @@ enum TwinSymbolOutlines {
     var frame: Frame? = nil
     /// SwiftUI draws it as a picture at every size (fills "1i", macOS 27).
     var picture = false
+    /// Its fills in drawing order with the parts each one's soft mask cuts out; nil when none cuts any (the
+    /// outline filled is the symbol).
+    var drawing: [Fill]? = nil
+  }
+
+  /// One fill of a symbol and what its soft mask cuts out of it. SwiftUI's renderer draws a symbol's inner parts
+  /// (photo.fill's sun, terminal.fill's >_, character.bubble.fill's A, the gap round a slash or a badge) as a mask over
+  /// the fill, not as holes in its path: 1,535 of 3,920 symbol/weight pairs on macOS 26 and 27 alike.
+  struct Fill {
+    struct Cut {
+      let path: CGPath
+      /// The rectangle the mask's cut is clipped to, where it cuts into the cut (the slash and badge symbols).
+      let clip: CGRect?
+    }
+    let body: CGPath
+    let cuts: [Cut]
+
+    func applying(_ t: CGAffineTransform) -> Fill? {
+      var t = t
+      guard let body = body.copy(using: &t) else { return nil }
+      var moved: [Cut] = []
+      for cut in cuts {
+        guard let path = cut.path.copy(using: &t) else { return nil }
+        moved.append(Cut(path: path, clip: cut.clip?.applying(t)))
+      }
+      return Fill(body: body, cuts: moved)
+    }
   }
 
   /// SwiftUI's frame for a symbol and the outline's place in it (macOS 27), per axis, from the 100 pt numbers b, m1, m2
@@ -122,7 +149,8 @@ enum TwinSymbolOutlines {
   }
 
   /// "fills \t ml \t mb \t M x y L x y C … Z" (26), or "fills \t xb xm1 xm2 xbox \t yb ym1 ym2 ybox \t path" with each
-  /// number its own field (27, `Frame`).
+  /// number its own field (27, `Frame`). A path with cut-outs gives each fill in drawing order, "F" between them,
+  /// each of its cut-outs after a "K", and a cut-out's clip rectangle after an "R" (x y w h).
   static func parse(_ rest: Substring) -> Entry? {
     let fields = rest.split(separator: "\t", omittingEmptySubsequences: false)
     guard fields.count == 4 || fields.count == 10, let fills = Int(fields[0].prefix(while: \.isNumber)) else { return nil }
@@ -130,23 +158,36 @@ enum TwinSymbolOutlines {
     guard numbers.count == fields.count - 2 else { return nil }
     let frame = numbers.count == 8 ? Frame(x: .init(b: numbers[0], m1: numbers[1], m2: numbers[2], box: numbers[3]),
                                            y: .init(b: numbers[4], m1: numbers[5], m2: numbers[6], box: numbers[7])) : nil
+    // The outline: every fill's body as one path. `drawing`: the fills and their cut-outs, when there are any.
     let path = CGMutablePath()
+    var drawing: [Fill] = []
+    var body = CGMutablePath(), cuts: [Fill.Cut] = [], cut: CGMutablePath?, clip: CGRect?
+    var current: CGMutablePath { cut ?? body }
+    var hasCuts = false
+    func endCut() { if let c = cut { cuts.append(Fill.Cut(path: c, clip: clip)) }; cut = nil; clip = nil }
+    func endFill() { endCut(); drawing.append(Fill(body: body, cuts: cuts)); path.addPath(body); body = CGMutablePath(); cuts = [] }
     var tokens = fields[fields.count - 1].split(separator: " ")[...]
     func next() -> CGFloat? { tokens.popFirst().flatMap { Double($0) }.map { CGFloat($0) } }
     func point() -> CGPoint? { guard let x = next(), let y = next() else { return nil }; return CGPoint(x: x, y: y) }
     while let op = tokens.popFirst() {
       switch op {
-      case "M": guard let p = point() else { return nil }; path.move(to: p)
-      case "L": guard let p = point() else { return nil }; path.addLine(to: p)
-      case "Q": guard let c = point(), let p = point() else { return nil }; path.addQuadCurve(to: p, control: c)
-      case "C": guard let c1 = point(), let c2 = point(), let p = point() else { return nil }; path.addCurve(to: p, control1: c1, control2: c2)
-      case "Z": path.closeSubpath()
+      case "M": guard let p = point() else { return nil }; current.move(to: p)
+      case "L": guard let p = point() else { return nil }; current.addLine(to: p)
+      case "Q": guard let c = point(), let p = point() else { return nil }; current.addQuadCurve(to: p, control: c)
+      case "C": guard let c1 = point(), let c2 = point(), let p = point() else { return nil }; current.addCurve(to: p, control1: c1, control2: c2)
+      case "Z": current.closeSubpath()
+      case "K": endCut(); cut = CGMutablePath(); hasCuts = true
+      case "R":
+        guard cut != nil, let x = next(), let y = next(), let w = next(), let h = next() else { return nil }
+        clip = CGRect(x: x, y: y, width: w, height: h)
+      case "F": endFill()
       default: return nil
       }
     }
+    endFill()
     guard !path.isEmpty else { return nil }
     return Entry(fills: fills, leftMargin: frame == nil ? numbers[0] : 0, bottomMargin: frame == nil ? numbers[1] : 0, outline: path, frame: frame,
-                 picture: fields[0].hasSuffix("i"))
+                 picture: fields[0].hasSuffix("i"), drawing: hasCuts ? drawing : nil)
   }
 
   /// Whether SwiftUI draws `Image(systemName:)` at this size and weight as a shape (1x, macOS 26.6.2):
@@ -169,8 +210,52 @@ enum TwinSymbolOutlines {
     let path: CGPath
     let size: CGSize?
     var isShape = true
-    /// Its layers (a multi-layer symbol's are filled as one path here).
+    /// Its layers (a multi-layer symbol's are filled as one path here, unless some have cut-outs: `drawing`).
     var layers = 1
+    /// The fills and their cut-outs, placed as `path`; nil: `path` filled is the symbol.
+    var drawing: [Fill]? = nil
+  }
+
+  /// `placed` filled in `color` into `ctx` (its space the placement's, y down): the outline, or each fill with its
+  /// cut-outs taken out of it as its soft mask takes them. Each fill with cut-outs goes through its own
+  /// transparency layer, so a cut-out clears that fill only, as the mask does; the whole symbol is one more layer at the
+  /// ink's alpha, so a see-through ink isn't doubled where the fills meet.
+  static func fill(_ placed: Placed, in ctx: CGContext, color: CGColor) {
+    guard let drawing = placed.drawing else {
+      ctx.addPath(placed.path)
+      ctx.setFillColor(color)
+      ctx.fillPath()
+      return
+    }
+    ctx.saveGState()
+    defer { ctx.restoreGState() }
+    ctx.setAlpha(color.alpha)
+    ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+    let opaque = color.copy(alpha: 1) ?? color
+    for fill in drawing {
+      if fill.cuts.isEmpty {
+        ctx.addPath(fill.body)
+        ctx.setFillColor(opaque)
+        ctx.fillPath()
+        continue
+      }
+      ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+      ctx.addPath(fill.body)
+      ctx.setFillColor(opaque)
+      ctx.fillPath()
+      ctx.setBlendMode(.destinationOut)
+      ctx.setFillColor(gray: 0, alpha: 1)
+      for cut in fill.cuts {
+        ctx.saveGState()
+        if let clip = cut.clip { ctx.clip(to: clip) }
+        ctx.addPath(cut.path)
+        ctx.fillPath()
+        ctx.restoreGState()
+      }
+      ctx.setBlendMode(.normal)
+      ctx.endTransparencyLayer()
+    }
+    ctx.endTransparencyLayer()
   }
 
   private static var placedCache: [PlacedKey: Placed?] = [:]
@@ -194,9 +279,10 @@ enum TwinSymbolOutlines {
       if let frame = entry.frame {
         // macOS 27: a picture at 11, 13 and 17 pt at every weight, and for the symbols the table marks (every
         // multi-layer one: its layers' outlines filled in one ink).
-        let shape = entry.fills == 1 && !entry.picture && ![11, 13, 17].contains(pointSize)
-        return place(entry.outline, frame, pointSize: pointSize, scale: scale).map {
-          Placed(path: $0.path, size: $0.size, isShape: shape, layers: entry.fills)
+        let shape = entry.fills == 1 && !entry.picture && entry.drawing == nil && ![11, 13, 17].contains(pointSize)
+        return place(entry.outline, frame, pointSize: pointSize, scale: scale).map { at in
+          Placed(path: at.path, size: at.size, isShape: shape, layers: entry.fills,
+                 drawing: entry.drawing.flatMap { moved($0, at.move) })
         }
       }
       guard entry.fills == 1, drawsAsShape(pointSize: pointSize, weight: weight) else { return nil }
@@ -206,13 +292,19 @@ enum TwinSymbolOutlines {
     return found
   }
 
-  /// A 27 entry: the outline at pointSize/100 in SwiftUI's frame for it (`Frame`).
-  static func place(_ unit: CGPath, _ frame: Frame, pointSize: CGFloat, scale: CGFloat) -> Placed? {
+  /// A 27 entry: the outline at pointSize/100 in SwiftUI's frame for it (`Frame`), and the move that placed it.
+  static func place(_ unit: CGPath, _ frame: Frame, pointSize: CGFloat, scale: CGFloat) -> (path: CGPath, size: CGSize, move: CGAffineTransform)? {
     guard pointSize > 0, scale > 0 else { return nil }
     let x = frame.x.lead(pointSize, scale: scale, bottom: false), y = frame.y.lead(pointSize, scale: scale, bottom: true)
     var move = CGAffineTransform(translationX: x, y: y).scaledBy(x: pointSize / 100, y: pointSize / 100)
     guard let path = unit.copy(using: &move) else { return nil }
-    return Placed(path: path, size: CGSize(width: frame.x.extent(pointSize), height: frame.y.extent(pointSize)))
+    return (path, CGSize(width: frame.x.extent(pointSize), height: frame.y.extent(pointSize)), move)
+  }
+
+  /// Fills moved as their outline was; nil if one doesn't move.
+  static func moved(_ fills: [Fill], _ move: CGAffineTransform) -> [Fill]? {
+    let out = fills.compactMap { $0.applying(move) }
+    return out.count == fills.count ? out : nil
   }
 
   /// At most this many pixels a level apart from AppKit's raster (none further apart).
