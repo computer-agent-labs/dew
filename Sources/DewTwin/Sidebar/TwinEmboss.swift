@@ -25,6 +25,7 @@ final class TwinEmboss {
     var dark: Bool
     var isOn: Bool
     var scale: CGFloat
+    var circular: Bool
   }
 
   private var shown: Shown?
@@ -37,10 +38,13 @@ final class TwinEmboss {
   }
 
   /// Lays it on `rect` (in the layers' superlayer coordinates, top-down), with `cornerRadius`, in `dark` or light.
-  /// `scale`: the backing scale (nil: the scale of the view the layers are in).
-  func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool, isOn: Bool, scale: CGFloat? = nil) {
+  /// `scale`: the backing scale (nil: the scale of the view the layers are in). `circular`: the shadow's shape with
+  /// circular corners, for a shape SwiftUI draws as a circle (the workspace title's bubble: `.embossed(cornerRadius: 15)`
+  /// on a 30 pt circle, where SwiftUI's continuous rounded rect at half the side is a circle; ours shrinks the radius to
+  /// fit and drew a rounded square). Off by default.
+  func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool, isOn: Bool, scale: CGFloat? = nil, circular: Bool = false) {
     let on = isOn && rect.width > 0 && rect.height > 0
-    let now = Shown(rect: rect, cornerRadius: cornerRadius, dark: dark, isOn: on, scale: scale ?? hostScale)
+    let now = Shown(rect: rect, cornerRadius: cornerRadius, dark: dark, isOn: on, scale: scale ?? hostScale, circular: circular)
     guard now != shown else { return }
     shown = now
     if shadow.isHidden == on { shadow.isHidden = !on }
@@ -49,7 +53,7 @@ final class TwinEmboss {
     let scale = now.scale
     // The shadow.
     let reach = Self.reach
-    if let slice = Self.shadowSlice(for: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
+    if let slice = Self.shadowSlice(for: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale, circular: circular) {
       if shadow.contents as AnyObject? !== slice.image { shadow.contents = slice.image }
       if shadow.contentsScale != scale { shadow.contentsScale = scale }
       if shadow.contentsCenter != slice.center { shadow.contentsCenter = slice.center }
@@ -92,6 +96,7 @@ final class TwinEmboss {
     var cornerRadius: CGFloat
     var dark: Bool
     var scale: CGFloat
+    var circular = false
   }
 
   struct ShadowSlice {
@@ -110,13 +115,13 @@ final class TwinEmboss {
   }
 
   /// The shadow for a shape of `size`: a slice whose middle stretches along each axis long enough to have one.
-  static func shadowSlice(for size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat) -> ShadowSlice? {
+  static func shadowSlice(for size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat, circular: Bool = false) -> ShadowSlice? {
     guard size.width > 0, size.height > 0, scale > 0 else { return nil }
     let zone = cornerZone(cornerRadius)
     let sliceSide = 2 * zone + 2
     let across = size.width > sliceSide, down = size.height > sliceSide
     let key = ShadowKey(width: across ? sliceSide : size.width, height: down ? sliceSide : size.height,
-                        cornerRadius: cornerRadius, dark: dark, scale: scale)
+                        cornerRadius: cornerRadius, dark: dark, scale: scale, circular: circular)
     let image: CGImage
     if let cached = shadowImages[key] {
       image = cached
@@ -162,8 +167,11 @@ final class TwinEmboss {
     // 1x the shadow lies 1 pixel right and 1 down (today's edges read 18/11/4/1 levels below the shape and right of it,
     // a 1.5 sigma Gaussian 1 pixel out; the exact 1.25 read 20/13/6/2). So the offset goes to the nearest pixel here too.
     let offset = shape.offsetBy(dx: (shadowOffset.width * scale).rounded() / scale, dy: (shadowOffset.height * scale).rounded() / scale)
-    guard var plane = coverage(TwinShapes.continuous(offset, radius: key.cornerRadius), alpha: key.dark ? 0.45 : 0.115),
-          let inside = coverage(TwinShapes.continuous(shape, radius: key.cornerRadius), alpha: 1) else { return nil }
+    func outline(_ rect: CGRect) -> CGPath {
+      key.circular ? TwinShapes.circular(rect, radius: key.cornerRadius) : TwinShapes.continuous(rect, radius: key.cornerRadius)
+    }
+    guard var plane = coverage(outline(offset), alpha: key.dark ? 0.45 : 0.115),
+          let inside = coverage(outline(shape), alpha: 1) else { return nil }
     gaussianBlur(&plane, width: pixelsW, height: pixelsH, sigma: Float(shadowBlur * scale))
     // Premultiplied black: only the alpha byte carries anything.
     var rgba = [UInt8](repeating: 0, count: count * 4)

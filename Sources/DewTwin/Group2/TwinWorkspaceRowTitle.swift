@@ -594,7 +594,8 @@ final class TwinWorkspaceRowTitle: NSView {
       circle.path = CGPath(ellipseIn: motion.bounds, transform: nil)
       glass?.frame = motion.bounds
       glassFill.frame = glass?.bounds ?? .zero
-      emboss.update(rect: motion.bounds, cornerRadius: bounds.width / 2, dark: dark, isOn: true)
+      // The emboss of today's circle: its shadow's shape a circle too (`TwinEmboss`'s `circular`).
+      emboss.update(rect: motion.bounds, cornerRadius: bounds.width / 2, dark: dark, isOn: true, circular: true)
       CATransaction.commit()
     }
 
