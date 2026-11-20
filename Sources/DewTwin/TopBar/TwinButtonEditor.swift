@@ -250,7 +250,7 @@ final class TwinButtonEditorLayer: NSView {
                                                            size: info.icon.isIconLike ? 20 : 16, height: info.icon.isIconLike ? 20 : 16,
                                                            imageCornerRadius: 3),
                                           cache: nil, offline: true, appearance: appearance, scale: scale) {
-          TwinSymbols.clear(glyph); glyph.contents = drawn.image
+          drawn.apply(to: glyph)
           glyph.contentsScale = scale
           glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
         }
@@ -821,7 +821,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       if let drawn = TwinIconGlyph.draw(icon, .init(color: NSColor.labelColor.opacity(0.8), fontSize: 16, size: 20, height: boxHeight,
                                                     imageCornerRadius: 3, templateRendering: true),
                                         cache: nil, offline: true, appearance: appearance, scale: scale) {
-        iconLayer.contents = drawn.image
+        drawn.apply(to: iconLayer)
         iconLayer.contentsScale = scale
         iconLayer.frame = drawn.frame.offsetBy(dx: 10, dy: 6 + (17 - boxHeight) / 2)
       }

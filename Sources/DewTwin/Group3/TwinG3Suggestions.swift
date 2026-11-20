@@ -416,7 +416,7 @@ final class TwinSuggestionList: NSView {
       title.textColor = .labelColor
       if let row, let drawn = TwinIconGlyph.draw(.symbol(row.icon), .init(color: NSColor.labelColor.opacity(0.8), fontSize: 13, size: 16, height: 16),
                                                  cache: nil, offline: true, appearance: appearance, scale: scale) {
-        icon.contents = drawn.image
+        drawn.apply(to: icon)
         icon.contentsScale = scale
         icon.frame = drawn.frame.offsetBy(dx: 12, dy: (bounds.height - 16) / 2)
       }

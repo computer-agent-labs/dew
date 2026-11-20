@@ -596,7 +596,7 @@ final class TwinCredentialRow: NSView {
     let spec: IconSpec = URL(string: "https://\(credential.host)").map { .favicon(page: $0, fallback: "key.fill") } ?? .symbol("key.fill")
     if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 20, height: 20), cache: imageCache, offline: false,
                                       appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: 10, dy: (bounds.height - 20) / 2)
     }
@@ -925,7 +925,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     let spec: IconSpec = URL(string: "https://\(host.isEmpty ? "example.com" : host)").map { .favicon(page: $0, fallback: "key.fill") } ?? .symbol("key.fill")
     if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 20, size: 30, height: 30), cache: imageCache, offline: false,
                                       appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: inner.minX, dy: y + 1)
     }

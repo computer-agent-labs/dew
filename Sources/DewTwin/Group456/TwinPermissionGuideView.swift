@@ -772,7 +772,7 @@ final class TwinGuideActionButton: NSView {
     caps.frame.origin = CGPoint(x: capsX, y: (bounds.height - TwinActionKeyCaps.height) / 2)
     if let symbol, let g = TwinIconGlyph.draw(.symbol(symbol), .init(color: c.ink, fontSize: 12, size: 15, height: 15), cache: nil, offline: true,
                                                appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      TwinSymbols.clear(glyph); glyph.contents = g.image
+      g.apply(to: glyph)
       glyph.contentsScale = window?.backingScaleFactor ?? 2
       glyph.frame = g.frame.offsetBy(dx: x + 2.5, dy: (bounds.height - 15) / 2)
     }

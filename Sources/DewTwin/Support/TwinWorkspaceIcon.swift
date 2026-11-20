@@ -12,6 +12,25 @@ enum TwinWorkspaceIcon {
     let image: CGImage
     /// From the box's top left (a glyph overflows its box, centred).
     let frame: CGRect
+    var scale: CGFloat = 2
+    /// An SF Symbol at its own size: the symbol, and where its image is in `image` (points from the top left), so
+    /// `apply(to:)` can show it as SwiftUI does (`TwinSymbols.Rendered`).
+    var symbol: TwinSymbols.Rendered? = nil
+    var symbolOrigin: CGPoint = .zero
+
+    /// Shows the icon in `layer`, sized to `frame`: an SF Symbol as `TwinSymbols` shows it (a shape layer with its
+    /// outline, `DEW_TWIN_SYMBOLS=pdfpath`), anything else as `image`. Clear it with `TwinSymbols.clear(_:)` before the
+    /// layer shows something else.
+    func apply(to layer: CALayer) {
+      if let symbol, symbol.isLayered {
+        symbol.apply(to: layer, in: frame.size, at: symbolOrigin)
+        layer.contentsScale = scale
+        return
+      }
+      TwinSymbols.clear(layer)
+      layer.contents = image
+      layer.contentsScale = scale
+    }
   }
 
   /// Today's `grayedOutWorkspaceIcon` on an always-there workspace's icon while it's empty (Quick, `Workspace.isGrayedOut`),
@@ -33,7 +52,8 @@ enum TwinWorkspaceIcon {
     ctx.draw(image, in: rect)
     if light { darken(ctx, by: 0.45) }
     guard let out = ctx.makeImage() else { return drawn }
-    return Drawn(image: out, frame: drawn.frame)
+    // The picture itself, never the symbol's shape: the gray is baked into it.
+    return Drawn(image: out, frame: drawn.frame, scale: drawn.scale)
   }
 
   /// `.brightness(-amount)` on the context's pixels, as `TwinShelfPlaceholder.dimmed` reads it (Core Image's
@@ -140,12 +160,20 @@ enum TwinWorkspaceIcon {
           TwinTint.draw(image, in: CGRect(origin: origin, size: whole), color: ink)
         }
       }
-      let drawSize = image.size
-      return render(CGSize(width: max(box, ceil(drawSize.width)), height: max(box, ceil(drawSize.height))), box: boxSize, appearance: appearance,
-                    scale: scale) { rect in
-        TwinTint.draw(image, in: CGRect(x: rect.midX - drawSize.width / 2, y: rect.midY - drawSize.height / 2, width: drawSize.width, height: drawSize.height),
+      // At its own size, centred on the box with its origin on a pixel as SwiftUI places a view (a half going right and
+      // down; drawn on the half, the glyph came out blurred a pixel left).
+      let s = image.size
+      let at = CGPoint(x: TwinIconGlyph.halfUp((box - s.width) / 2, scale: scale), y: TwinIconGlyph.halfUp((box - s.height) / 2, scale: scale))
+      let frame = CGRect(x: min(0, at.x), y: min(0, at.y), width: max(box, at.x + s.width) - min(0, at.x),
+                         height: max(box, at.y + s.height) - min(0, at.y))
+      guard let drawn = render(frame.size, box: frame.size, appearance: appearance, scale: scale, { rect in
+        // The picture's y runs up.
+        TwinTint.draw(image, in: CGRect(x: rect.minX + at.x - frame.minX, y: rect.maxY - (at.y - frame.minY) - s.height, width: s.width, height: s.height),
                       color: ink)
-      }
+      }) else { return nil }
+      let symbol = TwinSymbols.image(name, pointSize: fontSize, weight: weight, color: ink, appearance: appearance, scale: scale)
+      return Drawn(image: drawn.image, frame: frame, scale: scale, symbol: symbol.flatMap { $0.size == s ? $0 : nil },
+                   symbolOrigin: CGPoint(x: at.x - frame.minX, y: at.y - frame.minY))
     case .custom(let symbol):
       guard let image = DewImage.nsImage(named: symbol.rawValue) else { return nil }
       let height = fontSize * 1.2
@@ -198,6 +226,6 @@ enum TwinWorkspaceIcon {
     NSGraphicsContext.restoreGraphicsState()
     guard let image = rep.cgImage else { return nil }
     return Drawn(image: image, frame: CGRect(x: (box.width - canvas.width) / 2, y: (box.height - canvas.height) / 2,
-                                             width: canvas.width, height: canvas.height))
+                                             width: canvas.width, height: canvas.height), scale: scale)
   }
 }

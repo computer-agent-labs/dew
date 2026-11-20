@@ -325,7 +325,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
       if case .symbolOrEmoji = shown { box = 18 }
       if let drawn = TwinWorkspaceIcon.draw(shown, loaded: loaded, color: nil, fontSize: 15, weight: .regular, box: box, imageCornerRadius: 3,
                                             maxGlyphWidth: nil, appearance: appearance, scale: scale) {
-        iconLayer.contents = drawn.image
+        drawn.apply(to: iconLayer)
         iconLayer.contentsScale = scale
         iconLayer.frame = drawn.frame.offsetBy(dx: 10 + (18 - box) / 2, dy: (bounds.height - box) / 2)
       }

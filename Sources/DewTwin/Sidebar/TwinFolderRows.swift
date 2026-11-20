@@ -586,7 +586,7 @@ final class TwinFolderIcon: NSView {
       if let drawn = TwinIconGlyph.draw(.symbol(icon), .init(color: nil, fontSize: size - 1, size: size, height: size),
                                         cache: nil, offline: true, appearance: appearance, scale: scale) {
         glyph.isHidden = false
-        TwinSymbols.clear(glyph); glyph.contents = drawn.image
+        drawn.apply(to: glyph)
         glyph.contentsScale = scale
         glyph.frame = drawn.frame
       }

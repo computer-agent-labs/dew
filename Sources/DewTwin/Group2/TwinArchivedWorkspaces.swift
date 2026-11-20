@@ -511,7 +511,7 @@ final class TwinArchivedWorkspaceCard: NSView {
     iconChip.backgroundColor = NSColor.accentComplement.opacity(0.15).cgColor(in: appearance)
     if let drawn = TwinIconGlyph.draw(workspace.iconSpec, .init(color: nil, fontSize: 15, weight: .medium, size: 18, height: 18),
                                       cache: cache, offline: workspace.isPrivate, appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: chip.midX - 9, dy: chip.midY - 9)
     }
@@ -761,7 +761,7 @@ final class TwinArchivedWorkspaceCard: NSView {
       let x0: CGFloat = tab.parentID != nil ? 14 : 0
       if let drawn = TwinIconGlyph.draw(tab.rowIcon, .init(color: nil, fontSize: 13, size: 15, height: 15, imageCornerRadius: 3.2),
                                         cache: cache, offline: tab.isPrivate, appearance: appearance, scale: scale) {
-        icon.contents = drawn.image
+        drawn.apply(to: icon)
         icon.contentsScale = scale
         icon.frame = drawn.frame.offsetBy(dx: x0, dy: (bounds.height - 15) / 2)
       }

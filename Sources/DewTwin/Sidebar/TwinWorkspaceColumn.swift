@@ -561,7 +561,7 @@ final class TwinWorkspaceColumn: NSView {
           .map { grayed ? TwinWorkspaceIcon.grayed($0, light: !ColorMath.isDark(appearance)) : $0 }
         if let drawn {
           drawnIcon = (key, drawn)
-          icon.contents = drawn.image
+          drawn.apply(to: icon)
           icon.contentsScale = scale
         }
       }

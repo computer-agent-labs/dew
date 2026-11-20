@@ -693,13 +693,13 @@ final class TwinSetupGlassMenu: NSView {
       iconLayer.frame = box
       let scale = window?.backingScaleFactor ?? 2
       if logo {
-        iconLayer.contents = TwinSetupLogo.image()
+        TwinSymbols.clear(iconLayer); iconLayer.contents = TwinSetupLogo.image()
       } else if let iconSpec, let drawn = TwinIconGlyph.draw(iconSpec, .init(color: nil, fontSize: 14, size: 18, height: 18), cache: nil,
                                                              offline: false, appearance: appearance, scale: scale) {
-        iconLayer.contents = drawn.image
+        drawn.apply(to: iconLayer)
         iconLayer.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
       } else {
-        iconLayer.contents = nil
+        TwinSymbols.clear(iconLayer); iconLayer.contents = nil
       }
       let x = box.maxX + 10
       var trailing = bounds.width - 9

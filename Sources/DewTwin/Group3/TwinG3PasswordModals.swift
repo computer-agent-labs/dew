@@ -421,7 +421,7 @@ final class TwinImportPasswordsModal: TwinG3Modal {
                               animation: changed ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
       if let drawn = TwinIconGlyph.draw(.symbol(icon), .init(color: nil, fontSize: 20, size: 23, height: 23), cache: nil, offline: true,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = drawn.image
+        drawn.apply(to: glyph)
         glyph.contentsScale = window?.backingScaleFactor ?? 2
         glyph.frame = drawn.frame.offsetBy(dx: (bounds.width - 23) / 2, dy: (bounds.height - 23) / 2)
       }

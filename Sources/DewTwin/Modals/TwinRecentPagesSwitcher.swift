@@ -242,7 +242,7 @@ final class TwinRecentPagesSwitcher: NSView {
     private let camera = TwinStillLayer()
     private let microphone = TwinStillLayer()
     /// The glyphs as `take` drew them (`show` only places them).
-    private typealias Drawn = (image: CGImage, scale: CGFloat, frame: CGRect)
+    private typealias Drawn = TwinIconGlyph.Drawn
     private var iconDrawn: Drawn?
     private var workspaceIconDrawn: Drawn?
     private var showsPlate = false
@@ -288,12 +288,12 @@ final class TwinRecentPagesSwitcher: NSView {
       let rowIcon = page.rowIcon
       let boxHeight: CGFloat = rowIcon.isIconLike ? 17 : 20
       iconDrawn = TwinIconGlyph.draw(rowIcon, .init(color: nil, fontSize: 16, size: 20, height: boxHeight, imageCornerRadius: 3, templateRendering: true),
-                                     cache: cache, offline: page.isPrivate, appearance: appearance, scale: scale).map { ($0.image, scale, $0.frame) }
+                                     cache: cache, offline: page.isPrivate, appearance: appearance, scale: scale)
       showsPlate = Self.wantsPlate(rowIcon, cache: cache, appearance: appearance)
       workspaceIconDrawn = workspace.flatMap {
         TwinIconGlyph.draw($0.iconSpec, .init(color: .secondaryLabelColor, fontSize: 12, size: 16, height: 16), cache: cache, offline: page.isPrivate,
                            appearance: appearance, scale: scale)
-      }.map { ($0.image, scale, $0.frame) }
+      }
       captureGlyphs = [:]
       for (symbol, on) in [("mic.fill", page.isCapturingMicrophone), ("video.fill", page.isCapturingCamera)] where on {
         captureGlyphs[symbol] = TwinSymbols.image(symbol, pointSize: 13, color: .labelColor, appearance: appearance, scale: scale)
@@ -321,8 +321,7 @@ final class TwinRecentPagesSwitcher: NSView {
       let box = CGRect(x: x, y: (height - boxHeight) / 2, width: 20, height: boxHeight)
       if let drawn = iconDrawn {
         icon.isHidden = false
-        icon.contents = drawn.image
-        icon.contentsScale = drawn.scale
+        drawn.apply(to: icon)
         icon.setAffineTransform(.identity)
         icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
         if rowIcon == .symbol("safari") { icon.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
@@ -395,12 +394,11 @@ final class TwinRecentPagesSwitcher: NSView {
         dash.frame = CGRect(x: sx - 2, y: (height - d.height) / 2, width: d.width, height: d.height)
         sx += d.width - 4 + 4
         if let drawn = workspaceIconDrawn {
-          workspaceIcon.contents = drawn.image
-          workspaceIcon.contentsScale = drawn.scale
+          drawn.apply(to: workspaceIcon)
           workspaceIcon.frame = drawn.frame.offsetBy(dx: sx, dy: (height - 16) / 2)
         } else {
           // Nothing to draw (not loaded yet, an empty symbol): its 16 pt slot stays empty.
-          workspaceIcon.contents = nil
+          TwinSymbols.clear(workspaceIcon); workspaceIcon.contents = nil
         }
         sx += 16 + 4
         let ws = workspaceTitle.intrinsicContentSize

@@ -534,7 +534,7 @@ extension TwinLazySearch {
                                                    cache: cache, offline: offline, appearance: appearance, scale: scale) {
         hasIcon = true
         icon.isHidden = false
-        icon.contents = drawn.image
+        drawn.apply(to: icon)
         icon.contentsScale = scale
         iconSize = drawn.frame.size
         icon.bounds = CGRect(origin: .zero, size: drawn.frame.size)

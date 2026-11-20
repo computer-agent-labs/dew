@@ -1841,7 +1841,7 @@ final class TwinPillIconButton: NSView {
       guard let drawn = TwinIconGlyph.draw(icon, .init(color: .labelColor, fontSize: 13, weight: .semibold, size: box,
                                                        height: box, imageCornerRadius: 3),
                                            cache: nil, offline: true, appearance: appearance, scale: scale) else { return }
-      TwinSymbols.clear(glyph); glyph.contents = drawn.image
+      drawn.apply(to: glyph)
       glyph.contentsScale = scale
       let size = drawn.frame.size
       TwinPixelSnap.place(glyph, CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
@@ -1972,7 +1972,7 @@ final class TwinBreadcrumb: NSView {
     let ink = NSColor.labelColor.opacity(opacity)
     if let drawn = TwinWorkspaceIcon.draw(shown, color: ink, fontSize: 13, weight: .medium, box: iconBox, imageCornerRadius: 4,
                                           maxGlyphWidth: nil, appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame
     }

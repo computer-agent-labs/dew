@@ -362,7 +362,7 @@ final class TwinSitePreferenceRow: NSView {
     let spec: IconSpec = !host.isEmpty ? URL(string: "https://\(host)").map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe") : .symbol("globe")
     if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 15, height: 15), cache: app.commandSystem?.imageCache, offline: false,
                                       appearance: appearance, scale: scale) {
-      TwinSymbols.clear(icon); icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: 10, dy: box.minY + (box.height - 15) / 2)
     }
@@ -778,7 +778,7 @@ final class TwinSitePreferencesView: NSView {
       let spec: IconSpec = editor.isPrivate ? .symbol("globe") : .favicon(page: url, fallback: "globe")
       if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 15, height: 15), cache: app.commandSystem?.imageCache, offline: editor.isPrivate,
                                         appearance: appearance, scale: scale) {
-        favicon.contents = drawn.image
+        drawn.apply(to: favicon)
         favicon.contentsScale = scale
         favicon.frame = drawn.frame.offsetBy(dx: x, dy: y)
       }

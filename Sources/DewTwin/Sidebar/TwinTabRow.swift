@@ -2061,7 +2061,7 @@ final class TwinTabRow: NSView {
         context.draw(image.image, in: CGRect(x: 0, y: h, width: w, height: h))
         return true
       }
-      slotGlyph.contents = pair.layerContents(forContentsScale: scale)
+      TwinSymbols.clear(slotGlyph); slotGlyph.contents = pair.layerContents(forContentsScale: scale)
       slotGlyph.contentsScale = scale
       slotGlyph.bounds = CGRect(x: 0, y: 0, width: w, height: h * 2)
       slotGlyph.position = CGPoint(x: slot.midX, y: slot.midY)
@@ -2069,7 +2069,7 @@ final class TwinTabRow: NSView {
     } else if let emoji, let drawn = TwinIconGlyph.draw(.symbol(emoji), .init(color: nil, fontSize: 13, size: 15, height: 15), cache: nil, offline: true,
                                                          appearance: appearance, scale: scale) {
       slotGlyph.setAffineTransform(.identity)
-      slotGlyph.contents = drawn.image
+      drawn.apply(to: slotGlyph)
       slotGlyph.contentsScale = scale
       slotGlyph.frame = drawn.frame.offsetBy(dx: slot.midX - 7.5, dy: slot.midY - 7.5)
     }

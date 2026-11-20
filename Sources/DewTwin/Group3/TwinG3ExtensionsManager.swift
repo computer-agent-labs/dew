@@ -823,7 +823,7 @@ final class TwinExtensionsManager: NSView {
       var x: CGFloat = 10
       if let icon, let drawn = TwinIconGlyph.draw(.symbol(icon), .init(color: .secondaryLabelColor, fontSize: 17, size: 22, height: 22), cache: nil,
                                                   offline: true, appearance: appearance, scale: scale) {
-        glyph.contents = drawn.image
+        drawn.apply(to: glyph)
         glyph.contentsScale = scale
         glyph.setAffineTransform(.identity)
         glyph.frame = drawn.frame.offsetBy(dx: x, dy: rowTop + (rowHeight - 22) / 2)
@@ -831,7 +831,7 @@ final class TwinExtensionsManager: NSView {
         glyph.setAffineTransform(CGAffineTransform(scaleX: self.scale, y: self.scale))
         x += drawn.frame.width + 8
       } else {
-        glyph.contents = nil
+        TwinSymbols.clear(glyph); glyph.contents = nil
       }
       let l = label.intrinsicContentSize
       label.frame = CGRect(x: x - 2, y: rowTop + (rowHeight - l.height) / 2, width: min(l.width, bounds.width - x), height: l.height)

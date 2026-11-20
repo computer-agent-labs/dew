@@ -936,7 +936,7 @@ final class TwinMiniWindowActions: NSView {
         if case .symbolOrEmoji = shown { box = 16 }
         if let drawn = TwinWorkspaceIcon.draw(shown, loaded: shownLoaded, color: nil, fontSize: 13, weight: .regular, box: box, imageCornerRadius: 3,
                                               maxGlyphWidth: nil, appearance: appearance, scale: scale) {
-          icon.contents = drawn.image
+          drawn.apply(to: icon)
           icon.contentsScale = scale
           iconSize = CGSize(width: box, height: box)
           var x: CGFloat = 6

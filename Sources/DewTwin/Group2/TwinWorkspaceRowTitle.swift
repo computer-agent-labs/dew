@@ -327,7 +327,7 @@ final class TwinWorkspaceRowTitle: NSView {
          let drawn = TwinWorkspaceIcon.draw(workspaceIcon, loaded: shown.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
                                             maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
         drawnIcon = (key, drawn)
-        icon.contents = drawn.image
+        drawn.apply(to: icon)
         icon.contentsScale = scale
       }
     }
