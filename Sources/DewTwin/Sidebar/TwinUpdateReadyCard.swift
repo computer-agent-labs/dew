@@ -80,7 +80,10 @@ final class TwinEmbossedCard: NSView {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let look = shown
-    let path = TwinShapes.continuous(bounds, radius: min(cornerRadius, bounds.height / 2))
+    // A square with corners half its side is the restart button's `Circle()` (its fill and wash): a true circle, not
+    // the continuous corners' rounded square (TwinShapes caps them under a circle's; 20 Nov).
+    let circle = abs(bounds.width - bounds.height) < 0.01 && cornerRadius >= bounds.height / 2
+    let path = circle ? CGPath(ellipseIn: bounds, transform: nil) : TwinShapes.continuous(bounds, radius: min(cornerRadius, bounds.height / 2))
     if #available(macOS 26, *), let view = glass as? TwinGlassView {
       view.frame = bounds
       view.cornerRadius = min(cornerRadius, bounds.height / 2)
@@ -283,8 +286,8 @@ final class TwinUpdateReadyCard: NSView {
     // Couldn't download or check: the failure colour (design rule K27).
     label.textColor = retries ? .alert : NSColor.labelColor.opacity(0.8)
     let ls = label.intrinsicContentSize
-    icon.frame = CGRect(x: chosen.inset, y: (bounds.height - TwinUpdateReadyIcon.size.height) / 2, width: TwinUpdateReadyIcon.size.width,
-                        height: TwinUpdateReadyIcon.size.height)
+    icon.frame = CGRect(x: chosen.inset, y: TwinUpdateReadyIcon.sketchTop(inRowOf: bounds.height, scale: window?.backingScaleFactor ?? 2),
+                        width: TwinUpdateReadyIcon.size.width, height: TwinUpdateReadyIcon.size.height)
     let room = max(0, bounds.width - icon.frame.maxX - 6 - 6 - Self.buttonSize - trailing)
     let shown = min(ls.width - 4, room)
     let shrink = chosen.scale < 1 && shown < ls.width - 4 ? max(0.8, shown / (ls.width - 4)) : 1
@@ -490,6 +493,16 @@ final class TwinUpdateReadyCard: NSView {
 final class TwinUpdateReadyIcon: NSView {
   private static let scale: CGFloat = 19 / 52
   static let size = CGSize(width: 52 * scale, height: 40 * scale)
+
+  /// Where its box's top goes in a row `height` tall, as today's places its drawing: the box (19 × 14.6 pt) centred in
+  /// the row on a whole pixel, and the Canvas it draws in (the box and the badge's room, 54 sketch points tall) put on
+  /// the box's bottom and on a pixel of its own; the sketch's y 12 is then 14 sketch points under the Canvas's top.
+  /// (The twin centred the box unrounded: its drawing sat 0.08 pt low, every edge blended; measured 20 Nov.)
+  static func sketchTop(inRowOf height: CGFloat, scale pixels: CGFloat) -> CGFloat {
+    let boxTop = TwinPixel.round((height - size.height) / 2, scale: pixels)
+    let canvasTop = TwinPixel.round(boxTop + size.height - 54 * scale, scale: pixels)
+    return canvasTop + 14 * scale
+  }
   private let page = TwinStillShapeLayer()
   private let windowShape = TwinStillShapeLayer()
   private let dots = TwinStillShapeLayer()
