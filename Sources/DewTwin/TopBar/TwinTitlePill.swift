@@ -203,7 +203,12 @@ final class TwinTitlePill: NSView {
     }
     copyLink.action = { [weak self] in self?.copyLinkNow() }
     translator.highlighted = true
-    translator.action = { [weak self] in self?.app.layout.showingTranslatorPopover = true }
+    // As Translate page (TitleBarPill's): refused with Reword and translate off, and its page is focused first (the
+    // popover is the focused page's).
+    translator.action = { [weak self] in
+      guard let self, let tab = self.tab else { return }
+      AppExtras.topBar?.translate(tab, app: self.app)
+    }
     titleArea.press = { [weak self] in self?.editAddress() }
     // Today's `.accessibilityIdentifier("topbar.titleBar")`, in every pill.
     setAccessibilityIdentifier("topbar.titleBar")
@@ -459,6 +464,7 @@ final class TwinTitlePill: NSView {
     // report, or a page with summaries on.
     s.showsSummary = !miniWindow && !s.isPrivate
       && (live.pageReport != nil || (!tab.isNativePage && app.backend?.ai.isOn(.summaries) != false))
+    // Translate's button: the page is in another language than the Mac's (`TopBarExtras.showsTranslator`).
     s.showsTranslator = !miniWindow && AppExtras.topBar?.showsTranslator(on: tab, app: app) == true
     s.hasVideo = live.hasVideo
     s.inPictureInPicture = live.isInPictureInPicture
