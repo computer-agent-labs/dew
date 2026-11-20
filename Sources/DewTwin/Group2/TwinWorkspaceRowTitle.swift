@@ -612,6 +612,8 @@ final class TwinWorkspaceRowTitle: NSView {
           return view
         }()
         view.cornerRadius = TwinWorkspaceRowTitle.bubble / 2
+        // Today's `FrameGlass(shape: Circle())`: a circle, not a 15 pt continuous corner (a rounded square).
+        view.circularCorners = true
         // Today's FrameGlass: `fill.opacity(glassOpacity)` on one layer, as the row's rest background (measured 19 Nov).
         glassFill.layer?.backgroundColor = fill.opacity(glassOpacity).cgColor(in: appearance)
         glassFill.alphaValue = 1
