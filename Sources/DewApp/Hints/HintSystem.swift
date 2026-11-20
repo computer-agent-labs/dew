@@ -178,8 +178,10 @@ final class HintSystem {
 
   // MARK: Life
 
+  /// `--hints`, or `DEW_HINTS=1` (what the test Macs' runners can pass: `--env`, not switches) turns them on.
   static var offForAutomation: Bool {
     AppDelegate.isAutomatedRun && !ProcessInfo.processInfo.arguments.contains("--hints")
+      && ProcessInfo.processInfo.environment["DEW_HINTS"] != "1"
   }
 
   /// - Parameter store: tests: another folder's ledger.
