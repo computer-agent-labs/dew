@@ -45,7 +45,10 @@ enum TwinSwiftUIGradient {
   /// A layer that draws `fill` (set with `set(_:on:)`), or nil when RenderBox can't be reached. Its `contentsScale`
   /// must follow the window's backing scale, as any layer's.
   static func layer() -> CALayer? {
-    guard !publicPath, let cls = layerClass else { return nil }
+    // Only the renderbox route ever reaches RenderBox (`DEW_TWIN_RENDER`, TwinRenderPath): under the default every caller
+    // gets nil and draws its own public picture (the setup preview's New Page asked here unconditionally, so the
+    // default build opened RenderBox and drew that backdrop with it).
+    guard TwinGradientPath.chosen == .renderbox, !publicPath, let cls = layerClass else { return nil }
     let layer = cls.init()
     layer.needsDisplayOnBoundsChange = true
     layer.isOpaque = false
@@ -59,10 +62,16 @@ enum TwinSwiftUIGradient {
   /// wave). Read once at launch.
   static let publicPath = ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT_PUBLIC"] == "1"
 
-  /// Which path draws: `RenderBox`, `public (DEW_TWIN_GRADIENT_PUBLIC=1)`, or `fallback (RenderBox unavailable)`.
+  /// Which path draws, from the chosen route (`DEW_TWIN_RENDER`): `public (DEW_TWIN_RENDER=public)`, `cg (…)`, or under
+  /// the renderbox route `RenderBox` / `fallback (RenderBox unavailable)`. Only the renderbox route looks RenderBox up:
+  /// naming the default must not open it (this line opened RenderBox at every launch and printed "RenderBox" for
+  /// the public route).
   static var pathName: String {
-    if publicPath { return "public (DEW_TWIN_GRADIENT_PUBLIC=1)" }
-    return layerClass != nil ? "RenderBox" : "fallback (RenderBox unavailable)"
+    switch TwinGradientPath.chosen {
+    case .renderbox: return publicPath ? "public (DEW_TWIN_GRADIENT_PUBLIC=1)" : layerClass != nil ? "RenderBox" : "fallback (RenderBox unavailable)"
+    case .public: return "public (DEW_TWIN_RENDER=public)"
+    case .cg: return "cg (DEW_TWIN_RENDER=cg)"
+    }
   }
 
   /// Draws `fill` in `layer` (one made by `layer()`) from now on; nil draws nothing.
