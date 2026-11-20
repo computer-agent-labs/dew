@@ -848,7 +848,7 @@ final class TwinWorkspaceColumnPreview: NSView {
         addHint.textColor = color
         let plusImage = TwinSymbols.image("plus", pointSize: 12, color: color, appearance: appearance, scale: scale)
         let ps = plusImage?.size ?? .zero
-        plus.contents = plusImage?.image
+        TwinSymbols.clear(plus); plus.contents = plusImage?.image
         plus.contentsScale = plusImage?.scale ?? scale
         let fs = addTitle.intrinsicContentSize
         let addWidth = fs.width - 4 + 6 + ps.width
@@ -906,8 +906,7 @@ final class TwinWorkspaceColumnPreview: NSView {
         dashes.path = TwinShapes.continuous(slot.insetBy(dx: 0.5, dy: 0.5), radius: radius - 0.5)
         dashes.strokeColor = ink.opacity(0.2).cgColor(in: appearance)
         if let image = TwinSymbols.image("plus", pointSize: 13, color: ink.opacity(0.28), appearance: appearance, scale: scale) {
-          plus.contents = image.image
-          plus.contentsScale = image.scale
+          image.apply(to: plus)
           plus.bounds = CGRect(origin: .zero, size: image.size)
           plus.position = CGPoint(x: slot.midX, y: slot.midY)
         }

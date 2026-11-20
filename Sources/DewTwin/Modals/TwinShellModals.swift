@@ -859,8 +859,7 @@ final class TwinPeekButtons: NSView {
       face(animation: nil)
       if let image = TwinSymbols.image(symbol, pointSize: 14, weight: .semibold, color: .labelColor, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: image.size)
         // Centred with its top-left on a whole pixel, as SwiftUI places an image in its frame (centred exactly,
         // the glyph fell between pixels and came out soft, half a pixel off today's).

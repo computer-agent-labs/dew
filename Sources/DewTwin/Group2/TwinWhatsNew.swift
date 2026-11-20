@@ -605,8 +605,7 @@ enum TwinWhatsNew {
           if let image = TwinSymbols.image("checkmark", pointSize: 11, weight: .bold, color: color, appearance: effectiveAppearance,
                                            scale: window?.backingScaleFactor ?? 2) {
             let layer = checks[index]
-            layer.contents = image.image
-            layer.contentsScale = image.scale
+            image.apply(to: layer)
             // On the first line's baseline (13.5 pt text, 11 pt glyph).
             layer.frame = CGRect(x: 0, y: y + (17 - image.size.height) / 2, width: image.size.width, height: image.size.height)
           }
@@ -709,8 +708,7 @@ enum TwinWhatsNew {
       } else if hint == "return", let image = TwinSymbols.image("return", pointSize: 11, weight: .medium, color: hintInk,
                                                                  appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         hintSymbol.isHidden = false
-        hintSymbol.contents = image.image
-        hintSymbol.contentsScale = image.scale
+        image.apply(to: hintSymbol)
         hintSymbol.frame = CGRect(x: x, y: ((bounds.height - image.size.height) / 2).rounded(), width: image.size.width, height: image.size.height)
         x += image.size.width
       }

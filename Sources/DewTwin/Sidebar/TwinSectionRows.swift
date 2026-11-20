@@ -138,9 +138,10 @@ final class TwinSectionLabel: NSView {
        let image = TwinSymbols.image(symbol, pointSize: 12, weight: .semibold, color: color, appearance: appearance, scale: scale) {
       // Drawn again only when the image is another (TwinSymbols caches by symbol, resolved colour and scale): a layout in
       // between leaves a cross-fade running; a new scale or appearance draws it again.
-      if glyph.contents as AnyObject? !== image.image {
+      if glyph.contents as AnyObject? !== image.image || image.outline != nil || image.opaqueImage != nil {
         if let laid = laidSymbol, laid != symbol, wasFocused == true, focused, glyph.contents != nil, let motion {
           // The old glyph fades out from where it shows as the new one fades in over it, each on the change's curve.
+          TwinSymbols.clear(glyph)
           fading.contents = glyph.contents
           fading.contentsScale = glyph.contentsScale
           let shown = CGFloat(glyph.presentation()?.opacity ?? glyph.opacity)
@@ -152,7 +153,7 @@ final class TwinSectionLabel: NSView {
         } else {
           TwinLayerMotion.set(fading, "opacity", to: 0, animation: nil)
           TwinLayerMotion.set(glyph, "opacity", to: 1, animation: nil)
-          glyph.contents = image.image
+          image.apply(to: glyph)
         }
         laidSymbol = symbol
       }
@@ -349,8 +350,7 @@ final class TwinCreatePageRow: NSView {
     chip.backgroundColor = iconColor.opacity(on ? 0.1 : 0).cgColor(in: appearance)
     let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image("plus", pointSize: 15, weight: .medium, color: iconColor, appearance: appearance, scale: scale) {
-      plus.contents = image.image
-      plus.contentsScale = image.scale
+      image.apply(to: plus)
       // On whole pixels, as SwiftUI centres it (it was a pixel high).
       plus.frame = TwinPixel.centred(image.size, on: CGPoint(x: Metrics.tabContentInset + 7.5, y: pill.midY), scale: scale)
     }

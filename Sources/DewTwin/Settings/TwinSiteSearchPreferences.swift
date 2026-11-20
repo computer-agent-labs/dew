@@ -667,8 +667,7 @@ final class TwinSiteSearchPreferences: NSView {
       sign.isHidden = !isProblem
       if isProblem, let g = TwinSymbols.image("exclamationmark.triangle.fill", pointSize: 11, color: .alert, appearance: appearance,
                                               scale: window?.backingScaleFactor ?? 2) {
-        sign.contents = g.image
-        sign.contentsScale = g.scale
+        g.apply(to: sign)
         sign.frame = CGRect(x: 0, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         x = g.size.width + 4
       }

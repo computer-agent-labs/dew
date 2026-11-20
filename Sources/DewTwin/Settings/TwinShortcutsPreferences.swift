@@ -426,8 +426,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
     layer?.backgroundColor = colorFeed.colors.background.highlighted(.low).cgColor(in: appearance)
     var x: CGFloat = 8
     if let g = TwinSymbols.image("magnifyingglass", pointSize: 13, color: .labelColor, appearance: appearance, scale: scale) {
-      glass.contents = g.image
-      glass.contentsScale = g.scale
+      g.apply(to: glass)
       glass.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       x += g.size.width + 5
     }
@@ -443,8 +442,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
     layer?.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
     var x: CGFloat = 8
     if let g = TwinSymbols.image("magnifyingglass", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-      glass.contents = g.image
-      glass.contentsScale = g.scale
+      g.apply(to: glass)
       glass.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       x += g.size.width + 6
     }
@@ -785,8 +783,7 @@ final class TwinShortcutRemapRow: NSView {
     var x: CGFloat = 14
     warning.isHidden = !conflicted
     if conflicted, let w = TwinSymbols.image("exclamationmark.triangle.fill", pointSize: 13, color: .alert, appearance: appearance, scale: scale) {
-      warning.contents = w.image
-      warning.contentsScale = w.scale
+      w.apply(to: warning)
       warning.frame = CGRect(x: x, y: (bounds.height - w.size.height) / 2, width: w.size.width, height: w.size.height)
       x += w.size.width + 8
     }

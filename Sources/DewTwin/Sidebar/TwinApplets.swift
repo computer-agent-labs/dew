@@ -507,8 +507,7 @@ final class TwinApplets: NSView {
       super.layout()
       if let image = TwinSymbols.image("plus", pointSize: 13, color: NSColor.labelColor.opacity(hovered ? 0.5 : 0.28),
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-        plus.contents = image.image
-        plus.contentsScale = image.scale
+        image.apply(to: plus)
         plus.bounds = CGRect(origin: .zero, size: image.size)
         plus.position = CGPoint(x: bounds.midX, y: bounds.midY)
       }
@@ -557,7 +556,7 @@ final class TwinApplets: NSView {
       second.textColor = ink
       let plusImage = TwinSymbols.image("plus", pointSize: 12, color: ink, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
       let plusSize = plusImage?.size ?? .zero
-      plus.contents = plusImage?.image
+      TwinSymbols.clear(plus); plus.contents = plusImage?.image
       plus.contentsScale = plusImage?.scale ?? 2
       let fs = first.intrinsicContentSize
       let addWidth = fs.width - 4 + 6 + plusSize.width

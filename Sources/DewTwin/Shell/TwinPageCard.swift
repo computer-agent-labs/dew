@@ -1093,8 +1093,7 @@ final class TwinPoppedOutPlaceholder: NSView {
     let ls = label.intrinsicContentSize
     var iconSize = CGSize.zero
     if let image = TwinSymbols.image(symbol, pointSize: 30, weight: .medium, color: color, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      icon.contents = image.image
-      icon.contentsScale = image.scale
+      image.apply(to: icon)
       icon.bounds = CGRect(origin: .zero, size: image.size)
       icon.setAffineTransform(CGAffineTransform(scaleX: fullscreen ? 1 : -1, y: 1))
       iconSize = image.size
