@@ -1293,6 +1293,55 @@ extension UISuites {
       ctx.expectEqual(hints.tourCard?.step, .finale, "the last card")
       try await wait(ctx, hints, "the last card is on screen with Done") { hints.tourCard?.hidden == false && onCard(w, "tour.card.finish") != nil }
       try await ctx.waitUntil("with no Show me and nothing to skip", timeout: 3) { onCard(w, "tour.card.showMe") == nil && onCard(w, "tour.card.skip") == nil }
+      // Its payoff (`TourFinale.swift`), in the middle of the page: once in, the card is pressed in and springs back as a
+      // key cap does while one halo of light spreads behind it and fades; gone with Start browsing, the intro's band of
+      // light crosses the window. Frames through both (the window and the card laid as the window server lays them).
+      let panel = try ctx.unwrap(cardPanel(w), "the last card's panel")
+      let card = panel.frame
+      ctx.expect(abs(card.midY - w.frame.midY) < w.frame.height * 0.2, "the last card sits around the middle, not low", "\(card) in \(w.frame)")
+      @MainActor func layered() -> CGImage? {
+        guard let base = E2ECapture.windowImage(w), w.frame.width > 0,
+              let context = CGContext(data: nil, width: base.width, height: base.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        let scale = CGFloat(base.width) / w.frame.width
+        context.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
+        if let layer = cardPanel(w), layer.alphaValue > 0, let image = E2ECapture.windowImage(layer) {
+          let f = layer.frame
+          context.setAlpha(layer.alphaValue)
+          context.draw(image, in: CGRect(x: (f.minX - w.frame.minX) * scale, y: (f.minY - w.frame.minY) * scale,
+                                         width: f.width * scale, height: f.height * scale))
+          context.setAlpha(1)
+        }
+        return context.makeImage()
+      }
+      @MainActor func keep(_ name: String) {
+        if let image = layered(), let png = E2ECapture.pngData(image) { _ = ctx.attach(png, name: name + ".png") } else { ctx.capture(w, name) }
+      }
+      let presenter = try ctx.unwrap(HintPresenter.lastShown, "the last card's presenter")
+      let moves = app.preferences.enableAnimations && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      let start = Date()
+      for (i, at) in [0.2, 0.42, 0.55, 0.8, 1.2, 2.0].enumerated() {
+        await ctx.sleep(max(0, at - Date().timeIntervalSince(start)))
+        keep("tour-finale-\(i)")
+      }
+      if moves {
+        ctx.expect(presenter.finalePulse > 0, "the card was pressed and its halo spread")
+      } else {
+        ctx.log("animations off or Reduce Motion: the card as it is")
+        ctx.expectEqual(presenter.finalePulse, 0, "no press, no halo")
+      }
+      ctx.expect(!presenter.finalePressed && panel.alphaValue == 1, "the card at rest")
+      let sweeps = presenter.finaleSweep
+      try await clickOnCard(ctx, hints, w, "tour.card.finish")
+      if moves {
+        try await ctx.waitUntil("the light crosses the window as the card goes", timeout: 2) { presenter.finaleSweep == sweeps + 1 }
+        let swept = Date()
+        for (i, at) in [0.15, 0.35, 0.55, 0.9].enumerated() {
+          await ctx.sleep(max(0, at - Date().timeIntervalSince(swept)))
+          ctx.capture(w, "tour-finale-sweep-\(i)")
+        }
+      }
       try await clickOnCard(ctx, hints, w, "tour.card.finish")
       try await wait(ctx, hints, "Done ends the tour") { hints.tourCard == nil && !hints.isTourRunning }
       ctx.expectEqual(hints.ledger.tour.status, .completed, "as completed")
