@@ -159,6 +159,10 @@ final class TwinTabDragPreview: NSView {
     rowMask.backgroundColor = NSColor.black.cgColor
     row.wantsLayer = true
     mini.wantsLayer = true
+    // Unclipped: a view that clips to its bounds (AppKit's default here) masks its layer once it has a corner radius, and
+    // the mask cut the card's and the mock's shadows away.
+    row.clipsToBounds = false
+    mini.clipsToBounds = false
     row.addSubview(favicon)
     if folderIcon != nil {
       favicon.isHidden = true
