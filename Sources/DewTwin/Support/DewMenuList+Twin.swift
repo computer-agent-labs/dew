@@ -260,7 +260,7 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
     private let leading: Bool
     private let index: Int
     private unowned let list: TwinDewMenuList
-    private let fill = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
     private let glyph = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "")
     private var pressed = false
@@ -305,10 +305,9 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
       super.layout()
       let appearance = effectiveAppearance
       let selected = enabled && list.isSelected(index)
-      fill.frame = bounds
-      fill.path = TwinShapes.continuous(bounds, radius: DewMenuList.rowRadius)
+      TwinShapes.fill(fill, bounds, radius: DewMenuList.rowRadius)
       let color = NSColor.labelColor.opacity(pressed ? 0.14 : selected ? 0.08 : 0).cgColor(in: appearance)
-      TwinLayerMotion.replace(fill, "fillColor", to: color, animation: AnimationPolicy.app(.easeOut(duration: 0.1)))
+      TwinLayerMotion.replace(fill, "backgroundColor", to: color, animation: AnimationPolicy.app(.easeOut(duration: 0.1)))
       let ink: NSColor = item.role == .destructive ? .systemRed : .labelColor
       var x: CGFloat = 8
       if leading {
