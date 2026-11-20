@@ -103,7 +103,7 @@ final class TwinEmbossedCard: NSView {
     wash.frame = bounds
     wash.path = path
     wash.fillColor = washColor?.cgColor(in: appearance)
-    emboss.update(rect: bounds, cornerRadius: min(cornerRadius, bounds.height / 2), dark: dark, isOn: true)
+    emboss.update(rect: bounds, cornerRadius: min(cornerRadius, bounds.height / 2), dark: dark, isOn: true, circle: isCircle)
   }
 
   override func viewDidChangeEffectiveAppearance() {
