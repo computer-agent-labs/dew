@@ -144,6 +144,9 @@ final class TwinIncognitoNewPage: NSView {
       addSubview(fill)
     }
     hat.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    // Over the glass's view: a raw sublayer of this view's layer would sit under its subviews' layers,
+    // and the glass hid the hat.
+    hat.zPosition = 1
     layer?.addSublayer(hat)
     let style = NSMutableParagraphStyle()
     style.alignment = .center
