@@ -13,18 +13,12 @@ final class TwinSetupStandInDesktop: NSView {
     .map { URL(fileURLWithPath: "/System/Library/Desktop Pictures/\($0)") }
     .first { FileManager.default.fileExists(atPath: $0.path) }
 
-  /// The wallpaper decoded at `pixels` on its longer side: what an aspect fill of the window shows, pixel for pixel, without
-  /// the whole 6016 × 6016 picture in memory (it was rasterised at that size in half float, 1.4 s at launch).
-  private static func wallpaper(pixels: CGFloat) -> CGImage? {
-    guard let url = wallpaperURL, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-    let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                    kCGImageSourceCreateThumbnailWithTransform: true,
-                                    kCGImageSourceThumbnailMaxPixelSize: max(1, Int(pixels.rounded(.up)))]
-    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+  /// The wallpaper at its own size, decoded once it first shows (only while a stand-in desktop shows: snapshots and E2E).
+  /// Shrunk by Core Animation with mipmaps (`trilinear`), as today's SwiftUI `Image` draws it: decoded small by ImageIO
+  /// (a thumbnail at the window's pixels), every pixel of it came out a level off today's.
+  private static let wallpaper: CGImage? = wallpaperURL.flatMap { url in
+    CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
   }
-  private var decodedPixels: CGFloat = 0
-  /// The decoded picture's width over its height (1: the square wallpaper).
-  private var aspect: CGFloat = 1
 
   private let picture = TwinStillLayer()
   private let fallback: TwinStandInDesktop?
@@ -38,7 +32,8 @@ final class TwinSetupStandInDesktop: NSView {
       addSubview(fallback)
     } else {
       picture.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
-      picture.contentsGravity = .resizeAspectFill
+      picture.contentsGravity = .resize
+      picture.minificationFilter = .trilinear
       layer?.addSublayer(picture)
     }
   }
@@ -53,14 +48,9 @@ final class TwinSetupStandInDesktop: NSView {
     super.layout()
     fallback?.frame = bounds
     guard fallback == nil else { return }
-    let scale = window?.backingScaleFactor ?? 2
-    // A square picture filling the window: as many pixels on a side as the window's longer side has.
-    let needed = max(bounds.width, bounds.height) * scale
-    if needed > 0, needed > decodedPixels, let image = Self.wallpaper(pixels: needed) {
-      decodedPixels = needed
-      aspect = CGFloat(image.width) / CGFloat(max(1, image.height))
-      picture.contents = image
-    }
+    guard let image = Self.wallpaper else { return }
+    if picture.contents == nil { picture.contents = image }
+    let aspect = CGFloat(image.width) / CGFloat(max(1, image.height))
     // Aspect fill from the top left corner, not centred: today's `Image.resizable().aspectRatio(contentMode: .fill)` grows
     // past the window in RootView's top-leading ZStack and is cut by the window, so the window shows the picture's top
     // left (a 1200 × 680 window: its top 680 rows of a 1200 × 1200 fill; centred, the twin's was 260 pt lower).
