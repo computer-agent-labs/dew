@@ -70,19 +70,32 @@ public final class LazySearchIndexCache {
   /// Builds everything a presentation derives from `history` (tokens, ranked domains, positions, candidates) off the main
   /// actor, so the next Lazy Search finds it cached. Call after history loads / large imports / E2E seeding; `history`
   /// is the list `LazySearchSnapshot.capture` will read (`history(_:merging:)`, sorted).
+  /// Everything is published together at the end, so an opening meanwhile still finds the last indexed history whole
+  /// (its tokens too); and nothing is, when history was reloaded meanwhile (`forgetIndexedHistory`): built from the
+  /// list before, it may hold removed pages.
   public func prewarmIndexes(history: [HistoryEntry], pendingTabIDs: Set<UUID>, now: Date) async {
-    await prewarm(history)
+    let generation = reloads
     if isIndexed(history), siteIndexHistory.matches(history), domainCache?.fingerprint == Self.domainFingerprint(history, now: now) {
       indexedHistory = history
       return   // already built for this history
     }
-    let tokens = table
+    let known = table
     let built = await Task.detached(priority: .utility) {
-      (fingerprint: Self.domainFingerprint(history, now: now), domains: Self.rankDomains(history, now: now),
-       positions: LazySearchSnapshot.HistoryPositions(history: history),
-       candidates: LazySearchSnapshot.HistoryCandidates(allOf: history, historyTokens: tokens),
-       sites: SiteSearch.SiteIndex(history: history))
+      var tokens = known
+      let retitled = history.compactMap { entry -> (UUID, Cached)? in
+        let title = entry.displayTitle
+        guard known[entry.id]?.title != title else { return nil }
+        return (entry.id, Cached(title: title, tokens: LazySearchRanking.CandidateTokens(title: title, url: entry.url)))
+      }
+      for (id, cached) in retitled { tokens[id] = cached }
+      return (retitled: retitled, fingerprint: Self.domainFingerprint(history, now: now), domains: Self.rankDomains(history, now: now),
+              positions: LazySearchSnapshot.HistoryPositions(history: history),
+              candidates: LazySearchSnapshot.HistoryCandidates(allOf: history, historyTokens: tokens),
+              sites: SiteSearch.SiteIndex(history: history))
     }.value
+    guard generation == reloads else { return }
+    for (id, cached) in built.retitled where table[id]?.title != cached.title { table[id] = cached }
+    tokenisedHistory = ArrayIdentity(history)
     domainCache = (built.fingerprint, built.domains)
     positions = built.positions
     positionsHistory = ArrayIdentity(history)
@@ -91,8 +104,7 @@ public final class LazySearchIndexCache {
     candidates = nil
     siteIndexValue = built.sites
     siteIndexHistory = ArrayIdentity(history)
-    // A newer history may have been tokenised meanwhile (a capture): this one is still whole, its tokens kept by id.
-    if tokenisedHistory.matches(history) { indexedHistory = history }
+    indexedHistory = history
   }
 
   // MARK: - The history last indexed off the main actor
@@ -106,7 +118,13 @@ public final class LazySearchIndexCache {
 
   /// History was reloaded (pages removed, cleared, a sync): the last indexed history may hold pages that are gone, so
   /// no opening reads it until it's indexed again.
-  public func forgetIndexedHistory() { indexedHistory = nil }
+  public func forgetIndexedHistory() {
+    indexedHistory = nil
+    reloads += 1
+  }
+
+  /// Reloads so far (`forgetIndexedHistory`): a re-index a reload overtook publishes nothing.
+  private var reloads = 0
 
   /// `history` was indexed in full on the main actor (a capture): it's the one to read while a newer one waits.
   func noteIndexed(_ history: [HistoryEntry]) {

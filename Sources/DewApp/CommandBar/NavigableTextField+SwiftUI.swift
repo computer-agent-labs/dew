@@ -156,7 +156,11 @@ struct NavigableTextField: NSViewRepresentable {
     var freezeAutoComplete = false
     var currentPrefix: String
     var currentSuggestion: String? {
-      didSet { if oldValue != currentSuggestion { parent.onSuggestionChange?(currentSuggestion) } }
+      didSet {
+        guard oldValue != currentSuggestion else { return }
+        // Keys left behind (`modelTextBehind`): the model hears it with their text, not before.
+        if modelTextBehind { suggestionBehind = true } else { parent.onSuggestionChange?(currentSuggestion) }
+      }
     }
     private var allSuggestions: [String]
     private var candidateSuggestions: [String]
@@ -182,6 +186,7 @@ struct NavigableTextField: NSViewRepresentable {
       self.parent.onSuggestionChange = previous
       self.parent = parent
       modelTextBehind = false
+      suggestionBehind = false
       modelTextCatchUp.cancel()
       lastEditedText = parent.text
       lastRenderedText = parent.text
@@ -266,6 +271,7 @@ struct NavigableTextField: NSViewRepresentable {
     static var catchUpAfter: TimeInterval = 0.06
 
     private var modelTextBehind = false
+    private var suggestionBehind = false
     private let modelTextCatchUp = DelayedAction()
 
     /// The key being handled was typed `behindBy` or more before it was read: more are likely waiting behind it.
@@ -289,6 +295,9 @@ struct NavigableTextField: NSViewRepresentable {
     private func syncModelText(_ field: NavigableNSTextField) {
       modelTextBehind = false
       modelTextCatchUp.cancel()
+      defer {
+        if suggestionBehind { suggestionBehind = false; parent.onSuggestionChange?(currentSuggestion) }
+      }
       let newText = field.stringValue == currentSuggestion ? currentPrefix : field.stringValue
       guard newText != parent.text else { return }
       parent.text = newText
@@ -307,9 +316,13 @@ struct NavigableTextField: NSViewRepresentable {
     /// `typed`: a key changed the text (not suggestions arriving), so it may be left behind (`keyIsBehind`).
     func textUpdated(typed: Bool = false) {
       guard let field else { return }
+      // Not an agent's keys (whose text is marked as theirs as it arrives, `AgentInput`), nor a space (a keyword and its
+      // space switch modes as they're typed: an extension's "kw ").
+      let leavesBehind = typed && parent.options.liveCount != nil && !isComposing && !AgentInput.isActive
+        && !field.stringValue.hasSuffix(" ") && Self.keyIsBehind(NSApp.currentEvent)
+      if leavesBehind { modelTextBehind = true }
       defer {
-        if typed, parent.options.liveCount != nil, !isComposing, Self.keyIsBehind(NSApp.currentEvent) {
-          modelTextBehind = true
+        if leavesBehind {
           modelTextCatchUp.schedule(after: Self.catchUpAfter) { [weak self] in self?.catchUpModelText() }
         } else {
           syncModelText(field)

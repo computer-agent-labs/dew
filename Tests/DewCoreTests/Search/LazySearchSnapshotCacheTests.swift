@@ -190,6 +190,17 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     let snapshot = LazySearchSnapshot.capture(env, indexedHistoryOnly: true)
     XCTAssertFalse(snapshot.historyBehind)
     XCTAssertEqual(describe(snapshot), describe(uncachedSnapshot()), "the removed pages aren't read")
+
+    // A re-index under way when history is reloaded publishes nothing: built from the list before, it holds them.
+    let cache = env.lazySearchCache
+    let before = context.history
+    let reindex = Task { await cache.prewarmIndexes(history: before, pendingTabIDs: [], now: Date()) }
+    for _ in 0..<3 { await Task.yield() }
+    context.history.removeFirst(10)
+    cache.forgetIndexedHistory()
+    await reindex.value
+    XCTAssertNil(cache.indexedHistory, "the re-index the reload overtook isn't read")
+    XCTAssertFalse(cache.isIndexed(before))
   }
 
   func testModelResultsUnchangedWithCaches() {
