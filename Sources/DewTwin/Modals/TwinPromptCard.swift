@@ -460,6 +460,9 @@ final class TwinPromptCard: NSView {
     private let spec: Button
     private let label = TwinLabel(labelWithString: "")
     private let glyph = TwinStillLayer()
+    /// The fill while `partsOpacity` fades it: a layer of its own at that opacity (SwiftUI's `.opacity` fades each layer;
+    /// in the colour it came out a level off).
+    private let dimFill = TwinStillLayer()
     private var hovering = false
     private var pressed = false
     /// Hovered and pressed as last laid out: only a change of them eases the fill, as today's
@@ -479,8 +482,7 @@ final class TwinPromptCard: NSView {
     /// Off (`.disabled`): the arrow instead of the pointing hand; how it looks and clicks then is its owner's.
     var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
     /// A `.disabled(_:)` look (`StandardButtonStyle.disabledOpacity`, 0.5): SwiftUI's `.opacity` on the button's views
-    /// fades each part on its own, the fill (in its colour) and the title, glyph and key caps each over
-    /// it; the button's own `alphaValue` faded them as one picture.
+    /// fades each part on its own, the fill (a layer at that opacity) and the title, glyph and key caps each over it; the button's own `alphaValue` faded them as one picture (the editor's Reset).
     var partsOpacity: CGFloat = 1 { didSet { if partsOpacity != oldValue { needsLayout = true } } }
     /// Its key caps (off where there's no room: `ContentModalActionButton(showsShortcuts: false)`).
     var showsKeys = true { didSet { if showsKeys != oldValue { shownCaps = nil; needsLayout = true } } }
@@ -547,8 +549,20 @@ final class TwinPromptCard: NSView {
       shownPressed = pressed
       let fillMotion: Animation? = hoverChanged ? .interactiveSpring()
         : pressChanged ? (pressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)) : nil
-      let shownFill = partsOpacity < 1 ? fill.opacity(partsOpacity) : fill
-      TwinLayerMotion.replace(layer!, "backgroundColor", to: shownFill.cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
+      if partsOpacity < 1 {
+        if dimFill.superlayer == nil {
+          dimFill.cornerRadius = 8
+          dimFill.cornerCurve = .continuous
+          layer?.insertSublayer(dimFill, at: 0)
+        }
+        layer?.backgroundColor = nil
+        dimFill.frame = bounds
+        dimFill.backgroundColor = fill.cgColor(in: appearance)
+        dimFill.opacity = Float(partsOpacity)
+      } else {
+        dimFill.removeFromSuperlayer()
+        TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
+      }
       label.textColor = hovering ? c.hoveredInk : c.ink
       label.alphaValue = partsOpacity
       glyph.opacity = Float(partsOpacity)
