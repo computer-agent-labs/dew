@@ -113,7 +113,9 @@ struct NavigableTextField: NSViewRepresentable {
     coordinator.lastRenderedText = text
     if coordinator.lastTextRevision != textRevision {
       coordinator.lastTextRevision = textRevision
-      if !coordinator.isComposing, field.stringValue != text {
+      // Keys typed ahead: the field already shows the rewrite (`syncModelText` put it there as the model made it, "/ "
+      // mid-burst) and what was typed after it, which reaches the model when it catches up.
+      if !coordinator.isComposing, !coordinator.isAheadOfModel, field.stringValue != text {
         field.stringValue = text
         coordinator.lastEditedText = text
         coordinator.currentPrefix = text

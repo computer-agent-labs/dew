@@ -493,6 +493,17 @@ extension UISuites {
         try await ctx.waitUntil("Esc closes it", timeout: 3) { system.env.modals.modal == nil }
         await ctx.sleep(0.4)
       }
+      try await ctx.step("a burst with a rewrite in it (\"/ \" lists the commands): the letters after it are kept") {
+        let model = try await open()
+        burst("/ tab".compactMap { E2EInput.Key.character($0) })
+        try await ctx.waitUntil("the field shows what follows \"/ \"", timeout: 3) { CommandBarFieldRegistry.field?.stringValue == "tab" }
+        try await ctx.waitUntil("the rows catch up: commands, for \"tab\"", timeout: 2) { model.searchText == "tab" && model.filter == .command }
+        await ctx.sleep(0.3)
+        ctx.expectEqual(CommandBarFieldRegistry.field?.stringValue, "tab", "no render puts the rewrite back over the letters")
+        system.env.modals.dismiss()
+        try await ctx.waitUntil("closed", timeout: 3) { system.env.modals.modal == nil }
+        await ctx.sleep(0.4)
+      }
       try await ctx.step("↓ right behind the burst acts on everything typed") {
         // Only the command key can catch the rows up here.
         let catchUp = NavigableTextField.Coordinator.catchUpAfter
