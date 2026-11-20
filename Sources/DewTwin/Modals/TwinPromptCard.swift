@@ -336,6 +336,54 @@ final class TwinPromptCard: NSView {
             contentHeight, buttonsHeight)
   }
 
+  /// A centred title's or text's field, framed as SwiftUI frames the `Text` in `ModalDialogPageContent` /
+  /// `ContentModalPageContent`: the `Text` is as wide as its widest line (counted up to a whole point), centred in the
+  /// column, and its origin then lies on the window's pixel grid (a half to the right); each line is centred in that
+  /// width. A field framed across the whole column centred its lines there instead, so a text whose widest line counts
+  /// up to an odd width drew every line half a pixel left of today's at 1x (the backend stubs' "This needs the Dew backend
+  /// and isn't in this build."). The field keeps at least the column's width (its lines break where they broke), only
+  /// moved so its middle is the `Text`'s; `TwinWrapLabel` snaps its origin, and the margins are whole points, so the
+  /// snap lands where SwiftUI's does. nil text: the column as before.
+  static func centredTextFrame(_ text: NSAttributedString?, column: CGFloat, centre: CGFloat, y: CGFloat, height: CGFloat) -> CGRect {
+    guard let text, text.length > 0, let widest = widestLine(text, width: column) else {
+      return CGRect(x: centre - column / 2 - 2, y: y, width: column + 4, height: height)
+    }
+    let w = min(ceil(widest - 0.001), column)
+    let margin = ceil((column - w) / 2)
+    return CGRect(x: centre - w / 2 - 2 - margin, y: y, width: w + 4 + 2 * margin, height: height)
+  }
+
+  /// The widest line of `text` broken at `width` as SwiftUI's `Text` breaks it (the standard strategy), without the
+  /// spaces a line ends with.
+  static func widestLine(_ text: NSAttributedString, width: CGFloat) -> CGFloat? {
+    let storage = NSTextStorage(attributedString: text)
+    storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+      let style = ((value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+      style.lineBreakStrategy = .standard
+      style.lineBreakMode = .byWordWrapping
+      storage.addAttribute(.paragraphStyle, value: style, range: range)
+    }
+    let manager = NSLayoutManager()
+    let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0
+    manager.addTextContainer(container)
+    storage.addLayoutManager(manager)
+    manager.ensureLayout(for: container)
+    var widest: CGFloat?
+    var index = 0
+    let glyphs = manager.numberOfGlyphs
+    while index < glyphs {
+      var range = NSRange()
+      manager.lineFragmentRect(forGlyphAt: index, effectiveRange: &range)
+      let characters = manager.characterRange(forGlyphRange: range, actualGlyphRange: nil)
+      let line = CTLineCreateWithAttributedString(storage.attributedSubstring(from: characters))
+      let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
+      widest = max(widest ?? 0, w)
+      index = NSMaxRange(range)
+    }
+    return widest
+  }
+
   /// The buttons' arrangement at a width (`ViewThatFits`): a row (with key caps) while both fit whole at one width, else
   /// stacked, with key caps while the widest fits with them.
   private func buttonRow(_ inner: CGFloat) -> (row: Bool, caps: Bool) {
@@ -409,9 +457,10 @@ final class TwinPromptCard: NSView {
     }
     y += 12
     let tw = textWidth(inner)
-    let textX = (bounds.width - tw) / 2 - 2
     if !title.isHidden {
-      title.frame = CGRect(x: textX, y: y, width: tw + 4, height: m.title)
+      let wraps = title.maximumNumberOfLines == 0
+      title.frame = Self.centredTextFrame(wraps ? title.attributedStringValue : nil, column: tw, centre: bounds.width / 2, y: y,
+                                          height: m.title)
       y += m.title + (keyRowAlways || !titleKeys.isEmpty ? 8 : 0)
     }
     for cap in titleCaps { cap.removeFromSuperlayer() }
@@ -426,7 +475,7 @@ final class TwinPromptCard: NSView {
     }
     if !text.isHidden {
       y += 18
-      text.frame = CGRect(x: textX, y: y, width: tw + 4, height: m.text)
+      text.frame = Self.centredTextFrame(text.attributedStringValue, column: tw, centre: bounds.width / 2, y: y, height: m.text)
       y += m.text + (contentSpacing == nil ? 18 : 0)
     }
     if let content {
