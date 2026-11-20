@@ -1009,9 +1009,6 @@ final class TwinMiniWindowTip: NSView {
     self.dismiss = dismiss
     super.init(frame: .zero)
     wantsLayer = true
-    // Unclipped: a view that clips to its bounds (AppKit's default here) masks its layer once it has a corner radius,
-    // and the mask cut both shadows away (no shadow at all in the twin's capture).
-    clipsToBounds = false
     layer?.cornerRadius = 9
     layer?.cornerCurve = .continuous
     // `withElevation(.high)`'s faint wide shadow (9 % r80 4 down), outside the tip only, so it can't tint the accent.
@@ -1096,6 +1093,10 @@ final class TwinMiniWindowTip: NSView {
     let appearance = effectiveAppearance
     let accent = self.accent
     layer?.backgroundColor = accent.cgColor(in: appearance)
+    // Unclipped, here, once it's in its window: a view that clips to its bounds (AppKit's default) masks its layer once it
+    // has a corner radius, and the mask cut both shadows away; and AppKit sets clipsToBounds back to true when the view
+    // is added, so the init's false never held.
+    clipsToBounds = false
     // `withElevation(.high)`'s near shadow (30 % r10 7 down) on its own layer, set here, once it's in its window: AppKit
     // resets a view's own layer shadow set before the view is added (measured:
     // shadowOpacity 0 after addSubview), so the shadow set in init never showed.
