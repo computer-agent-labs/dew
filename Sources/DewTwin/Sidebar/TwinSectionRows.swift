@@ -178,7 +178,7 @@ final class TwinSectionLabel: NSView {
 /// next to a Side section, stays while a page is dragged and is lit when it's the drop's target with no slot to show;
 /// with Classic sidebar on, as before: hidden during a drag and when the section already holds a fresh New Page.
 @MainActor
-final class TwinCreatePageRow: NSView {
+final class TwinCreatePageRow: NSView, TwinHoversUnderModal {
   private let app: AppState
   /// nil: the empty workspace's button.
   private(set) var section: TabListSection?
