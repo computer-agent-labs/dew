@@ -28,10 +28,11 @@ final class TwinSplitHandle: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     pill.bounds = CGRect(x: 0, y: 0, width: 4, height: 40)
-    // Today's `RoundedRectangle(cornerRadius: 5)` (circular, at most half the 4 pt width): the layer's own background in
-    // Core Animation's circular corner, SwiftUI's fill byte for byte.
+    // Today's `RoundedRectangle(cornerRadius: 5)` (its default style, continuous; at most half the 4 pt width): the
+    // layer's own background in Core Animation's continuous corner of 2, SwiftUI's fill byte for byte at scale 0.99, 1
+    // and 1.15 (the circular corner was 12 px up to 9 levels off at each end, typing-look captures).
     pill.cornerRadius = 2
-    pill.cornerCurve = .circular
+    pill.cornerCurve = .continuous
     pill.actions = ["position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull(), "transform": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(pill)
     observation = TwinObservation(value: { [weak self] () -> TwinReads in
