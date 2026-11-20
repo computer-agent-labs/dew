@@ -774,7 +774,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
   /// lines at 10 pt under it, 1 pt apart, 10 pt in from the leading edge (8 trailing), 6 pt from the top and bottom, on
   /// the primary at 5 % (8 % hovered, Hidden's) in an 8 pt continuous corner.
   class Card: NSView {
-    let fill = TwinStillShapeLayer()
+    let fill = TwinStillLayer()
     let iconLayer = TwinStillLayer()
     let title = TwinLabel(labelWithString: "")
     var lines: [TwinLabel] = []
@@ -830,9 +830,8 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      fill.frame = bounds
-      fill.path = TwinShapes.continuous(bounds, radius: 8)
-      fill.fillColor = NSColor.labelColor.opacity(hoverable && hovering ? 0.08 : 0.05).cgColor(in: appearance)
+      TwinShapes.fill(fill, bounds, radius: 8)
+      fill.backgroundColor = NSColor.labelColor.opacity(hoverable && hovering ? 0.08 : 0.05).cgColor(in: appearance)
       let boxHeight: CGFloat = icon.isIconLike ? 17 : 20
       if let drawn = TwinIconGlyph.draw(icon, .init(color: NSColor.labelColor.opacity(0.8), fontSize: 16, size: 20, height: boxHeight,
                                                     imageCornerRadius: 3, templateRendering: true),
@@ -1167,7 +1166,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
   final class SpaceChip: NSView {
     private unowned let app: AppState
     var action: (() -> Void)?
-    private let fill = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
     private let glyph = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "Space")
     /// Hovered once the pointer moves onto it (`onHover`).
@@ -1230,9 +1229,8 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      fill.frame = bounds
-      fill.path = TwinShapes.continuous(bounds, radius: 6)
-      fill.fillColor = NSColor.labelColor.opacity(hover.hovering ? 0.09 : 0.05).cgColor(in: appearance)
+      TwinShapes.fill(fill, bounds, radius: 6)
+      fill.backgroundColor = NSColor.labelColor.opacity(hover.hovering ? 0.09 : 0.05).cgColor(in: appearance)
       let scale = window?.backingScaleFactor ?? 2
       // SwiftUI puts each view's origin on a pixel: the glyph centred, the words 5 pt after it (their label 2 pt before).
       func pixel(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }

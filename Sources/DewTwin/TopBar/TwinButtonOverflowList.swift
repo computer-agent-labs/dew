@@ -86,7 +86,7 @@ final class TwinButtonListRow: NSView {
   private var hover = TwinHoverAfterMove()
   var hovering: Bool { hover.hovering }
 
-  private let fill = TwinStillShapeLayer()
+  private let fill = TwinStillLayer()
   private let iconLayer = TwinStillLayer()
   private let trailing = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "")
@@ -151,9 +151,8 @@ final class TwinButtonListRow: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let h = bounds.height
-    fill.frame = bounds
-    fill.path = TwinShapes.continuous(bounds, radius: 6)
-    fill.fillColor = NSColor.labelColor.opacity(hovers && hovering && !disabled ? hoverOpacity : 0).cgColor(in: appearance)
+    TwinShapes.fill(fill, bounds, radius: 6)
+    fill.backgroundColor = NSColor.labelColor.opacity(hovers && hovering && !disabled ? hoverOpacity : 0).cgColor(in: appearance)
     var x = leading
     // `CommandRowIcon`: a glyph 17 pt high, an image 20, in a 20 pt box.
     let boxHeight: CGFloat = icon.isIconLike ? 17 : 20
