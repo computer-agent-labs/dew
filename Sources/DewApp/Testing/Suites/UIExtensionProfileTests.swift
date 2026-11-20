@@ -67,9 +67,15 @@ extension UISuites {
         let br = try ctx.unwrap(app.runtime.browser(for: tab), "\(label): page browser")
         br.load(URL(string: "https://chromewebstore.google.com/detail/\(id)")!)
         let button = "[...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))"
+        var rejected = false
         // Dew's store hook first (the button only reaches Dew's prompt through it), then the page's button.
         try await ctx.waitUntil("\(label): the Web Store page shows Add to Dew, with Dew's install hook", timeout: 60, poll: 0.25) {
-          (try? await ctx.js(br, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew) && !!(\(button))").bool) == true
+          // In Europe Google's consent page comes first (`rejectGoogleConsent`).
+          if !rejected, await ctx.rejectGoogleConsent(br) {
+            rejected = true
+            return false
+          }
+          return (try? await ctx.js(br, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew) && !!(\(button))").bool) == true
         }
         await ctx.sleep(1)  // the store's own scripts wire the button after it shows
         let rect = try await ctx.js(br, "(() => { const b = \(button); b.scrollIntoView({block: 'center'}); const r = b.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
@@ -95,13 +101,25 @@ extension UISuites {
         extensions.model.dismissNewExtension()
       }
 
-      /// Every profile but Personal gets an enabled copy.
-      @MainActor func expectEverywhere(_ label: String) async {
+      /// Every profile but Personal gets an enabled copy, a Web Store one, which the engine installed itself: no hidden
+      /// store page in that profile (in Europe, Google's consent page stopped that page).
+      /// `installedIn`: the profile whose store page the person installed it from has that page's own copy.
+      @MainActor func expectEverywhere(_ label: String, installedIn: BrowserProfile? = nil) async {
         for profile in [team, other] {
-          let ok = await ctx.poll(timeout: 150, interval: 1) { await copy(in: profile)?.isEnabled == true }
+          var direct = false
+          let ok = await ctx.poll(timeout: 150, interval: 1) {
+            if syncReport(profile).contains("from the Web Store, directly: installed") { direct = true }
+            return await copy(in: profile)?.isEnabled == true
+          }
+          if syncReport(profile).contains("from the Web Store, directly: installed") { direct = true }
           let c = await copy(in: profile)
           ctx.expect(ok, "\(label): \(profile.name) has it, enabled",
                      "copy=\(c.map { "en=\($0.isEnabled)" } ?? "none") sync=\(syncReport(profile))")
+          ctx.expect(c.map { !$0.isUnpacked } ?? true, "\(label): \(profile.name)'s copy is the Web Store's")
+          if profile.id != installedIn?.id {
+            ctx.expect(!ok || direct, "\(label): \(profile.name)'s copy was installed by the engine, with no store page",
+                       "sync=\(syncReport(profile))")
+          }
         }
       }
 
@@ -130,7 +148,7 @@ extension UISuites {
       // 3. From a workspace on another profile: mirrored into Personal (Dew lists it) and the third profile.
       try await install(from: teamPage.ws, row: teamPage.page, tab: teamPage.tab, "team")
       ctx.expect(engine.extensions.installed.contains { $0.id == id }, "installed from \(team.name): Personal (the shared profile) has it")
-      await expectEverywhere("installed from \(team.name)")
+      await expectEverywhere("installed from \(team.name)", installedIn: team)
     }
   }
 }
