@@ -70,6 +70,8 @@ final class TwinTopBar: NSView {
     sidebarToggle = TwinTopBarButton(symbol: "sidebar.left", identifier: "topbar.sidebarToggle")
     lazySearch = TwinTopBarButton(symbol: "magnifyingglass", identifier: "topbar.lazySearch")
     focusMode = TwinTopBarButton(symbol: "circle.circle", identifier: "topbar.focusMode")
+    // Today's `LayerSymbol(name:color:font: .system(size: Metrics.topBarSymbolSize))`: the ink under ImageRenderer's mask.
+    focusMode.layerSymbolFont = "system16"
     dewAgent = TwinTopBarButton(symbol: DewSymbol.dewAgent.rawValue, identifier: "topbar.dewAgent")
     splitScreen = TwinTopBarButton(symbol: "sidebar.right", identifier: "topbar.splitScreen")
     downloads = TwinTopBarButton(symbol: "arrow.down.circle", identifier: "topbar.downloads")

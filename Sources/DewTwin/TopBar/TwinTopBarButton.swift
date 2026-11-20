@@ -49,6 +49,11 @@ final class TwinTopBarButton: NSView {
   override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() ?? super.menu(for: event) }
 
   private let glyph = TwinStillLayer()
+  /// The glyph's mask while it's a `LayerSymbol` (`layerSymbolFont`).
+  private let glyphMask = TwinStillLayer()
+  /// Drawn as today's `LayerSymbol` (focus mode's button): the font's key in `TwinLayerSymbols`' table (`system16`:
+  /// `.system(size: Metrics.topBarSymbolSize)`); nil: a plain symbol.
+  var layerSymbolFont: String? { didSet { if layerSymbolFont != oldValue { updateLook(animated: false) } } }
   /// The glyph and, under it, a progress bar (`DownloadsGlyph`): scaled together on hover.
   private let content = TwinStillLayer()
   private let track = TwinStillLayer()
@@ -141,6 +146,7 @@ final class TwinTopBarButton: NSView {
                                                            imageCornerRadius: 3),
                                                 cache: nil, offline: true, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
       glyph.removeAnimation(forKey: "twin.contents")
+      leaveLayerSymbol()
       TwinSymbols.clear(glyph)
       drawn.apply(to: glyph)
       glyph.contentsScale = window?.backingScaleFactor ?? 2
@@ -150,6 +156,13 @@ final class TwinTopBarButton: NSView {
     }
     if let image = TwinSymbols.image(symbol, pointSize: Metrics.topBarSymbolSize, color: ink, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2) {
+      // LayerSymbol (focus mode): today's mask under the ink, from the table.
+      if showLayerSymbol(image, ink: ink, animated: animated) {
+        glyphSize = image.size
+        alphaValue = isEnabled ? 1 : StandardButtonMetrics.disabledOpacity
+        return
+      }
+      leaveLayerSymbol()
       // LayerSymbol: a new symbol or ink fades over on the change's curve, in the render server (the bitmap fades); else
       // at once, as SwiftUI draws it (`apply(to:)`: a shape layer for most).
       if animated, let motion = changeMotion, glyph.contents != nil {
@@ -163,6 +176,35 @@ final class TwinTopBarButton: NSView {
       glyphSize = image.size
     }
     alphaValue = isEnabled ? 1 : StandardButtonMetrics.disabledOpacity
+  }
+
+  /// Today's `LayerSymbol` (focus mode's glyph): a layer filled with the ink under a mask, the mask SwiftUI's
+  /// `ImageRenderer` bitmap of the symbol at the window's scale times the hover's 1.2, fitted into the glyph's frame
+  /// (`resizeAspect`). The masks come from the build-time table (`TwinLayerSymbols`); false when it doesn't carry this
+  /// one, and the symbol is drawn as before. A new symbol's mask and a new ink move on `changeMotion`.
+  private func showLayerSymbol(_ image: TwinSymbols.Rendered, ink: NSColor, animated: Bool) -> Bool {
+    guard let font = layerSymbolFont else { return false }
+    let scale = (window?.backingScaleFactor ?? 2) * (hovering ? 1.2 : 1)
+    guard let mask = TwinLayerSymbols.mask(symbol, font: font, scale: scale) else { return false }
+    let color = ink.cgColor(in: effectiveAppearance)
+    let motion = animated && glyph.mask === glyphMask ? changeMotion : nil
+    glyph.removeAnimation(forKey: "twin.contents")
+    TwinSymbols.clear(glyph)
+    glyph.contents = nil
+    glyphMask.contentsGravity = .resizeAspect
+    glyphMask.contentsScale = scale
+    glyphMask.frame = glyph.bounds
+    glyph.mask = glyphMask
+    TwinLayerMotion.replace(glyphMask, "contents", to: mask, animation: motion)
+    TwinLayerMotion.replace(glyph, "backgroundColor", to: color, animation: motion)
+    return true
+  }
+
+  /// Back to a plain glyph layer (the table lacks the symbol, or the button isn't a `LayerSymbol` any more).
+  private func leaveLayerSymbol() {
+    guard glyph.mask === glyphMask else { return }
+    glyph.mask = nil
+    glyph.backgroundColor = nil
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -189,6 +231,7 @@ final class TwinTopBarButton: NSView {
     let contentOrigin = CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2)
     TwinPixelSnap.place(glyph, CGRect(x: contentOrigin.x + (size.width - glyphSize.width) / 2, y: contentOrigin.y,
                                       width: glyphSize.width, height: glyphSize.height), in: self, offset: contentOrigin)
+    if glyph.mask === glyphMask { glyphMask.frame = glyph.bounds }
     track.isHidden = !showsBar
     bar.isHidden = !showsBar
     if let progress {
@@ -247,6 +290,8 @@ final class TwinTopBarButton: NSView {
     let grown = on && isEnabled
     guard grown != hovering else { return }
     hovering = grown
+    // LayerSymbol's mask is drawn finer while the button is grown (`hoverScale`), at once.
+    if layerSymbolFont != nil { updateLook(animated: false) }
     let scale: CGFloat = grown ? 1.2 : 1
     TwinLayerMotion.set(content, "transform.scale", to: scale, animation: AnimationPolicy.app(.interactiveSpring()))
   }
