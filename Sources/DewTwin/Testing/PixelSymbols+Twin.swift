@@ -5,9 +5,11 @@ import AppKit
 extension PixelSymbols {
   static var note: String { "twin: TwinSymbols, \(TwinSymbolOutlines.routeNote)" }
 
-  /// The 64 cells, each a layer `TwinSymbols` shows its symbol in, at its cell's top left.
+  /// The 64 cells, each a layer `TwinSymbols` shows its symbol in, at its cell's top left. The symbols go on once the
+  /// grid is in its window, as the twin's controls apply them to layers already in place: applied to a layer outside a
+  /// flipped tree, the outline is fitted for an unflipped one and comes out upside down.
   static func grid(dark: Bool, scale: CGFloat) -> NSView {
-    let view = Flipped(frame: CGRect(x: 0, y: 0, width: cell * 8, height: cell * 8))
+    let view = Grid(frame: CGRect(x: 0, y: 0, width: cell * 8, height: cell * 8))
     view.wantsLayer = true
     let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
     for (si, s) in symbols.enumerated() {
@@ -16,11 +18,24 @@ extension PixelSymbols {
         else { continue }
         let layer = CALayer()
         layer.frame = CGRect(origin: origin(si * inks.count + ci), size: rendered.size)
-        rendered.apply(to: layer)
-        view.layer?.addSublayer(layer)
+        view.cells.append((layer, rendered))
       }
     }
     return view
+  }
+
+  private final class Grid: NSView {
+    var cells: [(CALayer, TwinSymbols.Rendered)] = []
+    override var isFlipped: Bool { true }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      guard window != nil, let root = layer else { return }
+      for (cell, rendered) in cells where cell.superlayer == nil {
+        root.addSublayer(cell)
+        rendered.apply(to: cell)
+      }
+    }
   }
 
   /// `items` as `TwinSymbols` makes them: the frame it lays out (its `size`) and the outline's box in it (kind S), or

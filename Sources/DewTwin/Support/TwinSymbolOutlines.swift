@@ -15,9 +15,12 @@ import AppKit
 /// float rounding, 1.99999 for 2). No placement that close: nil, and the caller keeps the bitmap.
 ///
 /// macOS 27 has no such referee: AppKit's symbol image there isn't SwiftUI's (a point wider or narrower, more
-/// ink), so its table (`symgen … frames`) carries SwiftUI's own layout of each symbol instead, per axis: the frame SwiftUI
-/// gives it and the outline's place in that frame, as whole pixels plus scaled margins (`Frame`). The twin then shows the
-/// symbol in SwiftUI's frame, not AppKit's image, with nothing to check it against at run time.
+/// ink), so its table (`symgen … frames`, then `fit27.py` against SwiftUI on screen) carries SwiftUI's own layout of each
+/// symbol instead (`Frame`): the frame SwiftUI gives it and the outline's place in that frame. The twin shows the symbol
+/// in SwiftUI's frame, not AppKit's image, with nothing to check it against at run time (a drift guard checks it
+/// against SwiftUI on screen). Where SwiftUI draws a picture instead
+/// of a shape (11, 13 and 17 pt at every weight there, and the symbols the table marks), the twin's bitmap is the outline
+/// filled in that frame, not AppKit's image.
 ///
 /// `DEW_TWIN_SYMBOLS=bitmap` turns it off (today's bitmaps everywhere); `pdfpath`, the default, uses the table. The
 /// route is printed once to stderr when the first symbol is drawn.
@@ -68,19 +71,31 @@ enum TwinSymbolOutlines {
     let outline: CGPath
     /// SwiftUI's layout of the symbol (a macOS 27 table's entry); nil in a table fitted to AppKit's raster (26).
     var frame: Frame? = nil
+    /// SwiftUI draws it as a picture at every size (fills "1i", macOS 27).
+    var picture = false
   }
 
-  /// SwiftUI's frame for a symbol and the outline's place in it (macOS 27, `symgen … frames`), per axis. With k =
-  /// pointSize × scale / 100, in pixels: a leading pad of round(k·m1), the outline's box at that pad + k·b, and the frame
-  /// the pad + ceil(k·box) + round(k·m2). SwiftUI lays a symbol out the same way in pixels at any scale.
+  /// SwiftUI's frame for a symbol and the outline's place in it (macOS 27), per axis, from the 100 pt numbers b, m1, m2
+  /// and box. With k = pointSize / 100, in points, the frame is round(k·m1) + ceil(k·box) + round(k·m2). The outline is
+  /// placed in the screen's pixels (k = pointSize × scale / 100): the glyph's box starts at a pad of round(k·m1) and the
+  /// outline k·b into it; vertically the box sits at the bottom of its ceil(k·box) cell. a test Mac, 27.0 26A428, 2x:
+  /// 21,517 of 21,520 symbols SwiftUI drew as shapes (1,345 symbol/weight pairs at 16 sizes, 7-30 pt) to the point and
+  /// to 0.002 pt; the 3 left are float ties (k·box a whole pixel).
   struct Frame {
     struct Axis {
       let b, m1, m2, box: CGFloat
 
-      /// The frame's extent and the outline box's leading edge in it, in points.
-      func place(_ k: CGFloat, scale: CGFloat) -> (extent: CGFloat, at: CGFloat) {
-        let pad = (k * m1).rounded()
-        return ((pad + (k * box - 0.0001).rounded(.up) + (k * m2).rounded()) / scale, (pad + k * b) / scale)
+      /// The frame's extent, in points.
+      func extent(_ pointSize: CGFloat) -> CGFloat {
+        let k = pointSize / 100
+        return (k * m1).rounded() + (k * box - 0.0001).rounded(.up) + (k * m2).rounded()
+      }
+
+      /// The outline's leading edge in the frame, in points; `bottom`: the box at the bottom of its cell.
+      func lead(_ pointSize: CGFloat, scale: CGFloat, bottom: Bool) -> CGFloat {
+        let k = pointSize * scale / 100
+        let cell = bottom ? (k * box - 0.0001).rounded(.up) - k * box : 0
+        return ((k * m1).rounded() + cell + k * b) / scale
       }
     }
 
@@ -110,7 +125,7 @@ enum TwinSymbolOutlines {
   /// number its own field (27, `Frame`).
   static func parse(_ rest: Substring) -> Entry? {
     let fields = rest.split(separator: "\t", omittingEmptySubsequences: false)
-    guard fields.count == 4 || fields.count == 10, let fills = Int(fields[0]) else { return nil }
+    guard fields.count == 4 || fields.count == 10, let fills = Int(fields[0].prefix(while: \.isNumber)) else { return nil }
     let numbers = fields.dropFirst().dropLast().compactMap { Double($0).map { CGFloat($0) } }
     guard numbers.count == fields.count - 2 else { return nil }
     let frame = numbers.count == 8 ? Frame(x: .init(b: numbers[0], m1: numbers[1], m2: numbers[2], box: numbers[3]),
@@ -130,7 +145,8 @@ enum TwinSymbolOutlines {
       }
     }
     guard !path.isEmpty else { return nil }
-    return Entry(fills: fills, leftMargin: frame == nil ? numbers[0] : 0, bottomMargin: frame == nil ? numbers[1] : 0, outline: path, frame: frame)
+    return Entry(fills: fills, leftMargin: frame == nil ? numbers[0] : 0, bottomMargin: frame == nil ? numbers[1] : 0, outline: path, frame: frame,
+                 picture: fields[0].hasSuffix("i"))
   }
 
   /// Whether SwiftUI draws `Image(systemName:)` at this size and weight as a shape (1x, macOS 26.6.2):
@@ -147,10 +163,12 @@ enum TwinSymbolOutlines {
     var scale: CGFloat
   }
 
-  /// An outline placed for showing: in the symbol's image (26), or in SwiftUI's frame for it, `size` (27).
+  /// An outline placed for showing: in the symbol's image (26), or in SwiftUI's frame for it, `size` (27). Not
+  /// `isShape`: SwiftUI draws a picture there (27), which the twin fills the outline into.
   struct Placed {
     let path: CGPath
     let size: CGSize?
+    var isShape = true
   }
 
   private static var placedCache: [PlacedKey: Placed?] = [:]
@@ -158,12 +176,13 @@ enum TwinSymbolOutlines {
   /// The outline of `symbol` (`name` at `pointSize` and `weight`, its configuration applied), placed in its image
   /// (points, y down from the image's top-left), when SwiftUI would draw it as a shape and the table has it.
   static func outline(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, symbol: NSImage, scale: CGFloat) -> CGPath? {
-    placed(name, pointSize: pointSize, weight: weight, symbol: symbol, scale: scale)?.path
+    placed(name, pointSize: pointSize, weight: weight, symbol: symbol, scale: scale).flatMap { $0.isShape ? $0.path : nil }
   }
 
-  /// `outline`, and on macOS 27 the frame SwiftUI gives the symbol (the path is placed in that frame, not the image).
+  /// `outline`, and on macOS 27 the frame SwiftUI gives the symbol (the path is placed in that frame, not the image),
+  /// also where SwiftUI draws it as a picture.
   static func placed(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, symbol: NSImage, scale: CGFloat) -> Placed? {
-    guard route == .pdfpath, drawsAsShape(pointSize: pointSize, weight: weight) else { return nil }
+    guard route == .pdfpath else { return nil }
     let key = PlacedKey(name: name, pointSize: pointSize, weight: weight.rawValue, scale: scale)
     if let known = placedCache[key] { return known }
     // Launch tally (`DEW_LAUNCH_MARKS=1`): the table read and each placement, inside `symbols.image`.
@@ -171,7 +190,12 @@ enum TwinSymbolOutlines {
     defer { TwinLaunchTally.end("symbols.outline", launchTally) }
     let found: Placed? = entry(name, weight: weight).flatMap { entry in
       guard entry.fills == 1 else { return nil }
-      if let frame = entry.frame { return place(entry.outline, frame, pointSize: pointSize, scale: scale) }
+      if let frame = entry.frame {
+        // macOS 27: a picture at 11, 13 and 17 pt at every weight, and for the symbols the table marks.
+        let shape = !entry.picture && ![11, 13, 17].contains(pointSize)
+        return place(entry.outline, frame, pointSize: pointSize, scale: scale).map { Placed(path: $0.path, size: $0.size, isShape: shape) }
+      }
+      guard drawsAsShape(pointSize: pointSize, weight: weight) else { return nil }
       return place(entry, pointSize: pointSize, symbol: symbol, scale: scale).map { Placed(path: $0, size: nil) }
     }
     placedCache[key] = found
@@ -181,11 +205,10 @@ enum TwinSymbolOutlines {
   /// A 27 entry: the outline at pointSize/100 in SwiftUI's frame for it (`Frame`).
   static func place(_ unit: CGPath, _ frame: Frame, pointSize: CGFloat, scale: CGFloat) -> Placed? {
     guard pointSize > 0, scale > 0 else { return nil }
-    let k = pointSize * scale / 100
-    let x = frame.x.place(k, scale: scale), y = frame.y.place(k, scale: scale)
-    var move = CGAffineTransform(translationX: x.at, y: y.at).scaledBy(x: pointSize / 100, y: pointSize / 100)
+    let x = frame.x.lead(pointSize, scale: scale, bottom: false), y = frame.y.lead(pointSize, scale: scale, bottom: true)
+    var move = CGAffineTransform(translationX: x, y: y).scaledBy(x: pointSize / 100, y: pointSize / 100)
     guard let path = unit.copy(using: &move) else { return nil }
-    return Placed(path: path, size: CGSize(width: x.extent, height: y.extent))
+    return Placed(path: path, size: CGSize(width: frame.x.extent(pointSize), height: frame.y.extent(pointSize)))
   }
 
   /// At most this many pixels a level apart from AppKit's raster (none further apart).
