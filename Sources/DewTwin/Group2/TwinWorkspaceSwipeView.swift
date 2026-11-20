@@ -984,12 +984,12 @@ final class TwinWorkspaceColumnPreview: NSView {
       }
       var x = column.maxX + TwinWorkspaceRowTitle.nameGap
       hat.isHidden = !(ws.isPrivate && !ws.incognitoIcon)
-      if !hat.isHidden, let image = DewImage.nsImage(named: DewSymbol.incognito.rawValue),
-         let tinted = TwinWorkspaceRowTile.tint(image, NSColor.labelColor.opacity(0.8), pointSize: 14, appearance: appearance, scale: scale) {
-        hat.contents = tinted.image
-        hat.contentsScale = scale
-        hat.frame = CGRect(x: x, y: (bounds.height - tinted.size.height) / 2, width: tinted.size.width, height: tinted.size.height)
-        x += tinted.size.width - 3 + TwinWorkspaceRowTitle.nameGap
+      // The custom symbol at its 14 pt symbol size, as SwiftUI sizes it by its font (`TwinWorkspaceRowTitle`'s hat).
+      if !hat.isHidden, let image = TwinSymbols.image(DewSymbol.incognito.rawValue, pointSize: 14, color: NSColor.labelColor.opacity(0.8),
+                                                      appearance: appearance, scale: scale) {
+        image.apply(to: hat)
+        hat.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+        x += image.size.width - 3 + TwinWorkspaceRowTitle.nameGap
       }
       name.attributedStringValue = NSAttributedString(string: ws.title, attributes: [
         .font: NSFont.systemFont(ofSize: 15, weight: .semibold),

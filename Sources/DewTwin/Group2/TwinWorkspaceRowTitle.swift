@@ -359,12 +359,14 @@ final class TwinWorkspaceRowTitle: NSView {
     // Incognito with an icon of its own: the hat and glasses after the icon (14 pt, primary at 80 %), 3 pt closer to the name.
     var x = column.maxX + Self.nameGap
     hat.isHidden = !(shown.isPrivate && !shown.incognitoIcon)
-    if !hat.isHidden, let image = DewImage.nsImage(named: DewSymbol.incognito.rawValue),
-       let tinted = TwinWorkspaceRowTile.tint(image, NSColor.labelColor.opacity(0.8), pointSize: 14, appearance: appearance, scale: scale) {
-      hat.contents = tinted.image
-      hat.contentsScale = scale
-      hat.frame = CGRect(x: x, y: (bounds.height - tinted.size.height) / 2, width: tinted.size.width, height: tinted.size.height)
-      x += tinted.size.width - 3 + Self.nameGap
+    // `DewImage.symbol(.incognito).font(.system(size: 14))`: the custom symbol at its 14 pt symbol size, as SwiftUI sizes
+    // a symbol by its font, not squeezed into 14 pt of height (smaller than today's, and the name left of today's; pixel
+    // sweep).
+    if !hat.isHidden, let image = TwinSymbols.image(DewSymbol.incognito.rawValue, pointSize: 14, color: NSColor.labelColor.opacity(0.8),
+                                                    appearance: appearance, scale: scale) {
+      image.apply(to: hat)
+      hat.frame = onWindowPixels(CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height))
+      x += image.size.width - 3 + Self.nameGap
     }
     // The name: 15 pt semibold, kerned 0.1, primary at 90 % (quick workspaces' italic at 70 % went with them; Quick is one
     // inbox).
