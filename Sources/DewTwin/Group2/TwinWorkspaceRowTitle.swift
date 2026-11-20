@@ -16,7 +16,10 @@ import DewCore
 @MainActor
 final class TwinWorkspaceRowTitle: NSView {
   private let app: AppState
-  private let fill = TwinStillShapeLayer()
+  /// The title's fill: a layer's own background in Core Animation's continuous corner, which is SwiftUI's
+  /// `RoundedRectangle(style: .continuous).fill` byte for byte (measured: 0 px at six sizes; the
+  /// twin's path, `TwinShapes.continuous`, was 33-54 levels off at every corner).
+  private let fill = TwinStillLayer()
   private let name = TwinLabel(labelWithString: "")
   private let icon = TwinStillLayer()
   private let hat = TwinStillLayer()
@@ -57,7 +60,8 @@ final class TwinWorkspaceRowTitle: NSView {
     super.init(frame: .zero)
     TwinToolTipLane.mark(self)  // `WorkspaceRowTitleView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     wantsLayer = true
-    fill.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    fill.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull()]
+    fill.cornerCurve = .continuous
     layer?.addSublayer(fill)
     addSubview(bubble)
     for l in [icon, hat, dot] {
@@ -256,10 +260,10 @@ final class TwinWorkspaceRowTitle: NSView {
     // open, one fill for the whole title.
     let filled = editing != nil || hovering && !shown.dragging
     fill.frame = bounds
-    fill.path = TwinShapes.continuous(bounds, radius: Metrics.tabRowCornerRadius)
+    fill.cornerRadius = min(Metrics.tabRowCornerRadius, bounds.height / 2)
     let fillColor = (filled ? shown.frameHighlight : .clear).cgColor(in: appearance)
-    if shownFill == nil || shownFill == filled { TwinLayerMotion.replace(fill, "fillColor", to: fillColor, animation: nil) }
-    else { TwinLayerMotion.replace(fill, "fillColor", to: fillColor, animation: motion) }
+    if shownFill == nil || shownFill == filled { TwinLayerMotion.replace(fill, "backgroundColor", to: fillColor, animation: nil) }
+    else { TwinLayerMotion.replace(fill, "backgroundColor", to: fillColor, animation: motion) }
     shownFill = filled
     // The ⋯ (a page row's action: its whole box the button), the extensions moving over for it.
     let showsMore = settingsShown
