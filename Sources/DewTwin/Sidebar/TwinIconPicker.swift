@@ -39,6 +39,11 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
   private let e2eArea = E2EArea()
   private let grid: Grid
   let width: CGFloat
+  /// The popover picker's height (`FolderIconPicker`, no sections): its VStack's 12 pt padding, the 28 pt tabs, 8, the
+  /// search row (the field's own line, 6 pt over and under it), 8, the 260 pt ScrollView, 12. The search row was taken as
+  /// 30 pt and the popover came out 2 pt taller than today's, its grid 262 pt (measured 20 Nov: the shelf
+  /// icon popover 270×369 against today's 270×367; the search box is 28 pt in both, y 48-76).
+  var popoverHeight: CGFloat { 12 + 28 + 8 + (field.intrinsicContentSize.height + 12) + 8 + 260 + 12 }
   /// The Custom tab's (`storeIcon(from:)`, and a pasted link: an image, or the site's icon).
   var customImage: ((URL) -> Void)?
   var customLink: ((URL) -> Void)?
@@ -594,7 +599,7 @@ final class TwinIconPickerPresenter: NSObject, NSPopoverDelegate {
     let picker = TwinIconPicker(app: app, sections: false, hasDefault: true, width: 270, selected: selected, onPick: pick)
     let controller = NSViewController()
     controller.view = picker
-    picker.frame = CGRect(x: 0, y: 0, width: 270, height: 12 + 28 + 8 + 30 + 8 + 260 + 12)
+    picker.frame = CGRect(x: 0, y: 0, width: 270, height: picker.popoverHeight)
     let popover = DewPopover()
     // a folder or divider row: a click on it closes the picker and goes on (today's anchorClickPassesThrough).
     popover.anchorClickOnlyCloses = false
