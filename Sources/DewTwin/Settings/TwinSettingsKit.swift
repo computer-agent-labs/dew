@@ -12,6 +12,8 @@ enum TwinSettings {
   static let subtitleFont = NSFont.systemFont(ofSize: 11)
   static let groupLabelFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
   static var secondaryText: NSColor { NSColor.labelColor.opacity(0.62) }
+  /// Between groups (`SettingsMetrics.groupSpacing`).
+  static let groupSpacing: CGFloat = 24
 
   /// A row's control.
   enum Control {
