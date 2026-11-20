@@ -376,6 +376,38 @@ enum PixelSidebarRow {
   /// Timeline times (s) of `WorkspaceDripGeometry`'s 0.73 s pour the frames are held at.
   static let dripTimes: [Double] = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.64, 0.72]
 
+  /// Diagnosis only: with `DEW_PX_LAYERDUMP=1` in the app's environment, the view's Core Animation tree goes to
+  /// the log (class, frame, opacity, group opacity, fill, filters), so two runs' trees at one held frame can be
+  /// compared. Logs only; captures are unchanged.
+  static func logLayers(_ ctx: E2EContext, _ view: NSView, _ label: String) {
+    guard ProcessInfo.processInfo.environment["DEW_PX_LAYERDUMP"] == "1", let root = view.layer else { return }
+    func colour(_ c: CGColor?) -> String {
+      guard let c else { return "-" }
+      return (c.components ?? []).map { String(format: "%.4f", $0) }.joined(separator: ",") + "@" + (c.colorSpace?.name as String? ?? "?")
+    }
+    var lines = 0
+    func walk(_ l: CALayer, _ depth: Int) {
+      guard lines < 400 else { return }
+      lines += 1
+      let f = l.frame
+      var s = String(repeating: "  ", count: depth) + "\(type(of: l))"
+      if let d = l.delegate { s += " d=\(type(of: d))" }
+      s += String(format: " f=(%.2f,%.2f %.2fx%.2f) op=%.4f", f.minX, f.minY, f.width, f.height, l.opacity)
+      s += " grp=\(l.allowsGroupOpacity) hid=\(l.isHidden) clip=\(l.masksToBounds)"
+      if l.backgroundColor != nil { s += " bg=\(colour(l.backgroundColor))" }
+      if let sh = l as? CAShapeLayer { s += " fill=\(colour(sh.fillColor))" }
+      if let cf = l.compositingFilter { s += " comp=\(cf)" }
+      if let fs = l.filters, !fs.isEmpty { s += " filters=\(fs)" }
+      if let fs = l.backgroundFilters, !fs.isEmpty { s += " bgfilters=\(fs.count)" }
+      if l.mask != nil { s += " mask" }
+      if l.shadowOpacity > 0 { s += String(format: " shadow=%.3f", l.shadowOpacity) }
+      if let c = l.contents { s += " contents=\(type(of: c as AnyObject))" }
+      ctx.log("layers \(label): \(s)")
+      for sub in l.sublayers ?? [] { walk(sub, depth + 1) }
+    }
+    walk(root, 0)
+  }
+
   static func drip(_ ctx: E2EContext) async throws {
     let rig = try await rig(ctx)
     let view = try ctx.unwrap(rig.row.view, "row view")
@@ -391,10 +423,12 @@ enum PixelSidebarRow {
         view.dripHeldAt = t
         await ctx.sleep(0.4)
         shoot(rig, "drip", "open", String(format: "f%02d-%@", i, look))
+        if i == dripTimes.count - 1 { logLayers(ctx, view, "drip open \(look) t=\(t)") }
       }
       view.dripHeldAt = nil
       try await ctx.waitUntil("\(look): the row is out", timeout: 3) { rig.row.isInteractive }
       await ctx.sleep(0.5)
+      logLayers(ctx, view, "rest \(look)")
       // Closing: the same times, backwards.
       view.dripHeldAt = dripTimes.last
       rig.row.dismiss()
