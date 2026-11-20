@@ -1574,6 +1574,17 @@ final class HintSystem {
   /// Show me's hop: how long it stays in the other workspace before coming back.
   static let hopDemoPause: Duration = .seconds(2.2)
 
+  /// "Hop between them", away from the Playground: the key back to it from `app`'s workspace, ⌘↑ or ⌘↓, the nearer way
+  /// round the list they step through (`BrowserActions.goToNextWorkspace` wraps). Nil when it isn't in that list.
+  private func hopBackCommand(from app: AppState?) -> CommandID? {
+    guard let services, let playground = services.actions.playground, let here = app?.currentWorkspace else { return nil }
+    let list = services.library.steppableWorkspacesInThisWindow
+    guard let from = list.firstIndex(of: here), let to = list.firstIndex(of: playground), from != to else { return nil }
+    let down = (to - from + list.count) % list.count
+    let up = (from - to + list.count) % list.count
+    return down < up ? .nextWorkspace : .previousWorkspace
+  }
+
   /// The workspaces are a row that opens from the workspace's name in this window (Classic sidebar off).
   private func rowIsOn(_ app: AppState) -> Bool { app.workspaceRow?.isOn == true }
 
@@ -1685,6 +1696,9 @@ final class HintSystem {
     // "Hop between them", gone to another workspace: its second half.
     let away = step == .workspaces && copy.bodyAway != nil && shownApp?.currentWorkspace.map { !$0.isPlayground } == true
       && services?.actions.playground != nil
+    // Its second half names the key that comes back from where they are (gone down with ⌘↓, it
+    // said ⌘↓ again for the way back), not always the one that goes down.
+    if away, let back = hopBackCommand(from: shownApp) { keys2 = env?.shortcuts.keycaps(for: shownCommand(back)) ?? [] }
     // A sentence that names two keys needs both.
     let hasKey = away ? !keys2.isEmpty : !keys.isEmpty && (copy.command2 == nil || !keys2.isEmpty)
     let demo = away && hopDemo && copy.bodyDemo != nil
