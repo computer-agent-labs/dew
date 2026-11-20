@@ -673,11 +673,9 @@ final class TwinAutoSyncGrid: NSView {
       return ceil(CGFloat(lines) * (font.ascender - font.descender + font.leading))
     }
 
-    /// The label's words wrapped at `inner`'s width, every line: `sizeThatFits` on a wrapping field with no
-    /// `preferredMaxLayoutWidth` measured one line, so a two-line title or text beside the card showed its first line
-    /// only ("Workspaces" for "Workspaces & Pages", "Stay logged" for "Stay logged in everywhere").
+    /// The label's words wrapped at `inner`'s width (the wide tiles' unkept lines).
     private static func wrapped(_ label: NSTextField, _ inner: NSSize) -> CGFloat {
-      ceil(label.cell?.cellSize(forBounds: NSRect(origin: .zero, size: inner)).height ?? label.sizeThatFits(inner).height)
+      ceil(label.sizeThatFits(inner).height)
     }
 
     override func layout() {
@@ -711,7 +709,10 @@ final class TwinAutoSyncGrid: NSView {
       text.textColor = .secondaryLabelColor
       // Kept lines: the words at the top of their room.
       let th = titleHeight(inner), xh = textHeight(inner)
-      let tw = min(th, Self.wrapped(title, inner)), xw = min(xh, Self.wrapped(text, inner))
+      // Kept lines: the whole room and a little more (a field draws its words from its top, so fewer lines still sit at
+      // the top, and `maximumNumberOfLines` keeps it to its lines), so the field lays out both lines; measured, a field
+      // asked for its height answered one line and cut the second off ("Workspaces" for "Workspaces & Pages").
+      let tw = lines == nil ? Self.wrapped(title, inner) : th + 4, xw = lines == nil ? Self.wrapped(text, inner) : xh + 4
       title.frame = CGRect(x: 8, y: 15 + 28 + 8, width: inner.width, height: tw)
       text.frame = CGRect(x: 8, y: 15 + 28 + 8 + th + 8, width: inner.width, height: xw)
     }
