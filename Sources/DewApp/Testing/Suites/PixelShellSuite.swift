@@ -1,5 +1,7 @@
 import AppKit
 import DewCore
+import IOSurface
+import MachO
 
 /// Pixel captures, area "shell" (19 Nov 2026): the same spec runs in today's app and
 /// the AppKit twin, and every capture is diffed exactly. Each test drives one surface through the app's own actions and
@@ -120,7 +122,9 @@ enum PixelShell {
   static func hookRenderBox() {
     guard !renderBoxHooked else { return }
     renderBoxHooked = true
-    _ = dlopen("/System/Library/PrivateFrameworks/RenderBox.framework/RenderBox", RTLD_NOW)
+    // Only where RenderBox is already loaded (today's app, through SwiftUI; the twin under DEW_TWIN_RENDER=renderbox):
+    // the twin's default never loads it, and the suite mustn't either ("twin: no RenderBox by default").
+    guard dlopen("/System/Library/PrivateFrameworks/RenderBox.framework/RenderBox", RTLD_NOW | RTLD_NOLOAD) != nil else { return }
     guard let fill = NSClassFromString("RBFill"), let list = NSClassFromString("RBDisplayList") else { return }
     func stops(_ count: Int, _ colors: UnsafeRawPointer, _ locations: UnsafePointer<Double>) -> String {
       let f = colors.assumingMemoryBound(to: Float.self)
@@ -191,6 +195,10 @@ enum PixelShell {
       for s in l.sublayers ?? [] { walk(s) }
     }
     walk(root)
+    if target == nil, twinRoute != "renderbox" {
+      attachPublicBackdrop(ctx, root, frame, what)
+      return
+    }
     let sel = NSSelectorFromString("copyImageInRect:options:completionQueue:handler:")
     guard let layer = target, layer.responds(to: sel) else { ctx.log("rb backdrop \(what): no RenderBox layer"); return }
     typealias CopyImage = @convention(c) (AnyObject, Selector, CGRect, AnyObject?, AnyObject, AnyObject) -> Void
@@ -251,6 +259,25 @@ enum PixelShell {
       return true
     }
     let root = window.contentView?.superview?.layer ?? window.contentView?.layer
+    // The twin's public route (its default; `DEW_TWIN_RENDER`) draws the same bytes with its own Metal shader into a
+    // surface: a plain layer with contents at the backdrop's frame, no RBLayer. A pair run hands the variable to today's
+    // app too, which still draws through RenderBox: either passes then.
+    if twinRoute != "renderbox", !hasRenderBoxBackdrop(window, frame) {
+      var shown: String?
+      func find(_ l: CALayer) {
+        guard shown == nil else { return }
+        if let root, l.contents != nil || l is CAMetalLayer, !l.isHidden {
+          let f = l.convert(l.bounds, to: root)
+          if abs(f.minX - frame.minX) <= 1, abs(f.width - frame.width) <= 1, abs(f.height - frame.height) <= 1 {
+            shown = l is CAMetalLayer ? "CAMetalLayer" : String(describing: type(of: l.contents!))
+          }
+        }
+        for s in l.sublayers ?? [] { find(s) }
+      }
+      if let root { find(root) }
+      ctx.log("backdrop path \(what): \(shown.map { "public (contents \($0))" } ?? "NOT drawn") frame \(frame)")
+      return ctx.expect(shown != nil, "the New Page backdrop (\(what)) is drawn by the public route", "no layer with contents at \(frame)")
+    }
     let rbLayer: AnyClass? = NSClassFromString("RBLayer")
     var found: String?
     func walk(_ l: CALayer) {
@@ -271,6 +298,55 @@ enum PixelShell {
     ctx.log("backdrop path \(what): \(path) frame \(frame); app reports \(E2EBackdropPath.current)")
     return ctx.expect(found != nil || publicAsked, "the New Page backdrop (\(what)) is drawn by RenderBox or the asked-for public path",
                       "no RBLayer at the backdrop's frame \(frame) and DEW_TWIN_GRADIENT_PUBLIC unset: the twin fell back to Core Graphics (a RenderBox class or method missing?)")
+  }
+
+  /// The twin's public gradient route's own bytes (its layer's IOSurface, sRGB), attached under the same name as
+  /// today's RenderBox pixels (`rb-backdrop-<what>.png`) so the two shaders' output can be diffed apart from Core
+  /// Animation's compositing.
+  static func attachPublicBackdrop(_ ctx: E2EContext, _ root: CALayer, _ frame: CGRect, _ what: String) {
+    var found: CALayer?
+    func walk(_ l: CALayer) {
+      guard found == nil else { return }
+      if l.contents != nil, !l.isHidden {
+        let f = l.convert(l.bounds, to: root)
+        if abs(f.minX - frame.minX) <= 1, abs(f.width - frame.width) <= 1 { found = l; return }
+      }
+      for s in l.sublayers ?? [] { walk(s) }
+    }
+    walk(root)
+    guard let layer = found, let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == IOSurfaceGetTypeID() else {
+      ctx.log("public backdrop \(what): no surface"); return
+    }
+    let surface = unsafeBitCast(contents as CFTypeRef, to: IOSurfaceRef.self)
+    IOSurfaceLock(surface, .readOnly, nil)
+    defer { IOSurfaceUnlock(surface, .readOnly, nil) }
+    let w = IOSurfaceGetWidth(surface), h = IOSurfaceGetHeight(surface), bpr = IOSurfaceGetBytesPerRow(surface)
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let ctxImage = CGContext(data: IOSurfaceGetBaseAddress(surface), width: w, height: h, bitsPerComponent: 8, bytesPerRow: bpr, space: space,
+                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+          let image = ctxImage.makeImage(), let png = E2ECapture.pngData(image) else { ctx.log("public backdrop \(what): no image"); return }
+    ctx.log("public backdrop \(what): \(w)x\(h) scale \(layer.contentsScale) opaque \(layer.isOpaque) gravity \(layer.contentsGravity.rawValue)")
+    ctx.attach(png, name: "rb-backdrop-\(E2EContext.slug(what)).png")
+  }
+
+  /// The twin's render route as its flag asks (`DEW_TWIN_RENDER`, older `DEW_TWIN_GRADIENT`; `public` by default, as
+  /// `TwinRenderPath`). Today's app ignores it and draws through RenderBox.
+  static var twinRoute: String {
+    let vars = ProcessInfo.processInfo.environment
+    return vars["DEW_TWIN_RENDER"] ?? vars["DEW_TWIN_GRADIENT"] ?? "public"
+  }
+
+  /// Whether an RBLayer sits at `frame` in `window`.
+  static func hasRenderBoxBackdrop(_ window: NSWindow, _ frame: CGRect) -> Bool {
+    guard let root = window.contentView?.superview?.layer ?? window.contentView?.layer, let rbLayer = NSClassFromString("RBLayer") else { return false }
+    func walk(_ l: CALayer) -> Bool {
+      if l.isKind(of: rbLayer), !l.isHidden {
+        let f = l.convert(l.bounds, to: root)
+        if abs(f.minX - frame.minX) <= 1, abs(f.width - frame.width) <= 1, abs(f.height - frame.height) <= 1 { return true }
+      }
+      return (l.sublayers ?? []).contains(where: walk)
+    }
+    return walk(root)
   }
 
   /// Every RenderBox / gradient layer in `window` with its frame in the window, scale, colour mode and pixel format,
@@ -461,6 +537,133 @@ enum PixelShell {
       await dismissCommandBar(r)
       if let id = r.d.e2eActiveTabID(), !tabs.contains(id) { await r.d.e2eCloseTab(id: id) }
       await dismissCommandBar(r)
+    }
+
+    // The twin draws with public API only unless a run asks for RenderBox
+    // (`DEW_TWIN_RENDER=renderbox`, `TwinRenderPath`). After a New Page (its gradient) and the page cards (their shadow
+    // slices) have drawn, the twin hasn't touched RenderBox: its two ways in mark the process (`DEW_TWIN_RENDERBOX_TOUCHED`)
+    // and the gradient's runtime RBLayer class doesn't exist. Whether RenderBox is loaded is only logged: macOS 26.6.2 loads
+    // it into every AppKit process (a 10-line AppKit app included). Today's app draws with it through SwiftUI: logged.
+    s.test("twin: no RenderBox by default", timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let r = try await rig(ctx)
+      let env = try ctx.unwrap(r.app.commandSystem?.env, "command environment")
+      let (_, tabs) = try await workspace(r, "Pixel render", [try tabPage(r, 4)])
+      try await show(r, tabs[0])
+      env.run(.newPage)
+      try await ctx.waitUntil("New Page shows", timeout: 5) { E2EViewFrames.frame("content.newPageBackground", in: r.w) != nil }
+      await ctx.sleep(1.0)
+      let images = (0..<_dyld_image_count()).map { String(cString: _dyld_get_image_name($0)) }
+      let loaded = images.contains { $0.contains("/RenderBox.framework/") }
+      let module = String(reflecting: PixelShellSuites.self).split(separator: ".").first.map(String.init) ?? ""
+      let isTwin = NSClassFromString("\(module).TwinRootView") != nil
+      let touched = ProcessInfo.processInfo.environment["DEW_TWIN_RENDERBOX_TOUCHED"] ?? getenv("DEW_TWIN_RENDERBOX_TOUCHED").map { String(cString: $0) }
+      let gradientLayerClass = NSClassFromString("TwinSwiftUIGradientLayer") != nil
+      let asked = twinRoute
+      ctx.log("render: \(isTwin ? "twin" : "today's app"), route \(asked), RenderBox \(loaded ? "loaded (by macOS)" : "not loaded"), "
+              + "twin touched it: \(touched ?? "no"), runtime RBLayer class \(gradientLayerClass ? "made" : "not made")")
+      if isTwin {
+        if asked == "renderbox" {
+          ctx.expect(touched != nil, "the twin's renderbox arm went through RenderBox")
+        } else {
+          ctx.expect(touched == nil, "the twin never touched RenderBox (route \(asked))", touched ?? "")
+          ctx.expect(!gradientLayerClass, "the twin made no RenderBox layer class (route \(asked))")
+        }
+      }
+      await dismissCommandBar(r)
+      if let id = r.d.e2eActiveTabID(), !tabs.contains(id) { await r.d.e2eCloseTab(id: id) }
+      await dismissCommandBar(r)
+    }
+
+    // What a New Page gradient redraw costs, the same steps in both apps: the window at its largest (the screen's
+    // visible frame), the card redrawn at 40 sizes 1 pt apart (each `setFrame(display:)` and its commit timed), then the
+    // corner dragged live (the display link's frames: how many, how many held past 1.5 refreshes, the longest). The twin
+    // also logs each redraw itself (`DEW_TWIN_GRADIENT_TIMING=1`: `twin.gradient draw …` on stderr).
+    s.test("shell: gradient redraw timing", timeout: 150, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let r = try await rig(ctx)
+      let env = try ctx.unwrap(r.app.commandSystem?.env, "command environment")
+      let (_, tabs) = try await workspace(r, "Pixel timing", [try tabPage(r, 4)])
+      try await show(r, tabs[0])
+      env.run(.newPage)
+      try await ctx.waitUntil("New Page shows", timeout: 5) { E2EViewFrames.frame("content.newPageBackground", in: r.w) != nil }
+      let saved = r.w.frame
+      defer { r.w.setFrame(saved, display: true) }
+      let screen = try ctx.unwrap(r.w.screen ?? NSScreen.main, "screen")
+      r.w.setFrame(screen.visibleFrame, display: true)
+      await ctx.sleep(1.0)
+      let card = E2EViewFrames.frame("content.newPageBackground", in: r.w) ?? .zero
+      ctx.log("gradient timing: screen \(screen.frame.size) visible \(screen.visibleFrame.size) scale \(r.w.backingScaleFactor), window \(r.w.frame.size), card \(card.size) = \(Int(card.width * r.w.backingScaleFactor))x\(Int(card.height * r.w.backingScaleFactor)) px, \(String(format: "%.0f", 1000.0 / Double(max(30, screen.maximumFramesPerSecond)))) ms frames")
+      var steps: [Double] = []
+      let big = r.w.frame
+      for i in 0..<40 {
+        var f = big
+        f.size.width -= CGFloat(1 + i % 2)
+        let t0 = CACurrentMediaTime()
+        r.w.setFrame(f, display: true)
+        CATransaction.flush()
+        steps.append((CACurrentMediaTime() - t0) * 1000)
+        await ctx.sleep(0.05)
+      }
+      let sorted = steps.sorted()
+      ctx.log(String(format: "gradient timing: redraw at the largest card, setFrame+commit ms: median %.2f p90 %.2f max %.2f (n %d)",
+                     sorted[sorted.count / 2], sorted[sorted.count * 9 / 10], sorted.last ?? 0, sorted.count))
+      ctx.metric("gradient.redraw_largest_ms", samples: steps, unit: "ms")
+      r.w.setFrame(big, display: true)
+      await ctx.sleep(0.5)
+      let timer = E2EFrameTimer()
+      timer.start(on: try ctx.unwrap(r.w.contentView, "content view"), capacity: 600)
+      let live = await LagInput.dragCorner(of: r.w, through: [CGVector(dx: -400, dy: 200), .zero, CGVector(dx: -400, dy: 200), .zero], stepsPerLeg: 30)
+      let frames = timer.stop()
+      let held = frames.filter { $0 > timer.refreshMs * 1.5 }
+      ctx.log(String(format: "gradient timing: live resize %@, %d frames, %d held past 1.5 refreshes (%.1f ms), longest %.1f ms, total %.0f ms",
+                     live ? "ran" : "didn't start", frames.count, held.count, timer.refreshMs * 1.5, frames.max() ?? 0, frames.reduce(0, +)))
+      ctx.metric("gradient.live_resize_held_frames", samples: [Double(held.count)], unit: "count")
+      ctx.metric("gradient.live_resize_longest_ms", samples: [frames.max() ?? 0], unit: "ms")
+      ctx.expect(live, "the corner drag resized the window live")
+      await dismissCommandBar(r)
+      if let id = r.d.e2eActiveTabID(), !tabs.contains(id) { await r.d.e2eCloseTab(id: id) }
+      await dismissCommandBar(r)
+    }
+
+    // The page card's levitation shadow during resizes, the same steps in both apps (the twin's slices come from
+    // RenderBox under DEW_TWIN_RENDER=renderbox, its own Gaussian under cg): 40 resizes 1 pt apart at the largest card,
+    // setFrame + commit timed, then a live corner drag's frames.
+    s.test("shell: card shadow redraw timing", timeout: 150, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let r = try await rig(ctx)
+      let (_, tabs) = try await workspace(r, "Pixel shadow timing", [try tabPage(r, 4)])
+      try await show(r, tabs[0])
+      let saved = r.w.frame
+      defer { r.w.setFrame(saved, display: true) }
+      let screen = try ctx.unwrap(r.w.screen ?? NSScreen.main, "screen")
+      r.w.setFrame(screen.visibleFrame, display: true)
+      await ctx.sleep(1.0)
+      ctx.log("shadow timing: scale \(r.w.backingScaleFactor), window \(r.w.frame.size), \(String(format: "%.0f", 1000.0 / Double(max(30, screen.maximumFramesPerSecond)))) ms frames")
+      var steps: [Double] = []
+      let big = r.w.frame
+      for i in 0..<40 {
+        var f = big
+        f.size.width -= CGFloat(1 + i % 2)
+        let t0 = CACurrentMediaTime()
+        r.w.setFrame(f, display: true)
+        CATransaction.flush()
+        steps.append((CACurrentMediaTime() - t0) * 1000)
+        await ctx.sleep(0.05)
+      }
+      let sorted = steps.sorted()
+      ctx.log(String(format: "shadow timing: resize at the largest card, setFrame+commit ms: median %.2f p90 %.2f max %.2f (n %d)",
+                     sorted[sorted.count / 2], sorted[sorted.count * 9 / 10], sorted.last ?? 0, sorted.count))
+      ctx.metric("shadow.resize_largest_ms", samples: steps, unit: "ms")
+      r.w.setFrame(big, display: true)
+      await ctx.sleep(0.5)
+      let timer = E2EFrameTimer()
+      timer.start(on: try ctx.unwrap(r.w.contentView, "content view"), capacity: 600)
+      let live = await LagInput.dragCorner(of: r.w, through: [CGVector(dx: -400, dy: 200), .zero, CGVector(dx: -400, dy: 200), .zero], stepsPerLeg: 30)
+      let frames = timer.stop()
+      let held = frames.filter { $0 > timer.refreshMs * 1.5 }
+      ctx.log(String(format: "shadow timing: live resize %@, %d frames, %d held past 1.5 refreshes (%.1f ms), longest %.1f ms, total %.0f ms",
+                     live ? "ran" : "didn't start", frames.count, held.count, timer.refreshMs * 1.5, frames.max() ?? 0, frames.reduce(0, +)))
+      ctx.metric("shadow.live_resize_held_frames", samples: [Double(held.count)], unit: "count")
+      ctx.metric("shadow.live_resize_longest_ms", samples: [frames.max() ?? 0], unit: "ms")
+      ctx.expect(live, "the corner drag resized the window live")
     }
 
     // 6. Split pages: both sides, either focused; the divider hovered and pressed.
