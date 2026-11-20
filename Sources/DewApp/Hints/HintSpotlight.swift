@@ -19,6 +19,10 @@ struct HintSpotlightLayer: View {
   var body: some View {
     ZStack(alignment: .topLeading) {
       if let content = presenter.content, let placement = presenter.placement {
+        // The last card's halo, behind it, once per press (`TourFinaleHalo`).
+        if content.isFinale, presenter.finalePulse > 0 {
+          TourFinaleHalo(card: placement.card).id(presenter.finalePulse)
+        }
         HintCardShadow(shape: HintCardShape(side: placement.side, tip: placement.tip), light: content.isTour)
           .frame(width: placement.card.width, height: placement.card.height)
           .modifier(HintStageEffect(stage: presenter.stage, home: placement.home, fadesIn: true))
@@ -38,6 +42,8 @@ struct HintSpotlightLayer: View {
         }
       }
     }
+    // The walkthrough's end: the intro's band of light across the window as its last card goes (`TourFinaleSweep`).
+    .overlay { if presenter.finaleSweep > 0 { TourFinaleSweep().id(presenter.finaleSweep) } }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .allowsHitTesting(false)
     .accessibilityHidden(true)

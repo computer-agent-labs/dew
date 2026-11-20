@@ -155,6 +155,9 @@ final class HintSystem {
     var dewAgentSetupOpened = false
   }
   @ObservationIgnored private var tour: TourRun?
+  /// While the last card is up: Return and Esc are its "Start browsing" (its panel can't take the keyboard, so they'd
+  /// reach the page). ⌘, ⌥ and ⌃ keys pass through.
+  @ObservationIgnored private var finaleKeys: Any?
   /// The person asked for this tour themselves (Help › Restart walkthrough): it runs with Tips off too.
   @ObservationIgnored private var tourAskedFor = false
   /// The tour waits for something only a look can tell (the app getting ready, its control coming into sight), and
@@ -1226,6 +1229,26 @@ final class HintSystem {
     }
   }
 
+  /// Return and Esc finish the tour while its last card is up (`finaleKeys`).
+  private func watchFinaleKeys(_ on: Bool) {
+    if on, finaleKeys == nil {
+      finaleKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        nonisolated(unsafe) let e = event
+        let taken = MainActor.assumeIsolated { () -> Bool in
+          guard let self, self.tourCard?.step == .finale, self.tourCard?.hidden == false,
+                e.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+                [36, 76, 53].contains(e.keyCode) else { return false }  // Return, Enter, Esc
+          self.tourFinish()
+          return true
+        }
+        return taken ? nil : event
+      }
+    } else if !on, let monitor = finaleKeys {
+      NSEvent.removeMonitor(monitor)
+      finaleKeys = nil
+    }
+  }
+
   /// A Dew Agent step's "Turn on AI" (AI off): AI and Ask Dew come on, and the card asks again.
   private func turnOnAI() {
     if let ai = services?.backend?.ai {
@@ -1660,6 +1683,7 @@ final class HintSystem {
     let model = tourModel(run.step, cohort: run.cohort, resumed: run.resumed, hidden: hidden, window: window.windowNumber,
                           pointsAtControl: pointsAtControl, hopDemo: run.hopDemo)
     if tourCard != model { tourCard = model }
+    watchFinaleKeys(model.step == .finale && !model.hidden)
     // While the first step has Lazy Search open the card steps aside, and Lazy Search says the step itself.
     let line = run.step == .lazySearch && run.prepared && lazySearchOpen && inPlayground ? copy.inLazySearch : nil
     if lazySearchLine != line { lazySearchLine = line }
@@ -1721,6 +1745,7 @@ final class HintSystem {
   /// The tour is over (finished, skipped, or given up after a second launch): its card goes, the sidebar is as it was,
   /// and the Playground is put away.
   private func endTour() {
+    watchFinaleKeys(false)
     tourPoll?.cancel()
     tourPoll = nil
     let run = tour

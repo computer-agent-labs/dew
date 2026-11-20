@@ -61,6 +61,8 @@ final class HintPresenter {
     }
 
     var isTour: Bool { if case .tour = self { true } else { false } }
+    /// The walkthrough's last card, "You're all set!".
+    var isFinale: Bool { if case .tour(let model) = self { model.step == .finale } else { false } }
 
     /// The ring's and the line's colour: the accent, or the tour step's.
     @MainActor
@@ -132,6 +134,13 @@ final class HintPresenter {
   @ObservationIgnored private var endedEpoch = 0
   @ObservationIgnored private var observers: [NSObjectProtocol] = []
   @ObservationIgnored private var inFullScreenTransition = false
+  /// The last card's payoff: once it has come in, the card is pressed in and springs back as Lazy Search's bar does
+  /// when Tab takes it into a mode, and that bar's halo spreads round it and fades (`TourFinaleHalo`, one per
+  /// `finalePulse`). Gone with "Start browsing", the window gets the intro's band of light (`TourFinaleSweep`, one per
+  /// `finaleSweep`), the one that crosses the card after Get started.
+  private(set) var finalePressed = false
+  private(set) var finalePulse = 0
+  private(set) var finaleSweep = 0
 
   private var isLeaving: Bool { stage == .leaving || stage == .mastered || stage == .home }
 
@@ -257,12 +266,31 @@ final class HintPresenter {
       stage = .shown
       return
     }
+    if next.isFinale, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { pressFinale() }
     // The card is drawn once as it starts (larger, clear), then comes in.
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(30))
       guard let self, self.stage == .hidden else { return }
       // motion: the tip cards' timing is tuned by hand (card, then circle, then arrow), and paced by the tour's own waits
       withAnimation(HintStageEffect.animation(to: .shown)) { self.stage = .shown }
+    }
+  }
+
+  /// The last card, once in: pressed in and let go as Lazy Search's bar is when Tab takes it into a mode
+  /// (`LazySearchView.bounceIntoMode`: in over a tenth of a second, as a key goes down, then out on a lively spring),
+  /// and its halo spreads.
+  private func pressFinale() {
+    Task { @MainActor [weak self] in
+      // In, and still for a moment.
+      try? await Task.sleep(for: .milliseconds(TourFinaleHalo.pressAfter))
+      guard let self, self.stage == .shown, self.content?.isFinale == true else { return }
+      self.finalePulse += 1
+      // motion: Lazy Search's press when Tab takes it into a mode (`bounceIntoMode`), the keypress effect
+      withAnimation(Motion.scaled(.easeOut(duration: 0.1))) { self.finalePressed = true }
+      try? await Task.sleep(for: .seconds(Motion.duration(0.1)))
+      guard self.content?.isFinale == true else { return }
+      // motion: Lazy Search's press when Tab takes it into a mode (`bounceIntoMode`), the keypress effect
+      withAnimation(Motion.scaled(.spring(response: 0.2, dampingFraction: 0.3))) { self.finalePressed = false }
     }
   }
 
@@ -283,6 +311,8 @@ final class HintPresenter {
     let body = bodySize(content)
     let anchor = content.anchor.flatMap { id in Self.anchorFrame(id, in: window).map { (id, $0) } }
     guard let (id, frame) = anchor else {
+      // The last card in the middle of the page.
+      if content.isFinale { return HintCardLayout.centred(body: body, bounds: bounds, page: page).rounded() }
       return content.isTour ? HintCardLayout.centredLow(body: body, bounds: bounds, page: page).rounded() : nil
     }
     let topBar = id == .lazySearchButton || id == .dewAgentButton
@@ -448,6 +478,7 @@ final class HintPresenter {
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in self?.cardLaidOut(size, content, side: side) }
         .frame(width: placement.card.width, height: placement.card.height, alignment: .topLeading)
         .modifier(HintStageEffect(stage: stage, home: placement.home))
+        .scaleEffect(finalePressed ? TourFinaleHalo.pressScale : 1)
         .padding(EdgeInsets(top: room.top, leading: room.left, bottom: room.bottom, trailing: room.right))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading),
       app: app)
@@ -658,6 +689,11 @@ final class HintPresenter {
   private func leave() {
     guard content != nil, !isLeaving else { return }
     let animates = app?.preferences.enableAnimations ?? true
+    // The tour finished with its last card ("Start browsing", Return, Esc): the light crosses the window as the card goes.
+    // (Not when the card only hides for a while: the tour is still on then.)
+    if content?.isFinale == true, app?.hints?.isTourRunning == false, animates, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      finaleSweep += 1
+    }
     guard animates, stage == .shown else { return takeDown() }
     // A card on its way out answers nothing: every press on it is handed on to the window (a modal's control may be
     // right under it).
@@ -694,6 +730,7 @@ final class HintPresenter {
   /// The card is gone: its panel leaves the window, and whatever the system wants next shows.
   private func takeDown(looksAgain: Bool = true) {
     exit = nil
+    finalePressed = false
     stopTicker()
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
     observers = []
