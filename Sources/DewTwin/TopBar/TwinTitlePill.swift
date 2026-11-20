@@ -1854,18 +1854,15 @@ final class TwinPillIconButton: NSView {
                                         width: size.width, height: size.height), in: self)
       return
     }
-    // `.body.bold()` is 13 pt semibold for a symbol (above). Today's `PressShrinkButtonStyle` holds the button at
-    // `.scaleEffect(0.9999)` at rest, and under that transform SwiftUI lays the symbol out on whole points, not pixels:
-    // its frame centred and rounded to a point, the glyph's pad in it by the 1x rule (`pointGrid`). On macOS 27 at 2x
-    // today's translator glyph sat 5 pt into its 24 pt button and the twin's 4 (frame at 2.5, pad 1.5): 2 px apart
-    // (the layers read on a test Mac). At 1x it's the pixel rule, unchanged.
+    // `.body.bold()` is 13 pt semibold for a symbol (above).
+    let scale = window?.backingScaleFactor ?? 2
     guard let image = TwinSymbols.image(symbol, pointSize: 13, weight: .semibold, color: color, appearance: appearance,
-                                        scale: window?.backingScaleFactor ?? 2, pointGrid: true) else { return }
+                                        scale: scale) else { return }
     image.apply(to: glyph)
-    // Its bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`), its frame on whole points.
-    TwinPixelSnap.place(glyph, CGRect(x: TwinPixel.round(bounds.midX - image.size.width / 2, scale: 1),
-                                      y: TwinPixel.round(bounds.midY - image.size.height / 2, scale: 1),
-                                      width: image.size.width, height: image.size.height), in: self)
+    // Centred as SwiftUI centres it (a picture by its box: on macOS 27 at 2x today's translator glyph sat 5 pt into its
+    // 24 pt button and the twin's frame-centred one 4), its bitmap 1:1 on today's pixels
+    // (`TwinPixelSnap`).
+    TwinPixelSnap.place(glyph, CGRect(origin: image.origin(centredIn: bounds, scale: scale), size: image.size), in: self)
   }
 
   override func updateTrackingAreas() {

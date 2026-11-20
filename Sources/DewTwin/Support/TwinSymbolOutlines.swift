@@ -120,6 +120,11 @@ enum TwinSymbolOutlines {
         return (k * m1).rounded() + (k * box - 0.0001).rounded(.up) + (k * m2).rounded()
       }
 
+      /// The picture's pad before the glyph's box, and the box's whole-pixel extent, in points (the layer SwiftUI shows a
+      /// picture in: pixel-symbols dump, kind I).
+      func pad(_ pointSize: CGFloat, scale: CGFloat) -> CGFloat { (pointSize * scale / 100 * m1).rounded() / scale }
+      func cell(_ pointSize: CGFloat, scale: CGFloat) -> CGFloat { (pointSize * scale / 100 * box - 0.0001).rounded(.up) / scale }
+
       /// The outline's leading edge in the frame, in points; `bottom`: the box at the bottom of its cell.
       func lead(_ pointSize: CGFloat, scale: CGFloat, bottom: Bool) -> CGFloat {
         let k = pointSize * scale / 100
@@ -228,7 +233,6 @@ enum TwinSymbolOutlines {
     var pointSize: CGFloat
     var weight: CGFloat
     var scale: CGFloat
-    var pointGrid = false
   }
 
   /// An outline placed for showing: in the symbol's image (26), or in SwiftUI's frame for it, `size` (27). Not
@@ -241,6 +245,8 @@ enum TwinSymbolOutlines {
     var layers = 1
     /// The fills and their cut-outs, placed as `path`; nil: `path` filled is the symbol.
     var drawing: [Fill]? = nil
+    /// A single-layer picture's box in its frame (macOS 27): what SwiftUI centres (`TwinSymbols.Rendered.origin`).
+    var box: CGRect? = nil
   }
 
   /// `placed` filled in `color` into `ctx` (its space the placement's, y down): the outline, or each fill over the ones
@@ -298,15 +304,12 @@ enum TwinSymbolOutlines {
 
   /// `outline`, and on macOS 27 the frame SwiftUI gives the symbol (the path is placed in that frame, not the image),
   /// also where SwiftUI draws it as a picture.
-  /// `dark`: in a dark appearance, the table's dark drawing of the symbol where it has one (`hasDark`). `pointGrid`: laid
-  /// out on whole points, as SwiftUI lays out a symbol under a transform (`PressShrinkButtonStyle`'s rest
-  /// `.scaleEffect(0.9999)`): the 27 rule at 1x, the picture still made at `scale`.
-  static func placed(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, symbol: NSImage, scale: CGFloat, dark: Bool = false,
-                     pointGrid: Bool = false) -> Placed? {
+  /// `dark`: in a dark appearance, the table's dark drawing of the symbol where it has one (`hasDark`).
+  static func placed(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, symbol: NSImage, scale: CGFloat, dark: Bool = false) -> Placed? {
     guard route == .pdfpath else { return nil }
     if dark, drawnDifferentlyInDark.contains(name), !hasDark(name) { return nil }
     let tableName = dark && hasDark(name) ? "\(name):dark" : name
-    let key = PlacedKey(name: tableName, pointSize: pointSize, weight: weight.rawValue, scale: scale, pointGrid: pointGrid)
+    let key = PlacedKey(name: tableName, pointSize: pointSize, weight: weight.rawValue, scale: scale)
     if let known = placedCache[key] { return known }
     // Launch tally (`DEW_LAUNCH_MARKS=1`): the table read and each placement, inside `symbols.image`.
     let launchTally = TwinLaunchTally.begin()
@@ -316,9 +319,11 @@ enum TwinSymbolOutlines {
         // macOS 27: a picture at 11, 13 and 17 pt at every weight, and for the symbols the table marks (every
         // multi-layer one: its layers' outlines filled in one ink).
         let shape = entry.fills == 1 && !entry.picture && entry.drawing == nil && ![11, 13, 17].contains(pointSize)
-        return place(entry.outline, frame, pointSize: pointSize, scale: pointGrid ? 1 : scale).map { at in
+        return place(entry.outline, frame, pointSize: pointSize, scale: scale).map { at in
           Placed(path: at.path, size: at.size, isShape: shape, layers: entry.fills,
-                 drawing: entry.drawing.flatMap { moved($0, at.move) })
+                 drawing: entry.drawing.flatMap { moved($0, at.move) },
+                 box: shape || entry.fills > 1 ? nil : CGRect(x: frame.x.pad(pointSize, scale: scale), y: frame.y.pad(pointSize, scale: scale),
+                                                              width: frame.x.cell(pointSize, scale: scale), height: frame.y.cell(pointSize, scale: scale)))
         }
       }
       guard entry.fills == 1, drawsAsShape(pointSize: pointSize, weight: weight) else { return nil }

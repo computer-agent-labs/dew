@@ -456,7 +456,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     }
 
     /// The icons tab's glyph layers on its cells (`glyphLayers`): `title2`'s size in the primary, centred in each cell
-    /// at its frame's size, not rounded to a pixel (as today's picture).
+    /// as SwiftUI centres it, its offset in the cell rounded to a pixel but not the cell's own place (as today's picture).
     private func syncGlyphs() {
       let symbols = isEmoji ? [] : cells
       while glyphLayers.count > symbols.count { glyphLayers.removeLast().removeFromSuperlayer() }
@@ -479,8 +479,8 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
         glyph.isHidden = false
         drawn.apply(to: glyph)
         glyph.contentsScale = scale
-        let size = drawn.size
-        glyph.frame = CGRect(x: cell.rect.midX - size.width / 2, y: cell.rect.midY - size.height / 2, width: size.width, height: size.height)
+        // Centred as SwiftUI centres it in the cell (a picture by its box, rounded to a pixel in the cell: `origin`).
+        glyph.frame = CGRect(origin: drawn.origin(centredIn: cell.rect, scale: scale), size: drawn.size)
       }
       CATransaction.commit()
     }
