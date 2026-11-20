@@ -594,6 +594,8 @@ struct LazySearchView: View {
           // licence's link, isn't the row's.
           // Pointer action: lazy-search-click
           .modifier(LazySearchRowTap(enabled: option.style != .answer) {
+            // As a command key does: keys typed ahead reach the model first (a mode row would open holding them).
+            CommandBarFieldRegistry.catchUpTypedAhead()
             if !option.disabled && !model.pickOnClick(option) { model.choose(at: index) }
           })
           // Pointer action: none — highlights the row
