@@ -363,6 +363,7 @@ public struct BrowserImporter: Sendable {
     case (.chromium, .session):
       guard let file = ChromeSessionParser.latestSessionFile(profile: directory),
             let windows = ChromeSessionParser.parse(try ImportFileAccess.readData(file)) else { return nil }
+      scan.windows = Self.windowWorkspaces(browser: browser, chromeWindows: windows)
       return windows.reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }
     case (.firefox, .session) where browser == .zen:
       if let sidebar = try ZenSessionParser.sidebar(profile: directory) {
@@ -372,7 +373,9 @@ public struct BrowserImporter: Sendable {
       fallthrough
     case (.firefox, .session):
       guard let file = FirefoxImportReader.sessionFile(profile: directory) else { return nil }
-      return try FirefoxImportReader.session(data: try ImportFileAccess.readData(file)).reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }
+      let windows = try FirefoxImportReader.session(data: try ImportFileAccess.readData(file))
+      scan.windows = Self.windowWorkspaces(browser: browser, chromeWindows: windows)
+      return windows.reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }
     case (.firefox, .history):
       return try ImportFileAccess.withDatabaseCopy(of: directory.appendingPathComponent("places.sqlite")) { db in
         try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM moz_places WHERE url LIKE 'http%' AND last_visit_date IS NOT NULL") ?? 0
@@ -387,10 +390,15 @@ public struct BrowserImporter: Sendable {
     case (.safari, .cookies): return Set(try SafariImportReader.cookies(files: locator.safariCookieFiles(profileID: locator.safariProfileID(profile))).map(\.domain)).count
     case (.safari, .session):
       let filter = try safariSessionProfile(profileID: locator.safariProfileID(profile))
-      return try SafariImportReader.session(tabsDatabase: locator.safariTabsDatabase, profile: filter).reduce(0) { $0 + $1.tabs.count }
+      let windows = try SafariImportReader.session(tabsDatabase: locator.safariTabsDatabase, profile: filter)
+      scan.windows = Self.windowWorkspaces(browser: browser, chromeWindows: windows.map(\.tabs), titles: windows.map(\.title))
+      return windows.reduce(0) { $0 + $1.tabs.count }
     case (.orion, .history): return try OrionImportReader.historyCount(profile: directory)
     case (.orion, .bookmarks): return try OrionImportReader.bookmarks(profile: directory).importableCount
-    case (.orion, .session): return try OrionImportReader.session(profile: directory).reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }
+    case (.orion, .session):
+      let windows = try OrionImportReader.session(profile: directory)
+      scan.windows = Self.windowWorkspaces(browser: browser, windows: windows)
+      return windows.reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }
     default: return nil
     }
   }
@@ -406,6 +414,9 @@ public struct BrowserImportScan: Sendable, Equatable {
   public var counts: [ImportDataType: Int] = [:]
   /// Arc / Zen: the spaces, pinned tabs and favorites (essentials) that would land.
   public var spaces: ImportedSidebar?
+  /// Chrome-like and Firefox: the windows as the workspaces they'd become (pinned tabs locked, tab groups folders, a
+  /// split view's second page a side page), for What comes over's rows.
+  public var windows: [ImportedSessionWorkspace]?
   /// macOS kept Dew out of the browser's data (Full Disk Access, or a declined "access data from …" prompt).
   public var blocked = false
 

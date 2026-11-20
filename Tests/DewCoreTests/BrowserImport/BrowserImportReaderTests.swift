@@ -1071,6 +1071,10 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(scan.counts[.passwords], 4)
     XCTAssertEqual(scan.counts[.cookies], 6, "sites with cookies, counted without the Keychain")
     XCTAssertEqual(scan.counts[.extensions], 1)
+    // What comes over's rows: the windows as the workspaces they'd become (a closed window and tab left out), the
+    // pinned tab locked.
+    XCTAssertEqual(scan.windows?.count, 2, "two open windows")
+    XCTAssertEqual(scan.windows?.flatMap(\.tabs).filter(\.locked).map(\.url.host), ["pinned.example.com"])
     XCTAssertFalse(scan.blocked)
   }
 
