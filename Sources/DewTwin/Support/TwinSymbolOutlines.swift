@@ -203,6 +203,19 @@ enum TwinSymbolOutlines {
     !(abs(weight.rawValue - NSFont.Weight.regular.rawValue) < 0.001 && [11, 13, 17].contains(pointSize))
   }
 
+  /// Whether the table holds a dark drawing of `name` (a `<name>:dark` line): on macOS 27 SwiftUI draws five
+  /// symbols differently under the dark colour scheme, the ink aside (face.smiling, circle.lefthalf.filled, pianokeys,
+  /// wand.and.stars, wand.and.stars.inverse: a filled face with its features cut out, the other half filled, the keys the
+  /// other way round, the wand's stars swapped). The other lines are the light drawing.
+  static func hasDark(_ name: String) -> Bool {
+    if let known = darkNames[name] { return known }
+    let found = weightNames.contains { lines[Substring("\(name):dark\t\($0)")] != nil }
+    darkNames[name] = found
+    return found
+  }
+  private static var darkNames: [String: Bool] = [:]
+  private static let weightNames = ["ultralight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"]
+
   private struct PlacedKey: Hashable {
     var name: String
     var pointSize: CGFloat
@@ -277,14 +290,16 @@ enum TwinSymbolOutlines {
 
   /// `outline`, and on macOS 27 the frame SwiftUI gives the symbol (the path is placed in that frame, not the image),
   /// also where SwiftUI draws it as a picture.
-  static func placed(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, symbol: NSImage, scale: CGFloat) -> Placed? {
+  /// `dark`: in a dark appearance, the table's dark drawing of the symbol where it has one (`hasDark`).
+  static func placed(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, symbol: NSImage, scale: CGFloat, dark: Bool = false) -> Placed? {
     guard route == .pdfpath else { return nil }
-    let key = PlacedKey(name: name, pointSize: pointSize, weight: weight.rawValue, scale: scale)
+    let tableName = dark && hasDark(name) ? "\(name):dark" : name
+    let key = PlacedKey(name: tableName, pointSize: pointSize, weight: weight.rawValue, scale: scale)
     if let known = placedCache[key] { return known }
     // Launch tally (`DEW_LAUNCH_MARKS=1`): the table read and each placement, inside `symbols.image`.
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("symbols.outline", launchTally) }
-    let found: Placed? = entry(name, weight: weight).flatMap { entry in
+    let found: Placed? = entry(tableName, weight: weight).flatMap { entry in
       if let frame = entry.frame {
         // macOS 27: a picture at 11, 13 and 17 pt at every weight, and for the symbols the table marks (every
         // multi-layer one: its layers' outlines filled in one ink).
