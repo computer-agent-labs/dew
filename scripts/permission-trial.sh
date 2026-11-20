@@ -30,6 +30,8 @@
 setopt no_unset pipe_fail err_exit
 ROOT="${0:A:h:h}"
 TRIAL_BASE=com.dewbrowser.macos.dev.permission-trial
+# Before the dev id moved to com.dewbrowser.macos.dev: an earlier run's copies are still forgotten.
+LEGACY_TRIAL_BASE=com.dewbrowser.macos.dev.permission-trial
 TRIAL_NAME="Dew Trial"
 SOURCE="$ROOT/build/DerivedData/Build/Products/Debug/Dew.app"
 TRIAL="$ROOT/build/permission-trial/$TRIAL_NAME.app"
@@ -41,7 +43,7 @@ last_id() { if [[ -s "$IDS" ]]; then tail -n 1 "$IDS"; fi }
 # What a launch without the trial's arguments left behind (macOS's own "Quit & Reopen"): that id's own data only, and
 # only a trial id's (never the dev or the production id, whatever the ids file says).
 forget_escaped() { # ID
-  [[ "$1" == "$TRIAL_BASE"* ]] || return 0
+  [[ "$1" == "$TRIAL_BASE"* || "$1" == "$LEGACY_TRIAL_BASE"* ]] || return 0
   pkill -f "$TRIAL/Contents/MacOS/Dew" 2>/dev/null || true
   rm -rf "$HOME/Library/Application Support/Dew ($1)" "$HOME/Library/Caches/$1" \
     "$HOME/Library/HTTPStorages/$1" "$HOME/Library/Saved Application State/$1.savedState"
@@ -51,7 +53,7 @@ forget_escaped() { # ID
 # A trial id that's done with: its permissions out of System Settings' lists, its data gone. (Its folder picks stay on
 # the folders, where nothing reaches them; with the id never used again, nothing can use them.)
 forget_id() { # ID
-  [[ "$1" == "$TRIAL_BASE"* ]] || return 0  # never the dev or the production id
+  [[ "$1" == "$TRIAL_BASE"* || "$1" == "$LEGACY_TRIAL_BASE"* ]] || return 0  # never the dev or the production id
   tccutil reset All "$1" >/dev/null 2>&1 || true
   forget_escaped "$1"
 }
@@ -80,16 +82,16 @@ done
 "$ROOT/scripts/dev-app.sh" stop --name permission-trial >/dev/null 2>&1 || true
 mkdir -p "${TRIAL:h}"
 TRIAL_ID="$(last_id)"
-if (( ! keep_grants )) || [[ -z "$TRIAL_ID" ]]; then
-  # Every earlier copy goes (the id this script used before ids were per run too), then a new id.
-  { if [[ -s "$IDS" ]]; then cat "$IDS"; fi; print -r -- "$TRIAL_BASE" } | sort -u | while read -r old; do forget_id "$old"; done
+if (( ! keep_grants )) || [[ "$TRIAL_ID" != "$TRIAL_BASE".* ]]; then
+  # Every earlier copy goes (and the one fixed id the script used before ids were per run), then a new id.
+  { if [[ -s "$IDS" ]]; then cat "$IDS"; fi; print -r -- "$LEGACY_TRIAL_BASE" } | sort -u | while read -r old; do forget_id "$old"; done
   if [[ -d "$TRIAL" ]]; then $LSREGISTER -u "$TRIAL" 2>/dev/null || true; fi
   rm -rf "$TRIAL" "$IDS"
   TRIAL_ID="$TRIAL_BASE.$(date +%Y%m%d-%H%M%S)"
   print -r -- "$TRIAL_ID" >> "$IDS"
 fi
 # Never the installed app's or the dev build's identity.
-[[ "$TRIAL_ID" == "$TRIAL_BASE".* && "$TRIAL_ID" != com.dewbrowser.macos && "$TRIAL_ID" != com.dewbrowser.macos.dev ]]
+[[ "$TRIAL_ID" == "$TRIAL_BASE".* ]]
 forget_escaped "$TRIAL_ID"
 
 rsync -a --delete "$SOURCE/" "$TRIAL/"

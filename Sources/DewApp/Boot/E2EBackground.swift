@@ -54,7 +54,7 @@ enum E2EBackground {
     systemClipboard = NSPasteboard.general
     let process = ProcessInfo.processInfo.processIdentifier
     for name in [NSPasteboard.Name.general, .find] {
-      privatePasteboards[name] = NSPasteboard(name: NSPasteboard.Name("com.dewbrowser.e2e.\(process).\(name.rawValue)"))
+      privatePasteboards[name] = NSPasteboard(name: NSPasteboard.Name("com.dewbrowser.macos.e2e.\(process).\(name.rawValue)"))
     }
     let type: AnyClass = NSPasteboard.self
     for (original, replacement) in [("generalPasteboard", #selector(NSPasteboard.e2eBackground_general)),

@@ -35,7 +35,7 @@ struct DewTarget: Sendable {
           let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0 else { return nil }
     guard kill(pid, 0) == 0 || errno == EPERM else { return nil }
     // A reused pid: the lock is only still held while that process is a Dew.
-    guard let app = NSRunningApplication(processIdentifier: pid), app.bundleIdentifier?.hasPrefix(DewWire.productionBundleIdentifier) == true
+    guard let app = NSRunningApplication(processIdentifier: pid), DewWire.isDew(bundleIdentifier: app.bundleIdentifier)
     else { return nil }
     return pid
   }
