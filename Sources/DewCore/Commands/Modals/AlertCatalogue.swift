@@ -76,6 +76,12 @@ public enum AlertCatalogue {
       ])
   }
 
+  /// "Quitting Dew?"'s text (⌘Q's first press): how to quit, and that the downloads in progress stop (quitting cancels
+  /// them, and they aren't resumed at the next launch).
+  public static func quitting(activeDownloads: Int) -> String {
+    ["Hold or double tap ⌘Q to quit the app.", downloadsStop(activeDownloads)].compactMap { $0 }.joined(separator: "\n\n")
+  }
+
   /// What switching to another account's data (or to none) does to the downloads in progress; nil when none run.
   public static func downloadsStop(_ count: Int) -> String? {
     switch count {

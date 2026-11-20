@@ -43,6 +43,18 @@ extension UISuites {
         try await ctx.waitUntil("Dew lists it, active everywhere", timeout: 10) {
           model.info(id)?.isEnabled == true && model.scope(of: id, in: env.context.currentWorkspaceID) == .global
         }
+        // A dropped CRX gets Chrome's "added" bubble (a test-only path: Dew's own installs are the Web Store's, whose
+        // post-install UI is off). Closed, as the `extpermissions` self-test does, so the steps below see only what the
+        // update and Dew's answers bring.
+        @MainActor func chromeWindows() -> [NSWindow] {
+          NSApp.windows.filter { NSStringFromClass(type(of: $0)).contains("NativeWidgetMacNSWindow") && $0.isVisible
+            && $0.alphaValue > 0.05 && !DewEngineBootstrap.isGhostWindow($0) }
+        }
+        _ = await ctx.poll(timeout: 5, interval: 0.1) { !chromeWindows().isEmpty }
+        for win in chromeWindows() {
+          ctx.log("after the drop install: \(Int(win.frame.width))x\(Int(win.frame.height)) \"\(win.title)\" (closed)")
+          win.close()
+        }
       }
 
       try await ctx.step("version 2 asks for every site: Chrome turns it off, Dew says so once") {
@@ -79,14 +91,14 @@ extension UISuites {
         _ = ctx.capture(w, "needs-permissions-prompt")
       }
 
-      try await ctx.step("Allow turns it on: Chrome's re-enable dialog is answered by the engine, never seen") {
+      try await ctx.step("Allow turns it on: Chrome's re-enable question is answered by the engine, no Chrome window seen") {
         final class Seen { var windows: Set<String> = []; var watching = true }
         let seen = Seen()
         Task { @MainActor in
           while seen.watching {
             for win in NSApp.windows where NSStringFromClass(type(of: win)).contains("NativeWidgetMacNSWindow") && win.isVisible
               && win.alphaValue > 0.05 && !DewEngineBootstrap.isGhostWindow(win) {
-              seen.windows.insert("\(Int(win.frame.width))x\(Int(win.frame.height))")
+              seen.windows.insert("\(Int(win.frame.width))x\(Int(win.frame.height)) \"\(win.title)\" \(SelfTestRunner.axTexts(win).prefix(6))")
             }
             try? await Task.sleep(for: .milliseconds(50))
           }
@@ -117,7 +129,7 @@ extension UISuites {
         ctx.expect(extensions.popup?.handle === popup, "the popup's page is still open under the prompt")
         let chromeShown = NSApp.windows.filter { NSStringFromClass(type(of: $0)).contains("NativeWidgetMacNSWindow") && $0.isVisible
           && $0.alphaValue > 0.05 && !DewEngineBootstrap.isGhostWindow($0) }
-        ctx.expect(chromeShown.isEmpty, "Chrome's own dialog isn't seen", "\(chromeShown.map { "\(Int($0.frame.width))x\(Int($0.frame.height)) alpha=\($0.alphaValue)" })")
+        ctx.expect(chromeShown.isEmpty, "Chrome's own dialog isn't seen", "\(chromeShown.map { "\(Int($0.frame.width))x\(Int($0.frame.height)) alpha=\($0.alphaValue) \"\($0.title)\" \(SelfTestRunner.axTexts($0).prefix(6))" })")
         extensions.answerExtensionPrompt(allow: false)   // what "Deny" runs
         try await ctx.waitUntil("the popup is back", timeout: 5) { env.modals.modal == .extensionPopup(extensionID: id) }
         try await ctx.waitUntil("its request got the answer", timeout: 8, poll: 0.2) {

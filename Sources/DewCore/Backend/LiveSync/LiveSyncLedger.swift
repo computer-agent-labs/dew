@@ -136,6 +136,18 @@ public final class LiveSyncLedger {
 
   public var hasWrites: Bool { replaceAll || metaDirty || !dirty.isEmpty }
 
+  /// `writes` (from `takeWrites`) weren't saved: their rows and meta are written again with the next batch, as the state
+  /// is then.
+  public func markUnsaved(_ writes: LiveStateWrites) {
+    if writes.replaceAll {
+      replaceAll = true
+      dirty.formUnion(Set(state.base.keys).union(state.pending.keys).union(state.held.keys).union(state.unapplied))
+    }
+    dirty.formUnion(writes.rows.map(\.key))
+    dirty.formUnion(writes.deleteKeys)
+    if writes.replaceAll || !writes.meta.isEmpty { metaDirty = true }
+  }
+
   /// What changed since the last call, as rows.
   public func takeWrites() -> LiveStateWrites? {
     guard hasWrites else { return nil }

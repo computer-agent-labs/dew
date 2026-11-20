@@ -12,6 +12,8 @@ enum TwinSettings {
   static let subtitleFont = NSFont.systemFont(ofSize: 11)
   static let groupLabelFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
   static var secondaryText: NSColor { NSColor.labelColor.opacity(0.62) }
+  /// Between groups (`SettingsMetrics.groupSpacing`).
+  static let groupSpacing: CGFloat = 24
 
   /// A row's control.
   enum Control {
@@ -64,6 +66,19 @@ enum TwinSettings {
     /// accessibility id.
     var buttonValue: String?
     var buttonValueID: String?
+    /// A default's extension that didn't install (`SettingsDefaultPicker`): the subtitle in Dew's orange with ⚠︎, and
+    /// the strip under the row (`installProblem`) with what happens meanwhile and Try again.
+    var warning = false
+    var installProblem: InstallProblem?
+  }
+
+  /// `SettingsInstallProblem`'s inputs: what happens meanwhile, whether a retry runs (a spinner and "Installing…" in
+  /// place of Try again), its E2E id's word, and the retry.
+  struct InstallProblem {
+    var meanwhile: String
+    var isRetrying: Bool
+    var id: String
+    var retry: () -> Void
   }
 
   struct Group {
@@ -95,7 +110,7 @@ enum TwinSettings {
     case .spinner: kind = "spinner"
     }
     let menu = "\(r.pickerDividersBefore.sorted())\(r.pickerSymbols.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })"
-    return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)|\(r.buttonValueID ?? "")"
+    return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)|\(r.buttonValueID ?? "")|\(r.warning)|\(r.installProblem.map { "\($0.id):\($0.isRetrying):\($0.meanwhile)" } ?? "")"
   }
 }
 
@@ -460,6 +475,8 @@ final class TwinSettingsRowView: NSView {
 
   private let title = TwinLabel(labelWithString: "")
   private let subtitle = TwinWrapLabel(wrappingLabelWithString: "")
+  /// A default's extension that didn't install: its strip under the row's text and control (`SettingsDefaultPicker`).
+  private var strip: TwinSettingsInstallStrip?
   private var control: NSView?
   private var custom: NSView?
   private let chevron = TwinStillLayer()
@@ -482,6 +499,12 @@ final class TwinSettingsRowView: NSView {
     subtitle.stringValue = row.subtitle ?? ""
     subtitle.isHidden = (row.subtitle ?? "").isEmpty
     addSubview(subtitle)
+    if row.warning, let text = row.subtitle { subtitle.attributedStringValue = TwinSettingsInstallStrip.warning(text) }
+    if let problem = row.installProblem {
+      let strip = TwinSettingsInstallStrip(problem)
+      addSubview(strip)
+      self.strip = strip
+    }
     switch row.control {
     case .none:
       break
@@ -666,6 +689,14 @@ final class TwinSettingsRowView: NSView {
 
   func height(width: CGFloat) -> CGFloat {
     if let make = row.custom { return make(width - row.indent).height }
+    let top = topHeight(width: width)
+    // The strip: 14 pt in at the sides, 2 pt into the row above it, 10 pt under it.
+    guard let strip else { return top }
+    return top - 2 + strip.height(width: width - 28 - row.indent) + 10
+  }
+
+  /// The row's own part (its text and control), above a strip.
+  private func topHeight(width: CGFloat) -> CGFloat {
     let textWidth = max(0, width - 28 - row.indent - slotWidth - 12)
     var h = ceil(title.intrinsicContentSize.height)
     if !subtitle.isHidden { h += 3 + ceil(subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude)).height) }
@@ -693,6 +724,7 @@ final class TwinSettingsRowView: NSView {
       custom.frame = CGRect(x: row.indent, y: 0, width: bounds.width - row.indent, height: make(bounds.width - row.indent).height)
       return
     }
+    let rowHeight = strip == nil ? bounds.height : topHeight(width: bounds.width)
     var end = bounds.width - 14
     if case .link = row.control {
       layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.04 : 0).cgColor(in: appearance)
@@ -700,19 +732,19 @@ final class TwinSettingsRowView: NSView {
                                        scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: chevron)
         end -= image.size.width
-        chevron.frame = CGRect(x: end, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+        chevron.frame = CGRect(x: end, y: (rowHeight - image.size.height) / 2, width: image.size.width, height: image.size.height)
         end -= 8
       }
       if !value.isHidden {
         let vs = value.intrinsicContentSize
         end -= vs.width - 4
-        value.frame = CGRect(x: end - 2, y: (bounds.height - vs.height) / 2, width: vs.width, height: vs.height)
+        value.frame = CGRect(x: end - 2, y: (rowHeight - vs.height) / 2, width: vs.width, height: vs.height)
         end -= 8
       }
     }
     if let control {
       let s = controlSize
-      control.frame = CGRect(x: end - s.width, y: snapCentre((bounds.height - s.height) / 2), width: s.width, height: s.height)
+      control.frame = CGRect(x: end - s.width, y: snapCentre((rowHeight - s.height) / 2), width: s.width, height: s.height)
       if let button = control as? TwinStandardButton, let label = button.content.subviews.first as? NSTextField {
         let ls = label.intrinsicContentSize
         label.frame = CGRect(x: (s.width - ls.width) / 2, y: (s.height - ls.height) / 2, width: ls.width, height: ls.height)
@@ -721,20 +753,24 @@ final class TwinSettingsRowView: NSView {
       if case .button = row.control, value.superview === self {
         let vs = value.intrinsicContentSize
         end -= vs.width - 4
-        value.frame = CGRect(x: end - 2, y: (bounds.height - vs.height) / 2, width: vs.width, height: vs.height)
+        value.frame = CGRect(x: end - 2, y: (rowHeight - vs.height) / 2, width: vs.width, height: vs.height)
         end -= 12
       }
     }
     title.textColor = .labelColor
-    subtitle.textColor = TwinSettings.secondaryText
+    if !row.warning { subtitle.textColor = TwinSettings.secondaryText }
     let ts = title.intrinsicContentSize
     let lead = 14 + row.indent
     let textWidth = max(0, end - lead)
     let ss = subtitle.isHidden ? .zero : subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude))
     let block = ts.height + (subtitle.isHidden ? 0 : 3 + ss.height)
-    let top = snapCentre((bounds.height - block) / 2)
+    let top = snapCentre((rowHeight - block) / 2)
     title.frame = CGRect(x: lead - 2, y: top, width: min(ts.width, textWidth + 4), height: ts.height)
     subtitle.frame = CGRect(x: lead - 2, y: top + ts.height + 3, width: textWidth + 4, height: ss.height)
+    if let strip {
+      let sw = bounds.width - 28 - row.indent
+      strip.frame = CGRect(x: 14 + row.indent, y: rowHeight - 2, width: sw, height: strip.height(width: sw))
+    }
   }
 
   override func updateTrackingAreas() {
@@ -815,5 +851,129 @@ final class TwinSettingsSwitch: NSSwitch {
       })
     }
     applyTint()
+  }
+}
+
+/// The strip under a default's row whose extension didn't install (`SettingsInstallProblem`): "<meanwhile> Dew tries again
+/// next time it opens." (11 pt, the label colour at 75 %, wrapping), and at its right Try again (the rows' bordered button,
+/// `preferences.button.<id>.retry`), or while that runs a small spinner and "Installing…" (at least 22 pt high); 10 pt in
+/// on the left, 6 on the right, 5 above and below, on Dew's orange at 12 % (r7).
+@MainActor
+final class TwinSettingsInstallStrip: NSView {
+  private let text = TwinWrapLabel(wrappingLabelWithString: "")
+  private let button: TwinStandardButton?
+  private let buttonLabel: TwinLabel?
+  private let spinner: NSProgressIndicator?
+  private let installing: TwinLabel?
+  private let fill = CAShapeLayer()
+
+  /// The row's subtitle as a problem Dew is fixing: ⚠︎ and the words, in Dew's orange (`SettingsRowText`'s `warning`).
+  static func warning(_ subtitle: String) -> NSAttributedString {
+    let out = NSMutableAttributedString()
+    let font = TwinSettings.subtitleFont
+    if let image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: font.pointSize, weight: .regular)) {
+      let attachment = NSTextAttachment()
+      attachment.image = image
+      out.append(NSAttributedString(attachment: attachment))
+      out.append(NSAttributedString(string: " "))
+    }
+    out.append(NSAttributedString(string: subtitle))
+    out.addAttributes([.font: font, .foregroundColor: Swatch.orange], range: NSRange(location: 0, length: out.length))
+    return out
+  }
+
+  init(_ problem: TwinSettings.InstallProblem) {
+    if problem.isRetrying {
+      let spinner = NSProgressIndicator()
+      spinner.style = .spinning
+      spinner.controlSize = .mini
+      spinner.isIndeterminate = true
+      spinner.startAnimation(nil)
+      self.spinner = spinner
+      let label = TwinLabel(labelWithString: "Installing…")
+      label.font = TwinSettings.subtitleFont
+      label.textColor = TwinSettings.secondaryText
+      installing = label
+      button = nil
+      buttonLabel = nil
+    } else {
+      let button = TwinStandardButton()
+      let label = TwinLabel(labelWithString: "Try again")
+      label.font = TwinSettings.titleFont
+      button.content.addSubview(label)
+      button.color = NSColor.secondaryLabelColor.opacity(0.3)
+      button.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
+      button.action = problem.retry
+      button.setAccessibilityLabel("Try again")
+      button.setAccessibilityIdentifier("preferences.button.\(problem.id).retry")
+      E2EViewFramesTwin.tag(button, "preferences.button.\(problem.id).retry")
+      self.button = button
+      buttonLabel = label
+      spinner = nil
+      installing = nil
+    }
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.addSublayer(fill)
+    text.isSelectable = false
+    text.font = TwinSettings.subtitleFont
+    text.stringValue = "\(problem.meanwhile) Dew tries again next time it opens."
+    addSubview(text)
+    for view in [button, spinner, installing] as [NSView?] { if let view { addSubview(view) } }
+    E2EViewFramesTwin.tag(self, "preferences.\(problem.id).problem")
+    if let spinner { E2EViewFramesTwin.tag(spinner, "preferences.\(problem.id).installing") }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var trailingSize: CGSize {
+    if let buttonLabel {
+      let s = buttonLabel.intrinsicContentSize
+      return CGSize(width: s.width - 4 + 8 + 20, height: s.height + 4)
+    }
+    let s = installing?.intrinsicContentSize ?? .zero
+    return CGSize(width: 12 + 6 + s.width - 4, height: max(22, s.height))
+  }
+
+  private func textHeight(_ width: CGFloat) -> CGFloat {
+    let w = max(0, width - 10 - 6 - trailingSize.width - 8)
+    return ceil(text.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude)).height)
+  }
+
+  func height(width: CGFloat) -> CGFloat { max(textHeight(width), trailingSize.height) + 10 }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    fill.frame = bounds
+    fill.path = TwinShapes.continuous(bounds, radius: 7)
+    fill.fillColor = Swatch.orange.opacity(0.12).cgColor(in: appearance)
+    CATransaction.commit()
+    text.textColor = NSColor.labelColor.opacity(0.75)
+    let t = trailingSize
+    let tx = bounds.width - 6 - t.width
+    let th = textHeight(bounds.width)
+    text.frame = CGRect(x: 10 - 2, y: (bounds.height - th) / 2, width: max(0, tx - 8 - 10) + 4, height: th)
+    if let button, let buttonLabel {
+      button.frame = CGRect(x: tx, y: (bounds.height - t.height) / 2, width: t.width, height: t.height)
+      let ls = buttonLabel.intrinsicContentSize
+      buttonLabel.frame = CGRect(x: (t.width - ls.width) / 2, y: (t.height - ls.height) / 2, width: ls.width, height: ls.height)
+    }
+    if let spinner, let installing {
+      spinner.frame = CGRect(x: tx, y: (bounds.height - 12) / 2, width: 12, height: 12)
+      let s = installing.intrinsicContentSize
+      installing.frame = CGRect(x: tx + 12 + 6 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
   }
 }

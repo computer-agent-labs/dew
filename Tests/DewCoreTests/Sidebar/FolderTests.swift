@@ -255,7 +255,7 @@ final class FolderLayoutTests: XCTestCase {
     put(a, in: f); put(b, in: f, 0); put(c, in: f, 1)
     FolderLayout.normalize(ws)
     actions.takeOutOfFolder([a, b, c])
-    XCTAssertEqual(shown, ["a", "b", "c", "[F]", "-D()", "-E()"], "in their order")
+    XCTAssertEqual(shown, ["[F]", "-D()", "-E()", "a", "b", "c"], "in their order, the pages under the folder")
   }
 
   func testTurningADividersOnlyPageIntoADividerKeepsThatOneAboveIt() {
@@ -495,6 +495,19 @@ final class FolderLayoutTests: XCTestCase {
     actions.toggleSelection(d)
     actions.extendSelection(to: c)
     XCTAssertEqual(Set(ws.liveState.selection.map(\.title)), ["d", "c"], "as shown: the folder above the page under it")
+    // From a page whose subpages are closed (⌘-click takes them along, hidden): the range starts at that page.
+    actions.clearSelection(in: ws)
+    b.collapseChildren = true
+    actions.toggleSelection(b)
+    actions.extendSelection(to: d)
+    XCTAssertEqual(Set(ws.liveState.selection.map(\.title)), ["b", "b1", "c", "d"])
+    // The last pick a Side page: the range runs from the last Main page picked (it toggled only the clicked page).
+    actions.clearSelection(in: ws)
+    let s = tab("s"); s.displayInSideView = true
+    actions.toggleSelection(a)
+    actions.toggleSelection(s)
+    actions.extendSelection(to: c)
+    XCTAssertEqual(Set(ws.liveState.selection.map(\.title)), ["a", "s", "b", "b1", "c"])
     _ = b1
   }
 
@@ -536,6 +549,47 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(shown, ["[F]", "a", "-D(b)", "c"])
     actions.moveTabDown(b)
     XCTAssertEqual(shown, ["[F]", "a", "-D()", "b", "c"])
+  }
+
+  /// New Folder with Selected Pages: a folder of them; with only Side pages selected (none can go in a
+  /// folder) it can't run, rather than make an empty folder and leave them where they are.
+  func testNewFolderWithSelectedPagesNeedsAPageThatCanGoInAFolder() {
+    let a = tab("a"); let s1 = tab("s1"); let s2 = tab("s2")
+    s1.displayInSideView = true; s2.displayInSideView = true
+    ws.liveState.selection = [s1, s2]
+    XCTAssertFalse(actions.canMakeNewFolder(in: ws))
+    XCTAssertNil(actions.newFolder(in: ws))
+    XCTAssertTrue(ws.folders.isEmpty, "no empty folder")
+
+    ws.liveState.selection = [a, s1]
+    XCTAssertTrue(actions.canMakeNewFolder(in: ws))
+    guard case .folder(let f)? = actions.newFolder(in: ws) else { return XCTFail("a folder of the Main page") }
+    XCTAssertEqual(FolderLayout.pages(in: f), [a])
+
+    ws.liveState.selection = []
+    XCTAssertTrue(actions.canMakeNewFolder(in: ws), "no selection: an empty folder")
+  }
+
+  /// A folder's only page leaving it downward goes under the folder, which stays where it was, as a divider does:
+  /// Take Out of Folder ("right under the folder") and ⌥J.
+  func testAFoldersOnlyPageLeavingItDownwardGoesUnderIt() {
+    tab("w"); let p = tab("p"); tab("x")
+    let f = folder("F")
+    put(p, in: f)
+    FolderLayout.normalize(ws)
+    XCTAssertEqual(shown, ["w", "[F]", "p", "x"])
+    actions.takeOutOfFolder([p])
+    XCTAssertEqual(shown, ["w", "[F]", "p", "x"], "Take Out of Folder: right under the folder")
+    XCTAssertNil(p.folderID)
+
+    put(p, in: f)
+    FolderLayout.normalize(ws)
+    actions.moveTabDown(p)
+    XCTAssertEqual(shown, ["w", "[F]", "p", "x"], "⌥J: out of the folder, under it")
+    XCTAssertNil(p.folderID)
+    actions.moveTabUp(p)
+    XCTAssertEqual(shown, ["w", "[F]", "p", "x"], "⌥K: back in")
+    XCTAssertTrue(p.folderID == f.id)
   }
 
   func testMovingPastAClosedFolderJumpsOverIt() {
@@ -1370,6 +1424,25 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertTrue(a.workspace === ws && a1.workspace === ws)
     XCTAssertTrue(FolderLayout.folder(of: a) === f && FolderLayout.divider(of: a) === f.dividers[0], "back under its divider")
     XCTAssertTrue(FolderLayout.folder(of: a1) === f)
+  }
+
+  /// A page moved to another workspace (its tile, Move to) leaves its folder, which is its old workspace's: moved back
+  /// it's loose, before a relaunch as after one. Undo puts it back in.
+  func testAPageMovedToAnotherWorkspaceLeavesItsFolderAndUndoPutsItBack() {
+    let a = tab("a"); let a1 = tab("a1", parent: a); tab("b")
+    let f = folder("F")
+    put(a, in: f)
+    FolderLayout.normalize(ws)
+    let other = Fixture.workspace("Other", in: library)
+    actions.moveTab(a, to: other)
+    XCTAssertNil(a.folderID)
+    XCTAssertNil(a1.folderID)
+    actions.moveTab(a, to: ws)
+    XCTAssertNil(FolderLayout.folder(of: a), "back as a loose page")
+    effects.performUndo()
+    effects.performUndo()
+    XCTAssertTrue(a.workspace === ws)
+    XCTAssertTrue(FolderLayout.folder(of: a) === f && FolderLayout.folder(of: a1) === f, "Undo: back in its folder")
   }
 
   func testMovingPagesAsANewDividerIntoAnotherWorkspacesFolder() throws {

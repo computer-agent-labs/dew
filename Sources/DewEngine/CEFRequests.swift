@@ -32,6 +32,7 @@ final class CEFPermissionRequest: PermissionRequest {
     if k.contains(.other) { s.insert(.other) }
     return s
   }
+  var canAllowOnce: Bool { core.canAllowOnce }
   func respond(_ decision: PermissionDecision, remember: Bool) {
     switch decision {
     case .allow: core.respond(with: .allow, remember: remember)
@@ -161,6 +162,7 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
     askedInApp = true
   }
   var site: URL? { core.mediaSite }
+  var canAllowOnce: Bool { core.mediaCanAllowOnce }
   /// Chromium's fake capture devices (tests) never need the macOS permission.
   static var usesFakeDevices = false
   /// Automation: how long an allowed fake-device answer takes to reach the engine, standing in for macOS asking (0: at once).

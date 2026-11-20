@@ -48,10 +48,28 @@ final class TwinPasswordsPage: NSView {
     var rows: [TwinSettings.Row] = []
     if let provider {
       let choices = provider.passwordManagerChoices.filter { $0.id != ExtensionDefaults.off }
-      rows.append(TwinSettings.Row(title: "Password manager", subtitle: "Fills in and saves your logins, addresses and cards.",
-                                   control: .picker(id: nil, titles: choices.map(\.title),
-                                                    selected: { choices.firstIndex { $0.id == provider.currentPasswordManager } ?? 0 },
-                                                    pick: { provider.setDefaultPasswordManager(choices[$0].id) })))
+      // Didn't install (offline, the store or Chrome said no): the pick stays, and the row says so, with Try again
+      // (`SettingsDefaultPicker`).
+      let install = provider.defaultInstall(.passwordManager)
+      let failed = install?.hasFailed == true
+      let current = provider.currentPasswordManager
+      let filling = provider.passwordManagerChoices.first { $0.id == current }?.title
+      let subtitle = install.map { $0.hasFailed ? "\($0.name) didn't install" : $0.isInstalling ? "Installing \($0.name)…" : nil } ?? nil
+      var row = TwinSettings.Row(title: "Password manager", subtitle: subtitle ?? "Fills in and saves your logins, addresses and cards.",
+                                 control: .picker(id: nil, titles: choices.map(\.title),
+                                                  selected: { choices.firstIndex { $0.id == provider.currentPasswordManager } ?? 0 },
+                                                  pick: { provider.setDefaultPasswordManager(choices[$0].id) }))
+      row.frameID = "preferences.passwords.manager"
+      row.warning = failed
+      if let install, failed {
+        row.installProblem = .init(meanwhile: current == ExtensionDefaults.off || filling == nil ? "Nothing fills in your logins until it's in."
+                                     : "\(filling ?? "") fills in your logins until it's in.",
+                                   isRetrying: install.isInstalling, id: "passwords.manager") { [weak self] in
+          provider.retryDefaultInstall(.passwordManager)
+          self?.rebuildGroup()
+        }
+      }
+      rows.append(row)
     }
     let view = TwinSettingsGroupView(app: app, group: TwinSettings.Group(title: nil, footer: nil, rows: rows)) { [weak self] in self?.rebuildGroup() }
     addSubview(view)
@@ -774,7 +792,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       text.font = .systemFont(ofSize: 13)
       addSubview(text)
       let copy = TwinBasicButton(symbol: "doc.on.doc")
-      copy.action = { [weak self] in self?.copyValue(title) }
+      copy.action = { [weak self] in self?.copyValue(title, secret: secure) }
       copy.setAccessibilityLabel("Copy \(title.lowercased())")
       addSubview(copy)
       fieldTips.append(TwinToolTip(on: copy, app: app, text: { "Copy \(title.lowercased())" }))
@@ -832,8 +850,9 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     needsLayout = true
   }
 
-  private func copyValue(_ key: String) {
-    system.context.copyToPasteboard(value(key))
+  /// A password goes on the clipboard concealed and for this Mac only (`copySecretToPasteboard`, SecretClipboard).
+  private func copyValue(_ key: String, secret: Bool) {
+    if secret { system.context.copySecretToPasteboard(value(key)) } else { system.context.copyToPasteboard(value(key)) }
     system.context.showToast(ToastRequest(title: "\(key) copied!", icon: "clipboard.fill", importance: .critical))
   }
 

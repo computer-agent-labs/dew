@@ -26,12 +26,12 @@ public protocol HindsightControlling: AnyObject {
   func deleteLockedCopies()
   /// The kept pages whose words match, best first.
   func search(_ text: String, limit: Int) async -> [HindsightHit]
-  /// What was kept of these pages goes. Returns how many versions went.
-  @discardableResult func forget(urls: [URL]) async -> Int
+  /// What was kept of these pages goes.
+  @discardableResult func forget(urls: [URL]) async -> HindsightForgot
   /// What was read since `since` goes.
-  @discardableResult func forget(since: Date) async -> Int
+  @discardableResult func forget(since: Date) async -> HindsightForgot
   /// Never keep `url`'s site again, and forget what was kept of it.
-  func exclude(siteOf url: URL) async
+  @discardableResult func exclude(siteOf url: URL) async -> HindsightForgot
   /// Keep a site again.
   func include(site: String)
   /// Nothing is kept until `until` (`distantFuture`: until resumed); nil resumes.
@@ -40,6 +40,15 @@ public protocol HindsightControlling: AnyObject {
   func showKept(url: URL) async -> Bool
   /// Writes every kept page as a Markdown file into a folder the person picks.
   func exportMarkdown()
+}
+
+/// What one of Hindsight's forgets did: how many kept versions went, or that it waits because Hindsight can't reach its
+/// key now; it's applied as soon as the store opens (`HindsightLink`, `hindsight-pending.json`).
+public enum HindsightForgot: Equatable, Sendable {
+  case forgot(Int)
+  case waiting
+
+  public var count: Int { if case let .forgot(n) = self { n } else { 0 } }
 }
 
 public extension HindsightControlling {

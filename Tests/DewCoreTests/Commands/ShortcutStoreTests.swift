@@ -222,6 +222,63 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(reloaded.shortcuts(for: .undoLastAction), [Shortcut("u"), Shortcut("z", .command)])
   }
 
+  /// Settings › Shortcuts: pressing a key box's own key again, or a key the command already has, changes nothing: no
+  /// remap is saved (no "1 changed", no Reset, its place in the order and its hint stay), and no key is listed twice.
+  /// Taking an added key away again leaves the command as it started.
+  func testRecordingAKeyTheCommandHasChangesNothing() {
+    for mode in [ShortcutMappingMode.modern, .traditional] {
+      var settings = CommandSettings()
+      settings.shortcutMappingMode = mode
+      let (store, persistence) = makeStore(settings)
+      // A command with more than one key of its own (Done in Traditional: D and ⌘D).
+      let remappable = Set(CommandRegistry.standard.remappableOrder)
+      guard let id = store.standardMapping.entries.first(where: { remappable.contains($0.id) && $0.shortcuts.count > 1 })?.id else {
+        return XCTFail("\(mode): a command with two keys")
+      }
+      let defaults = store.shortcuts(for: id)
+      let order = store.standardMapping.ids
+      let hint = store.hintShortcut(for: id)
+
+      store.update(defaults[0], replacing: defaults[0], for: id)
+      XCTAssertFalse(store.isRemapped(id), "\(mode): the same key again isn't a remap")
+      XCTAssertEqual(store.remappedCount, 0, "\(mode)")
+      XCTAssertTrue(store.isDefaultMapping, "\(mode)")
+      XCTAssertEqual(store.standardMapping.ids, order, "\(mode): its place in the order stays")
+      XCTAssertEqual(store.hintShortcut(for: id), hint, "\(mode): its hint stays")
+      XCTAssertNil(persistence.load()?.remappedCommands[id.rawValue], "\(mode): nothing saved")
+
+      store.update(defaults[1], replacing: defaults[0], for: id)
+      XCTAssertEqual(store.shortcuts(for: id).filter { $0 == defaults[1] }.count, 1, "\(mode): a key it has isn't listed twice")
+      XCTAssertTrue(store.conflictingShortcuts.isEmpty, "\(mode): no clash with itself")
+      store.resetToDefault(id)
+
+      store.update(Shortcut("8", [.control, .option]), replacing: nil, for: id)
+      XCTAssertTrue(store.isRemapped(id), "\(mode): a new key is a remap")
+      store.clear(Shortcut("8", [.control, .option]), for: id)
+      XCTAssertFalse(store.isRemapped(id), "\(mode): taken away again, it's back to its defaults")
+      XCTAssertEqual(store.shortcuts(for: id), defaults, "\(mode)")
+
+      // Save page's `b` given to another command (Save page gives way): its ⌘S again is still no change.
+      store.update(Shortcut("b"), replacing: nil, for: .tidyWorkspace)
+      let save = store.shortcuts(for: .savePage)
+      XCTAssertFalse(save.contains(Shortcut("b")), "\(mode): b gave way")
+      guard let kept = save.first else { XCTFail("\(mode): Save page keeps a key"); continue }
+      store.update(kept, replacing: kept, for: .savePage)
+      XCTAssertFalse(store.isRemapped(.savePage), "\(mode): Save page's own key again isn't a remap")
+      XCTAssertEqual(store.shortcuts(for: .savePage), save, "\(mode)")
+    }
+  }
+
+  /// "Reset to default" counts the keys of the person's own commands too (it resets them): never "Reset 0 shortcuts".
+  func testRemappedCountCountsYourOwnCommands() {
+    let (store, _) = makeStore()
+    let own = UserCommands.id(UUID())
+    store.extraRemappableOrder = [own]
+    store.setShortcuts([Shortcut("8", [.control, .option])], for: own)
+    XCTAssertFalse(store.isDefaultMapping)
+    XCTAssertEqual(store.remappedCount, 1)
+  }
+
   func testMultipleShortcutsAddClearAndReset() {
     let (store, _) = makeStore()
     store.update(Shortcut("n", [.command, .option]), replacing: nil, for: .renameMainPage)

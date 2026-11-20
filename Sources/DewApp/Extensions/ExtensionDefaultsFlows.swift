@@ -12,10 +12,17 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
       + [ExtensionDefaultChoice(id: ExtensionDefaults.off, title: "No password manager", icon: .symbol("viewfinder"))]
   }
 
-  /// Dew Ad Blocker, uBlock Origin Lite (recommended) and installed ad blockers, "None (show ads)".
+  /// Dew's ad blocker, uBlock Origin Lite (its id once Dew installed it as the pick, "dew" until then), the other known
+  /// ad blockers, "None (show ads)".
   var adBlockerChoices: [ExtensionDefaultChoice] {
-    [ExtensionDefaultChoice(id: ExtensionDefaults.builtIn, title: "Dew Ad Blocker", subtitle: "Dew default", icon: .symbol("shield.checkerboard"))]
-      + ExtensionDefaults.adBlockers.map(choice)
+    let uBOL = UBlockOriginLite.id
+    var dews = ExtensionDefaults.adBlockers.first { $0.id == uBOL }.map(choice)
+      ?? ExtensionDefaultChoice(id: uBOL, title: UBlockOriginLite.name, icon: .symbol("shield.checkerboard"))
+    dews.id = currentAdBlocker == uBOL ? uBOL : ExtensionDefaults.builtIn
+    dews.subtitle = "Dew default"
+    dews.help = "A free, open-source blocker. Dew installs and updates it."
+    return [dews]
+      + ExtensionDefaults.adBlockers.filter { $0.id != uBOL }.map(choice)
       + [ExtensionDefaultChoice(id: ExtensionDefaults.off, title: "None (show ads)", icon: .symbol("eye.circle.fill"))]
   }
 
@@ -31,32 +38,68 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
   var currentPasswordManager: String { ExtensionDefaults.normalizedPasswordManager(model.settings.defaultPasswordManager) }
   var currentAdBlocker: String { model.settings.defaultAdBlocker }
 
+  func shownDefault(_ kind: ExtensionDefaultKind) -> String {
+    model.pendingDefaults[kind] ?? (kind == .adBlocker ? currentAdBlocker : currentPasswordManager)
+  }
+
   // MARK: Changing defaults
 
-  /// Old `setDefaultPasswordManager`: extension choices are activated everywhere and pinned; not-yet-installed ones
-  /// open their Web Store page and are set up once installed.
-  func setDefaultPasswordManager(_ id: String) {
-    model.setDefaultPasswordManager(id)
-    adoptDefault(id)
+  /// Extension choices are activated everywhere and pinned. One not installed yet
+  /// installs in the background, with no store page (`DefaultExtensionInstalls`), and becomes the default once it's in;
+  /// until then the default stays as it was (Dew Keychain keeps filling).
+  func setDefaultPasswordManager(_ id: String) { pickDefault(id, kind: .passwordManager, install: .now(announce: true)) }
+
+  func setDefaultAdBlocker(_ id: String) { pickDefault(id, kind: .adBlocker, install: .now(announce: true)) }
+
+  /// Setup's picks: quiet. Dew's own ad blocker waits until the person leaves Browse in peace (`installDewAdBlocker`);
+  /// a password manager installs at once, behind the setup.
+  func setDefaultInSetup(_ id: String, kind: ExtensionDefaultKind) {
+    pickDefault(id, kind: kind, install: id == ExtensionDefaults.builtIn ? .later : .now(announce: false))
   }
 
-  func setDefaultAdBlocker(_ id: String) {
-    model.setDefaultAdBlocker(id)
-    adoptDefault(id)
+  enum DefaultInstallTiming: Equatable {
+    case now(announce: Bool)
+    case later
   }
 
-  private func adoptDefault(_ id: String) {
-    guard id != ExtensionDefaults.builtIn, id != ExtensionDefaults.off else { return }
-    if model.info(id) != nil {
-      model.move(id, to: .global, from: currentWorkspaceID)
-      model.setPinned(id, in: currentWorkspaceID, pinned: true)
-      Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
-    } else {
-      model.expectInstall(id, scope: .global)
-      pendingDefaultIDs.insert(id)
-      // Picking it again (onboarding, Preferences, an import's offer) shows the store page already open, not another.
-      context.openWebStorePage(id)
+  /// Dew's own ad blocker is uBlock Origin Lite once it's in (`DefaultExtensionInstalls`); not installed (or on its way
+  /// out), picking it is picking Dew's own, which installs it. Another pick turns the blocker extension it replaces off,
+  /// so two blockers never run at once. None (show ads) uninstalls uBlock Origin Lite, whoever installed it: picked
+  /// again, Dew installs it again.
+  private func pickDefault(_ id: String, kind: ExtensionDefaultKind, install: DefaultInstallTiming) {
+    let before = kind == .adBlocker ? currentAdBlocker : currentPasswordManager
+    let uBOL = UBlockOriginLite.id
+    let id = kind == .adBlocker && id == uBOL && (model.info(uBOL) == nil || model.adBlockerRemoval != nil) ? ExtensionDefaults.builtIn : id
+    if let waiting = model.pendingDefaults[kind], waiting != id { pendingDefaultIDs.remove(waiting) }
+    if model.pickDefault(id, kind: kind) {
+      // None: uBlock Origin Lite is on its way out (`ExtensionsModel.pickDefault`), off in Chrome first (it stays off if
+      // the uninstall fails, whatever the blocker was before); its popup closes, its icons go after.
+      if kind == .adBlocker, id == ExtensionDefaults.off, let removal = model.adBlockerRemoval {
+        if popup?.extensionID == uBOL { closePopup() }
+        Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
+        Task { @MainActor [weak self] in
+          await removal.value
+          if let self, model.info(uBOL) == nil { removeIconFiles(uBOL) }
+        }
+      }
+      // The blocker it replaces goes off: two blockers never run at once.
+      if kind == .adBlocker, before != id, model.info(before) != nil {
+        model.move(before, to: .disabled, from: currentWorkspaceID)
+        Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
+      }
+      if kind == .adBlocker, id == ExtensionDefaults.builtIn, case .now(let announce) = install { installDewAdBlocker(announce: announce) }
+      adoptDefault(id)
+      return
     }
+    if case .now(let announce) = install { installDefaultExtension(id, kind: kind, announce: announce) }
+  }
+
+  /// An installed extension as the default: on everywhere and pinned.
+  func adoptDefault(_ id: String) {
+    guard id != ExtensionDefaults.builtIn, id != ExtensionDefaults.off, model.info(id) != nil else { return }
+    model.move(id, to: .global, from: currentWorkspaceID)
+    model.setPinned(id, in: currentWorkspaceID, pinned: true)
+    Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
   }
 
   /// Called after installs: finishes default adoption, or offers to make a new password manager / ad blocker default.
@@ -115,9 +158,12 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
       return
     }
     let kind = isPasswordManager ? "password manager" : "ad blocker"
+    let after = isPasswordManager ? "Dew Keychain takes over once it's gone."
+      : id == UBlockOriginLite.id ? "Ads show once it's gone. Turn it on again in Settings › Websites."
+      : "\(UBlockOriginLite.name), Dew's ad blocker, takes over once it's gone."
     env.modals.present(.sensitiveOperation(SensitiveOperation(
       title: "Uninstall \(info.name)?",
-      message: "It's your \(kind). \(isPasswordManager ? "Dew Keychain" : "Dew Ad Blocker") takes over once it's gone.",
+      message: "It's your \(kind). \(after)",
       icon: .symbol("trash.fill"),
       buttons: [ModalButton(title: "Uninstall", style: .mainAction) { [weak self] in self?.performUninstall(info) },
                 ModalButton(title: "Cancel", style: .cancelAction) {}])))
@@ -125,11 +171,14 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
 
   func performUninstall(_ info: ExtensionInfo) {
     if popup?.extensionID == info.id { closePopup() }
+    let wasAdBlocker = currentAdBlocker == info.id
     Task {
       do {
         try await model.uninstall(info.id)
         removeIconFiles(info.id)
         context.showToast(ToastRequest(title: "\(info.name) was uninstalled", icon: "trash.fill"))
+        // Another blocker gone: Dew's own takes over, as the question said.
+        if wasAdBlocker { installDewAdBlocker(announce: true) }
       } catch {
         context.showToast(ToastRequest(title: "Couldn't uninstall \(info.name)", subtitle: "Try again, or remove it in dew://extensions.",
                                        icon: "exclamationmark.triangle.fill", importance: .critical, sentiment: .negative))

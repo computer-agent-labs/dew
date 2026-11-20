@@ -219,7 +219,11 @@ public extension CommandEnvironment {
                                  keyboardShortcuts: shortcuts.keycaps(for: tab.isInSideView ? .doneSideSubPages : .doneMainSubPages),
                                  style: .secondaryAction) { [weak self] in
         guard let self else { return }
-        for child in children { self.context.closeTab(child.id, source: source, stackUndo: false, userInitiated: true, canUndo: true) }
+        // One Undo for them all, as `closeSubpages`.
+        let before = self.context.undoChangeCount
+        for child in children {
+          self.context.closeTab(child.id, source: source, stackUndo: self.context.undoChangeCount > before, userInitiated: true, canUndo: true)
+        }
         self.modals.dismiss()
       })
     }

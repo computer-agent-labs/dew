@@ -28,6 +28,9 @@ final class TwinMiniWindowRoot: NSView {
   private let background: TwinMiniWindowBackground
   private let header: TwinMiniWindowHeader
   private let host: TwinBrowserHost
+  /// Saved logins (and Dew's addresses and cards) under the focused field, over the page as over a pane's page
+  /// (`passwords.suggestionsOverlay` in MiniWindowRootView, `PaneCard.pageOverlays`).
+  private let suggestions: TwinPageSuggestions?
   /// Stuck or crashed: only this page frosts over, with its card (`PageTroubleOverlay`, clipped to the page's corners).
   private let trouble: TwinPageTroubleOverlay
   /// "Still waiting for <host>…" (`SlowPageOverlay`), under the trouble card; gone, with its toast, while that shows.
@@ -75,6 +78,7 @@ final class TwinMiniWindowRoot: NSView {
     background = TwinMiniWindowBackground(app: app)
     header = TwinMiniWindowHeader(app: app, tab: tab, state: controller.state, workspaceList: controller.workspaceList)
     host = TwinBrowserHost(app: app, tab: tab, role: .miniWindow)
+    suggestions = Group3Shell.pageSuggestions(app: app, tab: tab)
     trouble = TwinPageTroubleOverlay(app: app, tab: tab)
     let state = controller.state
     toasts = TwinToasts(app: app, isShown: { [weak state] in state?.looksKey ?? false }, fades: true)
@@ -93,6 +97,7 @@ final class TwinMiniWindowRoot: NSView {
     ground.shadowOffset = TwinShadow.offset(down: 2, for: ground)
     addSubview(groundView)
     addSubview(host)
+    if let suggestions { addSubview(suggestions) }
     outline.borderWidth = 1
     outline.cornerCurve = WindowCorners.layerCurve
     outline.actions = ["bounds": NSNull(), "position": NSNull(), "borderColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull()]
@@ -421,6 +426,7 @@ final class TwinMiniWindowRoot: NSView {
     let inset: CGFloat = fullscreen ? 0 : ShellGeometry.cardOutlineInset
     let page = card.insetBy(dx: inset, dy: inset)
     host.frame = page
+    suggestions?.frame = page
     host.cornerRadius = max(0, radius - inset)
     if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
     trouble.frame = page

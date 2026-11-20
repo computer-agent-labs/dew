@@ -84,14 +84,38 @@ public struct SavedAddress: Codable, Hashable, Sendable, Identifiable {
     return parts.joined(separator: ", ")
   }
 
-  /// Same contents (id aside), comparing trimmed, case-insensitively.
+  /// Same contents (id aside), comparing trimmed, case-insensitively, and the way a fill writes them: a form with one
+  /// street box gets the lines on one ("12 Main St, Apt 4"), a country or state box the code or the name ("US" / "United
+  /// States", "IL" / "Illinois"), a phone box with or without the country code, as the page formats it. Its submit is
+  /// still the saved address.
   public func sameContents(as other: SavedAddress) -> Bool {
     Self.contentKey(self) == Self.contentKey(other)
   }
 
+  static var comparedFields: [WritableKeyPath<SavedAddress, String>] {
+    [\.fullName, \.company, \.street, \.city, \.region, \.postcode, \.country, \.phone, \.email]
+  }
+
   static func contentKey(_ a: SavedAddress) -> [String] {
     let t = a.trimmed
-    return [t.fullName, t.company, t.street, t.city, t.region, t.postcode, t.country, t.phone, t.email].map { $0.lowercased() }
+    return comparedFields.map { comparable($0, t[keyPath: $0]) }
+  }
+
+  /// A field's value as `sameContents` compares it.
+  static func comparable(_ field: WritableKeyPath<SavedAddress, String>, _ value: String) -> String {
+    let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    switch field {
+    case \SavedAddress.street: return text.lowercased().filter { $0.isLetter || $0.isNumber }
+    case \SavedAddress.country: return AutofillValues.countryCode(for: text) ?? text.lowercased()
+    case \SavedAddress.region:
+      if AutofillValues.regionNames[text.uppercased()] != nil { return text.uppercased() }
+      return AutofillValues.regionAlternatives(text).first ?? text.lowercased()
+    case \SavedAddress.phone:
+      // Without its country code: a national-number box (or area code and number) gets "217 555 0100" for "+1 217 555 0100".
+      let digits = AutofillValues.splitPhone(text).national.filter(\.isNumber)
+      return digits.isEmpty ? text.lowercased() : digits
+    default: return text.lowercased()
+    }
   }
 
   /// Whether a submitted address is another version of this entry (so the prompt offers to update it, not save a
@@ -100,19 +124,23 @@ public struct SavedAddress: Codable, Hashable, Sendable, Identifiable {
     let a = trimmed, b = other.trimmed
     func norm(_ value: String) -> String { value.lowercased().filter { $0.isLetter || $0.isNumber } }
     if let lineA = a.streetLines.first, let lineB = b.streetLines.first {
-      guard norm(lineA) == norm(lineB) else { return false }
+      // The first line, or every line (a form with one street box gets them all on one).
+      guard norm(lineA) == norm(lineB) || norm(a.street) == norm(b.street) else { return false }
       if !a.postcode.isEmpty, !b.postcode.isEmpty { return norm(a.postcode) == norm(b.postcode) }
       return norm(a.city) == norm(b.city)
     }
     return a.street.isEmpty && b.street.isEmpty && !a.email.isEmpty && a.email.lowercased() == b.email.lowercased()
   }
 
-  /// This entry with every field the submitted one sets taken from it (the label and id stay).
+  /// This entry with every field the submitted one sets differently taken from it (the label and id stay; a value the
+  /// form only wrote another way, as `sameContents` reads it, keeps the saved spelling).
   public func merging(_ submitted: SavedAddress) -> SavedAddress {
     var copy = self
     let s = submitted.trimmed
-    func take(_ keyPath: WritableKeyPath<SavedAddress, String>) { if !s[keyPath: keyPath].isEmpty { copy[keyPath: keyPath] = s[keyPath: keyPath] } }
-    [\SavedAddress.fullName, \.company, \.street, \.city, \.region, \.postcode, \.country, \.phone, \.email].forEach(take)
+    for keyPath in Self.comparedFields where !s[keyPath: keyPath].isEmpty
+      && Self.comparable(keyPath, s[keyPath: keyPath]) != Self.comparable(keyPath, self[keyPath: keyPath]) {
+      copy[keyPath: keyPath] = s[keyPath: keyPath]
+    }
     return copy
   }
 }

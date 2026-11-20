@@ -109,8 +109,14 @@ final class OnboardingSystem {
   @ObservationIgnored var dock: any SetupDock = SystemDock()
   /// Snapshots: the app taken as the system's default browser (the test Mac's may be Dew itself).
   @ObservationIgnored var defaultBrowserForSnapshots: URL?
-  /// Snapshots: the account the welcome card names (none is signed in there).
-  @ObservationIgnored var accountForSnapshots: (name: String, memberSince: Date?)?
+  /// Snapshots: the account the welcome card names (none is signed in there), and its user id (its mascot).
+  @ObservationIgnored var accountForSnapshots: (name: String, memberSince: Date?, userID: String?)?
+  /// Snapshots: the member card held tilted toward this point (−1…1, y down), as if the pointer were there.
+  var memberCardTiltForSnapshots: CGPoint?
+  /// Snapshots: another name on the member card (a long one, to show two lines).
+  var memberNameForSnapshots: String?
+  /// Snapshots: the member card doesn't follow the Mac's pointer.
+  @ObservationIgnored var memberCardFollowsPointer = true
   /// Completing starts the walkthrough (off for a returning account, and in tests).
   @ObservationIgnored var startsWalkthroughOnCompletion = true
 
@@ -163,6 +169,7 @@ final class OnboardingSystem {
   private func canLeave(_ page: OnboardingPage) async -> Bool {
     switch page {
     case .apps: applyPickedApps()
+    case .browsing: installDewAdBlocker()
     case .defaultBrowser: return await makeDewDefault()
     case .welcome: keepInDockIfAsked()
     default: break
@@ -209,6 +216,8 @@ final class OnboardingSystem {
 
   private func finish() {
     store.markCompleted()
+    // The short setup has no Browse in peace: the pick (on by default) installs now.
+    installDewAdBlocker()
     onFinished()
     if startsWalkthroughOnCompletion { env.context.startWalkthrough() }
   }
@@ -265,7 +274,9 @@ final class OnboardingSystem {
   // MARK: Import
 
   /// Readies the import page once: the browsers on this Mac, and the one a "Quit & Reopen" left waiting (it goes on), else
-  /// the system default, else the first with something to bring. Reads nothing macOS protects.
+  /// the system default, else the first with something to bring. Reads nothing macOS protects: this pick is Dew's, not
+  /// the person's, so a protected browser's folder isn't even listed (a turned-down listing may bring macOS's notice or
+  /// a Files & Folders switch) until they pick it or go on.
   func prepareImportIfNeeded() {
     guard !importPrepared, let importer, let flow = importFlow else { return }
     importPrepared = true
@@ -274,7 +285,7 @@ final class OnboardingSystem {
     let pending = importer.takePendingImport().flatMap { $0.inline ? $0 : nil }
     let sources = SetupImport.sources(flow)
     if let browser = pending?.browser ?? sources.first(where: \.hasData)?.browser {
-      select(browser, types: pending?.types)
+      select(browser, types: pending?.types, checksAccess: false)
     }
     if pending != nil {
       model.importStage = .what
@@ -292,10 +303,10 @@ final class OnboardingSystem {
     select(browser)
   }
 
-  private func select(_ browser: ImportBrowser, types: [ImportDataType]? = nil) {
+  private func select(_ browser: ImportBrowser, types: [ImportDataType]? = nil, checksAccess: Bool = true) {
     guard let importer, let flow = importFlow else { return }
     flow.initialTypes = types ?? SetupImport.initialTypes(browser)
-    importer.select(browser, in: flow)
+    importer.select(browser, in: flow, checksAccess: checksAccess)
     updatePath()
   }
 
@@ -453,11 +464,12 @@ final class OnboardingSystem {
   /// Safari's data stays private (its folder wasn't authorized): Full Disk Access instead, and the import goes on once
   /// it's on. Otherwise just the pane.
   func openSettings(for permission: ImportPermission) {
-    guard permission == .fullDiskAccess, let importer, let flow = importFlow, flow.access == .needsFullDiskAccess else {
+    // A wait already has its pane open: just the pane again.
+    guard permission != .keychain, let importer, let flow = importFlow, [.needsFullDiskAccess, .denied].contains(flow.access) else {
       importer?.openSettings(for: permission)
       return
     }
-    importer.allowFullDiskAccess(flow)
+    importer.allowInSettings(flow)
     followImport()
   }
 
@@ -585,9 +597,10 @@ final class OnboardingSystem {
   /// The ad blocker isn't off (Dew's own, or an extension).
   var adBlockerOn: Bool { (extensionDefaults?.currentAdBlocker ?? ExtensionDefaults.builtIn) != ExtensionDefaults.off }
 
-  /// The extension blocking ads, when it's one rather than Dew's own.
+  /// The extension blocking ads, when it's another than Dew's own (uBlock Origin Lite).
   var adBlockerExtensionName: String? {
-    guard let provider = extensionDefaults, adBlockerOn, provider.currentAdBlocker != ExtensionDefaults.builtIn else { return nil }
+    guard let provider = extensionDefaults, adBlockerOn,
+          provider.currentAdBlocker != ExtensionDefaults.builtIn, provider.currentAdBlocker != UBlockOriginLite.id else { return nil }
     return provider.adBlockerChoices.first { $0.id == provider.currentAdBlocker }?.title
   }
 
@@ -595,12 +608,18 @@ final class OnboardingSystem {
   /// extension), not Dew's own in its place.
   @ObservationIgnored private var adBlockerBeforeOff: String?
 
-  /// Browse in peace's switch: off, or back to what blocked ads before (Dew's own the first time).
+  /// Browse in peace's switch: off, or back to what blocked ads before (Dew's own the first time). Dew's own installs
+  /// once the person leaves the page with it on (`installDewAdBlocker`), not while they're deciding.
   func setAdBlocker(on: Bool) {
     guard let provider = extensionDefaults else { return }
     let (set, keep) = ExtensionDefaults.adBlocker(on: on, current: provider.currentAdBlocker, before: adBlockerBeforeOff)
     adBlockerBeforeOff = keep
-    provider.setDefaultAdBlocker(set)
+    provider.setDefaultInSetup(set, kind: .adBlocker)
+  }
+
+  /// Dew's ad blocker (uBlock Origin Lite) installs behind the next pages, quietly, when it's the pick.
+  private func installDewAdBlocker() {
+    commands.extensions?.installDewAdBlocker(announce: false)
   }
 
   func setSearchEngine(_ engine: SearchEngine) { env.settings.settings.preferredSearchEngine = engine }
@@ -671,17 +690,20 @@ final class OnboardingSystem {
 
   /// The account's name for the card ("you're in, Ada"): the first name.
   var memberName: String {
+    if let name = memberNameForSnapshots { return name }
     if let account = accountForSnapshots { return account.name }
-    let profile = env.backend?.account.profile
-    let name = profile?.name.trimmingCharacters(in: .whitespaces) ?? ""
-    if !name.isEmpty { return name }
-    return profile?.email.split(separator: "@").first.map(String.init) ?? "friend"
+    return MemberCard.name(for: env.backend?.account.profile)
   }
 
   var firstName: String { memberName.split(separator: " ").first.map(String.init) ?? memberName }
 
   /// When the account started (its first sign-in), if the backend says.
   var memberSince: Date? { accountForSnapshots.map(\.memberSince) ?? env.backend?.account.profile?.createdAt }
+
+  /// The card's mascot (`MemberMascot`): the account's own, from its user id; the raccoon without one.
+  var memberMascot: String {
+    MemberMascot.key(for: accountForSnapshots.map(\.userID) ?? env.backend?.account.profile?.userID)
+  }
 
   private func keepInDockIfAsked() {
     guard keepInDock, offersKeepInDock, allowsDockChange else { return }

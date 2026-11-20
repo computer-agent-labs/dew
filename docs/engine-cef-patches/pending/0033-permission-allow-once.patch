@@ -1,0 +1,254 @@
+diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media_access_query.cc
+--- a/cef/libcef/browser/media_access_query.cc
++++ b/cef/libcef/browser/media_access_query.cc
+@@ -11,8 +11,16 @@
+ #include "cef/libcef/browser/media_stream_registrar.h"
+ #include "cef/libcef/browser/thread_util.h"
+ #include "cef/libcef/common/cef_switches.h"
++#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+ #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
++#include "chrome/browser/profiles/profile.h"
++#include "components/content_settings/core/browser/content_settings_utils.h"
++#include "components/content_settings/core/browser/host_content_settings_map.h"
++#include "components/content_settings/core/common/content_settings_constraints.h"
++#include "components/permissions/permission_context_base.h"
++#include "content/public/browser/web_contents.h"
+ #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
++#include "url/gurl.h"
+ 
+ namespace media_access_query {
+ 
+@@ -413,3 +421,95 @@ content::MediaResponseCallback RequestMediaAccessPermission(
+ }
+ 
+ }  // namespace media_access_query
++
++// Dew (patch 0033, allow once). Camera and microphone requests come to the
++// client through CefMediaAccessCallback, which leaves Chrome's permission at
++// "ask"; the app records an answer in Chrome's content settings so the page
++// sees it (enumerateDevices ids and labels, navigator.permissions, a call's
++// next getUserMedia). These record an answer for this time only, as Chrome's
++// "Allow this time" does (PermissionContextBase::UpdateSetting with
++// is_one_time): kept in memory by OneTimePermissionProvider, never in prefs,
++// and ended by Chrome (the origin's last page closed, navigated away or
++// discarded; capture stopped in the background; suspend; 16 hours). A later
++// lasting answer for the same site replaces it. UI thread only.
++namespace {
++
++HostContentSettingsMap* DewSettingsMapForBrowser(int browser_id) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return nullptr;
++  }
++  auto browser = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  content::WebContents* contents = browser ? browser->GetWebContents() : nullptr;
++  if (!contents) {
++    return nullptr;
++  }
++  return HostContentSettingsMapFactory::GetForProfile(
++      Profile::FromBrowserContext(contents->GetBrowserContext()));
++}
++
++}  // namespace
++
++// Allows |kinds| (CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE: microphone,
++// CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE: camera) this time only for
++// |site_url| (as both requesting and top-level URL, the key
++// CefRequestContext::SetContentSetting(site, site, ...) uses), in the profile
++// of browser |browser_id|. Returns the kinds granted, or -1 (unknown browser,
++// invalid URL, not on the UI thread, nothing to grant).
++extern "C" __attribute__((visibility("default"))) int
++dew_media_allow_once_v1(int browser_id,
++                            const char* site_url,
++                            uint32_t kinds) {
++  HostContentSettingsMap* map = DewSettingsMapForBrowser(browser_id);
++  const GURL url(site_url ? site_url : "");
++  if (!map || !url.is_valid()) {
++    return -1;
++  }
++  int granted = 0;
++  for (const auto& [kind, type] :
++       {std::pair{CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE,
++                  ContentSettingsType::MEDIASTREAM_MIC},
++        std::pair{CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE,
++                  ContentSettingsType::MEDIASTREAM_CAMERA}}) {
++    if (!(kinds & kind)) {
++      continue;
++    }
++    content_settings::ContentSettingConstraints constraints;
++    constraints.set_session_model(
++        content_settings::mojom::SessionModel::ONE_TIME);
++    if (content_settings::ShouldTypeExpireActively(type)) {
++      constraints.set_lifetime(
++          permissions::kOneTimePermissionMaximumLifetime);
++    }
++    map->SetContentSettingDefaultScope(url, url, type, CONTENT_SETTING_ALLOW,
++                                       constraints);
++    granted |= kind;
++  }
++  return granted ? granted : -1;
++}
++
++// The kinds (as above) |site_url| has as a this-time-only allow right now in
++// the profile of browser |browser_id|: the setting Chrome reads for it comes
++// from a one-time grant. 0 for none, -1 as above.
++extern "C" __attribute__((visibility("default"))) int
++dew_media_allowed_once_v1(int browser_id, const char* site_url) {
++  HostContentSettingsMap* map = DewSettingsMapForBrowser(browser_id);
++  const GURL url(site_url ? site_url : "");
++  if (!map || !url.is_valid()) {
++    return -1;
++  }
++  int once = 0;
++  for (const auto& [kind, type] :
++       {std::pair{CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE,
++                  ContentSettingsType::MEDIASTREAM_MIC},
++        std::pair{CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE,
++                  ContentSettingsType::MEDIASTREAM_CAMERA}}) {
++    content_settings::SettingInfo info;
++    if (map->GetContentSetting(url, url, type, &info) ==
++            CONTENT_SETTING_ALLOW &&
++        info.metadata.session_model() ==
++            content_settings::mojom::SessionModel::ONE_TIME) {
++      once |= kind;
++    }
++  }
++  return once;
++}
+diff --git a/cef/libcef/browser/permission_prompt.cc b/cef/libcef/browser/permission_prompt.cc
+--- a/cef/libcef/browser/permission_prompt.cc
++++ b/cef/libcef/browser/permission_prompt.cc
+@@ -32,12 +32,25 @@
+ #include "components/permissions/permission_request.h"
+ #include "components/permissions/resolvers/permission_prompt_options.h"
+ 
++// Dew (patch 0033).
++#include "components/permissions/permission_util.h"
++
+ namespace permission_prompt {
+ 
+ namespace {
+ 
+ uint64_t g_next_prompt_id = 0;
+ 
++class CefPermissionPrompt;
++
++// Dew (patch 0033, allow once): the prompts the client is answering, by
++// prompt id, so dew_permission_prompt_allow_once_v1 can find one. Each
++// prompt removes itself when it goes. UI thread only.
++std::map<uint64_t, CefPermissionPrompt*>& LivePrompts() {
++  static base::NoDestructor<std::map<uint64_t, CefPermissionPrompt*>> prompts;
++  return *prompts;
++}
++
+ using DelegateCallback =
+     base::OnceCallback<void(cef_permission_request_result_t)>;
+ 
+@@ -110,6 +123,9 @@ class CefPermissionPrompt : public permissions::PermissionPrompt {
+   // 3. A higher priority request comes in.
+   ~CefPermissionPrompt() override {
+     CEF_REQUIRE_UIT();
++    if (prompt_id_) {
++      LivePrompts().erase(prompt_id_);
++    }
+     if (callback_) {
+       // If the callback is non-null at this point then we still need to execute
+       // it in order to notify the client.
+@@ -130,6 +146,33 @@ class CefPermissionPrompt : public permissions::PermissionPrompt {
+     callback_->MarkSafeToRunSync();
+   }
+ 
++  // Dew (patch 0033): the client is asked about this prompt; it can be
++  // found by |prompt_id| until it goes.
++  void Register(uint64_t prompt_id) {
++    prompt_id_ = prompt_id;
++    LivePrompts()[prompt_id] = this;
++  }
++
++  // Dew (patch 0033): the client's next CEF_PERMISSION_RESULT_ACCEPT
++  // grants this time only (Chrome's "Allow this time":
++  // PermissionRequestManager::AcceptThisTime, a one-time grant kept in memory
++  // by OneTimePermissionProvider and never written to prefs). Only when every
++  // request in the prompt can be granted once; false (nothing changes) if one
++  // can't, as Accept would then be the only allow.
++  bool ArmAcceptThisTime() {
++    if (delegate_->Requests().empty()) {
++      return false;
++    }
++    for (const auto& request : delegate_->Requests()) {
++      if (!permissions::PermissionUtil::DoesSupportTemporaryGrants(
++              request->GetContentSettingsType())) {
++        return false;
++      }
++    }
++    accept_this_time_ = true;
++    return true;
++  }
++
+   // Used to tie Delegate access to this object's lifespan.
+   DelegateCallback MakeDelegateCallback() {
+     return base::BindOnce(&CefPermissionPrompt::NotifyDelegate,
+@@ -161,11 +204,17 @@ class CefPermissionPrompt : public permissions::PermissionPrompt {
+  private:
+   // We don't expose AcceptThisTime() because it's a special case for
+   // Geolocation (see DCHECK in PrefProvider::SetWebsiteSetting).
++  // Dew (patch 0033): ACCEPT is AcceptThisTime once ArmAcceptThisTime
++  // checked that every request supports it (that DCHECK's condition).
+   void NotifyDelegate(cef_permission_request_result_t result) {
+     const PromptOptions prompt_options(std::monostate{});
+     switch (result) {
+       case CEF_PERMISSION_RESULT_ACCEPT:
+-        delegate_->Accept(prompt_options);
++        if (accept_this_time_) {
++          delegate_->AcceptThisTime(prompt_options);
++        } else {
++          delegate_->Accept(prompt_options);
++        }
+         break;
+       case CEF_PERMISSION_RESULT_DENY:
+         delegate_->Deny(prompt_options);
+@@ -187,6 +236,10 @@ class CefPermissionPrompt : public permissions::PermissionPrompt {
+ 
+   CefRefPtr<CefPermissionPromptCallbackImpl> callback_;
+ 
++  // Dew (patch 0033).
++  uint64_t prompt_id_ = 0;
++  bool accept_this_time_ = false;
++
+   base::WeakPtrFactory<CefPermissionPrompt> weak_ptr_factory_{this};
+ };
+ 
+@@ -307,6 +360,10 @@ std::unique_ptr<permissions::PermissionPrompt> CreatePermissionPromptImpl(
+             std::make_unique<CefPermissionPrompt>(delegate);
+ 
+         const auto prompt_id = ++g_next_prompt_id;
++        // Dew (patch 0033): findable before the client is asked, which
++        // may answer (and arm allow-once) from inside OnShowPermissionPrompt.
++        // A prompt the client doesn't take goes below and unregisters.
++        permission_prompt->Register(prompt_id);
+         auto callback =
+             base::BindOnce(&ExecuteResult, browser, prompt_id,
+                            permission_prompt->MakeDelegateCallback());
+@@ -352,6 +409,23 @@ std::unique_ptr<permissions::PermissionPrompt> CreatePermissionPromptImpl(
+ 
+ }  // namespace
+ 
++// Dew (patch 0033, allow once): makes the client's next
++// CEF_PERMISSION_RESULT_ACCEPT for prompt |prompt_id| (OnShowPermissionPrompt)
++// Chrome's "Allow this time" instead of "Allow". Returns 1 when armed; 0 if the
++// prompt is gone or one of its requests can't be granted once (Chrome's
++// temporary-grant types: geolocation, camera, microphone and a few others; not
++// notifications or clipboard), and then nothing changes. UI thread only. A
++// symbol that answers is how the app knows the engine has it.
++extern "C" __attribute__((visibility("default"))) int
++dew_permission_prompt_allow_once_v1(uint64_t prompt_id) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return 0;
++  }
++  auto& prompts = LivePrompts();
++  auto it = prompts.find(prompt_id);
++  return it != prompts.end() && it->second->ArmAcceptThisTime() ? 1 : 0;
++}
++
+ void RegisterCreateCallback() {
+   SetCreatePermissionPromptFunction(&CreatePermissionPromptImpl);
+ }

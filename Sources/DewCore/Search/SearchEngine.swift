@@ -49,9 +49,15 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     case .twitter: return "twitter"
     case .gmail: return "gmail"
     case .exa: return "exa"
-    case .custom(let template): return template
+    // Saved before `%s` was read (as `…q=%s[searchTerms]`): searched for "%s" and the words. Kept as `%s`.
+    case .custom(let template): return template.replacingOccurrences(of: Self.placeholder + Self.legacyPlaceholder, with: Self.placeholder)
     }
   }
+
+  /// Where a custom engine's address takes the words, as Dew saves and shows it (Chrome's way).
+  public static let placeholder = "%s"
+  /// What custom engines were saved with before, and the built-in templates still are: read wherever `%s` is.
+  public static let legacyPlaceholder = "[searchTerms]"
 
   public init(from decoder: any Decoder) throws {
     self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
@@ -70,6 +76,13 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     }
   }
 
+  /// Settings › General's "Search engine" choices: the ones a profile can start on, then the engine in use when it isn't
+  /// one of them (a custom one, picked in "Change search engine"), so the menu shows it checked rather than nothing.
+  public static func settingsChoices(current: SearchEngine) -> [SearchEngine] {
+    let engines = allCases.filter(\.usableAsInitialDefault)
+    return engines.contains(current) ? engines : engines + [current]
+  }
+
   public var usableAsInitialDefault: Bool {
     if case .custom = self { return false }
     return usableAsDefault
@@ -84,7 +97,8 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     }
   }
 
-  /// URL template with `[searchTerms]`.
+  /// URL template with `[searchTerms]` where the words go: a custom engine's `%s` (or `[searchTerms]`, saved before
+  /// `%s` was, or the two run together) reads as it, so every reader of a template takes either.
   public var searchURLTemplate: String {
     switch self {
     case .google: return "https://www.google.com/search?q=[searchTerms]"
@@ -101,7 +115,7 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     case .twitter: return "https://twitter.com/search?q=[searchTerms]"
     case .gmail: return "https://mail.google.com/mail/u/1/#search/[searchTerms]"
     case .exa: return "https://www.exa.ai/search?q=[searchTerms]"
-    case .custom(let template): return template
+    case .custom: return rawValue.replacingOccurrences(of: Self.placeholder, with: Self.legacyPlaceholder)
     }
   }
 
@@ -118,7 +132,7 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
   }
 
   public var displaySubtitle: String {
-    if case .custom = self { return searchURLTemplate }
+    if case .custom = self { return searchURLTemplate.replacingOccurrences(of: Self.legacyPlaceholder, with: Self.placeholder) }
     return ""
   }
 
@@ -132,6 +146,23 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
   public func searchURL(for text: String) -> URL? {
     let encoded = (text.addingPercentEncoding(withAllowedCharacters: .urlQueryValueAllowed) ?? text).replacingOccurrences(of: "+", with: "%2B")
     return URL(string: searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: encoded))
+  }
+
+  /// A custom engine's address as typed in "Edit custom search engine", as it's saved: https:// added when it has no
+  /// scheme, `%s` where the words go (`[searchTerms]`, and the two run together, read as it), and `%s` added at the end of
+  /// a query without one. Nil for text that isn't a web address ("hello"). The template may still lack `%s` (no query to
+  /// add it to). `url` is the address without the placeholder, for its site's name and icon.
+  public static func customTemplate(typed: String) -> (template: String, url: URL)? {
+    var template = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+      .replacingOccurrences(of: placeholder + legacyPlaceholder, with: placeholder)
+      .replacingOccurrences(of: legacyPlaceholder, with: placeholder)
+    if !template.contains("://") { template = "https://" + template }
+    // `%s` isn't a percent escape: parse the address without it.
+    guard let url = URL(string: template.replacingOccurrences(of: placeholder, with: "")),
+          ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+          let host = url.host(), host.contains(".") || host == "localhost" else { return nil }
+    if let query = url.query, !query.isEmpty, !template.contains(placeholder) { template += placeholder }
+    return (template, url)
   }
 
   /// If `urlString` is a search on this engine, the decoded `q` terms.

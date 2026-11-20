@@ -232,6 +232,81 @@ final class AutofillSuites: E2ESuiteProvider {
         }
       }
 
+      // A one-page checkout sends its card and its address at once: "Save card?" asks first, and once it's answered,
+      // "Save address?" (before, the address was dropped: a modal was already up when it came).
+      s.test("cards: a checkout with a new card and a new address asks about both, one after the other", timeout: 60, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        let autofill = try ctx.unwrap(passwords.autofill, "AutofillSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore && autofill.controller.store is InMemoryAutofillStore,
+                        "E2E uses the in-memory store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { autofill.controller.isActive }
+        @MainActor func clear() {
+          for card in autofill.controller.allCards() { autofill.delete(card) }
+          for address in autofill.controller.allAddresses() { autofill.delete(address) }
+        }
+        clear()
+        ctx.onCleanup { clear() }
+        let url = try ctx.fixture("/autofill/e2e-checkout-card.html")
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("checkout page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true && !!window.__dewAutofill", timeout: 15)
+        _ = try await ctx.js(browser, """
+          (function () { var set = function (id, v) { document.getElementById(id).value = v; };
+            set('name', 'Jane Appleseed'); set('a1', '12 Main St'); set('city', 'Springfield'); set('zip', '62704');
+            set('num', '4242424242424242'); set('exp', '04/31'); set('cvc', '123');
+            document.getElementById('checkout').requestSubmit(); return true; })()
+          """)
+        try await ctx.waitUntil("Save card modal", timeout: 10) { E2EDrivers.commands?.e2ePresentedModalID == "saveCardDetails" }
+        try await ctx.waitUntil("the address is pending too", timeout: 5) { autofill.controller.pendingSaves[tab] != nil }
+        autofill.answerCardPrompt(tabID: tab, save: true, nickname: "")
+        try await ctx.waitUntil("then Save address modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "saveAddress" }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "autofill-checkout-address-after-card")
+        autofill.answerAddressPrompt(tabID: tab, save: true)
+        try await ctx.waitUntil("modal closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
+        ctx.expectEqual(autofill.controller.allCards().map(\.lastFour), ["4242"], "the card saved")
+        ctx.expectEqual(autofill.controller.allAddresses().map(\.fullName), ["Jane Appleseed"], "and the address")
+
+        // Another checkout, "Save card?" closed as Esc does (no answer): "Not now" for both, no "Save address?" after it.
+        _ = try await ctx.js(browser, """
+          (function () { var set = function (id, v) { document.getElementById(id).value = v; };
+            set('name', 'Bob Example'); set('a1', '5 Elm St'); set('city', 'Shelbyville'); set('zip', '62565');
+            set('num', '5555555555554444'); set('exp', '05/32'); set('cvc', '321');
+            document.getElementById('checkout').requestSubmit(); return true; })()
+          """)
+        try await ctx.waitUntil("Save card modal again", timeout: 10) { E2EDrivers.commands?.e2ePresentedModalID == "saveCardDetails" }
+        try await ctx.waitUntil("its address pending too", timeout: 5) { autofill.controller.pendingSaves[tab] != nil }
+        system.env.modals.dismiss()
+        try await ctx.waitUntil("closed without an answer", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
+        ctx.expect(autofill.controller.pendingCardSaves[tab] == nil && autofill.controller.pendingSaves[tab] == nil,
+                   "Esc drops the card and the address")
+        await ctx.sleep(0.4)
+        ctx.expect(E2EDrivers.commands?.e2ePresentedModalID == nil, "no Save address? after it")
+
+        // And a third, with Settings opened over "Save card?": the same as Esc, nothing left to come back later.
+        _ = try await ctx.js(browser, """
+          (function () { var set = function (id, v) { document.getElementById(id).value = v; };
+            set('name', 'Carol Example'); set('a1', '9 Oak St'); set('city', 'Ogden'); set('zip', '84401');
+            set('num', '378282246310005'); set('exp', '06/33'); set('cvc', '4321');
+            document.getElementById('checkout').requestSubmit(); return true; })()
+          """)
+        try await ctx.waitUntil("Save card modal a third time", timeout: 10) { E2EDrivers.commands?.e2ePresentedModalID == "saveCardDetails" }
+        try await ctx.waitUntil("its address pending too", timeout: 5) { autofill.controller.pendingSaves[tab] != nil }
+        system.env.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: false)
+        ctx.expect(autofill.controller.pendingCardSaves[tab] == nil && autofill.controller.pendingSaves[tab] == nil,
+                   "replaced by Settings: the card and the address dropped")
+        system.env.modals.dismiss()
+        try await ctx.waitUntil("Settings closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
+      }
+
       s.test("cards: submit → Save card → suggestion → authenticated fill, no security code → cards modal → Settings", timeout: 120, requires: web) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")

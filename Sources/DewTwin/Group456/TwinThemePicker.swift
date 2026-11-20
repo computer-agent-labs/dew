@@ -28,6 +28,10 @@ final class TwinThemePickerPanel: NSView {
   private let panel = Flipped()
   private let glass: TwinPanelGlass
   private let picker: TwinThemePickerView
+  /// In an incognito workspace, in the picker's place (ThemePickerPanel's `IncognitoThemeMessage`): its window keeps its
+  /// own dark look, so nothing here could change it.
+  private let incognito = TwinThemePickerIncognitoMessage()
+  private var showsIncognito = false
   /// The padded panel's layout frame (today's `.e2eFrame("themePicker")`, outside the scale).
   private let e2eFrame = Probe()
   private var shown = false
@@ -55,6 +59,10 @@ final class TwinThemePickerPanel: NSView {
     glass.rimInset = 0
     panel.addSubview(glass)
     panel.addSubview(picker)
+    panel.addSubview(incognito)
+    showsIncognito = app.showsIncognito
+    picker.isHidden = showsIncognito
+    incognito.isHidden = !showsIncognito
     stage.addSubview(panel)
     addSubview(e2eFrame)
     E2EViewFramesTwin.tag(e2eFrame, "themePicker")
@@ -70,8 +78,15 @@ final class TwinThemePickerPanel: NSView {
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = Self.wanted(self.app)
+      _ = self.app.showsIncognito
     }, changed: { [weak self] motion in
       guard let self else { return }
+      if self.showsIncognito != self.app.showsIncognito {
+        self.showsIncognito = self.app.showsIncognito
+        self.picker.isHidden = self.showsIncognito
+        self.incognito.isHidden = !self.showsIncognito
+        self.needsLayout = true
+      }
       let flags = self.observation?.flags ?? []
       self.update(motion: flags.contains(.disablesAnimations) ? motion : AnimationPolicy.app(.fastSnap))
     })
@@ -189,7 +204,7 @@ final class TwinThemePickerPanel: NSView {
     // showing it lays it out first.
     guard shown || !stage.isHidden else { return }
     cardShadow.frame = bounds
-    let size = TwinThemePickerView.size
+    let size = showsIncognito ? CGSize(width: TwinThemePickerView.width, height: incognito.height) : TwinThemePickerView.size
     // Windows go down to 400 pt, shorter than the picker: scaled down to fit, so its top stays in the window.
     let fitScale = min(1, max(0, (bounds.height - 2 * Self.inset) / size.height))
     let scaled = CGRect(x: Self.inset, y: bounds.height - Self.inset - size.height * fitScale,
@@ -197,7 +212,8 @@ final class TwinThemePickerPanel: NSView {
     panel.frame = scaled
     panel.bounds = CGRect(origin: .zero, size: size)
     glass.frame = panel.bounds
-    picker.frame = panel.bounds
+    picker.frame = CGRect(origin: .zero, size: TwinThemePickerView.size)
+    incognito.frame = panel.bounds
     e2eFrame.frame = CGRect(x: 0, y: bounds.height - size.height - 2 * Self.inset, width: size.width + 2 * Self.inset,
                             height: size.height + 2 * Self.inset)
     if LiquidGlass.isAvailable {
@@ -216,6 +232,62 @@ final class TwinThemePickerPanel: NSView {
     var t = CATransform3DMakeTranslation(dx, dy, 0)
     t = CATransform3DScale(t, s, s, 1)
     return CATransform3DTranslate(t, -dx, -dy, 0)
+  }
+}
+
+/// The picker in an incognito workspace (ThemePickerPanel's `IncognitoThemeMessage`): the incognito mark (22 pt,
+/// secondary) over why the theme can't change there and where it can (13 pt, centred, a paragraph each), 10 pt apart,
+/// 22 pt in at the sides and 20 above and below, the picker's width.
+@MainActor
+final class TwinThemePickerIncognitoMessage: NSView {
+  private let mark = TwinStillLayer()
+  private let text = TwinWrapLabel(wrappingLabelWithString: ThemePickerView.incognitoMessageParts.joined(separator: "\n\n"))
+
+  init() {
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.addSublayer(mark)
+    text.isSelectable = false
+    text.font = .systemFont(ofSize: 13)
+    text.alignment = .center
+    addSubview(text)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.staticText)
+    setAccessibilityLabel(ThemePickerView.incognitoMessageParts.joined(separator: " "))
+    setAccessibilityIdentifier("themePicker.incognito")
+    E2EViewFramesTwin.tag(self, "themePicker.incognito")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var textHeight: CGFloat {
+    ceil(text.sizeThatFits(NSSize(width: TwinThemePickerView.width - 44 + 4, height: .greatestFiniteMagnitude)).height)
+  }
+
+  var height: CGFloat { 20 + 22 + 10 + textHeight + 20 }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    if let image = TwinWorkspaceOverview.dewSymbol(.incognito, height: 22, color: .secondaryLabelColor, appearance: appearance,
+                                                   scale: window?.backingScaleFactor ?? 2) {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      mark.contents = image.image
+      mark.contentsScale = window?.backingScaleFactor ?? 2
+      mark.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: 20, width: image.size.width, height: image.size.height)
+      CATransaction.commit()
+    }
+    text.textColor = .labelColor
+    text.frame = CGRect(x: 22 - 2, y: 20 + 22 + 10, width: bounds.width - 44 + 4, height: textHeight)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
   }
 }
 

@@ -822,27 +822,34 @@ enum TwinPrompts {
       return TwinPromptCard(app: app, title: PromptCopy.alertTitle(tabTitle: tabTitle, origin: request.origin), icon: PromptCopy.fallbackAlertIcon,
                             text: request.message, buttons: buttons, content: content, identifier: "modal.jsDialog")
     case .permission(let request, _):
-      let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds), remember: true, note: nil)
+      // Kinds Chrome can grant once (location): Allow / Don't allow and "Remember for this site" (off: this visit only,
+      // Chrome's "Allow this time"). Kinds it can't (notifications, clipboard): "Always allow" / "Not now" (PromptCopy.Answers).
+      let answers = PromptCopy.permissionAnswers(canAllowOnce: request.canAllowOnce)
+      let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds), remember: answers.asksRemember, note: nil)
+      let respond = { (allow: Bool) in
+        request.respond(allow ? .allow : answers.refusal, remember: answers.remember(allow: allow, toggle: rows.remember))
+        dismiss()
+      }
       let buttons = [
-        TwinPromptCard.Button(title: "Allow", role: .mainAction) { request.respond(.allow, remember: rows.remember); dismiss() },
-        TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { request.respond(.deny, remember: rows.remember); dismiss() },
+        TwinPromptCard.Button(title: answers.allowTitle, role: .mainAction) { respond(true) },
+        TwinPromptCard.Button(title: answers.refuseTitle, role: .cancelAction) { respond(false) },
       ]
       return TwinPromptCard(app: app, title: PromptCopy.host(request.origin), icon: PromptCopy.permissionIcon(for: request.kinds),
                             text: PromptCopy.permissionText(for: request.kinds), buttons: buttons, content: rows, contentSpacing: 12,
                             identifier: "modal.permission")
     case .mediaCapture(let request, _, let isPrivate):
       let screen = PromptCopy.isScreenShare(request.kinds)
-      let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds), remember: screen,
+      // Camera and microphone as screen sharing where Chrome can grant once: Allow / Don't allow and "Remember for this
+      // site"; else an Allow stays the site's, so "Always allow" ("Allow" on a private page) / "Not now".
+      let answers = PromptCopy.mediaAnswers(screenShare: screen, canAllowOnce: request.canAllowOnce, isPrivate: isPrivate)
+      let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds), remember: answers.asksRemember,
                                     note: TwinMediaNote.note(for: request, screenShare: screen))
       let respond = { (allow: Bool) in
-        request.respond(allowed: allow ? request.kinds : [], remember: screen && rows.remember)
+        request.respond(allowed: allow ? request.kinds : [], remember: answers.remember(allow: allow, toggle: rows.remember))
         dismiss()
       }
-      let buttons = screen
-        ? [TwinPromptCard.Button(title: "Allow", role: .mainAction) { respond(true) },
-           TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { respond(false) }]
-        : [TwinPromptCard.Button(title: isPrivate ? "Allow" : "Always allow", role: .mainAction) { respond(true) },
-           TwinPromptCard.Button(title: "Not now", role: .cancelAction) { respond(false) }]
+      let buttons = [TwinPromptCard.Button(title: answers.allowTitle, role: .mainAction) { respond(true) },
+                     TwinPromptCard.Button(title: answers.refuseTitle, role: .cancelAction) { respond(false) }]
       return TwinPromptCard(app: app, title: PromptCopy.host(request.origin), icon: PromptCopy.mediaCaptureIcon(for: request.kinds),
                             text: "This website would like to:", buttons: buttons, content: rows, contentSpacing: 12,
                             identifier: "modal.mediaCapture")

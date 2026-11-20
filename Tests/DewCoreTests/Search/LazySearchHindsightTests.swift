@@ -28,9 +28,12 @@ final class LazySearchHindsightTests: XCTestCase {
       return hits
     }
     var forgotten: [URL] = []
-    func forget(urls: [URL]) async -> Int { forgotten += urls; return urls.count }
-    func forget(since: Date) async -> Int { 0 }
-    func exclude(siteOf url: URL) async { if let site = AgentSite.site(of: url) { preferences.settings.excludedSites.insert(site) } }
+    func forget(urls: [URL]) async -> HindsightForgot { forgotten += urls; return .forgot(urls.count) }
+    func forget(since: Date) async -> HindsightForgot { .forgot(0) }
+    func exclude(siteOf url: URL) async -> HindsightForgot {
+      if let site = AgentSite.site(of: url) { preferences.settings.excludedSites.insert(site) }
+      return .forgot(0)
+    }
     func include(site: String) { preferences.settings.excludedSites.remove(site) }
     func pause(until: Date?) { preferences.settings.pausedUntil = until }
     func showKept(url: URL) async -> Bool { false }

@@ -367,6 +367,44 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(sent["expYear"] as? Int, 2029)
   }
 
+  /// A number split across four boxes of four (as some banks' and shops' forms ask it): each box gets its own digits, in
+  /// order, as Chromium fills them (before, each got the first four). Sent, the boxes join into the number again.
+  func testCardNumberSplitAcrossBoxes() async throws {
+    let boxes = (1...4).map { "<input id='n\($0)' autocomplete='cc-number' maxlength='4' inputmode='numeric' \(Self.style)>" }.joined()
+    try await load("""
+      <form id="p3" action="javascript:void(0)">
+        \(boxes)
+        <input id="h3" autocomplete="cc-name" \(Self.style)><input id="e3" autocomplete="cc-exp" placeholder="MM/YY" \(Self.style)>
+      </form>
+      """)
+    let focused = try await focusField("n1")
+    let token = try XCTUnwrap(focused["token"] as? String)
+    try await dispatch(.fill(origin: origin, pageOrigin: origin, token: token, kind: .card,
+                             values: AutofillValues.values(for: SavedCard(number: "4111222233334444", expMonth: 4, expYear: 2031),
+                                                           secret: CardSecret(number: "4111222233334444"))))
+    var filled: [String?] = []
+    for n in 1...4 { filled.append(try await value("n\(n)")) }
+    XCTAssertEqual(filled, ["4111", "2222", "3333", "4444"])
+    try await js("document.getElementById('p3').requestSubmit(); 0")
+    try await until { self.recorder.last("submit") != nil }
+    XCTAssertEqual((recorder.last("submit")?["card"] as? [String: Any])?["number"] as? String, "4111222233334444")
+
+    // Two full-length boxes ("confirm card number"): not parts, each gets the whole number.
+    try await load("""
+      <form id="p4" action="javascript:void(0)">
+        <input id="c1" autocomplete="cc-number" \(Self.style)><input id="c2" autocomplete="cc-number" maxlength="19" \(Self.style)>
+        <input id="e4" autocomplete="cc-exp" placeholder="MM/YY" \(Self.style)>
+      </form>
+      """)
+    let confirmField = try await focusField("c1")
+    let confirm = try XCTUnwrap(confirmField["token"] as? String)
+    try await dispatch(.fill(origin: origin, pageOrigin: origin, token: confirm, kind: .card,
+                             values: AutofillValues.values(for: SavedCard(number: "4111222233334444", expMonth: 4, expYear: 2031),
+                                                           secret: CardSecret(number: "4111222233334444"))))
+    let c1 = try await value("c1"), c2 = try await value("c2")
+    XCTAssertEqual([c1, c2], ["4111222233334444", "4111222233334444"])
+  }
+
 
   /// A payment provider's way: each card field in its own frame. The expiry frame alone still reports a card field (the
   /// app decides whether that frame may be filled).

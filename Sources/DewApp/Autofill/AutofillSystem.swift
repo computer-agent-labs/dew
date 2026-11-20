@@ -151,19 +151,9 @@ final class AutofillSystem {
     Task { @MainActor in
       guard let passwords, await passwords.authenticate(reason: "copy your \(card.displayName) number to your clipboard"),
             let secret = try? controller.store.cardSecret(id: card.id) else { return }
-      Self.copyConcealed(secret.number)
+      passwords.context.copySecretToPasteboard(secret.number)
       passwords.context.showToast(ToastRequest(title: "Card number copied", icon: "clipboard.fill", importance: .critical))
     }
-  }
-
-  /// A card's number (or detail) on the clipboard for this Mac only: marked concealed and transient, so clipboard managers
-  /// that follow nspasteboard.org don't keep it and Universal Clipboard doesn't send it to other devices.
-  static func copyConcealed(_ string: String) {
-    let pasteboard = NSPasteboard.general
-    _ = pasteboard.prepareForNewContents(with: .currentHostOnly)
-    pasteboard.setString(string, forType: .string)
-    pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-    pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
   }
 
   func openSettings(_ kind: AutofillKind) {
@@ -184,6 +174,41 @@ final class AutofillSystem {
     let keyWindowTabs = context.miniWindowTabID.map { [$0] } ?? [context.primaryTabID, context.secondaryTabID].compactMap { $0 }
     guard env.modals.modal == nil, keyWindowTabs.contains(tabID) else { return }
     env.modals.present(modal, keyboardShortcut: false)
+  }
+
+  /// "Save card" / "Not now" in "Save card?" (then the tab's address prompt, if it has one).
+  func answerCardPrompt(tabID: UUID, save: Bool, nickname: String) {
+    if save { confirmCardSave(tabID: tabID, nickname: nickname) } else { dismissCardSave(tabID: tabID) }
+    env?.modals.dismiss()
+    presentNextPrompt(tabID: tabID)
+  }
+
+  /// "Save address" / "Not now" in "Save address?" (then the tab's card prompt, if it has one).
+  func answerAddressPrompt(tabID: UUID, save: Bool) {
+    if save { confirmSave(tabID: tabID) } else { dismissSave(tabID: tabID) }
+    env?.modals.dismiss()
+    presentNextPrompt(tabID: tabID)
+  }
+
+  /// A save prompt left without an answer (Esc, a click outside, the command bar or Settings opened over it): the tab's
+  /// card and address saves both go
+  /// (`AutofillController.savePromptClosed`).
+  func modalDismissing(_ modal: Modal) {
+    switch modal {
+    case .saveCardDetails(let tabID): controller.savePromptClosed(tabID: tabID, card: true)
+    case .saveAddress(let tabID): controller.savePromptClosed(tabID: tabID, card: false)
+    default: break
+    }
+  }
+
+  /// A checkout sends its card and its address at once; one prompt shows at a time, the card's first. Once one is
+  /// answered the tab's other one asks (before, the address was dropped: a modal was already up).
+  private func presentNextPrompt(tabID: UUID) {
+    if controller.pendingCardSaves[tabID] != nil {
+      presentPrompt(.saveCardDetails(tabID: tabID), tabID: tabID)
+    } else if controller.pendingSaves[tabID] != nil {
+      presentPrompt(.saveAddress(tabID: tabID), tabID: tabID)
+    }
   }
 
   func confirmCardSave(tabID: UUID, nickname: String) {

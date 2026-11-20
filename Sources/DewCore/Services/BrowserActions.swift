@@ -70,6 +70,9 @@ public final class BrowserActions {
   /// them when Names is on (`createWorkspace(movingIn:)`).
   @ObservationIgnored public var onWorkspaceMadeForPages: (@MainActor (Workspace) -> Void)?
   @ObservationIgnored public var onWorkspaceEdited: (@MainActor (Workspace) -> Void)?
+  /// A workspace created to be named got its first name (`WorkspaceLiveState.awaitsFirstName`): the app opens Lazy
+  /// Search in it.
+  @ObservationIgnored public var onNamedAfterCreating: (@MainActor (Workspace) -> Void)?
   /// The pages of a workspace that just turned incognito (`pagesTurnedPrivate`): the Dew Agent chat drops their reads.
   @ObservationIgnored public var onPagesTurnedPrivate: (@MainActor ([BrowserTab]) -> Void)?
   /// A workspace that just turned incognito: its Dew Agent chat's run stops, pages or none (nothing more of it goes out).
@@ -590,10 +593,12 @@ public final class BrowserActions {
 
   // MARK: - Remove ("Mark as done") + undo
 
+  /// True when it registered an Undo step (a batch stacks onto the one before only once it has one of its own).
+  @discardableResult
   public func removeTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false,
-                        showLockWarning: Bool = true) {
+                        showLockWarning: Bool = true) -> Bool {
     if tab.locked {
-      guard showLockWarning else { return }
+      guard showLockWarning else { return false }
       let children = tab.childTabs.filter { !$0.liveState.pendingDeletion && !$0.locked }
       var buttons: [ConfirmationRequest.Button] = [
         .init(title: "Unlock", style: .main) { [weak self] in
@@ -605,20 +610,26 @@ public final class BrowserActions {
         let keys = shortcuts?.keycaps(for: tab.displayInSideView ? .doneSideSubPages : .doneMainSubPages) ?? []
         buttons.append(.init(title: "Mark \(children.count) \(children.count == 1 ? "subpage" : "subpages") as done", style: .secondary,
                              keyboardShortcut: keys) { [weak self] in
-          for child in children { self?.removingTab(child, userInitiated: true) }
+          // One Undo for them all.
+          var batch = false
+          for child in children {
+            if self?.removingTab(child, userInitiated: true, stackUndo: batch) == true { batch = true }
+          }
           self?.fx.dismissModal()
         })
       }
       fx.present(confirmation: .init(title: "It's locked!", message: "You need to unlock this page before marking it as done!",
                                      icon: "lock.fill", buttons: buttons))
-      return
+      return false
     }
-    removingTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
+    return removingTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
   }
 
-  /// Removes `tab` (and its same-area unlocked children); picks a successor; registers undo.
-  public func removingTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false) {
-    guard let workspace = tab.workspace else { return }
+  /// Removes `tab` (and its same-area unlocked children); picks a successor; registers undo. True when it registered one:
+  /// a page that went meanwhile (a New Page left unused goes as its pane changes, with no Undo) registers none.
+  @discardableResult
+  public func removingTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false) -> Bool {
+    guard let workspace = tab.workspace else { return false }
     if userInitiated, !workspace.isPrivate { Analytics.capture(.pageClosed) }
     let primary = !tab.displayInSideView
     let children = TabRemovalUseCase.orderedChildren(of: tab, in: workspace)
@@ -640,7 +651,7 @@ public final class BrowserActions {
     if tab === (primary ? workspace.primaryTab : workspace.secondaryTab) {
       goToSubsequentTabAfterRemoving(tab, action: .remove)
     }
-    guard let index = workspace.tabsArray.firstIndex(of: tab) else { return }
+    guard let index = workspace.tabsArray.firstIndex(of: tab) else { return false }
     let parentDeltaIndex: Int? = tab.parent.flatMap { p in workspace.tabsArray.firstIndex(of: p).map { index - $0 } }
 
     tab.liveState.pendingDeletion = true
@@ -653,7 +664,7 @@ public final class BrowserActions {
     checkToClosePrivateWorkspace(workspace)
     leaveEmptiedQuick(workspace)
 
-    guard canUndo else { return }
+    guard canUndo else { return false }
     let removed = removedChildren
     let parentInSide = tab.parent?.displayInSideView
     let step = ClosedPageStep()
@@ -697,6 +708,7 @@ public final class BrowserActions {
     if userInitiated {
       fx.present(toast: .init(title: "Marked as done", icon: "checkmark", sentiment: .positive, primary: primary, showsUndo: true))
     }
+    return true
   }
 
   /// A closed page picked from Recent Pages comes back where it was, and is shown: its close is undone, whatever was
@@ -748,6 +760,13 @@ public final class BrowserActions {
   private func noteReopened(_ tabs: [BrowserTab]) {
     let ids = Set(tabs.map(\.id))
     recentlyClosed.removeAll { ids.contains($0.id) }
+  }
+
+  /// Clear history: the pages closed lately leave Lazy Search's Recent Pages and its search, as browsers' closed-tabs
+  /// lists go with their history. Their closes' Undo stays: ⌘Z and Reopen closed page (⇧⌘T) still
+  /// bring them back (each Undo keeps its page).
+  public func historyCleared() {
+    recentlyClosed = []
   }
 
   /// A private workspace closed: its closed pages leave Recent Pages with it (nothing of it is kept).
@@ -811,6 +830,15 @@ public final class BrowserActions {
     tab.overriddenTitle = trimmed.isEmpty ? nil : trimmed
     tab.overriddenTitleAddress = trimmed.isEmpty ? nil : tab.url.map(ShelfItem.addressKey)
     tab.overriddenTitleFromVisit = false  // the person's now, a visit's name kept as it was included
+  }
+
+  /// The rename field left by a click elsewhere: what was typed is kept, as Return keeps it, but a name
+  /// left as it was isn't a rename. A visit's name stays a visit's, going with its page, and a name
+  /// stays the one given on its own page (`overriddenTitleAddress`, what `b` saves); a double-click and a click away
+  /// made either the person's name for the page shown now.
+  public func endRename(_ tab: BrowserTab, typed text: String) {
+    guard text.trimmingCharacters(in: .whitespacesAndNewlines) != (tab.overriddenTitle ?? "") else { return }
+    renameTab(tab, as: text)
   }
 
   public func toggleCollapse(_ tab: BrowserTab) {
@@ -884,10 +912,16 @@ public final class BrowserActions {
     guard let move = FolderLayout.move(tab, up: up) else { return false }
     switch move {
     case .join(let membership, let leaving):
+      let folderBefore = FolderLayout.folder(of: tab)
       tab.setMembership(membership)
       // Out of the divider it was alone in: the divider stays on the side it came from.
       if let leaving, FolderLayout.pages(under: leaving).isEmpty {
         leaving.setAnchor(up ? FolderAnchor(after: tab.id) : FolderAnchor(before: tab.id))
+      }
+      // Out of the folder it was alone in: the folder too (it showed at its old anchor, the page under it, so a page
+      // leaving downward went above it).
+      if let folderBefore, folderBefore !== FolderLayout.folder(of: tab), FolderLayout.pages(in: folderBefore).isEmpty {
+        folderBefore.setAnchor(up ? FolderAnchor(after: tab.id) : FolderAnchor(before: tab.id))
       }
     case .jump(let folder, let up):
       let own: (BrowserTab) -> Bool = { $0 === tab || $0.parent === tab }
@@ -948,8 +982,10 @@ public final class BrowserActions {
     guard canUndo else { return }
     fx.registerUndo(title: "Made subpage", stack: false, undo: { [weak self] in
       guard let self else { return }
-      self.removeSubtab(tab, canUndo: false)
+      // Its subpages are its own again first, so it comes out with them right under it (with them still the parent's,
+      // it went after them, and they showed under the parent).
       for child in children where child.workspace === tab.workspace { child.parent = tab }
+      self.removeSubtab(tab, canUndo: false)
     }, cleanup: nil)
     fx.present(toast: .init(title: "Made subpage", icon: "chevron.right", primary: !tab.displayInSideView, showsUndo: true))
   }
@@ -1057,6 +1093,9 @@ public final class BrowserActions {
     let shownSide = inPlace && tab === source.secondaryTab ? tab : nil
     // Into Quick the pages let go of their locks (`Workspace.settleIntoQuick`); Undo gives them back.
     let held = target.isQuick ? moved.map { ($0, $0.locked, $0.lockedURL) } : []
+    // Its folder is its old workspace's: it leaves it (kept, it came back into it when moved back before a relaunch, and
+    // loose after one). Undo puts it back in.
+    let membership = tab.membership
     source.removeFromTabs(tab)
     target.addToTabs(tab)
     if parent != nil { tab.parent = nil }
@@ -1066,6 +1105,7 @@ public final class BrowserActions {
       source.removeFromTabs(child)
       target.addToTabs(child)
     }
+    if membership != nil { tab.setMembership(nil) }
     let mainTaken = shownMain != nil ? showNeighbour(in: source, at: index, primary: true) : nil
     let sideTaken = shownSide != nil ? showNeighbour(in: source, at: index, primary: false) : nil
     if primary && target.primaryTab == nil { target.primaryTab = tab } else if !primary && target.secondaryTab == nil { target.secondaryTab = tab }
@@ -1097,6 +1137,7 @@ public final class BrowserActions {
         source.insertIntoTabs(child, at: index + 1 + offset)
         child.parent = tab
       }
+      if let membership { tab.setMembership(membership) }
       for (page, locked, lockedURL) in held where page.workspace === source {
         page.locked = locked
         page.lockedURL = lockedURL
@@ -1186,7 +1227,8 @@ public final class BrowserActions {
     case .main: list = FolderLayout.shownOrder(of: workspace).filter { $0.parent?.collapseChildren != true }
     case .side: list = workspace.secondaryTabs.filter { $0.parent?.collapseChildren != true }
     }
-    guard let anchor = workspace.liveState.selection.last ?? workspace.activeTab,
+    // The last one picked that the list shows: ⌘-click takes a page's subpages along, hidden under it when closed.
+    guard let anchor = workspace.liveState.selection.last(where: list.contains) ?? workspace.activeTab,
           let from = list.firstIndex(of: anchor), let to = list.firstIndex(of: tab) else {
       toggleSelection(tab)
       return
@@ -1273,6 +1315,7 @@ public final class BrowserActions {
     if editTitle {
       ws.liveState.editingAttribute = .title
       ws.liveState.untouchedSinceCreated = .init(ws)
+      ws.liveState.awaitsFirstName = true
     }
     return ws
   }
@@ -1368,6 +1411,8 @@ public final class BrowserActions {
     let wasPrivate = ws.isPrivate
     if let title { ws.title = title }
     if let icon { ws.icon = icon }
+    let firstNamed = ws.liveState.awaitsFirstName && ws.title?.trimmingCharacters(in: .whitespaces).isEmpty == false
+    if firstNamed { ws.liveState.awaitsFirstName = false }
     if let iconURL { ws.iconURL = iconURL }
     if let isPrivate { ws.isPrivate = isPrivate }
     if ws.isPrivate && !wasPrivate {
@@ -1378,6 +1423,17 @@ public final class BrowserActions {
     if userInitiated { ws.closesWhenEmpty = false }
     workspaceProfileChanged(ws, from: profileBefore, parent: parentBefore)
     onWorkspaceEdited?(ws)
+    if firstNamed { onNamedAfterCreating?(ws) }
+  }
+
+  /// Esc on a workspace's name field: it closes, and a new workspace (never named, nothing in it but a fresh New Page) is
+  /// cancelled: deleted, with no Undo, as nothing was put in it. An unnamed workspace that holds pages (a new window's
+  /// whose name field a click closed, the one Dew makes for a window left without one) keeps them: Esc only closes the
+  /// field. It took the workspace and every page in it, with no Undo.
+  public func cancelNaming(_ ws: Workspace) {
+    ws.liveState.editingAttribute = nil
+    guard ws.title?.isEmpty != false, ws.onlyContainsFreshNewPage, ws.folders.isEmpty else { return }
+    deleteWorkspace(ws, undoable: false)
   }
 
   /// Puts a workspace on a profile (nil or `BrowserProfile.personalID`: Personal). Its open pages move to it at once; an
@@ -1433,7 +1489,7 @@ public final class BrowserActions {
     if !ws.isPrivate { Analytics.capture(.workspaceArchived) }
     let tabs = ws.tabs
     for tab in tabs { fx.unload(tab) }
-    WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
+    let detached = WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
     if library.currentWorkspace === ws { goToLastAccessedWorkspace() }
     if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library),
        !library.isShownInOtherWindow(fallback) { switchWorkspace(to: fallback) }
@@ -1442,6 +1498,7 @@ public final class BrowserActions {
     fx.registerUndo(title: "Workspace archived", stack: false, undo: { [weak self] in
       guard let self, ws.archivedTimestamp != nil else { return }
       WorkspaceArchivalUseCase.restoreArchived(ws, in: self.library, originalIndex: originalIndex)
+      WorkspaceArchivalUseCase.reattach(detached, to: ws)
       self.goToWorkspace(ws)
     }, cleanup: nil)
     fx.present(toast: .init(title: "Workspace archived", subtitle: ws.titleWithIcon(), icon: "archivebox.fill", showsUndo: true))
@@ -1460,8 +1517,9 @@ public final class BrowserActions {
     let originalIndex = library.workspaces.firstIndex(of: ws)
     let wasArchived = ws.archivedTimestamp != nil
     for tab in ws.tabs { fx.unload(tab) }
-    WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
-    // Its "always open in" rules go with it (nothing is kept); Undo brings them back.
+    let detached = WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
+    // Its "always open in" rules go with it (nothing is kept); Undo brings them back, and the
+    // Preferred workspace for links from other apps when it was this one.
     let rules = library.removeLinkRules(forWorkspace: ws.id)
     if library.currentWorkspace === ws { goToLastAccessedWorkspace() }
     if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library),
@@ -1477,6 +1535,7 @@ public final class BrowserActions {
       guard let self else { return }
       if wasArchived { self.library.addToArchivedWorkspaces(ws) } else { self.restoreDeletedWorkspace(ws, at: originalIndex) }
       self.library.insertLinkRules(rules)
+      WorkspaceArchivalUseCase.reattach(detached, to: ws)
       self.goToWorkspace(ws)
     }, cleanup: nil)
     if userInitiated {
@@ -1494,8 +1553,11 @@ public final class BrowserActions {
   /// (`LockedSection.clearTargets`). The Locked section stays as it is, unlocked subpages of its pages included.
   public func clearWorkspace(_ ws: Workspace, userInitiated: Bool = true) {
     let targets = LockedSection.clearTargets(in: ws)
-    for (i, tab) in targets.enumerated() where tab.workspace === ws {
-      removingTab(tab, userInitiated: false, stackUndo: i != 0)
+    // One Undo, started by the first page that registers a step (the shown unused New Page goes with none): never
+    // stacked onto an older, unrelated one.
+    var batch = false
+    for tab in targets where tab.workspace === ws {
+      if removingTab(tab, userInitiated: false, stackUndo: batch) { batch = true }
     }
     if userInitiated, !targets.isEmpty, !ws.isPrivate { Analytics.capture(.workspaceCleanedUp(pages: targets.count)) }
     if userInitiated && !targets.isEmpty {

@@ -25,6 +25,10 @@ public struct ThemePickerView: View {
   static let writeEveryEvent = ProcessInfo.processInfo.environment["DEW_THEME_WRITE_EVERY_EVENT"] == "1"
 
   public static let width: CGFloat = 300
+  /// What the picker (and Settings' Theme row) says in an incognito workspace, in place of its controls. The picker's
+  /// card puts each sentence in its own paragraph; elsewhere it's one line.
+  public static let incognitoMessageParts = ["Incognito has its own look.", "Switch to another workspace to change your theme."]
+  public static let incognitoMessage = incognitoMessageParts.joined(separator: " ")
   static let canvasSize = CGSize(width: 272, height: 272)
 
   /// Its own margins, for the glass it sits on; setup's Look draws its glass round a scaled-down picker without them.

@@ -483,6 +483,11 @@ extension UISuites {
       }
       ctx.expect(app.library.workspaces.contains(named), "a named workspace isn't cancelled")
       kept.insert(named.id)
+      // Named, it's made: Lazy Search opens in it, as after Return.
+      let commands = try ctx.unwrap(app.commandSystem, "command system")
+      try await ctx.waitUntil("Lazy Search opens in the named workspace", timeout: 3) { commands.currentLazySearchModel != nil }
+      await E2EInput.press(.escape, in: NSApp.keyWindow ?? w)
+      try await ctx.waitUntil("Esc closes it", timeout: 3) { commands.env.modals.modal == nil }
       app.actions.goToWorkspace(homeWorkspace)
       try await ctx.waitUntil("back on the first workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
 

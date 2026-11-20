@@ -120,8 +120,8 @@ final class TwinSetupView: NSView {
   private var page: OnboardingPage
   private var showsWelcome = false
   private var preview: TwinSetupAppPreview?
-  private var member: TwinSetupCentered?
-  private var memberCard: TwinSetupMemberCard?
+  private var member: NSView?
+  private var memberCard: TwinMemberCardView?
   private var shownSpec: SetupPreviewSpec?
   private var pageTag: NSView?
   private var observation: TwinObservation?
@@ -156,6 +156,8 @@ final class TwinSetupView: NSView {
       if self.model.page == .welcome {
         _ = self.system.memberName
         _ = self.system.memberSince
+        _ = self.system.memberMascot
+        _ = self.system.memberCardTiltForSnapshots
       } else {
         _ = self.system.twinPreviewSpec
       }
@@ -189,7 +191,8 @@ final class TwinSetupView: NSView {
     if welcomeChanged {
       showRight(welcome: welcome, animated: true)
     } else if welcome {
-      memberCard?.update(name: system.memberName, memberSince: system.memberSince)
+      memberCard?.update(.init(name: system.memberName, memberSince: system.memberSince, mascot: system.memberMascot))
+      if memberCard?.fixedTilt != system.memberCardTiltForSnapshots { memberCard?.fixedTilt = system.memberCardTiltForSnapshots }
     } else {
       let spec = system.twinPreviewSpec
       if spec != shownSpec {
@@ -261,13 +264,17 @@ final class TwinSetupView: NSView {
     let animation = animated ? AnimationPolicy.app(.easeInOut(duration: 0.35)) : nil
     let slot = card.rightSlot
     if welcome {
-      let cardView = TwinSetupMemberCard(app: app, name: system.memberName, memberSince: system.memberSince)
-      let host = TwinSetupCentered(child: cardView)
-      slot.addSubview(host)
-      host.frame = slot.bounds
-      host.layoutSubtreeIfNeeded()
-      TwinSetupTransition.insert(host, animation: animation, scale: 0.96)
-      member = host
+      // `MemberCard`: it fills the right side and tilts toward the pointer anywhere over it.
+      let cardView = TwinMemberCardView(content: .init(name: system.memberName, memberSince: system.memberSince, mascot: system.memberMascot),
+                                        idPrefix: "setup")
+      cardView.followsPointer = system.memberCardFollowsPointer
+      cardView.fixedTilt = system.memberCardTiltForSnapshots
+      slot.addSubview(cardView)
+      cardView.frame = slot.bounds
+      cardView.autoresizingMask = [.width, .height]
+      cardView.layoutSubtreeIfNeeded()
+      TwinSetupTransition.insert(cardView, animation: animation, scale: 0.96)
+      member = cardView
       memberCard = cardView
       if let preview { TwinSetupTransition.remove(preview, animation: animation) }
       preview = nil
@@ -556,6 +563,7 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
     var title: String
     var id: String
     var permission: ImportPermission?
+    var kind = TwinSetupCalloutAction.Kind.link
   }
 
   private struct Callout: Equatable {
@@ -687,12 +695,11 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
   /// One slot under the list (`callout`).
   private func callout() -> Callout? {
     guard let flow, let browser = flow.browser else { return nil }
-    let appName = browser.appName
     if let problem = flow.problem, flow.access != .waitingForBrowserData, flow.access != .waitingForFullDiskAccess {
       return Callout(icon: "exclamationmark", title: done ? "Not everything came over" : "Nothing came over", detail: problem.message,
                      actions: problemActions(problem, flow: flow), e2e: "setup.importProblem")
     } else if flow.access == .waitingForBrowserData {
-      return Callout(icon: "lock.fill", title: "Turn on \(appName) for Dew", detail: "In the settings that opened, turn on **\(appName)**, then come back here",
+      return Callout(icon: "lock.fill", title: "Dew needs access to \(browser.displayName)’s data", detail: "Turn it on in System Settings.",
                      actions: waitActions(flow, settings: .browserData), e2e: "setup.importWaiting")
     } else if flow.access == .waitingForFullDiskAccess {
       return Callout(icon: "lock.shield.fill", title: "Waiting for Full Disk Access", detail: "Drag Dew into the list that opened, then turn it on",
@@ -705,8 +712,9 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
         return Callout(icon: "key.fill", title: "Your Mac will ask for your password", detail: "The one you unlock it with. Then click **Allow**",
                        e2e: "setup.importHeadsUp")
       case .browserData:
-        return Callout(icon: "lock.fill", title: "Your Mac will ask to share \(browser.displayName)’s data",
-                       detail: "Turn on **\(appName)** in the settings that open", e2e: "setup.importHeadsUp")
+        // macOS 27: the folder's open panel (Authorize), Files & Folders only after a closed panel.
+        return Callout(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data",
+                       detail: "Choose **Authorize** in the window that opens", e2e: "setup.importHeadsUp")
       case .fullDiskAccess:
         return Callout(icon: "lock.shield.fill", title: "Let Dew read \(browser.displayName)", detail: "Choose **Authorize** in the window that opens",
                        e2e: "setup.importHeadsUp")
@@ -724,11 +732,12 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
     return actions
   }
 
+  /// One row that never wraps: the step to take, the one beside it, and the way out. Once a retry still found it off
+  /// (macOS may only tell a reopened Dew), Quit & Reopen takes Try again's place.
   private func waitActions(_ flow: ImportFlow, settings: ImportPermission) -> [ActionSpec] {
-    var actions = [ActionSpec(title: "Try again", id: "retry"), ActionSpec(title: "Open Settings", id: "settings", permission: settings)]
-    if flow.mayNeedRelaunch { actions.append(ActionSpec(title: "Quit & Reopen", id: "relaunch")) }
-    actions.append(ActionSpec(title: "Continue without", id: "continue"))
-    return actions
+    [ActionSpec(title: "Open Settings", id: "settings", permission: settings, kind: .filled),
+     flow.mayNeedRelaunch ? ActionSpec(title: "Quit & Reopen", id: "relaunch", kind: .tinted) : ActionSpec(title: "Try again", id: "retry", kind: .tinted),
+     ActionSpec(title: "Skip", id: "continue", kind: .quiet)]
   }
 
   private func run(_ spec: ActionSpec) -> () -> Void {
@@ -773,7 +782,7 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
     stack.add(list, spacing: state.profiles.isEmpty ? 0 : 14)
     if let c = state.callout {
       let view = TwinSetupPromptCallout(icon: c.icon, title: c.title, detail: c.detail, done: c.done,
-                                        actions: c.actions.map { TwinSetupCalloutAction(title: $0.title, id: $0.id, run: run($0)) })
+                                        actions: c.actions.map { TwinSetupCalloutAction(title: $0.title, id: $0.id, kind: $0.kind, run: run($0)) })
       if let id = c.e2e { E2EViewFramesTwin.tag(view, id) }
       stack.add(view, spacing: 14)
     }

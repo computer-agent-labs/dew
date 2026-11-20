@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import UniformTypeIdentifiers
 
 /// Settings › Account (`AccountPreferencesView`, in AppKit): signed in, who you are with "Log out" on the same row, "Bring
 /// over your SigmaOS data" while there is some, the check-in's last error with "Retry"; signed out, "Sign in to Dew".
@@ -13,7 +14,17 @@ enum TwinAccountPreferences {
   @MainActor
   private final class Kept {
     var profileRow: (profile: DewAccount.Profile, view: TwinAccountProfileRow)?
-    var grid: (selection: AutoSyncOptions, view: TwinAutoSyncGrid)?
+    var grid: (selection: AutoSyncOptions, narrow: Bool, view: TwinAutoSyncGrid)?
+  }
+
+  /// Sync's tiles beside the card: three across the narrower column (744 − 256 − 24 = 464 pt; 436 inside the row).
+  static let narrowTileWidth: CGFloat = 130
+
+  /// The profile with a user id the card is for: before the check-in brings one (an old cached profile), none, so never a
+  /// stand-in mascot.
+  static func cardProfile(_ account: DewAccount) -> (profile: DewAccount.Profile, userID: String)? {
+    guard account.isSignedIn, let profile = account.profile, let id = profile.userID, !id.isEmpty else { return nil }
+    return (profile, id)
   }
 
   static func page(env: CommandEnvironment, app: AppState) -> NSView {
@@ -26,7 +37,7 @@ enum TwinAccountPreferences {
       var groups: [TwinSettings.Group] = []
       if account.isSignedIn, let profile = account.profile {
         groups += signedIn(profile, account: account, backend: backend, env: env, app: app, kept: kept)
-        if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: true, app: app, kept: kept)) }
+        if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: true, narrow: cardProfile(account) != nil, app: app, kept: kept)) }
         groups.append(deleteAccountGroup(profile, account: account, env: env))
       } else {
         groups.append(TwinSettings.Group(title: nil, footer: account.signedOutReason, rows: [
@@ -38,13 +49,16 @@ enum TwinAccountPreferences {
                            },
                            controlFrameID: "account.signIn"),
         ]))
-        if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: account.isSignedIn, app: app, kept: kept)) }
+        if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: account.isSignedIn, narrow: false, app: app, kept: kept)) }
       }
       return groups
     }
     // "Last synced 3 min. ago" refreshes while shown (today's 30 s `TimelineView`).
     TwinRefresher.start(page, every: 30)
-    return page
+    guard let backend = env.backend else { return page }
+    // Signed in, their member card stands on the left and the groups scroll beside it (Arc's Settings). One page either
+    // way, so its scroll position survives the card arriving.
+    return TwinAccountCardPage(app: app, env: env, account: backend.account, page: page)
   }
 
   // MARK: Signed in
@@ -140,15 +154,18 @@ enum TwinAccountPreferences {
 
   // MARK: Sync
 
-  private static func syncGroup(_ sync: SyncService, signedIn: Bool, app: AppState, kept: Kept) -> TwinSettings.Group {
+  private static func syncGroup(_ sync: SyncService, signedIn: Bool, narrow: Bool, app: AppState, kept: Kept) -> TwinSettings.Group {
     // Made when the choice changes (after the click that changed it), not on each build or call of the size closure.
     let selection = sync.autoSync
     let grid: TwinAutoSyncGrid
-    if let kept = kept.grid, kept.selection == selection {
+    if let kept = kept.grid, kept.selection == selection, kept.narrow == narrow {
       grid = kept.view
     } else {
-      grid = TwinAutoSyncGrid(app: app, selection: selection, idPrefix: "preferences.sync.tile") { sync.setAutoSync($0, showNotification: false) }
-      kept.grid = (selection, grid)
+      grid = TwinAutoSyncGrid(app: app, selection: selection, idPrefix: "preferences.sync.tile",
+                              minimumTileWidth: narrow ? narrowTileWidth : TwinAutoSyncGrid.defaultMinimumTileWidth) {
+        sync.setAutoSync($0, showNotification: false)
+      }
+      kept.grid = (selection, narrow, grid)
     }
     var rows = [TwinSettings.Row(title: "Sync", custom: { width in (grid, grid.height(width: width)) })]
     if signedIn {
@@ -195,8 +212,9 @@ final class TwinAccountProfileRow: NSView {
     avatar.contentsGravity = .resizeAspectFill
     layer?.addSublayer(avatar)
     name.font = .systemFont(ofSize: 15, weight: .semibold)
-    name.stringValue = profile.name.isEmpty ? profile.email : profile.name
-    name.lineBreakMode = .byTruncatingTail
+    name.stringValue = profile.name.trimmingCharacters(in: .whitespaces).isEmpty ? profile.email : profile.name
+    // One line beside the card: a long email loses its middle, not its end.
+    name.lineBreakMode = .byTruncatingMiddle
     E2EViewFramesTwin.tag(name, "account.name")
     addSubview(name)
     addSubview(email)
@@ -251,13 +269,16 @@ final class TwinAccountProfileRow: NSView {
     let lead = avatar.frame.maxX + 12
     let end = logOut.frame.minX - 8
     let ns = name.intrinsicContentSize
-    let es = email.fittingSize
     method.textColor = TwinSettings.secondaryText
     let ms = method.intrinsicContentSize
+    // Always one line, so the row keeps its height: a long email (beside the member card) loses its middle first; the
+    // sign-in method stays whole.
+    email.maxWidth = max(40, end - lead - (ms.width - 2))
+    let es = email.fittingSize
     let line2 = max(es.height, ms.height)
     let top = (bounds.height - ns.height - 3 - line2) / 2
     name.frame = CGRect(x: lead - 2, y: top, width: min(ns.width, max(0, end - lead + 4)), height: ns.height)
-    email.frame = CGRect(x: lead, y: top + ns.height + 3 + (line2 - es.height) / 2, width: es.width, height: es.height)
+    email.frame = CGRect(x: lead, y: top + ns.height + 3 + (line2 - es.height) / 2, width: min(es.width, email.maxWidth ?? es.width), height: es.height)
     method.frame = CGRect(x: email.frame.maxX - 2, y: top + ns.height + 3 + (line2 - ms.height) / 2,
                           width: min(ms.width, max(0, end - email.frame.maxX + 2)), height: ms.height)
   }
@@ -339,8 +360,14 @@ final class TwinCopyField: NSView {
   private var copied = false
   private var tracking: NSTrackingArea?
   private var tip: TwinToolTip?
+  /// The whole value, which a click copies, whatever is shown.
+  private let text: String
+  /// At most this wide (Account's line beside the member card): the name before "@" ends in "…" and "@domain" stays
+  /// whole, shortened last (`AccountInfoRow.valueText`); nil: always whole.
+  var maxWidth: CGFloat? { didSet { if maxWidth != oldValue { fit() } } }
 
   init(text: String, app: AppState? = nil) {
+    self.text = text
     super.init(frame: .zero)
     tip = TwinToolTip(on: self, app: app, text: { "Copy" })  // `.dewToolTip("Copy")`
     wantsLayer = true
@@ -418,7 +445,34 @@ final class TwinCopyField: NSView {
     shownSymbol = now
   }
 
+  /// The shown words for `maxWidth`: the whole value when it fits, else the name before "@" cut with "…" (to "…@domain"),
+  /// then the domain itself.
+  private func fit() {
+    func width(_ s: String) -> CGFloat {
+      NSAttributedString(string: s, attributes: [.font: label.font ?? TwinSettings.subtitleFont]).size().width
+    }
+    guard let maxWidth, width(text) > maxWidth else { return set(text) }
+    let iconRoom = showsIcon ? 5 + (glyph?.size.width ?? 10) : 0
+    let room = maxWidth - iconRoom
+    if let at = text.lastIndex(of: "@"), at != text.startIndex {
+      var local = String(text[..<at])
+      let domain = String(text[at...])
+      while !local.isEmpty, width(local + "…" + domain) > room { local.removeLast() }
+      if !local.isEmpty || width("…" + domain) <= room { return set(local + "…" + domain) }
+    }
+    var cut = text
+    while !cut.isEmpty, width(cut + "…") > room { cut.removeLast() }
+    set(cut + "…")
+  }
+
+  private func set(_ shown: String) {
+    guard label.stringValue != shown else { return }
+    label.stringValue = shown
+    needsLayout = true
+  }
+
   private func resize() {
+    if maxWidth != nil { fit() }
     let size = fittingSize
     frame.size = size
     superview?.needsLayout = true
@@ -444,7 +498,7 @@ final class TwinCopyField: NSView {
   override func mouseUp(with event: NSEvent) {
     guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(label.stringValue, forType: .string)
+    NSPasteboard.general.setString(text, forType: .string)
     copied = true
     resize()
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -473,23 +527,33 @@ final class TwinAutoSyncGrid: NSView {
   /// Between the tiles: `GridItem`'s default 8 pt, in Settings and the auto-sync modal alike (their `LazyVGrid(spacing: 10)`
   /// sets the ROW spacing; the modal's tiles were 166 pt for today's 177).
   var columnSpacing: CGFloat = 8
+  /// Each tile's narrowest width (`AutoSyncGrid.minimumTileWidth`: Settings › Account beside the member card passes less).
+  private let minimumTileWidth: CGFloat
+  static let defaultMinimumTileWidth: CGFloat = 150
 
-  init(app: AppState, selection: AutoSyncOptions, idPrefix: String, select: @escaping (AutoSyncOptions) -> Void) {
+  init(app: AppState, selection: AutoSyncOptions, idPrefix: String, minimumTileWidth: CGFloat = TwinAutoSyncGrid.defaultMinimumTileWidth,
+       select: @escaping (AutoSyncOptions) -> Void) {
     self.app = app
+    self.minimumTileWidth = minimumTileWidth
+    // Narrower than the sheet's: titles may wrap, so every tile keeps two lines for its title and two for its text, and
+    // the rows line up.
+    let lines: Int? = minimumTileWidth < Self.defaultMinimumTileWidth ? 2 : nil
     super.init(frame: .zero)
     for option in AutoSyncOptions.tiles {
       let tile = option.tile
-      let view = Tile(app: app, icon: .emoji(tile.icon), title: tile.title, text: tile.text, selected: selection.contains(option)) {
+      let view = Tile(app: app, icon: .emoji(tile.icon), title: tile.title, text: tile.text, lines: lines, selected: selection.contains(option)) {
         select(selection.toggling(option))
       }
       view.setAccessibilityIdentifier("\(idPrefix).\(tile.title)")
       E2EViewFramesTwin.tag(view, "\(idPrefix).\(tile.title)")
       tiles.append(view)
     }
-    let incognito = Tile(app: app, icon: .image(DewSymbol.incognito.rawValue), title: "Incognito", text: "Never synced", selected: false, action: nil)
-    // `.disabled(true).opacity(0.45)` on a `.dewPlain` (system `.plain`) button, which draws a disabled label at about half
-    // opacity too: the tile comes to ~22.5 % (measured: its title 203 on 250, the twin's 45 % drew 154).
-    incognito.alphaValue = 0.45 * 0.5
+    let incognito = Tile(app: app, icon: .image(DewSymbol.incognito.rawValue), title: "Incognito", text: "Never synced", lines: lines,
+                         selected: false, action: nil)
+    // `.disabled(true).opacity(narrow ? 0.62 : 0.45)` on a `.dewPlain` (system `.plain`) button, which draws a disabled
+    // label at about half opacity too: the tile comes to ~22.5 % wide (measured: its title 203 on 250, the
+    // twin's 45 % drew 154), 31 % beside the member card. Readable there (it says something), still plainly not a choice.
+    incognito.alphaValue = (lines == nil ? 0.45 : 0.62) * 0.5
     incognito.setAccessibilityIdentifier("\(idPrefix).Incognito")
     E2EViewFramesTwin.tag(incognito, "\(idPrefix).Incognito")
     tiles.append(incognito)
@@ -508,7 +572,7 @@ final class TwinAutoSyncGrid: NSView {
   }
 
   private func tileWidth(_ width: CGFloat) -> CGFloat {
-    max(150, (width - 2 * padding.width - 2 - CGFloat(tiles.count - 1) * columnSpacing) / CGFloat(tiles.count))
+    max(minimumTileWidth, (width - 2 * padding.width - 2 - CGFloat(tiles.count - 1) * columnSpacing) / CGFloat(tiles.count))
   }
 
   override func layout() {
@@ -536,14 +600,18 @@ final class TwinAutoSyncGrid: NSView {
     private let iconSpec: Icon
     private let title = TwinWrapLabel(wrappingLabelWithString: "")
     private let text = TwinWrapLabel(wrappingLabelWithString: "")
+    /// Set: the title and the text each take this many lines in every tile, kept free when they need fewer (the title a
+    /// point smaller), so the texts under titles of different lengths share a line (`PrefGridTile.titleLines`).
+    private let lines: Int?
     private var hovering = false
     private var tracking: NSTrackingArea?
     /// The background and accent, read while in a window (layout reads only these): the auto-sync modal's tiles had
     /// nothing observing the palette.
     private let colorFeed = TwinPaletteFeed()
 
-    init(app: AppState, icon: Icon, title: String, text: String, selected: Bool, action: (() -> Void)?) {
+    init(app: AppState, icon: Icon, title: String, text: String, lines: Int? = nil, selected: Bool, action: (() -> Void)?) {
       self.app = app
+      self.lines = lines
       self.selected = selected
       self.action = action
       iconSpec = icon
@@ -556,7 +624,14 @@ final class TwinAutoSyncGrid: NSView {
       layer?.addSublayer(tint)
       self.icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(self.icon)
-      self.title.font = .systemFont(ofSize: 14, weight: .medium)
+      self.title.font = .systemFont(ofSize: lines == nil ? 14 : 13, weight: .medium)
+      if let lines {
+        self.title.maximumNumberOfLines = lines
+        self.text.maximumNumberOfLines = lines
+        // `.lineLimit(lines)`: words past the kept lines end in "…".
+        self.title.cell?.truncatesLastVisibleLine = true
+        self.text.cell?.truncatesLastVisibleLine = true
+      }
       self.title.alignment = .center
       self.title.stringValue = title
       // `wrappingLabelWithString` makes a selectable field: a press on the words (the tile's middle, where a click lands)
@@ -595,9 +670,20 @@ final class TwinAutoSyncGrid: NSView {
 
     func height(width: CGFloat) -> CGFloat {
       let inner = NSSize(width: width - 20 + 4, height: .greatestFiniteMagnitude)
-      let th = ceil(title.sizeThatFits(inner).height)
-      let xh = ceil(text.sizeThatFits(inner).height)
-      return 15 + 28 + 8 + th + 8 + xh + 15
+      return 15 + 28 + 8 + titleHeight(inner) + 8 + textHeight(inner) + 15
+    }
+
+    /// Its lines' height, `lines` of them when kept (`.lineLimit(_:reservesSpace: true)`): as tall as that many lines of
+    /// its own text take (never shorter than the words, which a field would cut to one line).
+    private func titleHeight(_ inner: NSSize) -> CGFloat { keptHeight(title, inner) }
+    private func textHeight(_ inner: NSSize) -> CGFloat { keptHeight(text, inner) }
+
+    private func keptHeight(_ label: NSTextField, _ inner: NSSize) -> CGFloat {
+      let own = ceil(label.sizeThatFits(inner).height)
+      guard let lines, let font = label.font else { return own }
+      let probe = NSTextField(wrappingLabelWithString: Array(repeating: "Wg", count: lines).joined(separator: "\n"))
+      probe.font = font
+      return max(own, ceil(probe.sizeThatFits(NSSize(width: 1000, height: CGFloat.greatestFiniteMagnitude)).height))
     }
 
     override func layout() {
@@ -629,10 +715,11 @@ final class TwinAutoSyncGrid: NSView {
       let inner = NSSize(width: bounds.width - 20 + 4, height: .greatestFiniteMagnitude)
       title.textColor = .labelColor
       text.textColor = .secondaryLabelColor
-      let th = ceil(title.sizeThatFits(inner).height)
-      let xh = ceil(text.sizeThatFits(inner).height)
-      title.frame = CGRect(x: 8, y: 15 + 28 + 8, width: inner.width, height: th)
-      text.frame = CGRect(x: 8, y: title.frame.maxY + 8, width: inner.width, height: xh)
+      // Kept lines: the words at the top of their room.
+      let th = titleHeight(inner), xh = textHeight(inner)
+      let tw = ceil(title.sizeThatFits(inner).height), xw = ceil(text.sizeThatFits(inner).height)
+      title.frame = CGRect(x: 8, y: 15 + 28 + 8, width: inner.width, height: tw)
+      text.frame = CGRect(x: 8, y: 15 + 28 + 8 + th + 8, width: inner.width, height: xw)
     }
 
     override func updateTrackingAreas() {
@@ -656,6 +743,189 @@ final class TwinAutoSyncGrid: NSView {
       guard let action, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       action()
     }
+  }
+}
+
+/// Settings › Account with the member card (`AccountPreferencesView.memberCard`): signed in with a user id, the card
+/// stands at the top left, 4 pt down, level with the first group, the Share, Copy and Save buttons 16 pt under it, and
+/// the page's groups beside it, a group's spacing away; otherwise the page alone.
+@MainActor
+final class TwinAccountCardPage: NSView {
+  private let app: AppState
+  private let env: CommandEnvironment
+  private let account: DewAccount
+  private let page: TwinSettingsPage
+  private var column: TwinAccountCardColumn?
+  private var observation: TwinObservation?
+
+  init(app: AppState, env: CommandEnvironment, account: DewAccount, page: TwinSettingsPage) {
+    self.app = app
+    self.env = env
+    self.account = account
+    self.page = page
+    super.init(frame: .zero)
+    addSubview(page)
+    observation = TwinObservation(value: { [weak self] in self.flatMap { Self.shown($0.account) } }, changed: { [weak self] _ in self?.sync() })
+    sync()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private static func shown(_ account: DewAccount) -> TwinMemberCardView.Content? {
+    guard let card = TwinAccountPreferences.cardProfile(account) else { return nil }
+    return .init(name: MemberCard.name(for: card.profile), memberSince: card.profile.createdAt, mascot: MemberMascot.key(for: card.userID))
+  }
+
+  private func sync() {
+    let content = Self.shown(account)
+    if let content {
+      if let column {
+        column.card.update(content)
+      } else {
+        let made = TwinAccountCardColumn(app: app, env: env, content: content)
+        addSubview(made)
+        column = made
+      }
+    } else if let column {
+      column.removeFromSuperview()
+      self.column = nil
+    }
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    guard let column else {
+      page.frame = bounds
+      return
+    }
+    let width = MemberCard.size.width
+    column.frame = CGRect(x: 0, y: 0, width: width, height: bounds.height)
+    let x = width + TwinSettings.groupSpacing
+    page.frame = CGRect(x: x, y: 0, width: max(0, bounds.width - x), height: bounds.height)
+  }
+}
+
+/// The card and its three buttons (`AccountPreferencesView.memberCard`): the Settings rows' own bordered buttons (Log
+/// out's look), icons only (13 pt medium in a 16 pt box, 6 pt all round: 28 pt squares), 8 pt apart, each named in its
+/// tooltip. Share opens the share menu from its button with the card as a named PNG; Copy puts it on the clipboard;
+/// Save puts it where downloads go ("Ask each time": a save panel in Downloads). The picture is in this window's look.
+@MainActor
+final class TwinAccountCardColumn: NSView {
+  private let app: AppState
+  private let env: CommandEnvironment
+  let card: TwinMemberCardView
+  private var buttons: [TwinStandardButton] = []
+  private var tips: [TwinToolTip] = []
+
+  init(app: AppState, env: CommandEnvironment, content: TwinMemberCardView.Content) {
+    self.app = app
+    self.env = env
+    card = TwinMemberCardView(content: content, idPrefix: "account", tracksWholeArea: false)
+    super.init(frame: .zero)
+    addSubview(card)
+    E2EViewFramesTwin.tag(card, "account.memberCard")
+    for (symbol, label, id, action) in [
+      ("square.and.arrow.up", "Share your member card", "account.card.share", { [weak self] in self?.share() }),
+      ("doc.on.doc", "Copy your member card", "account.card.copy", { [weak self] in self?.copy() }),
+      ("arrow.down.to.line", "Save your member card", "account.card.download", { [weak self] in self?.download() }),
+    ] as [(String, String, String, () -> Void)] {
+      let button = TwinStandardButton()
+      let glyph = NSImageView()
+      glyph.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+      glyph.contentTintColor = .labelColor
+      button.content.addSubview(glyph)
+      button.color = NSColor.secondaryLabelColor.opacity(0.3)
+      button.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
+      button.action = action
+      button.setAccessibilityLabel(label)
+      button.setAccessibilityIdentifier(id)
+      E2EViewFramesTwin.tag(button, id)
+      tips.append(TwinToolTip(on: button, app: app, text: { label }))
+      addSubview(button)
+      buttons.append(button)
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    card.frame = CGRect(x: 0, y: 4, width: MemberCard.size.width, height: MemberCard.size.height)
+    let side: CGFloat = 28
+    let row = CGFloat(buttons.count) * side + CGFloat(buttons.count - 1) * 8
+    var x = (bounds.width - row) / 2
+    for button in buttons {
+      button.frame = CGRect(x: x, y: card.frame.maxY + 16, width: side, height: side)
+      if let glyph = button.content.subviews.first {
+        glyph.frame = CGRect(x: (side - 16) / 2, y: (side - 16) / 2, width: 16, height: 16)
+      }
+      x += side + 8
+    }
+  }
+
+  private var dark: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
+
+  private func png() -> Data? { MemberCard.png(card.content, dark: dark, logo: TwinSetupLogo.image()) }
+
+  /// The picture on the clipboard, as a PNG and an image, for pasting into a message or a doc.
+  private func copy() {
+    guard let png = png(), let image = NSImage(data: png) else { return failed(nil, verb: "copy") }
+    let board = NSPasteboard.general
+    board.clearContents()
+    guard board.writeObjects([image]), board.setData(png, forType: .png) else { return failed(nil, verb: "copy") }
+    env.context.showToast(ToastRequest(title: "Copied your member card", icon: "doc.on.doc", sentiment: .positive))
+  }
+
+  /// The share menu from the Share button, with the card as a named PNG file.
+  private func share() {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Dew member card", isDirectory: true)
+    let url = folder.appendingPathComponent(MemberCard.fileName(for: card.content.name))
+    do {
+      guard let png = png() else { throw CocoaError(.fileWriteUnknown) }
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try png.write(to: url, options: .atomic)
+    } catch {
+      return failed(error, verb: "share")
+    }
+    guard let anchor = buttons.first else { return }
+    NSSharingServicePicker(items: [url]).show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+  }
+
+  /// Saved where downloads go (Settings › General › Save downloads to); "Ask each time" asks where, starting in Downloads.
+  private func download() {
+    guard let png = png() else { return failed(CocoaError(.fileWriteUnknown)) }
+    let fileName = MemberCard.fileName(for: card.content.name)
+    let url: URL
+    // A folder that's gone (moved, an unplugged drive) asks too.
+    if let folder = env.context.downloadsFolder, FileManager.default.fileExists(atPath: folder.path) {
+      url = MemberCard.freeURL(in: folder, fileName: fileName)
+    } else {
+      let panel = NSSavePanel()
+      panel.allowedContentTypes = [.png]
+      panel.nameFieldStringValue = fileName
+      panel.directoryURL = Preferences.defaultDownloadsFolder
+      guard panel.runModal() == .OK, let chosen = panel.url else { return }
+      url = chosen
+    }
+    do {
+      try png.write(to: url, options: .atomic)
+    } catch {
+      return failed(error)
+    }
+    env.context.showToast(ToastRequest(title: "Saved your member card", subtitle: url.lastPathComponent, icon: "arrow.down.circle",
+                                       sentiment: .positive, revealURL: url))
+  }
+
+  private func failed(_ error: Error?, verb: String = "save") {
+    env.context.showToast(ToastRequest(title: "Couldn't \(verb) your member card", subtitle: error?.localizedDescription,
+                                       icon: "exclamationmark.triangle.fill", sentiment: .negative))
   }
 }
 

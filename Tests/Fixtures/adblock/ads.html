@@ -1,0 +1,36 @@
+<!doctype html>
+<html data-fixture="adblock.ads">
+<head>
+<meta charset="utf-8">
+<title>Ads — ad blocker fixture</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>A page with ads</h1>
+<p>Loads two ad networks' scripts, as pages with ads do. An ad blocker's filter lists block both (the script errors);
+with no blocker they load. `window.__ads` says which, once both have answered.</p>
+<script>
+(function () {
+  var ads = { adsense: 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js',
+              gpt: 'https://securepubads.g.doubleclick.net/tag/js/gpt.js' };
+  var result = {}, left = Object.keys(ads).length;
+  window.__ads = null;
+  Object.keys(ads).forEach(function (name) {
+    var s = document.createElement('script');
+    s.async = true;
+    // A fresh request each load (no cache between the runs).
+    s.src = ads[name] + '?dew_run=' + Date.now();
+    s.onload = function () { done(name, 'loaded'); };
+    s.onerror = function () { done(name, 'blocked'); };
+    document.head.appendChild(s);
+  });
+  function done(name, how) {
+    result[name] = how;
+    if (--left === 0) { window.__ads = result; F.ready(); }
+  }
+})();
+</script>
+</body>
+</html>

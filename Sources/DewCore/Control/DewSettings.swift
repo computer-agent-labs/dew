@@ -57,11 +57,14 @@ public struct DewSetting {
 public enum DewSettingError: Error, Equatable, CustomStringConvertible {
   case unknownKey(String)
   case invalidValue(key: String, value: String, expected: String)
+  /// Can't change now (`reason` says why and what to do).
+  case unavailable(key: String, reason: String)
 
   public var description: String {
     switch self {
     case .unknownKey(let key): return "no setting \"\(key)\" (dew settings lists them)"
     case .invalidValue(let key, let value, let expected): return "\(key) can't be \"\(value)\": expected \(expected)"
+    case .unavailable(let key, let reason): return "\(key) can't change now: \(reason)"
     }
   }
 }
@@ -80,7 +83,10 @@ public enum DewSettings {
     DewSetting("theme", section: "General", title: "Theme", kind: .choice(ColorSchemeSetting.allCases.map(\.rawValue)),
                keywords: "dark mode light night appearance colours colors",
                get: { $0.context.colorScheme.rawValue },
-               set: { env, value in env.context.colorScheme = ColorSchemeSetting(rawValue: value) ?? .magic }),
+               set: { env, value in
+                 try refuseInIncognito("theme", env)
+                 env.context.colorScheme = ColorSchemeSetting(rawValue: value) ?? .magic
+               }),
     // The Custom theme's colours as JSON (`CustomTheme`): {"dots":[{"hue":40,"chroma":0.8}],"intensity":0.5,"grain":0,
     // "appearance":"auto"}; setting it switches the theme to Custom.
     DewSetting("theme-colors", section: "General", title: "Personal theme colours (JSON)", kind: .text,
@@ -90,6 +96,7 @@ public enum DewSettings {
                    throw DewSettingError.invalidValue(key: "theme-colors", value: value,
                                                       expected: "the theme as JSON, as `dew settings get theme-colors` prints it")
                  }
+                 try refuseInIncognito("theme-colors", env)
                  env.context.customTheme = theme
                  env.context.colorScheme = .custom
                }),
@@ -126,7 +133,7 @@ public enum DewSettings {
     .bool("peek-applet-links", section: "Websites", title: "Peek links from applets", .peekAppletLinks),
     .bool("peek-locked-page-links", section: "Websites", title: "Peek links from locked pages", .peekLockedPageLinks),
     // Search
-    DewSetting("search-engine", section: "Search", title: "Search engine (a name, or a URL with [searchTerms])",
+    DewSetting("search-engine", section: "Search", title: "Search engine (a name, or a URL with %s)",
                kind: .text,
                get: { $0.settings.settings.preferredSearchEngine.rawValue },
                set: { env, value in env.settings.settings.preferredSearchEngine = try searchEngine(from: value) }),
@@ -197,18 +204,19 @@ public enum DewSettings {
     }
   }
 
-  /// A built-in engine by name, or a web address with `[searchTerms]` in it. `%s`, which other browsers write, means the
-  /// same, and an address ending in `=` gets it added. (Settings adds it to any query, but `?q=x` would search for `x` and
-  /// the terms run together.) `SearchEngine(rawValue:)` takes any text as a template, and a search with that one goes
-  /// nowhere.
+  /// A built-in engine by name, or a web address with `%s` where the words go, saved so (`[searchTerms]`, which Dew
+  /// wrote before, means the same), and an address ending in `=` gets it added. (Settings adds it to any query, but `?q=x`
+  /// would search for `x` and the terms run together.) `SearchEngine(rawValue:)` takes any text as a template, and a
+  /// search with that one goes nowhere.
   static func searchEngine(from text: String) throws -> SearchEngine {
     let builtIn = SearchEngine.allCases.first { engine in
       if case .custom = engine { return false }
       return engine.rawValue.caseInsensitiveCompare(text) == .orderedSame
     }
     if let builtIn { return builtIn }
-    let placeholder = "[searchTerms]"
-    var template = text.replacingOccurrences(of: "%s", with: placeholder)
+    let placeholder = SearchEngine.placeholder
+    var template = text.replacingOccurrences(of: placeholder + SearchEngine.legacyPlaceholder, with: placeholder)
+      .replacingOccurrences(of: SearchEngine.legacyPlaceholder, with: placeholder)
     let invalid = DewSettingError.invalidValue(key: "search-engine", value: text, expected: "an engine's name (google, duckDuckGo…) or a web address with \(placeholder) in it")
     guard let url = URL(string: template.replacingOccurrences(of: placeholder, with: "x")), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
           url.host != nil else { throw invalid }
@@ -290,6 +298,17 @@ public enum DewSettings {
     if setting.inCommandSettings { return true }
     guard let preference = setting.preference else { return false }
     return !LiveSyncRecords.perMacSwitches.contains(preference)
+  }
+
+  /// Why `key` can't change now, nil when it can: the theme isn't changed from an incognito workspace
+  /// (`CommandContext.themeLockedByIncognito`).
+  public static func unavailableReason(_ key: String, env: CommandEnvironment) -> String? {
+    ["theme", "theme-colors"].contains(key) && env.context.themeLockedByIncognito ? ThemePickerView.incognitoMessage : nil
+  }
+
+  static func refuseInIncognito(_ key: String, _ env: CommandEnvironment) throws {
+    guard let reason = unavailableReason(key, env: env) else { return }
+    throw DewSettingError.unavailable(key: key, reason: reason)
   }
 
   public static func setting(_ key: String) -> DewSetting? {

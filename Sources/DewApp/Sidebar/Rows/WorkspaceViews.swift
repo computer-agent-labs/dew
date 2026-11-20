@@ -468,14 +468,13 @@ struct WorkspaceSettingsPopover: View {
 
   private func exitAction() {
     newTitle = workspace.title ?? ""
-    workspace.liveState.editingAttribute = nil
-    if workspace.title?.isEmpty != false { app.actions.deleteWorkspace(workspace, undoable: false) }
+    app.actions.cancelNaming(workspace)
   }
 
   /// A click outside the settings cancels the workspace: they're still open since it was created to be named, and nothing
   /// was put in it (never named, no name typed, icon, Incognito and profile as created, nothing in it but a fresh New
   /// Page). An unnamed workspace's settings opened later never do. Beyond Esc's rule (`exitAction`): a click can land
-  /// anywhere, so it never deletes a workspace in use.
+  /// anywhere, so it never deletes a workspace in use (nor does Esc, `BrowserActions.cancelNaming`).
   static func cancelsOnClickOutside(_ workspace: Workspace) -> Bool {
     let live = workspace.liveState
     guard live.editingAttribute != nil, let created = live.untouchedSinceCreated else { return false }
@@ -491,6 +490,12 @@ struct WorkspaceSettingsPopover: View {
   @discardableResult
   static func closedByClickOutside(_ workspace: Workspace, app: AppState) -> Bool {
     let cancels = cancelsOnClickOutside(workspace)
+    // A typed name is kept, here first (`onDisappear` keeps it too): settings closed by their attribute can go without
+    // their content hearing onDisappear. Kept, it's the new workspace's first name, and Lazy Search opens in it.
+    let typed = workspace.liveState.typedTitle.trimmingCharacters(in: .whitespaces)
+    if !cancels, !typed.isEmpty, typed != workspace.title {
+      app.actions.editWorkspace(workspace, title: typed, icon: workspace.icon ?? "")
+    }
     workspace.liveState.editingAttribute = nil
     guard cancels else { return false }
     app.actions.deleteWorkspace(workspace, undoable: false)

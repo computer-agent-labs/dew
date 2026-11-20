@@ -376,7 +376,9 @@ final class HindsightStoreTests: XCTestCase {
     let pending = folder.appendingPathComponent("hindsight-pending.json")
     let link = HindsightLink()
     link.setWaiting(file: pending)
-    await link.forget(.urls(["https://secret.example/page"]))
+    // The person's own forgets wait with history's, and say so (not "nothing kept").
+    let waited = await link.forgetting(.urls(["https://secret.example/page"]))
+    XCTAssertTrue(waited.waited)
     await link.forget(.range(from: Date(timeIntervalSince1970: 10), until: nil))
     var text = try String(contentsOf: pending, encoding: .utf8)
     XCTAssertFalse(text.contains("secret.example"), text)
@@ -391,6 +393,12 @@ final class HindsightStoreTests: XCTestCase {
     let stats = try await store.stats()
     XCTAssertEqual(stats.versions, 0)
     XCTAssertFalse(FileManager.default.fileExists(atPath: pending.path))
+
+    link.set(store)
+    try await store.keep(page("https://secret.example/page", "S", bread), calendar: calendar)
+    let applied = await link.forgetting(.urls(["https://secret.example/page"]))
+    XCTAssertFalse(applied.waited)
+    XCTAssertEqual(applied.removed.count, 1, "open: applied at once")
   }
 
   func testAWaitingRemoveByAddressReachesThePage() async throws {
@@ -527,6 +535,17 @@ final class HindsightHistoryTests: XCTestCase {
     try await history.restore(removed)
     hits = try await hindsight.search(HindsightSearch("hydration"))
     XCTAssertEqual(hits.count, 1)
+  }
+
+  func testUndoDoesntBringTextBackIntoAStoreMadeSince() async throws {
+    let (history, _) = try await makeStores()
+    let removed = try await history.remove(urls: [url])
+    // Delete everything (or Hindsight off and on): a new, empty store, while History's Undo is still there.
+    let fresh = try HindsightStore(database: try HindsightDatabase.inMemory())
+    history.setHindsight(fresh)
+    try await history.restore(removed)
+    let stats = try await fresh.stats()
+    XCTAssertEqual(stats.versions, 0, "what was deleted with everything stays deleted")
   }
 
   func testClearTakesWhatWasReadSince() async throws {

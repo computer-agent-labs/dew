@@ -28,6 +28,67 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(final, "B", "queued older batch skipped by the fence")
   }
 
+  /// Every write of a page's row fails (as with a full disk) until `allowSaves`.
+  private func failSaves(_ db: AppDatabase) async throws {
+    try await db.writer.write { db in
+      try db.execute(sql: """
+        CREATE TRIGGER failTabInserts BEFORE INSERT ON tab BEGIN SELECT RAISE(ABORT, 'no room'); END;
+        CREATE TRIGGER failTabUpdates BEFORE UPDATE ON tab BEGIN SELECT RAISE(ABORT, 'no room'); END;
+        """)
+    }
+  }
+
+  private func allowSaves(_ db: AppDatabase) async throws {
+    try await db.writer.write { db in try db.execute(sql: "DROP TRIGGER failTabInserts; DROP TRIGGER failTabUpdates") }
+  }
+
+  /// A save that doesn't go through (a full disk…) isn't dropped: what it carried is written by the next save, as it is
+  /// then. It was lost before: the batch had left the change log, and nothing wrote those rows again until they changed.
+  func testAFailedSaveIsWrittenByTheNextOne() async throws {
+    let (store, library, db) = try makeStore()
+    let ws = Fixture.workspace("W", in: library)
+    let tab = Fixture.tab("https://a.com", title: "A", in: ws)
+    await store.waitForWrites()
+    try await failSaves(db)
+    tab.title = "B"
+    await store.flush()?.value
+    try await allowSaves(db)
+    await store.waitForWrites()
+    let title = try await db.writer.read { db in try String.fetchOne(db, sql: "SELECT title FROM tab") }
+    XCTAssertEqual(title, "B", "the failed save's page is written by the next save")
+  }
+
+  /// The person is told once when saves start failing, not on every retry, and once they go through again; retries
+  /// wait longer each time; a quit's flush that fails says so and leaves its changes for the next save.
+  func testSaveFailuresAreToldOncePerStreakAndRetriedLater() async throws {
+    let (store, library, db) = try makeStore()
+    var failures: [SaveFailure] = []
+    var recovered = 0
+    store.onSaveFailure = { failures.append($0) }
+    store.onSaveRecovered = { recovered += 1 }
+    let ws = Fixture.workspace("W", in: library)
+    let tab = Fixture.tab("https://a.com", title: "A", in: ws)
+    await store.waitForWrites()
+    try await failSaves(db)
+    tab.title = "B"
+    await store.flush()?.value
+    XCTAssertEqual(failures, [.other])
+    await store.flush()?.value
+    tab.title = "C"
+    XCTAssertFalse(store.flushSynchronously(), "a quit's flush that fails says so")
+    XCTAssertEqual(store.failedSaves, 3)
+    XCTAssertEqual(failures.count, 1, "told once while saves keep failing")
+    XCTAssertFalse(library.changeLog.isEmpty, "what wasn't saved waits for the next save")
+
+    try await allowSaves(db)
+    XCTAssertTrue(store.flushSynchronously())
+    XCTAssertEqual(recovered, 1)
+    XCTAssertEqual(store.failedSaves, 0)
+    let title = try await db.writer.read { db in try String.fetchOne(db, sql: "SELECT title FROM tab") }
+    XCTAssertEqual(title, "C")
+    XCTAssertEqual(SaveFailure(DatabaseError(resultCode: .SQLITE_FULL)), .diskFull, "a full disk is named as such")
+  }
+
   func testRoundTripRestoresOrderTreeAndPointers() async throws {
     let (store, library, db) = try makeStore()
     let work = Fixture.workspace("Work", in: library)

@@ -77,6 +77,8 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
   private var disposed = false
   /// ⌄ or M again while it was closing: it shows again once closed.
   private var showAfterClose = false
+  /// Asked for before ⌄ was in its window (`showWhenReady`): it shows once ⌄ is.
+  private var showWhenAnchored = false
   /// The mouse-down that closed it (a click outside it — on ⌄ too, which then mustn't reopen it on mouse-up).
   private var closingEvent: (number: Int, timestamp: TimeInterval)?
   private var showInterval: OSSignpostIntervalState?
@@ -155,6 +157,7 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
 
   /// ⌄'s keyboard / accessibility press, and M.
   func toggle() {
+    showWhenAnchored = false
     switch phase {
     case .hidden: show()
     case .opening, .shown: close()
@@ -162,7 +165,34 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
     }
   }
 
+  /// "Change" on a link's "Opened in" toast: the list shows, now if ⌄ is in its window, else as soon as it is (the
+  /// mini-window has just opened, and ⌄ goes in on a later pass; asked before that, `show` did nothing and the window
+  /// opened without its list). It never closes the list, as `toggle` would.
+  func showWhenReady() {
+    showWhenAnchored = false
+    switch phase {
+    case .hidden: if isAnchorReady { show() } else { showWhenAnchored = !disposed }
+    case .opening, .shown: break
+    case .closing: showAfterClose = true
+    }
+  }
+
+  /// ⌄ is in its visible window, laid out: the popover can point at it.
+  private var isAnchorReady: Bool {
+    guard let anchor, let window = anchor.window else { return false }
+    return window.isVisible && !anchor.bounds.isEmpty
+  }
+
+  /// ⌄ moved into a window or was laid out: a list asked for before it was (`showWhenReady`) shows now.
+  func anchorDidChange(_ view: NSView) {
+    guard showWhenAnchored, anchor === view, isAnchorReady else { return }
+    showWhenAnchored = false
+    // Not from inside the layout pass that sized it.
+    DispatchQueue.main.async { [weak self] in self?.show() }
+  }
+
   func show() {
+    showWhenAnchored = false
     guard phase == .hidden, !disposed, let tab, tab.workspace != nil, let anchor, let anchorWindow = anchor.window,
           anchorWindow.isVisible, !anchor.bounds.isEmpty else { return }
     if hosting == nil {
@@ -189,6 +219,7 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
 
   func close() {
     showAfterClose = false
+    showWhenAnchored = false
     guard phase == .opening || phase == .shown else { return }
     onMark?("closeRequest")
     popover.performClose(nil)
@@ -272,6 +303,7 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
   func dispose() {
     guard !disposed else { return }
     disposed = true
+    showWhenAnchored = false
     prepareWork?.cancel()
     prepareWork = nil
     closeNow()
@@ -324,6 +356,16 @@ final class WorkspaceListChevronNSView: TopBarTrackingNSView {
     guard let list, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     list.mark("mouseUp")
     if pressBeganOpen { list.close() } else { list.show() }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    list?.anchorDidChange(self)
+  }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    list?.anchorDidChange(self)
   }
 
   override func isAccessibilityElement() -> Bool { true }

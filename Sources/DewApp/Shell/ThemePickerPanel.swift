@@ -22,7 +22,14 @@ struct ThemePickerPanel: View {
         .contentShape(Rectangle())
         .onTapGesture { close() }
         .accessibilityHidden(true)
-      ThemePickerView(theme: Binding(get: { app.preferences.customTheme }, set: { app.customTheme = $0 }))
+      Group {
+        // Incognito's window keeps its own dark look: a message in place of the controls (nothing here changes it).
+        if app.showsIncognito {
+          IncognitoThemeMessage()
+        } else {
+          ThemePickerView(theme: Binding(get: { app.preferences.customTheme }, set: { app.customTheme = $0 }))
+        }
+      }
         .background { PanelGlass(cornerRadius: Self.cornerRadius, rimInset: 0) }
         .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pickerHeight = $0 }
@@ -49,6 +56,27 @@ struct ThemePickerPanel: View {
 
   private func close() {
     withAnimation(AnimationPolicy.app(.fastSnap)) { app.showsThemePicker = false }
+  }
+}
+
+/// The picker in an incognito workspace: why the theme can't change there, and where it can.
+private struct IncognitoThemeMessage: View {
+  var body: some View {
+    VStack(spacing: 10) {
+      DewImage.symbol(.incognito)
+        .font(.system(size: 22))
+        .foregroundStyle(.secondary)
+      Text(ThemePickerView.incognitoMessageParts.joined(separator: "\n\n"))
+        .font(.system(size: 13))
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .padding(.horizontal, 22)
+    .padding(.vertical, 20)
+    .frame(width: ThemePickerView.width)
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("themePicker.incognito")
+    .e2eFrame("themePicker.incognito")
   }
 }
 

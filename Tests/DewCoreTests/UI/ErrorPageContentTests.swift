@@ -76,7 +76,8 @@ final class ErrorPageContentTests: XCTestCase {
   }
 
   func testConnectionDroppedAndOffline() throws {
-    for code in [-101, -21, -100] {
+    // -137 (no DNS, as when the Wi-Fi drops) is retried as a dropped connection (`ErrorAutoRetry`): the card says so.
+    for code in [-101, -21, -100, -137] {
       let p = try XCTUnwrap(page(code))
       XCTAssertEqual(p.icon, "😭")
       XCTAssertEqual(p.title, "Internet dropped!")

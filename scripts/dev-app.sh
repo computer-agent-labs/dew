@@ -10,7 +10,7 @@
 # `--no-activate`), so a scripted run doesn't take the user's focus; --foreground brings it in front instead.
 #
 # Usage: scripts/dev-app.sh [start] [--name N] [--signed-out] [--reset] [--foreground] [--release] [--sigmaos-offer]
-#                          [--first-launch] [--real-profile [--title T]] [-- app args...]
+#                          [--first-launch] [--real-profile [--title T]] [--backend dev|URL] [-- app args...]
 #        scripts/dev-app.sh stop [--name N|--all] [--purge]   quit the instance and its mock (--all: every instance of
 #                                                          this checkout; --purge: delete their data too)
 #        scripts/dev-app.sh status [--name N]             profile, backend URL and pids
@@ -33,6 +33,11 @@
 #                  deletes the profile. It runs the build from build/DerivedData, not an Applications folder, so
 #                  the welcome card has no "Keep Dew in the Dock" tick (an installed Dew in /Applications shows it).
 #                  Add `-- --intro-reduce-motion` for Reduce Motion's fade.
+#   --backend dev|URL  a real Dew server instead of the mock: give its URL, or `dev` for Dew's dev server (Dew's own
+#                  build only: Private/scripts/dev-app-server.zsh says where it is). Signed out (the server has no demo
+#                  account), so signing in makes a real account on that server: "Continue with Google" through it, for
+#                  one. Never production: api.dewbrowser.com is refused, and so are the hosts in
+#                  Private/scripts/dev-app-production-hosts when the checkout has it.
 #   --release      the Release build (build/DerivedData/Build/Products/Release; CONFIG=Release make build)
 #   --app PATH     another copy of the build (scripts/permission-trial.sh's, with its own bundle id)
 #   --glass-lab    the developer-only glass lab (`make build GLASS=lab`, in build/DerivedData-maxglass; every build
@@ -57,12 +62,14 @@
 setopt no_unset pipe_fail
 ROOT="${0:A:h:h}"
 INSTANCES="$ROOT/build/dev-app"
+# Dew's own build: its dev server, for --backend dev (the helper has `dev_app_dev_backend`).
+[[ -f "$ROOT/Private/scripts/dev-app-server.zsh" ]] && source "$ROOT/Private/scripts/dev-app-server.zsh"
 DEMO_EMAIL=demo@example.com
 DEMO_ID=DE000000-0000-4000-8000-000000000001
 
 cmd=start
 [[ $# -gt 0 && "$1" != -* ]] && { cmd="$1"; shift }
-name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug app_override="" sigmaos_offer=0 real=0 title="" first=0 maxglass=0
+name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug app_override="" sigmaos_offer=0 real=0 title="" first=0 maxglass=0 backend=""
 typeset -a app_args
 while (( $# )); do
   case "$1" in
@@ -82,6 +89,8 @@ while (( $# )); do
     --first-launch) first=1 ;;
     --title) title="${2:?--title needs a value}"; shift ;;
     --title=*) title="${1#*=}" ;;
+    --backend) backend="${2:?--backend needs dev or a URL}"; shift ;;
+    --backend=*) backend="${1#*=}" ;;
     --) shift; app_args=("$@"); break ;;
     *) print -u2 "unknown option: $1"; exit 2 ;;
   esac
@@ -97,6 +106,21 @@ label() { print -r -- "${1:h:h:h:t}/${1:t}" }
 (( real && first )) && { print -u2 "--first-launch and --real-profile don't go together"; exit 2 }
 (( first )) && [[ -z "$name" ]] && name=first-launch
 (( first )) && { signed_out=1 reset=1 foreground=1 }
+if [[ "$backend" == dev ]]; then
+  (( $+functions[dev_app_dev_backend] )) || { print -u2 -r -- "--backend dev needs Dew's own build, which this checkout isn't: give --backend URL"; exit 2 }
+  backend="$(dev_app_dev_backend)" || exit 2
+fi
+if [[ -n "$backend" ]]; then
+  backend="${backend%/}"
+  [[ "$backend" == https://* || "$backend" == http://127.0.0.1:* ]] || { print -u2 -r -- "--backend: an https URL (or http://127.0.0.1:PORT)"; exit 2 }
+  # Production's other addresses, in Dew's own build: one host a line in Private/scripts/dev-app-production-hosts.
+  typeset -a production_hosts=(api.dewbrowser.com)
+  [[ -f "$ROOT/Private/scripts/dev-app-production-hosts" ]] &&
+    production_hosts+=(${(f)"$(grep -v -e '^#' -e '^[[:space:]]*$' "$ROOT/Private/scripts/dev-app-production-hosts")"})
+  (( ${production_hosts[(Ie)${${${backend#*://}%%[/:]*}:l}]} )) && { print -u2 -r -- "--backend: never production ($backend)"; exit 2 }
+  (( real )) && { print -u2 -r -- "--backend and --real-profile don't go together"; exit 2 }
+  signed_out=1
+fi
 INSTANCE="$INSTANCES/${name:-default}"
 PROFILE="$INSTANCE/profile"
 derived="$ROOT/build/DerivedData"
@@ -128,7 +152,7 @@ stop_instance() {
     kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null
   fi
   if pid="$(mock_pid "$dir")"; then kill "$pid" 2>/dev/null; fi
-  rm -f "$dir/app.pid" "$dir/mock.pid" "$dir/mock.json"
+  rm -f "$dir/app.pid" "$dir/mock.pid" "$dir/mock.json" "$dir/backend"
 }
 
 case "$cmd" in
@@ -153,7 +177,8 @@ case "$cmd" in
     print "instance: $(label "$INSTANCE")"
     print "profile:  $PROFILE"
     print "app:      $(app_pid "$INSTANCE" || print 'not running')"
-    print "backend:  $(mock_pid "$INSTANCE" >/dev/null && print -r -- "$(mock_url "$INSTANCE")/mock-api (mock)" || print 'not running')"
+    if [[ -s "$INSTANCE/backend" ]]; then print -r -- "backend:  $(<"$INSTANCE/backend")"
+    else print "backend:  $(mock_pid "$INSTANCE" >/dev/null && print -r -- "$(mock_url "$INSTANCE")/mock-api (mock)" || print 'not running')"; fi
     exit 0 ;;
   list)
     for worktree in ${(f)"$(git -C "$ROOT" worktree list --porcelain | sed -n 's/^worktree //p')"}; do
@@ -170,7 +195,7 @@ esac
 build_cmd="make build"; (( maxglass )) && build_cmd="make build GLASS=lab"
 [[ $config == Release ]] && build_cmd="CONFIG=Release $build_cmd"
 [[ -x "$APP/Contents/MacOS/Dew" ]] || { print -u2 "no build at $APP: run \`$build_cmd\` first"; exit 2 }
-command -v node >/dev/null || { print -u2 "the mock backend needs Node.js (brew install node)"; exit 2 }
+[[ -n "$backend" ]] || command -v node >/dev/null || { print -u2 "the mock backend needs Node.js (brew install node)"; exit 2 }
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist" 2>/dev/null)"
 if [[ "$bundle_id" == "$PRODUCTION_ID" ]]; then
   fix="give the checkout a dev id (\`print 'DEW_BUNDLE_ID = com.dewbrowser.macos.dev' > Config/identity.local.xcconfig\`), then \`$build_cmd\`"
@@ -199,11 +224,19 @@ if (( real )) && [[ ! -f "$PROFILE/.profile-snapshot" ]]; then
 fi
 mkdir -p "$PROFILE"
 
-node "$ROOT/scripts/fixture-server.mjs" --port 0 --alt-port 0 --port-file "$INSTANCE/mock.json" \
-  --log "$INSTANCE/mock.log" --quiet >/dev/null 2>&1 &!
-print -r -- $! > "$INSTANCE/mock.pid"
-for i in {1..100}; do [[ -s "$INSTANCE/mock.json" ]] && break; sleep 0.1; done
-URL="$(mock_url "$INSTANCE")" || { print -u2 "the mock backend did not start (see $INSTANCE/mock.log)"; stop_instance "$INSTANCE"; exit 1 }
+rm -f "$INSTANCE/backend"
+typeset -a backend_args
+if [[ -n "$backend" ]]; then
+  print -r -- "$backend (real server)" > "$INSTANCE/backend"
+  backend_args=("--dew-api=$backend")
+else
+  node "$ROOT/scripts/fixture-server.mjs" --port 0 --alt-port 0 --port-file "$INSTANCE/mock.json" \
+    --log "$INSTANCE/mock.log" --quiet >/dev/null 2>&1 &!
+  print -r -- $! > "$INSTANCE/mock.pid"
+  for i in {1..100}; do [[ -s "$INSTANCE/mock.json" ]] && break; sleep 0.1; done
+  URL="$(mock_url "$INSTANCE")" || { print -u2 "the mock backend did not start (see $INSTANCE/mock.log)"; stop_instance "$INSTANCE"; exit 1 }
+  backend_args=("--dew-api=$URL/mock-api" "--dew-files=$URL/mock-files")
+fi
 
 # The app reads a file token store for copies with another bundle id or a mock backend (BackendWiring): a token written
 # there is a signed-in session. The id and the token stay the same across starts, so the profile's account folder is the
@@ -227,7 +260,7 @@ typeset -a open_flags=(-n -g) behind=(--no-activate)
 (( foreground )) && { open_flags=(-n); behind=() }
 typeset -a launch_args=($behind -ApplePersistenceIgnoreState YES --use-mock-keychain --passwords-test-store
   "--user-data-dir=$PROFILE" --settings-in-profile
-  "--dew-api=$URL/mock-api" "--dew-files=$URL/mock-files" --component-updater=disable-background-downloads
+  $backend_args --component-updater=disable-background-downloads
   "${app_args[@]}")
 (( sigmaos_offer )) && launch_args+=(--sigmaos-offer)
 (( first )) && launch_args+=(--intro)
@@ -279,14 +312,19 @@ done
 print -r -- "$pid" > "$INSTANCE/app.pid"
 # The mock lives as long as the app. The app relaunches itself into another account's data (signing in to another
 # account, Log out): the new process takes over app.pid, and the mock stays while one comes back within a few seconds.
-mock="$(<"$INSTANCE/mock.pid")"
 # It ends with its mock (`stop` kills the mock), so a stop and a new start never leave it watching the next instance.
-nohup zsh -c "missing=0; while kill -0 $mock 2>/dev/null && (( missing < 5 )); do p=\$($FIND_APP); if [[ -n \$p ]]; then missing=0; print -r -- \$p > '$INSTANCE/app.pid'; else (( missing++ )); fi; sleep 2; done; kill -0 $mock 2>/dev/null && kill $mock" >/dev/null 2>&1 &!
+# On a real server (--backend) it ends with the app.
+if [[ -z "$backend" ]]; then
+  mock="$(<"$INSTANCE/mock.pid")"
+  nohup zsh -c "missing=0; while kill -0 $mock 2>/dev/null && (( missing < 5 )); do p=\$($FIND_APP); if [[ -n \$p ]]; then missing=0; print -r -- \$p > '$INSTANCE/app.pid'; else (( missing++ )); fi; sleep 2; done; kill -0 $mock 2>/dev/null && kill $mock" >/dev/null 2>&1 &!
+else
+  nohup zsh -c "missing=0; while (( missing < 5 )); do p=\$($FIND_APP); if [[ -n \$p ]]; then missing=0; print -r -- \$p > '$INSTANCE/app.pid'; else (( missing++ )); fi; sleep 2; done" >/dev/null 2>&1 &!
+fi
 
 print "started $(label "$INSTANCE") (pid $pid)"
 print "profile:  $PROFILE"
-print "backend:  $URL/mock-api (mock)"
-(( signed_out )) && print -r -- "code:     curl -s \"$URL/mock-api/__mock/magic-link?email=EMAIL\" (after asking to sign in with EMAIL)"
+if [[ -n "$backend" ]]; then print -r -- "backend:  $backend (real server)"; else print "backend:  $URL/mock-api (mock)"; fi
+[[ -z "$backend" ]] && (( signed_out )) && print -r -- "code:     curl -s \"$URL/mock-api/__mock/magic-link?email=EMAIL\" (after asking to sign in with EMAIL)"
 if (( first )) && [[ -n "$bundle_id" ]]; then
   # The Mac's default browser (LaunchServices' http handler) is this build's id already: an earlier run's setup made it so.
   handlers="$(plutil -convert json -o - "$HOME/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist" 2>/dev/null)"

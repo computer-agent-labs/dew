@@ -297,6 +297,36 @@ extension DewAccountSuites {
         windowShowing("setup.passwordsMenu") == nil && extensions.currentPasswordManager == ExtensionDefaults.off
       }
       extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+      // One not installed (Bitwarden): it installs quietly behind the setup, no store page; Dew Keychain until it's in,
+      // and the row reads as before. The store here is slow and then unreachable: the pick stays for the next launch.
+      let bitwarden = ExtensionDefaults.passwordManagers[4].id
+      if extensions.model.info(bitwarden) == nil {
+        let tabsBefore = env.context.tabs.count
+        extensions.installsDefaultExtensions = true
+        extensions.defaultsStore = SetupSlowStore()
+        ctx.onCleanup {
+          extensions.installsDefaultExtensions = false
+          extensions.defaultsStore = nil
+          extensions.model.cancelExpectedInstall(bitwarden)
+        }
+        try await Self.click("setup.basics.passwords", "Passwords", in: w, ctx)
+        try await ctx.waitUntil("the password managers again", timeout: 3) { windowShowing("setup.passwordsMenu.\(bitwarden)") != nil }
+        let (bw, bitwardenRow) = try ctx.unwrap(windowShowing("setup.passwordsMenu.\(bitwarden)"), "Bitwarden is a choice")
+        await E2EInput.click(at: NSPoint(x: bitwardenRow.midX, y: bitwardenRow.midY), in: bw)
+        try await ctx.waitUntil("installing in the background", timeout: 3) {
+          extensions.defaultInstall(.passwordManager) == DefaultExtensionInstall(name: "Bitwarden", isInstalling: true)
+        }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "setup-browsing-passwords-bitwarden-picked")
+        ctx.expect(env.context.webStoreTabID(for: bitwarden) == nil && env.context.tabs.count == tabsBefore, "no store page behind the setup")
+        ctx.expectEqual(extensions.currentPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain until it's in")
+        ctx.expectEqual(extensions.shownDefault(.passwordManager), bitwarden, "the row shows the pick meanwhile")
+        try await ctx.waitUntil("the store unreachable: not installed yet", timeout: 10) {
+          extensions.defaultInstall(.passwordManager) == DefaultExtensionInstall(name: "Bitwarden", isInstalling: false, hasFailed: true)
+        }
+        ctx.expectEqual(extensions.model.pendingDefaults[.passwordManager], bitwarden, "the pick stays for the next launch's try")
+        extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+      }
       try await Self.click("setup.shortcuts.traditional", "Traditional", in: w, ctx)
       ctx.expectEqual(env.settings.settings.shortcutMappingMode, .traditional, "shortcut mode")
       for look in [ColorSchemeSetting.light, .dark] {
@@ -417,6 +447,126 @@ extension DewAccountSuites {
       ctx.expectEqual(added(), ["github.com"], "unpicking Linear took its applet off; GitHub stays")
       setup.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+    }
+
+    s.test("setup: a double-click on Continue or Back moves one step, not two",
+           requires: ui) { ctx in
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      try await E2EDew.signIn(ctx, email: "setup-double@example.com", name: "Double Tester", newAccount: true)
+      let restore = SetupRestore(app: app)
+      ctx.onCleanup {
+        app.onboarding = nil
+        restore.restore()
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      setup.allowsDockChange = false
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = setup
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
+      try await Task.sleep(for: .milliseconds(500))
+      @MainActor func doubleClick(_ id: String, _ what: String) async throws {
+        let frame = try await ctx.visibleControl(id, in: w, what)
+        await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w, clickCount: 2)
+        try await Task.sleep(for: .milliseconds(700))
+      }
+      try await doubleClick("setup.primary", "Continue on Pick your apps")
+      ctx.expectEqual(setup.model.page, .look, "a double-click on Continue moves one page: Pick your look")
+      setup.model.go(to: .basics)
+      try await Task.sleep(for: .milliseconds(500))
+      try await doubleClick("setup.primary", "Continue on Search your way")
+      ctx.expectEqual(setup.model.page, .browsing, "a double-click on Continue moves one page: Browse in peace")
+      try await doubleClick("setup.back", "Back on Browse in peace")
+      ctx.expectEqual(setup.model.page, .basics, "a double-click on Back moves one page: Search your way")
+      setup.model.complete()
+      try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+    }
+
+    s.test("setup: a new account gets its mascot from its user id, on the Welcome card and in Settings › Account",
+           requires: ui) { ctx in
+      try await E2EDew.resetMock(ctx)
+      let backend = try E2EDew.backend(ctx)
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      // Sign-up: the server makes the account now.
+      try await E2EDew.signIn(ctx, email: "setup-mascot@example.com", name: "Mascot Tester", newAccount: true)
+      let restore = SetupRestore(app: app)
+      ctx.onCleanup {
+        app.commandSystem?.env.modals.dismiss()
+        app.onboarding = nil
+        restore.restore()
+        backend.account.logOut()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      let userID = try ctx.unwrap(backend.account.profile?.userID, "the new account's user id")
+      let mascot = MemberMascot.key(for: userID)
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      setup.allowsDockChange = false
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = setup
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      setup.model.go(to: .welcome)
+      _ = try await ctx.visibleControl("setup.memberName", in: w, "the member card's name")
+      // The art drawn is the account's own (by its key), on the card and then in Settings.
+      _ = try await ctx.visibleControl("setup.mascot.\(mascot)", in: w, "the account's mascot (\(MemberMascot.name(mascot))) on the card")
+      // The page's slide in settled, so the capture shows Welcome, not the page it left.
+      await ctx.sleep(0.6)
+      ctx.capture(w, "setup-welcome-mascot")
+      setup.model.complete()
+      try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+      await Self.waitForWindowToSettle(w, ctx)
+
+      // Settings › Account: their member card on the left, with the same mascot, and who they are beside it.
+      app.commandSystem?.env.modals.present(.accountPreferences(.account))
+      _ = try await ctx.visibleControl("account.mascot.\(mascot)", in: w, "the same mascot on the member card in Settings › Account", timeout: 5)
+      let card = try await ctx.visibleControl("account.memberCard", in: w, "the member card in Settings › Account")
+      let name = try await ctx.visibleControl("account.name", in: w, "who they are")
+      ctx.expect(card.maxX < name.minX, "the card stands left of the groups", "card \(card), name \(name)")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "account-mascot")
+      // Download: a click saves the card's picture where downloads go, as a 512 × 808 px PNG named for them.
+      let context = try ctx.unwrap(app.commandSystem?.env.context, "the command context")
+      let savedFolder = context.downloadsFolder
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent("card-download-\(UUID().uuidString)")
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      context.downloadsFolder = folder
+      ctx.onCleanup {
+        context.downloadsFolder = savedFolder
+        try? FileManager.default.removeItem(at: folder)
+      }
+      let download = try await ctx.visibleControl("account.card.download", in: w, "the card's download button")
+      await E2EInput.click(at: NSPoint(x: download.midX, y: download.midY), in: w)
+      let file = folder.appendingPathComponent(MemberCard.fileName(for: "Mascot Tester"))
+      try await ctx.waitUntil("the card saved", timeout: 5) { FileManager.default.fileExists(atPath: file.path) }
+      let picture = NSBitmapImageRep(data: (try? Data(contentsOf: file)) ?? Data())
+      ctx.expectEqual(picture.map { "\($0.pixelsWide)×\($0.pixelsHigh)" }, "512×808", "the saved card's size")
+      // Copy: the same picture on the clipboard (this Mac's clipboard comes back after).
+      let savedClipboard = (NSPasteboard.general.pasteboardItems ?? []).map { item in
+        item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
+      }
+      ctx.onCleanup {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(savedClipboard.map { pairs in
+          let item = NSPasteboardItem()
+          for (type, data) in pairs { item.setData(data, forType: type) }
+          return item
+        })
+      }
+      NSPasteboard.general.clearContents()
+      let copy = try await ctx.visibleControl("account.card.copy", in: w, "the card's copy button")
+      await E2EInput.click(at: NSPoint(x: copy.midX, y: copy.midY), in: w)
+      try await ctx.waitUntil("the card copied", timeout: 5) { NSPasteboard.general.data(forType: .png) != nil }
+      let copied = NSPasteboard.general.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }
+      ctx.expectEqual(copied.map { "\($0.pixelsWide)×\($0.pixelsHigh)" }, "512×808", "the copied card's size")
+      ctx.expect(NSPasteboard.general.readObjects(forClasses: [NSImage.self])?.count == 1, "pasting gives one image")
     }
 
     s.test("setup: opened again mid-setup, Pick your apps shows the apps it already added as picked and never adds one twice",
@@ -695,15 +845,16 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.callout.continue", in: w, "Continue without")
       ctx.capture(w, "setup-keychain-declined")
       try await Self.click("setup.callout.retry", "Try again", in: w, ctx)
+      // Read and saved, or already saved here by an earlier import (a browser's import keeps those, adding 0).
       try await ctx.waitUntil("passwords came over on a retry", timeout: 30) {
-        flow.stage != .importing && flow.problem == nil && (flow.summary?.passwords ?? 0) == 1
+        flow.stage != .importing && flow.problem == nil && flow.summary?.succeeded.contains(.passwords) == true
       }
       ctx.expectEqual(keychain.asked, 2, "asked once more for the retry")
       ctx.expectEqual(flow.summary?.workspaces, 3, "the sidebar landed once, not again on the retry")
       ctx.expect(E2EViewFrames.frame("setup.importProblem", in: w) == nil, "nothing left to say")
     }
 
-    s.test("setup: Chrome's data kept by macOS → the page says which switch to turn on and waits, then goes on",
+    s.test("setup: Chrome's data kept by macOS → its folder's Authorize panel; closed, the page offers Files & Folders, waits, then goes on",
            requires: [.fixtures, .shellDriver, .foreground]) { ctx in
       guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
       let (_, w) = try await ctx.shell()
@@ -711,21 +862,28 @@ extension DewAccountSuites {
       let importer = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.importer, "importer")
       let restore = SetupRestore(app: app)
       let opener = importer.openSystemSettings
+      let authorize = importer.authorizeFolder
       var opened: [URL] = []
+      var asked: [URL] = []
       ctx.onCleanup {
         app.onboarding = nil
         restore.restore()
         importer.openSystemSettings = opener
+        importer.authorizeFolder = authorize
         importer.treatsFixtureHomeAsProtected = false
-        importer.forgetBrowserDataAllowed(.chrome)
         await Self.waitForWindowToSettle(w, ctx)
       }
       let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
       setup.allowsDockChange = false
       let appletsBefore = app.library.applets(for: app.currentWorkspace).count
-      importer.forgetBrowserDataAllowed(.chrome)
       importer.treatsFixtureHomeAsProtected = true
       importer.openSystemSettings = { opened.append($0) }
+      // The user closes the folder panel without Authorize.
+      importer.authorizeFolder = { folder, _ in
+        asked.append(folder)
+        await ctx.sleep(0.8)
+        return false
+      }
       let chrome = importer.locator.dataDirectory(for: .chrome)
       try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
       ctx.onCleanup { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path) }
@@ -739,14 +897,27 @@ extension DewAccountSuites {
       ctx.expectEqual(flow.access, .needsBrowserData, "nothing of Chrome's read before going on")
       await setup.showWhatComesOver()
       if flow.selectedTypes.contains(.passwords) { flow.selectedTypes.subtract([.passwords, .cookies]) }
-      ctx.expectEqual(flow.upcomingPrompts.first, .browserData, "the heads-up names the switch first")
+      ctx.expectEqual(flow.upcomingPrompts.first, .browserData, "the heads-up names the folder first")
       _ = try await ctx.visibleControl("setup.importHeadsUp", in: w, "the heads-up")
       ctx.capture(w, "setup-chrome-heads-up")
       try await Self.click("setup.primary", "Bring it over", in: w, ctx)
+      try await ctx.waitUntil("the panel is up", timeout: 10) { flow.access == .authorizingFolder }
+      ctx.capture(w, "setup-chrome-authorizing-folder")
+      try await ctx.waitUntil("the panel closed: the page says so", timeout: 5) { flow.problem?.kind == .folderNotAuthorized }
+      ctx.expectEqual(asked, [chrome], "one panel, on Chrome's data folder")
+      ctx.expect(opened.isEmpty, "System Settings stays shut until asked", "\(opened)")
+      _ = try await ctx.visibleControl("setup.importProblem", in: w, "what to do now")
+      _ = try await ctx.visibleControl("setup.callout.retry", in: w, "Try again")
+      ctx.capture(w, "setup-chrome-folder-not-authorized")
+      try await Self.click("setup.callout.settings", "Open Settings", in: w, ctx)
       try await ctx.waitUntil("waiting for the switch", timeout: 10) { flow.access == .waitingForBrowserData }
       _ = try await ctx.visibleControl("setup.importWaiting", in: w, "what to do while it waits")
-      _ = try await ctx.visibleControl("setup.callout.retry", in: w, "Try again")
-      _ = try await ctx.visibleControl("setup.callout.continue", in: w, "Continue without")
+      let settings = try await ctx.visibleControl("setup.callout.settings", in: w, "Open Settings")
+      let retry = try await ctx.visibleControl("setup.callout.retry", in: w, "Try again")
+      let skip = try await ctx.visibleControl("setup.callout.continue", in: w, "Skip")
+      // Three links crammed into one row would wrap "Continue without" onto a second line.
+      ctx.expect(abs(settings.midY - retry.midY) < 1 && abs(retry.midY - skip.midY) < 1 && skip.height <= settings.height,
+                 "the actions on one row, none wrapped", "\(settings) \(retry) \(skip)")
       try await ctx.waitUntil("the page waits on what comes over", timeout: 3) { setup.model.importStage == .what }
       ctx.expect(opened.last?.absoluteString.contains("Privacy_FilesAndFolders") == true, "Files & Folders opened", "\(opened)")
       ctx.capture(w, "setup-chrome-waiting")
@@ -774,21 +945,23 @@ extension DewAccountSuites {
       app.enforcesAccountGate = true
       let restore = SetupRestore(app: app)
       let opener = importer.openSystemSettings
+      let authorize = importer.authorizeFolder
       ctx.onCleanup {
         app.enforcesAccountGate = gate
         app.onboarding = nil
         restore.restore()
         importer.openSystemSettings = opener
+        importer.authorizeFolder = authorize
         importer.treatsFixtureHomeAsProtected = false
-        importer.forgetBrowserDataAllowed(.chrome)
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
       let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
       setup.allowsDockChange = false
-      importer.forgetBrowserDataAllowed(.chrome)
       importer.treatsFixtureHomeAsProtected = true
       importer.openSystemSettings = { _ in }
+      // The folder panel closed each time: the wait is the Files & Folders fallback's.
+      importer.authorizeFolder = { _, _ in false }
       let chrome = importer.locator.dataDirectory(for: .chrome)
       try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
       ctx.onCleanup { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path) }
@@ -801,10 +974,15 @@ extension DewAccountSuites {
       let flow = try ctx.unwrap(setup.importFlow, "flow")
       await setup.showWhatComesOver()
       if flow.selectedTypes.contains(.passwords) { flow.selectedTypes.subtract([.passwords, .cookies]) }
-      @MainActor func bringItOverAndWait() async throws {
-        try await Self.click("setup.primary", "Bring it over", in: w, ctx)
+      @MainActor func waitInSettings() async throws {
+        try await ctx.waitUntil("the panel closed", timeout: 10) { flow.problem?.kind == .folderNotAuthorized }
+        setup.openSettings(for: .browserData)
         try await ctx.waitUntil("waiting for the switch", timeout: 10) { flow.access == .waitingForBrowserData }
         try await ctx.waitUntil("the page waits on what comes over", timeout: 3) { setup.model.importStage == .what }
+      }
+      @MainActor func bringItOverAndWait() async throws {
+        try await Self.click("setup.primary", "Bring it over", in: w, ctx)
+        try await waitInSettings()
       }
       try await bringItOverAndWait()
 
@@ -832,10 +1010,21 @@ extension DewAccountSuites {
       // Leaving the page forwards while it waits stopped nothing either.
       try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
       setup.retryImport()
-      try await ctx.waitUntil("waiting for the switch again", timeout: 10) { flow.access == .waitingForBrowserData }
+      try await waitInSettings()
       setup.leaveImport()
       try await ctx.waitUntil("on the next page", timeout: 5) { setup.model.page != .importData }
       try await ctx.waitUntil("leaving the page stopped the wait", timeout: 3) { flow.access != .waitingForBrowserData }
     }
   }
+}
+
+/// The Chrome Web Store as Setup's test sees it: slow, then unreachable (nothing installs, nothing is fetched).
+@MainActor
+private final class SetupSlowStore: WebStoreInstalling {
+  func install(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String) { (false, "error:offline") }
+  func currentManifest(_ id: String) async -> WebStoreManifest.Lookup {
+    try? await Task.sleep(nanoseconds: 1_500_000_000)
+    return .unreachable
+  }
+  func permissionWarnings(forManifest manifest: String) async -> [String]? { nil }
 }

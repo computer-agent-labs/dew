@@ -57,6 +57,19 @@ final class ExtensionsSystem {
   @ObservationIgnored private var popupMaxSize = CGSize(width: 800, height: 600)
   /// Defaults chosen before their extension was installed (adopted when the install completes).
   @ObservationIgnored var pendingDefaultIDs: Set<String> = []
+  /// The background installs of picked defaults' extensions this launch (uBlock Origin Lite, a password manager), by
+  /// extension id (`DefaultExtensionInstalls`).
+  var defaultInstallers: [String: DefaultExtensionInstaller] = [:]
+  /// Dew installs picked defaults' extensions by itself (off under automation: an E2E run turns it on for its spec).
+  @ObservationIgnored var installsDefaultExtensions = true
+  /// The launch's look waits for the engine's first list of extensions (`installDefaultsAtLaunch`).
+  @ObservationIgnored var defaultsLaunchCheckWaits = false
+  /// The engine's description ("Chromium 158…"): the store hands out the package for its version.
+  @ObservationIgnored var engineDescription: () -> String? = { nil }
+  /// Setup is on screen (a default's "asks for more" prompt waits for it to go).
+  @ObservationIgnored var isSetupShowing: () -> Bool = { false }
+  /// Tests: the store defaults install from (else the engine and the Chrome Web Store).
+  @ObservationIgnored var defaultsStore: (any WebStoreInstalling)?
   /// The new-permissions prompt was opened from a Disabled tile (allowing turns it on in the workspace too).
   @ObservationIgnored private var permissionsPromptActivates = false
   /// "id@version" of extensions whose new permissions were announced this launch.
@@ -257,6 +270,9 @@ final class ExtensionsSystem {
     let previousNew = model.newlyInstalledID
     actionStateMayHaveReset()
     model.reloadInstalled()
+    runDefaultsLaunchCheckIfReady()
+    // Dew's own ad blocker landed after its install reported a failure: it's the blocker now.
+    if defaultInstallers[UBlockOriginLite.id] != nil, model.info(UBlockOriginLite.id) != nil { installDewAdBlocker(announce: false) }
     unpackedInstalledDidChange()
     controller.isolatedProfileExtensionsDidChange()
     writeIcons()
@@ -502,8 +518,15 @@ final class ExtensionsSystem {
       // That one was installed, never which (docs/analytics.md).
       Analytics.capture(.extensionInstalled)
     } else {
-      request.respond(install: false)
+      declineInstall(request)
     }
+  }
+
+  /// No to an install: one picked as the default stops waiting for it (the default stays as it was).
+  private func declineInstall(_ request: any ExtensionInstallRequest) {
+    pendingDefaultIDs.remove(request.extensionID)
+    model.cancelExpectedInstall(request.extensionID)
+    request.respond(install: false)
   }
 
   // MARK: New permissions (an update Chrome turned off)
@@ -579,7 +602,7 @@ final class ExtensionsSystem {
     guard let request = pendingPrompt else { return }
     if allow, Date().timeIntervalSince(promptShownAt) < max(0.5, NSEvent.doubleClickInterval) { return }
     // Removing: Dew's own uninstall when Dew lists it, so it leaves every profile's workspaces too (Chrome's would remove
-    // only this profile's copy, which the profile sync installs again). Chrome's dialog is cancelled.
+    // only this profile's copy, which the profile sync installs again). Chrome hears no.
     if allow, request.kind == .removal, let id = request.extensionID, let info = model.info(id) {
       request.respond(allow: false)
       finishExtensionPrompt()
@@ -690,11 +713,17 @@ extension ExtensionsSystem: ExtensionCommandHandling {
     // request never ended and its "Add to Dew" button hung until the next install.
     if case .installExtensionPrompt = oldValue, newValue != oldValue, let request = pendingInstall {
       pendingInstall = nil
-      request.respond(install: false)
+      declineInstall(request)
     }
-    // The extension's request left unanswered (Esc, a click outside, another modal): no.
-    if case .extensionRequestPrompt = oldValue, newValue != oldValue, pendingPrompt != nil {
-      answerExtensionPrompt(allow: false)
+    // The extension's request left unanswered (Esc, a click outside, another modal): no. One of Dew's own installs'
+    // prompts takes it as no answer instead (asked again later).
+    if case .extensionRequestPrompt = oldValue, newValue != oldValue, let request = pendingPrompt {
+      if let unanswered = request as? any UnansweredPromptHandling {
+        unanswered.closedUnanswered()
+        finishExtensionPrompt()
+      } else {
+        answerExtensionPrompt(allow: false)
+      }
     }
     guard case .extensionPopup(let id) = oldValue, newValue != oldValue, let session = popup, session.extensionID == id,
           session.placement == .center else { return }

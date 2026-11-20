@@ -5,6 +5,8 @@ import Foundation
 /// tabs, history) and records every action in `log`.
 @MainActor
 public final class PreviewCommandContext: CommandContext {
+  /// Downloads running (Log out's and ⌘Q's cards say they'll stop).
+  public var activeDownloadCount = 0
   public var workspaces: [WorkspaceSummary]
   public var archivedWorkspaces: [WorkspaceSummary] = []
   public var currentWorkspaceID: UUID?
@@ -30,6 +32,8 @@ public final class PreviewCommandContext: CommandContext {
   public var activeExtensions: [ExtensionSummary] = []
   public var colorScheme: ColorSchemeSetting = .magic
   public var customTheme: CustomTheme = .default
+  /// As the app: the current workspace is incognito.
+  public var themeLockedByIncognito: Bool { workspaces.first { $0.id == currentWorkspaceID }?.isPrivate == true }
   /// How many times the theme picker was asked for (tests).
   public var themePickerRequests = 0
   public func showThemePicker() {
@@ -202,6 +206,7 @@ public final class PreviewCommandContext: CommandContext {
   public func moveTabDown(_ tabID: UUID) { record("moveTabDown(\(tabID))") }
   public func makeSubtab(_ tabID: UUID) { record("makeSubtab(\(tabID))") }
   public func removeSubtab(_ tabID: UUID) { record("removeSubtab(\(tabID))") }
+  public var canMakeNewFolder = true
   public func newFolder() { record("newFolder") }
   public func tidyWorkspace(_ workspaceID: UUID) { record("tidyWorkspace(\(workspaceID))") }
   public func goToNextTab(primary: Bool) { record("goToNextTab(primary:\(primary))") }
@@ -406,13 +411,22 @@ public final class PreviewCommandContext: CommandContext {
   }
   public func toggleExtensionPopup(_ extensionID: String) { record("toggleExtensionPopup(\(extensionID))") }
   public func importUnpackedExtension() { record("importUnpackedExtension") }
-  public func copyToPasteboard(_ string: String) { record("copy:\(string)"); pasteboard = string }
+  public func copyToPasteboard(_ string: String) { record("copy:\(string)"); pasteboard = string; pasteboardConcealed = false }
+  /// Records no secret, only that one was copied.
+  public func copySecretToPasteboard(_ string: String) {
+    record("copySecret")
+    pasteboard = string
+    pasteboardConcealed = true
+    pasteboardChangeCount += 1
+  }
+  /// The fake clipboard's text is marked concealed (a password manager's copy).
+  public var pasteboardConcealed = false
   /// What the fake clipboard holds (`copyToPasteboard` sets it).
   public var pasteboard: String?
   public func pasteboardString() -> String? { pasteboard }
   /// Bumped by tests to say something new was copied.
   public var pasteboardChangeCount = 1
-  public func pasteboardTextChangeCount() -> Int? { pasteboard == nil ? nil : pasteboardChangeCount }
+  public func pasteboardTextChangeCount() -> Int? { pasteboard == nil || pasteboardConcealed ? nil : pasteboardChangeCount }
   public func openURLExternally(_ url: URL) { record("openExternally(\(url.absoluteString))") }
   public func performAIAction(_ action: AIAction, tabID: UUID?) { record("ai(\(action.rawValue))") }
   public func performBackendAction(_ action: BackendAction) { record("backend(\(action.rawValue))") }

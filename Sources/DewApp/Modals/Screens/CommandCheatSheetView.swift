@@ -37,7 +37,8 @@ struct CommandCheatSheetView: View {
       let keys = command.shortcutStrings
       guard !keys.isEmpty else { return false }
       guard expert || (!keys.contains("option") && !keys.contains("control")) || keys == ["option", "o"] else { return false }
-      return includeSplitScreen || !keys.contains("shift")
+      // The side page's own commands only with Side Page on; other ⇧ shortcuts (⇧⌘W, ⇧⌘T, ⇧W) always.
+      return includeSplitScreen || !command.row.shiftOption
     }
     let sections = CommandCategory.sections(commands, by: \.row.category).map { category, commands in
       (category, commands.map { Entry(id: $0.id.rawValue, title: $0.row.title, keycaps: $0.shortcutStrings) })

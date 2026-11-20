@@ -191,14 +191,26 @@ public final class HindsightLink: @unchecked Sendable {
   /// Applies `forget` to the store, or keeps it for when the store opens if it can't now. What it took, for Undo.
   @discardableResult
   public func forget(_ forget: Forget) async -> HindsightStore.Removed {
-    let removed = await take(forget)
-    var urls = removed.urls
-    if case let .urls(list) = forget { urls.formUnion(list.compactMap(URL.init(string:))) }
-    if !urls.isEmpty, let handler = lock.withLock({ didForget }) { handler(urls) }
-    return removed
+    await forgetting(forget).removed
   }
 
-  private func take(_ forget: Forget) async -> HindsightStore.Removed {
+  /// What a forget did: what it took from the store, or `waited`: the store can't open now (its key can't be reached),
+  /// so it's written down and applied as the store opens.
+  public struct Forgot: Sendable {
+    public var removed = HindsightStore.Removed()
+    public var waited = false
+  }
+
+  /// `forget`, saying whether it waited (Hindsight's own forgets tell the person so, rather than "nothing kept").
+  public func forgetting(_ forget: Forget) async -> Forgot {
+    let forgot = await take(forget)
+    var urls = forgot.removed.urls
+    if case let .urls(list) = forget { urls.formUnion(list.compactMap(URL.init(string:))) }
+    if !urls.isEmpty, let handler = lock.withLock({ didForget }) { handler(urls) }
+    return forgot
+  }
+
+  private func take(_ forget: Forget) async -> Forgot {
     while true {
       // Under one lock: the store being there, or the link waiting and the clear written down.
       enum Next { case store(Task<HindsightStore?, Never>), kept, dropped }
@@ -209,11 +221,12 @@ public final class HindsightLink: @unchecked Sendable {
         return .kept
       }
       switch next {
-      case .kept, .dropped: return HindsightStore.Removed()
+      case .kept: return Forgot(waited: true)
+      case .dropped: return Forgot()
       case .store(let task):
-        if let store = await task.value { return (try? await store.apply(forget)) ?? HindsightStore.Removed() }
+        if let store = await task.value { return Forgot(removed: (try? await store.apply(forget)) ?? HindsightStore.Removed()) }
         // The open failed: by now the link is waiting (the task sets it before it ends), or it's open again.
-        if lock.withLock({ opening == task }) { return HindsightStore.Removed() }
+        if lock.withLock({ opening == task }) { return Forgot() }
       }
     }
   }
@@ -272,6 +285,8 @@ public final class HindsightLink: @unchecked Sendable {
 /// Keeps, searches and forgets what was read. Off the main actor.
 public actor HindsightStore {
   let database: HindsightDatabase
+  /// This store, as opened: what it removed goes back into it only (`Removed.store`).
+  nonisolated let instance = UUID()
 
   /// Opens `database` (`HindsightDatabase.open` checked its key). An index made with another word-list version is
   /// rebuilt.
@@ -603,6 +618,9 @@ public actor HindsightStore {
       var content: Data
     }
     var captures: [Capture] = []
+    /// The store they came from (`HindsightStore.instance`): Undo puts them back only there, never into a store made
+    /// since (Delete everything, or Hindsight turned off and on again, while History's Undo was still there).
+    var store: UUID?
     public var isEmpty: Bool { captures.isEmpty }
     /// The addresses of the pages it took.
     public var urls: Set<URL> { Set(captures.compactMap { URL(string: $0.url) }) }
@@ -678,6 +696,7 @@ public actor HindsightStore {
   private func remove(where condition: String, _ values: [any DatabaseValueConvertible], keep: Bool) throws -> (count: Int, removed: Removed) {
     let result = try database.writer.write { db in
       var removed = Removed()
+      removed.store = instance
       let rows = try Row.fetchAll(db, sql: """
         SELECT id, uuid, url, site, capturedAt, fingerprint, characters, flags, hiddenBytes, content FROM capture WHERE \(condition)
         """, arguments: StatementArguments(values))
@@ -758,7 +777,7 @@ public actor HindsightStore {
 
   /// Undo of a forget: the rows come back, indexed again.
   public func restore(_ removed: Removed) throws {
-    guard !removed.isEmpty else { return }
+    guard !removed.isEmpty, removed.store == instance else { return }
     try database.writer.write { db in
       for c in removed.captures {
         guard try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM capture WHERE uuid = ?", arguments: [c.uuid]) == 0,

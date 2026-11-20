@@ -170,6 +170,11 @@ extension UISuites {
       let agentKey = "claude-code"
       store.removeAll(agentKey: agentKey)
       ctx.onCleanup { store.removeAll(agentKey: agentKey) }
+      // Its first `dew open` (6.) starts its automatic session, in a window of its own: ending the session closes it, so
+      // the tests after this one aren't run in that window.
+      ctx.onCleanup {
+        for session in Self.agentSessions?(agentKey) ?? [] { _ = await dewArgs(["session", "end", session]) }
+      }
       shell.end()
       shell = try DewShell(tool: tool, profile: profile, folder: scratch, shell: claude)
       running = read()
@@ -332,7 +337,11 @@ extension UISuites {
       ctx.expectEqual(first.kind, .tools, "about the site's tools")
       ctx.expectEqual(first.site, site, "and its site")
       ctx.expectEqual(AgentPermissionModalView.title(first), "\(first.agent.name) wants to use tools from \(site)", "the card's title")
-      ctx.expect(E2EViewFrames.frame("agentPermission.scope.everySite", in: w) == nil, "no Every site choice for tools")
+      // The card asked last (a control question, with its scope choice) can still be on its way out when this one's
+      // question comes: the tools card itself never offers Every site.
+      try await ctx.waitUntil("no Every site choice for tools", timeout: 2) {
+        E2EViewFrames.frame("agentPermission.scope.everySite", in: w) == nil
+      }
       ctx.expect(E2EViewFrames.frame("promptModal.button.Always allow", in: w) != nil, "the usual answers")
       ctx.capture(w, "agent tools question")
       var ran = await listing.value

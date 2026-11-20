@@ -580,15 +580,12 @@ final class TwinSignInModal: TwinG3Modal {
 
   private func signInWithGoogle() {
     guard let backend, let account else { return }
-    guard backend.config.googleClientSecret != nil || !backend.config.isProduction else {
-      account.reportSignInFailure(DewAPIError.invalidInput("Google sign-in isn't set up in this build (no client secret). Continue with Apple or email."))
-      return
-    }
     Task { [weak self] in
       guard let self else { return }
       do {
-        let google = try await self.providers.google(config: backend.config, over: NSApp.keyWindow)
-        await account.signInWithGoogle(idToken: google.idToken, nonce: google.nonce)
+        // Through Dew's server (it holds Dew's own Google web client and its secret, SignInModalView's).
+        let grant = try await self.providers.google(config: backend.config, over: NSApp.keyWindow)
+        await account.signInWithGoogle(grant)
         self.finishIfSignedIn(account)
       } catch {
         account.reportSignInFailure(error)

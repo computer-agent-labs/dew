@@ -54,17 +54,29 @@ public enum AppleSignInResponse {
   }
 }
 
-/// "Continue with Google": authorization code + PKCE (`openid email profile`), redirect to the client's reverse-DNS
-/// scheme, code exchange for Google's ID token, which Dew's server verifies (signature, audience, expiry).
-public struct GoogleSignIn: Sendable {
-  public let config: DewBackendConfig
-  let transport: any DewHTTPTransport
+/// "Continue with Google" goes through Dew's server, which holds Google's client and its secret (so
+/// the client can change without an app update): the browser opens `<api>/auth/google/start` with this sign-in's
+/// `state`, the nonce's SHA-256 and the PKCE challenge; Google comes back through the server to the app's listener
+/// with a code (`GoogleBrowserSignIn`); the app hands the code, its verifier and the raw nonce to
+/// `POST /v1/auth/google/code`, and the server exchanges the code and signs in. The verifier and the raw nonce never
+/// leave the app before that, so a code picked up from the browser is worth nothing on its own.
+public enum GoogleSignIn {
+  /// What the app sends the server once Google has answered.
+  public struct Grant: Equatable, Sendable {
+    public var code: String
+    /// PKCE's verifier, whose S256 challenge went to Google.
+    public var verifier: String
+    /// The raw nonce, whose SHA-256 went to Google and comes back in its ID token.
+    public var nonce: String
 
-  public init(config: DewBackendConfig, transport: any DewHTTPTransport = URLSessionDewTransport()) {
-    self.config = config
-    self.transport = transport
+    public init(code: String, verifier: String, nonce: String) {
+      self.code = code
+      self.verifier = verifier
+      self.nonce = nonce
+    }
   }
 
+  /// 32 random bytes, base64url (43 characters): PKCE's verifier, and the secrets in nonces and `state`.
   public static func makeVerifier() -> String {
     var bytes = [UInt8](repeating: 0, count: 32)
     _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
@@ -78,73 +90,5 @@ public struct GoogleSignIn: Sendable {
   static func base64URL(_ data: Data) -> String {
     data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
       .replacingOccurrences(of: "=", with: "")
-  }
-
-  public func authorizeURL(state: String, verifier: String, nonceHash: String) -> URL {
-    var components = URLComponents(url: config.googleAuthorizeURL, resolvingAgainstBaseURL: false)!
-    components.queryItems = [
-      URLQueryItem(name: "client_id", value: config.googleClientID),
-      URLQueryItem(name: "redirect_uri", value: DewBackendConfig.googleRedirectURI),
-      URLQueryItem(name: "response_type", value: "code"),
-      URLQueryItem(name: "scope", value: "openid profile email"),
-      URLQueryItem(name: "state", value: state),
-      URLQueryItem(name: "nonce", value: nonceHash),
-      URLQueryItem(name: "code_challenge", value: Self.challenge(for: verifier)),
-      URLQueryItem(name: "code_challenge_method", value: "S256"),
-    ]
-    return components.url!
-  }
-
-  /// The `code` of the redirect, after checking its `state`.
-  public static func code(fromRedirect url: URL, state: String) throws -> String {
-    guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-          components.scheme?.lowercased() == DewBackendConfig.googleRedirectScheme,
-          components.host == nil, components.path == "/oauthredirect" else {
-      throw DewAPIError.invalidInput("Google sign-in didn't finish in your browser. Please try again.")
-    }
-    let items = components.queryItems ?? []
-    if let error = items.first(where: { $0.name == "error" })?.value {
-      throw DewAPIError.invalidInput(error == "access_denied" ? "Google sign-in was cancelled." : "Google sign-in didn't work. Please try again.")
-    }
-    guard items.first(where: { $0.name == "state" })?.value == state,
-          let code = items.first(where: { $0.name == "code" })?.value, !code.isEmpty else {
-      throw DewAPIError.invalidInput("Google sign-in returned an unexpected answer.")
-    }
-    return code
-  }
-
-  /// Code → Google's ID token (for the server).
-  public func idToken(code: String, verifier: String) async throws -> String {
-    var form = URLComponents()
-    form.queryItems = [
-      URLQueryItem(name: "code", value: code),
-      URLQueryItem(name: "client_id", value: config.googleClientID),
-      URLQueryItem(name: "redirect_uri", value: DewBackendConfig.googleRedirectURI),
-      URLQueryItem(name: "grant_type", value: "authorization_code"),
-      URLQueryItem(name: "code_verifier", value: verifier),
-    ] + (config.googleClientSecret.map { [URLQueryItem(name: "client_secret", value: $0)] } ?? [])
-    var tokenRequest = URLRequest(url: config.googleTokenURL)
-    tokenRequest.httpMethod = "POST"
-    tokenRequest.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-    tokenRequest.httpBody = Data((form.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B").utf8)
-    struct Token: Decodable { let id_token: String? }
-    let token: Token = try await decode(try await sendOK(tokenRequest))
-    guard let idToken = token.id_token, !idToken.isEmpty else { throw DewAPIError.invalidInput("Google sign-in didn't work. Please try again.") }
-    return idToken
-  }
-
-  private func sendOK(_ request: URLRequest) async throws -> Data {
-    let (data, response): (Data, HTTPURLResponse)
-    do { (data, response) = try await transport.send(request) } catch { throw DewAPIError.from(error) }
-    guard response.statusCode == 200 else {
-      let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-      let message = (object?["error_description"] as? String) ?? (object?["error"] as? String)
-      throw DewAPIError.http(status: response.statusCode, message: message.map { "Google: \($0)" })
-    }
-    return data
-  }
-
-  private func decode<T: Decodable>(_ data: Data) async throws -> T {
-    do { return try JSONDecoder().decode(T.self, from: data) } catch { throw DewAPIError.decoding("google: \(error)") }
   }
 }

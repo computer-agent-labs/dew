@@ -557,6 +557,21 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(terminated, 1)
   }
 
+  /// Quitting stops the downloads in progress: the first ⌘Q says so on "Quitting Dew?", quit protection on or off (as
+  /// Log out asks first only then); a second press or a hold quits.
+  func testCommandQWithDownloadsRunningShowsQuittingEvenWithProtectionOff() throws {
+    env.settings.settings.blockAccidentalQuitProtection = true
+    context.activeDownloadCount = 2
+    XCTAssertEqual(press("q", .command, page).down, .consume)
+    XCTAssertEqual(env.modals.modal, .quitting)
+    XCTAssertEqual(terminated, 0, "not at once: the card says the downloads will stop")
+    let stop = try XCTUnwrap(AlertCatalogue.downloadsStop(2))
+    XCTAssertTrue(AlertCatalogue.quitting(activeDownloads: 2).contains(stop), "the card says the downloads will stop")
+    XCTAssertFalse(AlertCatalogue.quitting(activeDownloads: 0).contains(stop), "and only while some run")
+    XCTAssertEqual(pipeline.handleKeyDown(down("q", .command), snapshot: page), .consume)
+    XCTAssertEqual(terminated, 1, "the second ⌘Q quits")
+  }
+
   // MARK: Lazy Search field
 
   func testSpaceOnEmptyCommandBarFieldClosesIt() {
@@ -629,6 +644,25 @@ final class KeyEventPipelineTests: XCTestCase {
     env.keyboard.recording = (.renameMainPage, nil)
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1B}"), snapshot: page), .consume)
     XCTAssertEqual(env.shortcuts.shortcuts(for: .renameMainPage), [])
+  }
+
+  /// ⌘Q and ⌥⌘Q quit before any shortcut is matched (step 7), so recording refuses them: the command keeps its keys
+  /// (the one being replaced included), the recording goes on and says why, and the next keys record as usual.
+  func testRecordingRefusesTheQuitKeys() {
+    env.shortcuts.update(Shortcut("u", [.command, .option]), replacing: nil, for: .renameMainPage)
+    let before = env.shortcuts.shortcuts(for: .renameMainPage)
+    for flags: NSEvent.ModifierFlags in [.command, [.command, .option]] {
+      env.keyboard.recording = (.renameMainPage, before.first)
+      XCTAssertEqual(pipeline.handleKeyDown(down("q", flags), snapshot: page), .consume)
+      XCTAssertEqual(env.shortcuts.shortcuts(for: .renameMainPage), before, "\(flags)")
+      XCTAssertEqual(env.keyboard.recording?.id, .renameMainPage, "still recording")
+      XCTAssertNotNil(env.keyboard.recordingRefused.flatMap(env.shortcuts.refusal), "the popover says why")
+      XCTAssertNil(env.modals.modal, "no quit prompt")
+    }
+    XCTAssertEqual(pipeline.handleKeyDown(down("y", [.command, .option]), snapshot: page), .consume)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .renameMainPage), [Shortcut("y", [.command, .option])])
+    XCTAssertNil(env.keyboard.recording)
+    XCTAssertNil(env.keyboard.recordingRefused)
   }
 
   // Real layouts (Dvorak, AZERTY, QWERTZ, Russian…): `KeyboardLayoutTests`.

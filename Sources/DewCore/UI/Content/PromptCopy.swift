@@ -91,6 +91,33 @@ public enum PromptCopy {
     kinds.contains(.screenVideo) || kinds.contains(.screenAudio)
   }
 
+  /// A permission prompt's two answers and what each keeps. With "Remember for this site" (`asksRemember`), what is kept
+  /// follows the toggle: off, an Allow lasts this visit (Chrome's "Allow this time") and a refusal asks again next time.
+  /// Without it, Chrome keeps an Allow for the site, so the buttons say "Always allow" and the refusal is "Not now".
+  public struct Answers: Equatable, Sendable {
+    public var allowTitle: String
+    public var refuseTitle: String
+    public var asksRemember: Bool
+
+    /// The `remember` an answer sends: the toggle's, or without it, kept for an Allow and not for a Not now.
+    public func remember(allow: Bool, toggle: Bool) -> Bool { asksRemember ? toggle : allow }
+    /// A site prompt's refusal: Don't allow (kept with the toggle on), or Not now (a dismissal: asked again).
+    public var refusal: PermissionDecision { asksRemember ? .deny : .dismiss }
+  }
+
+  /// Location and other kinds Chrome can grant once (`PermissionRequest.canAllowOnce`), or notifications / clipboard.
+  public static func permissionAnswers(canAllowOnce: Bool) -> Answers {
+    canAllowOnce ? Answers(allowTitle: "Allow", refuseTitle: "Don't allow", asksRemember: true)
+                 : Answers(allowTitle: "Always allow", refuseTitle: "Not now", asksRemember: false)
+  }
+
+  /// Camera / microphone (`MediaCaptureRequest.canAllowOnce`), or screen sharing (asked every time; its toggle keeps the
+  /// choice of what to share). On an engine that can't grant once, a private page's Allow lasts as long as its pages.
+  public static func mediaAnswers(screenShare: Bool, canAllowOnce: Bool, isPrivate: Bool) -> Answers {
+    if screenShare || canAllowOnce { return Answers(allowTitle: "Allow", refuseTitle: "Don't allow", asksRemember: true) }
+    return Answers(allowTitle: isPrivate ? "Allow" : "Always allow", refuseTitle: "Not now", asksRemember: false)
+  }
+
   /// Host shown in prompts: host without a leading "www.", or "This website".
   public static func host(_ url: URL?) -> String {
     guard var host = url?.host(), !host.isEmpty else { return "This website" }

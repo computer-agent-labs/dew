@@ -193,15 +193,46 @@ final class AppServices {
   /// above the hairline. The folders once (a folder holding locked and unlocked pages is split), the first time the
   /// section is on on this Mac; a locked subpage of an unlocked page every launch. With Classic sidebar on, nothing is
   /// touched, and the one-time update waits for the first time it's turned off (`AppServices.lockedSectionSwitched`).
+  static let saveFailureToastID = "session.saveFailed"
+
+  /// The toast for a save that didn't go through (`SessionStore.onSaveFailure`, once per streak): sticky, in the active
+  /// window (or the first one, if none is up yet).
+  static func saveFailureToast(_ failure: SaveFailure) -> Toast {
+    Toast(id: saveFailureToastID, title: "Dew can't save your changes",
+          text: failure == .diskFull ? "Your Mac's disk is full. Free up some space and Dew saves them again."
+                                     : "Dew keeps trying. If this doesn't go away, restart your Mac.",
+          icon: "exclamationmark.triangle.fill", iconColorRole: .failure, sticky: true)
+  }
+
+  private func showSaveFailure(_ failure: SaveFailure, attempt: Int = 0) {
+    guard let window = windows.active, !window.isClosed else {
+      guard attempt < 10 else { return }
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .seconds(1))
+        guard let self, self.session.failedSaves > 0 else { return }
+        self.showSaveFailure(failure, attempt: attempt + 1)
+      }
+      return
+    }
+    _ = window.toasts.post(Self.saveFailureToast(failure))
+  }
+
+  /// The warning goes, and the person is told what was waiting is saved.
+  private func showSaveRecovered() {
+    for window in windows.open { window.toasts.dismiss(id: Self.saveFailureToastID) }
+    guard let window = windows.active, !window.isClosed else { return }
+    _ = window.toasts.post(Toast(title: "Your changes are saved", icon: "checkmark.circle.fill", iconColorRole: .success))
+  }
+
   func settleLockedSection() {
     guard LockedSection.isEnabled else { return }
     let migrated = session.readAppState(AppStateKey.didMigrateLockedSection) != nil
     actions.repairLockedSections(migrating: !migrated)
     for workspace in library.workspacesArray + library.archivedWorkspacesArray { FolderLayout.normalize(workspace) }
     if !migrated {
-      // Saved before it's marked done: a quit in between would leave the folders as they were for good.
-      session.flushSynchronously()
-      session.writeAppState(AppStateKey.didMigrateLockedSection, "1")
+      // Saved before it's marked done: a quit in between would leave the folders as they were for good. A save that
+      // didn't go through (a full disk) leaves it to run again next time.
+      if session.flushSynchronously() { session.writeAppState(AppStateKey.didMigrateLockedSection, "1") }
     }
   }
 
@@ -254,6 +285,9 @@ final class AppServices {
     if ws.tabs.isEmpty && library.workspaces.count == 1 && session.readAppState(AppStateKey.didSeedDefaultWorkspace) == nil {
       session.writeAppState(AppStateKey.didSeedDefaultWorkspace, "1")
     }
+    // A save that doesn't go through (a full disk) is tried again; the person is told once, and when it's saved.
+    session.onSaveFailure = { [weak self] failure in self?.showSaveFailure(failure) }
+    session.onSaveRecovered = { [weak self] in self?.showSaveRecovered() }
     // Kept here: cheap (a hook, and a flush only once something changed), and it saves what this turn changes.
     session.startAutosave()
     // Repeating work and watches nothing in the first picture reads: after it, in this order, at a launch.

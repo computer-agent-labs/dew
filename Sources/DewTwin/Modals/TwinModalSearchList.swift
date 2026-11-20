@@ -929,22 +929,21 @@ enum TwinListModals {
       }
       return list(nil, "Choose a search engine", "magnifyingglass", true, true, 250, nil, .standard, options, nil, nil)
     case .editCustomSearchEngine:
-      // `EditCustomSearchEngineModalView`: the custom engine's address, "[searchTerms]" where the words go.
+      // `EditCustomSearchEngineModalView`: the custom engine's address, "%s" where the words go ("[searchTerms]" is read
+      // as it); shown as Chrome and Firefox write it.
       var initial = ""
-      if case .custom(let template) = env.settings.settings.preferredSearchEngine { initial = template }
-      return list(nil, SearchEngine.google.searchURLTemplate, "magnifyingglass", true, true, 250, initial, .standard, [], { query in
+      if case .custom = env.settings.settings.preferredSearchEngine { initial = env.settings.settings.preferredSearchEngine.displaySubtitle }
+      let placeholder = SearchEngine.google.searchURLTemplate.replacingOccurrences(of: SearchEngine.legacyPlaceholder, with: SearchEngine.placeholder)
+      return list(nil, placeholder, "magnifyingglass", true, true, 250, initial, .standard, [], { query in
         guard !query.isEmpty else {
           return [TwinModalOption(title: "Go back", icon: .symbol("arrowshape.turn.up.backward.fill")) { env.modals.present(.changeSearchEngine) }]
         }
-        var query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        // A web address: "kagi.com/search?q=" gets https://; "hello" isn't one.
-        if !query.contains("://") { query = "https://" + query }
-        guard let url = URL(string: query), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              let host = url.host(), host.contains(".") || host == "localhost" else { return [] }
-        if let urlQuery = url.query, !urlQuery.isEmpty, !query.contains("[searchTerms]") { query += "[searchTerms]" }
+        // A web address: "kagi.com/search?q=" gets https://; "hello" isn't one (`SearchEngine.customTemplate`).
+        guard let custom = SearchEngine.customTemplate(typed: query) else { return [] }
+        let query = custom.template, url = custom.url
         // Without a place for the words every search would open the same page.
-        guard query.contains("[searchTerms]") else {
-          return [TwinModalOption(title: "Put [searchTerms] where the words go", subtitle: query, icon: .favicon(page: url, fallback: "globe"),
+        guard query.contains(SearchEngine.placeholder) else {
+          return [TwinModalOption(title: "Put %s where the words go", subtitle: query, icon: .favicon(page: url, fallback: "globe"),
                                   disabled: true) {}]
         }
         return [TwinModalOption(title: url.websiteName?.capitalizingFirstLetter() ?? "Custom Engine", subtitle: query,

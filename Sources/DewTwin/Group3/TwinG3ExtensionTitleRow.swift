@@ -1400,7 +1400,11 @@ final class TwinAddExtensionTile: NSView {
     if !others.isEmpty {
       items.append(.section("Add to this workspace", others.map { info in
         .button(info.name, image: system.icon(info.id).map { TwinG3Images.resized($0, to: 17) }) { [weak system] in
-          system?.model.enableInWorkspace(info.id, workspace: workspaceID)
+          guard let system else { return }
+          system.model.enableInWorkspace(info.id, workspace: workspaceID)
+          // Chrome's on/off follows, as from the manager (for the workspace in front; these settings may be another's):
+          // added to the workspace in front, it runs in its pages now, not after the next workspace switch.
+          Task { await system.model.syncChromeEnabledState(for: system.currentWorkspaceID) }
         }
       }))
       items.append(.divider)

@@ -13,29 +13,20 @@ public struct DewBackendConfig: Sendable, Equatable {
   public var deviceID: String
   /// "<Computer Name> · Dew", shown where a session or cloud session names its device.
   public var deviceName: String
-  /// Apple web sign-in (`client_id` is `appleClientID`).
+  /// Apple web sign-in (`client_id=com.example.backend.web`).
   public var appleAuthorizeURL: URL
   /// Where Apple's web flow posts its answer. The app catches that post before it leaves the Mac; the URL only has to
   /// be one registered for the Services ID (the server's `/apple-sign-in`).
   public var appleRedirectURL: URL
   /// Where Apple's answer goes for a sign-in in Safari (`POST /auth/apple/return`). Nil keeps Apple's page in the app.
   public var appleBrowserReturnURL: URL?
-  /// Google OAuth (the client ID is a public identifier).
-  public var googleAuthorizeURL: URL
-  public var googleTokenURL: URL
-  public var googleClientID: String
-  /// Only needed if Google requires it for this client (desktop-type clients); never committed — read from
-  /// `Config/backend.local` at build time or the environment (`DEW_GOOGLE_CLIENT_SECRET`).
-  public var googleClientSecret: String?
   /// The Services ID Apple's web sign-in names (`Server.appleServicesID`); empty: no Sign in with Apple.
   public var appleClientID: String
 
   /// `appleRedirectURL` defaults to the server's `/apple-sign-in`.
   public init(apiBase: URL, appVersion: String = Self.bundleVersion(), deviceID: String = "unknown", deviceName: String = Self.defaultDeviceName(),
               appleAuthorizeURL: URL = Self.appleAuthorize, appleRedirectURL: URL? = nil,
-              appleBrowserReturnURL: URL? = nil,
-              googleAuthorizeURL: URL = Self.productionGoogleAuthorize, googleTokenURL: URL = Self.productionGoogleToken,
-              googleClientID: String = Self.googleClientID, googleClientSecret: String? = nil, appleClientID: String = "") {
+              appleBrowserReturnURL: URL? = nil, appleClientID: String = "") {
     self.apiBase = apiBase
     self.appVersion = appVersion
     self.deviceID = deviceID
@@ -43,21 +34,11 @@ public struct DewBackendConfig: Sendable, Equatable {
     self.appleAuthorizeURL = appleAuthorizeURL
     self.appleRedirectURL = appleRedirectURL ?? Self.join(apiBase, "/apple-sign-in")
     self.appleBrowserReturnURL = appleBrowserReturnURL
-    self.googleAuthorizeURL = googleAuthorizeURL
-    self.googleTokenURL = googleTokenURL
-    self.googleClientID = googleClientID
-    self.googleClientSecret = googleClientSecret
     self.appleClientID = appleClientID
   }
 
   /// Apple's own page for its web sign-in.
   public static let appleAuthorize = URL(string: "https://appleid.apple.com/auth/authorize")!
-  public static let productionGoogleAuthorize = URL(string: "https://accounts.google.com/o/oauth2/v2/auth")!
-  public static let productionGoogleToken = URL(string: "https://oauth2.googleapis.com/token")!
-  public static let googleClientID = "000000000000-backendexample.apps.googleusercontent.com"
-  /// Reverse client ID scheme (Google's rule for installed-app clients).
-  public static var googleRedirectScheme: String { "com.googleusercontent.apps.000000000000-backendexample" }
-  public static var googleRedirectURI: String { googleRedirectScheme + ":/oauthredirect" }
 
   /// The server a build is made for, as its configuration names it: `DEW_SERVER_URL` and the Apple values in
   /// Config/Backend.xcconfig, which the Info.plist carries (`DewServerURL`, …). The public repository leaves them empty.
@@ -102,31 +83,24 @@ public struct DewBackendConfig: Sendable, Equatable {
   }
 
   /// This build's own server's config (`Server.current`), or nil in a build made without one.
-  public static func bundled(deviceID: String, googleClientSecret: String? = nil) -> DewBackendConfig? {
-    Server.current.map {
-      var config = DewBackendConfig(server: $0, deviceID: deviceID)
-      config.googleClientSecret = googleClientSecret
-      return config
-    }
+  public static func bundled(deviceID: String) -> DewBackendConfig? {
+    Server.current.map { DewBackendConfig(server: $0, deviceID: deviceID) }
   }
 
-  /// Another Dew server (`--dew-api=<url>`): a dev deployment, or the E2E mock (whose Apple and Google stand-ins live
-  /// under its API, `__apple/…`, `__google/…`). A dev deployment signs in with Apple through this build's own server's
-  /// registration (`server`), which Apple knows.
-  public static func custom(api: URL, deviceID: String, deviceName: String = Self.defaultDeviceName(), googleClientSecret: String? = nil,
+  /// Another Dew server (`--dew-api=<url>`): a dev deployment, or the E2E mock (whose Apple stand-in lives under its
+  /// API, `__apple/…`; Google needs nothing here, the server holds its client). A dev deployment signs in with Apple
+  /// through this build's own server's registration (`server`), which Apple knows.
+  public static func custom(api: URL, deviceID: String, deviceName: String = Self.defaultDeviceName(),
                             server: Server? = Server.current) -> DewBackendConfig {
     if api.path.hasSuffix("/mock-api") {
       return DewBackendConfig(apiBase: api, deviceID: deviceID, deviceName: deviceName,
                               appleAuthorizeURL: api.appendingPathComponent("__apple/auth/authorize"),
                               appleRedirectURL: api.appendingPathComponent("apple-sign-in"),
-                              googleAuthorizeURL: api.appendingPathComponent("__google/auth"),
-                              googleTokenURL: api.appendingPathComponent("__google/token"),
-                              googleClientSecret: googleClientSecret, appleClientID: server?.appleServicesID ?? "mock")
+                              appleClientID: server?.appleServicesID ?? "mock")
     }
     var config = server.map { DewBackendConfig(server: $0, deviceID: deviceID, deviceName: deviceName) }
       ?? DewBackendConfig(apiBase: api, deviceID: deviceID, deviceName: deviceName)
     config.apiBase = api
-    config.googleClientSecret = googleClientSecret
     return config
   }
 
@@ -146,6 +120,20 @@ public struct DewBackendConfig: Sendable, Equatable {
   /// The same for a sign-in in Safari; `state` is `<listener's port>.<secret>` (`AppleBrowserSignIn`).
   public func appleBrowserAuthorizeRequestURL(nonceHash: String, state: String) -> URL? {
     appleBrowserReturnURL.map { appleAuthorizeRequestURL(nonceHash: nonceHash, redirect: $0, state: state) }
+  }
+
+  /// "Continue with Google"'s first page, on Dew's server (`GET /auth/google/start`), which sends the browser on to
+  /// Google with the server's own client. The app holds no Google client: `state` is `<listener's port>.<secret>`
+  /// (`GoogleBrowserSignIn`), `nonceHash` the SHA-256 (hex) of the nonce, `codeChallenge` PKCE's S256 challenge.
+  public func googleSignInStartURL(state: String, nonceHash: String, codeChallenge: String) -> URL {
+    var components = URLComponents(url: api("/auth/google/start"), resolvingAgainstBaseURL: false)!
+    components.queryItems = [
+      URLQueryItem(name: "state", value: state),
+      URLQueryItem(name: "nonce", value: nonceHash),
+      URLQueryItem(name: "code_challenge", value: codeChallenge),
+      URLQueryItem(name: "code_challenge_method", value: "S256"),
+    ]
+    return components.url!
   }
 
   private func appleAuthorizeRequestURL(nonceHash: String, redirect: URL, state: String?) -> URL {

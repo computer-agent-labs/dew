@@ -23,4 +23,10 @@ public extension DewFont {
     registerBundledFonts()
     return .custom(brandPostScriptName(for: weight), size: size)
   }
+
+  /// Press Start 2P, the pixel font, at `size` (it has one weight). Registers the font on first use.
+  static func pixel(_ size: CGFloat) -> Font {
+    registerBundledFonts()
+    return .custom(pixelPostScriptName, size: size)
+  }
 }

@@ -76,6 +76,31 @@ final class ContentFeedbackMathTests: XCTestCase {
     for kind in PermissionKind.allCases { XCTAssertTrue(PromptCopy.permissionOrder.contains(kind), kind.rawValue) }
   }
 
+  func testPromptAnswersKeepOnlyWhatTheySay() {
+    // "Remember for this site" off: an Allow is this visit only (Chrome's "Allow this time"), a refusal asks again.
+    // Where Chrome can't grant once, an Allow is kept, so it says "Always allow", and the refusal keeps nothing.
+    typealias Row = (answers: PromptCopy.Answers, allow: String, refuse: String, toggle: Bool, refusal: PermissionDecision)
+    let rows: [(String, Row)] = [
+      ("location", (PromptCopy.permissionAnswers(canAllowOnce: true), "Allow", "Don't allow", true, .deny)),
+      ("notifications, clipboard", (PromptCopy.permissionAnswers(canAllowOnce: false), "Always allow", "Not now", false, .dismiss)),
+      ("camera", (PromptCopy.mediaAnswers(screenShare: false, canAllowOnce: true, isPrivate: false), "Allow", "Don't allow", true, .deny)),
+      ("camera, private", (PromptCopy.mediaAnswers(screenShare: false, canAllowOnce: true, isPrivate: true), "Allow", "Don't allow", true, .deny)),
+      ("camera, older engine", (PromptCopy.mediaAnswers(screenShare: false, canAllowOnce: false, isPrivate: false), "Always allow", "Not now", false, .dismiss)),
+      ("camera, older engine, private", (PromptCopy.mediaAnswers(screenShare: false, canAllowOnce: false, isPrivate: true), "Allow", "Not now", false, .dismiss)),
+      ("screen", (PromptCopy.mediaAnswers(screenShare: true, canAllowOnce: false, isPrivate: false), "Allow", "Don't allow", true, .deny)),
+    ]
+    for (name, row) in rows {
+      XCTAssertEqual(row.answers.allowTitle, row.allow, name)
+      XCTAssertEqual(row.answers.refuseTitle, row.refuse, name)
+      XCTAssertEqual(row.answers.asksRemember, row.toggle, name)
+      XCTAssertEqual(row.answers.refusal, row.refusal, name)
+      for toggle in [false, true] {
+        XCTAssertEqual(row.answers.remember(allow: true, toggle: toggle), row.toggle ? toggle : true, "\(name): Allow")
+        XCTAssertEqual(row.answers.remember(allow: false, toggle: toggle), row.toggle ? toggle : false, "\(name): refusal")
+      }
+    }
+  }
+
   func testHostAndAppName() {
     XCTAssertEqual(PromptCopy.host(URL(string: "https://www.zoom.us/j/1")), "zoom.us")
     XCTAssertEqual(PromptCopy.host(nil), "This website")

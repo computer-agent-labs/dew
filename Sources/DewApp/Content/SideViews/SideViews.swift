@@ -162,6 +162,12 @@ private struct DownloadRow: View {
             Text(entry.danger == .uncommon ? "Not commonly downloaded" : "May be harmful")
               .foregroundStyle(Color.alert)
               .lineLimit(1)
+          } else if case .failed = entry.state {
+            // Its toast goes after a while: the row still says it, else it read as a finished file without Show.
+            Text("Couldn't download")
+              .foregroundStyle(Color.alert)
+              .lineLimit(1)
+              .accessibilityIdentifier("sideView.downloads.failed")
           } else if let tidied = entry.tidied {
             // Tidy Downloads: the name it came with, struck through (Arc's "Download renamed to:" card).
             Text(tidied.original.lastPathComponent)

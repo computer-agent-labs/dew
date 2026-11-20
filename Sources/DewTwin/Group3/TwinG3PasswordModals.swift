@@ -529,12 +529,11 @@ final class TwinSaveCardModal: TwinG3Modal {
                                    : "Save this card to fill it in at checkout? Dew asks for Touch ID first. The security code is never saved.",
                                  buttons: [
                                    TwinPromptCard.Button(title: "\(verb) card", role: .mainAction) {
-                                     system.confirmCardSave(tabID: tabID, nickname: nickname.value)
-                                     system.env?.modals.dismiss()
+                                     // Then "Save address?" when the same checkout brought a new one (`answerCardPrompt`).
+                                     system.answerCardPrompt(tabID: tabID, save: true, nickname: nickname.value)
                                    },
                                    TwinPromptCard.Button(title: "Not now", role: .cancelAction) {
-                                     system.dismissCardSave(tabID: tabID)
-                                     system.env?.modals.dismiss()
+                                     system.answerCardPrompt(tabID: tabID, save: false, nickname: nickname.value)
                                    },
                                  ])
     }
@@ -592,12 +591,10 @@ final class TwinSaveAddressModal: TwinG3Modal {
                                  text: update ? "Update your saved address with what you entered?" : "Save this address to fill it in next time?",
                                  buttons: [
                                    TwinPromptCard.Button(title: "\(verb) address", role: .mainAction) {
-                                     system.confirmSave(tabID: tabID)
-                                     system.env?.modals.dismiss()
+                                     system.answerAddressPrompt(tabID: tabID, save: true)
                                    },
                                    TwinPromptCard.Button(title: "Not now", role: .cancelAction) {
-                                     system.dismissSave(tabID: tabID)
-                                     system.env?.modals.dismiss()
+                                     system.answerAddressPrompt(tabID: tabID, save: false)
                                    },
                                  ])
     }

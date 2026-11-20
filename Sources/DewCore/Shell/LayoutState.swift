@@ -16,7 +16,7 @@ import Observation
 /// There is no onboarding walkthrough gate: widths below the minimum always collapse the sidebar.
 ///
 /// Persisted keys (native plist values): `leftPanelWidth` (Double), `showLeftPanel` (Bool),
-/// `leftPanelFloatingEnabled` (Bool), `isSmallWindow` (Bool).
+/// `leftPanelFloatingEnabled` (Bool), `isSmallWindow` (Bool), `showLeftPanelCached` (Bool, only while small).
 @MainActor
 @Observable
 public final class LayoutState {
@@ -43,6 +43,7 @@ public final class LayoutState {
     static let showLeftPanel = "showLeftPanel"
     static let leftPanelFloatingEnabled = "leftPanelFloatingEnabled"
     static let isSmallWindow = "isSmallWindow"
+    static let showLeftPanelCached = "showLeftPanelCached"
   }
 
   @ObservationIgnored private let defaults: UserDefaults
@@ -60,6 +61,18 @@ public final class LayoutState {
     ShellDefaults.set(Double(savedLeftPanelWidth), defaults, DefaultsKey.leftPanelWidth)
     ShellDefaults.set(leftPanelFloatingEnabled, defaults, DefaultsKey.leftPanelFloatingEnabled)
     ShellDefaults.set(isSmallWindow, defaults, DefaultsKey.isSmallWindow)
+    persistShowLeftPanelCached()
+  }
+
+  /// Whether a small window's sidebar was docked goes with the small-window mode, so a window widened after a relaunch
+  /// (or a new window opened wide from it) docks it again as the same window would have.
+  private func persistShowLeftPanelCached() {
+    guard persists else { return }
+    if let showLeftPanelCached {
+      ShellDefaults.set(showLeftPanelCached, defaults, DefaultsKey.showLeftPanelCached)
+    } else {
+      defaults.removeObject(forKey: DefaultsKey.showLeftPanelCached)
+    }
   }
 
   // MARK: - Init
@@ -79,7 +92,9 @@ public final class LayoutState {
     self.savedLeftPanelWidth = savedWidth
     self.leftPanelFloatingEnabled = floating
     self.storedLeftPanelWidth = (!floating && showLeftPanel) ? savedWidth : 0
-    self.isSmallWindow = ShellDefaults.bool(defaults, DefaultsKey.isSmallWindow) ?? false
+    let small = ShellDefaults.bool(defaults, DefaultsKey.isSmallWindow) ?? false
+    self.isSmallWindow = small
+    self.showLeftPanelCached = small ? ShellDefaults.bool(defaults, DefaultsKey.showLeftPanelCached) : nil
     self.autoHideTopBar = autoHideTopBar
     self.currentShowTopBar = !autoHideTopBar
   }
@@ -134,6 +149,7 @@ public final class LayoutState {
         }
         showLeftPanelCached = nil
       }
+      persistShowLeftPanelCached()
     }
   }
 

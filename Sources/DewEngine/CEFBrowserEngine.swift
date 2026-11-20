@@ -165,6 +165,13 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     core.reconcileContentSetting(setting, origin: origin, value: v, profile: pk, profileID: id)
   }
 
+  func contentSettingIsAllowedOnce(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> Bool {
+    guard kind == .camera || kind == .microphone else { return false }
+    let (pk, id) = Self.coreProfile(profile)
+    let (setting, _) = Self.coreContentSetting(kind, .default)
+    return core.contentSettingIsAllowedOnce(setting, origin: origin, profile: pk, profileID: id)
+  }
+
   func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue {
     let (pk, id) = Self.coreProfile(profile)
     let (setting, _) = Self.coreContentSetting(kind, .default)

@@ -162,7 +162,8 @@ public final class LazySearchModel {
     self.suggestionsClient = suggestionsClient
     // An opening: the pages' search indexes after the card's first frame (`makeSnapshotIndexes`), or at the first read.
     let captureStarted = DispatchTime.now().uptimeNanoseconds
-    self.snapshot = snapshot ?? LazySearchSnapshot.capture(env, tabIndexesLater: LazySearchSnapshot.buildsTabIndexesLater)
+    self.snapshot = snapshot ?? LazySearchSnapshot.capture(env, tabIndexesLater: LazySearchSnapshot.buildsTabIndexesLater,
+                                                           indexedHistoryOnly: LazySearchSnapshot.opensOnIndexedHistory)
     snapshotMs = Double(DispatchTime.now().uptimeNanoseconds - captureStarted) / 1e6
     self.text = request.text ?? ""
     self.textNotTypedByPerson = !(request.text ?? "").isEmpty
@@ -175,6 +176,9 @@ public final class LazySearchModel {
     self.targetWorkspaceID = request.workspaceID
     self.opensInMiniWindow = request.opensInMiniWindow
     if filterValue == .history { loadVisits() }
+    // The history it read is the one last indexed: the newer one is indexed now, off the main actor, for the next
+    // opening (this one keeps its rows).
+    if self.snapshot.historyBehind { Task { @MainActor [env] in await LazySearchSnapshot.prewarm(env) } }
     recompute()
     scheduleSuggestions()
     requestKeptPages()
@@ -192,6 +196,9 @@ public final class LazySearchModel {
     set {
       guard newValue != filterValue else { return }
       filterValue = newValue
+      // Another list: its first row, as entering a mode does (⌫ out of Commands kept the row the highlight was on, and
+      // Enter ran what was there on the empty bar).
+      highlightedIndex = 0
       if newValue == .history { loadVisits() } else if isPickingHistory { cancelHistoryPicks() }
       recompute()
       requestKeptPages()
@@ -351,7 +358,7 @@ public final class LazySearchModel {
   /// ⌘ held or the pill hovered.
   public var useSecondaryAction: Bool { env.keyboard.currentModifiers.contains(.command) || manualUseSecondaryAction }
 
-  /// Inline-completion candidates: ranked domains, then Google suggestions (disabled under filters).
+  /// Inline-completion candidates: ranked domains, then the search engine's suggestions (disabled under filters).
   public var autoCompleteSuggestions: [String] {
     // Site Search and Ask take what's typed as it is: no site to complete.
     filterValue?.hasSeparateStructure == true || siteSearch != nil ? [] : snapshot.domains + searchSuggestions
@@ -1133,13 +1140,20 @@ public final class LazySearchModel {
     suggestionsTask?.cancel()
     suggestionsTask = nil
     let query = text
-    // Not in Site Search either: what's typed there is for that site, not for Google's suggestions.
+    // Not in Site Search either: what's typed there is for that site, not for the engine's suggestions.
     guard filterValue == nil, siteSearch == nil, !query.trimmingCharacters(in: .whitespaces).isEmpty, !isPrivate else { return }
     let client = suggestionsClient
     let delay = suggestionsDebounce
+    // The engine searches go to: what's typed goes to its own suggestion service only (none for most).
+    let engine = snapshot.searchEngine
     suggestionsTask = Task { [weak self] in
       do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
-      guard let suggestions = try? await client.suggestions(for: query), !Task.isCancelled else { return }
+      let asked = if let client = client as? any EngineSuggestionsFetching {
+        try? await client.suggestions(for: query, engine: engine)
+      } else {
+        try? await client.suggestions(for: query)
+      }
+      guard let suggestions = asked, !Task.isCancelled else { return }
       guard let self, self.text == query else { return }
       self.searchSuggestions = suggestions
     }
@@ -1463,7 +1477,9 @@ extension LazySearchModel {
   /// History read once a presentation for sites' names and searches (`SiteSearch.SiteIndex`).
   private var siteIndex: SiteSearch.SiteIndex {
     if let cached = siteIndexCache { return cached }
-    let index = SiteSearch.SiteIndex(history: snapshot.history)
+    // Built off the main actor with the history's other indexes, when the snapshot found it; else read here, at the
+    // first letter typed (a few hundred ms with a real profile's history).
+    let index = snapshot.siteIndex ?? SiteSearch.SiteIndex(history: snapshot.history)
     siteIndexCache = index
     return index
   }
@@ -1519,9 +1535,13 @@ extension LazySearchModel {
     }
   }
 
-  /// ⌫ on an empty field steps back out: Site Search, then a filter.
+  /// ⌫ on an empty field steps back out: Site Search, an extension's keyword, then a filter.
   public func stepBack() {
     if siteSearch != nil { return clearSiteSearch() }
+    if omniboxExtension != nil {
+      highlightedIndex = 0
+      return setOmniboxExtension(nil)
+    }
     // ★ inside a shelf or folder: up one level ("Recipes › Baking" → "Recipes" → Bookmarks), then out.
     if case .bookmarks(let scopeID?, _) = filterValue {
       let parent = snapshot.shelfPlaceParent(of: scopeID)

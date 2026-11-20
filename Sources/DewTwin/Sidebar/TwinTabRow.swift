@@ -1173,7 +1173,9 @@ final class TwinTabRow: NSView {
       let fed = row.fed, titleFed = row.titleFed
       let notLoaded = fed?.notLoaded ?? tab.liveState.isNotLoaded
       faviconActive = !(common?.onlyColorLoadedTabIcons ?? app.preferences.onlyColorLoadedTabIcons) || highlighted || (!notLoaded && !(fed?.isNativePage ?? tab.isNativePage))
-      renaming = (common.map(\.renamingTabID) ?? app.sidebar.renamingTabID) == tab.id
+      // Only the list's own row renames its page (TabRowView's `!preview`): a swipe preview's copy (the current
+      // workspace's own, parked hidden behind the real column) would take the keys from the row's field as it opened.
+      renaming = !row.drawOnly && (common.map(\.renamingTabID) ?? app.sidebar.renamingTabID) == tab.id
       if let space {
         let chosen = space.selection
         selectMode = !chosen.isEmpty
@@ -2485,11 +2487,11 @@ extension TwinTabRow: NSTextFieldDelegate {
   }
 
   /// A click away keeps what was typed, as Return does; Dew Agent's suggestion left untouched isn't saved (only Return takes
-  /// it; typed onto, it's the person's).
+  /// it; typed onto, it's the person's). Nor is a name left as it was (`endRename`).
   func controlTextDidEndEditing(_ notification: Notification) {
     guard isRenaming else { return }
     if !renameWithDew || renameText != dewAgentSuggestion {
-      app.actions.renameTab(tab, as: renameText.trimmingCharacters(in: .whitespaces))
+      app.actions.endRename(tab, typed: renameText.trimmingCharacters(in: .whitespaces))
     }
     app.sidebar.renamingTabID = nil
   }

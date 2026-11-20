@@ -204,29 +204,36 @@ final class HindsightService: HindsightControlling {
 
   // MARK: Forgetting, pausing, what was kept, export
 
+  // The person's forgets go through history's link to the store, as history's own clears do: while the store can't open
+  // (its key can't be reached) they wait in `hindsight-pending.json` and are applied as it opens, rather than being
+  // dropped.
+
   @discardableResult
-  func forget(urls: [URL]) async -> Int {
-    guard let store = await openedStore() else { return 0 }
+  func forget(urls: [URL]) async -> HindsightForgot {
     holdBack(Set(urls))
-    let removed = (try? await store.forget(urls: urls)) ?? HindsightStore.Removed()
+    let forgot = await services.history.hindsightLink.forgetting(.urls(urls.map(\.absoluteString)))
     noteForgot()
-    return removed.count
+    return forgot.waited ? .waiting : .forgot(forgot.removed.count)
   }
 
   @discardableResult
-  func forget(since: Date) async -> Int {
-    guard let store = await openedStore() else { return 0 }
-    let removed = (try? await store.forget(from: since, until: nil)) ?? HindsightStore.Removed()
-    holdBack(removed.urls)
+  func forget(since: Date) async -> HindsightForgot {
+    // Waiting, it reaches up to when the store opens: nothing is kept until then.
+    let forgot = await services.history.hindsightLink.forgetting(.range(from: since, until: nil))
+    holdBack(forgot.removed.urls)
     noteForgot()
-    return removed.count
+    return forgot.waited ? .waiting : .forgot(forgot.removed.count)
   }
 
-  func exclude(siteOf url: URL) async {
-    guard let site = AgentSite.site(of: url) else { return }
+  @discardableResult
+  func exclude(siteOf url: URL) async -> HindsightForgot {
+    guard let site = AgentSite.site(of: url) else { return .forgot(0) }
     preferences.settings.excludedSites.insert(site)
-    _ = try? await openedStore()?.forget(sites: [site])
+    // Not open (its key can't be reached): the store forgets the sites it skips as it opens (`openStore`).
+    guard let store = await openedStore() else { return .waiting }
+    let removed = (try? await store.forget(sites: [site])) ?? HindsightStore.Removed()
     noteForgot()
+    return .forgot(removed.count)
   }
 
   /// Open pages at a forgotten address that aren't kept again until they move to another one: Forget this page on the
@@ -338,6 +345,8 @@ final class HindsightService: HindsightControlling {
     let link = services.history.hindsightLink
     let log = self.log
     let failure = KeyFailure()
+    // Sites the person said not to keep while the store couldn't open: what it kept of them goes as it opens.
+    let skipped = Array(preferences.settings.excludedSites)
     let task = Task.detached(priority: .utility) { () -> HindsightStore? in
       // Locked before the read: a cancel then is of the unlock dialog (`HindsightKeyProblem`).
       let wasLocked = !keyStore.isUnlocked
@@ -345,6 +354,7 @@ final class HindsightService: HindsightControlling {
         // A file no key opens is set aside, never deleted (`HindsightOpening`).
         let store = try HindsightOpening.open(at: url, keyStore: keyStore, pending: pending, allowingUI: allowingUI)
         await HindsightLink.applyPending(in: pending, to: store)
+        _ = try? await store.forget(sites: skipped)
         return store
       } catch {
         log.error("Hindsight couldn't open: \(String(describing: error), privacy: .public)")
@@ -517,7 +527,7 @@ final class HindsightService: HindsightControlling {
     let now = Date()
     pruneDaily?(now)
     let tab = services.windows.frontPage()
-    keep(reading.setFront(tab?.id, url: tab?.url, at: now))
+    keep(reading.setFront(tab?.id, url: tab?.url, at: now, paused: preferences.settings.isPaused(now: now)))
   }
 
   // MARK: Keeping

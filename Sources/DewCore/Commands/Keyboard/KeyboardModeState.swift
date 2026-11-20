@@ -27,7 +27,12 @@ public final class KeyboardModeState {
   public var appletBadgePlaces: Set<Int> = []
 
   /// Shortcut being recorded in the remap UI (`nil` shortcut = add a new one).
-  public var recording: (id: CommandID, shortcut: Shortcut?)? = nil
+  public var recording: (id: CommandID, shortcut: Shortcut?)? = nil {
+    didSet { if recordingRefused != nil { recordingRefused = nil } }
+  }
+  /// Keys this recording refused (⌘Q: `ShortcutStore.refusal`): its popover says why and it goes on recording. Any
+  /// change of `recording` (a key taken, Esc, the popover closing, another slot) clears it.
+  public var recordingRefused: Shortcut?
   /// Dew Agent's shortcut card ("Press the shortcut you want"): the next key combination goes here instead of to a command,
   /// nil for Esc, and nothing is written (the card checks it and the person confirms).
   @ObservationIgnored public var capture: (@MainActor (Shortcut?) -> Void)?

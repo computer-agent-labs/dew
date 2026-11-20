@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// The guide on Safari's folder panel (`ImportFolderPanel`): the permission guide's strip (`PermissionGuideView`: its
+/// The guide on the import's folder panel (`ImportFolderPanel`: Safari's folders, a protected browser's data folder): the permission guide's strip (`PermissionGuideView`: its
 /// card, accent arrow and "1 of 2" dots) in a window of its own, a child of the panel's, under its Authorize button with
 /// the arrow at its right end, up at the button's centre. The panel is drawn by macOS's panel service, but its window is Dew's, so the strip moves with it
 /// by itself; it's placed again when the panel resizes or moves, and goes inside the panel's bottom edge, pointing down,

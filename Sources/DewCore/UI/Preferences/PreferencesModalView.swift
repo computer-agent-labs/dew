@@ -308,10 +308,20 @@ struct PasswordsPreferencesView<Manager: View>: View {
       if provider != nil {
         SettingsGroup {
           if let provider {
-            SettingsPicker("Password manager", subtitle: "Fills in and saves your logins, addresses and cards.",
-                           selection: Binding(get: { _ = revision; return provider.currentPasswordManager },
-                                              set: { provider.setDefaultPasswordManager($0); revision += 1 }),
-                           choices: provider.passwordManagerChoices.filter { $0.id != ExtensionDefaults.off }.map { DewChoice($0.title, $0.id) })
+            // Didn't install (offline, the store or Chrome said no): the pick stays, and the row says so, with Try again.
+            let current = provider.currentPasswordManager
+            let filling = provider.passwordManagerChoices.first { $0.id == current }?.title
+            SettingsDefaultPicker("Password manager", subtitle: "Fills in and saves your logins, addresses and cards.",
+                                  install: provider.defaultInstall(.passwordManager),
+                                  meanwhile: current == ExtensionDefaults.off || filling == nil ? "Nothing fills in your logins until it's in."
+                                    : "\(filling ?? "") fills in your logins until it's in.",
+                                  id: "passwords.manager",
+                                  selection: Binding(get: { _ = revision; return provider.currentPasswordManager },
+                                                     set: { provider.setDefaultPasswordManager($0); revision += 1 }),
+                                  choices: provider.passwordManagerChoices.filter { $0.id != ExtensionDefaults.off }.map { DewChoice($0.title, $0.id) }) {
+              provider.retryDefaultInstall(.passwordManager)
+              revision += 1
+            }
           }
         }
       }
@@ -399,7 +409,7 @@ public struct CustomizePreferencesView: View {
       }
     case .adBlocker:
       guard let provider = defaultsProvider else {
-        return [Choice(id: ExtensionDefaults.builtIn, icon: .symbol("shield.checkerboard"), title: "Dew Ad Blocker", selected: true) {}]
+        return [Choice(id: ExtensionDefaults.builtIn, icon: .symbol("shield.checkerboard"), title: "uBlock Origin Lite", selected: true) {}]
       }
       let current = provider.currentAdBlocker
       return provider.adBlockerChoices.map { choice in

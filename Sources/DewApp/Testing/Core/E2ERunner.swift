@@ -183,6 +183,7 @@ final class E2ERunner {
     let focusBefore = environment.focusIntervals.count
     let inactiveBefore = environment.ranInactive
     let coveredBefore = WindowInput.coveredSpots.count
+    let windowsBefore = E2ELeftoverWindows.open()
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
     let outcome = await withTimeout(test.timeout, {
       defer { ctx.bodyEndedMs = ctx.elapsedMs }
@@ -258,6 +259,9 @@ final class E2ERunner {
     if (status == .failed || status == .error), let w = ctx.guardWindow ?? NSApp.keyWindow {
       ctx.capture(w, "failure")
     }
+    // After the failure's capture, which shows them.
+    for line in await E2ELeftoverWindows.closeLeftovers(after: "\(suite.name)/\(test.name)", before: windowsBefore,
+                                                        outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
     return E2ETestResult(suite: suite.name, name: test.name, status: status, reason: reason, startedAt: started,
                          durationMs: Double(e2eNowNs() - t0) / 1e6, assertions: ctx.assertions, steps: ctx.steps, metrics: ctx.metrics,
                          artifacts: ctx.artifacts, log: ctx.logLines, tags: test.tags, focusEvidence: focusEvidence)
@@ -403,7 +407,9 @@ final class E2ERunner {
   /// How the real quit comes: ⌘Q, a quit Apple event from another process, as macOS sends it as the Mac logs out
   /// (`kAEQuitReason`) or as the Dock and scripts do (no reason): the quit-logout and quit-event suites; or the close
   /// light of the last browser window, which closes the mini-windows too and AppKit then quits (quit-close-light).
-  enum RealQuit { case commandQ, appleEvent(reason: OSType?), closeLight }
+  /// `systemClose`: the window's own close request (`performClose`), as the system's close button in full screen and a
+  /// script's `close window` send it (quit-system-close).
+  enum RealQuit { case commandQ, appleEvent(reason: OSType?), closeLight, systemClose }
   private var realQuit = RealQuit.commandQ
   func requestRealQuit(_ how: RealQuit = .commandQ) {
     realQuitRequested = true
@@ -422,6 +428,13 @@ final class E2ERunner {
       // What the close light calls (`TrafficLightsView`): the last window closes everything, then AppKit quits.
       guard let windows = appDelegate?.services?.windows, let app = windows.open.first(where: { !$0.isClosed }) else { exit(code) }
       windows.close(app)
+      return
+    }
+    if case .systemClose = realQuit {
+      try? "system close\n".write(to: outputDirectory.appendingPathComponent("quit-system-close-sent"), atomically: true, encoding: .utf8)
+      // What the system's close button sends: the window's close request, not Dew's own close.
+      guard let window = appDelegate?.services?.windows.open.first(where: { !$0.isClosed })?.window else { exit(code) }
+      window.performClose(nil)
       return
     }
     guard let w = appDelegate?.mainWindowController?.window ?? NSApp.keyWindow else { exit(code) }

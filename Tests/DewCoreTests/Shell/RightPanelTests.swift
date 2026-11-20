@@ -391,6 +391,22 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertTrue(panel.showing)
   }
 
+  /// Downloads takes 22% of the window: under 909 pt that's below the minimum. It opens at the minimum, as fitting keeps
+  /// an open one, instead of not opening (while saving the panel as shown for the next launch).
+  func testANarrowSideViewOpensAtTheMinimumInANarrowWindow() {
+    let panel = makePanel(windowWidth: 800, sideViewType: .downloadManager)  // 800 × 0.22 = 176
+    panel.showing = true
+    XCTAssertEqual(panel.contentWidth, RightPanelState.minWidth)
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    XCTAssertEqual(panel.width, RightPanelState.minWidth)
+    XCTAssertTrue(panel.showing)
+    XCTAssertTrue(testDefaults.bool(forKey: "showRightPanel"))
+
+    panel.width = 260
+    XCTAssertEqual(panel.width, RightPanelState.minWidth, "a drag keeps it at the minimum, open")
+    XCTAssertEqual(panel.savedWidth, 260, "the chosen width is kept for a wider window")
+  }
+
   func testFittingLeavesAClosedOrOpeningPanelAlone() {
     let panel = makePanel(windowWidth: 1000)
     panel.fitToWindow()

@@ -630,6 +630,7 @@ final class PrivateBrowsingTests: XCTestCase {
     let allowed = request([.camera, .microphone])
     XCTAssertTrue(runtime.answerFromSiteRow(allowed, browser: browser), "the site's Allow beats the default's Never")
     XCTAssertEqual(allowed.allowed, [.camera, .microphone])
+    XCTAssertTrue(allowed.remembered, "kept, as the row says: not an Allow for this time only")
     XCTAssertEqual(engine.contentSettings["camera|http://localhost:8443/"], .allow)
     XCTAssertEqual(engine.contentSettings["microphone|http://localhost:8443/"], .allow)
     // macOS has the camera off for the app: the row is written, but the request is left to the engine, which asks in

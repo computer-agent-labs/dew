@@ -592,9 +592,13 @@ final class TwinExtensionRequestPrompt: TwinExtensionIconCard {
   init(app: AppState, system: ExtensionsSystem, request: any ExtensionPromptRequest) {
     let name = request.extensionID.flatMap { system.model.info($0)?.name } ?? request.extensionName
     let permissions = request.kind == .permissions
+    // Dew's own install's prompt: "Don't allow" is the no, and takes no Esc (Esc closes it with no answer).
+    let explicitNo = request is any UnansweredPromptHandling
     let buttons = permissions ? [
       TwinPromptCard.Button(title: "Allow", role: .mainAction) { [weak system] in system?.answerExtensionPrompt(allow: true) },
-      TwinPromptCard.Button(title: "Deny", role: .cancelAction) { [weak system] in system?.answerExtensionPrompt(allow: false) },
+      TwinPromptCard.Button(title: explicitNo ? "Don't allow" : "Deny", role: .cancelAction, shortcutEnabled: !explicitNo) { [weak system] in
+        system?.answerExtensionPrompt(allow: false)
+      },
     ] : [
       TwinPromptCard.Button(title: "Keep it", role: .mainAction) { [weak system] in system?.answerExtensionPrompt(allow: false) },
       TwinPromptCard.Button(title: "Remove", role: .mildDanger, shortcutEnabled: false) { [weak system] in system?.answerExtensionPrompt(allow: true) },

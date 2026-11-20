@@ -252,7 +252,6 @@ static void InstallExtensionSidePanelHandlers() {
 }
 
 - (void)extensionsStarted {
-  DewInstallExtensionPromptWatcher(self);
   __weak DewEngineCore* weakSelf = self;
   [self refreshExtensionsWithCompletion:^{
     DewEngineCore* s = weakSelf;
@@ -546,7 +545,7 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
 }
 
 /// `promptKind`: Chrome confirms this call (patch 0032's kind: "reenable", "uninstall") and Dew already decided yes for
-/// `identifier`: Chrome's question is answered (patch 0032), or its dialog accepted.
+/// `identifier`: Chrome's question is answered (patch 0032). Without the patch Chrome's own dialog asks the person.
 - (void)runManagement:(NSString*)script
       acceptingPrompt:(NSString*)promptKind
             extension:(NSString*)identifier
@@ -560,11 +559,7 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     }
     if (acceptDialog) {
       [page setGhostOnScreenForDialogs:YES];
-      if (DewEngineAsksExtensionPrompts()) {
-        DewExpectChromeExtensionPrompt(page, promptKind, identifier, 15);
-      } else {
-        [page acceptChromeDialogWithin:10];
-      }
+      DewExpectChromeExtensionPrompt(page, promptKind, identifier, 15);
     }
     [page evaluateJavaScript:script
                  userGesture:YES
@@ -643,8 +638,9 @@ NSString* DewLoadUnpackedScript(NSString* path) {
 }
 
 - (void)uninstallExtension:(NSString*)identifier completion:(void (^)(NSString*))completion {
-  // From the WebUI Chrome always confirms (ExtensionUninstallDialog); Dew already asked the user, so the
-  // engine shows the management page's ghost (invisible) for Chrome to parent the dialog and accepts it.
+  // From the WebUI Chrome always confirms (ExtensionUninstallDialog); Dew already asked the user, so with patch 0032
+  // Chrome's question for exactly this removal is answered yes. Without the patch Chrome's own dialog asks again, as a
+  // sheet of the management page's ghost (ordered in, invisible, for it).
   NSString* idJS = JSString(identifier);
   double t0 = NowMs();
   void (^done)(NSString*) = [completion copy];
@@ -742,12 +738,9 @@ BOOL DewManifestIsPossibleTheme(NSString* manifest) {
                     }
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
                       [page setGhostOnScreenForDialogs:YES];
-                      if (DewEngineAsksExtensionPrompts()) {
-                        // Test only: the dropped file's id isn't known yet; yes for one install from this page.
-                        DewExpectChromeExtensionPrompt(page, @"install", nil, 15);
-                      } else {
-                        [page acceptChromeDialogWithin:15];
-                      }
+                      // Test only: the dropped file's id isn't known yet; yes for one install from this page (patch
+                      // 0032; without it Chrome's own dialog asks).
+                      DewExpectChromeExtensionPrompt(page, @"install", nil, 15);
                       NSString* js = [NSString stringWithFormat:
                           @"(async () => { await chrome.developerPrivate.notifyDragInstallInProgress(); await "
                            "chrome.developerPrivate.installDroppedFile(); const before = new Set(%@.split(',')); const t0 = Date.now(); "

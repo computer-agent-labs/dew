@@ -392,7 +392,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                  networkSuggestions: !options.mockEngine)
     commandSystem = commands
     app.commandSystem = commands
-    app.historyIndex.didChange = { [weak commands] in commands?.historyDidChange() }
+    app.historyIndex.didChange = { [weak commands] reloaded in commands?.historyDidChange(reloaded: reloaded) }
+    // A new workspace got its first name, however its settings closed (Return, Save, a click outside): Lazy Search opens
+    // in it, once those settings are gone, while the active window shows it and it holds nothing yet.
+    // (Actions are shared by every window; the command system acts on the active one.)
+    // A click outside that kept the name is still down: checked once it's released (its row's tap may switch away).
+    app.actions.onNamedAfterCreating = { [weak app, weak commands] ws in
+      @MainActor func open() {
+        guard let app, let commands, commands.env.context.currentWorkspaceID == ws.id, ws.onlyContainsFreshNewPage,
+              ws.liveState.editingAttribute == nil, app.library.workspaces.contains(ws) else { return }
+        commands.env.newPageAfterNamingWorkspace()
+      }
+      guard NSEvent.pressedMouseButtons != 0 else { return DispatchQueue.main.async { open() } }
+      Task { @MainActor in
+        var waited = 0
+        while NSEvent.pressedMouseButtons != 0, waited < 300 { try? await Task.sleep(for: .milliseconds(10)); waited += 1 }
+        try? await Task.sleep(for: .milliseconds(30))   // the release's own action (a row's tap) first
+        open()
+      }
+    }
     let env = commands.env
     commands.resolver.miniWindowTabID = { [weak app] window in app?.effects.miniWindows.tabID(for: window) }
     // Each browser window's own panes and questions (more windows: the responder's window's).
@@ -465,6 +483,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     onboarding.attach(to: app)
     self.onboarding = onboarding
     if onboarding.needsOnboarding && !Self.isAutomatedRun { app.onboarding = onboarding }
+    // A profile past setup whose ad blocker is Dew's and not in (the first launch of this build, or a try that failed),
+    // or with a pick still waiting for its install: it installs behind the window, once the engine has listed its
+    // extensions. Setup installs them itself.
+    if !onboarding.needsOnboarding { app.extensions?.installDefaultsAtLaunch() }
     if !Self.isAutomatedRun { onboarding.resumeWalkthroughIfWaiting() }
     commands.sitePreferences = SitePreferencesHost(
       store: LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
@@ -535,6 +557,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let extensions = ExtensionsSystem(commands: commands, controller: app.engine.extensions,
                                       userDataDirectory: options.dataDirectory)
     app.extensions = extensions
+    // Picked defaults' extensions (Dew's ad blocker, uBlock Origin Lite) install by themselves, never under automation
+    // (the ad blocker's E2E spec turns it on).
+    extensions.installsDefaultExtensions = !Self.isAutomatedRun
+    extensions.engineDescription = { [weak app] in app?.engine.versionDescription }
+    extensions.isSetupShowing = { [weak app] in app?.onboarding != nil }
     // The popups hang from, dock in and act on the active window's pages and panels.
     extensions.activeBrowser = { [weak self] in
       guard let app = self?.appState, let id = app.activeTabID, let tab = app.findTab(id) else { return nil }

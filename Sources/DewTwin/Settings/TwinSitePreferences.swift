@@ -24,10 +24,25 @@ enum TwinWebsitePreferences {
       var across: [TwinSettings.Row] = []
       if let provider {
         let choices = provider.adBlockerChoices
-        across.append(TwinSettings.Row(title: "Ad blocker", subtitle: "Blocks ads and trackers. Each website can turn it off below.",
-                                       control: .picker(id: nil, titles: choices.map(\.title),
-                                                        selected: { choices.firstIndex { $0.id == provider.currentAdBlocker } ?? 0 },
-                                                        pick: { provider.setDefaultAdBlocker(choices[$0].id) })))
+        // Didn't install (offline, the store or Chrome said no): the pick stays, and the row says so, with Try again
+        // (`SettingsDefaultPicker`).
+        let install = provider.defaultInstall(.adBlocker)
+        let failed = install?.hasFailed == true
+        let current = provider.currentAdBlocker
+        let blocking = choices.first { $0.id == current && $0.isExtension }?.title
+        let subtitle = install.map { $0.hasFailed ? "\($0.name) didn't install" : $0.isInstalling ? "Installing \($0.name)…" : nil }
+          ?? nil
+        var row = TwinSettings.Row(title: "Ad blocker", subtitle: subtitle ?? "Blocks ads and trackers. Turn it off for one site from its popup.",
+                                   control: .picker(id: nil, titles: choices.map(\.title),
+                                                    selected: { choices.firstIndex { $0.id == provider.currentAdBlocker } ?? 0 },
+                                                    pick: { provider.setDefaultAdBlocker(choices[$0].id) }))
+        row.frameID = "preferences.websites.adBlocker"
+        row.warning = failed
+        if let install, failed {
+          row.installProblem = .init(meanwhile: blocking.map { "\($0) blocks ads until it's in." } ?? "Ads show until it's in.",
+                                     isRetrying: install.isInstalling, id: "websites.adBlocker") { provider.retryDefaultInstall(.adBlocker) }
+        }
+        across.append(row)
       }
       let settings = WebNotificationSetting.allCases
       across.append(TwinSettings.Row(title: "Notifications from workspaces",
@@ -436,7 +451,7 @@ final class TwinSitePreferenceStoreObserver: SitePreferenceStore {
 }
 
 /// A site's settings (`SitePreferencesView`, as Settings shows it): its icon and "Settings for …" (13 pt semibold) with
-/// Reset; Preferences (Dew Ad Blocker, Zoom), Permissions, Compatibility ("Load page as"), each under an 11 pt semibold
+/// Reset; Preferences (the ad blocker's popup, Zoom), Permissions, Compatibility ("Load page as"), each under an 11 pt semibold
 /// title at 40 %; rows at least 26 pt, 10 pt apart; 14 pt in, 12 above and below. In the site menu (`tabID`) the site's
 /// page tweaks follow, each with its switch, and "Hide something…"; with `showsWebsiteData`, Website data's Clear.
 @MainActor
@@ -686,18 +701,18 @@ final class TwinSitePreferencesView: NSView {
   private func build() {
     title.stringValue = editor.title
     section("Preferences")
-    let provider = env.extensions as? any ExtensionDefaultsProviding
-    if (provider?.currentAdBlocker ?? ExtensionDefaults.builtIn) == ExtensionDefaults.builtIn {
-      let toggle = NSSwitch()
-      toggle.controlSize = .small
-      toggle.state = editor.adBlockOn ? .on : .off
-      TwinAccent.apply(app.palette.accent, to: toggle)  // `.tint(theme.accent)`
-      let target = TwinSettingsRowView.ActionTarget { [weak toggle, editor] in editor.setAdBlock(toggle?.state == .on) }
-      toggle.target = target
-      toggle.action = #selector(TwinSettingsRowView.ActionTarget.run)
-      objc_setAssociatedObject(toggle, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
-      toggle.setAccessibilityLabel("Dew Ad Blocker")
-      row("Dew Ad Blocker", control: toggle, width: toggle.intrinsicContentSize.width)
+    // The ad blocker is an extension (uBlock Origin Lite, Dew's): its popup turns it off for this site.
+    if tabID != nil, let provider = env.extensions as? any ExtensionDefaultsProviding,
+       let blocker = provider.adBlockerChoices.first(where: { $0.id == provider.currentAdBlocker && $0.isExtension }) {
+      let label = TwinLabel(labelWithString: "Ad blocker on this site")
+      label.font = TwinSettings.titleFont
+      addSubview(label)
+      let (button, buttonLabel) = slimButton("\(blocker.title)…", color: app.palette.accent, id: "sitePreferences.adBlocker") { [weak self, env] in
+        self?.dismiss?()
+        env.extensions?.toggleExtensionPopup(blocker.id)
+      }
+      button.setAccessibilityLabel("Ad blocker on this site")
+      items.append(.trailing(label, button, buttonLabel))
     }
     let zooms = Array(5..<21).map { $0 * 10 }
     row("Zoom", control: popup(zooms.map { "\($0)%" }, selected: zooms.firstIndex(of: editor.zoomPercent) ?? 5, label: "Zoom") { [editor] in
@@ -735,7 +750,6 @@ final class TwinSitePreferencesView: NSView {
     }
     for item in items {
       guard case let .row(_, control, _) = item else { continue }
-      if let toggle = control as? NSSwitch { toggle.state = editor.adBlockOn ? .on : .off; continue }
       guard let popup = control as? NSPopUpButton else { continue }
       switch popup.accessibilityLabel() {
       case "Zoom": popup.selectItem(at: zooms.firstIndex(of: editor.zoomPercent) ?? 5)

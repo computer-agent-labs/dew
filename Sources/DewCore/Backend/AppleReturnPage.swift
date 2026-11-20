@@ -1,11 +1,11 @@
 import AppKit
 import Foundation
 
-/// What Safari shows when Apple's sign-in comes back to this Mac: the signed-out card's column (`SignInCard`: the logo,
+/// What the browser shows when Apple's sign-in (in Safari) or Google's comes back to this Mac (`LoopbackSignIn`): the signed-out card's column (`SignInCard`: the logo,
 /// a brand-font line with the brand's three strokes, the card's text) on the card's colour, with the intro's sunrise low in
 /// the window. It's the listener's only answer (the listener stops right after), so the font and logo are in the page.
 enum AppleReturnPage {
-  /// Safari's tab, while the app finishes signing in. Not "you're in": the server hasn't seen the token yet.
+  /// The browser's tab, while the app finishes signing in. Not "you're in": the server hasn't seen the token yet.
   static var finishing: String { html(title: "Back to Dew", heading: "almost<br>home", spark: true, text: "Dew is finishing your sign-in.<br>You can close this tab.") }
   static var stopped: String { html(title: "Sign-in didn't finish", heading: "sign-in<br>stopped", spark: false, text: "Go back to Dew to try again,<br>or continue with email.") }
 

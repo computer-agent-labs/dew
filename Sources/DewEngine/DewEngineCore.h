@@ -235,6 +235,12 @@ NS_SWIFT_UI_ACTOR
                                  origin:(NSURL*)origin
                                 profile:(DewProfileKind)kind
                               profileID:(nullable NSString*)profileID;
+/// Camera / microphone `origin` has for this visit only (Chromium patch 0033): `contentSetting` reads it as Allow, but
+/// nothing keeps it. NO for other settings, without the patch, or with no page open in the profile.
+- (BOOL)contentSettingIsAllowedOnce:(DewContentSetting)setting
+                             origin:(NSURL*)origin
+                            profile:(DewProfileKind)kind
+                          profileID:(nullable NSString*)profileID;
 - (void)deleteProfileData:(DewProfileKind)kind profileID:(nullable NSString*)profileID completion:(void (^)(void))completion;
 
 // MARK: Profile-wide settings (applied to every profile, now and when one is created)

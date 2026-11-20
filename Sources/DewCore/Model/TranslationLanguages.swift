@@ -18,6 +18,13 @@ public struct TranslationLanguage: Hashable, Sendable {
     return language == "English" ? "English (US)" : language
   }
 
+  /// Settings › AI's "Translate into" choices: the list, then the language in use when it isn't on it (one typed in the
+  /// translator, or the Mac's own language under another name), so the menu shows it checked rather than nothing.
+  public static func settingsChoices(current: String) -> [TranslationLanguage] {
+    guard !current.isEmpty, !all.contains(where: { $0.name == current }) else { return all }
+    return all + [TranslationLanguage(name: current, keywords: "", icon: "🌐")]
+  }
+
   /// Preferences › Advanced "Preferred Language" choices (old order).
   public static let all: [TranslationLanguage] = [
     TranslationLanguage(name: "Afrikaans", keywords: "south african af", icon: "🇿🇦"),

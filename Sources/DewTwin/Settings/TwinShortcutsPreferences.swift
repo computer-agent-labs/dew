@@ -541,6 +541,24 @@ final class TwinBasicButton: NSView {
     }
   }
 
+  /// A title led by a symbol (SwiftUI's `Label(_:systemImage:)`): the symbol as a template image in the text, so it takes
+  /// the title's colour.
+  func setTitle(symbol: String, title: String, font: NSFont) {
+    let text = NSMutableAttributedString()
+    if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: font.pointSize, weight: .regular)) {
+      image.isTemplate = true
+      let attachment = NSTextAttachment()
+      attachment.image = image
+      text.append(NSAttributedString(attachment: attachment))
+      text.append(NSAttributedString(string: " "))
+    }
+    text.append(NSAttributedString(string: title))
+    text.addAttribute(.font, value: font, range: NSRange(location: 0, length: text.length))
+    label.attributedStringValue = text
+    needsLayout = true
+  }
+
   /// Another colour for its glyph (Send's accent once there's text).
   func setColor(_ new: NSColor) {
     color = new
@@ -1033,6 +1051,10 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
     private let env: CommandEnvironment
     private let app: AppState
     private let label = TwinLabel(labelWithString: "Recording shortcut…")
+    /// Why the last keys were refused (⌘Q: `ShortcutStore.refusal`), in the warning style of a clashing row: ⚠︎ in the
+    /// alert colour and the words, 11 pt, 4 pt apart, while it goes on recording.
+    private let refusal = TwinLabel(labelWithString: "")
+    private let refusalIcon = TwinStillLayer()
     private var caps: [CALayer] = []
     private var observation: TwinObservation?
     /// The caps' line grew or shrank: the popover takes the new size.
@@ -1048,11 +1070,19 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
       wantsLayer = true
       label.font = .systemFont(ofSize: NSFont.systemFontSize)
       addSubview(label)
+      refusal.font = .systemFont(ofSize: 11)
+      refusal.setAccessibilityIdentifier("preferences.shortcuts.refused")
+      addSubview(refusal)
+      layer?.addSublayer(refusalIcon)
       flags = Self.held(env)
+      refusal.stringValue = Self.refused(env) ?? ""
+      anchorRefusal()
       redraw()
-      observation = TwinObservation(value: { [weak self] in self.map { Self.held($0.env) } ?? [] }, changed: { [weak self] _ in
+      observation = TwinObservation(value: { [weak self] in self.map { Self.held($0.env) + [Self.refused($0.env) ?? ""] } ?? [] }, changed: { [weak self] _ in
         guard let self else { return }
         self.flags = Self.held(self.env)
+        self.refusal.stringValue = Self.refused(self.env) ?? ""
+        self.anchorRefusal()
         self.redraw()
         let size = self.fittingSize
         if size != self.frame.size {
@@ -1067,6 +1097,16 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    /// The refusal's anchor (`.uiAnchor("preferences.shortcuts.refused")`) only while it shows.
+    private func anchorRefusal() {
+      if refusal.stringValue.isEmpty { E2EViewFramesTwin.untag(refusal) } else { E2EViewFramesTwin.tag(refusal, "preferences.shortcuts.refused") }
+    }
+
+    /// Why the last keys were refused, if they were.
+    private static func refused(_ env: CommandEnvironment) -> String? {
+      env.keyboard.recordingRefused.flatMap { env.shortcuts.refusal($0) }
+    }
 
     /// The modifier keys held, the override key left out.
     private static func held(_ env: CommandEnvironment) -> [String] {
@@ -1113,7 +1153,12 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
       let d = drawn()
       let capsHeight = d.map(\.layout.height).max() ?? 0
       let w = max(ls.width - 4, d.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, d.count - 1)) * 2)
-      return NSSize(width: w + 40, height: 15 + ls.height + 8 + capsHeight + 15)
+      // One slot under the title: the held keys, then the refusal, 8 apart. The outer stack's 8 pt above that slot
+      // stays even while it's empty (see above).
+      let rs = refusal.stringValue.isEmpty ? .zero : refusal.intrinsicContentSize
+      let rw = rs == .zero ? 0 : 11 + 4 + rs.width - 4
+      let slot = capsHeight + (rs == .zero ? 0 : (d.isEmpty ? 0 : 8) + rs.height)
+      return NSSize(width: max(w, rw) + 40, height: 15 + ls.height + 8 + slot + 15)
     }
 
     override func layout() {
@@ -1136,6 +1181,23 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
         caps.append(l)
         x += cap.layout.width + 2
       }
+      let capsHeight = d.map(\.layout.height).max() ?? 0
+      refusal.isHidden = refusal.stringValue.isEmpty
+      refusalIcon.isHidden = refusal.isHidden
+      guard !refusal.isHidden else { return }
+      refusal.textColor = .labelColor
+      let rs = refusal.intrinsicContentSize
+      let y = 15 + ls.height + (d.isEmpty ? 0 : 8 + capsHeight) + 8
+      let iconSize: CGFloat = 11
+      let rowWidth = iconSize + 4 + rs.width - 4
+      let rx = (bounds.width - rowWidth) / 2
+      if let image = TwinSymbols.image("exclamationmark.triangle.fill", pointSize: 11, weight: .regular, color: .alert,
+                                       appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+        refusalIcon.contents = image.image
+        refusalIcon.contentsScale = image.scale
+        refusalIcon.frame = CGRect(x: rx, y: y + (rs.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+      }
+      refusal.frame = CGRect(x: rx + iconSize + 4 - 2, y: y, width: rs.width, height: rs.height)
     }
   }
 }

@@ -163,8 +163,11 @@ struct TabRowMenuContent: View {
     }
   }
 
+  /// One Undo for the pages it closes, started by the first that closes, as the keyboard's Mark as done (a locked page
+  /// in a selection is spared there, without "It's locked!"; one picked alone still asks).
   private func markDone() {
-    for (i, t) in roots.enumerated() { app.actions.removeTab(t, stackUndo: i != 0) }
+    let before = app.undoChangeCount
+    for t in roots { app.actions.removeTab(t, stackUndo: app.undoChangeCount > before, showLockWarning: !isSelectMode) }
     if isSelectMode, let ws = workspace { app.actions.clearSelection(in: ws) }
   }
 }

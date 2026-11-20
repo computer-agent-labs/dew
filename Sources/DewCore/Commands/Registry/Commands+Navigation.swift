@@ -51,7 +51,8 @@ extension Commands {
 
       CommandDefinition(.newFolder, persistedID: false, row: { env in
         CommandRow(title: env.context.isSelectMode ? "New folder with selected pages" : "New folder",
-                   subtitle: "group pages in the sidebar", icon: .symbol("folder.badge.plus"), category: .customization,
+                   subtitle: "group pages in the sidebar", icon: .symbol("folder.badge.plus"),
+                   disabled: !env.context.canMakeNewFolder, category: .customization,
                    keywords: "folder group organize divider section", priority: .medium)
       }) { inv in
         inv.context.newFolder()
@@ -593,7 +594,14 @@ public extension CommandEnvironment {
   /// closes the bar and leaves the blank New Page shown): back on the page ⌘T was pressed on. Not from
   /// ⌥⌘N's bar or a mini-window's address bar, which leave the main window alone, as their Esc does.
   func newPageCommand(inSide: Bool) {
+    // Still the presentation that opened by itself, a moment ago (not another bar opened since).
+    let rightAfterNaming = openedAfterNaming.map {
+      $0.modalID == modals.modalID && ProcessInfo.processInfo.systemUptime - $0.at < timing.newPageAfterNamingKeepsOpen
+    } ?? false
+    openedAfterNaming = nil
     if !inSide, case .lazySearch(let request)? = modals.modal {
+      // Opened by itself as the new workspace was named: the ⌘T pressed out of habit right behind it doesn't close it.
+      if rightAfterNaming { return }
       if !request.opensInMiniWindow, !modals.showingInMiniWindow { modalCenterLazySearchClickOut(keyboardShortcut: true) }
       modals.dismiss()
       return
@@ -606,6 +614,17 @@ public extension CommandEnvironment {
       context.newPage(inSide: inSide)
     }
     presentLazySearch(inSide: inSide, createLastTab: true)
+  }
+
+  /// A new workspace was just named (Return in its settings): Lazy Search opens there by itself, as ⌘T opens it
+  /// so the new workspace starts with a page. A ⌘T pressed right behind it out of habit keeps it open
+  /// (`Timing.newPageAfterNamingKeepsOpen`).
+  func newPageAfterNamingWorkspace() {
+    // A ⌘T pressed before this ran already opened it: left open (toggling would close it). Anything else opened meanwhile
+    // (the click that kept the name, on Add applets): left in front.
+    guard modals.modal == nil else { return }
+    newPageCommand(inSide: false)
+    if case .lazySearch? = modals.modal { openedAfterNaming = (ProcessInfo.processInfo.systemUptime, modals.modalID) }
   }
 
   /// Toggles a tab (and its children) in the multi-select selection.

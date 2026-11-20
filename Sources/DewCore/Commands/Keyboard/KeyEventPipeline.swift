@@ -100,14 +100,20 @@ public final class KeyEventPipeline {
     if !keyboard.currentModifiers.isEmpty { modifiersMadeAChord = true }
 
     // 0. Shortcut recording (remap UI): any key but Esc becomes the new shortcut, whichever window has the keyboard (its
-    // "Recording shortcut…" popover may: Dew's own popover takes it, and isn't a browser window).
+    // "Recording shortcut…" popover may: Dew's own popover takes it, and isn't a browser window). Keys the store refuses
+    // (⌘Q, ⌥⌘Q: `Shortcut.quitsDew`) leave the command's keys as they were; the popover stays and says why.
     if let recording = keyboard.recording {
       if event.keyCode != KeyCode.escape {
         // What the key matches first (AZERTY's ⌘ + the "&" key is ⌘1, ⌥ + it ⌥1).
         let digit = flags == .command ? keys.numberRowDigit ?? keys.digit : keys.digit
         let key = ShortcutKey.fromTranslated(digit ?? keyCharacter ?? "_")
         let modifiers = flags.subtracting(env.overrideFlag)
-        env.shortcuts.update(Shortcut(key, modifiers), replacing: recording.shortcut, for: recording.id)
+        let shortcut = Shortcut(key, modifiers)
+        if env.shortcuts.refusal(shortcut) != nil {
+          keyboard.recordingRefused = shortcut
+          return consumed(event)
+        }
+        env.shortcuts.update(shortcut, replacing: recording.shortcut, for: recording.id)
       }
       keyboard.recording = nil
       return consumed(event)
@@ -167,7 +173,7 @@ public final class KeyEventPipeline {
     }
 
     // 7. ⌘Q: hold (1 s) or double-tap to quit; auto-repeat swallowed.
-    if flags.subtracting(.option) == .command && keyCharacter == "q" {
+    if Shortcut.quitsDew(flags, keyCharacter) {
       return handleQuit(event)
     }
 
@@ -684,7 +690,8 @@ public final class KeyEventPipeline {
     // a second press; stale hold state must not swallow the user's confirmation.
     guard !event.isARepeat else { return .consume }
     QuitMarks.mark("quit.keyDown")
-    if env.modals.modal == .quitting || env.settings.settings.blockAccidentalQuitProtection {
+    // Quit protection off quits at once, unless downloads are running: the card says they'll stop (as Log out's does).
+    if env.modals.modal == .quitting || (env.settings.settings.blockAccidentalQuitProtection && context.activeDownloadCount == 0) {
       quit()
       return consumed(event)
     }

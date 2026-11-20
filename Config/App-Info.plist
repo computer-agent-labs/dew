@@ -26,7 +26,6 @@
 	<key>NSLocationWhenInUseUsageDescription</key><string>Websites you visit in Dew can ask for your location.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key><string>Your phone uses Bluetooth to sign you in with a passkey, and websites you visit in Dew can ask to connect to Bluetooth devices.</string>
 	<key>NSLocalNetworkUsageDescription</key><string>Websites you visit in Dew can connect to devices on your local network, for example for video calls.</string>
-	<key>DewGoogleClientSecret</key><string>$(DEW_GOOGLE_CLIENT_SECRET)</string>
 	<!-- Dew's server and Apple's web sign-in on it (Config/Backend.xcconfig): empty in a build without a server. -->
 	<key>DewServerURL</key><string>$(DEW_SERVER_URL)</string>
 	<key>DewAppleServicesID</key><string>$(DEW_APPLE_SERVICES_ID)</string>

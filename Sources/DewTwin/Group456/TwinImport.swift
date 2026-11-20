@@ -780,7 +780,7 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
     case .fullDiskAccess:
       return "Choose **Authorize** in the window that opens, so Dew can read Safari."
     case .browserData:
-      return "macOS keeps \(browser.appName)'s data from other apps: Import opens System Settings, where you turn on **\(browser.appName)** under Dew in Files & Folders. The import goes on when you come back."
+      return "macOS keeps \(browser.appName)'s data from other apps. Choose **Authorize** in the window that opens, so Dew can read it."
     case .keychain:
       return "\(first ? "macOS" : "Then macOS") will ask for your Mac password to unlock \(browser.displayName)'s saved logins: enter it and choose **Allow**."
     }
@@ -827,9 +827,13 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
     ], spacing: 8, bottom: 5)
   }
 
+  /// Waiting for the Files & Folders switch (`MigrateBrowserView.waitingTray`): the browser card's lower part, a lighter
+  /// tint of its colour (13 %), with the step's own buttons (Open System Settings in the browser's tint). The guide strip
+  /// over System Settings says which switch.
   private func waitingForBrowserData(_ browser: ImportBrowser) -> NSView & TwinGuidePiece {
+    let tint = importer.twinAccent(for: browser) ?? app.palette.accent
     var buttons = [
-      simple("Open System Settings", primary: true) { [weak self] in self?.importer.openSettings(for: .browserData) },
+      TwinSimpleButton(title: "Open System Settings", color: tint, slim: true) { [weak self] in self?.importer.openSettings(for: .browserData) },
       simple("Try again", primary: false) { [weak self] in
         guard let self else { return }
         let importer = self.importer, flow = self.flow
@@ -842,10 +846,8 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
         self.importer.relaunchToContinue(self.flow)
       })
     }
-    return TwinImportColumn([
-      note("Turn on **\(browser.appName)** under Dew in System Settings › Privacy & Security › Files & Folders, then come back: the import goes on by itself."),
-      TwinImportButtonRow(buttons, spacing: 8),
-    ], spacing: 8, bottom: 5)
+    return TwinImportWaitingTray(text: "Dew needs access to **\(browser.appName)**'s data. Turn it on in System Settings.",
+                                 row: TwinImportButtonRow(buttons, spacing: 8), tint: tint)
   }
 
   private func retryButton(_ problem: ImportProblem, primary: Bool) -> TwinSimpleButton? {
@@ -866,7 +868,7 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
     if let permission = problem.settingsPermission {
       buttons.append(TwinSimpleButton(title: "Open System Settings", color: retryFirst ? secondaryButtonColor : app.palette.accent, slim: true) { [weak self] in
         guard let self else { return }
-        if permission == .fullDiskAccess { self.importer.allowFullDiskAccess(self.flow) } else { self.importer.openSettings(for: permission) }
+        if permission == .keychain { self.importer.openSettings(for: permission) } else { self.importer.allowInSettings(self.flow) }
       })
     }
     if !retryFirst, let retry = retryButton(problem, primary: problem.settingsPermission == nil) { buttons.append(retry) }
@@ -940,7 +942,7 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
   override func height(width: CGFloat) -> CGFloat {
     var h = startHeight
     let mh = middle.height(width: width)
-    if mh > 0 { h += 10 + mh }
+    if mh > 0 { h += (middle is TwinImportWaitingTray ? 0 : 10) + mh }
     if let bottom { h += 10 + bottom.height(width: width - 3) }
     return h
   }
@@ -955,8 +957,13 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
     options.frame = CGRect(x: width - 50, y: 0, width: 50 - 13, height: sh)
     var y = sh
     let mh = middle.height(width: width)
+    // Waiting for the Files & Folders switch: the step is the card's lower part, right under it, the card's own bottom
+    // corners square.
+    let tray = middle is TwinImportWaitingTray
+    clip.layer?.maskedCorners = tray ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+      : [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
     if mh > 0 {
-      y += 10
+      if !tray { y += 10 }
       place(middle, CGRect(x: 0, y: y, width: width, height: mh))
       y += mh
     } else {
@@ -1284,6 +1291,79 @@ final class TwinImportProgressBar: NSView, TwinGuidePiece {
 }
 
 // MARK: - The import's own kit
+
+/// The import window's wait for the Files & Folders switch (`MigrateBrowserView.waitingTray`): a lock (11 pt semibold)
+/// and the line, secondary, 7 pt apart on their first baseline; 10 pt under them the buttons, 18 pt in; 14 pt in at the
+/// sides, 11 pt at the top, 12 pt at the bottom, on the browser's tint at 13 % with its bottom corners round (r10).
+@MainActor
+final class TwinImportWaitingTray: NSView, TwinGuidePiece {
+  private let lock = NSImageView()
+  private let note: NSTextField
+  private let row: TwinImportButtonRow
+  private let fill = CAShapeLayer()
+  private let tint: NSColor
+
+  init(text: String, row: TwinImportButtonRow, tint: NSColor) {
+    note = TwinPermissionGuideContent.wrapping(TwinPermissionGuideContent.markdown(text, size: 13, color: .secondaryLabelColor))
+    self.row = row
+    self.tint = tint
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.addSublayer(fill)
+    lock.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+    lock.contentTintColor = .secondaryLabelColor
+    for view in [lock, note, row] as [NSView] { addSubview(view) }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private var lockWidth: CGFloat { lock.image?.size.width ?? 11 }
+  private func noteWidth(_ width: CGFloat) -> CGFloat { max(0, width - 28 - lockWidth - 7) }
+  private func noteHeight(_ width: CGFloat) -> CGFloat {
+    note.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: noteWidth(width), height: .greatestFiniteMagnitude)).height ?? 16
+  }
+
+  func height(width: CGFloat) -> CGFloat {
+    11 + noteHeight(width) + 10 + row.height(width: width - 28 - 18) + 12
+  }
+
+  override func layout() {
+    super.layout()
+    let width = bounds.width
+    let nh = noteHeight(width)
+    let ls = lock.image?.size ?? CGSize(width: 11, height: 11)
+    note.frame = CGRect(x: 14 + ls.width + 7, y: 11, width: noteWidth(width), height: nh)
+    // On the line's first baseline.
+    let baseline = note.font.map { 11 + $0.ascender } ?? 23
+    lock.frame = CGRect(x: 14, y: (baseline - ls.height + 1).rounded(), width: ls.width, height: ls.height)
+    let rowWidth = width - 28 - 18
+    row.frame = CGRect(x: 14 + 18, y: 11 + nh + 10, width: rowWidth, height: row.height(width: rowWidth))
+    let r: CGFloat = 10, h = bounds.height
+    let path = CGMutablePath()
+    path.move(to: CGPoint(x: 0, y: 0))
+    path.addLine(to: CGPoint(x: width, y: 0))
+    path.addLine(to: CGPoint(x: width, y: h - r))
+    path.addArc(tangent1End: CGPoint(x: width, y: h), tangent2End: CGPoint(x: width - r, y: h), radius: r)
+    path.addLine(to: CGPoint(x: r, y: h))
+    path.addArc(tangent1End: CGPoint(x: 0, y: h), tangent2End: CGPoint(x: 0, y: h - r), radius: r)
+    path.closeSubpath()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    fill.frame = bounds
+    fill.path = path
+    fill.fillColor = tint.withAlphaComponent(tint.alphaComponent * 0.13).cgColor(in: effectiveAppearance)
+    CATransaction.commit()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+}
 
 /// A `VStack(spacing:)` of pieces, centred (or leading), with padding under it (`.padding(.bottom, 5)`).
 @MainActor

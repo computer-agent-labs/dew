@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// The setup in the card (the mocks, 2026-10-30): the step's column on the left, the app on the right.
-/// The app stays put from step to step and changes with what each one sets; the column fades
+/// The setup in the card (the mocks, 2026-10-30): the step's column on the left, the app on the right (the member
+/// card on the last step). The app stays put from step to step and changes with what each one sets; the column fades
 /// from one step to the next.
 struct SetupView: View {
   let system: OnboardingSystem
@@ -30,9 +30,17 @@ struct SetupView: View {
       .frame(width: SetupMetrics.columnWidth + 68)
     } right: {
       ZStack {
-        SetupAppPreview(spec: system.previewSpec)
-          .transition(.opacity)
-          .e2eFrame("setup.preview")
+        if model.page == .welcome {
+          MemberCard(name: system.memberName, memberSince: system.memberSince, mascot: system.memberMascot,
+                     fixedTilt: system.memberCardTiltForSnapshots, followsPointer: system.memberCardFollowsPointer,
+                     logo: AnyView(DewLogoImage()))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+        } else {
+          SetupAppPreview(spec: system.previewSpec)
+            .transition(.opacity)
+            .e2eFrame("setup.preview")
+        }
       }
       .animationWrapper(.easeInOut(duration: 0.35), value: model.page == .welcome)
     }
@@ -349,14 +357,13 @@ private struct ImportWhatColumn: View {
   /// Settings, what went wrong and what to do — never silent — or, done, that the browser kept everything.
   @ViewBuilder private var callout: some View {
     if let flow, let browser = flow.browser {
-      let app = browser.appName
       if let problem = flow.problem, flow.access != .waitingForBrowserData, flow.access != .waitingForFullDiskAccess {
         SetupPromptCallout(icon: "exclamationmark", title: done ? "Not everything came over" : "Nothing came over", detail: problem.message,
                            actions: problemActions(problem, flow: flow))
           .e2eFrame("setup.importProblem")
       } else if flow.access == .waitingForBrowserData {
-        SetupPromptCallout(icon: "lock.fill", title: "Turn on \(app) for Dew",
-                           detail: "In the settings that opened, turn on **\(app)**, then come back here",
+        SetupPromptCallout(icon: "lock.fill", title: "Dew needs access to \(browser.displayName)’s data",
+                           detail: "Turn it on in System Settings.",
                            actions: waitActions(flow, settings: .browserData))
           .e2eFrame("setup.importWaiting")
       } else if flow.access == .waitingForFullDiskAccess {
@@ -374,8 +381,8 @@ private struct ImportWhatColumn: View {
                              detail: "The one you unlock it with. Then click **Allow**")
             .e2eFrame("setup.importHeadsUp")
         case .browserData:
-          SetupPromptCallout(icon: "lock.fill", title: "Your Mac will ask to share \(browser.displayName)’s data",
-                             detail: "Turn on **\(app)** in the settings that open")
+          SetupPromptCallout(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data",
+                             detail: "Choose **Authorize** in the window that opens")
             .e2eFrame("setup.importHeadsUp")
         case .fullDiskAccess:
           SetupPromptCallout(icon: "lock.shield.fill", title: "Let Dew read \(browser.displayName)",
@@ -400,11 +407,13 @@ private struct ImportWhatColumn: View {
   }
 
   private func waitActions(_ flow: ImportFlow, settings: ImportPermission) -> [SetupCalloutAction] {
-    var actions = [SetupCalloutAction(title: "Try again", id: "retry") { system.retryImport() },
-                   SetupCalloutAction(title: "Open Settings", id: "settings") { system.openSettings(for: settings) }]
-    if flow.mayNeedRelaunch { actions.append(SetupCalloutAction(title: "Quit & Reopen", id: "relaunch") { system.relaunchToContinue() }) }
-    actions.append(SetupCalloutAction(title: "Continue without", id: "continue") { system.continueWithoutRest() })
-    return actions
+    // One row that never wraps: the step to take, the one beside it, and the way out. Once a retry still found it off
+    // (macOS may only tell a reopened Dew), Quit & Reopen takes Try again's place.
+    [SetupCalloutAction(title: "Open Settings", id: "settings", kind: .filled) { system.openSettings(for: settings) },
+     flow.mayNeedRelaunch
+       ? SetupCalloutAction(title: "Quit & Reopen", id: "relaunch", kind: .tinted) { system.relaunchToContinue() }
+       : SetupCalloutAction(title: "Try again", id: "retry", kind: .tinted) { system.retryImport() },
+     SetupCalloutAction(title: "Skip", id: "continue", kind: .quiet) { system.continueWithoutRest() }]
   }
 }
 
@@ -707,7 +716,7 @@ private struct WelcomeColumn: View {
         .overlay(alignment: .topTrailing) { SignInSpark(size: 50) }
         .padding(.top, 40)
         .e2eFrame("setup.welcomeTitle")
-      Text("Welcome home.").font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.top, 14)
+      Text("Welcome home. Here’s your member card.").font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.top, 14)
       Spacer()
       if system.offersKeepInDock {
         Button { system.keepInDock.toggle() } label: {

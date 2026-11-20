@@ -635,12 +635,13 @@ enum TwinGeneralPreferences {
     // five setup pictures.
     let theme = TwinThemePickerRow(app: app, selection: .init(get: { ctx.colorScheme }, set: { ctx.colorScheme = $0 }),
                                    thumbnail: { look, w in TwinSettingsLookPicture(app: app, look: look, width: w) },
-                                   editCustom: { ctx.showThemePicker() })
+                                   editCustom: { ctx.showThemePicker() }, locked: ctx.themeLockedByIncognito)
     let appIcon = TwinAppIconPickerRow(app: app, choices: AppIconController.shared.choices)
     let built = TwinSettingsPage(app: app, id: "general") {
       let status = ctx.defaultBrowserStatus
       let folder = ctx.downloadsFolder
-      let engines = SearchEngine.allCases.filter(\.usableAsInitialDefault)
+      // A custom engine (or one only Dew's older builds offered) shows as the pick, not an empty menu.
+      let engines = SearchEngine.settingsChoices(current: settings.settings.preferredSearchEngine)
       return [
         TwinSettings.Group(title: "Basics", footer: nil, rows: [
           TwinSettings.Row(title: "Default browser", subtitle: status.isDew ? "Dew is your default browser." : "Links from other apps open in another browser.",

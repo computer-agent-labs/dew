@@ -412,7 +412,9 @@ final class TwinBrowsingColumn: TwinSetupPageColumn {
 
   private static func passwordsState(_ system: OnboardingSystem) -> TwinSetupSettingRow.State {
     let provider = system.extensionDefaults
-    let current = provider?.currentPasswordManager ?? ExtensionDefaults.builtIn
+    // An extension not installed yet installs quietly behind the setup, with no store page (`DefaultExtensionInstalls`):
+    // the row shows the pick at once, as it will once it's in (Dew Keychain fills meanwhile).
+    let current = provider?.shownDefault(.passwordManager) ?? ExtensionDefaults.builtIn
     let name = provider?.passwordManagerChoices.first { $0.id == current }?.title
     let detail: String
     switch current {
@@ -433,12 +435,12 @@ final class TwinBrowsingColumn: TwinSetupPageColumn {
 
   private static func passwordChoices(_ system: OnboardingSystem) -> [TwinSetupGlassMenu.Choice] {
     guard let provider = system.extensionDefaults else { return [] }
-    let current = provider.currentPasswordManager
+    let current = provider.shownDefault(.passwordManager)
     return provider.passwordManagerChoices.map { choice in
       let builtIn = choice.id == ExtensionDefaults.builtIn
       return TwinSetupGlassMenu.Choice(id: choice.id, title: choice.title, subtitle: builtIn ? "Built in, synced with iCloud" : nil,
                                        icon: builtIn ? nil : choice.icon, logo: builtIn, selected: choice.id == current) {
-        provider.setDefaultPasswordManager(choice.id)
+        provider.setDefaultInSetup(choice.id, kind: .passwordManager)
       }
     }
   }

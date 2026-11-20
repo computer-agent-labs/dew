@@ -251,6 +251,10 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) DewPermissionKinds kinds;
 @property(nonatomic, readonly) BOOL isMediaRequest;
 @property(nonatomic, readonly) BOOL hasResponded;
+/// An Allow without `remember` grants this time only (Chrome's "Allow this time", Chromium patch 0033): every kind asked
+/// can be granted once (location; not notifications or clipboard) and the engine has the patch. NO: an Allow is kept.
+@property(nonatomic, readonly) BOOL canAllowOnce;
+/// Allow: with `remember`, or when `canAllowOnce` is NO, kept for the site; otherwise for this visit only.
 - (void)respondWithDecision:(DewPermissionDecision)decision remember:(BOOL)remember;
 @end
 
@@ -306,6 +310,10 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL mediaBlocked;
 /// The top-level site the answer is kept for (nil: unknown, e.g. an about:blank page — asked every time).
 @property(nonatomic, readonly, nullable) NSURL* mediaSite;
+/// Camera / microphone only, for a known site that is asked something (`mediaAskKinds`), and the engine has Chromium
+/// patch 0033: an Allow without `remember` grants this visit only (Chrome's in-memory "Allow this time"). NO: an Allow
+/// is kept for the site (or, the site already allowing it, nothing is asked of it).
+@property(nonatomic, readonly) BOOL mediaCanAllowOnce;
 /// Reads the site's camera / microphone settings again (`mediaBlocked`, `mediaAskKinds`, `mediaPreapproved`): the app
 /// may have just written some (its own settings for the site).
 - (void)refreshMediaFromSettings;
@@ -460,25 +468,25 @@ NS_SWIFT_UI_ACTOR
 @end
 
 typedef NS_ENUM(NSInteger, DewExtensionPromptKind) {
-  /// `chrome.permissions.request`: Chrome's "Allow" / "Deny".
+  /// An extension's `chrome.permissions.request`, or a re-enable that grants new permissions: "Allow" / "Deny".
   DewExtensionPromptKindPermissions = 0,
-  /// `chrome.management.uninstallSelf({showConfirmDialog})`: "Remove" / "Cancel". Recognized by that dialog, so also
-  /// the same one from a chrome://extensions page in a Dew tab, or (untested) an extension removing another.
+  /// A removal Dew didn't decide itself: `chrome.management.uninstall` / `uninstallSelf({showConfirmDialog})`, or one
+  /// from a chrome://extensions page in a Dew tab: "Remove" / "Cancel".
   DewExtensionPromptKindRemoval = 1,
 };
 
-/// A confirmation Chrome made for an extension on its own (the extension asked): the engine keeps Chrome's dialog off
-/// screen and answers it with the user's choice in Dew's prompt.
+/// A confirmation Chrome asks Dew for instead of making its dialog (engine patch 0032): answered with the user's choice
+/// in Dew's prompt.
 NS_SWIFT_UI_ACTOR
 @interface DewExtensionPrompt : NSObject
 @property(nonatomic, readonly) DewExtensionPromptKind kind;
-/// The extension named in Chrome's dialog, and its id when Dew lists one by that name.
+/// The extension Chrome names, and its id.
 @property(nonatomic, readonly, copy) NSString* extensionName;
 @property(nonatomic, readonly, copy, nullable) NSString* extensionID;
 /// Chrome's lines under its title, in its words (permissions asked for; who asks to remove it).
 @property(nonatomic, readonly, copy) NSArray<NSString*>* lines;
 @property(nonatomic, readonly) BOOL hasResponded;
-/// Called once if Chrome's dialog goes away unanswered (the extension's page closed).
+/// Called once if Chrome stops waiting before it's answered (the extension's page closed).
 @property(nonatomic, copy, nullable) void (^endedHandler)(void);
 - (void)respondAllow:(BOOL)allow;
 @end

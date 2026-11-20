@@ -218,7 +218,7 @@ struct CardDetailView: View {
 
   private func copy(_ value: String, _ what: String) {
     guard let context = system.passwords?.context else { return }
-    AutofillSystem.copyConcealed(value)
+    context.copySecretToPasteboard(value)
     context.showToast(ToastRequest(title: "\(what) copied!", icon: "clipboard.fill", importance: .critical))
   }
 

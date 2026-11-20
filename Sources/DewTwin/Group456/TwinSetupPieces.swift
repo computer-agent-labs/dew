@@ -350,6 +350,10 @@ class TwinSetupButton: TwinSetupBox {
   /// False for a SwiftUI `.plain` button, which has no pointing hand (`.dewPlain` adds it).
   var pointsHand = true { didSet { if pointsHand != oldValue { TwinPointer.refresh(self) } } }
   private(set) var isPressed = false
+  /// The setup's step buttons (Continue, Back, the quiet one, a callout's) go on once per click (SetupPieces.swift's
+  /// `SetupPress`): each step's main action sits where the one before had it, so a double-click's second click pressed
+  /// the next step's button too (a page skipped, "Continue with Chrome" straight into the import).
+  var guardsRepeatClick = false
 
   init(press: Press, action: @escaping () -> Void) {
     self.press = press
@@ -392,7 +396,9 @@ class TwinSetupButton: TwinSetupBox {
   override func mouseUp(with event: NSEvent) {
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     setPressed(false)
-    if isEnabledButton, inside { action() }
+    // Only a click's own count: Return and VoiceOver's press come as no click (`SetupPress.isRepeatClick`).
+    // Pointer action: none — reads the press's click count; the buttons it guards carry their own actions
+    if isEnabledButton, inside, !(guardsRepeatClick && event.clickCount > 1) { action() }
   }
 
   private func setPressed(_ pressed: Bool) {
@@ -619,6 +625,7 @@ private final class TwinSetupBackButton: TwinSetupButton {
 
   init(action: @escaping () -> Void) {
     super.init(press: .signIn, action: action)
+    guardsRepeatClick = true
     layer?.addSublayer(disc)
     layer?.addSublayer(glyph)
     setAccessibilityLabel("Back")
@@ -716,6 +723,7 @@ final class TwinSetupPrimaryButton: TwinSetupButton {
     self.progress = progress
     self.id = id
     super.init(press: .action, action: action)
+    guardsRepeatClick = true
     fill.cornerCurve = .continuous
     fill.cornerRadius = 9
     fill.shadowOpacity = 1
@@ -847,6 +855,7 @@ final class TwinSetupSecondaryButton: TwinSetupButton {
     self.id = id
     label = TwinSetupText.line(title, font: .systemFont(ofSize: 13, weight: .medium), color: .secondaryLabelColor)
     super.init(press: .quiet, action: action)
+    guardsRepeatClick = true
     addSubview(label)
     setAccessibilityLabel(title)
     E2EViewFramesTwin.tag(self, id)
@@ -1376,16 +1385,71 @@ final class TwinSetupRowBadge: TwinSetupDecor {
 
 /// A small text button in a callout ("Try again", "Open Settings"; `SetupCalloutAction`).
 struct TwinSetupCalloutAction: Identifiable {
+  /// `link`: mandarin text, side by side with the others. A wait's one row (three links crammed in
+  /// one row wrapped): `filled`, the step to take, and `tinted` beside it, as small buttons; `quiet`, grey text at the
+  /// row's end, the way out. (SetupPieces.swift's `SetupCalloutAction.Kind`.)
+  enum Kind { case link, filled, tinted, quiet }
   let title: String
   let id: String
+  var kind = Kind.link
   let run: () -> Void
 }
 
+/// A callout's action (`SetupPromptCallout.button`): a link (12 pt semibold, the accent), or, in a wait's one row, a
+/// small button 24 pt high, r7: `filled` (the accent, its ink on it), `tinted` (the accent at 16 %, the accent's ink),
+/// `quiet` (12 pt medium, secondary, no fill). One press per click (`guardsRepeatClick`).
+@MainActor
+final class TwinSetupCalloutButton: TwinSetupButton {
+  let kind: TwinSetupCalloutAction.Kind
+  private let label: NSTextField
+  private let fill = TwinSetupLayers.quiet(TwinStillShapeLayer())
+
+  init(_ action: TwinSetupCalloutAction) {
+    kind = action.kind
+    let font: NSFont = action.kind == .quiet ? .systemFont(ofSize: 12, weight: .medium) : .systemFont(ofSize: 12, weight: .semibold)
+    label = TwinSetupText.line(action.title, font: font, color: TwinSetupColors.accent)
+    super.init(press: action.kind == .link ? .plain : .signIn, action: action.run)
+    guardsRepeatClick = true
+    layer?.addSublayer(fill)
+    addSubview(label)
+    setAccessibilityLabel(action.title)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var intrinsicContentSize: NSSize {
+    let s = TwinSetupText.size(label)
+    switch kind {
+    case .link: return s
+    case .filled, .tinted: return NSSize(width: s.width + 20, height: 24)
+    case .quiet: return NSSize(width: s.width, height: 24)
+    }
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    switch kind {
+    case .link, .tinted: label.textColor = TwinSetupColors.accent
+    case .filled: label.textColor = TwinSetupColors.onAccent
+    case .quiet: label.textColor = .secondaryLabelColor
+    }
+    fill.frame = bounds
+    fill.path = kind == .filled || kind == .tinted ? TwinShapes.continuous(bounds, radius: 7) : nil
+    fill.fillColor = kind == .filled ? TwinSetupColors.accent.cgColor(in: appearance)
+      : TwinSetupColors.accent.opacity(0.16).cgColor(in: appearance)
+    let s = TwinSetupText.size(label)
+    TwinSetupText.place(label, x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+  }
+}
+
 /// What macOS is about to ask, said before it asks (or, green, what happened; or what went wrong and what to do)
-/// (SetupPieces.swift's `SetupPromptCallout`): the icon (12 pt bold) on a 22 pt disc, 7 pt, a bold line (12.5 pt
-/// semibold) over a plain one (11.5 pt grey; it takes **bold**), its actions under them (12 pt semibold mandarin, 14
-/// apart, 5 down); 8 pt in on the left, 11 on the right, 9 above and below, on the list's own neutral glass (r11, white
-/// 55 % light / 6 % dark) with only its edge tinted (the disc's colour at 35 %, 1 pt).
+/// (SetupPieces.swift's `SetupPromptCallout`): the icon (9.5 pt bold) on an 18 pt disc on the title's line, 9 pt, a bold
+/// line (12.5 pt semibold, at least 18 pt) over a plain one 2 pt down (11.5 pt grey, 2 pt line spacing; it takes
+/// **bold**), its actions under them (`TwinSetupCalloutButton`); 10 pt in on the left, 12 on the right, 12 above and
+/// below, on the list's own neutral glass (r11, white 55 % light / 6 % dark) with only its edge tinted (the disc's
+/// colour at 35 %, 1 pt).
 @MainActor
 final class TwinSetupPromptCallout: TwinSetupBox {
   let icon: String
@@ -1396,15 +1460,19 @@ final class TwinSetupPromptCallout: TwinSetupBox {
   private let glyph = TwinSetupLayers.quiet(TwinStillLayer())
   private let titleLabel: NSTextField
   private let detailLabel: NSTextField
-  private let actionButtons: [TwinSetupTextButton]
+  private let actionButtons: [TwinSetupCalloutButton]
 
   init(icon: String, title: String, detail: String, done: Bool = false, actions: [TwinSetupCalloutAction] = []) {
     self.icon = icon
     self.done = done
     titleLabel = TwinSetupText.wrapping(title, font: .systemFont(ofSize: 12.5, weight: .semibold))
-    detailLabel = TwinSetupText.wrapping(TwinSetupText.markdown(detail, font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor))
+    let detailText = NSMutableAttributedString(attributedString: TwinSetupText.markdown(detail, font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor))
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineSpacing = 2  // `.lineSpacing(2)`
+    detailText.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: detailText.length))
+    detailLabel = TwinSetupText.wrapping(detailText)
     actionButtons = actions.map { action in
-      let button = TwinSetupTextButton(title: action.title, action: action.run)
+      let button = TwinSetupCalloutButton(action)
       E2EViewFramesTwin.tag(button, "setup.callout.\(action.id)")
       return button
     }
@@ -1420,15 +1488,18 @@ final class TwinSetupPromptCallout: TwinSetupBox {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// Links only: side by side, 14 apart, 5 under the text. Buttons: 8 apart, 10 under it, the quiet ones at the row's end.
+  private var linksOnly: Bool { actionButtons.allSatisfy { $0.kind == .link } }
+
   private func textBlock(width: CGFloat) -> (title: CGFloat, detail: CGFloat, actions: CGFloat) {
-    let tw = max(0, width - 8 - 22 - 7 - 11)
-    let actions = actionButtons.map { $0.intrinsicContentSize.height }.max().map { $0 + 5 } ?? 0
-    return (TwinSetupText.height(titleLabel, width: tw), TwinSetupText.height(detailLabel, width: tw), actions)
+    let tw = max(0, width - 10 - 18 - 9 - 12)
+    let actions = actionButtons.map { $0.intrinsicContentSize.height }.max().map { $0 + (linksOnly ? 5 : 10) } ?? 0
+    return (max(18, TwinSetupText.height(titleLabel, width: tw)), TwinSetupText.height(detailLabel, width: tw), actions)
   }
 
   override func height(width: CGFloat) -> CGFloat {
     let t = textBlock(width: width)
-    return max(22, t.title + 1 + t.detail + t.actions) + 18
+    return t.title + 2 + t.detail + t.actions + 24
   }
 
   override func layout() {
@@ -1443,31 +1514,38 @@ final class TwinSetupPromptCallout: TwinSetupBox {
     edge.path = TwinSetupLayers.border(bounds, radius: 11, lineWidth: 1)
     edge.strokeColor = tint.opacity(0.35).cgColor(in: appearance)
     let t = textBlock(width: bounds.width)
-    let block = t.title + 1 + t.detail + t.actions
-    let rowH = max(22, block)
-    let top: CGFloat = 9
-    // The disc and the text on the lists' columns (disc centre 19 pt in, text 37 pt in).
-    let discRect = CGRect(x: 8, y: top + (rowH - 22) / 2, width: 22, height: 22)
+    let top: CGFloat = 12
+    // The disc on the title's line (18 pt, its glyph 9.5 pt bold), not floating in the middle of a tall callout.
+    let discRect = CGRect(x: 10, y: top, width: 18, height: 18)
     disc.frame = bounds
     disc.path = CGPath(ellipseIn: discRect, transform: nil)
     disc.fillColor = tint.cgColor(in: appearance)
-    if let g = TwinSymbols.image(icon, pointSize: 12, weight: .bold, color: done ? .white : TwinSetupColors.onAccent, appearance: appearance, scale: scale) {
+    if let g = TwinSymbols.image(icon, pointSize: 9.5, weight: .bold, color: done ? .white : TwinSetupColors.onAccent, appearance: appearance, scale: scale) {
       g.apply(to: glyph)
       glyph.frame = CGRect(x: discRect.midX - g.size.width / 2, y: discRect.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
     }
-    let x: CGFloat = 8 + 22 + 7
-    let w = max(0, bounds.width - x - 11)
-    var y = top + (rowH - block) / 2
+    let x: CGFloat = 10 + 18 + 9
+    let w = max(0, bounds.width - x - 12)
+    var y = top
     titleLabel.textColor = .labelColor
-    TwinSetupText.place(titleLabel, x: x, y: y, width: w, height: t.title)
-    y += t.title + 1
+    let th = TwinSetupText.height(titleLabel, width: w)
+    TwinSetupText.place(titleLabel, x: x, y: y + (t.title - th) / 2, width: w, height: th)
+    y += t.title + 2
     TwinSetupText.place(detailLabel, x: x, y: y, width: w, height: t.detail)
-    y += t.detail + 5
+    y += t.detail + (linksOnly ? 5 : 10)
+    let rowHeight = actionButtons.map { $0.intrinsicContentSize.height }.max() ?? 0
     var ax = x
-    for button in actionButtons {
+    for button in actionButtons where button.kind != .quiet {
       let s = button.intrinsicContentSize
-      button.frame = CGRect(x: ax, y: y, width: s.width, height: s.height)
-      ax += s.width + 14
+      button.frame = CGRect(x: ax, y: y + (rowHeight - s.height) / 2, width: s.width, height: s.height)
+      ax += s.width + (linksOnly ? 14 : 8)
+    }
+    var qx = x + w
+    for button in actionButtons.reversed() where button.kind == .quiet {
+      let s = button.intrinsicContentSize
+      qx -= s.width
+      button.frame = CGRect(x: qx, y: y + (rowHeight - s.height) / 2, width: s.width, height: s.height)
+      qx -= 8
     }
   }
 }

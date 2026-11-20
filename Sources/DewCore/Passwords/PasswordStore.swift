@@ -68,15 +68,16 @@ public extension PasswordStore {
     try save(host: host, username: username, password: password, label: label)
   }
 
-  /// Edits a login, moving it when the host or username changed.
+  /// Edits a login, moving it when the host or username changed. The new item
+  /// is saved before the old one goes, so a save the Keychain refuses loses nothing.
   func replace(_ original: SavedCredential?, host: String, username: String, password: String, label: String) throws {
     guard let normalized = SiteMatching.normalizedHost(host) else { throw PasswordStoreError.invalidHost }
     guard !username.isEmpty else { throw PasswordStoreError.missingUsername }
     guard !password.isEmpty else { throw PasswordStoreError.missingPassword }
+    try save(host: normalized, username: username, password: password, label: label)
     if let original, original.host != normalized || original.username != username {
       try delete(host: original.host, username: original.username)
     }
-    try save(host: normalized, username: username, password: password, label: label)
   }
 }
 

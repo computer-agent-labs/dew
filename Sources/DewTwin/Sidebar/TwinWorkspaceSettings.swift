@@ -384,10 +384,11 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     workspace.liveState.editingAttribute = nil
   }
 
+  /// Esc: an unnamed workspace is cancelled only while nothing is in it but a fresh New Page (`BrowserActions.cancelNaming`):
+  /// one holding pages (a new window's, named later) kept them.
   private func exitAction() {
     newTitle = workspace.title ?? ""
-    workspace.liveState.editingAttribute = nil
-    if workspace.title?.isEmpty != false { app.actions.deleteWorkspace(workspace, undoable: false) }
+    app.actions.cancelNaming(workspace)
   }
 
   /// A click outside the settings cancels the workspace: they're still open since it was created to be named, and nothing
@@ -409,6 +410,12 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   @discardableResult
   static func closedByClickOutside(_ workspace: Workspace, app: AppState) -> Bool {
     let cancels = cancelsOnClickOutside(workspace)
+    // A typed name is kept, here first (`popoverClosed` keeps it too): settings closed by their attribute can go without
+    // that. Kept, it's the new workspace's first name, and Lazy Search opens in it (`onNamedAfterCreating`).
+    let typed = workspace.liveState.typedTitle.trimmingCharacters(in: .whitespaces)
+    if !cancels, !typed.isEmpty, typed != workspace.title {
+      app.actions.editWorkspace(workspace, title: typed, icon: workspace.icon ?? "")
+    }
     workspace.liveState.editingAttribute = nil
     guard cancels else { return false }
     app.actions.deleteWorkspace(workspace, undoable: false)
@@ -792,5 +799,14 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
       TwinWorkspaceSettings.closedByClickOutside(workspace, app: app)
     }
     closed?.popoverClosed()
+  }
+}
+
+/// The twin's name for what shared code (the E2E) calls on today's settings popover (Rows/WorkspaceViews.swift's
+/// `WorkspaceSettingsPopover`): its statics are the twin's settings' own.
+enum WorkspaceSettingsPopover {
+  @discardableResult
+  @MainActor static func closedByClickOutside(_ workspace: Workspace, app: AppState) -> Bool {
+    TwinWorkspaceSettings.closedByClickOutside(workspace, app: app)
   }
 }
