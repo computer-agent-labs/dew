@@ -1960,7 +1960,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Stable per-profile defaults suite (SHA-256 of the standardized path; `String.hashValue` is seeded per process).
   static func defaultsSuiteName(forProfile directory: URL) -> String {
     let digest = SHA256.hash(data: Data(directory.standardizedFileURL.path.utf8))
-    return "com.dewbrowser.macos.profile." + digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+    return "\(LaunchOptions.productionBundleIdentifier).profile." + digest.prefix(12).map { String(format: "%02x", $0) }.joined()
   }
 
   /// ⌘Q's hold / double-tap is the keyboard pipeline's (`KeyEventPipeline.handleQuit`, with "Hold or double tap ⌘Q to

@@ -23,7 +23,7 @@ The app lands at `build/DerivedData/Build/Products/Debug/Dew.app`. `make CONFIG=
 
 **Name and signing:**
 - The app is called **Dew** in the menu bar, the Dock and macOS privacy lists. Change it in one place: `DEW_APP_NAME` in `project.yml`.
-- The bundle id is `com.dewbrowser.macos` and the executable name `Dew`; CEF finds its helpers by the executable's name. A checkout can give its builds another bundle id in the git-ignored `Config/identity.local.xcconfig` (`DEW_BUNDLE_ID = com.dewbrowser.macos.dev`). Such a copy has its own data folder, settings, macOS permissions and saved windows, never uses the Keychain and never updates (`Config/App.xcconfig` lists what changes).
+- The bundle id is `com.dewbrowser.macos` (Apple team Computer Agent Labs, `KCPV2SWSWP`) and the executable name `Dew`; CEF finds its helpers by the executable's name. A checkout can give its builds another bundle id in the git-ignored `Config/identity.local.xcconfig` (`DEW_BUNDLE_ID = com.dewbrowser.macos.dev`). Such a copy has its own data folder, settings, macOS permissions and saved windows, never uses the Keychain and never updates (`Config/App.xcconfig` lists what changes).
 - Local builds are signed ad hoc unless `Config/signing.local` (not committed) names a code-signing identity (`security find-identity -v -p codesigning`). With a stable identity, macOS keeps camera, microphone, screen-recording and local-network permissions across rebuilds.
 
 **Patched, codec-enabled CEF.** `scripts/build-codec-cef.sh` rebuilds CEF 154 from source (about 4 h the first time):
