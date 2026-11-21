@@ -235,7 +235,7 @@ struct SideTrip {
   weak var shown: BrowserTab?
   /// The right panel (the split screen closed or open, or Dew Agent…).
   var panel: RightPanelShown?
-  /// Collapse states the move opened: its parent's, its own.
-  var parentCollapsed: Bool
+  /// Its subpages were collapsed (the move opens them). Its parent's aren't kept: the move back shows the page, and a
+  /// page shown under a collapsed parent opens it.
   var collapsed: Bool
 }

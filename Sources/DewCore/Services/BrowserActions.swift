@@ -988,7 +988,8 @@ public final class BrowserActions {
         // A subpage going on its own leaves its page in the section it was in, as ⇧→ / ⇧←.
         if tab.parent?.displayInSideView == tab.displayInSideView { tab.parent = nil }
         tab.displayInSideView = other.displayInSideView
-        for child in tab.childTabs { child.displayInSideView = other.displayInSideView }
+        // Its subpages go with it: a trip of their own has nothing left to put back either.
+        for child in tab.childTabs { child.displayInSideView = other.displayInSideView; child.liveState.sideTrip = nil }
       }
     }
   }
@@ -1065,7 +1066,10 @@ public final class BrowserActions {
       if parent.collapseChildren { parent.collapseChildren = false }
       tab.parent = nil
     }
-    if !ignoreChildren { for child in tab.childTabs { child.displayInSideView = tab.displayInSideView } }
+    // Its subpages go with it, which forgets a trip of their own (`SideTrip`).
+    if !ignoreChildren {
+      for child in tab.childTabs { child.displayInSideView = tab.displayInSideView; child.liveState.sideTrip = nil }
+    }
     tab.collapseChildren = false
     reorderForLockedList(tab)
     // Back in Main: in its folder, where the trip found it or at its section's end; outside folders, on its lock's side
@@ -1113,18 +1117,18 @@ public final class BrowserActions {
     return SideTrip(toSide: toSide, subpage: parent != nil, parent: parent,
                     above: at.flatMap { siblings[safe: $0 - 1] }, below: at.flatMap { siblings[safe: $0 + 1] }, first: at == 0,
                     shown: toSide ? workspace.secondaryTab : workspace.primaryTab, panel: fx.rightPanelShown,
-                    parentCollapsed: parent?.collapseChildren == true, collapsed: tab.collapseChildren)
+                    collapsed: tab.collapseChildren)
   }
 
   /// `tab`, back in the section `trip` took it from, where it was (`SideTrip`): a subpage under its parent again, right
   /// after the subpage that was above it, else right before the one below, else first if it was, else at the end; a
   /// folder's page the same way among its section's pages (wherever that neighbour is now in the folder). Its own
-  /// subpages, and its parent's, collapse again unless that hides the page its pane shows. False when it was a subpage
-  /// and its parent is gone or in the other section, or it has subpages of its own now: the caller places it as without
-  /// a trip.
+  /// subpages collapse again if they were; a parent collapsed meanwhile opens while the pane shows the page. False when
+  /// it was a subpage and its parent is gone or in the other section, or it has subpages of its own now: the caller
+  /// places it as without a trip.
   private func retrace(_ tab: BrowserTab, from trip: SideTrip, in workspace: Workspace) -> Bool {
     let shown = tab.displayInSideView ? workspace.secondaryTab : workspace.primaryTab
-    if trip.collapsed, shown?.parent !== tab, tab.childTabs.contains(where: { !$0.liveState.pendingDeletion }) {
+    if trip.collapsed, tab.childTabs.contains(where: { !$0.liveState.pendingDeletion }) {
       tab.collapseChildren = true
     }
     // Still in the workspace, in the section the page comes back to.
@@ -1139,7 +1143,8 @@ public final class BrowserActions {
             !tab.childTabs.contains(where: { !$0.liveState.pendingDeletion }) else { return false }
       tab.parent = parent
       tab.setMembership(parent.membership)
-      if trip.parentCollapsed, shown !== tab { parent.collapseChildren = true }
+      // Collapsed meanwhile: it opens when its pane shows the page, as going to a hidden subpage does.
+      if parent.collapseChildren, shown === tab { parent.collapseChildren = false }
       let sibling = { (page: BrowserTab) in page.parent === parent }
       if let above = here(trip.above), sibling(above) {
         moveTab(tab, relativeTo: above, isAbove: false, updateSection: false)

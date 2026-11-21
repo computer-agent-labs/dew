@@ -426,6 +426,15 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertTrue(p2.parent === p)
     XCTAssertEqual(ws.tabs.filter { $0.parent === p }.map(\.title), ["p3", "p1", "p2", "p4"])
 
+    // p collapsed while p2 was away (Main went to p): p2 comes back shown, so p opens, as going to it does.
+    actions.setPrimary(p2, in: ws)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    actions.toggleCollapse(p)
+    XCTAssertTrue(p.collapseChildren && ws.primaryTab === p)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    XCTAssertTrue(p2.parent === p && ws.primaryTab === p2)
+    XCTAssertFalse(p.collapseChildren, "no page shown under a collapsed one")
+
     // Its parent went to Side meanwhile (a drag): p2 comes back a page of its own, as without a trip.
     actions.setPrimary(p2, in: ws)
     actions.toggleTabInSideView(p2, roundTrip: true)
@@ -438,6 +447,18 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertNotNil(p2.liveState.sideTrip)
     actions.toggleTabInSideView(p2)
     XCTAssertNil(p2.liveState.sideTrip)
+
+    // A subpage that went across and back with its parent since forgets its own trip: ⇧← on it alone doesn't put it
+    // back under the parent it had two moves before.
+    let t = tab("t"); let c = tab("c", parent: t); let s3 = tab("s3"); s3.displayInSideView = true
+    actions.toggleTabInSideView(c, roundTrip: true)
+    c.parent = s3
+    actions.toggleTabInSideView(s3, roundTrip: true)
+    XCTAssertNil(c.liveState.sideTrip, "went to Main with s3")
+    actions.toggleTabInSideView(s3, roundTrip: true)
+    actions.toggleTabInSideView(c, roundTrip: true)
+    XCTAssertFalse(c.displayInSideView)
+    XCTAssertNil(c.parent, "not back under t")
   }
 
   /// ⌘Z undoes ⇧→ with the restore ⇧← does, and ⇧← the other way, with no toast; the undo's own move
