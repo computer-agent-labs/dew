@@ -945,7 +945,7 @@ extension UISuites {
       let first = try ctx.unwrap(hints.tourCard, "the first card")
       ctx.expectEqual(first.title, "Lazy Search", "the step after the sidebar's")
       ctx.expectEqual(first.anchor, .lazySearchButton, "points at the Lazy Search button")
-      ctx.expectEqual([first.stepIndex, first.stepCount], [2, wide ? 6 : 5], "the second of the steps that run")
+      ctx.expectEqual([first.stepIndex, first.stepCount], [2 + sidebarExtraDots, (wide ? 6 : 5) + sidebarExtraDots], "the second of the steps that run")
       try await wait(ctx, hints, "the card is on screen, in its panel") { onCard(w, "tour.card.skip") != nil }
       let tourPanel = try ctx.unwrap(cardPanel(w), "the tour card's panel")
       ctx.expect(tourPanel.parent === w && !tourPanel.canBecomeKey && !tourPanel.isKeyWindow, "a child panel that can't take the keyboard")
@@ -958,9 +958,7 @@ extension UISuites {
         await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
         try await ctx.waitUntil("Lazy Search open", timeout: 3) { system.currentLazySearchModel != nil }
         let model = try ctx.unwrap(system.currentLazySearchModel, "Lazy Search")
-        try await ctx.waitUntil("the card steps aside and Lazy Search says the step", timeout: 3) {
-          hints.tourCard?.hidden == true && hints.lazySearchLine == "Type “page two” and pick it"
-        }
+        try await ctx.waitUntil("the card steps aside", timeout: 3) { hints.tourCard?.hidden == true }
         try await ctx.waitUntil("its panel leaves the screen", timeout: 3) { cardPanel(w) == nil }
         try await ctx.waitUntil("the bar's field focused", timeout: 3) { w.firstResponder is NSTextView }
         let editor = try ctx.unwrap(w.firstResponder as? NSTextView, "the field editor")
@@ -1000,7 +998,6 @@ extension UISuites {
         }
         try await wait(ctx, hints, "the step is done") { hints.tourCard?.step == .done }
         ctx.expectEqual(d.e2eActiveTabID(), wanted.id.uuidString, "and Page two is in front")
-        ctx.expect(hints.lazySearchLine == nil, "Lazy Search's line is gone with the step")
       }
 
       try await ctx.step("step 2: Done") {
@@ -1044,8 +1041,8 @@ extension UISuites {
 
       try await ctx.step("step 3: to another workspace and back") {
         try await wait(ctx, hints, "the Workspaces card is up") { hints.tourCard?.step == .workspaces && hints.tourCard?.hidden == false }
-        ctx.expectEqual(hints.tourCard?.stepIndex, 4, "the fourth (the sidebar's is the first)")
-        ctx.expectEqual(hints.tourCard?.stepCount, wide ? 6 : 5, "of the steps that run")
+        ctx.expectEqual(hints.tourCard?.stepIndex, 4 + sidebarExtraDots, "the fourth (the sidebar's are the first)")
+        ctx.expectEqual(hints.tourCard?.stepCount, (wide ? 6 : 5) + sidebarExtraDots, "of the steps that run")
         // Both keys, as they are in this mode: up and down, their shared ⌘ said once ("⌘ ↑/↓").
         let up = app.keycaps(.previousWorkspace), down = app.keycaps(.nextWorkspace)
         let shared = up.count > 1 && up.dropLast() == down.dropLast()
@@ -1089,8 +1086,8 @@ extension UISuites {
         try await wait(ctx, hints, "the split card is up") { hints.tourCard?.step == .split && hints.tourCard?.hidden == false }
         ctx.expectEqual(hints.tourCard?.anchor, .playgroundPageRow, "points at the practice page in front")
         ctx.expectEqual(hints.tourCard?.title, "Two things at once", "the tour card's title")
-        ctx.expectEqual(hints.tourCard?.stepIndex, 5, "the fifth")
-        ctx.expectEqual(hints.tourCard?.stepCount, 6, "of six")
+        ctx.expectEqual(hints.tourCard?.stepIndex, 5 + sidebarExtraDots, "the fifth")
+        ctx.expectEqual(hints.tourCard?.stepCount, 6 + sidebarExtraDots, "of six")
         ctx.expect(playground.tabs.filter(\.isPlaygroundPractice).count >= 2, "two practice pages to put side by side (missing ones came back)")
         try await wait(ctx, hints, "and on screen") { onCard(w, "tour.card.skip") != nil }
         // A page a script sends to the side isn't the step.
@@ -1114,7 +1111,7 @@ extension UISuites {
         ctx.expectEqual(hints.tourCard?.anchor, .dewAgentButton, "points at Dew Agent's button")
         ctx.expectEqual(hints.tourCard?.title, "Just ask Dew", "its title")
         ctx.expectEqual(hints.tourCard?.stepIndex, hints.tourCard?.stepCount, "the last step")
-        ctx.expectEqual(hints.tourCard?.stepCount, wide ? 6 : 5, "of the steps that ran")
+        ctx.expectEqual(hints.tourCard?.stepCount, (wide ? 6 : 5) + sidebarExtraDots, "of the steps that ran")
         ctx.expect(hints.tourCard.map { HintText.spoken($0.bodyParts) }?.contains("ask Dew") == true, "says what to do")
         try await wait(ctx, hints, "and on screen") { onCard(w, "tour.card.skip") != nil }
         ctx.expect(!app.rightPanel.showing || app.rightPanel.sideViewType != .assistant, "Dew Agent isn't open yet")
@@ -1222,7 +1219,7 @@ extension UISuites {
       try await wait(ctx, hints, "Show me did the Done step") { hints.tourCard?.step == third }
       ctx.expectEqual(playground.tabs.filter(\.isPlaygroundPractice).count, 2, "it marked one practice page done")
       ctx.expect(app.toasts.toasts.contains { $0.title == "Marked as done" }, "with the toast the person would get")
-      ctx.expectEqual(hints.tourCard?.stepCount, w.frame.width >= 1000 ? 6 : 5, "the steps counted on the first card")
+      ctx.expectEqual(hints.tourCard?.stepCount, (w.frame.width >= 1000 ? 6 : 5) + sidebarExtraDots, "the steps counted on the first card")
       let skippedAt: TourStep = .workspaces
 
       // Something of the person's own, opened in the Playground.
@@ -1369,7 +1366,7 @@ extension UISuites {
       env.presentLazySearch()
       try await ctx.waitUntil("Lazy Search open", timeout: 3) { env.modals.modal != nil }
       await ctx.sleep(0.5)
-      ctx.expect(hints.lazySearchLine == nil && hints.tourCard == nil, "and Lazy Search says nothing of it")
+      ctx.expect(hints.tourCard == nil, "and Lazy Search says nothing of it")
       env.modals.dismiss()
       try await ctx.waitUntil("Lazy Search closed", timeout: 3) { env.modals.modal == nil }
       // Opened again, and again, with Tips still off: nothing shows and none of it counts against the tour.
@@ -1594,7 +1591,7 @@ extension UISuites {
                                  "buttons": cardButtons(w), "panelOnScreen": cardPanel(w) != nil,
                                  "workspace": app.currentWorkspace?.isPlayground == true ? "Playground" : (app.currentWorkspace?.displayTitle ?? "none"),
                                  "dewAgentOpen": app.rightPanel.showing && app.rightPanel.sideViewType == .assistant,
-                                 "lazySearchLine": hints.lazySearchLine ?? "", "tourRunning": hints.isTourRunning]
+                                 "tourRunning": hints.isTourRunning]
       if let c = hints.tourCard {
         line["step"] = c.step.rawValue
         line["title"] = c.title
@@ -1960,4 +1957,9 @@ extension UISuites {
       try await driveTour(ctx, film, app, hints, w, env, way: .showMe, skipAt: .workspaces)
     }
   }
+}
+
+/// Each of the sidebar's cards has a dot of its own: the steps after it count them.
+@MainActor private var sidebarExtraDots: Int {
+  HintLook.sidebarOneAtATime ? TourStep.sidebarParts(locked: LockedSection.isEnabled) - 1 : 0
 }

@@ -84,7 +84,7 @@ enum HintLook {
   /// Solid accent, as Dew's key caps are in toasts and tooltips (neutral grey can read as disabled).
   static let keycap: Keycap = argument("-hintKeycap").flatMap(Keycap.init) ?? .solid
   static let stepColour: StepColour = argument("-hintStepColour").flatMap(StepColour.init) ?? .steps
-  static let dots: Dots = argument("-hintDots").flatMap(Dots.init) ?? .footer
+  static let dots: Dots = argument("-hintDots").flatMap(Dots.init) ?? .top
   static let gaps: Gaps = argument("-hintGaps").flatMap(Gaps.init) ?? .airy
   static let dotStyle: DotStyle = argument("-hintDotStyle").flatMap(DotStyle.init) ?? .small
   static let footer: Footer = argument("-hintFooter").flatMap(Footer.init) ?? .split

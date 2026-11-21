@@ -328,8 +328,6 @@ public struct TourCopy: Sendable, Equatable {
   public var bodyWithoutKey: String
   /// The body when the command has no key and the control isn't on screen either (the card points at nothing).
   public var bodyWithoutControl: String?
-  /// What Lazy Search's own hint line says while the step has it open (the card steps aside for it).
-  public var inLazySearch: String?
   /// The step's second half, where it has one ("Hop between them": gone to another workspace, now come back).
   /// `{keys2}`: `command2`'s keycaps.
   public var bodyAway: String?
@@ -367,14 +365,19 @@ public enum TourScript {
   /// Side (found 2026-11-18 on a fresh account: the step was left out there).
   public static func sidebarPart(_ index: Int, locked: Bool = true) -> TourCopy {
     let parts = sidebarPartList(locked: locked)
-    let (title, body, anchor) = parts[min(max(index, 0), parts.count - 1)]
+    let at = min(max(index, 0), parts.count - 1)
+    var (title, body, anchor) = parts[at]
+    // The tour's first card says where they are, before its first ask (setup ends and the tour starts in a workspace
+    // they've never seen).
+    if at == 0 { body = "You're in the Playground. These are practice pages. " + body }
     return TourCopy(subtitle: "Where things live", title: title, body: body, bodyWithoutKey: body, command: nil, anchor: anchor)
   }
 
   static func sidebarPartList(locked: Bool) -> [(String, String, HintAnchorID)] {
     let all: [(String, String, HintAnchorID)] = [
-      ("Locked pages", "Pages you come back to every day? Drag them here to lock them. Clear never closes a locked page.", .sidebarLocked),
-      ("Pages", "This is what you're on today. Finished with a page? Click its {done} to mark it as done, and it leaves the list.", .sidebarPages),
+      ("Locked pages", "Pages you come back to every day? Drag them here to lock them. Clear never closes them.", .sidebarLocked),
+      // (Its ✓ is taught on the practice page's row, in Done: the area this card rings is empty.)
+      ("Pages", "Your open pages show up here.", .sidebarPages),
       ("Side", "Want a second page next to this one? Drop it here and the two sit side by side.", .sidebarSide),
     ]
     return locked ? all : all.filter { $0.2 != .sidebarLocked }
@@ -392,7 +395,7 @@ public enum TourScript {
       return TourCopy(subtitle: "One box for everything", title: "Lazy Search",
                       body: "\(what) Press {keys}, type “page two” and pick it.",
                       bodyWithoutKey: "\(what) Click it, type “page two” and pick it.",
-                      inLazySearch: "Type “page two” and pick it", command: .lazySearch, anchor: .lazySearchButton)
+                      command: .lazySearch, anchor: .lazySearchButton)
     case .done:
       // (Pages: mark them as done with the tick.)
       let what = "Finished with a page? Mark it as done, like ticking off a to-do."

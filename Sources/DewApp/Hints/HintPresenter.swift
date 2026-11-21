@@ -340,8 +340,9 @@ final class HintPresenter {
       // Over the page: Lazy Search's button is over the sidebar, so its card goes beside it, not under it.
       // Dew Agent's button is at the top bar's far end, with no room beside it: its card hangs under it, over the page.
       return HintCardLayout.apart(body: body, anchor: frame, radius: Self.cornerRadius(of: id), bounds: bounds, page: page,
-                                  // (A tile of the open workspace row: under it, so the line doesn't run across the other tiles.)
-                                  prefers: id == .dewAgentButton || (id == .homeWorkspaceTile && Self.rowIsOn(in: window)) ? .below : .trailing,
+                                  // (A tile of the open workspace row too goes beside the sidebar, over the page: under the row it sat on
+                                  // the page list, whose rows showed through it (moment 10).)
+                                  prefers: id == .dewAgentButton ? .below : .trailing,
                                   line: HintLook.connector(tour: content.isTour) == .line,
                                   enter: content.isTour ? m.tourTitleLine : m.titleLine,
                                   meet: id == .workspaceRow ? Self.clearHeight(beside: frame, in: window)
@@ -353,9 +354,7 @@ final class HintPresenter {
                                   bendOut: id == .homeWorkspaceTile ? 5 : m.lineBend,
                                   // The marker's line gets room to travel.
                                   extra: content.isTour && HintLook.line == .marker ? HintMarker.room : 0,
-                                  drop: content.isTour && HintLook.line == .marker ? HintMarker.drop : 0,
-                                  // (Hop's card right under the row, not out on the page: its line stays short and whole.)
-                                  keepsToPage: !(id == .homeWorkspaceTile && Self.rowIsOn(in: window))).rounded()
+                                  drop: content.isTour && HintLook.line == .marker ? HintMarker.drop : 0).rounded()
     }
   }
 

@@ -95,7 +95,10 @@ struct TourCardView: View {
       }
       HStack(spacing: 12) {
         if showsDots, HintLook.dots == .footer { dots }
-        if model.step == .finale {
+        if let result = model.result {
+          // The step was just done: what happened, where the buttons were, for a beat (`HintSystem.stepDone`).
+          TourResultLine(text: result, colour: colour)
+        } else if model.step == .finale {
           // (Return and Esc too, while it's up: `HintSystem.finaleKeys`.)
           HintActions(main: .init(title: "Start browsing", id: "tour.card.finish", perform: finish), ink: ink)
         } else if model.step == .dewAgentSetup {
@@ -125,6 +128,22 @@ struct TourCardView: View {
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Walkthrough")
     .accessibilityIdentifier("tour.card")
+  }
+}
+
+/// "✓ Marked as done": a step's result, in its colour, the height of the buttons' row so the card doesn't change size.
+struct TourResultLine: View {
+  let text: String
+  let colour: Color
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  var body: some View {
+    Label(text, systemImage: "checkmark.circle.fill")
+      .font(.system(size: 14, weight: .semibold))
+      .foregroundStyle(colour.readable(on: palette.background, minimum: contrast == .increased ? 7 : Contrast.text))
+      .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+      .accessibilityIdentifier("tour.card.result")
   }
 }
 
