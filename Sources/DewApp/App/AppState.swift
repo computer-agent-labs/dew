@@ -97,6 +97,8 @@ final class AppState {
   }
 
   // This window's
+  /// Saved with the window (`BrowserWindows.SavedWindow`): its layout is saved under it (`ShellLayoutStore`).
+  let windowID: UUID
   let palette: Palette
   let layout: LayoutState
   let focus: AppFocusState
@@ -189,14 +191,17 @@ final class AppState {
 
   /// - Parameters:
   ///   - workspace: what the window shows; `activeApplet` the applet open in it.
-  init(services: AppServices, workspace: Workspace?, activeApplet: BrowserTab? = nil) {
+  ///   - windowID: the window's saved id, whose layout it opens with (a new one: none saved, the defaults).
+  init(services: AppServices, workspace: Workspace?, activeApplet: BrowserTab? = nil, windowID: UUID = UUID()) {
     self.services = services
+    self.windowID = windowID
+    let layoutStore = ShellLayoutStore(defaults: services.defaults, windowID: windowID)
     let preferences = services.preferences
     Palette.writesEqualUpdates = Self.paletteWritesAlways
     palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark)
-    layout = LayoutState(defaults: services.defaults, autoHideTopBar: preferences.enableAutoHideTopBar)
+    layout = LayoutState(store: layoutStore, autoHideTopBar: preferences.enableAutoHideTopBar)
     focus = AppFocusState(layout: layout, scheduler: services.scheduler)
-    let rightPanel = RightPanelState(defaults: services.defaults, scheduler: services.scheduler)
+    let rightPanel = RightPanelState(store: layoutStore, scheduler: services.scheduler)
     // The open's width step right after the commit that carries its first step, not 10 ms later on a timer (`RightPanelOpen`).
     rightPanel.openStepRunner = { action in RightPanelOpen.old ? nil : ScheduledWork.afterCommit(action) }
     self.rightPanel = rightPanel
@@ -221,15 +226,6 @@ final class AppState {
       Task { @MainActor [weak self] in
         self?.palette.updateSystemAppearance(NSApp.effectiveAppearance)
       }
-    }
-  }
-
-  /// This window's sidebar and right panel are what's saved for the next launch (the active window's: `BrowserWindows`).
-  var persistsLayout: Bool {
-    get { layout.persists }
-    set {
-      layout.persists = newValue
-      rightPanel.persists = newValue
     }
   }
 

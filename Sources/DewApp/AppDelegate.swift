@@ -133,8 +133,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                      machineDefaults: machineDefaults, accountData: accountData)
       self.services = services
       LaunchMarks.mark("services.made")
-      // The first window's state, active from the start: the systems below and the first side effects act on it.
-      let app = AppState(services: services, workspace: services.library.currentWorkspace)
+      // The first window's state, active from the start: the systems below and the first side effects act on it. It is
+      // the window that was active at quit, with that window's layout (`BrowserWindows.prepareSavedWindows`).
+      let app = AppState(services: services, workspace: services.library.currentWorkspace,
+                         windowID: BrowserWindows.prepareSavedWindows(in: defaults))
       LaunchMarks.mark("appState.made")
       // "High refresh rate" is this account's (another account's data opens in this process, `switchAccountData`): live
       // on an engine with patch 0027; at the launch's own account it's the mode the engine started with (no change).

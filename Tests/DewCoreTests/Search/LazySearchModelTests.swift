@@ -427,6 +427,46 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.siteSearch?.name, "Soprano Shop")
   }
 
+  /// Past the host, Tab completes the page's own address: its capitals kept (a path or query in another case is another
+  /// page), a folder at a time, and no "/" after a file name or inside a query.
+  func testTabCompletesAPathInItsOwnCaseWithNoSlashAfterAFileOrQuery() throws {
+    for (address, title) in [("https://notes.quietsite.net/Guide/Intro.html", "Intro"), ("https://files.quietsite.net/Intro.html", "File"),
+                             ("https://plain.quietsite.net?x=1", "Plain"), ("https://hash.quietsite.net#Top", "Hash"),
+                             ("https://maps.quietsite.net/view?id=AbC", "Map view")] {
+      context.history.append(HistoryEntry(url: URL(string: address)!, lastVisitTitle: title, visitScore: 900, lastVisit: Date()))
+    }
+    let model = makeModel()
+    func tab(_ host: String) throws {
+      model.highlightedIndex = try XCTUnwrap(model.flatOptions.firstIndex {
+        if case .historyItem(let url, _, _) = $0.action { return url.host() == host }
+        return false
+      }, "the page's row is listed for \(model.searchText)")
+      XCTAssertNil(model.tabTargetIndex, "no Site Search here: Tab completes")
+      XCTAssertFalse(model.handleTab())
+      model.acceptGhostCompletion()
+    }
+    model.searchText = "notes.quietsite.net/"
+    model.highlightedIndex = try XCTUnwrap(model.flatOptions.firstIndex { $0.title == "Intro" })
+    XCTAssertEqual(model.ghostText.completion, "Guide/Intro.html", "the grey path in the address's own case")
+    try tab("notes.quietsite.net")
+    XCTAssertEqual(model.searchText, "notes.quietsite.net/Guide/", "a folder at a time, its case kept")
+    model.searchText = "files.quietsite.net/"
+    try tab("files.quietsite.net")
+    XCTAssertEqual(model.searchText, "files.quietsite.net/Intro.html", "a file: no / after it")
+    // A query or fragment with no path: no "/" inside it either.
+    model.searchText = "plain.quiet"
+    try tab("plain.quietsite.net")
+    XCTAssertEqual(model.searchText, "plain.quietsite.net?x=1")
+    model.searchText = "hash.quiet"
+    try tab("hash.quietsite.net")
+    XCTAssertEqual(model.searchText, "hash.quietsite.net#Top")
+    model.searchText = "Maps.Quiet"
+    try tab("maps.quietsite.net")
+    XCTAssertEqual(model.searchText, "Maps.Quietsite.net/", "what was typed keeps its case; a host gets its /")
+    try tab("maps.quietsite.net")
+    XCTAssertEqual(model.searchText, "Maps.Quietsite.net/view?id=AbC", "the query as it is, no / inside it")
+  }
+
   /// A search suggestion shown in the field (grey): Tab fills it in, it doesn't open a Site Search.
   func testTabFillsInASearchSuggestion() {
     context.history.append(HistoryEntry(url: URL(string: "https://bestpizza.example.com/menu")!, lastVisitTitle: "best pizza menu",
