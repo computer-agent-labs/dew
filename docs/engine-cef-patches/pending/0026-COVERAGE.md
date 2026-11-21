@@ -223,3 +223,31 @@ are not part of the watch and stay as they are.
    login with no interaction, a password box added into an existing form, a type flip and a login shown later (built as
    "shown, then unrelated churn"), a form taken away after typing, a sub-frame, and a login drawn by a DOMContentLoaded
    handler.
+
+## 0026 v2: the field gate in Blink (app side)
+
+0026 v2 was chosen for speed (about +0.6 on Speedometer 3.1 on both M2 and M4, half of what turning the field scripts
+off gains). v2 replaces this patch in the engine; the patch file and the release engine come
+with the engine plan, not with the app. In a frame not latched, Blink wakes only for a candidate field: a password box
+added or re-associated, a field re-associated or a form added holding one, or a form-less field added with an
+autocomplete token; the scan after DOMContentLoaded wakes only for one too. A candidate latches the frame for its
+document, and from then on it wakes as v1. A frame that never shows one (a to-do list) gets no wake at all.
+
+- **The helper** (`Sources/Helper/helper_app.mm`) looks up `dew_native_form_signal_v2` beside v1's and, when the
+  engine has it, switches with `v2(2)` (narrow) by name, or `v2(1)` (v1's broad filter) under the measurement switch
+  `DEW_ENGINE_FORM_SIGNAL=v1`. It never relies on what an engine's v1 export means. v2 answers 2; any other answer turns
+  it off and falls back to v1's switch. An engine without v2 gets v1's call exactly as before. `window.dew.nativeFormSignal`
+  stays 1 either way, so the scripts need no change: a non-candidate can't make a login or card field appear.
+- **Diagnostics**: the renderer's `dew.nfs` report adds `; signal v2 narrow: calls N, candidates N, wakes N, latched N`
+  (`dew_native_form_signal_v2_stats`); `debugInfo` has `nativeFormSignalV2` and `formSignal` (`v1` / `v2`); the
+  engine log has `engine: form signal v2 (DEW_ENGINE_FORM_SIGNAL=…; engine exports dew_native_form_signal_v2)`.
+- **The two losses, accepted**, in frames that never latched, pinned by E2Es in the `cmd`
+  suite that run on every 0026 engine and expect the loss only under narrow (v1 finds both):
+  1. `passwords (0026 v2 loss): a box with no form and no autocomplete hint …`: a form-less, hint-less box added after
+     load, then made a password box and never clicked. No wake, so K1 never watches it: no key button, and no "Save
+     password?" for it, until it's clicked or focused.
+  2. `passwords (0026 v2 loss): card boxes with no form and no autocomplete hint …`: card fields drawn late with no form
+     and no hint (named only by `name` / placeholder). Not announced (`cardFrame`) until one is focused.
+- `passwords (0026 v2 narrow): …` checks what narrow is for: no wake at DOMContentLoaded, for a to-do list, a search-only
+  form or a form of a hidden box and a checkbox; then a sign-in wakes and latches the frame, and a stray checkbox there
+  wakes it again.

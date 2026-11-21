@@ -4,6 +4,9 @@
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 
+#include <cstdlib>
+#include <cstring>
+
 #include "include/cef_x509_certificate.h"
 
 using namespace dew;
@@ -143,6 +146,19 @@ bool NativeFormSignalExported() {
     return handle && dlsym(handle, "dew_native_form_signal_v1") != nullptr;
   }();
   return exported;
+}
+
+bool NativeFormSignalV2Exported() {
+  static const bool exported = [] {
+    void* handle = FrameworkHandle();
+    return handle && dlsym(handle, "dew_native_form_signal_v2") != nullptr;
+  }();
+  return exported;
+}
+
+const char* NativeFormSignalFilter() {
+  const char* v = getenv("DEW_ENGINE_FORM_SIGNAL");
+  return NativeFormSignalV2Exported() && !(v && strcmp(v, "v1") == 0) ? "v2" : "v1";
 }
 
 NSString* const kOffTheRecordFolderPrefix = @"OffTheRecord-";

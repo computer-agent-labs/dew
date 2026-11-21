@@ -20,6 +20,7 @@
 #include <mach-o/dyld.h>
 #include <unistd.h>
 
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 
@@ -147,11 +148,33 @@ void SetMainFrameFullRate(bool full_rate) {
 // (an engine without 0026 has no such symbol, and the scripts keep design B's observer). Measurement only:
 // DEW_ENGINE_NO_NATIVE_FORM_SIGNAL=1 never looks it up, so the scripts run design B on a 0026 engine.
 const bool kNoNativeFormSignal = getenv("DEW_ENGINE_NO_NATIVE_FORM_SIGNAL") != nullptr;
+// 0026 v2: an engine with v2 also exports
+// dew_native_form_signal_v2, and the signal goes on in its narrow mode (2): Blink wakes a frame only once it has
+// shown a candidate field (a password box, a field in a form, a form-less field with an autocomplete token), and as v1
+// from then on in that document, so a frame with no field (a to-do list) gets no wake at all. Always called by name:
+// the app never relies on what an engine's v1 export means. DEW_ENGINE_FORM_SIGNAL=v1 (measurement) asks for v1's
+// broad filter (1) on the same engine. An engine without the v2 export gets v1's switch, exactly as before.
+const int kFormSignalV2Mode = [] {
+  const char* v = getenv("DEW_ENGINE_FORM_SIGNAL");
+  return v && strcmp(v, "v1") == 0 ? 1 : 2;
+}();
 // The prelude Dew's login and address / card scripts share (`FieldDetector.prelude`): a page running a script that
 // names it runs the watch the signal wakes.
 constexpr char kFieldsPrelude[] = "dew-fields";
 
 using NativeFormSignalFn = int (*)(int enable);
+// 0026 v2's switch (0 off, 1 broad, 2 narrow; answers 2) and counters (hook calls, candidates, wakes posted, latched
+// frames), found beside v1's in the same image. Null on an engine without v2.
+using NativeFormSignalV2Fn = int (*)(int mode);
+using NativeFormSignalV2StatsFn = void (*)(uint64_t* out);
+NativeFormSignalV2Fn& NativeFormSignalV2Export() {
+  static NativeFormSignalV2Fn fn = nullptr;
+  return fn;
+}
+NativeFormSignalV2StatsFn& NativeFormSignalV2StatsExport() {
+  static NativeFormSignalV2StatsFn fn = nullptr;
+  return fn;
+}
 // How the lookup went, for the report to the app (kMsgNativeFormSignal): "found by …" (and the framework images it
 // skipped), "off by DEW_ENGINE_NO_NATIVE_FORM_SIGNAL", "no framework image", "dlopen… failed: <dlerror>" or
 // "no symbol in <image>: <dlerror>".
@@ -204,6 +227,9 @@ NativeFormSignalFn NativeFormSignalExport() {
       dlerror();
       auto found = reinterpret_cast<NativeFormSignalFn>(dlsym(handle, "dew_native_form_signal_v1"));
       if (found) {
+        NativeFormSignalV2Export() = reinterpret_cast<NativeFormSignalV2Fn>(dlsym(handle, "dew_native_form_signal_v2"));
+        NativeFormSignalV2StatsExport() =
+            reinterpret_cast<NativeFormSignalV2StatsFn>(dlsym(handle, "dew_native_form_signal_v2_stats"));
         lookup = std::string(lookup.rfind("dlopen(NOLOAD) failed", 0) == 0 ? "found by a plain reopen after " + lookup
                                                                             : "found by a no-load reopen") +
                  (skipped.empty() ? "" : "; skipped before it: " + skipped);
@@ -2243,6 +2269,17 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (state == native_form_signal_) {
       return;
     }
+    // 0026 v2: its own switch, with the mode this run asks for, where the engine has it. It answers 2; any other answer
+    // is a v2 this app doesn't know: that one off, and v1's switch as on an engine without v2.
+    if (NativeFormSignalV2Export()) {
+      if (NativeFormSignalV2Export()(wanted ? kFormSignalV2Mode : 0) == 2) {
+        native_form_signal_ = state;
+        form_signal_v2_ = true;
+        return;
+      }
+      NativeFormSignalV2Export()(0);
+      form_signal_v2_ = false;
+    }
     // Version 1 answers 1. Any other answer is an engine this app doesn't know: off, and the scripts keep observing.
     if (fn(state) != 1) {
       fn(0);
@@ -2267,6 +2304,15 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
               NativeFormSignalLookup();
     } else {
       state = native_form_signal_ == 0 ? "switched off" : "never switched on";
+    }
+    if (form_signal_v2_) {
+      uint64_t n[4] = {0, 0, 0, 0};
+      if (NativeFormSignalV2StatsExport()) {
+        NativeFormSignalV2StatsExport()(n);
+      }
+      state += std::string("; signal v2 ") + (kFormSignalV2Mode == 2 ? "narrow" : "broad (v1's filter)") + ": calls " +
+               std::to_string(n[0]) + ", candidates " + std::to_string(n[1]) + ", wakes " + std::to_string(n[2]) +
+               ", latched " + std::to_string(n[3]);
     }
     return state;
   }
@@ -2448,6 +2494,8 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   // Patch 0026's signal in this renderer: -1 never set (off in the engine), 0 off, 1 on, or kSignalUnknownVersion.
   static constexpr int kSignalUnknownVersion = -2;
   int native_form_signal_ = -1;
+  // The engine took 0026 v2's switch (dew_native_form_signal_v2) with kFormSignalV2Mode: the report adds its counters.
+  bool form_signal_v2_ = false;
   IMPLEMENT_REFCOUNTING(HelperApp);
 };
 
