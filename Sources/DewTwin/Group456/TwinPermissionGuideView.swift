@@ -443,7 +443,7 @@ private extension SystemPermission {
   }
 }
 
-/// Where the strip's ‹ and arrow glyphs go: SwiftUI centres a symbol's image in its frame and rounds the offset to a
+/// Where the strip's ‹, arrow and check glyphs go: SwiftUI centres a symbol's image in its frame and rounds the offset to a
 /// pixel, a half going down and right (`TwinPixel.round`). `chevron.left` at 12 pt is 13 pt tall, so centred in the ‹'s
 /// 28 pt circle its frame sat on a half point and the glyph's edges came out a half pixel high at 1x: its anti-aliasing
 /// mirrored top to bottom, which read as the ‹ drawn upside down (a dump of today's ‹ has its
@@ -955,6 +955,8 @@ final class TwinNudgingArrow: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window == nil { body.removeAnimation(forKey: "twin.nudge") } else { startNudging() }
+    // In a window (its scale known): the arrow's pixel (`TwinGuideGlyph`).
+    if window != nil { needsLayout = true }
   }
 
   /// `.task`'s loop as one Core Animation loop, 1.62 s a turn as designed (1.4 s waiting, the rise, then the spring back
@@ -1065,6 +1067,8 @@ final class TwinSuccessBadge: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    // In a window (its scale known): the check's pixel (`TwinGuideGlyph`).
+    if window != nil { needsLayout = true }
     guard window != nil, !popped else { return }
     // `.onAppear`.
     popped = true
@@ -1090,10 +1094,12 @@ final class TwinSuccessBadge: NSView {
     circle.frame = box
     circle.path = CGPath(ellipseIn: box, transform: nil)
     circle.fillColor = accent.cgColor(in: appearance)
+    let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image("checkmark", pointSize: size * 0.5, weight: .heavy, color: .white, appearance: appearance,
-                                     scale: window?.backingScaleFactor ?? 2) {
+                                     scale: scale) {
       image.apply(to: glyph)
-      glyph.frame = CGRect(x: (size - image.size.width) / 2, y: (size - image.size.height) / 2, width: image.size.width, height: image.size.height)
+      // SwiftUI's rounding of the centred image (the check sat 0.24 px left of today's at 1x).
+      glyph.frame = TwinGuideGlyph.centred(image.size, in: box, scale: scale)
     }
     for (i, dot) in dots.enumerated() {
       dot.fillColor = (i.isMultiple(of: 2) ? accent : accent.opacity(0.6)).cgColor(in: appearance)
