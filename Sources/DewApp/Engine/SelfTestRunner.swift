@@ -143,6 +143,20 @@ final class SelfTestRunner {
     await waitUntil(timeout) { !h.state.isLoading && h.state.url != nil && h.state.progress >= 1 }
   }
 
+  /// A Web Store page loaded: on a Mac in Europe, Google's consent page ("Before you continue",
+  /// consent.google.com) comes first in a profile that hasn't answered it, so it's answered "Reject all", as a person
+  /// would, and the store page that follows is waited for.
+  func waitStoreLoaded(_ h: any BrowserHandle, timeout: TimeInterval = 30) async -> Bool {
+    guard await waitLoaded(h, timeout: timeout) else { return false }
+    guard h.state.url?.host == "consent.google.com" else { return true }
+    let reject = await eval(h, "(() => { const b = [...document.querySelectorAll('button')].find(b => /^\\s*Reject all\\s*$/i.test(b.innerText || '')); "
+                            + "if (b) { b.click(); return 'clicked'; } const f = [...document.querySelectorAll('form')].find(f => "
+                            + "f.querySelector('input[name=set_eom][value=true]')); if (f) { f.submit(); return 'submitted'; } return 'none'; })()",
+                            gesture: true)
+    notes.append("Google's consent page came first (\(reject ?? "nil")); rejected all")
+    return await waitUntil(timeout) { h.state.url?.host == "chromewebstore.google.com" && !h.state.isLoading && h.state.progress >= 1 }
+  }
+
   func openTab(_ url: URL, select: Bool = true) async -> HarnessTab {
     let t = harness.newTab(url: url, select: select)
     _ = await waitLoaded(t.handle)
@@ -175,6 +189,7 @@ final class SelfTestRunner {
     case "videoflicker": await suiteVideoFlicker()
     case "gumloop": await suiteGumLoop()
     case "isoext": await suiteIsolatedExtensions()
+    case "quitinstall": await suiteQuitMidInstall()
     case "engineupgrade": await suiteEngineUpgrade()
     case "profiles": await suiteProfiles()
     case "accounts": await suiteAccounts()

@@ -33,12 +33,16 @@ extension AppDelegate {
 
   /// Where the key that seals auto mode's "on" lives (`DewAgentAutoModeSeal`): beside the session token, in the Keychain,
   /// or a file in the data root for automated runs and other servers.
-  static func autoModeSealStore(options: LaunchOptions) -> any DewTokenStore {
+  static func autoModeSealStore(options: LaunchOptions) -> any DewTokenStore { sealStore(options: options, name: "dew-agent-auto-mode") }
+
+  /// Where a seal's token is kept (`DewAgentAutoModeSeal`): the Keychain, or for automated and dev runs a file in the data
+  /// root, as the session token is.
+  static func sealStore(options: LaunchOptions, name: String) -> any DewTokenStore {
     if isAutomatedRun || options.dewAPIBase != nil || !LaunchOptions.isProductionIdentity {
-      return FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent("dew-agent-auto-mode.key"))
+      return FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent("\(name).key"))
     }
     let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? "com.dewbrowser.macos"
-    return KeychainDewTokenStore(profileKey: profileKey + ".dew-agent-auto-mode")
+    return KeychainDewTokenStore(profileKey: profileKey + ".\(name)")
   }
 
   /// Auto mode's default found "on" without Dew's seal (`defaults write`, another program): the person decides.

@@ -528,7 +528,9 @@ extension UISuites {
   }
 
   /// Relaunch phase 1 (`persist-write`, before the burst test, which records the tree last and quits at once): a second
-  /// window on a workspace of its own, open at quit; the first window is the active one again.
+  /// window on a workspace of its own, open at quit; the first window is the active one again. Each window has its own
+  /// layout: the first a docked 300 pt sidebar and its right panel closed, the second a hidden
+  /// floating sidebar and its panel open on Downloads.
   func addWindowsPersistWriteTest(_ s: E2ESuite) {
     s.test("windows: a second window on its own workspace is open at quit", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -538,14 +540,30 @@ extension UISuites {
       let workspace = app.actions.createWorkspace(title: "E2E Persist Window", icon: "🪟", goTo: false)
       let page = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/b.html"), switchToTab: false), "its page")
       app.actions.setPrimary(page, in: workspace)
-      let frame = NSRect(x: w.frame.minX + 60, y: w.frame.minY + 40, width: 900, height: 640)
+      // The first window's layout: docked at 300 pt, its panel closed (the second one opens with it, then changes its own).
+      app.layout.leftPanelFloatingEnabled = false
+      app.layout.leftPanelWidth = 300
+      app.rightPanel.showing = false
+      // Wide enough not to be a small window (1,000 pt), which would hide its sidebar on its own.
+      let frame = NSRect(x: w.frame.minX + 60, y: w.frame.minY + 40, width: 1100, height: 680)
       let second = windows.openWindow(showing: workspace, frame: frame)
       let w2 = try ctx.unwrap(second.window, "second window")
       ctx.env.registerOwnWindow(w2)
+      ctx.keptOpenWindows.append(second)  // open at quit: the runner leaves it (`E2ELeftoverWindows`)
       try await ctx.waitUntil("the second window shows its page", timeout: 10) { ctx.isDisplayed(d, w2, page.id.uuidString) }
+      ctx.expect(!second.rightPanel.showing && second.layout.showLeftPanel && !second.layout.leftPanelFloatingEnabled,
+                 "a new window starts with the active window's sidebar, its panel closed")
+      second.layout.leftPanelWidth = 0
+      second.rightPanel.sideViewType = .downloadManager
+      second.rightPanel.showing = true
+      try await ctx.waitUntil("the second window's panel opens on Downloads", timeout: 3) {
+        second.rightPanel.width >= RightPanelState.minWidth
+      }
       try await ctx.env.ensureForeground(w)
       try await ctx.waitUntil("the first window is active again", timeout: 3) { windows.active === app }
       ctx.expect(app.library.currentWorkspace === current, "the library's current workspace is the first window's")
+      ctx.expect(app.layout.showLeftPanel && app.layout.leftPanelWidth == 300 && !app.rightPanel.showing,
+                 "the first window keeps its own layout")
       let savedFrame = try ctx.unwrap(windows.controller(of: second)?.windowedFrame, "second window's frame")
       try ctx.persistExpected(["windowWorkspace": workspace.id.uuidString, "windowFrame": NSStringFromRect(savedFrame)])
       ctx.log("second window on \(workspace.displayTitle) at \(NSStringFromRect(savedFrame)), left open for the quit")
@@ -553,7 +571,8 @@ extension UISuites {
   }
 
   /// Relaunch phase 2 (`persist-verify`, last): the second window is back on its workspace and frame, behind the first,
-  /// which is active on the current workspace. Closed afterwards (the next launch has one window).
+  /// which is active on the current workspace, and each window is back with its own layout. Closed afterwards (the next
+  /// launch has one window).
   func addWindowsPersistVerifyTest(_ s: E2ESuite) {
     s.test("windows: the second window comes back on its workspace, behind the first", requires: [.shellDriver, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -568,7 +587,15 @@ extension UISuites {
       ctx.expectEqual(second.currentWorkspace?.id.uuidString, workspaceID, "the second window shows its workspace again")
       ctx.expect(app.currentWorkspace === app.library.currentWorkspace, "the first window shows the library's current workspace")
       ctx.expect(windows.active === app && w.isKeyWindow, "the first window is the active one")
-      ctx.expect(app.layout.showLeftPanel, "the first window's sidebar shows: the smaller second window's hidden one wasn't saved")
+      ctx.expect(app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled, "the first window's sidebar is docked, as it was",
+                 "shown \(app.layout.showLeftPanel), floating \(app.layout.leftPanelFloatingEnabled)")
+      ctx.expectEqual(app.layout.leftPanelWidth, 300, "at its own width")
+      ctx.expect(!app.rightPanel.showing, "the first window's panel is closed, as it was")
+      ctx.expect(!second.layout.showLeftPanel && second.layout.leftPanelFloatingEnabled,
+                 "the second window's sidebar is hidden and floating, as it was",
+                 "shown \(second.layout.showLeftPanel), floating \(second.layout.leftPanelFloatingEnabled)")
+      ctx.expect(second.rightPanel.showing, "the second window's panel is open, as it was")
+      ctx.expectEqual(second.rightPanel.sideViewType, .downloadManager, "on Downloads")
       ctx.expect(w2.isVisible, "the second window is on screen")
       if let saved = exp["windowFrame"].map(NSRectFromString), let restored = windows.controller(of: second)?.windowedFrame {
         let close = abs(saved.minX - restored.minX) <= 1 && abs(saved.minY - restored.minY) <= 1
@@ -578,6 +605,7 @@ extension UISuites {
       if let page = second.currentWorkspace?.primaryTab {
         try await ctx.waitUntil("its page shows there", timeout: 10) { d.e2eBrowser(tabID: page.id.uuidString)?.view.window === w2 }
       }
+      ctx.capture(w, "windows-restored-first")
       ctx.capture(w2, "windows-restored-second")
     }
   }

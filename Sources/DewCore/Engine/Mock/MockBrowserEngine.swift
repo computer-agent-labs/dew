@@ -1107,7 +1107,7 @@ public final class MockExtensionsController: ExtensionsController {
     ] : []
   }
 
-  static func icon(hue: Double) -> Data? {
+  public static func icon(hue: Double) -> Data? {
     let image = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
       NSColor(calibratedHue: hue, saturation: 0.7, brightness: 0.85, alpha: 1).setFill()
       NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2)).fill()

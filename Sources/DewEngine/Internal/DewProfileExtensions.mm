@@ -3,18 +3,21 @@
 // Every isolated profile is its own Chrome profile with its own extension system. The shared profile is the source
 // (Dew installs, lists and scopes extensions there); the app tells the engine which of them a workspace should
 // have active, and the engine makes that workspace's profile match:
-//  - Web Store extensions: a real Web Store install in that profile. An internal page on chromewebstore.google.com
-//    in the profile calls webstorePrivate.beginInstallWithManifest3 with the manifest of the shared profile's copy
-//    (Chrome's "loose" check only rejects new permissions, so an older manifest still matches the current CRX) and
-//    completeInstall. The store hook (DewEngineCore kWebStoreInterceptScript) lets that internal page's call go on, and
-//    Chrome's question (patch 0032) is answered yes for exactly that extension. The copy updates from the store on its own.
-//  - Unpacked extensions: developerPrivate.loadUnpacked with the same directory (file chooser answered).
+//  - Web Store extensions: a real Web Store install in that profile, made by the engine with no page and no question
+//    (patch 0035, `dew_webstore_install_v1`): the store's signed CRX, checked against the shared profile's copy's
+//    manifest (Chrome's "loose" check only rejects new permissions, so an older manifest still matches the current
+//    CRX), installed as from the store. The copy updates from the store on its own. It isn't made on a hidden Web
+//    Store page in that profile: Google's consent page stops that in Europe.
+//  - Unpacked extensions: loaded from the same directory, as "Load unpacked" does (patch 0035, `dew_unpacked_load_v1`).
 //  - Enable state: active in the workspace (global ∪ workspace scope) → enabled, the other shared ones disabled.
 //  - Extensions the shared profile no longer has are uninstalled (only when the shared list is known).
 // Extension data (logins, settings, storage) stays per profile by design: e.g. a password manager signs in once per
 // separate-cookies workspace.
-// Chrome's confirmations (install / uninstall) are one at a time: syncs and mirror installs run as serialized jobs.
+// Chrome's confirmations (uninstall, re-enable with new permissions) are one at a time: syncs and mirror installs run as
+// serialized jobs. Installs ask nothing.
 #import "DewInternal.h"
+
+#include <dlfcn.h>
 
 using namespace dew;
 
@@ -22,9 +25,6 @@ using namespace dew;
 @property(nonatomic, strong, nullable) DewBrowser* manager;
 @property(nonatomic) BOOL managerReady;
 @property(nonatomic, strong) NSMutableArray* managerWaiters;
-@property(nonatomic, strong, nullable) DewBrowser* store;
-@property(nonatomic) BOOL storeReady;
-@property(nonatomic, strong) NSMutableArray* storeWaiters;
 @property(nonatomic) double quietUntilMs;
 @end
 
@@ -32,7 +32,6 @@ using namespace dew;
 - (instancetype)init {
   if ((self = [super init])) {
     _managerWaiters = [NSMutableArray array];
-    _storeWaiters = [NSMutableArray array];
   }
   return self;
 }
@@ -45,9 +44,6 @@ static BOOL g_jobRunning = NO;
 static NSInteger g_jobGeneration = 0;
 
 static NSString* const kManagerReadyJS = @"typeof chrome !== 'undefined' && !!chrome.developerPrivate && !!chrome.management";
-static NSString* const kStoreReadyJS =
-    @"document.readyState !== 'loading' && !!(window.chrome && chrome.webstorePrivate && "
-     "chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)";
 // `escalated`: Chrome disabled the copy for new permissions (an update from the store, as in the shared profile).
 static NSString* const kListJS =
     @"(async () => { const escalated = new Set(); try { for (const m of await chrome.management.getAll()) if "
@@ -111,7 +107,7 @@ void DewForgetProfileExtensionStates(void) {
   g_jobGeneration++;
   g_jobs = nil;
   g_jobRunning = NO;
-  g_profileStates = nil;  // their management and store pages close with every other browser
+  g_profileStates = nil;  // their management pages close with every other browser
   NSArray<void (^)(void)>* failures = g_pendingInstallFailures.allValues;
   g_pendingInstallFailures = nil;
   for (void (^fail)(void) in failures) {
@@ -173,6 +169,78 @@ static NSArray<NSDictionary*>* ParseList(id value) {
   return [items isKindOfClass:NSArray.class] ? items : nil;
 }
 
+// MARK: Installs into a profile (patch 0035)
+
+typedef void (*InstallDoneFn)(void* context, int status, const char* identifier, const char* error);
+typedef void (^DewInstallDone)(DewProfileInstallStatus status, NSString* identifier, NSString* error);
+
+struct InstallExports {
+  bool (*webstore)(const char* profilePath, const char* identifier, const char* manifest, void* context, InstallDoneFn done) = nullptr;
+  bool (*unpacked)(const char* profilePath, const char* directory, void* context, InstallDoneFn done) = nullptr;
+};
+
+static const InstallExports& Installs() {
+  static const InstallExports exports = [] {
+    InstallExports e;
+    if (void* handle = FrameworkImage()) {
+      e.webstore = (bool (*)(const char*, const char*, const char*, void*, InstallDoneFn))dlsym(handle, "dew_webstore_install_v1");
+      e.unpacked = (bool (*)(const char*, const char*, void*, InstallDoneFn))dlsym(handle, "dew_unpacked_load_v1");
+    }
+    return e;
+  }();
+  return exports;
+}
+
+static NSString* const kNoProfileInstalls = @"this engine can't install extensions itself (no patch 0035)";
+
+/// How long an install into a profile may take before it's answered "timed out": the engine's answer can fail to come
+/// (a download stuck in progress, a profile that never got ready) and every extension job waits on it. A late answer is
+/// ignored. `DEW_ENGINE_PROFILE_INSTALL_TIMEOUT` (seconds): tests.
+static double ProfileInstallTimeoutSeconds() {
+  const char* v = getenv("DEW_ENGINE_PROFILE_INSTALL_TIMEOUT");
+  const double s = v ? atof(v) : 0;
+  return s > 0 ? s : 180;
+}
+
+/// `answer` called once: by the first of the engine and the deadline.
+static void AnswerOnceWithin(double seconds, void (^answer)(DewProfileInstallStatus, NSString*, NSString*),
+                             void (^*out)(DewProfileInstallStatus, NSString*, NSString*)) {
+  __block BOOL answered = NO;
+  void (^once)(DewProfileInstallStatus, NSString*, NSString*) = ^(DewProfileInstallStatus status, NSString* identifier,
+                                                                 NSString* error) {
+    if (answered) {
+      return;
+    }
+    answered = YES;
+    answer(status, identifier, error);
+  };
+  *out = [once copy];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    once(DewProfileInstallFailed, @"", [NSString stringWithFormat:@"timed out after %.0f s", seconds]);
+  });
+}
+
+// The engine's answer, on the main (UI) thread: hands it to the block the call retained.
+static void InstallDone(void* context, int status, const char* identifier, const char* error) {
+  DewInstallDone done = (__bridge_transfer DewInstallDone)context;
+  done((DewProfileInstallStatus)status, identifier ? @(identifier) : @"", error && *error ? @(error) : @"");
+}
+
+/// A Web Store install's answer as the store page's call gave it (callers and imports read these): "ok", "already
+/// installed", "error:<Chrome's words>" ("error:Manifest file is invalid": the store's version asks for more).
+static NSString* StoreResult(DewProfileInstallStatus status, NSString* error) {
+  switch (status) {
+    case DewProfileInstallInstalled:
+      return @"ok";
+    case DewProfileInstallAlreadyInstalled:
+      return @"already installed";
+    case DewProfileInstallProfileGone:
+      return @"account closed";
+    default:
+      return [@"error:" stringByAppendingString:error.length ? error : @"install failed"];
+  }
+}
+
 @implementation DewEngineCore (ProfileExtensions)
 
 // MARK: Internal pages of a profile
@@ -230,60 +298,102 @@ static NSArray<NSDictionary*>* ParseList(id value) {
   });
 }
 
-/// An internal Chrome Web Store page (store hook in auto-approve mode) in the given profile, created on demand.
-- (void)withStorePageForKind:(DewProfileKind)kind
-                   profileID:(NSString*)profileID
-                   extension:(NSString*)identifier
-                       block:(void (^)(DewBrowser* _Nullable page))block {
+/// The loaded profile's folder (the engine finds the profile by it), once the profile is ready; nil when it has none.
+- (void)whenProfilePath:(DewProfileKind)kind profileID:(NSString*)profileID run:(void (^)(NSString* _Nullable path))block {
   if (self.isQuitting || self.isShutDown) {
     block(nil);
     return;
   }
-  DewProfileExtState* st = StateFor(kind, profileID);
-  if (st.store && st.storeReady && !st.store.isClosed) {
-    block(st.store);
-    return;
-  }
-  [st.storeWaiters addObject:[block copy]];
-  if (st.store && !st.store.isClosed) {
-    return;
-  }
-  st.storeReady = NO;
-  st.store = [self newInternalPageForKind:kind profileID:profileID];
-  st.store.autoApproveStoreInstalls = YES;
-  NSURL* url = [NSURL URLWithString:[@"https://chromewebstore.google.com/detail/" stringByAppendingString:identifier]];
-  DewBrowser* page = st.store;
   __weak DewEngineCore* weakSelf = self;
   [self whenProfileReady:kind
                profileID:profileID
                      run:^{
-                       if (!page.isClosed) {
-                         [page createWithURL:url extraInfo:[weakSelf makeExtraInfo]];
-                       }
+                       DewEngineCore* s = weakSelf;
+                       CefRefPtr<CefRequestContext> context = s ? [s requestContextForKind:kind profileID:profileID] : nullptr;
+                       NSString* path = context ? ToNS(context->GetCachePath()) : nil;
+                       block(path.length ? path : nil);
                      }];
-  PollReady(page, kStoreReadyJS, 0, 200, ^(BOOL ok) {
-    if (st.store != page) {
-      return;
-    }
-    st.storeReady = ok;
-    if (!ok) {
-      Log("extensions: Web Store page in %s not ready (network?)", StateKey(kind, profileID).UTF8String);
-    }
-    NSArray* waiters = [st.storeWaiters copy];
-    [st.storeWaiters removeAllObjects];
-    for (void (^w)(DewBrowser*) in waiters) {
-      w(ok ? page : nil);
-    }
-  });
+}
+
+/// Installs the Web Store extension `identifier` into the profile, with no page and no question (patch 0035): the store's
+/// signed CRX, checked against `manifest` (a copy's: the same type, and no permission it doesn't ask for). `completion`
+/// gets the patch's status (0: it didn't start), on the main thread, once: Failed "timed out after 180 s" when the
+/// engine hasn't answered by then.
+- (void)installFromWebStore:(NSString*)identifier
+                   manifest:(NSString*)manifest
+                  intoProfile:(DewProfileKind)kind
+                  profileID:(NSString*)profileID
+                 completion:(void (^)(DewProfileInstallStatus status, NSString* error))completion {
+  void (^completionCopy)(DewProfileInstallStatus, NSString*) = [completion copy];
+  void (^answer)(DewProfileInstallStatus, NSString*, NSString*) = nil;
+  AnswerOnceWithin(ProfileInstallTimeoutSeconds(), ^(DewProfileInstallStatus status, NSString*, NSString* error) {
+    completionCopy(status, error);
+  }, &answer);
+  void (^finish)(DewProfileInstallStatus, NSString*) = ^(DewProfileInstallStatus status, NSString* error) {
+    answer(status, @"", error);
+  };
+  if (!Installs().webstore) {
+    finish(DewProfileInstallNotStarted, kNoProfileInstalls);
+    return;
+  }
+  NSString* identifierCopy = [identifier copy];
+  NSString* manifestCopy = [manifest copy];
+  [self whenProfilePath:kind
+              profileID:profileID
+                    run:^(NSString* path) {
+                      if (!path) {
+                        finish(DewProfileInstallNotStarted, @"profile not loaded");
+                        return;
+                      }
+                      DewInstallDone done = ^(DewProfileInstallStatus status, NSString*, NSString* error) {
+                        finish(status, error);
+                      };
+                      void* context = (__bridge_retained void*)[done copy];
+                      if (!Installs().webstore(path.fileSystemRepresentation, identifierCopy.UTF8String, manifestCopy.UTF8String,
+                                               context, InstallDone)) {
+                        (void)(__bridge_transfer DewInstallDone)context;
+                        finish(DewProfileInstallNotStarted, @"not started (no such profile, or the manifest has no name)");
+                        return;
+                      }
+                      Log("extensions: installing %s from the Web Store into %s, directly", identifierCopy.UTF8String,
+                          path.lastPathComponent.UTF8String);
+                    }];
+}
+
+/// Loads the unpacked extension in `directory` into the profile, as "Load unpacked" does (patch 0035). `completion` gets
+/// the patch's status (0: it didn't start) and the id the folder gave.
+- (void)loadUnpackedAt:(NSString*)directory
+           intoProfile:(DewProfileKind)kind
+             profileID:(NSString*)profileID
+            completion:(void (^)(DewProfileInstallStatus status, NSString* identifier, NSString* error))completion {
+  void (^finish)(DewProfileInstallStatus, NSString*, NSString*) = nil;
+  AnswerOnceWithin(ProfileInstallTimeoutSeconds(), [completion copy], &finish);
+  if (!Installs().unpacked) {
+    finish(DewProfileInstallNotStarted, @"", kNoProfileInstalls);
+    return;
+  }
+  NSString* directoryCopy = [directory copy];
+  [self whenProfilePath:kind
+              profileID:profileID
+                    run:^(NSString* path) {
+                      if (!path) {
+                        finish(DewProfileInstallNotStarted, @"", @"profile not loaded");
+                        return;
+                      }
+                      DewInstallDone done = ^(DewProfileInstallStatus status, NSString* identifier, NSString* error) {
+                        finish(status, identifier, error);
+                      };
+                      void* context = (__bridge_retained void*)[done copy];
+                      if (!Installs().unpacked(path.fileSystemRepresentation, directoryCopy.fileSystemRepresentation, context,
+                                               InstallDone)) {
+                        (void)(__bridge_transfer DewInstallDone)context;
+                        finish(DewProfileInstallNotStarted, @"", @"not started (no such profile)");
+                      }
+                    }];
 }
 
 - (void)closeInternalPagesForKind:(DewProfileKind)kind profileID:(NSString*)profileID {
   DewProfileExtState* st = StateFor(kind, profileID);
-  if (st.store) {
-    [st.store close:YES];
-    st.store = nil;
-    st.storeReady = NO;
-  }
   if (st.manager) {
     [st.manager close:YES];
     st.manager = nil;
@@ -363,39 +473,6 @@ static NSArray<NSDictionary*>* ParseList(id value) {
 
 // MARK: Operations
 
-static NSString* StoreInstallScript(NSString* identifier, NSString* manifest, NSString* name) {
-  return [NSString stringWithFormat:@"(async () => { const id = %@; try { const r = await chrome.webstorePrivate.beginInstallWithManifest3({id, "
-                                     "manifest: %@, localizedName: %@}); if (r && r !== 'success') return 'begin:' + r; "
-                                     "await chrome.webstorePrivate.completeInstall(id); return 'ok'; } catch (e) { return 'error:' + "
-                                     "((e && e.message) || String(e)); } })()",
-                                    DewJSONStringLiteral(identifier), DewJSONStringLiteral(manifest), DewJSONStringLiteral(name)];
-}
-
-/// Runs the Web Store install script on `store`; `result` is 'ok', 'begin:<result>' or 'error:<message>' (or the
-/// DevTools error when the call outlived its timeout — the install may still complete).
-- (void)runStoreInstallOn:(DewBrowser*)store
-                extension:(NSString*)identifier
-                 manifest:(NSString*)manifest
-                     name:(NSString*)name
-               completion:(void (^)(NSString* result))completion {
-  [store setGhostOnScreenForDialogs:YES];
-  // With patch 0032 Chrome asks Dew instead of its dialog: yes for exactly this extension from this page. Without it
-  // Chrome's own dialog asks, a sheet of the store page's ghost ordered in for it.
-  DewExpectChromeExtensionPrompt(store, @"install", identifier, 120);
-  Eval(store, StoreInstallScript(identifier, manifest, name), YES, ^(id value, NSString* error) {
-    [store setGhostOnScreenForDialogs:NO];
-    completion([value isKindOfClass:NSString.class] ? value : (error ?: @"no result"));
-  });
-}
-
-static BOOL StoreResultMayInstall(NSString* result) {
-  // begin:* other than already_installed means Chrome won't install; DevTools timeouts may still complete.
-  if ([result hasPrefix:@"begin:"]) {
-    return [result containsString:@"already_installed"];
-  }
-  return ![result hasPrefix:@"error:"] || [result localizedCaseInsensitiveContainsString:@"already installed"];
-}
-
 - (void)isolated:(NSString*)profileID
     installFromStore:(DewExtensionInfo*)src
               report:(NSMutableArray<NSString*>*)report
@@ -413,44 +490,21 @@ static BOOL StoreResultMayInstall(NSString* result) {
   DewProfileExtState* st = StateFor(DewProfileKindIsolated, profileID);
   st.quietUntilMs = NowMs() + 120000;
   double t0 = NowMs();
-  __weak DewEngineCore* weakSelf = self;
-  [self withStorePageForKind:DewProfileKindIsolated
-                   profileID:profileID
-                   extension:src.identifier
-                       block:^(DewBrowser* store) {
-                         DewEngineCore* s = weakSelf;
-                         if (!s || !store) {
-                           [report addObject:[NSString stringWithFormat:@"install %@ (%@): Web Store page not available",
-                                                                        src.name, src.identifier]];
-                           next();
-                           return;
-                         }
-                         [s runStoreInstallOn:store
-                                    extension:src.identifier
-                                     manifest:manifest
-                                         name:src.name
-                                   completion:^(NSString* result) {
-                                     if (!StoreResultMayInstall(result)) {
-                                       st.quietUntilMs = NowMs() + 5000;
-                                       [report addObject:[NSString stringWithFormat:@"install %@ (%@) from the Web Store failed: %@",
-                                                                                    src.name, src.identifier, result]];
-                                       next();
-                                       return;
-                                     }
-                                     [weakSelf waitIsolated:profileID
-                                                  extension:src.identifier
-                                                  installed:YES
-                                                   deadline:NowMs() + 120000
-                                                 completion:^(BOOL ok, NSDictionary* item) {
-                                                   st.quietUntilMs = NowMs() + 8000;  // welcome tabs open right after the install
-                                                   [report addObject:[NSString stringWithFormat:@"install %@ (%@) from the Web Store: %@ (%@, %.0f ms)",
-                                                                                                src.name, src.identifier,
-                                                                                                ok ? @"installed" : @"not installed",
-                                                                                                result, NowMs() - t0]];
-                                                   next();
-                                                 }];
-                                   }];
-                       }];
+  [self installFromWebStore:src.identifier
+                   manifest:manifest
+                intoProfile:DewProfileKindIsolated
+                  profileID:profileID
+                 completion:^(DewProfileInstallStatus status, NSString* error) {
+                   const BOOL got = status == DewProfileInstallInstalled || status == DewProfileInstallAlreadyInstalled;
+                   st.quietUntilMs = NowMs() + (got ? 8000 : 5000);  // welcome tabs open right after the install
+                   [report addObject:[NSString stringWithFormat:@"install %@ (%@) from the Web Store, directly: %@ (%.0f ms)", src.name,
+                                                                src.identifier,
+                                                                status == DewProfileInstallInstalled          ? @"installed"
+                                                                : status == DewProfileInstallAlreadyInstalled ? @"already installed"
+                                                                                              : [@"not installed: " stringByAppendingString:error],
+                                                                NowMs() - t0]];
+                   next();
+                 }];
 }
 
 - (void)isolated:(NSString*)profileID
@@ -463,29 +517,16 @@ static BOOL StoreResultMayInstall(NSString* result) {
     next();
     return;
   }
-  [self withIsolatedManager:profileID
-                      block:^(DewBrowser* page) {
-                        if (!page) {
-                          [report addObject:[NSString stringWithFormat:@"load unpacked %@: management page not ready", src.name]];
-                          next();
-                          return;
-                        }
-                        [page setPendingFileChooserPath:dir];
-                        Eval(page, DewLoadUnpackedScript(dir), YES, ^(id value, NSString* error) {
-                          NSDictionary* d = [value isKindOfClass:NSString.class]
-                                                ? [NSJSONSerialization JSONObjectWithData:[value dataUsingEncoding:NSUTF8StringEncoding]
-                                                                                  options:0
-                                                                                    error:nil]
-                                                : nil;
-                          NSString* loaded = [d[@"id"] isKindOfClass:NSString.class] ? d[@"id"] : nil;
-                          NSString* err = [d[@"err"] isKindOfClass:NSString.class] ? d[@"err"] : error;
-                          [report addObject:[NSString stringWithFormat:@"load unpacked %@ (%@) from %@: %@", src.name, src.identifier,
-                                                                       dir, [loaded isEqualToString:src.identifier]
-                                                                                ? @"loaded"
-                                                                                : [NSString stringWithFormat:@"FAILED id=%@ err=%@", loaded, err]]];
-                          next();
-                        });
-                      }];
+  [self loadUnpackedAt:dir
+           intoProfile:DewProfileKindIsolated
+             profileID:profileID
+            completion:^(DewProfileInstallStatus status, NSString* loaded, NSString* error) {
+              [report addObject:[NSString stringWithFormat:@"load unpacked %@ (%@) from %@: %@", src.name, src.identifier, dir,
+                                                           status == DewProfileInstallInstalled && [loaded isEqualToString:src.identifier]
+                                                               ? @"loaded"
+                                                               : [NSString stringWithFormat:@"FAILED id=%@ err=%@", loaded, error]]];
+              next();
+            }];
 }
 
 - (void)isolated:(NSString*)profileID
@@ -759,60 +800,44 @@ static BOOL StoreResultMayInstall(NSString* result) {
                                  fromProfile:(NSString*)profileID {
   __weak DewEngineCore* weakSelf = self;
   NSString* manifestCopy = [manifest copy];
-  NSString* nameCopy = [name copy];
+  // The isolated profile has it without a sync: its next sync runs even when it asks for what the last one did
+  // (before the shared list changes, so the sync that change starts sees it).
+  void (^profileChanged)(void) = ^{
+    DewEngineCore* s = weakSelf;
+    id<DewEngineDelegate> delegate = s.delegate;
+    if (s && [delegate respondsToSelector:@selector(engine:isolatedProfileExtensionsChangedByPage:)]) {
+      [delegate engine:s isolatedProfileExtensionsChangedByPage:profileID];
+    }
+  };
   EnqueueJob(^(void (^done)(void)) {
-    // The page's own install (in the isolated profile, with its dialog and download) goes first: one install at a time.
-    [weakSelf waitIsolated:profileID
-                 extension:identifier
-                 installed:YES
-                  deadline:NowMs() + 120000
-                completion:^(BOOL installedThere, NSDictionary*) {
-      DewEngineCore* s = weakSelf;
-      if (!s || s.isQuitting || s.isShutDown) {
-        done();
+    DewEngineCore* s = weakSelf;
+    if (!s || s.isQuitting || s.isShutDown) {
+      done();
+      return;
+    }
+    [s refreshExtensionsWithCompletion:^{
+      DewEngineCore* s2 = weakSelf;
+      if (!s2 || [s2 extensionWithIdentifier:identifier]) {
+        profileChanged();
+        done();  // already in the shared profile
         return;
       }
-      Log("extensions: %s %s in isolated profile %s; mirroring into the shared profile", identifier.UTF8String,
-          installedThere ? "installed" : "not (yet) installed", profileID.UTF8String);
-      [s refreshExtensionsWithCompletion:^{
-        DewEngineCore* s2 = weakSelf;
-        if (!s2 || [s2 extensionWithIdentifier:identifier]) {
-          [s2 closeInternalPagesForKind:DewProfileKindIsolated profileID:profileID];
-          done();  // already in the shared profile
-          return;
-        }
-        [s2 withStorePageForKind:DewProfileKindShared
-                       profileID:nil
-                       extension:identifier
-                           block:^(DewBrowser* store) {
-                             DewEngineCore* s3 = weakSelf;
-                             if (!s3 || !store) {
-                               Log("extensions: mirror install of %s into the shared profile: no store page", identifier.UTF8String);
-                               [s3 closeInternalPagesForKind:DewProfileKindShared profileID:nil];
-                               done();
-                               return;
-                             }
-                             [s3 suppressPostInstallTabsFor:60];
-                             [s3 runStoreInstallOn:store
-                                         extension:identifier
-                                          manifest:manifestCopy
-                                              name:nameCopy
-                                        completion:^(NSString* result) {
-                                          Log("extensions: mirror install of %s into the shared profile: %s", identifier.UTF8String,
-                                              result.UTF8String);
-                                          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                                            DewEngineCore* s4 = weakSelf;
-                                            [s4 closeInternalPagesForKind:DewProfileKindShared profileID:nil];
-                                            [s4 closeInternalPagesForKind:DewProfileKindIsolated profileID:profileID];
-                                            [s4 refreshExtensionsWithCompletion:^{
-                                              DewEngineCore* s5 = weakSelf;
-                                              [s5.delegate engineExtensionsDidChange:s5];
-                                              done();
-                                            }];
-                                          });
-                                        }];
-                           }];
-      }];
+      double t0 = NowMs();
+      [s2 suppressPostInstallTabsFor:60];
+      [s2 installFromWebStore:identifier
+                     manifest:manifestCopy
+                  intoProfile:DewProfileKindShared
+                    profileID:nil
+                   completion:^(DewProfileInstallStatus status, NSString* error) {
+                     Log("extensions: mirror install of %s (installed in isolated profile %s) into the shared profile: %s (%.0f ms)",
+                         identifier.UTF8String, profileID.UTF8String, StoreResult(status, error).UTF8String, NowMs() - t0);
+                     profileChanged();
+                     [weakSelf refreshExtensionsWithCompletion:^{
+                       DewEngineCore* s3 = weakSelf;
+                       [s3.delegate engineExtensionsDidChange:s3];
+                       done();
+                     }];
+                   }];
     }];
   });
 }
@@ -825,7 +850,6 @@ static BOOL StoreResultMayInstall(NSString* result) {
                                      completion:(void (^)(BOOL installed, NSString* result))completion {
   __weak DewEngineCore* weakSelf = self;
   NSString* manifestCopy = [manifest copy];
-  NSString* nameCopy = [name copy];
   void (^completionCopy)(BOOL, NSString*) = [completion copy];
   // Called once: by the job, or with "account closed" when the account's profile closes first.
   NSNumber* token = @(++g_nextPendingInstall);
@@ -860,40 +884,28 @@ static BOOL StoreResultMayInstall(NSString* result) {
         return;
       }
       double t0 = NowMs();
-      [s2 withStorePageForKind:DewProfileKindShared
-                     profileID:nil
-                     extension:identifier
-                         block:^(DewBrowser* store) {
-                           DewEngineCore* s3 = weakSelf;
-                           if (!s3 || !store) {
-                             Log("extensions: install of %s from a private page: no store page in the shared profile",
-                                 identifier.UTF8String);
-                             [s3 closeInternalPagesForKind:DewProfileKindShared profileID:nil];
-                             finish(NO, @"no store page");
-                             done();
-                             return;
-                           }
-                           [s3 suppressPostInstallTabsFor:60];
-                           [s3 runStoreInstallOn:store
-                                       extension:identifier
-                                        manifest:manifestCopy
-                                            name:nameCopy
-                                      completion:^(NSString* result) {
-                                        [weakSelf storeAnsweredQuietInstall:identifier mayInstall:StoreResultMayInstall(result)];
-                                        [weakSelf waitShared:identifier
-                                                    deadline:NowMs() + (StoreResultMayInstall(result) ? 60000 : 0)
-                                                  completion:^(BOOL installed) {
-                                                    DewEngineCore* s4 = weakSelf;
-                                                    Log("extensions: install of %s from a private page into the shared profile: %s "
-                                                        "(%s, %.0f ms)", identifier.UTF8String, installed ? "installed" : "NOT installed",
-                                                        result.UTF8String, NowMs() - t0);
-                                                    [s4 closeInternalPagesForKind:DewProfileKindShared profileID:nil];
-                                                    [s4.delegate engineExtensionsDidChange:s4];
-                                                    finish(installed, result);
-                                                    done();
-                                                  }];
-                                      }];
-                         }];
+      [s2 suppressPostInstallTabsFor:60];
+      [s2 installFromWebStore:identifier
+                     manifest:manifestCopy
+                  intoProfile:DewProfileKindShared
+                    profileID:nil
+                   completion:^(DewProfileInstallStatus status, NSString* error) {
+                     const BOOL got = status == DewProfileInstallInstalled || status == DewProfileInstallAlreadyInstalled;
+                     NSString* result = StoreResult(status, error);
+                     [weakSelf storeAnsweredQuietInstall:identifier mayInstall:got];
+                     // Dew's list (read from the management page) catches up with Chrome's.
+                     [weakSelf waitShared:identifier
+                                 deadline:NowMs() + (got ? 10000 : 0)
+                               completion:^(BOOL installed) {
+                                 DewEngineCore* s3 = weakSelf;
+                                 Log("extensions: install of %s into the shared profile (a private page's, or an import's): %s "
+                                     "(%s, %.0f ms)", identifier.UTF8String, installed ? "installed" : "NOT installed",
+                                     result.UTF8String, NowMs() - t0);
+                                 [s3.delegate engineExtensionsDidChange:s3];
+                                 finish(installed, result);
+                                 done();
+                               }];
+                   }];
     }];
   });
 }

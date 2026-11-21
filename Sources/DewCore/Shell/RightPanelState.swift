@@ -14,7 +14,7 @@ import Observation
 ///   finished (`closeAnimationDidComplete()`).
 /// - `showHover`: drag-to-split hover mode (dragging a main tab while the panel is closed overlays it).
 ///
-/// Persisted keys (native plist values): `rightPanelWidth` (Double), `showRightPanel` (Bool),
+/// Persisted keys (native plist values, in the window's own layout: `ShellLayoutStore`): `rightPanelWidth` (Double), `showRightPanel` (Bool),
 /// `sideViewType` (String raw value; an extension popup persists as "extensions", other modals restore
 /// as `.home`).
 ///
@@ -27,7 +27,12 @@ import Observation
 public final class RightPanelState {
   /// The split screen's divider is being dragged: its width follows the pointer, not an animation (the window keeps its
   /// cursor rects for that, `RootView`). Not observed: nothing redraws for it.
-  @ObservationIgnored public var dividerDragging = false
+  @ObservationIgnored public var dividerDragging = false {
+    didSet { if !dividerDragging { savePendingWidth() } }
+  }
+  /// What a divider drag would save (showing, and the width when requested open), saved once when it ends: each save
+  /// rewrites the windows' layouts (`ShellLayoutStore`), too much for every drag event.
+  @ObservationIgnored private var pendingWidthSave: (showing: Bool, width: Double?)?
   public static let minWidth: CGFloat = 200
   public static let initialWidth: CGFloat = 400
   /// Delay between setting `contentWidth` and `width` when opening.
@@ -37,14 +42,11 @@ public final class RightPanelState {
     static let width = "rightPanelWidth"
     static let showing = "showRightPanel"
     static let sideViewType = "sideViewType"
+    static let all = [width, showing, sideViewType]
   }
 
-  @ObservationIgnored private let defaults: UserDefaults
-  /// More windows (2026-10-23): only the active window's panel is saved (`LayoutState.persists`). Turned on, it
-  /// saves the panel as it is now.
-  @ObservationIgnored public var persists = true {
-    didSet { if persists && !oldValue { persistNow() } }
-  }
+  /// This window's saved layout: each window saves its own, as it changes.
+  @ObservationIgnored private let store: ShellLayoutStore
   @ObservationIgnored private let scheduler: any ShellScheduler
   /// Current main-window width, or `nil` when unknown (then only the minimum applies).
   @ObservationIgnored public var windowWidthProvider: @MainActor () -> CGFloat?
@@ -63,26 +65,35 @@ public final class RightPanelState {
   @ObservationIgnored private var contentCollapsePending = false
 
   /// - Parameters:
-  ///   - defaults: store for the persisted keys (inject a named suite in tests).
+  ///   - defaults: store for the plain keys (inject a named suite in tests).
   ///   - scheduler: runs the 10 ms second step of the two-step open.
   ///   - windowWidth: provider of the main window's width (`NSWindow.frame.width`).
-  public init(
+  public convenience init(
     defaults: UserDefaults,
     scheduler: any ShellScheduler,
     windowWidth: @escaping @MainActor () -> CGFloat? = { nil }
   ) {
-    self.defaults = defaults
+    self.init(store: ShellLayoutStore(defaults: defaults), scheduler: scheduler, windowWidth: windowWidth)
+  }
+
+  /// - Parameter store: the window's own saved layout (`AppState.windowID`).
+  public init(
+    store: ShellLayoutStore,
+    scheduler: any ShellScheduler,
+    windowWidth: @escaping @MainActor () -> CGFloat? = { nil }
+  ) {
+    self.store = store
     self.scheduler = scheduler
     self.windowWidthProvider = windowWidth
 
-    let savedWidth = ShellDefaults.double(defaults, DefaultsKey.width).map { CGFloat($0) } ?? Self.initialWidth
-    let savedShowing = ShellDefaults.bool(defaults, DefaultsKey.showing) ?? false
+    let savedWidth = store.double(DefaultsKey.width).map { CGFloat($0) } ?? Self.initialWidth
+    let savedShowing = store.bool(DefaultsKey.showing) ?? false
     let initialWidth = savedShowing ? savedWidth : 0
 
     self.savedWidth = savedWidth
     self.storedWidth = initialWidth
     self.contentWidth = initialWidth
-    let restoredType = ShellDefaults.string(defaults, DefaultsKey.sideViewType) ?? SideViewType.home.rawValue
+    let restoredType = store.string(DefaultsKey.sideViewType) ?? SideViewType.home.rawValue
     self.sideViewType = SideViewType(rawValue: restoredType) ?? .home
   }
 
@@ -102,7 +113,7 @@ public final class RightPanelState {
           if let self, self.leftSideView?.type == left { self.leftSideView = (left, Date()) }
         }
       }
-      if persists { ShellDefaults.set(persistedSideViewType.rawValue, defaults, DefaultsKey.sideViewType) }
+      store.set(persistedSideViewType.rawValue, DefaultsKey.sideViewType)
       fitToWindow()
     }
   }
@@ -162,14 +173,6 @@ public final class RightPanelState {
   private func extensionSidePanelLeft(_ extensionID: String) {
     extensionSidePanelReturn = nil
     extensionSidePanelDidLeave?(extensionID)
-  }
-
-  /// Saves the panel (this window became the active one).
-  public func persistNow() {
-    guard persists else { return }
-    ShellDefaults.set(persistedSideViewType.rawValue, defaults, DefaultsKey.sideViewType)
-    ShellDefaults.set(extensionSidePanelReturn?.showing ?? showing, defaults, DefaultsKey.showing)
-    ShellDefaults.set(Double(savedWidth), defaults, DefaultsKey.width)
   }
 
   // MARK: - Width
@@ -321,6 +324,13 @@ public final class RightPanelState {
     }
   }
 
+  private func savePendingWidth() {
+    guard let pending = pendingWidthSave else { return }
+    pendingWidthSave = nil
+    store.set(pending.showing, DefaultsKey.showing)
+    if let width = pending.width { store.set(width, DefaultsKey.width) }
+  }
+
   private func clampedWidth(_ proposed: CGFloat) -> CGFloat {
     let width = min(proposed, maxWidth)
     return width >= Self.minWidth ? width : 0
@@ -332,11 +342,10 @@ public final class RightPanelState {
     // Persisted from the requested value (see `savedWidth`).
     let requestedShowing = proposed >= Self.minWidth && proposed.isFinite
     // An extension's side panel isn't restored at launch: what it took the panel from is.
-    if persists { ShellDefaults.set(extensionSidePanelReturn?.showing ?? requestedShowing, defaults, DefaultsKey.showing) }
-    if requestedShowing {
-      if persists { ShellDefaults.set(Double(proposed), defaults, DefaultsKey.width) }
-      savedWidth = proposed
-    }
+    let widthToSave = requestedShowing ? Double(proposed) : pendingWidthSave?.width
+    pendingWidthSave = (extensionSidePanelReturn?.showing ?? requestedShowing, widthToSave)
+    if !dividerDragging { savePendingWidth() }
+    if requestedShowing { savedWidth = proposed }
 
     storedWidth = width
     if updatesContent {

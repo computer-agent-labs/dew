@@ -76,8 +76,14 @@ extension UISuites {
         let br = try ctx.unwrap(app.runtime.browser(for: tab), "page browser")
         br.load(URL(string: "https://chromewebstore.google.com/detail/aghfnjkcakhmadgdomlmlhhaocbkloab")!)
         let button = "[...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))"
+        var rejected = false
         try await ctx.waitUntil("the store shows Add to Dew, with Dew's install hook", timeout: 60, poll: 0.25) {
-          (try? await ctx.js(br, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew) && !!(\(button))").bool) == true
+          // In Europe Google's consent page comes first (`rejectGoogleConsent`).
+          if !rejected, await ctx.rejectGoogleConsent(br) {
+            rejected = true
+            return false
+          }
+          return (try? await ctx.js(br, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew) && !!(\(button))").bool) == true
         }
         await ctx.sleep(1)  // the store's own scripts wire the button after it shows
         // The store's button can be there before its handler is: click again until Dew answers (at most 3 times).

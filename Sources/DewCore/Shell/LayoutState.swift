@@ -15,8 +15,10 @@ import Observation
 ///
 /// There is no onboarding walkthrough gate: widths below the minimum always collapse the sidebar.
 ///
-/// Persisted keys (native plist values): `leftPanelWidth` (Double), `showLeftPanel` (Bool),
-/// `leftPanelFloatingEnabled` (Bool), `isSmallWindow` (Bool), `showLeftPanelCached` (Bool, only while small).
+/// Persisted keys (native plist values, in the window's own layout: `ShellLayoutStore`): `leftPanelWidth` (Double),
+/// `showLeftPanel` (Bool), `leftPanelFloatingEnabled` (Bool), `isSmallWindow` (Bool), `showLeftPanelCached` (Bool, only
+/// while small). In focus mode the sidebar's shown and docked aren't saved: focus mode isn't restored at launch, so the
+/// window comes back with its sidebar as it was before focus mode.
 @MainActor
 @Observable
 public final class LayoutState {
@@ -44,57 +46,83 @@ public final class LayoutState {
     static let leftPanelFloatingEnabled = "leftPanelFloatingEnabled"
     static let isSmallWindow = "isSmallWindow"
     static let showLeftPanelCached = "showLeftPanelCached"
+    static let all = [leftPanelWidth, showLeftPanel, leftPanelFloatingEnabled, isSmallWindow, showLeftPanelCached]
   }
 
-  @ObservationIgnored private let defaults: UserDefaults
+  /// This window's saved layout (each window saves its own, as it changes).
+  @ObservationIgnored private let store: ShellLayoutStore
 
-  /// More windows (2026-10-23): each window has its own layout, and only the active one's is saved (the next
-  /// launch's first window takes it). Turned on, it saves the layout as it is now.
-  @ObservationIgnored public var persists = true {
-    didSet { if persists && !oldValue { persistNow() } }
-  }
-
-  /// Saves the whole layout (this window became the active one).
-  public func persistNow() {
-    guard persists else { return }
-    ShellDefaults.set(showLeftPanel, defaults, DefaultsKey.showLeftPanel)
-    ShellDefaults.set(Double(savedLeftPanelWidth), defaults, DefaultsKey.leftPanelWidth)
-    ShellDefaults.set(leftPanelFloatingEnabled, defaults, DefaultsKey.leftPanelFloatingEnabled)
-    ShellDefaults.set(isSmallWindow, defaults, DefaultsKey.isSmallWindow)
-    persistShowLeftPanelCached()
-  }
-
-  /// Whether a small window's sidebar was docked goes with the small-window mode, so a window widened after a relaunch
-  /// (or a new window opened wide from it) docks it again as the same window would have.
+  /// Whether a small window's sidebar was docked goes with the small-window mode, so the same window widened after a
+  /// relaunch (or a new window opened wide from it) docks it again as it would have. Not in focus mode, whose own
+  /// memory of it (`AppFocusState`) isn't saved: the saved layout is the one outside focus mode
+  /// (`persistSmallWindowInFocusMode`).
   private func persistShowLeftPanelCached() {
-    guard persists else { return }
+    guard !focusModeActive else { return }
     if let showLeftPanelCached {
-      ShellDefaults.set(showLeftPanelCached, defaults, DefaultsKey.showLeftPanelCached)
+      store.set(showLeftPanelCached, DefaultsKey.showLeftPanelCached)
     } else {
-      defaults.removeObject(forKey: DefaultsKey.showLeftPanelCached)
+      store.remove(DefaultsKey.showLeftPanelCached)
     }
+  }
+
+  /// The window got small or wide in focus mode: the saved layout, the one outside focus mode (focus mode isn't
+  /// restored at launch), changes as it would have outside it. Small: a docked sidebar hides and floats, remembering it
+  /// was docked; wide: one that was docked docks again. It's what ending focus mode then gives (`AppFocusState`, which
+  /// hands "was docked" between the two memories), so a window quit in focus mode comes back as ending it would have
+  /// left it.
+  private func persistSmallWindowInFocusMode() {
+    let savedShown = store.bool(DefaultsKey.showLeftPanel) ?? true
+    let savedFloating = store.bool(DefaultsKey.leftPanelFloatingEnabled) ?? !savedShown
+    if isSmallWindow {
+      store.set(savedShown && !savedFloating, DefaultsKey.showLeftPanelCached)
+      store.set(false, DefaultsKey.showLeftPanel)
+      store.set(true, DefaultsKey.leftPanelFloatingEnabled)
+    } else {
+      if store.bool(DefaultsKey.showLeftPanelCached) == true {
+        store.set(true, DefaultsKey.showLeftPanel)
+        store.set(false, DefaultsKey.leftPanelFloatingEnabled)
+      }
+      store.remove(DefaultsKey.showLeftPanelCached)
+    }
+  }
+
+  /// Focus mode's hidden floating sidebar isn't saved (focus mode isn't restored at launch).
+  private func persistSidebarShown(_ shown: Bool) {
+    if !focusModeActive { store.set(shown, DefaultsKey.showLeftPanel) }
   }
 
   // MARK: - Init
 
   /// - Parameters:
-  ///   - defaults: store for the persisted keys (inject a named suite in tests).
+  ///   - defaults: store for the plain keys (inject a named suite in tests).
   ///   - autoHideTopBar: initial value of the "always show top bar" preference, inverted
   ///     (`AppPreference.enableAutoHideTopbar`). Keep `autoHideTopBar` in sync afterwards.
-  public init(defaults: UserDefaults, autoHideTopBar: Bool = false) {
-    self.defaults = defaults
+  public convenience init(defaults: UserDefaults, autoHideTopBar: Bool = false) {
+    self.init(store: ShellLayoutStore(defaults: defaults), autoHideTopBar: autoHideTopBar)
+  }
 
-    let saved = ShellDefaults.double(defaults, DefaultsKey.leftPanelWidth).map { CGFloat($0) }
+  /// - Parameter store: the window's own saved layout (`AppState.windowID`).
+  public init(store: ShellLayoutStore, autoHideTopBar: Bool = false) {
+    self.store = store
+
+    let saved = store.double(DefaultsKey.leftPanelWidth).map { CGFloat($0) }
     let savedWidth = Self.clampSavedWidth(saved ?? Self.defaultLeftPanelWidth)
-    let showLeftPanel = ShellDefaults.bool(defaults, DefaultsKey.showLeftPanel) ?? true
-    let floating = ShellDefaults.bool(defaults, DefaultsKey.leftPanelFloatingEnabled) ?? !showLeftPanel
+    var showLeftPanel = store.bool(DefaultsKey.showLeftPanel) ?? true
+    var floating = store.bool(DefaultsKey.leftPanelFloatingEnabled) ?? !showLeftPanel
+    let small = store.bool(DefaultsKey.isSmallWindow) ?? false
+    var cached: Bool?
+    if small {
+      // A small window's sidebar is floating and hidden; one saved docked remembers it was, to dock it again once wide.
+      cached = store.bool(DefaultsKey.showLeftPanelCached) ?? (showLeftPanel && !floating)
+      showLeftPanel = false
+      floating = true
+    }
 
     self.savedLeftPanelWidth = savedWidth
     self.leftPanelFloatingEnabled = floating
     self.storedLeftPanelWidth = (!floating && showLeftPanel) ? savedWidth : 0
-    let small = ShellDefaults.bool(defaults, DefaultsKey.isSmallWindow) ?? false
     self.isSmallWindow = small
-    self.showLeftPanelCached = small ? ShellDefaults.bool(defaults, DefaultsKey.showLeftPanelCached) : nil
+    self.showLeftPanelCached = cached
     self.autoHideTopBar = autoHideTopBar
     self.currentShowTopBar = !autoHideTopBar
   }
@@ -128,7 +156,7 @@ public final class LayoutState {
 
   /// `true` = overlay sidebar revealed on edge hover; `false` = docked (pushes content).
   public var leftPanelFloatingEnabled: Bool {
-    didSet { if persists { ShellDefaults.set(leftPanelFloatingEnabled, defaults, DefaultsKey.leftPanelFloatingEnabled) } }
+    didSet { if !focusModeActive { store.set(leftPanelFloatingEnabled, DefaultsKey.leftPanelFloatingEnabled) } }
   }
 
   /// Small-window mode (window narrower than `smallWindowWidthThreshold`): hides the sidebar and forces
@@ -136,7 +164,8 @@ public final class LayoutState {
   public var isSmallWindow: Bool {
     didSet {
       guard oldValue != isSmallWindow else { return }
-      if persists { ShellDefaults.set(isSmallWindow, defaults, DefaultsKey.isSmallWindow) }
+      store.set(isSmallWindow, DefaultsKey.isSmallWindow)
+      if focusModeActive { persistSmallWindowInFocusMode() }
 
       if isSmallWindow {
         showLeftPanelCached = showLeftPanel && !leftPanelFloatingEnabled
@@ -278,11 +307,11 @@ public final class LayoutState {
     }
 
     let shown = width >= Self.minLeftPanelWidth
-    if persists { ShellDefaults.set(shown, defaults, DefaultsKey.showLeftPanel) }
+    persistSidebarShown(shown)
     if shown {
       // The clamped value: a drag released past 350 must not save e.g. 450 and later restore or keep open a sidebar
       // wider than the maximum.
-      if persists { ShellDefaults.set(Double(width), defaults, DefaultsKey.leftPanelWidth) }
+      store.set(Double(width), DefaultsKey.leftPanelWidth)
       savedLeftPanelWidth = width
     }
 

@@ -17,8 +17,11 @@ public enum AIFeature: String, CaseIterable, Sendable {
   /// Mac's own (not synced: the folders are this Mac's) and not in `dew settings`, so no agent can turn it on for
   /// Dew Agent.
   case files
-  /// Look it up: a web search and the sources' text, made into a report.
-  case lookItUp
+  /// Your agents: Dew Agent sees the person's other agents running on this Mac (Claude Code, Codex, OpenCode, OpenClaw,
+  /// Hermes), reads their conversations and messages them, each send on a card. A chat's requests are its once the chat
+  /// has read an agent (`DewAgentFileAccess.feature`). Off until the person turns it on, this Mac's own and not in `dew
+  /// settings`, as Use your files: no agent can turn it on for Dew Agent.
+  case agents
   /// Magic Previews: hold ⌘ over a link (the linked page's text).
   case previews
   /// Summarize: a report on the page (its text; on a search engine's results page, its search too).
@@ -40,7 +43,7 @@ public enum AIFeature: String, CaseIterable, Sendable {
 
   public var group: Group {
     switch self {
-    case .chat, .voice, .files, .lookItUp: return .dewAgent
+    case .chat, .voice, .files, .agents: return .dewAgent
     case .previews, .summaries, .rewrite: return .reading
     case .names, .tidyDownloads, .tidyTabs: return .organizing
     }
@@ -52,7 +55,7 @@ public enum AIFeature: String, CaseIterable, Sendable {
     case .chat: return "Ask Dew"
     case .voice: return "Ask by voice"
     case .files: return "Use your files"
-    case .lookItUp: return "Look it up"
+    case .agents: return "Your agents"
     case .previews: return "Magic Previews"
     case .summaries: return "Summarize pages"
     case .rewrite: return "Reword and translate"
@@ -68,7 +71,7 @@ public enum AIFeature: String, CaseIterable, Sendable {
     case .chat: return "Chat about a page or a selection."
     case .voice: return "Ask out loud from the command bar."
     case .files: return "Read files in folders you choose."
-    case .lookItUp: return "Search the web for a short answer."
+    case .agents: return "See and message your other AI agents on this Mac."
     case .previews: return "Hold ⌘ over a link for a summary."
     case .summaries: return "A short report on the page you're on."
     case .rewrite: return "Simpler, shorter or another language."
@@ -85,7 +88,7 @@ public enum AIFeature: String, CaseIterable, Sendable {
     case .chat: return "dewAgentChat"
     case .voice: return "dewAgentVoice"
     case .files: return "dewAgentFiles"
-    case .lookItUp: return "dewAgentLookItUp"
+    case .agents: return "dewAgentHub"
     case .previews: return "magicPreviews"
     case .summaries: return "dewAgentSummaries"
     case .rewrite: return "dewAgentRewrite"
@@ -106,14 +109,14 @@ public enum AIFeature: String, CaseIterable, Sendable {
 
   /// The feature it works through, which must be on too: voice questions are asked in the chat, and so are questions
   /// about files.
-  public var requires: AIFeature? { self == .voice || self == .files ? .chat : nil }
+  public var requires: AIFeature? { self == .voice || self == .files || self == .agents ? .chat : nil }
 
   /// Its switch before the person sets it: on, as before there were switches; Use your files off.
-  public var defaultOn: Bool { self != .files }
+  public var defaultOn: Bool { self != .files && self != .agents }
 
   /// Synced with the account's Dew Agent settings record, and settable with `dew settings`. Use your files is neither: the
   /// folders are this Mac's, and an agent mustn't be able to give Dew Agent the person's files.
-  public var syncs: Bool { self != .files }
+  public var syncs: Bool { self != .files && self != .agents }
 
   /// The features whose switches sync and `dew settings` sets.
   public static var synced: [AIFeature] { allCases.filter(\.syncs) }
@@ -207,6 +210,12 @@ public final class AIControls {
 
   /// The feature's own switch, whatever "AI" is.
   public func isSwitchedOn(_ feature: AIFeature) -> Bool { switches[feature] ?? feature.defaultOn }
+
+  /// Its own switch is off and is all that keeps it off: turning that on makes it on ("AI" and the feature it works
+  /// through are on). What Dew Agent's turn-on card offers (`DewAgentFeatureOffers`).
+  public func canTurnOn(_ feature: AIFeature) -> Bool {
+    enabled && !isSwitchedOn(feature) && feature.requires.map(isSwitchedOn) != false
+  }
 
   public func set(_ feature: AIFeature, on: Bool) {
     guard switches[feature] != on else { return }

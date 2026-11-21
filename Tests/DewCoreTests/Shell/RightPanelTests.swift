@@ -341,6 +341,45 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertEqual(testDefaults.double(forKey: "rightPanelWidth"), 300, "hidden width keeps the saved width")
   }
 
+  /// Each window saves its own panel (whether it had the right panel open), never the plain keys.
+  func testEachWindowSavesItsOwnPanel() {
+    let (a, b) = (UUID(), UUID())
+    let first = RightPanelState(store: ShellLayoutStore(defaults: testDefaults, windowID: a), scheduler: scheduler)
+    let second = RightPanelState(store: ShellLayoutStore(defaults: testDefaults, windowID: b), scheduler: scheduler)
+    second.sideViewType = .downloadManager
+    second.width = 320
+    first.width = 0
+
+    let firstAgain = RightPanelState(store: ShellLayoutStore(defaults: testDefaults, windowID: a), scheduler: scheduler)
+    let secondAgain = RightPanelState(store: ShellLayoutStore(defaults: testDefaults, windowID: b), scheduler: scheduler)
+    XCTAssertFalse(firstAgain.showing)
+    XCTAssertEqual(firstAgain.sideViewType, .home)
+    XCTAssertTrue(secondAgain.showing)
+    XCTAssertEqual(secondAgain.width, 320)
+    XCTAssertEqual(secondAgain.sideViewType, .downloadManager)
+    for key in RightPanelState.DefaultsKey.all { XCTAssertNil(testDefaults.object(forKey: key), key) }
+  }
+
+  /// A divider drag saves the panel once, when it ends: each save rewrites every window's layout.
+  func testADividerDragSavesThePanelWhenItEnds() {
+    let panel = makePanel(windowWidth: nil)
+    panel.width = 300
+    panel.dividerDragging = true
+    panel.width = 340
+    panel.width = 360
+    XCTAssertEqual(testDefaults.double(forKey: "rightPanelWidth"), 300, "not saved mid-drag")
+    panel.dividerDragging = false
+    XCTAssertEqual(testDefaults.double(forKey: "rightPanelWidth"), 360, "the width it ended at")
+    XCTAssertTrue(testDefaults.bool(forKey: "showRightPanel"))
+
+    panel.dividerDragging = true
+    panel.width = 120
+    XCTAssertTrue(testDefaults.bool(forKey: "showRightPanel"), "not saved mid-drag")
+    panel.dividerDragging = false
+    XCTAssertFalse(testDefaults.bool(forKey: "showRightPanel"), "dragged closed")
+    XCTAssertEqual(testDefaults.double(forKey: "rightPanelWidth"), 360, "its width kept")
+  }
+
   func testRestoresOpenPanelFromDefaults() {
     testDefaults.set(350.0, forKey: "rightPanelWidth")
     testDefaults.set(true, forKey: "showRightPanel")

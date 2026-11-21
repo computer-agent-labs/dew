@@ -19,7 +19,8 @@ final class AgentSwitchGateTests: XCTestCase {
 
   func testOffAsksInADewThatAsks() {
     let gate = AgentSwitchGate()
-    for argv in [["tabs"], ["open", "https://example.com"], ["status"], ["batch"], ["connect"], ["session", "start"]] {
+    // `dew reply` too, since it shouldn't work while agents are off: Dew follows the agent's answer instead.
+    for argv in [["tabs"], ["open", "https://example.com"], ["status"], ["batch"], ["connect"], ["session", "start"], ["reply", "KQ7MZ", "done"]] {
       XCTAssertEqual(gate.decide(argv, isOn: false, asks: true, now: now), .ask, "\(argv)")
     }
   }
@@ -27,6 +28,7 @@ final class AgentSwitchGateTests: XCTestCase {
   func testOffRefusesAtOnceInADewThatDoesntAsk() {
     // Dev copies and test runs (`AgentPermissions.asks` off): off means off, as before.
     XCTAssertEqual(AgentSwitchGate().decide(["tabs"], isOn: false, asks: false, now: now), .refuse(.off))
+    XCTAssertEqual(AgentSwitchGate().decide(["reply", "KQ7MZ", "done"], isOn: false, asks: false, now: now), .refuse(.off))
   }
 
   func testWhatDescribesDewIsAnsweredWhileOff() {

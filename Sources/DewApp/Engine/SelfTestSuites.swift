@@ -2036,7 +2036,7 @@ extension SelfTestRunner {
     ext.onInstallRequest = { requests.append($0) }
     defer { ext.onInstallRequest = nil }
     let tab = harness.newTab(url: URL(string: "https://chromewebstore.google.com/detail/\(uBOL)")!)
-    let loaded = await waitLoaded(tab.handle, timeout: 30)
+    let loaded = await waitStoreLoaded(tab.handle)
     let hook = await evalWait(tab.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
                               equals: "true", timeout: 10)
     check("webstore-hook-installed", loaded && hook == "true", "loaded=\(loaded) hook=\(hook ?? "nil") url=\(tab.handle.state.url?.absoluteString ?? "nil")")
@@ -2141,7 +2141,7 @@ extension SelfTestRunner {
     defer { ext.onInstallRequest = nil }
     let tab = harness.newTab(url: URL(string: "https://chromewebstore.google.com/detail/\(id)")!, profile: profile, select: false)
     defer { tab.handle.close(force: true) }
-    let loaded = await waitLoaded(tab.handle, timeout: 30)
+    let loaded = await waitStoreLoaded(tab.handle)
     _ = await evalWait(tab.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
                        equals: "true", timeout: 15)
     _ = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
@@ -4348,7 +4348,7 @@ extension SelfTestRunner {
     defer { ext.onInstallRequest = nil }
     let tab = harness.newTab(url: URL(string: "https://chromewebstore.google.com/detail/\(id)")!)
     defer { tab.handle.close(force: true) }
-    let loaded = await waitLoaded(tab.handle, timeout: 30)
+    let loaded = await waitStoreLoaded(tab.handle)
     _ = await evalWait(tab.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
                        equals: "true", timeout: 15)
     _ = await evalWait(tab.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
@@ -4363,6 +4363,38 @@ extension SelfTestRunner {
   }
 
   /// Waits until the engine finished `count` isolated-profile syncs; returns the profile's last report.
+  /// quitinstall (run it alone, last): Web Store installs the engine makes itself (Chromium patch 0035).
+  /// - An answer that doesn't come in time (here a 0.01 s deadline): the install answers "timed out", once, and the next
+  ///   extension job runs (the one below); the engine's late answer is ignored.
+  /// - One still downloading when the app quits: its profile goes with Chrome's shutdown under the install, and the
+  ///   run's shutdown report (no crash, CefShutdown's time) is the check. JSON Formatter, asked with its own name only.
+  func suiteQuitMidInstall() async {
+    let ext = engine.extensions
+    let uBOL = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+    if !ext.installed.contains(where: { $0.id == uBOL }) {
+      setenv("DEW_ENGINE_PROFILE_INSTALL_TIMEOUT", "0.01", 1)
+      let t0 = Date()
+      let timed = await ext.installFromWebStore(uBOL, manifest: #"{"name": "uBlock Origin Lite", "manifest_version": 3, "version": "0.0.0"}"#,
+                                                name: "uBlock Origin Lite")
+      unsetenv("DEW_ENGINE_PROFILE_INSTALL_TIMEOUT")
+      check("quitinstall-deadline", !timed.installed && timed.result.contains("timed out"),
+            "\(timed.result) in \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+    }
+    let id = "bcjindcccaagfpapjjmafapmmgkkhgoa"
+    guard !ext.installed.contains(where: { $0.id == id }) else {
+      return envBlocked("quitinstall-started", "JSON Formatter is installed already")
+    }
+    let manifest = #"{"name": "JSON Formatter", "manifest_version": 3, "version": "0.0.0"}"#
+    Task { @MainActor in _ = await ext.installFromWebStore(id, manifest: manifest, name: "JSON Formatter") }
+    // Quits as soon as the engine has started it (its log line), while the CRX is on its way (about 0.3 s in all).
+    let logURL = harness.options.dataDirectory.appendingPathComponent("Chromium/dew-engine.log")
+    let started = await waitUntil(15) {
+      ((try? String(contentsOf: logURL, encoding: .utf8)) ?? "").contains("installing \(id) from the Web Store into")
+    }
+    check("quitinstall-started", started && !ext.installed.contains { $0.id == id },
+          "started=\(started) installed before the quit=\(ext.installed.contains { $0.id == id })")
+  }
+
   func waitIsolatedSync(after count: Int, profileID: String, timeout: TimeInterval) async -> [String]? {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
@@ -4389,7 +4421,8 @@ extension SelfTestRunner {
     guard let probeID else { return }
     let storeID: String? = store.ok ? uBOL : nil
     var desired: Set<String> = Set([probeID] + (storeID.map { [$0] } ?? []))
-    ext.isolatedProfileExtensions = { id in id == profileID ? desired : [] }
+    let goneProfileID = UUID().uuidString  // a workspace whose profile is deleted while its copy downloads (1b)
+    ext.isolatedProfileExtensions = { id in id == profileID ? desired : id == goneProfileID ? [uBOL] : [] }
     defer { ext.isolatedProfileExtensions = nil }
 
     // 1. The workspace's first page loads its profile → the engine syncs on its own.
@@ -4415,6 +4448,33 @@ extension SelfTestRunner {
     let storeCopy = list.first { $0.id == uBOL }
     check("isoext-installed-on-profile-load", report != nil && probeCopy?.isEnabled == true && (storeID == nil || storeCopy?.isEnabled == true),
           "in \(Int(Date().timeIntervalSince(t0) * 1000)) ms; isolated=\(list.map { "\($0.name)@\($0.version) en=\($0.isEnabled) unpacked=\($0.isUnpacked)" }) report=\(report ?? [])")
+
+    // 1a. The store copy came straight from the store, with no page in the profile (Chromium patch 0035), and nothing is
+    //     left in Chromium's download folder once it's in (the CRX goes with the install).
+    if storeID != nil {
+      let downloads = harness.options.dataDirectory.appendingPathComponent("Chromium/Webstore Downloads", isDirectory: true)
+      var left: [String] = []
+      _ = await waitUntil(10) {
+        left = ((try? FileManager.default.contentsOfDirectory(atPath: downloads.path)) ?? []).filter { $0.hasSuffix(".crx") }
+        return left.isEmpty
+      }
+      let direct = report?.contains { $0.contains("from the Web Store, directly: installed") } ?? false
+      check("isoext-store-copy-direct-nothing-left", direct && left.isEmpty, "direct=\(direct) left=\(left) report=\(report ?? [])")
+
+      // 1b. A workspace's profile deleted while its copy downloads: that sync ends once (installed, or the profile gone),
+      //     and the engine goes on (the next check runs).
+      let c = DewEngineBootstrap.isolatedExtensionSyncState(engine).count
+      let g = harness.newTab(url: fixture("basic.html?iso=gone"), profile: .isolated(id: goneProfileID))
+      _ = await waitLoaded(g.handle)
+      // The profile's load starts its sync after the scheduler's 400 ms coalescing; the copy takes about a second.
+      await sleepSeconds(0.7)
+      g.handle.close(force: true)
+      let t2 = Date()
+      await engine.deleteProfileData(.isolated(id: goneProfileID))
+      let goneReport = await waitIsolatedSync(after: c, profileID: goneProfileID, timeout: 60)
+      check("isoext-profile-deleted-mid-install", goneReport != nil,
+            "deleted in \(Int(Date().timeIntervalSince(t2) * 1000)) ms; report=\(goneReport ?? ["none in 60 s"])")
+    }
 
     // 2. Content script of the copy runs in the workspace's pages (and messages its own service worker).
     progress("isoext: reload the isolated tab")
@@ -4513,7 +4573,7 @@ extension SelfTestRunner {
       var requests = 0
       ext.onInstallRequest = { requests += 1; $0.respond(install: requests == 1) }  // a slow handler may ask twice
       t.handle.load(URL(string: "https://chromewebstore.google.com/detail/\(uBOL)")!)
-      _ = await waitLoaded(t.handle, timeout: 30)
+      _ = await waitStoreLoaded(t.handle)
       _ = await evalWait(t.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
                          equals: "true", timeout: 15)
       _ = await evalWait(t.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)
@@ -4957,7 +5017,7 @@ extension SelfTestRunner {
     ext.onInstallRequest = { requests += 1; $0.respond(install: requests == 1) }  // a slow handler may ask twice
     defer { ext.onInstallRequest = nil }
     let t = harness.newTab(url: URL(string: "https://chromewebstore.google.com/detail/\(uBOL)")!, profile: .incognito(id: UUID().uuidString))
-    let loaded = await waitLoaded(t.handle, timeout: 30)
+    let loaded = await waitStoreLoaded(t.handle)
     _ = await evalWait(t.handle, "!!(window.chrome && chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3 && chrome.webstorePrivate.beginInstallWithManifest3.__dew)",
                        equals: "true", timeout: 15)
     let button = await evalWait(t.handle, "[...document.querySelectorAll('button')].some(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))", equals: "true", timeout: 15)

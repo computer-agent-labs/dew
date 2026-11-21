@@ -586,23 +586,6 @@ static NSString* JSString(NSString* s) {
   return DewJSONStringLiteral(s);
 }
 
-// failQuietly + populateError: Chrome shows no dialog of its own and, when the folder doesn't load, resolves with its
-// LoadError ({error, path, source}) instead of failing; its message ("Manifest file is missing or unreadable", …) is the
-// error then. It used to be dropped, and every failed load said only "load failed".
-NSString* DewLoadUnpackedScript(NSString* path) {
-  return [NSString
-      stringWithFormat:@"(async () => { const before = new Set((await chrome.developerPrivate.getExtensionsInfo({includeDisabled: "
-                        "true})).map(i => i.id)); let err = null; try { const cfg = await chrome.developerPrivate.getProfileConfiguration(); "
-                        "if (!cfg.inDeveloperMode) await chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode: true}); "
-                        "const loadError = await chrome.developerPrivate.loadUnpacked({failQuietly: "
-                        "true, populateError: true}); if (loadError && loadError.error) return JSON.stringify({id: null, err: "
-                        "String(loadError.error)}); } catch (e) { err = String(e); } const after = await "
-                        "chrome.developerPrivate.getExtensionsInfo({includeDisabled: true}); const target = %@; const added = "
-                        "after.filter(i => !before.has(i.id)).map(i => i.id); const byPath = after.filter(i => i.prettifiedPath && "
-                        "(i.prettifiedPath === target || target.endsWith(i.prettifiedPath.replace(/^~/, '')))).map(i => i.id); "
-                        "return JSON.stringify({id: added[0] || byPath[0] || null, err}); })()",
-                       JSString(path)];
-}
 
 - (void)setExtension:(NSString*)identifier enabled:(BOOL)enabled completion:(void (^)(NSString*))completion {
   // Enabling an extension Chrome disabled for new permissions opens Chrome's re-enable dialog, which the user never
@@ -684,33 +667,14 @@ BOOL DewManifestIsPossibleTheme(NSString* manifest) {
       completion(identifier, error);
     }];
   };
-  // chrome.developerPrivate.loadUnpacked() asks for the directory with a file chooser; the management page is
-  // internal, so the engine answers that chooser with `path` (never shown to the user).
-  [self withManagementPage:^(DewBrowser* page) {
-    if (!page) {
-      finish(nil, @"extension management unavailable");
-      return;
-    }
-    [page setPendingFileChooserPath:path];
-    NSString* script = DewLoadUnpackedScript(path);
-    [page evaluateJavaScript:script
-                 userGesture:YES
-                  completion:^(NSString* json, NSString* error) {
-                    NSString* inner = nil;
-                    if (json.length > 2) {
-                      inner = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
-                                                              options:NSJSONReadingFragmentsAllowed
-                                                                error:nil];
-                    }
-                    NSDictionary* d = inner ? [NSJSONSerialization JSONObjectWithData:[inner dataUsingEncoding:NSUTF8StringEncoding]
-                                                                               options:0
-                                                                                 error:nil]
-                                            : nil;
-                    NSString* identifier = [d[@"id"] isKindOfClass:NSString.class] ? d[@"id"] : nil;
-                    NSString* err = [d[@"err"] isKindOfClass:NSString.class] ? d[@"err"] : nil;
-                    finish(identifier, identifier ? nil : (err ?: error ?: @"load failed"));
-                  }];
-  }];
+  // Loaded by the engine as "Load unpacked" does, with no file chooser (patch 0035).
+  [self loadUnpackedAt:path
+           intoProfile:DewProfileKindShared
+             profileID:nil
+            completion:^(DewProfileInstallStatus status, NSString* identifier, NSString* error) {
+              const BOOL loaded = status == DewProfileInstallInstalled && identifier.length;
+              finish(loaded ? identifier : nil, loaded ? nil : (error.length ? error : @"load failed"));
+            }];
 }
 
 // MARK: Tests: a packed extension and its update
