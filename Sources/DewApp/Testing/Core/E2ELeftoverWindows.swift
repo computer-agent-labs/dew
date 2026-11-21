@@ -9,6 +9,23 @@ import DewCore
 enum E2ELeftoverWindows {
   private static var windows: BrowserWindows? { (NSApp.delegate as? AppDelegate)?.services?.windows }
 
+  /// The main window and whether its sidebar shows, as a test starts.
+  static func sidebar() -> (window: AppState, shown: Bool)? {
+    (NSApp.delegate as? AppDelegate)?.appState.map { ($0, $0.layout.showLeftPanel) }
+  }
+
+  /// A test that left the main window's sidebar hidden when it was shown at its start: shown again, and said (the line,
+  /// nil when nothing was left). Every later test of the run met a hidden sidebar: its rows get no frames, and each test
+  /// making a workspace timed out on "rows laid out" (a split run's foreground part, 2026-11-20: 8 trouble and 6 lag
+  /// tests, which pass in a whole run, where a test between put the sidebar back).
+  static func showSidebarAgain(after test: String, before: (window: AppState, shown: Bool)?) -> String? {
+    guard let before, before.shown, !before.window.isClosed, !before.window.layout.showLeftPanel else { return nil }
+    before.window.setLeftPanel(showing: true, floating: before.window.layout.leftPanelFloatingEnabled)
+    let line = "the sidebar was left hidden after \(test); shown again"
+    e2eLog.notice("⚠︎ \(line, privacy: .public)")
+    return line
+  }
+
   /// The browser windows open now.
   static func open() -> [AppState] { windows?.open.filter { !$0.isClosed } ?? [] }
 
