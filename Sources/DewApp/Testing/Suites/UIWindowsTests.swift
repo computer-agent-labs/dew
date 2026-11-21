@@ -430,6 +430,66 @@ extension UISuites {
       }
     }
 
+    // Found: File › Close Window clicked with DevTools or a page's full-screen video in front closed the browser
+    // window behind it (⇧⌘W there already closed the window in front). Two browser windows, as above.
+    s.test("windows: Close Window from the menu in DevTools or a page's full-screen video window closes that window and leaves the browser windows",
+           timeout: 90, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let a = try await ctx.workspace(d, "Close other", tree: [("tools", []), ("video", [])],
+                                      urls: [try ctx.fixture("/tab", ["n": "73"]), try ctx.fixture("/tab", ["n": "74"])])
+      await d.e2eSelectWorkspace(id: a.ws)
+      first.openNewWindow()
+      try await ctx.waitUntil("a second window opens", timeout: 4) { windows.open.count == 2 && windows.active !== first }
+      let second = try ctx.unwrap(windows.active, "second window's state")
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      try await ctx.env.ensureForeground(w)
+      try await ctx.waitUntil("the first window is active", timeout: 3) { windows.active === first }
+      let closeItem = try ctx.unwrap(Self.menuItem(representing: CommandID.closeWindow.rawValue), "File › Close Window")
+      let menu = try ctx.unwrap(closeItem.menu, "its menu")
+
+      // DevTools, in a window of its own (how Dew opens it).
+      try await ctx.clickRow(d, w, a["tools"])
+      let tools = try await ctx.readyBrowser(d, w, a["tools"])
+      let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+      tools.showDevTools()
+      var found: NSWindow?
+      try await ctx.waitUntil("a DevTools window opens", timeout: 10, poll: 0.1) {
+        found = NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+        return found != nil
+      }
+      let devTools = try ctx.unwrap(found, "the DevTools window")
+      ctx.onCleanup { if devTools.isVisible { devTools.close() } }
+      try await ctx.env.ensureForeground(devTools)
+      try await ctx.waitUntil("the DevTools window is key", timeout: 3) { devTools.isKeyWindow }
+      menu.performActionForItem(at: menu.index(of: closeItem))
+      let devToolsClosed = await ctx.poll(timeout: 5) { !devTools.isVisible }
+      ctx.expect(devToolsClosed, "the menu closes the DevTools window")
+      ctx.expect(!first.isClosed && !second.isClosed, "the menu in DevTools leaves both browser windows open")
+      guard devToolsClosed, !first.isClosed, !second.isClosed else { return }
+
+      // A page's full-screen video window.
+      try await ctx.env.ensureForeground(w)
+      try await ctx.clickRow(d, w, a["video"])
+      let video = try await ctx.readyBrowser(d, w, a["video"], fixtureReady: false)
+      let fw = try await ctx.enterHTMLFullscreen(d, w, a["video"], video)
+      var videoClosed = false
+      let observer = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: fw, queue: .main) { _ in
+        MainActor.assumeIsolated { videoClosed = true }
+      }
+      ctx.onCleanup { NotificationCenter.default.removeObserver(observer) }
+      try await ctx.waitUntil("the video window is key", timeout: 3) { fw.isKeyWindow }
+      menu.performActionForItem(at: menu.index(of: closeItem))
+      let left = await ctx.poll(timeout: 6) { videoClosed && !video.state.isFullscreen }
+      ctx.expect(left, "the menu closes the video window and the page leaves full screen")
+      ctx.expect(!first.isClosed && !second.isClosed, "the menu in the video window leaves both browser windows open")
+      guard left, !first.isClosed else { return }
+      try await ctx.waitUntil("the page is back in the browser window", timeout: 5) { video.view.window === w }
+      try await ctx.env.ensureForeground(w)
+    }
+
     // A window made active in full screen left the next launch's first window the previous window's
     // frame to come out of full screen to.
     s.test("windows: a full-screen window made active is the next launch's frame out of full screen", timeout: 60,
