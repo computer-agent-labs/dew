@@ -285,6 +285,86 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertTrue(a.displayInSideView)
     XCTAssertTrue(ws.secondaryTab === a)
     XCTAssertTrue(ws.primaryTab === b)
+    // As ⇧→: Main goes on to the page after it, not the one before.
+    let c = tab("c"); let d = tab("d")
+    actions.setPrimary(c, in: ws)
+    let s2 = TabDragSession(draggingTab: c)
+    s2.updateVertical(over: s1, fractionY: 0.8)
+    s2.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(s2, actions: actions)
+    XCTAssertTrue(c.displayInSideView)
+    XCTAssertTrue(ws.primaryTab === d, "the page after it")
+  }
+
+  func testAPageGoingToSideWhileMainShowsItsSubpageTakesItFromMain() {
+    let a = tab("a"); let b = tab("b"); let b1 = tab("b1", parent: b); let c = tab("c"); let s1 = tab("s1"); s1.displayInSideView = true
+    actions.setPrimary(b1, in: ws)
+    let s = TabDragSession(draggingTab: b)
+    s.updateVertical(over: s1, fractionY: 0.8)
+    s.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(s, actions: actions)
+    XCTAssertTrue(b.displayInSideView && b1.displayInSideView, "dragged with its subpage")
+    XCTAssertTrue(ws.primaryTab === c, "Main no longer shows the subpage, now a Side page: the next page outside them")
+    XCTAssertTrue(ws.secondaryTab === b)
+    // ⇧→ on the page (Move to Side from its menu) the same; with no page after them, the one before.
+    actions.setPrimary(a, in: ws)
+    let d = tab("d"); let d1 = tab("d1", parent: d)
+    actions.setPrimary(d1, in: ws)
+    actions.toggleTabInSideView(d)
+    XCTAssertTrue(d1.displayInSideView)
+    XCTAssertTrue(ws.primaryTab === c, "⇧→: Main no longer shows the subpage either")
+    // A page without subpages still leaves Main on the page after it.
+    let e = tab("e"); tab("f")
+    actions.setPrimary(e, in: ws)
+    actions.toggleTabInSideView(e)
+    XCTAssertEqual(ws.primaryTab?.title, "f")
+    // Back the other way (Side: s1, b, b1, d, d1, e): Side gives up the subpage it shows for the next Side page outside
+    // the family, by a drag into the Main section and by ⇧←.
+    actions.setSecondary(b1, in: ws)
+    let back = TabDragSession(draggingTab: b)
+    back.updateVertical(over: a, fractionY: 0.8)
+    TabDropResolver.dropOnList(back, actions: actions)
+    XCTAssertFalse(b.displayInSideView || b1.displayInSideView, "dragged back with its subpage")
+    XCTAssertTrue(ws.secondaryTab === d, "Side no longer shows the subpage, now a Main page")
+    XCTAssertTrue(ws.primaryTab === b)
+    actions.setSecondary(d1, in: ws)
+    actions.toggleTabInSideView(d)
+    XCTAssertFalse(d1.displayInSideView)
+    XCTAssertTrue(ws.secondaryTab === e, "⇧←: Side no longer shows the subpage either")
+    XCTAssertTrue(ws.primaryTab === d)
+    // With no page left outside them, the pane is left empty.
+    let solo = Fixture.workspace("Solo", in: library)
+    let g = Fixture.tab("https://g.com", title: "g", in: solo)
+    let g1 = Fixture.tab("https://g1.com", title: "g1", in: solo, parent: g)
+    actions.setPrimary(g1, in: solo)
+    actions.toggleTabInSideView(g)
+    XCTAssertTrue(g1.displayInSideView)
+    XCTAssertNil(solo.primaryTab, "no page left for Main")
+    // A subpage leaving on its own stays in its family first, as ⌘W, in Main and in Side: the last one goes to its
+    // sibling before it, a middle one (by a drag) to its sibling after it, not to the page after the family.
+    let kin = Fixture.workspace("Kin", in: library)
+    func page(_ n: String, parent: BrowserTab? = nil, side: Bool = false) -> BrowserTab {
+      let t = Fixture.tab("https://\(n).com", title: n, in: kin, parent: parent)
+      t.displayInSideView = side
+      return t
+    }
+    let k = page("k"); page("k1", parent: k); let k2 = page("k2", parent: k); let k3 = page("k3", parent: k)
+    let k4 = page("k4", parent: k)
+    page("m"); let h = page("h", side: true); let h1 = page("h1", parent: h, side: true)
+    let h2 = page("h2", parent: h, side: true); page("n", side: true)
+    actions.setPrimary(k4, in: kin)
+    actions.toggleTabInSideView(k4)
+    XCTAssertTrue(kin.primaryTab === k3, "⇧→ on the last subpage: Main on its sibling")
+    actions.setSecondary(h2, in: kin)
+    actions.toggleTabInSideView(h2)
+    XCTAssertTrue(kin.secondaryTab === h1, "⇧← on the last subpage: Side on its sibling")
+    actions.setPrimary(k2, in: kin)
+    let lone = TabDragSession(draggingTab: k2)
+    lone.updateVertical(over: h1, fractionY: 0.8)
+    lone.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(lone, actions: actions)
+    XCTAssertTrue(k2.displayInSideView)
+    XCTAssertTrue(kin.primaryTab === k3, "a middle subpage dragged into Side: Main on its sibling after it")
   }
 
   func testDropOnWorkspaceTileMovesRootsWithChildrenAndIsUndoable() {
@@ -968,10 +1048,7 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(ws.tabs[1].displayInSideView, "children follow")
     XCTAssertTrue(ws.secondaryTab === a)
     XCTAssertEqual(effects.splitScreenOpen, true)
-    // Old behaviour: the successor is a's child, which moves too, so the main pane is left empty.
-    XCTAssertNil(ws.primaryTab)
-    actions.goToTab(b)
-    XCTAssertTrue(ws.primaryTab === b)
+    XCTAssertTrue(ws.primaryTab === b, "Main goes on to the next page outside the family")
   }
 
   func testDuplicateIntoTheCurrentWorkspaceAfterTheShownPage() {
