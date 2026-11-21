@@ -237,7 +237,8 @@ final class TwinTopBarButton: NSView {
     if let progress {
       let x = (size.width - 25) / 2
       TwinShapes.fill(track, CGRect(x: x, y: glyphSize.height + 2, width: 25, height: 2), radius: 1)
-      track.backgroundColor = NSColor.gray.withAlphaComponent(0.4).cgColor
+      // `Color.gray.opacity(0.4)`: the system grey (SwiftUI's `Color.gray`), resolved in this view's appearance.
+      track.backgroundColor = NSColor.systemGray.opacity(0.4).cgColor(in: effectiveAppearance)
       TwinShapes.fill(bar, CGRect(x: x, y: glyphSize.height + 2, width: 25 * max(0, min(1, progress)), height: 2), radius: 1)
       bar.backgroundColor = progressTint.cgColor(in: effectiveAppearance)
     }

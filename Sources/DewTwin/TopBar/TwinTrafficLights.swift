@@ -213,7 +213,8 @@ final class TwinTrafficLights: NSView {
       keyMotion = nil
       fill.frame = bounds
       fill.cornerRadius = size.width / 2
-      TwinLayerMotion.replace(fill, "backgroundColor", to: (isKey ? color : NSColor.gray.opacity(0.5)).cgColor(in: appearance),
+      // SwiftUI's `Color.gray` is the system grey (142,142,147 light, 152,152,157 dark), not `NSColor.gray`'s neutral 0.5.
+      TwinLayerMotion.replace(fill, "backgroundColor", to: (isKey ? color : NSColor.systemGray.opacity(0.5)).cgColor(in: appearance),
                               animation: motion)
       // `strokeBorder`: the 1 pt line inside the circle, the layer's own border.
       ring.frame = bounds
