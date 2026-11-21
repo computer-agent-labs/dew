@@ -427,6 +427,8 @@ final class AppState {
     SwitchCost.count(immediately ? "refresh.ask.immediate" : nextTurn ? "refresh.ask.nextTurn" : "refresh.ask.debounced")
     let apply: @MainActor () -> Void = { [weak self] in
       guard let self else { return }
+      // `DEW_NEWPAGE_OLD=1`'s click: the pane waits for the commit that shows the bar (`NewPageOldArm`).
+      if NewPageOldArm.holdsRefresh() { return }
       let timing = SwitchCost.start("refresh.apply")
       defer { timing.finish() }
       guard !self.isClosed else {

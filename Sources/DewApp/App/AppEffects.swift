@@ -670,6 +670,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       app.dragController.tabList?.flushPendingRebuild()
       app.dragController.tabList?.layOutForNewPage()
       app.refreshDisplayedTabs(immediately: true, engineAfterCommit: true)
+    } else {
+      NewPageOldArm.holdPastCardCommit(app)
     }
     app.openCommandBar?(CommandBarRequest(mode: .newPage(inSide: inSide)))
   }
@@ -1126,4 +1128,53 @@ extension AppState {
 @MainActor
 final class KeyHandlerBox {
   var handler: (@MainActor (NSEvent, Bool) -> Bool)?
+}
+
+/// `DEW_NEWPAGE_OLD=1`'s New Page click (the A/B arm of the E2E test and of timing runs), held to what it was on the
+/// Macs it was measured on: the card committed alone, the list's rows and the pane a commit later. Left to the next
+/// main-queue turn, the rest raced the card's commit, and on an idle test Mac it came before it (all 8 old-arm clicks
+/// of a run then looked like the new arm's, 2026-11-20), so the test couldn't tell the arms apart. Here the row pass
+/// and the pane refresh wait for the commit that first shows the bar's field, then run on the next turn. Nothing else
+/// uses it.
+@MainActor
+enum NewPageOldArm {
+  /// Between the old arm's click and the commit that shows its bar.
+  private(set) static var holding = false
+  private static var refreshAsked = false
+
+  static func holdPastCardCommit(_ app: AppState) {
+    guard !holding else { return }
+    holding = true
+    refreshAsked = false
+    let started = CACurrentMediaTime()
+    // After Core Animation's own commit observer (2_000_000), before the E2E probe's (2_000_100).
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    final class Box: @unchecked Sendable { var observer: CFRunLoopObserver? }
+    let box = Box()
+    box.observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_001) { [weak app] _, _ in
+      MainActor.assumeIsolated {
+        let field = CommandBarFieldRegistry.field
+        let shown = field.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor } ?? false
+        guard shown || CACurrentMediaTime() - started > 1 else { return }
+        if let observer = box.observer { CFRunLoopObserverInvalidate(observer) }
+        box.observer = nil
+        holding = false
+        let refresh = refreshAsked
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated {
+            app?.dragController.tabList?.flushPendingRebuild()
+            if refresh { app?.refreshDisplayedTabs(immediately: true) }
+          }
+        }
+      }
+    }
+    if let observer = box.observer { CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes) }
+  }
+
+  /// A displayed-pages refresh asked for while held: it runs when the hold ends.
+  static func holdsRefresh() -> Bool {
+    guard holding else { return false }
+    refreshAsked = true
+    return true
+  }
 }
