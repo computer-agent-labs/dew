@@ -679,6 +679,12 @@ struct PaneToolbarTint: Equatable {
       self.init(color: palette.titleBar, colorScheme: .dark, palette: palette)
       return
     }
+    if tab?.dewPage == .findTheRaccoon {
+      // The game's page: the band is its night sky, so the bar and the game are one piece.
+      self.init(color: RaccoonGame.night, colorScheme: .dark)
+      ink = ToolbarInk(backgrounds: [RaccoonGame.nightRGBA], isDark: true)
+      return
+    }
     if let live = tab?.liveState, tab?.isNativePage == false {
       if live.miniWindowID != nil || live.loadState.error != nil {
         self = .frame(palette)
@@ -1061,7 +1067,16 @@ struct PaneContent: View {
 
   @ViewBuilder
   private var page: some View {
-    if let tab, let dewPage = tab.dewPage {
+    if let tab, tab.dewPage == .findTheRaccoon {
+      // Find the Raccoon: the whole page area under the top bar, on the game's own night sky (the band is that colour too).
+      RaccoonGamePage(tab: tab)
+        // A game of its own for each page, and for a page turned private: never another's web view, names or best score.
+        .id(RaccoonGamePage.Identity(tab: tab.id, isPrivate: app.runtime.isPrivate(tab)))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, topInset)
+        .background(RaccoonGame.night)
+        .peekCutBack(peekInset, cornerRadius: cornerRadius)
+    } else if let tab, let dewPage = tab.dewPage {
       // Dew's own page, on New Page's gradient, drawn here (never loaded in the engine).
       ZStack {
         NewPageBackgroundView()

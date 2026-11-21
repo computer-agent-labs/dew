@@ -140,6 +140,7 @@ final class InternalPagesTests: XCTestCase {
   func testADewPageInPlaceOfAWebPageUnloadsIt() throws {
     XCTAssertEqual(DewPage.page(URL(string: "dew://unpacked-extensions")), .unpackedExtensions)
     XCTAssertEqual(DewPage.page(URL(string: "sigma://Unpacked-Extensions")), .unpackedExtensions)
+    XCTAssertEqual(DewPage.page(URL(string: "dew://find-the-raccoon")), .findTheRaccoon, "the game's own page")
     XCTAssertNil(DewPage.page(URL(string: "dew://extensions")), "Chromium's page under Dew's name isn't one")
     XCTAssertNil(DewPage.page(URL(string: "https://unpacked-extensions.example.com/")))
     let library = BrowserLibrary()

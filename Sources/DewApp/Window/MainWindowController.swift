@@ -17,6 +17,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Peek, the pages' questions and pop-ups, beside the root hosting view under the command layer (`ModalLayer.install`);
   /// nil with `DEW_PEEK_IN_ROOT=1` (and in the twin, whose layer is in its root: `makeModalLayer`).
   private(set) var modalLayer: NSView?
+  private var raccoonLayer: RaccoonLayerView?
   /// The active window's frame and full screen: where the next launch's first window opens (the other windows are in
   /// `BrowserWindows.savedWindowsKey`).
   static let frameKey = "mainWindowFrame"
@@ -105,6 +106,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     commandLayer = Self.makeCommandLayer(above: rootView, app: app)
     // Right above the root too, so under the command layer (Lazy Search opens over a Peek).
     modalLayer = Self.makeModalLayer(above: rootView, app: app)
+    // Right above the root too, under every other layer: Find the Raccoon's raccoons out at the sidebar.
+    raccoonLayer = RaccoonLayerView.install(above: rootView, app: app)
     LaunchMarks.mark("controller.toastLayer")
     followSignInGate()
     LaunchMarks.mark("controller.gateFollowed")
@@ -314,6 +317,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       toastLayer?.frame = content.frame
       commandLayer?.frame = content.frame
       modalLayer?.frame = content.frame
+      raccoonLayer?.frame = content.frame
     }
     app.windowWidth = window.frame.width
     // Not the sign-in card's frame (940 pt): it isn't a small window the person chose. Taken for one, it hid the sidebar
@@ -376,6 +380,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     commandLayer = nil
     modalLayer?.removeFromSuperview()
     modalLayer = nil
+    raccoonLayer?.end()
+    raccoonLayer?.removeFromSuperview()
+    raccoonLayer = nil
     if app.isActiveWindow { app.extensions?.mainWindowWillClose() }
     app.services.windows.windowWillClose(app)
   }

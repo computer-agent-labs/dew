@@ -249,6 +249,16 @@ final class TabListContainerView: NSView {
   /// Where `part`'s stuck label ends, from its top edge (0 without one): the rows above it are hidden under it.
   func labelBottom(in part: Part) -> CGFloat { part.label.map { max(0, $0.top + $0.height) } ?? 0 }
 
+  /// Where one of the list's scroll views shows its pages, in window coordinates: its frame without the strip under its
+  /// stuck section label, where the pages going under the label are hidden (`place`). Nil: not one of this list's.
+  func pagesArea(of scroll: NSScrollView) -> NSRect? {
+    guard let part = [main, side].first(where: { $0.scroll === scroll }), !scroll.isHidden else { return nil }
+    let hidden = min(labelBottom(in: part), scroll.frame.height)
+    let area = NSRect(x: scroll.frame.minX, y: scroll.frame.minY + (isFlipped ? hidden : 0), width: scroll.frame.width,
+                      height: scroll.frame.height - hidden)
+    return convert(area, to: nil)
+  }
+
   /// Moves the Side part's top edge (nil: no Side section). `animated` slides it from where it's drawn, with the rows
   /// that moved above it (the tables' 0.1 s ease-in-out), instead of jumping there; otherwise it's there at once, a slide
   /// still in flight included.

@@ -7,6 +7,8 @@ public enum DewPage: String, CaseIterable, Sendable {
   case unpackedExtensions = "unpacked-extensions"
   /// The licences of what ships with Dew, and the currency rates' sources (`Acknowledgements`).
   case acknowledgements
+  /// Find the Raccoon (`RaccoonGame`), the offline game the "No internet!" card opens: the whole page area in Main.
+  case findTheRaccoon = "find-the-raccoon"
 
   public var url: URL { URL(string: "\(BrowserTab.internalScheme)://\(rawValue)")! }
 
@@ -14,6 +16,7 @@ public enum DewPage: String, CaseIterable, Sendable {
     switch self {
     case .unpackedExtensions: return "From folders on your Mac"
     case .acknowledgements: return "Acknowledgements"
+    case .findTheRaccoon: return "Find the Raccoon"
     }
   }
 
