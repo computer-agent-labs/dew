@@ -522,6 +522,13 @@ final class TwinBasicButton: NSView {
     needsLayout = true
   }
 
+  /// Other words in its place (an agent line's Show message / Hide message).
+  func setLabel(_ title: String) {
+    label.stringValue = title
+    setAccessibilityLabel(title)
+    needsLayout = true
+  }
+
   /// Another colour for its glyph (Send's accent once there's text).
   func setColor(_ new: NSColor) {
     color = new
