@@ -17,7 +17,7 @@ diff --git a/components/autofill/content/renderer/autofill_agent.cc b/components
  #include "base/i18n/case_conversion.h"
  #include "base/json/string_escape.h"
  #include "base/memory/raw_ref.h"
-@@ -389,6 +391,88 @@
+@@ -389,6 +391,330 @@ AutofillAgent::Config CreateConfig(bool uses_platform_autofill) {
  }
  }  // namespace
  
@@ -25,26 +25,74 @@ diff --git a/components/autofill/content/renderer/autofill_agent.cc b/components
 +// the address / card one, which share `window.__dewFields`) learn that a form,
 +// an <input> or a <select> was added, moved, re-associated or taken away from
 +// Blink's form signal instead of a page-wide MutationObserver. Off until Dew's
-+// renderer-side app turns it on with dew_native_form_signal_v1(1) (below),
-+// so Chrome's own behaviour and other embedders are unchanged. Blink calls
++// renderer-side app turns it on with dew_native_form_signal_v1(1) or
++// dew_native_form_signal_v2(1 or 2) (below), so Chrome's own behaviour and
++// other embedders are unchanged. Blink calls
 +// DidChangeFormRelatedElementDynamically() in the middle of node insertion and
 +// removal, where script must not run: the callback only marks the frame and,
 +// if no wake is pending for it yet, posts one task. That task calls
 +// `__dewFields.engineWake()` once, in the frame's main world (where Dew's
 +// scripts run), from a clean stack; every change before it runs shares it.
++//
++// v2: mode 2, "narrow", wakes a frame only once it has shown a candidate
++// field (a password box, a field in a form, a form-less field with an
++// autocomplete token), found by DOM reads only. That *latches* the frame
++// (until its next document), and a latched frame then gets mode 1's wakes,
++// unchanged. A frame that never shows a candidate (a to-do list's checkboxes
++// and buttons) gets no wake at all, not even the one after DOMContentLoaded.
++// Mode 1, "broad", is v1's filter. Only dew_native_form_signal_v2(2)
++// turns narrow on; v1's switch turns on broad, as it always has.
 +namespace {
 +
-+std::atomic<bool> g_dew_native_form_signal{false};
++// 0 off, 1 broad (v1: any form, <input> or <select>), 2 narrow (v2).
++std::atomic<int> g_dew_form_signal_mode{0};
 +
-+// The frames with a wake posted and not run yet: the per-frame "fields
-+// changed" bit. Renderer main thread only.
-+base::flat_set<blink::LocalFrameToken>& DewFormSignalPending() {
-+  static base::NoDestructor<base::flat_set<blink::LocalFrameToken>> pending;
-+  return *pending;
++constexpr uint8_t kDewWakePending = 1;
++constexpr uint8_t kDewFrameLatched = 2;
++
++struct DewFormSignalFrame {
++  uint8_t bits = 0;
++  // The AutofillAgent that made the entry, only to drop its entries in
++  // OnDestruct (the frame is already gone then). Never dereferenced.
++  const void* agent = nullptr;
++};
++
++// Per frame: a wake posted and not run yet, and v2's latch. Renderer main
++// thread only.
++base::flat_map<blink::LocalFrameToken, DewFormSignalFrame>&
++DewFormSignalFrames() {
++  static base::NoDestructor<
++      base::flat_map<blink::LocalFrameToken, DewFormSignalFrame>>
++      frames;
++  return *frames;
++}
++
++// v2's counters (dew_native_form_signal_v2_stats): hook calls while on,
++// candidates found in frames not latched, wakes posted, frames latched.
++// Renderer main thread only.
++struct DewFormSignalStats {
++  uint64_t calls = 0;
++  uint64_t candidates = 0;
++  uint64_t wakes = 0;
++  uint64_t latched = 0;
++};
++DewFormSignalStats g_dew_form_signal_stats;
++
++void DewFormSignalClearBits(const blink::LocalFrameToken& token,
++                            uint8_t bits) {
++  auto& frames = DewFormSignalFrames();
++  auto it = frames.find(token);
++  if (it == frames.end()) {
++    return;
++  }
++  it->second.bits = static_cast<uint8_t>(it->second.bits & ~bits);
++  if (!it->second.bits) {
++    frames.erase(it);
++  }
 +}
 +
 +void ClearDewFormSignalPending(const blink::LocalFrameToken& token) {
-+  DewFormSignalPending().erase(token);
++  DewFormSignalClearBits(token, kDewWakePending);
 +}
 +
 +void RunDewFormSignal(const blink::LocalFrameToken& token,
@@ -62,16 +110,20 @@ diff --git a/components/autofill/content/renderer/autofill_agent.cc b/components
 +      "if(f&&typeof f.engineWake==='function')f.engineWake();})();")));
 +}
 +
-+void PostDewFormSignal(content::RenderFrame* render_frame) {
-+  if (!g_dew_native_form_signal.load(std::memory_order_relaxed) ||
++void PostDewFormSignal(content::RenderFrame* render_frame, const void* agent) {
++  if (!g_dew_form_signal_mode.load(std::memory_order_relaxed) ||
 +      !render_frame) {
 +    return;
 +  }
 +  const blink::LocalFrameToken token =
 +      render_frame->GetWebFrame()->GetLocalFrameToken();
-+  if (!DewFormSignalPending().insert(token).second) {
++  DewFormSignalFrame& entry = DewFormSignalFrames()[token];
++  entry.agent = agent;
++  if (entry.bits & kDewWakePending) {
 +    return;  // A wake for this frame is already on its way.
 +  }
++  entry.bits |= kDewWakePending;
++  ++g_dew_form_signal_stats.wakes;
 +  render_frame->GetTaskRunner(blink::TaskType::kInternalDefault)
 +      ->PostTask(FROM_HERE,
 +                 base::BindOnce(&RunDewFormSignal, token,
@@ -79,14 +131,177 @@ diff --git a/components/autofill/content/renderer/autofill_agent.cc b/components
 +                                    &ClearDewFormSignalPending, token))));
 +}
 +
-+// What Dew's scripts look for: a form, any <input> (a checkbox added beside
-+// hidden card fields counts, as it does for the scripts) and a <select>. Blink
-+// passes a form control's type (FormControlTypeForAutofill()); this is the
-+// control half, a <form> is checked on the element.
++bool DewFormSignalLatched(content::RenderFrame* render_frame) {
++  if (!render_frame) {
++    return false;
++  }
++  auto& frames = DewFormSignalFrames();
++  auto it = frames.find(render_frame->GetWebFrame()->GetLocalFrameToken());
++  return it != frames.end() && (it->second.bits & kDewFrameLatched);
++}
++
++void DewFormSignalLatch(content::RenderFrame* render_frame, const void* agent) {
++  if (!render_frame) {
++    return;
++  }
++  DewFormSignalFrame& entry =
++      DewFormSignalFrames()[render_frame->GetWebFrame()->GetLocalFrameToken()];
++  entry.agent = agent;
++  if (!(entry.bits & kDewFrameLatched)) {
++    entry.bits |= kDewFrameLatched;
++    ++g_dew_form_signal_stats.latched;
++  }
++}
++
++// A new document in the frame (AutofillAgent::Reset): v2 decides again.
++void DewFormSignalNewDocument(content::RenderFrame* render_frame) {
++  if (render_frame && render_frame->GetWebFrame()) {
++    DewFormSignalClearBits(render_frame->GetWebFrame()->GetLocalFrameToken(),
++                           kDewFrameLatched);
++  }
++}
++
++void DewFormSignalForgetAgent(const void* agent) {
++  base::EraseIf(DewFormSignalFrames(), [agent](const auto& entry) {
++    return entry.second.agent == agent;
++  });
++}
++
++// Broad (mode 1, v1's filter): what Dew's scripts look for: a form, any
++// <input> (a checkbox added beside hidden card fields counts, as it does for
++// the scripts) and a <select>.
++// Blink passes a form control's type (FormControlTypeForAutofill()); this is
++// the control half, a <form> is checked on the element.
 +bool IsDewFormSignalControlType(blink::mojom::FormControlType type) {
 +  using enum blink::mojom::FormControlType;
 +  return (type >= kInputButton && type <= kInputWeek) || type == kSelectOne ||
 +         type == kSelectMultiple;
++}
++
++// v2: an `autocomplete` value that names something: not empty, `on` or `off`.
++bool DewHasAutocompleteToken(const WebFormControlElement& control) {
++  static const base::NoDestructor<WebString> kAutocomplete(
++      WebString::FromAscii("autocomplete"));
++  const WebString value = control.GetAttribute(*kAutocomplete);
++  if (value.IsEmpty()) {
++    return false;
++  }
++  const std::string utf8 = value.Utf8();
++  const std::string token =
++      base::ToLowerASCII(base::TrimWhitespaceASCII(utf8, base::TRIM_ALL));
++  return !token.empty() && token != "on" && token != "off";
++}
++
++// v2, by type alone: 1 a field Dew's scripts fill (a select, a textarea, or an
++// <input> that isn't hidden, a button, a box, a picker or a file), 0 never one,
++// -1 a search box (a field only with an autocomplete token).
++int DewFieldType(blink::mojom::FormControlType type) {
++  using enum blink::mojom::FormControlType;
++  switch (type) {
++    case kSelectOne:
++    case kSelectMultiple:
++    case kTextArea:
++    case kInputEmail:
++    case kInputMonth:
++    case kInputNumber:
++    case kInputPassword:
++    case kInputTelephone:
++    case kInputText:
++    case kInputUrl:
++      return 1;
++    case kInputSearch:
++      return -1;
++    default:
++      return 0;
++  }
++}
++
++bool DewMayBeField(const WebFormControlElement& control) {
++  const int field = DewFieldType(control.FormControlTypeForAutofill());
++  return field > 0 || (field < 0 && DewHasAutocompleteToken(control));
++}
++
++bool DewFormHasField(const WebFormElement& form) {
++  for (const WebFormControlElement& control : form.GetFormControlElements()) {
++    if (DewMayBeField(control)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++// v2, per hook call in a frame not latched yet: G1 a password box added or
++// re-associated; G2 a field re-associated (it joined a form), or a form added
++// or re-associated holding a field; G3 a form-less field added with an
++// autocomplete token. Removals and hides never. Decided on the type Blink
++// passes first: a checkbox, a button or a hidden box never makes the
++// WebElement.
++bool IsDewFormSignalCandidate(
++    WebFormRelatedChangeType change,
++    std::optional<blink::mojom::FormControlType> type,
++    base::FunctionRef<WebElement()> get_element) {
++  if (change != WebFormRelatedChangeType::kAdd &&
++      change != WebFormRelatedChangeType::kReassociate) {
++    return false;
++  }
++  if (!type) {
++    auto form = get_element().DynamicTo<WebFormElement>();
++    return form && DewFormHasField(form);
++  }
++  if (*type == blink::mojom::FormControlType::kInputPassword) {
++    return true;
++  }
++  const int field = DewFieldType(*type);
++  if (!field) {
++    return false;
++  }
++  if (field > 0 && change == WebFormRelatedChangeType::kReassociate) {
++    return true;
++  }
++  auto control = get_element().DynamicTo<WebFormControlElement>();
++  if (!control) {
++    return false;
++  }
++  if (field < 0) {
++    // A search box is a field only with a token, which also makes it G3.
++    return DewHasAutocompleteToken(control);
++  }
++  // Blink sends kAdd only for a control with no form owner; one with an owner
++  // counts as G2 all the same.
++  return !control.Form().IsNull() || DewHasAutocompleteToken(control);
++}
++
++// v2 at DOMContentLoaded, the same test over the whole document: a password
++// box, a field in a form, or a form-less field with a token.
++bool DewDocumentHasCandidate(const WebDocument& document) {
++  if (document.IsNull()) {
++    return false;
++  }
++  for (const WebElement& element : document.QuerySelectorAll(
++           WebString::FromAscii("input,select,textarea"))) {
++    auto control = element.DynamicTo<WebFormControlElement>();
++    if (!control) {
++      continue;
++    }
++    const int field = DewFieldType(control.FormControlTypeForAutofill());
++    if (!field) {
++      continue;
++    }
++    if (control.FormControlTypeForAutofill() ==
++        blink::mojom::FormControlType::kInputPassword) {
++      return true;
++    }
++    if (field < 0) {
++      if (DewHasAutocompleteToken(control)) {
++        return true;
++      }
++      continue;
++    }
++    if (!control.Form().IsNull() || DewHasAutocompleteToken(control)) {
++      return true;
++    }
++  }
++  return false;
 +}
 +
 +}  // namespace
@@ -96,28 +311,83 @@ diff --git a/components/autofill/content/renderer/autofill_agent.cc b/components
 +// again when its page scripts are turned on or off. `enable` != 0 turns the
 +// signal on for this renderer process, 0 off. Returns the signal's version, 1:
 +// a symbol that is found and answers 1 is how the app knows the engine has the
-+// signal (its scripts keep their observers otherwise).
++// signal (its scripts keep their observers otherwise). On is the broad filter
++// (mode 1), as in v1; narrow is only v2's.
 +extern "C" __attribute__((visibility("default"))) int
 +dew_native_form_signal_v1(int enable) {
-+  g_dew_native_form_signal.store(enable != 0, std::memory_order_relaxed);
++  g_dew_form_signal_mode.store(enable != 0 ? 1 : 0, std::memory_order_relaxed);
 +  return 1;
++}
++
++// Dew (patch 0026 v2): the same switch with a mode: 0 off, 1 broad (v1's
++// filter), 2 narrow (frames wake only once latched); any other value is off.
++// Renderer main thread. Answers 2: an app that finds this symbol and gets 2
++// back knows the engine has the narrow mode.
++extern "C" __attribute__((visibility("default"))) int
++dew_native_form_signal_v2(int mode) {
++  g_dew_form_signal_mode.store(mode == 1 || mode == 2 ? mode : 0,
++                               std::memory_order_relaxed);
++  return 2;
++}
++
++// Dew (patch 0026 v2): this renderer's counters since it started:
++// out[0] hook calls while on, out[1] candidates (narrow, frames not latched),
++// out[2] wakes posted (DOMContentLoaded's included), out[3] frames latched.
++// Renderer main thread.
++extern "C" __attribute__((visibility("default"))) void
++dew_native_form_signal_v2_stats(uint64_t* out) {
++  if (!out) {
++    return;
++  }
++  out[0] = g_dew_form_signal_stats.calls;
++  out[1] = g_dew_form_signal_stats.candidates;
++  out[2] = g_dew_form_signal_stats.wakes;
++  out[3] = g_dew_form_signal_stats.latched;
 +}
 +
  // During prerendering, we do not want the renderer to send messages to the
  // corresponding driver. Since we use a channel associated interface, we still
  // need to set up the mojo connection as before (i.e., we can't defer binding
-@@ -631,6 +715,10 @@
+@@ -603,6 +929,8 @@ void AutofillAgent::DidCreateDocumentElement() {
+ 
+ void AutofillAgent::Reset() {
+   // Navigation to a new page or a page refresh.
++  // Dew (patch 0026 v2): a new document is not latched.
++  DewFormSignalNewDocument(unsafe_render_frame());
+   last_queried_element_id_ = {};
+   is_popup_possibly_visible_ = false;
+   form_cache_.Reset();
+@@ -631,6 +959,20 @@ void AutofillAgent::DidDispatchDOMContentLoadedEvent() {
                                  !unsafe_render_frame()->IsInFencedFrameTree());
    is_dom_content_loaded_ = true;
    timing_.last_dom_content_loaded = base::TimeTicks::Now();
 +  // Dew (patch 0026): Blink sends no form signal until parsing has finished,
 +  // and that is only after the page's own DOMContentLoaded handlers ran. One
-+  // wake now covers whatever they drew.
-+  PostDewFormSignal(unsafe_render_frame());
++  // wake now covers whatever they drew. v2 (narrow): only in a frame latched
++  // already or whose document now holds a candidate (which latches it).
++  if (g_dew_form_signal_mode.load(std::memory_order_relaxed) == 2 &&
++      !DewFormSignalLatched(unsafe_render_frame())) {
++    if (DewDocumentHasCandidate(GetDocument())) {
++      ++g_dew_form_signal_stats.candidates;
++      DewFormSignalLatch(unsafe_render_frame(), this);
++      PostDewFormSignal(unsafe_render_frame(), this);
++    }
++  } else {
++    PostDewFormSignal(unsafe_render_frame(), this);
++  }
    ExtractFormsUnthrottled(/*callback=*/{},
                            GetCallTimerState(kDidDispatchDomContentLoadedEvent));
    if (password_autofill_agent_) {
-@@ -2107,6 +2195,17 @@
+@@ -872,6 +1214,8 @@ void AutofillAgent::HandleCaretMovedInFormField(WebElement element,
+ // AutofillAgent is deleted asynchronously because OnDestruct() may be
+ // triggered by JavaScript, which in turn may be triggered by AutofillAgent.
+ void AutofillAgent::OnDestruct() {
++  // Dew (patch 0026): this frame's wake and latch, if any.
++  DewFormSignalForgetAgent(this);
+   receiver_.reset();
+   weak_ptr_factory_.InvalidateWeakPtrs();
+   javascript_autofill_tracker_.Reset();
+@@ -2107,6 +2451,31 @@ void AutofillAgent::DidChangeFormRelatedElementDynamically(
      WebFormRelatedChangeType form_related_change,
      std::optional<blink::mojom::FormControlType> form_control_type,
      base::FunctionRef<WebElement()> get_element) {
@@ -125,12 +395,26 @@ diff --git a/components/autofill/content/renderer/autofill_agent.cc b/components
 +  // DOMContentLoaded and most removals). Only marks the frame and posts a task;
 +  // kHide (a field losing its box) is left out, the scripts don't use it. A
 +  // control is told by its type; only a non-control (maybe a <form>) makes the
-+  // WebElement, and only while the signal is on.
-+  if (form_related_change != blink::WebFormRelatedChangeType::kHide &&
-+      g_dew_native_form_signal.load(std::memory_order_relaxed) &&
-+      (form_control_type ? IsDewFormSignalControlType(*form_control_type)
-+                         : !!get_element().DynamicTo<WebFormElement>())) {
-+    PostDewFormSignal(unsafe_render_frame());
++  // WebElement, and only while the signal is on. v2 (narrow): a frame not
++  // latched yet wakes only for a candidate, which latches it; a latched frame
++  // wakes as v1.
++  if (const int dew_mode =
++          g_dew_form_signal_mode.load(std::memory_order_relaxed)) {
++    ++g_dew_form_signal_stats.calls;
++    if (dew_mode == 2 && !DewFormSignalLatched(unsafe_render_frame())) {
++      if (IsDewFormSignalCandidate(form_related_change, form_control_type,
++                                   get_element)) {
++        ++g_dew_form_signal_stats.candidates;
++        DewFormSignalLatch(unsafe_render_frame(), this);
++        PostDewFormSignal(unsafe_render_frame(), this);
++      }
++    } else if (form_related_change !=
++                   blink::WebFormRelatedChangeType::kHide &&
++               (form_control_type
++                    ? IsDewFormSignalControlType(*form_control_type)
++                    : !!get_element().DynamicTo<WebFormElement>())) {
++      PostDewFormSignal(unsafe_render_frame(), this);
++    }
 +  }
    // This is called for every form control that is inserted into or removed
    // from the DOM, and `get_element()` constructs a WebElement (and thus a
