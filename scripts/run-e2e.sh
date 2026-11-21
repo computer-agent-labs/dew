@@ -165,8 +165,9 @@ resolve_phases() {
   fi
 }
 # A spec refused here is refused before anything is built or launched (a subshell: the launches are resolved for real
-# further down, where their settings apply).
-( resolve_phases ) || exit 2
+# further down, where their settings apply). Not in the internal per-launch call (--launch-phase): it gets its launch's
+# spec as an argument, SPEC stays "all", and it inherits DEW_E2E_FOREGROUND_TESTS, which "all" (2 launches) refuses.
+(( ${#PHASE_ARGS} )) || ( resolve_phases ) || exit 2
 (( LIST_PHASES )) && { resolve_phases; for p in "${PHASES[@]}"; do print -r -- "${p%:*}"; done; exit 0 }
 
 DERIVED="$ROOT/build/DerivedData"
