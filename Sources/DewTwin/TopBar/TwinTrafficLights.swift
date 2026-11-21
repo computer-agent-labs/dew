@@ -222,17 +222,22 @@ final class TwinTrafficLights: NSView {
       TwinLayerMotion.replace(ring, "borderColor",
                               to: (isKey ? color.opacity(0.5) : NSColor.secondaryLabelColor.opacity(0.5)).cgColor(in: appearance),
                               animation: motion)
-      // The glyph fits a box half the light (the minus √2 times that, as wide as the others' diagonal).
+      // The glyph fits a box half the light (the minus √2 times that, as wide as the others' diagonal): today's
+      // `.resizable().aspectRatio(contentMode: .fit)`, which fits the symbol's alignment rect, not its image with margins
+      // (`TwinSymbols.resizableFrame`), its frame's origin on the window's pixel grid as SwiftUI puts it.
       let box = symbol == "minus" ? (size.width / 2) * 2.squareRoot() : size.width / 2
       if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .heavy, color: color.opacity(0.5), appearance: appearance,
-                                       scale: window?.backingScaleFactor ?? 2) {
-        let fit = min(box / image.size.width, box / image.size.height)
-        let drawn = CGSize(width: image.size.width * fit, height: image.size.height * fit)
+                                       scale: window?.backingScaleFactor ?? 2),
+         let alignment = TwinSymbols.alignment(symbol, pointSize: 12, weight: .heavy) {
         image.apply(to: glyph)
-        // SwiftUI puts the fitted image's origin on the window's pixel grid; on a fraction of a pixel the
-        // hovered × came out softer than today's (close-hover captures, 23 px up to 21 levels).
-        let centred = CGRect(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2, width: drawn.width, height: drawn.height)
-        glyph.frame = CGRect(origin: TwinPixelSnap.snap(centred, in: self).origin, size: drawn)
+        let cell = CGRect(x: (size.width - box) / 2, y: (size.height - box) / 2, width: box, height: box)
+        var frame = TwinSymbols.resizableFrame(alignment, in: cell, fit: true)
+        let k = frame.width / alignment.image.width
+        let fitted = CGRect(x: frame.minX + alignment.rect.minX * k, y: frame.minY + alignment.rect.minY * k,
+                            width: alignment.rect.width * k, height: alignment.rect.height * k)
+        let snapped = TwinPixelSnap.snap(fitted, in: self).origin
+        frame = frame.offsetBy(dx: snapped.x - fitted.minX, dy: snapped.y - fitted.minY)
+        glyph.frame = frame
       }
       zoom?.frame = bounds
     }

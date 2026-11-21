@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// A page's favicon (TabRowView.swift's `TabFaviconView`, on a layer): the engine's favicon, else the page's favicon URL's,
-/// else Google's S2 service for the site (`FaviconLoader.rowIcon`); a private page asks no server. While it's still looked
+/// else Google's S2 service for the site (`FaviconLoader.rowImage`); a private page asks no server. While it's still looked
 /// for, `app.fill` at 10 % (`FaviconPlaceholder`); with none (one of Dew's pages, or a site without one), the Dew mark of
 /// the picked app icon (`DewMarkImage`, `TwinDewMark`) in the surface's Light or Dark look. Clipped to a 3.2 pt continuous corner. A
 /// see-through black or white icon on a surface of its own lightness sits on a faint plate 1.5 pt bigger
@@ -97,7 +97,7 @@ final class TwinFavicon: NSView {
   private struct Shown: Equatable {
     /// The page's icon (the engine's, else the loader's), once there is one.
     var image: NSImage?
-    /// Still looked for (`FaviconLoader.RowIcon.loading`): the quiet placeholder, not the Dew mark.
+    /// Still looked for: the quiet placeholder, not the Dew mark (this era's loader says only whether it has one).
     var loading = false
     /// The picked app icon, whose Dew mark shows when there's no icon (read only then).
     var markPick: String?
@@ -108,19 +108,14 @@ final class TwinFavicon: NSView {
       guard let tab else { return }
       // A page row's: its fields as the feed took them (observed there, not on the page).
       let fed = feed.flatMap { $0.tabID == tab.id ? $0 : nil }
-      let icon: FaviconLoader.RowIcon
       if let fed {
-        icon = FaviconLoader.shared.rowIcon(engineImage: fed.faviconImage, faviconURL: fed.faviconURL, pageURL: fed.url,
-                                            isPrivate: fed.isPrivate)
+        image = FaviconLoader.shared.rowImage(engineImage: fed.faviconImage, faviconURL: fed.faviconURL, pageURL: fed.url,
+                                              isPrivate: fed.isPrivate)
       } else {
-        icon = FaviconLoader.shared.rowIcon(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
-                                            isPrivate: tab.isPrivatePage)
+        image = FaviconLoader.shared.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
+                                              isPrivate: tab.isPrivatePage)
       }
-      switch icon {
-      case .image(let picture): image = picture
-      case .loading: loading = true
-      case .none: markPick = TwinDewMark.pick
-      }
+      if image == nil { markPick = TwinDewMark.pick }
     }
   }
 
@@ -171,10 +166,15 @@ final class TwinFavicon: NSView {
       if imageLayer.contentsScale != scale { imageLayer.contentsScale = scale }
       placeImage(box, cornerRadius: cornerRadius, opacity: 1, gravity: .resize)
     } else if shown.loading {
-      let symbol = TwinSymbols.image("app.fill", pointSize: size, color: .labelColor, appearance: effectiveAppearance, scale: scale)
+      // Today's `Image(systemName: "app.fill").resizable().frame(width: size, height: size)`: the symbol's alignment rect
+      // stretched to the box, not its image with margins (`TwinSymbols.resizableFrame`; 11.8 pt for today's 14.6),
+      // drawn at the point size that makes it about that big (SwiftUI draws it at its final size, not a 15 pt one scaled).
+      let point = TwinSymbols.alignment("app.fill", pointSize: size).map { size * size / $0.rect.width } ?? size
+      let symbol = TwinSymbols.image("app.fill", pointSize: point, color: .labelColor, appearance: effectiveAppearance, scale: scale)
+      let frame = TwinSymbols.alignment("app.fill", pointSize: point).map { TwinSymbols.resizableFrame($0, in: box, fit: false) } ?? box
       // Grey: no saturation to change.
       setContents(symbol?.image)
-      placeImage(box, cornerRadius: 0, opacity: 0.1, gravity: .resize)
+      placeImage(frame, cornerRadius: 0, opacity: 0.1, gravity: .resize)
     } else {
       // The Dew mark: its own art, no corner and no plate (`DewMarkImage(size:)`).
       let appearance = effectiveAppearance
