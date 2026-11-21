@@ -103,6 +103,10 @@ final class TwinPermissionGuideView: NSView {
   let guide: PermissionGuide
   /// What moves as it docks (the panel's content view stays the panel's size).
   private let strip = TwinGuideFlipped()
+  /// The edge (`strokeBorder`, over the content as the overlay is) in a layer cut to the shape (`clipShape`), both with Core
+  /// Animation's continuous corner, as SwiftUI puts them on screen.
+  private let edgeClip = TwinStillLayer()
+  private let edge = TwinStillLayer()
   private let back = TwinGuideBackButton()
   private var backTip: TwinToolTip?
   private var items: [TwinGuidePiece] = []
@@ -131,17 +135,26 @@ final class TwinPermissionGuideView: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     strip.wantsLayer = true
-    strip.layer?.masksToBounds = true
     strip.layer?.cornerRadius = 16
     strip.layer?.cornerCurve = .continuous
     strip.layer?.opacity = 0
-    // The window background and the primary 12 % edge inside it are the strip layer's own, cut by Core Animation's
-    // continuous corner: the curve SwiftUI's `RoundedRectangle(cornerRadius: 16, style: .continuous)` fill, its
-    // `strokeBorder` and its `clipShape` come out as here. The twin's path (`TwinShapes.continuous`), filled and
-    // stroked in shape layers under the clip, left the corners up to 73 levels thinner (measured:
-    // 304 → 176 px a strip, every level within 4).
-    strip.layer?.borderWidth = 1
-    strip.layer?.actions = ["backgroundColor": NSNull(), "borderColor": NSNull()]
+    // SwiftUI's layers for `RoundedRectangle(cornerRadius: 16, style: .continuous)`'s fill, `strokeBorder` and
+    // `clipShape` (a dump of today's strip): the fill is a layer's background with Core Animation's continuous corner;
+    // the edge is a second such layer's 1 pt border, inside a third that clips to the same corner; the content isn't
+    // clipped. Built the same way, the strip's shell is byte-identical to today's (light: 0 px of 503 × 52).
+    // The edge on the strip layer itself (5f19bdffc) left 174 px at the corners a few levels apart: the border not
+    // clipped a second time. The twin's path (`TwinShapes.continuous`) was up to 73 levels off.
+    strip.layer?.actions = ["backgroundColor": NSNull()]
+    for layer in [edgeClip, edge] {
+      layer.cornerRadius = 16
+      layer.cornerCurve = .continuous
+    }
+    edgeClip.masksToBounds = true
+    edge.borderWidth = 1
+    edgeClip.addSublayer(edge)
+    // Over the content's layers (a raw sublayer can end up under the subviews').
+    edgeClip.zPosition = 1
+    strip.layer?.addSublayer(edgeClip)
     addSubview(strip)
     back.action = { [weak guide] in guide?.backToDew() }
     back.setAccessibilityLabel("Back to \(Self.appName)")
@@ -399,7 +412,9 @@ final class TwinPermissionGuideView: NSView {
     strip.frame = shape
     strip.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
     // `strokeBorder`: inside the shape (a layer's border is drawn inside its bounds), over the content, as the overlay is.
-    strip.layer?.borderColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+    edgeClip.frame = shape
+    edge.frame = edgeClip.bounds
+    edge.borderColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
     // `HStack(alignment: .center, spacing: 10)`, 14 pt in, 12 above and below.
     let inner = max(showsBack ? 28 : 0, contentHeight)
     var x: CGFloat = 14
