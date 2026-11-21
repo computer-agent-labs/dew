@@ -35,6 +35,20 @@ extension UISuites {
     return count
   }
 
+  /// `layer`'s tree as committed, rendered into a bitmap at its scale.
+  private static func layerImage(_ layer: CALayer) -> CGImage? {
+    let scale = max(1, layer.contentsScale), size = layer.bounds.size
+    guard size.width > 0, size.height > 0,
+          let context = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+    // The list's layers are flipped (top-left origin), the bitmap's origin is bottom-left.
+    context.translateBy(x: 0, y: size.height * scale)
+    context.scaleBy(x: scale, y: -scale)
+    layer.render(in: context)
+    return context.makeImage()
+  }
+
   private static func median(_ xs: [Double]) -> Double {
     let s = xs.filter { !$0.isNaN }.sorted()
     guard !s.isEmpty else { return .nan }
@@ -125,22 +139,28 @@ extension UISuites {
             let before = live()
 
             // The first pass after a Core Animation commit with the card in the window: what else it carried.
-            final class Box { var cardPass: (pane: Bool, row: Bool)? }
+            final class Box { var cardPass: (pane: Bool, row: Bool)?; var whole = false; var frame: CGImage? }
             let box = Box()
             let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue,
                                                               true, 2_000_100) { _, _ in
               MainActor.assumeIsolated {
                 guard box.cardPass == nil, let field = CommandBarFieldRegistry.field, field.window === w, !field.isHiddenOrHasHiddenAncestor else { return }
                 let page = ws.primaryTab
-                // The row made in that pass (its row view laid out), not only in the list's data, and in row mode in view
-                // (right under the New Page button). Not "in view" in column mode: the button is the list's last row, kept
-                // on the bottom edge as a copy, and the new page's row comes right above it, just under the visible part;
-                // the list then slides to it (`trackActiveTab`, next turn), as for ⌘T.
-                let made = page.flatMap { list.rowIndex(ofTab: $0.id) }.flatMap(list.place(ofRow:)).map { place in
+                // The row made in that pass, in both modes: its row view laid out and in the list's visible part. In row
+                // mode it sits right under the New Page button; in column mode the button is the list's last row, kept on
+                // the bottom edge as a copy, and the new page's row comes right above it, in sight once the copy lets go
+                // (`TabListController.layOutForNewPage`). `whole`: all of it in sight, for the log only: the list can
+                // stop with the row's last point just under its bottom edge, on main too.
+                let place = page.flatMap { list.rowIndex(ofTab: $0.id) }.flatMap(list.place(ofRow:))
+                let made = place.map { place in
                   place.table.rowView(atRow: place.row, makeIfNecessary: false) != nil
-                    && (mode == "column" || place.table.visibleRect.intersects(place.table.rect(ofRow: place.row)))
+                    && place.table.visibleRect.intersects(place.table.rect(ofRow: place.row))
                 } == true
+                box.whole = place.map { $0.table.visibleRect.contains($0.table.rect(ofRow: $0.row)) } == true
                 box.cardPass = (app.displayedPrimaryTab === page && page?.isFreshNewPage == true, page?.isFreshNewPage == true && made)
+                // When the new arm's row is missing: the list as that commit left it (its layers, rendered here: no layout,
+                // no window server). Only then, so a passing click's timing isn't skewed and no capture is kept.
+                if !made, !old, let layer = list.container?.layer { box.frame = Self.layerImage(layer) }
               }
             }!
             let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: region, thumbnails: true), "sampler")
@@ -180,9 +200,12 @@ extension UISuites {
               }
             }
             let card = box.cardPass ?? (false, false)
+            if let frame = box.frame, let png = E2ECapture.pngData(frame) {
+              ctx.attach(png, name: "newpage-card-pass-\(mode)-r\(round)-\(card.row ? "row" : "no-row").png")
+            }
             let click = Click(oneFrame: card.pane && card.row, first: first, still: still, settled: samples.last?.thumb)
-            ctx.log(String(format: "%@ %@ %@ r%d: card's commit carried the pane %@, the row %@; first change %.1f, still %.1f ms",
-                           mode, axOn ? "AX" : "no AX", arm, round, card.pane ? "yes" : "no", card.row ? "yes" : "no", first, still))
+            ctx.log(String(format: "%@ %@ %@ r%d: card's commit carried the pane %@, the row %@ (whole %@); first change %.1f, still %.1f ms",
+                           mode, axOn ? "AX" : "no AX", arm, round, card.pane ? "yes" : "no", card.row ? "yes" : "no", box.whole ? "yes" : "no", first, still))
             if round > 0 { clicks[arm, default: []].append(click) }
             if settledLooks["\(mode)\(axOn)"]?[arm] == nil, let look = click.settled { settledLooks["\(mode)\(axOn)", default: [:]][arm] = look }
 
