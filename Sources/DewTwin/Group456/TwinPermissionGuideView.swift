@@ -1201,7 +1201,9 @@ final class TwinDewRow: NSView, TwinGuidePiece {
   let state: Mode
   private let reduceMotion = TwinPermissionGuideContent.reduceMotion
   private let card = TwinStillLayer()
-  private let edge = TwinStillShapeLayer()
+  /// `shape.strokeBorder(…, lineWidth: 1)`: a layer's 1 pt border under Core Animation's continuous corner, as SwiftUI
+  /// draws it (the strip's edge); the path stroke was up to 33-54 levels off at the corners.
+  private let edge = TwinStillLayer()
   private let icon = TwinStillLayer()
   private let name = TwinLabel(labelWithString: "")
   private let handle = TwinStillLayer()
@@ -1231,9 +1233,10 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     card.shadowRadius = 0
     card.shadowOffset = .zero
     card.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "shadowPath": NSNull()]
-    edge.fillColor = nil
-    edge.lineWidth = 1
-    edge.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull()]
+    edge.cornerRadius = 10
+    edge.cornerCurve = .continuous
+    edge.borderWidth = 1
+    edge.actions = ["bounds": NSNull(), "position": NSNull(), "borderColor": NSNull()]
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     handle.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull(), "hidden": NSNull()]
     layer?.addSublayer(card)
@@ -1307,7 +1310,7 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     shownLifted = on
     let spring = Motion.scaled(Animation.spring(response: 0.3, dampingFraction: 0.7))
     let appearance = effectiveAppearance
-    TwinLayerMotion.replace(edge, "strokeColor", to: NSColor.labelColor.opacity(on ? 0.16 : 0.09).cgColor(in: appearance), animation: spring,
+    TwinLayerMotion.replace(edge, "borderColor", to: NSColor.labelColor.opacity(on ? 0.16 : 0.09).cgColor(in: appearance), animation: spring,
                             gated: false)
     TwinLayerMotion.set(card, "shadowOpacity", to: on ? 0.16 : 0, animation: spring, gated: false)
     TwinLayerMotion.set(card, "shadowRadius", to: on ? 8 : 0, animation: spring, gated: false)
@@ -1333,10 +1336,9 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     card.backgroundColor = NSColor.controlBackgroundColor.cgColor(in: appearance)
     card.shadowPath = TwinShapes.continuous(bounds, radius: 10)
     edge.frame = bounds
-    edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
     // Not under the lift's spring (TwinLayerMotion's key): that runs to the colour itself.
-    if edge.animation(forKey: "twin.strokeColor") == nil {
-      edge.strokeColor = NSColor.labelColor.opacity(shownLifted ? 0.16 : 0.09).cgColor(in: appearance)
+    if edge.animation(forKey: "twin.borderColor") == nil {
+      edge.borderColor = NSColor.labelColor.opacity(shownLifted ? 0.16 : 0.09).cgColor(in: appearance)
     }
     // The bundle's icon, as System Settings' list shows Dew (not an App icon alternate on the Dock).
     let image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
