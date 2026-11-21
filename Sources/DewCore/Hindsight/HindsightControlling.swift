@@ -12,7 +12,7 @@ public protocol HindsightControlling: AnyObject {
   func deleteEverything() async
   /// A new keep period (nil: Dew's default), applied at once to what's kept.
   func setKeepMonths(_ months: Int?)
-  /// How many kept versions a keep period would delete now.
+  /// How many pages a keep period would delete text of now (pages by address, not versions).
   func wouldDelete(keepMonths: Int?) async -> Int
   /// A kind of site kept or not.
   func setAlsoKeep(_ kind: HindsightCategory, _ keep: Bool)

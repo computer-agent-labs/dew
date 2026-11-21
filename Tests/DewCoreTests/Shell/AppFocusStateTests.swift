@@ -248,6 +248,43 @@ final class AppFocusStateTests: ShellTestCase {
     XCTAssertTrue(layout.leftPanelFloatingEnabled)
   }
 
+  func testFocusModeAndASmallWindow_neverDockDuringFocusAndDockAgainOnceWideAndOut() throws {
+    enum Step { case focusOn, focusOff, narrow, widen }
+    // Each starts docked in a wide window and ends wide, out of focus mode: docked again.
+    let rows: [(String, [Step])] = [
+      ("focus, narrow, out, widen", [.focusOn, .narrow, .focusOff, .widen]),
+      ("narrow, focus, out, widen", [.narrow, .focusOn, .focusOff, .widen]),
+      ("focus, narrow, out, focus again, widen, out", [.focusOn, .narrow, .focusOff, .focusOn, .widen, .focusOff]),
+      ("narrow, focus, widen, out", [.narrow, .focusOn, .widen, .focusOff]),
+    ]
+    for (label, steps) in rows {
+      let suite = "DewCoreTests.Shell.\(name).\(label)"
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defaults.removePersistentDomain(forName: suite)
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let layout = LayoutState(defaults: defaults)
+      let focus = AppFocusState(layout: layout, scheduler: scheduler, shortcutModeProvider: { .preferWebsite })
+      XCTAssertTrue(layout.showLeftPanel && !layout.leftPanelFloatingEnabled, "\(label): starts docked")
+      for (n, step) in steps.enumerated() {
+        switch step {
+        case .focusOn:
+          let dockedNow = layout.showLeftPanel && !layout.leftPanelFloatingEnabled
+          focus.setFocusMode(true)
+          // The top bar reads it as "focus mode floated a docked sidebar" (its workspace crumb): only what it saw.
+          XCTAssertEqual(focus.focusModeCache, dockedNow, "\(label), step \(n + 1): focus mode's own docked state")
+        case .focusOff: focus.setFocusMode(false)
+        case .narrow: layout.updateWindowWidth(LayoutState.smallWindowWidthThreshold - 100)
+        case .widen: layout.updateWindowWidth(LayoutState.smallWindowWidthThreshold + 100)
+        }
+        let at = "\(label), step \(n + 1) (\(step))"
+        if focus.focusMode || layout.isSmallWindow {
+          XCTAssertTrue(layout.leftPanelFloatingEnabled && !layout.showLeftPanel, "\(at): floating and hidden")
+        }
+      }
+      XCTAssertTrue(layout.showLeftPanel && !layout.leftPanelFloatingEnabled, "\(label): docked again once wide and out of focus mode")
+    }
+  }
+
   func testSetFocusMode_sameValueIsNoOp() {
     let (focus, layout) = makeIsolatedFocus()
     XCTAssertNil(focus.setFocusMode(false))

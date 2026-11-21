@@ -156,6 +156,23 @@ public final class LayoutState {
   /// Whether the sidebar was docked when the window became small (`nil` when not in small-window mode).
   public private(set) var showLeftPanelCached: Bool?
 
+  /// While small: the sidebar docks again when the window widens. Focus mode ending in a small window hands its
+  /// "was docked" back here (`AppFocusState`).
+  public func dockWhenWidened() {
+    guard isSmallWindow else { return }
+    showLeftPanelCached = true
+    persistShowLeftPanelCached()
+  }
+
+  /// While small: whether widening would dock the sidebar again, which it then won't. Focus mode starting in a small
+  /// window takes it over, so widening during focus mode docks nothing (`AppFocusState`).
+  public func takeDockWhenWidened() -> Bool {
+    guard isSmallWindow, let docked = showLeftPanelCached else { return false }
+    showLeftPanelCached = false
+    persistShowLeftPanelCached()
+    return docked
+  }
+
   /// Pointer is over the (floating) sidebar.
   public var hoveringLeftPanel: Bool = false
   /// The main window's corner radius (read from the window at launch; the page cards are concentric with it).

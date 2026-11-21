@@ -27,7 +27,7 @@ final class FakeKeychain: KeychainItems, @unchecked Sendable {
   var hasDataProtectionKeychain: Bool { lock.withLock { reportedEntitlement ?? entitled } }
   private static let control: Set<String> = [kSecClass, kSecMatchLimit, kSecReturnData, kSecReturnAttributes, kSecReturnPersistentRef,
                                              kSecUseDataProtectionKeychain, kSecAttrAccessGroup, kSecAttrSynchronizable,
-                                             kSecValuePersistentRef].map { $0 as String }.reduce(into: []) { $0.insert($1) }
+                                             kSecValuePersistentRef, kSecUseAuthenticationUI].map { $0 as String }.reduce(into: []) { $0.insert($1) }
 
   /// An item as an earlier build wrote it (no account), straight into the Keychain (`login`: the login keychain).
   func seed(_ attributes: [String: Any], login: Bool = false) {
@@ -54,7 +54,7 @@ final class FakeKeychain: KeychainItems, @unchecked Sendable {
   }
 
   private static func key(_ attributes: [String: Any], login: Bool) -> String {
-    [kSecAttrServer, kSecAttrAccount, kSecAttrSecurityDomain].map { attributes[$0 as String] as? String ?? "" }.joined(separator: "|")
+    [kSecAttrServer, kSecAttrService, kSecAttrAccount, kSecAttrSecurityDomain].map { attributes[$0 as String] as? String ?? "" }.joined(separator: "|")
       + "|\(syncs(attributes))|\(login)"
   }
 

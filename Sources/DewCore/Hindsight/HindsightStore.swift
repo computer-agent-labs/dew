@@ -683,9 +683,12 @@ public actor HindsightStore {
     try remove(where: "capturedAt < ?", [before], keep: false).count
   }
 
-  /// How many versions were read before `before` (Settings says so before a shorter period deletes them).
+  /// How many pages have text read before `before` (Settings says so before a shorter period deletes it): pages by
+  /// address, as forgetting a page and `stats` count them, so one read on five days is one, not five versions.
   public func count(before: Date) throws -> Int {
-    try database.writer.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM capture WHERE capturedAt < ?", arguments: [before]) ?? 0 }
+    try database.writer.read { db in
+      try Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT url) FROM capture WHERE capturedAt < ?", arguments: [before]) ?? 0
+    }
   }
 
   private func remove(where condition: String, _ values: [any DatabaseValueConvertible]) throws -> Removed {

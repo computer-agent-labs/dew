@@ -6,16 +6,6 @@ import DewCore
 @MainActor
 final class AskDewTranscript {
   var messages: [String] = []
-
-  /// The window's (its `AppState`'s), made when first asked for.
-  static func of(_ app: AppState) -> AskDewTranscript {
-    if let kept = kept.object(forKey: app) { return kept }
-    let made = AskDewTranscript()
-    kept.setObject(made, forKey: app)
-    return made
-  }
-
-  private static let kept = NSMapTable<AppState, AskDewTranscript>.weakToStrongObjects()
 }
 
 /// Ask Dew in a build without Dew Agent (`ShellExtras.askDewPanel` nil): the right panel's ‹ Back and title, the person's
@@ -39,7 +29,7 @@ final class AskDewPanel: NSView {
 
   init(app: AppState) {
     self.app = app
-    transcript = AskDewTranscript.of(app)
+    transcript = app.extras.get { AskDewTranscript() }
     super.init(frame: .zero)
     wantsLayer = true
     back.isBordered = false
