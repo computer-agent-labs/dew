@@ -68,7 +68,10 @@ enum E2EScreenshotsAppearActive {
     }
     forceBool(NSVisualEffectView.self, "_shouldUseActiveAppearance") { _ in true }
     originalIsActive = forceBool(NSApplication.self, "isActive") { _ in true }
-    forceBool(NSWindow.self, "isKeyWindow") { object in (object as? NSWindow).map { $0 === frontWindow } ?? false }
+    // Only the window in front is key: with `isActive` true, AppKit's own make-key call really makes a window key
+    // inside Dew, and a window made key while background mode still moves it to the test desktop doesn't take that
+    // over, so AppKit's answer alone had two key windows.
+    forceBool(NSWindow.self, "isKeyWindow", exclusive: true) { object in (object as? NSWindow).map { $0 === frontWindow } ?? false }
     // The window the run makes key is the one in front (a mini-window, a second window).
     noteMadeKey()
     // The window made key closes (or is miniaturized): the frontmost suitable one is again the one in front. Not on an
@@ -107,9 +110,9 @@ enum E2EScreenshotsAppearActive {
   }
 
   /// `name`'s getter on `cls` answers `when(object)` or, when that's false (or off the main thread), what it answered
-  /// before. Returns the original.
+  /// before; `exclusive`: `when(object)` alone on the main thread. Returns the original.
   @discardableResult
-  private static func forceBool(_ cls: AnyClass, _ name: String,
+  private static func forceBool(_ cls: AnyClass, _ name: String, exclusive: Bool = false,
                                 when: @escaping @MainActor (AnyObject) -> Bool) -> (@convention(c) (AnyObject, Selector) -> Bool)? {
     let selector = NSSelectorFromString(name)
     guard let method = ownMethod(cls, selector) else { return nil }
@@ -117,7 +120,8 @@ enum E2EScreenshotsAppearActive {
     let original = unsafeBitCast(method_getImplementation(method), to: Getter.self)
     let replacement: @convention(block) (AnyObject) -> Bool = { object in
       guard Thread.isMainThread else { return original(object, selector) }
-      return MainActor.assumeIsolated { when(object) } || original(object, selector)
+      let forced = MainActor.assumeIsolated { when(object) }
+      return exclusive ? forced : forced || original(object, selector)
     }
     method_setImplementation(method, imp_implementationWithBlock(replacement))
     return original

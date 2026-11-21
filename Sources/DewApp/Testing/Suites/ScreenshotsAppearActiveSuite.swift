@@ -83,6 +83,16 @@ extension SelfTestSuites {
         w2.close()
         w.makeKeyAndOrderFront(nil)
         try await ctx.waitUntil("the first window is the key one again", timeout: 3) { w.isKeyWindow }
+        // A plain window a test makes key (not one of Dew's), as the page row test does.
+        let plain = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 200, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+        plain.isReleasedWhenClosed = false
+        ctx.onCleanup { plain.close() }
+        plain.makeKeyAndOrderFront(nil)
+        let plainKey = await ctx.poll(timeout: 2) { !w.isKeyWindow }
+        ctx.log("plain window made key: front is it \(E2EScreenshotsAppearActive.frontWindow === plain), canBecomeKey \(plain.canBecomeKey), visible \(plain.isVisible), plain key \(plain.isKeyWindow), main key \(w.isKeyWindow)")
+        ctx.expect(plainKey && plain.isKeyWindow, "a plain window a test makes key is the key one")
+        plain.close()
+        w.makeKeyAndOrderFront(nil)
       } else {
         ctx.expect(!NSApp.isActive && !w.isKeyWindow, "without the switch: not active, its window not key")
         ctx.expect(box.state != .key, "without the switch: SwiftUI's controlActiveState isn't .key", String(describing: box.state))
