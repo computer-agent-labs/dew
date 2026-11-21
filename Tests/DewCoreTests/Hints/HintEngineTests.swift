@@ -1183,7 +1183,7 @@ final class HintEngineTests: XCTestCase {
     }
     XCTAssertTrue(TourScript.copy(.finale, cohort: .fresh).body.hasSuffix("Stuck? Ask Dew."))
     // What Dew Agent is for, said on its card (2026-11-17): how to do something, a change, a task.
-    for word in ["how", "changed", "done for you"] { XCTAssertTrue(TourScript.copy(.askDew, cohort: .fresh).body.contains(word), word) }
+    for word in ["how", "change", "done for you"] { XCTAssertTrue(TourScript.copy(.askDew, cohort: .fresh).body.contains(word), word) }
     // With the workspace row the Workspaces step is two cards: open the row, then move between them.
     XCTAssertEqual(TourScript.copy(.workspaceRow, cohort: .fresh).anchor, .workspaceRow)
     // With the row, the row and the hop are one card: it names the ⋯ too.
@@ -1213,11 +1213,11 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(TourScript.copy(.dewAgentSetup, cohort: .imported).anchor, .dewAgentSetupPrompt)
     let askOff = TourScript.copy(.askDew, cohort: .fresh, dewAgent: false)
     XCTAssertNil(askOff.anchor)
-    XCTAssertTrue(askOff.body.hasSuffix("It needs AI on first."), askOff.body)
+    XCTAssertTrue(askOff.body.hasSuffix("Turn on AI first."), askOff.body)
     XCTAssertLessThanOrEqual(askOff.body.count, TourScript.bodyLimit)
     let setupOff = TourScript.copy(.dewAgentSetup, cohort: .imported, dewAgent: false)
     XCTAssertNil(setupOff.anchor)
-    XCTAssertTrue(setupOff.body.hasSuffix("It needs AI on."), setupOff.body)
+    XCTAssertTrue(setupOff.body.hasSuffix("Turn on AI first."), setupOff.body)
     // It names what it would sort, live, and what Dew Agent reads to do it, before it starts.
     let counted = TourScript.copy(.dewAgentSetup, cohort: .imported, setup: SetupCounts(pages: 214, bookmarks: 1_300))
     XCTAssertEqual(counted.body, "Dew Agent can sort your 214 pages and 1,300 bookmarks into workspaces. It reads them and your site visits. Pick “Set up my browser”.")
@@ -1233,8 +1233,8 @@ final class HintEngineTests: XCTestCase {
       XCTAssertTrue(hop.body.contains("{keys}/{keys2}"), "one ⌘ for both: \(hop.body)")
       XCTAssertTrue(hop.text(hasKey: true, away: true).contains("come back to the Playground"))
     }
-    XCTAssertTrue(TourScript.copy(.split, cohort: .fresh).body.contains("drag it to the right side"), "the words")
-    XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh).body.hasPrefix("One place for all your projects"), "the words")
+    XCTAssertTrue(TourScript.copy(.split, cohort: .fresh).body.contains("drag this page to the right side"), "the words")
+    XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh).body.hasPrefix("Give each project its own workspace"))
     XCTAssertTrue(TourScript.copy(.workspaces, cohort: .imported).body.contains("came over"), "an import's spaces are named")
     XCTAssertEqual(TourScript.copy(.askDew, cohort: .fresh).anchor, .dewAgentButton)
     // Each step rings the exact control it asks for: the ✓ on the row, the tile to go back to.

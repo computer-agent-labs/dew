@@ -1799,7 +1799,7 @@ final class HintSystem {
     case .done: "Marked as done"
     case .workspaceRow: "There they are"
     case .workspaces: "Back in the Playground"
-    case .split: home ? "Side by side. Next, back to your workspace" : "Side by side"
+    case .split: home ? "Side by side. Back to your workspace next" : "Side by side"
     case .askDew: "Dew Agent is open. Ask it anything"
     case .sidebar, .dewAgentSetup, .finale: ""
     }

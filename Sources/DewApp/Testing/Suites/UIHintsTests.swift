@@ -1123,10 +1123,10 @@ extension UISuites {
         // A chat is its workspace's: asked in the Playground it would go with it, so the tour goes home for this card.
         ctx.expect(app.currentWorkspace === home, "the window is back in the workspace they came from")
         ctx.expectEqual(hints.tourCard?.anchor, .dewAgentButton, "points at Dew Agent's button")
-        ctx.expectEqual(hints.tourCard?.title, "Just ask Dew", "its title")
+        ctx.expectEqual(hints.tourCard?.title, "Ask Dew", "its title")
         ctx.expectEqual(hints.tourCard?.stepIndex, hints.tourCard?.stepCount, "the last step")
         ctx.expectEqual(hints.tourCard?.stepCount, (wide ? 6 : 5) + sidebarExtraDots(w), "of the steps that ran")
-        ctx.expect(hints.tourCard.map { HintText.spoken($0.bodyParts) }?.contains("ask Dew") == true, "says what to do")
+        ctx.expect(hints.tourCard.map { HintText.spoken($0.bodyParts) }?.contains("Ask Dew") == true, "says what to do")
         try await wait(ctx, hints, "and on screen") { onCard(w, "tour.card.skip") != nil }
         ctx.expect(!app.rightPanel.showing || app.rightPanel.sideViewType != .assistant, "Dew Agent isn't open yet")
         // Dew Agent's own key (`KeyEventPipeline` runs the command this way): the chat opens, and that is the step. Nothing

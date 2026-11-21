@@ -147,7 +147,7 @@ public enum HintCatalogue {
       trigger: .count(.cameBackToDew, atLeast: 1, within: .seconds(60)),
       mastery: [.searchedFromAnyApp], command: .searchFromAnyApp, byUse: 30 * 60,
       copy: HintCopy(icon: "magnifyingglass", title: "Stay where you are",
-                     body: "Looking something up? Press {keys} in any app and Lazy Search comes to you.")),
+                     body: "Press {keys} in any app and Lazy Search comes to you.")),
     // A third workspace made, or gone to: every workspace and its pages in one sheet. It points at the All workspaces
     // button. Crucial: by three hours of use, for someone with three or more.
     HintDefinition(
@@ -156,16 +156,16 @@ public enum HintCatalogue {
       masteryCommands: [.showAllWorkspaces], command: .showAllWorkspaces, byUse: 3 * 3600,
       netNeeds: .stat(.workspaces, atLeast: 3),
       copy: HintCopy(icon: "rectangle.3.group.fill", title: "The bird's-eye view",
-                     body: "Lost track of a page? See every workspace and its pages at once with {keys}.",
-                     bodyWithoutKey: "Lost track of a page? “Show all workspaces” in Lazy Search shows them all at once.")),
+                     body: "See every workspace and its pages at once: {keys}.",
+                     bodyWithoutKey: "Click All workspaces to see every workspace and its pages.")),
     // A page they keep coming back to (`HintSignal.keptPageRevisited`). Crucial: by an hour of use.
     HintDefinition(
       id: .lock, priority: 4, style: .card, anchor: .activePageRow, on: [.keptPageRevisited],
       trigger: .count(.keptPageRevisited, atLeast: 1, within: .session),
       mastery: [.pageLocked], command: .lockMainPage, byUse: 3600, netNeeds: .stat(.pagesInWorkspace, atLeast: 3),
       copy: HintCopy(icon: "lock.fill", title: "My precious 💍",
-                     body: "Keep coming back to this page? Lock it with {keys} and it stays put, even when you Clear.",
-                     bodyWithoutKey: "Keep coming back to this page? Lock it and it stays put, even when you Clear.")),
+                     body: "Lock this page with {keys}. It stays open, even when you Clear.",
+                     bodyWithoutKey: "Lock this page and it stays open, even when you Clear.")),
     // The page list no longer fits the sidebar: a folder when a site has three loose pages or more, then the broom,
     // then Clear.
     HintDefinition(
@@ -173,28 +173,28 @@ public enum HintCatalogue {
       trigger: .all([.stat(.pageListOverflows, atLeast: 1), .stat(.pagesOfOneSite, atLeast: 3)]),
       mastery: [.folderMade],
       copy: HintCopy(icon: "folder.fill", title: "Keep them together",
-                     body: "Pages that belong together? Right-click one and pick Turn into Folder.")),
+                     body: "One folder for this site's pages: right-click one, pick Turn into Folder, drag the rest in.")),
     // Tidy asks Dew (it sends the pages' titles and addresses): the hint says so, and never starts it.
     HintDefinition(
       id: .tidy, priority: 3, style: .card, anchor: .tidyBroom, on: [.pageOpened],
       trigger: .all([.stat(.pageListOverflows, atLeast: 1), .flag(.dewAgentOn)]),
       mastery: [.tidyUsed, .workspaceCleared],
       copy: HintCopy(icon: "sparkles", title: "A little breathing room",
-                     body: "Too many pages? The broom asks Dew to sort them into groups, and you can undo it.")),
+                     body: "The broom asks Dew to sort your pages into groups. One undo puts them back.")),
     // Crucial: by two hours of use, in a workspace with enough pages for it to mean something.
     HintDefinition(
       id: .clear, priority: 2, style: .card, anchor: .clearButton, on: [.pageOpened],
       trigger: .stat(.pageListOverflows, atLeast: 1),
       mastery: [.workspaceCleared], byUse: 2 * 3600, netNeeds: .stat(.unlockedPagesInWorkspace, atLeast: 6),
       copy: HintCopy(icon: "tornado", title: "Clean slate",
-                     body: "Want a fresh start? Clear closes every page that isn't locked, and one undo brings them back.")),
+                     body: "Clear closes pages in this workspace and keeps locked pages. You can undo it.")),
     // The third link opened as a page of its own in one sitting.
     HintDefinition(
       id: .peek, priority: 3, style: .compact, on: [.linkOpenedPage],
       trigger: .count(.linkOpenedPage, atLeast: 3, within: .session),
       mastery: [.peekOpened],
       copy: HintCopy(icon: "eye.fill", title: "Just a peek",
-                     body: "Only checking a link? ⌘⌥-click opens it over the page.")),
+                     body: "⌘⌥-click a link to peek at it without leaving this page.")),
     // A video with sound just began: not held back by it (it's a toast, never over the page).
     HintDefinition(
       id: .popOut, priority: 3, style: .compact, on: [.videoStarted],
@@ -207,7 +207,7 @@ public enum HintCatalogue {
       trigger: .count(.pageMovedToWorkspace, atLeast: 1, within: .session),
       mastery: [.linkRuleSaved],
       copy: HintCopy(icon: "airplane.arrival", title: "Send it home",
-                     body: "A site's links can land in their workspace every time: “Always open in”, in Settings.")),
+                     body: "Send a site's links from other apps to one workspace. In Pages & Links, pick “Set waypoints…”.")),
     // Looked for something and left without it (`HintSignal.lookedLost`).
     HintDefinition(
       id: .history, priority: 2, style: .compact, on: [.lookedLost],
@@ -234,27 +234,27 @@ public enum HintCatalogue {
       id: .doneKey, priority: 3, style: .compact, on: [.doneByPointer],
       trigger: .count(.doneByPointer, atLeast: 3, within: .session),
       mastery: [.doneByKey], masteryCount: 2, command: .doneMainPage, repeatsTour: true,
-      copy: HintCopy(icon: "checkmark", title: "Like a to-do list", body: "Next time, press {keys}.")),
+      copy: HintCopy(icon: "checkmark", title: "Like a to-do list", body: "Mark pages as done faster: {keys}.")),
     HintDefinition(
       id: .findPage, priority: 3, style: .card, anchor: .lazySearchButton, on: [.switchByPointer],
       trigger: .all([.count(.switchByPointer, atLeast: 5, within: .seconds(180)), .stat(.pagesInWorkspace, atLeast: 12)]),
       mastery: [.foundPageInLazySearch], masteryCount: 2, command: .lazySearch, repeatsTour: true,
-      copy: HintCopy(icon: "magnifyingglass", title: "Stay Lazy", body: "Hunting for a page? Press {keys} and type its name to jump right to it.",
-                     bodyWithoutKey: "Hunting for a page? Click Lazy Search and type its name to jump right to it.")),
+      copy: HintCopy(icon: "magnifyingglass", title: "Stay Lazy", body: "Press {keys} and type a page's name to jump right to it.",
+                     bodyWithoutKey: "Click Lazy Search and type a page's name to jump right to it.")),
     HintDefinition(
       id: .workspace, priority: 2, style: .card, anchor: .workspaceRow, on: [.pageOpened],
       trigger: .all([.stat(.pagesInWorkspace, atLeast: 20), .statAtMost(.workspaces, 1)]),
       mastery: [.workspaceCreated, .workspaceSwitched], command: .createWorkspace, repeatsTour: true,
       copy: HintCopy(icon: "rectangle.3.group", title: "Room for another project",
-                     body: "Pages for different things piling up? Give each project its own workspace with {keys}.",
-                     bodyWithoutKey: "Pages for different things piling up? Give each project its own workspace.")),
+                     body: "Give each project its own workspace with {keys}. Its pages stay with it.",
+                     bodyWithoutKey: "Give each project its own workspace. Its pages stay with it.")),
     HintDefinition(
       id: .split, priority: 1, style: .card, anchor: .activePageRow, on: [.flipBetweenTwoPages],
       trigger: .all([.count(.flipBetweenTwoPages, atLeast: 1, within: .seconds(120)), .stat(.windowWidth, atLeast: 1000)]),
       mastery: [.sideOpened], command: .sendToSideView, repeatsTour: true,
       copy: HintCopy(icon: "rectangle.righthalf.inset.filled", title: "Two things at once",
-                     body: "Flipping between two pages? Press {keys}, or drag this one to the right side, to see both.",
-                     bodyWithoutKey: "Flipping between two pages? Drag this one to the right side to see both.")),
+                     body: "See both pages at once: press {keys}, or drag this one to the right side.",
+                     bodyWithoutKey: "See both pages at once: drag this one to the right side.")),
     // MARK: Per command (offered by `HintEvent.shortcutChance`, never by a signal)
     HintDefinition(
       id: .shortcut, priority: 1, style: .compact, showsWhenReduced: false,
@@ -373,16 +373,16 @@ public enum TourScript {
     var (title, body, anchor) = parts[at]
     // The tour's first card says where they are, before its first ask (setup ends and the tour starts in a workspace
     // they've never seen).
-    if at == 0 { body = "You're in the Playground. These are practice pages. " + body }
-    return TourCopy(subtitle: "Where things live", title: title, body: body, bodyWithoutKey: body, command: nil, anchor: anchor)
+    if at == 0 { body = "You're in the Playground with practice pages. " + body }
+    return TourCopy(subtitle: "", title: title, body: body, bodyWithoutKey: body, command: nil, anchor: anchor)
   }
 
   static func sidebarPartList(locked: Bool, side: Bool = true) -> [(String, String, HintAnchorID)] {
     let all: [(String, String, HintAnchorID)] = [
-      ("Locked pages", "Pages you come back to every day? Drag them here to lock them. Clear never closes them.", .sidebarLocked),
+      ("Locked pages", "Drag a page here to lock it. Clear never closes a locked page.", .sidebarLocked),
       // (Its ✓ is taught on the practice page's row, in Done: the area this card rings is empty.)
-      ("Pages", "Your open pages show up here.", .sidebarPages),
-      ("Side", "Want a second page next to this one? Drop it here and the two sit side by side.", .sidebarSide),
+      ("Pages", "Switch between your open pages here.", .sidebarPages),
+      ("Side", "Drop a page here to see it next to the one you're on.", .sidebarSide),
     ]
     return all.filter { (locked || $0.2 != .sidebarLocked) && (side || $0.2 != .sidebarSide) }
   }
@@ -391,72 +391,71 @@ public enum TourScript {
   public static func copy(_ step: TourStep, cohort: TourCohort, dewAgent: Bool = true, row: Bool = false, setup: SetupCounts? = nil) -> TourCopy {
     switch step {
     case .sidebar:
-      let body = "Where does a page go? Wherever you drag it. The sidebar has \(row ? "three" : "two") parts, and each one tells you what it's for."
-      return TourCopy(subtitle: "Where things live", title: "A place for everything", body: body, bodyWithoutKey: body,
+      let body = "You're in the Playground with practice pages. Where you drop a page decides how it stays open."
+      return TourCopy(subtitle: "", title: "A place for everything", body: body, bodyWithoutKey: body,
                       command: nil, anchor: .sidebarParts)
     case .lazySearch:
-      let what = "Looking for a page, a site or a command? It's all in one box."
-      return TourCopy(subtitle: "One box for everything", title: "Lazy Search",
+      let what = "One box finds any page, site or command."
+      return TourCopy(subtitle: "", title: "Lazy Search",
                       body: "\(what) Press {keys}, type “page two” and pick it.",
-                      bodyWithoutKey: "\(what) Click it, type “page two” and pick it.",
+                      bodyWithoutKey: "\(what) Click Lazy Search, type “page two” and pick it.",
                       inLazySearch: "Type “page two” and pick it", command: .lazySearch, anchor: .lazySearchButton)
     case .done:
       // (Pages: mark them as done with the tick.)
-      let what = "Finished with a page? Mark it as done, like ticking off a to-do."
-      return TourCopy(subtitle: "Like a to-do list", title: "Done",
+      let what = "Mark a page as done when you're finished, and it leaves your list."
+      return TourCopy(subtitle: "", title: "Done",
                       body: "\(what) Press {keys}, or click its {done}.", bodyWithoutKey: "\(what) Click its {done}.",
                       command: .doneMainPage, anchor: .practiceDoneButton)
     case .workspaceRow:
       let body = cohort == .imported
-        ? "Your spaces came over as workspaces, one place for each project and its pages. Hover or click the name to see them all. Click the {more} to edit one."
-        : "One place for all your projects and their pages. Hover or click the name to see them all. Want to edit one? Click the {more} for its name and settings."
-      return TourCopy(subtitle: "Group your pages", title: "Workspaces", body: body, bodyWithoutKey: body,
+        ? "Your spaces came over as workspaces, one per project. Hover or click the name to see them all. Click a {more} to edit one."
+        : "Give each project its own workspace. Hover or click the name to see them all. Click a {more} to edit one."
+      return TourCopy(subtitle: "", title: "Workspaces", body: body, bodyWithoutKey: body,
                       command: nil, anchor: .workspaceRow)
     case .workspaces:
       // Both keys, as the person has them. Gone to another one, the card asks them back: Split and Dew Agent are in the
       // Playground.
-      let back = "That's a hop! Now come back to the Playground. Click it, or press {keys2}."
-      let backWithoutKey = "That's a hop! Now come back to the Playground. Click it, or swipe back."
+      let back = "Now come back to the Playground. Click it, or press {keys2}."
+      let backWithoutKey = "Now come back to the Playground. Click it, or swipe back."
       // Show me goes there and back by itself (its second half showed Show me, then went on by
       // itself; it is timed so it reads clearly).
-      let demo = "That's a hop to another workspace. And now back to the Playground…"
+      let demo = "That's another workspace. Heading back to the Playground…"
       // With the row: one card for the row and the hop (the two cards and the switch between them were confusing). It
       // comes with the row open, and its ⋯ lit.
       if row {
-        let what = cohort == .imported ? "Your spaces came over as workspaces, one for each project." : "One place for each project and its pages."
-        return TourCopy(subtitle: "Group your pages", title: "Workspaces",
-                        body: "\(what) Click one to go there, or press {keys}/{keys2}. To edit one, click its {more}.",
-                        bodyWithoutKey: "\(what) Click one to go there, or swipe. To edit one, click its {more}.",
+        let what = cohort == .imported ? "Your spaces came over as workspaces, one per project." : "Give each project its own workspace."
+        return TourCopy(subtitle: "", title: "Workspaces",
+                        body: "\(what) Click one or press {keys}/{keys2} to switch. Click its {more} to edit it.",
+                        bodyWithoutKey: "\(what) Click one or swipe to switch. Click its {more} to edit it.",
                         bodyAway: back, bodyAwayWithoutKey: backWithoutKey, bodyDemo: demo,
                         command: .previousWorkspace, command2: .nextWorkspace, anchor: .homeWorkspaceTile)
       }
       let body = cohort == .imported
-        ? "Your spaces came over as workspaces, one for each project. Click one, swipe, or press {keys}/{keys2} to go up and down. Try it."
-        : "One place for all your projects and their pages. Click one, swipe, or press {keys}/{keys2} to go up and down. Try it."
+        ? "Your spaces came over as workspaces, one per project. Click one, swipe, or press {keys}/{keys2} to switch."
+        : "Give each project its own workspace. Click one, swipe, or press {keys}/{keys2} to switch."
       let without = cohort == .imported
-        ? "Your spaces came over as workspaces, one for each project. Click one, or swipe, to go there. Try it."
-        : "One place for all your projects and their pages. Click one, or swipe, to go there. Try it."
-      return TourCopy(subtitle: "Group your pages", title: "Workspaces", body: body, bodyWithoutKey: without,
+        ? "Your spaces came over as workspaces, one per project. Click one or swipe to switch."
+        : "Give each project its own workspace. Click one or swipe to switch."
+      return TourCopy(subtitle: "", title: "Workspaces", body: body, bodyWithoutKey: without,
                       bodyAway: back, bodyAwayWithoutKey: backWithoutKey, bodyDemo: demo,
                       command: .previousWorkspace, command2: .nextWorkspace, anchor: .homeWorkspaceTile)
     case .split:
-      // (Sent to the side with the keys, or with a drag to the right side.)
-      return TourCopy(subtitle: "Side by side", title: "Two things at once",
-                      body: "Need two pages at once? Press {keys} to send this one to the side, or just click and drag it to the right side.",
-                      bodyWithoutKey: "Need two pages at once? Just click and drag this one to the right side of the page.",
+      return TourCopy(subtitle: "", title: "Two things at once",
+                      body: "See two pages side by side. Press {keys}, or drag this page to the right side.",
+                      bodyWithoutKey: "See two pages side by side. Drag this page to the right side.",
                       command: .sendToSideView, anchor: .playgroundPageRow)
     case .askDew:
       // What to ask it: how to do something, to change something, or to get tasks done. Lazy Search finds "Ask
       // Dew Agent" by name.
-      let what = "Not sure how to do something? Want a setting changed, or a task done for you?"
+      let what = "Ask Dew how to use Dew, or let it change settings and get tasks done for you."
       // AI off: Dew Agent is still where to ask, once it's on; its button turns AI on.
       guard dewAgent else {
-        let off = "\(what) Ask Dew. It needs AI on first."
-        return TourCopy(subtitle: "Nothing to memorise", title: "Just ask Dew", body: off, bodyWithoutKey: off)
+        let off = "\(what) Turn on AI first."
+        return TourCopy(subtitle: "", title: "Ask Dew", body: off, bodyWithoutKey: off)
       }
-      return TourCopy(subtitle: "Nothing to memorise", title: "Just ask Dew",
-                      body: "\(what) Press {keys} and ask Dew.",
-                      bodyWithoutKey: "\(what) Click Dew Agent up here and ask.",
+      return TourCopy(subtitle: "", title: "Ask Dew",
+                      body: "\(what) Press {keys} to open it.",
+                      bodyWithoutKey: "\(what) Click Dew Agent up here.",
                       bodyWithoutControl: "\(what) Type “Ask Dew” in Lazy Search.",
                       command: .toggleAssistant, anchor: .dewAgentButton)
     case .dewAgentSetup:
@@ -467,14 +466,14 @@ public enum TourScript {
       // What it reads, said before it starts, in the tour's room.
       let what = "\(sorts) It reads them and your site visits. Pick “Set up my browser”."
       return dewAgent
-        ? TourCopy(subtitle: "", title: "Let Dew Agent sort your pages", body: what, bodyWithoutKey: what, anchor: .dewAgentSetupPrompt)
-        : TourCopy(subtitle: "", title: "Let Dew Agent sort your pages", body: "\(sorts) It needs AI on.",
-                   bodyWithoutKey: "\(sorts) It needs AI on.")
+        ? TourCopy(subtitle: "", title: "Sort with Dew", body: what, bodyWithoutKey: what, anchor: .dewAgentSetupPrompt)
+        : TourCopy(subtitle: "", title: "Sort with Dew", body: "\(sorts) Turn on AI first.",
+                   bodyWithoutKey: "\(sorts) Turn on AI first.")
     case .finale:
       // What stays with them: tips that come when they fit, and asking. (Where Ask Dew is off: Lazy Search.)
       let body = dewAgent
-        ? "That's the tour, so the Playground goes away now. Dew will show you a new trick when it fits what you're doing. Stuck? Ask Dew."
-        : "That's the tour, so the Playground goes away now. Dew will show you a new trick when it fits what you're doing. Lazy Search has every command."
+        ? "The Playground goes away now. Dew will show you new tricks as you go. Stuck? Ask Dew."
+        : "The Playground goes away now. Dew will show you new tricks as you go. Lazy Search has every command."
       return TourCopy(subtitle: "", title: "You're all set!", body: body, bodyWithoutKey: body)
     }
   }
