@@ -1071,14 +1071,28 @@ public final class BrowserActions {
   }
 
   /// `tab` is going to the split screen, its subpages with it (`withSubpages`; ⇧→, a drag into the Side section): Main
-  /// gives up whichever of them it shows, for the page that follows one leaving (`goToSubsequentTabAfterRemoving`, which
-  /// stays in the page's family), and is left empty when that's one of them too, as it always is for a page with
-  /// subpages. A subpage shown in Main stayed there, now a Side page, and ⌘W on it left Main on a page that was closed.
+  /// gives up whichever of them it shows for the next Main page outside them (`successor`), and is left empty only when
+  /// none is left. Not `goToSubsequentTabAfterRemoving`, which stays in the leaving page's family. The page shown goes
+  /// to Side, not left behind: an unused New Page among them isn't pruned.
   private func mainLetsGo(of tab: BrowserTab, withSubpages: Bool, in workspace: Workspace) {
     guard mainShows(tab, withSubpages: withSubpages, in: workspace), let shown = workspace.primaryTab else { return }
+    // From the list a page leaving takes its successor from (`goToSubsequentTabAfterRemoving`): the normal one for a
+    // normal page, whatever the sidebar shows.
+    let list = navigationList(workspace, primary: true)
+    let next = successor(of: shown, leaving: tab, withSubpages: withSubpages, in: list)
+    workspace.primaryTab = nil
     voluntaryChange = true
-    goToSubsequentTabAfterRemoving(shown, action: .move)
-    if mainShows(tab, withSubpages: withSubpages, in: workspace) { workspace.primaryTab = nil }
+    if let next { setPrimary(next, in: workspace) }
+  }
+
+  /// The page a pane goes to when it shows `shown` and `tab` leaves it, its subpages with it (`withSubpages`): the next
+  /// page in `list` outside them, else the one before; nil when none is left. Subpages under a collapsed page are
+  /// skipped. Read before they leave.
+  private func successor(of shown: BrowserTab, leaving tab: BrowserTab, withSubpages: Bool, in list: [BrowserTab]) -> BrowserTab? {
+    let leaving = { (page: BrowserTab) in page === tab || (withSubpages && page.parent === tab) }
+    let list = list.filter { $0 === shown || (!leaving($0) && $0.parent?.collapseChildren != true) }
+    guard let at = list.firstIndex(of: shown) else { return list.first }
+    return list.dropFirst(at + 1).first ?? list.prefix(at).last
   }
 
   /// Side shows `tab`, or one of its subpages (`withSubpages`).
@@ -1088,17 +1102,14 @@ public final class BrowserActions {
   }
 
   /// `tab` is going back to Main, its subpages with it (`withSubpages`; ⇧←, a drag into the Main section): Side gives up
-  /// whichever of them it shows for the next Side page outside them (else the one before), and goes to its home when
-  /// none is left; true then. A subpage shown in Side stayed there, now a Main page, and so could the page Side went to
-  /// (the drag took the one before, ⇧← the first: one of the subpages for a page at the top). Read before they leave.
-  /// The page shown goes to Main, not left behind: an unused New Page among them isn't pruned.
+  /// whichever of them it shows for the next Side page outside them (`successor`), and goes to its home when none is
+  /// left; true then. A subpage shown in Side stayed there, now a Main page, and so could the page Side went to (the
+  /// drag took the one before, ⇧← the first: one of the subpages for a page at the top). The page shown goes to Main,
+  /// not left behind: an unused New Page among them isn't pruned.
   @discardableResult
   private func sideLetsGo(of tab: BrowserTab, withSubpages: Bool, in workspace: Workspace) -> Bool {
     guard sideShows(tab, withSubpages: withSubpages, in: workspace), let shown = workspace.secondaryTab else { return false }
-    let leaving = { (page: BrowserTab) in page === tab || (withSubpages && page.parent === tab) }
-    let list = workspace.secondaryTabs.filter { $0 === shown || (!leaving($0) && $0.parent?.collapseChildren != true) }
-    let at = list.firstIndex(of: shown) ?? 0
-    let next = list.dropFirst(at + 1).first ?? list.prefix(at).last
+    let next = successor(of: shown, leaving: tab, withSubpages: withSubpages, in: workspace.secondaryTabs)
     workspace.secondaryTab = nil
     voluntaryChange = true
     if let next { setSecondary(next, in: workspace) } else { fx.showSideHome() }
