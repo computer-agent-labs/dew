@@ -198,7 +198,9 @@ final class E2ERunner {
     environment.noteBackgroundActive()   // active already as it starts (background mode)
     let coveredBefore = WindowInput.coveredSpots.count
     let windowsBefore = E2ELeftoverWindows.open()
-    let sidebarBefore = E2ELeftoverWindows.sidebar()
+    // Not in an explicit suite: a relaunch phase (persist-write) leaves its window's layout on purpose for the next
+    // launch to find, and the window saves it as it changes.
+    let sidebarBefore = suite.explicitOnly ? nil : E2ELeftoverWindows.sidebar()
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
     let outcome = await withTimeout(test.timeout, {
       defer { ctx.bodyEndedMs = ctx.elapsedMs }
