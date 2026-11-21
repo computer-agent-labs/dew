@@ -143,6 +143,8 @@ final class TwinTrafficLights: NSView {
     private let fill = TwinStillShapeLayer()
     private let ring = TwinStillShapeLayer()
     private let glyph = TwinStillLayer()
+    /// The glyph as SwiftUI's resizable symbol draws it (`TwinSymbols.resizable`), in `glyph`.
+    private let glyphShape = TwinStillShapeLayer()
     /// The system zoom button while it's in the light (the fig light only); made again each time it comes back.
     private var zoom: NativeZoomButtonNSView?
     /// This light is the fig light: it carries the system zoom button while it may act as one.
@@ -170,6 +172,7 @@ final class TwinTrafficLights: NSView {
       // colour and a 1 pt border under a circular corner (a layer dump), not paths. A path's edge also tinted the
       // pixel just past each light's top, bottom and sides (16 px a capture).
       for sublayer in [fill, ring] { sublayer.cornerCurve = .circular }
+      glyphShape.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
       ring.borderWidth = 1
       ring.compositingFilter = "multiplyBlendMode"
       glyph.compositingFilter = "multiplyBlendMode"
@@ -215,10 +218,24 @@ final class TwinTrafficLights: NSView {
       TwinLayerMotion.replace(ring, "borderColor",
                               to: (isKey ? color.opacity(0.5) : NSColor.secondaryLabelColor.opacity(0.5)).cgColor(in: appearance),
                               animation: motion)
-      // The glyph fits a box half the light (the minus √2 times that, as wide as the others' diagonal).
+      // The glyph fits a box half the light (the minus √2 times that, as wide as the others' diagonal): today's
+      // `.resizable().aspectRatio(contentMode: .fit)`, its own size and placement as SwiftUI lays a resizable symbol out
+      // (`TwinSymbols.resizable`; the hovered × filled 6 × 6 px in today's app, 4.5 in the twin's).
       let box = symbol == "minus" ? (size.width / 2) * 2.squareRoot() : size.width / 2
-      if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .heavy, color: color.opacity(0.5), appearance: appearance,
-                                       scale: window?.backingScaleFactor ?? 2) {
+      let scale = window?.backingScaleFactor ?? 2
+      let cell = CGRect(x: (size.width - box) / 2, y: (size.height - box) / 2, width: box, height: box)
+      if let resizable = TwinSymbols.resizable(symbol, pointSize: 12, weight: .heavy, in: cell, scale: scale) {
+        TwinSymbols.clear(glyph)
+        glyph.contents = nil
+        if glyphShape.superlayer !== glyph { glyph.addSublayer(glyphShape) }
+        glyph.frame = resizable.frame
+        glyphShape.frame = glyph.bounds
+        glyphShape.path = resizable.path
+        glyphShape.fillColor = color.opacity(0.5).cgColor(in: appearance)
+        glyphShape.contentsScale = scale
+      } else if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .heavy, color: color.opacity(0.5),
+                                              appearance: appearance, scale: scale) {
+        glyphShape.removeFromSuperlayer()
         let fit = min(box / image.size.width, box / image.size.height)
         let drawn = CGSize(width: image.size.width * fit, height: image.size.height * fit)
         image.apply(to: glyph)

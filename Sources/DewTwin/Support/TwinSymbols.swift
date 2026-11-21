@@ -74,6 +74,43 @@ enum TwinSymbols {
     }
   }
 
+  /// SwiftUI's `Image(systemName: name).resizable().font(.system(size: pointSize, weight: weight))
+  /// .aspectRatio(contentMode: .fit).frame(box)` as a shape (y down, in `box`'s space), measured (today's
+  /// layers for multiply, minus, the zoom arrows, chevron.left and xmark, heavy and regular, at nine sizes from 6 to 20 pt;
+  /// the rule below gives every frame and path box to 0.001 pt):
+  /// - The symbol's own size is its glyph's box at `pointSize`, each side rounded up to a pixel, no margins (multiply at
+  ///   12 pt heavy: 9 × 9; minus 11 × 3; the zoom arrows 12 × 12). AppKit's image (11 × 11, 13 × 5, 14 × 14) has margins.
+  /// - It's fitted into `box` keeping that shape and centred; then each edge of that frame goes to the nearest pixel.
+  /// - The glyph is stretched to the rounded frame on each axis on its own (minus at 6 pt: 6/11 across, 2/3 down), from
+  ///   the frame's top left, but sits below the top by its own box's rounding at `pointSize`, not stretched (multiply:
+  ///   9 − 8.62 = 0.38 pt at every size).
+  /// nil where the symbol isn't one outline of the table (`TwinSymbolOutlines`).
+  static func resizable(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, in box: CGRect,
+                        scale: CGFloat) -> (frame: CGRect, path: CGPath)? {
+    guard TwinSymbolOutlines.route == .pdfpath, scale > 0,
+          let entry = TwinSymbolOutlines.entry(name, weight: weight), entry.fills == 1, !entry.picture, entry.drawing == nil
+    else { return nil }
+    let unit = entry.outline.boundingBoxOfPath
+    guard unit.width > 0, unit.height > 0, box.width > 0, box.height > 0 else { return nil }
+    let k = pointSize / 100
+    func cell(_ v: CGFloat) -> CGFloat { (k * v * scale - 0.0001).rounded(.up) / scale }
+    let cw = cell(unit.width), ch = cell(unit.height)
+    let fit = min(box.width / cw, box.height / ch)
+    let w = cw * fit, h = ch * fit
+    let x0 = box.midX - w / 2, y0 = box.midY - h / 2
+    let left = TwinPixel.round(x0, scale: scale), right = TwinPixel.round(x0 + w, scale: scale)
+    let top = TwinPixel.round(y0, scale: scale), bottom = TwinPixel.round(y0 + h, scale: scale)
+    let frame = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+    guard frame.width > 0, frame.height > 0 else { return nil }
+    let slack = ch - k * unit.height
+    // In the frame's own space.
+    var move = CGAffineTransform(translationX: 0, y: slack)
+      .scaledBy(x: frame.width / cw * k, y: frame.height / ch * k)
+      .translatedBy(x: -unit.minX, y: -unit.minY)
+    guard let path = entry.outline.copy(using: &move) else { return nil }
+    return (frame, path)
+  }
+
   /// Takes a symbol `apply(to:)` gave `layer` off it.
   nonisolated static func clear(_ layer: CALayer) {
     layer.sublayers?.first { $0 is Shape }?.removeFromSuperlayer()
