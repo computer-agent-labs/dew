@@ -181,7 +181,7 @@ extension UISuites {
       }
     }
 
-    s.test("page cards: a click into the side page's pop-up makes it the focused pane: the pop-up's commands act on it, not the main page",
+    s.test("page cards: a click into the side page's pop-up makes it the focused pane: the pop-up's commands act on it, not the main page; the card and its action bar fit the narrowest side pane",
            timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -211,6 +211,26 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: popupFrame.midX, y: popupFrame.midY), in: w)
       try await ctx.waitUntil("the click into the pop-up focuses the side pane", timeout: 3) { app.focusedTab?.id.uuidString == t["side"] }
       ctx.expect(app.popupModalTabID != nil, "the pop-up's commands are live (the focused pane's pop-up)")
+      // The side pane at its narrowest, under the card's smallest size: the card and its action bar fit inside the pane.
+      let width = app.rightPanel.width
+      ctx.onCleanup { app.rightPanel.width = width }
+      app.rightPanel.width = RightPanelState.minWidth
+      @MainActor func inside() -> (pane: NSRect, card: NSRect, bar: NSRect)? {
+        guard let bar = UIAnchors.frame("popup.actionBar", in: w) else { return nil }
+        return (side.view.convert(side.view.bounds, to: nil), popup.view.convert(popup.view.bounds, to: nil), bar)
+      }
+      try await ctx.waitUntil("the side pane is at its narrowest", timeout: 4) {
+        inside().map { $0.pane.width <= RightPanelState.minWidth } ?? false
+      }
+      // Given time to lay the card out again; the expects below say what's wrong if it never fits.
+      try? await ctx.waitUntil("the card fits the pane", timeout: 3) {
+        inside().map { $0.pane.insetBy(dx: -0.5, dy: -0.5).contains($0.card) } ?? false
+      }
+      let narrow = try ctx.unwrap(inside(), "the pane, card and action bar")
+      let pane = narrow.pane.insetBy(dx: -0.5, dy: -0.5)
+      ctx.expect(pane.contains(narrow.card), "the card lies inside the narrowest pane (card \(narrow.card), pane \(narrow.pane))")
+      ctx.expect(pane.contains(narrow.bar), "the action bar lies inside the narrowest pane (bar \(narrow.bar), pane \(narrow.pane))")
+      ctx.expect(abs(narrow.bar.maxX - narrow.card.maxX) <= 1, "the action bar is over the card's right edge")
       // The pop-up's Close (its Done key: ⌘W is a Peek's alone), as its key runs it.
       app.commandSystem?.env.run(.closePopup, keyboardShortcut: true)
       try await ctx.waitUntil("Close closes the pop-up", timeout: 4) { d.e2ePresentedPopupTabID() == nil }

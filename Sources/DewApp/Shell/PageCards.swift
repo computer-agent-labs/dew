@@ -316,7 +316,7 @@ struct PageCardsRoot: View {
               // Pointer action: backdrop-click
               .onTapGesture { ModalLayer.backdropTapped(modal, in: presenter, app: app) }
             PresentedModalView(modal: modal, presenter: presenter, popupSize: popupSize(in: proxy.size),
-                               popupLimit: PresentedModalView.popupLimit(in: proxy.size))
+                               popupLimit: popupLimit(in: proxy.size))
           }
           .frame(width: proxy.size.width, height: proxy.size.height)
           .transition(.opacity)
@@ -339,9 +339,25 @@ struct PageCardsRoot: View {
     }
   }
 
+  /// The margin kept beside a pop-up's card in a pane too narrow for the card's smallest size
+  /// (`PresentedModalView.popupMinimum`): the narrowest side pane. The card fits the pane, its action bar over its right
+  /// edge.
+  static let paneCardMargin: CGFloat = 8
+
+  /// The most a pop-up's card can take: in a pane, as over the window (`PresentedModalView.popupLimit`, its margin each
+  /// side) wherever the smallest card fits; in a narrower pane, down to the pane's width less `paneCardMargin` each side,
+  /// however narrow. In a mini-window, as over the window.
+  private func popupLimit(in size: CGSize) -> CGSize {
+    let limit = PresentedModalView.popupLimit(in: size)
+    guard style == .pane else { return limit }
+    let width = max(min(PresentedModalView.popupMinimum.width, size.width - 2 * Self.paneCardMargin),
+                    size.width - 2 * PresentedModalView.popupMargin)
+    return CGSize(width: max(0, width), height: limit.height)
+  }
+
   /// The standard pop-up card, made smaller to fit a small page (a side pane, a mini-window).
   private func popupSize(in size: CGSize) -> CGSize {
-    let limit = PresentedModalView.popupLimit(in: size)
+    let limit = popupLimit(in: size)
     return CGSize(width: min(Metrics.popupModalSize.width, limit.width), height: min(Metrics.popupModalSize.height, limit.height))
   }
 

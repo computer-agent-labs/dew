@@ -564,7 +564,7 @@ struct PopupModalContainer: View {
       if isBehind {
         Color.clear.frame(width: 1, height: PopupActionBar.height)
       } else {
-        actionBar
+        actionBar.e2eFrame("popup.actionBar")
       }
       PopupBrowserView(handle: handle, presenter: presenter, size: size, cornerRadius: radius)
         .frame(width: size.width, height: size.height)
