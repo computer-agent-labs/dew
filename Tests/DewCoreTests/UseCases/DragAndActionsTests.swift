@@ -1023,10 +1023,7 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(ws.tabs[1].displayInSideView, "children follow")
     XCTAssertTrue(ws.secondaryTab === a)
     XCTAssertEqual(effects.splitScreenOpen, true)
-    // Old behaviour: the successor is a's child, which moves too, so the main pane is left empty.
-    XCTAssertNil(ws.primaryTab)
-    actions.goToTab(b)
-    XCTAssertTrue(ws.primaryTab === b)
+    XCTAssertTrue(ws.primaryTab === b, "Main goes on to the next page outside the family")
   }
 
   func testDuplicateIntoTheCurrentWorkspaceAfterTheShownPage() {
