@@ -68,7 +68,10 @@ final class TwinSidebarBottomWorkspaceButton: NSView {
   override func layout() {
     super.layout()
     let cell = WorkspaceRowSlots.cell
-    tileBox.frame = CGRect(x: (bounds.width - cell) / 2, y: (bounds.height - cell) / 2, width: cell, height: cell)
+    // 28 pt centred in the 35 pt cell is 3.5 pt in: SwiftUI puts the tile's frame on the window's pixel grid (a half going
+    // down and right); at 1x the twin's sat half a pixel over, Quick's bolt blurred (~110 px a
+    // capture, every sidebar capture with the bottom bar).
+    tileBox.frame = TwinPixelSnap.snap(CGRect(x: (bounds.width - cell) / 2, y: (bounds.height - cell) / 2, width: cell, height: cell), in: self)
     tile.frame = tileBox.bounds
     queueRegister()
   }
@@ -126,7 +129,10 @@ final class TwinSidebarBottomWorkspaceButton: NSView {
   }
 
   override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let moved = newOrigin != frame.origin
     super.setFrameOrigin(newOrigin)
+    // Moved without a new size, the tile snaps to the pixels again (`TwinPixelSnap` depends on where it is).
+    if moved { needsLayout = true }
     queueRegister()
   }
 
