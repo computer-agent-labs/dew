@@ -74,36 +74,6 @@ enum TwinSymbols {
     }
   }
 
-  /// A symbol's image size and the box its ink fills in it (points, y down from the image's top), as AppKit draws `name`
-  /// at `pointSize` and `weight` (`TwinIconGlyph.inkBounds`, alpha over 1/8 at 8×); nil for an unknown symbol.
-  static func inkBox(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular,
-                     appearance: NSAppearance) -> (image: CGSize, rect: CGRect)? {
-    let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight, scale: .medium)
-    guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config),
-          let ink = TwinIconGlyph.inkBounds(symbol, key: "resizable|\(name)|\(pointSize)|\(weight.rawValue)", appearance: appearance),
-          ink.width > 0, ink.height > 0 else { return nil }
-    return (symbol.size, CGRect(x: ink.minX, y: symbol.size.height - ink.maxY, width: ink.width, height: ink.height))
-  }
-
-  /// Where a symbol's image goes (y down) for SwiftUI's `Image(systemName:).resizable()` in `box`: the glyph's ink, not
-  /// its image with margins, is what's stretched to the frame (`fit`: `.aspectRatio(contentMode: .fit)`, keeping its
-  /// shape, centred), as `TwinIconGlyph`'s template symbols found. Before, the stoplights' × filled 6 × 6 px in
-  /// today's app and 4.5 in the twin's; the favicon fallback's `app.fill` 14.6 pt square against 11.8 (its alignment rect,
-  /// tried first, isn't its glyph's box: it came out 10.5 × 19).
-  static func resizableFrame(_ ink: (image: CGSize, rect: CGRect), in box: CGRect, fit: Bool) -> CGRect {
-    let a = ink.rect
-    var kx = box.width / a.width, ky = box.height / a.height
-    var target = box
-    if fit {
-      kx = min(kx, ky)
-      ky = kx
-      let size = CGSize(width: a.width * kx, height: a.height * ky)
-      target = CGRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2, width: size.width, height: size.height)
-    }
-    return CGRect(x: target.minX - a.minX * kx, y: target.minY - a.minY * ky,
-                  width: ink.image.width * kx, height: ink.image.height * ky)
-  }
-
   /// Takes a symbol `apply(to:)` gave `layer` off it.
   nonisolated static func clear(_ layer: CALayer) {
     layer.sublayers?.first { $0 is Shape }?.removeFromSuperlayer()

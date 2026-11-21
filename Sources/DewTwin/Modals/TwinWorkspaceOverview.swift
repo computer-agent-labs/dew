@@ -2179,15 +2179,6 @@ extension TwinWorkspaceOverview {
         favicon.contentsScale = scale
         favicon.contentsGravity = .resize
         favicon.frame = box
-      } else if let globe = TwinSymbols.image("globe", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale),
-                let ink = TwinSymbols.inkBox("globe", pointSize: 12, appearance: appearance) {
-        let side = box.width * 0.8
-        globe.apply(to: favicon)
-        favicon.contentsGravity = .resize
-        // Today's `.resizable().frame(width: side, height: side)`, centred in the box: the glyph's ink stretched
-        // to that frame (`TwinSymbols.resizableFrame`), the frame on the window's pixel grid as SwiftUI puts it.
-        let cell = TwinPixelSnap.snap(CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side), in: self)
-        favicon.frame = TwinSymbols.resizableFrame(ink, in: CGRect(origin: cell.origin, size: CGSize(width: side, height: side)), fit: false)
       } else {
         TwinSymbols.clear(favicon); favicon.contents = nil
       }

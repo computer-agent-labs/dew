@@ -137,13 +137,6 @@ final class TwinTrafficLights: NSView {
 
   /// One light: its fill, its ring, its glyph; a button, or the veiled system zoom button.
   final class Light: TopBarTrackingNSView {
-    /// Moved without a new size, its glyph snaps to the pixels again (`TwinPixelSnap` depends on where it is).
-    override func setFrameOrigin(_ newOrigin: NSPoint) {
-      let moved = newOrigin != frame.origin
-      super.setFrameOrigin(newOrigin)
-      if moved { needsLayout = true }
-    }
-
     private let color: NSColor
     private let symbol: String
     private let action: (() -> Void)?
@@ -222,22 +215,14 @@ final class TwinTrafficLights: NSView {
       TwinLayerMotion.replace(ring, "borderColor",
                               to: (isKey ? color.opacity(0.5) : NSColor.secondaryLabelColor.opacity(0.5)).cgColor(in: appearance),
                               animation: motion)
-      // The glyph fits a box half the light (the minus √2 times that, as wide as the others' diagonal): today's
-      // `.resizable().aspectRatio(contentMode: .fit)`, which fits the glyph's ink, not its image with margins
-      // (`TwinSymbols.resizableFrame`), its frame's origin on the window's pixel grid as SwiftUI puts it.
+      // The glyph fits a box half the light (the minus √2 times that, as wide as the others' diagonal).
       let box = symbol == "minus" ? (size.width / 2) * 2.squareRoot() : size.width / 2
       if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .heavy, color: color.opacity(0.5), appearance: appearance,
-                                       scale: window?.backingScaleFactor ?? 2),
-         let ink = TwinSymbols.inkBox(symbol, pointSize: 12, weight: .heavy, appearance: appearance) {
+                                       scale: window?.backingScaleFactor ?? 2) {
+        let fit = min(box / image.size.width, box / image.size.height)
+        let drawn = CGSize(width: image.size.width * fit, height: image.size.height * fit)
         image.apply(to: glyph)
-        let cell = CGRect(x: (size.width - box) / 2, y: (size.height - box) / 2, width: box, height: box)
-        var frame = TwinSymbols.resizableFrame(ink, in: cell, fit: true)
-        let k = frame.width / ink.image.width
-        let fitted = CGRect(x: frame.minX + ink.rect.minX * k, y: frame.minY + ink.rect.minY * k,
-                            width: ink.rect.width * k, height: ink.rect.height * k)
-        let snapped = TwinPixelSnap.snap(fitted, in: self).origin
-        frame = frame.offsetBy(dx: snapped.x - fitted.minX, dy: snapped.y - fitted.minY)
-        glyph.frame = frame
+        glyph.frame = CGRect(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2, width: drawn.width, height: drawn.height)
       }
       zoom?.frame = bounds
     }
