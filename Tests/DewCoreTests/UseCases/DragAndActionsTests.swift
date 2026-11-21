@@ -440,6 +440,35 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertNil(p2.liveState.sideTrip)
   }
 
+  /// ⌘Z undoes ⇧→ with the restore ⇧← does, and ⇧← the other way, with no toast; the undo's own move
+  /// registers nothing, so ⌘Z again doesn't redo it. Pages sent together undo as one step; a drag registers no undo.
+  func testUndoOfShiftRightIsTheShiftLeftRestore() {
+    let p = tab("p"); tab("p1", parent: p); let p2 = tab("p2", parent: p); tab("p3", parent: p); let a = tab("a")
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+    actions.setPrimary(p2, in: ws)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    XCTAssertTrue(effects.toasts.isEmpty, "no toast")
+    effects.performUndo()
+    XCTAssertTrue(p2.parent === p && !p2.displayInSideView, "back under p")
+    XCTAssertEqual(order, ["p", "p1", "p2", "p3", "a"])
+    XCTAssertTrue(ws.primaryTab === p2)
+    XCTAssertEqual(effects.splitScreenOpen, false, "the split screen closed again")
+    XCTAssertTrue(effects.undoStack.isEmpty, "nothing to redo")
+    // ⇧← undone: back in Side, showing it.
+    actions.toggleTabInSideView(a, roundTrip: true)
+    actions.toggleTabInSideView(a, roundTrip: true)
+    effects.performUndo()
+    XCTAssertTrue(a.displayInSideView && ws.secondaryTab === a)
+    // Two pages sent together: one step.
+    actions.toggleTabInSideView(p, roundTrip: true, stackUndo: true)
+    effects.performUndo()
+    XCTAssertFalse(a.displayInSideView || p.displayInSideView, "a's ⇧→ and p's ⇧→, one ⌘Z")
+    // A drag (no round trip) registers none.
+    let before = effects.undoStack.count
+    actions.toggleTabInSideView(a)
+    XCTAssertEqual(effects.undoStack.count, before)
+  }
+
   func testDropOnWorkspaceTileMovesRootsWithChildrenAndIsUndoable() {
     let other = Fixture.workspace("Other", in: library)
     let a = tab("a"); tab("a1", parent: a); tab("b")

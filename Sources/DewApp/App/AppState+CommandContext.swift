@@ -204,9 +204,9 @@ extension AppState: CommandContext {
     actions.duplicateTab(tab, in: currentWorkspace, switchToTab: true, openInSide: inSide)
   }
 
-  func toggleTabInSideView(_ tabID: UUID) {
+  func toggleTabInSideView(_ tabID: UUID, stackUndo: Bool) {
     guard let tab = findTab(tabID) else { return }
-    actions.toggleTabInSideView(tab, roundTrip: true)
+    actions.toggleTabInSideView(tab, roundTrip: true, stackUndo: stackUndo)
   }
 
   func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool) {

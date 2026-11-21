@@ -81,8 +81,9 @@ public protocol CommandContext: AnyObject {
   /// Lazy Search's ⌘ Duplicate: a copy in the current workspace after the shown page, opened in the main or side
   /// view. A page from another workspace is copied here, not jumped to.
   func duplicateTabHere(_ tabID: UUID, inSide: Bool)
-  /// Move a tab between the main list and the split-screen list.
-  func toggleTabInSideView(_ tabID: UUID)
+  /// Move a tab between the main list and the split-screen list (⇧→ / ⇧←, undoable). `stackUndo` merges with the
+  /// previous undo step (multi-select).
+  func toggleTabInSideView(_ tabID: UUID, stackUndo: Bool)
   /// Mark as done. `stackUndo` merges with the previous undo step (multi-select).
   func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool)
   /// An unused New Page is given up (Esc on its command bar): it goes as one left for another page does, without an
@@ -428,6 +429,10 @@ public enum DefaultBrowserStatus: Sendable, Equatable {
 
 public enum BackendAction: String, Sendable {
   case checkForUpdates, logOut, resetAccount, resetNudges
+}
+
+public extension CommandContext {
+  func toggleTabInSideView(_ tabID: UUID) { toggleTabInSideView(tabID, stackUndo: false) }
 }
 
 public extension CommandContext {

@@ -1035,14 +1035,19 @@ public final class BrowserActions {
 
   /// ⇧→ / ⇧← : send the page to the split screen or back to main.
   ///
-  /// `roundTrip` (⇧→ / ⇧←, Move to Side or Main; not a drag, which puts the page where it's dropped): the move notes what
-  /// it changes (`SideTrip`), and the next one on the page puts that back, as far as it still makes sense: the page
-  /// under its parent again, between the same neighbours there or in its folder; the page the other pane showed; the
-  /// split screen closed again when nothing is left in it; the subpages it opened collapsed again (
-  /// "⇧→ then ⇧← should put everything back as it was"). Any other move forgets it.
+  /// `roundTrip` (⇧→ / ⇧←, Move to Side or Main; not a drag, which puts the page where it's dropped): the move notes
+  /// what it changes (`SideTrip`), and the next one on the page puts that back, as far as it still makes sense: the
+  /// page under its parent again, between the same neighbours there or in its folder; the page the other pane showed;
+  /// the split screen closed again when nothing is left in it; the subpages it opened collapsed again. Any other move
+  /// forgets it. ⌘Z undoes a round-trip move the person made, with no toast: the undo of ⇧→ is the ⇧← that puts it
+  /// back, and the other way; `stackUndo` joins it to the step before (a selection sent together, one step). The undo's
+  /// own move registers none (`canUndo`), so ⌘Z again doesn't redo it.
   public func toggleTabInSideView(_ tab: BrowserTab, ignoreChildren: Bool = false, userInitiated: Bool = true,
-                                  roundTrip: Bool = false) {
+                                  roundTrip: Bool = false, stackUndo: Bool = false, canUndo: Bool = true) {
     guard let workspace = tab.workspace else { return }
+    defer {
+      if roundTrip, userInitiated, canUndo { registerSideTripUndo(of: tab, ignoreChildren: ignoreChildren, stack: stackUndo) }
+    }
     let back = tab.liveState.sideTrip.flatMap { roundTrip && $0.toSide == tab.displayInSideView ? $0 : nil }
     tab.liveState.sideTrip = roundTrip ? sideTrip(of: tab, in: workspace) : nil
     if tab.displayInSideView {
@@ -1079,6 +1084,16 @@ public final class BrowserActions {
     } else if workspace.secondaryTab == nil {
       fx.showSideHome()
     }
+  }
+
+  /// ⌘Z for the ⇧→ / ⇧← that just moved `tab`: the move back, with the trip it noted, while the page is still where that
+  /// move left it.
+  private func registerSideTripUndo(of tab: BrowserTab, ignoreChildren: Bool, stack: Bool) {
+    let toSide = tab.displayInSideView
+    fx.registerUndo(title: toSide ? "Sent page to side" : "Sent side page to main", stack: stack, undo: { [weak self, weak tab] in
+      guard let self, let tab, tab.workspace != nil, !tab.liveState.pendingDeletion, tab.displayInSideView == toSide else { return }
+      self.toggleTabInSideView(tab, ignoreChildren: ignoreChildren, roundTrip: true, canUndo: false)
+    }, cleanup: nil)
   }
 
   /// What ⇧→ / ⇧← is about to change on `tab`, for the way back (`SideTrip`); read before anything moves.

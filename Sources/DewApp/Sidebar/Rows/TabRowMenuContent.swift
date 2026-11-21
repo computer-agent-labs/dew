@@ -81,7 +81,12 @@ struct TabRowMenuContent: View {
     // on that side stays.
     Button {
       let toSide = !tab.displayInSideView
-      for t in roots where t.displayInSideView != toSide { app.actions.toggleTabInSideView(t, roundTrip: true) }
+      // One Undo for them all.
+      var stack = false
+      for t in roots where t.displayInSideView != toSide {
+        app.actions.toggleTabInSideView(t, roundTrip: true, stackUndo: stack)
+        stack = true
+      }
     } label: {
       Label(tab.displayInSideView ? "Shift to Main area" : "Shift to Side page",
             systemImage: tab.displayInSideView ? "rectangle.lefthalf.inset.fill" : "rectangle.righthalf.inset.fill")
