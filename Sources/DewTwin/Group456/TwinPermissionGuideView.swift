@@ -428,6 +428,20 @@ private extension SystemPermission {
   }
 }
 
+/// Where the strip's ‹ and arrow glyphs go: SwiftUI centres a symbol's image in its frame and rounds the offset to a
+/// pixel, a half going down and right (`TwinPixel.round`). `chevron.left` at 12 pt is 13 pt tall, so centred in the ‹'s
+/// 28 pt circle its frame sat on a half point and the glyph's edges came out a half pixel high at 1x: its anti-aliasing
+/// mirrored top to bottom, which read as the ‹ drawn upside down (a dump of today's ‹ has its
+/// shape at y 9.48 in the circle; the twin's ink sat 0.44 px higher in the captures). The strip's pieces sit on whole points.
+@MainActor
+enum TwinGuideGlyph {
+  static func centred(_ size: CGSize, in bounds: CGRect, scale: CGFloat) -> CGRect {
+    CGRect(x: bounds.minX + TwinPixel.round((bounds.width - size.width) / 2, scale: scale),
+           y: bounds.minY + TwinPixel.round((bounds.height - size.height) / 2, scale: scale),
+           width: size.width, height: size.height)
+  }
+}
+
 /// A flipped plain view.
 final class TwinGuideFlipped: NSView {
   override var isFlipped: Bool { true }
@@ -851,12 +865,23 @@ final class TwinGuideBackButton: NSView {
     circle.frame = bounds
     circle.path = CGPath(ellipseIn: bounds, transform: nil)
     circle.fillColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+    let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image("chevron.left", pointSize: 12, weight: .semibold, color: .secondaryLabelColor,
-                                     appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+                                     appearance: appearance, scale: scale) {
       image.apply(to: glyph)
-      glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
-                           width: image.size.width, height: image.size.height)
+      glyph.frame = TwinGuideGlyph.centred(image.size, in: bounds, scale: scale)
     }
+  }
+
+  /// In a window (its scale known), laid out again: the glyph's pixel.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    needsLayout = true
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
   }
 
   /// The circle takes the click (`.contentShape(Circle())`).
@@ -956,11 +981,11 @@ final class TwinNudgingArrow: NSView {
     circle.frame = body.bounds
     circle.path = CGPath(ellipseIn: body.bounds, transform: nil)
     circle.fillColor = accent.cgColor(in: appearance)
+    let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image(pointsDown ? "arrow.down" : "arrow.up", pointSize: 13, weight: .heavy, color: .white, appearance: appearance,
-                                     scale: window?.backingScaleFactor ?? 2) {
+                                     scale: scale) {
       image.apply(to: glyph)
-      glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
-                           width: image.size.width, height: image.size.height)
+      glyph.frame = TwinGuideGlyph.centred(image.size, in: body.bounds, scale: scale)
     }
   }
 }
