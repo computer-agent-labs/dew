@@ -138,6 +138,11 @@ final class HintPresenter {
   /// when Tab takes it into a mode, and that bar's halo spreads round it and fades (`TourFinaleHalo`, one per
   /// `finalePulse`). Gone with "Start browsing", the window gets the intro's band of light (`TourFinaleSweep`, one per
   /// `finaleSweep`), the one that crosses the card after Get started.
+  /// When the last tour card went (uptime), and the wait before the next comes in (`tourRest`).
+  @ObservationIgnored private var tourGoneAt: TimeInterval?
+  @ObservationIgnored private var restWait: Task<Void, Never>?
+  /// The rest between two tour cards (s): long enough to see one go before the next comes.
+  static let tourRest: TimeInterval = 0.35
   private(set) var finalePressed = false
   private(set) var finalePulse = 0
   private(set) var finaleSweep = 0
@@ -163,6 +168,8 @@ final class HintPresenter {
   /// panel and the panel's view (the next card makes them again).
   func close() {
     exit?.cancel()
+    restWait?.cancel()
+    restWait = nil
     // A hint that was up when its window went: nobody read it and nobody turned it away. The system hears it was
     // withdrawn; left unsaid, it would count the card as unread 12 s later (and under VoiceOver, where nothing fades,
     // go on believing a card is up).
@@ -205,6 +212,21 @@ final class HintPresenter {
     case (nil, nil):
       return
     case (nil, let next?):
+      // A tour card right after another: a short rest with no card between them, so the change reads as the next step
+      // rather than a flicker.
+      if next.isTour, let gone = tourGoneAt {
+        let wait = Self.tourRest - (ProcessInfo.processInfo.systemUptime - gone)
+        if wait > 0 {
+          guard restWait == nil else { return }
+          restWait = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self, !Task.isCancelled else { return }
+            self.restWait = nil
+            self.reconcile()
+          }
+          return
+        }
+      }
       present(next)
     case (_?, nil):
       // The system took it back (a quiet moment began, the tour moved on): nobody's choice, nothing to report.
@@ -351,9 +373,9 @@ final class HintPresenter {
       // Over the page: Lazy Search's button is over the sidebar, so its card goes beside it, not under it.
       // Dew Agent's button is at the top bar's far end, with no room beside it: its card hangs under it, over the page.
       return HintCardLayout.apart(body: body, anchor: frame, radius: Self.cornerRadius(of: id), bounds: bounds, page: page,
-                                  // (A tile of the open workspace row too goes beside the sidebar, over the page: under the row it sat on
-                                  // the page list, whose rows showed through it (moment 10).)
-                                  prefers: id == .dewAgentButton ? .below : .trailing,
+                                  // (A tile of the open workspace row: under it, in the sidebar, so the line swerves
+                                  // down to the card and doesn't run across the other tiles.)
+                                  prefers: id == .dewAgentButton || (id == .homeWorkspaceTile && Self.rowIsOn(in: window)) ? .below : .trailing,
                                   line: HintLook.connector(tour: content.isTour) == .line,
                                   enter: content.isTour ? m.tourTitleLine : m.titleLine,
                                   meet: id == .workspaceRow ? Self.clearHeight(beside: frame, in: window)
@@ -365,7 +387,9 @@ final class HintPresenter {
                                   bendOut: id == .homeWorkspaceTile ? 5 : m.lineBend,
                                   // The marker's line gets room to travel.
                                   extra: content.isTour && HintLook.line == .marker ? HintMarker.room : 0,
-                                  drop: content.isTour && HintLook.line == .marker ? HintMarker.drop : 0).rounded()
+                                  drop: content.isTour && HintLook.line == .marker ? HintMarker.drop : 0,
+                                  // (The Workspaces card right under the row, not out on the page: its line stays short and whole.)
+                                  keepsToPage: !(id == .homeWorkspaceTile && Self.rowIsOn(in: window))).rounded()
     }
   }
 
@@ -740,6 +764,7 @@ final class HintPresenter {
   /// The card is gone: its panel leaves the window, and whatever the system wants next shows.
   private func takeDown(looksAgain: Bool = true) {
     exit = nil
+    if content?.isTour == true { tourGoneAt = ProcessInfo.processInfo.systemUptime }
     finalePressed = false
     stopTicker()
     for observer in observers { NotificationCenter.default.removeObserver(observer) }

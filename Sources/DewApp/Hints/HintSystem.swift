@@ -1142,6 +1142,8 @@ final class HintSystem {
     send(.tourFinish)
   }
 
+  /// When Set Up with Dew's step opened Dew Agent (uptime): the field's focus is given up for a moment after.
+  @ObservationIgnored private var setupOpenedAt: TimeInterval?
   /// Set Up with Dew was started from the tour: its chat is the person's work now, and stays open at the end.
   @ObservationIgnored private var tourStartedSetup = false
   /// The tour opened Dew Agent's panel itself (Ask Dew's Show me, Set Up with Dew's step); opened by the person's own
@@ -1282,23 +1284,34 @@ final class HintSystem {
       for count in 1...words.count {
         model.searchText = String(words.prefix(count))
         try? await Task.sleep(for: .milliseconds(55))
-        guard stillHere(), services.commandSystem?.currentLazySearchModel === model else { return leave(model) }
+        guard stillHere() else { return leave(model) }
+        // The box went mid-way (a click outside it, Esc): the page opens as Show me would have it.
+        guard services.commandSystem?.currentLazySearchModel === model else { return openPlainly() }
       }
       // Its row, once the results have it (they come within a frame or two).
       var row: Int?
       for _ in 0..<20 {
-        row = model.flatOptions.firstIndex { if case .tab(let id, _) = $0.action { id == page.id } else { false } }
+        // An open page is a row of its own, or a Top Hit that knows its open page.
+        row = model.flatOptions.firstIndex {
+          switch $0.action {
+          case .tab(let id, _): id == page.id
+          case .historyItem(_, let open, _): open == page.id
+          default: false
+          }
+        }
         if row != nil { break }
         try? await Task.sleep(for: .milliseconds(50))
-        guard stillHere(), services.commandSystem?.currentLazySearchModel === model else { return leave(model) }
+        guard stillHere() else { return leave(model) }
+        guard services.commandSystem?.currentLazySearchModel === model else { return openPlainly() }
       }
       guard let row else {
         env.modals.dismiss()
         return openPlainly()
       }
       model.highlightedIndex = row
-      try? await Task.sleep(for: Self.resultBeat)
-      guard stillHere(), services.commandSystem?.currentLazySearchModel === model else { return leave(model) }
+      try? await Task.sleep(for: .milliseconds(800))
+      guard stillHere() else { return leave(model) }
+      guard services.commandSystem?.currentLazySearchModel === model else { return openPlainly() }
       actions.hints.automated { model.choose(at: row) }
       app.refreshDisplayedTabs(immediately: true)
       // (The box closes as a pick closes it; the card comes back saying so.)
@@ -1471,7 +1484,7 @@ final class HintSystem {
             "\(tour.app.map(Self.showsDewAgent) ?? false)", "\(askDewOn)", "\(tour.app?.workspaceRow?.isVisible ?? false)",
             "\(tour.app?.layout.showLeftPanel ?? false)", "\(services.commandSystem?.env.modals.modal != nil)",
             "\(tour.app?.isAnyModalShowing ?? false)", "\(tour.app?.showsThemePicker ?? false)",
-            "\(services.preferences.enableNudges)"]
+            "\(services.preferences.enableNudges)", "\(tour.app.map { AppExtras.hints?.askFieldFocused(in: $0) == true } ?? false)"]
   }
 
   /// The tour may show in its window now: setup's card is gone, the windows of the last quit are back, no modal is up.
@@ -1673,6 +1686,16 @@ final class HintSystem {
       hints.letGoOfAskField(in: app)
       if hints.askFieldFocused(in: app), let window = app.window, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
       tour?.dewAgentSetupOpened = true
+      setupOpenedAt = ProcessInfo.processInfo.systemUptime
+    }
+    // The field can take the keyboard a moment after the panel opens (the panel's own focus as it slides in, Ask Dew's
+    // key): for the card's first two seconds it gives it up again, so the ringed prompt stays the one cue
+    // (the glow on the input would read as the circle). After that a focus is the person's own click.
+    if run.step == .dewAgentSetup, !run.dewAgentSetupRunning, let opened = setupOpenedAt,
+       ProcessInfo.processInfo.systemUptime - opened < 2, AppExtras.hints?.askFieldFocused(in: app) == true,
+       let window = app.window, window.firstResponder is NSTextView {
+      AppExtras.hints?.letGoOfAskField(in: app)
+      window.makeFirstResponder(nil)
     }
     updateTourCard(run, in: app)
   }
@@ -1731,8 +1754,9 @@ final class HintSystem {
   static let hopDemoPause: Duration = .seconds(2.2)
 
   /// How long a step's card holds on what was just done before the next card comes (Show me does it where the person
-  /// can see it, holds on the result, then hands over). With animations off too: it's a reading beat, not a motion.
-  static let resultBeat: Duration = .milliseconds(700)
+  /// can see it, holds on the result, then hands over; 0.7 s still read as a flicker). With animations off too: it's a
+  /// reading beat, not a motion.
+  static let resultBeat: Duration = .milliseconds(1200)
 
   /// `step` was done, by the person or by Show me, and its result is in sight: the card stays and says `result` ("✓
   /// Marked as done"), with no buttons, for `resultBeat`; then the step is said done and the next card comes. Said

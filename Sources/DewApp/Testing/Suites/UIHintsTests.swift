@@ -88,8 +88,12 @@ extension UISuites {
     /// Clicks a control on the shown card: a press and a release handed to the panel, as the window server hands the
     /// pointer's. The card has come in by then (its buttons answer once it has).
     @MainActor func clickOnCard(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ id: String) async throws {
-      try await wait(ctx, hints, "the card's \(id) is on screen") { onCard(w, id) != nil }
+      // On screen and at rest: between two tour cards there's a moment with none (`HintPresenter.tourRest`), and a card
+      // on its way out takes no clicks.
+      @MainActor func ready() -> Bool { onCard(w, id) != nil && HintPresenter.lastShown?.stage == .shown && cardPanel(w)?.alphaValue == 1 }
+      try await wait(ctx, hints, "the card's \(id) is on screen") { ready() }
       await ctx.sleep(0.5)
+      try await wait(ctx, hints, "the card's \(id) is still on screen") { ready() }
       let panel = try ctx.unwrap(cardPanel(w), "the card's panel")
       let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: panel), "\(id) on the card")
       await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: panel)
