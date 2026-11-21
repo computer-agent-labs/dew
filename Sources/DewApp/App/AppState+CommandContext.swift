@@ -520,17 +520,21 @@ extension AppState: CommandContext {
 
   func openNewWindow() { services.windows.openNewWindow() }
 
-  /// Close Window (⇧⌘W, File › Close Window) with a mini-window in front closes that mini-window, as its close light
-  /// does (quietly, its page kept in its workspace); otherwise this browser window (the last one: everything, and the
-  /// app quits). It went to the browser window behind a key mini-window, and with only one browser window quit Dew.
-  /// Dew's other windows in front (DevTools, a page's full-screen video) aren't covered: Close Window still closes the
-  /// browser window.
+  /// Close Window (⇧⌘W, File › Close Window) closes the window in front, where it otherwise went to the browser window
+  /// behind (with only one browser window, Dew quit). A mini-window closes as its close light does (quietly, its page
+  /// kept in its workspace). Another window of Dew's that isn't a browser window (DevTools, a page's full-screen video)
+  /// gets the close request ⇧⌘W sends it there (`KeyEventPipeline`, `.other` windows: `performClose`). A browser window,
+  /// or a sheet or child window of one, closes that browser window (the last one: everything, and the app quits).
   func closeWindow() {
     if var key = NSApp.keyWindow {
       while let up = key.sheetParent ?? key.parent { key = up }
       if let mini = effects.miniWindows.controller(for: key) {
         // Through its controller, never a library lookup that could miss and close the browser window behind instead.
         if let tab = mini.tab { effects.closeMiniWindow(tab) } else { key.close() }
+        return
+      }
+      if !(key is MainWindow) {
+        key.performClose(nil)
         return
       }
     }
