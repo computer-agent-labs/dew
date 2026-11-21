@@ -48,10 +48,12 @@
 #   --screenshots-appear-active  background mode draws Dew as in front, for captures that are for people (shots in a PR
 #                   or a brief): Dew's own reads of key window, main window and app-active say yes (app:
 #                   --e2e-screenshots-appear-active). Never for tests that check focus or activity
-#   --foreground-tests only|skip  only the tests that require .foreground, or only the others (app: --e2e-foreground):
+#   --foreground-tests only|skip  only the tests that require .foreground, or only the others (app: --e2e-foreground;
+#                   refused for a spec that is several launches):
 #                   a runner can run a mixed spec's untagged tests as a background pass and only the tagged ones in the
 #                   foreground. A side with no test passes (exit 0). DEW_E2E_FOREGROUND_TESTS=only|skip does the same
-#   SPEC "A;B"      separate launches, in order, each on a fresh profile ("A,B" is one launch running A's tests then B's)
+#   SPEC "A;B"      separate launches, in order, each on a fresh profile ("A,B" is one launch running A's tests then B's);
+#                   each part one plain launch (relaunch, all, sync-cookie-signout… are refused there: run them alone)
 #   --list-phases   print the app launches SPEC takes (one suite spec a line) and exit: relaunch is persist-write,
 #                   persist-verify and quit-clean; most specs are themselves
 #   --strict-foreground  don't run tests while a system alert (UserNotificationCenter/SecurityAgent) keeps the app
@@ -107,8 +109,9 @@ done
 # the suites those launches run.
 typeset -a PHASES
 typeset -A PHASE_EXTRA   # spec → app arguments for that launch alone
-resolve_phases() {
-  case "$SPEC" in
+phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";")
+  local spec="$1"
+  case "$spec" in
     relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
     quit-marks)
       PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")
@@ -117,22 +120,53 @@ resolve_phases() {
     launch-stress-b[1-4])   # a batch of 25 of LaunchStressSuites' 100 launches (short jobs on a shared Mac)
       # A hung launch is sampled and ended after 90 s, not the 900 s default (a fixed limit: not scaled to its tests).
       (( TIMEOUT_SET )) || { DEW_E2E_TIMEOUT=90; DEW_E2E_TIMEOUT_GIVEN=1; }
-      PHASES=(); b=${SPEC#launch-stress-b}; for n in {$(( (b - 1) * 25 + 1 ))..$(( b * 25 ))}; do PHASES+=("launch-stress-$n:1"); done ;;
+      PHASES=(); b=${spec#launch-stress-b}; for n in {$(( (b - 1) * 25 + 1 ))..$(( b * 25 ))}; do PHASES+=("launch-stress-$n:1"); done ;;
     all) PHASES=("all:1" "covered-windows:1") ;;   # A launch of its own: see keep_showing.
     account-migration)
       PHASES=("account-migration-seed:1" "account-migration-verify:0")
       PHASE_EXTRA=(account-migration-seed "--account-data=off" account-migration-verify "--account-data") ;;
     sync-cookie-signout*)   # each account's data in its own folder, as for its users (automated runs keep one by default)
-      PHASES=("$SPEC:1"); PHASE_EXTRA=("$SPEC" "--account-data") ;;
+      PHASES=("$spec:1"); PHASE_EXTRA=("$spec" "--account-data") ;;
     engine-guard)
       PHASES=("engine-guard-write:1" "engine-guard-kill:1" "engine-guard-refuse:0")
       PHASE_EXTRA=(engine-guard-write "--engine-data-guard" engine-guard-kill "--engine-data-guard"
                    engine-guard-refuse "--engine-data-guard") ;;
-    # "A;B": launches of their own, in that order, each on a fresh profile (order isolation without --exec).
-    *\;*) PHASES=(); for part in ${(s:;:)SPEC}; do [[ -n "${part// /}" ]] && PHASES+=("$part:1"); done ;;
-    *) PHASES=("$SPEC:1") ;;
+    *) PHASES=("$spec:1") ;;
   esac
 }
+# "A;B": launches of their own, in that order, each on a fresh profile (order isolation without --exec). Each part is
+# one plain launch: a spec that is several launches or a launch with arguments of its own (relaunch, all,
+# sync-cookie-signout…) is refused there rather than expanded. A spec with no launch at all (";") is refused too.
+resolve_phases() {
+  setopt local_options extended_glob
+  typeset -ga PHASES; typeset -gA PHASE_EXTRA
+  if [[ "$SPEC" == *\;* ]]; then
+    local part; local -a parts=()
+    for part in ${(s:;:)SPEC}; do
+      part="${${part##[[:space:]]#}%%[[:space:]]#}"
+      [[ -n "$part" ]] || continue
+      phases_of "$part"
+      if (( ${#PHASES} != 1 || ${#PHASE_EXTRA} )) || [[ "${PHASES[1]}" != "$part:1" ]]; then
+        echo "'$part' is several launches or a launch with arguments of its own: run it on its own, not inside \"A;B\" ('$SPEC')" >&2
+        exit 2
+      fi
+      parts+=("$part:1")
+    done
+    PHASES=("${parts[@]}"); PHASE_EXTRA=()
+  else
+    phases_of "$SPEC"
+  fi
+  (( ${#PHASES} )) || { echo "no launch in '$SPEC'" >&2; exit 2 }
+  # A spec that is several launches isn't split: its launches depend on each other (persist-verify reads what
+  # persist-write left), and a filter could keep one and drop the other.
+  if [[ -n "$FG_TESTS" ]] && (( ${#PHASES} > 1 )); then
+    echo "--foreground-tests only filters a spec that is one launch; '$SPEC' is ${#PHASES}" >&2
+    exit 2
+  fi
+}
+# A spec refused here is refused before anything is built or launched (a subshell: the launches are resolved for real
+# further down, where their settings apply).
+( resolve_phases ) || exit 2
 (( LIST_PHASES )) && { resolve_phases; for p in "${PHASES[@]}"; do print -r -- "${p%:*}"; done; exit 0 }
 
 DERIVED="$ROOT/build/DerivedData"

@@ -86,7 +86,8 @@ final class E2ERunner {
     let selection = E2ERegistry.select(spec, from: all, foreground: foregroundFilter)
     // `--e2e-foreground=only|skip` that leaves nothing of a selection that matched: nothing to run on that side, a pass.
     if let foregroundFilter, !unfiltered.allSatisfy({ $0.1.isEmpty }), selection.isEmpty {
-      await finish(exitCode: 0, note: "--e2e-foreground=\(foregroundFilter.rawValue): none of the tests '\(spec)' selects is on that side; nothing to run")
+      e2eLog.notice("--e2e-foreground=\(foregroundFilter.rawValue, privacy: .public): none of the tests '\(self.spec, privacy: .public)' selects is on that side; nothing to run")
+      await finish(exitCode: 0)
       return
     }
     if selection.isEmpty || selection.allSatisfy({ $0.1.isEmpty }) {
