@@ -289,8 +289,7 @@ extension AppState: CommandContext {
     actions.moveTab(tab, to: ws, stackUndo: stackUndo)
   }
 
-  func moveTabUp(_ tabID: UUID) { findTab(tabID).map { actions.moveTabUp($0) } }
-  func moveTabDown(_ tabID: UUID) { findTab(tabID).map { actions.moveTabDown($0) } }
+  func movePages(_ tabIDs: [UUID], up: Bool) { actions.movePages(tabIDs.compactMap(findTab), up: up) }
   func makeSubtab(_ tabID: UUID) { findTab(tabID).map { actions.makeSubtab($0) } }
 
   var canMakeNewFolder: Bool { currentWorkspace.map(actions.canMakeNewFolder(in:)) ?? false }

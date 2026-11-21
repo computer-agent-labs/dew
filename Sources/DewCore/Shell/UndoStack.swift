@@ -4,21 +4,19 @@ import Observation
 /// App-level undo stack for destructive sidebar actions (mark as done, archive/delete workspace,
 /// move to workspace).
 ///
-/// Behaviour:
-/// - LIFO, at most `maxLength` (50) actions; the oldest fall off.
+/// Semantics:
+/// - LIFO, at most `maxLength` (100) actions; the oldest fall off.
 /// - When an action becomes older than the most recent `liveLength` (5), its `cleanup` runs once
-///   and it stays undoable until it falls off.
+///   (e.g. to release "limbo" tabs). It stays undoable until it falls off.
 /// - `stackUndo` chains undo: undoing a stacked action also undoes the one below it, so a batch pushed as
-///   `[first (stackUndo: false), second (stackUndo: true), …]` is restored by a single undo. (The old code
-///   did this by calling `executeUndo()` again from inside each stacked undo closure.)
+///   `[first (stackUndo: false), second (stackUndo: true), …]` is restored by a single undo.
 ///
-/// Not ported: analytics, the walkthrough gate, and the toast presentation
-/// (`presentUndoableNotification`): the caller posts the "Marked as done" toast with an Undo action and
+/// The toast is not presented here: the caller posts the "Marked as done" toast with an Undo action and
 /// dismisses it when `undo()` runs.
 @MainActor
 @Observable
 public final class UndoStack {
-  public static let maxLength = 50
+  public static let maxLength = 100
   /// Number of most recent actions whose `cleanup` has not run yet.
   public static let liveLength = 5
 
@@ -103,6 +101,14 @@ public final class UndoStack {
       action.undo()
     }
     return title
+  }
+
+  /// Takes the most recent action off without running its undo or cleanup (a keyboard move that put the pages back
+  /// where it started: `BrowserActions.keyboardMove`). Counts as a change.
+  public func removeLast() {
+    guard !actions.isEmpty else { return }
+    actions.removeLast()
+    changeCount += 1
   }
 
   /// Drops matching actions without running their undo or cleanup,

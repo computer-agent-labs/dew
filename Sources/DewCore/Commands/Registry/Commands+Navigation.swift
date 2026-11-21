@@ -443,7 +443,7 @@ extension Commands {
                    category: .navigation, keywords: "reorder tab", priority: .high)
       }) { inv in
         guard let tabID = inv.tabID(.secondaryTab) else { return }
-        inv.context.moveTabUp(tabID)
+        inv.context.movePages([tabID], up: true)
       },
 
       CommandDefinition(.moveSidePageDown, row: { env in
@@ -451,7 +451,7 @@ extension Commands {
                    category: .navigation, keywords: "reorder tab", priority: .high)
       }) { inv in
         guard let tabID = inv.tabID(.secondaryTab) else { return }
-        inv.context.moveTabDown(tabID)
+        inv.context.movePages([tabID], up: false)
       },
 
       CommandDefinition(.selectSidePage, row: { env in
@@ -660,16 +660,17 @@ public extension CommandEnvironment {
     context.selectedTabIDs = selection
   }
 
-  /// Move tabs up/down; multi-select moves are ordered so the list doesn't reshuffle (ascending for up, descending for down).
+  /// Move tabs up/down, one undo step per press (a run of presses on the same pages, one); multi-select moves are ordered
+  /// so the list doesn't reshuffle (ascending for up, descending for down).
   func moveTabs(_ target: ModalTarget, up: Bool) {
     switch target {
     case .tab(let id):
-      up ? context.moveTabUp(id) : context.moveTabDown(id)
+      context.movePages([id], up: up)
     case .selection(let ids):
       guard let workspaceID = context.currentWorkspaceID else { return }
       let order = context.tabs(inWorkspace: workspaceID).map(\.id)
       let sorted = ids.compactMap { id in order.firstIndex(of: id).map { (id, $0) } }.sorted { up ? $0.1 < $1.1 : $0.1 > $1.1 }
-      for (id, _) in sorted { up ? context.moveTabUp(id) : context.moveTabDown(id) }
+      context.movePages(sorted.map(\.0), up: up)
     }
   }
 }

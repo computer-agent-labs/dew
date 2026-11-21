@@ -112,7 +112,9 @@ final class ClassicSidebarTests: XCTestCase {
     XCTAssertEqual(drag.draggedPosition, DropSlot(tab: c, above: false), "New Page is the list's end")
     TabDropResolver.dropOnCreatePage(.main, session: drag, actions: actions)
     XCTAssertEqual(order, ["b", "c", "a"])
-    XCTAssertTrue(effects.undoStack.isEmpty, "no Undo for a drop, as before")
+    XCTAssertEqual(effects.undoStack.count, 1, "a drop is one Undo")
+    effects.performUndo()
+    XCTAssertEqual(order, ["a", "b", "c"])
   }
 
   func testOlderDataIsLeftAlone() {

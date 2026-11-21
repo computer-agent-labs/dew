@@ -11,7 +11,16 @@ public final class BrowserActions {
   @ObservationIgnored public let preferences: Preferences
   @ObservationIgnored public weak var effects: (any ActionEffects)?
   @ObservationIgnored private let fallbackEffects = NoEffects()
-  var fx: any ActionEffects { effects ?? fallbackEffects }
+  var fx: any ActionEffects {
+    let base = effects ?? fallbackEffects
+    return undoMuted > 0 ? UndoMutedEffects(base) : base
+  }
+  /// Inside a move that is one undo step (`undoableMove`, `movePages`, their Undo): the steps it would register go.
+  @ObservationIgnored var undoMuted = 0
+  /// The last keyboard move's step, which the next one on the same pages may join (`keyboardMove`).
+  @ObservationIgnored var moveStep: MoveStep?
+  /// Now, for the window keyboard moves join in (`moveMergeWindow`); tests set their own.
+  @ObservationIgnored public var clock: () -> Date = Date.init
   /// Where hints get a command's keys (`ShortcutStore.keycaps(for:)`); set by the app's command system.
   @ObservationIgnored public weak var shortcuts: ShortcutStore?
 
@@ -994,30 +1003,31 @@ public final class BrowserActions {
     }
   }
 
-  /// ⌥→ Indent.
+  /// ⌥→ Indent. Undoable, with no toast: the page stays in view (`BrowserActions+MoveUndo`); ⌥← right after that
+  /// reverses it leaves no step.
   public func makeSubtab(_ tab: BrowserTab, canUndo: Bool = true) {
+    guard canUndo else { return indent(tab) }
+    keyboardMove(.indent, pages: [tab], title: "Made subpage") { indent(tab) }
+  }
+
+  private func indent(_ tab: BrowserTab) {
     guard let parent = SubtabUseCase.attachmentParent(for: tab) else { return }
     tab.parent = parent
     reorderForLockedList(tab)
-    let children = tab.childTabs.filter { !$0.liveState.pendingDeletion }
-    for child in children {
+    for child in tab.childTabs where !child.liveState.pendingDeletion {
       child.parent = parent
       reorderForLockedList(child)
     }
-    guard canUndo else { return }
-    fx.registerUndo(title: "Made subpage", stack: false, undo: { [weak self] in
-      guard let self else { return }
-      // Its subpages are its own again first, so it comes out with them right under it (with them still the parent's,
-      // it went after them, and they showed under the parent).
-      for child in children where child.workspace === tab.workspace { child.parent = tab }
-      self.removeSubtab(tab, canUndo: false)
-    }, cleanup: nil)
-    fx.present(toast: .init(title: "Made subpage", icon: "chevron.right", primary: !tab.displayInSideView, showsUndo: true))
   }
 
-  /// ⌥← Remove indent.
+  /// ⌥← Remove indent. Undoable, with no toast; ⌥→ right after that reverses it leaves no step.
   public func removeSubtab(_ tab: BrowserTab, canUndo: Bool = true) {
-    guard let parent = tab.parent, let target = SubtabUseCase.promotionTarget(for: tab) else { return }
+    guard canUndo else { return outdent(tab) }
+    keyboardMove(.indent, pages: [tab], title: "Removed subpage") { outdent(tab) }
+  }
+
+  private func outdent(_ tab: BrowserTab) {
+    guard tab.parent != nil, let target = SubtabUseCase.promotionTarget(for: tab) else { return }
     tab.parent = nil
     moveTab(tab, to: target.newIndex)
     // An unlocked subpage of a locked page, now a page of its own: under the hairline, out of a locked folder
@@ -1025,13 +1035,6 @@ public final class BrowserActions {
     leaveFolderAcrossHairline(tab)
     tab.workspace.map(FolderLayout.normalize)
     reorderForLockedList(tab)
-    guard canUndo, let delta = target.parentDeltaIndex else { return }
-    fx.registerUndo(title: "Removed subpage", stack: false, undo: { [weak self, weak tab] in
-      guard let self, let tab, let workspace = tab.workspace, let parentIndex = workspace.tabsArray.firstIndex(of: parent) else { return }
-      tab.parent = parent
-      self.moveTab(tab, to: parentIndex + delta)
-    }, cleanup: nil)
-    fx.present(toast: .init(title: "Removed subpage", icon: "chevron.left", primary: !tab.displayInSideView, showsUndo: true))
   }
 
   /// ⇧→ / ⇧← : send the page to the split screen or back to main.

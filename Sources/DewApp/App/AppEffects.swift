@@ -384,6 +384,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
     app.undoStack.push(title: title, stackUndo: stack, undo: undo, cleanup: cleanup ?? {})
   }
+  var undoChangeCount: Int? { app.undoStack.changeCount }
+  func removeLastUndo() { app.undoStack.removeLast() }
 
   func present(confirmation: ConfirmationRequest) { app.modals.present(.confirmation(confirmation)) }
   func dismissModal() { app.modals.dismiss() }

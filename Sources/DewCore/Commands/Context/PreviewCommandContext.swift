@@ -206,8 +206,7 @@ public final class PreviewCommandContext: CommandContext {
     undoChangeCount += 1; stackFlags.append(stackUndo)
     record("moveTab(\(tabID),\(workspaceID))")
   }
-  public func moveTabUp(_ tabID: UUID) { record("moveTabUp(\(tabID))") }
-  public func moveTabDown(_ tabID: UUID) { record("moveTabDown(\(tabID))") }
+  public func movePages(_ tabIDs: [UUID], up: Bool) { record("movePages(\(tabIDs), up: \(up))") }
   public func makeSubtab(_ tabID: UUID) { record("makeSubtab(\(tabID))") }
   public func removeSubtab(_ tabID: UUID) { record("removeSubtab(\(tabID))") }
   public var canMakeNewFolder = true

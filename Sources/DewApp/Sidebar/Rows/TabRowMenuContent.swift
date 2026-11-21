@@ -53,10 +53,10 @@ struct TabRowMenuContent: View {
     Divider()
     Button { app.sidebar.renamingTabID = tab.id } label: { Label("Rename", systemImage: "character.cursor.ibeam") }
     if isSelectMode {
-      Button { for t in selectionOrTab where !t.isSubTab { app.actions.makeSubtab(t, canUndo: false) } } label: {
+      Button { app.actions.indentPages(selectionOrTab, indent: true) } label: {
         Label("Indent", systemImage: "chevron.right")
       }
-      Button { for t in selectionOrTab where t.isSubTab { app.actions.removeSubtab(t, canUndo: false) } } label: {
+      Button { app.actions.indentPages(selectionOrTab, indent: false) } label: {
         Label("Remove indents", systemImage: "chevron.left")
       }
     } else if tab.isSubTab {

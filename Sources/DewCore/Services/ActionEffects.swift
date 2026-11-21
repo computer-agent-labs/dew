@@ -126,6 +126,12 @@ public protocol ActionEffects: AnyObject {
   /// Pages just moved to another workspace (`BrowserActions.moveTab(…inPlace:)`): the ones whose browser is in another
   /// cookie jar than their workspace's now open again there. Returns whether one did.
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool
+  /// The undo stack's `changeCount` (up with every step registered and every undo), `nil` without one: a run of ⌥J / ⌥K
+  /// stays one step only while it hasn't moved (`BrowserActions.movePages`).
+  var undoChangeCount: Int? { get }
+  /// Takes the step on top off the undo stack, running neither its undo nor its cleanup: a keyboard move that put
+  /// everything back where that step started (`BrowserActions.keyboardMove`).
+  func removeLastUndo()
 }
 
 public extension ActionEffects {
@@ -147,6 +153,36 @@ public extension ActionEffects {
   func openMiniWindows(for tabs: [BrowserTab]) {}
   func openCommandBarForNewPage(inSide: Bool) {}
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { false }
+  var undoChangeCount: Int? { nil }
+  func removeLastUndo() {}
+}
+
+/// `base` with `registerUndo` and `removeLastUndo` dropped (`BrowserActions.mutingUndo`: a move that is one undo step of
+/// its own). Every other requirement goes to `base`: one left out here would fall to the protocol's no-op default.
+@MainActor
+final class UndoMutedEffects: ActionEffects {
+  let base: any ActionEffects
+  init(_ base: any ActionEffects) { self.base = base }
+  func present(toast: ActionToast) { base.present(toast: toast) }
+  func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {}
+  func present(confirmation: ConfirmationRequest) { base.present(confirmation: confirmation) }
+  func dismissModal() { base.dismissModal() }
+  func unload(_ tab: BrowserTab) { base.unload(tab) }
+  func workspaceProfileDidChange(_ workspace: Workspace) { base.workspaceProfileDidChange(workspace) }
+  func deleteProfileData(_ profile: ProfileKind) { base.deleteProfileData(profile) }
+  func offerLinkRuleMove(to workspace: Workspace) { base.offerLinkRuleMove(to: workspace) }
+  func setSplitScreen(open: Bool) { base.setSplitScreen(open: open) }
+  var isSplitScreenOpen: Bool { base.isSplitScreenOpen }
+  func showSideHome() { base.showSideHome() }
+  var rightPanelShown: RightPanelShown? { base.rightPanelShown }
+  func restoreRightPanel(_ shown: RightPanelShown) { base.restoreRightPanel(shown) }
+  func didActivate(_ tab: BrowserTab) { base.didActivate(tab) }
+  func didSwitchWorkspace(from: Workspace?, to: Workspace) { base.didSwitchWorkspace(from: from, to: to) }
+  func openMiniWindows(for tabs: [BrowserTab]) { base.openMiniWindows(for: tabs) }
+  func openCommandBarForNewPage(inSide: Bool) { base.openCommandBarForNewPage(inSide: inSide) }
+  func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { base.reopenInWorkspaceProfile(tabs) }
+  var undoChangeCount: Int? { base.undoChangeCount }
+  func removeLastUndo() {}
 }
 
 /// What a window's right panel shows (`ActionEffects.rightPanelShown`).
@@ -183,6 +219,15 @@ public final class RecordingEffects: ActionEffects {
   public func present(toast: ActionToast) { toasts.append(toast) }
   public func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
     undoStack.append((title, stack, undo))
+    changeCount += 1
+  }
+  /// As `UndoStack.changeCount`: up with every step registered and every undo.
+  public private(set) var changeCount = 0
+  public var undoChangeCount: Int? { changeCount }
+  public func removeLastUndo() {
+    guard !undoStack.isEmpty else { return }
+    undoStack.removeLast()
+    changeCount += 1
   }
   public func present(confirmation: ConfirmationRequest) { confirmations.append(confirmation) }
   public func unload(_ tab: BrowserTab) { unloaded.append(tab) }
@@ -193,6 +238,9 @@ public final class RecordingEffects: ActionEffects {
     if open { panel = RightPanelShown(showing: true, view: .sideWebView) } else { panel?.showing = false }
   }
   public var isSplitScreenOpen: Bool { splitScreenOpen == true }
+  /// How many times the side panel's home was shown (no side page).
+  public private(set) var sideHomeShown = 0
+  public func showSideHome() { sideHomeShown += 1 }
   /// The right panel as the app would have it: set by the test, moved by `setSplitScreen` and `restoreRightPanel`.
   public var panel: RightPanelShown?
   public var rightPanelShown: RightPanelShown? { panel }
@@ -210,6 +258,7 @@ public final class RecordingEffects: ActionEffects {
   }
   /// Runs the most recent undo (and chained ones), like ⌘Z.
   public func performUndo() {
+    if !undoStack.isEmpty { changeCount += 1 }
     while let last = undoStack.popLast() {
       last.undo()
       if !last.stack { break }

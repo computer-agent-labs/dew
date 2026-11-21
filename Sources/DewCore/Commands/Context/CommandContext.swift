@@ -98,8 +98,8 @@ public protocol CommandContext: AnyObject {
   func editLockedURL(_ tabID: UUID, urlString: String)
   func goBackToLockedURL(_ tabIDs: [UUID])
   func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool)
-  func moveTabUp(_ tabID: UUID)
-  func moveTabDown(_ tabID: UUID)
+  /// ⌥K / ⌥J on these pages, in this order: one undo step, a run of them on the same pages too (`BrowserActions.movePages`).
+  func movePages(_ tabIDs: [UUID], up: Bool)
   func makeSubtab(_ tabID: UUID)
   func removeSubtab(_ tabID: UUID)
   func newFolder()

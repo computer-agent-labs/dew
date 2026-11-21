@@ -100,6 +100,13 @@ extension UISuites {
       ctx.expectEqual(order(short.ws, .side), sideBefore + [short["a"]], "dropped at the end of the Side section")
       ctx.expect(E2ETabInvariants.conservation(before: before, after: d.e2eWorkspaces()).isEmpty, "no tab lost or duplicated")
       ctx.checkTree(d, "after the drop on the short Side section")
+      // ⌘Z (Undo's command): the drop is one step, with no toast; a goes back to Main where it was.
+      let mainBefore = before.first { $0.id == short.ws }?.tabs.filter { $0.area == .main }.map(\.id)
+      ctx.expect(!app.toasts.toasts.contains { $0.title.contains("Page moved") }, "no toast for a move in place")
+      app.commandSystem?.env.run(.undoLastAction, keyboardShortcut: true)
+      try await ctx.waitUntil("⌘Z puts a back in Main", timeout: 3) { ctx.tab(d, short["a"])?.area == .main }
+      ctx.expectEqual(order(short.ws, .main), mainBefore ?? [], "where it was")
+      ctx.expectEqual(order(short.ws, .side), sideBefore, "the Side section as before")
 
       // An empty Side section under a short Main: while a page is dragged its drop area shows right under Main,
       // the drop area as tall as its text needs and the rest of the list empty under it.
