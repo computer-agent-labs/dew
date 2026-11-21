@@ -119,6 +119,14 @@ struct SplitHandleView: View {
             app.refreshDisplayedTabs()
           }
       )
+      // A drag cut off without its end (the handle left the view mid-drag): it ends here, so the panel's width is saved
+      // (`RightPanelState` holds what a drag would save until it ends).
+      .onDisappear {
+        guard dragStart != nil else { return }
+        dragStart = nil
+        dragMoved = false
+        app.rightPanel.dividerDragging = false
+      }
       // Pointer action: split-resize
       .simultaneousGesture(TapGesture(count: 2).onEnded {
         withAppAnimation(.fastSnap) { app.rightPanel.toggleShowing() }

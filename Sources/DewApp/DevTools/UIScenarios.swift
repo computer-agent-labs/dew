@@ -54,6 +54,8 @@ enum UIScenarios {
   /// The mock engine's extensions and their settings before `wssettingsunlisted` / `wssettingsnoneon` (their reset puts
   /// them back).
   static var extensionsBeforeScenario: (installed: [ExtensionInfo], settings: ExtensionSettings)?
+  /// The side panel's width before `extensions` / `extensionsempty` / `extensionsscroll` set it to the usual 400 pt.
+  static var panelWidthBeforeScenario: CGFloat?
   /// The incognito workspace the `wsoverview…` scenarios add.
   static var overviewIncognito: Workspace?
   /// The workspaces `wsoverviewlong…` adds, so the strip runs past the sheet (their reset deletes them).
@@ -242,7 +244,7 @@ enum UIScenarios {
 
   enum Scenario: String, CaseIterable {
     case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
-      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, miniwindow,
+      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, miniwindow,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
@@ -945,7 +947,43 @@ enum UIScenarios {
         app.rightPanel.sideViewType = .home
         app.rightPanel.showing = true
         try? await Task.sleep(for: .milliseconds(600))
-      case .extensions:
+      case .extensions, .extensionsempty, .extensionsscroll:
+        // The Extensions panel at its usual width: with five installed (the password manager and the ad blocker, two
+        // active everywhere, one in this workspace, the unpacked one off), or with none, or (`extensionsscroll`) with nine
+        // more active everywhere, so the panel scrolls (with `-AppleShowScrollBars Always`, beside a scroll bar).
+        if let mock = (app.engine.underlying as? MockBrowserEngine)?.mockExtensions, let model = app.extensions?.model {
+          UIScenarios.extensionsBeforeScenario = (mock.installed, model.settings)
+          if self == .extensionsempty {
+            mock.installed = []
+          } else {
+            UIScenarios.giveKnownExtensionsTheirIcons(app)
+            for (id, name, hue) in [("eimadpbcbfnmbkopoojfekhnkhdbieeh", "Dark Reader", 0.08), ("kbfnbcaeplbcioakkpcpgfkobkghlhen", "Grammarly", 0.42),
+                                    ("bmnlcjabgnpnenekpadlanbbkooimhnj", "Honey", 0.12)] where !mock.installed.contains(where: { $0.id == id }) {
+              mock.installed.append(ExtensionInfo(id: id, name: name, version: "1.0", description: "", isEnabled: true,
+                                                  iconPNG: MockExtensionsController.icon(hue: hue), hasPopup: true, optionsURL: nil,
+                                                  homepageURL: nil, isUnpacked: false, permissions: []))
+            }
+            if self == .extensionsscroll {
+              let more = ["Momentum", "Loom", "Pocket", "Wappalyzer", "JSON Viewer", "ColorZilla", "Tampermonkey", "Rakuten", "Toby"]
+              for (i, name) in more.enumerated() {
+                let id = String(repeating: "p", count: 31) + String(UnicodeScalar(UInt8(ascii: "a") + UInt8(i)))
+                guard !mock.installed.contains(where: { $0.id == id }) else { continue }
+                mock.installed.append(ExtensionInfo(id: id, name: name, version: "1.0", description: "", isEnabled: true,
+                                                    iconPNG: MockExtensionsController.icon(hue: Double(i) / 9), hasPopup: true, optionsURL: nil,
+                                                    homepageURL: nil, isUnpacked: false, permissions: []))
+              }
+            }
+          }
+          model.reloadInstalled()
+          if self != .extensionsempty {
+            model.setDefaultPasswordManager("aeblfdkhhhdcdjpifhhbdiojplfjncoa")
+            model.setDefaultAdBlocker(ExtensionDefaults.recommendedAdBlockerID)
+            if let ws { model.move("bmnlcjabgnpnenekpadlanbbkooimhnj", to: .workspace(ws.id), from: ws.id) }
+            model.setPinned("eimadpbcbfnmbkopoojfekhnkhdbieeh", in: ws?.id, pinned: true)
+          }
+        }
+        UIScenarios.panelWidthBeforeScenario = app.rightPanel.savedWidth
+        app.rightPanel.width = RightPanelState.initialWidth
         app.rightPanel.sideViewType = .extensions
         app.rightPanel.showing = true
       case .miniwindow:
@@ -2064,7 +2102,7 @@ enum UIScenarios {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
-      case .split, .downloads, .flaggeddownload, .extensions, .cheatsheet, .cheatsheetscrolled:
+      case .split, .downloads, .flaggeddownload, .cheatsheet, .cheatsheetscrolled:
         if self == .flaggeddownload {
           for entry in app.downloads.activeEntries where entry.danger != .none { entry.item?.cancel() }
         }
@@ -2133,8 +2171,15 @@ enum UIScenarios {
         for t in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: t.id) }
       case .wsicon, .wssettings, .wsrename, .wsiconanim:
         app.currentWorkspace?.liveState.editingAttribute = nil
-      case .wssettingsunlisted, .wssettingsnoneon:
+      case .wssettingsunlisted, .wssettingsnoneon, .extensions, .extensionsempty, .extensionsscroll:
         app.currentWorkspace?.liveState.editingAttribute = nil
+        if self == .extensions || self == .extensionsempty || self == .extensionsscroll {
+          // The panel as it was; the extensions, defaults, scopes and pins come back with the settings below.
+          if let width = UIScenarios.panelWidthBeforeScenario { app.rightPanel.width = width }  // its saved width (this opens it)
+          UIScenarios.panelWidthBeforeScenario = nil
+          app.rightPanel.showing = false
+          app.rightPanel.sideViewType = .home
+        }
         if let mock = (app.engine.underlying as? MockBrowserEngine)?.mockExtensions, let model = app.extensions?.model,
            let before = UIScenarios.extensionsBeforeScenario {
           mock.installed = before.installed

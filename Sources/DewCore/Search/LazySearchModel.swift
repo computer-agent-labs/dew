@@ -459,16 +459,24 @@ public final class LazySearchModel {
     let typed = isGoToHighlighted ? (currentAutocompleteSuggestion ?? text) : text
     // History filters its list: a completed address would only crowd the header (and its picks).
     guard filterValue != .history, let option = selectedOption, !typed.isEmpty else { return (typed, "") }
-    let lowered = Self.stripScheme(typed).lowercased()
-    if let url = option.url?.absoluteString {
-      let loweredURL = Self.stripScheme(url).lowercased()
-      if loweredURL.hasPrefix(lowered) { return (typed, String(loweredURL.dropFirst(lowered.count))) }
+    let stripped = Self.stripScheme(typed)
+    // What was typed matches ignoring case; the rest is the address's own (a path's or a query's capitals are part of
+    // the address: "Guide/Intro.html" lowercased is another page).
+    if let url = option.url?.absoluteString, let rest = Self.remainder(of: Self.stripScheme(url), after: stripped) {
+      return (typed, rest)
     }
     var title = option.title
     for divider in [" – ", " - ", " | "] { title = title.components(separatedBy: divider)[0] }
     // The title follows what was typed past "https://" / "www.", which it doesn't have.
-    if title.lowercased().hasPrefix(lowered) { return (typed, String(title.dropFirst(lowered.count))) }
+    if let rest = Self.remainder(of: title, after: stripped) { return (typed, rest) }
     return (typed, "")
+  }
+
+  /// What follows `prefix` at the start of `string`, matched ignoring case, in `string`'s own case; nil if it doesn't
+  /// start with it.
+  private static func remainder(of string: String, after prefix: String) -> String? {
+    guard let range = string.range(of: prefix, options: [.anchored, .caseInsensitive]) else { return nil }
+    return String(string[range.upperBound...])
   }
 
   /// Host hint after the ghost text.
@@ -484,20 +492,34 @@ public final class LazySearchModel {
     return nil
   }
 
-  /// Text after accepting the ghost completion (⇥ / →); URLs complete up to the next "/".
+  /// Text after accepting the ghost completion (⇥ / →). URLs complete up to and with the next "/" when more of the
+  /// address follows; a host gets its "/" ("news.y" → "news.ycombinator.com/"); the last piece of a path, a query or a
+  /// fragment completes as it is, with no "/" after a file name or inside a query.
   public func acceptGhostCompletion() {
     let (typed, completion) = ghostText
     guard !completion.isEmpty else { return }
     let full = typed + completion
-    if URL.isWebsite(full) {
-      searchText = typed + completion.components(separatedBy: "/")[0] + "/"
-    } else {
+    guard URL.isWebsite(full) else {
       searchText = full
+      return
+    }
+    if let slash = completion.firstIndex(of: "/") {
+      searchText = typed + completion[...slash]
+    } else if Self.stripScheme(full).contains(where: { "/?#".contains($0) }) {
+      // Past the host already, or an address with a query or fragment and no path ("example.com?x=1").
+      searchText = full
+    } else {
+      searchText = full + "/"
     }
   }
 
+  /// The address without "http://" / "https://" and "www.", in any case.
   private static func stripScheme(_ string: String) -> String {
-    string.strip(prefix: "http://").strip(prefix: "https://").strip(prefix: "www.")
+    var rest = Substring(string)
+    for prefix in ["http://", "https://", "www."] {
+      if let range = rest.range(of: prefix, options: [.anchored, .caseInsensitive]) { rest = rest[range.upperBound...] }
+    }
+    return String(rest)
   }
 
   // MARK: - Ask Dew
@@ -1661,7 +1683,11 @@ extension LazySearchModel {
   @discardableResult public func removeBookmark(_ option: LazySearchOption) -> Bool {
     guard let id = option.shelfItemID else { return false }
     removedShelfItemIDs.insert(id)
-    env.context.removeFromShelves([id], toastTitle: "Removed from Shelves", subtitle: option.title)
+    // Undo while the bar is open (the toast's Undo leaves it open, ⌘Z too): the row comes back at once.
+    env.context.removeFromShelves([id], toastTitle: "Removed from Shelves", subtitle: option.title) { [weak self] in
+      guard let self, self.removedShelfItemIDs.remove(id) != nil else { return }
+      self.refreshSnapshot()
+    }
     recompute()
     return true
   }

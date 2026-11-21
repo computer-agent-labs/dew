@@ -356,6 +356,13 @@ public enum SidebarRowsBuilder {
         if let dragged, root === dragged, let slotLocked { return slotLocked }
         return root.locked
       },
+      // A folder without pages next to the dragged pages stays where it is, as their drop leaves it (`FolderLayout`,
+      // `TabDropResolver.dropPages`). Only with a slot: without one the page shows in its own place, and the folder
+      // too (over its "Drop pages here" it moved out from under the pointer). (A dragged folder or divider: as before.)
+      away: drag.flatMap { d in
+        guard let slot = d.draggedPosition, !d.movesGroup else { return nil }
+        return FolderLayout.Away(pages: Set(d.selectedTabs.map(\.id)), aboveSlot: slot.above)
+      } ?? .empty,
       membership: { root in
         if let dragged, root === dragged { return drag?.draggedPosition?.membership }
         return FolderLayout.resolve(root.membership, in: workspace)

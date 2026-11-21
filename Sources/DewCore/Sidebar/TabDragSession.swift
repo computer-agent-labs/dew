@@ -110,13 +110,29 @@ public final class TabDragSession {
       let membership = FolderLayout.membership(of: tab)
       let locked = LockedSection.contains(tab)
       let neighbour: (BrowserTab) -> Bool = { !self.selectedSet.contains(ObjectIdentifier($0)) && LockedSection.contains($0) == locked }
-      if let below = list.dropFirst(i + 1).first(where: neighbour) {
+      let below = list.dropFirst(i + 1).first(where: neighbour)
+      let above = list.prefix(i).last(where: neighbour)
+      // With a folder without pages between the page and the one below, that one's slot would show the page under the
+      // folder (a slot's page has the dragged pages right next to it, `FolderLayout.Away`): the one above's, else no
+      // slot, the page in its place.
+      let pastEmptyFolder = below.map { Self.emptyFolder(between: tab, and: $0) } ?? false
+      if let below, !pastEmptyFolder {
         draggedPosition = DropSlot(tab: below, above: true, membership: membership, locked: locked)
-      } else if let above = list.prefix(i).last(where: neighbour) {
+      } else if let above {
         draggedPosition = DropSlot(tab: above, above: false, membership: membership, locked: locked)
       }
     }
     pickUp = draggedPosition
+  }
+
+  /// A folder without pages shows between Main pages `tab` and `below`, outside folders.
+  private static func emptyFolder(between tab: BrowserTab, and below: BrowserTab) -> Bool {
+    guard let workspace = tab.workspace, FolderLayout.isMain(tab), FolderLayout.membership(of: tab) == nil,
+          workspace.folders.contains(where: { FolderLayout.pages(in: $0).isEmpty }) else { return false }
+    let entries = FolderLayout.entries(of: workspace)
+    guard let from = entries.firstIndex(where: { $0.families.contains { $0.root === tab } }),
+          let to = entries.firstIndex(where: { $0.families.contains { $0.tabs.contains { $0 === below } } }), from < to else { return false }
+    return entries[(from + 1)..<to].contains { $0.folder != nil && $0.families.isEmpty }
   }
 
   /// A folder picked up by its row (one with pages): they're the selection, its first page stands for it. It starts right

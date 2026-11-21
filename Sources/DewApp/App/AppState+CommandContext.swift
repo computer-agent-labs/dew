@@ -723,11 +723,12 @@ extension AppState: CommandContext {
     }
   }
 
-  func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?) {
+  func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
     let removed = library.removeShelfItems(ids)
     guard !removed.isEmpty else { return }
     effects.registerUndo(title: toastTitle, stack: false, undo: { [weak self] in
       self?.library.restoreRemovedShelfItems(removed)
+      restored()
     }, cleanup: nil)
     effects.present(toast: ActionToast(title: toastTitle, subtitle: subtitle, icon: "books.vertical", showsUndo: true))
   }

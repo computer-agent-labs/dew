@@ -14,7 +14,8 @@ import DewCore
 ///   out of another.
 /// - Model and engine side effects (`ActionEffects`, `TabRuntimeHost`) go to the active window, a page's questions to
 ///   the window that shows the page.
-/// - The windows open at quit come back at the next launch, each on its workspace (`restoreSavedWindows`).
+/// - The windows open at quit come back at the next launch, each on its workspace and with its own layout
+///   (`restoreSavedWindows`: sidebar and right panel saved per window, `ShellLayoutStore`).
 @MainActor
 final class BrowserWindows {
   private unowned let services: AppServices
@@ -37,6 +38,9 @@ final class BrowserWindows {
   private(set) var keyChangesWhileQuitting = 0
   /// The saved windows wait for sign-in or onboarding to finish (`restoreSavedWindows`); they aren't overwritten meanwhile.
   private var restorePending = false
+  /// `restoreSavedWindows` is opening them: the list (and the layouts of the windows not open yet) is saved once they're all
+  /// open, not after each.
+  private var restoring = false
   /// What every window gets once built (key handling, drags, edge reveal…): set by `AppDelegate`.
   var configureWindow: ((AppState, MainWindowController) -> Void)?
   /// The last window, once it closed with a mini-window still open (side effects still go somewhere).
@@ -83,9 +87,6 @@ final class BrowserWindows {
     lastClosed = nil
     ToolTipGate.watch(app)
     if active == nil || active?.isClosed == true { activate(app) } else { updateOtherWindowsWorkspaces() }
-    // Only the active window saves its layout (`LayoutState.persists`): one opening behind it (a small one hiding its
-    // sidebar) doesn't change what the next launch's first window gets.
-    if active !== app { app.persistsLayout = false }
   }
 
   /// Gives a registered state its window and the app's per-window setup.
@@ -97,10 +98,16 @@ final class BrowserWindows {
 
   /// Builds a window on `workspace` and shows it: in front and key, or behind the active one (`makeKey` false: restored
   /// at launch), or behind every app's windows (`behindEverything`: an agent session's, opened while the person works in
-  /// another app). Out of full screen either way.
+  /// another app). Out of full screen either way. `windowID`: a saved window's (restored at launch), with its layout; nil,
+  /// a new window, which starts with the active window's layout, its right panel closed (`WindowLayouts.copyLayout`).
   @discardableResult
-  func openWindow(showing workspace: Workspace?, frame: NSRect?, makeKey: Bool = true, behindEverything: Bool = false) -> AppState {
-    let app = AppState(services: services, workspace: workspace)
+  func openWindow(showing workspace: Workspace?, frame: NSRect?, makeKey: Bool = true, behindEverything: Bool = false,
+                  windowID: UUID? = nil) -> AppState {
+    let id = windowID ?? UUID()
+    if windowID == nil, let source = layoutSource {
+      WindowLayouts.copyLayout(from: source.windowID, to: id, in: services.defaults)
+    }
+    let app = AppState(services: services, workspace: workspace, windowID: id)
     add(app)
     let controller = MainWindowController(app: app, frame: frame)
     attach(controller, to: app)
@@ -147,6 +154,13 @@ final class BrowserWindows {
     return app
   }
 
+  /// The window a new one takes its layout from: the active one, else the last one closed (every window closed, a
+  /// mini-window's page coming back).
+  private var layoutSource: AppState? {
+    if let active, !active.isClosed { return active }
+    return lastClosed ?? active
+  }
+
   /// Quick when no window shows it (one window shows a workspace at a time).
   private var freeQuick: Workspace? {
     library.workspaces.first { $0.isQuick && $0 !== library.currentWorkspace && !library.isShownInOtherWindow($0) }
@@ -173,11 +187,14 @@ final class BrowserWindows {
     restorePending = false
     let saved = Self.savedWindows(in: services.defaults)
     guard saved.count > 1 else { return }
+    restoring = true
     for entry in saved {
       guard let id = entry.workspaceID, let workspace = library.workspaces.first(where: { $0.id == id }),
-            window(showing: workspace) == nil else { continue }
-      openWindow(showing: workspace, frame: NSRectFromString(entry.frame), makeKey: false)
+            window(showing: workspace) == nil, !entries.contains(where: { $0.app.windowID == entry.id }) else { continue }
+      openWindow(showing: workspace, frame: NSRectFromString(entry.frame), makeKey: false, windowID: entry.id)
     }
+    restoring = false
+    saveWindows()
   }
 
   /// Signed in, onboarding finished: the saved windows open then.
@@ -209,10 +226,8 @@ final class BrowserWindows {
     let previous = active
     if let previous, !previous.isClosed { leaveActiveWindow(previous) }
     previous?.isActiveWindow = false
-    previous?.persistsLayout = false
     active = app
     app.isActiveWindow = true
-    app.persistsLayout = true
     applyingActiveWindow = true
     updateOtherWindowsWorkspaces()
     if library.activeApplet !== app.activeApplet { library.activeApplet = app.activeApplet }
@@ -494,6 +509,9 @@ final class BrowserWindows {
   // MARK: Saved windows
 
   struct SavedWindow: Codable, Equatable {
+    /// `AppState.windowID`: its layout is saved under it (`ShellLayoutStore`). Nil in a list saved before windows had
+    /// ids (`prepareSavedWindows` gives them one).
+    var id: UUID?
     /// `NSStringFromRect` of the window's frame out of full screen.
     var frame: String
     var workspaceID: UUID?
@@ -515,21 +533,40 @@ final class BrowserWindows {
   }
 
   /// The windows open now, the active one first (the next launch's first window: it shows the library's current
-  /// workspace).
+  /// workspace). The layouts of windows neither saved nor open go.
   func saveWindows() {
-    guard !quitting, !restorePending else { return }
+    guard !quitting, !restorePending, !restoring else { return }
     let ordered = entries.filter { $0.app === active } + entries.filter { $0.app !== active }
     let saved = ordered.compactMap { entry -> SavedWindow? in
       guard !entry.app.isClosed, let controller = entry.controller, controller.window != nil else { return nil }
-      return SavedWindow(frame: NSStringFromRect(controller.windowedFrame), workspaceID: entry.app.currentWorkspace?.id)
+      return SavedWindow(id: entry.app.windowID, frame: NSStringFromRect(controller.windowedFrame),
+                         workspaceID: entry.app.currentWorkspace?.id)
     }
     guard !saved.isEmpty, let data = try? JSONEncoder().encode(saved) else { return }
     services.defaults.set(data, forKey: Self.savedWindowsKey)
+    let kept = Set(saved.compactMap(\.id) + entries.map(\.app.windowID) + [lastClosed?.windowID].compactMap { $0 })
+    WindowLayouts.prune(keeping: kept, in: services.defaults)
   }
 
   static func savedWindows(in defaults: UserDefaults) -> [SavedWindow] {
     guard let data = defaults.data(forKey: savedWindowsKey) else { return [] }
     return (try? JSONDecoder().decode([SavedWindow].self, from: data)) ?? []
+  }
+
+  /// At launch, before the first window's state is made: every saved window has an id (a list saved before windows had
+  /// ids gets them, each with the one layout they all shared: `WindowLayouts.prepare`), and the first one's (the window
+  /// active at quit) is returned for the first window. With no list yet, one holding just the first window's id is saved,
+  /// with an empty frame and no workspace (the first window opens at `frameKey`'s frame on the library's current
+  /// workspace anyway; the restore and the early frame read skip it), so a launch that ends without saving its windows
+  /// keeps that window's layout.
+  static func prepareSavedWindows(in defaults: UserDefaults) -> UUID {
+    let saved = savedWindows(in: defaults)
+    let ids = WindowLayouts.prepare(savedIDs: saved.map(\.id), in: defaults) { ids in
+      var list = saved.isEmpty ? [SavedWindow(id: nil, frame: "", workspaceID: nil)] : saved
+      for index in list.indices { list[index].id = ids[index] }
+      if let data = try? JSONEncoder().encode(list) { defaults.set(data, forKey: savedWindowsKey) }
+    }
+    return ids[0]
   }
 
   // MARK: Side effects

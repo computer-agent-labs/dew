@@ -3,7 +3,8 @@ import DewCore
 
 /// Lazy Search's ⌘⌫ with real keys (found 2026-11-13): on an open page's row (the one offering ⌘ Duplicate) it deletes
 /// the typed line, as in any field, and leaves the page's history alone; two quick ⌥⌫ don't lock ⌥ Replace; with the
-/// text selected, ⌘⌫ deletes the text, not the highlighted page from history. And Tab with real keys.
+/// text selected, ⌘⌫ deletes the text, not the highlighted page from history. ⌘⌫ on a saved row in Bookmarks
+/// and the toast's Undo with the bar open. And Tab with real keys.
 extension UISuites {
   func addLazySearchKeysTests(_ s: E2ESuite) {
     s.test("lazy search: ⌘⌫ deletes the line on an open page's row, two quick ⌥⌫ lock nothing, selected text goes first",
@@ -107,6 +108,42 @@ extension UISuites {
       try await ctx.waitUntil("⌘⌫: the row leaves", timeout: 3) { !model.flatOptions.contains { $0.url == visit } }
       ctx.expectEqual(model.searchText, visitTag, "the typed text stays")
       try await ctx.waitUntil("and history", timeout: 3) { (try? await app.history.item(for: visit)) == nil }
+    }
+
+    // ★ Bookmarks: ⌘⌫ takes a saved row off Shelves; the toast's Undo, clicked, leaves the bar open and the row comes
+    // back in it at once (the app's Undo tells the bar it put the page back).
+    s.test("lazy search: ⌘⌫ on a saved row in Bookmarks, then the toast's Undo brings it back in the open bar",
+           timeout: 60, requires: [.shellDriver, .foreground, .commandDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let tag = "shelfundo\(Int(Date().timeIntervalSince1970))"
+      let saved = URL(string: "https://\(tag).com/")!
+      _ = app.library.saveToUnsorted(url: saved, title: "Saved \(tag)")
+      ctx.onCleanup {
+        system.env.modals.dismiss()
+        _ = app.library.removeFromShelves(url: saved)
+      }
+      system.env.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil))))
+      try await ctx.waitUntil("Bookmarks open", timeout: 3) { system.currentLazySearchModel?.filter == .bookmarks(scopeID: nil, path: nil) }
+      try await ctx.waitUntil("the field has the keys", timeout: 3) { w.firstResponder is NSTextView }
+      let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+      @MainActor func listed() -> Bool { model.flatOptions.contains { $0.url == saved && $0.shelfItemID != nil } }
+      try await ctx.waitUntil("the saved row", timeout: 3) { listed() }
+      model.highlightedIndex = try ctx.unwrap(model.flatOptions.firstIndex { $0.url == saved && $0.shelfItemID != nil }, "its row")
+      await ctx.sleep(0.2)
+      await E2EInput.press(.delete, modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘⌫: the row leaves, and Shelves", timeout: 3) { !listed() && !app.library.isShelved(saved) }
+      try await ctx.waitUntil("the Undo pill", timeout: 3) { E2EViewFrames.frame("toast.action", in: w) != nil }
+      var pill = try ctx.unwrap(E2EViewFrames.frame("toast.action", in: w), "the Undo pill")
+      await E2EInput.hover(to: NSPoint(x: pill.midX, y: pill.midY), in: w)
+      await ctx.sleep(0.4)   // the fan-out settles (the toast's own auto-dismiss is 2.5 s)
+      pill = E2EViewFrames.frame("toast.action", in: w) ?? pill
+      await E2EInput.click(at: NSPoint(x: pill.midX, y: pill.midY), in: w)
+      try await ctx.waitUntil("Undo: back on Shelves", timeout: 3) { app.library.isShelved(saved) }
+      ctx.expect(system.currentLazySearchModel === model, "clicking the toast leaves the bar open")
+      try await ctx.waitUntil("Undo: back in the open bar", timeout: 3) { listed() }
+      ctx.capture(w, "lazy-search-shelf-undo")
     }
 
     // Tab with real keys: a site with no search of its own fills in its

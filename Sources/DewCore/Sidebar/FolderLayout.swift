@@ -64,6 +64,18 @@ public enum FolderLayout {
     public func membership(in folder: PageFolder) -> FolderMembership { FolderMembership(folderID: folder.id, dividerID: divider?.id) }
   }
 
+  /// Pages being dragged, or just dropped (`pages`), and whether their slot is above the page it's by (`aboveSlot`) or
+  /// below it. Folders without pages next to them keep their places (`placedEntries`).
+  public struct Away: Sendable {
+    public var pages: Set<UUID>
+    public var aboveSlot: Bool
+    public init(pages: Set<UUID>, aboveSlot: Bool) {
+      self.pages = pages
+      self.aboveSlot = aboveSlot
+    }
+    public static let empty = Away(pages: [], aboveSlot: true)
+  }
+
   /// One item of the Main section as it shows: a page outside folders, or a folder with its sections, top to bottom (runs
   /// of loose pages and dividers; none for a folder without pages or dividers).
   public enum Entry {
@@ -90,8 +102,9 @@ public enum FolderLayout {
                              isRoot: ((BrowserTab) -> Bool)? = nil,
                              lockedRoot: ((BrowserTab) -> Bool)? = nil,
                              lockedFolder: ((PageFolder) -> Bool)? = nil,
+                             away: Away = .empty,
                              membership: (BrowserTab) -> FolderMembership?) -> [Entry] {
-    let placed = placedEntries(list, folders: folders, isRoot: isRoot, membership: membership)
+    let placed = placedEntries(list, folders: folders, isRoot: isRoot, away: away, membership: membership)
     func locked(_ entry: Entry) -> Bool {
       switch entry {
       case .page(let family): return lockedRoot?(family.root) ?? family.root.locked
@@ -106,7 +119,7 @@ public enum FolderLayout {
   /// The entries where their pages are in `list` (and the folders without pages at their anchors), before the Locked
   /// section is put first.
   private static func placedEntries(_ list: [BrowserTab], folders: [PageFolder],
-                                    isRoot: ((BrowserTab) -> Bool)?,
+                                    isRoot: ((BrowserTab) -> Bool)?, away: Away,
                                     membership: (BrowserTab) -> FolderMembership?) -> [Entry] {
     var families: [Family] = []
     for tab in list {
@@ -150,7 +163,25 @@ public enum FolderLayout {
     for folder in empty {
       // A page under it and none above it (`normalize`'s anchor at the top): the top while that page is away.
       let top = folder.anchor.before != nil && folder.anchor.after == nil
-      let at = index(holding: folder.anchor.before) ?? index(holding: folder.anchor.after).map { $0 + 1 } ?? (top ? 0 : entries.count)
+      // A page next to it that's being dragged (`away`) doesn't take it along: it stays by the page on its other side, as
+      // the drag's gaps see it (`entries(of:excluding:)`). It went with the page under the slot, so the rows moved under
+      // a still pointer and the slot flipped between two places.
+      let before = folder.anchor.before.flatMap { away.pages.contains($0) ? nil : $0 }
+      let after = folder.anchor.after.flatMap { away.pages.contains($0) ? nil : $0 }
+      var at = index(holding: before) ?? index(holding: after).map { $0 + 1 } ?? (top ? 0 : entries.count)
+      // The dragged pages are right next to the page their slot is by, the folder on their other side: put the other
+      // way, the folder's row came between them and the pointer, which then hovered the folder, not that page.
+      if !away.pages.isEmpty {
+        func isAway(_ i: Int) -> Bool {
+          guard entries.indices.contains(i), case .page(let family) = entries[i] else { return false }
+          return away.pages.contains(family.root.id)
+        }
+        if away.aboveSlot {
+          while isAway(at - 1) { at -= 1 }
+        } else {
+          while isAway(at) { at += 1 }
+        }
+      }
       placed[at, default: []].append(.folder(folder, sections: sections(folder)))
     }
     var out: [Entry] = []
@@ -228,8 +259,9 @@ public enum FolderLayout {
   }
 
   /// `workspace`'s Main pages as they show.
-  public static func entries(of workspace: Workspace, excluding excluded: (BrowserTab) -> Bool = { _ in false }) -> [Entry] {
-    entries(workspace.tabs.filter { isMain($0) && !excluded($0) }, folders: workspace.folders,
+  public static func entries(of workspace: Workspace, excluding excluded: (BrowserTab) -> Bool = { _ in false },
+                             away: Away = .empty) -> [Entry] {
+    entries(workspace.tabs.filter { isMain($0) && !excluded($0) }, folders: workspace.folders, away: away,
             membership: { resolve($0.membership, in: workspace) })
   }
 
@@ -394,10 +426,14 @@ public enum FolderLayout {
   /// Puts each folder's pages together in `Workspace.tabs` where they show (each divider's together too), leaving every
   /// other page in its place, and notes where each folder and divider is (their anchors, for when they're emptied, or
   /// lose the page they were placed by while empty), with the folder's dividers in the order they show.
-  public static func normalize(_ workspace: Workspace) {
+  public static func normalize(_ workspace: Workspace) { normalize(workspace, away: .empty) }
+
+  /// `normalize`, with `away` the pages a drag just dropped: the folders without pages they were next to stay where the
+  /// drag showed them (`placedEntries`).
+  public static func normalize(_ workspace: Workspace, away: Away) {
     // Without folders there's still the Locked section to put first (not with Classic sidebar on).
     guard !workspace.folders.isEmpty || (LockedSection.isEnabled && workspace.tabs.contains(where: \.locked)) else { return }
-    let entries = entries(of: workspace)
+    let entries = entries(of: workspace, away: away)
     let desired = entries.flatMap(\.families)
     var array = workspace.tabs
     var changed = false
