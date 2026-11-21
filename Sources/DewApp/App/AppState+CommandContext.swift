@@ -206,7 +206,7 @@ extension AppState: CommandContext {
 
   func toggleTabInSideView(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
-    actions.toggleTabInSideView(tab)
+    actions.toggleTabInSideView(tab, roundTrip: true)
   }
 
   func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool) {

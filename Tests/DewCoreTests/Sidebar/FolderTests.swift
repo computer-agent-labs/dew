@@ -1317,6 +1317,37 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(shown, ["[Home]", "mail", "[Work]", "notes", "-D(r)", "docs"], "at the folder's end, the folder stays")
   }
 
+  /// ⇧→ then ⇧← (a round trip): back right after the page that was above it in its folder, wherever that page is now;
+  /// with that one gone from the folder, right before the one below; with neither, first if it was first, as the place
+  /// a drag-in or a move without a trip takes (above) is the end.
+  func testAFolderPageBackFromItsRoundTripGoesBetweenItsNeighbours() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d"); let mail = tab("mail")
+    let work = folder("Work"); let home = folder("Home")
+    put(a, in: work); put(b, in: work); put(c, in: work); put(d, in: work); put(mail, in: home)
+    FolderLayout.normalize(ws)
+    actions.toggleTabInSideView(b, roundTrip: true)
+    // Work moved under Home while b was away.
+    actions.moveTab(a, relativeTo: mail, isAbove: false)
+    actions.moveTab(c, relativeTo: a, isAbove: false)
+    actions.moveTab(d, relativeTo: c, isAbove: false)
+    FolderLayout.normalize(ws)
+    XCTAssertEqual(shown, ["[Home]", "mail", "[Work]", "a", "c", "d"])
+    actions.toggleTabInSideView(b, roundTrip: true)
+    XCTAssertEqual(shown, ["[Home]", "mail", "[Work]", "a", "b", "c", "d"], "after a, not at the folder's end")
+    // a moved to the folder's end meanwhile: after a there.
+    actions.toggleTabInSideView(b, roundTrip: true)
+    actions.moveTab(a, relativeTo: d, isAbove: false)
+    FolderLayout.normalize(ws)
+    actions.toggleTabInSideView(b, roundTrip: true)
+    XCTAssertEqual(shown, ["[Home]", "mail", "[Work]", "c", "d", "a", "b"])
+    // c was first, and d (below it) left the folder: first again.
+    actions.toggleTabInSideView(c, roundTrip: true)
+    put(d, in: nil)
+    FolderLayout.normalize(ws)
+    actions.toggleTabInSideView(c, roundTrip: true)
+    XCTAssertEqual(FolderLayout.pages(in: work).map(\.title), ["c", "a", "b"])
+  }
+
   /// A locked page in a folder under the hairline (data from before the Locked section, or a Mac on an earlier build),
   /// back from the split screen: it shows on its lock's side, above the hairline, out of that folder (`LockedSection`).
   func testALockedPageBackFromTheSplitScreenLeavesAFolderUnderTheHairline() {

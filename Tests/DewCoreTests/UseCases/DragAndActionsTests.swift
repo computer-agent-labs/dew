@@ -367,6 +367,79 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertTrue(kin.primaryTab === k3, "a middle subpage dragged into Side: Main on its sibling after it")
   }
 
+  /// ⇧→ then ⇧← puts back what ⇧→ changed, and ⇧← then ⇧→ the same way: a subpage under its
+  /// parent, right after the subpage that was above it wherever that is now; the page the other pane showed; the split
+  /// screen closed when it was and nothing is left in Side; the subpages it opened collapsed. ⌘W then ⌘Z in between
+  /// keeps the trip. A parent no longer in Main falls back to the move without a trip, and a drag forgets the trip.
+  func testShiftRightThenShiftLeftPutsBackWhatItChanged() {
+    let p = tab("p"); let p1 = tab("p1", parent: p); let p2 = tab("p2", parent: p); let p3 = tab("p3", parent: p)
+    tab("p4", parent: p); let q = tab("q")
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+    actions.setPrimary(p2, in: ws)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    XCTAssertNil(p2.parent)
+    XCTAssertEqual(effects.splitScreenOpen, true)
+    // p's subpages reordered while p2 is away: p3, p1, p4.
+    actions.moveTab(p3, relativeTo: p1, isAbove: true, updateSection: false)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    XCTAssertTrue(p2.parent === p, "a subpage of p again")
+    XCTAssertEqual(order, ["p", "p3", "p1", "p2", "p4", "q"], "right after p1, the subpage that was above it")
+    XCTAssertTrue(ws.primaryTab === p2)
+    XCTAssertEqual(effects.splitScreenOpen, false, "closed again: it was closed, and nothing is left in Side")
+
+    // Side goes back to the page it showed (s2), not to its next page (s1); the split screen stays open for them.
+    let s1 = tab("s1"); let s2 = tab("s2"); s1.displayInSideView = true; s2.displayInSideView = true
+    actions.setSecondary(s2, in: ws)
+    effects.setSplitScreen(open: true)
+    actions.setPrimary(q, in: ws)
+    actions.toggleTabInSideView(q, roundTrip: true)
+    XCTAssertTrue(ws.secondaryTab === q)
+    actions.toggleTabInSideView(q, roundTrip: true)
+    XCTAssertTrue(ws.secondaryTab === s2, "the page Side showed")
+    XCTAssertEqual(effects.splitScreenOpen, true)
+
+    // ⇧← then ⇧→: Main goes back to the page it showed (p), not to the one before s1 (q).
+    actions.setPrimary(p, in: ws)
+    actions.setSecondary(s1, in: ws)
+    actions.toggleTabInSideView(s1, roundTrip: true)
+    XCTAssertTrue(ws.primaryTab === s1)
+    actions.toggleTabInSideView(s1, roundTrip: true)
+    XCTAssertTrue(ws.primaryTab === p, "the page Main showed")
+    XCTAssertTrue(ws.secondaryTab === s1)
+
+    // A collapsed page's subpages, opened to go to Side, collapse again when it's back.
+    let r = tab("r"); tab("r1", parent: r)
+    r.collapseChildren = true
+    actions.setPrimary(r, in: ws)
+    actions.toggleTabInSideView(r, roundTrip: true)
+    XCTAssertFalse(r.collapseChildren)
+    actions.toggleTabInSideView(r, roundTrip: true)
+    XCTAssertTrue(r.collapseChildren)
+
+    // Closed in Side, then ⌘Z (the same page back): ⇧← still puts it back under p, after p1.
+    actions.setPrimary(p2, in: ws)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    actions.removingTab(p2)
+    effects.performUndo()
+    XCTAssertTrue(p2.displayInSideView)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    XCTAssertTrue(p2.parent === p)
+    XCTAssertEqual(ws.tabs.filter { $0.parent === p }.map(\.title), ["p3", "p1", "p2", "p4"])
+
+    // Its parent went to Side meanwhile (a drag): p2 comes back a page of its own, as without a trip.
+    actions.setPrimary(p2, in: ws)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    actions.toggleTabInSideView(p)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    XCTAssertFalse(p2.displayInSideView)
+    XCTAssertNil(p2.parent)
+    // A drag across forgets a trip.
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    XCTAssertNotNil(p2.liveState.sideTrip)
+    actions.toggleTabInSideView(p2)
+    XCTAssertNil(p2.liveState.sideTrip)
+  }
+
   func testDropOnWorkspaceTileMovesRootsWithChildrenAndIsUndoable() {
     let other = Fixture.workspace("Other", in: library)
     let a = tab("a"); tab("a1", parent: a); tab("b")
