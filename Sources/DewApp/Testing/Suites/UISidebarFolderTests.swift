@@ -228,6 +228,133 @@ extension UISuites {
       ctx.checkTree(d, "after a folder became a divider and back")
     }
 
+    // A folder emptied by Take Out of Folder shows where its page was, the page right under it. That page dragged: the
+    // folder stays put (going with the page, under the slot, it would move the rows under a still pointer and flip the
+    // slot between two places), and the page lands where it showed. With `DEW_E2E_RECORD_VIDEO=1` it records the
+    // drags' frames (`emptied-folder-drag/`, `frames.ffconcat` for ffmpeg).
+    s.test("folders: a page taken out of its folder, dragged over the next page's top or bottom half, keeps its slot while the pointer stays there, the emptied folder where it is; released, it lands where it showed",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let list = try ctx.unwrap(app.dragController.tabList, "tab list")
+      let t = try await ctx.workspace(d, "Emptied folder", tree: [("w", []), ("p", []), ("x", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let o = t.order
+      let p = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == o[1] }, "p")
+      guard case .folder(let folder)? = app.actions.group([p]) else { try ctx.fail("a folder") }
+      folder.name = "F"
+      app.actions.takeOutOfFolder([p])
+      let names = [o[0]: "w", o[1]: "p", o[2]: "x", folder.id.uuidString: "F"]
+      // Named, for the video (the fixture pages' titles are all the server's address).
+      for (id, name) in names where id != folder.id.uuidString {
+        if let page = workspace.tabs.first(where: { $0.id.uuidString == id }) { app.actions.renameTab(page, as: name) }
+      }
+      @MainActor func shown() -> [String] { FolderLayout.entries(of: workspace).map { $0.folder?.name ?? names[$0.families.first?.root.id.uuidString ?? ""] ?? "?" } }
+      /// Main's pages and folders as the list's rows show them (during a drag, the dragged page at its slot).
+      @MainActor func rows() -> [String] {
+        list.rows.compactMap { row in
+          let parts = row.debugID.split(separator: ".")
+          guard parts.count >= 2, parts[0] == "tab" || parts[0] == "folder" else { return nil }
+          return names[String(parts[1])]
+        }
+      }
+      ctx.expectEqual(shown(), ["w", "F", "p", "x"], "taken out: under its emptied folder")
+      try await ctx.waitUntil("the rows", timeout: 3) {
+        rows() == ["w", "F", "p", "x"] && E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil
+      }
+      await ctx.sleep(0.3)
+      try await ctx.env.ensureForeground(w)
+
+      let wRow = try ctx.unwrap(await ctx.rowFrame(d, o[0]), "row w")
+      let pRow = try ctx.unwrap(await ctx.rowFrame(d, o[1]), "row p")
+      let xRow = try ctx.unwrap(await ctx.rowFrame(d, o[2]), "row x")
+      let table = try ctx.unwrap(list.table, "the list's table")
+      let column = (table.enclosingScrollView ?? table).convert((table.enclosingScrollView ?? table).bounds, to: nil)
+      // The list from above w to well under x: a drag adds rows above them (Main's label, "Drop here to lock").
+      let region = NSRect(x: column.minX, y: xRow.minY - 6 * xRow.height, width: column.width,
+                          height: wRow.maxY + 2 * wRow.height - (xRow.minY - 6 * xRow.height)).intersection(column)
+      // Recorded only when asked for (`DEW_E2E_RECORD_VIDEO=1` in `DEW_E2E_APP_ENV`, for a before/after pair).
+      let frames = ctx.artifactDirectory.appendingPathComponent("emptied-folder-drag")
+      let recorder = E2EVideoRecorder.isRequested ? E2EVideoRecorder(window: w, rect: region) : nil
+      if E2EVideoRecorder.isRequested && recorder == nil { ctx.log("no video: window capture unavailable") }
+      // A run that fails part way keeps what it recorded (nothing on a second call).
+      ctx.onCleanup { _ = try? await recorder?.finish(to: frames) }
+
+      /// The slot (or target) each time it changed.
+      var timeline: [String] = []
+      @MainActor func note() {
+        let slot = d.e2eDragProjection().map { pr in
+          pr.anchorTabID.map { "\(names[$0] ?? "?") \(pr.above ? "above" : "below")" } ?? ((d as? E2EShellAdapter)?.dragHoveredTarget() ?? "none")
+        } ?? "no drag"
+        if timeline.last != slot { timeline.append(slot) }
+      }
+      /// Holds the pointer at `point` for `seconds`, as a hand does: a point or two up and down, a move every 30 ms.
+      /// Returns the slots it showed after the first 0.25 s.
+      @MainActor func hold(_ g: E2EDragGesture, at point: NSPoint, for seconds: TimeInterval) async -> [String] {
+        await g.move(to: point, duration: 0.3) { recorder?.pointer(at: $0); note() }
+        let start = E2EInput.now
+        var seen: [String] = []
+        var i = 0
+        while E2EInput.now - start < seconds {
+          let jitter: CGFloat = [0, 1.5, 0, -1.5][i % 4]
+          i += 1
+          await g.move(to: NSPoint(x: point.x, y: point.y + jitter), duration: 0.03, hz: 60) { recorder?.pointer(at: $0); note() }
+          if E2EInput.now - start > 0.25, let last = timeline.last, seen.last != last { seen.append(last) }
+        }
+        return seen
+      }
+      /// A drag of p, picked up at its row, ending with a release at `drop`; each point is read from x's row as it is
+      /// then (the drag's rows move the list down, and x moves as p's slot does). Returns the rows shown just before the release.
+      @MainActor func drag(holding points: [(String, (NSRect) -> NSPoint)], drop: (NSRect) -> NSPoint) async throws -> [String] {
+        let from = try ctx.unwrap(await ctx.rowFrame(d, o[1]), "row p")
+        let g = await E2EDragGesture.begin(at: NSPoint(x: from.minX + from.width * 0.3, y: from.midY), in: w)
+        recorder?.pointer(at: g.position)
+        await g.move(to: NSPoint(x: g.position.x + 10, y: g.position.y - 6), duration: 0.06) { recorder?.pointer(at: $0) }
+        let started = await ctx.poll(timeout: 1.0, interval: 0.01) { d.e2eDragProjection() != nil }
+        if !started { await g.release(); try ctx.fail("the drag of p didn't start") }
+        await g.hover(0.3)
+        @MainActor func x() throws -> NSRect { try ctx.unwrap(d.e2eSidebarRowFrame(tabID: o[2]), "row x while dragging") }
+        for (label, point) in points {
+          let seen = await hold(g, at: point(try x()), for: 1.5)
+          ctx.log("\(label): \(seen.joined(separator: " → "))")
+          ctx.expect(seen.count == 1, "\(label): one slot while the pointer stays there", seen.joined(separator: " → "))
+        }
+        _ = await hold(g, at: drop(try x()), for: 0.6)
+        let before = rows()
+        await g.release()
+        recorder?.pointer(at: g.position)
+        _ = await ctx.poll(timeout: 1.5, interval: 0.01) { d.e2eDragProjection() == nil }
+        await ctx.sleep(0.5)
+        return before
+      }
+
+      // Window coordinates: a row's top is its maxY.
+      let xTop = { (x: NSRect) in NSPoint(x: pRow.midX, y: x.maxY - x.height * 0.3) }
+      let xBottom = { (x: NSRect) in NSPoint(x: pRow.midX, y: x.minY + x.height * 0.25) }
+      // 1. Over x's top half, then its bottom half, then back to its top half, released there.
+      let shownBefore = try await drag(holding: [("x's top half", xTop), ("x's bottom half", xBottom)], drop: xTop)
+      ctx.log("timeline: \(timeline.joined(separator: " → "))")
+      ctx.expectEqual(shownBefore, ["w", "F", "p", "x"], "over x's top half: p under the emptied folder, above x")
+      try await ctx.waitUntil("dropped", timeout: 2) { rows() == shownBefore }
+      ctx.expectEqual(shown(), shownBefore, "released: where it showed")
+
+      // 2. Released over x's bottom half: under x, the emptied folder staying under w.
+      timeline = []
+      let shownBelow = try await drag(holding: [], drop: xBottom)
+      ctx.log("timeline: \(timeline.joined(separator: " → "))")
+      ctx.expectEqual(shownBelow, ["w", "F", "x", "p"], "over x's bottom half: p under x, the folder where it was")
+      try await ctx.waitUntil("dropped", timeout: 2) { rows() == shownBelow }
+      ctx.expectEqual(shown(), shownBelow, "released: where it showed")
+      ctx.expect(FolderLayout.pages(in: folder).isEmpty, "the folder still empty")
+
+      if let recorder {
+        let count = try await recorder.finish(to: frames)
+        ctx.log("video: \(count) frames in emptied-folder-drag/")
+      }
+      ctx.checkTree(d, "after the emptied folder's page was dragged")
+    }
+
     s.test("folders: a divider dragged by its row moves with its pages, right where it's dropped, taking none; out of its folder it becomes a folder",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()

@@ -65,7 +65,15 @@ public enum TabDropResolver {
         slot = DropSlot(tab: lastOfFamily(tab), above: false, membership: slot?.membership, locked: slot?.locked)
       }
     }
-    if let workspace = session.draggingTab.workspace { FolderLayout.normalize(workspace) }
+    // A folder without pages that was next to them stays where the drag showed it (with a slot; without one they're
+    // in their places).
+    if let workspace = session.draggingTab.workspace {
+      if let first = session.draggedPosition {
+        FolderLayout.normalize(workspace, away: .init(pages: Set(session.selectedTabs.map(\.id)), aboveSlot: first.above))
+      } else {
+        FolderLayout.normalize(workspace)
+      }
+    }
     return .reordered
   }
 
