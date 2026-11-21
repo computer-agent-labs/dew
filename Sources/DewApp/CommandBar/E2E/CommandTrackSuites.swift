@@ -412,6 +412,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           // A person's click (posted to the window: Chrome's rule, a field the page focuses opens nothing) still offers the card.
           try await clickInPage(ctx, page.browser, page.window, "document.getElementById('cn')")
           try await ctx.waitUntil("v2: the clicked card number offers the saved card", timeout: 5) { autofill.controller.suggestions[page.tab]?.visible == true }
+          await ctx.sleep(0.6)  // past the 400 ms scan, had the click started one
           ctx.expect(!announced(), "v2: and the frame is still not announced (only a scan announces, and none runs in this document)")
         } else {
           try await ctx.waitUntil("v1: the card boxes are announced with no interaction", timeout: 5) { announced() }
