@@ -4,11 +4,15 @@ import DewCore
 import Observation
 
 /// ⌥⌘N from any other app: Lazy Search alone, floating over that app
-/// (`QuickSearchPanel`). A system hot key, registered only while Dew isn't the active app: inside Dew
-/// ⌥⌘N stays New Window, the command system's. Its keys are the "Search from any app" command's (remappable), and
+/// (`QuickSearchPanel`). A system hot key, registered while Dew isn't the active app: inside Dew ⌥⌘N stays New Window,
+/// the command system's. AppKit makes Dew active a moment after macOS puts it in front, so the hot key can still be
+/// registered with Dew in front: a press goes by the app macOS has in front (`ShortcutStore.searchFromAnyAppPress`), and
+/// with Dew there it runs what the keys do inside Dew. Its keys are the "Search from any app" command's (remappable), and
 /// Preferences › Shortcuts turns it off (`ShortcutStore.searchFromAnyAppShortcut`), read each time
 /// Dew leaves the front, and again when they change meanwhile (live sync). Not in test runs: the test app would take the
-/// key from the Dew running next to it.
+/// key from the Dew running next to it. A dev copy starts with the switch off (`AppDelegate`), on
+/// with `--search-from-any-app`: macOS gives the same hot key to every process that asks, so a dev copy running beside
+/// the installed Dew would take ⌥⌘N whenever it isn't active, and show its bar over the Dew in front.
 @MainActor
 final class QuickSearchHotKey {
   nonisolated static let signature: OSType = 0x4477_5153  // "DwQS"
@@ -18,6 +22,8 @@ final class QuickSearchHotKey {
   private let store: @MainActor () -> ShortcutStore?
   private func shortcut() -> Shortcut? { store()?.searchFromAnyAppShortcut }
   private let action: @MainActor () -> Void
+  /// Dew's own command for the keys, pressed with Dew in front.
+  private let runInApp: @MainActor (CommandID) -> Void
   private var hotKey: EventHotKeyRef?
   private var handler: EventHandlerRef?
   private var observers: [NSObjectProtocol] = []
@@ -26,8 +32,11 @@ final class QuickSearchHotKey {
   private var layoutObserver: ImmediateDistributedObserver?
 
   /// - Parameter store: the open data's shortcuts, whose "Search from any app" keys the hot key is.
-  init(store: @escaping @MainActor () -> ShortcutStore?, action: @escaping @MainActor () -> Void) {
+  /// - Parameter runInApp: runs Dew's command for the keys (a press with Dew in front).
+  init(store: @escaping @MainActor () -> ShortcutStore?, runInApp: @escaping @MainActor (CommandID) -> Void,
+       action: @escaping @MainActor () -> Void) {
     self.store = store
+    self.runInApp = runInApp
     self.action = action
     var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
     InstallEventHandler(GetApplicationEventTarget(), quickSearchHotKeyHandler, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
@@ -52,8 +61,8 @@ final class QuickSearchHotKey {
   /// Registered (Dew isn't the active app).
   var isRegistered: Bool { hotKey != nil }
 
-  /// A key another app holds already isn't Dew's: macOS refuses it, and nothing says so. It's tried again each time Dew
-  /// leaves the front, and when its keys change.
+  /// macOS refuses the keys only when this process holds them already; another app holding them doesn't stop it (both
+  /// get them registered, measured 2026-11-20). Tried again each time Dew leaves the front, and when its keys change.
   private func register() {
     follow()
     guard hotKey == nil, let shortcut = shortcut(), let keys = Self.carbonKeys(shortcut, keyCode: translator.keyCode(for:)) else { return }
@@ -106,9 +115,11 @@ final class QuickSearchHotKey {
   }
 
   fileprivate func pressed() {
-    // Pressed as Dew came to the front: the in-app ⌥⌘N is New Window.
-    guard !NSApp.isActive else { return }
-    action()
+    switch store()?.searchFromAnyAppPress(dewInFront: MiniWindowRegistry.inFront, dewActive: NSApp.isActive) {
+    case .search: action()
+    case .inApp(let id): runInApp(id)
+    case .nothing, nil: break
+    }
   }
 }
 

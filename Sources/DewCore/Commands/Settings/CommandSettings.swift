@@ -167,6 +167,20 @@ public final class CommandSettingsStore {
   }
   @ObservationIgnored public let persistence: any CommandSettingsPersistence
 
+  /// "Search from any app" is this copy's own (`startSearchFromAnyApp`): live sync neither sends it nor takes the
+  /// account's (`LiveSyncRecords.commandRecords`, `LiveSyncApplier.applyCommands`).
+  @ObservationIgnored public private(set) var searchFromAnyAppIsLocal = false
+
+  /// A dev copy's start (`QuickSearchHotKey.isEnabled`): "Search from any app" set to `on`, not counted as the person's
+  /// change (`untouched` kept), and kept out of sync from now on: the account's value would turn it back on in the
+  /// copy, and the copy's off would reach the account's other Macs.
+  public func startSearchFromAnyApp(on: Bool) {
+    searchFromAnyAppIsLocal = true
+    var next = stored
+    next.searchFromAnyApp = on
+    restore(next)
+  }
+
   public init(persistence: any CommandSettingsPersistence) {
     self.persistence = persistence
     self.stored = persistence.load() ?? CommandSettings()

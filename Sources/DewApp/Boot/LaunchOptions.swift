@@ -40,6 +40,9 @@ struct LaunchOptions: Sendable {
   /// Offer to bring over SigmaOS data in a dev copy or test run (`--sigmaos-offer`, scripts/dev-app.sh --sigmaos-offer),
   /// which otherwise never does (`offersSigmaOSData`).
   var sigmaOSOffer = false
+  /// Start a dev copy with "Search from any app" on (`--search-from-any-app`, scripts/dev-app.sh --search-from-any-app):
+  /// otherwise each start turns it off (`CommandSettingsStore.startSearchFromAnyApp`).
+  var searchFromAnyApp = false
   /// Send usage analytics from a dev copy (`--analytics`, with `DEW_POSTHOG_KEY` naming a test project): otherwise only
   /// someone's own published Dew sends (`AppDelegate.installAnalytics`, docs/analytics.md).
   var analytics = false
@@ -70,6 +73,7 @@ struct LaunchOptions: Sendable {
       case "dew-files": o.dewFilesBase = value.flatMap(URL.init(string:))
       case "settings-in-profile": o.settingsInProfile = true
       case "sigmaos-offer": o.sigmaOSOffer = true
+      case "search-from-any-app": o.searchFromAnyApp = true
       case "analytics": o.analytics = true
       case "background": break // `AppActivation.startedInBackground` (the `dew` tool's launches)
       case "intro": break // `FirstLaunchIntro.isHeldBack`: the intro in a dev copy or background launch

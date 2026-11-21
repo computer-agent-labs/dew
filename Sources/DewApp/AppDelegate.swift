@@ -201,9 +201,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       LaunchMarks.mark("commands.installed")
       services.windows.attach(controller, to: app)
       LaunchMarks.mark("window.attached")
+      // A dev copy starts with "Search from any app" off, on with `--search-from-any-app`; Settings › Shortcuts turns it
+      // on for the run. Each start, so a profile that saved it on starts off too.
+      if options.isDevOrTestLaunch, QuickSearchHotKey.isEnabled { commands.env.settings.startSearchFromAnyApp(on: options.searchFromAnyApp) }
       if firstLaunch, QuickSearchHotKey.isEnabled {
         // Kept for the app's lifetime (Carbon holds it unretained); its keys are the open data's command system's.
-        quickSearchHotKey = QuickSearchHotKey(store: { [weak self] in self?.commandSystem?.env.shortcuts }) { [weak self] in
+        quickSearchHotKey = QuickSearchHotKey(store: { [weak self] in self?.commandSystem?.env.shortcuts },
+                                              runInApp: { [weak self] id in self?.commandSystem?.env.run(id, keyboardShortcut: true) }) { [weak self] in
           self?.showQuickSearch()
         }
       }
