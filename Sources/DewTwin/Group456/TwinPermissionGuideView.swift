@@ -105,6 +105,7 @@ final class TwinPermissionGuideView: NSView {
   private let strip = TwinGuideFlipped()
   /// The edge (`strokeBorder`, over the content as the overlay is) in a layer cut to the shape (`clipShape`), both with Core
   /// Animation's continuous corner, as SwiftUI puts them on screen.
+  private let fill = TwinStillLayer()
   private let edgeClip = TwinStillLayer()
   private let edge = TwinStillLayer()
   private let back = TwinGuideBackButton()
@@ -135,17 +136,19 @@ final class TwinPermissionGuideView: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     strip.wantsLayer = true
-    strip.layer?.cornerRadius = 16
-    strip.layer?.cornerCurve = .continuous
     strip.layer?.opacity = 0
     // SwiftUI's layers for `RoundedRectangle(cornerRadius: 16, style: .continuous)`'s fill, `strokeBorder` and
     // `clipShape` (a dump of today's strip): the fill is a layer's background with Core Animation's continuous corner;
     // the edge is a second such layer's 1 pt border, inside a third that clips to the same corner; the content isn't
     // clipped. Built the same way, the strip's shell is byte-identical to today's (light: 0 px of 503 × 52).
     // The edge on the strip layer itself (5f19bdffc) left 174 px at the corners a few levels apart: the border not
-    // clipped a second time. The twin's path (`TwinShapes.continuous`) was up to 73 levels off.
-    strip.layer?.actions = ["backgroundColor": NSNull()]
-    for layer in [edgeClip, edge] {
+    // clipped a second time. The twin's path (`TwinShapes.continuous`) was up to 73 levels off. The fill is a layer of
+    // its own under the content, not the strip view's: a view's layer with a corner is clipped to it (AppKit sets
+    // masksToBounds), which cut the edge a third time (an in-app dump of both apps: today's fill layer doesn't clip).
+    fill.actions = ["backgroundColor": NSNull()]
+    fill.zPosition = -1
+    strip.layer?.insertSublayer(fill, at: 0)
+    for layer in [fill, edgeClip, edge] {
       layer.cornerRadius = 16
       layer.cornerCurve = .continuous
     }
@@ -410,7 +413,8 @@ final class TwinPermissionGuideView: NSView {
     let appearance = effectiveAppearance
     let shape = CGRect(origin: .zero, size: size)
     strip.frame = shape
-    strip.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
+    fill.frame = shape
+    fill.backgroundColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
     // `strokeBorder`: inside the shape (a layer's border is drawn inside its bounds), over the content, as the overlay is.
     edgeClip.frame = shape
     edge.frame = edgeClip.bounds
@@ -1019,7 +1023,8 @@ final class TwinSuccessBadge: NSView {
   private let reduceMotion: Bool
   private let size: CGFloat
   private let check = TwinStillLayer()
-  private let circle = TwinStillShapeLayer()
+  /// `Circle().fill(accent)`: a layer's background under a circular corner, as SwiftUI draws it (an in-app dump).
+  private let circle = TwinStillLayer()
   private let glyph = TwinStillLayer()
   private var dots: [CAShapeLayer] = []
   private var popped = false
@@ -1032,7 +1037,8 @@ final class TwinSuccessBadge: NSView {
     wantsLayer = true
     layer?.masksToBounds = false
     check.actions = ["bounds": NSNull(), "position": NSNull()]
-    circle.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    circle.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    circle.cornerCurve = .circular
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     if !reduceMotion {
       for i in 0..<10 {
@@ -1092,8 +1098,8 @@ final class TwinSuccessBadge: NSView {
     check.bounds = box
     check.position = CGPoint(x: size / 2, y: size / 2)
     circle.frame = box
-    circle.path = CGPath(ellipseIn: box, transform: nil)
-    circle.fillColor = accent.cgColor(in: appearance)
+    circle.cornerRadius = size / 2
+    circle.backgroundColor = accent.cgColor(in: appearance)
     let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image("checkmark", pointSize: size * 0.5, weight: .heavy, color: .white, appearance: appearance,
                                      scale: scale) {
