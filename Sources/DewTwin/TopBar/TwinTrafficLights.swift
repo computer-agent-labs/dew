@@ -198,14 +198,6 @@ final class TwinTrafficLights: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// In a window, or on a screen of another scale: laid out again, so the glyph's shape is drawn at the window's scale
-    /// (laid out before it had a window, it took 2 and was drawn at 2x and shown at 1x, its edges a few levels off
-    /// today's).
-    override func viewDidChangeBackingProperties() {
-      super.viewDidChangeBackingProperties()
-      needsLayout = true
-    }
-
     /// Out of the tree while it isn't drawn (hidden or faded out), as SwiftUI leaves it out.
     override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
 
@@ -230,7 +222,7 @@ final class TwinTrafficLights: NSView {
       // `.resizable().aspectRatio(contentMode: .fit)`, its own size and placement as SwiftUI lays a resizable symbol out
       // (`TwinSymbols.resizable`; the hovered × filled 6 × 6 px in today's app, 4.5 in the twin's).
       let box = symbol == "minus" ? (size.width / 2) * 2.squareRoot() : size.width / 2
-      let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+      let scale = window?.backingScaleFactor ?? 2
       let cell = CGRect(x: (size.width - box) / 2, y: (size.height - box) / 2, width: box, height: box)
       if let resizable = TwinSymbols.resizable(symbol, pointSize: 12, weight: .heavy, in: cell, scale: scale) {
         TwinSymbols.clear(glyph)
