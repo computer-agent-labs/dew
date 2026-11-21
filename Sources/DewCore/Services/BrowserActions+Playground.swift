@@ -65,13 +65,18 @@ extension BrowserActions {
       if !kept.isEmpty, let target = back ?? (playground.isPrivate ? nil : CreateWorkspaceUseCase().execute(.init(library: library, title: "Home", icon: "🏠"))) {
         // A folder they made there comes along, so its pages are still in it (a folder of practice pages only goes).
         let folders = playground.folders.filter { folder in kept.contains { $0.folderID == folder.id } }
+        // (A page moved to another workspace leaves its folder there: noted first, and put back once the folder came too.)
+        let memberships = Dictionary(uniqueKeysWithValues: kept.compactMap { tab in tab.membership.map { (ObjectIdentifier(tab), $0) } })
         for tab in kept where tab.workspace === playground && tab.parent.map({ kept.contains($0) }) != true {
           moveTab(tab, to: target, canUndo: false)
         }
         for tab in kept where tab.workspace === playground { moveTab(tab, to: target, canUndo: false) }
-        for folder in folders where kept.contains(where: { $0.folderID == folder.id && $0.workspace === target }) {
+        for folder in folders {
+          let members = kept.filter { memberships[ObjectIdentifier($0)]?.folderID == folder.id && $0.workspace === target }
+          guard !members.isEmpty else { continue }
           playground.removeFolder(folder)
           target.insertFolder(folder)
+          for tab in members { tab.setMembership(memberships[ObjectIdentifier(tab)]) }
         }
         if !folders.isEmpty { FolderLayout.normalize(target) }
       }
