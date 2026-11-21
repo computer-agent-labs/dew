@@ -137,6 +137,13 @@ final class TwinTrafficLights: NSView {
 
   /// One light: its fill, its ring, its glyph; a button, or the veiled system zoom button.
   final class Light: TopBarTrackingNSView {
+    /// Moved without a new size, its glyph snaps to the pixels again (`TwinPixelSnap` depends on where it is).
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+      let moved = newOrigin != frame.origin
+      super.setFrameOrigin(newOrigin)
+      if moved { needsLayout = true }
+    }
+
     private let color: NSColor
     private let symbol: String
     private let action: (() -> Void)?
@@ -221,7 +228,10 @@ final class TwinTrafficLights: NSView {
         let fit = min(box / image.size.width, box / image.size.height)
         let drawn = CGSize(width: image.size.width * fit, height: image.size.height * fit)
         image.apply(to: glyph)
-        glyph.frame = CGRect(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2, width: drawn.width, height: drawn.height)
+        // SwiftUI puts the fitted image's origin on the window's pixel grid; on a fraction of a pixel the
+        // hovered × came out softer than today's (close-hover captures, 23 px up to 21 levels).
+        let centred = CGRect(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2, width: drawn.width, height: drawn.height)
+        glyph.frame = CGRect(origin: TwinPixelSnap.snap(centred, in: self).origin, size: drawn)
       }
       zoom?.frame = bounds
     }
