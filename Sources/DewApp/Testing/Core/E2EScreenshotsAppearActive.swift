@@ -7,9 +7,9 @@ import SwiftUI
 /// (grey switches and accents, grey window buttons, the inactive window material, the inactive window's dim), and window
 /// captures there didn't match the foreground's. With this switch, for the whole run:
 /// - AppKit's "draw active" answers say yes for Dew's visible windows (`_hasActiveAppearance`,
-///   `_hasActiveAppearanceIgnoringKeyFocus`, `_hasKeyAppearance`, `_hasActiveControls`; a visual effect view's
-///   `_shouldUseActiveAppearance`), and their controls are told to draw active (`_setForceActiveControls:`): the
-///   switches' accent;
+///   `_hasActiveAppearanceIgnoringKeyFocus`; a visual effect view's `_shouldUseActiveAppearance`), and the key window's
+///   own look only for the window that would be key (`_hasKeyAppearance`, `_hasActiveControls`, and its controls told
+///   to draw active, `_setForceActiveControls:`: the switches' accent), as in front;
 /// - `NSApplication.isActive` is true (Dew's own inactive dim, SwiftUI's state);
 /// - the window that would be key in front answers `isKeyWindow`: the one the run last made key (`makeKey`,
 ///   `makeKeyAndOrderFront:`), else the frontmost of Dew's visible windows that can be key;
@@ -59,8 +59,12 @@ enum E2EScreenshotsAppearActive {
     guard enabled, !installed else { return }
     installed = true
     frontAtRefresh = suitableFront()
-    for name in ["_hasActiveAppearance", "_hasActiveAppearanceIgnoringKeyFocus", "_hasKeyAppearance", "_hasActiveControls"] {
+    for name in ["_hasActiveAppearance", "_hasActiveAppearanceIgnoringKeyFocus"] {
       forceBool(NSWindow.self, name) { object in (object as? NSWindow)?.isVisible == true }
+    }
+    // The key window's own look (its controls' accent) only on the window that would be key, as in front.
+    for name in ["_hasKeyAppearance", "_hasActiveControls"] {
+      forceBool(NSWindow.self, name) { object in (object as? NSWindow).map { $0 === frontWindow } ?? false }
     }
     forceBool(NSVisualEffectView.self, "_shouldUseActiveAppearance") { _ in true }
     originalIsActive = forceBool(NSApplication.self, "isActive") { _ in true }
@@ -77,8 +81,10 @@ enum E2EScreenshotsAppearActive {
     frontAtRefresh = suitableFront()
     let forceActiveControls = NSSelectorFromString("_setForceActiveControls:")
     let forced = NSSelectorFromString("_sendForcedWindowChangedKeyState")
+    let front = frontWindow
     for window in NSApp.windows where window.isVisible {
-      if window.responds(to: forceActiveControls) { window.perform(forceActiveControls, with: NSNumber(value: true)) }
+      // Only the window that would be key draws its controls active; another one made key before goes back.
+      if window.responds(to: forceActiveControls) { window.perform(forceActiveControls, with: NSNumber(value: window === front)) }
       if window.responds(to: forced) { window.perform(forced) }
       window.displayIfNeeded()
     }
