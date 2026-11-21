@@ -938,7 +938,23 @@ final class TwinToasts: NSView {
       case .accentAlt: palette.accentAlt
       }
       if let symbol = TwinSymbols.image(toast.icon, pointSize: 18, weight: .bold, color: iconColor, appearance: appearance, scale: scale) {
-        symbol.apply(to: icon)
+        if symbol.isLayered {
+          icon.mask = nil
+          icon.backgroundColor = nil
+          symbol.apply(to: icon)
+        } else {
+          // Not a shape (`target`): its colour on the layer, cut to the glyph, as SwiftUI tints it there. A Display P3
+          // accent (mandarin: red 1.066 in extended sRGB) then blends unclamped at the glyph's edges as today's does;
+          // the glyph's own bitmap is 8-bit sRGB, its red clamped (Focus mode's toast: 178 px, edges 3-8 levels).
+          TwinSymbols.clear(icon)
+          icon.contents = nil
+          icon.backgroundColor = iconColor.cgColor(in: appearance)
+          let cut = icon.mask ?? TwinStillLayer()
+          cut.contents = symbol.image
+          cut.contentsScale = symbol.scale
+          cut.frame = CGRect(origin: .zero, size: symbol.size)
+          icon.mask = cut
+        }
         icon.bounds = CGRect(origin: .zero, size: symbol.size)
       }
       title.attributedStringValue = NSAttributedString(string: toast.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
