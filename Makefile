@@ -97,6 +97,8 @@ test-changed:
 	@test -n "$(BASE)" || { echo "usage: make test-changed BASE=<commit> [HEAD=<commit>]"; exit 2; }
 	@$(MAKE) --no-print-directory test UNIT_BASE=$(BASE) UNIT_HEAD=$(HEAD)
 
+UV ?= uv
+
 e2e: build
 	scripts/run-e2e.sh
 
