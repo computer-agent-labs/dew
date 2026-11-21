@@ -8,7 +8,7 @@ import DewCore
 extension UISuites {
   func addDragOvershootTests(_ s: E2ESuite) {
     s.test("drag: one target at a time and the page goes where it shows; a New Page button is its section's top; over nothing the page goes back and the drop cancels",
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.lockedSectionOn()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")

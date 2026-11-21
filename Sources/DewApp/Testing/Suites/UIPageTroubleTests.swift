@@ -6,7 +6,7 @@ import DewEngine
 /// the card's buttons do what they say. Each new state is captured in light and dark (`*-light.png`, `*-dark.png`).
 extension UISuites {
   func addPageTroubleTests(_ s: E2ESuite) {
-    let web: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures, .realEngine]
+    let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
 
     /// Clicks the card's `button` (reload, wait, goBack) of page `tabID`: the real button, over the page's view.
     @MainActor func clickCard(_ ctx: E2EContext, _ w: NSWindow, _ button: String, _ tabID: String) async throws {

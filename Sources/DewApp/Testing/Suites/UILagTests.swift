@@ -7,7 +7,7 @@ import DewCore
 /// load; the fixture pages of the page-switch test are a control inside it.
 extension UISuites {
   func addLagTests(_ s: E2ESuite) {
-    let shell: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
+    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
     s.test("lag: every click on a workspace tile goes to its workspace (40 clicks, like a person)", timeout: 300, requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
@@ -73,7 +73,7 @@ extension UISuites {
     // The 1-in-20 tile click the perf study saw: a page of the shown workspace asked for a site permission as it showed,
     // and the question's backdrop, over the whole window, took the click (it only answered the question).
     s.test("lag: a page's permission question doesn't take a click on a workspace tile; leaving the page answers it", timeout: 120,
-           requires: shell.union([.realEngine])) { ctx in
+           requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
@@ -142,8 +142,8 @@ extension UISuites {
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace")
     }
 
-    s.test("lag: a page switched to by click or j/k shows on the next turn, and rapid switching shows the last one", timeout: 180,
-           requires: shell.union([.realEngine])) { ctx in
+    s.test("lag: a page switched to by click or j/k shows on the next turn, and rapid switching shows the last one",
+           timeout: 180, requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Switch", tree: [("p1", []), ("p2", []), ("p3", []), ("p4", []), ("p5", []), ("p6", [])])
@@ -181,7 +181,7 @@ extension UISuites {
     }
 
     s.test("lag: the sidebar and focus mode move the page's clip and resize the page once, covering its card on every frame", timeout: 180,
-           requires: shell.union([.realEngine, .inProcessGPU])) { ctx in
+           requires: shell.union([.foreground, .realEngine, .inProcessGPU])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
@@ -252,7 +252,7 @@ extension UISuites {
     // never left in a view of the shell. (Which of the two is a race that predates this: the page is focused 50 ms after
     // the modal closes unless Lazy Search's field still has the keyboard then, `AppState.focusDisplayedPage`.)
     s.test("lag: keys pressed while the sidebar slides go where they would at rest (⌘L, typing, Esc)", timeout: 120,
-           requires: shell.union([.realEngine])) { ctx in
+           requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.commandSystem, "command system")
@@ -307,7 +307,7 @@ extension UISuites {
     // to Lazy Search's field showing it. ⌘L's rounds are logged, not checked: with no page address to edit (a new
     // workspace, an applet) ⌘L opens nothing.
     s.test("lag: Lazy Search shows each letter at once right after a new workspace is named (⌘L, ⌘T)", timeout: 180,
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.commandSystem, "command system")
@@ -459,7 +459,7 @@ extension UISuites {
     // habit right behind keeps it open. A name kept by a click outside opens it too. Esc while creating the workspace
     // cancels it, and a rename of one in use opens nothing.
     s.test("workspace: naming a new workspace with Return opens Lazy Search in it; a ⌘T right behind keeps it open",
-           timeout: 60, requires: shell) { ctx in
+           timeout: 60, requires: shell.union([.foreground])) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.commandSystem, "command system")
@@ -546,7 +546,7 @@ extension UISuites {
     // dark page (kept busy, so its paints come late), what shows in that strip before the page paints it is the page's
     // own colour.
     s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own colour, never white (75 rounds)",
-           timeout: 720, requires: shell.union([.realEngine, .inProcessGPU])) { ctx in
+           timeout: 720, requires: shell.union([.foreground, .realEngine, .inProcessGPU])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
@@ -736,7 +736,7 @@ extension UISuites {
     }
 
     s.test("lag: the split divider follows the pointer: the pages are resized with each drag step and stop with the pointer", timeout: 180,
-           requires: shell.union([.realEngine])) { ctx in
+           requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Divider", tree: [("m", []), ("s", [])])
@@ -779,7 +779,7 @@ extension UISuites {
     }
 
     s.test("lag: a live resize of the window keeps the page over its card, resizes it a few times, and fits it at the end", timeout: 180,
-           requires: shell.union([.realEngine])) { ctx in
+           requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let page = try await LagPage.red(ctx, d, w, "Resize")
       let frame = w.frame

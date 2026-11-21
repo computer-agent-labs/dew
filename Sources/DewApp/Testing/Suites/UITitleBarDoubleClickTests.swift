@@ -8,10 +8,10 @@ import DewCore
 /// for clicks on its top-bar and sidebar-header buttons.
 extension UISuites {
   func addTitleBarDoubleClickTests(_ s: E2ESuite) {
-    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures, .foreground]
+    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
     s.test("title bar double-click: two quick clicks on the main window's popover buttons (workspace title, its ⋯, the corner +) never zoom it",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let tree = try await ctx.workspace(d, "Double click", tree: [("a", [])])
@@ -81,7 +81,7 @@ extension UISuites {
     // closed on the press and the button's action opened it again: the translator stayed open); a third opens it again;
     // and a click while it fades in leaves it whole, open or closed, with the next click toggling from there.
     s.test("title bar double-click: a second click on a popover's button closes it, a third opens it, one while it opens leaves it whole (workspace title, its ⋯, the row ⋯, the corner +)",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let tree = try await ctx.workspace(d, "Toggle", tree: [("a", [])])
@@ -250,7 +250,7 @@ extension UISuites {
     }
 
     s.test("title bar double-click: a second click on the mini-window's ⌄ closes its list, a third opens it, one while it opens leaves it whole",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, _) = try await ctx.shell()
       let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html")
       let id = tab.id.uuidString

@@ -322,7 +322,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Links, popup modal (mock engine draws links; real engine uses fixtures)
 
-      s.test("links: target=_blank opens a child sub-page and switches; ⌘-click opens a background sub-page", requires: shell.union([.foreground])) { ctx in
+      s.test("links: target=_blank opens a child sub-page and switches; ⌘-click opens a background sub-page", requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Links", tree: [("opener", [])])
         let (ws, opener) = (t.ws, t["opener"])

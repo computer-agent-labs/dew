@@ -7,7 +7,7 @@ import DewCore
 /// and dark.
 extension UISuites {
   func addSlowPageTests(_ s: E2ESuite) {
-    let web: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures, .realEngine]
+    let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
 
     s.test("slow page: a server that sends nothing for 20 s: the empty page says it's still waiting, with Try Again and Stop; Stop, then Try Again loads it",
            timeout: 120, requires: web) { ctx in
@@ -63,7 +63,7 @@ extension UISuites {
     }
 
     s.test("slow page: a link clicked on a loaded page gets nothing for 20 s: a glass toast, the page not covered; it goes when the page commits; Stop turns it into Stopped loading, which goes with the page",
-           timeout: 150, requires: web) { ctx in
+           timeout: 150, requires: web.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let f = try ctx.unwrap(ctx.fixtures, "fixtures")
@@ -152,7 +152,7 @@ extension UISuites {
     }
 
     s.test("loading bar: the main content is in and an image never arrives: the pill is full and the top bar shows Reload, while the engine still loads",
-           timeout: 60, requires: web) { ctx in
+           timeout: 60, requires: web.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let tree = try await ctx.workspace(d, "Looks done", tree: [("page", [])], urls: [try ctx.fixture("/engine/main-content.html")])

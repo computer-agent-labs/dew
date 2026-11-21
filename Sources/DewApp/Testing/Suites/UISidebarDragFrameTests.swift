@@ -8,7 +8,7 @@ import DewCore
 extension UISuites {
   func addDragFrameTests(_ s: E2ESuite) {
     s.test("drag: a page dragged 10 slots down a 50-page list makes the list's rows at most once a display frame, the drop's rows come before the release's first commit in the order shown, and a row clicked after opens its page",
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.lockedSectionOn()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")

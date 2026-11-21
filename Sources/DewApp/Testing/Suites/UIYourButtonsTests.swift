@@ -950,7 +950,7 @@ extension UISuites {
     // bar adds and removes, so the wipe is on it. Slowed to 2.5 s; frames captured for an eye, and Dew Agent's
     // button, wholly above the cut 80% of the way in, drawn at its full ink.
     s.test("your buttons: in focus mode the floating top bar's row is wiped in and out by the card's edge, not faded",
-           timeout: 60, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+           timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -1030,7 +1030,7 @@ extension UISuites {
 
     // A floating top bar (focus mode) stays shown while customizing, and a drop lands.
     s.test("your buttons: in focus mode, customizing from the command bar shows the bars, they stay, and a drop lands",
-           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")

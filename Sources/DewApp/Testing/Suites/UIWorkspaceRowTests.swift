@@ -9,10 +9,10 @@ import DewCore
 /// workspace; two fingers sideways on the sidebar switch one workspace over, with no wrapping round.
 extension UISuites {
   func addWorkspaceRowTests(_ s: E2ESuite) {
-    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures, .foreground]
+    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
     s.test("workspace row: resting on the icon drops it, a tile switches, the name edits without opening it, the icon pins it",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -122,7 +122,7 @@ extension UISuites {
     }
 
     s.test("workspace row: ⌘ held opens it with numbers, a hidden sidebar slides in first; a ⌘-click is no hold",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -241,7 +241,7 @@ extension UISuites {
       ctx.expect(ctx.order(d, src.ws).contains(src["stay"] ?? ""), "the other page stayed")
     }
 
-    s.test("workspace row: native carousel holds, hands off, rejects stale callbacks and keeps its glyph anchor", requires: shell) { ctx in
+    s.test("workspace row: native carousel holds, hands off, rejects stale callbacks and keeps its glyph anchor", requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -316,7 +316,7 @@ extension UISuites {
     // stuck, the drip going back to where the icon had been. The cause of most: the neighbours' screenshots froze the
     // main thread for up to 2 s. Every main-thread stall is measured here (`--wsrow-stalls`, on under E2E).
     s.test("workspace row: stays responsive (hover opens every time, quick swipes, a peeking sidebar, the drip follows the icon)",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -452,7 +452,7 @@ extension UISuites {
     // The settings popover's extensions are the workspace's, as tiles: a click opens one, the badge at
     // its corner pins it to the title or unpins it, "+" adds one.
     s.test("workspace row: the title's ⋯ lists the workspace's extensions; the badge pins and unpins one, a click opens it",
-           requires: shell.union([.realEngine])) { ctx in
+           requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -540,7 +540,7 @@ extension UISuites {
     // In a quick chain of swipes only the last workspace's page shows;
     // the ones passed through are never shown, created or focused. A single swipe is unchanged (never held).
     s.test("workspace row: a quick swipe chain shows only the last workspace's page; a single swipe never holds; a key lets go",
-           requires: shell.union([.realEngine])) { ctx in
+           requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -628,7 +628,7 @@ extension UISuites {
       try await ctx.waitUntil("released", timeout: 3) { !row.swipe.isActive }
     }
 
-    s.test("workspace row: two fingers sideways on the sidebar switch one workspace over, never wrapping round", requires: shell) { ctx in
+    s.test("workspace row: two fingers sideways on the sidebar switch one workspace over, never wrapping round", requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)

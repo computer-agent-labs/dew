@@ -7,10 +7,10 @@ import DewCore
 /// the keys move through the rows that can run, and a page dropped on the "+" starts a workspace with it.
 extension UISuites {
   func addSidebarCreateMenuTests(_ s: E2ESuite) {
-    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures, .foreground]
+    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
     s.test("sidebar create menu: the corner + opens it and holds the sidebar; a click on ×, Esc close it; New Workspace makes one and edits its title",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -97,7 +97,7 @@ extension UISuites {
     // Favorites at the bottom, until a hover redrew the title: it only took its content's size when the title drew, which
     // could come first (`DewPopoverHostingController`). Rounds at different delays once the settings stop moving. Then its glass
     // and rim stayed short, the content running past the bubble's outline.
-    s.test("sidebar create menu: a new workspace's icon picker opens at its full size", requires: shell) { ctx in
+    s.test("sidebar create menu: a new workspace's icon picker opens at its full size", requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -160,7 +160,7 @@ extension UISuites {
     }
 
     s.test("sidebar create menu: ↓ ↑ move through the rows, Return, Space and the keypad's Enter run New Folder; New Folder is off in Shared with me",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -266,7 +266,7 @@ extension UISuites {
     // With a floating sidebar revealed by the left edge, the menu holds it while the pointer goes into the
     // menu and out over the page; closing the menu lets it go.
     s.test("sidebar create menu: a floating sidebar stays out while the menu is open, and hides once it's closed",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let layout = app.layout
@@ -307,7 +307,7 @@ extension UISuites {
 
     // A menu row runs in the window the menu was opened in, only while that window is still the active one.
     s.test("sidebar create menu: a pick runs only in its own window while it's the active one; another window brought forward closes the menu",
-           timeout: 60, requires: shell) { ctx in
+           timeout: 60, requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let windows = try ctx.unwrap(first.services.windows, "windows")
@@ -362,7 +362,7 @@ extension UISuites {
     }
 
     s.test("sidebar create menu: a page dropped on the corner + starts a workspace with it; the row opening and closing keeps the target",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -399,7 +399,7 @@ extension UISuites {
     // workspace's tile; one that only closes the settings goes through. (A longer name made its screenshots' paths too
     // long.)
     s.test("sidebar create menu: a new workspace is cancelled by Esc or a click outside, not once it's in use",
-           timeout: 120, requires: shell) { ctx in
+           timeout: 120, requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)

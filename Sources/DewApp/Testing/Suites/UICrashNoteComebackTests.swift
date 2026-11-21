@@ -92,7 +92,7 @@ extension UISuites {
 
   func addComebackTests(_ s: E2ESuite) {
     s.test("comeback: a page freed to save memory shows its last picture at once with the light sweep until its live page has painted, then hands over; the band keeps its colour",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let comebacks = app.runtime.comebacks
@@ -160,7 +160,7 @@ extension UISuites {
     }
 
     s.test("comeback: a navigation away from the pictured page ends its comeback at once",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let comebacks = app.runtime.comebacks
@@ -196,7 +196,7 @@ extension UISuites {
     }
 
     s.test("comeback: a scroll that isn't the wheel (a script's, as the scrollbar or the keyboard) gets one picture once it ends",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let comebacks = app.runtime.comebacks
@@ -217,7 +217,7 @@ extension UISuites {
     }
 
     s.test("comeback: on an animated page, one picture per settle and none while it sits still; frames with pictures on against off",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let comebacks = app.runtime.comebacks
@@ -265,7 +265,7 @@ extension UISuites {
     }
 
     s.test("comeback: a playing video gets no picture, whatever happens on its page",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let comebacks = app.runtime.comebacks
@@ -288,7 +288,7 @@ extension UISuites {
     }
 
     s.test("comeback: what a picture costs: time, the main thread's longest stall, size; against idle and against the colour sampler's kind of capture",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let comebacks = app.runtime.comebacks
