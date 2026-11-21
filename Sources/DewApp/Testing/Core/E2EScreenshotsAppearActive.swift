@@ -47,9 +47,16 @@ enum E2EScreenshotsAppearActive {
 
   /// The window that would be key in front.
   static var frontWindow: NSWindow? {
-    // Until it closes, whether shown yet or not (background mode shows a new window only once it is on the test desktop).
-    madeKey ?? frontAtRefresh
+    // Until it closes, or is hidden after it showed (⌥⌘N's panel is ordered out and kept); not shown yet, it still is
+    // (background mode orders a new window out and in again as it moves it to the test desktop).
+    if let madeKey {
+      if madeKey.isVisible { shownSinceMadeKey = true; return madeKey }
+      if !shownSinceMadeKey { return madeKey }
+    }
+    return frontAtRefresh
   }
+  /// The window made key has been visible since it was made key.
+  private static var shownSinceMadeKey = false
 
   private static func suitableFront() -> NSWindow? {
     NSApp.orderedWindows.first { $0.isVisible && $0.canBecomeKey && !($0 is NSPanel) }
@@ -130,7 +137,7 @@ enum E2EScreenshotsAppearActive {
   /// `makeKeyWindow` and `makeKeyAndOrderFront:` note their window as the one made key, then do what they did.
   private static func noteMadeKey() {
     func note(_ window: NSWindow) {
-      if Thread.isMainThread, window.canBecomeKey { MainActor.assumeIsolated { madeKey = window } }
+      if Thread.isMainThread, window.canBecomeKey { MainActor.assumeIsolated { madeKey = window; shownSinceMadeKey = false } }
     }
     let makeKey = #selector(NSWindow.makeKey)
     if let method = ownMethod(NSWindow.self, makeKey) {
