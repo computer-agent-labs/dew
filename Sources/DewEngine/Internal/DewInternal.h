@@ -409,12 +409,32 @@ void DewForgetProfileExtensionStates(void);
                                     manifest:(NSString*)manifest
                                         name:(NSString*)name
                                  fromProfile:(NSString*)profileID;
-/// Web Store install approved on a private page (Chrome refuses installs off the record): the engine installs it into
-/// the shared profile through its internal store page (queued like the syncs); `completion(installed)`.
+/// Web Store install approved on a private page (Chrome refuses installs off the record), or an import's: the engine
+/// installs it into the shared profile itself (patch 0035; queued like the syncs); `completion(installed)`.
 - (void)installWebStoreExtensionInSharedProfile:(NSString*)identifier
                                        manifest:(NSString*)manifest
                                            name:(NSString*)name
                                      completion:(void (^)(BOOL installed, NSString* result))completion;
+/// How an install into a profile ended (patch 0035's statuses; NotStarted: it never started, e.g. no patch).
+typedef NS_ENUM(int, DewProfileInstallStatus) {
+  DewProfileInstallNotStarted = 0,
+  DewProfileInstallInstalled = 1,
+  DewProfileInstallAlreadyInstalled = 2,
+  DewProfileInstallFailed = 3,
+  DewProfileInstallProfileGone = 4,
+};
+/// Installs the Web Store extension `identifier` into the profile, checked against `manifest` (a copy's): once, on the
+/// main thread, with Chrome's words when it fails.
+- (void)installFromWebStore:(NSString*)identifier
+                   manifest:(NSString*)manifest
+                intoProfile:(DewProfileKind)kind
+                  profileID:(nullable NSString*)profileID
+                 completion:(void (^)(DewProfileInstallStatus status, NSString* error))completion;
+/// Loads the unpacked extension in `directory` into the profile, as "Load unpacked" does: once, with the id it gave.
+- (void)loadUnpackedAt:(NSString*)directory
+           intoProfile:(DewProfileKind)kind
+             profileID:(nullable NSString*)profileID
+            completion:(void (^)(DewProfileInstallStatus status, NSString* identifier, NSString* error))completion;
 /// An import's install of `identifier` starts (`installing`) or ends: tabs Chrome opens for it meanwhile are closed unseen.
 - (void)beginQuietTabsForExtensionInstall:(NSString*)identifier;
 - (void)storeAnsweredQuietInstall:(NSString*)identifier mayInstall:(BOOL)mayInstall;
@@ -447,9 +467,6 @@ BOOL DewAppMayActivate(void);
 void DewActivateApp(void);
 /// JSON string literal for `s` (for scripts).
 NSString* DewJSONStringLiteral(NSString* s);
-/// chrome://extensions script: loads the unpacked extension at `path` (file chooser answered by the engine),
-/// returns JSON {id, err}.
-NSString* DewLoadUnpackedScript(NSString* path);
 /// Whether a manifest's text is a Chrome theme, or possibly one (dew::extprompts::IsPossibleTheme): Dew installs none.
 BOOL DewManifestIsPossibleTheme(NSString* _Nullable manifest);
 
@@ -515,8 +532,6 @@ extern BOOL DewInternalBrowsersUseAlloy;
 /// `testEndFileDrag` ends it. NO when the page has no web contents view.
 - (BOOL)testDragFileOverPage:(NSString*)path;
 - (void)testEndFileDrag;
-/// Engine-internal Web Store page (extension sync): webstorePrivate installs proceed without asking the app.
-@property(nonatomic) BOOL autoApproveStoreInstalls;
 /// The folder of the page's profile (its request context's cache path); nil before Chromium made the page.
 @property(nonatomic, readonly, nullable) NSString* requestContextPath;
 /// Chromium asks Dew to confirm an install from this page (patch 0032): the Web Store's, after the page's call went on
@@ -593,8 +608,6 @@ extern BOOL DewInternalBrowsersUseAlloy;
                               transition:(NSString*)transition;
 - (void)noteMediaGranted:(DewMediaKinds)kinds;
 - (void)recordContextMenuTitles:(NSArray<NSString*>*)titles;
-/// Internal pages: the next file chooser is answered with `path` instead of prompting.
-- (void)setPendingFileChooserPath:(nullable NSString*)path;
 /// Returns the command id (tag) to auto-select for a test, NSNotFound to show the menu normally.
 - (NSInteger)takeContextMenuAutoSelectForTitles:(NSArray<NSString*>*)titles menu:(NSMenu*)menu;
 @end
@@ -673,8 +686,8 @@ BOOL DewEngineAsksExtensionPrompts(void);
 NSInteger DewViewsDialogWindowsMade(void);
 /// YES once the Views window hook that counts them is installed: without it, a count of 0 means nothing.
 BOOL DewViewsDialogWatcherInstalled(void);
-/// Dew already decided `kind` for `extensionID` on its internal page `page` (store sync installs, the management
-/// page's re-enable and removal): Chrome's prompt for exactly that, from that page (a removal: from its profile), is
+/// Dew already decided `kind` for `extensionID` on its internal page `page` (the management page's re-enable and
+/// removal): Chrome's prompt for exactly that, from that page (a removal: from its profile), is
 /// answered yes at once, without asking anyone. Holds for one prompt, or until `seconds` pass.
 void DewExpectChromeExtensionPrompt(DewBrowser* page, NSString* kind, NSString* _Nullable extensionID, NSTimeInterval seconds);
 /// The page `cefIdentifier` closed: Chrome's prompts for it are aborted and the app's go.

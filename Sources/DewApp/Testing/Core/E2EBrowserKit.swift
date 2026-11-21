@@ -324,6 +324,20 @@ extension E2EContext {
 
   // MARK: JavaScript
 
+  /// On a Mac in Europe Google shows its consent page ("Before you continue", consent.google.com)
+  /// before a Google site such as the Web Store, in a profile that hasn't answered it: "Reject all", as a person
+  /// would, and the site follows. True when this page was the consent page and it was answered.
+  func rejectGoogleConsent(_ handle: any BrowserHandle) async -> Bool {
+    let reject = "(() => { if (location.hostname !== 'consent.google.com') return false; "
+      + "const b = [...document.querySelectorAll('button')].find(b => /^\\s*Reject all\\s*$/i.test(b.innerText || '')); "
+      + "if (b) { b.click(); return true; } "
+      + "const f = [...document.querySelectorAll('form')].find(f => f.querySelector('input[name=set_eom][value=true]')); "
+      + "if (f) { f.submit(); return true; } return false; })()"
+    guard (try? await js(handle, reject).bool) == true else { return false }
+    log("Google's consent page came first; rejected all")
+    return true
+  }
+
   /// Evaluates an expression in the main frame and returns its JSON value.
   /// Evaluates in the main frame with a timeout (a page that closed itself or hung must not hang the test).
   func js(_ handle: any BrowserHandle, _ expression: String, userGesture: Bool = false, timeout: TimeInterval = 10) async throws -> JSONValue {

@@ -74,6 +74,15 @@ final class CEFExtensionsController: ExtensionsController {
     scheduleIsolatedSync()
   }
 
+  /// A page's own Web Store install in the profile, mirrored into the shared profile: the profile has it without a sync,
+  /// so its next sync runs even when it asks for what the last one sent. Its uninstall right after the mirror (in the
+  /// same coalesced burst) asked for exactly the request before the install, was skipped, and the copy stayed until the
+  /// 30-minute recheck (isoext-page-behind-setup).
+  func isolatedProfileChangedByPage(_ id: String) {
+    forcedIsolatedProfiles.insert(id)
+    scheduleIsolatedSync()
+  }
+
   private func scheduleIsolatedSync() {
     guard !isolatedSyncScheduled else { return }
     isolatedSyncScheduled = true
