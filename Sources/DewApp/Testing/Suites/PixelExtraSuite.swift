@@ -48,7 +48,8 @@ enum PixelExtra {
     try await r.ctx.waitUntil("the mini-window is up", timeout: 5) { r.d.e2eMiniWindow(tabID: id) != nil }
     let mini = try r.ctx.unwrap(r.d.e2eMiniWindow(tabID: id), "mini-window")
     r.ctx.onCleanup { mini.close() }
-    if let v = (mini.screen ?? NSScreen.main)?.visibleFrame {
+    if let screen = mini.screen ?? NSScreen.main {
+      let v = PixelScreen.area(screen)
       mini.setFrame(NSRect(x: v.minX + 380, y: v.minY + 60, width: 640, height: 520), display: true)
     }
     mini.makeKeyAndOrderFront(nil)
@@ -300,7 +301,7 @@ enum PixelExtra {
         await settle()
         NSApp.appearance = NSAppearance(named: name)
         await ctx.sleep(1.5)
-        let visible = (w.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 700)
+        let visible = PixelScreen.area(of: w, fallback: NSRect(x: 0, y: 0, width: 1280, height: 700))
         let content = NSRect(x: visible.minX + 20, y: visible.minY + 20, width: 1200, height: 600)
         for _ in 0..<5 where w.frame != w.frameRect(forContentRect: content) {
           w.setFrame(w.frameRect(forContentRect: content), display: true)

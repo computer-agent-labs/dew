@@ -82,8 +82,10 @@ final class PixelModals {
       attachManifest()
     }
     // One fixed content rect inside the screen's visible part in both apps (a 1280x800 screen has no room for 760
-    // pt under the menu bar, and each app clamped the asked-for size its own way: 698 vs 696 pt).
-    if let visible = (w.screen ?? NSScreen.main)?.visibleFrame {
+    // pt under the menu bar, and each app clamped the asked-for size its own way: 698 vs 696 pt). The part is
+    // `PixelScreen.area`, not the live visible frame, which grows as the test Mac's Dock settles during a run.
+    if let screen = w.screen ?? NSScreen.main {
+      let visible = PixelScreen.area(screen)
       let size = NSSize(width: min(Self.contentSize.width, visible.width - 40), height: min(Self.contentSize.height, visible.height - 40))
       let content = NSRect(x: visible.minX + 20, y: visible.maxY - 20 - size.height, width: size.width, height: size.height)
       let frame = w.frameRect(forContentRect: content)

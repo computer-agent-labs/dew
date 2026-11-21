@@ -422,7 +422,7 @@ final class PixelSidebar {
     app.setLeftPanel(showing: true, floating: false)
     w.setContentSize(NSSize(width: 1200, height: 760))
     if let screen = w.screen ?? NSScreen.main {
-      let v = screen.visibleFrame
+      let v = PixelScreen.area(screen)
       w.setFrameOrigin(NSPoint(x: v.minX + (v.width - w.frame.width) / 2, y: v.minY + (v.height - w.frame.height) / 2))
     }
     app.colorScheme = .light

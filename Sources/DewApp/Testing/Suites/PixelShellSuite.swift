@@ -20,6 +20,32 @@ final class PixelShellSuites: E2ESuiteProvider {
   }
 }
 
+/// The part of the screen every pixel suite places its windows in, the same all run long.
+///
+/// Not `visibleFrame` at that moment: it moves while a run goes on. The Dock shrinks as apps show in it, so
+/// the visible height went 696 → 699 → 705 pt, and a first test that came before the Dock settled got another window
+/// size. Here the Dock's room is a fixed allowance instead: the screen's frame less the menu bar (the visible frame's
+/// top, which the Dock never moves) and `dockAllowance` at the bottom. On a test Mac (1280×800, menu bar 30) that is
+/// 699 pt, the height a run starts with: shell windows 683 pt, the modals' 659.
+@MainActor
+enum PixelScreen {
+  /// The bottom room kept for the Dock, in points: a test Mac's Dock with no app of ours in it yet (71 pt).
+  static let dockAllowance: CGFloat = 71
+
+  static func area(_ screen: NSScreen) -> NSRect {
+    let full = screen.frame
+    let top = min(full.maxY, screen.visibleFrame.maxY)
+    let bottom = full.minY + dockAllowance
+    return NSRect(x: full.minX, y: bottom, width: full.width, height: max(0, top - bottom))
+  }
+
+  /// `area` of this window's screen (or the main one), or `fallback` with no screen.
+  static func area(of w: NSWindow?, fallback: NSRect) -> NSRect {
+    guard let screen = w?.screen ?? NSScreen.main else { return fallback }
+    return area(screen)
+  }
+}
+
 @MainActor
 enum PixelShell {
   static let size = NSSize(width: 1200, height: 760)
@@ -60,12 +86,12 @@ enum PixelShell {
   }
 
   /// The window at one size and place (glass shows what's behind it, so the place matters too). No taller than the
-  /// screen leaves room for: a test Mac's screen is shorter than 760 pt, and a window macOS clamps came out 696 pt in
-  /// one app and 698 in the other.
+  /// screen leaves room for: a 1280×800 screen has less than 760 pt, and a window macOS clamps came out 696 or 698 pt.
+  /// The room is `PixelScreen.area`, never the live visible frame (it grows as the Dock settles).
   @discardableResult
   static func place(_ w: NSWindow, size: NSSize = size) -> NSSize {
     guard let screen = w.screen ?? NSScreen.main else { return size }
-    let v = screen.visibleFrame
+    let v = PixelScreen.area(screen)
     let fitted = NSSize(width: min(size.width, (v.width - 16).rounded(.down)), height: min(size.height, (v.height - 16).rounded(.down)))
     let frame = w.frameRect(forContentRect: NSRect(origin: .zero, size: fitted))
     let origin = NSPoint(x: v.minX + max(0, (v.width - frame.width) / 2).rounded(.down), y: v.maxY - frame.height - 8)
@@ -463,7 +489,7 @@ enum PixelShell {
       if let hover { await E2EInput.hover(to: hover, in: w) } else { await park(r, in: w) }
       await r.ctx.sleep(settle)
       let name = "pixel/shell/\(surface)/\(state)/\(look.rawValue)"
-      r.ctx.log("snap \(name): window \(w.frame) content \(w.contentView?.frame ?? .zero) screen \(w.screen?.visibleFrame ?? .zero)")
+      r.ctx.log("snap \(name): window \(w.frame) content \(w.contentView?.frame ?? .zero) screen \(w.screen?.visibleFrame ?? .zero) area \(w.screen.map { PixelScreen.area($0) } ?? .zero)")
       if r.ctx.capture(w, name) == nil { r.ctx.log("no capture: \(name)") }
       if panels {
         let others = NSApp.windows.filter { $0 !== w && $0.isVisible && $0.frame.intersects(w.frame) && $0.level >= w.level }
@@ -605,7 +631,7 @@ enum PixelShell {
       let saved = r.w.frame
       defer { r.w.setFrame(saved, display: true) }
       let screen = try ctx.unwrap(r.w.screen ?? NSScreen.main, "screen")
-      r.w.setFrame(screen.visibleFrame, display: true)
+      r.w.setFrame(PixelScreen.area(screen), display: true)
       await ctx.sleep(1.0)
       let card = E2EViewFrames.frame("content.newPageBackground", in: r.w) ?? .zero
       ctx.log("gradient timing: screen \(screen.frame.size) visible \(screen.visibleFrame.size) scale \(r.w.backingScaleFactor), window \(r.w.frame.size), card \(card.size) = \(Int(card.width * r.w.backingScaleFactor))x\(Int(card.height * r.w.backingScaleFactor)) px, \(String(format: "%.0f", 1000.0 / Double(max(30, screen.maximumFramesPerSecond)))) ms frames")
@@ -651,7 +677,7 @@ enum PixelShell {
       let saved = r.w.frame
       defer { r.w.setFrame(saved, display: true) }
       let screen = try ctx.unwrap(r.w.screen ?? NSScreen.main, "screen")
-      r.w.setFrame(screen.visibleFrame, display: true)
+      r.w.setFrame(PixelScreen.area(screen), display: true)
       await ctx.sleep(1.0)
       ctx.log("shadow timing: scale \(r.w.backingScaleFactor), window \(r.w.frame.size), \(String(format: "%.0f", 1000.0 / Double(max(30, screen.maximumFramesPerSecond)))) ms frames")
       var steps: [Double] = []
@@ -803,7 +829,8 @@ enum PixelShell {
       try await ctx.waitUntil("the mini-window is up", timeout: 5) { r.d.e2eMiniWindow(tabID: tabs[1]) != nil }
       let mini = try ctx.unwrap(r.d.e2eMiniWindow(tabID: tabs[1]), "mini-window")
       ctx.onCleanup { mini.close() }
-      if let v = (mini.screen ?? NSScreen.main)?.visibleFrame {
+      if let screen = mini.screen ?? NSScreen.main {
+        let v = PixelScreen.area(screen)
         mini.setFrame(NSRect(x: v.minX + 380, y: v.minY + 60, width: 640, height: 520), display: true)
       }
       mini.makeKeyAndOrderFront(nil)
@@ -840,7 +867,8 @@ enum PixelShell {
       ctx.onCleanup { r.app.actions.removeTab(page, canUndo: false) }
       let mini = try ctx.unwrap(r.d.e2eMiniWindow(tabID: id), "mini-window")
       ctx.env.registerOwnWindow(mini)
-      if let v = (mini.screen ?? NSScreen.main)?.visibleFrame {
+      if let screen = mini.screen ?? NSScreen.main {
+        let v = PixelScreen.area(screen)
         mini.setFrame(NSRect(x: v.minX + 380, y: v.minY + 60, width: 640, height: 520), display: true)
       }
       mini.makeKeyAndOrderFront(nil)
