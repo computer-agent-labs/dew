@@ -192,6 +192,7 @@ extension UISuites {
       try? await ctx.waitUntil("Tab: the address is filled in", timeout: 3) { model.searchText.hasPrefix("\(tag).com") }
       ctx.expect(model.searchText.hasPrefix("\(tag).com"), "Tab: the address is filled in: \(model.searchText)")
       ctx.expect(model.siteSearch == nil, "and no Site Search opened: \(model.siteSearch?.name ?? "")")
+      ctx.expect(model.selectedOption.map(isPageRow) == true, "and its page's row is still highlighted")
       ctx.capture(w, "lazy-search-tab-filled-in")
 
       // 2. "yt", Tab: YouTube's own search, whatever is highlighted.

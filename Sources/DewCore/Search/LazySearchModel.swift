@@ -232,6 +232,7 @@ public final class LazySearchModel {
     textAsOpened = false
     if maxHistoryOptions != Self.historyPageSize { maxHistoryOptions = Self.historyPageSize }
     highlightedIndex = 0
+    tabHeldDestination = nil
     showAllOmniboxResults = false
     // "/ " lists only commands; what follows filters them.
     if filterValue == nil, omniboxExtension == nil, siteSearch == nil, newValue.hasPrefix("/ ") {
@@ -495,15 +496,17 @@ public final class LazySearchModel {
   /// Text after accepting the ghost completion (⇥ / →). URLs complete up to and with the next "/" when more of the
   /// address follows; a host gets its "/" ("news.y" → "news.ycombinator.com/"); the last piece of a path, a query or a
   /// fragment completes as it is, with no "/" after a file name or inside a query.
+  /// A page row's completion keeps that row highlighted for the text it filled in (when it's still listed), so its next
+  /// grey piece shows at once and Tab, Tab goes folder by folder; the next text change puts the highlight back on the
+  /// first row.
   public func acceptGhostCompletion() {
     let (typed, completion) = ghostText
     guard !completion.isEmpty else { return }
+    let page = selectedOption.flatMap { $0.url != nil ? Self.destination(of: $0.id) : nil }
     let full = typed + completion
-    guard URL.isWebsite(full) else {
+    if !URL.isWebsite(full) {
       searchText = full
-      return
-    }
-    if let slash = completion.firstIndex(of: "/") {
+    } else if let slash = completion.firstIndex(of: "/") {
       searchText = typed + completion[...slash]
     } else if Self.stripScheme(full).contains(where: { "/?#".contains($0) }) {
       // Past the host already, or an address with a query or fragment and no path ("example.com?x=1").
@@ -511,6 +514,20 @@ public final class LazySearchModel {
     } else {
       searchText = full + "/"
     }
+    if let page, let index = flatOptions.firstIndex(where: { Self.destination(of: $0.id) == page }) {
+      highlightedIndex = index
+      tabHeldDestination = page
+    }
+  }
+
+  /// Where the page row a completion left highlighted goes (`acceptGhostCompletion`): rows arriving later for the same
+  /// text (suggestions) don't move the highlight off it while it's still there.
+  private var tabHeldDestination: String?
+
+  /// A row's id without the group it's listed under: a page leading in the top rows at "site/" ("Best|tab:…") is the same
+  /// row once the path moves it into Pages ("Pages|tab:…"). Pages are one row per destination.
+  private static func destination(of id: String) -> String {
+    id.firstIndex(of: "|").map { String(id[id.index(after: $0)...]) } ?? id
   }
 
   /// The address without "http://" / "https://" and "www.", in any case.
@@ -1350,7 +1367,9 @@ public final class LazySearchModel {
   /// move it under the person's ⏎.
   public func recompute(keepingHighlight: Bool = false) {
     computeCount += 1
-    let keep = keepingHighlight ? flatOptions[safe: highlightedIndex]?.id : nil
+    let current = flatOptions[safe: highlightedIndex]?.id
+    let keep = keepingHighlight ? current : nil
+    let held = tabHeldDestination.flatMap { held in current.map(Self.destination(of:)) == held ? held : nil }
     let started = DispatchTime.now().uptimeNanoseconds
     defer { lastRecomputeMs = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6 }
     var built = LazySearchOptionsBuilder(model: self).build()
@@ -1364,7 +1383,11 @@ public final class LazySearchModel {
       }
     }
     built = built.filter { !$0.options.isEmpty }
-    if let keep, let index = built.flatMap(\.options).firstIndex(where: { $0.id == keep }) { highlightedIndex = index }
+    if let keep, let index = built.flatMap(\.options).firstIndex(where: { $0.id == keep }) {
+      highlightedIndex = index
+    } else if let held, let index = built.flatMap(\.options).firstIndex(where: { Self.destination(of: $0.id) == held }) {
+      highlightedIndex = index
+    }
     let count = built.reduce(0) { $0 + $1.options.count }
     if highlightedIndex >= count { highlightedIndex = max(0, count - 1) }
     // The highlighted Search row searches the inline suggestion.

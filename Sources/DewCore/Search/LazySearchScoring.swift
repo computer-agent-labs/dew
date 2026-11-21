@@ -34,6 +34,9 @@ public enum LazySearchScoring {
   /// How well a page matches what's typed.
   public enum PageMatch: Int, Comparable, Sendable {
     case none = 0
+    /// Nothing in the title or site, but the page's address starts with what's typed, a site's path
+    /// ("notes.example.net/Guide/"): path words aren't in a page's title or site. Below every title or site match.
+    case address
     /// What's typed appears inside a word of the title or the site ("hub" in GitHub).
     case inside
     /// Every typed word is a title or site word, the last one its start (the old rule).
@@ -59,8 +62,54 @@ public enum LazySearchScoring {
                      allowInside: allowInside)
   }
 
+  /// What's typed when it's an address into a site's path ("notes.example.net/Guide/"), prepared once per keystroke:
+  /// pages of that site whose address starts with it match (`PageMatch.address`). Nil for anything else, a bare host
+  /// included (its pages already match by their site).
+  public struct AddressPrefix: Sendable {
+    /// The address without "http(s)://" and "www.", lowercased.
+    let prefix: String
+    /// Its host's words, as a page's `hostTokens` has them: a cheap test before the address is compared.
+    let hostTokens: [Substring]
+
+    public init?(_ typed: String) {
+      let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard URL.isWebsite(trimmed) else { return nil }
+      let stripped = Self.strip(trimmed)
+      guard let slash = stripped.firstIndex(of: "/") else { return nil }
+      prefix = stripped
+      // A page's host words have no port ("localhost:3000" → "localhost"): the whole address compared after still has it.
+      var host = stripped[..<slash]
+      if let colon = host.lastIndex(of: ":"), colon != host.startIndex, host[host.index(after: colon)...].allSatisfy(\.isNumber) {
+        host = host[..<colon]
+      }
+      hostTokens = SearchTokens(String(host)).tokens
+      guard !hostTokens.isEmpty else { return nil }
+    }
+
+    func matches(_ candidate: LazySearchRanking.SearchCandidate) -> Bool {
+      guard candidate.hostTokens.tokens == hostTokens, let url = candidate.url else { return false }
+      return Self.strip(url.absoluteString).hasPrefix(prefix)
+    }
+
+    /// Lowercased, without "http://" / "https://" and "www.".
+    static func strip(_ address: String) -> String {
+      var rest = Substring(address.lowercased())
+      for scheme in ["http://", "https://", "www."] where rest.hasPrefix(scheme) { rest = rest.dropFirst(scheme.count) }
+      return String(rest)
+    }
+  }
+
   public static func pageMatch(_ candidate: LazySearchRanking.SearchCandidate, terms: [Substring], compact: String,
-                               compactUTF8: [UInt8], termsUTF8: [[UInt8]], allowInside: Bool = true) -> PageMatch {
+                               compactUTF8: [UInt8], termsUTF8: [[UInt8]], allowInside: Bool = true,
+                               address: AddressPrefix? = nil) -> PageMatch {
+    let match = titleOrSiteMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8,
+                                 allowInside: allowInside)
+    if match == .none, let address, address.matches(candidate) { return .address }
+    return match
+  }
+
+  private static func titleOrSiteMatch(_ candidate: LazySearchRanking.SearchCandidate, terms: [Substring], compact: String,
+                                       compactUTF8: [UInt8], termsUTF8: [[UInt8]], allowInside: Bool) -> PageMatch {
     guard !terms.isEmpty else { return .none }
     // Every way to match needs each typed word (or all of them run together) somewhere in the title or site: a byte
     // search rules most pages out before any word is compared (else a rare word scans 21,000 pages word by word).
@@ -99,14 +148,24 @@ public enum LazySearchScoring {
     let base: Int
     switch match {
     case .none: return 0
+    // Ranked among themselves by use, always under every title or site match (379 at most, under an inside match's 380):
+    // they weren't listed at all before, so they push nothing down, and never near Search or the lead.
+    case .address: return min(addressMatchCap, 200 + pageLift(candidate))
     case .inside: base = 380
     case .words: base = 620
     case .titleStart: base = 660
     case .site: base = 700
     }
+    return base + pageLift(candidate)
+  }
+
+  /// The most an address-only match scores: under an inside match (380).
+  public static let addressMatchCap = 379
+
+  /// How much it's used, then whether it's open (and here), saved or renamed.
+  private static func pageLift(_ candidate: LazySearchRanking.SearchCandidate) -> Int {
     // visitScore is +100 a visit (time-decayed): 1 visit ≈ 60, 10 ≈ 90, 100 ≈ 120, capped at 150.
-    let use = min(150, Int(30 * log10(1 + max(0, candidate.visitCountScore))))
-    var score = base + use
+    var score = min(150, Int(30 * log10(1 + max(0, candidate.visitCountScore))))
     if candidate.isOpenTab { score += 60 }
     if candidate.isInCurrentWorkspace { score += 15 }
     if candidate.isSaved { score += 15 }

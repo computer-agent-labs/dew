@@ -467,6 +467,60 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.searchText, "Maps.Quietsite.net/view?id=AbC", "the query as it is, no / inside it")
   }
 
+  /// A site's path typed, or filled in by Tab a folder at a time ("…/Guide/"), keeps that site's pages whose address
+  /// starts with it, ignoring case: path words aren't in a page's title or site, so the page's own row dropped out.
+  /// They come under Go to and Search and under every page matched by its title or site, however much they're used.
+  func testATypedPathKeepsTheSitesPagesUnderSearchAndTitleMatches() throws {
+    for (address, title, score) in [("https://notes.quietsite.net/Guide/Intro.html", "Intro", 900.0),
+                                    ("https://notes.quietsite.net/Blog/Hello", "Hello", 900),
+                                    ("https://elsewhere.example.org/", "Guide to notes quietsite net", 1),
+                                    ("http://localhost:3000/admin/users", "Users", 100)] {
+      context.history.append(HistoryEntry(url: URL(string: address)!, lastVisitTitle: title, visitScore: score, lastVisit: Date()))
+    }
+    // An open page in another workspace: it leads in the top rows at its site, and moves into Pages once the path is in.
+    context.tabs.append(TabSummary(workspaceID: context.workspaces[1].id, title: "Getting started",
+                                   url: URL(string: "https://field.quietsite.net/Guide/Intro.html"), lastAccessed: Date()))
+    let model = makeModel()
+    for typed in ["notes.quietsite.net/Guide/", "notes.quietsite.net/guide/", "www.notes.quietsite.net/Guide"] {
+      model.searchText = typed
+      let titles = model.flatOptions.map(\.title)
+      let intro = try XCTUnwrap(titles.firstIndex(of: "Intro"), "the page's row stays for \(typed): \(titles)")
+      XCTAssertFalse(titles.contains("Hello"), "a page of the site elsewhere on it isn't listed: \(typed)")
+      XCTAssertTrue(isGoTo(model.flatOptions.first), "Go to still leads: \(typed)")
+      XCTAssertLessThan(try XCTUnwrap(model.flatOptions.firstIndex { isSearch($0) }), intro, "Search above it: \(typed)")
+      XCTAssertLessThan(try XCTUnwrap(titles.firstIndex(of: "Guide to notes quietsite net")), intro,
+                        "a title match above it, though used far less: \(typed)")
+    }
+    // A local server: its port is part of the address, not of the host's words.
+    model.searchText = "localhost:3000/admin/"
+    XCTAssertTrue(model.flatOptions.contains { $0.title == "Users" }, "listed with its port typed")
+    model.searchText = "localhost:4000/admin/"
+    XCTAssertFalse(model.flatOptions.contains { $0.title == "Users" }, "not under another port")
+    // The page highlighted once: Tab a folder at a time, then the file (no "/" after it). The page stays listed and
+    // highlighted after each Tab, its next grey piece showing, with no arrow keys in between.
+    model.searchText = "notes.quietsite.net/"
+    model.highlightedIndex = try XCTUnwrap(model.flatOptions.firstIndex { $0.title == "Intro" })
+    for (filled, grey) in [("notes.quietsite.net/Guide/", "Intro.html"), ("notes.quietsite.net/Guide/Intro.html", "")] {
+      XCTAssertFalse(model.handleTab())
+      model.acceptGhostCompletion()
+      XCTAssertEqual(model.searchText, filled)
+      XCTAssertEqual(model.selectedOption?.title, "Intro", "the page stays highlighted after Tab fills in \(filled)")
+      XCTAssertEqual(model.ghostText.completion, grey)
+    }
+    // Typing (or deleting) puts the highlight back on the first row, Go to.
+    model.searchText = "notes.quietsite.net/Guide/Intro.htm"
+    XCTAssertEqual(model.highlightedIndex, 0)
+    XCTAssertTrue(isGoTo(model.selectedOption))
+    // The open page leading at its site keeps the highlight too, though it's listed under another group after the Tab.
+    model.searchText = "field.quietsite.net/"
+    model.highlightedIndex = try XCTUnwrap(model.flatOptions.firstIndex { $0.title == "Getting started" })
+    XCTAssertFalse(try XCTUnwrap(model.selectedOption).id.hasPrefix("Pages|"), "it leads at the site")
+    XCTAssertFalse(model.handleTab())
+    model.acceptGhostCompletion()
+    XCTAssertEqual(model.searchText, "field.quietsite.net/Guide/")
+    XCTAssertEqual(model.selectedOption?.title, "Getting started", "still highlighted after the Tab")
+  }
+
   /// A search suggestion shown in the field (grey): Tab fills it in, it doesn't open a Site Search.
   func testTabFillsInASearchSuggestion() {
     context.history.append(HistoryEntry(url: URL(string: "https://bestpizza.example.com/menu")!, lastVisitTitle: "best pizza menu",
