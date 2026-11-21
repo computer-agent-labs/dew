@@ -124,6 +124,10 @@ final class LazySearchShelvesTests: XCTestCase {
     XCTAssertTrue(model.removePage(quanta))
     XCTAssertFalse(model.flatOptions.contains { $0.title == "Quanta Magazine" }, "it leaves the list at once")
     XCTAssertFalse(library.isShelved(URL(string: "https://www.quantamagazine.org/")!))
+    // The toast's Undo (or ⌘Z) with the bar still open: back on Shelves, and back in the list at once.
+    context.undoRemoveFromShelves()
+    XCTAssertTrue(library.isShelved(URL(string: "https://www.quantamagazine.org/")!))
+    XCTAssertTrue(model.flatOptions.contains { $0.title == "Quanta Magazine" }, "Undo lists it again while the bar is open")
     // ⌘⌫ on a saved row in Bookmarks does the same.
     model.highlightedIndex = try XCTUnwrap(model.flatOptions.firstIndex { $0.title == "Serious Eats" })
     XCTAssertTrue(model.removeHighlightedHistory())

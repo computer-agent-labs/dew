@@ -29,6 +29,7 @@ public final class PreviewCommandContext: CommandContext {
   /// Hindsight, when a test gives it one (History's "In page text", Settings).
   public var hindsight: (any HindsightControlling)?
   private var lastRemovedHistory: ([HistoryVisitEntry], @MainActor () -> Void)?
+  private var lastRemovedShelfItems: ([ShelfItem], @MainActor () -> Void)?
   public var activeExtensions: [ExtensionSummary] = []
   public var colorScheme: ColorSchemeSetting = .magic
   public var customTheme: CustomTheme = .default
@@ -409,6 +410,17 @@ public final class PreviewCommandContext: CommandContext {
     guard let (removed, restored) = lastRemovedHistory else { return }
     visits += removed
     lastRemovedHistory = nil
+    restored()
+  }
+  public func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
+    lastRemovedShelfItems = (shelfLibrary?.removeShelfItems(ids) ?? [], restored)
+    record("removeFromShelves(\(ids.count))")
+  }
+  /// Undo of the last `removeFromShelves` (its toast's Undo).
+  public func undoRemoveFromShelves() {
+    guard let (removed, restored) = lastRemovedShelfItems else { return }
+    shelfLibrary?.restoreRemovedShelfItems(removed)
+    lastRemovedShelfItems = nil
     restored()
   }
   public func toggleExtensionPopup(_ extensionID: String) { record("toggleExtensionPopup(\(extensionID))") }
