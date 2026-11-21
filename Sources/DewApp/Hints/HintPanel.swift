@@ -268,7 +268,8 @@ enum HintCardLayout {
   static func underTopBarEnd(body: CGSize, bounds b: CGRect, page: CGRect) -> HintPlacement {
     let area = page.width >= body.width ? page : b
     let x = max(min(area.maxX - 16 - body.width, b.maxX - body.width), b.minX)
-    let y = max(min(area.minY + 16, b.maxY - body.height), b.minY)
+    // (Under the top bar, not over its buttons.)
+    let y = max(min(area.minY + Metrics.topBarButtonHeight + 28, b.maxY - body.height), b.minY)
     return HintPlacement(card: CGRect(x: x, y: y, width: body.width, height: body.height))
   }
 

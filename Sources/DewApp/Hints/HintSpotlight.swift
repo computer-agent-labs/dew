@@ -37,8 +37,15 @@ struct HintSpotlightLayer: View {
             // motion: the tip cards' timing is tuned (card, then circle, then arrow), and paced by the tour's own waits
             .animation(.easeOut(duration: 0.2), value: presenter.stage)
         } else if placement.target != nil || placement.line != nil {
+          // A step just done says so on its card (`TourCardModel.result`): what its circle and arrow pointed at has
+          // changed (the row marked done left, the box closed, Dew Agent's button moved as its panel opened), so they go
+          // at once rather than ring an empty spot (2026-11-21).
+          let done: Bool = { if case .tour(let model) = content { return model.result != nil }; return false }()
           HintConnector(placement: placement, colour: content.colour(palette), shown: presenter.stage == .shown)
             .id(presenter.connectorSerial)
+            .opacity(done ? 0 : 1)
+            // motion: the step's circle and arrow leave as its result shows, quicker than the card's own exit
+            .animation(.easeOut(duration: 0.15), value: done)
         }
       }
     }
