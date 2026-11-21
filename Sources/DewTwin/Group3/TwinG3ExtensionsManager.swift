@@ -2,49 +2,68 @@ import AppKit
 import DewCore
 
 /// The right panel's "Extensions" (Extensions/Views/ExtensionsManagerView.swift's `ExtensionsManagerView`, ⌥E): the header
-/// (‹ Back · Extensions ⓘ · +), the info nudge, the default password manager and ad blocker, then the drop zones "Active
-/// everywhere" / "Active in <workspace>" / "Disabled" with draggable tiles, their pins and menus. "+" switches to the store
-/// ("Popular Extensions"). 15 pt in, 10 pt apart; the nudge comes and goes on an interactive spring.
+/// (‹ Back · Extensions ⓘ · +), the info nudge, Passwords and the ad blocker on the grids' first two columns, then the drop
+/// zones "Active everywhere" / "Active in <workspace>" / "Disabled" with draggable tiles about three a row, their pins
+/// and menus. "+" opens a menu: the Chrome Web Store, or Load unpacked…. With nothing installed (once the engine has
+/// listed), a line and the Web Store take the sections' place. 15 pt in, 10 pt apart; the nudge comes and goes on an
+/// interactive spring.
 @MainActor
 final class TwinExtensionsManager: NSView {
   enum DropTarget: Hashable { case global, workspace, disabled }
 
+  /// About three tiles a row in the panel's usual width (400 pt), more in a wider one (`ExtensionsManagerView`'s).
+  static let tileMinWidth: CGFloat = 96
+  static let tileMaxWidth: CGFloat = 140
+  static let tileSpacing: CGFloat = 8
+
+  /// The tiles' columns in `width`: as many as fit `tileMinWidth` wide with `tileSpacing` between, sharing the width up
+  /// to `tileMaxWidth` each. The grids and the two default tiles all take their width from here, so every tile matches.
+  static func tileColumns(width: CGFloat) -> (count: Int, width: CGFloat) {
+    guard width > 0 else { return (1, tileMinWidth) }
+    let count = max(1, Int((width + tileSpacing) / (tileMinWidth + tileSpacing)))
+    let shared = (width - tileSpacing * CGFloat(count - 1)) / CGFloat(count)
+    return (count, min(tileMaxWidth, shared).rounded(.down))
+  }
+
+  /// What the scroll view shows: the sections, the empty panel, or nothing until the engine's first listing (about two
+  /// seconds after launch), so "No extensions left" never flashes.
+  private enum BodyKind: Equatable { case none, empty(unpacked: Int, toAdd: Int), sections }
+
   private let app: AppState
   private let system: ExtensionsSystem
-  private var storeMode: Bool
   /// The info card: closed until its header button opens it.
   private var showInfo = false
   private let header: Header
   private let nudge: InfoNudge
-  private let storeButton: TwinExtensionNavButton
   private let scroll = NSScrollView()
   private let document = TwinExtensionSuggestionsFlipped()
   private var sectionsView: Sections?
-  private var storeView: StoreGrid?
+  private var emptyView: EmptyState?
+  private var shownKind: BodyKind?
   private var observation: TwinObservation?
+  private var bodyObservation: TwinObservation?
   private var springing = false
   private var nudgeFade = 0
 
   init(app: AppState, system: ExtensionsSystem) {
     self.app = app
     self.system = system
-    storeMode = system.model.installed.isEmpty
     header = Header(app: app)
     nudge = InfoNudge(app: app)
-    storeButton = TwinExtensionNavButton(app: app, title: "Open Chrome Extension Store", icon: "cart.fill", style: .plainFilled(.information),
-                                         bloated: true)
     super.init(frame: .zero)
     wantsLayer = true
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     scroll.documentView = document
-    for view in [header, nudge, storeButton, scroll] as [NSView] { addSubview(view) }
-    header.back = { [weak self] in
-      guard let self else { return }
-      if self.storeMode { self.setStore(false) } else { self.system.context.toggleSideView(.extensions) }
-    }
-    header.add = { [weak self] in self?.setStore(true) }
+    // The sections fill the room beside any scroll bar (`.frame(maxWidth: .infinity)` inside the ScrollView): a legacy
+    // scroll bar coming or going lays them out again.
+    scroll.contentView.postsFrameChangedNotifications = true
+    NotificationCenter.default.addObserver(self, selector: #selector(clipResized), name: NSView.frameDidChangeNotification,
+                                           object: scroll.contentView)
+    for view in [header, nudge, scroll] as [NSView] { addSubview(view) }
+    header.back = { [weak system] in system?.context.toggleSideView(.extensions) }
+    header.webStore = { [weak system] in system?.openWebStore() }
     header.loadUnpacked = { [weak system] in system?.loadUnpacked() }
     header.info = { [weak self] in
       guard let self else { return }
@@ -54,8 +73,8 @@ final class TwinExtensionsManager: NSView {
       guard let self else { return }
       self.setInfo(false)
     }
-    storeButton.action = { [weak system] in system?.openWebStore() }
     observation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] _ in self?.needsLayout = true }
+    bodyObservation = TwinObservation(value: { [weak self] in self?.bodyKind() }, changed: { [weak self] _ in self?.rebuildBody() })
     rebuildBody()
   }
 
@@ -64,9 +83,13 @@ final class TwinExtensionsManager: NSView {
 
   override var isFlipped: Bool { true }
 
-  private func setStore(_ on: Bool) {
-    storeMode = on
-    rebuildBody()
+  @objc private func clipResized() { needsLayout = true }
+
+  private func bodyKind() -> BodyKind {
+    let model = system.model
+    if !model.installed.isEmpty { return .sections }
+    guard model.isInstalledListCurrent else { return .none }
+    return .empty(unpacked: system.unpackedRecord.entries.count, toAdd: system.unpackedToAdd)
   }
 
   /// `.animationWrapper(.interactiveSpring(), value: showInfo)`: the nudge fades and the rest moves.
@@ -85,21 +108,26 @@ final class TwinExtensionsManager: NSView {
   }
 
   private func rebuildBody() {
+    let kind = bodyKind()
+    guard kind != shownKind else { return }
+    shownKind = kind
     sectionsView?.removeFromSuperview()
-    storeView?.removeFromSuperview()
+    emptyView?.removeFromSuperview()
     sectionsView = nil
-    storeView = nil
-    if storeMode {
-      let view = StoreGrid(app: app, system: system)
-      document.addSubview(view)
-      storeView = view
-    } else {
+    emptyView = nil
+    switch kind {
+    case .sections:
       let view = Sections(app: app, system: system)
       view.sizeChanged = { [weak self] in self?.needsLayout = true }
       document.addSubview(view)
       sectionsView = view
+    case .empty:
+      let view = EmptyState(app: app, system: system)
+      document.addSubview(view)
+      emptyView = view
+    case .none:
+      break
     }
-    header.storeMode = storeMode
     header.showInfo = showInfo
     needsLayout = true
   }
@@ -111,18 +139,16 @@ final class TwinExtensionsManager: NSView {
 
   private func layoutBody(animation: Animation?) {
     let inner = bounds.insetBy(dx: 15, dy: 15)
-    header.storeMode = storeMode
     header.showInfo = showInfo
     let hh = header.height(width: inner.width)
     header.frame = CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: hh)
     var y = inner.minY + hh + 10
-    let infoShown = showInfo && !storeMode
     let nh = nudge.height(width: inner.width)
     TwinLayerMotion.set(nudge, frame: CGRect(x: inner.minX, y: y, width: inner.width, height: nh), animation: animation)
     // A plain layout pass leaves a running fade alone; the nudge hides once it has faded out.
-    let opacity: CGFloat = infoShown ? 1 : 0
+    let opacity: CGFloat = showInfo ? 1 : 0
     if let layer = nudge.layer, CGFloat(layer.opacity) != opacity { TwinLayerMotion.set(layer, "opacity", to: opacity, animation: animation) }
-    if infoShown {
+    if showInfo {
       nudgeFade += 1
       nudge.isHidden = false
       y += nh + 10
@@ -131,46 +157,40 @@ final class TwinExtensionsManager: NSView {
         nudgeFade += 1
         let generation = nudgeFade
         DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { [weak self] in
-          guard let self, self.nudgeFade == generation, !(self.showInfo && !self.storeMode) else { return }
+          guard let self, self.nudgeFade == generation, !self.showInfo else { return }
           self.nudge.isHidden = true
         }
       } else if nudge.layer?.animationKeys()?.isEmpty ?? true {
         nudge.isHidden = true
       }
     }
-    storeButton.isHidden = !storeMode
-    if storeMode {
-      let sh = storeButton.fittingSize.height
-      storeButton.frame = CGRect(x: inner.minX, y: y, width: inner.width, height: sh)
-      y += sh + 10
-    }
     TwinLayerMotion.set(scroll, frame: CGRect(x: inner.minX, y: y, width: inner.width, height: max(0, inner.maxY - y)), animation: animation)
-    let content: NSView? = sectionsView ?? storeView
-    let ch = (content as? Sections)?.height(width: inner.width) ?? (content as? StoreGrid)?.height(width: inner.width) ?? 0
-    document.frame = CGRect(x: 0, y: 0, width: inner.width, height: ch)
-    content?.frame = document.bounds
+    // The room beside any scroll bar, whatever the content's own width.
+    let width = max(0, scroll.contentSize.width)
+    let ch = sectionsView?.height(width: width) ?? emptyView?.height(width: width) ?? 0
+    document.frame = CGRect(x: 0, y: 0, width: width, height: ch)
+    (sectionsView as NSView?)?.frame = document.bounds
+    (emptyView as NSView?)?.frame = document.bounds
   }
 
   // MARK: Header
 
-  /// ‹ Back (body, 3 pt, 4 pt up) on the left; on the right "+" (title, secondary, "Add extensions") or the store's ⋯ menu
-  /// (20 pt semibold, secondary: Advanced › Load unpacked extension); in the middle the title (title 2, bold, two lines, 60 pt
-  /// in, 10 pt above and below) and the ⓘ toggle (title 2; the information blue filled while open or hovered, else
-  /// secondary at 70 %).
+  /// ‹ Back (body, 3 pt, 4 pt up) on the left; on the right "+" (title, secondary, "Add extensions"), a menu of the Chrome
+  /// Web Store and, under a divider, Load unpacked…; in the middle the title (title 2, bold, two lines, 60 pt in, 10 pt
+  /// above and below) and the ⓘ toggle (title 2; the information blue filled while open or hovered, else secondary at
+  /// 70 %).
   final class Header: NSView {
     var back: (() -> Void)?
-    var add: (() -> Void)?
+    var webStore: (() -> Void)?
     var info: (() -> Void)?
     var loadUnpacked: (() -> Void)?
-    var storeMode = false { didSet { if storeMode != oldValue { needsLayout = true } } }
     var showInfo = false { didSet { if showInfo != oldValue { needsLayout = true } } }
     /// The animation the next ⓘ change happens under (a click on it springs; a hover doesn't).
     var infoAnimation: Animation?
     private let app: AppState
     private let backButton = TwinG3TextButton(title: "Back", symbol: "chevron.left", spacing: 3)
     private let plus = TwinG3GlyphButton(symbol: "plus.app.fill", pointSize: 22)
-    private let more = TwinG3GlyphButton(symbol: "ellipsis.circle.fill", pointSize: 20, weight: .semibold)
-    private let title = twinG3Label("", font: .boldSystemFont(ofSize: 17), alignment: .center, lines: 2)
+    private let title = twinG3Label("Extensions", font: .boldSystemFont(ofSize: 17), alignment: .center, lines: 2)
     private let infoButton = TwinG3GlyphButton(symbol: "questionmark.circle", pointSize: 17)
     private var infoHovered = false
     private var tracking: NSTrackingArea?
@@ -181,14 +201,13 @@ final class TwinExtensionsManager: NSView {
       backButton.action = { [weak self] in self?.back?() }
       E2EViewFramesTwin.tag(backButton, "extensions.back")
       plus.setTip(app, "Add extensions")
-      plus.action = { [weak self] in self?.add?() }
-      more.setAccessibilityLabel("More")
-      more.action = { [weak self] in self?.openMore() }
-      more.opensMenu { [weak self] in self?.moreItems ?? [] }
+      plus.action = { [weak self] in self?.openAdd() }
+      plus.opensMenu { [weak self] in self?.addItems ?? [] }
+      E2EViewFramesTwin.tag(plus, "extensions.add")
       infoButton.style = .plain
       infoButton.action = { [weak self] in self?.info?() }
       E2EViewFramesTwin.tag(infoButton, "extensions.info.toggle")
-      for view in [backButton, plus, more, title, infoButton] as [NSView] { addSubview(view) }
+      for view in [backButton, plus, title, infoButton] as [NSView] { addSubview(view) }
     }
 
     @available(*, unavailable)
@@ -196,19 +215,22 @@ final class TwinExtensionsManager: NSView {
 
     override var isFlipped: Bool { true }
 
-    private var moreItems: [DewMenuItem] {
-      [.section("Advanced", [
-        .button("Load unpacked extension", systemImage: "puzzlepiece.extension.fill") { [weak self] in self?.loadUnpacked?() },
-      ])]
+    /// "+": the two ways to add an extension (the bundled Popular page went, 2026-11-19); Load unpacked…, a
+    /// developer's option, under the divider (2026-11-20).
+    private var addItems: [DewMenuItem] {
+      [
+        .button("Chrome Web Store", systemImage: "bag.fill") { [weak self] in self?.webStore?() },
+        .divider,
+        .button("Load unpacked…", systemImage: "folder.fill") { [weak self] in self?.loadUnpacked?() },
+      ]
     }
 
-    private func openMore() {
-      TwinMenus.menu(moreItems).popUp(positioning: nil, at: CGPoint(x: 0, y: more.bounds.maxY + 2), in: more)
+    private func openAdd() {
+      TwinMenus.menu(addItems).popUp(positioning: nil, at: CGPoint(x: 0, y: plus.bounds.maxY + 2), in: plus)
     }
 
     func height(width: CGFloat) -> CGFloat {
-      title.stringValue = storeMode ? "Popular Extensions" : "Extensions"
-      title.preferredMaxLayoutWidth = max(0, width - 120 - (storeMode ? 0 : 6 + 20))
+      title.preferredMaxLayoutWidth = max(0, width - 120 - 6 - 20)
       return max(ceil(title.intrinsicContentSize.height) + 20, backButton.fittingSize.height + 4, 30)
     }
 
@@ -223,7 +245,7 @@ final class TwinExtensionsManager: NSView {
 
     // Pointer action: none — the hover look
     override func mouseMoved(with event: NSEvent) {
-      let over = !infoButton.isHidden && infoButton.frame.contains(convert(event.locationInWindow, from: nil))
+      let over = infoButton.frame.contains(convert(event.locationInWindow, from: nil))
       if over != infoHovered { infoHovered = over; needsLayout = true }
     }
 
@@ -237,22 +259,17 @@ final class TwinExtensionsManager: NSView {
       let h = bounds.height
       let b = backButton.fittingSize
       backButton.frame = CGRect(x: 0, y: (h - b.height) / 2 - 2, width: b.width, height: b.height)
-      plus.isHidden = storeMode
-      more.isHidden = !storeMode
       let p = plus.glyphSize
       plus.frame = CGRect(x: bounds.width - p.width, y: (h - p.height) / 2, width: p.width, height: p.height)
-      more.frame = CGRect(x: bounds.width - 23, y: (h - 23) / 2, width: 23, height: 23)
-      infoButton.isHidden = storeMode
       let lit = showInfo || infoHovered
       infoButton.show(symbol: "questionmark.circle\(lit ? ".fill" : "")", color: lit ? .information : NSColor.secondaryLabelColor.opacity(0.7),
                       animation: infoAnimation)
       infoAnimation = nil
-      title.stringValue = storeMode ? "Popular Extensions" : "Extensions"
-      title.preferredMaxLayoutWidth = max(0, bounds.width - 120 - (storeMode ? 0 : 6 + 20))
+      title.preferredMaxLayoutWidth = max(0, bounds.width - 120 - 6 - 20)
       let t = title.intrinsicContentSize
-      let i = storeMode ? CGSize.zero : infoButton.glyphSize
+      let i = infoButton.glyphSize
       let tw = min(ceil(t.width), title.preferredMaxLayoutWidth)
-      let rowWidth = tw + (storeMode ? 0 : 6 + i.width)
+      let rowWidth = tw + 6 + i.width
       let x = ((bounds.width - rowWidth) / 2).rounded()
       title.frame = CGRect(x: x - 2, y: (h - ceil(t.height)) / 2, width: tw + 4, height: ceil(t.height))
       infoButton.frame = CGRect(x: x + tw + 6, y: (h - i.height) / 2, width: i.width, height: i.height)
@@ -388,12 +405,88 @@ final class TwinExtensionsManager: NSView {
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
   }
+  // MARK: Empty
+
+  /// Nothing installed (`emptyState`): the puzzle piece (30 pt semibold, secondary at 60 %), "No extensions left" (body,
+  /// secondary, centred) and the Chrome Web Store (the information blue, bloated, 240 pt at most), 12 pt apart, 30 pt
+  /// down and 10 pt in; "From folders on your Mac" 8 pt further under them once an import found any. Load unpacked…
+  /// stays in "+".
+  final class EmptyState: NSView {
+    private let app: AppState
+    private let piece = TwinStillLayer()
+    private let line = twinG3Label("No extensions left", font: .systemFont(ofSize: 13), color: .secondaryLabelColor, alignment: .center)
+    private let webStore: TwinExtensionNavButton
+    private let unpacked: UnpackedRow?
+
+    init(app: AppState, system: ExtensionsSystem) {
+      self.app = app
+      webStore = TwinExtensionNavButton(app: app, title: "Chrome Web Store", icon: "bag.fill", style: .plainFilled(.information), bloated: true)
+      unpacked = system.unpackedRecord.entries.isEmpty ? nil : UnpackedRow(app: app, system: system)
+      super.init(frame: .zero)
+      wantsLayer = true
+      piece.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(piece)
+      webStore.action = { [weak system] in system?.openWebStore() }
+      E2EViewFramesTwin.tag(webStore, "extensions.empty.webStore")
+      let views: [NSView?] = [line, webStore, unpacked]
+      for view in views.compactMap({ $0 }) { addSubview(view) }
+      E2EViewFramesTwin.tag(self, "extensions.empty")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private func pieceImage(scale: CGFloat) -> TwinSymbols.Rendered? {
+      TwinSymbols.image("puzzlepiece.extension.fill", pointSize: 30, weight: .semibold, color: NSColor.secondaryLabelColor.opacity(0.6),
+                        appearance: effectiveAppearance, scale: scale)
+    }
+
+    private func lineHeight(_ width: CGFloat) -> CGFloat {
+      line.preferredMaxLayoutWidth = max(0, width - 20)
+      return ceil(line.intrinsicContentSize.height)
+    }
+
+    func height(width: CGFloat) -> CGFloat {
+      let p = pieceImage(scale: 2)?.size.height ?? 0
+      var h = 30 + p + 12 + lineHeight(width) + 12 + webStore.fittingSize.height
+      if unpacked != nil { h += 12 + 8 + UnpackedRow.height }
+      return h
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
+
+    override func layout() {
+      super.layout()
+      let inner = max(0, bounds.width - 20)
+      var y: CGFloat = 30
+      if let g = pieceImage(scale: window?.backingScaleFactor ?? 2) {
+        piece.contents = g.image
+        piece.contentsScale = g.scale
+        piece.frame = CGRect(x: ((bounds.width - g.size.width) / 2).rounded(), y: y, width: g.size.width, height: g.size.height)
+        y += g.size.height + 12
+      }
+      let lh = lineHeight(bounds.width)
+      line.frame = CGRect(x: 10 - 2, y: y, width: inner + 4, height: lh)
+      y += lh + 12
+      let bw = min(240, inner)
+      let bh = webStore.fittingSize.height
+      webStore.frame = CGRect(x: ((bounds.width - bw) / 2).rounded(), y: y, width: bw, height: bh)
+      y += bh + 12 + 8
+      unpacked?.frame = CGRect(x: 10, y: y, width: inner, height: UnpackedRow.height)
+    }
+  }
 
   // MARK: Sections
 
-  /// The sections (`sections`): the default password manager and ad blocker (each its title and tile), "Active everywhere",
-  /// "Active in <workspace>" (and, for a workspace with its own profile, a line on it), "Disabled" (or, empty, a 60 pt drop
-  /// area). Drag a tile to another zone to move it; ⌘-hovering a section shows its shortcut.
+  /// The sections (`sections`): Passwords and the ad blocker on the grids' first two columns (`DefaultsRow`), "Active
+  /// everywhere", "Active in <workspace>" (and, for a workspace with its own profile, a line on it), "Disabled" (or, empty,
+  /// a 60 pt drop area). The tiles' columns come from the sections' width (`tileColumns`). Drag a tile to another zone to
+  /// move it; ⌘-hovering a section shows its shortcut.
   final class Sections: NSView {
     private let app: AppState
     private let system: ExtensionsSystem
@@ -420,7 +513,8 @@ final class TwinExtensionsManager: NSView {
     override var isFlipped: Bool { true }
 
     private struct Snapshot: Equatable {
-      var defaults: [String]
+      var passwords: String?
+      var blocker: String?
       var global: [String]
       var inWorkspace: [String]
       var disabled: [String]
@@ -436,14 +530,23 @@ final class TwinExtensionsManager: NSView {
       var accent: NSColor
     }
 
+    /// The default password manager's and ad blocker's tiles (the ad blocker only when it isn't also the password manager),
+    /// and the rest active everywhere.
+    private func defaults() -> (passwords: ExtensionInfo?, blocker: ExtensionInfo?, global: [ExtensionInfo]) {
+      let model = system.model
+      let pmID = ExtensionDefaults.normalizedPasswordManager(model.settings.defaultPasswordManager)
+      let blockerID = model.settings.defaultAdBlocker
+      let active = model.globallyActive()
+      return (active.first { $0.id == pmID }, active.first { $0.id == blockerID && $0.id != pmID },
+              active.filter { $0.id != pmID && $0.id != blockerID })
+    }
+
     private func snapshot() -> Snapshot {
       let model = system.model
       let workspaceID = system.currentWorkspaceID
-      let pmID = ExtensionDefaults.normalizedPasswordManager(model.settings.defaultPasswordManager)
-      let blockerID = model.settings.defaultAdBlocker
       let workspace = system.workspace(workspaceID)
-      return Snapshot(defaults: model.globallyActive().filter { $0.id == pmID || $0.id == blockerID }.map(\.id),
-                      global: model.globallyActive().filter { $0.id != pmID && $0.id != blockerID }.map(\.id),
+      let d = defaults()
+      return Snapshot(passwords: d.passwords?.id, blocker: d.blocker?.id, global: d.global.map(\.id),
                       inWorkspace: workspaceID.map { model.workspaceOnlyActive(in: $0).map(\.id) } ?? [],
                       disabled: model.disabled(in: workspaceID).map(\.id), workspaceID: workspaceID, workspaceTitle: workspace?.title,
                       workspaceIcon: workspace?.icon, ownProfile: workspace?.hasOwnProfile == true,
@@ -461,25 +564,14 @@ final class TwinExtensionsManager: NSView {
       parts = []
       let model = system.model
       let workspaceID = system.currentWorkspaceID
-      let pmID = ExtensionDefaults.normalizedPasswordManager(model.settings.defaultPasswordManager)
-      let blockerID = model.settings.defaultAdBlocker
-      let defaults = model.globallyActive().filter { $0.id == pmID || $0.id == blockerID }
-      let global = model.globallyActive().filter { $0.id != pmID && $0.id != blockerID }
+      let (passwords, blocker, global) = defaults()
       let inWorkspace = workspaceID.map { model.workspaceOnlyActive(in: $0) } ?? []
       let disabled = model.disabled(in: workspaceID)
       let workspaceLabel = system.workspaceLabel(workspaceID) ?? "this workspace"
 
-      for info in defaults {
-        let isPM = info.id == pmID
-        let title = SectionTitle(app: app, title: isPM ? "Password manager" : "Ad blocker", icon: isPM ? "key.fill" : "shield.checkerboard", scale: 0.9)
-        let tile = TwinExtensionManagerTile(app: app, system: system, info: info, scope: .global, workspaceID: workspaceID, draggable: false)
-        let group = SectionGroup([title, tile], spacing: 7)
-        group.hover = { [weak self, weak title] on in
-          guard let self else { return }
-          self.hoveredDefault = on ? info.id : nil
-          title?.keys = isPM && on ? self.keycaps(.openPasswordManager) : []
-        }
-        add(group)
+      if passwords != nil || blocker != nil {
+        add(DefaultsRow(passwords: passwords.map { defaultSection($0, isPasswords: true, workspaceID: workspaceID) },
+                        blocker: blocker.map { defaultSection($0, isPasswords: false, workspaceID: workspaceID) }))
       }
 
       let globalTitle = SectionTitle(app: app, title: "Active everywhere", icon: "star.fill", scale: 0.9)
@@ -548,6 +640,22 @@ final class TwinExtensionsManager: NSView {
       parts.append(view)
     }
 
+    /// Passwords or the ad blocker: its title and its tile (`defaultSection`).
+    private func defaultSection(_ info: ExtensionInfo, isPasswords: Bool, workspaceID: UUID?) -> DefaultSection {
+      let title = SectionTitle(app: app, title: isPasswords ? "Passwords" : "Ad blocker", icon: isPasswords ? "key.fill" : "shield.checkerboard",
+                               scale: 0.9)
+      let tile = TwinExtensionManagerTile(app: app, system: system, info: info, scope: .global, workspaceID: workspaceID, draggable: false)
+      let view = DefaultSection(title: title, tile: tile, isPasswords: isPasswords)
+      view.hover = { [weak self, weak title] on in
+        guard let self else { return }
+        self.hoveredDefault = on ? info.id : nil
+        // ⌘P's keycaps widen Passwords' title by about 48 pt, over the ad blocker's at two columns (today's note): as
+        // today, they're shown.
+        title?.keys = isPasswords && on ? self.keycaps(.openPasswordManager) : []
+      }
+      return view
+    }
+
     private func grid(_ items: [ExtensionInfo], scope: ExtensionScope, workspaceID: UUID?) -> TileGrid {
       let grid = TileGrid(items.map { info in
         TwinExtensionManagerTile(app: app, system: system, info: info, scope: scope, workspaceID: workspaceID, draggable: true)
@@ -598,18 +706,126 @@ final class TwinExtensionsManager: NSView {
       rebuild()
     }
 
+    private static func height(of part: NSView, width: CGFloat) -> CGFloat {
+      if let group = part as? SectionGroup { return group.height(width: width) }
+      if let row = part as? DefaultsRow { return row.height(width: width) }
+      return 0
+    }
+
     func height(width: CGFloat) -> CGFloat {
-      parts.reduce(0) { $0 + (($1 as? SectionGroup)?.height(width: width) ?? 0) } + CGFloat(max(0, parts.count - 1)) * 10
+      parts.reduce(0) { $0 + Self.height(of: $1, width: width) } + CGFloat(max(0, parts.count - 1)) * 10
     }
 
     override func layout() {
       super.layout()
       var y: CGFloat = 0
       for part in parts {
-        let h = (part as? SectionGroup)?.height(width: bounds.width) ?? 0
+        let h = Self.height(of: part, width: bounds.width)
         part.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
         y += h + 10
       }
+    }
+  }
+
+  /// Passwords and the ad blocker (`defaultsRow`) on the grids' first two columns (the ad blocker next to
+  /// Passwords), 8 pt apart and 1 pt in as the grids are, each tile a grid tile's size; one above the other, 10 pt apart,
+  /// only when the grid has one column. Each slot is always there, so a lone ad blocker still sits on column 2.
+  final class DefaultsRow: NSView {
+    private let passwords: DefaultSection?
+    private let blocker: DefaultSection?
+
+    init(passwords: DefaultSection?, blocker: DefaultSection?) {
+      self.passwords = passwords
+      self.blocker = blocker
+      super.init(frame: .zero)
+      for view in [passwords, blocker].compactMap({ $0 }) { addSubview(view) }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    /// A grid's width: the sections' less its 1 pt padding.
+    private func columns(_ width: CGFloat) -> (count: Int, width: CGFloat) { TwinExtensionsManager.tileColumns(width: width - 2) }
+
+    func height(width: CGFloat) -> CGFloat {
+      let c = columns(width)
+      let heights = [passwords, blocker].compactMap { $0?.height(tileWidth: c.width) }
+      if c.count >= 2 { return heights.max() ?? 0 }
+      return heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * 10
+    }
+
+    override func layout() {
+      super.layout()
+      let c = columns(bounds.width)
+      if c.count >= 2 {
+        // `HStack(alignment: .firstTextBaseline)`: both titles are the same row, so their tops line up.
+        passwords?.frame = CGRect(x: 1, y: 0, width: c.width, height: passwords?.height(tileWidth: c.width) ?? 0)
+        blocker?.frame = CGRect(x: 1 + c.width + TwinExtensionsManager.tileSpacing, y: 0, width: c.width,
+                                height: blocker?.height(tileWidth: c.width) ?? 0)
+      } else {
+        var y: CGFloat = 0
+        for section in [passwords, blocker].compactMap({ $0 }) {
+          let h = section.height(tileWidth: c.width)
+          section.frame = CGRect(x: 1, y: y, width: c.width, height: h)
+          y += h + 10
+        }
+      }
+    }
+  }
+
+  /// Passwords or the ad blocker (`defaultSection`): its title, whole over its tile's width (when wider, Passwords' runs
+  /// over to the right and the ad blocker's to the left), and 7 pt under it its tile, the grids' tiles' size; ⌘-hovering it
+  /// shows ⌘P's keycaps on Passwords.
+  final class DefaultSection: NSView {
+    let title: SectionTitle
+    let tile: TwinExtensionManagerTile
+    let isPasswords: Bool
+    var hover: ((Bool) -> Void)?
+    private var tracking: NSTrackingArea?
+
+    init(title: SectionTitle, tile: TwinExtensionManagerTile, isPasswords: Bool) {
+      self.title = title
+      self.tile = tile
+      self.isPasswords = isPasswords
+      super.init(frame: .zero)
+      addSubview(title)
+      addSubview(tile)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    func height(tileWidth: CGFloat) -> CGFloat { title.height + 7 + tile.height(width: tileWidth) }
+
+    override func layout() {
+      super.layout()
+      let w = bounds.width
+      let natural = title.naturalWidth
+      let tw = max(w, natural)
+      title.frame = CGRect(x: isPasswords || natural <= w ? 0 : w - natural, y: 0, width: tw, height: title.height)
+      tile.frame = CGRect(x: 0, y: title.height + 7, width: w, height: tile.height(width: w))
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    // Pointer action: none — the hover look
+    override func mouseEntered(with event: NSEvent) { hover?(true) }
+    // Pointer action: none — the hover look
+    override func mouseExited(with event: NSEvent) { hover?(false) }
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window == nil { hover?(false) }
     }
   }
 
@@ -776,8 +992,9 @@ final class TwinExtensionsManager: NSView {
     }
   }
 
-  /// A section's heading (`ExtensionSectionTitle`): its icon (title 2, secondary, scaled), 8 pt, its title (medium,
-  /// secondary, one line), and 16 pt key caps while ⌘-hovered; 20 pt above, 10 pt in.
+  /// A section's heading (`ExtensionSectionTitle`): its icon (title 2, secondary, scaled, in a 22 pt tall row so titles
+  /// side by side line up), 8 pt, its title (medium, secondary, one line), and 16 pt key caps while ⌘-hovered; 20 pt above,
+  /// 10 pt in.
   final class SectionTitle: NSView {
     private let app: AppState
     private let icon: String?
@@ -801,6 +1018,7 @@ final class TwinExtensionsManager: NSView {
       glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
       layer?.addSublayer(glyph)
       addSubview(label)
+      E2EViewFramesTwin.tag(label, "extension.sectionTitle.\(title)")
       paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
         guard let self else { return }
         self.colors = colors
@@ -814,6 +1032,16 @@ final class TwinExtensionsManager: NSView {
     override var isFlipped: Bool { true }
 
     var height: CGFloat { 20 + max(ceil(label.intrinsicContentSize.height), 22, keys.isEmpty ? 0 : 16) }
+
+    /// The row's whole width without key caps (`.fixedSize()`): 10 pt in, the icon, 8 pt, the title.
+    var naturalWidth: CGFloat {
+      var w: CGFloat = 10
+      if let icon, let drawn = TwinIconGlyph.draw(.symbol(icon), .init(color: .secondaryLabelColor, fontSize: 17, size: 22, height: 22), cache: nil,
+                                                  offline: true, appearance: effectiveAppearance, scale: 2) {
+        w += drawn.frame.width + 8
+      }
+      return ceil(w + label.intrinsicContentSize.width - 4)
+    }
 
     override func layout() {
       super.layout()
@@ -961,9 +1189,9 @@ final class TwinExtensionsManager: NSView {
     }
   }
 
-  /// `LazyVGrid(columns: [.adaptive(minimum: 150, alignment: .top)], spacing: 10)` with 1 pt around it: columns of equal
-  /// width, 8 pt apart, rows 10 pt apart, each row as tall as its tallest tile. Desaturated (20 %) for the disabled zone:
-  /// `.grayscale(0.8)` baked into each tile's colours (the port rule: no Core Image filter on a layer at rest).
+  /// `LazyVGrid(columns: count × .fixed(width), spacing: 8, alignment: .leading)` with 1 pt around it: `tileColumns` of
+  /// the room inside the padding, 8 pt apart both ways, each row as tall as its tallest tile. Desaturated (20 %) for the
+  /// disabled zone: `.grayscale(0.8)` baked into each tile's colours (the port rule: no Core Image filter on a layer at rest).
   final class TileGrid: NSView {
     let tiles: [TwinExtensionManagerTile]
     var desaturated = false {
@@ -981,11 +1209,7 @@ final class TwinExtensionsManager: NSView {
 
     override var isFlipped: Bool { true }
 
-    private func columns(_ width: CGFloat) -> (count: Int, width: CGFloat) {
-      let usable = width - 2
-      let count = max(1, Int((usable + 8) / (150 + 8)))
-      return (count, (usable - CGFloat(count - 1) * 8) / CGFloat(count))
-    }
+    private func columns(_ width: CGFloat) -> (count: Int, width: CGFloat) { TwinExtensionsManager.tileColumns(width: width - 2) }
 
     private func rowHeights(_ width: CGFloat) -> [CGFloat] {
       let c = columns(width)
@@ -996,227 +1220,23 @@ final class TwinExtensionsManager: NSView {
 
     func height(width: CGFloat) -> CGFloat {
       let rows = rowHeights(width)
-      return rows.reduce(0, +) + CGFloat(max(0, rows.count - 1)) * 10 + 2
+      return rows.reduce(0, +) + CGFloat(max(0, rows.count - 1)) * TwinExtensionsManager.tileSpacing + 2
     }
 
     override func layout() {
       super.layout()
       let c = columns(bounds.width)
       let rows = rowHeights(bounds.width)
+      let gap = TwinExtensionsManager.tileSpacing
       var y: CGFloat = 1
       for (row, h) in rows.enumerated() {
         for column in 0..<c.count {
           let index = row * c.count + column
           guard index < tiles.count else { break }
-          tiles[index].frame = CGRect(x: 1 + CGFloat(column) * (c.width + 8), y: y, width: c.width, height: h)
+          tiles[index].frame = CGRect(x: 1 + CGFloat(column) * (c.width + gap), y: y, width: c.width, height: h)
         }
-        y += h + 10
+        y += h + gap
       }
-    }
-  }
-
-  // MARK: Store
-
-  /// Store mode (`ExtensionsStoreGrid`): the bundled "Popular" list by category (a heading each), tiles opening the Web
-  /// Store page; an installed one uninstalls on a click.
-  final class StoreGrid: NSView {
-    struct Entry {
-      let id: String
-      let name: String
-      let category: String
-    }
-
-    static let popular: [Entry] = [
-      Entry(id: "aeblfdkhhhdcdjpifhhbdiojplfjncoa", name: "1Password", category: "Password Manager"),
-      Entry(id: "nngceckbapebfimnlniiiahkandclblb", name: "Bitwarden", category: "Password Manager"),
-      Entry(id: "fdjamakpfbbddfjaooikfcpapjohcfmg", name: "Dashlane", category: "Password Manager"),
-      Entry(id: "hdokiejnpimakedhajhdlcegeplioahd", name: "LastPass", category: "Password Manager"),
-      Entry(id: "bfogiafebfohielmmehodmfbbebbbpei", name: "Keeper", category: "Password Manager"),
-      Entry(id: ExtensionDefaults.recommendedAdBlockerID, name: "uBlock Origin Lite", category: "Ad Blocker"),
-      Entry(id: "kbfnbcaeplbcioakkpcpgfkobkghlhen", name: "Grammarly", category: "Productivity"),
-      Entry(id: "eimadpbcbfnmbkopoojfekhnkhdbieeh", name: "Dark Reader", category: "Productivity"),
-    ]
-
-    private var parts: [(SectionTitle, StoreRow)] = []
-
-    init(app: AppState, system: ExtensionsSystem) {
-      super.init(frame: .zero)
-      let categories = Self.popular.reduce(into: [String]()) { if !$0.contains($1.category) { $0.append($1.category) } }
-      for category in categories {
-        let title = SectionTitle(app: app, title: category)
-        let row = StoreRow(Self.popular.filter { $0.category == category }.map { StoreTile(app: app, system: system, entry: $0) })
-        addSubview(title)
-        addSubview(row)
-        parts.append((title, row))
-      }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-
-    func height(width: CGFloat) -> CGFloat {
-      parts.reduce(0) { $0 + $1.0.height + 10 + $1.1.height(width: width) } + CGFloat(max(0, parts.count - 1)) * 10
-    }
-
-    override func layout() {
-      super.layout()
-      var y: CGFloat = 0
-      for (title, row) in parts {
-        title.frame = CGRect(x: 0, y: y, width: bounds.width, height: title.height)
-        y += title.height + 10
-        let h = row.height(width: bounds.width)
-        row.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
-        y += h + 10
-      }
-    }
-  }
-
-  /// A category's tiles, in the manager's grid.
-  final class StoreRow: NSView {
-    private let tiles: [StoreTile]
-
-    init(_ tiles: [StoreTile]) {
-      self.tiles = tiles
-      super.init(frame: .zero)
-      for tile in tiles { addSubview(tile) }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-
-    private func columns(_ width: CGFloat) -> (count: Int, width: CGFloat) {
-      let count = max(1, Int((width + 8) / (150 + 8)))
-      return (count, (width - CGFloat(count - 1) * 8) / CGFloat(count))
-    }
-
-    func height(width: CGFloat) -> CGFloat {
-      let c = columns(width)
-      let rows = stride(from: 0, to: tiles.count, by: c.count).map { start in
-        tiles[start..<min(start + c.count, tiles.count)].map { $0.height(width: c.width) }.max() ?? 0
-      }
-      return rows.reduce(0, +) + CGFloat(max(0, rows.count - 1)) * 10
-    }
-
-    override func layout() {
-      super.layout()
-      let c = columns(bounds.width)
-      var y: CGFloat = 0
-      var start = 0
-      while start < tiles.count {
-        let slice = tiles[start..<min(start + c.count, tiles.count)]
-        let h = slice.map { $0.height(width: c.width) }.max() ?? 0
-        for (column, tile) in slice.enumerated() {
-          tile.frame = CGRect(x: CGFloat(column) * (c.width + 8), y: y, width: c.width, height: h)
-        }
-        y += h + 10
-        start += c.count
-      }
-    }
-  }
-
-  /// A store tile (`StoreTile`): the icon (35 pt, 10 pt down), the name (medium, centred) and "Installed" / "Download now"
-  /// (light, secondary; the second while hovered) 5 pt apart, 10 pt in (15 below), the panel colour a step up at 50 % while
-  /// hovered (r5); ⓘ at the top right opens its Web Store page.
-  final class StoreTile: NSView {
-    private let app: AppState
-    private let system: ExtensionsSystem
-    private let entry: StoreGrid.Entry
-    private let icon: TwinExtensionIcon
-    private let name: NSTextField
-    private let state = twinG3Label("", font: .systemFont(ofSize: 13, weight: .light), color: .secondaryLabelColor, alignment: .center, lines: 1)
-    private let info = TwinG3GlyphButton(symbol: "info.circle.fill", pointSize: 13)
-    private var hovered = false
-    private var tracking: NSTrackingArea?
-    private var observation: TwinObservation?
-    /// Whether it's installed and the theme's background, read by `observation` (the port rule: not in `layout()`).
-    private var look: Look
-
-    private struct Look: Equatable {
-      var installed: Bool
-      var background: NSColor
-    }
-
-    init(app: AppState, system: ExtensionsSystem, entry: StoreGrid.Entry) {
-      self.app = app
-      self.system = system
-      self.entry = entry
-      look = Look(installed: system.model.info(entry.id) != nil, background: app.palette.background)
-      icon = TwinExtensionIcon(system: system, id: entry.id, size: 35)
-      name = twinG3Label(entry.name, font: .systemFont(ofSize: 13, weight: .medium), alignment: .center)
-      super.init(frame: .zero)
-      wantsLayer = true
-      layer?.cornerRadius = 5
-      layer?.cornerCurve = .continuous
-      for view in [icon, name, state, info] as [NSView] { addSubview(view) }
-      info.style = .plain
-      info.setTip(app, "Open in the Web Store")
-      info.setAccessibilityLabel("Open \(entry.name) in the Web Store")
-      info.action = { [weak self] in self?.openDetail() }
-      observation = TwinObservation(value: { [weak self] in self?.readLook() }, changed: { [weak self] _ in
-        guard let self else { return }
-        self.look = self.readLook()
-        self.needsLayout = true
-      })
-    }
-
-    private func readLook() -> Look { Look(installed: system.model.info(entry.id) != nil, background: app.palette.background) }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-
-    private var installed: Bool { system.model.info(entry.id) != nil }
-
-    func height(width: CGFloat) -> CGFloat {
-      name.preferredMaxLayoutWidth = max(0, width - 20)
-      return 10 + 10 + 35 + 5 + ceil(name.intrinsicContentSize.height) + 5 + ceil(state.intrinsicContentSize.height) + 10 + 5
-    }
-
-    override func layout() {
-      super.layout()
-      let appearance = effectiveAppearance
-      layer?.backgroundColor = look.background.highlighted(.low).opacity(hovered ? 0.5 : 0).cgColor(in: appearance)
-      state.stringValue = look.installed ? "Installed" : "Download now"
-      state.alphaValue = look.installed || hovered ? 1 : 0
-      var y: CGFloat = 20
-      icon.frame = CGRect(x: (bounds.width - 35) / 2, y: y, width: 35, height: 35)
-      y += 35 + 5
-      name.preferredMaxLayoutWidth = max(0, bounds.width - 20)
-      let n = ceil(name.intrinsicContentSize.height)
-      name.frame = CGRect(x: 10 - 2, y: y, width: bounds.width - 20 + 4, height: n)
-      y += n + 5
-      let s = ceil(state.intrinsicContentSize.height)
-      state.frame = CGRect(x: 10 - 2, y: y, width: bounds.width - 20 + 4, height: s)
-      let g = info.glyphSize
-      info.frame = CGRect(x: bounds.width - 10 - g.width, y: 10, width: g.width, height: g.height)
-    }
-
-    private func openDetail() { system.context.openWebStorePage(entry.id) }
-
-    override func updateTrackingAreas() {
-      super.updateTrackingAreas()
-      if let tracking { removeTrackingArea(tracking) }
-      // Pointer action: none — the hover look
-      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-      addTrackingArea(area)
-      tracking = area
-    }
-
-    // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
-    // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
-    // Pointer action: none — a button
-    override func mouseDown(with event: NSEvent) {}
-    // Pointer action: none — a button
-    override func mouseUp(with event: NSEvent) {
-      guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-      if installed { system.uninstall(entry.id) } else { openDetail() }
     }
   }
 }
@@ -1262,11 +1282,13 @@ enum TwinG3Fonts {
   }
 }
 
-/// A manager tile (`ExtensionManagerTile`): the icon (35 pt, 10 pt down), the name (medium,
-/// centred) and, for one Chrome turned off until its new permissions are accepted, "Needs your OK" (caption, medium,
-/// orange), 5 pt apart, 10 pt in (15 below); the panel colour a step up at 50 % while hovered (r5). A click opens its popup
-/// (a disabled tile is turned on in this workspace; one needing approval opens Dew's prompt); the pin at the top right
-/// (title 2) pins it to the title row; a right click: its menu. Drag it to another zone.
+/// A manager tile (`ExtensionManagerTile`): the icon (30 pt, 14 pt down), the name (callout,
+/// medium, centred, two lines' room in every tile so all tiles are one height) and, for one Chrome turned off until its
+/// new permissions are accepted, "Needs your OK" (caption, medium, orange), 6 pt apart, 8 pt in and 10 pt above and below;
+/// the panel colour a step up at 40 %, 80 % while hovered (r8). A click opens its popup (a disabled tile is turned on in
+/// this workspace; one needing approval opens Dew's prompt); the pin in the tile's top right corner (12 pt semibold in a 22
+/// pt square, 3 pt in; an unpinned one faint, more so while the tile is hovered) pins it to the title row; a right click:
+/// its menu. Drag it to another zone.
 @MainActor
 final class TwinExtensionManagerTile: NSView, NSDraggingSource {
   private let app: AppState
@@ -1279,7 +1301,7 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
   private let icon: TwinExtensionIcon
   private let name: NSTextField
   private let needs = twinG3Label("Needs your OK", font: .systemFont(ofSize: 10, weight: .medium), color: .systemOrange, alignment: .center, lines: 1)
-  private let pin = TwinG3GlyphButton(symbol: "pin.fill", pointSize: 17)
+  private let pin = TwinG3GlyphButton(symbol: "pin.fill", pointSize: 12, weight: .semibold)
   private var hovered = false
   private var pinHovered = false
   private var tracking: NSTrackingArea?
@@ -1309,11 +1331,12 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
     self.scope = scope
     self.workspaceID = workspaceID
     self.draggable = draggable
-    icon = TwinExtensionIcon(system: system, id: info.id, size: 35)
-    name = twinG3Label(info.name, font: .systemFont(ofSize: 13, weight: .medium), alignment: .center)
+    icon = TwinExtensionIcon(system: system, id: info.id, size: 30)
+    name = twinG3Label(info.name, font: Self.nameFont, alignment: .center, lines: 2)
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 5
+    name.cell?.truncatesLastVisibleLine = true
+    layer?.cornerRadius = 8
     layer?.cornerCurve = .continuous
     for view in [icon, name, needs] as [NSView] { addSubview(view) }
     needs.isHidden = !info.needsPermissionApproval
@@ -1350,9 +1373,22 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
 
   private var isPinned: Bool { system.model.isPinned(info.id, in: workspaceID) }
 
+  /// `.font(.callout).fontWeight(.medium)`.
+  private static let nameFont = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .medium)
+
+  /// `.lineLimit(2, reservesSpace: true)`: two lines' room, whatever the name.
+  private static let nameRoom: CGFloat = {
+    let probe = twinG3Label("X\nX", font: nameFont, alignment: .center, lines: 2)
+    return ceil(probe.intrinsicContentSize.height)
+  }()
+
+  private func nameHeight(_ width: CGFloat) -> CGFloat {
+    name.preferredMaxLayoutWidth = max(0, width - 16)
+    return max(Self.nameRoom, ceil(name.intrinsicContentSize.height))
+  }
+
   func height(width: CGFloat) -> CGFloat {
-    name.preferredMaxLayoutWidth = max(0, width - 20)
-    return 10 + 10 + 35 + 5 + ceil(name.intrinsicContentSize.height) + (needs.isHidden ? 0 : 5 + ceil(needs.intrinsicContentSize.height)) + 10 + 5
+    10 + 4 + 30 + 6 + nameHeight(width) + (needs.isHidden ? 0 : 6 + ceil(needs.intrinsicContentSize.height)) + 10
   }
 
   private var pinTip: TwinToolTip?
@@ -1360,28 +1396,27 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let fill = look.background.highlighted(.low).opacity(hovered ? 0.5 : 0)
+    let fill = look.background.highlighted(.low).opacity(hovered ? 0.8 : 0.4)
     layer?.backgroundColor = TwinG3Grayscale.color(fill, amount: grayscale, appearance: appearance).cgColor(in: appearance)
     needs.textColor = TwinG3Grayscale.color(.systemOrange, amount: grayscale, appearance: appearance)
-    var y: CGFloat = 20
-    icon.frame = CGRect(x: (bounds.width - 35) / 2, y: y, width: 35, height: 35)
-    // `Spacer(minLength: 0)` between the icon and the name: the name sits at the tile's bottom.
-    name.preferredMaxLayoutWidth = max(0, bounds.width - 20)
-    let n = ceil(name.intrinsicContentSize.height)
-    let k = needs.isHidden ? 0 : 5 + ceil(needs.intrinsicContentSize.height)
-    y = max(y + 35 + 5, bounds.height - 15 - k - n)
-    name.frame = CGRect(x: 10 - 2, y: y, width: bounds.width - 20 + 4, height: n)
+    // Top down, the room left under them (`Spacer(minLength: 0)` last).
+    var y: CGFloat = 10 + 4
+    icon.frame = CGRect(x: (bounds.width - 30) / 2, y: y, width: 30, height: 30)
+    y += 30 + 6
+    let room = nameHeight(bounds.width)
+    let n = min(room, ceil(name.intrinsicContentSize.height))
+    name.frame = CGRect(x: 8 - 2, y: y, width: bounds.width - 16 + 4, height: n)
+    y += room
     if !needs.isHidden {
-      needs.frame = CGRect(x: 10 - 2, y: y + n + 5, width: bounds.width - 20 + 4, height: k - 5)
+      needs.frame = CGRect(x: 8 - 2, y: y + 6, width: bounds.width - 16 + 4, height: ceil(needs.intrinsicContentSize.height))
     }
     if pin.superview != nil {
       let pinned = look.pinned
-      pin.show(symbol: "pin.fill", color: pinned ? look.accent.opacity(pinHovered ? 0.7 : 1) : NSColor.secondaryLabelColor.opacity(pinHovered ? 0.5 : 0.1))
-      pin.alphaValue = pinHovered ? 0.7 : 1
+      pin.show(symbol: "pin.fill", color: pinned ? look.accent.opacity(pinHovered ? 0.7 : 1)
+               : NSColor.secondaryLabelColor.opacity(pinHovered ? 0.6 : hovered ? 0.3 : 0.12))
       if pinTip == nil { pinTip = TwinToolTip(on: pin, app: app, text: { [weak self] in self?.isPinned == true ? "Unpin" : "Pin to left panel" }) }
       pin.setAccessibilityLabel(pinned ? "Unpin \(info.name)" : "Pin \(info.name)")
-      let g = pin.glyphSize
-      pin.frame = CGRect(x: bounds.width - 10 - g.width, y: 10, width: g.width, height: g.height)
+      pin.frame = CGRect(x: bounds.width - 3 - 22, y: 3, width: 22, height: 22)
     }
   }
 

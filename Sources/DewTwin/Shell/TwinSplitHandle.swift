@@ -6,7 +6,7 @@ import DewCore
 /// to 115 % tall then (99 % otherwise), on the interactive spring; an 80 pt tall hit area the gutter's width. Dragging
 /// it sets the side page's width directly (no animation, rubber-banded past its limits); letting go under the minimum
 /// closes the panel on a 0.5-damped interactive spring. A double click shows or hides the panel (fastSnap). The frame-
-/// resize pointer over it (none in hidden-desktop tests, as today).
+/// resize pointer over it (none in hidden-desktop tests, as today). A drag cut off (the window closing) ends there, its width saved.
 @MainActor
 final class TwinSplitHandle: NSView {
   private let app: AppState
@@ -124,6 +124,16 @@ final class TwinSplitHandle: NSView {
     TwinMotion.withoutAnimations {
       app.rightPanel.width = app.rightPanel.rubberBandedWidth(start.width - (event.locationInWindow.x - start.x))
     }
+  }
+
+  /// A drag cut off without its end (the handle leaves its window mid-drag, the window closing): it ends here, so the
+  /// panel's width is saved (`RightPanelState` holds what a drag would save until it ends; SplitHandleView's onDisappear).
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    super.viewWillMove(toWindow: newWindow)
+    guard newWindow == nil, dragStart != nil else { return }
+    dragStart = nil
+    dragMoved = false
+    app.rightPanel.dividerDragging = false
   }
 
   // Pointer action: split-resize

@@ -21,6 +21,10 @@ enum SettingsMetrics {
   static let sheetRadius: CGFloat = 18
 }
 
+/// The Extensions panel (Extensions/Views/ExtensionsManagerView.swift): the twin's (Group3/TwinG3ExtensionsManager.swift),
+/// whose tile columns (`tileColumns`, `tileMinWidth`, `tileMaxWidth`, `tileSpacing`) the panel's E2E measures against.
+typealias ExtensionsManagerView = TwinExtensionsManager
+
 /// The scenario runner's check for a tooltip still up: the twin's tooltip window.
 typealias DewToolTipWindow = TwinToolTipWindow
 
