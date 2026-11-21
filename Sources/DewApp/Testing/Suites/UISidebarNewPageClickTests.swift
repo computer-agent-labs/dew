@@ -140,7 +140,8 @@ extension UISuites {
       return NSPoint(x: frame.minX + 70, y: frame.midY)
     }
 
-    struct Click { var oneFrame: Bool; var first: Double; var still: Double; var settled: [UInt8]? }
+    /// `probed`: the run-loop probe read the card's commit (it fires once the bar's field is in the window).
+    struct Click { var oneFrame: Bool; var probed: Bool; var first: Double; var still: Double; var settled: [UInt8]? }
     var settledLooks: [String: [String: [UInt8]]] = [:]
     var failures = 0
 
@@ -207,7 +208,8 @@ extension UISuites {
               // Until the window has been still for 300 ms after its last change, at most 1.3 s after the click.
               while ProcessInfo.processInfo.systemUptime - up.timestamp < 1.3 {
                 let lastChange = Self.changes(sampler.snapshot, since: up.timestamp).still
-                if !lastChange.isNaN, (ProcessInfo.processInfo.systemUptime - up.timestamp) * 1000 - lastChange >= 300 { break }
+                // Never before the probe has read the card's commit.
+                if box.cardPass != nil, !lastChange.isNaN, (ProcessInfo.processInfo.systemUptime - up.timestamp) * 1000 - lastChange >= 300 { break }
                 await ctx.sleep(0.05)
               }
             }
@@ -225,7 +227,7 @@ extension UISuites {
             if let frame = box.frame, let png = E2ECapture.pngData(frame) {
               ctx.attach(png, name: "newpage-card-pass-\(mode)-r\(round)-\(card.row ? "row" : "no-row").png")
             }
-            let click = Click(oneFrame: card.pane && card.row, first: first, still: still, settled: samples.last?.thumb)
+            let click = Click(oneFrame: card.pane && card.row, probed: box.cardPass != nil, first: first, still: still, settled: samples.last?.thumb)
             ctx.log(String(format: "%@ %@ %@ r%d: card's commit carried the pane %@, the row %@ (whole %@); first change %.1f, still %.1f ms",
                            mode, axOn ? "AX" : "no AX", arm, round, card.pane ? "yes" : "no", card.row ? "yes" : "no", box.whole ? "yes" : "no", first, still))
             if round > 0 { clicks[arm, default: []].append(click) }
@@ -243,9 +245,11 @@ extension UISuites {
         ctx.expect(new.allSatisfy(\.oneFrame), "\(tag): every click's card came in the same commit as the New Page and its row",
                    "\(new.filter(\.oneFrame).count) of \(new.count)")
         // The probe tells the arms apart: before, the card's commit had neither (the row and the pane came a commit later).
-        ctx.expect(!old.isEmpty && old.filter(\.oneFrame).count < old.count,
+        // Only clicks the probe read count: one it never read has neither, which proves nothing about the arms.
+        let probedOld = old.filter(\.probed)
+        ctx.expect(!probedOld.isEmpty && probedOld.filter(\.oneFrame).count < probedOld.count,
                    "\(tag): with DEW_NEWPAGE_OLD=1 the card's commit came without the New Page or its row",
-                   "\(old.filter(\.oneFrame).count) of \(old.count) had both")
+                   "\(probedOld.filter(\.oneFrame).count) of \(probedOld.count) probed had both (\(old.count) old clicks)")
         let (nFirst, oFirst) = (Self.median(new.map(\.first)), Self.median(old.map(\.first)))
         let (nStill, oStill) = (Self.median(new.map(\.still)), Self.median(old.map(\.still)))
         ctx.log(String(format: "%@ medians (n %d / %d): first change %.1f vs old %.1f ms; still %.1f vs old %.1f ms (%+.1f)",

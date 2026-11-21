@@ -676,8 +676,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.openCommandBar?(CommandBarRequest(mode: .newPage(inSide: inSide)))
   }
 
-  /// `DEW_NEWPAGE_OLD=1` (read once): a New Page's click leaves its row and the pane to the next turn, as before. Flipped
-  /// in process by the E2E test of both arms.
+  /// `DEW_NEWPAGE_OLD=1` (read once): a New Page's click shows the card alone and leaves its row and the pane to the turn
+  /// after the bar's first commit, as before (`NewPageOldArm` holds them past that commit). Flipped in process by the E2E
+  /// test of both arms.
   static var newPageOld = ProcessInfo.processInfo.environment["DEW_NEWPAGE_OLD"] == "1"
 
   // MARK: TabRuntimeHost
