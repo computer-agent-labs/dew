@@ -128,7 +128,12 @@ final class TwinG3Field: NSView, NSTextFieldDelegate {
     set { field.stringValue = newValue }
   }
 
-  var height: CGFloat { ceil(field.intrinsicContentSize.height) + inset.height * 2 }
+  /// The text's line as SwiftUI's plain `TextField` sizes it: the font's line height, not the cell's measure (the sign-in
+  /// code field's 15 pt monospaced medium: 18 pt in today's, the cell's 19 made the plate 35 pt for today's 34 and put
+  /// every row under it a pixel low). 16 pt for 13 pt system text either way.
+  private var lineHeight: CGFloat { NSLayoutManager().defaultLineHeight(for: field.font ?? .systemFont(ofSize: 13)) }
+
+  var height: CGFloat { lineHeight + inset.height * 2 }
 
   @objc private func submitted() { onSubmit?() }
 
@@ -139,7 +144,9 @@ final class TwinG3Field: NSView, NSTextFieldDelegate {
     layer?.backgroundColor = app.palette.background.highlighted(.low).opacity(0.7).cgColor(in: effectiveAppearance)
     let fh = ceil(field.intrinsicContentSize.height)
     // The cell draws its text 2 pt in; SwiftUI's plain field doesn't.
-    field.frame = CGRect(x: inset.width - 2, y: (bounds.height - fh) / 2, width: max(0, bounds.width - inset.width * 2 + 4), height: fh)
+    // The cell's text box from the line's top (`inset.height` in, as before: the code field's words already sat where
+    // today's do).
+    field.frame = CGRect(x: inset.width - 2, y: (bounds.height - lineHeight) / 2, width: max(0, bounds.width - inset.width * 2 + 4), height: fh)
   }
 
   // Pointer action: none — a click focuses the field

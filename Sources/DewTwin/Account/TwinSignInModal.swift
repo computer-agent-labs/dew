@@ -735,6 +735,9 @@ private final class TwinSignInModalText: NSView, TwinSignInModalPiece {
       string.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: string.length)) { value, range, _ in
         let style = ((value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
         style.lineBreakMode = compressed ? .byTruncatingTail : .byWordWrapping
+        // Cut at the text's own spacing, as SwiftUI's `Text` cuts it (no `.allowsTightening`). Left unset, the cell still
+        // tightened the line to fit: a line it should cut drew squeezed in whole (macOS 26.6.2).
+        style.tighteningFactorForTruncation = 0
         string.addAttribute(.paragraphStyle, value: style, range: range)
       }
       label.maximumNumberOfLines = compressed ? 1 : 0
@@ -786,7 +789,10 @@ private final class TwinSignInModalText: NSView, TwinSignInModalPiece {
     switch mode {
     case .line:
       let s = label.intrinsicContentSize
-      return CGSize(width: min(width, s.width - 4), height: ceil(s.height))
+      // SwiftUI's `Text` takes the font's whole line, rounded up; the cell rounds it down (title2 semibold: 20.02 pt, 21 in
+      // today's, 20 in the cell's, which put every row under the welcome card's title a pixel high).
+      let font = (text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil) ?? label.font ?? .systemFont(ofSize: 13)
+      return CGSize(width: min(width, s.width - 4), height: max(ceil(s.height), ceil(font.ascender - font.descender + font.leading)))
     case .centred:
       label.preferredMaxLayoutWidth = width
       return CGSize(width: width, height: ceil(label.intrinsicContentSize.height))
@@ -805,6 +811,9 @@ private final class TwinSignInModalText: NSView, TwinSignInModalPiece {
     if mode != .line { label.preferredMaxLayoutWidth = bounds.width }
     // The cell draws its text 2 pt in; SwiftUI's Text doesn't.
     label.frame = CGRect(x: -2, y: 0, width: bounds.width + 4, height: bounds.height)
+    // Cut to one line, the cell lays its text out 4 pt in on each side, not 2: framed 4 pt wider still, so it cuts at the
+    // column's width as SwiftUI does (at 372 pt, a frame only 4 pt wider cut one letter sooner).
+    if compressed { label.frame = CGRect(x: -4, y: 0, width: bounds.width + 8, height: bounds.height) }
     // Centred lines: framed as SwiftUI frames the `Text` (as wide as its widest line, centred, on the pixel grid), else
     // every line sat half a pixel left of today's whenever that width counts up to an odd number.
     if mode == .centred, !compressed {
