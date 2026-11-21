@@ -6,9 +6,11 @@ import CoreText
 /// Animation as its own layer, and the button's rest `.scaleEffect(0.9999)` is that layer's transform, so Core Animation's
 /// own filtering moves the words' edges by a level. Read once (macOS 26.6.2, 1x), and copied here:
 /// - **The picture:** an alpha-only bitmap of the glyphs, filled in the colour's grey at the colour's alpha (so primary at
-///   38 % stores 0.85 × 0.38), the line's baseline at `height − ascent + ½` from the bottom, glyph origin 0, subpixel
-///   positioning and quantisation on. Byte for byte SwiftUI's (0 of 1,168 for "Add applets" 13 pt). Core Animation tints
-///   it with the colour at full alpha; here the tint is baked into premultiplied BGRA, which composites the same.
+///   38 % stores 0.85 × 0.38), the line's top at the picture's top (its baseline `height − ascent` from the bottom),
+///   glyph origin 0, subpixel positioning and quantisation on. Byte for byte SwiftUI's (0 of 1,168 for "Add applets"
+///   13 pt). Core Animation tints it with the colour at full alpha; here the tint is baked into premultiplied BGRA, which
+///   composites the same. Core Text rounds the baseline up to a whole device pixel (the same on
+///   macOS 26 and 27), so the ½ pt this once added didn't show at 1x but put the words a device pixel high at 2x.
 /// - **The layer:** the words' own frame (`Text`'s, the label's minus its 2 pt padding each side), anchor at its top-left,
 ///   at `centre + k × (origin − centre)` with a scale `k` transform, `centre` being the button label's centre (the whole
 ///   box), linear filters, not opaque.
@@ -71,7 +73,8 @@ final class TwinRestScaledWords {
     let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]))
     var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
     _ = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
-    let baseline = box.height - ascent + 0.5
+    // Not `+ ½`: at 2x that's a whole device pixel up (macOS 27's top bar title).
+    let baseline = box.height - ascent
     for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
       let count = CTRunGetGlyphCount(run)
       var glyphs = [CGGlyph](repeating: 0, count: count), positions = [CGPoint](repeating: .zero, count: count)
