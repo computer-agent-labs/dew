@@ -52,8 +52,9 @@
 #                   refused for a spec that is several launches):
 #                   a runner can run a mixed spec's untagged tests as a background pass and only the tagged ones in the
 #                   foreground. A side with no test passes (exit 0). DEW_E2E_FOREGROUND_TESTS=only|skip does the same
-#   SPEC "A;B"      separate launches, in order, each on a fresh profile ("A,B" is one launch running A's tests then B's);
-#                   each part one plain launch (relaunch, all, sync-cookie-signout… are refused there: run them alone)
+#   SPEC "A;;B"     separate launches, in order, each on a fresh profile ("A,B" is one launch running A's tests then B's);
+#                   each part one plain launch (relaunch, all, sync-cookie-signout… are refused there: run them alone).
+#                   ";;", not ";": a single ";" is in many test names ("…; Wait hides it…"), so it stays part of the glob
 #   --list-phases   print the app launches SPEC takes (one suite spec a line) and exit: relaunch is persist-write,
 #                   persist-verify and quit-clean; most specs are themselves
 #   --strict-foreground  don't run tests while a system alert (UserNotificationCenter/SecurityAgent) keeps the app
@@ -134,20 +135,22 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";")
     *) PHASES=("$spec:1") ;;
   esac
 }
-# "A;B": launches of their own, in that order, each on a fresh profile (order isolation without --exec). Each part is
-# one plain launch: a spec that is several launches or a launch with arguments of its own (relaunch, all,
-# sync-cookie-signout…) is refused there rather than expanded. A spec with no launch at all (";") is refused too.
+# "A;;B": launches of their own, in that order, each on a fresh profile (order isolation without --exec). Two
+# semicolons: about a third of the tests' names have a ";" in them, and a glob reaching past one must stay one spec (no
+# name has ";;"). Each part is one plain launch: a spec that is several launches or a launch with arguments of its own
+# (relaunch, all, sync-cookie-signout…) is refused there rather than expanded. A spec with no launch at all (";;") is
+# refused too.
 resolve_phases() {
   setopt local_options extended_glob
   typeset -ga PHASES; typeset -gA PHASE_EXTRA
-  if [[ "$SPEC" == *\;* ]]; then
+  if [[ "$SPEC" == *\;\;* ]]; then
     local part; local -a parts=()
-    for part in ${(s:;:)SPEC}; do
+    for part in ${(s:;;:)SPEC}; do
       part="${${part##[[:space:]]#}%%[[:space:]]#}"
       [[ -n "$part" ]] || continue
       phases_of "$part"
       if (( ${#PHASES} != 1 || ${#PHASE_EXTRA} )) || [[ "${PHASES[1]}" != "$part:1" ]]; then
-        echo "'$part' is several launches or a launch with arguments of its own: run it on its own, not inside \"A;B\" ('$SPEC')" >&2
+        echo "'$part' is several launches or a launch with arguments of its own: run it on its own, not inside \"A;;B\" ('$SPEC')" >&2
         exit 2
       fi
       parts+=("$part:1")
