@@ -592,6 +592,58 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertTrue(p.folderID == f.id)
   }
 
+  func testAPageDraggedNextToAFolderWithoutPagesShowsByItsSlotsPageAndLandsThere() {
+    let w = tab("w"); let p = tab("p"); let x = tab("x")
+    let f = folder("F")
+    put(p, in: f)
+    FolderLayout.normalize(ws)
+    actions.takeOutOfFolder([p])
+    XCTAssertEqual(shown, ["w", "[F]", "p", "x"])
+    // The slot's page has the dragged page right next to it, the folder staying where it is: it went along with the
+    // page, so the rows moved under a still pointer and the slot flipped between two places.
+    let cases: [(over: BrowserTab, fractionY: Double, shows: [String], label: String)] = [
+      (x, 0.8, ["w", "[F]", "x", "p"], "x's bottom half: under x, the folder under w"),
+      (x, 0.2, ["w", "[F]", "p", "x"], "x's top half: right above x, under the folder"),
+      (w, 0.8, ["w", "p", "[F]", "x"], "w's bottom half: right under w, above the folder"),
+    ]
+    for c in cases {
+      let s = TabDragSession(draggingTab: p)
+      XCTAssertEqual(projected(s), shown, "\(c.label): nothing jumps at pick-up")
+      s.updateVertical(over: c.over, fractionY: c.fractionY)
+      XCTAssertEqual(projected(s), c.shows, c.label)
+      TabDropResolver.dropOnList(s, actions: actions)
+      XCTAssertEqual(shown, c.shows, "\(c.label): lands where it showed")
+    }
+    XCTAssertEqual(projected(TabDragSession(draggingTab: p)), ["w", "p", "[F]", "x"], "right above the folder: nothing jumps at pick-up either")
+    // Over the folder's row (its "Drop pages here" lit, no slot): the page in its place, the folder too; it moved above
+    // the page, out from under the pointer.
+    let over = TabDragSession(draggingTab: p)
+    over.updateOverFolder(f, fractionY: 0.5)
+    XCTAssertEqual(over.hoveredTarget, .folder(f.id))
+    XCTAssertEqual(projected(over), ["w", "p", "[F]", "x"], "over the folder: nothing moves")
+    XCTAssertTrue(FolderLayout.pages(in: f).isEmpty)
+  }
+
+  func testAPagePickedUpRightAboveAFolderWithoutPagesWithNoPageAboveItStaysPut() {
+    let p = tab("p"); let x = tab("x")
+    let f = folder("F")
+    f.setAnchor(FolderAnchor(before: x.id, after: p.id))
+    FolderLayout.normalize(ws)
+    XCTAssertEqual(shown, ["p", "[F]", "x"])
+    let s = TabDragSession(draggingTab: p)
+    XCTAssertNil(s.draggedPosition, "no slot: x's would show it under the folder")
+    XCTAssertEqual(projected(s), ["p", "[F]", "x"], "nothing jumps at pick-up")
+    TabDropResolver.dropOnList(s, actions: actions)
+    XCTAssertEqual(shown, ["p", "[F]", "x"], "released there: nothing moves")
+  }
+
+  /// Main's pages and folders as the list's rows show them with `drag` (the dragged page at its slot).
+  private func projected(_ drag: TabDragSession) -> [String] {
+    SidebarRowsBuilder.rows(for: ws, drag: drag).compactMap { row in
+      row.id.kind == .folder ? "[F]" : row.id.kind == .tab && row.id.section == .main ? row.tab?.title : nil
+    }
+  }
+
   func testMovingPastAClosedFolderJumpsOverIt() {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
     let f = folder("F")
