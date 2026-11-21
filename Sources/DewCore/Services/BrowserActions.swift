@@ -966,6 +966,11 @@ public final class BrowserActions {
     let toSide = updateSection && !tab.displayInSideView && other.displayInSideView
     let shownInMain = toSide && mainShows(tab, withSubpages: true, in: workspace)
     if shownInMain { mainLetsGo(of: tab, withSubpages: true, in: workspace) }
+    // Into the Main section, as ⇧←: Side gives up whichever of them it shows the same way.
+    let toMain = updateSection && tab.displayInSideView && !other.displayInSideView
+    let shownInSide = toMain && sideShows(tab, withSubpages: true, in: workspace)
+    var sideEmptied = false
+    if shownInSide { sideEmptied = sideLetsGo(of: tab, withSubpages: true, in: workspace) }
     for m in moves { moveTab(m.tab, to: m.toIndex) }
 
     if updateSection {
@@ -973,15 +978,8 @@ public final class BrowserActions {
         setSecondary(tab, in: workspace)
         fx.setSplitScreen(open: true)
       }
-      if tab.isSecondary, !other.displayInSideView {
-        goToPreviousTab(in: workspace, primary: false, userInitiated: false)
-        if workspace.secondaryTab === tab {
-          workspace.secondaryTab = nil
-          if workspace.secondaryTabs.count == 1 {
-            fx.setSplitScreen(open: false)
-            fx.showSideHome()
-          }
-        }
+      if shownInSide {
+        if sideEmptied { fx.setSplitScreen(open: false) }
         setPrimary(tab, in: workspace)
       }
       if tab.displayInSideView != other.displayInSideView {
@@ -1035,8 +1033,8 @@ public final class BrowserActions {
   public func toggleTabInSideView(_ tab: BrowserTab, ignoreChildren: Bool = false, userInitiated: Bool = true) {
     guard let workspace = tab.workspace else { return }
     if tab.displayInSideView {
+      sideLetsGo(of: tab, withSubpages: !ignoreChildren, in: workspace)
       tab.displayInSideView = false
-      if tab.isSecondary { setSecondary(workspace.secondaryTabs.first, in: workspace) }
       if userInitiated { setPrimary(tab, in: workspace); workspace.liveState.focusedOn = .primary }
     } else {
       mainLetsGo(of: tab, withSubpages: !ignoreChildren, in: workspace)
@@ -1081,6 +1079,30 @@ public final class BrowserActions {
     voluntaryChange = true
     goToSubsequentTabAfterRemoving(shown, action: .move)
     if mainShows(tab, withSubpages: withSubpages, in: workspace) { workspace.primaryTab = nil }
+  }
+
+  /// Side shows `tab`, or one of its subpages (`withSubpages`).
+  private func sideShows(_ tab: BrowserTab, withSubpages: Bool, in workspace: Workspace) -> Bool {
+    guard let shown = workspace.secondaryTab else { return false }
+    return shown === tab || (withSubpages && shown.parent === tab)
+  }
+
+  /// `tab` is going back to Main, its subpages with it (`withSubpages`; ⇧←, a drag into the Main section): Side gives up
+  /// whichever of them it shows for the next Side page outside them (else the one before), and goes to its home when
+  /// none is left; true then. A subpage shown in Side stayed there, now a Main page, and so could the page Side went to
+  /// (the drag took the one before, ⇧← the first: one of the subpages for a page at the top). Read before they leave.
+  /// The page shown goes to Main, not left behind: an unused New Page among them isn't pruned.
+  @discardableResult
+  private func sideLetsGo(of tab: BrowserTab, withSubpages: Bool, in workspace: Workspace) -> Bool {
+    guard sideShows(tab, withSubpages: withSubpages, in: workspace), let shown = workspace.secondaryTab else { return false }
+    let leaving = { (page: BrowserTab) in page === tab || (withSubpages && page.parent === tab) }
+    let list = workspace.secondaryTabs.filter { $0 === shown || (!leaving($0) && $0.parent?.collapseChildren != true) }
+    let at = list.firstIndex(of: shown) ?? 0
+    let next = list.dropFirst(at + 1).first ?? list.prefix(at).last
+    workspace.secondaryTab = nil
+    voluntaryChange = true
+    if let next { setSecondary(next, in: workspace) } else { fx.showSideHome() }
+    return next == nil
   }
 
   /// A page back in Main from the split screen, in a folder: at the end of its section, wherever the folder is now. A

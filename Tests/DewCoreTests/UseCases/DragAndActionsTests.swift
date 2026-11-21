@@ -319,6 +319,20 @@ final class TabDragRulesTests: XCTestCase {
     actions.setPrimary(e, in: ws)
     actions.toggleTabInSideView(e)
     XCTAssertEqual(ws.primaryTab?.title, "f")
+    // Back the other way (Side: s1, b, b1, d, d1, e): Side gives up the subpage it shows for the next Side page outside
+    // the family, by a drag into the Main section and by ⇧←.
+    actions.setSecondary(b1, in: ws)
+    let back = TabDragSession(draggingTab: b)
+    back.updateVertical(over: a, fractionY: 0.8)
+    TabDropResolver.dropOnList(back, actions: actions)
+    XCTAssertFalse(b.displayInSideView || b1.displayInSideView, "dragged back with its subpage")
+    XCTAssertTrue(ws.secondaryTab === d, "Side no longer shows the subpage, now a Main page")
+    XCTAssertTrue(ws.primaryTab === b)
+    actions.setSecondary(d1, in: ws)
+    actions.toggleTabInSideView(d)
+    XCTAssertFalse(d1.displayInSideView)
+    XCTAssertTrue(ws.secondaryTab === e, "⇧←: Side no longer shows the subpage either")
+    XCTAssertTrue(ws.primaryTab === d)
   }
 
   func testDropOnWorkspaceTileMovesRootsWithChildrenAndIsUndoable() {
