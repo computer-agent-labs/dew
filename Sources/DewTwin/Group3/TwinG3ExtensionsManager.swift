@@ -56,11 +56,10 @@ final class TwinExtensionsManager: NSView {
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     scroll.documentView = document
-    // The sections fill the room beside any scroll bar (`.frame(maxWidth: .infinity)` inside the ScrollView): a legacy
-    // scroll bar coming or going lays them out again.
-    scroll.contentView.postsFrameChangedNotifications = true
-    NotificationCenter.default.addObserver(self, selector: #selector(clipResized), name: NSView.frameDidChangeNotification,
-                                           object: scroll.contentView)
+    // The sections fill the room beside any scroll bar (`.frame(maxWidth: .infinity)` inside the ScrollView, `bodyWidth`):
+    // the scroll bars' style changing lays them out again.
+    NotificationCenter.default.addObserver(self, selector: #selector(scrollerStyleChanged),
+                                           name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
     for view in [header, nudge, scroll] as [NSView] { addSubview(view) }
     header.back = { [weak system] in system?.context.toggleSideView(.extensions) }
     header.webStore = { [weak system] in system?.openWebStore() }
@@ -83,7 +82,17 @@ final class TwinExtensionsManager: NSView {
 
   override var isFlipped: Bool { true }
 
-  @objc private func clipResized() { needsLayout = true }
+  @objc private func scrollerStyleChanged() { needsLayout = true }
+
+  /// The width the sections fill in a `full`-wide, `viewport`-tall scroll view: all of it, or, when they scroll with legacy
+  /// scroll bars (a Mac with no trackpad), the room beside the bar (today's ScrollView: about three tiles of 109 pt a row
+  /// at 400 pt, not 114).
+  private func bodyWidth(full: CGFloat, viewport: CGFloat) -> CGFloat {
+    guard NSScroller.preferredScrollerStyle == .legacy else { return full }
+    let height = sectionsView?.height(width: full) ?? emptyView?.height(width: full) ?? 0
+    guard height > viewport else { return full }
+    return max(0, full - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy))
+  }
 
   private func bodyKind() -> BodyKind {
     let model = system.model
@@ -164,9 +173,10 @@ final class TwinExtensionsManager: NSView {
         nudge.isHidden = true
       }
     }
-    TwinLayerMotion.set(scroll, frame: CGRect(x: inner.minX, y: y, width: inner.width, height: max(0, inner.maxY - y)), animation: animation)
+    let viewport = max(0, inner.maxY - y)
+    TwinLayerMotion.set(scroll, frame: CGRect(x: inner.minX, y: y, width: inner.width, height: viewport), animation: animation)
     // The room beside any scroll bar, whatever the content's own width.
-    let width = max(0, scroll.contentSize.width)
+    let width = bodyWidth(full: inner.width, viewport: viewport)
     let ch = sectionsView?.height(width: width) ?? emptyView?.height(width: width) ?? 0
     document.frame = CGRect(x: 0, y: 0, width: width, height: ch)
     (sectionsView as NSView?)?.frame = document.bounds
@@ -1387,8 +1397,10 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
     return max(Self.nameRoom, ceil(name.intrinsicContentSize.height))
   }
 
+  /// 6 pt between each of the icon, the name, "Needs your OK" and the closing `Spacer(minLength: 0)` (the VStack's spacing
+  /// counts before the Spacer too), 10 pt above and below.
   func height(width: CGFloat) -> CGFloat {
-    10 + 4 + 30 + 6 + nameHeight(width) + (needs.isHidden ? 0 : 6 + ceil(needs.intrinsicContentSize.height)) + 10
+    10 + 4 + 30 + 6 + nameHeight(width) + (needs.isHidden ? 0 : 6 + ceil(needs.intrinsicContentSize.height)) + 6 + 10
   }
 
   private var pinTip: TwinToolTip?
