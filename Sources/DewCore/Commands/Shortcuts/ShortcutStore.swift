@@ -68,6 +68,11 @@ public final class ShortcutStore {
     !settings.settings.enableSingleKeyShortcuts && shortcut.isSingleKey
   }
 
+  /// Why a shortcut is off, for its keys in Preferences › Shortcuts (tooltip and VoiceOver hint); nil while it works.
+  public func offReason(_ shortcut: Shortcut) -> String? {
+    isDisabled(shortcut) ? "Single-key shortcuts are off" : nil
+  }
+
   /// Whether the user changed the command's shortcuts (Preferences › Shortcuts).
   public func isRemapped(_ id: CommandID) -> Bool { settings.settings.remappedCommands[id.rawValue] != nil }
 
