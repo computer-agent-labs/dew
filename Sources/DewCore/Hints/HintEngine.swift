@@ -138,6 +138,11 @@ public struct HintEngine: Sendable {
       effects.append(.tour(.show(next, cohort: ledger.tour.cohort ?? .fresh, resumed: false)))
     case .tourSkip:
       if ledger.tour.isActive { endTour(completed: false, effects: &effects) }
+    case .tourSkipTo(let step):
+      guard ledger.tour.isActive, let at = ledger.tour.step, let from = TourStep.allCases.firstIndex(of: at),
+            let to = TourStep.allCases.firstIndex(of: step), to > from else { break }
+      ledger.tour.step = step
+      effects.append(.tour(.show(step, cohort: ledger.tour.cohort ?? .fresh, resumed: false)))
     case .tourFinish:
       if ledger.tour.isActive { endTour(completed: true, effects: &effects) }
     case .reset:
@@ -159,7 +164,7 @@ public struct HintEngine: Sendable {
   /// Events that are the person doing something (the rest are the app talking to the engine).
   private static func isActivity(_ event: HintEvent) -> Bool {
     switch event {
-    case .launched, .activity, .signal, .pageSwitched, .command, .shortcutChance, .tourStepDone, .tourSkip, .tourFinish, .tourRestart,
+    case .launched, .activity, .signal, .pageSwitched, .command, .shortcutChance, .tourStepDone, .tourSkip, .tourSkipTo, .tourFinish, .tourRestart,
          .setupFinished:
       return true
     case .ended(_, let ending, _):

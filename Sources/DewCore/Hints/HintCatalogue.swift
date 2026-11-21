@@ -302,7 +302,7 @@ public enum TourStep: String, Codable, Sendable, CaseIterable {
 
   /// How many cards the sidebar step has when it shows its parts one at a time (`TourScript.sidebarPart`). `locked`: the
   /// sidebar has its Locked section (Classic sidebar off); without it (a new account's sidebar) Pages and Side.
-  public static func sidebarParts(locked: Bool) -> Int { TourScript.sidebarPartList(locked: locked).count }
+  public static func sidebarParts(locked: Bool, side: Bool = true) -> Int { TourScript.sidebarPartList(locked: locked, side: side).count }
 
   /// A step a ledger kept that this build doesn't have (a tour caught mid-way by an update that changed the steps)
   /// reads as the last card: never a failed read of everything that was learned.
@@ -328,6 +328,8 @@ public struct TourCopy: Sendable, Equatable {
   public var bodyWithoutKey: String
   /// The body when the command has no key and the control isn't on screen either (the card points at nothing).
   public var bodyWithoutControl: String?
+  /// What Lazy Search's own hint line says while the step has it open (the card steps aside for it), over the bar.
+  public var inLazySearch: String?
   /// The step's second half, where it has one ("Hop between them": gone to another workspace, now come back).
   /// `{keys2}`: `command2`'s keycaps.
   public var bodyAway: String?
@@ -363,8 +365,10 @@ public enum TourScript {
   /// drop area. The areas keep their usual words ("Drop here to lock"); the card says what the part is for. `locked`:
   /// the sidebar has its Locked section; without it (Classic sidebar on, as a new account starts) the step is Pages and
   /// Side (found 2026-11-18 on a fresh account: the step was left out there).
-  public static func sidebarPart(_ index: Int, locked: Bool = true) -> TourCopy {
-    let parts = sidebarPartList(locked: locked)
+  /// `side`: the Side part too. Where Two things at once runs it teaches the side hands-on, so the part is left out
+  /// there; a narrow window has no Two things at once, and keeps it.
+  public static func sidebarPart(_ index: Int, locked: Bool = true, side: Bool = true) -> TourCopy {
+    let parts = sidebarPartList(locked: locked, side: side)
     let at = min(max(index, 0), parts.count - 1)
     var (title, body, anchor) = parts[at]
     // The tour's first card says where they are, before its first ask (setup ends and the tour starts in a workspace
@@ -373,14 +377,14 @@ public enum TourScript {
     return TourCopy(subtitle: "Where things live", title: title, body: body, bodyWithoutKey: body, command: nil, anchor: anchor)
   }
 
-  static func sidebarPartList(locked: Bool) -> [(String, String, HintAnchorID)] {
+  static func sidebarPartList(locked: Bool, side: Bool = true) -> [(String, String, HintAnchorID)] {
     let all: [(String, String, HintAnchorID)] = [
       ("Locked pages", "Pages you come back to every day? Drag them here to lock them. Clear never closes them.", .sidebarLocked),
       // (Its ✓ is taught on the practice page's row, in Done: the area this card rings is empty.)
       ("Pages", "Your open pages show up here.", .sidebarPages),
       ("Side", "Want a second page next to this one? Drop it here and the two sit side by side.", .sidebarSide),
     ]
-    return locked ? all : all.filter { $0.2 != .sidebarLocked }
+    return all.filter { (locked || $0.2 != .sidebarLocked) && (side || $0.2 != .sidebarSide) }
   }
 
   /// `setup`: what Set Up with Dew would sort, for its card ("your 214 pages and 1,300 bookmarks").
@@ -395,7 +399,7 @@ public enum TourScript {
       return TourCopy(subtitle: "One box for everything", title: "Lazy Search",
                       body: "\(what) Press {keys}, type “page two” and pick it.",
                       bodyWithoutKey: "\(what) Click it, type “page two” and pick it.",
-                      command: .lazySearch, anchor: .lazySearchButton)
+                      inLazySearch: "Type “page two” and pick it", command: .lazySearch, anchor: .lazySearchButton)
     case .done:
       // (Pages: mark them as done with the tick.)
       let what = "Finished with a page? Mark it as done, like ticking off a to-do."
@@ -416,10 +420,13 @@ public enum TourScript {
       // Show me goes there and back by itself (its second half showed Show me, then went on by
       // itself; it is timed so it reads clearly).
       let demo = "That's a hop to another workspace. And now back to the Playground…"
+      // With the row: one card for the row and the hop (the two cards and the switch between them were confusing). It
+      // comes with the row open, and its ⋯ lit.
       if row {
-        return TourCopy(subtitle: "Move between them", title: "Hop between them",
-                        body: "Click one to go there. You can also swipe two fingers across the sidebar, or press {keys}/{keys2} to go up and down. Try it.",
-                        bodyWithoutKey: "Click one to go there. You can also swipe two fingers across the sidebar. Try it.",
+        let what = cohort == .imported ? "Your spaces came over as workspaces, one for each project." : "One place for each project and its pages."
+        return TourCopy(subtitle: "Group your pages", title: "Workspaces",
+                        body: "\(what) Click one to go there, or press {keys}/{keys2}. To edit one, click its {more}.",
+                        bodyWithoutKey: "\(what) Click one to go there, or swipe. To edit one, click its {more}.",
                         bodyAway: back, bodyAwayWithoutKey: backWithoutKey, bodyDemo: demo,
                         command: .previousWorkspace, command2: .nextWorkspace, anchor: .homeWorkspaceTile)
       }

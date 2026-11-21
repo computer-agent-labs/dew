@@ -107,6 +107,12 @@ struct TourCardView: View {
           HintActions(quiet: .init(title: "Not now", id: "tour.card.notNow", perform: notNow),
                       main: model.needsAI ? .init(title: "Turn on AI", id: "tour.card.goAhead", perform: goAhead) : nil,
                       ink: ink, grouped: HintLook.dots == .footer && HintLook.footer == .grouped)
+        } else if model.step == .askDew, model.needsAI {
+          // AI off: Not now goes on to the last card with AI still off; Turn on AI opens Settings at AI, and the card
+          // is back when they are.
+          HintActions(quiet: .init(title: "Not now", id: "tour.card.notNow", perform: notNow),
+                      main: .init(title: "Turn on AI", id: "tour.card.showMe", perform: showMe),
+                      ink: ink, grouped: HintLook.dots == .footer && HintLook.footer == .grouped)
         } else {
           HintActions(quiet: .init(title: "Skip tour", id: "tour.card.skip", perform: skip),
                       // (The sidebar step has nothing to do but read: "Next". Show me's own hop back: nothing to press.)

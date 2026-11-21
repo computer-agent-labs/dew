@@ -34,7 +34,7 @@ public enum PlaygroundPages {
     html{color-scheme:light dark}\
     body{margin:0;padding:26px 24px 0;font:15px -apple-system,system-ui,sans-serif;background:Canvas;color:CanvasText;\
     text-align:center;user-select:none;cursor:default}\
-    @media (min-width:900px){body{padding-left:394px}}\
+    @media (min-width:640px){body{padding-left:330px}}@media (min-width:900px){body{padding-left:394px}}\
     h1{font:700 26px/32px ui-rounded,-apple-system,system-ui,sans-serif;margin:0 0 6px}\
     p{margin:0 auto;max-width:560px;opacity:.7;line-height:22px}\
     </style></head><body><h1>\(page.emoji) \(page.title)</h1><p>\(page.line)</p></body></html>

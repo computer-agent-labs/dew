@@ -20,6 +20,9 @@ final class HintSystem {
   private(set) var card: HintCardModel?
   /// The tour's card, or nil.
   private(set) var tourCard: TourCardModel?
+  /// What Lazy Search's own 💡 line says while the tour's first step has it open (the card steps aside for it), over the
+  /// bar.
+  private(set) var lazySearchLine: String?
   /// The practice page whose row shows its ✓ without the pointer on it: the tour's Done step says "click its ✓", and
   /// the card points at this row.
   private(set) var tourDoneRow: UUID?
@@ -358,6 +361,7 @@ final class HintSystem {
     compact = nil
     card = nil
     tourCard = nil
+    lazySearchLine = nil
     tourDoneRow = nil
     let reporter = services?.actions.hints
     reporter?.sink = nil
@@ -1115,12 +1119,22 @@ final class HintSystem {
   /// The Workspaces step's card is up in `window`: the workspace's ⋯ shows without the pointer on its name, lit, since
   /// the card names it.
   func tourShowsWorkspaceMenu(inWindow window: Int?) -> Bool {
-    guard let card = tourCard, card.step == .workspaceRow, !card.hidden else { return false }
+    guard let card = tourCard, card.step == .workspaceRow || card.step == .workspaces, !card.hidden, !(tour?.hopped ?? false) else { return false }
     return card.windowNumber == window
   }
 
-  /// "Skip tour" on the card, and the End walkthrough command.
-  func tourSkip() { send(.tourSkip) }
+  /// "Skip tour" on the card, and the End walkthrough command. With Set Up with Dew's tick kept, its one card first,
+  /// then the tour ends: they asked for it on the welcome card, and skipping a tour isn't
+  /// saying no to that. Not in a build without Dew Agent, nor from the step itself or the last card.
+  func tourSkip() {
+    if let run = tour, dewAgentSetupWanted, dewAgentAvailable, ![.dewAgentSetup, .finale].contains(run.step),
+       run.leftOut?.contains(.dewAgentSetup) != true {
+      tourSkipsToSetup = true
+      clearPracticeToast(always: true)
+      return send(.tourSkipTo(.dewAgentSetup))
+    }
+    send(.tourSkip)
+  }
 
   /// The last card's "Start browsing" (and Return or Esc while it's up).
   func tourFinish() {
@@ -1130,13 +1144,15 @@ final class HintSystem {
 
   /// Set Up with Dew was started from the tour: its chat is the person's work now, and stays open at the end.
   @ObservationIgnored private var tourStartedSetup = false
+  /// The tour opened Dew Agent's panel itself (Ask Dew's Show me, Set Up with Dew's step); opened by the person's own
+  /// key or button, it's theirs and stays.
+  @ObservationIgnored private var tourOpenedDewAgent = false
 
-  /// At "Start browsing": Dew Agent's panel, open in the tour's window from its Dew Agent steps, closes (
-  /// moment 13: half the window was still the tour's Dew Agent), unless the person picked "Set up my browser": that runs
-  /// there, and stays.
+  /// At "Start browsing": Dew Agent's panel, opened in the tour's window by its Dew Agent steps, closes (else half the window
+  /// stays the tour's Dew Agent), unless the person picked "Set up my browser": that runs there, and stays.
   private func closeTourDewAgent() {
     defer { tourStartedSetup = false }
-    guard !tourStartedSetup, let app = tour?.app ?? keyApp, !app.isClosed, Self.showsDewAgent(app) else { return }
+    guard tourOpenedDewAgent, !tourStartedSetup, let app = tour?.app ?? keyApp, !app.isClosed, Self.showsDewAgent(app) else { return }
     withAppAnimation(.fastSnap) { app.rightPanel.showing = false }
     AppExtras.hints?.letGoOfAskField(in: app)
     app.refreshDisplayedTabs()
@@ -1168,7 +1184,7 @@ final class HintSystem {
       stepDone(.done, said: result(of: .done))
     case .sidebar:
       // Nothing to do here but read: its button is "Next". One part at a time, "Next" goes on to the next part first.
-      if HintLook.sidebarOneAtATime, tour.sidebarPart + 1 < TourStep.sidebarParts(locked: LockedSection.isEnabled) {
+      if HintLook.sidebarOneAtATime, tour.sidebarPart + 1 < TourStep.sidebarParts(locked: LockedSection.isEnabled, side: tourTeachesSide) {
         self.tour?.sidebarPart += 1
         refreshTour()
       } else {
@@ -1222,7 +1238,10 @@ final class HintSystem {
       guard askDewOn else { return turnOnAI() }
       // Opens Dew Agent's chat itself (its key explains a selection on the page instead, when there is one). What's asked
       // there is the person's own: nothing is typed or sent for them.
-      if !Self.showsDewAgent(app) { actions.hints.automated { AppExtras.hints?.showAskDew(in: app, list: false) } }
+      if !Self.showsDewAgent(app) {
+        actions.hints.automated { AppExtras.hints?.showAskDew(in: app, list: false) }
+        tourOpenedDewAgent = true
+      }
       refreshTour()
     case .dewAgentSetup:
       // (Its card has no Show me: the command's Show me is its Go ahead.)
@@ -1250,16 +1269,20 @@ final class HintSystem {
       let stillHere: @MainActor () -> Bool = { [weak self] in
         self?.tour?.step == .lazySearch && self?.tour?.result == nil && self?.tour?.app === app
       }
+      // The tour moved on (or ended) mid-way: the box it opened goes too, or it would hold every card after it back.
+      let leave: @MainActor (LazySearchModel?) -> Void = { model in
+        if let model, services.commandSystem?.currentLazySearchModel === model { env.modals.dismiss() }
+      }
       // The box comes in.
       try? await Task.sleep(for: .milliseconds(300))
-      guard let self, stillHere() else { return }
+      guard let self, stillHere() else { return leave(services.commandSystem?.currentLazySearchModel) }
       guard let model = services.commandSystem?.currentLazySearchModel else { return openPlainly() }
       // Typed as a person would.
       let words = TourScript.practicePage.lowercased()
       for count in 1...words.count {
         model.searchText = String(words.prefix(count))
         try? await Task.sleep(for: .milliseconds(55))
-        guard stillHere(), services.commandSystem?.currentLazySearchModel === model else { return }
+        guard stillHere(), services.commandSystem?.currentLazySearchModel === model else { return leave(model) }
       }
       // Its row, once the results have it (they come within a frame or two).
       var row: Int?
@@ -1267,7 +1290,7 @@ final class HintSystem {
         row = model.flatOptions.firstIndex { if case .tab(let id, _) = $0.action { id == page.id } else { false } }
         if row != nil { break }
         try? await Task.sleep(for: .milliseconds(50))
-        guard stillHere(), services.commandSystem?.currentLazySearchModel === model else { return }
+        guard stillHere(), services.commandSystem?.currentLazySearchModel === model else { return leave(model) }
       }
       guard let row else {
         env.modals.dismiss()
@@ -1275,7 +1298,7 @@ final class HintSystem {
       }
       model.highlightedIndex = row
       try? await Task.sleep(for: Self.resultBeat)
-      guard stillHere(), services.commandSystem?.currentLazySearchModel === model else { return }
+      guard stillHere(), services.commandSystem?.currentLazySearchModel === model else { return leave(model) }
       actions.hints.automated { model.choose(at: row) }
       app.refreshDisplayedTabs(immediately: true)
       // (The box closes as a pick closes it; the card comes back saying so.)
@@ -1296,14 +1319,14 @@ final class HintSystem {
           let app = run.app, app === keyApp else { return }
     guard askDewOn else { return turnOnAI() }
     defaults.removeObject(forKey: Self.dewAgentSetupKey)
-    guard let hints = AppExtras.hints else { return send(.tourStepDone(.dewAgentSetup)) }
+    guard let hints = AppExtras.hints, hints.hasChat(app.services) else { return dewAgentSetupAnswered() }
     run.dewAgentSetupRunning = true
     tourStartedSetup = true
     tour = run
     refreshTour()
     _ = hints.startSetup(in: app) { [weak self] in
       guard let self, self.tour?.step == .dewAgentSetup else { return }
-      self.send(.tourStepDone(.dewAgentSetup))
+      self.dewAgentSetupAnswered()
     }
   }
 
@@ -1327,12 +1350,12 @@ final class HintSystem {
     }
   }
 
-  /// A Dew Agent step's "Turn on AI" (AI off): AI and Ask Dew come on, and the card asks again.
+  /// A Dew Agent step's "Turn on AI" (AI off): Settings opens at AI, where the person turns it on themselves. The card
+  /// steps aside while Settings is up, and the step waits:
+  /// back from Settings with AI on, its card goes on from there ("Show me"); still off, it asks again.
   private func turnOnAI() {
-    if let ai = services?.backend?.ai {
-      ai.enabled = true
-      ai.set(.chat, on: true)
-    }
+    guard let env = services?.commandSystem?.env else { return }
+    env.modals.present(.accountPreferences(.dewAgent), keyboardShortcut: false)
     refreshTour()
   }
 
@@ -1344,12 +1367,32 @@ final class HintSystem {
     return true
   }
 
-  /// Set Up with Dew's card, "Not now": on to the finale. (It stays in Lazy Search and Help as the command.)
+  /// "Not now": on Set Up with Dew's card, on to the finale (it stays in Lazy Search and Help as the command). On Ask
+  /// Dew Agent's card with AI off (a way on besides turning AI on or skipping the whole tour): AI stays off and the tour
+  /// goes to its last card, past Set Up with Dew too, which needs AI.
   func tourDewAgentSetupNotNow() {
-    guard tour?.step == .dewAgentSetup else { return }
-    defaults.removeObject(forKey: Self.dewAgentSetupKey)
-    send(.tourStepDone(.dewAgentSetup))
+    switch tour?.step {
+    case .dewAgentSetup:
+      defaults.removeObject(forKey: Self.dewAgentSetupKey)
+      dewAgentSetupAnswered()
+    case .askDew where !askDewOn:
+      defaults.removeObject(forKey: Self.dewAgentSetupKey)
+      let out = (tour?.leftOut ?? []).union([.dewAgentSetup])
+      tour?.leftOut = out
+      send(.tourStepDone(.askDew))
+    default:
+      break
+    }
   }
+
+  /// Set Up with Dew's step is over (started and settled, Not now, or not to be asked): on to the last card; after
+  /// "Skip tour" brought it (`tourSkip`), the tour ends there, as skipped.
+  private func dewAgentSetupAnswered() {
+    send(tourSkipsToSetup ? .tourSkip : .tourStepDone(.dewAgentSetup))
+  }
+
+  /// "Skip tour" brought Set Up with Dew's card: answering it ends the tour.
+  @ObservationIgnored private var tourSkipsToSetup = false
 
   /// Ask Dew is on (Settings › AI) in a build that has Dew Agent: the chat opens, and the top bar has its button. Off,
   /// the tour has no Dew Agent step.
@@ -1386,6 +1429,7 @@ final class HintSystem {
     run.leftOut = tour?.leftOut
     tour = run
     tourCard = nil
+    lazySearchLine = nil
     tourDoneRow = nil
     lookForTour()
   }
@@ -1447,6 +1491,7 @@ final class HintSystem {
     guard var run = tour, let services, engine.ledger.tour.isActive else { return }
     if tourSilenced {
       if tourCard != nil { tourCard = nil }
+      if lazySearchLine != nil { lazySearchLine = nil }
       if tourDoneRow != nil { tourDoneRow = nil }
       return
     }
@@ -1468,9 +1513,10 @@ final class HintSystem {
       if run.leftOut == nil {
         var out: Set<TourStep> = []
         if !splitFits(app) { out.insert(.split) }
-        // The row that opens from the workspace's name is Classic sidebar off's. (The sidebar step is everyone's: without
-        // the Locked section it is Pages and Side.)
-        if !rowIsOn(app) { out.insert(.workspaceRow) }
+        // The row that opens from the workspace's name is Classic sidebar off's. (The sidebar step is everyone's:
+        // without the Locked section it is Pages and Side.)
+        // Its row and the hop are one card now (`TourScript.copy(.workspaces, row:)`).
+        out.insert(.workspaceRow)
         let comesBackTo = home() ?? (app.currentWorkspace?.isPlayground == true ? nil : app.currentWorkspace)
         // Ask Dew is everyone's, with AI off too: its card asks for AI first. Not without Dew Agent in the build.
         if !dewAgentAvailable || comesBackTo?.isPrivate == true { out.insert(.askDew) }
@@ -1552,7 +1598,7 @@ final class HintSystem {
         if !dewAgentSetupWanted || run.leftOut?.contains(.dewAgentSetup) == true {
           run.leftOut = (run.leftOut ?? []).union([.dewAgentSetup])
           tour = run
-          return send(.tourStepDone(.dewAgentSetup))
+          return dewAgentSetupAnswered()
         }
         // It sorts the person's own pages: asked from their own workspace, not the Playground.
         if app.currentWorkspace?.isPlayground == true {
@@ -1621,6 +1667,7 @@ final class HintSystem {
        app.currentWorkspace?.isPrivate != true, let hints = AppExtras.hints, hints.hasChat(app.services) {
       // Its prompt is in Dew Agent's list, open in this window.
       actions.hints.automated { hints.showAskDew(in: app, list: true) }
+      tourOpenedDewAgent = true
       // The prompt the card rings is the one cue: the field gives up the keyboard and its focus glow (Ask Dew's step
       // focused it) until the person clicks into it.
       hints.letGoOfAskField(in: app)
@@ -1634,7 +1681,7 @@ final class HintSystem {
   /// a time.
   private func tourCopy(_ step: TourStep, cohort: TourCohort, app: AppState?) -> TourCopy {
     if step == .sidebar, HintLook.sidebarOneAtATime {
-      return TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, locked: LockedSection.isEnabled)
+      return TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, locked: LockedSection.isEnabled, side: tourTeachesSide)
     }
     // Set Up with Dew's card names what it would sort, as it is now.
     let setup = step == .dewAgentSetup ? app.map { SetupCounts(library: $0.library) } : nil
@@ -1748,6 +1795,13 @@ final class HintSystem {
   /// The workspaces are a row that opens from the workspace's name in this window (Classic sidebar off).
   private func rowIsOn(_ app: AppState) -> Bool { app.workspaceRow?.isOn == true }
 
+  /// The sidebar step has its Side part: only where Two things at once is left out (a narrow window), since that step
+  /// teaches the side hands-on.
+  private var tourTeachesSide: Bool {
+    if let out = tour?.leftOut { return out.contains(.split) }
+    return keyApp.map { !splitFits($0) } ?? true
+  }
+
   /// A window wide enough for two pages side by side (the `split` hint's rule).
   private func splitFits(_ app: AppState) -> Bool { (app.window?.frame.width ?? 0) >= 1000 }
 
@@ -1762,7 +1816,7 @@ final class HintSystem {
       // (A card built with no tour running: a UI scenario's.)
       var now: Set<TourStep> = []
       if let app = keyApp, !splitFits(app) { now.insert(.split) }
-      if keyApp.map(rowIsOn) != true { now.insert(.workspaceRow) }
+      now.insert(.workspaceRow)
       if !dewAgentAvailable { now.insert(.askDew) }
       if !dewAgentSetupWanted { now.insert(.dewAgentSetup) }
       out = now
@@ -1824,8 +1878,10 @@ final class HintSystem {
                           pointsAtControl: pointsAtControl, hopDemo: run.hopDemo, result: run.result)
     if tourCard != model { tourCard = model }
     watchFinaleKeys(model.step == .finale && !model.hidden)
-    // While Lazy Search is open the card steps aside (as for any modal) and nothing else says the step: the card said
-    // what to type before, and a line over the bar covered the field (moment 6).
+    // While the first step has Lazy Search open the card steps aside, and Lazy Search says the step itself, over the bar.
+    let lazySearchOpen: Bool = { if case .lazySearch = services.commandSystem?.env.modals.modal { true } else { false } }()
+    let line = run.step == .lazySearch && run.prepared && run.result == nil && lazySearchOpen && inPlayground ? copy.inLazySearch : nil
+    if lazySearchLine != line { lazySearchLine = line }
     if tourDoneRow != doneRow { tourDoneRow = doneRow }
   }
 
@@ -1875,7 +1931,7 @@ final class HintSystem {
     // The dots count the steps that run, and each of the sidebar's cards (one part at a time) has its own
     // (moment 12: three Nexts and the dot never moved).
     let steps = tourSteps(including: step)
-    let parts = HintLook.sidebarOneAtATime && steps.contains(.sidebar) ? TourStep.sidebarParts(locked: LockedSection.isEnabled) : 1
+    let parts = HintLook.sidebarOneAtATime && steps.contains(.sidebar) ? TourStep.sidebarParts(locked: LockedSection.isEnabled, side: tourTeachesSide) : 1
     let part = min(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, parts - 1)
     let position = steps.firstIndex(of: step).map { $0 + 1 } ?? 0
     let afterSidebar = steps.firstIndex(of: .sidebar).map { position > $0 + 1 } ?? false
@@ -1897,11 +1953,14 @@ final class HintSystem {
     tourBeat = nil
     clearPracticeToast(always: true)
     tourStartedSetup = false
+    tourOpenedDewAgent = false
+    tourSkipsToSetup = false
     let run = tour
     tour = nil
     tourAskedFor = false
     tourWaits = false
     tourCard = nil
+    lazySearchLine = nil
     tourDoneRow = nil
     services?.actions.playground?.liveState.showsSections = false
     putAwayPlayground()
@@ -1959,6 +2018,7 @@ final class HintSystem {
     tourAskedFor = false
     tourWaits = false
     tourCard = nil
+    lazySearchLine = nil
     tourDoneRow = nil
     rawKeyDown = nil
     commandKey = nil
@@ -2070,6 +2130,8 @@ final class HintSystem {
                          "stepIndex": tourCard.stepIndex, "stepCount": tourCard.stepCount] as [String: Any]
     }
     if let lastCardEnding { out["lastCardEnding"] = ["token": lastCardEnding.token, "ending": lastCardEnding.ending.rawValue] as [String: Any] }
+    if let lazySearchLine { out["lazySearchLine"] = lazySearchLine }
+    if let result = tour?.result { out["tourResult"] = ["said": result, "beat": tourBeat != nil] as [String: Any] }
     out["busy"] = HintText.names(of: context.busy)
     if let typingReason { out["typing"] = typingReason }
     out["anchors"] = context.visibleAnchors.map(\.rawValue).sorted()

@@ -221,6 +221,9 @@ public enum HintEvent: Sendable, Equatable {
   case tourStepDone(TourStep)
   /// "Skip tour", the `endWalkthrough` command.
   case tourSkip
+  /// "Skip tour" with Set Up with Dew's tick kept: the tour goes straight to that step's card, a later one
+  /// (it was asked for on the welcome card; skipping the tour isn't saying no to it).
+  case tourSkipTo(TourStep)
   /// The finale's "Start browsing".
   case tourFinish
   /// Settings › Reset tips.

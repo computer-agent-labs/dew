@@ -42,9 +42,9 @@ struct HintSpotlightLayer: View {
         }
       }
     }
-    // The walkthrough's end: the intro's band of light across the window as its last card goes (`TourFinaleSweep`).
-    .overlay { if presenter.finaleSweep > 0 { TourFinaleSweep().id(presenter.finaleSweep) } }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    // The walkthrough's end: the intro's band of light across the whole window as its last card goes (`TourFinaleSweep`).
+    .overlay { if presenter.finaleSweep > 0 { TourFinaleSweep().id(presenter.finaleSweep) } }
     .allowsHitTesting(false)
     .accessibilityHidden(true)
   }

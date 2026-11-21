@@ -312,7 +312,18 @@ final class HintPresenter {
     let anchor = content.anchor.flatMap { id in Self.anchorFrame(id, in: window).map { (id, $0) } }
     guard let (id, frame) = anchor else {
       // The last card in the middle of the page.
-      if content.isFinale { return HintCardLayout.centred(body: body, bounds: bounds, page: page).rounded() }
+      if content.isFinale {
+        // In the middle of what shows of the page: a floating sidebar over its left part isn't page (the card sat half
+        // on it, frames of 2026-11-21).
+        var area = page
+        if let side = HintAnchors.visibleFrame(.sidebarParts, in: window), side.maxX > area.minX, side.maxX + 8 + body.width <= area.maxX {
+          area = CGRect(x: side.maxX + 8, y: area.minY, width: area.maxX - side.maxX - 8, height: area.height)
+        }
+        return HintCardLayout.centred(body: body, bounds: bounds, page: area).rounded()
+      }
+      if case .tour(let model) = content, model.step == .askDew, model.needsAI {
+        return HintCardLayout.underTopBarEnd(body: body, bounds: bounds, page: page).rounded()
+      }
       return content.isTour ? HintCardLayout.centredLow(body: body, bounds: bounds, page: page).rounded() : nil
     }
     let topBar = id == .lazySearchButton || id == .dewAgentButton
