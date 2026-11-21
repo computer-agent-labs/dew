@@ -8,7 +8,7 @@ extension DewCommands {
   /// the tools themselves (and `skill` writes into the person's agent settings); `quit` and `focus` take the browser or the
   /// screen from the person; `history` is every site's URLs, which the per-site permissions don't cover (out
   /// until it has a grant of its own).
-  static let notAgentTools: Set<String> = ["help", "catalogue", "skill", "connect", "disconnect", "quit", "focus", "history"]
+  static let notAgentTools: Set<String> = ["help", "catalogue", "skill", "connect", "disconnect", "quit", "focus", "history", "reply"]
 
   /// First words a call through `dew mcp` can't start with: changes only a person should make (what Dew does, how its keys
   /// work, a workspace gone with its pages), and acting in Dew's own UI, where Settings and every button are. Archiving a

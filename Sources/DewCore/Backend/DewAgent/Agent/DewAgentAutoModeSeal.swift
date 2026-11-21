@@ -8,11 +8,14 @@ import Foundation
 /// the person turns it off (the token is deleted) or on again (a new token): it can't be replayed.
 public struct DewAgentAutoModeSeal: Sendable {
   let store: any DewTokenStore
+  /// What the seal is on: auto mode's (`dewAgentAutoMode`), or Dew Agent coordinating the person's agents
+  /// (`DewAgentHubSettings.coordinate`), each with its own token, so one's digest never stands for the other's.
+  let purpose: String
 
-  public init(store: any DewTokenStore) { self.store = store }
+  public init(store: any DewTokenStore, purpose: String = "dewAgentAutoMode") { self.store = store; self.purpose = purpose }
 
-  static func digest(_ token: String) -> String {
-    Data(SHA256.hash(data: Data("dewAgentAutoMode=on:\(token)".utf8))).base64EncodedString()
+  func digest(_ token: String) -> String {
+    Data(SHA256.hash(data: Data("\(purpose)=on:\(token)".utf8))).base64EncodedString()
   }
 
   /// Turning on: a new token in the Keychain; what `defaults` keeps beside "on". Nil when the Keychain won't take it
@@ -22,7 +25,7 @@ public struct DewAgentAutoModeSeal: Sendable {
     guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
     let token = Data(bytes).base64EncodedString()
     guard (try? store.save(token)) != nil else { return nil }
-    return Self.digest(token)
+    return digest(token)
   }
 
   /// Turning off: the token goes, so no copy of the seal holds again.
@@ -31,7 +34,7 @@ public struct DewAgentAutoModeSeal: Sendable {
   /// Whether `stored` is the seal of the token in the Keychain now.
   public func holds(_ stored: String?) -> Bool {
     guard let stored, let token = store.load() else { return false }
-    let expected = Data(Self.digest(token).utf8)
+    let expected = Data(digest(token).utf8)
     let given = Data(stored.utf8)
     // Same length, every byte compared.
     guard expected.count == given.count else { return false }

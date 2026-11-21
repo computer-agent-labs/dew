@@ -43,6 +43,9 @@ NS_SWIFT_UI_ACTOR
 - (void)engine:(DewEngineCore*)engine extensionPrompt:(DewExtensionPrompt*)prompt;
 /// An isolated profile (workspace with separate cookies) finished loading: its extensions can be synced.
 - (void)engine:(DewEngineCore*)engine isolatedProfileDidLoad:(NSString*)profileID;
+/// An isolated profile's extensions changed without a sync (a page's own Web Store install there, mirrored into the
+/// shared profile): its next sync runs even when it asks for what the last one did.
+- (void)engine:(DewEngineCore*)engine isolatedProfileExtensionsChangedByPage:(NSString*)profileID;
 /// An extension's action state changed (setIcon, setBadgeText, …; a page's own values are cleared when it navigates):
 /// on the page `browserIdentifier`, or 0 for its default (every page without a value of its own). Coalesced per run
 /// loop turn. Only with Chromium patch 0013 (`extensionActionChangesSupported`).
@@ -302,10 +305,11 @@ NS_SWIFT_UI_ACTOR
                       completion:(void (^)(DewBrowser* _Nullable popup, NSString* _Nullable error))completion;
 
 /// A Chrome Web Store extension installed into the shared profile by its id, with no page or prompt shown (an import
-/// brings the user's extensions over): the engine's internal store page calls webstorePrivate.beginInstallWithManifest3
-/// with `manifest` (the copy another browser has; Chrome's loose check only refuses permissions it doesn't list) and
-/// completeInstall, so it is a real Web Store install that updates from the store. Queued with the other store jobs.
-/// `result`: the store call's answer ('ok', 'begin:<reason>', 'error:<message>') or why it didn't run. The tabs and
+/// brings the user's extensions over): the engine installs it from the Web Store itself (patch 0035: the store's signed
+/// CRX, checked against `manifest`, the copy another browser has; Chrome's loose check only refuses permissions it
+/// doesn't list), so it is a real Web Store install that updates from the store. Queued with the other store jobs.
+/// `result`: 'ok', 'already installed', 'error:<Chrome's words>' ('error:Manifest file is invalid': the store's version
+/// asks for more), or why it didn't run (no patch 0035: 'error:this engine can't install…'). The tabs and
 /// windows Chrome opens for the extension on its own (its welcome or help page) are closed before they reach the delegate:
 /// its own pages from now to 10 s after it's in, websites and blank pages from the store's answer to 10 s after. The
 /// account's profile closing first answers NO, "account closed".
