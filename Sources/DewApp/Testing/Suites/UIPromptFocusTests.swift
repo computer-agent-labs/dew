@@ -6,7 +6,7 @@ import DewCore
 extension UISuites {
   func addPromptFocusTests(_ s: E2ESuite) {
     s.test("prompt cards: the sign-in card takes the keys from the page", timeout: 60,
-           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { [self] ctx in
       let (app, w, tab, browser) = try await Self.promptPage(ctx, "Sign-in focus")
       browser.focusContent()
       browser.load(try ctx.fixture("/auth/basic", ["user": "dew", "pass": "os"]))
@@ -14,9 +14,25 @@ extension UISuites {
         if case .httpAuth? = app.modals.current { return true } else { return false }
       }
       await ctx.sleep(0.5)
+      // Tab and ⇧Tab move between its fields (its layer sits outside the window's key-view loop, where Tab stayed put).
+      // The card's first Tab is an agent's (`dew ui key tab`: the field's Tab command, no key event), then the keyboard's.
+      @MainActor func inPassword() -> Bool { (w.firstResponder as? NSTextView)?.delegate is NSSecureTextField }
+      let (dew, _) = try await dewTool(ctx, try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate"))
       await E2EInput.type("dew", in: w)
+      ctx.expectEqual(await dew(["ui", "key", "tab"]).status, 0, "dew ui key tab")
+      try await ctx.waitUntil("dew ui key tab: the password field", timeout: 2) { inPassword() }
+      await E2EInput.type("os", in: w)
+      // Forget the agent's Tab links: the keyboard's ⇧Tab and Tab below must link the fields themselves.
+      if let password = (w.firstResponder as? NSTextView)?.delegate as? NSView, let user = password.previousKeyView {
+        user.nextKeyView = nil
+        password.nextKeyView = nil
+      }
+      await E2EInput.press(.tab, modifiers: .shift, in: w)
+      try await ctx.waitUntil("⇧Tab: the username field", timeout: 2) { !inPassword() }
       await E2EInput.press(.tab, in: w)
-      await E2EInput.type("os\n", in: w)
+      try await ctx.waitUntil("Tab: the password field", timeout: 2) { inPassword() }
+      ctx.capture(w, "sign-in-card-tab-to-password")
+      await E2EInput.press(.returnKey, in: w)
       try await ctx.waitUntil("signed in with what was typed", timeout: 10) { tab.title == "Authorized" }
     }
 

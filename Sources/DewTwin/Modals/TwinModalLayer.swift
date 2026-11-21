@@ -74,6 +74,7 @@ final class TwinModalLayer: NSView {
     self.system = system
     self.miniWindowTabID = miniWindowTabID
     super.init(frame: .zero)
+    TwinLayerTabLinks.install()
     wantsLayer = true
     backdrop.alphaValue = 0
     backdrop.isHidden = true

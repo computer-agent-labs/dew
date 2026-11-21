@@ -4,20 +4,14 @@ A patch here is on main but not yet in the release engine (`ThirdParty/cef/<dist
 release build): `scripts/build-codec-cef.sh` and the publisher's check only read `docs/engine-cef-patches/*.patch`,
 so releases go out without it. The app must fall back when the patch's exports are missing.
 
-Waiting now: nothing. 0006 (system passkeys), 0029 (passkeys from a phone or a security key), 0030 (find
+Waiting now: nothing. 0033 (Chrome's "Allow this time"), 0034 (Web Bluetooth asks macOS first) and 0035 (extension
+installs into a profile with no page) moved to the top level together on 2026-11-20, with the
+official 158 engine that holds them (`4C4C4474-5555-3144-A165-6B8BA6BE6306`); their stories are in `../README.md`.
+
+Before that, 0006 (system passkeys), 0029 (passkeys from a phone or a security key), 0030 (find
 scrolls to its match), 0031 (no quit hang behind macOS's Bluetooth alert) and 0032 (extension prompts asked in
 Dew) moved to the top level together on 2026-11-19, with the official 158 engine that
 holds them (`4C4C4482-5555-3144-A199-B203A2B6FFE2`); their stories are in `../README.md`.
-
-Waiting now: `0033-permission-allow-once.patch` (Chrome's "Allow this time" for site prompts and camera / microphone).
-Three exports, no CEF API change: `dew_permission_prompt_allow_once_v1(prompt_id)` makes a
-prompt's next `CEF_PERMISSION_RESULT_ACCEPT` call `PermissionRequestManager::AcceptThisTime` (only when every request
-supports Chrome's temporary grants); `dew_media_allow_once_v1(browser_id, site_url, kinds)` writes Chrome's
-one-time camera / microphone grant (`SessionModel::ONE_TIME`, kept by `OneTimePermissionProvider` in memory only);
-`dew_media_allowed_once_v1(browser_id, site_url)` says which kinds a site has as one. Two CEF files:
-`cef/libcef/browser/permission_prompt.cc` (which 0018 also touches: this applies after it, and keeps out of its hunks'
-context so 0018 still reverse-checks for the source-state check) and `cef/libcef/browser/media_access_query.cc`. Without
-it the app keeps its old prompts ("Always allow" / "Not now"). Built and self-tested in an 8127 tree (2026-11-19).
 
 0022 (external message pump), 0026 (native form signal) and 0027
 (main frames at 60 Hz switched live, for High refresh rate; written for 158) went straight to the top level with the

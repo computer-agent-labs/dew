@@ -399,13 +399,13 @@ extension UISuites {
            requires: web) { ctx in
       let p = try await NowPlayingScene(ctx)
       let app = p.app
-      let previousUpdate = app.readyUpdateVersion, previousNote = app.crashNote, previousWidth = app.layout.leftPanelWidth
+      let previousUpdate = app.readyUpdateVersion, previousNote = app.crashNote, sidebarLayout = E2ESidebarLayout(app.layout)
       app.readyUpdateVersion = nil
       app.crashNote = nil
       ctx.onCleanup {
         app.readyUpdateVersion = previousUpdate
         app.crashNote = previousNote
-        app.layout.leftPanelWidth = previousWidth
+        sidebarLayout.restore(app.layout)
       }
       try await p.play()
       try await p.leave()

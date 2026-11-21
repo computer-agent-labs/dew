@@ -263,6 +263,17 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertEqual(g.mainCard.width, 0)
     XCTAssertEqual(g.sideCard?.minX, 315 + ShellGeometry.handleColumn)
     XCTAssertEqual(g.handle.minX, 315 + 2)
+    // That 0-wide card's page, clip and Peek stay where the card is: as `insetBy`'s `CGRect.null` (an infinite origin)
+    // they put the page at x = −∞, and its engine window's frame threw (the app ended, window dragged to its smallest).
+    let (clip, page) = ShellGeometry.cardClip(card: g.mainCard, content: g.mainContent, inset: ShellGeometry.cardOutlineInset)
+    let peek = g.peek
+    for (name, rect) in [("clip", clip), ("page", page), ("peek page", ShellGeometry.peekShrunk(g.mainCard)), ("peek", peek.card),
+                         ("peek buttons", peek.buttons)] {
+      XCTAssertTrue([rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\.isFinite), "\(name): \(rect)")
+      XCTAssertEqual(rect.width, name == "peek buttons" ? ShellGeometry.peekButtonSize.width : 0, "\(name): \(rect)")
+    }
+    XCTAssertEqual(clip.minX, 315, "on the card's line, not off at infinity")
+    XCTAssertEqual(page.minX, ShellGeometry.cardOutlineInset, "the outline's inset in from the clip's left edge, as always")
 
     let fits = ShellGeometry(.init(windowSize: window, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, rightPanelWidth: 459))
     XCTAssertEqual(fits.sideCard?.minX, 1020 - 459, "a width that fits is untouched")

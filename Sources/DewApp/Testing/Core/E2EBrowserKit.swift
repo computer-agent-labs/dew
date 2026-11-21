@@ -260,8 +260,15 @@ extension E2EContext {
 
   /// Forgets the fixture site's camera / microphone answer (an Allow stays for the site), so getUserMedia prompts.
   func forgetMediaPermission(profile: ProfileKind = .shared) throws {
+    try forgetSitePermissions([.camera, .microphone], profile: profile)
+  }
+
+  /// Forgets the fixture site's answers for `kinds`. Every fixture shares one site, and an Allow Chromium keeps for it
+  /// (notifications can't be allowed for one visit: `respond(.allow, remember: false)` still saves it) outranks Dew's
+  /// default for every site, so a later test's Never read "granted".
+  func forgetSitePermissions(_ kinds: [ContentSettingKind], profile: ProfileKind = .shared) throws {
     let site = try fixture("/")
-    for kind in [ContentSettingKind.camera, .microphone] { engine.setContentSetting(kind, origin: site, value: .default, profile: profile) }
+    for kind in kinds { engine.setContentSetting(kind, origin: site, value: .default, profile: profile) }
   }
 
   /// Creates a browser in a (new or given) test window, makes it visible/active and optionally waits for load.
@@ -316,6 +323,20 @@ extension E2EContext {
   }
 
   // MARK: JavaScript
+
+  /// On a Mac in Europe Google shows its consent page ("Before you continue", consent.google.com)
+  /// before a Google site such as the Web Store, in a profile that hasn't answered it: "Reject all", as a person
+  /// would, and the site follows. True when this page was the consent page and it was answered.
+  func rejectGoogleConsent(_ handle: any BrowserHandle) async -> Bool {
+    let reject = "(() => { if (location.hostname !== 'consent.google.com') return false; "
+      + "const b = [...document.querySelectorAll('button')].find(b => /^\\s*Reject all\\s*$/i.test(b.innerText || '')); "
+      + "if (b) { b.click(); return true; } "
+      + "const f = [...document.querySelectorAll('form')].find(f => f.querySelector('input[name=set_eom][value=true]')); "
+      + "if (f) { f.submit(); return true; } return false; })()"
+    guard (try? await js(handle, reject).bool) == true else { return false }
+    log("Google's consent page came first; rejected all")
+    return true
+  }
 
   /// Evaluates an expression in the main frame and returns its JSON value.
   /// Evaluates in the main frame with a timeout (a page that closed itself or hung must not hang the test).

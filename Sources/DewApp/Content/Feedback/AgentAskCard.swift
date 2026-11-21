@@ -17,6 +17,12 @@ struct AgentAskCard: View {
   var url: URL?
   /// A path on the Mac to show in full under the text (a folder Dew Agent asks to read).
   var path: String?
+  /// A message the step would send (Dew Agent's to another agent): the main thing to read, so whole, at the body's size and
+  /// full contrast, in a box of its own that scrolls past about ten lines.
+  var message: String?
+  /// What else there is to know, behind a small ⓘ under the message (where it goes, what the agent can do).
+  var info: String?
+  @State private var showsInfo = false
   /// Options to pick from (`ask_person`'s): chips, one press answers with it. The reply field stays for anything else.
   var options: [String] = []
   var onOption: (String) -> Void = { _ in }
@@ -42,6 +48,17 @@ struct AgentAskCard: View {
   let buttons: [ContentModalButton]
 
   private var textWidth: CGFloat? { fillsWidth ? nil : 220 }
+
+  private func messageText(_ message: String) -> some View {
+    Text(verbatim: message)
+      .font(.body)
+      .foregroundStyle(.primary)
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .textSelection(.enabled)
+      .padding(.horizontal, 12)
+      .padding(.vertical, 10)
+  }
 
   var body: some View {
     ContentModalCard(title: title, icon: icon, iconColor: iconColour ?? colour, buttons: buttons, contentSpacing: 0,
@@ -80,6 +97,46 @@ struct AgentAskCard: View {
             .frame(width: textWidth)
             .frame(maxWidth: fillsWidth ? .infinity : nil)
             .e2eFrame("agent.ask.path")
+        }
+        if let message, !message.isEmpty {
+          // Whole at its own height when it fits (about ten lines at most); else the same text scrolls in a box as tall
+          // as there's room for. Never taller: a box that wouldn't shrink made the card outgrow a short panel,
+          // squeezing the chat above it to nothing, which then stayed blank until the panel was resized.
+          CappedHeight(height: 220, minimum: 64) {
+            ViewThatFits(in: .vertical) {
+              messageText(message)
+              ScrollView { messageText(message) }
+            }
+          }
+          .layoutPriority(-1)
+          .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
+          .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
+          .frame(width: textWidth)
+          .frame(maxWidth: fillsWidth ? .infinity : nil)
+          .accessibilityLabel("Message: \(message)")
+          .e2eFrame("agent.ask.message")
+        }
+        if let info, !info.isEmpty {
+          VStack(spacing: 6) {
+            Button { showsInfo.toggle() } label: {
+              Image(systemName: showsInfo ? "info.circle.fill" : "info.circle").font(.system(size: 13))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .dewToolTip("More about this")
+            .accessibilityLabel(showsInfo ? "Less about this" : "More about this")
+            .e2eFrame("agent.ask.info")
+            if showsInfo {
+              Text(verbatim: info)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.center)
+                .frame(width: textWidth)
+                .frame(maxWidth: fillsWidth ? .infinity : nil)
+                .e2eFrame("agent.ask.infoText")
+            }
+          }
         }
         if !options.isEmpty {
           AskOptionFlow(spacing: 6) {
@@ -136,6 +193,23 @@ struct AgentAskCard: View {
       view = current.superview
     }
     return false
+  }
+}
+
+/// Offers its content at most `height`, and at least `minimum` (about three lines: some of a message always shows, and
+/// scrolls, in a very short panel), and takes the content's own size: a frame with a maximum would stretch a short
+/// message's box to that maximum.
+private struct CappedHeight: Layout {
+  var height: CGFloat
+  var minimum: CGFloat = 0
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let offered = max(min(proposal.height ?? height, height), minimum)
+    return subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: offered)) ?? .zero
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
   }
 }
 

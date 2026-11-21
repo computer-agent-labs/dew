@@ -19,6 +19,7 @@
 #import "DewPumpActivity.h"
 #import "DewScrollInput.h"
 #include "DewExtensionPromptMatch.h"
+#include "DewGhostFrame.h"
 #include "DewTopSampleBackoff.h"
 #include <dlfcn.h>
 #include <libproc.h>
@@ -1073,6 +1074,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   id _hostOcclusionObserver;  // NSArray of notification observers on the host window
   BOOL _awaitingHostVisible;
   BOOL _loggedOversize;
+  BOOL _loggedUnplaceable;  // syncGeometry refused a host view laid out off any screen (logged once per browser)
   BOOL _topSampleInFlight;
   NSUInteger _topColorSampleCount;
   NSUInteger _pageColorReportCount;
@@ -1264,7 +1266,6 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSHashTable<DewPromptRequest*>* _pendingMediaPrompts;
   NSArray<NSString*>* _lastContextMenu;
   void (^_devToolsEventHandler)(NSString*, NSString*);
-  NSString* _pendingFileChooserPath;
   BOOL _autoResize;
   NSEdgeInsets _insets;  // web contents inset within the ghost window (Chrome-UI windows adopted from Chrome)
   NSEdgeInsets _firstInsets;  // as first measured (all 0 with patch 0019)
@@ -2367,7 +2368,7 @@ static NSURL* WithStandIn(NSURL* url) {
   }
   NSWindow* host = _hostView.window;
   NSSize size = _hostView.bounds.size;
-  if (size.width < 1 || size.height < 1) {
+  if (!(size.width >= 1 && size.height >= 1)) {  // NaN too
     return;
   }
   NSRect frameInScreen;
@@ -2418,8 +2419,19 @@ static NSURL* WithStandIn(NSURL* url) {
     return;
   }
   _ghostMoveHeld = NO;
-  _lastGhostFrame = frameInScreen;
   NSRect windowFrame = [_ghostNSWindow frameRectForContentRect:frameInScreen];
+  // A host view laid out at an infinite or NaN place (a shell layout bug) converts to a frame AppKit refuses with an
+  // exception, which ends the app (a window resized to its smallest, 2026-11-19). The ghost stays where it was until
+  // the host view is somewhere real again; the page only misses that frame's move.
+  if (!dew::GhostFrameIsPlaceable(windowFrame)) {
+    if (!_loggedUnplaceable) {
+      _loggedUnplaceable = YES;
+      Log("browser %ld: host view laid out off any screen (%g, %g, %g x %g); ghost left in place", (long)_handleIdentifier,
+          windowFrame.origin.x, windowFrame.origin.y, windowFrame.size.width, windowFrame.size.height);
+    }
+    return;
+  }
+  _lastGhostFrame = frameInScreen;
   _settingGhostFrame = YES;
   _ghostSizedByDew = YES;
   [_ghostNSWindow setFrame:windowFrame display:NO];
@@ -4170,12 +4182,6 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
 }
 
 - (void)onPrompt:(DewPromptRequest*)request {
-  if (request.kind == DewPromptKindFileChooser && _pendingFileChooserPath) {
-    NSString* path = _pendingFileChooserPath;
-    _pendingFileChooserPath = nil;
-    [request respondFileURLs:@[ [NSURL fileURLWithPath:path] ]];
-    return;
-  }
   id<DewBrowserDelegate> d = self.delegate;
   if (!d || _closed) {
     [request cancel];
@@ -5864,10 +5870,6 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   }
 }
 
-- (void)setPendingFileChooserPath:(NSString*)path {
-  _pendingFileChooserPath = [path copy];
-}
-
 - (void)enableAutoResizeMin:(NSSize)min max:(NSSize)max {
   _autoResize = YES;
   _autoResizeMin = min;
@@ -6136,7 +6138,7 @@ static NSData* DewPNGData(NSData* data);
   // A private page is off the record, where Chrome refuses installs (completeInstall: "Apps cannot be installed in
   // guest/incognito mode"): Dew asks, then installs it into the shared profile (every workspace's source; the private
   // page's own context runs the shared profile's extensions) and completes the page's call without Chrome.
-  const BOOL privatePage = _profileKind == DewProfileKindIncognito && !_autoApproveStoreInstalls && manifest.length;
+  const BOOL privatePage = _profileKind == DewProfileKindIncognito && manifest.length;
   __weak DewBrowser* weakSelf = self;
   void (^respond)(BOOL) = ^(BOOL install) {
     DewBrowser* s2 = weakSelf;
@@ -6164,28 +6166,24 @@ static NSData* DewPNGData(NSData* data);
   const dew::extprompts::StoreCall call = dew::extprompts::StoreCallOf(DewManifestIsPossibleTheme(manifest), privatePage);
   if (call == dew::extprompts::StoreCall::kDeclineTheme) {
     // A theme (or possibly one: a manifest Dew can't read with the key): never installed, on any engine. The page's call
-    // ends as cancelled, so the store's button is as it was, and the app says why (not for an engine-internal page,
-    // which nobody sees; the extension sync never asks for one, since Dew lists only extensions).
+    // ends as cancelled, so the store's button is as it was, and the app says why.
     Log("webstore: %s is a theme; declined", identifier.UTF8String);
     respond(NO);
-    if (!_autoApproveStoreInstalls) {
-      DewExtensionInstallRequest* notice = [[DewExtensionInstallRequest alloc] initWithID:identifier
-                                                                                   name:name
-                                                                                   icon:nil
-                                                                            permissions:@[]
-                                                                                handler:nil];
-      notice.declinedTheme = YES;
-      [notice respondInstall:NO];  // already answered: any answer of the app's does nothing
-      [_engine.delegate engine:_engine extensionInstallRequest:notice];
-    }
+    DewExtensionInstallRequest* notice = [[DewExtensionInstallRequest alloc] initWithID:identifier
+                                                                                 name:name
+                                                                                 icon:nil
+                                                                          permissions:@[]
+                                                                              handler:nil];
+    notice.declinedTheme = YES;
+    [notice respondInstall:NO];  // already answered: any answer of the app's does nothing
+    [_engine.delegate engine:_engine extensionInstallRequest:notice];
     return;
   }
   if (call == dew::extprompts::StoreCall::kToChrome) {
     // The page's call goes on now. With patch 0032 Chromium asks Dew itself once its own checks pass
-    // (-chromeAsksInstall:), with what it will grant, and makes no dialog; an engine-internal store page's installs are
-    // answered by what the engine expected (DewExpectChromeExtensionPrompt). An engine without the patch shows Chrome's
+    // (-chromeAsksInstall:), with what it will grant, and makes no dialog. An engine without the patch shows Chrome's
     // own dialog.
-    if (!_autoApproveStoreInstalls && DewEngineAsksExtensionPrompts()) {
+    if (DewEngineAsksExtensionPrompts()) {
       if (!_storeInstallsAsked) {
         _storeInstallsAsked = [NSMutableDictionary dictionary];
       }

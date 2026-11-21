@@ -115,7 +115,7 @@ final class PumpWindow {
 
 /// A block posted to the main queue every 10 ms from a background queue; records how long each waited to run.
 final class MainLagProbe: @unchecked Sendable {
-  private let queue = DispatchQueue(label: "com.dewbrowser.e2e.lag-probe")
+  private let queue = DispatchQueue(label: "com.dewbrowser.macos.e2e.lag-probe")
   private let lock = NSLock()
   private var timer: DispatchSourceTimer?
   private var samples: [Double] = []

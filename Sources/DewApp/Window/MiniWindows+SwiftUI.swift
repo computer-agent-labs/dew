@@ -43,7 +43,7 @@ struct MiniWindowRootView: View {
       // the same rule (11 pt in macOS 26's 16 pt window; it was 8), its page 1 pt inside a faint outline, concentric.
       let radius = fullscreen ? 0 : ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
       let inset: CGFloat = fullscreen ? 0 : ShellGeometry.cardOutlineInset
-      let pageFrame = cardFrame.insetBy(dx: inset, dy: inset)
+      let pageFrame = cardFrame.insetWithin(dx: inset, dy: inset)
       let pageRadius = max(0, radius - inset)
       let peek = fullscreen ? nil : self.peek
       let peekInset = peek == nil ? 0 : ShellGeometry.margin

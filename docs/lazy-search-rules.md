@@ -107,9 +107,14 @@ of the app: Slack's workspaces, channels and DMs; Notion's pages; GitHub's repos
 Linear's issues and projects; the rest per app (`AppScopes+Work.swift`, `AppScopes+More.swift`), or every page of it by
 title when there's nothing better. Typing filters them; the app's own search and its actions ("New issue") follow.
 
-A place opens **in the app's own page**: its applet in this workspace, else an open page of it here, else the most
-recently used one anywhere (Slack's DM opens in the Slack applet). ⌘, ⌥ and ⇧ open it as any address would. Tab on a
-page of a web app enters its scope.
+A row of an app's scope (a place, its search, an action) opens **in the app's applet in this workspace, or else as a new
+page here** (Slack's DM opens in the Slack applet). A place the applet already shows is shown as it is; with no applet
+here, a place already open in a page here jumps to that page ("Jump"). An ordinary page of the app is never loaded over,
+and nothing switches workspace: to go to a page in another workspace, pick the page itself from the main bar. ⌥ and ⇧,
+private browsing and ⌥⌘N's bar open it as any address would; ⌘L's bar has Replace on, so there it loads in the page
+you're on; with Replace off, ⌘L's bar in a mini-window uses the main window's applet. Tab on a page of a
+web app enters its scope. (Found 2026-11-20: "twitter" ⇥ "Ada Example" loaded
+the search over the X page being read.)
 
 ## Keys
 

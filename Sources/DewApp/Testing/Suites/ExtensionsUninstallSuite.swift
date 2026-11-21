@@ -7,9 +7,10 @@ import DewEngine
 /// Store, its title-row icon was a puzzle piece that did nothing.
 ///
 /// Real shell, real engine, the Chrome Web Store (network): uninstall the default password manager the way the
-/// manager's Uninstall does, then pick it again the way Settings › Passwords does and install it from the store page
-/// that opens: once from a workspace on its own profile (the page's install, mirrored into Personal), once from a
-/// Personal workspace. Explicit only (network; it uninstalls and reinstalls the profile's Dashlane):
+/// manager's Uninstall does, then pick it again the way Settings › Passwords does: Dew installs it by itself, with no
+/// store page. Once from a workspace on its own profile (the install goes into Personal, and Dew's
+/// sync copies it into that profile), once from a Personal workspace. Explicit only (network; it uninstalls and
+/// reinstalls the profile's Dashlane):
 /// `scripts/run-e2e.sh extensions --profile <snapshot>`.
 final class ExtensionsUninstallSuites: E2ESuiteProvider {
   static let dashlane = "fdjamakpfbbddfjaooikfcpapjohcfmg"
@@ -29,7 +30,10 @@ final class ExtensionsUninstallSuites: E2ESuiteProvider {
         let env = system.env
         let id = Self.dashlane
         let team = app.actions.createProfile(name: "E2E Uninstall \(Int.random(in: 1000...9999))")
+        // A pick installs its extension by itself, as for a user (off under automation: `installsDefaultExtensions`).
+        extensions.installsDefaultExtensions = true
         ctx.onCleanup {
+          extensions.installsDefaultExtensions = false
           env.modals.dismiss()
           app.actions.deleteProfile(team.id)
         }
@@ -60,64 +64,32 @@ final class ExtensionsUninstallSuites: E2ESuiteProvider {
             + "scope=\(model.scope(of: id, in: ws)) pinned=\(model.isPinned(id, in: ws)) default=\(extensions.currentPasswordManager == id)"
         }
 
-        /// What Settings › Passwords does, then "Add to Dew" on the store page it opens and the install prompt's main
-        /// button ("Only add to <workspace>"); then the title row: Dashlane's own icon, and a click opens its popup.
+        /// What Settings › Passwords does: Dashlane picked there installs in the background, with no store page and no
+        /// prompt (`DefaultExtensionInstalls`); then the title row: Dashlane's own icon, and a click opens its popup.
         @MainActor func installFromSettings(in tree: E2ETree, _ label: String) async throws {
           let ws = try ctx.unwrap(UUID(uuidString: tree.ws), "workspace id")
           env.modals.dismiss()
-          // An open store page is reused (Dew switches to it): the last install's, in another workspace, goes first.
-          for _ in 0..<5 {
-            guard let open = env.context.webStoreTabID(for: id) else { break }
-            await d.e2eCloseTab(id: open.uuidString)
-          }
           try await ctx.waitUntil("\(label): its workspace is current", timeout: 10, poll: 0.3) {
             if env.context.currentWorkspaceID != ws { await d.e2eSelectWorkspace(id: tree.ws) }
             return env.context.currentWorkspaceID == ws
           }
           try await ctx.waitUntil("\(label): its workspace is shown", timeout: 5) { await ctx.rowFrame(d, tree["p"]) != nil }
           try await ctx.clickRow(d, w, tree["p"])
-          try await ctx.step("\(label): pick Dashlane in Settings › Passwords, install it from the Web Store") {
-            // Settings › Passwords open, Dashlane picked there (its picker sets it through this), Settings closed to get to
-            // the store page it opened.
+          try await ctx.step("\(label): pick Dashlane in Settings › Passwords; it installs from the Web Store by itself") {
+            // Settings › Passwords open, Dashlane picked there (its picker sets it through this).
             env.modals.present(.accountPreferences(.passwordManager))
             await ctx.sleep(0.8)
             extensions.setDefaultPasswordManager(id)
-            try await ctx.waitUntil("its Web Store page opens", timeout: 10) { env.context.webStoreTabID(for: id) != nil }
-            await ctx.sleep(0.5)
-            if case .accountPreferences = env.modals.modal { env.modals.dismiss() }
-            let tabID = try ctx.unwrap(env.context.webStoreTabID(for: id), "store page")
-            try await ctx.waitUntil("its browser", timeout: 15) { d.e2eBrowser(tabID: tabID.uuidString) != nil }
-            let store = try ctx.unwrap(d.e2eBrowser(tabID: tabID.uuidString), "store page browser")
-            ctx.log("\(label): store page in profile \(store.profile)")
-            let button = "[...document.querySelectorAll('button')].find(b => /^\\s*Add to (Dew|Chrome)\\s*$/i.test(b.innerText || ''))"
-            try await ctx.waitUntil("the Web Store page shows Add to Dew", timeout: 45, poll: 0.25) {
-              (try? await ctx.js(store, "!!(\(button))").bool) == true
+            let landed = await ctx.poll(timeout: 180, interval: 0.25) {
+              model.info(id) != nil && extensions.currentPasswordManager == id
             }
-            // A real click (a script's click with a user gesture doesn't start the install in another profile's page).
-            try await ctx.waitUntil("the store page is shown", timeout: 10) { store.view.window === w && !store.view.isHiddenOrHasHiddenAncestor }
-            @MainActor func prompted() -> Bool {
-              if case .installExtensionPrompt = env.modals.modal { return true }
-              return false
-            }
-            // The store's button can take a moment to answer clicks after it shows: up to 3 clicks, the count logged.
-            var clicks = 0
-            while clicks < 3 && !prompted() {
-              clicks += 1
-              let rect = try await ctx.js(store, "(() => { const b = \(button); if (!b) return null; b.scrollIntoView({block: 'center'}); const r = b.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2, label: (b.innerText || '').trim()}; })()")
-              await ctx.sleep(0.4)
-              let x = try ctx.unwrap(rect["x"].double, "button x"), y = try ctx.unwrap(rect["y"].double, "button y")
-              let zoom = pow(1.2, store.state.zoomLevel)
-              let v = store.view
-              let point = v.convert(NSPoint(x: x * zoom, y: v.isFlipped ? y * zoom : v.bounds.height - y * zoom), to: nil)
-              ctx.log("\(label): click \(clicks) on \(rect["label"].brief()) hit \(ctx.hitViewName(w, point))")
-              await E2EInput.click(at: point, in: w)
-              _ = await ctx.poll(timeout: 8, interval: 0.1) { prompted() }
-            }
-            ctx.metric("\(label).addToDewClicks", Double(clicks), unit: "clicks")
-            try await ctx.waitUntil("Dew's install prompt", timeout: 1) { prompted() }
-            ctx.capture(w, "\(label)-install-prompt")
-            extensions.answerInstall(.workspace(ws))
-            try await ctx.waitUntil("Dew lists it", timeout: 150, poll: 0.25) { model.info(id) != nil }
+            try ctx.require(landed, "Dew lists it, the default",
+                            "installed=\(model.info(id) != nil) default=\(extensions.currentPasswordManager) "
+                              + "install=\(extensions.defaultInstallers[id].map { "\($0.state)" } ?? "none")")
+            // (Dashlane opens its own sign-in page once it's in: no page count.)
+            ctx.expect(env.context.webStoreTabID(for: id) == nil, "\(label): no store page")
+            ctx.capture(w, "\(label)-installed")
+            env.modals.dismiss()
           }
           ctx.log("\(label): listed: \(describe(ws))")
           // What the title row shows while Dashlane opens its own sign-in page: every second for 10 s.
@@ -146,10 +118,23 @@ final class ExtensionsUninstallSuites: E2ESuiteProvider {
             E2EViewFrames.frame(pinnedID, in: w) != nil || E2EViewFrames.frame(ghostID, in: w) != nil
           }
           ctx.log("\(label): clicking: \(titleRow())")
-          let icon = try ctx.unwrap(E2EViewFrames.frame(pinnedID, in: w) ?? E2EViewFrames.frame(ghostID, in: w), "title-row icon frame")
           ctx.capture(w, "\(label)-title-row")
-          await E2EInput.hover(to: NSPoint(x: icon.midX, y: icon.midY), in: w)
-          await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: w)
+          if ctx.canUseRealInput(w) {
+            // The ⋯ comes in while the title is hovered and the pinned icons move over for it (2026-11-10): the
+            // pointer goes onto the icon first, then the click goes where the icon is once the ⋯ is in (clicked where it
+            // was before the hover, it lands on the ⋯).
+            let before = try ctx.unwrap(E2EViewFrames.frame(pinnedID, in: w) ?? E2EViewFrames.frame(ghostID, in: w), "title-row icon frame")
+            await E2EInput.hover(to: NSPoint(x: before.midX, y: before.midY), in: w)
+            for _ in 0..<50 {
+              if let more = E2EViewFrames.frame("workspaceTitle.more", in: w),
+                 let icon = E2EViewFrames.frame(pinnedID, in: w) ?? E2EViewFrames.frame(ghostID, in: w), icon.maxX <= more.minX + 1 { break }
+              await ctx.sleep(0.02)
+            }
+            let icon = try ctx.unwrap(E2EViewFrames.frame(pinnedID, in: w) ?? E2EViewFrames.frame(ghostID, in: w), "title-row icon frame")
+            await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: w)
+          } else {
+            extensions.togglePopup(id)  // what the icon's click does
+          }
           let popup = await ctx.poll(timeout: 15, interval: 0.2) { extensions.popup?.extensionID == id && extensions.popup?.handle != nil }
           ctx.expect(popup, "\(label): a click on its icon opens its popup")
           if popup {
@@ -174,10 +159,17 @@ final class ExtensionsUninstallSuites: E2ESuiteProvider {
             ctx.capture(w, "\(label)-uninstall-question")
             let buttons = question.presentedButtons { env.modals.dismiss() }
             ctx.expectEqual(buttons.map(\.title), ["Uninstall", "Cancel"], "Uninstall or Cancel")
+            let name = try ctx.unwrap(model.info(id)?.name, "its name")
+            let earlierToasts = Set(app.toasts.toasts.map(\.id))
             try ctx.unwrap(buttons.first { $0.title == "Uninstall" }, "Uninstall button").action()
-            // The toast comes once Dew is done with it (gone from Chrome's list, default and records cleared).
+            // Done is the "… was uninstalled" toast: Dew shows it once it's done with it. Gone from the list and the
+            // default back to Dew's own come earlier (Chrome's "removed" event, while the engine's uninstall is still
+            // awaited); the icon is deleted after, just before the toast, and is checked below.
             let done = await ctx.poll(timeout: 30, interval: 0.1) {
               model.info(id) == nil && extensions.currentPasswordManager == ExtensionDefaults.builtIn
+                && app.toasts.toasts.contains {
+                  !earlierToasts.contains($0.id) && $0.title.hasPrefix(name) && $0.title.hasSuffix("uninstalled")
+                }
             }
             ctx.log("\(label): toasts: \(app.toasts.visibleToasts.map(\.title))")
             if !done {
@@ -205,8 +197,10 @@ final class ExtensionsUninstallSuites: E2ESuiteProvider {
           }
         }
 
-        let home = try await open("Uninstall Home", on: nil)
-        let teamTree = try await open("Uninstall Team", on: team)
+        // Short names: a title's pinned icons give way to its whole name, and "E2E Uninstall Home 123"
+        // left no room for Dashlane's.
+        let home = try await open("PM", on: nil)
+        let teamTree = try await open("Team", on: team)
         await ctx.engine.extensions.refresh()
         try await ctx.waitUntil("Dew has the engine's list", timeout: 15) { ctx.engine.extensions.isInstalledListCurrent }
         if model.info(id) == nil { try await installFromSettings(in: home, "first") }

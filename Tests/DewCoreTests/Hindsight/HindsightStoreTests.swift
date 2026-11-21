@@ -196,7 +196,10 @@ final class HindsightStoreTests: XCTestCase {
 
   func testTheKeepPeriodDeletesOlderTextAtOnce() async throws {
     let store = try makeStore()
-    try await store.keep(page("https://old.example", "Old", bread), calendar: calendar)
+    // One page read on three days, its text changed each time: three versions, one page.
+    for (n, offset) in [0, 1, 2].enumerated() {
+      try await store.keep(page("https://old.example", "Old", bread + " Edit \(n).", at: Double(offset) * day), calendar: calendar)
+    }
     try await store.keep(page("https://new.example", "New", bread, at: 200 * day), calendar: calendar)
     let now = start.addingTimeInterval(220 * day)
     var settings = HindsightSettings(isOn: true)
@@ -205,23 +208,35 @@ final class HindsightStoreTests: XCTestCase {
     settings.keepMonths = 3
     let cutoff = settings.cutoff(now: now, calendar: calendar)!
     let older = try await store.count(before: cutoff)
-    XCTAssertEqual(older, 1)
+    XCTAssertEqual(older, 1, "Settings' warning counts pages, not each day's version of one")
     let pruned = try await store.prune(before: cutoff)
-    XCTAssertEqual(pruned, 1)
+    XCTAssertEqual(pruned, 3, "every version read before then goes")
     let left = try await store.search(HindsightSearch("flour"), now: now).map(\.url.host)
     XCTAssertEqual(left, ["new.example"])
   }
 
   func testUndoBringsForgottenPagesBack() async throws {
     let store = try makeStore()
-    try await store.keep(page("https://a.example", "A", bread), calendar: calendar)
+    // Three versions of the page, a day apart, taken a batch of one at a time: every one is kept for Undo.
+    let versions = ["quokka", "lantern", "fjord"].map { bread + " " + $0 }
+    for (i, text) in versions.enumerated() {
+      try await store.keep(page("https://a.example", "A", text, at: TimeInterval(i) * day), calendar: calendar)
+    }
+    try await store.keep(page("https://b.example", "B", hotel), calendar: calendar)
+    await store.setRemovalBatch(1)
     let removed = try await store.forget(urls: [URL(string: "https://a.example")!])
-    XCTAssertEqual(removed.count, 1)
+    XCTAssertEqual(removed.count, 3)
+    var stats = try await store.stats()
+    XCTAssertEqual(stats.versions, 1, "only B left")
     try await store.restore(removed)
-    let hits = try await store.search(HindsightSearch("hydration"), now: start)
-    XCTAssertEqual(hits.count, 1, "indexed again")
-    let page = try await store.read(hits[0].id)
-    XCTAssertEqual(page?.text, bread)
+    stats = try await store.stats()
+    XCTAssertEqual(stats.versions, 4)
+    for (word, text) in zip(["quokka", "lantern", "fjord"], versions) {
+      let hits = try await store.search(HindsightSearch(word), now: start)
+      XCTAssertEqual(hits.count, 1, "\(word): indexed again")
+      let page = try await store.read(try XCTUnwrap(hits.first).id)
+      XCTAssertEqual(page?.text, text)
+    }
   }
 
   func testKeptSaysWhichVersionsAreStillThere() async throws {
@@ -306,6 +321,90 @@ final class HindsightStoreTests: XCTestCase {
     XCTAssertFalse(beginningsAfter.contains("quokka"), "and their beginnings")
     let hits = try await store.search(HindsightSearch("alfama"), now: start)
     XCTAssertEqual(hits.count, 1, "what wasn't forgotten is still found")
+  }
+
+  /// The index's terms (`fts5vocab`): what's left of the forgotten words once it's tidied.
+  private func terms(_ table: String, in database: HindsightDatabase) async throws -> Set<String> {
+    try await database.writer.write { db in
+      try db.execute(sql: "CREATE VIRTUAL TABLE IF NOT EXISTS temp.\(table)Terms USING fts5vocab('main', '\(table)', 'row')")
+      return Set(try String.fetchAll(db, sql: "SELECT term FROM temp.\(table)Terms"))
+    }
+  }
+
+  /// A store of `count` pages, one a second from `start`, each with its own word (`marker(i)`) and the bread text.
+  private func manyPages(_ count: Int) async throws -> (HindsightDatabase, HindsightStore) {
+    let database = try HindsightDatabase.inMemory()
+    let store = try HindsightStore(database: database)
+    for i in 0..<count {
+      try await store.keep(page("https://site\(i % 7).example/\(i)", "Page \(i)", bread + " " + marker(i), at: TimeInterval(i)), calendar: calendar)
+    }
+    return (database, store)
+  }
+
+  private func marker(_ i: Int) -> String { "quokka" + String(i, radix: 26).map { String(UnicodeScalar(UInt8(97 + Int(String($0), radix: 26)!))) }.joined() }
+
+  final class Batches: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sizes: [Int] = []
+    var all: [Int] { lock.withLock { sizes } }
+    func add(_ size: Int) { lock.withLock { sizes.append(size) } }
+  }
+
+  func testClearingALargeStoreGoesInBoundedBatchesAndLeavesNothingIndexed() async throws {
+    let (database, store) = try await manyPages(1_000)
+    let batches = Batches()
+    await store.setRemovalBatch(64) { batches.add($0) }
+
+    // Clear history since a time: only what was read since goes, a batch at a time.
+    let since = try await store.forget(from: start.addingTimeInterval(600), until: nil)
+    XCTAssertEqual(since.count, 400)
+    XCTAssertEqual(since.urls.count, 400, "the addresses it took, for holding open pages back")
+    XCTAssertTrue(since.captures.isEmpty, "a range's text isn't read: nothing to undo")
+    XCTAssertEqual(batches.all, Array(repeating: 64, count: 6) + [16])
+    var hits = try await store.search(HindsightSearch("hydration", limit: 2_000), now: start)
+    XCTAssertEqual(hits.count, 600, "what was read before stays, and is still found")
+    hits = try await store.search(HindsightSearch(marker(700)), now: start)
+    XCTAssertTrue(hits.isEmpty)
+
+    // Clear history: everything, a batch at a time, never more than one batch's rows.
+    let everything = try await store.forget(from: nil, until: nil)
+    XCTAssertEqual(everything.count, 600)
+    XCTAssertTrue(batches.all.allSatisfy { $0 <= 64 })
+    XCTAssertEqual(batches.all.reduce(0, +), 1_000)
+    let stats = try await store.stats()
+    XCTAssertEqual(stats.versions, 0)
+    hits = try await store.search(HindsightSearch("hydration"), now: start)
+    XCTAssertTrue(hits.isEmpty)
+    try await store.compactNow()
+    let words = try await terms("captureWords", in: database)
+    let beginnings = try await terms("capturePrefixes", in: database)
+    XCTAssertEqual(words, [], "no word of any page is left in the index")
+    XCTAssertEqual(beginnings, [], "nor their beginnings")
+  }
+
+  func testAClearStoppedPartWayLeavesEverythingAsItWas() async throws {
+    struct Quit: Error {}
+    let (database, store) = try await manyPages(300)
+    let batches = Batches()
+    await store.setRemovalBatch(50) { size in
+      batches.add(size)
+      if batches.all.count == 3 { throw Quit() }  // a quit with two batches deleted and a third under way
+    }
+    do {
+      try await store.forget(from: nil, until: nil)
+      XCTFail("the clear went on")
+    } catch is Quit {}
+    let stats = try await store.stats()
+    XCTAssertEqual(stats.versions, 300, "not half-cleared: nothing went")
+    let hits = try await store.search(HindsightSearch("hydration", limit: 1_000), now: start)
+    XCTAssertEqual(hits.count, 300, "and all of it is still found")
+    let untidy = try await database.writer.read { db in try Int.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'untidy'") }
+    XCTAssertNil(untidy)
+
+    await store.setRemovalBatch(50)
+    try await store.forget(from: nil, until: nil)
+    let left = try await store.stats()
+    XCTAssertEqual(left.versions, 0, "a clear after it takes everything")
   }
 
   func testQuotesAndQuerySyntaxAreJustWords() async throws {
@@ -442,6 +541,65 @@ final class HindsightStoreTests: XCTestCase {
     let walAfterOptimize = ((try? FileManager.default.attributesOfItem(atPath: url.path + "-wal")[.size] as? Int) ?? 0) - walBeforeTidy
     print("hindsight-probe: \(pages) pages, \(size / 1_000_000) MB; forget \(String(format: "%.3f", forgetSeconds)) s, WAL after \(walAfterForget / 1000) KB; "
           + "full optimize \(String(format: "%.2f", optimizeSeconds)) s, \(walAfterOptimize / 1_000_000) MB to the WAL; cipher \(HindsightDatabase.isEncrypting)")
+  }
+
+  /// Clear history's memory on a large store: the footprint's peak while everything is forgotten, above what it was just
+  /// before (sampled every 2 ms). Opt-in, like the probe above: `touch /tmp/dew-hindsight-memory-probe`.
+  func testClearMemoryOnALargeStore() async throws {
+    guard FileManager.default.fileExists(atPath: "/tmp/dew-hindsight-memory-probe") else {
+      throw XCTSkip("Opt-in: touch /tmp/dew-hindsight-memory-probe")
+    }
+    let url = temporaryFile()
+    let database = try HindsightDatabase.open(at: url, keys: .random(), requireEncryption: HindsightDatabase.isEncrypting)
+    let store = try HindsightStore(database: database)
+    var generator = SystemRandomNumberGenerator()
+    let vocabulary = (0..<40_000).map { i in String((0..<(4 + i % 8)).map { _ in "abcdefghijklmnopqrstuvwxyz".randomElement(using: &generator)! }) }
+    let pages = 5_000
+    for i in 0..<pages {
+      let text = (0..<2_000).map { _ in vocabulary.randomElement(using: &generator)! }.joined(separator: " ")
+      try await store.keep(page("https://site\(i % 300).example/\(i)", "Page \(i)", text, at: TimeInterval(i)), calendar: calendar)
+    }
+    try await store.compactNow()
+    let stats = try await store.stats()
+    func footprint() -> Int {
+      var info = task_vm_info_data_t()
+      var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+      let result = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+      }
+      return result == KERN_SUCCESS ? Int(info.phys_footprint) : 0
+    }
+    final class Peak: @unchecked Sendable { let lock = NSLock(); var value = 0; var running = true }
+    let peak = Peak()
+    let before = footprint()
+    peak.value = before
+    let sampler = Thread {
+      while peak.lock.withLock({ peak.running }) {
+        let now = footprint()
+        peak.lock.withLock { peak.value = max(peak.value, now) }
+        usleep(2_000)
+      }
+    }
+    sampler.start()
+    let started = Date()
+    let removed = try await store.forget(from: nil, until: nil)
+    let seconds = Date().timeIntervalSince(started)
+    peak.lock.withLock { peak.running = false }
+    let after = footprint()
+    let left = try await store.stats()
+    XCTAssertEqual(left.versions, 0)
+    XCTAssertEqual(removed.count, pages)
+    let mb = { (bytes: Int) in String(format: "%.1f", Double(bytes) / 1_000_000) }
+    let line = "hindsight-memory-probe: \(pages) pages, \(mb(stats.bytes)) MB of rows; clear everything \(String(format: "%.2f", seconds)) s, "
+      + "footprint before \(mb(before)) MB, peak \(mb(peak.value)) MB (+\(mb(peak.value - before)) MB), after \(mb(after)) MB; "
+      + "cipher \(HindsightDatabase.isEncrypting)\n"
+    print(line, terminator: "")
+    // Also appended to the opt-in file, for runs whose log leaves out what tests print.
+    if let file = FileHandle(forWritingAtPath: "/tmp/dew-hindsight-memory-probe") {
+      file.seekToEndOfFile()
+      file.write(Data(line.utf8))
+      try? file.close()
+    }
   }
 
   func testSnippetIsAroundTheWord() {

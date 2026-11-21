@@ -177,6 +177,58 @@ final class QuickWorkspaceTests: XCTestCase {
     XCTAssertEqual(quick.tabs, [kept])
   }
 
+  /// Q, then a page copied into Side from its bar (⌘⇧⏎): Q's New Page doesn't stay in Main, Main goes back to the Quick
+  /// page it showed. With no other Quick page for Main, the New Page stays. The same for ⌘T's New
+  /// Page in another workspace.
+  func testAPagePickedIntoSideFromQsBarDropsQsNewPage() throws {
+    let quick = actions.ensureQuick()
+    let kept = Fixture.tab("https://kept.example", in: quick)
+    let a = Fixture.tab("https://a.example", in: home)
+    actions.goToTab(kept)
+    actions.goToTab(a)
+    let page = try XCTUnwrap(actions.openQuick())
+    let copy = try XCTUnwrap(actions.duplicateTab(kept, in: quick, switchToTab: true, openInSide: true))
+    XCTAssertTrue(quick.primaryTab === page && quick.secondaryTab === copy)
+    actions.dropNewPageAfterSidePick(page, sideBefore: nil)
+    XCTAssertTrue(library.currentWorkspace === quick)
+    XCTAssertTrue(quick.primaryTab === kept, "Main back on Quick's page, not the New Page")
+    XCTAssertTrue(quick.secondaryTab === copy)
+    XCTAssertEqual(quick.liveState.focusedOn, .secondary, "the keyboard stays on the copy")
+    XCTAssertFalse(quick.tabs.contains(page))
+    XCTAssertTrue(effects.undoStack.isEmpty)
+
+    // Nothing else for Main in Quick: the New Page stays rather than an empty pane.
+    actions.removeTab(kept, canUndo: false)
+    let again = try XCTUnwrap(actions.openQuick())
+    let other = try XCTUnwrap(actions.duplicateTab(a, in: quick, switchToTab: true, openInSide: true))
+    actions.dropNewPageAfterSidePick(again, sideBefore: copy.id)
+    XCTAssertTrue(quick.primaryTab === again && quick.secondaryTab === other)
+
+    // Outside Quick: ⌘T's New Page in Home goes the same way, Main back on the page it showed.
+    actions.goToTab(a)
+    let homeNewPage = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    let homeCopy = try XCTUnwrap(actions.duplicateTab(a, in: home, switchToTab: true, openInSide: true))
+    actions.dropNewPageAfterSidePick(homeNewPage, sideBefore: homeCopy.id)
+    XCTAssertTrue(home.primaryTab === homeNewPage, "Side shows what it showed as the bar opened: the pick put nothing there")
+    actions.dropNewPageAfterSidePick(homeNewPage, sideBefore: nil)
+    XCTAssertTrue(home.primaryTab === a && home.secondaryTab === homeCopy)
+    XCTAssertFalse(home.tabs.contains(homeNewPage))
+    XCTAssertEqual(home.liveState.focusedOn, .secondary)
+
+    // ⇧⏎ on the page Main showed before the New Page moves it to Side: Main takes the workspace's other page, never
+    // shown yet, as Esc's successor would, not the New Page.
+    let work = Fixture.workspace("Work", in: library)
+    let shown = Fixture.tab("https://shown.example", in: work)
+    let unseen = Fixture.tab("https://unseen.example", in: work)
+    actions.goToTab(shown)
+    let workNewPage = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    actions.toggleTabInSideView(shown)
+    XCTAssertTrue(work.primaryTab === workNewPage && work.secondaryTab === shown)
+    actions.dropNewPageAfterSidePick(workNewPage, sideBefore: nil)
+    XCTAssertTrue(work.primaryTab === unseen && work.secondaryTab === shown)
+    XCTAssertFalse(work.tabs.contains(workNewPage))
+  }
+
   /// Q again while Q's New Page waits: that page, not a second one.
   func testQAgainReusesTheUnusedNewPage() throws {
     let a = Fixture.tab("https://a.example", in: home)

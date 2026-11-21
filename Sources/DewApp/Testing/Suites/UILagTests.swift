@@ -122,9 +122,15 @@ extension UISuites {
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace (row click)")
 
       // The sidebar hidden (focus mode): it's still laid out, over the page's left part, but nothing goes through the
-      // backdrop there: a click on that part of the page answers the question, as before.
+      // backdrop there: a click on that part of the page answers the question, as before. Asked from the fixtures' other
+      // origin: the three questions above were each answered "not now", and after three Chrome stops the site asking
+      // (its embargo), so a fourth from this origin would never show.
       try await ctx.clickRow(d, w, asking["q"])
       try await ctx.waitUntil("the asking page shows again (focus mode)", timeout: 5) { ctx.isDisplayed(d, w, asking["q"]) }
+      let fixtures = try ctx.unwrap(ctx.fixtures, "fixture server")
+      let other = try ctx.unwrap(fixtures.altOrigin.map { _ in fixtures.url("/theme/none.html", alt: true) }, "the fixtures' other origin")
+      b.load(other)
+      _ = try await ctx.waitForJS(b, "location.port === '\(other.port ?? 0)' && document.readyState === 'complete'", timeout: 15)
       app.setFocusMode(true)
       ctx.onCleanup { if app.focus.focusMode { app.setFocusMode(false) } }
       await ctx.sleep(1.0)

@@ -756,7 +756,7 @@ final class TwinRootView: NSView {
   /// the page's corner, which is concentric with the outline and so a touch sharper.
   static func shadowCard(card: CGRect, cornerRadius: CGFloat) -> TwinCardShadow.Card {
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
-    return TwinCardShadow.Card(rect: card.insetBy(dx: inset, dy: inset), cornerRadius: cornerRadius,
+    return TwinCardShadow.Card(rect: card.insetWithin(dx: inset, dy: inset), cornerRadius: cornerRadius,
                                coverRadius: max(0, cornerRadius - inset))
   }
 

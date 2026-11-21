@@ -51,6 +51,15 @@ public enum DewWire {
 
   /// The real app's bundle id (`LaunchOptions.productionBundleIdentifier`).
   public static let productionBundleIdentifier = "com.dewbrowser.macos"
+  /// The roots of Dew's bundle ids: the real app's, and `com.dewbrowser.macos`, under which dev copies
+  /// (`com.dewbrowser.macos.dev`) and test copies are named ahead of the real app's move to it.
+  static let bundleIdentifierRoots = [productionBundleIdentifier, "com.dewbrowser.macos"]
+
+  /// Whether an app with this bundle id is a Dew: the real app, or a dev or test copy (an id under either root).
+  public static func isDew(bundleIdentifier: String?) -> Bool {
+    guard let bundleIdentifier else { return false }
+    return bundleIdentifierRoots.contains { bundleIdentifier == $0 || bundleIdentifier.hasPrefix($0 + ".") }
+  }
 
   /// "Dew" for the real app; "Dew (<id>)" for a copy with another bundle id (the folder a launch
   /// without `--user-data-dir` keeps its data in, `LaunchOptions.resolvedUserDataDirectory`).

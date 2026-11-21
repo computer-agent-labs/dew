@@ -353,7 +353,7 @@ final class ItemRowWritesTests: XCTestCase {
     for tab in tabs { library.insertApplet(tab, in: .shared) }
     store.flushSynchronously()
     library.moveApplet(tabs[2], to: 0)
-    XCTAssertEqual(library.changeLog.dirtyApplets.count, 1, "only the moved one")
+    XCTAssertEqual(library.changeLog.pending.applets.count, 1, "only the moved one")
     store.flushSynchronously()
     XCTAssertEqual(try SessionStore.loadLibrary(from: db).applets(in: .shared).map(\.title), ["2", "0", "1"])
   }
@@ -405,10 +405,10 @@ final class ItemRowEdgeTests: XCTestCase {
     let store = SessionStore(database: db, library: library)
     store.flushSynchronously()
     folder.insertDivider(d[3], at: 0)
-    XCTAssertEqual(library.changeLog.dirtyDividers.count, 1, "the moved one")
+    XCTAssertEqual(library.changeLog.pending.dividers.count, 1, "the moved one")
     store.flushSynchronously()
     folder.removeDivider(d[1])
-    XCTAssertEqual(library.changeLog.dirtyDividers.count, 1, "the removed one")
+    XCTAssertEqual(library.changeLog.pending.dividers.count, 1, "the removed one")
     store.flushSynchronously()
     let loaded = try XCTUnwrap(try SessionStore.loadLibrary(from: db).workspace(withID: ws.id)?.folders.first)
     XCTAssertEqual(loaded.dividers.map(\.name), ["D3", "D0", "D2"])
@@ -423,7 +423,7 @@ final class ItemRowEdgeTests: XCTestCase {
     let store = SessionStore(database: db, library: library)
     store.flushSynchronously()
     ws.removeFolder(f[0])
-    XCTAssertEqual(library.changeLog.dirtyFolders.count, 1, "the removed one")
+    XCTAssertEqual(library.changeLog.pending.folders.count, 1, "the removed one")
     ws.insertFolder(PageFolder(name: "F3"))
     store.flushSynchronously()
     let loaded = try XCTUnwrap(try SessionStore.loadLibrary(from: db).workspace(withID: ws.id))
@@ -523,7 +523,7 @@ final class ItemRowEdgeTests: XCTestCase {
     for (i, divider) in d.enumerated() { folder.insertDivider(divider, at: i) }
     _ = library.changeLog.drain()
     folder.setDividerOrder([d[3], d[0], d[1], d[2]])
-    XCTAssertEqual(library.changeLog.dirtyDividers.count, 1, "the moved one")
+    XCTAssertEqual(library.changeLog.pending.dividers.count, 1, "the moved one")
     XCTAssertEqual(folder.dividers.map(\.name), ["D3", "D0", "D1", "D2"])
     XCTAssertTrue(zip(folder.dividers, folder.dividers.dropFirst()).allSatisfy { $0.sortKey < $1.sortKey })
   }

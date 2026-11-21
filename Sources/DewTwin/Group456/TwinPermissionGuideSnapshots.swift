@@ -2,15 +2,16 @@ import AppKit
 import DewCore
 
 /// UI scenarios `guide…` (DevTools/PermissionGuideSnapshots.swift's `PermissionGuideSnapshots`, in AppKit): the
-/// permission guide's strip (`PermissionGuide`) in each of its states, docked in a stand-in for System Settings' window
+/// permission guide's strip (`PermissionGuide`) in each of its states, docked to a stand-in for System Settings' window
 /// drawn by Dew itself (a capture of the real one needs Screen Recording and, on macOS 26, its "bypass the private window
 /// picker" alert). Each writes `<name>-docked.png`, composed from Dew's own two windows, and `<name>-guide.png`, the strip
 /// alone. The same API as today's, so the scenario runner calls it unchanged.
 @MainActor
 enum TwinPermissionGuideSnapshots {
   static func run(_ request: PermissionGuide.Request, phase: PermissionGuide.Phase, settingsGone: Bool = false,
-                  waitingInDew: Bool = false, asksForLater: Bool = false, pane: StandInPane, name: String, dir: URL) async {
-    let standIn = standInWindow(pane: pane)
+                  waitingInDew: Bool = false, asksForLater: Bool = false, pane: StandInPane, atScreenBottom: Bool = false,
+                  name: String, dir: URL) async {
+    let standIn = standInWindow(pane: pane, atScreenBottom: atScreenBottom)
     defer { standIn.orderOut(nil) }
     // Settings closed, or the user back in Dew: the strip on its own.
     let alone = settingsGone || waitingInDew
@@ -51,10 +52,11 @@ enum TwinPermissionGuideSnapshots {
   enum StandInPane { case camera, fullDiskAccess, screenRecording, filesAndFolders }
 
   /// A window the size of System Settings' (macOS 26, 715 × 620), drawn like it: the sidebar, the pane's title and its
-  /// list, Dew's switch off. A stand-in only: the snapshots are labelled so.
-  static func standInWindow(pane: StandInPane) -> NSWindow {
+  /// list, Dew's switch off. A stand-in only: the snapshots are labelled so. Near the screen's top, with room below for
+  /// the strip; `atScreenBottom`: 60 pt above the Dock, short of it.
+  static func standInWindow(pane: StandInPane, atScreenBottom: Bool = false) -> NSWindow {
     let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-    let frame = NSRect(x: screen.minX + 80, y: screen.maxY - 660, width: 715, height: 620)
+    let frame = NSRect(x: screen.minX + 80, y: atScreenBottom ? screen.minY + 60 : screen.maxY - 660, width: 715, height: 620)
     let window = NSWindow(contentRect: frame, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden

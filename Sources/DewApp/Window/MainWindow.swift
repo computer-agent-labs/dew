@@ -6,6 +6,19 @@ import ObjectiveC
 final class MainWindow: StaysClosedWindow {
   override func cancelOperation(_ sender: Any?) {}
 
+  /// Never under `Metrics.windowMinSize`. The root, an NSHostingView with no sizing options of its own (`sizingOptions =
+  /// []`), sets the window's content minimum from them on its first constraints pass, and none comes out as 0 × 0: the
+  /// minimum set at init was gone at launch, the window could be dragged down to its title bar, and a page card laid out
+  /// under its 1 pt outline ended the app.
+  override var contentMinSize: NSSize {
+    get { super.contentMinSize }
+    set { super.contentMinSize = Self.floored(newValue, at: Metrics.windowMinSize) }
+  }
+
+  static func floored(_ size: NSSize, at minimum: CGSize) -> NSSize {
+    NSSize(width: max(size.width, minimum.width), height: max(size.height, minimum.height))
+  }
+
   // MARK: Cursor rects through a shell motion
 
   /// What holds the window's cursor rects (AppKit's switch is one bit: one owner keeps it, so a motion's hold ending can't
@@ -300,6 +313,33 @@ final class MainWindow: StaysClosedWindow {
     return super.makeFirstResponder(responder)
   }
 
+  // MARK: Tab between a layer's fields
+
+  /// Before a Tab reaches a text field in a layer beside the root in the frame view (the modal layer's cards, the command
+  /// layer's), links that layer's editable fields in reading order, wrapping, as AppKit links the content view's. AppKit
+  /// builds the window's key-view loop from the content view only, so a field there had no next one, and a text field
+  /// with none selects its own text again: Tab left the keys in it (the sign-in card's username took the password).
+  /// AppKit's own Tab and ⇧Tab then move along the links. Called for a Tab key press (`sendEvent`) and for an agent's
+  /// `dew ui key tab`, which sends the field editor its Tab command without an event.
+  func linkLayerFields(around editor: NSTextView) {
+    guard editor.isFieldEditor, let field = editor.delegate as? NSTextField, let content = contentView,
+          let frameView = content.superview else { return }
+    var layer: NSView = field
+    while let parent = layer.superview, parent !== frameView { layer = parent }
+    guard layer.superview === frameView, layer !== content else { return }
+    var fields: [(field: NSTextField, frame: NSRect)] = []
+    func collect(_ v: NSView) {
+      guard !v.isHidden else { return }
+      if let f = v as? NSTextField, f.isEditable, f.isEnabled { fields.append((f, f.convert(f.bounds, to: nil))) }
+      v.subviews.forEach(collect)
+    }
+    collect(layer)
+    guard fields.count > 1 else { return }
+    // Reading order: top to bottom (window y is up), then left to right.
+    fields.sort { abs($0.frame.maxY - $1.frame.maxY) > 1 ? $0.frame.maxY > $1.frame.maxY : $0.frame.minX < $1.frame.minX }
+    for (i, f) in fields.enumerated() { f.field.nextKeyView = fields[(i + 1) % fields.count].field }
+  }
+
   /// Bumped by each key press, click and first-responder change: what can take the keyboard may differ after one, so an
   /// answer kept from before it is asked again.
   private(set) var focusEpoch = 0
@@ -312,6 +352,7 @@ final class MainWindow: StaysClosedWindow {
   // Pointer action: none — a right-click makes its window key first, for its menu; its mouse moves skip another window's view
   override func sendEvent(_ event: NSEvent) {
     ExitKeyKeeper.noteInput(event, in: self)
+    if event.type == .keyDown, event.keyCode == 48, let editor = firstResponder as? NSTextView { linkLayerFields(around: editor) }
     // An AppKit popover's focused view (a text field's editor) is this window's first responder too, and with mouse
     // moves on (`EdgeReveal.install`) this window sends its own moves there, in its coordinates. The popover's content
     // reads them as its own window's: in the sidebar's "+" menu, then such a popover, hover landed 43 pt above the

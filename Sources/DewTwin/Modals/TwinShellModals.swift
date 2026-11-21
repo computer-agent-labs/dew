@@ -44,6 +44,7 @@ class TwinShellModalLayer: NSView {
   init(app: AppState) {
     self.app = app
     super.init(frame: .zero)
+    TwinLayerTabLinks.install()
     wantsLayer = true
     addSubview(backdrop)
     backdrop.tap = { [weak self] in

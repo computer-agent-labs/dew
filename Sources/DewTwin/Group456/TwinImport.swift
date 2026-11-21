@@ -2566,7 +2566,7 @@ final class TwinImportFolderGuideView: NSView {
   }
 
   /// After the line: 9, the spacer (6 at least), 9, the dots and 9, the arrow.
-  private var trailing: CGFloat { 9 + 6 + 9 + (dots.map { $0.fittingSize.width + 9 } ?? 0) + 22 }
+  private var trailing: CGFloat { 9 + 6 + 9 + (dots.map { $0.fittingSize.width + 9 } ?? 0) + TwinNudgingArrow.size.width }
 
   private func textWidth(_ total: CGFloat?) -> CGFloat {
     let natural = TwinPermissionGuideContent.naturalWidth(label)
@@ -2577,7 +2577,7 @@ final class TwinImportFolderGuideView: NSView {
   override var fittingSize: NSSize {
     let tw = textWidth(width)
     let th = TwinPermissionGuideContent.height(label, width: tw)
-    let h = max(th, 22, dots?.fittingSize.height ?? 0) + 24
+    let h = max(th, TwinNudgingArrow.size.height, dots?.fittingSize.height ?? 0) + 24
     return NSSize(width: width ?? ceil(28 + tw + trailing), height: ceil(h))
   }
 
@@ -2596,8 +2596,9 @@ final class TwinImportFolderGuideView: NSView {
     let mid = bounds.height / 2
     label.frame = CGRect(x: 14 - 2, y: mid - th / 2, width: tw + 4, height: th)
     var right = bounds.width - 14
-    arrow?.frame = CGRect(x: right - 22, y: mid - 11, width: 22, height: 22)
-    right -= 22 + 9
+    let a = TwinNudgingArrow.size
+    arrow?.frame = CGRect(x: right - a.width, y: mid - a.height / 2, width: a.width, height: a.height)
+    right -= a.width + 9
     if let dots {
       let ds = dots.fittingSize
       dots.frame = CGRect(x: right - ds.width, y: mid - ds.height / 2, width: ds.width, height: ds.height)

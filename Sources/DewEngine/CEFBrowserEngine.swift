@@ -322,6 +322,10 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     extensionsController.isolatedProfileDidLoad(profileID)
   }
 
+  func engine(_ engine: DewEngineCore, isolatedProfileExtensionsChangedByPage profileID: String) {
+    extensionsController.isolatedProfileChangedByPage(profileID)
+  }
+
   func engine(_ engine: DewEngineCore, extensionActionDidChange extensionID: String, browser browserIdentifier: Int) {
     extensionsController.actionDidChange(extensionID, browser: browserIdentifier)
   }

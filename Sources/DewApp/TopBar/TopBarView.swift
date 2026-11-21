@@ -687,13 +687,13 @@ struct TitleBarPill: View {
   /// editor's Shown when needed), and the ones that only show when they apply (Picture in Picture, passwords, translate)
   /// just before Copy link, or last without it. The person's own buttons and the top bar's built-ins moved here are on
   /// the main row's pill only: a command acts on the main window's page, not the side page's or a mini-window's.
-  private func rightButtons(_ fold: ButtonFold?) -> [PillButton] {
+  private func rightButtons(_ fold: ButtonFold?, hovered: Bool? = nil) -> [PillButton] {
     var situational = Self.situational(tab: tab, miniWindow: miniWindow, app: app).map(PillButton.builtIn)
     let shown = fold.map { Set($0.shown) }
     var b: [PillButton] = []
     for item in app.preferences.buttonLayout.titleBar where shown?.contains(item) != false || item == .builtIn(.reload) {
       switch item {
-      case .builtIn(.reload): if hoveringButtons, !isEditing { b.append(.builtIn(.reload)) }
+      case .builtIn(.reload): if hovered ?? hoveringButtons, !isEditing { b.append(.builtIn(.reload)) }
       case .builtIn(.copyLink):
         b += situational
         situational = []
@@ -802,10 +802,26 @@ struct TitleBarPill: View {
   var body: some View {
     Group {
       if showsOwnButtons {
-        // The first that fits, the most buttons first ("Your buttons", `ButtonFold`): picked as the pill is laid out.
-        ViewThatFits(in: .horizontal) {
-          ForEach(ButtonFold.variants(Self.foldable(app))) { fold in pill(fold) }
+        // The first that fits, the most buttons first ("Your buttons", `ButtonFold`): picked from the room the pill is laid
+        // out in, as `ViewThatFits` picks (the first whose ideal width fits, else the last), but here. `ViewThatFits`
+        // keeps every variant it doesn't show alive and unplaced, and one it switched to while the shell animated (the
+        // docked sidebar coming back as a small window widened) had its frames animated in from there, ±2^44 pt: the
+        // title's click area 2^45 pt wide and the pill's views off the window for a moment. Picked here, the variant is a
+        // new view (its `id`), at its place at once, and the one it replaces goes at once (`.identity`); the pill itself
+        // still moves with the shell.
+        // The widths worked out here, once per update of the pill: a resize step, which runs the reader again, only compares.
+        let variants = ButtonFold.variants(Self.foldable(app))
+        let widths = variants.map(idealWidth)
+        GeometryReader { proxy in
+          let fold = variants[widths.firstIndex { $0 <= proxy.size.width } ?? variants.count - 1]
+          pill(fold)
+            .id(fold.id)
+            .transition(.identity)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
         }
+        // As `ViewThatFits` was: the pill's height, and its first variant's width when asked for its own.
+        .frame(idealWidth: widths.first)
+        .frame(height: 30)
       } else {
         pill(nil)
       }
@@ -870,10 +886,29 @@ struct TitleBarPill: View {
     .e2eFrame(miniWindow ? "miniWindow.titleBar.\(tab.id.uuidString)" : side ? "topbar.side.titleBar" : "topbar.titleBar")
   }
 
+  /// With the sidebar hidden by choice, the workspace leads the title (`pill`).
+  private var showsCrumb: Bool {
+    showsWorkspace && (miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true)) && tab.workspace != nil
+  }
+
+  /// The right-hand buttons' room in `pill`: a space slot or an icon each.
+  private func rightButtonsWidth(_ buttons: [PillButton]) -> CGFloat {
+    buttons.reduce(0) { $0 + ($1.isSpace ? ButtonSpaceSlot.pillWidth : iconWidth) }
+  }
+
+  /// `pill(fold)`'s ideal width, as its layout gives it: the left controls' room, the title at its ideal and the right
+  /// buttons' room (the row's two `Spacer`s at their least), with the row's 5 pt spacing. Without reload, which shows
+  /// only while the pill is hovered: hovering never folds the pill's buttons again, and reload takes the title's room
+  /// (`ButtonFit`). Counted, a pill near a fold point swapped its variant under the pointer, which lost the hover.
+  private func idealWidth(_ fold: ButtonFold) -> CGFloat {
+    leftControlsWidth + 10 + ButtonFit.titleMinimum + (showsCrumb ? ButtonFit.breadcrumbMinimum : 0)
+      + rightButtonsWidth(rightButtons(fold, hovered: false))
+  }
+
   /// The pill with `fold`'s buttons out (all of the layout's, for a pill that doesn't fold).
   private func pill(_ fold: ButtonFold?) -> some View {
     let rightButtons = rightButtons(fold)
-    let crumb = showsWorkspace && (miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true)) && tab.workspace != nil
+    let crumb = showsCrumb
     return ZStack {
       HStack(spacing: 5) {
         // As wide as the left side's controls, so the title stays clear of them (centred while there is room).
@@ -921,10 +956,10 @@ struct TitleBarPill: View {
         // Where the title starts: an agent's marker label may use the row up to there (`AgentEdgeLabel`).
         .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { edges.titleMinX = $0; publishTitleGap() }
         .e2eFrame("\(miniWindow ? "miniWindow" : "topbar").title.\(tab.id.uuidString)")
-        // Measured at its least when the pill's variants are tried (`ViewThatFits` takes ideal widths): a variant fits
-        // when its buttons leave the title that much.
+        // Its ideal is its least when the pill's variants are tried (`idealWidth(_:)`): a variant fits when its buttons
+        // leave the title that much.
         .frame(idealWidth: ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0))
-        Spacer(minLength: rightButtons.reduce(0) { $0 + ($1.isSpace ? ButtonSpaceSlot.pillWidth : iconWidth) })
+        Spacer(minLength: rightButtonsWidth(rightButtons))
       }
       .frame(height: 30)
       HStack(alignment: .top, spacing: 0) {

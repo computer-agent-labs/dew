@@ -623,7 +623,8 @@ struct LazySearchOptionsBuilder {
   // MARK: One web app
 
   /// One app's scope ("Slack ›"): the places you've been in it, grouped by kind (each row says its kind), its own search
-  /// for what's typed, and its actions. Picked, a place opens in the app's own page (`openInApp`).
+  /// for what's typed, and its actions. Picked, a row opens in the app's applet here, else a new page; a place already
+  /// open in a page here jumps to it (`openInApp`). "· open": open in the applet or a page of the bar's workspace.
   private func appScopeSections(_ appID: String, name: String) -> [LazySearchSection] {
     let scope = AppScopes.scope(for: appID)
     let places = model.appPlaces(appID)

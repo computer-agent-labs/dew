@@ -263,8 +263,8 @@ enum UIScenarios {
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
       peek, wshud, sitesettings, importsheet, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
-      guidedrop, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater, guideindew, guiderelaunch, guideclosed,
-      guidedark,
+      guidedrop, guidelow, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater,
+      guideindew, guiderelaunch, guideclosed, guidedark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
       setupchromeauthorize, importchromeauthorize, importchromewaiting,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
@@ -320,9 +320,9 @@ enum UIScenarios {
         }
         if self == .extneedsyouprompt { app.extensions?.reviewNewPermissions(ubol) }
         try? await Task.sleep(for: .milliseconds(500))
-      case .guidedrop, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidefoldersindew, .guidefoldersclosed, .guidegranted, .guidelater, .guideindew,
-           .guiderelaunch, .guideclosed, .guidedark:
-        // The guide's strip in each of its states, docked in a stand-in for System Settings' window
+      case .guidedrop, .guidelow, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidefoldersindew, .guidefoldersclosed, .guidegranted,
+           .guidelater, .guideindew, .guiderelaunch, .guideclosed, .guidedark:
+        // The guide's strip in each of its states, docked to a stand-in for System Settings' window
         // (`PermissionGuideSnapshots`: `<name>-docked.png`, `<name>-guide.png`).
         typealias R = PermissionGuide.Request
         // The strip follows the Mac's appearance, not the app's: forced dark here (`PermissionGuide.appearanceOverride`).
@@ -332,6 +332,10 @@ enum UIScenarios {
         case .guidedrop, .guidedark:
           await PermissionGuideSnapshots.run(R(permission: .fullDiskAccess),
                                              phase: .waiting, pane: .fullDiskAccess, name: rawValue, dir: dir)
+        case .guidelow:
+          // System Settings' window 60 pt above the Dock: short of room, the strip over its bottom by what it's short.
+          await PermissionGuideSnapshots.run(R(permission: .fullDiskAccess), phase: .waiting, pane: .fullDiskAccess,
+                                             atScreenBottom: true, name: rawValue, dir: dir)
         case .guidescreen:
           await PermissionGuideSnapshots.run(R(permission: .screenRecording), phase: .waiting,
                                              pane: .screenRecording, name: rawValue, dir: dir)
@@ -1899,8 +1903,8 @@ enum UIScenarios {
         SystemPermission.statusOverride = [:]
         app.preferences.colorScheme = .magic
         app.updatePalette()
-      case .guidedrop, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidefoldersindew, .guidefoldersclosed, .guidegranted, .guidelater, .guideindew,
-           .guiderelaunch, .guideclosed, .guidedark:
+      case .guidedrop, .guidelow, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidefoldersindew, .guidefoldersclosed, .guidegranted,
+           .guidelater, .guideindew, .guiderelaunch, .guideclosed, .guidedark:
         PermissionGuide.shared.cancel()
         if self == .guidedark { PermissionGuide.appearanceOverride = nil }
       case .htmlfullscreen:

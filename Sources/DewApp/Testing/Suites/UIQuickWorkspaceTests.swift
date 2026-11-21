@@ -117,6 +117,70 @@ extension UISuites {
       }
     }
 
+    // A page copied into Side from the bar of Q's New Page (⌘⇧⏎: the side chip, the row's Duplicate) leaves no blank New Page in
+    // Main: Main goes back to the Quick page it showed, the keyboard stays on the copy. The same from
+    // ⌘T's New Page in another workspace. Runs what Q, ⌘T and the pick run (the commands, the bar's model), not the keys.
+    s.test("Quick: a page copied into Side from Q's or ⌘T's bar leaves no New Page in Main",
+           requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let env = system.env
+      let home = try await ctx.workspace(d, "Side copy from Q", tree: [("home", [])])
+      await d.e2eSelectTab(id: home["home"])
+      let homeWS = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == home.ws }, "the test workspace")
+      let homePage = try ctx.unwrap(homeWS.primaryTab, "its page")
+      let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
+      let quickBefore = Set(quick.tabs.map(\.id))
+      let kept = try ctx.unwrap(app.actions.createTab(in: quick, url: try ctx.fixture("/tab", ["n": "kept"])), "a page in Quick")
+      ctx.onCleanup {
+        for page in quick.tabs where !quickBefore.contains(page.id) { app.actions.removingTab(page, userInitiated: false, canUndo: false) }
+      }
+      app.actions.goToTab(kept)
+      try await ctx.waitUntil("Quick shows its page", timeout: 3) { app.currentWorkspace === quick && quick.primaryTab === kept }
+      await d.e2eSelectTab(id: home["home"])
+      try await ctx.waitUntil("back in the test workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
+
+      // Copies `page` into Side from the open bar (⌘⇧⏎): the side chip locked, the row's Duplicate picked.
+      @MainActor func copyIntoSide(_ page: BrowserTab, _ label: String) throws {
+        let model = try ctx.unwrap(system.currentLazySearchModel, "\(label): the bar's model")
+        model.toggleLock(.side)
+        guard let index = model.flatOptions.firstIndex(where: { $0.action == .tab(id: page.id, pendingDeletion: false) }) else {
+          try ctx.fail("\(label): the page's row in \(model.flatOptions.map(\.title))")
+        }
+        model.highlightedIndex = index
+        ctx.expect(model.activeModifiers.contains(.side), "\(label): the side chip")
+        model.chooseSecondary(model.flatOptions[index])
+      }
+
+      env.run(.goToQuick, keyboardShortcut: true)   // Q
+      try await ctx.waitUntil("Q goes to Quick and opens Lazy Search on a New Page", timeout: 3) {
+        app.currentWorkspace === quick && quick.primaryTab?.isFreshNewPage == true && commands.e2eIsCommandBarOpen
+      }
+      try copyIntoSide(kept, "Q")
+      try await ctx.waitUntil("Main back on Quick's page, the copy in Side", timeout: 4) {
+        !commands.e2eIsCommandBarOpen && quick.primaryTab === kept && quick.secondaryTab.map { $0 !== kept && $0.url == kept.url } == true
+      }
+      ctx.expect(!quick.tabs.contains(where: \.isFreshNewPage), "Q's New Page went")
+      ctx.expectEqual(quick.liveState.focusedOn, .secondary, "the keyboard on the copy")
+      ctx.expect(app.currentWorkspace === quick, "still in Quick")
+
+      await d.e2eSelectTab(id: home["home"])
+      try await ctx.waitUntil("back in the test workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
+      env.run(.newPage, keyboardShortcut: true)   // ⌘T
+      try await ctx.waitUntil("⌘T opens Lazy Search on a New Page", timeout: 3) {
+        homeWS.primaryTab?.isFreshNewPage == true && commands.e2eIsCommandBarOpen
+      }
+      try copyIntoSide(homePage, "⌘T")
+      try await ctx.waitUntil("Main back on the workspace's page, the copy in Side", timeout: 4) {
+        !commands.e2eIsCommandBarOpen && homeWS.primaryTab === homePage
+          && homeWS.secondaryTab.map { $0 !== homePage && $0.url == homePage.url } == true
+      }
+      ctx.expect(!homeWS.tabs.contains(where: \.isFreshNewPage), "⌘T's New Page went")
+      ctx.expectEqual(homeWS.liveState.focusedOn, .secondary, "the keyboard on the copy")
+    }
+
     // An empty Quick counts as closed for ⌘↓ / ⌘↑ and the row's swipes (2026-11-17): they pass over it, its tile
     // and ⌘ number stay; with pages they land on it like any workspace, without Lazy Search. Runs the commands and the
     // swipe's own callback path, not the keys and fingers, so it needs no key window.
@@ -227,7 +291,14 @@ extension UISuites {
       let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let shared = try ctx.unwrap(app.library.workspaces.first(where: \.isSharedWithMe), "Shared with me workspace")
       let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
+      let previous = app.currentWorkspace
       let home = try ctx.unwrap(app.actions.createTab(in: shared, url: try ctx.fixture("/nav/a.html"), switchToTab: true), "return page")
+      // Its page goes, so Shared with me hides again, and the window goes back: left there, it stayed in the workspace
+      // column and was the workspace every later test's deleted one went back to.
+      ctx.onCleanup {
+        app.actions.removeTab(home, userInitiated: false, canUndo: false)
+        if let previous, app.library.workspaces.contains(previous) { app.actions.goToWorkspace(previous, userInitiated: false) }
+      }
       let homeID = home.id.uuidString
       _ = try await ctx.readyBrowser(d, w, homeID)
       for iteration in 0..<5 {

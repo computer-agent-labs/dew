@@ -6,26 +6,9 @@ import Foundation
 /// item is written or deleted is decided then, from where it is in the graph.
 @MainActor
 public final class ModelChangeLog {
-  public private(set) var dirtyTabs: [ObjectIdentifier: BrowserTab] = [:]
-  public private(set) var dirtyWorkspaces: [ObjectIdentifier: Workspace] = [:]
-  public private(set) var dirtyFolders: [ObjectIdentifier: PageFolder] = [:]
-  public private(set) var dirtyDividers: [ObjectIdentifier: PageDivider] = [:]
-  /// Pages that are, or were, applets.
-  public private(set) var dirtyApplets: [ObjectIdentifier: BrowserTab] = [:]
-  public private(set) var dirtyProfiles: Set<UUID> = []
-  public private(set) var dirtySites: [ObjectIdentifier: PagePreference] = [:]
-  /// The keys of site rows taken out (`SiteRecord.key(for:)`).
-  public private(set) var removedSites: Set<String> = []
-  public private(set) var dirtyLinkRules: Set<UUID> = []
-  public private(set) var dirtyTweaks: Set<UUID> = []
-  /// Shelves' rows (`ShelfItem.id`).
-  public private(set) var dirtyBookmarks: Set<String> = []
-  /// `SettingKey`s.
-  public private(set) var dirtySettings: Set<String> = []
-  public private(set) var currentWorkspaceDirty = false
-  /// Everything the library holds besides the workspaces is written again, and what it no longer holds deleted (a
-  /// whole library swapped in: an import, a cloud session).
-  public private(set) var libraryDirty = false
+  /// What changed since the last drain. The one list of the kinds of change: a drain hands it over as it is, and a
+  /// failed save's `markChangedAgain` merges it back (`Drained.formUnion`), so a new kind needs adding only there.
+  public private(set) var pending = Drained()
   private var suspended = 0
 
   /// Called on the first change after a drain (schedule a flush).
@@ -33,33 +16,29 @@ public final class ModelChangeLog {
 
   public init() {}
 
-  public var isEmpty: Bool {
-    dirtyTabs.isEmpty && dirtyWorkspaces.isEmpty && dirtyFolders.isEmpty && dirtyDividers.isEmpty && dirtyApplets.isEmpty
-      && dirtyProfiles.isEmpty && dirtySites.isEmpty && removedSites.isEmpty && dirtyLinkRules.isEmpty && dirtyTweaks.isEmpty && dirtyBookmarks.isEmpty && dirtySettings.isEmpty
-      && !currentWorkspaceDirty && !libraryDirty
-  }
+  public var isEmpty: Bool { pending.isEmpty }
 
-  private func record(_ change: () -> Void) {
+  private func record(_ change: (inout Drained) -> Void) {
     guard suspended == 0 else { return }
     let wasEmpty = isEmpty
-    change()
+    change(&pending)
     if wasEmpty && !isEmpty { onFirstChange?() }
   }
 
-  public func touch(_ tab: BrowserTab) { record { dirtyTabs[ObjectIdentifier(tab)] = tab } }
-  public func touch(_ workspace: Workspace) { record { dirtyWorkspaces[ObjectIdentifier(workspace)] = workspace } }
-  public func touch(_ folder: PageFolder) { record { dirtyFolders[ObjectIdentifier(folder)] = folder } }
-  public func touch(_ divider: PageDivider) { record { dirtyDividers[ObjectIdentifier(divider)] = divider } }
-  public func touchApplet(_ tab: BrowserTab) { record { dirtyApplets[ObjectIdentifier(tab)] = tab } }
-  public func touchProfile(_ id: UUID) { record { dirtyProfiles.insert(id) } }
-  public func touch(_ site: PagePreference) { record { dirtySites[ObjectIdentifier(site)] = site } }
-  public func removeSite(key: String) { record { removedSites.insert(key) } }
-  public func touchLinkRule(_ id: UUID) { record { dirtyLinkRules.insert(id) } }
-  public func touchTweak(_ id: UUID) { record { dirtyTweaks.insert(id) } }
-  public func touchBookmark(_ id: String) { record { dirtyBookmarks.insert(id) } }
-  public func touchSetting(_ key: String) { record { dirtySettings.insert(key) } }
-  public func touchCurrentWorkspace() { record { currentWorkspaceDirty = true } }
-  public func touchLibrary() { record { libraryDirty = true } }
+  public func touch(_ tab: BrowserTab) { record { $0.tabsByObject[ObjectIdentifier(tab)] = tab } }
+  public func touch(_ workspace: Workspace) { record { $0.workspacesByObject[ObjectIdentifier(workspace)] = workspace } }
+  public func touch(_ folder: PageFolder) { record { $0.foldersByObject[ObjectIdentifier(folder)] = folder } }
+  public func touch(_ divider: PageDivider) { record { $0.dividersByObject[ObjectIdentifier(divider)] = divider } }
+  public func touchApplet(_ tab: BrowserTab) { record { $0.appletsByObject[ObjectIdentifier(tab)] = tab } }
+  public func touchProfile(_ id: UUID) { record { $0.profiles.insert(id) } }
+  public func touch(_ site: PagePreference) { record { $0.sitesByObject[ObjectIdentifier(site)] = site } }
+  public func removeSite(key: String) { record { $0.removedSites.insert(key) } }
+  public func touchLinkRule(_ id: UUID) { record { $0.linkRules.insert(id) } }
+  public func touchTweak(_ id: UUID) { record { $0.tweaks.insert(id) } }
+  public func touchBookmark(_ id: String) { record { $0.bookmarks.insert(id) } }
+  public func touchSetting(_ key: String) { record { $0.settings.insert(key) } }
+  public func touchCurrentWorkspace() { record { $0.currentWorkspace = true } }
+  public func touchLibrary() { record { $0.library = true } }
 
   public func withoutRecording(_ body: () -> Void) {
     suspended += 1
@@ -67,21 +46,59 @@ public final class ModelChangeLog {
     body()
   }
 
+  /// The items changed, each once (an item changed twice is one row).
   public struct Drained {
-    public var tabs: [BrowserTab] = []
-    public var workspaces: [Workspace] = []
-    public var folders: [PageFolder] = []
-    public var dividers: [PageDivider] = []
-    public var applets: [BrowserTab] = []
-    public var profiles: Set<UUID> = []
-    public var sites: [PagePreference] = []
-    public var removedSites: Set<String> = []
-    public var linkRules: Set<UUID> = []
-    public var tweaks: Set<UUID> = []
-    public var bookmarks: Set<String> = []
-    public var settings: Set<String> = []
-    public var currentWorkspace = false
-    public var library = false
+    var tabsByObject: [ObjectIdentifier: BrowserTab] = [:]
+    var workspacesByObject: [ObjectIdentifier: Workspace] = [:]
+    var foldersByObject: [ObjectIdentifier: PageFolder] = [:]
+    var dividersByObject: [ObjectIdentifier: PageDivider] = [:]
+    /// Pages that are, or were, applets.
+    var appletsByObject: [ObjectIdentifier: BrowserTab] = [:]
+    public internal(set) var profiles: Set<UUID> = []
+    var sitesByObject: [ObjectIdentifier: PagePreference] = [:]
+    /// The keys of site rows taken out (`SiteRecord.key(for:)`).
+    public internal(set) var removedSites: Set<String> = []
+    public internal(set) var linkRules: Set<UUID> = []
+    public internal(set) var tweaks: Set<UUID> = []
+    /// Shelves' rows (`ShelfItem.id`).
+    public internal(set) var bookmarks: Set<String> = []
+    /// `SettingKey`s.
+    public internal(set) var settings: Set<String> = []
+    public internal(set) var currentWorkspace = false
+    /// Everything the library holds besides the workspaces is written again, and what it no longer holds deleted (a
+    /// whole library swapped in: an import, a cloud session).
+    public internal(set) var library = false
+
+    public var tabs: [BrowserTab] { Array(tabsByObject.values) }
+    public var workspaces: [Workspace] { Array(workspacesByObject.values) }
+    public var folders: [PageFolder] { Array(foldersByObject.values) }
+    public var dividers: [PageDivider] { Array(dividersByObject.values) }
+    public var applets: [BrowserTab] { Array(appletsByObject.values) }
+    public var sites: [PagePreference] { Array(sitesByObject.values) }
+
+    public var isEmpty: Bool {
+      tabsByObject.isEmpty && workspacesByObject.isEmpty && foldersByObject.isEmpty && dividersByObject.isEmpty && appletsByObject.isEmpty
+        && profiles.isEmpty && sitesByObject.isEmpty && removedSites.isEmpty && linkRules.isEmpty && tweaks.isEmpty && bookmarks.isEmpty
+        && settings.isEmpty && !currentWorkspace && !library
+    }
+
+    /// Adds `other`'s items. An item in both keeps this side's (the same object either way).
+    mutating func formUnion(_ other: Drained) {
+      tabsByObject.merge(other.tabsByObject) { mine, _ in mine }
+      workspacesByObject.merge(other.workspacesByObject) { mine, _ in mine }
+      foldersByObject.merge(other.foldersByObject) { mine, _ in mine }
+      dividersByObject.merge(other.dividersByObject) { mine, _ in mine }
+      appletsByObject.merge(other.appletsByObject) { mine, _ in mine }
+      profiles.formUnion(other.profiles)
+      sitesByObject.merge(other.sitesByObject) { mine, _ in mine }
+      removedSites.formUnion(other.removedSites)
+      linkRules.formUnion(other.linkRules)
+      tweaks.formUnion(other.tweaks)
+      bookmarks.formUnion(other.bookmarks)
+      settings.formUnion(other.settings)
+      currentWorkspace = currentWorkspace || other.currentWorkspace
+      library = library || other.library
+    }
   }
 
   /// What a drain took out is changed again: its save didn't go through (`SessionStore`), so the next one writes these
@@ -89,42 +106,12 @@ public final class ModelChangeLog {
   /// `withoutRecording`, which only keeps new changes out.
   public func markChangedAgain(_ d: Drained) {
     let wasEmpty = isEmpty
-    for tab in d.tabs { dirtyTabs[ObjectIdentifier(tab)] = tab }
-    for workspace in d.workspaces { dirtyWorkspaces[ObjectIdentifier(workspace)] = workspace }
-    for folder in d.folders { dirtyFolders[ObjectIdentifier(folder)] = folder }
-    for divider in d.dividers { dirtyDividers[ObjectIdentifier(divider)] = divider }
-    for tab in d.applets { dirtyApplets[ObjectIdentifier(tab)] = tab }
-    dirtyProfiles.formUnion(d.profiles)
-    for site in d.sites { dirtySites[ObjectIdentifier(site)] = site }
-    removedSites.formUnion(d.removedSites)
-    dirtyLinkRules.formUnion(d.linkRules)
-    dirtyTweaks.formUnion(d.tweaks)
-    dirtyBookmarks.formUnion(d.bookmarks)
-    dirtySettings.formUnion(d.settings)
-    currentWorkspaceDirty = currentWorkspaceDirty || d.currentWorkspace
-    libraryDirty = libraryDirty || d.library
+    pending.formUnion(d)
     if wasEmpty && !isEmpty { onFirstChange?() }
   }
 
   public func drain() -> Drained {
-    let d = Drained(tabs: Array(dirtyTabs.values), workspaces: Array(dirtyWorkspaces.values), folders: Array(dirtyFolders.values),
-                    dividers: Array(dirtyDividers.values), applets: Array(dirtyApplets.values), profiles: dirtyProfiles,
-                    sites: Array(dirtySites.values), removedSites: removedSites, linkRules: dirtyLinkRules, tweaks: dirtyTweaks, bookmarks: dirtyBookmarks, settings: dirtySettings,
-                    currentWorkspace: currentWorkspaceDirty, library: libraryDirty)
-    dirtyTabs.removeAll(keepingCapacity: true)
-    dirtyWorkspaces.removeAll(keepingCapacity: true)
-    dirtyFolders.removeAll(keepingCapacity: true)
-    dirtyDividers.removeAll(keepingCapacity: true)
-    dirtyApplets.removeAll(keepingCapacity: true)
-    dirtyProfiles.removeAll(keepingCapacity: true)
-    dirtySites.removeAll(keepingCapacity: true)
-    removedSites.removeAll(keepingCapacity: true)
-    dirtyLinkRules.removeAll(keepingCapacity: true)
-    dirtyTweaks.removeAll(keepingCapacity: true)
-    dirtyBookmarks.removeAll(keepingCapacity: true)
-    dirtySettings.removeAll(keepingCapacity: true)
-    currentWorkspaceDirty = false
-    libraryDirty = false
-    return d
+    defer { pending = Drained() }
+    return pending
   }
 }

@@ -40,6 +40,58 @@ selection, Bluetooth) and Chrome made no extension dialog. Again with `SELFTEST_
 ENV (window not key): the phone sign-in reached the app's Bluetooth step, and the quit after took 114 ms in
 `CefShutdown`, no forced exit. E2E: the passkey card specs, `ui/find bar*` and `engine/find: counts…` 10/10.
 
+The ones that waited in `pending/` and joined the 158 release engine together (2026-11-20):
+engine `4C4C4474-5555-3144-A165-6B8BA6BE6306` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order. None changes a
+feature default or touches os_crypt, the cookie store or profile storage. The app looks up 0033's and
+0035's exports; without 0033's it keeps its old prompts, without 0035's it can't copy extensions into other profiles.
+0034 has none.
+
+- `0033-permission-allow-once.patch` (Chrome's "Allow this time" for site prompts and camera / microphone).
+Three exports, no CEF API change: `dew_permission_prompt_allow_once_v1(prompt_id)` makes a
+prompt's next `CEF_PERMISSION_RESULT_ACCEPT` call `PermissionRequestManager::AcceptThisTime` (only when every request
+supports Chrome's temporary grants); `dew_media_allow_once_v1(browser_id, site_url, kinds)` writes Chrome's one-time
+camera / microphone grant (`SessionModel::ONE_TIME`, kept by `OneTimePermissionProvider` in memory only);
+`dew_media_allowed_once_v1(browser_id, site_url)` says which kinds a site has as one. Two CEF files:
+`cef/libcef/browser/permission_prompt.cc` (which 0018 also touches: this applies after it, and keeps out of its hunks'
+context so 0018 still reverse-checks for the source-state check) and `cef/libcef/browser/media_access_query.cc`. Without
+it the app keeps its old prompts ("Always allow" / "Not now"). Built and self-tested on an 8127 tree (2026-11-19).
+
+- `0034-web-bluetooth-chooser-asks-os-permission-first.patch` (no freeze behind macOS's first Bluetooth alert).
+A site's `navigator.bluetooth.requestDevice()` while Dew's Bluetooth answer is still
+undetermined stopped the whole browser until the alert was answered: the chooser's first look at the adapter
+(`GetDevices()`, `IsPowered()`) runs `BluetoothAdapterMac::LazyInitialize()` on the UI thread, whose IOBluetooth calls
+wait for the answer. Google Chrome 157 freezes the same way (upstream). In
+`content/browser/bluetooth/bluetooth_device_chooser_controller.cc`: with the status undetermined the chooser asks
+through `BluetoothAdapter::RequestSystemPermission()` (the call WebAuthn's `BleAdapterManager` uses: a CBCentralManager
+on the main queue raises the alert, and 0031's CONTINUE_ON_SHUTDOWN task touches IOBluetooth off the UI thread), stays
+up (showing its scanning spinner, with no discovery running) and touches nothing until the answer, then checks again:
+denied shows the chooser's not-allowed state, allowed (or still undetermined after a dismissed alert, as
+`BleAdapterManager` treats it) goes on to scanning as before. Once per chooser; a rescan while waiting (Dew's, or one
+from an adapter power change) does nothing. In `device/bluetooth/bluetooth_low_energy_adapter_apple.mm`,
+`RequestSystemPermission()` triggers the prompt only for the first request of a wait (the later ones' callbacks run with
+the same answer): on Mac each trigger posts 0031's `pairedDevices` call, which holds one of the thread pool's two
+BEST_EFFORT slots until the alert is answered, and every chooser (a page may call `requestDevice()` again under the same
+click; Chromium doesn't consume the activation) and WebAuthn asks, so two would stop every other BEST_EFFORT task in the
+browser. It keeps out of 0031's hunk, so 0031 still reverse-checks for the source-state check. An alert that ends with
+no state change would leave later choosers and phone sign-ins waiting (Cancel works) instead of asking again; not seen
+on macOS 27, where a dismissal is a denial. No export, no CEF file, no app change. Not covered: Web Serial's Bluetooth
+serial ports (its chooser reaches the same adapter by another path). Upstreamable with a test (a fake adapter whose
+permission stays undetermined).
+
+- `0035-extension-installs-in-embedder.patch` (extension installs into a profile with no page). Dew copies its
+extensions into separate-cookies workspaces' profiles, into the shared one from such a workspace, and from a private
+page or an import. It made each copy through a hidden Web Store page in that profile, and in Europe Google's consent
+page (consent.google.com) stood in the way. `dew_webstore_install_v1` installs a store extension the way the store's
+own install does once the person said yes: WebstoreInstaller with the no-prompt approval, the store's signed CRX, marked
+as from the store. `dew_unpacked_load_v1` loads an unpacked one as "Load unpacked" does. Both are two new files plus
+two `cef/BUILD.gn` lines, and one exception in CEF's download delegate: CEF rejects a download with no CEF browser of
+its own (`OnDownloadCreated`), so it lets the Web Store installer's (`DownloadSource::EXTENSION_INSTALLER`) through to
+Chrome's installer. No Chromium file is edited. 0035 is independent of 0033 (allow once) and 0034 (Web Bluetooth
+asks macOS first): it took the next free number, and none needs another. Dew's side doesn't fall back: there's no
+hidden store page any more, so it lands only once this engine is the release one, and release packaging then refuses
+a 158 engine without 0035.
+
 | Patch | On 158 | Why |
 |---|---|---|
 | 0006 webauthn-embedder-window | as written for 156 | System passkeys (waiting for Apple's browser passkey capability): Chrome's WebAuthn delegate finds no Views widget for a page in Dew's own NSWindow, and without a window it skips the iCloud Keychain discovery. The patch gives it the window that holds the page now (none for a hidden page's modal request, so a sheet never opens over another page). Three files, `chrome/browser/webauthn/chrome_authenticator_request_delegate{.cc,_mac.h,_mac.mm}`; no export. Applies to 158 unchanged; the 156 copy is in `8078/pending/`. |

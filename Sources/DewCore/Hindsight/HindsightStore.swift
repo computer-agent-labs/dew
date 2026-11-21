@@ -611,7 +611,9 @@ public actor HindsightStore {
 
   // MARK: Forgetting
 
-  /// What a forget took, for Undo (History's Remove): the rows as they were, in memory only.
+  /// What a forget took: how many versions and of which addresses, and for Undo (History's Remove) the rows as they
+  /// were, in memory only. Only a forget of pages keeps the rows (`forget(urls:)`); a range, a site or the keep period
+  /// takes them without reading their text, however many there are (Clear history of a large store).
   public struct Removed: Sendable, Equatable {
     struct Capture: Sendable, Equatable {
       var uuid: String, url: String, site: String, capturedAt: Date, fingerprint: String, characters: Int, flags: Int, hiddenBytes: Int
@@ -621,10 +623,14 @@ public actor HindsightStore {
     /// The store they came from (`HindsightStore.instance`): Undo puts them back only there, never into a store made
     /// since (Delete everything, or Hindsight turned off and on again, while History's Undo was still there).
     var store: UUID?
-    public var isEmpty: Bool { captures.isEmpty }
+    /// The addresses of the pages it took, kept or not.
+    var addresses: Set<String> = []
+    /// How many versions it took, kept or not.
+    var versions = 0
+    public var isEmpty: Bool { versions == 0 }
     /// The addresses of the pages it took.
-    public var urls: Set<URL> { Set(captures.compactMap { URL(string: $0.url) }) }
-    public var count: Int { captures.count }
+    public var urls: Set<URL> { Set(addresses.compactMap(URL.init(string:))) }
+    public var count: Int { versions }
     public init() {}
   }
 
@@ -638,7 +644,7 @@ public actor HindsightStore {
     let urls = try database.writer.read { db in try String.fetchAll(db, sql: "SELECT DISTINCT url FROM capture") }
       .filter { addressHashes.contains(Self.addressHash($0)) }
     guard !urls.isEmpty else { return Removed() }
-    return try remove(where: "url IN (\(urls.map { _ in "?" }.joined(separator: ",")))", urls)
+    return try remove(where: "url IN (\(urls.map { _ in "?" }.joined(separator: ",")))", urls, keep: false)
   }
 
   /// A forget history asked for (`HindsightLink.Forget`).
@@ -650,12 +656,12 @@ public actor HindsightStore {
     }
   }
 
-  /// Every version of these pages goes.
+  /// Every version of these pages goes, kept for Undo.
   @discardableResult
   public func forget(urls: [URL]) throws -> Removed {
     let list = urls.map(\.absoluteString)
     guard !list.isEmpty else { return Removed() }
-    return try remove(where: "url IN (\(list.map { _ in "?" }.joined(separator: ",")))", list)
+    return try remove(where: "url IN (\(list.map { _ in "?" }.joined(separator: ",")))", list, keep: true)
   }
 
   /// Everything of these sites goes (registrable domains, as `AgentSite.site` gives them).
@@ -663,59 +669,84 @@ public actor HindsightStore {
   public func forget(sites: [String]) throws -> Removed {
     let list = sites.map { $0.lowercased() }
     guard !list.isEmpty else { return Removed() }
-    return try remove(where: "site IN (\(list.map { _ in "?" }.joined(separator: ",")))", list)
+    return try remove(where: "site IN (\(list.map { _ in "?" }.joined(separator: ",")))", list, keep: false)
   }
 
   /// What was read from `from` (nil: the start) until `until` (nil: now) goes.
   @discardableResult
   public func forget(from: Date?, until: Date?) throws -> Removed {
     switch (from, until) {
-    case let (from?, until?): return try remove(where: "capturedAt >= ? AND capturedAt <= ?", [from, until])
-    case let (from?, nil): return try remove(where: "capturedAt >= ?", [from])
-    case let (nil, until?): return try remove(where: "capturedAt <= ?", [until])
-    case (nil, nil): return try remove(where: "1", [])
+    case let (from?, until?): return try remove(where: "capturedAt >= ? AND capturedAt <= ?", [from, until], keep: false)
+    case let (from?, nil): return try remove(where: "capturedAt >= ?", [from], keep: false)
+    case let (nil, until?): return try remove(where: "capturedAt <= ?", [until], keep: false)
+    case (nil, nil): return try remove(where: "1", [], keep: false)
     }
   }
 
   /// The keep period: text read before `before` goes. Returns how many versions went.
   @discardableResult
   public func prune(before: Date) throws -> Int {
-    try remove(where: "capturedAt < ?", [before], keep: false).count
+    try remove(where: "capturedAt < ?", [before], keep: false).versions
   }
 
-  /// How many versions were read before `before` (Settings says so before a shorter period deletes them).
+  /// How many pages have text read before `before` (Settings says so before a shorter period deletes it): pages by
+  /// address, as forgetting a page and `stats` count them, so one read on five days is one, not five versions.
   public func count(before: Date) throws -> Int {
-    try database.writer.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM capture WHERE capturedAt < ?", arguments: [before]) ?? 0 }
+    try database.writer.read { db in
+      try Int.fetchOne(db, sql: "SELECT COUNT(DISTINCT url) FROM capture WHERE capturedAt < ?", arguments: [before]) ?? 0
+    }
   }
 
-  private func remove(where condition: String, _ values: [any DatabaseValueConvertible]) throws -> Removed {
-    try remove(where: condition, values, keep: true).removed
+  /// How many rows a forget takes at a time (`remove`).
+  private var removalBatch = 500
+  /// Tests: told each batch's size as it's unindexed, inside the forget's transaction; a throw there stands for a quit
+  /// part-way.
+  private var removalBatchTaken: (@Sendable (Int) throws -> Void)?
+
+  func setRemovalBatch(_ size: Int, taken: (@Sendable (Int) throws -> Void)? = nil) {
+    removalBatch = max(1, size)
+    removalBatchTaken = taken
   }
 
-  /// Unindexes and deletes the matching rows; `keep`: returns them for Undo.
-  private func remove(where condition: String, _ values: [any DatabaseValueConvertible], keep: Bool) throws -> (count: Int, removed: Removed) {
-    let result = try database.writer.write { db in
+  /// Unindexes and deletes the matching rows, `removalBatch` at a time, so a forget of a large store (Clear history)
+  /// holds the matching ids and one batch's addresses, never every page's text: the text is read only with `keep`
+  /// (History's Remove, for its Undo: the pages asked for, which it keeps anyway). The ids come first, from an index,
+  /// and each batch's rows by id after, and the rows go once they're all unindexed: with a read left open, or the rows
+  /// deleted between batches, FTS5 writes out what it holds at every statement, slower with every page forgotten (a
+  /// 5,000-page clear took 27 s instead of 5.6). One transaction for all of it: a quit part-way rolls the whole forget
+  /// back, so the store is never left half-cleared as if cleared, and history (cleared after it) still has what it had.
+  private func remove(where condition: String, _ values: [any DatabaseValueConvertible], keep: Bool) throws -> Removed {
+    let batch = removalBatch
+    let taken = removalBatchTaken
+    let columns = keep ? "id, uuid, url, site, capturedAt, fingerprint, characters, flags, hiddenBytes, content" : "id, url"
+    let removed = try database.writer.write { db in
       var removed = Removed()
       removed.store = instance
-      let rows = try Row.fetchAll(db, sql: """
-        SELECT id, uuid, url, site, capturedAt, fingerprint, characters, flags, hiddenBytes, content FROM capture WHERE \(condition)
-        """, arguments: StatementArguments(values))
-      for row in rows {
-        let id: Int64 = row["id"]
-        try unindex(db, rowID: id)
-        if keep {
-          removed.captures.append(.init(uuid: row["uuid"], url: row["url"], site: row["site"], capturedAt: row["capturedAt"],
-                                        fingerprint: row["fingerprint"], characters: row["characters"], flags: row["flags"],
-                                        hiddenBytes: row["hiddenBytes"], content: row["content"]))
+      let ids = try Int64.fetchAll(db, sql: "SELECT id FROM capture WHERE \(condition)", arguments: StatementArguments(values))
+      for start in stride(from: 0, to: ids.count, by: batch) {
+        let chunk = Array(ids[start..<min(start + batch, ids.count)])
+        let rows = try Row.fetchAll(db, sql: "SELECT \(columns) FROM capture WHERE id IN (\(chunk.map { _ in "?" }.joined(separator: ",")))",
+                                    arguments: StatementArguments(chunk))
+        for row in rows {
+          try unindex(db, rowID: row["id"])
+          removed.addresses.insert(row["url"])
+          if keep {
+            removed.captures.append(.init(uuid: row["uuid"], url: row["url"], site: row["site"], capturedAt: row["capturedAt"],
+                                          fingerprint: row["fingerprint"], characters: row["characters"], flags: row["flags"],
+                                          hiddenBytes: row["hiddenBytes"], content: row["content"]))
+          }
         }
+        removed.versions += rows.count
+        try taken?(rows.count)
       }
+      guard removed.versions > 0 else { return removed }
       try db.execute(sql: "DELETE FROM capture WHERE \(condition)", arguments: StatementArguments(values))
       // The index keeps the deleted rows' words until it's tidied: marked with the delete, so a crash can't lose it.
-      if !rows.isEmpty { try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('untidy', 1)") }
-      return (rows.count, removed)
+      try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('untidy', 1)")
+      return removed
     }
-    if result.0 > 0 { scheduleCompaction() }
-    return result
+    if removed.versions > 0 { scheduleCompaction() }
+    return removed
   }
 
   // MARK: Compaction

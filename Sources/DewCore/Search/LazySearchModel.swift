@@ -102,7 +102,12 @@ public final class LazySearchModel {
   /// The places in a web app you've been, most used first (its scope's rows).
   public func appPlaces(_ appID: String) -> [AppPlace] {
     if let cached = appPlacesCache[appID] { return cached }
-    let places = AppScopes.places(appID: appID, history: snapshot.history, tabs: snapshot.tabs + snapshot.applets)
+    // Open ("· open"): in the applet or a live page of this workspace, where a row can go (`appTarget`); pages elsewhere
+    // still name places, as history does.
+    let places = AppScopes.places(appID: appID, history: snapshot.history, tabs: snapshot.tabs + snapshot.applets) { tab in
+      self.reusesApplet && self.isLive(tab) && (self.snapshot.applets.contains { $0.id == tab.id }
+        || (self.reusesPages && tab.workspaceID == self.snapshot.currentWorkspaceID))
+    }
     appPlacesCache[appID] = places
     return places
   }
@@ -608,6 +613,13 @@ public final class LazySearchModel {
     let side = openInSide
     let here = openHere
     let duplicate = secondaryAction == .duplicate
+    // Into Side from the main window's bar over a New Page in Main (Q's, ⌘T's): once the pick is done and the bar closed,
+    // that New Page goes if Side took the keyboard on another page (`BrowserActions.dropNewPageAfterSidePick`).
+    let newPageUnder = side && !opensInMiniWindow && targetTabID == nil
+      ? ctx.primaryTab.flatMap { $0.isFreshNewPage ? $0.id : nil } : nil
+    // What the split screen showed as the bar opened (nil while it was closed: ⇧⏎ reopening it on its page is a pick too).
+    let sideBefore = ctx.chrome.splitScreenShowing ? ctx.secondaryTabID : nil
+    defer { if disabled, let newPageUnder { ctx.dropNewPageAfterSidePick(newPageUnder, sideBefore: sideBefore) } }
     // The kind of row picked, never the text (docs/analytics.md).
     Analytics.capture(.lazySearchUsed(result: option.action.analyticsKind))
 
@@ -674,13 +686,15 @@ public final class LazySearchModel {
       env.lazySearchAnswerAgent?(id, done, reply)
 
     case let .openInApp(url, appID):
-      // In the app's own page when there's one (its applet first, this workspace's next, then the latest used): Slack
-      // goes to the channel in the Slack applet, not in a new page. ⌘, ⌥ and ⇧ open it as any address would.
-      if !duplicate, !here, !side, !opensInMiniWindow, !isPrivate, let tab = appTab(appID) {
-        // (An applet isn't one of the listed pages: shown as it is.)
-        if snapshot.tabByID[tab.id] != nil { performTab(tab.id, side: false, here: false, duplicate: false) } else { ctx.goToTab(tab.id) }
-        // (The whole address: a Gmail thread or a Telegram chat differs only after "#".)
-        if tab.url?.absoluteString != url.absoluteString { ctx.navigate(tabID: tab.id, to: url) }
+      // In the app's applet here (Slack's DM in the Slack applet), or a place already open in a page here as it is,
+      // else a new page (`appTarget`). An ordinary page of the app is never loaded over: "twitter" ⇥ and a name never
+      // takes the X page you're reading. ⌘, ⌥ and ⇧ open it as any address would. Checked
+      // again on the live page: one closed or moved since the bar opened gets a new page instead.
+      if !duplicate, !here, !side, let target = appTarget(option), let page = ctx.tab(target.tab.id), isLive(page),
+         target.isApplet ? ctx.appletIDs.contains(page.id) && AppScopes.app(for: page.url)?.id == appID
+           : page.workspaceID == snapshot.currentWorkspaceID && appPage(page, isAt: url, appID: appID) {
+        ctx.goToTab(page.id)
+        if target.isApplet, loads(option, in: page) { ctx.navigate(tabID: page.id, to: url) }
       } else {
         open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here && !duplicate, side: side)
       }
@@ -806,21 +820,50 @@ public final class LazySearchModel {
     }
   }
 
+  /// Where a row of an app's scope opens with no modifier, for Enter and its action text (`verb(for:)`): the app's applet
+  /// in the window's workspace; with none, a place already open in a live page of it, the most recently used. Nil: a new
+  /// page in the bar's workspace. A search or an action never jumps to a page, and nothing switches workspace to reuse
+  /// one: a bar opening into another workspace (⌘L in a mini-window) uses the window's applet, never a page
+  /// (`docs/lazy-search-rules.md`).
+  private func appTarget(_ option: LazySearchOption) -> (tab: TabSummary, isApplet: Bool)? {
+    guard case let .openInApp(url, appID) = option.action, reusesApplet else { return nil }
+    if let applet = snapshot.applets.first(where: { isLive($0) && AppScopes.app(for: $0.url)?.id == appID }) {
+      return (applet, true)
+    }
+    guard option.isAppPlace, reusesPages else { return nil }
+    let page = snapshot.tabs.filter { isLive($0) && $0.workspaceID == snapshot.currentWorkspaceID && appPage($0, isAt: url, appID: appID) }
+      .max { ($0.lastAccessed ?? .distantPast) < ($1.lastAccessed ?? .distantPast) }
+    return page.map { ($0, false) }
+  }
+
+  /// Whether a row loads its address in the app's applet: a search or an action always does; a place not when the
+  /// applet already shows it.
+  private func loads(_ option: LazySearchOption, in applet: TabSummary) -> Bool {
+    guard case let .openInApp(url, appID) = option.action, option.isAppPlace else { return true }
+    return !appPage(applet, isAt: url, appID: appID)
+  }
+
+  /// A page shows the place at `url`: that very address (the whole of it: a Gmail thread or a Telegram chat differs only
+  /// after "#"; and a page still loading has no title to read), or the app's reading of its address (a Slack thread is in
+  /// its channel).
+  private func appPage(_ tab: TabSummary, isAt url: URL, appID: String) -> Bool {
+    tab.url?.absoluteString == url.absoluteString
+      || AppScopes.places(appID: appID, history: [], tabs: [tab]).contains { $0.url.absoluteString == url.absoluteString }
+  }
+
+  /// The bar may reuse the app's applet (`snapshot.applets`: the window's workspace's): not privately or into a
+  /// mini-window (those open a row as any address).
+  private var reusesApplet: Bool { !opensInMiniWindow && !isPrivate }
+  /// …and a page of it: only when it opens into the workspace in front (going to one elsewhere would switch the window).
+  private var reusesPages: Bool { reusesApplet && destinationWorkspaceID == snapshot.currentWorkspaceID }
+
+  /// Not a page being closed.
+  private func isLive(_ tab: TabSummary) -> Bool { !tab.isPendingDeletion && !snapshot.pendingTabIDs.contains(tab.id) }
+
   /// Tab rows: reopen closed tabs, ⌘ duplicate (into the current workspace), ⇧ bring into split screen, else jump
   /// (switching workspace). Where the bar's pages go is private (an incognito workspace, or a private page's URL edited in
   /// a mini-window): a page of another workspace opens there instead (`opensHere`). A private page's address never goes
   /// into a normal workspace or page (it would be saved, synced and added to history there).
-  /// The page a web app's places open in: its applet in this workspace, else an open page of it here, else the most
-  /// recently used one anywhere (not one being closed).
-  private func appTab(_ appID: String) -> TabSummary? {
-    func ofApp(_ tab: TabSummary) -> Bool {
-      !tab.isPendingDeletion && !snapshot.pendingTabIDs.contains(tab.id) && AppScopes.app(for: tab.url)?.id == appID
-    }
-    if let applet = snapshot.applets.first(where: ofApp) { return applet }
-    let tabs = snapshot.tabs.filter(ofApp).sorted { ($0.lastAccessed ?? .distantPast) > ($1.lastAccessed ?? .distantPast) }
-    return tabs.first { $0.workspaceID == snapshot.currentWorkspaceID } ?? tabs.first
-  }
-
   private func performTab(_ id: UUID, side: Bool, here: Bool, duplicate: Bool) {
     let ctx = env.context
     guard let tab = snapshot.tabByID[id] else { return }
@@ -885,6 +928,14 @@ public final class LazySearchModel {
       default:
         break
       }
+    }
+    if case .openInApp = option.action {
+      // "Jump" only when Enter shows a place as it is; under ⌥ the modifiers say it ("Replace current page").
+      let modifiers = pressedModifiers.union(lockedModifiers).intersection(allowedModifiers(for: option))
+      if modifiers.contains(.here) { return nil }
+      if modifiers == .side { return "Open in a Side Page" }
+      guard modifiers.isEmpty, let target = appTarget(option) else { return "Open" }
+      return target.isApplet && loads(option, in: target.tab) ? "Open" : "Jump"
     }
     return option.verb ?? option.action.verb
   }

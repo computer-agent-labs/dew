@@ -126,6 +126,7 @@ struct FindBarView: View {
     // frame), so the frame's appearance left the count and the arrows light on white.
     .colorScheme(ifSet: tint.colorScheme)
     .onExitCommand(perform: done)
+    .task { await askForFocusAgain() }
     .onAppear {
       isFocused = true
       // Opened with a query (the Find pasteboard's, or this page's last search): its matches at once, so Return steps
@@ -161,6 +162,27 @@ struct FindBarView: View {
 
   private func step(forward: Bool) {
     browser?.find(find.findQuery, forward: forward, matchCase: false, findNext: true)
+  }
+
+  /// How many times, and how far apart, the field asks for the keys again after the bar appears.
+  static let focusRetries = 5
+  static let focusRetryInterval: Duration = .milliseconds(30)
+
+  /// ⌘F's field asks for the keys as the bar appears (`onAppear`), but SwiftUI can drop a focus asked for in the turn its
+  /// view comes in, while the field isn't in the window's focus loop yet: on a busy Mac the page kept the keys and the
+  /// typing went there (measured on a test Mac after heavy pages: a Peek's bar every time, a pane's sometimes). It asks
+  /// again a few frames later, until it has them. A click meanwhile is the person's own choice of where the keys go and
+  /// ends it.
+  private func askForFocusAgain() async {
+    // Only a click stops it. A focus move made from the keyboard within its ~150 ms on a busy Mac (⌘L right after ⌘F,
+    // say) isn't caught, and the field could take the keys back; stopping on a key press too would close that gap.
+    let clicks = ClickWatch()
+    defer { clicks.stop() }
+    for _ in 0..<Self.focusRetries {
+      try? await Task.sleep(for: Self.focusRetryInterval)
+      guard !Task.isCancelled, !isFocused, !clicks.clicked else { return }
+      isFocused = true
+    }
   }
 
   /// Done, Esc: the search ends with the bar (a debounced one too, which ran after the bar had closed), its count goes
@@ -219,5 +241,25 @@ struct FindBarView: View {
       pasteboard.setString(query, forType: .string)
     }
     target.browser?.find(query, forward: true, matchCase: false, findNext: false)
+  }
+}
+
+/// Notes a click in the app while the find field asks for the keys again (`FindBarView.askForFocusAgain`).
+@MainActor
+private final class ClickWatch {
+  private(set) var clicked = false
+  private var monitor: Any?
+
+  init() {
+    // Pointer action: none — a click only ends the find field's asking for the keys again; the click goes on as it is
+    monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+      MainActor.assumeIsolated { self?.clicked = true }
+      return event
+    }
+  }
+
+  func stop() {
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
   }
 }

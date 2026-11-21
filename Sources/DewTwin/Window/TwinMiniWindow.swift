@@ -424,7 +424,7 @@ final class TwinMiniWindowRoot: NSView {
     let card = fullscreen ? bounds : CGRect(x: 8, y: headerHeight, width: max(0, bounds.width - 16), height: max(0, bounds.height - headerHeight - 8))
     let radius = fullscreen ? 0 : ShellGeometry.cardCornerRadius(windowCornerRadius: windowRadius)
     let inset: CGFloat = fullscreen ? 0 : ShellGeometry.cardOutlineInset
-    let page = card.insetBy(dx: inset, dy: inset)
+    let page = card.insetWithin(dx: inset, dy: inset)   // MiniWindowRootView's: never `CGRect.null` for a card under its outline
     host.frame = page
     suggestions?.frame = page
     host.cornerRadius = max(0, radius - inset)

@@ -773,8 +773,8 @@ struct SignInOrDivider: View {
   }
 }
 
-/// "© Computer Agent Labs, Inc. <year> · Privacy Policy" (the policy opens in the default browser: signed out, the
-/// app has no pages to open it in).
+/// "© Computer Agent Labs, Inc. <year> · Privacy Policy" (the policy opens in the default browser: signed out, the app
+/// has no pages to open it in).
 struct SignInFooter: View {
   var body: some View {
     HStack(spacing: 0) {
