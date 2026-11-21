@@ -225,6 +225,91 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertNil(env.modals.showingInMiniWindowTabID, "the main window is key")
   }
 
+  /// A modal a key mini-window opens in the browser window brings that window forward with the keyboard; a cancel
+  /// gives the mini-window the keyboard back, anything that acted leaves it there.
+  func testAModalForTheBrowserWindowFromAMiniWindowBringsItForwardAndACancelGoesBack() async {
+    let mini = UUID()
+    func fromMini(_ modal: Modal) {
+      context.miniWindowTabID = mini
+      context.clearLog()
+      env.modals.present(modal)
+    }
+    let forward = "bringWindowForward", back = "returnToMiniWindow(\(mini))"
+
+    fromMini(.lazySearch(LazySearchRequest(filter: .command)))
+    XCTAssertEqual(context.log.filter { $0 == forward }.count, 1, "⌘K from a mini-window: the browser window comes forward")
+    XCTAssertEqual(env.modals.presentedFromMiniWindowTabID, mini)
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertTrue(context.log.contains(back), "Esc: back to the mini-window")
+    XCTAssertEqual(context.miniWindowTabID, mini)
+
+    fromMini(.accountPreferences(nil))
+    env.modals.present(.help)
+    XCTAssertEqual(env.modals.presentedFromMiniWindowTabID, mini, "replaced in the browser window: the way back stays")
+    env.modals.clickOut(keyboardShortcut: false)
+    XCTAssertTrue(context.log.contains(back), "a click outside: back to the mini-window")
+
+    fromMini(.accountPreferences(nil))
+    env.modals.dismissCancelled()
+    XCTAssertTrue(context.log.contains(back), "Settings' close button: back to the mini-window")
+
+    // Closed by the key that opened it: nothing ran, a cancel as Esc is.
+    for id in [CommandID.lazySearchCommands, .accountPreferences] {
+      context.miniWindowTabID = mini
+      context.clearLog()
+      env.run(id, keyboardShortcut: true)
+      env.run(id, keyboardShortcut: true)
+      XCTAssertNil(env.modals.modal)
+      XCTAssertTrue(context.log.contains(back), "\(id) again: back to the mini-window")
+    }
+    fromMini(.workspaceOverview)
+    env.modals.toggle(.workspaceOverview) { $0 == .workspaceOverview }
+    XCTAssertTrue(context.log.contains(back), "the Workspaces sheet's toggle: back to the mini-window")
+
+    // A Cancel button: back once it closes the modal; one that goes back to a parent modal keeps the way back for it.
+    fromMini(.help)
+    env.modals.cancelling { env.modals.present(.archivedWorkspaces) }
+    XCTAssertFalse(context.log.contains(back), "a Cancel back to a parent modal: still up")
+    XCTAssertEqual(env.modals.presentedFromMiniWindowTabID, mini)
+    env.modals.cancelling { env.modals.dismiss() }
+    XCTAssertTrue(context.log.contains(back), "a Cancel that closes it: back to the mini-window")
+
+    // Another agent's command (`dew run`, `dew press`, `dew ui`) leaves the person's mini-window the keyboard.
+    context.miniWindowTabID = mini
+    context.clearLog()
+    await AgentInput.during { env.run(.lazySearchCommands, keyboardShortcut: true) }
+    XCTAssertFalse(context.log.contains(forward), "an agent's ⌘K: the mini-window keeps the keyboard")
+    XCTAssertNil(env.modals.presentedFromMiniWindowTabID)
+    env.modals.dismissCancelled()
+    XCTAssertFalse(context.log.contains(back))
+
+    fromMini(.lazySearch(LazySearchRequest()))
+    env.modals.dismiss()
+    XCTAssertFalse(context.log.contains(back), "a pick: the browser window keeps the keyboard")
+    XCTAssertNil(env.modals.presentedFromMiniWindowTabID)
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertFalse(context.log.contains(back), "nothing up: no way back")
+
+    fromMini(.savePassword(host: "example.com", username: "u", password: "p", editing: false))
+    XCTAssertFalse(context.log.contains(forward), "shown in the mini-window: nothing comes forward")
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertFalse(context.log.contains(back))
+    fromMini(.lazySearch(LazySearchRequest(text: "x", modifiers: .here, tabID: mini)))
+    XCTAssertFalse(context.log.contains(forward), "its address edited there")
+    context.miniWindowTabID = mini
+    context.clearLog()
+    env.presentQuickSearch()
+    XCTAssertFalse(context.log.contains(forward), "⌥⌘N's bar: its own panel")
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertFalse(context.log.contains(back))
+
+    context.miniWindowTabID = nil
+    context.clearLog()
+    env.modals.present(.help)
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertEqual(context.log.filter { $0 == forward || $0.hasPrefix("returnToMiniWindow") }, [], "from the browser window: as before")
+  }
+
   /// The mini-window's address is edited in the mini-window; any other bar shows in the main window.
   func testEditingAMiniWindowsAddressShowsTheBarThere() {
     let mini = UUID()

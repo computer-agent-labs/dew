@@ -323,6 +323,11 @@ public protocol CommandContext: AnyObject {
   /// Called when a modal is presented or dismissed: the app should make the window first responder while a modal is
   /// up and return focus to the page afterwards, and ignore page mouse-moves.
   func modalPresentationDidChange(isPresented: Bool)
+  /// A modal presented from the key mini-window shows in this browser window: it comes forward and becomes key, while
+  /// Dew is the active app (`ModalCenter.bringBrowserWindowForward`).
+  func bringWindowForwardFromMiniWindow()
+  /// That modal was cancelled: `tabID`'s mini-window, if still open, comes back in front and key (`ModalCenter.returnToMiniWindow`).
+  func returnToMiniWindow(_ tabID: UUID)
   /// The profiles (`BrowserProfile`), Personal first.
   var profiles: [BrowserProfile] { get }
   /// Websites with stored data in a profile (`nil` = Personal, the shared one).
@@ -548,6 +553,8 @@ public extension CommandContext {
 public extension CommandContext {
   func image(for url: URL) async -> NSImage? { nil }
   func modalPresentationDidChange(isPresented: Bool) {}
+  func bringWindowForwardFromMiniWindow() {}
+  func returnToMiniWindow(_ tabID: UUID) {}
   var profiles: [BrowserProfile] { [.personal()] }
   func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] { [] }
   func clearWebsiteData(domains: [String]?, profileID: UUID?) async {}

@@ -104,6 +104,8 @@ public final class CommandEnvironment {
     self.keyboard = KeyboardModeState()
     modals.delegate = self
     modals.miniWindowTabID = { [weak self] in self?.context.miniWindowTabID }
+    modals.bringBrowserWindowForward = { [weak self] in self?.context.bringWindowForwardFromMiniWindow() }
+    modals.returnToMiniWindow = { [weak self] in self?.context.returnToMiniWindow($0) }
   }
 
   /// Commands act on `context` from now on (another browser window became the active one).

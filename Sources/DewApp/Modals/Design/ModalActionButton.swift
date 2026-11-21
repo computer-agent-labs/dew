@@ -6,6 +6,7 @@ import SwiftUI
 /// the hints on the leading side to keep the title centred.
 struct ModalActionButtonView: View {
   @Environment(Palette.self) private var palette: Palette?
+  @Environment(\.commandEnvironment) private var env
   let button: ModalButton
   let skinny: Bool
   /// Injected after the button's own action (sensitive operations dismiss after acting).
@@ -26,8 +27,13 @@ struct ModalActionButtonView: View {
 
   var body: some View {
     let button = Button {
-      self.button.action()
-      afterAction?()
+      // A Cancel that closes the modal is a cancel as Esc is: back to the mini-window it was opened from (`ModalCenter`).
+      if self.button.style == .cancelAction, let modals = env?.modals {
+        modals.cancelling { self.button.action(); afterAction?() }
+      } else {
+        self.button.action()
+        afterAction?()
+      }
     } label: {
       HStack(spacing: 0) {
         if skinny {

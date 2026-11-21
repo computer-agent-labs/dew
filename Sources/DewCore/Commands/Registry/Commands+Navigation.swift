@@ -296,7 +296,7 @@ extension Commands {
         CommandRow(title: "Lazy Search", subtitle: "search your pages or jump to an existing one", icon: .symbol("magnifyingglass"),
                    category: .lazySearch, keywords: "go to page", priority: .medium)
       }) { inv in
-        if inv.modals.modal?.isLazySearch == true { inv.modals.dismiss() } else { inv.env.presentLazySearch(keyboardShortcut: inv.keyboardShortcut) }
+        if inv.modals.modal?.isLazySearch == true { inv.modals.dismissCancelled() } else { inv.env.presentLazySearch(keyboardShortcut: inv.keyboardShortcut) }
       },
 
       CommandDefinition(.editMainPageLink, row: { env in
@@ -313,7 +313,7 @@ extension Commands {
         CommandRow(title: "Search history", icon: .symbol("clock"), category: .lazySearch, priority: .high)
       }) { inv in
         if inv.modals.modal?.isLazySearch == true {
-          inv.modals.dismiss()
+          inv.modals.dismissCancelled()
         } else {
           inv.modals.present(.lazySearch(LazySearchRequest(filter: .history)), keyboardShortcut: inv.keyboardShortcut)
         }
@@ -324,7 +324,7 @@ extension Commands {
                    category: .lazySearch, keywords: "go to page split screen", priority: .low)
       }) { inv in
         if inv.modals.modal == .lazySearch(LazySearchRequest(modifiers: .side)) {
-          inv.modals.dismiss()
+          inv.modals.dismissCancelled()
         } else {
           inv.env.presentLazySearch(inSide: true, keyboardShortcut: inv.keyboardShortcut)
         }
@@ -343,7 +343,7 @@ extension Commands {
                    keywords: "palette functions help tools", priority: .critical)
       }) { inv in
         if case .lazySearch(let request) = inv.modals.modal, request.filter == .command {
-          inv.modals.dismiss()
+          inv.modals.dismissCancelled()
         } else {
           inv.modals.present(.lazySearch(LazySearchRequest(filter: .command)), keyboardShortcut: inv.keyboardShortcut)
         }

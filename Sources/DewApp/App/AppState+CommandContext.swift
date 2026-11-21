@@ -819,6 +819,20 @@ extension AppState: CommandContext {
     }
   }
 
+  /// A command modal presented from the key mini-window shows here: this window comes forward with the keyboard, so the
+  /// bar takes the typing instead of the mini-window's page. Never activates Dew from another app.
+  func bringWindowForwardFromMiniWindow() {
+    guard NSApp.isActive, let window, !window.isKeyWindow else { return }
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  /// That modal was cancelled: the mini-window it came from has the keyboard again, in front, if it's still open and
+  /// this window still has the keyboard (nothing else was picked meanwhile).
+  func returnToMiniWindow(_ tabID: UUID) {
+    guard NSApp.isActive, window?.isKeyWindow == true, let mini = effects.miniWindows.window(for: tabID), mini.isVisible else { return }
+    mini.makeKeyAndOrderFront(nil)
+  }
+
   var profiles: [BrowserProfile] { library.profiles }
 
   /// Preferences › Websites › Data: the sites with cookies in a profile (`profileID` nil: Personal, the shared one).

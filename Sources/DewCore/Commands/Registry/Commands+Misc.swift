@@ -12,7 +12,7 @@ extension Commands {
         case 1: inv.env.toggleExtensionPopup(active[0].id)
         default:
           // Old guard checked `.lazySearch` (bug: pressing E again didn't close the launcher); fixed to toggle.
-          if inv.modals.modal == .extensionLauncher { inv.modals.dismiss() } else { inv.modals.present(.extensionLauncher, keyboardShortcut: inv.keyboardShortcut) }
+          if inv.modals.modal == .extensionLauncher { inv.modals.dismissCancelled() } else { inv.modals.present(.extensionLauncher, keyboardShortcut: inv.keyboardShortcut) }
         }
       },
 
@@ -256,7 +256,7 @@ extension Commands {
         CommandRow(title: "Dew Settings", icon: .symbol("gearshape.fill"), category: .settingsPrivacy,
                    keywords: "settings preferences customize shortcuts credits account", priority: .low)
       }) { inv in
-        if case .accountPreferences = inv.modals.modal { inv.modals.dismiss() } else { inv.modals.present(.accountPreferences(nil), keyboardShortcut: inv.keyboardShortcut) }
+        if case .accountPreferences = inv.modals.modal { inv.modals.dismissCancelled() } else { inv.modals.present(.accountPreferences(nil), keyboardShortcut: inv.keyboardShortcut) }
       },
 
       CommandDefinition(.setDefaultBrowser, fixedRow: {
@@ -444,7 +444,7 @@ extension Commands {
       CommandRow(title: "Show quick actions", icon: .symbol("magnifyingglass"), category: .advanced, priority: .high)
     }) { inv in
       if inv.modals.modal?.isLazySearch == true {
-        inv.modals.dismiss()
+        inv.modals.dismissCancelled()
       } else {
         inv.modals.present(.lazySearch(LazySearchRequest(filter: .newDocs)), keyboardShortcut: inv.keyboardShortcut)
       }
