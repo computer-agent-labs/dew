@@ -260,7 +260,7 @@ final class E2ERunner {
       ctx.capture(w, "failure")
     }
     // After the failure's capture, which shows them.
-    for line in await E2ELeftoverWindows.closeLeftovers(after: "\(suite.name)/\(test.name)", before: windowsBefore,
+    for line in await E2ELeftoverWindows.closeLeftovers(after: "\(suite.name)/\(test.name)", before: windowsBefore + ctx.keptOpenWindows,
                                                         outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
     return E2ETestResult(suite: suite.name, name: test.name, status: status, reason: reason, startedAt: started,
                          durationMs: Double(e2eNowNs() - t0) / 1e6, assertions: ctx.assertions, steps: ctx.steps, metrics: ctx.metrics,

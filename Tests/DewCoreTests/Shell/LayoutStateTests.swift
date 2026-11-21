@@ -464,6 +464,65 @@ final class LayoutStateTests: ShellTestCase {
     XCTAssertTrue(after.leftPanelFloatingEnabled)
   }
 
+  /// Each window saves its own sidebar, as native values in its own layout, never the plain keys
+  /// every window shared.
+  func testEachWindowSavesItsOwnSidebar() {
+    let (a, b) = (UUID(), UUID())
+    let first = LayoutState(store: ShellLayoutStore(defaults: testDefaults, windowID: a))
+    let second = LayoutState(store: ShellLayoutStore(defaults: testDefaults, windowID: b))
+    first.leftPanelWidth = 0
+    second.leftPanelFloatingEnabled = false
+    second.leftPanelWidth = 240
+
+    let firstAgain = LayoutState(store: ShellLayoutStore(defaults: testDefaults, windowID: a))
+    let secondAgain = LayoutState(store: ShellLayoutStore(defaults: testDefaults, windowID: b))
+    XCTAssertFalse(firstAgain.showLeftPanel, "the first window's hidden sidebar")
+    XCTAssertTrue(firstAgain.leftPanelFloatingEnabled)
+    XCTAssertTrue(secondAgain.showLeftPanel, "the second window's docked one")
+    XCTAssertFalse(secondAgain.leftPanelFloatingEnabled)
+    XCTAssertEqual(secondAgain.leftPanelWidth, 240)
+    XCTAssertTrue(WindowLayouts.all(in: testDefaults)[b.uuidString]?["leftPanelWidth"] is NSNumber)
+    for key in LayoutState.DefaultsKey.all { XCTAssertNil(testDefaults.object(forKey: key), key) }
+  }
+
+  /// Focus mode isn't restored at launch: a window quit in it comes back with its sidebar as it was
+  /// before, docked, not focus mode's hidden floating one; made small in focus mode, it docks again once wide.
+  func testAWindowQuitInFocusModeComesBackWithItsSidebarFromBefore() {
+    let before = makeLayout()
+    before.leftPanelFloatingEnabled = false
+    before.leftPanelWidth = 260
+    AppFocusState(layout: before, scheduler: scheduler).toggleFocusMode()
+    before.toggleLeftPanel(focusMode: true)
+    XCTAssertTrue(before.leftPanelFloatingEnabled, "focus mode's sidebar floats")
+
+    let after = makeLayout()
+    XCTAssertTrue(after.showLeftPanel)
+    XCTAssertFalse(after.leftPanelFloatingEnabled, "docked, as before focus mode")
+    XCTAssertEqual(after.leftPanelWidth, 260)
+
+    before.updateWindowWidth(800)
+    let small = makeLayout()
+    XCTAssertTrue(small.isSmallWindow)
+    XCTAssertFalse(small.showLeftPanel, "hidden while the window is small")
+    small.updateWindowWidth(1400)
+    XCTAssertTrue(small.showLeftPanel && !small.leftPanelFloatingEnabled, "docked again once wide")
+
+    // Docked, made small (hidden, remembers docked), focus mode, widened, quit in focus mode: ending it would dock the
+    // sidebar (`AppFocusState`'s hand-over), so the window comes back docked.
+    let docked = makeLayout()
+    docked.updateWindowWidth(1400)
+    docked.leftPanelFloatingEnabled = false
+    docked.leftPanelWidth = 260
+    docked.updateWindowWidth(800)
+    AppFocusState(layout: docked, scheduler: scheduler).toggleFocusMode()
+    docked.updateWindowWidth(1400)
+    let widened = makeLayout()
+    XCTAssertFalse(widened.isSmallWindow)
+    XCTAssertTrue(widened.showLeftPanel, "shown, as ending focus mode would have left it")
+    XCTAssertFalse(widened.leftPanelFloatingEnabled, "docked, as ending focus mode would have left it")
+    XCTAssertEqual(widened.leftPanelWidth, 260)
+  }
+
   func testSavedWidthIsClampedToMaximum() {
     let layout = makeLayout()
     layout.leftPanelWidth = 450

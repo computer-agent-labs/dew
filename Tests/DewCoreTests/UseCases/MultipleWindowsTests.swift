@@ -156,20 +156,21 @@ final class MultipleWindowsTests: XCTestCase {
     XCTAssertFalse(library.allTabs.contains(fresh))
   }
 
-  /// A small window opening behind the active one hides its own sidebar; the next launch's first window still gets the
-  /// active window's layout. Once it is the active one, its layout is the one saved.
-  func testOnlyTheActiveWindowsLayoutIsSaved() {
+  /// A small window opening behind the active one hides its own sidebar, and the active window's stays as it was; each
+  /// window's layout comes back as its own, active or not.
+  func testEachWindowsLayoutComesBackAsItsOwn() {
     let defaults = UserDefaults(suiteName: "windows-layout-save-\(UUID())")!
-    let active = LayoutState(defaults: defaults)
+    let (a, b) = (UUID(), UUID())
+    let active = LayoutState(store: ShellLayoutStore(defaults: defaults, windowID: a))
     active.updateWindowWidth(1400)
-    let other = LayoutState(defaults: defaults)
-    other.persists = false
+    let other = LayoutState(store: ShellLayoutStore(defaults: defaults, windowID: b))
     other.updateWindowWidth(800)
     XCTAssertFalse(other.showLeftPanel, "small: its sidebar hides")
-    XCTAssertTrue(LayoutState(defaults: defaults).showLeftPanel, "the active window's sidebar is what's saved")
-    other.persists = true
-    XCTAssertFalse(LayoutState(defaults: defaults).showLeftPanel, "the window made active saves its own layout")
-    XCTAssertTrue(LayoutState(defaults: defaults).isSmallWindow)
+    XCTAssertTrue(LayoutState(store: ShellLayoutStore(defaults: defaults, windowID: a)).showLeftPanel,
+                  "the active window's sidebar is still its own")
+    let otherAgain = LayoutState(store: ShellLayoutStore(defaults: defaults, windowID: b))
+    XCTAssertTrue(otherAgain.isSmallWindow)
+    XCTAssertFalse(otherAgain.showLeftPanel, "the other window's is its own")
   }
 }
 

@@ -37,6 +37,9 @@ final class E2EContext {
   private(set) var logLines: [String] = []
   /// When set, every step re-checks that the app is active and this window is key.
   var guardWindow: NSWindow?
+  /// A browser window this test leaves open on purpose (a relaunch's `persist-write`: open at quit, for the next launch
+  /// to restore): the runner doesn't close it after the test (`E2ELeftoverWindows`).
+  var keptOpenWindows: [AppState] = []
   /// Things to clean up when the test ends (browsers, windows, observers).
   private var cleanups: [@MainActor () async -> Void] = []
   /// Run after every `onCleanup` body, in the order they were added (`onLateCleanup`).
