@@ -150,9 +150,13 @@ final class TwinExtensionsManager: NSView {
     let inner = bounds.insetBy(dx: 15, dy: 15)
     header.showInfo = showInfo
     let hh = header.height(width: inner.width)
-    header.frame = CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: hh)
-    var y = inner.minY + hh + 10
     let nh = nudge.height(width: inner.width)
+    // Taller than the panel (a narrow one with the nudge open): the scroll view gets nothing and the rest, centred as
+    // SwiftUI centres a VStack bigger than its frame, runs over at the top and the bottom alike.
+    let overflow = max(0, hh + 10 + (showInfo ? nh + 10 : 0) - inner.height)
+    let top = inner.minY - (overflow / 2).rounded()
+    header.frame = CGRect(x: inner.minX, y: top, width: inner.width, height: hh)
+    var y = top + hh + 10
     TwinLayerMotion.set(nudge, frame: CGRect(x: inner.minX, y: y, width: inner.width, height: nh), animation: animation)
     // A plain layout pass leaves a running fade alone; the nudge hides once it has faded out.
     let opacity: CGFloat = showInfo ? 1 : 0
