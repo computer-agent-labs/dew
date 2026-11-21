@@ -7,7 +7,7 @@ import AppKit
 /// tests that need the front passed there and failed in every other pass; 2026-11-20). The Finder being there doesn't
 /// prevent it: macOS picked Dew with the Finder running. So when Dew becomes the active app, it gives the front to the
 /// Finder itself (as the `ui click` specs' `ActivationWatch.putBehind`), once:
-/// - only while Dew is the frontmost app (the notice comes after another app took the front back: nothing to give);
+/// - only while Dew is the active app (the notice can come after another app took the front back: nothing to give);
 /// - the Finder activated from Dew while Dew holds the front (`yieldActivation`), which macOS's cooperative activation
 ///   honours only then, so it never takes the front from a foreground run that has it;
 /// - still active 0.5 s later (no Finder, or it's relaunching): one plain deactivate;
@@ -57,7 +57,8 @@ final class E2EBackgroundFront {
   /// The real one: AppKit and the Finder.
   static func live() -> E2EBackgroundFront {
     E2EBackgroundFront(Actions(
-      isFrontmost: { NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier },
+      // `NSApp.isActive`, not the frontmost app: that updates later, and could still name the app before Dew.
+      isFrontmost: { NSApp.isActive },
       isActive: { NSApp.isActive },
       activateFinder: {
         guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")

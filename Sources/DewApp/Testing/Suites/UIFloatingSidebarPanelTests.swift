@@ -42,8 +42,8 @@ extension UISuites {
         app.setLeftPanel(showing: shown, floating: floating)
       }
       let height = try ctx.unwrap(w.contentView, "content view").bounds.height
-      /// With the edge: a real hover reveal (and hide) needs the window key; a background run sets what it sets.
-      let edgeWorks = w.isKeyWindow && !E2EBackground.enabled
+      /// With the edge: a real hover reveal (and hide) needs the window key.
+      let edgeWorks = w.isKeyWindow
 
       @MainActor func card() -> NSRect? { browser.view.superview.map { $0.convert($0.bounds, to: nil) } }
       @MainActor func page() -> NSRect { browser.view.convert(browser.view.bounds, to: nil) }
