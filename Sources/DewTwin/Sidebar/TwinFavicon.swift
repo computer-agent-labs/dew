@@ -166,12 +166,12 @@ final class TwinFavicon: NSView {
       if imageLayer.contentsScale != scale { imageLayer.contentsScale = scale }
       placeImage(box, cornerRadius: cornerRadius, opacity: 1, gravity: .resize)
     } else if shown.loading {
-      // Today's `Image(systemName: "app.fill").resizable().frame(width: size, height: size)`: the symbol's alignment rect
+      // Today's `Image(systemName: "app.fill").resizable().frame(width: size, height: size)`: the glyph's ink
       // stretched to the box, not its image with margins (`TwinSymbols.resizableFrame`; 11.8 pt for today's 14.6),
       // drawn at the point size that makes it about that big (SwiftUI draws it at its final size, not a 15 pt one scaled).
-      let point = TwinSymbols.alignment("app.fill", pointSize: size).map { size * size / $0.rect.width } ?? size
+      let point = TwinSymbols.inkBox("app.fill", pointSize: size, appearance: effectiveAppearance).map { size * size / $0.rect.width } ?? size
       let symbol = TwinSymbols.image("app.fill", pointSize: point, color: .labelColor, appearance: effectiveAppearance, scale: scale)
-      let frame = TwinSymbols.alignment("app.fill", pointSize: point).map { TwinSymbols.resizableFrame($0, in: box, fit: false) } ?? box
+      let frame = TwinSymbols.inkBox("app.fill", pointSize: point, appearance: effectiveAppearance).map { TwinSymbols.resizableFrame($0, in: box, fit: false) } ?? box
       // Grey: no saturation to change.
       setContents(symbol?.image)
       placeImage(frame, cornerRadius: 0, opacity: 0.1, gravity: .resize)

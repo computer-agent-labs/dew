@@ -223,18 +223,18 @@ final class TwinTrafficLights: NSView {
                               to: (isKey ? color.opacity(0.5) : NSColor.secondaryLabelColor.opacity(0.5)).cgColor(in: appearance),
                               animation: motion)
       // The glyph fits a box half the light (the minus √2 times that, as wide as the others' diagonal): today's
-      // `.resizable().aspectRatio(contentMode: .fit)`, which fits the symbol's alignment rect, not its image with margins
+      // `.resizable().aspectRatio(contentMode: .fit)`, which fits the glyph's ink, not its image with margins
       // (`TwinSymbols.resizableFrame`), its frame's origin on the window's pixel grid as SwiftUI puts it.
       let box = symbol == "minus" ? (size.width / 2) * 2.squareRoot() : size.width / 2
       if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .heavy, color: color.opacity(0.5), appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2),
-         let alignment = TwinSymbols.alignment(symbol, pointSize: 12, weight: .heavy) {
+         let ink = TwinSymbols.inkBox(symbol, pointSize: 12, weight: .heavy, appearance: appearance) {
         image.apply(to: glyph)
         let cell = CGRect(x: (size.width - box) / 2, y: (size.height - box) / 2, width: box, height: box)
-        var frame = TwinSymbols.resizableFrame(alignment, in: cell, fit: true)
-        let k = frame.width / alignment.image.width
-        let fitted = CGRect(x: frame.minX + alignment.rect.minX * k, y: frame.minY + alignment.rect.minY * k,
-                            width: alignment.rect.width * k, height: alignment.rect.height * k)
+        var frame = TwinSymbols.resizableFrame(ink, in: cell, fit: true)
+        let k = frame.width / ink.image.width
+        let fitted = CGRect(x: frame.minX + ink.rect.minX * k, y: frame.minY + ink.rect.minY * k,
+                            width: ink.rect.width * k, height: ink.rect.height * k)
         let snapped = TwinPixelSnap.snap(fitted, in: self).origin
         frame = frame.offsetBy(dx: snapped.x - fitted.minX, dy: snapped.y - fitted.minY)
         glyph.frame = frame
