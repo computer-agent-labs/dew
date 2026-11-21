@@ -2051,8 +2051,19 @@ final class TwinBreadcrumb: NSView {
     slash.textColor = ink
     self.ink = ink
     setAccessibilityLabel(title ?? "")
-    naturalWidth = iconBox + 4 + (name.intrinsicContentSize.width - 4) + 4 + 1 + (slash.intrinsicContentSize.width - 4) + 1
+    nameWords = Self.wordsWidth(name, scale: scale)
+    slashWords = Self.wordsWidth(slash, scale: scale)
+    naturalWidth = iconBox + 4 + nameWords + 4 + 1 + slashWords + 1
     needsLayout = true
+  }
+
+  /// The name's and "/"'s own widths, rounded up to the device pixel as SwiftUI sizes a `Text`. A label's
+  /// intrinsic width less its 4 pt of insets rounds up to the point: at 2x the breadcrumb came out up to a point wider
+  /// than today's (macOS 27: the name a device pixel left of today's, the title after it one right).
+  private var nameWords: CGFloat = 0
+  private var slashWords: CGFloat = 0
+  private static func wordsWidth(_ label: NSTextField, scale: CGFloat) -> CGFloat {
+    (label.attributedStringValue.size().width * scale).rounded(.up) / scale
   }
 
   override func layout() {
@@ -2063,15 +2074,19 @@ final class TwinBreadcrumb: NSView {
     TwinPixelSnap.place(icon, CGRect(x: (iconBox - iconSize.width) / 2, y: (h - iconSize.height) / 2, width: iconSize.width,
                                      height: iconSize.height), in: self)
     let ss = slash.intrinsicContentSize
-    let slashX = bounds.width - 1 - (ss.width - 4) - 2
+    let slashX = bounds.width - 1 - slashWords - 2
     slash.frame = CGRect(x: slashX, y: (h - ss.height) / 2, width: ss.width, height: ss.height)
     let ns = name.intrinsicContentSize
     let nameX = iconBox + 4
-    name.frame = CGRect(x: nameX - 2, y: (h - ns.height) / 2, width: max(0, min(ns.width, slashX + 2 - 1 - 4 - nameX + 4)), height: ns.height)
+    // The name's room; when its words fit, the label keeps its whole width (it may reach into the gap by under a point),
+    // so a press, which shows the label, never cuts the name short.
+    let room = max(0, slashX + 2 - 1 - 4 - nameX + 4)
+    let fits = room + 0.001 >= nameWords + 4
+    name.frame = CGRect(x: nameX - 2, y: (h - ns.height) / 2, width: fits ? ns.width : min(ns.width, room), height: ns.height)
     // At rest, as SwiftUI draws the label inside `pressShrink`: each piece on its own layer, scaled 0.9999 about the
     // label's centre (the whole breadcrumb). Not while held, nor with the name cut short.
     guard restWords.count == 2 else { return }
-    let words = !press.isPressed && name.frame.width >= ns.width && !name.stringValue.isEmpty
+    let words = !press.isPressed && fits && !name.stringValue.isEmpty
     let k = TwinRestScaledWords.restScale
     let centre = CGPoint(x: bounds.midX, y: bounds.midY)
     if words {
