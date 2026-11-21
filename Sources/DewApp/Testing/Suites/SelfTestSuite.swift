@@ -339,6 +339,30 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expectEqual(fc.handBacks, 2, "a later activation (after the window) is handed back again")
       }
 
+      // The host's split runs (a mixed spec's untagged tests as a background pass, the tagged ones in the foreground
+      // lane): each side runs exactly its tests, together all of them once, and a side with none of a suite drops it.
+      s.test("runner: --e2e-foreground=only|skip keeps exactly the tagged / untagged tests of a selection") { ctx in
+        let mixed = E2ESuite("fg-mixed") { m in
+          m.test("a plain") { _ in }
+          m.test("b front", requires: [.shellDriver, .foreground]) { _ in }
+          m.test("c plain", requires: [.fixtures]) { _ in }
+        }
+        let plain = E2ESuite("fg-plain") { p in p.test("d plain") { _ in } }
+        let front = E2ESuite("fg-front") { f in f.test("e front", requires: [.foreground]) { _ in } }
+        let suites = [mixed, plain, front]
+        func names(_ sel: [(E2ESuite, [E2ETestCase])]) -> [String] { sel.flatMap { s, t in t.map { "\(s.name)/\($0.name)" } } }
+        let spec = "fg-*,fg-mixed/b*"
+        let all = names(E2ERegistry.select(spec, from: suites, foreground: nil))
+        let skip = names(E2ERegistry.select(spec, from: suites, foreground: .skip))
+        let only = names(E2ERegistry.select(spec, from: suites, foreground: .only))
+        ctx.expectEqual(all, names(E2ERegistry.select(spec, from: suites)), "no filter: the selection as before")
+        ctx.expectEqual(skip, ["fg-mixed/a plain", "fg-mixed/c plain", "fg-plain/d plain"], "skip: the untagged tests, in order")
+        ctx.expectEqual(only, ["fg-mixed/b front", "fg-front/e front"], "only: the tagged tests, in order")
+        ctx.expectEqual(Set(skip + only), Set(all), "the two sides together are the whole selection")
+        ctx.expect(Set(skip).isDisjoint(with: only), "no test on both sides")
+        ctx.expect(E2ERegistry.select("fg-front", from: suites, foreground: .skip).isEmpty, "a side with no test of the spec selects nothing")
+      }
+
       s.test("runner: timeout helper abandons a hung body") { ctx in
         let t0 = e2eNowNs()
         let outcome = await withTimeout(0.2) { try await Task.sleep(nanoseconds: 5_000_000_000) }

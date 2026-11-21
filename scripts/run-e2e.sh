@@ -48,6 +48,12 @@
 #   --screenshots-appear-active  background mode draws Dew as in front, for captures that are for people (shots in a PR
 #                   or a brief): Dew's own reads of key window, main window and app-active say yes (app:
 #                   --e2e-screenshots-appear-active). Never for tests that check focus or activity
+#   --foreground-tests only|skip  only the tests that require .foreground, or only the others (app: --e2e-foreground):
+#                   a runner can run a mixed spec's untagged tests as a background pass and only the tagged ones in the
+#                   foreground. A side with no test passes (exit 0). DEW_E2E_FOREGROUND_TESTS=only|skip does the same
+#   SPEC "A;B"      separate launches, in order, each on a fresh profile ("A,B" is one launch running A's tests then B's)
+#   --list-phases   print the app launches SPEC takes (one suite spec a line) and exit: relaunch is persist-write,
+#                   persist-verify and quit-clean; most specs are themselves
 #   --strict-foreground  don't run tests while a system alert (UserNotificationCenter/SecurityAgent) keeps the app
 #                   inactive (default: run; failures in that state are reported as ENV-BLOCKED)
 #   DEW_E2E_DEW_API=URL  the Dew server the app signs in to instead of the mock (the `sync-convex` runs)
@@ -67,6 +73,7 @@ source "$ROOT/scripts/e2e-background.sh"
 log() { print -r -- "[run-e2e $(date +%H:%M:%S)] $*" }
 
 SPEC="all"; BUILD=1; CONFIG=Debug; MOCK=0; CAPTURE=1; TIMEOUT=900; TIMEOUT_SET=0; EXTRA=""; KEEP=0; OPEN=0; PHASE_ARGS=(); STRICT_FG=0; SOURCE_PROFILE=""
+FG_TESTS="${DEW_E2E_FOREGROUND_TESTS:-}"; LIST_PHASES=0
 APP_OVERRIDE="${DEW_E2E_APP:-}"
 while (( $# )); do
   case "$1" in
@@ -82,6 +89,8 @@ while (( $# )); do
     --profile) SOURCE_PROFILE="${2:A}"; shift ;;
     --open) OPEN=1 ;;
     --screenshots-appear-active) EXTRA="${EXTRA:+$EXTRA }--e2e-screenshots-appear-active" ;;
+    --foreground-tests) FG_TESTS="$2"; shift ;;
+    --list-phases) LIST_PHASES=1 ;;
     --strict-foreground) STRICT_FG=1 ;;   # never run while another process's alert keeps the app inactive
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     --launch-phase) PHASE_ARGS=("$2" "$3" "$4"); shift 3 ;;   # internal: one app launch inside the GUI lock
@@ -90,6 +99,41 @@ while (( $# )); do
   esac
   shift
 done
+
+[[ "$FG_TESTS" == (|only|skip) ]] || { echo "--foreground-tests takes only or skip, not '$FG_TESTS'" >&2; exit 2 }
+
+# The app launches SPEC takes, in order ("SUITE-SPEC:RESET", RESET 1 for a fresh profile), and their own arguments.
+# `--list-phases` prints the specs: a runner can classify a spec that is several launches (relaunch, quit-marks…) by
+# the suites those launches run.
+typeset -a PHASES
+typeset -A PHASE_EXTRA   # spec → app arguments for that launch alone
+resolve_phases() {
+  case "$SPEC" in
+    relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
+    quit-marks)
+      PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")
+      [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] || export DEW_E2E_APP_ENV="${DEW_E2E_APP_ENV:+$DEW_E2E_APP_ENV }DEW_QUIT_MARKS=1" ;;
+    quit-stress) PHASES=(); for n in {1..50}; do PHASES+=("quit-stress-$n:1"); done ;;   # QuitSuites.quitStressLaunches
+    launch-stress-b[1-4])   # a batch of 25 of LaunchStressSuites' 100 launches (short jobs on a shared Mac)
+      # A hung launch is sampled and ended after 90 s, not the 900 s default (a fixed limit: not scaled to its tests).
+      (( TIMEOUT_SET )) || { DEW_E2E_TIMEOUT=90; DEW_E2E_TIMEOUT_GIVEN=1; }
+      PHASES=(); b=${SPEC#launch-stress-b}; for n in {$(( (b - 1) * 25 + 1 ))..$(( b * 25 ))}; do PHASES+=("launch-stress-$n:1"); done ;;
+    all) PHASES=("all:1" "covered-windows:1") ;;   # A launch of its own: see keep_showing.
+    account-migration)
+      PHASES=("account-migration-seed:1" "account-migration-verify:0")
+      PHASE_EXTRA=(account-migration-seed "--account-data=off" account-migration-verify "--account-data") ;;
+    sync-cookie-signout*)   # each account's data in its own folder, as for its users (automated runs keep one by default)
+      PHASES=("$SPEC:1"); PHASE_EXTRA=("$SPEC" "--account-data") ;;
+    engine-guard)
+      PHASES=("engine-guard-write:1" "engine-guard-kill:1" "engine-guard-refuse:0")
+      PHASE_EXTRA=(engine-guard-write "--engine-data-guard" engine-guard-kill "--engine-data-guard"
+                   engine-guard-refuse "--engine-data-guard") ;;
+    # "A;B": launches of their own, in that order, each on a fresh profile (order isolation without --exec).
+    *\;*) PHASES=(); for part in ${(s:;:)SPEC}; do [[ -n "${part// /}" ]] && PHASES+=("$part:1"); done ;;
+    *) PHASES=("$SPEC:1") ;;
+  esac
+}
+(( LIST_PHASES )) && { resolve_phases; for p in "${PHASES[@]}"; do print -r -- "${p%:*}"; done; exit 0 }
 
 DERIVED="$ROOT/build/DerivedData"
 APP="$DERIVED/Build/Products/$CONFIG/Dew.app"
@@ -121,6 +165,7 @@ run_app() {
   (( reset )) && [[ -z "$DEW_E2E_REAL_PROFILE" ]] && args+=(--reset-state)
   [[ -n "$DEW_E2E_REAL_PROFILE" ]] && args+=(--e2e-private)
   (( DEW_E2E_STRICT_FG )) || args+=(--e2e-allow-inactive)
+  [[ -n "${DEW_E2E_FOREGROUND_TESTS:-}" ]] && args+=("--e2e-foreground=$DEW_E2E_FOREGROUND_TESTS")
   (( DEW_E2E_CAPTURE )) && args+=(--in-process-gpu)
   [[ "${DEW_E2E_SCREEN_CAPTURE:-}" == 1 ]] && args+=(--e2e-screen-capture)
   (( DEW_E2E_MOCK )) && args+=(--mock-engine)
@@ -454,7 +499,7 @@ export DEW_E2E_REAL_PROFILE="$SOURCE_PROFILE"
 export DEW_E2E_APP="$APP"
 export DEW_E2E_PROFILE="$PROFILE" DEW_E2E_FX_URL="$FX_URL" DEW_E2E_MOCK="$MOCK" DEW_E2E_CAPTURE="$CAPTURE" \
        DEW_E2E_TIMEOUT="$TIMEOUT" DEW_E2E_TIMEOUT_GIVEN="$TIMEOUT_SET" DEW_E2E_TIMEOUT_PER_TEST="${DEW_E2E_TIMEOUT_PER_TEST:-20}" \
-       DEW_E2E_EXTRA="$EXTRA" DEW_E2E_STRICT_FG="$STRICT_FG"
+       DEW_E2E_EXTRA="$EXTRA" DEW_E2E_STRICT_FG="$STRICT_FG" DEW_E2E_FOREGROUND_TESTS="$FG_TESTS"
 log "fixtures at $FX_URL"
 
 # Short, filesystem-safe directory name for a spec (long globs → prefix + checksum).
@@ -463,36 +508,20 @@ phase_dir() {
   if (( ${#clean} > 48 )); then print -r -- "${clean[1,40]}-$(print -rn -- "$1" | cksum | cut -d' ' -f1)"; else print -r -- "$clean"; fi
 }
 
-typeset -a PHASES
-typeset -A PHASE_EXTRA   # spec → app arguments for that launch alone
-case "$SPEC" in
-  relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
-  quit-marks)
-    PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")
-    [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] || export DEW_E2E_APP_ENV="${DEW_E2E_APP_ENV:+$DEW_E2E_APP_ENV }DEW_QUIT_MARKS=1" ;;
-  quit-stress) PHASES=(); for n in {1..50}; do PHASES+=("quit-stress-$n:1"); done ;;   # QuitSuites.quitStressLaunches
-  launch-stress-b[1-4])   # a batch of 25 of LaunchStressSuites' 100 launches (short jobs on a shared Mac)
-    # A hung launch is sampled and ended after 90 s, not the 900 s default (a fixed limit: not scaled to its tests).
-    (( TIMEOUT_SET )) || { DEW_E2E_TIMEOUT=90; DEW_E2E_TIMEOUT_GIVEN=1; }
-    PHASES=(); b=${SPEC#launch-stress-b}; for n in {$(( (b - 1) * 25 + 1 ))..$(( b * 25 ))}; do PHASES+=("launch-stress-$n:1"); done ;;
-  all) PHASES=("all:1" "covered-windows:1") ;;   # A launch of its own: see keep_showing.
-  account-migration)
-    PHASES=("account-migration-seed:1" "account-migration-verify:0")
-    PHASE_EXTRA=(account-migration-seed "--account-data=off" account-migration-verify "--account-data") ;;
-  sync-cookie-signout*)   # each account's data in its own folder, as for its users (automated runs keep one by default)
-    PHASES=("$SPEC:1"); PHASE_EXTRA=("$SPEC" "--account-data") ;;
-  engine-guard)
-    PHASES=("engine-guard-write:1" "engine-guard-kill:1" "engine-guard-refuse:0")
-    PHASE_EXTRA=(engine-guard-write "--engine-data-guard" engine-guard-kill "--engine-data-guard"
-                 engine-guard-refuse "--engine-data-guard") ;;
-  *) PHASES=("$SPEC:1") ;;
-esac
+resolve_phases
+
+# Each launch's folder: the spec's, with -2, -3… for the same spec again ("A;A" reruns back to back).
+typeset -a PHASE_DIRS; typeset -A dir_seen
+for phase in "${PHASES[@]}"; do
+  d="$(phase_dir "${phase%:*}")"; (( dir_seen[$d]++ )); (( dir_seen[$d] > 1 )) && d="$d-${dir_seen[$d]}"; PHASE_DIRS+=("$d")
+done
 
 RC=0
 RESULTS=()
-for phase in "${PHASES[@]}"; do
+for (( pi = 1; pi <= ${#PHASES}; pi++ )); do
+  phase="${PHASES[$pi]}"
   spec="${phase%:*}"; reset="${phase##*:}"
-  out="$WORK/out-$(phase_dir "$spec")"
+  out="$WORK/out-${PHASE_DIRS[$pi]}"
   # Only the app launch holds its place in the GUI queue (shared with other runs via scripts/with-gui-lock.sh): alone
   # in the foreground, side by side with other background runs in background mode. Stress and perf suites run alone
   # either way (`all` has stress in it).
@@ -507,9 +536,9 @@ for phase in "${PHASES[@]}"; do
 done
 
 # ---- collect ----
-for phase in "${PHASES[@]}"; do
-  spec="${phase%:*}"; out="$WORK/out-$(phase_dir "$spec")"
-  [[ -d "$out" ]] && rsync -a "$out/" "$DEST/$(phase_dir "$spec")/"
+for (( pi = 1; pi <= ${#PHASES}; pi++ )); do
+  out="$WORK/out-${PHASE_DIRS[$pi]}"
+  [[ -d "$out" ]] && rsync -a "$out/" "$DEST/${PHASE_DIRS[$pi]}/"
 done
 cp "$WORK/fixture-server.log" "$WORK/fixtures.json" "$DEST/" 2>/dev/null
 [[ -f "$WORK/build.log" ]] && cp "$WORK/build.log" "$DEST/"

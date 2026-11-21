@@ -62,6 +62,11 @@ final class E2ERunner {
   func release(_ o: AnyObject) { retained[ObjectIdentifier(o)] = nil }
 
   var spec: String { options.e2eSuite ?? "all" }
+  /// `--e2e-foreground=only|skip` (run-e2e.sh `--foreground-tests`): only the tests that require `.foreground`, or only
+  /// the others. Any other value runs everything, as before.
+  var foregroundFilter: E2ERegistry.ForegroundFilter? {
+    options.passthroughSwitches["e2e-foreground"].flatMap { $0 }.flatMap(E2ERegistry.ForegroundFilter.init(rawValue:))
+  }
 
   // MARK: Run
 
@@ -77,7 +82,13 @@ final class E2ERunner {
       await finish(exitCode: 0)
       return
     }
-    let selection = E2ERegistry.select(spec, from: all)
+    let unfiltered = E2ERegistry.select(spec, from: all)
+    let selection = E2ERegistry.select(spec, from: all, foreground: foregroundFilter)
+    // `--e2e-foreground=only|skip` that leaves nothing of a selection that matched: nothing to run on that side, a pass.
+    if let foregroundFilter, !unfiltered.allSatisfy({ $0.1.isEmpty }), selection.isEmpty {
+      await finish(exitCode: 0, note: "--e2e-foreground=\(foregroundFilter.rawValue): none of the tests '\(spec)' selects is on that side; nothing to run")
+      return
+    }
     if selection.isEmpty || selection.allSatisfy({ $0.1.isEmpty }) {
       e2eLog.error("no tests match --e2e=\(self.spec, privacy: .public)")
       writeCatalog(all)
@@ -401,7 +412,8 @@ final class E2ERunner {
 
   private func writeCatalog(_ suites: [E2ESuite]) {
     let cat = suites.map { s -> [String: Any] in
-      ["suite": s.name, "explicitOnly": s.explicitOnly, "summary": s.summary,
+      // foregroundFilter: this app takes `--e2e-foreground=only|skip` (the host's split runs check for it).
+      ["suite": s.name, "explicitOnly": s.explicitOnly, "summary": s.summary, "foregroundFilter": true,
        "tests": s.tests.map { ["name": $0.name, "tags": $0.tags, "timeout": $0.timeout, "requires": $0.requirements.map(\.rawValue).sorted()] }]
     }
     if let data = try? JSONSerialization.data(withJSONObject: cat, options: [.prettyPrinted, .sortedKeys]) {
