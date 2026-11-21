@@ -47,8 +47,8 @@ enum E2EScreenshotsAppearActive {
 
   /// The window that would be key in front.
   static var frontWindow: NSWindow? {
-    if let madeKey, madeKey.isVisible { return madeKey }
-    return frontAtRefresh
+    // Until it closes, whether shown yet or not (background mode shows a new window only once it is on the test desktop).
+    madeKey ?? frontAtRefresh
   }
 
   private static func suitableFront() -> NSWindow? {
@@ -71,6 +71,14 @@ enum E2EScreenshotsAppearActive {
     forceBool(NSWindow.self, "isKeyWindow") { object in (object as? NSWindow).map { $0 === frontWindow } ?? false }
     // The window the run makes key is the one in front (a mini-window, a second window).
     noteMadeKey()
+    // The window made key closes (or is miniaturized): the frontmost suitable one is again the one in front. Not on an
+    // order-out: background mode orders a new window out and in again as it moves it to the test desktop.
+    for name in [NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification] {
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+        let window = note.object as? NSWindow
+        MainActor.assumeIsolated { if window === madeKey { madeKey = nil; frontAtRefresh = suitableFront() } }
+      }
+    }
     e2eLog.notice("\(switchName, privacy: .public): Dew draws as in front")
   }
 
