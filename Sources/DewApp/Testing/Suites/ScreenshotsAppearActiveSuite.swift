@@ -52,7 +52,7 @@ extension SelfTestSuites {
   /// Background mode with and without `--e2e-screenshots-appear-active`: off, Dew reads itself as not in front (as
   /// background mode always did); on, as in front: active, its front window key and main.
   static func addScreenshotsAppearActiveTest(_ s: E2ESuite) {
-    s.test("background: --e2e-screenshots-appear-active makes Dew's own reads say it's in front, and only with it", requires: [.shellDriver]) { ctx in
+    s.test("background: --e2e-screenshots-appear-active makes Dew draw as in front (the window made key is the key one), and only with it", requires: [.shellDriver]) { ctx in
       if !E2EBackground.enabled { try ctx.skip("background mode only (in front, Dew is active either way)") }
       let (_, w) = try await ctx.shell()
       let box = ActiveStateBox()
@@ -62,14 +62,27 @@ extension SelfTestSuites {
       defer { host.removeFromSuperview() }
       host.layoutSubtreeIfNeeded()
       await ctx.sleep(0.3)
-      let front = E2EScreenshotsAppearActive.frontWindow
-      ctx.log("appear active \(E2EScreenshotsAppearActive.enabled): active \(NSApp.isActive), front window is the test's \(front === w), key \(w.isKeyWindow), main \(w.isMainWindow), SwiftUI \(String(describing: box.state))")
+      ctx.log("appear active \(E2EScreenshotsAppearActive.enabled): active \(NSApp.isActive) (really \(E2EScreenshotsAppearActive.realIsActive)), key \(w.isKeyWindow), SwiftUI \(String(describing: box.state))")
+      ctx.expect(!E2EScreenshotsAppearActive.realIsActive, "macOS doesn't have Dew active (background mode)")
       if E2EScreenshotsAppearActive.enabled {
         ctx.expect(NSApp.isActive, "Dew reads itself active")
-        ctx.expect(front === w && w.isKeyWindow && w.isMainWindow && NSApp.keyWindow === w, "its front window is key and main")
+        ctx.expect(w.isKeyWindow, "its front window is the key one")
         ctx.expect(box.state == .key, "SwiftUI's controlActiveState is .key", String(describing: box.state))
-        ctx.expect(NSWorkspace.shared.frontmostApplication?.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-                   "macOS still has another app in front (only Dew's own reads changed)")
+        // A second window made key (as the run does: `makeKeyAndOrderFront`) is the key one; the first isn't any more.
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let windows = try ctx.unwrap(app.services.windows, "windows")
+        let before = windows.open.count
+        app.openNewWindow()
+        try await ctx.waitUntil("a second window opens", timeout: 4) { windows.open.count == before + 1 }
+        let second = try ctx.unwrap(windows.open.last(where: { $0 !== app }), "the second window's state")
+        let w2 = try ctx.unwrap(second.window, "the second window")
+        ctx.onCleanup { if !second.isClosed { w2.close() } }
+        w2.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("the second window is the key one", timeout: 3) { w2.isKeyWindow }
+        ctx.expect(!w.isKeyWindow, "the first window isn't key while the second is")
+        w2.close()
+        w.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("the first window is the key one again", timeout: 3) { w.isKeyWindow }
       } else {
         ctx.expect(!NSApp.isActive && !w.isKeyWindow, "without the switch: not active, its window not key")
         ctx.expect(box.state != .key, "without the switch: SwiftUI's controlActiveState isn't .key", String(describing: box.state))
