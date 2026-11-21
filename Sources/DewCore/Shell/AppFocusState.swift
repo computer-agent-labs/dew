@@ -68,6 +68,10 @@ public final class AppFocusState {
 
   /// Whether the sidebar was docked and shown when focus mode was entered (`nil` outside focus mode).
   public private(set) var focusModeCache: Bool?
+  /// A small window's "docks when widened", taken over while focus mode lasts (`LayoutState.takeDockWhenWidened`):
+  /// widening during focus mode docks nothing, and the sidebar docks again when focus mode ends. Apart from
+  /// `focusModeCache`, which the top bar reads as "focus mode floated a docked sidebar" (its workspace crumb).
+  private var focusModeTookSmallWindowDock = false
 
   /// Set when focus mode toggles; the UI clears it when the `.slowSmooth` animation completes.
   public var focusModeAnimating: Bool = false
@@ -96,16 +100,26 @@ public final class AppFocusState {
 
     if enabled {
       focusModeCache = layout.showLeftPanel && !layout.leftPanelFloatingEnabled
+      focusModeTookSmallWindowDock = layout.takeDockWhenWidened()
       if layout.showLeftPanel && !paletteShowsBackground {
         focusModeLeftPanelAnimating = true
       }
       layout.showLeftPanel = false
       layout.leftPanelFloatingEnabled = true
     } else {
-      let cache = focusModeCache ?? false
+      let cache = (focusModeCache ?? false) || focusModeTookSmallWindowDock
       focusModeCache = nil
-      layout.leftPanelFloatingEnabled = !cache
-      layout.showLeftPanel = cache
+      focusModeTookSmallWindowDock = false
+      if layout.isSmallWindow {
+        // A small window keeps the sidebar floating and hidden (`LayoutState.isSmallWindow`); one docked before focus
+        // mode docks again once the window widens. Docked here, split screen could leave the page ~20 pt wide.
+        layout.leftPanelFloatingEnabled = true
+        layout.showLeftPanel = false
+        if cache { layout.dockWhenWidened() }
+      } else {
+        layout.leftPanelFloatingEnabled = !cache
+        layout.showLeftPanel = cache
+      }
       if layout.showLeftPanel && !paletteShowsBackground {
         focusModeLeftPanelAnimating = true
       }
