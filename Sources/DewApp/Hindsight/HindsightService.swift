@@ -316,7 +316,7 @@ final class HindsightService: HindsightControlling {
     }
   }
 
-  /// How many versions a keep period would delete now (Settings asks before a shorter one does).
+  /// How many pages a keep period would delete text of now (Settings asks before a shorter one does).
   func wouldDelete(keepMonths: Int?) async -> Int {
     var settings = preferences.settings
     settings.keepMonths = keepMonths

@@ -196,7 +196,10 @@ final class HindsightStoreTests: XCTestCase {
 
   func testTheKeepPeriodDeletesOlderTextAtOnce() async throws {
     let store = try makeStore()
-    try await store.keep(page("https://old.example", "Old", bread), calendar: calendar)
+    // One page read on three days, its text changed each time: three versions, one page.
+    for (n, offset) in [0, 1, 2].enumerated() {
+      try await store.keep(page("https://old.example", "Old", bread + " Edit \(n).", at: Double(offset) * day), calendar: calendar)
+    }
     try await store.keep(page("https://new.example", "New", bread, at: 200 * day), calendar: calendar)
     let now = start.addingTimeInterval(220 * day)
     var settings = HindsightSettings(isOn: true)
@@ -205,9 +208,9 @@ final class HindsightStoreTests: XCTestCase {
     settings.keepMonths = 3
     let cutoff = settings.cutoff(now: now, calendar: calendar)!
     let older = try await store.count(before: cutoff)
-    XCTAssertEqual(older, 1)
+    XCTAssertEqual(older, 1, "Settings' warning counts pages, not each day's version of one")
     let pruned = try await store.prune(before: cutoff)
-    XCTAssertEqual(pruned, 1)
+    XCTAssertEqual(pruned, 3, "every version read before then goes")
     let left = try await store.search(HindsightSearch("flour"), now: now).map(\.url.host)
     XCTAssertEqual(left, ["new.example"])
   }
