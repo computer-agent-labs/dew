@@ -438,6 +438,7 @@ extension UISuites {
         presses += 1
       }
       _ = try await shown(ctx, page(far["t"]), in: w, "its page, once the card is in view")
+      _ = ctx.capture(w, "far-card-pages")
     }
 
     s.test("workspace overview: an incognito workspace's card keeps its pages back and takes no page from a normal workspace",
