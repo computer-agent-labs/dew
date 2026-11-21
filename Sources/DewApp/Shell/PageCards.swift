@@ -319,6 +319,7 @@ struct PageCardsRoot: View {
                                popupLimit: popupLimit(in: proxy.size))
           }
           .frame(width: proxy.size.width, height: proxy.size.height)
+          .environment(\.modalCardRoom, style == .pane ? Self.paneCardWidth(in: proxy.size.width) : proxy.size.width - 40)
           .transition(.opacity)
         }
       }
@@ -339,20 +340,26 @@ struct PageCardsRoot: View {
     }
   }
 
-  /// The margin kept beside a pop-up's card in a pane too narrow for the card's smallest size
-  /// (`PresentedModalView.popupMinimum`): the narrowest side pane. The card fits the pane, its action bar over its right
-  /// edge.
+  /// The margin kept beside a card in a pane too narrow for a pop-up card's smallest size
+  /// (`PresentedModalView.popupMinimum`): the narrowest side pane. The card fits the pane (a pop-up's action bar over its
+  /// right edge).
   static let paneCardMargin: CGFloat = 8
 
-  /// The most a pop-up's card can take: in a pane, as over the window (`PresentedModalView.popupLimit`, its margin each
-  /// side) wherever the smallest card fits; in a narrower pane, down to the pane's width less `paneCardMargin` each side,
-  /// however narrow. In a mini-window, as over the window.
+  /// The widest a card can be in a pane `width` wide: the usual margin each side (`PresentedModalView.popupMargin`)
+  /// wherever a pop-up card's smallest size fits; in a narrower pane, the pane's width less `paneCardMargin` each side,
+  /// however narrow. A card is never wider than its pane: a pop-up's (`popupLimit`), and a site's question's or an
+  /// alert's (`ContentModalCard`, 300 to 460 wide, through `modalCardRoom`). A mini-window's cards are no wider than its page
+  /// less 20 pt each side, as over the mini-window.
+  static func paneCardWidth(in width: CGFloat) -> CGFloat {
+    max(0, max(min(PresentedModalView.popupMinimum.width, width - 2 * paneCardMargin), width - 2 * PresentedModalView.popupMargin))
+  }
+
+  /// The most a pop-up's card can take: in a pane, `paneCardWidth`; in a mini-window, as over the window
+  /// (`PresentedModalView.popupLimit`).
   private func popupLimit(in size: CGSize) -> CGSize {
     let limit = PresentedModalView.popupLimit(in: size)
     guard style == .pane else { return limit }
-    let width = max(min(PresentedModalView.popupMinimum.width, size.width - 2 * Self.paneCardMargin),
-                    size.width - 2 * PresentedModalView.popupMargin)
-    return CGSize(width: max(0, width), height: limit.height)
+    return CGSize(width: Self.paneCardWidth(in: size.width), height: limit.height)
   }
 
   /// The standard pop-up card, made smaller to fit a small page (a side pane, a mini-window).

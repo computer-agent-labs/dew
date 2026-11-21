@@ -49,7 +49,7 @@ extension UISuites {
     }
 
 
-    s.test("page cards: in split view each page's card shows over its own page, both at once; the other page takes clicks",
+    s.test("page cards: in split view each page's card shows over its own page, both at once; the other page takes clicks; a question and an alert fit the narrowest side pane",
            timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -80,6 +80,43 @@ extension UISuites {
         ctx.capture(w, "split-question-over-side-page")
       }
 
+      // The side pane at its narrowest, under the card's own width: the card fits the pane (`modalCardRoom`).
+      let width = app.rightPanel.width
+      ctx.onCleanup { app.rightPanel.width = width }
+      @MainActor func narrowSide() async throws -> NSRect {
+        app.rightPanel.width = RightPanelState.minWidth
+        try await ctx.waitUntil("the side pane is at its narrowest", timeout: 4) {
+          side.view.convert(side.view.bounds, to: nil).width <= RightPanelState.minWidth
+        }
+        let pane = side.view.convert(side.view.bounds, to: nil)
+        // Given time to lay the card out again; the expects say what's wrong if it never fits.
+        try? await ctx.waitUntil("the card fits the pane", timeout: 3) {
+          UIAnchors.frame("contentModal.card", in: w).map { pane.insetBy(dx: -0.5, dy: -0.5).contains($0) } ?? false
+        }
+        return pane
+      }
+      @MainActor func expectInside(_ pane: NSRect, _ what: String, buttons: [String]) throws {
+        let inside = pane.insetBy(dx: -0.5, dy: -0.5)
+        let card = try ctx.unwrap(UIAnchors.frame("contentModal.card", in: w), "the \(what) card")
+        ctx.expect(inside.contains(card), "the \(what) card lies inside the narrowest pane", "card \(card), pane \(pane)")
+        for title in buttons {
+          let button = try ctx.unwrap(UIAnchors.frame("promptModal.button.\(title)", in: w), "the \(what) card's \(title)")
+          ctx.expect(card.contains(button), "the \(what) card's \(title) lies inside the card", "\(title) \(button), card \(card)")
+        }
+      }
+
+      try await ctx.step("the side pane at its narrowest: the side page's question fits it") {
+        let pane = try await narrowSide()
+        // Location: Chrome can allow it once, so Allow / Don't allow (`PromptCopy.permissionAnswers`).
+        let answers = PromptCopy.permissionAnswers(canAllowOnce: true)
+        try expectInside(pane, "question", buttons: [answers.allowTitle, answers.refuseTitle])
+        ctx.capture(w, "split-narrowest-question-side")
+        app.rightPanel.width = width
+        try await ctx.waitUntil("the side pane is back to its width", timeout: 4) {
+          side.view.convert(side.view.bounds, to: nil).width > RightPanelState.minWidth
+        }
+      }
+
       try await ctx.step("the main page's pop-up shows over it with the side page's question still up") {
         await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: main), in: w)
         try await ctx.waitUntil("the pop-up's page is in the window", timeout: 6) {
@@ -93,6 +130,14 @@ extension UISuites {
                    "\(popupFrame) vs side \(sideFrame)")
         await ctx.sleep(0.5)
         ctx.capture(w, "split-popup-main-question-side")
+      }
+
+      try await ctx.step("the side pane at its narrowest: the side page's alert fits it") {
+        _ = try await ctx.js(side, "(setTimeout(function () { alert('Hello from the side page') }, 0), 1)")
+        try await ctx.waitUntil("the side page's alert shows", timeout: 6) { d.e2ePresentedModalIDs().contains { $0.hasPrefix("js.") } }
+        let pane = try await narrowSide()
+        try expectInside(pane, "alert", buttons: ["Got it!"])
+        ctx.capture(w, "split-narrowest-alert-side")
       }
     }
 

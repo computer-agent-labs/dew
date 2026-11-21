@@ -209,6 +209,16 @@ struct PasskeyModalView: View {
 
 /// The caBLE QR code a phone's camera scans (`FIDO:/…`), drawn sharp on white.
 struct PasskeyQRCode: View {
+  /// In a narrow pane's card (`modalCardRoom`), the code shrinks to fit the card's text column, its white margin kept:
+  /// still square, its modules scaled whole (`.interpolation(.none)`).
+  @Environment(\.modalCardRoom) private var cardRoom
+  private static let fullSide: CGFloat = 168
+  private static let padding: CGFloat = 10
+  /// The card's own padding each side (`ContentModalCard`).
+  private static let cardPadding: CGFloat = 20
+  private var side: CGFloat {
+    max(0, min(Self.fullSide, cardRoom - 2 * Self.cardPadding - 2 * Self.padding))
+  }
   let text: String
 
   private var image: NSImage? {
@@ -230,8 +240,8 @@ struct PasskeyQRCode: View {
         Color.clear
       }
     }
-    .frame(width: 168, height: 168)
-    .padding(10)
+    .frame(width: side, height: side)
+    .padding(Self.padding)
     .background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.black.opacity(0.07)))
     .accessibilityLabel("QR code for your phone")

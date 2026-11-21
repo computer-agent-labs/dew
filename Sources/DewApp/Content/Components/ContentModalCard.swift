@@ -82,6 +82,9 @@ struct ContentModalCard<Content: View>: View {
 
   /// Its own width (not filling what it's given): read from the left, raised keys in one row (`TwinPromptCard.leading`).
   private var leading: Bool { width != nil }
+  /// The stacked buttons' least width: 200 pt, less where the card is narrower than that leaves room for (a narrow
+  /// pane's card, `modalCardRoom`).
+  private var stackedMinWidth: CGFloat { min(200, max(0, min(width ?? .infinity, cardRoom) - 40)) }
 
   var body: some View {
     let card = VStack(spacing: 20) {
@@ -148,7 +151,7 @@ struct ContentModalCard<Content: View>: View {
     } else if !buttons.isEmpty {
       VStack(spacing: 8) {
         ForEach(Array(buttons.enumerated()), id: \.offset) { index, button in
-          ContentModalActionButton(button: button, raised: raised)
+          ContentModalActionButton(button: button, minWidth: stackedMinWidth, raised: raised)
             .padding(.bottom, buttons.count > 2 && index == buttons.count - 2 && button.role != .cancelAction ? 7 : 0)
         }
       }

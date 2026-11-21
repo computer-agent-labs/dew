@@ -254,12 +254,13 @@ struct ModalCardWidth: Layout {
   /// Its width before it widens (300 pt, `Metrics.modalWidthSkinny`).
   var base: CGFloat
 
-  /// The most it may widen to: what's around it less 20 pt each side (`EnvironmentValues.modalCardRoom`).
+  /// The most it may be: what's around it less its margins (`EnvironmentValues.modalCardRoom`). Narrower than `base` (a
+  /// page's card in a narrow pane), the card takes the room, its text wrapping.
   var room: CGFloat = .infinity
 
   private func width(_ subviews: Subviews) -> CGFloat {
     let ideal = subviews.first.map { ceil($0.sizeThatFits(.unspecified).width) } ?? 0
-    return max(base, min(ModalButtonRow.widestCard, ideal, room))
+    return min(max(base, min(ModalButtonRow.widestCard, ideal)), room)
   }
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -274,9 +275,10 @@ struct ModalCardWidth: Layout {
 }
 
 extension EnvironmentValues {
-  /// How wide a skinny modal card may widen where it shows (`ModalCardWidth.room`): a mini-window's page less 20 pt each
-  /// side, so a long title can't push the card past a 400 pt window (`TwinPromptCard.fit(room:)`). Unset in a browser
-  /// window, at least 600 pt wide.
+  /// How wide a skinny modal card may be where it shows (`ModalCardWidth.room`): a mini-window's page less 20 pt each
+  /// side, so a long title can't push the card past a 400 pt window (`TwinPromptCard.fit(room:)`); a pane's page less its
+  /// margins (`PageCards.paneCardWidth`), so a page's card fits a narrow side pane. Unset over a browser window, at least
+  /// 600 pt wide.
   @Entry var modalCardRoom: CGFloat = .infinity
 }
 
