@@ -183,6 +183,7 @@ final class E2ERunner {
     let lostBefore = lostClicks
     let focusBefore = environment.focusIntervals.count
     let inactiveBefore = environment.ranInactive
+    environment.noteBackgroundActive()   // active already as it starts (background mode)
     let coveredBefore = WindowInput.coveredSpots.count
     let windowsBefore = E2ELeftoverWindows.open()
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
@@ -225,6 +226,14 @@ final class E2ERunner {
     // Results under a focus steal are unreliable (clicks activate instead of clicking, keys go elsewhere) — but only
     // for the input that was actually in flight: a failure becomes ENV only when the failing step sent real input (or
     // ran under the inactive-app guard) and the app was inactive around it. The evidence goes into the result.
+    // Background mode with Dew the active app after all for part of the test: that part didn't run in the background.
+    if E2EBackground.enabled {
+      let activeMs = environment.backgroundActiveMs(from: t0, to: e2eNowNs())
+      if activeMs > 0 {
+        ctx.log(String(format: "⚠︎ background mode, but Dew was the active app for %.0f ms of this test (macOS gave it the front): that part didn't run in the background", activeMs))
+        ctx.metric("background.active_ms", activeMs, unit: "ms")
+      }
+    }
     if environment.ranInactive > inactiveBefore {
       let alerts = Set(E2EEnvironment.systemAlertsOnScreen()).sorted().joined(separator: ",")
       ctx.log("⚠︎ ran while the app was inactive (frontmost \(environment.frontmostAppDescription); alerts: \(alerts.isEmpty ? "none" : alerts)) — --e2e-allow-inactive")

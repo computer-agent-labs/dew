@@ -9,8 +9,10 @@ extension UISuites {
   func addToolTipTests(_ s: E2ESuite) {
     // Hover only: runs in background mode too (`E2EVirtualPointer`), without the screen captures (the screen is the user's
     // desktop there).
+    // In front: Dew's tooltips show only while it is the active app (in background mode they passed only while macOS had made
+    // the background app active by accident; E2EBackgroundFront).
     s.test("tooltips: own bubble with no tip, below, above and beside its control; on screen at the screen's edge; past the row for a row's button",
-           requires: [.shellDriver, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let t = try await ctx.workspace(d, "Tips", tree: [("a", []), ("b", [])])
       try await ctx.clickRow(d, w, t["a"])
@@ -261,8 +263,10 @@ extension UISuites {
     // A page's title in its row (it was macOS's tooltip on every row): the whole title, only while the row cuts it off.
     // With page previews on (the default) the page's card shows the whole title instead (`UIPageHoverCardTests`): this
     // is what turning them off gives back.
+    // In front: Dew's tooltips show only while it is the active app (in background mode they passed only while macOS had made
+    // the background app active by accident; E2EBackgroundFront).
     s.test("tooltips: with page previews off, a page's whole title shows beside its row only while the row cuts it off",
-           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let previewsOn = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state").preferences.pagePreviews
       try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state").preferences.pagePreviews = false
@@ -338,8 +342,10 @@ extension UISuites {
 
     // The bubble's look in each theme, on the glass frame and on a solid one (full screen, before macOS 26), and a long
     // name wrapped next to its key caps.
+    // In front: Dew's tooltips show only while it is the active app (in background mode they passed only while macOS had made
+    // the background app active by accident; E2EBackgroundFront).
     s.test("tooltips: the bubble follows the theme, on glass and on a solid frame; a long name wraps beside its keys",
-           requires: [.shellDriver, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previousScheme = app.preferences.colorScheme, previousSolid = app.forcesSolidFrame

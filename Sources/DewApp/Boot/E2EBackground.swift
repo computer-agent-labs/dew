@@ -111,6 +111,9 @@ enum E2EBackground {
   @MainActor private(set) static var silencedBeeps = 0
   @MainActor fileprivate static func silenceBeep() { silencedBeeps += 1 }
 
+  /// Gives the front back when macOS hands it to Dew (`E2EBackgroundFront`).
+  @MainActor private(set) static var front: E2EBackgroundFront?
+
   @MainActor static func install() {
     log("install enabled=\(enabled) spaceID=\(spaceID.map(String.init) ?? "nil") args=\(ProcessInfo.processInfo.arguments.dropFirst().joined(separator: " "))")
     E2EVirtualPointer.install()
@@ -120,6 +123,13 @@ enum E2EBackground {
       method_exchangeImplementations(a, b)
     }
     installPrivatePasteboards()
+    if !E2EBackgroundFront.keepsFront {
+      let front = E2EBackgroundFront.live()
+      self.front = front
+      NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+        MainActor.assumeIsolated { front.appBecameActive() }
+      }
+    }
     guard let space = spaceID else { return }
     guard let sky = dlopen(skyLightPath, RTLD_NOW), let connection = mainConnection(),
           let moveSym = dlsym(sky, "SLSMoveWindowsToManagedSpace") else {

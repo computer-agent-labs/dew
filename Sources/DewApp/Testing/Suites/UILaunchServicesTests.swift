@@ -15,8 +15,10 @@ extension UISuites {
     /// The window's steps kept in the turn (they run before the commit, so they're reported first).
     let windowInTurn: Set<String> = ["userCommands", "activate", "pendingURLs"]
 
+    // In front: the order checked is a launch that shows its window in front; a background launch defers differently
+    // (it passed in background mode only while macOS had made the app active by accident; E2EBackgroundFront).
     s.test("services after first frame: the background services started, once, in their old order, and did their part",
-           timeout: 30, requires: [.shellDriver]) { ctx in
+           timeout: 30, requires: [.shellDriver, .foreground]) { ctx in
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let services = try ctx.unwrap(delegate.services, "services")
       let app = try ctx.unwrap(delegate.appState, "app state")

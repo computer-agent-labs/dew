@@ -300,6 +300,45 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expect(cons.contains { $0.hasPrefix("lost") }, "conservation detects lost tabs", "\(cons)")
       }
 
+      // Background mode keeps Dew in the background when macOS hands it the front (E2EBackgroundFront): the Finder takes
+      // it from Dew, once; no Finder (or it's relaunching) → one deactivate; still active → left, logged; no loop.
+      s.test("background: macOS handing Dew the front gets it back once (the Finder, else a deactivate), never in a loop") { ctx in
+        final class Fake {
+          var frontmost = true, active = true, finder = true
+          var finderCalls = 0, deactivations = 0, logs: [String] = []
+          var pending: [(TimeInterval, @MainActor () -> Void)] = []
+          @MainActor func runPending() { let now = pending; pending = []; for (_, work) in now { work() } }
+        }
+        @MainActor func make(_ f: Fake) -> E2EBackgroundFront {
+          E2EBackgroundFront(.init(isFrontmost: { f.frontmost }, isActive: { f.active },
+                                   activateFinder: { f.finderCalls += 1; if f.finder { f.active = false; f.frontmost = false }; return f.finder },
+                                   deactivate: { f.deactivations += 1 }, after: { f.pending.append(($0, $1)) }, log: { f.logs.append($0) }))
+        }
+        // The Finder takes the front: no deactivate.
+        let a = Fake(), fa = make(a)
+        fa.appBecameActive()
+        ctx.expectEqual(a.finderCalls, 1, "Finder running: it's given the front")
+        a.runPending(); a.runPending()
+        ctx.expectEqual(a.deactivations, 0, "the Finder took it: no deactivate")
+        // Not the frontmost app (another app took the front back before the notice): nothing.
+        let b = Fake(); b.frontmost = false
+        let fb = make(b); fb.appBecameActive()
+        ctx.expect(b.finderCalls == 0 && b.pending.isEmpty && fb.handBacks == 0, "not frontmost: nothing is done")
+        // No Finder and macOS keeps Dew active: one deactivate, then left as is, logged; no loop meanwhile.
+        let c = Fake(); c.finder = false
+        let fc = make(c)
+        fc.appBecameActive()
+        fc.appBecameActive()   // macOS hands it back within the window
+        ctx.expectEqual(c.finderCalls, 1, "a second activation within the hand-back starts nothing")
+        c.runPending()
+        ctx.expectEqual(c.deactivations, 1, "still active 0.5 s on: one deactivate")
+        c.runPending()
+        ctx.expect(c.logs.contains { $0.contains("left as is") }, "still active after it: logged", "\(c.logs)")
+        ctx.expectEqual(c.deactivations, 1, "no second deactivate")
+        fc.appBecameActive()
+        ctx.expectEqual(fc.handBacks, 2, "a later activation (after the window) is handed back again")
+      }
+
       s.test("runner: timeout helper abandons a hung body") { ctx in
         let t0 = e2eNowNs()
         let outcome = await withTimeout(0.2) { try await Task.sleep(nanoseconds: 5_000_000_000) }
