@@ -570,7 +570,7 @@ final class E2ERunner {
     let line = "\(e2eNowNs())\t\(event)\t\(test)\t\(NSApp.isActive)\t\(environment.focusIntervals.count)\t\(key)\n"
     if let handle = try? FileHandle(forWritingTo: file) {
       defer { try? handle.close() }
-      try? handle.seekToEnd()
+      _ = try? handle.seekToEnd()
       try? handle.write(contentsOf: Data(line.utf8))
     } else {
       try? line.write(to: file, atomically: true, encoding: .utf8)
@@ -578,10 +578,10 @@ final class E2ERunner {
   }
 
   private func finish(exitCode code: Int32, note: String? = nil) async {
-    E2EHiddenDisplay.current?.finish()
-    displayEvidenceEvent("finish", test: "-")
     guard !finished else { return }
     finished = true
+    E2EHiddenDisplay.current?.finish()
+    displayEvidenceEvent("finish", test: "-")
     if let note { e2eLog.error("\(note, privacy: .public)") }
     writeResults(complete: true, exitCode: code)
     try? "\(code)\n".write(to: outputDirectory.appendingPathComponent("done"), atomically: true, encoding: .utf8)

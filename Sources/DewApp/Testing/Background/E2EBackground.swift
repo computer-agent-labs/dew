@@ -95,7 +95,7 @@ enum E2EBackground {
   private typealias CopySpacesForWindows = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
   nonisolated(unsafe) private static var spacesOf: ((Int) -> [UInt64])?
   /// Original opacity / mouse handling of windows kept invisible until they are on the test desktop.
-  nonisolated(unsafe) private static var hidden: [ObjectIdentifier: (alpha: CGFloat, ignoresMouse: Bool)] = [:]
+  nonisolated(unsafe) private static var hidden: [ObjectIdentifier: (alpha: CGFloat, ignoresMouse: Bool, deadline: DispatchTime?)] = [:]
   nonisolated(unsafe) private static var move: ((Int) -> Void)?
   nonisolated(unsafe) private static var activeSpace: (() -> UInt64)?
   nonisolated(unsafe) private static var moved = Set<Int>()
@@ -222,7 +222,7 @@ enum E2EBackground {
 
   private static func hide(_ window: NSWindow) {
     let id = ObjectIdentifier(window)
-    if hidden[id] == nil { hidden[id] = (window.alphaValue, window.ignoresMouseEvents) }
+    if hidden[id] == nil { hidden[id] = (window.alphaValue, window.ignoresMouseEvents, nil) }
     applyingSaved = true  // our own 0 must not replace the remembered alpha
     window.alphaValue = 0
     applyingSaved = false
@@ -243,7 +243,9 @@ enum E2EBackground {
       display.place(window)
       orderIn()
       CATransaction.flush()
-      revealOnHiddenDisplay(window, display: display, deadline: .now() + display.proofSeconds)
+      let deadline = DispatchTime.now() + display.proofSeconds
+      hidden[id]?.deadline = deadline
+      revealOnHiddenDisplay(window, display: display, deadline: deadline)
       return
     }
     guard let move, !ordering.contains(id), !moved.contains(window.windowNumber) else { return orderIn() }
@@ -260,7 +262,7 @@ enum E2EBackground {
 
   @MainActor private static func revealOnHiddenDisplay(_ window: NSWindow, display: E2EHiddenDisplay, deadline: DispatchTime) {
     let id = ObjectIdentifier(window)
-    guard let saved = hidden[id] else { return }
+    guard let saved = hidden[id], saved.deadline == deadline else { return }
     if window.isVisible, display.mayReveal(window) {
       hidden[id] = nil
       window.alphaValue = saved.alpha
@@ -268,11 +270,16 @@ enum E2EBackground {
       window.ignoresMouseEvents = true
       return
     }
-    guard DispatchTime.now() < deadline else { display.stop("ordered window did not reach the dedicated display") }
+    // A panel can be ordered at zero size. Start the proof interval once it has something to show.
+    let nextDeadline = window.frame.isEmpty ? DispatchTime.now() + display.proofSeconds : deadline
+    guard DispatchTime.now() < nextDeadline else { display.stop("ordered window did not reach the dedicated display") }
+    hidden[id]?.deadline = nextDeadline
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak window] in
       MainActor.assumeIsolated {
+        guard hidden[id]?.deadline == nextDeadline else { return }
         guard let window else { hidden[id] = nil; return }
-        revealOnHiddenDisplay(window, display: display, deadline: deadline)
+        guard window.isVisible else { return }  // A new order-in gets a fresh proof interval.
+        revealOnHiddenDisplay(window, display: display, deadline: nextDeadline)
       }
     }
   }

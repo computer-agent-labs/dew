@@ -126,8 +126,9 @@ final class E2EHiddenDisplay {
 
   /// Move before ordering. Test-requested sizes must fit at their original size.
   func fitted(_ rect: CGRect) -> CGRect {
-    guard !rect.isEmpty, rect.width <= frame.width, rect.height <= frame.height else {
-      Self.refuse("window is too large for the dedicated display")
+    if rect.isEmpty { return rect }
+    guard rect.width <= frame.width, rect.height <= frame.height else {
+      stop("window is too large for the dedicated display")
     }
     let point = CGPoint(x: min(max(rect.minX, frame.minX), frame.maxX - rect.width),
                         y: min(max(rect.minY, frame.minY), frame.maxY - rect.height))

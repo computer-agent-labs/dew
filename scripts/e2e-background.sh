@@ -15,6 +15,7 @@ if [[ -n ${DEW_E2E_HIDDEN_DISPLAY:-}${DEW_E2E_PRIMARY_DISPLAY:-} ]]; then
     print -u2 -- "background test waits: invalid display reservation"
     exit 75
   fi
+  export DEW_E2E_BACKGROUND
   DEW_BG=1
   BG_OPEN=(-g)
   BG_ARGS=(--e2e-background "--e2e-hidden-display=$DEW_E2E_HIDDEN_DISPLAY" "--e2e-primary-display=$DEW_E2E_PRIMARY_DISPLAY"

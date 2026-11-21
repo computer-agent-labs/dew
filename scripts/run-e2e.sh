@@ -217,6 +217,29 @@ APP="$DERIVED/Build/Products/$CONFIG/Dew.app"
 # The launch timeout for TOTAL tests when no --timeout was given: DEW_E2E_TIMEOUT_PER_TEST each, at least the default.
 e2e_timeout_for() { print -r -- $(( $1 * DEW_E2E_TIMEOUT_PER_TEST > DEW_E2E_TIMEOUT ? $1 * DEW_E2E_TIMEOUT_PER_TEST : DEW_E2E_TIMEOUT )) }
 
+# The phase output path identifies this invocation even if the app never wrote its pid.
+stop_unconfirmed_display_launch() {
+  local out="$1" pid command waiting i
+  local -a pids=()
+  while read -r pid command; do
+    [[ $command == "$APP/Contents/MacOS/Dew "* && " $command " == *" --e2e-output=$out "* ]] || continue
+    kill -TERM "$pid" 2>/dev/null && pids+=("$pid")
+  done < <(ps -ww -axo pid=,command=)
+  (( ${#pids} )) || return 0
+  for i in {1..30}; do
+    waiting=0
+    for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null && waiting=1; done
+    (( waiting )) || return 0
+    sleep 0.1
+  done
+  for pid in "${pids[@]}"; do
+    command="$(ps -ww -o command= -p "$pid" 2>/dev/null)"
+    if [[ $command == "$APP/Contents/MacOS/Dew "* && " $command " == *" --e2e-output=$out "* ]]; then
+      kill -KILL "$pid" 2>/dev/null
+    fi
+  done
+}
+
 # ---- one app launch (runs inside the GUI lock) ----
 # $1 = e2e spec, $2 = output dir, $3 = 1 to reset the profile
 run_app() {
@@ -320,6 +343,7 @@ run_app() {
   done
   if [[ -z "$pid" ]]; then
     if (( HIDDEN_DISPLAY )); then
+      stop_unconfirmed_display_launch "$out"
       log "background test waits: app did not confirm a guarded launch"
       return 75
     fi
@@ -338,11 +362,7 @@ run_app() {
   log "app pid $pid"
   local start=$SECONDS last="" limit=$DEW_E2E_TIMEOUT scaled=$DEW_E2E_TIMEOUT_GIVEN
   if (( HIDDEN_DISPLAY )) && [[ ! -s "$out/hidden-display-ready" ]]; then
-    # This PID must still be the staged app from this exact launch before stopping it.
-    local command="$(ps -o command= -p "$pid" 2>/dev/null)"
-    if [[ $command == "$APP/Contents/MacOS/Dew "* && $command == *"--e2e-output=$out "* ]]; then
-      kill -TERM "$pid" 2>/dev/null
-    fi
+    stop_unconfirmed_display_launch "$out"
     log "background test waits: the app did not confirm display isolation"
     return 75
   fi
