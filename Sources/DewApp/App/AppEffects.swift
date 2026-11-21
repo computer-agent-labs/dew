@@ -666,6 +666,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func openCommandBarForNewPage(inSide: Bool) {
     if !Self.newPageOld {
       app.dragController.tabList?.flushPendingRebuild()
+      app.dragController.tabList?.layOutForNewPage()
       app.refreshDisplayedTabs(immediately: true, engineAfterCommit: true)
     }
     app.openCommandBar?(CommandBarRequest(mode: .newPage(inSide: inSide)))

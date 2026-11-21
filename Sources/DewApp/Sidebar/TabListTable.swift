@@ -2249,10 +2249,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard let workspace else { return }
     let gen = generation
     sectionsWithNewPageButton = withObservationTracking {
-      var sections: Set<TabListSection> = []
-      if !workspace.holdsFreshNewPage(inSide: false) { sections.insert(.main) }
-      if !workspace.holdsFreshNewPage(inSide: true) { sections.insert(.side) }
-      return sections
+      Self.sectionsWithNewPageButton(in: workspace)
     } onChange: { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
@@ -2262,6 +2259,24 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         }
       }
     }
+  }
+
+  private static func sectionsWithNewPageButton(in workspace: Workspace) -> Set<TabListSection> {
+    var sections: Set<TabListSection> = []
+    if !workspace.holdsFreshNewPage(inSide: false) { sections.insert(.main) }
+    if !workspace.holdsFreshNewPage(inSide: true) { sections.insert(.side) }
+    return sections
+  }
+
+  /// A New Page that opens its bar (a click on New Page, ⌘T: `AppEffects.openCommandBarForNewPage`), its row already in
+  /// the rows (`flushPendingRebuild`): its section's New Page button hides and the button's pinned copy lets go now, not on
+  /// the next turn (`trackNewPageButtons`, which then finds nothing to change), and the list is laid out, so the new
+  /// page's row is made and in sight in the frame that shows the bar. Before, the copy let go before that frame's commit
+  /// or after it, as the turns fell: after it, the new row was in the list but not drawn until a frame later (1 in 3).
+  func layOutForNewPage() {
+    if let workspace { sectionsWithNewPageButton = Self.sectionsWithNewPageButton(in: workspace) }
+    updatePinnedRow()
+    container?.layoutSubtreeIfNeeded()
   }
 
   /// Row `index` of `rows`.
