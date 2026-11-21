@@ -340,6 +340,31 @@ final class TabDragRulesTests: XCTestCase {
     actions.toggleTabInSideView(g)
     XCTAssertTrue(g1.displayInSideView)
     XCTAssertNil(solo.primaryTab, "no page left for Main")
+    // A subpage leaving on its own stays in its family first, as ⌘W, in Main and in Side: the last one goes to its
+    // sibling before it, a middle one (by a drag) to its sibling after it, not to the page after the family.
+    let kin = Fixture.workspace("Kin", in: library)
+    func page(_ n: String, parent: BrowserTab? = nil, side: Bool = false) -> BrowserTab {
+      let t = Fixture.tab("https://\(n).com", title: n, in: kin, parent: parent)
+      t.displayInSideView = side
+      return t
+    }
+    let k = page("k"); page("k1", parent: k); let k2 = page("k2", parent: k); let k3 = page("k3", parent: k)
+    let k4 = page("k4", parent: k)
+    page("m"); let h = page("h", side: true); let h1 = page("h1", parent: h, side: true)
+    let h2 = page("h2", parent: h, side: true); page("n", side: true)
+    actions.setPrimary(k4, in: kin)
+    actions.toggleTabInSideView(k4)
+    XCTAssertTrue(kin.primaryTab === k3, "⇧→ on the last subpage: Main on its sibling")
+    actions.setSecondary(h2, in: kin)
+    actions.toggleTabInSideView(h2)
+    XCTAssertTrue(kin.secondaryTab === h1, "⇧← on the last subpage: Side on its sibling")
+    actions.setPrimary(k2, in: kin)
+    let lone = TabDragSession(draggingTab: k2)
+    lone.updateVertical(over: h1, fractionY: 0.8)
+    lone.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(lone, actions: actions)
+    XCTAssertTrue(k2.displayInSideView)
+    XCTAssertTrue(kin.primaryTab === k3, "a middle subpage dragged into Side: Main on its sibling after it")
   }
 
   func testDropOnWorkspaceTileMovesRootsWithChildrenAndIsUndoable() {

@@ -983,6 +983,8 @@ public final class BrowserActions {
         setPrimary(tab, in: workspace)
       }
       if tab.displayInSideView != other.displayInSideView {
+        // A subpage going on its own leaves its page in the section it was in, as ⇧→ / ⇧←.
+        if tab.parent?.displayInSideView == tab.displayInSideView { tab.parent = nil }
         tab.displayInSideView = other.displayInSideView
         for child in tab.childTabs { child.displayInSideView = other.displayInSideView }
       }
@@ -1086,13 +1088,20 @@ public final class BrowserActions {
   }
 
   /// The page a pane goes to when it shows `shown` and `tab` leaves it, its subpages with it (`withSubpages`): the next
-  /// page in `list` outside them, else the one before; nil when none is left. Subpages under a collapsed page are
-  /// skipped. Read before they leave.
+  /// page in `list` outside them, else the one before; nil when none is left. A subpage leaving on its own stays in its
+  /// family first, as ⌘W: the next sibling, else the page before it (a sibling or its page), in Main or Side alike.
+  /// Subpages under a collapsed page are skipped. Read
+  /// before they leave.
   private func successor(of shown: BrowserTab, leaving tab: BrowserTab, withSubpages: Bool, in list: [BrowserTab]) -> BrowserTab? {
     let leaving = { (page: BrowserTab) in page === tab || (withSubpages && page.parent === tab) }
     let list = list.filter { $0 === shown || (!leaving($0) && $0.parent?.collapseChildren != true) }
     guard let at = list.firstIndex(of: shown) else { return list.first }
-    return list.dropFirst(at + 1).first ?? list.prefix(at).last
+    let after = list.dropFirst(at + 1).first, before = list.prefix(at).last
+    if let parent = tab.parent {
+      if let after, after.parent === parent { return after }
+      if let before, before === parent || before.parent === parent { return before }
+    }
+    return after ?? before
   }
 
   /// Side shows `tab`, or one of its subpages (`withSubpages`).

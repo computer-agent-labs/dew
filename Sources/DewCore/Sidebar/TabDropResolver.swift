@@ -195,7 +195,7 @@ public enum TabDropResolver {
       guard overTab !== tab else { return }
       let realParent = overTab.parent ?? overTab
       guard realParent !== tab else { return }
-      actions.removeSubtab(tab, canUndo: false)
+      leaveFamily(tab, toSectionOf: overTab, actions: actions)
       actions.moveTab(tab, relativeTo: overTab, isAbove: false)
       tab.parent = realParent
       for child in tab.childTabs { child.parent = realParent }
@@ -209,10 +209,18 @@ public enum TabDropResolver {
           if let last = list.dropFirst(overIndex + 1).last(where: { $0 !== tab && !excluded($0) }) { overTab = last }
         }
       }
-      actions.removeSubtab(tab, canUndo: false)
+      leaveFamily(tab, toSectionOf: overTab, actions: actions)
       guard overTab !== tab else { return }
       actions.moveTab(tab, relativeTo: overTab, isAbove: moveAbove)
     }
+  }
+
+  /// A subpage dropped as a page of its own, or under another page, comes out of its family first: in its section, as
+  /// ⌥← does. Going to the other section, it leaves it in the move (`BrowserActions.moveTab(_:relativeTo:)`), so the
+  /// pane it leaves picks the page to show from where it was: its sibling first, as ⌘W (⌥← had already put it after
+  /// them).
+  private static func leaveFamily(_ tab: BrowserTab, toSectionOf overTab: BrowserTab, actions: BrowserActions) {
+    if tab.displayInSideView == overTab.displayInSideView { actions.removeSubtab(tab, canUndo: false) }
   }
 
   /// Drop on an empty section area: every root goes into that section with its children (position unchanged). Main's
