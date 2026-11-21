@@ -72,6 +72,9 @@ final class E2EScreenSampler: @unchecked Sendable {
     thread.start()
   }
 
+  /// The samples so far, oldest first, while it goes on sampling.
+  var snapshot: [Sample] { lock.withLock { samples } }
+
   /// The samples so far, oldest first; the thread is done once this returns.
   func stop() -> [Sample] {
     lock.withLock { stopped = true }
