@@ -178,6 +178,7 @@ final class E2ERunner {
                            assertions: [], steps: [], metrics: [], artifacts: [], log: [], tags: test.tags)
     }
     let ctx = E2EContext(runner: self, suiteContext: suiteCtx, test: test.name)
+    E2EScreenshotsAppearActive.refresh()
     let ghostBefore = environment.ghostKeyEvents.count
     let lostBefore = lostClicks
     let focusBefore = environment.focusIntervals.count

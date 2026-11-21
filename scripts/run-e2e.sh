@@ -45,6 +45,9 @@
 #                   directory (pages, Chromium cookies / extensions / site data) is APFS-cloned into a private temp dir
 #                   with its preferences suite, never reset, and deleted afterwards. The source must not be open.
 #   --open          open the artifacts folder afterwards
+#   --screenshots-appear-active  background mode draws Dew as in front, for captures that are for people (shots in a PR
+#                   or a brief): Dew's own reads of key window, main window and app-active say yes (app:
+#                   --e2e-screenshots-appear-active). Never for tests that check focus or activity
 #   --strict-foreground  don't run tests while a system alert (UserNotificationCenter/SecurityAgent) keeps the app
 #                   inactive (default: run; failures in that state are reported as ENV-BLOCKED)
 #   DEW_E2E_DEW_API=URL  the Dew server the app signs in to instead of the mock (the `sync-convex` runs)
@@ -74,10 +77,11 @@ while (( $# )); do
     --no-capture) CAPTURE=0 ;;
     --screen-capture) export DEW_E2E_SCREEN_CAPTURE=1 ;;
     --timeout) TIMEOUT="$2"; TIMEOUT_SET=1; shift ;;
-    --extra) EXTRA="$2"; shift ;;
+    --extra) EXTRA="${EXTRA:+$EXTRA }$2"; shift ;;
     --keep-profile) KEEP=1 ;;
     --profile) SOURCE_PROFILE="${2:A}"; shift ;;
     --open) OPEN=1 ;;
+    --screenshots-appear-active) EXTRA="${EXTRA:+$EXTRA }--e2e-screenshots-appear-active" ;;
     --strict-foreground) STRICT_FG=1 ;;   # never run while another process's alert keeps the app inactive
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     --launch-phase) PHASE_ARGS=("$2" "$3" "$4"); shift 3 ;;   # internal: one app launch inside the GUI lock

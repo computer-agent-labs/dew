@@ -169,6 +169,7 @@ struct CommandModalLayerRoot: View {
       .environment(palette)
       .environment(\.colorScheme, colorScheme)
       .environment(\.animationPolicy, animationPolicy)
+      .e2eAppearsActive()
       // Over the shell's own modals (Lazy Search opened over Peek): its tooltips show while one of those is up.
       .dewToolTipLayer(.modal)
       .ignoresSafeArea()

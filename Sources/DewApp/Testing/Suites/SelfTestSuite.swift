@@ -8,6 +8,7 @@ final class SelfTestSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("selftest") { s in
       s.summary = "Harness self-test on native AppKit views (no web engine needed)."
+      Self.addScreenshotsAppearActiveTest(s)
 
       s.test("input: local NSEvent monitors see posted events (postEvent) — sendEvent bypasses them") { ctx in
         let w = try await ctx.testWindow("monitor")

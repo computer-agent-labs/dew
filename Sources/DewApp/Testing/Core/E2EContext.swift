@@ -107,6 +107,7 @@ final class E2EContext {
       log("capture \(name) suppressed (private run)")
       return nil
     }
+    E2EScreenshotsAppearActive.refresh()   // a screenshot run drawing as in front: what came since redraws so first
     guard let image = drawn ? E2ECapture.drawnWindowImage(window) : E2ECapture.windowImage(window) else { log("capture \(name): no image"); return nil }
     if let png = E2ECapture.pngData(image) { attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures) }
     return image
