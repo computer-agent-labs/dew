@@ -961,12 +961,15 @@ public final class BrowserActions {
   public func moveTab(_ tab: BrowserTab, relativeTo other: BrowserTab, isAbove: Bool = true, updateSection: Bool = true) {
     guard tab !== other, let workspace = tab.workspace else { return }
     guard let moves = MoveTabUseCase.plan(moving: tab, relativeTo: other, isAbove: isAbove, in: workspace) else { return }
+    // Into the Side section with its subpages, as ⇧→: Main gives up whichever of them it shows, picked from where they
+    // were, before they move.
+    let toSide = updateSection && !tab.displayInSideView && other.displayInSideView
+    let shownInMain = toSide && mainShows(tab, withSubpages: true, in: workspace)
+    if shownInMain { mainLetsGo(of: tab, withSubpages: true, in: workspace) }
     for m in moves { moveTab(m.tab, to: m.toIndex) }
 
     if updateSection {
-      if tab.isPrimary, other.displayInSideView {
-        goToPreviousTab(in: workspace, userInitiated: false)
-        if workspace.primaryTab === tab { workspace.primaryTab = nil }
+      if shownInMain {
         setSecondary(tab, in: workspace)
         fx.setSplitScreen(open: true)
       }
@@ -1036,11 +1039,7 @@ public final class BrowserActions {
       if tab.isSecondary { setSecondary(workspace.secondaryTabs.first, in: workspace) }
       if userInitiated { setPrimary(tab, in: workspace); workspace.liveState.focusedOn = .primary }
     } else {
-      if tab.isPrimary {
-        voluntaryChange = true
-        goToSubsequentTabAfterRemoving(tab, action: .move)
-        if tab.isPrimary || (!ignoreChildren && tab.childTabs.contains(where: \.isPrimary)) { workspace.primaryTab = nil }
-      }
+      mainLetsGo(of: tab, withSubpages: !ignoreChildren, in: workspace)
       tab.displayInSideView = true
       setSecondary(tab, in: workspace)
       workspace.liveState.focusedOn = .secondary
@@ -1065,6 +1064,23 @@ public final class BrowserActions {
     } else if workspace.secondaryTab == nil {
       fx.showSideHome()
     }
+  }
+
+  /// Main shows `tab`, or one of its subpages (`withSubpages`).
+  private func mainShows(_ tab: BrowserTab, withSubpages: Bool, in workspace: Workspace) -> Bool {
+    guard let shown = workspace.primaryTab else { return false }
+    return shown === tab || (withSubpages && shown.parent === tab)
+  }
+
+  /// `tab` is going to the split screen, its subpages with it (`withSubpages`; ⇧→, a drag into the Side section): Main
+  /// gives up whichever of them it shows, for the page that follows one leaving (`goToSubsequentTabAfterRemoving`, which
+  /// stays in the page's family), and is left empty when that's one of them too, as it always is for a page with
+  /// subpages. A subpage shown in Main stayed there, now a Side page, and ⌘W on it left Main on a page that was closed.
+  private func mainLetsGo(of tab: BrowserTab, withSubpages: Bool, in workspace: Workspace) {
+    guard mainShows(tab, withSubpages: withSubpages, in: workspace), let shown = workspace.primaryTab else { return }
+    voluntaryChange = true
+    goToSubsequentTabAfterRemoving(shown, action: .move)
+    if mainShows(tab, withSubpages: withSubpages, in: workspace) { workspace.primaryTab = nil }
   }
 
   /// A page back in Main from the split screen, in a folder: at the end of its section, wherever the folder is now. A

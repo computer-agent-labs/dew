@@ -285,6 +285,40 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertTrue(a.displayInSideView)
     XCTAssertTrue(ws.secondaryTab === a)
     XCTAssertTrue(ws.primaryTab === b)
+    // As ⇧→: Main goes on to the page after it, not the one before.
+    let c = tab("c"); let d = tab("d")
+    actions.setPrimary(c, in: ws)
+    let s2 = TabDragSession(draggingTab: c)
+    s2.updateVertical(over: s1, fractionY: 0.8)
+    s2.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(s2, actions: actions)
+    XCTAssertTrue(c.displayInSideView)
+    XCTAssertTrue(ws.primaryTab === d, "the page after it")
+  }
+
+  func testAPageGoingToSideWhileMainShowsItsSubpageTakesItFromMain() {
+    let a = tab("a"); let b = tab("b"); let b1 = tab("b1", parent: b); tab("c"); let s1 = tab("s1"); s1.displayInSideView = true
+    actions.setPrimary(b1, in: ws)
+    let s = TabDragSession(draggingTab: b)
+    s.updateVertical(over: s1, fractionY: 0.8)
+    s.updateHorizontal(fractionX: 0.1)
+    TabDropResolver.dropOnList(s, actions: actions)
+    XCTAssertTrue(b.displayInSideView && b1.displayInSideView, "dragged with its subpage")
+    // As ⇧→ on a shown page with subpages: the page after one leaving is in its family, which leaves with it.
+    XCTAssertNil(ws.primaryTab, "Main no longer shows the subpage, now a Side page")
+    XCTAssertTrue(ws.secondaryTab === b)
+    // ⇧→ on the page (Move to Side from its menu) the same.
+    actions.setPrimary(a, in: ws)
+    let d = tab("d"); let d1 = tab("d1", parent: d)
+    actions.setPrimary(d1, in: ws)
+    actions.toggleTabInSideView(d)
+    XCTAssertTrue(d1.displayInSideView)
+    XCTAssertNil(ws.primaryTab, "⇧→: Main no longer shows the subpage either")
+    // A page without subpages still leaves Main on the page after it.
+    let e = tab("e"); tab("f")
+    actions.setPrimary(e, in: ws)
+    actions.toggleTabInSideView(e)
+    XCTAssertEqual(ws.primaryTab?.title, "f")
   }
 
   func testDropOnWorkspaceTileMovesRootsWithChildrenAndIsUndoable() {
