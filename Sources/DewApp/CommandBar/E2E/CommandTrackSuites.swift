@@ -370,6 +370,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
              timeout: 60, requires: web) { ctx in
         let narrow = E2EContext.formSignalV2(DewEngineBootstrap.diagnostics(ctx.engine))
         let page = try await ctx.nativeFormSignalPage(["case": "loose", "quiet": "1"])
+        try await page.settled(ctx)
         ctx.log(narrow ? "0026 v2 narrow: expecting the loss" : "0026 v1: expecting the box found with no interaction")
         _ = try await ctx.js(page.browser, "(window.__addLooseBox(), true)")
         await ctx.sleep(0.5)
@@ -388,7 +389,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
-      s.test("passwords (0026 v2 loss): card boxes with no form and no autocomplete hint, drawn late, are announced only once one is focused under v2 (at once under v1)",
+      s.test("passwords (0026 v2 loss): card boxes with no form and no autocomplete hint, drawn late, are never announced under v2, only offered once clicked (announced at once under v1)",
              timeout: 60, requires: web) { ctx in
         let narrow = E2EContext.formSignalV2(DewEngineBootstrap.diagnostics(ctx.engine))
         let page = try await ctx.nativeFormSignalPage(["case": "loose", "quiet": "1"])
@@ -399,6 +400,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try ctx.require(autofill.save(SavedCard(number: "4242424242424242", expMonth: 4, expYear: 2028),
                                       secret: CardSecret(number: "4242424242424242", nameOnCard: "Jane Appleseed")) == nil, "a saved card")
         ctx.onCleanup { for card in autofill.controller.allCards() { autofill.delete(card) } }
+        try await page.settled(ctx)
         ctx.log(narrow ? "0026 v2 narrow: expecting the loss" : "0026 v1: expecting the card boxes announced with no interaction")
         _ = try await ctx.js(page.browser, "(window.__drawLooseCard(), true)")
         let announced = { (autofill.controller.cardFrames[page.tab] ?? [:]).values.contains { $0.types.contains("cc-number") } }
@@ -406,9 +408,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
           await ctx.sleep(1.5)  // well past the 400 ms scan a wake would start
           let wakes = try await page.engineWakes(ctx)
           ctx.expect(wakes == 0, "v2: no wake for card boxes with no form and no hint", "\(wakes) wakes")
-          ctx.expect(!announced(), "v2's loss: the card boxes aren't announced while nobody focuses one")
-          _ = try await ctx.js(page.browser, "(document.getElementById('cn').dispatchEvent(new FocusEvent('focusin', {bubbles: true})), true)")
-          try await ctx.waitUntil("v2: the focused card number shows the saved card", timeout: 5) { autofill.controller.suggestions[page.tab]?.visible == true }
+          ctx.expect(!announced(), "v2's loss: the card boxes aren't announced")
+          // A person's click (posted to the window: Chrome's rule, a field the page focuses opens nothing) still offers the card.
+          try await clickInPage(ctx, page.browser, page.window, "document.getElementById('cn')")
+          try await ctx.waitUntil("v2: the clicked card number offers the saved card", timeout: 5) { autofill.controller.suggestions[page.tab]?.visible == true }
+          ctx.expect(!announced(), "v2: and the frame is still not announced (only a scan announces, and none runs in this document)")
         } else {
           try await ctx.waitUntil("v1: the card boxes are announced with no interaction", timeout: 5) { announced() }
         }
@@ -2309,13 +2313,15 @@ final class CommandTrackSuites: E2ESuiteProvider {
 @MainActor
 final class NativeFormSignalPage {
   let browser: any BrowserHandle
+  let window: NSWindow
   let tab: UUID
   let system: CommandSystem
   let passwords: PasswordsSystem
   var messages: [(type: String, mainFrame: Bool)] = []
 
-  init(browser: any BrowserHandle, tab: UUID, system: CommandSystem, passwords: PasswordsSystem) {
+  init(browser: any BrowserHandle, window: NSWindow, tab: UUID, system: CommandSystem, passwords: PasswordsSystem) {
     self.browser = browser
+    self.window = window
     self.tab = tab
     self.system = system
     self.passwords = passwords
@@ -2323,6 +2329,12 @@ final class NativeFormSignalPage {
 
   func saw(_ type: String, mainFrame: Bool? = nil) -> Bool {
     messages.contains { $0.type == type && (mainFrame == nil || $0.mainFrame == mainFrame) }
+  }
+
+  /// After the field detector's own look at DOMContentLoaded (a timer it queues there): a field added from now on is
+  /// found only through the engine's wakes, K1 or a click.
+  func settled(_ ctx: E2EContext) async throws {
+    try await ctx.waitForJS(browser, "window.__settled === true", timeout: 5)
   }
 
   /// The engine's wakes the page's field detector has had (`__dewFields.stats().engineWakes`), -1 if unreadable.
@@ -2338,8 +2350,8 @@ extension E2EContext {
   /// (`window.dew.nativeFormSignal`), the field detector runs on it, and the engine's own wake (the one after
   /// DOMContentLoaded) reached it. An engine without 0026, or a run with DEW_ENGINE_NO_NATIVE_FORM_SIGNAL=1, is
   /// ENV-blocked; an engine with it whose page isn't on the native path fails.
-  /// Under 0026 v2's narrow mode a page with no field at load gets no wake there by design: the renderer's report naming
-  /// the narrow mode stands in for that wake.
+  /// Under 0026 v2's narrow mode a page with no field at load (`todo`, `loose`, `late`, `frame`) gets no wake there by
+  /// design: the renderer's report naming the narrow mode stands in for that wake. The others still need it.
   func nativeFormSignalPage(_ query: [String: String]) async throws -> NativeFormSignalPage {
     let (d, w, _) = try await commandTrackShell()
     let info = DewEngineBootstrap.diagnostics(engine)
@@ -2364,7 +2376,7 @@ extension E2EContext {
     onCleanup { await d.e2eCloseTab(id: tabID) }
     try await waitUntil("native-signal fixture displayed", timeout: 10) { isDisplayed(d, w, tabID) }
     let browser = try unwrap(d.e2eBrowser(tabID: tabID), "page browser")
-    let page = NativeFormSignalPage(browser: browser, tab: tab, system: system, passwords: passwords)
+    let page = NativeFormSignalPage(browser: browser, window: w, tab: tab, system: system, passwords: passwords)
 
     let app = try unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     let forward = app.runtime.onScriptMessage
@@ -2380,8 +2392,9 @@ extension E2EContext {
     try await waitForJS(browser, "window.__ready === true", timeout: 15)
     let probe = "JSON.stringify({flag: window.dew ? String(window.dew.nativeFormSignal) : 'no window.dew', stats: window.__dewFields ? window.__dewFields.stats() : null})"
     let narrow = Self.formSignalV2(info)
+    let noFieldAtLoad = narrow && ["todo", "loose", "late", "frame"].contains(query["case"] ?? "late")
     let active = await poll(timeout: 5) {
-      let wake = narrow ? "" : " && window.__dewFields.stats().engineWakes > 0"
+      let wake = noFieldAtLoad ? "" : " && window.__dewFields.stats().engineWakes > 0"
       guard (try? await self.js(browser, "!!(window.dew && window.dew.nativeFormSignal === 1 && window.__dewFields && window.__dewFields.stats().native\(wake))"))?.truthy == true else {
         return false
       }
@@ -2392,8 +2405,8 @@ extension E2EContext {
     let renderer = DewEngineBootstrap.diagnostics(browser)["nativeFormSignalRenderer"] as? String ?? "?"
     let state = "page \(inPage); renderer: \(renderer.isEmpty ? "no report" : renderer)"
     log("native form signal in the page (\(narrow ? "0026 v2 narrow" : "v1")): \(state)")
-    try require(active, narrow ? "the native path is on in the page (renderer flag, detector on it, the renderer on v2's narrow mode)"
-                               : "the native path is on in the page (renderer flag, detector on it, an engine wake received)", state)
+    try require(active, noFieldAtLoad ? "the native path is on in the page (renderer flag, detector on it, the renderer on v2's narrow mode)"
+                                      : "the native path is on in the page (renderer flag, detector on it, an engine wake received)", state)
     return page
   }
 

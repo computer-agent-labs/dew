@@ -90,6 +90,9 @@ window.__flip = function () { document.getElementById('p').type = 'password'; };
 window.__show = function () { document.getElementById('box').style.display = 'block'; };
 window.__takeAway = function () { app.textContent = ''; };
 window.__drawInFrame = function () { document.getElementById('fr').contentWindow.__draw(); };
+// After the field detector's own look at DOMContentLoaded: its listener comes first (added at document start), and so
+// does the timer it queues there.
+document.addEventListener('DOMContentLoaded', function () { setTimeout(function () { window.__settled = true; }, 0); });
 F.ready();
 </script>
 </body>

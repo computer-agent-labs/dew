@@ -237,17 +237,20 @@ document, and from then on it wakes as v1. A frame that never shows one (a to-do
   engine has it, switches with `v2(2)` (narrow) by name, or `v2(1)` (v1's broad filter) under the measurement switch
   `DEW_ENGINE_FORM_SIGNAL=v1`. It never relies on what an engine's v1 export means. v2 answers 2; any other answer turns
   it off and falls back to v1's switch. An engine without v2 gets v1's call exactly as before. `window.dew.nativeFormSignal`
-  stays 1 either way, so the scripts need no change: a non-candidate can't make a login or card field appear.
+  stays 1 either way, so the scripts need no change: under narrow only frames that never showed a candidate go without
+  wakes (the two losses below).
 - **Diagnostics**: the renderer's `dew.nfs` report adds `; signal v2 narrow: calls N, candidates N, wakes N, latched N`
-  (`dew_native_form_signal_v2_stats`); `debugInfo` has `nativeFormSignalV2` and `formSignal` (`v1` / `v2`); the
-  engine log has `engine: form signal v2 (DEW_ENGINE_FORM_SIGNAL=…; engine exports dew_native_form_signal_v2)`.
+  (`dew_native_form_signal_v2_stats`; the source of truth for what a renderer uses, logged only when its part before
+  the counters changes); `debugInfo` has `nativeFormSignalV2` and `formSignal` (`v1` / `v2`: what the renderers are
+  asked for); the engine log has `engine: form signal v2 (DEW_ENGINE_FORM_SIGNAL=…; engine exports dew_native_form_signal_v2)`.
 - **The two losses, accepted**, in frames that never latched, pinned by E2Es in the `cmd`
   suite that run on every 0026 engine and expect the loss only under narrow (v1 finds both):
   1. `passwords (0026 v2 loss): a box with no form and no autocomplete hint …`: a form-less, hint-less box added after
      load, then made a password box and never clicked. No wake, so K1 never watches it: no key button, and no "Save
      password?" for it, until it's clicked or focused.
   2. `passwords (0026 v2 loss): card boxes with no form and no autocomplete hint …`: card fields drawn late with no form
-     and no hint (named only by `name` / placeholder). Not announced (`cardFrame`) until one is focused.
+     and no hint (named only by `name` / placeholder). Never announced (`cardFrame`) in that document, since only a scan
+     announces and none runs; a person's click on one still offers the saved card for that field.
 - `passwords (0026 v2 narrow): …` checks what narrow is for: no wake at DOMContentLoaded, for a to-do list, a search-only
   form or a form of a hidden box and a checkbox; then a sign-in wakes and latches the frame, and a stray checkbox there
   wakes it again.

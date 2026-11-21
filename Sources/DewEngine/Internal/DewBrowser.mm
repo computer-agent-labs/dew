@@ -4282,7 +4282,13 @@ static NSColor* ParseCSSColor(NSString* s) {
   } else if (name == DEW_MSG_NATIVE_FORM_SIGNAL) {
     if (args && args->GetSize() >= 1) {
       NSString* state = ToNS(args->GetString(0));
-      if (![state isEqualToString:_nativeFormSignalRenderer]) {
+      // 0026 v2's counters (renderer-wide, so new at nearly every document) are left out of the comparison: logged when
+      // the rest changes, as on an engine without v2.
+      NSString* (^head)(NSString*) = ^NSString*(NSString* s) {
+        NSRange counters = [s rangeOfString:@"; signal v2 "];
+        return counters.location == NSNotFound ? s : [s substringToIndex:counters.location];
+      };
+      if (!_nativeFormSignalRenderer || ![head(state) isEqualToString:head(_nativeFormSignalRenderer)]) {
         Log("engine: native form signal in the renderer: %s", state.UTF8String);
       }
       _nativeFormSignalRenderer = state;

@@ -605,7 +605,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
         Log("engine: measurement switch %s=%s", arm, v);
       }
     }
-    // 0026 v2: which filter Blink's form signal uses in the renderers (the helper switches v2 on by name). Logged
+    // 0026 v2: which filter the renderers are asked for (the helper switches v2 on by name). Logged
     // whenever the engine has v2, or the measurement switch DEW_ENGINE_FORM_SIGNAL is set.
     if (dew::NativeFormSignalV2Exported() || getenv("DEW_ENGINE_FORM_SIGNAL")) {
       const char* v = getenv("DEW_ENGINE_FORM_SIGNAL");
@@ -3679,7 +3679,7 @@ static NSInteger DewFileDescriptorLimit() {
     // read by the renderers, which get the app's environment).
     @"nativeFormSignal" : @(dew::NativeFormSignalExported()),
     @"nativeFormSignalOff" : @(getenv("DEW_ENGINE_NO_NATIVE_FORM_SIGNAL") != nullptr),
-    // 0026 v2: the engine has the narrow mode, and the filter this run's renderers use ("v1" / "v2").
+    // 0026 v2: the engine has the narrow mode, and the filter this run's renderers are asked for ("v1" / "v2").
     @"nativeFormSignalV2" : @(dew::NativeFormSignalV2Exported()),
     @"formSignal" : @(dew::NativeFormSignalFilter()),
     @"passkeyDialog" : @(dew::PasskeyDialogSupported()),

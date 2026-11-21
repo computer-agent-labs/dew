@@ -170,8 +170,9 @@ bool NativeFormSignalExported();
 // narrow mode the renderers switch on by name unless DEW_ENGINE_FORM_SIGNAL=v1. Looked up only to report it (the
 // engine log, `debugInfo`).
 bool NativeFormSignalV2Exported();
-// The 0026 filter this run's renderers use: "v2" (narrow) on an engine with v2 unless DEW_ENGINE_FORM_SIGNAL=v1, else
-// "v1". The off-switches (DEW_ENGINE_NO_NATIVE_FORM_SIGNAL, no 0026) are reported on their own.
+// The 0026 filter this run's renderers are asked for: "v2" (narrow) on an engine with v2 unless DEW_ENGINE_FORM_SIGNAL=v1,
+// else "v1". What a renderer took is in its own report (`dew.nfs`); the off-switches (DEW_ENGINE_NO_NATIVE_FORM_SIGNAL,
+// no 0026) are reported on their own.
 const char* NativeFormSignalFilter();
 // Chromium patch 0033 (docs/engine-cef-patches/pending) is in the loaded CEF framework: Chrome's "Allow this time".
 // dew_permission_prompt_allow_once_v1 makes a prompt's next ACCEPT AcceptThisTime (its kinds permitting);
