@@ -210,7 +210,11 @@ final class E2ERunner {
     let workspacesBefore = suite.explicitOnly ? nil : E2ELeftoverWorkspaces.snapshot()
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
     let outcome = await withTimeout(test.timeout, {
-      defer { ctx.bodyEndedMs = ctx.elapsedMs }
+      self.displayEvidenceEvent("test-start", test: "\(suite.name)/\(test.name)")
+      defer {
+        ctx.bodyEndedMs = ctx.elapsedMs
+        self.displayEvidenceEvent("test-end", test: "\(suite.name)/\(test.name)")
+      }
       try await test.body(ctx)
     })
     let outcomeAtMs = ctx.bodyEndedMs ?? ctx.elapsedMs
@@ -550,7 +554,32 @@ final class E2ERunner {
     }
     """
 
+  private func displayEvidenceEvent(_ event: String, test: String) {
+    guard CommandLine.arguments.contains("--e2e-display-evidence") else { return }
+    let file = outputDirectory.appendingPathComponent("display-tests.tsv")
+    let prefix = "--e2e-front-display="
+    let expected = CommandLine.arguments.first { $0.hasPrefix(prefix) }
+      .flatMap { UUID(uuidString: String($0.dropFirst(prefix.count))) }
+    var key = NSApp.keyWindow == nil ? "none" : "other"
+    if let expected, let number = NSApp.keyWindow?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+       number.uint32Value == CGMainDisplayID(),
+       let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue(),
+       UUID(uuidString: CFUUIDCreateString(nil, uuid) as String) == expected {
+      key = "primary"
+    }
+    let line = "\(e2eNowNs())\t\(event)\t\(test)\t\(NSApp.isActive)\t\(environment.focusIntervals.count)\t\(key)\n"
+    if let handle = try? FileHandle(forWritingTo: file) {
+      defer { try? handle.close() }
+      try? handle.seekToEnd()
+      try? handle.write(contentsOf: Data(line.utf8))
+    } else {
+      try? line.write(to: file, atomically: true, encoding: .utf8)
+    }
+  }
+
   private func finish(exitCode code: Int32, note: String? = nil) async {
+    E2EHiddenDisplay.current?.finish()
+    displayEvidenceEvent("finish", test: "-")
     guard !finished else { return }
     finished = true
     if let note { e2eLog.error("\(note, privacy: .public)") }

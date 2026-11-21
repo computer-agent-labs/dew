@@ -15,6 +15,17 @@ SLOTS="${DEW_GUI_SLOTS:-2}"
 WAIT="${DEW_GUI_LOCK_WAIT:-3600}"
 POLL="${DEW_GUI_LOCK_POLL:-1}"
 MODE=x
+if [[ "${1:-}" == --hidden-display ]]; then
+  # This queue takes its own display. Pause still means both queues stop.
+  uuid='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+  if [[ ! ${DEW_E2E_HIDDEN_DISPLAY:-} =~ $uuid || ${DEW_E2E_BACKGROUND:-} != 1 ]]; then
+    print -u2 -- "background test waits: no display reserved"
+    exit 75
+  fi
+  shift
+  LOCK="$DIR/.gui-hidden-display-lock-${DEW_E2E_HIDDEN_DISPLAY:l}"
+  QUEUE="$DIR/.gui-hidden-display-queue-${DEW_E2E_HIDDEN_DISPLAY:l}"
+fi
 [[ "${1:-}" == --background ]] && { MODE=b; shift }
 
 # Someone is using the Mac: no GUI runs at all (remove the marker to allow them again).
@@ -79,6 +90,7 @@ start=$SECONDS; said=0
 until take_turn "$@"; do
   refuse_if_paused
   if (( SECONDS - start >= WAIT )); then
+    [[ "$LOCK" == "$DIR"/.gui-hidden-display-lock-* ]] && print -u2 -- "background test waits: the display queue did not admit the job"
     echo "GUI lock timeout after ${WAIT}s: $(( ahead_exclusive + ahead_background )) run(s) ahead; $(cat "$LOCK/owner" 2>/dev/null || echo "no exclusive run holds the lock")" >&2
     exit 75
   fi
@@ -93,6 +105,10 @@ until take_turn "$@"; do
   sleep "$POLL"
 done
 
+if [[ ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} == /* ]]; then
+  refuse_if_paused
+  printf 'wait_s=%s blocked=%s\n' "$(( said ? SECONDS - start : 0 ))" "$said" > "$DEW_E2E_DISPLAY_EVIDENCE_DIR/gui-admission"
+fi
 caffeinate -dimsu -w $$ &
 awake_pid=$!
 kill -0 "$awake_pid" 2>/dev/null || { echo "Could not keep the Mac awake for this test" >&2; exit 75; }
