@@ -1581,6 +1581,10 @@ final class TwinNavButton: NSView {
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
   private let forward: Bool
   private let glyph = TwinStillLayer()
+  /// The glyph's scaled holder, as big as the button: `TopBarGlyph`'s `.scaleEffect` (hover 1.2, held 0.9) and the
+  /// `.scale` transition are about the button's frame's centre, not the pixel-snapped glyph's (scaled about its own centre,
+  /// the hovered chevron sat up to 0.1 px off today's: the back/forward hover and held captures, 33-57 px).
+  private let scaleLayer = TwinStillLayer()
   /// The glyph's holder, as big as the button: "Your buttons"' scale while customizing (`EditableButton`'s
   /// `.scaleEffect(ButtonEditing.glyphScale)` on back and forward together), about their pair's centre.
   private let editLayer = TwinStillLayer()
@@ -1603,7 +1607,8 @@ final class TwinNavButton: NSView {
     wantsLayer = true
     isHidden = true
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    editLayer.addSublayer(glyph)
+    scaleLayer.addSublayer(glyph)
+    editLayer.addSublayer(scaleLayer)
     layer?.addSublayer(editLayer)
     surface.autoresizingMask = [.width, .height]
     addSubview(surface)
@@ -1667,13 +1672,18 @@ final class TwinNavButton: NSView {
     ghost.frame = editLayer.frame
     ghost.transform = shown.transform
     ghost.opacity = shown.opacity
+    let scaled = TwinStillLayer()
+    scaled.bounds = scaleLayer.bounds
+    scaled.position = scaleLayer.position
+    scaled.transform = (scaleLayer.presentation() ?? scaleLayer).transform
     let copy = TwinStillLayer()
     copy.contents = glyph.contents
     copy.contentsScale = glyph.contentsScale
     copy.bounds = glyph.bounds
     copy.position = glyph.position
     copy.transform = (glyph.presentation() ?? glyph).transform
-    ghost.addSublayer(copy)
+    scaled.addSublayer(copy)
+    ghost.addSublayer(scaled)
     root.insertSublayer(ghost, above: editLayer)
     CATransaction.begin()
     CATransaction.setCompletionBlock { [weak ghost] in
@@ -1693,6 +1703,8 @@ final class TwinNavButton: NSView {
     CATransaction.setDisableActions(true)
     editLayer.bounds = CGRect(origin: .zero, size: bounds.size)
     editLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    scaleLayer.bounds = CGRect(origin: .zero, size: bounds.size)
+    scaleLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
     CATransaction.commit()
     let color: NSColor = ink?.strong == true ? .labelColor : .secondaryLabelColor
     guard let image = TwinSymbols.image("chevron.left", pointSize: Metrics.topBarSymbolSize, color: color, appearance: effectiveAppearance,
@@ -1710,7 +1722,7 @@ final class TwinNavButton: NSView {
     guard !leaving else { return }
     let scale: CGFloat = pressing ? 0.9 : hovering ? 1.2 : 1
     let animation: Animation = pressChanged && !pressing ? .spring(response: 0.2, dampingFraction: 0.3) : .interactiveSpring()
-    TwinLayerMotion.set(glyph, "transform.scale", to: scale, animation: AnimationPolicy.app(animation))
+    TwinLayerMotion.set(scaleLayer, "transform.scale", to: scale, animation: AnimationPolicy.app(animation))
   }
 
   /// Shown again, under `animation` (`.transition(.scale.combined(with: .opacity))`): from nothing at its centre, fading
@@ -1725,10 +1737,10 @@ final class TwinNavButton: NSView {
     if let animation, let layer {
       layer.opacity = 0
       TwinLayerMotion.set(layer, "opacity", to: 1, animation: animation)
-      TwinLayerMotion.set(glyph, "transform.scale", to: 0, animation: nil)
-      TwinLayerMotion.set(glyph, "transform.scale", to: 1, animation: animation)
+      TwinLayerMotion.set(scaleLayer, "transform.scale", to: 0, animation: nil)
+      TwinLayerMotion.set(scaleLayer, "transform.scale", to: 1, animation: animation)
     } else {
-      TwinLayerMotion.set(glyph, "transform.scale", to: 1, animation: nil)
+      TwinLayerMotion.set(scaleLayer, "transform.scale", to: 1, animation: nil)
       layer?.opacity = 1
     }
     // Deferred, as today's (`TopBarTrackingNSView.viewDidMoveToWindow`).
@@ -1766,7 +1778,7 @@ final class TwinNavButton: NSView {
       }
     }
     TwinLayerMotion.set(layer, "opacity", to: 0, animation: animation)
-    TwinLayerMotion.set(glyph, "transform.scale", to: 0, animation: animation)
+    TwinLayerMotion.set(scaleLayer, "transform.scale", to: 0, animation: animation)
     CATransaction.commit()
   }
 }
