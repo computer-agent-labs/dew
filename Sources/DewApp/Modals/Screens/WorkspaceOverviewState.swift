@@ -159,7 +159,10 @@ final class WorkspaceOverviewState {
       MainActor.assumeIsolated {
         guard let self else { return }
         self.fanObserver = nil
-        guard let view = self.app.commandSystem?.modalHostingView, view.window != nil else { return self.startFan() }
+        guard let view = self.app.commandSystem?.modalHostingView, view.window != nil else {
+          // Not from inside this callout either (`NextFrame`).
+          return NextFrame.afterCallout { [weak self] in self?.startFan() }
+        }
         let pacer = NextFrame()
         self.fanPacer = pacer
         pacer.run(on: view) { [weak self] in self?.startFan() }
@@ -453,8 +456,9 @@ final class WorkspaceOverviewState {
     return nil
   }
 
-  /// Draws the next card once this pass's frame is committed (Core Animation's observer is at order 2,000,000), never
-  /// from a queue hop or a task, which can run before the commit and put the work in the frame it was kept out of; and
+  /// Draws the next card once this pass's frame is committed (Core Animation's observer is at order 2,000,000), not from
+  /// a queue hop or a task here, which can run before the commit and put the work in the frame it was kept out of (the
+  /// turn `NextFrame` takes comes after the next frame's tick, so its work is that frame's); and
   /// then at the display's next frame, not in the next pass: drawn in the next pass, a card was laid out right after the
   /// one before it, and two or three of them (35-50 ms each on the fixture) made one frame of 100-150 ms while the strip
   /// scrolled. The run loop is woken so the next pass reaches the commit rather than
@@ -472,7 +476,10 @@ final class WorkspaceOverviewState {
 
   private func drawAtNextFrame() {
     drawObserver = nil
-    guard let view = app.commandSystem?.modalHostingView, view.window != nil else { return drawNext() }
+    guard let view = app.commandSystem?.modalHostingView, view.window != nil else {
+      // Not from inside this callout either (`NextFrame`).
+      return NextFrame.afterCallout { [weak self] in self?.drawNext() }
+    }
     if framePacer == nil { framePacer = NextFrame() }
     framePacer?.run(on: view) { [weak self] in self?.drawNext() }
   }
@@ -480,7 +487,6 @@ final class WorkspaceOverviewState {
   @ObservationIgnored private var framePacer: NextFrame?
 
   private func drawNext() {
-    drawObserver = nil
     guard !stripOrder.isEmpty, let id = nextCard() else { return }
     Self.trace?.append(("fill", CACurrentMediaTime()))
     drawFlag(id).on = true
@@ -726,11 +732,19 @@ final class WorkspaceOverviewState {
   }
 }
 
-/// Runs an action once, at a view's display's next frame (`WorkspaceOverviewState.drawAtNextFrame`).
+/// Runs an action once, at a view's display's next frame (`WorkspaceOverviewState.drawAtNextFrame`, the fan's start),
+/// right after the frame's tick returns rather than in it (`afterCallout`). AppKit's update cycle can deliver the tick
+/// from inside its transaction flush (a run-loop observer: `stepTransactionFlush` dispatching deferred display links),
+/// where a change is acted on synchronously, inside it: a card's `on`, set in the tick, re-ran the card's slot before
+/// the new value was stored; the slot read `on` false, and with the change already reported, nothing drew it again,
+/// the card blank for good (E2E `a card far out of sight…` after the strip's edge test: 11 runs in 24 without the
+/// turn, a test Mac, 2026-11-21).
 @MainActor
 private final class NextFrame: NSObject {
   private var link: CADisplayLink?
   private var action: (@MainActor () -> Void)?
+  /// Bumped by `cancel`: an action already handed to the run loop doesn't run.
+  private var generation = 0
 
   /// The action replaces one still waiting.
   func run(on view: NSView, _ action: @escaping @MainActor () -> Void) {
@@ -745,11 +759,27 @@ private final class NextFrame: NSObject {
     link?.invalidate()
     link = nil
     action = nil
+    generation += 1
   }
 
   @objc private func tick(_ link: CADisplayLink) {
     let action = self.action
     cancel()
-    action?()
+    let generation = self.generation
+    Self.afterCallout { [weak self] in
+      guard let self, self.generation == generation else { return }
+      action?()
+    }
+  }
+
+  /// `action` once the run-loop callout this is called from returns: a block on the main run loop, which runs in this
+  /// iteration right after a source's callout (the usual tick: before the commit, so the same frame), or at the start
+  /// of the next one after an observer's. Not `DispatchQueue.main.async`: that waits behind whatever the main queue
+  /// holds (the sheet's opening queues hundreds of ms of it: the fan started 500 ms late, wso-speed 2026-11-21).
+  static func afterCallout(_ action: @escaping @MainActor () -> Void) {
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+      MainActor.assumeIsolated { action() }
+    }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 }
