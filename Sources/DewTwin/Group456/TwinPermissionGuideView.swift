@@ -1174,7 +1174,9 @@ final class TwinStepDots: NSView {
     for (k, capsule) in capsules.enumerated() {
       let i = k + 1
       let w: CGFloat = i == index ? 12 : 5
-      capsule.frame = CGRect(x: x, y: (bounds.height - 5) / 2, width: w, height: 5)
+      // Centred as SwiftUI places it, on a pixel (a half going down): on the half point it sat 0.5 px high, blurred over
+      // six rows (the line is 14 pt tall, so 4.5 pt in).
+      capsule.frame = CGRect(x: x, y: TwinPixel.round((bounds.height - 5) / 2, scale: window?.backingScaleFactor ?? 2), width: w, height: 5)
       capsule.backgroundColor = (i <= index ? accent : NSColor.labelColor.opacity(0.15)).cgColor(in: appearance)
       x += w + 3
     }
