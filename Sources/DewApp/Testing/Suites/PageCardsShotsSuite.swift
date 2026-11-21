@@ -74,6 +74,96 @@ final class PageCardsShotsSuites: E2ESuiteProvider {
         await scene.shot("09-main-window-inactive-with-question")
       }
 
+      s.test("split pop-ups: the side page's, both pages', the narrowest side pane, a sign-in page there, a mid-narrow pane", timeout: 200, requires: needs) { ctx in
+        // 18, then 19b: the side page's pop-up, then the main page's.
+        do {
+          let scene = try await Scene(ctx, "split-popups")
+          let main = try await scene.page(try ctx.fixture("/tab", ["n": "main"]))
+          let side = try await scene.page(try ctx.fixture("/tab", ["n": "side"]))
+          try await scene.show(main)
+          try await scene.split(side: side)
+          try await scene.openPopup(from: side, name: "side")
+          await scene.shot("18-split-popup-side-only")
+          try await scene.openPopup(from: main, name: "main")
+          await scene.shot("19b-split-popups-side-then-main")
+          Scene.dismissAll(scene.app)
+          scene.app.effects.setSplitScreen(open: false)
+        }
+        // 19a: the main page's, then the side page's.
+        do {
+          let scene = try await Scene(ctx, "split-popups-2")
+          let main = try await scene.page(try ctx.fixture("/tab", ["n": "main"]))
+          let side = try await scene.page(try ctx.fixture("/tab", ["n": "side"]))
+          try await scene.show(main)
+          try await scene.split(side: side)
+          try await scene.openPopup(from: main, name: "main")
+          try await scene.openPopup(from: side, name: "side")
+          await scene.shot("19a-split-popups-main-then-side")
+          Scene.dismissAll(scene.app)
+          scene.app.effects.setSplitScreen(open: false)
+        }
+        // 20, 21: the side pane at its narrowest; the side page's pop-up, then a sign-in page in it.
+        do {
+          let scene = try await Scene(ctx, "split-narrow")
+          let main = try await scene.page(try ctx.fixture("/tab", ["n": "main"]))
+          let side = try await scene.page(try ctx.fixture("/tab", ["n": "side"]))
+          try await scene.show(main)
+          try await scene.split(side: side)
+          let width = scene.app.rightPanel.width
+          ctx.onCleanup { scene.app.rightPanel.width = width }
+          scene.app.rightPanel.width = RightPanelState.minWidth
+          try await Task.sleep(for: .milliseconds(900))
+          try await scene.openPopup(from: side, name: "side")
+          await scene.shot("20-split-narrowest-popup-side")
+          Scene.dismissAll(scene.app)
+          try await Task.sleep(for: .milliseconds(500))
+          try await scene.openPopup(from: side, name: "signin", path: "/popup/signin/authorize.html")
+          await scene.shot("21-split-narrowest-signin-popup-side")
+          Scene.dismissAll(scene.app)
+          // 22: a mid-narrow side pane (about 260 pt), between the default and the narrowest.
+          scene.app.rightPanel.width = 270
+          try await Task.sleep(for: .milliseconds(900))
+          try await scene.openPopup(from: side, name: "side-mid")
+          await scene.shot("22-split-mid-narrow-popup-side")
+          Scene.dismissAll(scene.app)
+          scene.app.effects.setSplitScreen(open: false)
+        }
+      }
+
+      s.test("narrow side panes: a site's question, an alert", timeout: 120, requires: needs) { ctx in
+        let scene = try await Scene(ctx, "split-narrow-question")
+        let main = try await scene.page(try ctx.fixture("/tab", ["n": "main"]))
+        let side = try await scene.page(try ctx.fixture("/agent/permissions.html"))
+        try await scene.show(main)
+        try await scene.split(side: side)
+        let width = scene.app.rightPanel.width
+        ctx.onCleanup { scene.app.rightPanel.width = width }
+        scene.app.rightPanel.width = RightPanelState.minWidth
+        try await Task.sleep(for: .milliseconds(900))
+        try await scene.askLocation(side)
+        await scene.shot("23-split-narrowest-question-side")
+        await scene.answerAll()
+        try await Task.sleep(for: .milliseconds(500))
+        try await scene.alert(side)
+        await scene.shot("23b-split-narrowest-alert-side")
+        await scene.answerAll()
+        // 25: a passkey's QR code (a stand-in request, as the passkey spec's).
+        let passkey = StandInPasskey()
+        scene.app.effects.present(passkey: passkey, for: side)
+        try await ctx.waitUntil("the passkey card shows", timeout: 5) { E2EViewFrames.frame("modal.passkey.button.Cancel", in: scene.w) != nil }
+        try await Task.sleep(for: .milliseconds(600))
+        await scene.shot("25-split-narrowest-passkey-qr-side")
+        passkey.close(succeeded: false)
+        try await Task.sleep(for: .milliseconds(300))
+        // 24: a mid-narrow side pane (about 260 pt): the question, between the default and the narrowest.
+        scene.app.rightPanel.width = 270
+        try await Task.sleep(for: .milliseconds(900))
+        try await scene.ask(side, .notifications)
+        await scene.shot("24-split-mid-narrow-question-side")
+        await scene.answerAll()
+        scene.app.effects.setSplitScreen(open: false)
+      }
+
       // A site's question, not an alert: Chromium leaves full screen for an alert.
       s.test("HTML full screen: its page's question", timeout: 120, requires: needs) { ctx in
         let scene = try await Scene(ctx, "full-screen")
@@ -218,14 +308,16 @@ final class PageCardsShotsSuites: E2ESuiteProvider {
 
     func askLocation(_ tab: BrowserTab) async throws { try await ask(tab, .location) }
 
-    func openPopup(from tab: BrowserTab) async throws {
-      let child = try ctx.fixture("/popup/child.html", ["via": "cards"])
-      _ = try await ctx.js(try browser(tab), "(window.open(\(ctx.jsString(child.absoluteString)), 'cards', 'popup,width=500,height=600'), 1)",
+    func openPopup(from tab: BrowserTab, name: String = "cards", path: String = "/popup/child.html") async throws {
+      let child = try ctx.fixture(path, ["via": name])
+      let before = Set(cardIDs().filter { $0.hasPrefix("popup.") }).count
+      _ = try await ctx.js(try browser(tab), "(window.open(\(ctx.jsString(child.absoluteString)), \(ctx.jsString(name)), 'popup,width=500,height=600'), 1)",
                            userGesture: true)
       try await ctx.waitUntil("the pop-up shows", timeout: 6) {
-        self.d.e2ePresentedPopupTabID().flatMap(self.d.e2eBrowser(tabID:)).map { $0.view.window != nil && !$0.state.isLoading } ?? false
+        Set(self.cardIDs().filter { $0.hasPrefix("popup.") }).count > before
+          && (self.d.e2ePresentedPopupTabID().flatMap(self.d.e2eBrowser(tabID:)).map { $0.view.window != nil } ?? false)
       }
-      try await Task.sleep(for: .milliseconds(700))
+      try await Task.sleep(for: .milliseconds(1200))
     }
 
     func alert(_ tab: BrowserTab) async throws {
