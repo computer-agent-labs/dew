@@ -240,14 +240,14 @@ enum E2ECaptureHelper {
     }
 
     private final class Session {
-      let onSample: (E2EScreenSampler.Sample) -> Void
+      let onSample: @Sendable (E2EScreenSampler.Sample) -> Void
       let started = DispatchSemaphore(value: 0)
       let stopped = DispatchSemaphore(value: 0)
       /// Under the client's lock.
       var refused = false
       /// Why the helper ended while this session ran (under the client's lock).
       var endedEarly: String?
-      init(onSample: @escaping (E2EScreenSampler.Sample) -> Void) { self.onSample = onSample }
+      init(onSample: @escaping @Sendable (E2EScreenSampler.Sample) -> Void) { self.onSample = onSample }
     }
 
     private let lock = NSLock()
@@ -310,9 +310,10 @@ enum E2ECaptureHelper {
     private static func unusable(_ why: String) { E2ECaptureHelper.note("the capture helper \(why): samplers capture in the app") }
 
     /// Starts a session capturing `region` (window-server coordinates) of `windowID`. Anything but `.started`: the
-    /// caller captures in the app.
-    func start(windowID: UInt32, region: CGRect, keepsImages: Bool, grid: Int, thumbnails: Bool,
-               onSample: @escaping (E2EScreenSampler.Sample) -> Void) -> Start {
+    /// caller captures in the app. `onSample` runs on the helper's reader thread. `notesRefusal`: false for a refusal the
+    /// caller asked for (the self-test), which then isn't noted in the test's log.
+    func start(windowID: UInt32, region: CGRect, keepsImages: Bool, grid: Int, thumbnails: Bool, notesRefusal: Bool = true,
+               onSample: @escaping @Sendable (E2EScreenSampler.Sample) -> Void) -> Start {
       let session = Session(onSample: onSample)
       let id: UInt32? = lock.withLock {
         guard available, !gone else { return nil }
@@ -329,7 +330,7 @@ enum E2ECaptureHelper {
       let answered = session.started.wait(timeout: .now() + 5) == .success
       if lock.withLock({ session.refused }) {
         drop()
-        E2ECaptureHelper.note("the capture helper refused window \(windowID): not this app's; that sampler captures in the app")
+        if notesRefusal { E2ECaptureHelper.note("the capture helper refused window \(windowID): not this app's; that sampler captures in the app") }
         return .refused
       }
       guard answered else {

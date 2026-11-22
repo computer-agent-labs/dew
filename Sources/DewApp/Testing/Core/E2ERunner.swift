@@ -138,6 +138,8 @@ final class E2ERunner {
         // Whatever the test's end (passed, failed, timed out, cancelled), no key or button it or its cleanups left down
         // reaches the next.
         r.log += await E2EHeldModifiers.releaseLeftovers(after: "\(suite.name)/\(test.name)", outputDirectory: outputDirectory).map { "⚠︎ \($0)" }
+        // Capture-helper notes from a sampler stopped in a cleanup, or after a timeout: this test's, not the next one's.
+        r.log += E2ECaptureHelper.takeNotes().map { "⚠︎ \($0)" }
         results.append(r)
         if E2EPrivacy.enabled {
           e2eLog.notice("\(r.status.rawValue, privacy: .public) \(suite.name, privacy: .public)/\(test.name, privacy: .public) \(Int(r.durationMs))ms \(r.reason ?? "", privacy: .private)")

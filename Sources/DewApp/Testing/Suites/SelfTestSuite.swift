@@ -237,7 +237,7 @@ final class SelfTestSuites: E2ESuiteProvider {
           let other = windows.first { ($0[kCGWindowOwnerPID as String] as? Int).map { $0 != Int(getpid()) } ?? false }
           let otherID = try ctx.unwrap(other?[kCGWindowNumber as String] as? Int, "an on-screen window of another process")
           let answer = client.start(windowID: UInt32(otherID), region: CGRect(x: 0, y: 0, width: 64, height: 64), keepsImages: false,
-                                    grid: 0, thumbnails: false, onSample: { _ in })
+                                    grid: 0, thumbnails: false, notesRefusal: false, onSample: { _ in })
           ctx.expect(answer == .refused, "the capture helper refuses another process's window", "\(answer)")
           ctx.expect(E2ECaptureHelper.client() != nil, "the capture helper is still up after a refusal")
         }
