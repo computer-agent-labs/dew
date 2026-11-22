@@ -557,7 +557,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// E2E / UI-scenario / perf launches never show onboarding (`--e2e=<spec>` isn't matched by the model's own check).
   static var isAutomatedRun: Bool {
-    ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0.hasPrefix("--ui-") || $0 == "--skip-onboarding" }
+    TestLaunch.isAutomated() || DevLaunch.skipsOnboarding()
   }
 
   /// Extensions UX: pinned icons, manager, launcher, popups docked in the right panel.

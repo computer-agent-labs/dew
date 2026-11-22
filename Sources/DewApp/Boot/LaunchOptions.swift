@@ -19,10 +19,20 @@ struct LaunchOptions: Sendable {
   var accountDirectory: URL?
   /// Use the in-memory MockBrowserEngine instead of Chromium.
   var mockEngine = false
-  /// Launch the bare engine harness window instead of the Dew UI.
-  var engineHarness = false
-  /// Run an E2E suite (`--e2e=<suite>`), writing results to `--e2e-output=<dir>`, then quit.
-  var e2eSuite: String?
+  /// Launch the bare engine harness window instead of the Dew UI. Never in a build without the harness
+  /// (`TestLaunch.isCompiled`).
+  var engineHarness: Bool {
+    get { TestLaunch.isCompiled && parsedEngineHarness }
+    set { parsedEngineHarness = newValue }
+  }
+  private var parsedEngineHarness = false
+  /// Run an E2E suite (`--e2e=<suite>`), writing results to `--e2e-output=<dir>`, then quit. Nil in a build without the
+  /// harness (`TestLaunch.isCompiled`).
+  var e2eSuite: String? {
+    get { TestLaunch.isCompiled ? parsedE2ESuite : nil }
+    set { parsedE2ESuite = newValue }
+  }
+  private var parsedE2ESuite: String?
   var e2eOutput: URL?
   /// Base URL of the local fixture server for E2E (`--fixtures-url=http://127.0.0.1:8765`).
   var fixturesURL: URL?

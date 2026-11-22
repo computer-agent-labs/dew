@@ -16,7 +16,7 @@ import Observation
 @MainActor
 final class QuickSearchHotKey {
   nonisolated static let signature: OSType = 0x4477_5153  // "DwQS"
-  static var isEnabled: Bool { !ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0.hasPrefix("--ui-") } }
+  static var isEnabled: Bool { !TestLaunch.isAutomated() }
 
   /// The open data's shortcuts (another after an account switch); its "Search from any app" keys, nil when off.
   private let store: @MainActor () -> ShortcutStore?
@@ -281,7 +281,7 @@ final class QuickSearchPanel {
     panel.isReleasedWhenClosed = false
     panel.onClose = { [weak self] in self?.hide() }
     // Over the app in front on whichever Space is shown, full-screen ones too — except in background test runs.
-    panel.collectionBehavior = E2EBackground.enabled ? [.fullScreenAuxiliary, .transient] : [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+    panel.collectionBehavior = TestLaunch.isBackground ? [.fullScreenAuxiliary, .transient] : [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
     // A click elsewhere (another app, a Dew window) or ⌘W: closed with nothing opened.
     observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated {

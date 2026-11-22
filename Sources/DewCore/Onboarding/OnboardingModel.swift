@@ -190,7 +190,7 @@ public struct OnboardingStateStore: Sendable {
 
   /// Show onboarding on a profile that never completed it — never under automation (`--e2e`, `--skip-onboarding`).
   public func shouldPresent(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
-    guard !arguments.contains("--e2e"), !arguments.contains("--skip-onboarding") else { return false }
+    guard !TestLaunch.has("e2e", in: arguments), !DevLaunch.skipsOnboarding(arguments) else { return false }
     return !load().completed
   }
 }

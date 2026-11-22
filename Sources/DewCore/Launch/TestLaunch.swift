@@ -1,0 +1,101 @@
+import Foundation
+
+/// The test harness's launch switches: the E2E runner's (`--e2e…`) and the UI scenarios' (`--ui-…`). Product code asks
+/// here, never the arguments themselves (`make lint`: no such switch outside Sources/DewApp/Testing and this file). In a
+/// build without the harness every member is a constant (false or nil), so the branches that ask fold away and name
+/// nothing of it.
+///
+/// `DEW_HARNESS_IN_RELEASE` (project.yml) keeps them read in every build while Release still compiles the harness and
+/// the release gate runs its self-tests on it.
+public enum TestLaunch {
+#if DEW_E2E || DEW_HARNESS_IN_RELEASE
+  /// The harness is compiled in: the switches below are read.
+  public static let isCompiled = true
+  public static let arguments = ProcessInfo.processInfo.arguments
+
+  /// An E2E run or a UI scenario: any `--e2e…` or `--ui-…` switch.
+  public static func isAutomated(_ arguments: [String] = TestLaunch.arguments) -> Bool {
+    arguments.contains { $0.hasPrefix("--e2e") || $0.hasPrefix("--ui-") }
+  }
+
+  /// Any `--e2e…` switch: a suite, background mode, a perf run.
+  public static func isE2E(_ arguments: [String] = TestLaunch.arguments) -> Bool {
+    arguments.contains { $0.hasPrefix("--e2e") }
+  }
+
+  /// An E2E suite or UI scenario. Background mode alone (`--e2e-background`, `--e2e-space=`) is not one: the release
+  /// gate runs its test copies that way, with updates and What's new on.
+  public static func runsSuite(_ arguments: [String] = TestLaunch.arguments) -> Bool {
+    arguments.contains { arg in
+      (arg.hasPrefix("--e2e") && arg != "--e2e-background" && !arg.hasPrefix("--e2e-space=")) || arg.hasPrefix("--ui-")
+    }
+  }
+
+  /// `--<name>` exactly, e.g. `has("e2e")` for a bare `--e2e`.
+  public static func has(_ name: String, in arguments: [String] = TestLaunch.arguments) -> Bool {
+    arguments.contains("--" + name)
+  }
+
+  /// The value of the first `--<name>=<value>`.
+  public static func value(_ name: String, in arguments: [String] = TestLaunch.arguments) -> String? {
+    let prefix = "--\(name)="
+    return arguments.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+  }
+
+  /// Background mode (`--e2e-background`): the run never activates Dew and keeps its windows off the person's desktop.
+  public static let isBackground = has("e2e-background")
+  /// The desktop background mode keeps every window on (`--e2e-space=<ManagedSpaceID>`).
+  public static let backgroundSpace: UInt64? = value("e2e-space").flatMap { UInt64($0) }
+  /// A perf run (`--e2e-frames=off`): no `.e2eFrame`s and no `.uiAnchor`s.
+  public static let framesOff = has("e2e-frames=off")
+#else
+  @inlinable public static var isCompiled: Bool { false }
+  @inlinable public static var arguments: [String] { [] }
+  @inlinable public static func isAutomated(_ arguments: [String] = []) -> Bool { false }
+  @inlinable public static func isE2E(_ arguments: [String] = []) -> Bool { false }
+  @inlinable public static func runsSuite(_ arguments: [String] = []) -> Bool { false }
+  @inlinable public static func has(_ name: String, in arguments: [String] = []) -> Bool { false }
+  @inlinable public static func value(_ name: String, in arguments: [String] = []) -> String? { nil }
+  @inlinable public static var isBackground: Bool { false }
+  @inlinable public static var backgroundSpace: UInt64? { nil }
+  @inlinable public static var framesOff: Bool { false }
+#endif
+}
+
+/// The switches dev copies and the release gate's test copies launch with: in every build. Each says which bundle ids
+/// honour it; the update ones only a copy with another id than the real app's (the gate's `…updatetest`, a dev copy).
+public enum DevLaunch {
+  public static let arguments = ProcessInfo.processInfo.arguments
+  /// The real app's bundle id is running (`LaunchOptions.isProductionIdentity`).
+  public static var isProductionIdentity: Bool { Bundle.main.bundleIdentifier == DewWire.productionBundleIdentifier }
+
+  /// `--skip-onboarding`: no onboarding and no account gate (an agent's launch, the gate's foreground copies). Any id.
+  public static func skipsOnboarding(_ arguments: [String] = DevLaunch.arguments) -> Bool {
+    arguments.contains("--skip-onboarding")
+  }
+
+  /// `--skip-intro`: no first-launch intro. Any id.
+  public static func skipsIntro(_ arguments: [String] = DevLaunch.arguments) -> Bool {
+    arguments.contains("--skip-intro")
+  }
+
+  /// `--no-activate` (scripts/dev-app.sh, an agent's dev instance): Dew never makes itself the active app. Any id.
+  public static let noActivate = arguments.contains("--no-activate")
+  /// `--passwords-test-store`: the in-memory passwords store and no Touch ID. Any id.
+  public static let passwordsTestStore = arguments.contains("--passwords-test-store")
+  /// `--ui-anchors=off`: no `.uiAnchor`s (Help's guides find nothing). Any id.
+  public static let anchorsOff = arguments.contains("--ui-anchors=off")
+
+  /// `--update-gate`: quit as soon as an update is ready or a check ends without one (`AppUpdater.gateMode`). Another id
+  /// only.
+  public static let updateGate = !isProductionIdentity && arguments.contains("--update-gate")
+  /// `--update-check`: Check for updates at launch instead of the quiet check. Another id only.
+  public static let updateCheck = !isProductionIdentity && arguments.contains("--update-check")
+  /// `--update-newer-every=<seconds>`: how often the feed is read while an update waits for the restart. Another id only.
+  public static let updateNewerEvery: Int? = {
+    let prefix = "--update-newer-every="
+    guard !isProductionIdentity, let arg = arguments.first(where: { $0.hasPrefix(prefix) }),
+          let seconds = Int(arg.dropFirst(prefix.count)), seconds > 0 else { return nil }
+    return seconds
+  }()
+}

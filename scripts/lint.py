@@ -14,7 +14,6 @@
    primitive one, so the Menu keeps its default bezel (the workspace settings' + tile got one back in a `.plain` →
    `.dewPlain` sweep). Such a Menu uses `.plain` and `.dewPointerStyle(.link)`. Checked across the Menu's modifier
    chain: the lines next to `.menuStyle(.button)` that start with `.` or `//`.
-
 4. Dew's keyboard-taking panels take the keyboard in one place each. A popover (`DewPopover`), Quick Search and the
    folder peek are non-activating panels: made key while Dew is behind another app, they take the Mac's keyboard
    without bringing Dew forward, so they take it only as `PanelKeyboard` decides.
@@ -22,6 +21,12 @@
    carries `// Key: <why>` on its line or in the comment lines right above it: `// Key: PanelKeyboard decided` at
    those panels' own show (DewPopover.swift, QuickSearch.swift, FolderPeek+SwiftUI.swift, nowhere else), or why the
    window it makes key isn't one of them (a regular window, one that has the keyboard already).
+
+5. The test harness's launch switches are read only through `TestLaunch` (Sources/DewCore/Launch/TestLaunch.swift),
+   which a build without the harness turns into constants. Outside Sources/DewApp/Testing, that file and the harness
+   files still kept elsewhere (HARNESS_FILES), no code has a `"--e2e…"`, `"--ui-…"`, `"selftest-…"` or `"perf-…"` string,
+   and no line reading the process's arguments (`ProcessInfo.processInfo.arguments`, `CommandLine.arguments`) names
+   e2e, ui-, selftest or perf.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -97,6 +102,19 @@ def code_of(line):
             return line[:i]
         i += 1
     return line
+
+
+# 5. Test switches.
+TEST_SWITCH = re.compile(r'"(--e2e|--ui-|selftest-|perf-)')
+ARGUMENT_READ = re.compile(r"ProcessInfo\.processInfo\.arguments|CommandLine\.arguments")
+ARGUMENT_TEST = re.compile(r"e2e|ui-|selftest|perf", re.IGNORECASE)
+SWITCH_ALLOWED = re.compile(r"^DewApp/Testing/|^DewCore/Launch/TestLaunch\.swift$")
+# Harness code that still lives outside Testing/ until it moves there.
+HARNESS_FILES = re.compile(r"^DewApp/(CommandBar|Autofill)/E2E/|^DewApp/Boot/(E2EBackground|E2EVirtualPointer)\.swift$"
+                           r"|^DewApp/Engine/(SelfTest|EngineHarness|HarnessSupport|TextInputSelfTests|VideoFlickerSelfTest"
+                           r"|DashlaneWebcardProbe)"
+                           r"|^DewApp/DevTools/(UIScenarios|UIPerf|SetupSnapshots|PermissionGuideSnapshots|SetupFixtureHome"
+                           r"|SwitchCost)")
 
 
 def swift_files(sources):
@@ -219,6 +237,19 @@ def panel_keys(rel, lines):
     return found
 
 
+def test_switches(rel, lines):
+    """A test switch read anywhere but through `TestLaunch`."""
+    if SWITCH_ALLOWED.search(rel) or HARNESS_FILES.search(rel):
+        return []
+    found = []
+    for i, line in enumerate(lines):
+        code = code_of(line).strip(WHITESPACES)
+        if TEST_SWITCH.search(code) or (ARGUMENT_READ.search(code) and ARGUMENT_TEST.search(code)):
+            found.append((rel, i + 1, line.strip(WHITESPACES), "a test harness switch read outside `TestLaunch`: ask "
+                          "`TestLaunch` (Sources/DewCore/Launch/TestLaunch.swift), which a build without the harness folds"))
+    return found
+
+
 def load_known(root):
     """Counter of (path, code line) from scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a
     comment. Each entry covers one finding: a second identical line in the same file needs its own entry."""
@@ -246,6 +277,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         findings += tooltips(rel, lines)
         findings += button_menus(rel, lines)
         findings += panel_keys(rel, lines)
+        findings += test_switches(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found
@@ -270,7 +302,8 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
-                                                 "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where `PanelKeyboard` decides).")
+                                                 "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
+                                                 "`PanelKeyboard` decides, test switches only through TestLaunch).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)

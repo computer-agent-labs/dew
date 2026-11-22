@@ -60,6 +60,10 @@ settings:
     DEW_E2E_CONDITION_Debug: DEW_E2E
     DEW_E2E_CONDITION_ReleaseE2E: DEW_E2E
     DEW_E2E_CONDITION: $(DEW_E2E_CONDITION_$(CONFIGURATION))
+    # `DEW_HARNESS_IN_RELEASE`, in every config while Release still compiles the harness and the release gate runs its
+    # self-tests on it: `TestLaunch` and the instrumentation keep reading the launch switches there too
+    # (Sources/DewCore/Launch/TestLaunch.swift). Removed when Release leaves the harness out.
+    DEW_HARNESS_CONDITION: DEW_HARNESS_IN_RELEASE
     ENABLE_USER_SCRIPT_SANDBOXING: NO
   configs:
     Debug:
@@ -126,7 +130,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.core
         SKIP_INSTALL: YES
         DEFINES_MODULE: YES
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(DEW_GLASS_CONDITION) $(DEW_E2E_CONDITION)
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(DEW_GLASS_CONDITION) $(DEW_E2E_CONDITION) $(DEW_HARNESS_CONDITION)
 
   DewEngine:
     type: framework
@@ -196,7 +200,7 @@ targets:
         EXECUTABLE_NAME: Dew
         PRODUCT_MODULE_NAME: Dew
         PRODUCT_BUNDLE_IDENTIFIER: $(DEW_BUNDLE_ID)
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(DEW_GLASS_CONDITION) $(DEW_E2E_CONDITION)
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(DEW_GLASS_CONDITION) $(DEW_E2E_CONDITION) $(DEW_HARNESS_CONDITION)
         INFOPLIST_FILE: Config/App-Info.plist
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: Config/Dew.entitlements
@@ -282,7 +286,7 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.coretests
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(DEW_GLASS_CONDITION) $(DEW_E2E_CONDITION)
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(DEW_GLASS_CONDITION) $(DEW_E2E_CONDITION) $(DEW_HARNESS_CONDITION)
 
   # The engine's parts that need neither CEF nor the app (CEF-free headers in Sources/DewEngine and its Internal).
   DewEngineTests:

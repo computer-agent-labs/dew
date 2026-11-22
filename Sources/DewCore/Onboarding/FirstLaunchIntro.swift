@@ -48,7 +48,7 @@ public enum FirstLaunchIntro {
   /// A test or tool launch (as `AppDelegate.isAutomatedRun`: an E2E run, a UI scenario, `--skip-onboarding`), or
   /// `--skip-intro`.
   public static func isAutomated(arguments: [String]) -> Bool {
-    arguments.contains { $0.hasPrefix("--e2e") || $0.hasPrefix("--ui-") || $0 == "--skip-onboarding" || $0 == "--skip-intro" }
+    TestLaunch.isAutomated(arguments) || DevLaunch.skipsOnboarding(arguments) || DevLaunch.skipsIntro(arguments)
   }
 
   /// A dev copy or test run (`LaunchOptions.isDevOrTestLaunch`), or a launch kept behind the app in front

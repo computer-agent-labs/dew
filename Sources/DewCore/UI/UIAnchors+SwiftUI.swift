@@ -67,7 +67,9 @@ extension View {
   }
 
   /// For E2E tests only (`--e2e`): records where this view is, under `id`, for tests to click it. A no-op in a normal
-  /// launch, so tests can tag what they like at no cost; what guides point at uses `uiAnchor`.
+  /// launch, so tests can tag what they like at no cost; what guides point at uses `uiAnchor`. The view itself in a
+  /// build without the harness (`TestLaunch`).
+#if DEW_E2E || DEW_HARNESS_IN_RELEASE
   @ViewBuilder
   public func e2eFrame(_ id: String) -> some View {
     if UIAnchors.underE2E {
@@ -76,4 +78,7 @@ extension View {
       self
     }
   }
+#else
+  @inlinable public func e2eFrame(_ id: String) -> Self { self }
+#endif
 }

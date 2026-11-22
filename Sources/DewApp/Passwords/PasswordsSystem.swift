@@ -53,7 +53,7 @@ final class PasswordsSystem {
   /// Keychain is never touched) and no Touch ID prompt.
   static var usesTestStore: Bool {
     !LaunchOptions.isProductionIdentity
-      || ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0 == "--passwords-test-store" }
+      || TestLaunch.isE2E() || DevLaunch.passwordsTestStore
   }
 
   /// `account`: whose saved passwords these are (each account's own; nil where the Mac's data isn't divided by account).

@@ -1242,6 +1242,7 @@ class DragPreviewPanelBase: NSPanel {
   }
 
   final func e2eGulpSample() -> E2EGulpSample? {
+#if DEW_E2E || DEW_HARNESS_IN_RELEASE
     if let gulp = running {
       guard let rootLayer = contentView?.layer?.presentation(), let move = mover.layer?.presentation(),
             let shrink = scaler.layer?.presentation() else { return nil }
@@ -1257,6 +1258,9 @@ class DragPreviewPanelBase: NSPanel {
     guard gulpTask != nil, isVisible, SidebarDragFixes.gulpSwiftUI else { return nil }
     return E2EGulpSample(pivot: CGPoint(x: frame.midX, y: frame.maxY - cursorOffsetFromTop), scale: stepScale,
                          opacity: Double(alphaValue), t: .nan, cursor: .zero, end: .zero, previousEnd: .zero)
+#else
+    nil  // A build without the harness (`TestLaunch`): no test reads it.
+#endif
   }
 
   /// E2E: the preview has no gulp left on it (none of its animations, its views filling the panel).

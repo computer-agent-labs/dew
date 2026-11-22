@@ -747,7 +747,7 @@ enum UnseenRowFade {
   /// E2E background mode (windows on another desktop, only `NSWindow`'s occlusion faked)
   /// plays it too, so its numbers stay those of a Dew on screen. Read in a body, not observed: no update of its own.
   static var plays: Bool {
-    old || E2EBackground.enabled || NSApplication.shared.isActive || NSApplication.shared.occlusionState.contains(.visible)
+    old || TestLaunch.isBackground || NSApplication.shared.isActive || NSApplication.shared.occlusionState.contains(.visible)
   }
 }
 

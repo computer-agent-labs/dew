@@ -146,6 +146,25 @@ class LintTests(unittest.TestCase):
         # Another file with the same name elsewhere isn't one of them.
         self.assertEqual(self.findings("DewApp/Other/DewPopover.swift", text), [(2, "// Key: PanelKeyboard decided")])
 
+    # 5. Test switches.
+
+    def test_a_test_switch_read_outside_testlaunch_fails(self):
+        for code in ('let bg = ProcessInfo.processInfo.arguments.contains("--e2e-background")',
+                     'args.contains { $0.hasPrefix("--ui-") }', 'let s = "selftest-env"', 'run("perf-switch")',
+                     'let x = CommandLine.arguments.contains("--" + "e2e")'):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewCore/A.swift", f"enum A {{\n  {code}\n}}\n"), [(2, code)])
+
+    def test_test_switches_in_the_harness_the_shim_or_a_comment_are_fine(self):
+        code = 'let bg = ProcessInfo.processInfo.arguments.contains("--e2e-background")\n'
+        for rel in ("DewApp/Testing/Suites/A.swift", "DewCore/Launch/TestLaunch.swift", "DewApp/CommandBar/E2E/A.swift",
+                    "DewApp/Engine/SelfTestSuites.swift", "DewApp/Boot/E2EBackground.swift"):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.findings(rel, code), [])
+        self.assertEqual(self.findings("DewApp/A.swift", '/// `--e2e-background`, as "--e2e" says\n'
+                                                         'let a = TestLaunch.isBackground  // not "--e2e-background"\n'
+                                                         'let b = ProcessInfo.processInfo.arguments.contains("--no-flight-recorder")\n'), [])
+
     def test_reading_too_little_fails(self):
         for i in range(3):
             self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n")

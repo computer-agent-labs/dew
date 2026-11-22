@@ -40,28 +40,20 @@ final class AppUpdater: NSObject {
   /// An E2E suite or UI scenario. Background mode alone (`--e2e-background`, `--e2e-space=`) is not one: the release
   /// gate runs its test copies that way, with updates and What's new on.
   static func runsTestSuite(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
-    arguments.contains { arg in
-      (arg.hasPrefix("--e2e") && arg != "--e2e-background" && !arg.hasPrefix("--e2e-space=")) || arg.hasPrefix("--ui-")
-    }
+    TestLaunch.runsSuite(arguments)
   }
 
   /// The release gate's test copies (`--update-gate`; never honoured by the real app's bundle id): quit as soon as an
   /// update is ready (it installs on quit) or a check ends without one, so the gate drives them without Apple Events.
-  static let gateMode = !LaunchOptions.isProductionIdentity && ProcessInfo.processInfo.arguments.contains("--update-gate")
+  static let gateMode = DevLaunch.updateGate
 
   /// Test copies only (`--update-check`): Check for updates at launch instead of the quiet check, to see its modals
   /// without clicking.
-  static let checkAtLaunch = !LaunchOptions.isProductionIdentity && ProcessInfo.processInfo.arguments.contains("--update-check")
+  static let checkAtLaunch = DevLaunch.updateCheck
 
   /// How often the feed is read while an update waits for the restart (`watchForNewer`): hourly, like Sparkle's checks.
   /// Test copies take `--update-newer-every=<seconds>`, to see a newer build replace the ready one without waiting.
-  static let newerInterval: Duration = {
-    let prefix = "--update-newer-every="
-    guard !LaunchOptions.isProductionIdentity,
-          let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(prefix) }),
-          let seconds = Int(arg.dropFirst(prefix.count)), seconds > 0 else { return .seconds(60 * 60) }
-    return .seconds(seconds)
-  }()
+  static let newerInterval: Duration = .seconds(DevLaunch.updateNewerEvery ?? 60 * 60)
 
   private var updater: SPUUpdater?
   /// Check for updates' answer is in the card: bring it into sight (`UpdateCardReveal`).
