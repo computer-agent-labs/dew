@@ -11,8 +11,6 @@ final class E2EHiddenDisplay {
   private let displayID: CGDirectDisplayID
   private let frame: CGRect
   private let bounds: CGRect
-  private let topology: [CGDirectDisplayID: CGRect]
-  private let primary: CGDirectDisplayID
   private let baseline: DisplayState
   private let output: URL
   private let bundlePrefix = Bundle.main.bundleURL.resolvingSymlinksInPath().path + "/Contents/"
@@ -94,12 +92,10 @@ final class E2EHiddenDisplay {
     exit(75)
   }
 
-  private init(id: CGDirectDisplayID, screen: NSScreen, primary: CGDirectDisplayID, topology: [CGDirectDisplayID: CGRect],
-               bounds: CGRect, baseline: DisplayState, output: URL, proofSeconds: TimeInterval) {
+  private init(id: CGDirectDisplayID, screen: NSScreen, bounds: CGRect, baseline: DisplayState, output: URL,
+               proofSeconds: TimeInterval) {
     displayID = id
     frame = screen.visibleFrame
-    self.primary = primary
-    self.topology = topology
     self.bounds = bounds
     self.baseline = baseline
     self.output = output
@@ -130,8 +126,8 @@ final class E2EHiddenDisplay {
     }
 
     let output = URL(fileURLWithPath: path, isDirectory: true)
-    let isolation = E2EHiddenDisplay(id: id, screen: screen, primary: primary, topology: topology, bounds: bounds,
-                                     baseline: baseline, output: output, proofSeconds: Double(proofMs) / 1000)
+    let isolation = E2EHiddenDisplay(id: id, screen: screen, bounds: bounds, baseline: baseline, output: output,
+                                     proofSeconds: Double(proofMs) / 1000)
     current = isolation
     let pairs: [(Selector, Selector)] = [
       (#selector(NSWindow.setFrame(_:display:)), #selector(NSWindow.hiddenDisplay_setFrame(_:display:))),
@@ -153,6 +149,16 @@ final class E2EHiddenDisplay {
                                             object: nil, queue: .main) { _ in
       MainActor.assumeIsolated { isolation.screenParametersChanged() }
     }
+    // Quartz's own notice carries what changed, so a change that reverts before a check can read it still stops the run.
+    let registered = CGDisplayRegisterReconfigurationCallback({ display, flags, _ in
+      let raw = flags.rawValue
+      if Thread.isMainThread {
+        MainActor.assumeIsolated { E2EHiddenDisplay.current?.reconfigured(display, raw) }
+      } else {
+        DispatchQueue.main.async { MainActor.assumeIsolated { E2EHiddenDisplay.current?.reconfigured(display, raw) } }
+      }
+    }, nil)
+    guard registered == .success else { refuse("display reconfiguration notices unavailable") }
     for name in [NSApplication.didBecomeActiveNotification, NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
       NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
         MainActor.assumeIsolated { isolation.check() }
@@ -214,7 +220,7 @@ final class E2EHiddenDisplay {
           (entry[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == getpid(),
           let raw = entry[kCGWindowBounds as String] as? NSDictionary,
           let rect = CGRect(dictionaryRepresentation: raw), !rect.isEmpty, bounds.contains(rect) else { return false }
-    return Self.displays() == topology && CGMainDisplayID() == primary && !NSApp.isActive
+    return Self.state(of: displayID) == baseline && !NSApp.isActive
   }
 
   private func isOurWindow(_ info: [String: Any]) -> Bool {
@@ -225,10 +231,9 @@ final class E2EHiddenDisplay {
     return String(cString: path).hasPrefix(bundlePrefix)
   }
 
-  private func screenParametersChanged() {
-    guard !stopping else { return }
-    let found = Self.state(of: displayID).map { $0.changes(from: baseline) }
-    let line = "\(e2eNowNs())\tscreen-parameters\t\(found.map { $0.isEmpty ? "unchanged" : $0.joined(separator: "; ") } ?? "unreadable")\n"
+  /// One line in display-notices.tsv and the app's background log.
+  private func notice(_ kind: String, _ text: String) {
+    let line = "\(e2eNowNs())\t\(kind)\t\(text)\n"
     E2EBackground.log("hidden display " + String(line.dropLast()))
     let file = output.appendingPathComponent("display-notices.tsv")
     if let handle = try? FileHandle(forWritingTo: file) {
@@ -238,7 +243,35 @@ final class E2EHiddenDisplay {
     } else {
       try? line.write(to: file, atomically: true, encoding: .utf8)
     }
+  }
+
+  private func screenParametersChanged() {
+    guard !stopping else { return }
+    let found = Self.state(of: displayID).map { $0.changes(from: baseline) }
+    notice("screen-parameters", found.map { $0.isEmpty ? "unchanged" : $0.joined(separator: "; ") } ?? "unreadable")
     check()
+  }
+
+  private static let flagNames: [(CGDisplayChangeSummaryFlags, String)] = [
+    (.beginConfigurationFlag, "begin"), (.movedFlag, "moved"), (.setMainFlag, "setMain"), (.setModeFlag, "setMode"),
+    (.addFlag, "add"), (.removeFlag, "remove"), (.enabledFlag, "enabled"), (.disabledFlag, "disabled"),
+    (.mirrorFlag, "mirror"), (.unMirrorFlag, "unMirror"), (.desktopShapeChangedFlag, "desktopShapeChanged"),
+  ]
+  /// A real change to the dedicated display or the primary, even one undone before the next check.
+  private static let fatalFlags: CGDisplayChangeSummaryFlags = [.addFlag, .removeFlag, .enabledFlag, .disabledFlag,
+                                                                .mirrorFlag, .unMirrorFlag, .movedFlag, .setModeFlag,
+                                                                .setMainFlag]
+
+  /// `CGDisplayRegisterReconfigurationCallback`: every call is logged with its flags; the begin call only announces one.
+  fileprivate func reconfigured(_ display: CGDirectDisplayID, _ raw: UInt32) {
+    guard !stopping else { return }
+    let flags = CGDisplayChangeSummaryFlags(rawValue: raw)
+    let names = Self.flagNames.filter { flags.contains($0.0) }.map(\.1).joined(separator: ",")
+    let role = display == displayID ? "dedicated" : display == baseline.primary ? "primary" : "other"
+    notice("reconfiguration", "\(role) \(display) \(names.isEmpty ? "none" : names) (0x\(String(raw, radix: 16)))")
+    if role != "other", !flags.isDisjoint(with: Self.fatalFlags) {
+      stop("display reconfigured: \(role) display \(display) \(names)")
+    }
   }
 
   func check() {
