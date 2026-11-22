@@ -1,7 +1,8 @@
 import XCTest
 @testable import DewCore
 
-/// The harness's switches as `TestLaunch` reads them (the predicates product code asks), in a build with the harness.
+/// The launch switches as `TestLaunch` and `DevLaunch` read them (the predicates product code asks), in a build with the
+/// harness.
 final class TestLaunchTests: XCTestCase {
   func testASuiteIsNotBackgroundModeAlone() {
     // What starts the updater, What's new and the account gate: the release gate's background copies are no suite.
@@ -27,4 +28,10 @@ final class TestLaunchTests: XCTestCase {
     XCTAssertNil(TestLaunch.value("ui-date", in: ["Dew", "--ui-date="]), "an empty value is none, as LaunchOptions reads it")
   }
 
+  func testSkipOnboardingIsHonouredOnlyOffTheRealAppsID() {
+    let arguments = ["Dew", "--skip-onboarding"]
+    XCTAssertFalse(DevLaunch.skipsOnboarding(arguments, isProduction: true), "the real app always onboards")
+    XCTAssertTrue(DevLaunch.skipsOnboarding(arguments, isProduction: false))
+    XCTAssertFalse(DevLaunch.skipsOnboarding(["Dew"], isProduction: false))
+  }
 }

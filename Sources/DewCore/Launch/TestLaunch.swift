@@ -80,9 +80,11 @@ public enum DevLaunch {
   /// The real app's bundle id is running (`LaunchOptions.isProductionIdentity`).
   public static var isProductionIdentity: Bool { Bundle.main.bundleIdentifier == DewWire.productionBundleIdentifier }
 
-  /// `--skip-onboarding`: no onboarding and no account gate (an agent's launch, the gate's foreground copies). Any id.
-  public static func skipsOnboarding(_ arguments: [String] = DevLaunch.arguments) -> Bool {
-    arguments.contains("--skip-onboarding")
+  /// `--skip-onboarding`: no onboarding and no account gate (a dev copy, the gate's foreground copies). Another id only:
+  /// the real app always shows its onboarding.
+  public static func skipsOnboarding(_ arguments: [String] = DevLaunch.arguments,
+                                     isProduction: Bool = DevLaunch.isProductionIdentity) -> Bool {
+    !isProduction && arguments.contains("--skip-onboarding")
   }
 
   /// `--skip-intro`: no first-launch intro. Any id.
