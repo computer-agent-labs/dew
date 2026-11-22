@@ -47,7 +47,8 @@
 #   --open          open the artifacts folder afterwards
 #   --screenshots-appear-active  background mode draws Dew as in front, for captures that are for people (shots in a PR
 #                   or a brief): Dew's own reads of key window, main window and app-active say yes (app:
-#                   --e2e-screenshots-appear-active). Never for tests that check focus or activity
+#                   --e2e-screenshots-appear-active). Never for tests that check focus or activity (refused with
+#                   --foreground-tests only)
 #   --foreground-tests only|skip  only the tests that require .foreground, or only the others (app: --e2e-foreground;
 #                   refused for a spec that is several launches):
 #                   a runner can run a mixed spec's untagged tests as a background pass and only the tagged ones in the
@@ -104,13 +105,20 @@ while (( $# )); do
 done
 
 [[ "$FG_TESTS" == (|only|skip) ]] || { echo "--foreground-tests takes only or skip, not '$FG_TESTS'" >&2; exit 2 }
+# Drawing Dew as in front makes its own reads of key window and app-active say yes: the foreground tests are the ones
+# that check those with Dew really in front, so with only them it would fake exactly what they check. The flag or the
+# app argument through --extra.
+if [[ "$FG_TESTS" == only && " $EXTRA " == *" --e2e-screenshots-appear-active "* ]]; then
+  echo "--screenshots-appear-active is for background captures; --foreground-tests only runs the tests that need Dew really in front (and check focus or activity): leave one out" >&2
+  exit 2
+fi
 
 # The app launches SPEC takes, in order ("SUITE-SPEC:RESET", RESET 1 for a fresh profile), and their own arguments.
 # `--list-phases` prints the specs: a runner can classify a spec that is several launches (relaunch, quit-marks…) by
 # the suites those launches run.
 typeset -a PHASES
 typeset -A PHASE_EXTRA   # spec → app arguments for that launch alone
-phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";")
+phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" is part of a test name)
   local spec="$1"
   case "$spec" in
     relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
@@ -139,10 +147,14 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";")
 # semicolons: about a third of the tests' names have a ";" in them, and a glob reaching past one must stay one spec (no
 # name has ";;"). Each part is one plain launch: a spec that is several launches or a launch with arguments of its own
 # (relaunch, all, sync-cookie-signout…) is refused there rather than expanded. A spec with no launch at all (";;") is
-# refused too.
+# refused too, and so is ";;;" or more: splitting it at ";;" would leave a ";" stuck to a part.
 resolve_phases() {
   setopt local_options extended_glob
   typeset -ga PHASES; typeset -gA PHASE_EXTRA
+  if [[ "$SPEC" == *\;\;\;* ]]; then
+    echo "'$SPEC' has three or more \";\" in a row: separate launches with exactly \";;\"" >&2
+    exit 2
+  fi
   if [[ "$SPEC" == *\;\;* ]]; then
     local part; local -a parts=()
     for part in ${(s:;;:)SPEC}; do
