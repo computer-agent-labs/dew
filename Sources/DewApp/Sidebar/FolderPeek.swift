@@ -105,8 +105,9 @@ enum FolderPeek {
       sidebar.peekTask = Task { @MainActor [weak app] in
         try? await Task.sleep(for: delay)
         // Only while Dew is the app in front: the list tracks the pointer in the background too, and the peek takes the
-        // keyboard for its search field.
-        guard !Task.isCancelled, NSApp.isActive, let app, restedRow(app.sidebar) == id, !app.sidebar.isDragging,
+        // keyboard for its search field. Not `NSApp.isActive` alone, which reads true while a panel holds the keyboard
+        // over another app (`PanelKeyboard`).
+        guard !Task.isCancelled, NSApp.isActive, PanelKeyboard.dewInFront, let app, restedRow(app.sidebar) == id, !app.sidebar.isDragging,
               app.sidebar.renamingFolderItemID != id, app.sidebar.iconPickerItemID == nil, item(id, in: app) != nil else { return }
         app.sidebar.peekEngaged = false
         app.sidebar.peekItemID = id

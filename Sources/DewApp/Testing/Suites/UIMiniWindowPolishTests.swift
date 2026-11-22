@@ -487,7 +487,7 @@ extension UISuites {
 
       // Timings on the real profile.
       let shownAt = ProcessInfo.processInfo.systemUptime
-      delegate.showQuickSearch()
+      delegate.showQuickSearch(personAsked: true)
       ctx.metric("quick search: field typed in when show returns", barShown() ? 1 : 0, unit: "bool")
       try await ctx.waitUntil("the bar floats in its own panel, its field typed in", timeout: 3) { barShown() }
       ctx.metric("quick search: bar ready", (ProcessInfo.processInfo.systemUptime - shownAt) * 1000)
@@ -514,7 +514,7 @@ extension UISuites {
       ctx.expectEqual(pageCount(), pages, "nothing opened")
 
       // Its × closes it too.
-      delegate.showQuickSearch()
+      delegate.showQuickSearch(personAsked: true)
       try await ctx.waitUntil("shown again for the ×", timeout: 3) { barShown() }
       await ctx.sleep(0.3)
       ctx.log("again: panel \(NSStringFromRect(panel.frame)), content \(NSStringFromRect(panel.contentView?.frame ?? .zero)); bar \(String(describing: delegate.quickSearch.barSize))")
@@ -523,7 +523,7 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: panel)
       try await ctx.waitUntil("× closes it", timeout: 3) { !delegate.quickSearch.isShown && system.env.modals.modal == nil }
       // And ⌘W (a borderless panel refuses `performClose` unless it's routed).
-      delegate.showQuickSearch()
+      delegate.showQuickSearch(personAsked: true)
       try await ctx.waitUntil("shown again for ⌘W", timeout: 3) { barShown() }
       await E2EInput.press("w", modifiers: .command, in: panel)
       try await ctx.waitUntil("⌘W closes it", timeout: 3) { !delegate.quickSearch.isShown && system.env.modals.modal == nil }
@@ -531,7 +531,7 @@ extension UISuites {
       ctx.expectEqual(pageCount(), pages, "nothing opened")
       ctx.expectEqual(app.effects.miniWindowTabs.count, minis, "no mini-window")
 
-      delegate.showQuickSearch()
+      delegate.showQuickSearch(personAsked: true)
       // Typed at once, as the keys follow ⌥⌘N: no letter is lost while the bar opens.
       let url = try ctx.fixture("/theme/blue.html", ["via": "quick-\(UUID().uuidString.prefix(8))"])
       await E2EInput.type(url.absoluteString, in: panel)
@@ -574,7 +574,7 @@ extension UISuites {
       finder.activate()
       try await ctx.waitUntil("another app is in front", timeout: 5) { !NSApp.isActive }
       try await ctx.waitUntil("the tip went with Dew", timeout: 2) { !tipShown() }
-      delegate.showQuickSearch()
+      delegate.showQuickSearch(personAsked: true)
       try await ctx.waitUntil("the bar has the keyboard", timeout: 3) {
         delegate.quickSearch.window?.isKeyWindow == true && delegate.quickSearch.window?.firstResponder is NSTextView
       }
@@ -666,7 +666,7 @@ extension UISuites {
 
       // A pick in ⌥⌘N's bar, shown over another app.
       try await otherAppInFront()
-      delegate.showQuickSearch()
+      delegate.showQuickSearch(personAsked: true)
       try await ctx.waitUntil("the bar has the keyboard", timeout: 3) {
         delegate.quickSearch.window?.isKeyWindow == true && delegate.quickSearch.window?.firstResponder is NSTextView
       }
@@ -755,7 +755,7 @@ extension UISuites {
         try await otherAppInFront()
         let before = Set(app.effects.miniWindowTabs.map(\.id))
         let tabsBefore = Set(app.library.allTabs.map(\.id))
-        delegate.showQuickSearch()
+        delegate.showQuickSearch(personAsked: true)
         try await ctx.waitUntil("the bar has the keyboard", timeout: 3) {
           delegate.quickSearch.window?.isKeyWindow == true && delegate.quickSearch.window?.firstResponder is NSTextView
         }
@@ -812,7 +812,7 @@ extension UISuites {
       let edit = try ctx.unwrap(system.env.shortcuts.shortcuts(for: .editMainPageLink).first, "edit address's keys")
       try await otherAppInFront()
       let before = Set(app.effects.miniWindowTabs.map(\.id))
-      delegate.showQuickSearch()
+      delegate.showQuickSearch(personAsked: true)
       try await ctx.waitUntil("the bar has the keyboard", timeout: 3) {
         delegate.quickSearch.window?.isKeyWindow == true && delegate.quickSearch.window?.firstResponder is NSTextView
       }

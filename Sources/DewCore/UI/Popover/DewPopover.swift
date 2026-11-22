@@ -136,7 +136,8 @@ public protocol DewPopoverSizedContent: AnyObject {
 /// click that closes it still goes on to what's under it, except a click on what it points at (its button): that one
 /// only closes it, so a second click on the button closes it and a third opens it again, as in Dew 0.0.102
 /// (`anchorClickOnlyCloses`). Its window
-/// takes the keyboard when it shows, VoiceOver reads it as a popover, and it goes with the window it was shown from.
+/// takes the keyboard when it shows, as `PanelKeyboard` allows (with Dew behind another app it would take the Mac's),
+/// VoiceOver reads it as a popover, and it goes with the window it was shown from.
 @MainActor
 public final class DewPopover: NSObject {
   /// The bubble's corners: the folder peek's (concentric with the sidebar's pills, 6 pt in).
@@ -200,8 +201,12 @@ public final class DewPopover: NSObject {
 
   public override init() { super.init() }
 
+  /// Whether it took the keyboard as it showed (`PanelKeyboard`): false while it shows without it.
+  public private(set) var tookKeyboard = false
+
   /// `NSPopover`'s: `edge` is an edge of `rect` in `view`'s own coordinates (`minY` is the top in a flipped view).
-  public func show(relativeTo rect: NSRect, of view: NSView, preferredEdge edge: NSRectEdge) {
+  /// `personAsked`: the person asked for it from another app (`PanelKeyboard`, rule 4: the menu-bar icon's).
+  public func show(relativeTo rect: NSRect, of view: NSView, preferredEdge edge: NSRectEdge, personAsked: Bool = false) {
     let side: Edge = switch edge {
     case .minX: .leading
     case .maxX: .trailing
@@ -209,21 +214,33 @@ public final class DewPopover: NSObject {
     case .maxY: view.isFlipped ? .bottom : .top
     @unknown default: .bottom
     }
-    show(relativeTo: rect, of: view, side: side)
+    show(relativeTo: rect, of: view, side: side, personAsked: personAsked)
   }
 
   /// Shows it on `side` of `rect` (in `view`), as on screen: `.bottom` hangs it below, `.trailing` puts it to the right.
-  public func show(relativeTo rect: NSRect, of view: NSView, side: Edge) {
+  /// It takes the keyboard only as `PanelKeyboard` says: shown by an agent while Dew is behind, it doesn't show at all
+  /// (its delegate hears it close, so a binding goes back), and the agent's command fails.
+  public func show(relativeTo rect: NSRect, of view: NSView, side: Edge, personAsked: Bool = false) {
     guard let parent = view.window, contentViewController != nil else { return }
     if closing { finishClose() }
-    positioningView = view
-    positioningRect = rect
-    preferredSide = side
     if isShown {
+      positioningView = view
+      positioningRect = rect
+      preferredSide = side
       place()
       return
     }
+    let keyboard = PanelKeyboard.decide(opener: parent, personAsked: personAsked)
+    if keyboard == .refuse {
+      PanelKeyboard.refuse("a popover")
+      refused()
+      return
+    }
+    positioningView = view
+    positioningRect = rect
+    preferredSide = side
     isShown = true
+    tookKeyboard = keyboard == .take
     delegate?.popoverWillShow?(note(NSPopover.willShowNotification))
     let panel = self.panel ?? makePanel()
     let shadow = self.shadow ?? DewBubbleShadowWindow()
@@ -240,7 +257,8 @@ public final class DewPopover: NSObject {
     }
     panel.order(.above, relativeTo: shadow.windowNumber)
     panel.fading = false
-    panel.makeKeyAndOrderFront(nil)
+    // Key: PanelKeyboard decided. Without the keyboard it's already ordered in, as its parent's child.
+    if keyboard == .take { panel.makeKeyAndOrderFront(nil) }
     watch()
     parentObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: parent,
                                                             queue: nil) { [weak self] _ in
@@ -264,6 +282,20 @@ public final class DewPopover: NSObject {
     })
   }
 
+  /// Not shown (`PanelKeyboard`'s refusal): its delegate hears it close on the next turn, outside the SwiftUI update that
+  /// may have shown it, unless it was shown since. Held until then: an owner that keeps a popover only once it's shown
+  /// (the translator's) has let it go by then, and its binding would stay "open".
+  private func refused() {
+    let count = closeCount
+    DispatchQueue.main.async { [self] in
+      MainActor.assumeIsolated {
+        guard !self.isShown, self.closeCount == count else { return }
+        self.delegate?.popoverWillClose?(self.note(NSPopover.willCloseNotification))
+        self.delegate?.popoverDidClose?(self.note(NSPopover.didCloseNotification))
+      }
+    }
+  }
+
   /// `NSPopover`'s `performClose`: no delegate here can refuse, so the same as `close`.
   public func performClose(_ sender: Any?) { close() }
 
@@ -285,6 +317,7 @@ public final class DewPopover: NSObject {
       panel.fading = true
       var parent = panel.parent
       while let fadingToo = parent as? DewPopoverWindow, fadingToo.fading { parent = fadingToo.parent }
+      // Key: it had the keyboard, so its parent keeps it in Dew.
       if panel.isKeyWindow, let parent, parent.isVisible { parent.makeKey() }
     }
     guard let panel, animates, panel.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
@@ -320,10 +353,12 @@ public final class DewPopover: NSObject {
     guard closing else { return }
     closing = false
     isShown = false
+    tookKeyboard = false
     if let parentObserver { NotificationCenter.default.removeObserver(parentObserver) }
     parentObserver = nil
     if let panel {
       let parent = panel.parent
+      // Key: it had the keyboard, so its parent keeps it in Dew.
       if panel.isKeyWindow, let parent, parent.isVisible { parent.makeKey() }
       for window in [panel, shadow].compactMap({ $0 }) as [NSWindow] {
         parent?.removeChildWindow(window)

@@ -208,7 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Kept for the app's lifetime (Carbon holds it unretained); its keys are the open data's command system's.
         quickSearchHotKey = QuickSearchHotKey(store: { [weak self] in self?.commandSystem?.env.shortcuts },
                                               runInApp: { [weak self] id in self?.commandSystem?.env.run(id, keyboardShortcut: true) }) { [weak self] in
-          self?.showQuickSearch()
+          self?.showQuickSearch(personAsked: true)
         }
       }
       (NSApp as? DewApplication)?.quitKeyDownFallback = { [weak commands] event in
@@ -254,6 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                           IntroStage.mayActivate else { return }
                                     if !IntroStage.promptShowing {
                                       AppActivation.activate(ignoringOtherApps: true)
+                                      // Key: a regular window, which can't take the Mac's keyboard from another app.
                                       window.makeKeyAndOrderFront(nil)
                                     }
                                     controller.restoreFullScreen(wantsFullScreen)
@@ -1080,11 +1081,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     open(url)
   }
 
-  /// ⌥⌘N from another app: Lazy Search floating over it (`QuickSearchPanel`).
-  func showQuickSearch() {
+  /// ⌥⌘N from another app: Lazy Search floating over it (`QuickSearchPanel`). `personAsked`: the hot key's press (the
+  /// command's run takes the keyboard only as `PanelKeyboard` says).
+  func showQuickSearch(personAsked: Bool = false) {
     // Run from the command bar inside Dew too ("Search from any app").
     guard let app = appState, !app.requiresSignIn, let commands = commandSystem else { return }
-    quickSearch.show(app: app, system: commands)
+    quickSearch.show(app: app, system: commands, personAsked: personAsked)
   }
 
   /// External link (Dew as default browser): `AppEffects.openLinkFromOtherApp`.

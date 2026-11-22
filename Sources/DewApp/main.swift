@@ -125,6 +125,11 @@ let app = DewApplication.shared
 
 MainActor.assumeIsolated {
   E2EBackground.install()  // background test runs: keep every window on the test desktop (before any window exists)
+  // Which panels may take the Mac's keyboard (`PanelKeyboard`): an agent's input isn't the person's, and a background
+  // test run counts as Dew in front (its posted input is the test's "person"; the rule's own tests put Dew behind).
+  PanelKeyboard.isAgentsEvent = { WindowInput.isAgents($0) }
+  if E2EBackground.enabled { PanelKeyboard.frontOverride = true }
+  _ = PanelKeyboard.FrontApp.shared
   LaunchMarks.mark("main.start")
   let profile = launchOptions.resolvedUserDataDirectory
   try? FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)

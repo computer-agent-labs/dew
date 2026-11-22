@@ -213,7 +213,8 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
       return
     }
     // The search field takes the keyboard now, not at the end of the animation: typing right away isn't lost.
-    if NSApp.isActive, let window = hosting?.window, !window.isKeyWindow { window.makeKey() }
+    // Key: only when the popover took the keyboard as it showed (`PanelKeyboard`).
+    if popover.tookKeyboard, let window = hosting?.window, !window.isKeyWindow { window.makeKey() }
     session.requestFocus()
   }
 
@@ -248,12 +249,15 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
     onMark?("didShow")
     // The field didn't get the keyboard as the list went in (its window wasn't key yet): now.
     if let window = hosting?.window, !(window.firstResponder is NSText) {
-      if NSApp.isActive, !window.isKeyWindow { window.makeKey() }
+      // Key: only when the popover took the keyboard as it showed (`PanelKeyboard`).
+      if popover.tookKeyboard, !window.isKeyWindow { window.makeKey() }
       session.requestFocus()
     }
   }
 
   func popoverWillClose(_ notification: Notification) {
+    // A refused show (`PanelKeyboard`): it never showed, and `show` already put it back to hidden.
+    guard phase != .hidden else { return }
     endShowInterval()
     phase = .closing
     if let event = NSApp.currentEvent, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) {
@@ -264,6 +268,7 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
   }
 
   func popoverDidClose(_ notification: Notification) {
+    guard phase != .hidden else { return }   // a refused show's (above)
     phase = .hidden
     // Only now: until the list's window has gone, it has the keyboard, and the mini-window keeps its active look.
     state.showWorkspaceList = false
@@ -271,6 +276,7 @@ final class MiniWindowWorkspaceList: NSObject, NSPopoverDelegate {
     // click on another window keeps it there.
     if !disposed, NSApp.isActive, let mini = anchor?.window, mini.isVisible, !mini.isKeyWindow,
        NSApp.keyWindow == nil || NSApp.keyWindow === hosting?.window {
+      // Key: a regular window, which can't take the Mac's keyboard from another app.
       mini.makeKey()
     }
     session.didHide()

@@ -114,6 +114,38 @@ class LintTests(unittest.TestCase):
                                                          "  .buttonStyle(.dewPlain)\n"), [])
         self.assertEqual(self.findings("DewApp/A.swift", "Menu {\n}\n.menuStyle(.borderlessButton)\n.buttonStyle(.dewPlain)\n"), [])
 
+    # 4. Keyboard-taking panels.
+
+    def test_an_unmarked_make_key_beside_a_panel_fails(self):
+        # The translator's old extra make-key on its popover's window, and the others.
+        for code in ("popover.contentViewController?.view.window?.makeKey()", "panel.makeKeyAndOrderFront(nil)",
+                     "window.makeKeyWindow()"):
+            with self.subTest(code=code):
+                text = f"let popover = DewPopover()\nfunc f() {{\n  {code}\n}}\n"
+                self.assertEqual(self.findings("DewApp/A.swift", text), [(3, code)])
+
+    def test_a_marked_make_key_or_one_in_a_file_without_a_panel_is_fine(self):
+        self.assertEqual(self.findings("DewApp/A.swift", "let p = DewPopover()\n// Key: a regular window\nmain.makeKey()\n"), [])
+        self.assertEqual(self.findings("DewApp/A.swift", "let p = DewPopover()\nmain.makeKey()  // Key: a regular window\n"), [])
+        self.assertEqual(self.findings("DewApp/A.swift", "window.makeKeyAndOrderFront(nil)\n"), [])
+        self.assertEqual(self.findings("DewApp/Testing/A.swift", "let p = DewPopover()\np.window?.makeKey()\n"), [])
+
+    def test_a_make_key_after_a_url_string_is_still_code(self):
+        code = 'open("https://example.com"); p.window?.makeKey()'
+        self.assertEqual(self.findings("DewApp/A.swift", f"let p = DewPopover()\n{code}\n"), [(2, code)])
+        # A make-key in the comment itself isn't a call.
+        os.remove(os.path.join(self.root, "Sources/DewApp/A.swift"))
+        self.assertEqual(self.findings("DewApp/B.swift", "let p = DewPopover()\nlet x = 1 // p.window?.makeKey()\n"), [])
+
+    def test_panel_keyboard_decided_only_at_the_panels_own_show(self):
+        text = "let p = DewPopover()\n// Key: PanelKeyboard decided\np.window?.makeKey()\n"
+        self.assertEqual(self.findings("DewApp/A.swift", text), [(2, "// Key: PanelKeyboard decided")])
+        os.remove(os.path.join(self.root, "Sources/DewApp/A.swift"))
+        self.assertEqual(self.findings("DewCore/UI/Popover/DewPopover.swift", text), [])
+        os.remove(os.path.join(self.root, "Sources/DewCore/UI/Popover/DewPopover.swift"))
+        # Another file with the same name elsewhere isn't one of them.
+        self.assertEqual(self.findings("DewApp/Other/DewPopover.swift", text), [(2, "// Key: PanelKeyboard decided")])
+
     def test_reading_too_little_fails(self):
         for i in range(3):
             self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n")

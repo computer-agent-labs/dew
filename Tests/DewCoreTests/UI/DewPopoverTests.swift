@@ -115,7 +115,11 @@ final class DewPopoverTests: XCTestCase {
     func popoverWillShow(_ notification: Notification) { heard.append("willShow") }
     func popoverDidShow(_ notification: Notification) { heard.append("didShow") }
     func popoverWillClose(_ notification: Notification) { heard.append("willClose") }
-    func popoverDidClose(_ notification: Notification) { heard.append("didClose") }
+    var onDidClose: (() -> Void)?
+    func popoverDidClose(_ notification: Notification) {
+      heard.append("didClose")
+      onDidClose?()
+    }
   }
 
   private func makeParent() -> (NSWindow, NSView) {
@@ -359,6 +363,50 @@ final class DewPopoverTests: XCTestCase {
     parent.close()
     XCTAssertFalse(popover.isShown)
     XCTAssertTrue(popover.animates)
+  }
+
+  /// `PanelKeyboard` at the popover: with Dew in front it takes the keyboard; behind, an agent's input opens nothing (its
+  /// delegate hears it close, so a binding goes back, and the agent's command hears why), and nobody's shows it without.
+  func testItTakesTheKeyboardOnlyAsPanelKeyboardSays() async throws {
+    let (parent, anchor) = makeParent()
+    parent.orderFront(nil)
+    defer { PanelKeyboard.frontOverride = nil; parent.close() }
+
+    PanelKeyboard.frontOverride = true
+    let inFront = makePopover(.transient, delegate: Delegate())
+    inFront.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    XCTAssertTrue(inFront.isShown)
+    XCTAssertTrue(inFront.tookKeyboard, "Dew in front")
+    inFront.close()
+
+    PanelKeyboard.frontOverride = false
+    let delegate = Delegate()
+    let closed = expectation(description: "the delegate hears it close")
+    delegate.onDidClose = { closed.fulfill() }
+    // Not kept by the test once shown, as an owner that keeps a popover only when it shows (the translator's) doesn't.
+    weak var refused: DewPopover?
+    let heard = await AgentInput.during { () -> String? in
+      let byAgent = makePopover(.transient, delegate: delegate)
+      refused = byAgent
+      byAgent.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+      XCTAssertFalse(byAgent.isShown, "an agent's, with Dew behind: not opened")
+      XCTAssertNil(byAgent.window)
+      return AgentInput.command?.refusedKeyboard
+    }
+    XCTAssertEqual(heard, PanelKeyboard.refusal("a popover"), "and its command hears why")
+    XCTAssertEqual(delegate.heard, [], "told on the next turn, outside the update that showed it")
+    await fulfillment(of: [closed], timeout: 5)
+    XCTAssertEqual(delegate.heard, ["willClose", "didClose"], "even let go: a binding goes back")
+    XCTAssertNil(refused, "and it goes once told")
+
+    let nobodys = makePopover(.transient, delegate: Delegate())
+    nobodys.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    defer { nobodys.close() }
+    let window = try XCTUnwrap(nobodys.window)
+    XCTAssertTrue(nobodys.isShown, "nobody's, with Dew behind: shown")
+    XCTAssertTrue(window.isVisible)
+    XCTAssertFalse(nobodys.tookKeyboard, "without the keyboard")
+    XCTAssertFalse(window.isKeyWindow)
   }
 }
 

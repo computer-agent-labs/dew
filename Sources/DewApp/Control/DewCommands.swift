@@ -34,6 +34,7 @@ final class DewCommands {
   func asAgentInput(_ body: () async throws -> Output) async throws -> Output {
     AgentInput.refused = nil
     WindowInput.forgetQueuedMouseUps()
+    var refusedKeyboard: String?
     var output = try await AgentInput.during { () async throws -> Output in
       let output = try await body()
       // A posted mouse-up is handled on the run loop's next pass: still under the mark. A control acts on it, so the
@@ -41,7 +42,13 @@ final class DewCommands {
       await WindowInput.settle(0.05)
       for _ in 0..<50 where WindowInput.ownMouseUpsQueued > 0 { await WindowInput.settle(0.02) }
       await WindowInput.settle(0.02)
+      refusedKeyboard = AgentInput.command?.refusedKeyboard
       return output
+    }
+    // A popover or Quick Search it opened while Dew is behind: not opened, and the command fails (`PanelKeyboard`).
+    if let refusal = refusedKeyboard {
+      AgentInput.refused = nil
+      throw Failure(refusal, code: PanelKeyboard.refusalExitCode, data: ["opened": false, "refused": "keyboard"])
     }
     if let refused = AgentInput.refused {
       AgentInput.refused = nil

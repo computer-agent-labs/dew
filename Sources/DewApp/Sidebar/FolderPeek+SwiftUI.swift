@@ -268,7 +268,8 @@ struct FolderPeekAnchor: NSViewRepresentable {
       let animates = app.preferences.enableAnimations
       window.alphaValue = animates ? 0 : 1
       parent.addChildPanel(window, ordered: .above)
-      window.makeKey()
+      // Key: PanelKeyboard decided. An agent's never opens one (it opens on the pointer resting, with Dew in front).
+      if PanelKeyboard.decide(opener: parent, personAsked: false) == .take { window.makeKey() }
       if animates {
         NSAnimationContext.runAnimationGroup { context in
           context.duration = Motion.duration(0.12)
@@ -320,6 +321,7 @@ struct FolderPeekAnchor: NSViewRepresentable {
       self.window = nil
       let parent = window.parent
       parent?.removeChildWindow(window)
+      // Key: it had the keyboard, so its parent keeps it in Dew.
       if window.isKeyWindow { parent?.makeKey() }
       guard animated else {
         window.orderOut(nil)
