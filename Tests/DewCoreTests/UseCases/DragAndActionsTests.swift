@@ -1369,6 +1369,19 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(effects.undoStack.count, 2, "not where it started: both stay")
     undoAll()
     XCTAssertEqual(order, before)
+    // To Side's drop area and back by Main's: the split screen the first opened is still open, so not as it was: two
+    // steps, and ⌘Z closes it.
+    actions.setPrimary(p0, in: ws)
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+    wait(10)
+    TabDropResolver.dropOnSection(.side, session: TabDragSession(draggingTab: p0), actions: actions); wait(1)
+    TabDropResolver.dropOnSection(.main, session: TabDragSession(draggingTab: p0), actions: actions)
+    XCTAssertEqual(order, before)
+    XCTAssertEqual(effects.panel?.showing, true)
+    XCTAssertEqual(effects.undoStack.count, 2, "the split screen is open: both stay")
+    undoAll()
+    XCTAssertEqual(effects.panel?.showing, false)
+    XCTAssertEqual(order, before)
     // A drop never takes off a keyboard move's step, nor ⌥J / ⌥K a drop's.
     wait(10)
     actions.movePages([p0], up: false); wait(1)

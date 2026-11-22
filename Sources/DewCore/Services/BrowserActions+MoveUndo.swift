@@ -58,7 +58,7 @@ extension BrowserActions {
     let result = mutingUndo(drop)
     guard snapshot.changed else { return result }
     if let last = stepJustBefore(in: workspace, countBefore: countBefore, now: now), last.kind == .drop,
-       last.snapshot.isAsBefore {
+       last.snapshot.isAsBefore(using: self) {
       fx.removeLastUndo()
       moveStep = nil
       return result
@@ -87,7 +87,7 @@ extension BrowserActions {
     guard snapshot.changed else { return }
     if var last = stepJustBefore(in: workspace, countBefore: countBefore, now: now), last.kind != .drop,
        last.pages == key {
-      if last.snapshot.isAsBefore {
+      if last.snapshot.isAsBefore(using: self) {
         // Back where the step started: no step at all.
         fx.removeLastUndo()
         moveStep = nil
@@ -187,10 +187,12 @@ final class PageMoveSnapshot {
       || folders.dividerAnchors.contains { $0.divider.anchor != $0.anchor }
   }
 
-  /// Everything as before the move: the pages (`changed`) and the page each pane shows.
-  var isAsBefore: Bool {
+  /// Everything as before the move: the pages (`changed`), the page each pane shows and the window's right panel (a
+  /// drop to Side's drop area opens the split screen; the drop back by Main's only shows Side home).
+  func isAsBefore(using actions: BrowserActions) -> Bool {
     guard let workspace else { return false }
-    return !changed && workspace.primaryTab === before.primary && workspace.secondaryTab === before.secondary
+    let now = Panes(workspace, actions: actions)
+    return !changed && now.primary === before.primary && now.secondary === before.secondary && now.panel == before.panel
   }
 
   func noteMoved(by actions: BrowserActions) {
