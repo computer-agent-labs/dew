@@ -219,7 +219,7 @@ final class E2ERunner {
       if E2EBackgroundKeyFocus.intercepted > keyFocusAsksBefore {
         ctx.metric("background.key_focus_asks", Double(E2EBackgroundKeyFocus.intercepted - keyFocusAsksBefore), unit: "count")
       }
-      for leak in E2EBackgroundKeyFocus.drainLeaks() {
+      for leak in await E2EBackgroundKeyFocus.drainLeaks() {
         ctx.expect(false, "background mode: Dew's windows leave the Mac's keyboard with the app in front", leak)
       }
     }
