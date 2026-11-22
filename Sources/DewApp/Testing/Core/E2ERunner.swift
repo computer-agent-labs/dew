@@ -211,6 +211,8 @@ final class E2ERunner {
     e2eSignposter.endInterval("test", signpost)
     // Before the cleanups too: they click and press keys, which a key the body left held would turn into ⌘-clicks.
     for line in await E2EHeldModifiers.releaseLeftovers(after: "\(suite.name)/\(test.name)", outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
+    // The capture helper ending, refusing or not answering: why a sampler's samples stopped or came from the app.
+    for line in E2ECaptureHelper.takeNotes() { ctx.log("⚠︎ \(line)") }
     let cleanupOutcome = await withTimeout(30, { await ctx.runCleanups() })
     if lostClicks > lostBefore { ctx.metric("input.lost_clicks", Double(lostClicks - lostBefore), unit: "count") }
     // Background mode: one of Dew's panels took the Mac's keyboard from the app in front (E2EBackgroundKeyFocus): the

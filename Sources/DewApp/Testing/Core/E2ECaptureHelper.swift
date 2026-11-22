@@ -15,12 +15,38 @@ import AppKit
 /// captures use the app's Screen Recording grant; without one it says so at once (no prompt: it only asks
 /// `CGPreflightScreenCaptureAccess`) and samplers capture in the app as before.
 ///
+/// It captures only windows of the process that started it (the window's owner, which the window server tells without a
+/// grant, must be its parent): Dew's Screen Recording grant, given for page screen sharing, never lets another program
+/// that starts the binary in this mode capture someone else's window.
+///
 /// Its life: started on the first sampler of a run, one per app. It exits when its input closes (the app exited or
 /// crashed, or the run ended) or the app's process ends, whichever it sees first; it never outlives the app.
+///
+/// What goes wrong with it (no grant, a refusal, the helper ending mid-sampler) is noted on stderr and in the log of the
+/// test that saw it (`takeNotes`, from the runner).
 ///
 /// `DEW_E2E_CAPTURE_HELPER=0` in the app's environment keeps every capture in the app.
 enum E2ECaptureHelper {
   static let argument = "--e2e-capture-helper"
+
+  /// The longest record the app reads: a kept image is one window's pixels, far below this.
+  static let largestRecord: UInt64 = 1 << 29
+
+  private static let notesLock = NSLock()
+  nonisolated(unsafe) private static var notes: [String] = []
+
+  /// What happened with the helper since the last call, for the running test's log.
+  static func takeNotes() -> [String] {
+    notesLock.withLock {
+      defer { notes = [] }
+      return notes
+    }
+  }
+
+  fileprivate static func note(_ text: String) {
+    FileHandle.standardError.write(Data("dew e2e: \(text)\n".utf8))
+    notesLock.withLock { notes.append(text) }
+  }
 
   /// Becomes the helper when the process was started as one; returns at once otherwise. First thing in `main.swift`,
   /// before anything else the app does at launch.
@@ -41,6 +67,8 @@ enum E2ECaptureHelper {
     case sample = 3
     /// The session's capture thread is done: no samples of it follow.
     case stopped = 4
+    /// Payload: session id. Its window isn't the app's: nothing was captured.
+    case refused = 5
   }
 
   struct Writer {
@@ -108,10 +136,12 @@ enum E2ECaptureHelper {
     private static let sessions = NSLock()
     nonisolated(unsafe) private static var stopped: Set<UInt32> = []
     nonisolated(unsafe) private static var parentWatch: DispatchSourceProcess?
+    /// The app that started it: the only process whose windows it captures.
+    nonisolated(unsafe) private static var parent: pid_t = 0
 
     static func run() -> Never {
       // The app ending: its end of the pipe closes (below, at EOF), and its process ends (here) — whichever comes first.
-      let parent = getppid()
+      parent = getppid()
       if parent <= 1 { exit(0) }
       let watch = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .global())
       watch.setEventHandler { exit(0) }
@@ -141,7 +171,17 @@ enum E2ECaptureHelper {
       exit(0)
     }
 
+    /// The process that owns `window`, as the window server says (no grant needed); nil when there's no such window.
+    static func owner(of window: UInt32) -> pid_t? {
+      let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(window)) as? [[String: Any]] ?? []
+      let entry = info.first { ($0[kCGWindowNumber as String] as? Int) == Int(window) }
+      return (entry?[kCGWindowOwnerPID as String] as? Int).map { pid_t($0) }
+    }
+
     private static func start(id: UInt32, window: UInt32, region: CGRect, keepsImages: Bool, grid: Int, thumbnails: Bool) {
+      var answer = Writer()
+      answer.u32(id)
+      guard owner(of: window) == parent else { return send(.refused, answer.data) }
       let thread = Thread {
         E2EScreenSampler.captureLoop(region: region, windowID: window, keepsImages: keepsImages, grid: grid, thumbnails: thumbnails,
                                      isStopped: { sessions.withLock { stopped.contains(id) } }) { sample in
@@ -157,9 +197,7 @@ enum E2ECaptureHelper {
       }
       thread.qualityOfService = .userInteractive
       thread.start()
-      var w = Writer()
-      w.u32(id)
-      send(.started, w.data)
+      send(.started, answer.data)
     }
 
     private static func send(_ kind: Kind, _ payload: Data) {
@@ -193,16 +231,29 @@ enum E2ECaptureHelper {
   final class Client: @unchecked Sendable {
     static let shared = Client()
 
+    enum Start: Equatable {
+      case started(UInt32)
+      /// The window isn't the app's.
+      case refused
+      /// The helper didn't confirm it (it's gone, or didn't answer in time).
+      case failed
+    }
+
     private final class Session {
       let onSample: (E2EScreenSampler.Sample) -> Void
       let started = DispatchSemaphore(value: 0)
       let stopped = DispatchSemaphore(value: 0)
+      /// Under the client's lock.
+      var refused = false
+      /// Why the helper ended while this session ran (under the client's lock).
+      var endedEarly: String?
       init(onSample: @escaping (E2EScreenSampler.Sample) -> Void) { self.onSample = onSample }
     }
 
     private let lock = NSLock()
     private var sessions: [UInt32: Session] = [:]
     private var nextID: UInt32 = 1
+    private var heardReady = false
     private var available = false
     private var gone = false
     private var input: FileHandle?
@@ -212,9 +263,16 @@ enum E2ECaptureHelper {
 
     private init() {
       if ProcessInfo.processInfo.environment["DEW_E2E_CAPTURE_HELPER"] == "0" { return }
-      guard let executable = Bundle.main.executableURL?.path else { note("no executable path"); return }
+      guard let executable = Bundle.main.executableURL?.path else { Self.unusable("has no executable path"); return }
       var toHelper: [Int32] = [0, 0], fromHelper: [Int32] = [0, 0]
-      guard pipe(&toHelper) == 0, pipe(&fromHelper) == 0 else { note("no pipe (errno \(errno))"); return }
+      guard pipe(&toHelper) == 0 else { Self.unusable("got no pipe (errno \(errno))"); return }
+      guard pipe(&fromHelper) == 0 else {
+        close(toHelper[0]); close(toHelper[1])
+        Self.unusable("got no pipe (errno \(errno))"); return
+      }
+      // None of the four ends reaches another process the app starts meanwhile (the engine's helpers, a task): the
+      // helper's input would stay open after the app ends. The helper's own ends become its stdin and stdout below.
+      for fd in toHelper + fromHelper { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
       // Only the two pipes and stderr reach the helper (POSIX_SPAWN_CLOEXEC_DEFAULT): never the profile lock's file
       // or the engine's descriptors.
       var attr: posix_spawnattr_t?
@@ -234,8 +292,7 @@ enum E2ECaptureHelper {
       close(fromHelper[1])
       guard rc == 0 else {
         close(toHelper[1]); close(fromHelper[0])
-        note("couldn't start (posix_spawn \(rc))")
-        return
+        Self.unusable("couldn't start (posix_spawn \(rc))"); return
       }
       // A write after the helper has gone fails instead of ending the app with SIGPIPE.
       _ = fcntl(toHelper[1], F_SETNOSIGPIPE, 1)
@@ -247,13 +304,15 @@ enum E2ECaptureHelper {
       thread.qualityOfService = .userInteractive
       thread.start()
       if ready.wait(timeout: .now() + 10) == .timedOut { finish("didn't answer in 10 s") }
-      if !isUsable { input = nil }  // closes its input: it exits
+      if !isUsable { lock.withLock { input = nil } }  // closes its input: it exits
     }
 
-    /// Starts a session capturing `region` (window-server coordinates) of `windowID`; nil when the helper didn't
-    /// confirm it (the caller then captures in the app).
+    private static func unusable(_ why: String) { E2ECaptureHelper.note("the capture helper \(why): samplers capture in the app") }
+
+    /// Starts a session capturing `region` (window-server coordinates) of `windowID`. Anything but `.started`: the
+    /// caller captures in the app.
     func start(windowID: UInt32, region: CGRect, keepsImages: Bool, grid: Int, thumbnails: Bool,
-               onSample: @escaping (E2EScreenSampler.Sample) -> Void) -> UInt32? {
+               onSample: @escaping (E2EScreenSampler.Sample) -> Void) -> Start {
       let session = Session(onSample: onSample)
       let id: UInt32? = lock.withLock {
         guard available, !gone else { return nil }
@@ -262,27 +321,48 @@ enum E2ECaptureHelper {
         sessions[id] = session
         return id
       }
-      guard let id else { return nil }
+      guard let id else { return .failed }
+      func drop() { lock.withLock { _ = sessions.removeValue(forKey: id) } }
       let line = "start \(id) \(windowID) \(region.minX) \(region.minY) \(region.width) \(region.height) "
         + "\(keepsImages ? 1 : 0) \(grid) \(thumbnails ? 1 : 0)\n"
-      guard send(line), session.started.wait(timeout: .now() + 5) == .success, isUsable else {
-        lock.withLock { _ = sessions.removeValue(forKey: id) }
-        return nil
+      guard send(line) else { drop(); return .failed }
+      let answered = session.started.wait(timeout: .now() + 5) == .success
+      if lock.withLock({ session.refused }) {
+        drop()
+        E2ECaptureHelper.note("the capture helper refused window \(windowID): not this app's; that sampler captures in the app")
+        return .refused
       }
-      return id
+      guard answered else {
+        _ = send("stop \(id)\n")  // its capture thread, if it starts late, ends at once
+        drop()
+        E2ECaptureHelper.note("the capture helper didn't confirm a sampler's start in 5 s: that sampler captures in the app")
+        return .failed
+      }
+      guard isUsable else { drop(); return .failed }
+      return .started(id)
     }
 
-    /// Ends a session; once this returns every sample it took has been handed over.
-    func stop(_ id: UInt32) {
-      guard let session = lock.withLock({ sessions[id] }) else { return }
-      if send("stop \(id)\n") { _ = session.stopped.wait(timeout: .now() + 10) }
-      lock.withLock { _ = sessions.removeValue(forKey: id) }
+    /// Ends a session; once this returns every sample it took has been handed over. Returns what went wrong, if the
+    /// helper ended or didn't answer while it ran (also in the test's log): its samples stop early.
+    @discardableResult
+    func stop(_ id: UInt32) -> String? {
+      guard let session = lock.withLock({ sessions[id] }) else { return nil }
+      var problem: String?
+      if send("stop \(id)\n"), session.stopped.wait(timeout: .now() + 10) == .timedOut {
+        problem = "the capture helper didn't confirm a sampler's stop in 10 s"
+      }
+      lock.withLock {
+        sessions.removeValue(forKey: id)
+        if problem == nil { problem = session.endedEarly }
+      }
+      if let problem { E2ECaptureHelper.note("\(problem): that sampler's samples stop early") }
+      return problem
     }
 
     private func send(_ line: String) -> Bool {
       guard let input = lock.withLock({ gone ? nil : self.input }) else { return false }
       do { try input.write(contentsOf: Data(line.utf8)); return true } catch {
-        finish("its input closed (\(error.localizedDescription))")
+        finish("found its input closed (\(error.localizedDescription))")
         return false
       }
     }
@@ -297,54 +377,57 @@ enum E2ECaptureHelper {
         }
         return data
       }
-      while true {
+      // Every way out of the loop ends here: waits end, the helper's input closes, and it's reaped.
+      var why = "ended"
+      records: while true {
         guard let header = exactly(12) else { break }
         var h = Reader(header)
-        guard let raw = try? h.u32(), let length = try? h.u64(), let payload = exactly(Int(length)) else { break }
+        guard let raw = try? h.u32(), let length = try? h.u64() else { break }
+        guard let kind = Kind(rawValue: raw) else { why = "sent a record of an unknown kind (\(raw))"; break }
+        guard length <= E2ECaptureHelper.largestRecord else { why = "sent a record too long to read (\(length) bytes)"; break }
+        guard let payload = exactly(Int(length)) else { break }
         var r = Reader(payload)
-        switch Kind(rawValue: raw) {
+        switch kind {
         case .ready:
           let can = payload.first == 1
-          lock.withLock { available = can }
-          if !can { note("has no Screen Recording grant") }
+          lock.withLock { heardReady = true; available = can }
+          if !can { E2ECaptureHelper.note("the capture helper has no Screen Recording grant: samplers capture in the app") }
           ready.signal()
-        case .started:
-          guard let id = try? r.u32() else { break }
-          lock.withLock { sessions[id] }?.started.signal()
+        case .started, .refused, .stopped:
+          guard let id = try? r.u32() else { why = "sent a record that didn't read"; break records }
+          let session = lock.withLock {
+            let session = sessions[id]
+            if kind == .refused { session?.refused = true }
+            return session
+          }
+          if kind == .stopped { session?.stopped.signal() } else { session?.started.signal() }
         case .sample:
           guard let id = try? r.u32(), let sample = try? E2ECaptureHelper.decode(&r) else {
-            finish("sent a sample that didn't read")
-            return
+            why = "sent a sample that didn't read"
+            break records
           }
           lock.withLock { sessions[id] }?.onSample(sample)
-        case .stopped:
-          guard let id = try? r.u32() else { break }
-          lock.withLock { sessions[id] }?.stopped.signal()
-        case nil:
-          finish("sent a record of an unknown kind")
-          return
         }
       }
-      finish("ended")
+      finish(why)
       ready.signal()
       waitpid(pid, nil, 0)  // reaped: no zombie for the rest of the run
     }
 
     /// The helper is no use from here on: every wait for it ends, and later samplers capture in the app.
     private func finish(_ why: String) {
-      let waiting: [Session]? = lock.withLock {
+      let ended: (sessions: [Session], noted: Bool)? = lock.withLock {
         guard !gone else { return nil }
         gone = true
         input = nil  // closes its input: a helper still running exits
-        return Array(sessions.values)
+        let running = Array(sessions.values)
+        for session in running { session.endedEarly = "the capture helper \(why)" }
+        // Noted where it mattered: it was capturing, or the app was waiting for it to say whether it can.
+        return (running, available || !heardReady)
       }
-      guard let waiting else { return }
-      if available { note(why) }
-      for session in waiting { session.started.signal(); session.stopped.signal() }
-    }
-
-    private func note(_ why: String) {
-      FileHandle.standardError.write(Data("dew e2e: the capture helper \(why); the screen sampler captures in the app\n".utf8))
+      guard let ended else { return }
+      if ended.noted { E2ECaptureHelper.note("the capture helper \(why): samplers capture in the app from here on") }
+      for session in ended.sessions { session.started.signal(); session.stopped.signal() }
     }
   }
 }

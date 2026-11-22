@@ -230,6 +230,17 @@ final class SelfTestSuites: E2ESuiteProvider {
         }
         let mean = try ctx.unwrap(E2EScreenSampler.mean(of: kept, part: whole, of: whole, at: 0), "mean of the kept image")
         ctx.expect(mean.distance(to: samples[0]) < 0.5, "the sample's mean colour is its kept image's", "\(mean) vs \(samples[0])")
+        // The helper captures only this app's windows: another process's window (the Dock's, the menu bar's) is refused,
+        // and the helper stays up for the app's own.
+        if let client = E2ECaptureHelper.client() {
+          let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+          let other = windows.first { ($0[kCGWindowOwnerPID as String] as? Int).map { $0 != Int(getpid()) } ?? false }
+          let otherID = try ctx.unwrap(other?[kCGWindowNumber as String] as? Int, "an on-screen window of another process")
+          let answer = client.start(windowID: UInt32(otherID), region: CGRect(x: 0, y: 0, width: 64, height: 64), keepsImages: false,
+                                    grid: 0, thumbnails: false, onSample: { _ in })
+          ctx.expect(answer == .refused, "the capture helper refuses another process's window", "\(answer)")
+          ctx.expect(E2ECaptureHelper.client() != nil, "the capture helper is still up after a refusal")
+        }
       }
 
       s.test("timing: frame timer, signposts, monotonic measure") { ctx in

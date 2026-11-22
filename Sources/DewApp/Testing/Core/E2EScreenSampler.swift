@@ -49,11 +49,15 @@ final class E2EScreenSampler: @unchecked Sendable {
     let onScreen = window.convertToScreen(rect)
     let region = CGRect(x: onScreen.minX, y: primary.frame.maxY - onScreen.maxY, width: onScreen.width, height: onScreen.height)
     let windowID = UInt32(window.windowNumber)
-    if let client = E2ECaptureHelper.client(),
-       let id = client.start(windowID: windowID, region: region, keepsImages: keepsImages, grid: grid, thumbnails: thumbnails,
-                             onSample: { [self] in append($0) }) {
-      helper = (client, id)
-      return
+    if let client = E2ECaptureHelper.client() {
+      let answer = client.start(windowID: windowID, region: region, keepsImages: keepsImages, grid: grid, thumbnails: thumbnails,
+                                onSample: { [self] in appendFromHelper($0) })
+      if case .started(let id) = answer {
+        helper = (client, id)
+        return
+      }
+      // Captured in the app from here: none of the helper's samples, so one sampler never mixes the two.
+      lock.withLock { helperDropped = true; samples.removeAll() }
     }
     let thread = Thread { [self] in
       Self.captureLoop(region: region, windowID: windowID, keepsImages: keepsImages, grid: grid, thumbnails: thumbnails,
@@ -66,6 +70,11 @@ final class E2EScreenSampler: @unchecked Sendable {
 
   /// The capture helper's session, when it takes the captures.
   private var helper: (client: E2ECaptureHelper.Client, id: UInt32)?
+  /// The helper didn't start this sampler's session: its samples, late ones too, aren't kept (under `lock`).
+  private var helperDropped = false
+  /// What went wrong in the capture helper while this sampler ran (it ended, or didn't answer), once stopped; also in
+  /// the test's log. Its samples stop early.
+  private(set) var helperProblem: String?
   /// The captures run in the capture helper's process, not the app's.
   var inHelper: Bool { helper != nil }
 
@@ -99,7 +108,7 @@ final class E2EScreenSampler: @unchecked Sendable {
   /// The samples so far, oldest first; the thread is done once this returns.
   func stop() -> [Sample] {
     if let helper {
-      helper.client.stop(helper.id)
+      if let problem = helper.client.stop(helper.id) { lock.withLock { helperProblem = problem } }
     } else if !lock.withLock({ stopped }) {
       lock.withLock { stopped = true }
       finished.wait()
@@ -145,6 +154,8 @@ final class E2EScreenSampler: @unchecked Sendable {
 
   private var isStopped: Bool { lock.withLock { stopped } }
   private func append(_ sample: Sample) { lock.withLock { samples.append(sample) } }
+  /// From the capture helper's reader thread (a method, not a closure in the main-actor init: that would be isolated).
+  private func appendFromHelper(_ sample: Sample) { lock.withLock { if !helperDropped { samples.append(sample) } } }
 
   /// The mean colour of `part` (window coordinates) in a capture of `rect` (a sample's `image`): two regions read from
   /// one frame.
