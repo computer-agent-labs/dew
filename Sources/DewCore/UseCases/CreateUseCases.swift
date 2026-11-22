@@ -99,14 +99,7 @@ public struct CreateTabUseCase {
       if placement == .nextToOpener, !newTab.displayInSideView, let opener, LockedSection.contains(opener) { placement = .sectionTop }
       switch placement {
       case .sectionTop:
-        if newTab.displayInSideView {
-          // Right under the New Side Page button: before the first side page under the split screen's line, else
-          // after its last page.
-          let side = tabsArray.indices.filter { tabsArray[$0].displayInSideView }
-          index = side.first { !LockedSection.contains(tabsArray[$0]) } ?? side.last.map { $0 + 1 } ?? tabsArray.count
-        } else {
-          index = LockedSection.boundaryIndex(in: workspace)
-        }
+        index = sectionTopIndex(inSide: newTab.displayInSideView, in: workspace)
       case .nextToOpener, .end:
         var rootTab: BrowserTab? = placement == .end ? tabsArray.last : opener
         while let parent = rootTab?.parent { rootTab = parent }
@@ -118,6 +111,17 @@ public struct CreateTabUseCase {
       }
     }
     return min(index, tabsArray.count)
+  }
+
+  /// The top of Main or Side, where a new page goes with the Locked section on: first under the hairline in Main;
+  /// right under the New Side Page button in Side, before the first side page under the split screen's line, else
+  /// after its last page. Leaving out `excluded` (a page being put back, `Workspace.put`).
+  static func sectionTopIndex(inSide: Bool, in workspace: Workspace,
+                              excluding excluded: (BrowserTab) -> Bool = { _ in false }) -> Int {
+    let tabsArray = workspace.tabsArray
+    guard inSide else { return LockedSection.boundaryIndex(in: workspace, excluding: excluded) }
+    let side = tabsArray.indices.filter { tabsArray[$0].displayInSideView && !excluded(tabsArray[$0]) }
+    return side.first { !LockedSection.contains(tabsArray[$0]) } ?? side.last.map { $0 + 1 } ?? tabsArray.count
   }
 
   /// Where a new page goes with Classic sidebar on, as before the Locked section: a New Page (`createLastTab`) after the

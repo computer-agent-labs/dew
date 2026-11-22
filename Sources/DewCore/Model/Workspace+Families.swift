@@ -71,7 +71,8 @@ extension Workspace {
   }
 
   /// Puts `tab` (back) in its place by its neighbours (`PageSpot`): under its parent or among its section's pages of
-  /// their own, right after the one that was above it, else right before the one below, else first or last as it was.
+  /// their own, right after the one that was above it, else right before the one below, else at the top of its section
+  /// (with Classic sidebar on: first or last as it was).
   /// Only neighbours still its siblings count (here, in its section, with the same parent). A subpage back as a page of
   /// its own (its parent can't take it back) goes right after its parent's run, or where its parent was when that's gone.
   public func put(_ tab: BrowserTab, at spot: PageSpot) {
@@ -91,6 +92,12 @@ extension Workspace {
       place(tab, after: below, above: true)
     } else if let parent = tab.parent {
       place(tab, after: spot.first ? parent : runEnd(of: parent, excluding: tab))
+    } else if LockedSection.isEnabled {
+      // No neighbour left (or it was first): the top of its section, where a new page goes, not
+      // above a locked page or at the bottom. A page of a folder keeps its membership; normalize puts it back there.
+      let block: (BrowserTab) -> Bool = { $0 === tab || $0.parent === tab }
+      let at = CreateTabUseCase.sectionTopIndex(inSide: tab.displayInSideView, in: self, excluding: block)
+      place(tab, after: tabs[min(at, tabs.count)...].first { !block($0) }, above: true)
     } else {
       let roots = tabs.filter { here($0) && $0.parent == nil && section($0) }
       if spot.first, let top = roots.first {

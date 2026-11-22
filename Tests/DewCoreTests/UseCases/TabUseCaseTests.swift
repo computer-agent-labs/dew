@@ -272,6 +272,47 @@ final class TabRemovalUseCaseTests: XCTestCase {
     workspace.put(s2, at: spot)
     XCTAssertEqual(titles, ["s2", "q", "q1", "q2"])
     _ = z
+
+    // No neighbour left, or it was first: the top of its section, where a new page goes: first under
+    // the hairline, right under the split screen's line. With Classic sidebar on: the bottom, or the top when it was first.
+    func close(_ pages: BrowserTab...) { for page in pages { page.liveState.pendingDeletion = true; workspace.removeFromTabs(page) } }
+    func putBack(_ page: BrowserTab, _ spot: PageSpot) { page.liveState.pendingDeletion = false; workspace.put(page, at: spot) }
+    let neighboursClosed = {
+      let l = self.tab("L"); l.locked = true
+      let a = self.tab("a"); let b = self.tab("b"); let c = self.tab("c"); self.tab("d")
+      let spot = PageSpot(of: b, in: self.workspace)
+      close(a, b, c)
+      putBack(b, spot)
+    }
+    let wasFirst = {
+      let a = self.tab("a"); let b = self.tab("b")
+      let spot = PageSpot(of: a, in: self.workspace)
+      close(a, b)
+      self.tab("L").locked = true; self.tab("c")
+      putBack(a, spot)
+    }
+    let rows: [(label: String, classic: Bool, run: () -> Void, expected: [String])] = [
+      ("Main, its neighbours closed too: first under the hairline", false, neighboursClosed, ["L", "b", "d"]),
+      ("Side, its neighbours closed too: right under the split screen's line", false, {
+        let m = self.tab("m"); let l = self.tab("SL"); let s1 = self.tab("s1"); let s2 = self.tab("s2"); let s3 = self.tab("s3")
+        self.tab("s4")
+        for page in self.workspace.tabs where page !== m { page.displayInSideView = true }
+        l.locked = true
+        let spot = PageSpot(of: s2, in: self.workspace)
+        close(s1, s2, s3)
+        putBack(s2, spot)
+      }, ["m", "SL", "s2", "s4"]),
+      ("Main, it was first, a locked page above the hairline since: first under it", false, wasFirst, ["L", "a", "c"]),
+      ("Classic sidebar, its neighbours closed too: the bottom", true, neighboursClosed, ["L", "d", "b"]),
+      ("Classic sidebar, it was first: the top", true, wasFirst, ["a", "L", "c"]),
+    ]
+    defer { LockedSection.isEnabled = true }
+    for row in rows {
+      workspace.tabs.forEach { workspace.removeFromTabs($0) }
+      LockedSection.isEnabled = !row.classic
+      row.run()
+      XCTAssertEqual(titles, row.expected, row.label)
+    }
   }
 
   func testRestoreSubtree_restoresTabAndChildrenInOrder() {
