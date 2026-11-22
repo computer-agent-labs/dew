@@ -367,6 +367,265 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertTrue(kin.primaryTab === k3, "a middle subpage dragged into Side: Main on its sibling after it")
   }
 
+  /// ⇧→ then ⇧← puts back what ⇧→ changed, and ⇧← then ⇧→ the same way: a subpage under its
+  /// parent, right after the subpage that was above it wherever that is now; the page the other pane showed; the split
+  /// screen closed when it was and nothing is left in Side; the subpages it opened collapsed. ⌘W then ⌘Z in between
+  /// keeps the trip. A parent no longer in Main falls back to the move without a trip, and a drag forgets the trip.
+  func testShiftRightThenShiftLeftPutsBackWhatItChanged() {
+    let p = tab("p"); let p1 = tab("p1", parent: p); let p2 = tab("p2", parent: p); let p3 = tab("p3", parent: p)
+    tab("p4", parent: p); let q = tab("q")
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+    actions.setPrimary(p2, in: ws)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    XCTAssertNil(p2.parent)
+    XCTAssertEqual(effects.splitScreenOpen, true)
+    // p's subpages reordered while p2 is away: p3, p1, p4.
+    actions.moveTab(p3, relativeTo: p1, isAbove: true, updateSection: false)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    XCTAssertTrue(p2.parent === p, "a subpage of p again")
+    XCTAssertEqual(order, ["p", "p3", "p1", "p2", "p4", "q"], "right after p1, the subpage that was above it")
+    XCTAssertTrue(ws.primaryTab === p2)
+    XCTAssertEqual(effects.splitScreenOpen, false, "closed again: it was closed, and nothing is left in Side")
+
+    // Side goes back to the page it showed (s2), not to its next page (s1); the split screen stays open for them.
+    let s1 = tab("s1"); let s2 = tab("s2"); s1.displayInSideView = true; s2.displayInSideView = true
+    actions.setSecondary(s2, in: ws)
+    effects.setSplitScreen(open: true)
+    actions.setPrimary(q, in: ws)
+    actions.toggleTabInSideView(q, roundTrip: true)
+    XCTAssertTrue(ws.secondaryTab === q)
+    actions.toggleTabInSideView(q, roundTrip: true)
+    XCTAssertTrue(ws.secondaryTab === s2, "the page Side showed")
+    XCTAssertEqual(effects.splitScreenOpen, true)
+
+    // ⇧← then ⇧→: Main goes back to the page it showed (p), not to the one before s1 (q).
+    actions.setPrimary(p, in: ws)
+    actions.setSecondary(s1, in: ws)
+    actions.toggleTabInSideView(s1, roundTrip: true)
+    XCTAssertTrue(ws.primaryTab === s1)
+    actions.toggleTabInSideView(s1, roundTrip: true)
+    XCTAssertTrue(ws.primaryTab === p, "the page Main showed")
+    XCTAssertTrue(ws.secondaryTab === s1)
+
+    // A collapsed page's subpages, opened to go to Side, collapse again when it's back.
+    let r = tab("r"); tab("r1", parent: r)
+    r.collapseChildren = true
+    actions.setPrimary(r, in: ws)
+    actions.toggleTabInSideView(r, roundTrip: true)
+    XCTAssertFalse(r.collapseChildren)
+    actions.toggleTabInSideView(r, roundTrip: true)
+    XCTAssertTrue(r.collapseChildren)
+
+    // Closed in Side, then ⌘Z (the same page back): ⇧← still puts it back under p, after p1.
+    actions.setPrimary(p2, in: ws)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    actions.removingTab(p2)
+    effects.performUndo()
+    XCTAssertTrue(p2.displayInSideView)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    XCTAssertTrue(p2.parent === p)
+    XCTAssertEqual(ws.tabs.filter { $0.parent === p }.map(\.title), ["p3", "p1", "p2", "p4"])
+
+    // p collapsed while p2 was away (Main went to p): p2 comes back shown, so p opens, as going to it does.
+    actions.setPrimary(p2, in: ws)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    actions.toggleCollapse(p)
+    XCTAssertTrue(p.collapseChildren && ws.primaryTab === p)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    XCTAssertTrue(p2.parent === p && ws.primaryTab === p2)
+    XCTAssertFalse(p.collapseChildren, "no page shown under a collapsed one")
+
+    // Its parent went to Side meanwhile (a drag): p2 comes back a page of its own, as without a trip.
+    actions.setPrimary(p2, in: ws)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    actions.toggleTabInSideView(p)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    XCTAssertFalse(p2.displayInSideView)
+    XCTAssertNil(p2.parent)
+    // A drag across forgets a trip.
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    XCTAssertNotNil(p2.liveState.sideTrip)
+    actions.toggleTabInSideView(p2)
+    XCTAssertNil(p2.liveState.sideTrip)
+
+    // A subpage that went across and back with its parent since forgets its own trip: ⇧← on it alone doesn't put it
+    // back under the parent it had two moves before.
+    let t = tab("t"); let c = tab("c", parent: t); let s3 = tab("s3"); s3.displayInSideView = true
+    actions.toggleTabInSideView(c, roundTrip: true)
+    c.parent = s3
+    actions.toggleTabInSideView(s3, roundTrip: true)
+    XCTAssertNil(c.liveState.sideTrip, "went to Main with s3")
+    actions.toggleTabInSideView(s3, roundTrip: true)
+    actions.toggleTabInSideView(c, roundTrip: true)
+    XCTAssertFalse(c.displayInSideView)
+    XCTAssertNil(c.parent, "not back under t")
+  }
+
+  /// ⌘Z undoes ⇧→ with the restore ⇧← does, and ⇧← the other way, with no toast; the undo's own move
+  /// registers nothing, so ⌘Z again doesn't redo it. Pages sent together undo as one step; a drag registers no undo.
+  func testUndoOfShiftRightIsTheShiftLeftRestore() {
+    let p = tab("p"); tab("p1", parent: p); let p2 = tab("p2", parent: p); tab("p3", parent: p); let a = tab("a")
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+    actions.setPrimary(p2, in: ws)
+    actions.toggleTabInSideView(p2, roundTrip: true)
+    XCTAssertTrue(effects.toasts.isEmpty, "no toast")
+    effects.performUndo()
+    XCTAssertTrue(p2.parent === p && !p2.displayInSideView, "back under p")
+    XCTAssertEqual(order, ["p", "p1", "p2", "p3", "a"])
+    XCTAssertTrue(ws.primaryTab === p2)
+    XCTAssertEqual(effects.splitScreenOpen, false, "the split screen closed again")
+    XCTAssertTrue(effects.undoStack.isEmpty, "nothing to redo")
+    // ⇧← undone: back in Side, showing it.
+    actions.toggleTabInSideView(a, roundTrip: true)
+    actions.toggleTabInSideView(a, roundTrip: true)
+    effects.performUndo()
+    XCTAssertTrue(a.displayInSideView && ws.secondaryTab === a)
+    // Two pages sent together: one step.
+    actions.toggleTabInSideView(p, roundTrip: true, stackUndo: true)
+    effects.performUndo()
+    XCTAssertFalse(a.displayInSideView || p.displayInSideView, "a's ⇧→ and p's ⇧→, one ⌘Z")
+    // A drag (no round trip) registers none.
+    let before = effects.undoStack.count
+    actions.toggleTabInSideView(a)
+    XCTAssertEqual(effects.undoStack.count, before)
+    // Split screen closed while Side still has a: ⌘Z of the ⇧→ that opened it closes it again, Side back on a.
+    let b = tab("b")
+    effects.restoreRightPanel(RightPanelShown(showing: false, view: .sideWebView))
+    actions.toggleTabInSideView(b, roundTrip: true)
+    XCTAssertEqual(effects.splitScreenOpen, true)
+    effects.performUndo()
+    XCTAssertFalse(b.displayInSideView)
+    XCTAssertEqual(effects.splitScreenOpen, false, "⌘Z puts the layout back, whatever Side holds")
+    XCTAssertTrue(ws.secondaryTab === a, "Side shows the page it showed")
+    // The same with ⇧← instead of ⌘Z: it stays open on a, since Side isn't empty.
+    actions.toggleTabInSideView(b, roundTrip: true)
+    actions.toggleTabInSideView(b, roundTrip: true)
+    XCTAssertEqual(effects.splitScreenOpen, true, "⇧← closes it only with Side empty")
+    XCTAssertTrue(ws.secondaryTab === a)
+  }
+
+  /// An unused New Page dragged to the other section and back with ⌘Z stays, shown again: the pane it left mustn't
+  /// prune it as a New Page left behind. Both ways.
+  func testUndoingADropOfAFreshNewPageKeepsIt() throws {
+    let a = tab("a"); let s1 = tab("s1"); s1.displayInSideView = true
+    actions.setSecondary(s1, in: ws)
+    let fresh = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    XCTAssertTrue(ws.primaryTab === fresh)
+    TabDropResolver.dropOnSection(.side, session: TabDragSession(draggingTab: fresh), actions: actions)
+    XCTAssertTrue(fresh.displayInSideView)
+    effects.performUndo()
+    XCTAssertTrue(ws.tabs.contains(fresh) && !fresh.liveState.pendingDeletion, "Main → Side: the New Page is still there")
+    XCTAssertFalse(fresh.displayInSideView)
+    XCTAssertTrue(ws.primaryTab === fresh)
+    XCTAssertTrue(ws.secondaryTab === s1)
+    let sideFresh = try XCTUnwrap(actions.newPage(inSide: true, openCommandBar: false))
+    XCTAssertTrue(ws.secondaryTab === sideFresh)
+    actions.setPrimary(a, in: ws)
+    TabDropResolver.dropOnSection(.main, session: TabDragSession(draggingTab: sideFresh), actions: actions)
+    XCTAssertFalse(sideFresh.displayInSideView)
+    effects.performUndo()
+    XCTAssertTrue(ws.tabs.contains(sideFresh) && !sideFresh.liveState.pendingDeletion, "Side → Main: still there")
+    XCTAssertTrue(sideFresh.displayInSideView)
+    XCTAssertTrue(ws.secondaryTab === sideFresh)
+    XCTAssertTrue(ws.primaryTab === a)
+    // Side showing only an unused New Page: a Main page dropped there takes its place (the New Page goes), and ⌘Z
+    // leaves Side with no page, on Side home.
+    s1.displayInSideView = false
+    actions.setSecondary(sideFresh, in: ws)
+    let b = tab("b")
+    TabDropResolver.dropOnSection(.side, session: TabDragSession(draggingTab: b), actions: actions)
+    XCTAssertTrue(ws.secondaryTab === b)
+    XCTAssertTrue(!ws.tabs.contains(sideFresh) || sideFresh.liveState.pendingDeletion, "the unused New Page it took the place of goes")
+    let homes = effects.sideHomeShown
+    effects.performUndo()
+    XCTAssertFalse(b.displayInSideView)
+    XCTAssertNil(ws.secondaryTab, "not the pruned New Page")
+    XCTAssertEqual(effects.sideHomeShown, homes + 1, "Side home")
+  }
+
+  /// A page with folded subpages dragged to Side comes back folded with ⌘Z (the drop unfolds it).
+  func testUndoingADropFoldsThePageAgain() {
+    let a = tab("a"); tab("a1", parent: a); tab("b")
+    a.collapseChildren = true
+    TabDropResolver.dropOnSection(.side, session: TabDragSession(draggingTab: a), actions: actions)
+    XCTAssertFalse(a.collapseChildren)
+    effects.performUndo()
+    XCTAssertTrue(a.collapseChildren)
+    XCTAssertFalse(a.displayInSideView)
+  }
+
+  /// A drop is one ⌘Z, with no toast: every page move is undoable, and toasts are only for what leaves view.
+  func testADropReorderIsOneUndoWithNoToast() {
+    let a = tab("a"); tab("a1", parent: a); tab("b"); let c = tab("c")
+    let s = TabDragSession(draggingTab: a)
+    s.updateVertical(over: c, fractionY: 0.8)
+    TabDropResolver.dropOnList(s, actions: actions)
+    XCTAssertEqual(order, ["b", "c", "a", "a1"])
+    XCTAssertEqual(effects.undoStack.map(\.title), [BrowserActions.pageMovedTitle])
+    XCTAssertTrue(effects.toasts.isEmpty)
+    effects.performUndo()
+    XCTAssertEqual(order, ["a", "a1", "b", "c"])
+    XCTAssertEqual(parentOf("a1"), "a")
+    // Dropped back where it was: nothing to undo.
+    let again = TabDragSession(draggingTab: c)
+    TabDropResolver.dropOnList(again, actions: actions)
+    XCTAssertTrue(effects.undoStack.isEmpty)
+  }
+
+  func testADropIntoAFolderIsUndone() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c")
+    let f = PageFolder(name: "F")
+    ws.insertFolder(f)
+    c.setMembership(FolderMembership(folderID: f.id, dividerID: nil))
+    FolderLayout.normalize(ws)
+    let s = TabDragSession(draggingTab: a)
+    s.updateVertical(over: c, fractionY: 0.8)
+    TabDropResolver.dropOnList(s, actions: actions)
+    XCTAssertEqual(a.membership?.folderID, f.id, "dropped under c, in its folder")
+    XCTAssertEqual(effects.undoStack.count, 1)
+    effects.performUndo()
+    XCTAssertNil(a.membership)
+    XCTAssertEqual(order, ["a", "b", "c"])
+    // Onto the folder's row too.
+    let into = TabDragSession(draggingTab: b)
+    TabDropResolver.dropIntoFolder(f, session: into, actions: actions)
+    XCTAssertEqual(b.membership?.folderID, f.id)
+    XCTAssertEqual(effects.undoStack.count, 1)
+    effects.performUndo()
+    XCTAssertNil(b.membership)
+    XCTAssertEqual(order, ["a", "b", "c"])
+  }
+
+  /// Main → Side, by its drop area (through ⇧→'s `toggleTabInSideView`): one step, and Undo puts the pages and the panes
+  /// back, the split screen closed again.
+  func testAMainToSideDropIsOneUndoWithThePanesBack() {
+    let a = tab("a"); tab("a1", parent: a); let b = tab("b"); let s1 = tab("s1"); s1.displayInSideView = true
+    actions.setPrimary(a, in: ws)
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+    let s = TabDragSession(draggingTab: a)
+    TabDropResolver.dropOnSection(.side, session: s, actions: actions)
+    XCTAssertTrue(a.displayInSideView && ws.tabs[1].displayInSideView)
+    XCTAssertTrue(ws.secondaryTab === a)
+    XCTAssertTrue(ws.primaryTab !== a)
+    XCTAssertEqual(effects.splitScreenOpen, true)
+    XCTAssertEqual(effects.undoStack.count, 1, "one step for the drop, none of ⇧→'s own")
+    effects.performUndo()
+    XCTAssertFalse(a.displayInSideView || ws.tabs[1].displayInSideView)
+    XCTAssertEqual(parentOf("a1"), "a")
+    XCTAssertEqual(order, ["a", "a1", "b", "s1"])
+    XCTAssertTrue(ws.primaryTab === a)
+    XCTAssertNil(ws.secondaryTab)
+    XCTAssertEqual(effects.panel?.showing, false, "the split screen the drop opened closes")
+    XCTAssertTrue(effects.undoStack.isEmpty, "the Undo registered nothing")
+    // A page picked since stays: b dropped in Side, then s1 shown there, then Undo.
+    let d = TabDragSession(draggingTab: b)
+    TabDropResolver.dropOnSection(.side, session: d, actions: actions)
+    actions.setSecondary(s1, in: ws)
+    effects.performUndo()
+    XCTAssertFalse(b.displayInSideView)
+    XCTAssertTrue(ws.secondaryTab === s1)
+  }
+
   func testDropOnWorkspaceTileMovesRootsWithChildrenAndIsUndoable() {
     let other = Fixture.workspace("Other", in: library)
     let a = tab("a"); tab("a1", parent: a); tab("b")
@@ -453,7 +712,12 @@ final class BrowserActionsTests: XCTestCase {
     library.currentWorkspace = ws
     effects = RecordingEffects()
     actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "actions-\(UUID())")!), effects: effects)
+    actions.clock = { [unowned self] in self.now }
   }
+
+  /// The clock keyboard moves join their steps by (`BrowserActions.moveMergeWindow`).
+  private var now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+  private func wait(_ seconds: TimeInterval) { now += seconds }
 
   @discardableResult
   private func tab(_ n: String, parent: BrowserTab? = nil) -> BrowserTab { Fixture.tab("https://\(n).com", title: n, in: ws, parent: parent) }
@@ -547,6 +811,7 @@ final class BrowserActionsTests: XCTestCase {
     actions.makeSubtab(t)
     XCTAssertEqual(order, ["p", "t", "t1", "t2", "q"])
     XCTAssertEqual(parentOf("t2"), "p")
+    XCTAssertTrue(effects.toasts.isEmpty, "no toast: the page stays in view")
     effects.performUndo()
     XCTAssertEqual(order, ["p", "t", "t1", "t2", "q"])
     XCTAssertNil(t.parent)
@@ -621,22 +886,30 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(a.workspace === other)
   }
 
-  /// A Main subpage of a Side page is its subpage again when it comes back (the parent's pane is as it was), and a page
-  /// of its own once the parent changed pane since.
-  func testUndoingASubpageKeepsAParentInTheOtherPaneOnlyIfItWasThere() {
+  /// A subpage comes back as its parent's subpage only while the parent is in its own section (a subpage sits in its
+  /// parent's section): a Side subpage of a Side page is its subpage again, and a page of its own once the parent went
+  /// to Main since; a Main page whose parent is in Side (older data) comes back as a page of its own.
+  func testUndoingASubpageKeepsItsParentOnlyInTheSameSection() {
     tab("a")
     let side = actions.createTab(in: ws, url: URL(string: "https://side.com")!, displayInSideView: true)!
-    let child = tab("child", parent: side)
+    let child = actions.createTab(in: ws, url: URL(string: "https://side.com/child")!, displayInSideView: true, parent: side)!
     actions.removeTab(child)
     effects.performUndo()
     XCTAssertTrue(ws.tabs.contains(child))
-    XCTAssertTrue(child.parent === side, "its parent was in Side when it closed, and still is")
+    XCTAssertTrue(child.parent === side, "its parent is in Side, as it is")
 
     actions.removeTab(child)
     side.displayInSideView = false
     effects.performUndo()
     XCTAssertTrue(ws.tabs.contains(child))
-    XCTAssertNil(child.parent, "its parent changed pane since")
+    XCTAssertNil(child.parent, "its parent went to Main since")
+
+    side.displayInSideView = true
+    let mainChild = tab("mainChild", parent: side)
+    actions.removeTab(mainChild)
+    effects.performUndo()
+    XCTAssertTrue(ws.tabs.contains(mainChild))
+    XCTAssertNil(mainChild.parent, "a Main page isn't a subpage of a Side page")
   }
 
   /// Its workspace archived since: the page comes back with its workspace, not into the archive.
@@ -1038,6 +1311,222 @@ final class BrowserActionsTests: XCTestCase {
     actions.discardNewPage(fresh)
     XCTAssertTrue(library.currentWorkspace === ws, "not the hidden Shared with me, nor the emptied Quick")
     XCTAssertTrue(effects.undoStack.isEmpty)
+  }
+
+  /// ⌥J ×3, a second apart, then ⌘Z: back where the run started, in one step. A pause past the window starts another.
+  func testARunOfMovesOnOnePageIsOneUndo() {
+    let a = tab("a"); tab("b"); tab("c"); tab("d"); tab("e")
+    for _ in 0..<3 { actions.movePages([a], up: false); wait(1) }
+    XCTAssertEqual(order, ["b", "c", "d", "a", "e"])
+    XCTAssertEqual(effects.undoStack.map(\.title), [BrowserActions.pageMovedTitle])
+    XCTAssertTrue(effects.toasts.isEmpty)
+    wait(BrowserActions.moveMergeWindow)
+    actions.movePages([a], up: false)
+    XCTAssertEqual(order, ["b", "c", "d", "e", "a"])
+    XCTAssertEqual(effects.undoStack.count, 2, "past the window from the last press: a step of its own")
+    actions.movePages([a], up: false)
+    XCTAssertEqual(effects.undoStack.count, 2, "at the end: nothing moved, nothing registered")
+    effects.performUndo()
+    XCTAssertEqual(order, ["b", "c", "d", "a", "e"])
+    effects.performUndo()
+    XCTAssertEqual(order, ["a", "b", "c", "d", "e"])
+    XCTAssertTrue(effects.undoStack.isEmpty)
+  }
+
+  /// ⌥J ×10 then ⌥K ×10, 3 s apart: everything as it was, so no step; ⌘Z goes to the step before. The same for a drop
+  /// and the drop straight back.
+  func testMovesThatEndWhereTheirStepStartedLeaveNoStep() {
+    let pages = (0..<11).map { tab("p\($0)") }
+    let before = order
+    actions.movePages([pages[10]], up: true)
+    wait(10)
+    for _ in 0..<10 { actions.movePages([pages[0]], up: false); wait(3) }
+    for _ in 0..<10 { actions.movePages([pages[0]], up: true); wait(3) }
+    XCTAssertEqual(effects.undoStack.count, 1, "only p10's move is left")
+    effects.performUndo()
+    XCTAssertEqual(order, before)
+
+    let p0 = pages[0], p1 = pages[1], p2 = pages[2]
+    func drag(_ page: BrowserTab, over: BrowserTab, above: Bool) {
+      let s = TabDragSession(draggingTab: page)
+      s.updateVertical(over: over, fractionY: above ? 0.2 : 0.8)
+      TabDropResolver.dropOnList(s, actions: actions)
+    }
+    func undoAll() { while !effects.undoStack.isEmpty { effects.performUndo() } }
+    // Dragged under p2, then straight back within the window: no step.
+    wait(10)
+    drag(p0, over: p2, above: false); wait(2)
+    XCTAssertEqual(Array(order.prefix(3)), ["p1", "p2", "p0"])
+    drag(p0, over: p1, above: true)
+    XCTAssertEqual(order, before)
+    XCTAssertTrue(effects.undoStack.isEmpty, "a drop straight back takes the drop's step off")
+    // Back after the window: two steps.
+    wait(10)
+    drag(p0, over: p2, above: false); wait(6)
+    drag(p0, over: p1, above: true)
+    XCTAssertEqual(effects.undoStack.count, 2, "past the window: both stay")
+    effects.performUndo()
+    XCTAssertEqual(Array(order.prefix(3)), ["p1", "p2", "p0"])
+    effects.performUndo()
+    XCTAssertEqual(order, before)
+    // Back to another spot within the window: two steps (drops never join).
+    wait(10)
+    drag(p0, over: p2, above: false); wait(1)
+    drag(p0, over: p2, above: true)
+    XCTAssertEqual(Array(order.prefix(3)), ["p1", "p0", "p2"])
+    XCTAssertEqual(effects.undoStack.count, 2, "not where it started: both stay")
+    undoAll()
+    XCTAssertEqual(order, before)
+    // To Side's drop area and back by Main's: the split screen the first opened is still open, so not as it was: two
+    // steps, and ⌘Z closes it.
+    actions.setPrimary(p0, in: ws)
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+    wait(10)
+    TabDropResolver.dropOnSection(.side, session: TabDragSession(draggingTab: p0), actions: actions); wait(1)
+    TabDropResolver.dropOnSection(.main, session: TabDragSession(draggingTab: p0), actions: actions)
+    XCTAssertEqual(order, before)
+    XCTAssertEqual(effects.panel?.showing, true)
+    XCTAssertEqual(effects.undoStack.count, 2, "the split screen is open: both stay")
+    undoAll()
+    XCTAssertEqual(effects.panel?.showing, false)
+    XCTAssertEqual(order, before)
+    // A drop never takes off a keyboard move's step, nor ⌥J / ⌥K a drop's.
+    wait(10)
+    actions.movePages([p0], up: false); wait(1)
+    drag(p0, over: p1, above: true)
+    XCTAssertEqual(order, before)
+    XCTAssertEqual(effects.undoStack.count, 2)
+    undoAll()
+    wait(10)
+    drag(p0, over: p1, above: false); wait(1)
+    actions.movePages([p0], up: true)
+    XCTAssertEqual(order, before)
+    XCTAssertEqual(effects.undoStack.count, 2)
+    undoAll()
+    XCTAssertEqual(order, before)
+  }
+
+  /// ⌥→ then the ⌥← that reverses it, within the window: no step. After 6 s, or when ⌥← doesn't reverse it (the page's
+  /// subpages stayed with the page above), both stay. ⇧→ / ⇧← the same way.
+  func testIndentThenItsReverseLeavesNoStep() {
+    tab("p"); let t = tab("t"); tab("q")
+    actions.makeSubtab(t); wait(2)
+    actions.removeSubtab(t)
+    XCTAssertTrue(effects.undoStack.isEmpty)
+    XCTAssertTrue(effects.toasts.isEmpty)
+    wait(10)
+    actions.makeSubtab(t); wait(6)
+    actions.removeSubtab(t)
+    XCTAssertEqual(effects.undoStack.map(\.title), ["Made subpage", "Removed subpage"])
+    effects.performUndo()
+    XCTAssertTrue(t.parent?.title == "p")
+    effects.performUndo()
+    XCTAssertNil(t.parent)
+    XCTAssertEqual(order, ["p", "t", "q"])
+    // t's subpage goes under p with it, and stays p's when t comes out: not a reverse.
+    let t1 = tab("t1", parent: t)
+    let start = order
+    wait(10)
+    actions.makeSubtab(t); wait(1)
+    actions.removeSubtab(t)
+    XCTAssertTrue(t1.parent?.title == "p")
+    XCTAssertEqual(effects.undoStack.count, 2)
+    effects.performUndo(); effects.performUndo()
+    XCTAssertEqual(order, start)
+    XCTAssertTrue(t1.parent === t)
+
+    // ⇧→ then ⇧← within the window: no step, the split screen ⇧→ opened closed again. After 6 s, two steps.
+    let x = tab("x"); let y = tab("y")
+    let layout = order
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+    actions.setPrimary(x, in: ws)
+    wait(10)
+    actions.sendPagesAcross([x], toSide: true); wait(2)
+    XCTAssertTrue(x.displayInSideView && effects.panel?.showing == true)
+    XCTAssertEqual(effects.undoStack.count, 1)
+    actions.sendPagesAcross([x], toSide: false)
+    XCTAssertEqual(order, layout)
+    XCTAssertEqual(effects.panel?.showing, false)
+    XCTAssertTrue(effects.undoStack.isEmpty, "⇧→ then ⇧← within 5 s: no step")
+    wait(10)
+    actions.sendPagesAcross([x], toSide: true); wait(6)
+    actions.sendPagesAcross([x], toSide: false)
+    XCTAssertEqual(effects.undoStack.count, 2, "past the window: both stay")
+    effects.performUndo()
+    XCTAssertTrue(x.displayInSideView)
+    effects.performUndo()
+    XCTAssertFalse(x.displayInSideView)
+    XCTAssertEqual(order, layout)
+    // A selection sent and sent back, Main ending on the page it showed: its step comes off whole.
+    wait(10)
+    actions.sendPagesAcross([x, y], toSide: true); wait(1)
+    actions.sendPagesAcross([y, x], toSide: false)
+    XCTAssertEqual(order, layout)
+    XCTAssertTrue(effects.undoStack.isEmpty, "both selection steps off, stacked pages included")
+    // ⇧→ then a drag back: not the same kind of step, both stay. And the drag to Side by its drop area is one step, with
+    // none of ⇧→'s inside it.
+    wait(10)
+    actions.sendPagesAcross([x], toSide: true); wait(1)
+    TabDropResolver.dropOnSection(.main, session: TabDragSession(draggingTab: x), actions: actions)
+    XCTAssertEqual(effects.undoStack.count, 2)
+    effects.performUndo(); effects.performUndo()
+    XCTAssertEqual(order, layout)
+    wait(10)
+    TabDropResolver.dropOnSection(.side, session: TabDragSession(draggingTab: x), actions: actions)
+    XCTAssertEqual(effects.undoStack.map(\.title), [BrowserActions.pageMovedTitle], "a drag to Side: one step")
+    effects.performUndo()
+    XCTAssertFalse(x.displayInSideView)
+  }
+
+  /// ⌥J on one page, ⌥K on another: two steps. And a run ends at anything undoable in between, an Undo too.
+  func testMovesOfOtherPagesOrWithAStepBetweenAreTheirOwnSteps() {
+    let a = tab("a"); tab("b"); let c = tab("c"); tab("d")
+    actions.movePages([a], up: false)
+    actions.movePages([c], up: true)
+    XCTAssertEqual(order, ["b", "c", "a", "d"])
+    XCTAssertEqual(effects.undoStack.count, 2)
+    effects.performUndo()
+    XCTAssertEqual(order, ["b", "a", "c", "d"], "c back, a still moved")
+    actions.movePages([a], up: false)
+    XCTAssertEqual(effects.undoStack.count, 2, "after an Undo, a's move is a step of its own")
+    effects.performUndo()
+    XCTAssertEqual(order, ["b", "a", "c", "d"])
+    effects.performUndo()
+    XCTAssertEqual(order, ["a", "b", "c", "d"])
+    // A selection (sorted as the command does, last first for down) is one step per press, and a run while it is the same.
+    let b = ws.tabs[1]
+    actions.movePages([b, a], up: false)
+    actions.movePages([b, a], up: false)
+    XCTAssertEqual(effects.undoStack.count, 1)
+    effects.performUndo()
+    XCTAssertEqual(order, ["a", "b", "c", "d"])
+  }
+
+  /// The row menu's Indent / Remove indents on a selection: one step.
+  func testIndentingASelectionFromTheMenuIsOneUndo() {
+    tab("a"); let b = tab("b"); let c = tab("c")
+    actions.indentPages([b, c], indent: true)
+    XCTAssertEqual([parentOf("b"), parentOf("c")], ["a", "a"])
+    XCTAssertEqual(effects.undoStack.count, 1)
+    effects.performUndo()
+    XCTAssertNil(b.parent); XCTAssertNil(c.parent)
+    XCTAssertEqual(order, ["a", "b", "c"])
+    actions.indentPages([b, c], indent: true)
+    actions.indentPages([b, c], indent: false)
+    XCTAssertEqual(effects.undoStack.count, 2, "Remove indents is a step too")
+    effects.performUndo()
+    XCTAssertEqual([parentOf("b"), parentOf("c")], ["a", "a"])
+  }
+
+  /// A step something inside a move registers (⇧→ inside a drop to Side, ⌥→) isn't one of its own: the move's covers it.
+  func testAStepRegisteredInsideAMoveIsPartOfIt() {
+    tab("p"); let t = tab("t")
+    actions.undoableMove(in: ws) { actions.makeSubtab(t) }
+    XCTAssertEqual(effects.undoStack.map(\.title), [BrowserActions.pageMovedTitle])
+    effects.performUndo()
+    XCTAssertNil(t.parent)
+    actions.makeSubtab(t)
+    XCTAssertEqual(effects.undoStack.map(\.title), ["Made subpage"], "outside a move, as before")
   }
 
   func testToggleSideMovesFamilyAndOpensSplitScreen() {

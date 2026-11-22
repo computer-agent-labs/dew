@@ -11,8 +11,9 @@ extension UISuites {
     // A double-click's rename flickered shut in every workspace the workspace row keeps a
     // preview of. The current workspace's own preview, parked hidden behind the real column, drew the page's row too,
     // and its rename field took the keys from the list's as it opened, ending the rename.
+    // In front: the rename's field must hold the window's keys, which an inactive app's window never has.
     s.test("sidebar: a double-click's rename stays open, with the keys, while the workspace row keeps a preview of the workspace",
-           requires: [.shellDriver, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)

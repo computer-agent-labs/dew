@@ -11,7 +11,16 @@ public final class BrowserActions {
   @ObservationIgnored public let preferences: Preferences
   @ObservationIgnored public weak var effects: (any ActionEffects)?
   @ObservationIgnored private let fallbackEffects = NoEffects()
-  var fx: any ActionEffects { effects ?? fallbackEffects }
+  var fx: any ActionEffects {
+    let base = effects ?? fallbackEffects
+    return undoMuted > 0 ? UndoMutedEffects(base) : base
+  }
+  /// Inside a move that is one undo step (`undoableMove`, `movePages`, their Undo): the steps it would register go.
+  @ObservationIgnored var undoMuted = 0
+  /// The last keyboard move's step, which the next one on the same pages may join (`keyboardMove`).
+  @ObservationIgnored var moveStep: MoveStep?
+  /// Now, for the window keyboard moves join in (`moveMergeWindow`); tests set their own.
+  @ObservationIgnored public var clock: () -> Date = Date.init
   /// Where hints get a command's keys (`ShortcutStore.keycaps(for:)`); set by the app's command system.
   @ObservationIgnored public weak var shortcuts: ShortcutStore?
 
@@ -685,7 +694,6 @@ public final class BrowserActions {
 
     guard canUndo else { return false }
     let removed = removedChildren
-    let parentInSide = tab.parent?.displayInSideView
     let step = ClosedPageStep()
     let undo: @MainActor () -> Void = { [weak self, weak workspace] in
       guard let self, let workspace else { return }
@@ -705,11 +713,11 @@ public final class BrowserActions {
         // into the archive, where nothing shows it and `goToTab` won't go.
         self.unarchiveWorkspace(workspace)
       }
-      // Its parent gone from this list since (marked as done, moved to another workspace or to the other pane)
-      // or a subpage itself now: it comes back as a page of its own, where it was, not as a subpage across two
-      // workspaces, or two levels deep.
+      // Its parent gone from this list since (marked as done, moved to another workspace), in the other section
+      // (a subpage sits in its parent's section) or a subpage itself now: it comes back as a page of its own, where it
+      // was, not as a subpage across two workspaces or sections, or two levels deep.
       if let parent = tab.parent, parent.liveState.pendingDeletion || parent.workspace !== workspace || parent.parent != nil
-          || parent.displayInSideView != parentInSide {
+          || parent.displayInSideView != tab.displayInSideView {
         tab.parent = nil
       }
       let newIndex = TabRemovalUseCase.undoRestoreIndex(for: tab, in: workspace, removedIndex: index, parentDeltaIndex: parentDeltaIndex)
@@ -971,6 +979,8 @@ public final class BrowserActions {
     let shownInSide = toMain && sideShows(tab, withSubpages: true, in: workspace)
     var sideEmptied = false
     if shownInSide { sideEmptied = sideLetsGo(of: tab, withSubpages: true, in: workspace) }
+    // Dragged to the other section: a ⇧→ / ⇧← before it has nothing left to put back.
+    if toSide || toMain { tab.liveState.sideTrip = nil }
     for m in moves { moveTab(m.tab, to: m.toIndex) }
 
     if updateSection {
@@ -986,35 +996,37 @@ public final class BrowserActions {
         // A subpage going on its own leaves its page in the section it was in, as ⇧→ / ⇧←.
         if tab.parent?.displayInSideView == tab.displayInSideView { tab.parent = nil }
         tab.displayInSideView = other.displayInSideView
-        for child in tab.childTabs { child.displayInSideView = other.displayInSideView }
+        // Its subpages go with it: a trip of their own has nothing left to put back either.
+        for child in tab.childTabs { child.displayInSideView = other.displayInSideView; child.liveState.sideTrip = nil }
       }
     }
   }
 
-  /// ⌥→ Indent.
+  /// ⌥→ Indent. Undoable, with no toast: the page stays in view (`BrowserActions+MoveUndo`); ⌥← right after that
+  /// reverses it leaves no step.
   public func makeSubtab(_ tab: BrowserTab, canUndo: Bool = true) {
+    guard canUndo else { return indent(tab) }
+    keyboardMove(.indent, pages: [tab], title: "Made subpage") { indent(tab) }
+  }
+
+  private func indent(_ tab: BrowserTab) {
     guard let parent = SubtabUseCase.attachmentParent(for: tab) else { return }
     tab.parent = parent
     reorderForLockedList(tab)
-    let children = tab.childTabs.filter { !$0.liveState.pendingDeletion }
-    for child in children {
+    for child in tab.childTabs where !child.liveState.pendingDeletion {
       child.parent = parent
       reorderForLockedList(child)
     }
-    guard canUndo else { return }
-    fx.registerUndo(title: "Made subpage", stack: false, undo: { [weak self] in
-      guard let self else { return }
-      // Its subpages are its own again first, so it comes out with them right under it (with them still the parent's,
-      // it went after them, and they showed under the parent).
-      for child in children where child.workspace === tab.workspace { child.parent = tab }
-      self.removeSubtab(tab, canUndo: false)
-    }, cleanup: nil)
-    fx.present(toast: .init(title: "Made subpage", icon: "chevron.right", primary: !tab.displayInSideView, showsUndo: true))
   }
 
-  /// ⌥← Remove indent.
+  /// ⌥← Remove indent. Undoable, with no toast; ⌥→ right after that reverses it leaves no step.
   public func removeSubtab(_ tab: BrowserTab, canUndo: Bool = true) {
-    guard let parent = tab.parent, let target = SubtabUseCase.promotionTarget(for: tab) else { return }
+    guard canUndo else { return outdent(tab) }
+    keyboardMove(.indent, pages: [tab], title: "Removed subpage") { outdent(tab) }
+  }
+
+  private func outdent(_ tab: BrowserTab) {
+    guard tab.parent != nil, let target = SubtabUseCase.promotionTarget(for: tab) else { return }
     tab.parent = nil
     moveTab(tab, to: target.newIndex)
     // An unlocked subpage of a locked page, now a page of its own: under the hairline, out of a locked folder
@@ -1022,24 +1034,34 @@ public final class BrowserActions {
     leaveFolderAcrossHairline(tab)
     tab.workspace.map(FolderLayout.normalize)
     reorderForLockedList(tab)
-    guard canUndo, let delta = target.parentDeltaIndex else { return }
-    fx.registerUndo(title: "Removed subpage", stack: false, undo: { [weak self, weak tab] in
-      guard let self, let tab, let workspace = tab.workspace, let parentIndex = workspace.tabsArray.firstIndex(of: parent) else { return }
-      tab.parent = parent
-      self.moveTab(tab, to: parentIndex + delta)
-    }, cleanup: nil)
-    fx.present(toast: .init(title: "Removed subpage", icon: "chevron.left", primary: !tab.displayInSideView, showsUndo: true))
   }
 
   /// ⇧→ / ⇧← : send the page to the split screen or back to main.
-  public func toggleTabInSideView(_ tab: BrowserTab, ignoreChildren: Bool = false, userInitiated: Bool = true) {
+  ///
+  /// `roundTrip` (⇧→ / ⇧←, Move to Side or Main; not a drag, which puts the page where it's dropped): the move notes what
+  /// it changes (`SideTrip`), and the next one on the page puts that back, as far as it still makes sense: the page
+  /// under its parent again, between the same neighbours there or in its folder; the page the other pane showed; the
+  /// split screen closed again when nothing is left in it; the subpages it opened collapsed again. Any other move
+  /// forgets it. ⌘Z undoes a round-trip move the person made, with no toast: the undo of ⇧→ is the ⇧← that
+  /// puts it back, and the other way; `stackUndo` joins it to the step before (a selection sent together, one step).
+  /// The undo's own move registers none (`undoing`), so ⌘Z again doesn't redo it. ⌘Z of a ⇧→ that opened the split
+  /// screen closes it again whatever Side holds, with Side back on the page it showed: ⌘Z puts the
+  /// layout back too, while a plain ⇧← closes it only with Side empty, since the trip has no timer and ⇧← never
+  /// changes the layout otherwise.
+  public func toggleTabInSideView(_ tab: BrowserTab, ignoreChildren: Bool = false, userInitiated: Bool = true,
+                                  roundTrip: Bool = false, stackUndo: Bool = false, undoing: Bool = false) {
     guard let workspace = tab.workspace else { return }
+    defer {
+      if roundTrip, userInitiated, !undoing { registerSideTripUndo(of: tab, ignoreChildren: ignoreChildren, stack: stackUndo) }
+    }
+    let back = tab.liveState.sideTrip.flatMap { roundTrip && $0.toSide == tab.displayInSideView ? $0 : nil }
+    tab.liveState.sideTrip = roundTrip ? sideTrip(of: tab, in: workspace) : nil
     if tab.displayInSideView {
-      sideLetsGo(of: tab, withSubpages: !ignoreChildren, in: workspace)
+      sideLetsGo(of: tab, withSubpages: !ignoreChildren, in: workspace, preferring: back?.shown)
       tab.displayInSideView = false
       if userInitiated { setPrimary(tab, in: workspace); workspace.liveState.focusedOn = .primary }
     } else {
-      mainLetsGo(of: tab, withSubpages: !ignoreChildren, in: workspace)
+      mainLetsGo(of: tab, withSubpages: !ignoreChildren, in: workspace, preferring: back?.shown)
       tab.displayInSideView = true
       setSecondary(tab, in: workspace)
       workspace.liveState.focusedOn = .secondary
@@ -1049,21 +1071,111 @@ public final class BrowserActions {
       if parent.collapseChildren { parent.collapseChildren = false }
       tab.parent = nil
     }
-    if !ignoreChildren { for child in tab.childTabs { child.displayInSideView = tab.displayInSideView } }
+    // Its subpages go with it, which forgets a trip of their own (`SideTrip`).
+    if !ignoreChildren {
+      for child in tab.childTabs { child.displayInSideView = tab.displayInSideView; child.liveState.sideTrip = nil }
+    }
     tab.collapseChildren = false
     reorderForLockedList(tab)
-    // Back in Main: in its folder, at its section's end; outside folders, on its lock's side of the hairline.
-    if !tab.displayInSideView {
-      leaveFolderAcrossHairline(tab)
-      placeBackInFolder(tab)
-    }
+    // Back in Main: in its folder, where the trip found it or at its section's end; outside folders, on its lock's side
+    // of the hairline.
+    if !tab.displayInSideView { leaveFolderAcrossHairline(tab) }
+    let placed = back.map { retrace(tab, from: $0, in: workspace) } ?? false
+    if !tab.displayInSideView && !placed { placeBackInFolder(tab) }
     // (In the split screen too: a locked page shows above its line there, `LockedSection`.)
     FolderLayout.normalize(workspace)
     if tab.displayInSideView {
       fx.setSplitScreen(open: true)
+    } else if let panel = back?.panel, panel != RightPanelShown(showing: true, view: .sideWebView),
+              library.currentWorkspace === workspace,
+              undoing || !workspace.secondaryTabs.contains(where: { !$0.liveState.pendingDeletion }) {
+      // The split screen ⇧→ opened closes again (or shows what it showed): with nothing left in it, or on ⌘Z.
+      fx.restoreRightPanel(panel)
     } else if workspace.secondaryTab == nil {
       fx.showSideHome()
     }
+  }
+
+  /// ⌘Z for the ⇧→ / ⇧← that just moved `tab`: the move back, with the trip it noted, while the page is still where that
+  /// move left it.
+  private func registerSideTripUndo(of tab: BrowserTab, ignoreChildren: Bool, stack: Bool) {
+    let toSide = tab.displayInSideView
+    fx.registerUndo(title: toSide ? "Sent page to side" : "Sent side page to main", stack: stack, undo: { [weak self, weak tab] in
+      guard let self, let tab, tab.workspace != nil, !tab.liveState.pendingDeletion, tab.displayInSideView == toSide else { return }
+      self.toggleTabInSideView(tab, ignoreChildren: ignoreChildren, roundTrip: true, undoing: true)
+    }, cleanup: nil)
+  }
+
+  /// What ⇧→ / ⇧← is about to change on `tab`, for the way back (`SideTrip`); read before anything moves.
+  private func sideTrip(of tab: BrowserTab, in workspace: Workspace) -> SideTrip {
+    let parent = tab.parent
+    var siblings: [BrowserTab] = []
+    if let parent {
+      siblings = workspace.tabs.filter {
+        $0.parent === parent && $0.displayInSideView == tab.displayInSideView && !$0.liveState.pendingDeletion
+      }
+    } else if let folder = FolderLayout.folder(of: tab) {
+      let divider = FolderLayout.divider(of: tab)
+      siblings = FolderLayout.rootPages(in: folder).filter { FolderLayout.divider(of: $0) === divider }
+    }
+    let at = siblings.firstIndex { $0 === tab }
+    let toSide = !tab.displayInSideView
+    return SideTrip(toSide: toSide, subpage: parent != nil, parent: parent,
+                    above: at.flatMap { siblings[safe: $0 - 1] }, below: at.flatMap { siblings[safe: $0 + 1] }, first: at == 0,
+                    shown: toSide ? workspace.secondaryTab : workspace.primaryTab, panel: fx.rightPanelShown,
+                    collapsed: tab.collapseChildren)
+  }
+
+  /// `tab`, back in the section `trip` took it from, where it was (`SideTrip`): a subpage under its parent again, right
+  /// after the subpage that was above it, else right before the one below, else first if it was, else at the end; a
+  /// folder's page the same way among its section's pages (wherever that neighbour is now in the folder). Its own
+  /// subpages collapse again if they were; a parent collapsed meanwhile opens while the pane shows the page. False when
+  /// it was a subpage and its parent is gone or in the other section, or it has subpages of its own now: the caller
+  /// places it as without a trip.
+  private func retrace(_ tab: BrowserTab, from trip: SideTrip, in workspace: Workspace) -> Bool {
+    let shown = tab.displayInSideView ? workspace.secondaryTab : workspace.primaryTab
+    if trip.collapsed, tab.childTabs.contains(where: { !$0.liveState.pendingDeletion }) {
+      tab.collapseChildren = true
+    }
+    // Still in the workspace, in the section the page comes back to.
+    func here(_ page: BrowserTab?) -> BrowserTab? {
+      guard let page, page !== tab, page.workspace === workspace, !page.liveState.pendingDeletion,
+            page.displayInSideView == tab.displayInSideView else { return nil }
+      return page
+    }
+    if trip.subpage {
+      // Pages nest one level: not under it with subpages of its own, made while it was away.
+      guard let parent = here(trip.parent), parent.parent == nil,
+            !tab.childTabs.contains(where: { !$0.liveState.pendingDeletion }) else { return false }
+      tab.parent = parent
+      tab.setMembership(parent.membership)
+      // Collapsed meanwhile: it opens when its pane shows the page, as going to a hidden subpage does.
+      if parent.collapseChildren, shown === tab { parent.collapseChildren = false }
+      let sibling = { (page: BrowserTab) in page.parent === parent }
+      if let above = here(trip.above), sibling(above) {
+        moveTab(tab, relativeTo: above, isAbove: false, updateSection: false)
+      } else if let below = here(trip.below), sibling(below) {
+        moveTab(tab, relativeTo: below, isAbove: true, updateSection: false)
+      } else {
+        let last = trip.first ? nil : workspace.tabs.last { $0 !== tab && sibling($0) && here($0) != nil }
+        moveTab(tab, relativeTo: last ?? parent, isAbove: false, updateSection: false)
+      }
+      return true
+    }
+    guard !tab.displayInSideView, let folder = FolderLayout.folder(of: tab) else { return false }
+    let inFolder = { (page: BrowserTab) in page.parent == nil && FolderLayout.folder(of: page) === folder }
+    if let above = here(trip.above), inFolder(above) {
+      // After its subpages too.
+      let last = workspace.tabs.last { $0 === above || ($0.parent === above && here($0) != nil) } ?? above
+      moveTab(tab, relativeTo: last, isAbove: false, updateSection: false)
+      tab.setMembership(FolderLayout.membership(of: above))
+    } else if let below = here(trip.below), inFolder(below) {
+      moveTab(tab, relativeTo: below, isAbove: true, updateSection: false)
+      tab.setMembership(FolderLayout.membership(of: below))
+    } else {
+      placeBackInFolder(tab, atEnd: !trip.first)
+    }
+    return true
   }
 
   /// Main shows `tab`, or one of its subpages (`withSubpages`).
@@ -1076,12 +1188,12 @@ public final class BrowserActions {
   /// gives up whichever of them it shows for the next Main page outside them (`successor`), and is left empty only when
   /// none is left. Not `goToSubsequentTabAfterRemoving`, which stays in the leaving page's family. The page shown goes
   /// to Side, not left behind: an unused New Page among them isn't pruned.
-  private func mainLetsGo(of tab: BrowserTab, withSubpages: Bool, in workspace: Workspace) {
+  /// `preferring`: the page Main showed before ⇧← brought `tab` from the split screen, taken when it's one to pick.
+  private func mainLetsGo(of tab: BrowserTab, withSubpages: Bool, in workspace: Workspace, preferring: BrowserTab? = nil) {
     guard mainShows(tab, withSubpages: withSubpages, in: workspace), let shown = workspace.primaryTab else { return }
-    // From the list a page leaving takes its successor from (`goToSubsequentTabAfterRemoving`): the normal one for a
-    // normal page, whatever the sidebar shows.
+    // From the list a page leaving takes its successor from (`goToSubsequentTabAfterRemoving`).
     let list = navigationList(workspace, primary: true)
-    let next = successor(of: shown, leaving: tab, withSubpages: withSubpages, in: list)
+    let next = successor(of: shown, leaving: tab, withSubpages: withSubpages, in: list, preferring: preferring)
     workspace.primaryTab = nil
     voluntaryChange = true
     if let next { setPrimary(next, in: workspace) }
@@ -1091,9 +1203,11 @@ public final class BrowserActions {
   /// page in `list` outside them, else the one before; nil when none is left. A subpage leaving on its own stays in its
   /// family first, as ⌘W: the next sibling, else the page before it (a sibling or its page), in Main or Side alike.
   /// Subpages under a collapsed page are skipped. Read
-  /// before they leave.
-  private func successor(of shown: BrowserTab, leaving tab: BrowserTab, withSubpages: Bool, in list: [BrowserTab]) -> BrowserTab? {
+  /// before they leave. `preferring` comes first when it's in `list` and not leaving.
+  private func successor(of shown: BrowserTab, leaving tab: BrowserTab, withSubpages: Bool, in list: [BrowserTab],
+                         preferring: BrowserTab? = nil) -> BrowserTab? {
     let leaving = { (page: BrowserTab) in page === tab || (withSubpages && page.parent === tab) }
+    if let preferring, !leaving(preferring), list.contains(where: { $0 === preferring }) { return preferring }
     let list = list.filter { $0 === shown || (!leaving($0) && $0.parent?.collapseChildren != true) }
     guard let at = list.firstIndex(of: shown) else { return list.first }
     let after = list.dropFirst(at + 1).first, before = list.prefix(at).last
@@ -1115,21 +1229,24 @@ public final class BrowserActions {
   /// left; true then. A subpage shown in Side stayed there, now a Main page, and so could the page Side went to (the
   /// drag took the one before, ⇧← the first: one of the subpages for a page at the top). The page shown goes to Main,
   /// not left behind: an unused New Page among them isn't pruned.
+  /// `preferring`: the page Side showed before ⇧→ sent `tab` there, taken when it's one to pick.
   @discardableResult
-  private func sideLetsGo(of tab: BrowserTab, withSubpages: Bool, in workspace: Workspace) -> Bool {
+  private func sideLetsGo(of tab: BrowserTab, withSubpages: Bool, in workspace: Workspace, preferring: BrowserTab? = nil) -> Bool {
     guard sideShows(tab, withSubpages: withSubpages, in: workspace), let shown = workspace.secondaryTab else { return false }
-    let next = successor(of: shown, leaving: tab, withSubpages: withSubpages, in: workspace.secondaryTabs)
+    let next = successor(of: shown, leaving: tab, withSubpages: withSubpages, in: workspace.secondaryTabs,
+                         preferring: preferring)
     workspace.secondaryTab = nil
     voluntaryChange = true
     if let next { setSecondary(next, in: workspace) } else { fx.showSideHome() }
     return next == nil
   }
 
-  /// A page back in Main from the split screen, in a folder: at the end of its section, wherever the folder is now. A
-  /// folder shows where its first page is, so the page's old place would pull the folder back there if it moved.
-  private func placeBackInFolder(_ tab: BrowserTab) {
+  /// A page back in Main from the split screen, in a folder: at the end of its section (its top, `atEnd` false),
+  /// wherever the folder is now. A folder shows where its first page is, so the page's old place would pull the folder
+  /// back there if it moved.
+  private func placeBackInFolder(_ tab: BrowserTab, atEnd: Bool = true) {
     guard let folder = FolderLayout.folder(of: tab), let workspace = tab.workspace else { return }
-    let gap = FolderLayout.gap(in: folder, divider: FolderLayout.divider(of: tab), atEnd: true,
+    let gap = FolderLayout.gap(in: folder, divider: FolderLayout.divider(of: tab), atEnd: atEnd,
                                excluding: { $0 === tab || $0.parent === tab })
     if let below = gap?.below {
       moveTab(tab, relativeTo: below, isAbove: true)

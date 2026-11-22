@@ -605,6 +605,8 @@ extension BrowserWindows: ActionEffects {
   func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
     activeEffects.registerUndo(title: title, stack: stack, undo: undo, cleanup: cleanup)
   }
+  var undoChangeCount: Int? { activeEffects.undoChangeCount }
+  func removeLastUndo() { activeEffects.removeLastUndo() }
 
   func present(confirmation: ConfirmationRequest) { activeEffects.present(confirmation: confirmation) }
   func dismissModal() { activeEffects.dismissModal() }

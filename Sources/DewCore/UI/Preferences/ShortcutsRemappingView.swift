@@ -288,29 +288,42 @@ struct ShortcutRemapRow: View {
   }
 
   /// One shortcut's keycaps in a box you click to record new keys (empty: an unassigned slot).
+  ///
+  /// A key that's off (a single key while "Single-key shortcuts" is off, Traditional only) is the same chip, dimmed as
+  /// macOS dims a menu item it can't use, and says why on hover and to VoiceOver (square caps read as
+  /// more prominent than the working keys beside them, and nothing said they were off).
   private func keys(_ shortcut: Shortcut?) -> some View {
     let tokens = shortcut.map(store.keycaps(for:)) ?? []
     let isConflicting = shortcut.map(conflicting.contains) ?? false
-    return HStack(spacing: 2) {
+    let offReason = shortcut.flatMap(store.offReason)
+    let off = offReason != nil
+    let chip = HStack(spacing: 2) {
       if tokens.isEmpty {
         Text("").font(.system(size: 16, weight: .semibold, design: .rounded)).foregroundColor(.secondary)
       }
-      if shortcut.map(store.isDisabled) == true {
-        ForEach(Array(ShortcutModifiers.menuOrdered(tokens).enumerated()), id: \.offset) { _, token in
-          KeycapView(token: token, size: 16, style: .plain)
-        }
+      // Neutral key glyphs in a neutral chip: the accent is for switches and the selected tab.
+      // One tight line, "⇧⌘K" as a menu sets it, not a square cap per key.
+      if let offReason {
+        KeycapText(tokens: tokens, size: 16)
+          .opacity(0.4)
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(Text(verbatim: KeycapView.spokenKeys(tokens) + ", off"))
+          .accessibilityHint(Text(verbatim: offReason))
       } else {
-        // Neutral key glyphs in a neutral chip: the accent is for switches and the selected tab.
-        // One tight line, "⇧⌘K" as a menu sets it, not a square cap per key.
         KeycapText(tokens: tokens, size: 16)
       }
     }
     .padding(.horizontal, 8)
     .frame(minWidth: 28)
     .frame(height: 26)
-    .background(isRecording(shortcut) ? theme.accent.opacity(0.3) : active ? theme.accent.opacity(0.15) : Color.primary.opacity(0.07))
+    .background(isRecording(shortcut) ? theme.accent.opacity(0.3) : active ? theme.accent.opacity(off ? 0.08 : 0.15)
+                  : Color.primary.opacity(off ? 0.035 : 0.07))
     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(isConflicting ? Color.alert.opacity(0.7) : .clear))
     .smoothCornerRadius(6)
+    // The tooltip only on an off key: its hover tracking stays off the working keys of every row (`ShortcutRemapRow`).
+    return Group {
+      if let offReason { chip.dewToolTip([DewToolTip(offReason)]) } else { chip }
+    }
     .onTapGesture { env.keyboard.recording = (command.id, shortcut) }
     .dewPopover(isPresented: Binding(get: { isRecording(shortcut) }, set: { if !$0, isRecording(shortcut) { env.keyboard.recording = nil } }),
              arrowEdge: .top) {

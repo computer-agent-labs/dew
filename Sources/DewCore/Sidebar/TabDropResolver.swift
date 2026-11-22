@@ -31,21 +31,17 @@ public enum TabDropResolver {
     }
     if let folder = session.draggedFolder { return dropFolder(folder, session: session, actions: actions) }
     if let divider = session.draggedDivider { return dropDivider(divider, session: session, actions: actions) }
-    return undoingLocks(session, actions) { dropPages(session, actions: actions) }
+    return undoableDrop(session, actions) { dropPages(session, actions: actions) }
   }
 
-  /// A drop that locked or unlocked something (a page or a folder across the hairline, a page into a locked folder) is
-  /// one Undo: the locks, locked addresses, folders and places as they were. Other drops stay as they were, with none.
-  /// (Not around a divider's drop or a folder merged into another: those register their own, `BrowserActions.moveDivider`.)
-  private static func undoingLocks(_ session: TabDragSession, _ actions: BrowserActions, _ drop: () -> Outcome) -> Outcome {
-    // (With Classic sidebar on a drop's lock change is "Keep locked pages on top"'s, with no Undo, as before.)
-    guard LockedSection.isEnabled, let workspace = session.draggingTab.workspace else { return drop() }
-    let snapshot = LockSnapshot(workspace)
-    let outcome = drop()
-    if snapshot.locksChanged {
-      actions.fx.registerUndo(title: "Page moved", stack: false, undo: { [weak actions] in snapshot.restore(using: actions, keepingAdditions: true) }, cleanup: nil)
-    }
-    return outcome
+  /// A drop is one Undo, with no toast (every page move is undoable; toasts only for what takes a page
+  /// out of view): the pages' order, sections, parents, folders and locks, and which page each pane showed, as they were
+  /// (`BrowserActions.undoableDrop`; a drop straight back takes the step off). What the drop runs through registers
+  /// nothing of its own (⇧→ for a drop to Side, a lock across the hairline). Not around a divider's drop or a folder merged into another: those register their own
+  /// (`BrowserActions.moveDivider`, `mergeFolder`), and a folder they make or remove is theirs to undo.
+  private static func undoableDrop(_ session: TabDragSession, _ actions: BrowserActions, _ drop: () -> Outcome) -> Outcome {
+    guard let workspace = session.draggingTab.workspace else { return drop() }
+    return actions.undoableDrop(in: workspace, drop)
   }
 
   private static func dropPages(_ session: TabDragSession, actions: BrowserActions) -> Outcome {
@@ -111,7 +107,7 @@ public enum TabDropResolver {
       actions.mergeFolder(folder, into: target, at: FolderLayout.gap(at: first, excluding: { session.isSelected($0) }))
       return .reordered
     }
-    return undoingLocks(session, actions) {
+    return undoableDrop(session, actions) {
       var slot = first
       for root in session.roots {
         let membership = root.membership
@@ -160,7 +156,7 @@ public enum TabDropResolver {
       actions.moveDivider(divider, into: folder)
       return .reordered
     }
-    return undoingLocks(session, actions) {
+    return undoableDrop(session, actions) {
       actions.move(session.roots, into: folder)
       session.draggingTab.workspace?.liveState.selection = []
       return .reordered
@@ -227,7 +223,7 @@ public enum TabDropResolver {
   /// is under the hairline (no page there but the dragged ones): they're unlocked.
   @discardableResult
   public static func dropOnSection(_ section: TabListSection, session: TabDragSession, actions: BrowserActions) -> Outcome {
-    undoingLocks(session, actions) { moveToSection(section, session: session, actions: actions) }
+    undoableDrop(session, actions) { moveToSection(section, session: session, actions: actions) }
   }
 
   /// `unlocking`: the split screen's pages come under its line, a subpage there as a page of its own (it would stay
@@ -262,7 +258,7 @@ public enum TabDropResolver {
     guard let workspace = session.draggingTab.workspace else { return .cancelled }
     if let folder = session.draggedFolder {
       guard section == .main else { return .cancelled }
-      return undoingLocks(session, actions) {
+      return undoableDrop(session, actions) {
         actions.applyLock(false, toFolder: folder)
         FolderLayout.normalize(workspace)
         return .reordered
@@ -273,7 +269,7 @@ public enum TabDropResolver {
       actions.makeFolder(of: divider, locked: false)
       return .reordered
     }
-    return undoingLocks(session, actions) { moveToSection(section, session: session, actions: actions, unlocking: true) }
+    return undoableDrop(session, actions) { moveToSection(section, session: session, actions: actions, unlocking: true) }
   }
 
   /// Drop on the hairline's row ("Drop to lock"): the Locked section's end (the session's slot,
@@ -283,17 +279,20 @@ public enum TabDropResolver {
   @discardableResult
   public static func dropOnLockedSection(session: TabDragSession, actions: BrowserActions) -> Outcome {
     if session.draggedPosition != nil {
-      let outcome = dropOnList(session, actions: actions)
-      // The Locked section's end: after its folders without pages too.
-      if !session.movesGroup, let last = session.roots.last { actions.putLastAboveHairline(last) }
-      return outcome
+      guard !session.movesGroup else { return dropOnList(session, actions: actions) }
+      return undoableDrop(session, actions) {
+        let outcome = dropOnList(session, actions: actions)
+        // The Locked section's end: after its folders without pages too.
+        if let last = session.roots.last { actions.putLastAboveHairline(last) }
+        return outcome
+      }
     }
     guard let workspace = session.draggingTab.workspace else { return .cancelled }
     if let divider = session.draggedDivider {
       actions.makeFolder(of: divider, locked: true)
       return .reordered
     }
-    return undoingLocks(session, actions) {
+    return undoableDrop(session, actions) {
       if let folder = session.draggedFolder {
         actions.applyLock(true, toFolder: folder)
       } else {
@@ -319,7 +318,7 @@ public enum TabDropResolver {
     guard !session.movesGroup else { return .cancelled }
     if session.draggedPosition != nil { return dropOnList(session, actions: actions) }
     guard let workspace = session.draggingTab.workspace else { return .cancelled }
-    return undoingLocks(session, actions) {
+    return undoableDrop(session, actions) {
       for tab in session.roots {
         if !tab.displayInSideView { actions.toggleTabInSideView(tab, userInitiated: false) }
         actions.applyDroppedLock(true, to: tab)
@@ -428,8 +427,10 @@ public enum TabDropResolver {
   /// Drop on the split-screen target: toggles the dragged tab only.
   @discardableResult
   public static func dropOnSplitScreen(session: TabDragSession, actions: BrowserActions) -> Outcome {
-    actions.toggleTabInSideView(session.draggingTab)
-    return .splitScreenToggled
+    undoableDrop(session, actions) {
+      actions.toggleTabInSideView(session.draggingTab)
+      return .splitScreenToggled
+    }
   }
 
   /// Released outside the main window → mini-windows (alert when more than 3 roots).

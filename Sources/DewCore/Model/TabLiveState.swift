@@ -49,6 +49,11 @@ public final class TabLiveState {
   public var pendingDeletion = false { didSet { timeDeleted = pendingDeletion ? Date() : nil } }
   public private(set) var timeDeleted: Date?
 
+  /// What ⇧→ / ⇧← changed, for the next one on this page to put back (`BrowserActions.toggleTabInSideView`); gone once
+  /// used, or when the page changes section another way (a drag). Kept while the page is closed, since ⌘Z brings back
+  /// the same page, and gone with the page once it can't come back (it holds the other pages weakly). Never saved.
+  @ObservationIgnored var sideTrip: SideTrip?
+
   // Engine
   /// A `BrowserHandle` exists for this tab (loaded). Unloaded tabs render desaturated icons.
   public var hasBrowser = false
@@ -272,4 +277,27 @@ public final class TabLiveState {
   func update<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<TabLiveState, Value>, to value: Value) {
     if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
   }
+}
+
+/// Where a page was and what the panes showed before ⇧→ (or ⇧←) sent it to the other section (`TabLiveState.sideTrip`).
+/// The places are its neighbours, not an index, so siblings reordered meanwhile don't matter.
+@MainActor
+struct SideTrip {
+  /// The way it went: to the split screen (⇧→), or back to Main (⇧←).
+  var toSide: Bool
+  /// It was a subpage, of `parent`.
+  var subpage: Bool
+  weak var parent: BrowserTab?
+  /// The pages right above and below it among its parent's subpages, or its folder section's pages; and whether it was
+  /// the first there.
+  weak var above: BrowserTab?
+  weak var below: BrowserTab?
+  var first: Bool
+  /// The page the other pane showed.
+  weak var shown: BrowserTab?
+  /// The right panel (the split screen closed or open, or Dew Agent…).
+  var panel: RightPanelShown?
+  /// Its subpages were collapsed (the move opens them). Its parent's aren't kept: the move back shows the page, and a
+  /// page shown under a collapsed parent opens it.
+  var collapsed: Bool
 }

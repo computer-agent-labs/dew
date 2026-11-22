@@ -8,6 +8,7 @@ final class SelfTestSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("selftest") { s in
       s.summary = "Harness self-test on native AppKit views (no web engine needed)."
+      Self.addScreenshotsAppearActiveTest(s)
 
       s.test("input: local NSEvent monitors see posted events (postEvent) — sendEvent bypasses them") { ctx in
         let w = try await ctx.testWindow("monitor")
@@ -297,6 +298,112 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expect(dup.contains { $0.rule == "unique" }, "detects a tab in two workspaces")
         let cons = E2ETabInvariants.conservation(before: [good], after: [E2EWorkspaceSnapshot(id: "w", title: "W", tabs: [t("a"), t("b", "a")])])
         ctx.expect(cons.contains { $0.hasPrefix("lost") }, "conservation detects lost tabs", "\(cons)")
+      }
+
+      // Background mode: a non-activating panel made key is key inside Dew but leaves the Mac's keyboard with the app in
+      // front (E2EBackgroundKeyFocus). Fails when a macOS update moves AppKit's key-focus steal past the replacement, or
+      // takes away the calls the check asks (the window server, LaunchServices) (the check would be off).
+      s.test("background: a panel taking key leaves the Mac's keyboard with the app in front") { ctx in
+        guard E2EBackground.enabled else { try ctx.skip("background mode only") }
+        switch await E2EBackgroundKeyFocus.settledKeyboard() {
+        case .dewInFront:
+          throw E2EEnvBlocked(description: "Dew is the app in front: there's no other app's keyboard to keep")
+        case .unknown(let why), .unsettled(let why):
+          ctx.expect(false, "macOS says who has the Mac's keyboard and who's in front", why)
+          return
+        case .leaked:
+          ctx.expect(false, "before the panel: the Mac's keyboard is with \(E2EBackgroundKeyFocus.frontAppName), not Dew")
+          return
+        case .withFrontApp: break
+        }
+        let panel = NSPanel(contentRect: NSRect(x: 200, y: 200, width: 260, height: 120),
+                            styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        let field = NSTextField(frame: NSRect(x: 20, y: 40, width: 220, height: 24))
+        panel.contentView?.addSubview(field)
+        let asked = E2EBackgroundKeyFocus.intercepted
+        panel.makeKeyAndOrderFront(nil)
+        defer { panel.orderOut(nil) }
+        try await ctx.waitUntil("the panel is key inside Dew", timeout: 5) { panel.isKeyWindow }
+        panel.makeFirstResponder(field)
+        await ctx.sleep(0.3)
+        ctx.expect(E2EBackgroundKeyFocus.intercepted > asked, "AppKit asked for the Mac's keyboard through the replaced call",
+                   "\(E2EBackgroundKeyFocus.intercepted - asked) asks")
+        let keyboard = await E2EBackgroundKeyFocus.settledKeyboard()
+        ctx.expect(keyboard == .withFrontApp, "the Mac's keyboard stays with \(E2EBackgroundKeyFocus.frontAppName)", "\(keyboard)")
+        await E2EInput.type("ok", in: panel)
+        try await ctx.waitUntil("keys the run sends still reach the panel's field", timeout: 3) { field.stringValue == "ok" }
+        panel.orderOut(nil)
+        try await ctx.waitUntil("hidden, the panel isn't key", timeout: 3) { !panel.isKeyWindow }
+        await ctx.sleep(0.2)
+        ctx.expect(!E2EScreenshotsAppearActive.realIsActive, "and Dew doesn't stay the active app after it")
+        let after = await E2EBackgroundKeyFocus.settledKeyboard()
+        ctx.expect(after == .withFrontApp, "nor has the Mac's keyboard", "\(after)")
+        ctx.expect(E2EBackgroundKeyFocus.installProblem == nil, "the key-focus replacement is in place",
+                   E2EBackgroundKeyFocus.installProblem ?? "")
+      }
+
+      // Background mode keeps Dew in the background when macOS hands it the front (E2EBackgroundFront): the Finder takes
+      // it from Dew, once; no Finder (or it's relaunching) → one deactivate; still active → left, logged; no loop.
+      s.test("background: macOS handing Dew the front gets it back once (the Finder, else a deactivate), never in a loop") { ctx in
+        final class Fake {
+          var frontmost = true, active = true, finder = true
+          var finderCalls = 0, deactivations = 0, logs: [String] = []
+          var pending: [(TimeInterval, @MainActor () -> Void)] = []
+          @MainActor func runPending() { let now = pending; pending = []; for (_, work) in now { work() } }
+        }
+        @MainActor func make(_ f: Fake) -> E2EBackgroundFront {
+          E2EBackgroundFront(.init(isFrontmost: { f.frontmost }, isActive: { f.active },
+                                   activateFinder: { f.finderCalls += 1; if f.finder { f.active = false; f.frontmost = false }; return f.finder },
+                                   deactivate: { f.deactivations += 1 }, after: { f.pending.append(($0, $1)) }, log: { f.logs.append($0) }))
+        }
+        // The Finder takes the front: no deactivate.
+        let a = Fake(), fa = make(a)
+        fa.appBecameActive()
+        ctx.expectEqual(a.finderCalls, 1, "Finder running: it's given the front")
+        a.runPending(); a.runPending()
+        ctx.expectEqual(a.deactivations, 0, "the Finder took it: no deactivate")
+        // Not the frontmost app (another app took the front back before the notice): nothing.
+        let b = Fake(); b.frontmost = false
+        let fb = make(b); fb.appBecameActive()
+        ctx.expect(b.finderCalls == 0 && b.pending.isEmpty && fb.handBacks == 0, "not frontmost: nothing is done")
+        // No Finder and macOS keeps Dew active: one deactivate, then left as is, logged; no loop meanwhile.
+        let c = Fake(); c.finder = false
+        let fc = make(c)
+        fc.appBecameActive()
+        fc.appBecameActive()   // macOS hands it back within the window
+        ctx.expectEqual(c.finderCalls, 1, "a second activation within the hand-back starts nothing")
+        c.runPending()
+        ctx.expectEqual(c.deactivations, 1, "still active 0.5 s on: one deactivate")
+        c.runPending()
+        ctx.expect(c.logs.contains { $0.contains("left as is") }, "still active after it: logged", "\(c.logs)")
+        ctx.expectEqual(c.deactivations, 1, "no second deactivate")
+        fc.appBecameActive()
+        ctx.expectEqual(fc.handBacks, 2, "a later activation (after the window) is handed back again")
+      }
+
+      // The host's split runs (a mixed spec's untagged tests as a background pass, the tagged ones in the foreground
+      // lane): each side runs exactly its tests, together all of them once, and a side with none of a suite drops it.
+      s.test("runner: --e2e-foreground=only|skip keeps exactly the tagged / untagged tests of a selection") { ctx in
+        let mixed = E2ESuite("fg-mixed") { m in
+          m.test("a plain") { _ in }
+          m.test("b front", requires: [.shellDriver, .foreground]) { _ in }
+          m.test("c plain", requires: [.fixtures]) { _ in }
+        }
+        let plain = E2ESuite("fg-plain") { p in p.test("d plain") { _ in } }
+        let front = E2ESuite("fg-front") { f in f.test("e front", requires: [.foreground]) { _ in } }
+        let suites = [mixed, plain, front]
+        func names(_ sel: [(E2ESuite, [E2ETestCase])]) -> [String] { sel.flatMap { s, t in t.map { "\(s.name)/\($0.name)" } } }
+        let spec = "fg-*,fg-mixed/b*"
+        let all = names(E2ERegistry.select(spec, from: suites, foreground: nil))
+        let skip = names(E2ERegistry.select(spec, from: suites, foreground: .skip))
+        let only = names(E2ERegistry.select(spec, from: suites, foreground: .only))
+        ctx.expectEqual(all, names(E2ERegistry.select(spec, from: suites)), "no filter: the selection as before")
+        ctx.expectEqual(skip, ["fg-mixed/a plain", "fg-mixed/c plain", "fg-plain/d plain"], "skip: the untagged tests, in order")
+        ctx.expectEqual(only, ["fg-mixed/b front", "fg-front/e front"], "only: the tagged tests, in order")
+        ctx.expectEqual(Set(skip + only), Set(all), "the two sides together are the whole selection")
+        ctx.expect(Set(skip).isDisjoint(with: only), "no test on both sides")
+        ctx.expect(E2ERegistry.select("fg-front", from: suites, foreground: .skip).isEmpty, "a side with no test of the spec selects nothing")
       }
 
       s.test("runner: timeout helper abandons a hung body") { ctx in

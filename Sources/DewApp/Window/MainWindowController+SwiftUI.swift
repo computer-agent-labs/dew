@@ -13,6 +13,7 @@ extension MainWindowController {
       .environment(app.palette)
       .environment(app.library)
       .sidebarAnimationPolicy(app)
+      .e2eAppearsActive()
     LaunchMarks.mark("root.rootValueMade")
     let hosting = RootHostingView(rootView: root)
     LaunchMarks.mark("root.hostingMade")

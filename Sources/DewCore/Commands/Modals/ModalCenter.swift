@@ -33,6 +33,18 @@ public final class ModalCenter {
   @ObservationIgnored public var keyboardShortcutModal: Bool?
   @ObservationIgnored public weak var delegate: (any ModalCenterDelegate)?
   @ObservationIgnored public var miniWindowTabID: () -> UUID? = { nil }
+  /// A modal presented from the key mini-window that shows in the browser window: that window comes forward and takes
+  /// the keyboard, so what opened is in front and takes the keys. Only while Dew is the active app.
+  @ObservationIgnored public var bringBrowserWindowForward: () -> Void = {}
+  /// That modal cancelled (Esc, a click outside it, a Cancel button, its own key again): the mini-window it came from
+  /// (by its page's tab) comes back in front with the keyboard.
+  @ObservationIgnored public var returnToMiniWindow: (UUID) -> Void = { _ in }
+  /// The key mini-window (by its page's tab) the modal up now was presented from, while it shows in the browser window:
+  /// a cancel goes back there (`returnToMiniWindow`). Kept while the modal is replaced in the browser window (a bar's
+  /// command opening Settings); cleared when the modal closes any other way (a pick, a command that ran). Never set by
+  /// another agent's input (`dew run`, `dew press`, `dew ui`: `AgentInput`): what it opens doesn't take the keyboard from
+  /// the person's mini-window.
+  @ObservationIgnored public private(set) var presentedFromMiniWindowTabID: UUID?
   /// A backdrop click leaves this modal up (the import while it waits for a System Settings switch: the click that
   /// brings the window back must not close it). Esc still closes it.
   @ObservationIgnored public var keepsModalOnBackdropClick: (Modal) -> Bool = { _ in false }
@@ -67,6 +79,16 @@ public final class ModalCenter {
     let miniWindowTab = miniWindowTabID()
     showingInMiniWindowTabID = newValue?.canShowInMiniWindow(miniWindowTabID: miniWindowTab) == true ? miniWindowTab : nil
     keyboardShortcutModal = nil
+    // Presented from the key mini-window but shown in the browser window: that window comes forward with the keyboard
+    // (not ⌥⌘N's bar, in its own panel, nor a page's pop-up, which is its page's). Replaced while the browser window
+    // has the keyboard: the way back stays.
+    let toBrowserWindow = newValue.map { !$0.isQuickSearch && !$0.isPopup } ?? false
+    if toBrowserWindow, let miniWindowTab, showingInMiniWindowTabID == nil, !AgentInput.isActive {
+      presentedFromMiniWindowTabID = miniWindowTab
+      bringBrowserWindowForward()
+    } else if !toBrowserWindow || showingInMiniWindowTabID != nil || miniWindowTab != nil {
+      presentedFromMiniWindowTabID = nil
+    }
     #if DEW_MAX_GLASS_LAB
     // Max glass's `closetrace` switch: a command-bar close's line starts here.
     if oldValue != nil, newValue == nil { MaxGlassCloseTrace.closing() }
@@ -75,6 +97,20 @@ public final class ModalCenter {
   }
 
   public func dismiss() { present(nil) }
+
+  /// Closed as a cancel by the modal's own close (Settings' close button) or the key that opened it, as Esc closes it: a
+  /// modal presented from the key mini-window gives that mini-window the keyboard back.
+  public func dismissCancelled() {
+    cancelling { dismiss() }
+  }
+
+  /// A cancel (a Cancel button, Esc, a click outside): `body`, then, when that closed the modal, the mini-window it was
+  /// presented from has the keyboard again. A Cancel that goes back to a parent modal keeps the way back for it.
+  public func cancelling(_ body: () -> Void) {
+    let cameFrom = presentedFromMiniWindowTabID
+    body()
+    if modal == nil, let cameFrom { returnToMiniWindow(cameFrom) }
+  }
 
   /// `tabID`'s mini-window closed: a modal shown there follows the page to the main window, or goes away with it.
   public func miniWindowDidClose(tabID: UUID, pageReturns: Bool) {
@@ -87,11 +123,16 @@ public final class ModalCenter {
 
   /// Toggle helper used by many commands: dismiss when `isSame(current)`, else present.
   public func toggle(_ newValue: Modal, keyboardShortcut: Bool = false, isSame: (Modal) -> Bool) {
-    if let modal, isSame(modal) { dismiss() } else { present(newValue, keyboardShortcut: keyboardShortcut) }
+    if let modal, isSame(modal) { dismissCancelled() } else { present(newValue, keyboardShortcut: keyboardShortcut) }
   }
 
-  /// Esc (`keyboardShortcut: true`) or backdrop click (`false`).
+  /// Esc (`keyboardShortcut: true`) or backdrop click (`false`). A cancel that closes a
+  /// modal presented from the key mini-window gives that mini-window the keyboard back.
   public func clickOut(keyboardShortcut: Bool) {
+    cancelling { cancel(keyboardShortcut: keyboardShortcut) }
+  }
+
+  private func cancel(keyboardShortcut: Bool) {
     if !keyboardShortcut, let modal, keepsModalOnBackdropClick(modal) { return }
     switch modal {
     case .extensionPopup(let extensionID):

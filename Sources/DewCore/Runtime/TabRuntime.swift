@@ -784,13 +784,15 @@ public final class TabRuntime {
   }
 
   /// "Send to side" / "Pop-out to mini-window": reuse the popup's browser as a real tab (an applet's goes where its links
-  /// do, `destination(forPagesOf:)`, signed in; sent to the side, that workspace is switched to). `inParentsPane`: in
-  /// `parent`'s pane, the split screen's when it's there (a kept Peek, as its page's links).
+  /// do, `destination(forPagesOf:)`, signed in). Sent to the side, it's Side's page, in the split screen (that workspace
+  /// is switched to). Anything else never changes what the main window shows ("Pop out" leaves the
+  /// opener shown, an OAuth opener in Side among them): its panes, split screen and focus stay, and the page shows only
+  /// in its mini-window. Keep as page and an applet's sign-in show it themselves (`goToTab`). A subpage (`parent`, when
+  /// it's a page of that workspace) goes in its parent's section, as its page's links do: a popup popped out from a Side
+  /// page is a Side subpage, as one from a Main page is a Main one (rule: a subpage sits right after its parent,
+  /// in the same section and folder). A kept Peek the same way.
   @discardableResult
-  /// - Parameter select: the new page is switched to in its workspace when that's the current one (false: a Peek in a
-  ///   mini-window popped out to a mini-window of its own leaves the main window's page as it was).
-  public func adoptPopup(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?, inParentsPane: Bool = false,
-                         select: Bool = true) -> BrowserTab? {
+  public func adoptPopup(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?) -> BrowserTab? {
     let id = registeredID(of: popup)
     forgetPeek(id, browser: popup)
     unparentedPopups.remove(id)
@@ -800,10 +802,14 @@ public final class TabRuntime {
     source?.liveState.forgetPopup(id)
     let url = popup.state.url ?? URL(string: "about:blank")!
     // Another workspace is switched to only once the page has the popup's browser (`openChildTab`).
-    guard let workspace = destination(forPagesOf: source),
-          let tab = actions.createTab(in: workspace, url: url, switchToTab: select && workspace === library.currentWorkspace,
-                                      displayInSideView: inSide || inParentsPane && parent?.displayInSideView == true,
-                                      parent: inSide ? nil : parent, title: popup.state.title) else {
+    guard let workspace = destination(forPagesOf: source) else {
+      popup.close(force: true)
+      return nil
+    }
+    let parent = inSide || parent?.workspace !== workspace ? nil : parent
+    guard let tab = actions.createTab(in: workspace, url: url, switchToTab: inSide && workspace === library.currentWorkspace,
+                                      displayInSideView: inSide || parent?.displayInSideView == true,
+                                      parent: parent, title: popup.state.title) else {
       popup.close(force: true)
       return nil
     }
@@ -925,7 +931,7 @@ public final class TabRuntime {
     let id = registeredID(of: popup)
     signInCloses.removeValue(forKey: id)?.cancel()
     signInTrails[id] = nil
-    guard let tab = adoptPopup(popup, inSide: false, asChildOf: source?.isApplet == true ? nil : source, inParentsPane: true) else { return nil }
+    guard let tab = adoptPopup(popup, inSide: false, asChildOf: source?.isApplet == true ? nil : source) else { return nil }
     tab.liveState.opener = source
     actions.goToTab(tab, userInitiated: false)
     didOpenPage(tab, from: source, foreground: true)
@@ -2294,7 +2300,9 @@ public final class TabRuntime {
       library.currentWorkspace?.liveState.pageTookFocus(in: .primary)
       return
     }
-    guard let ws = tab.workspace else { return }
+    // A page in a mini-window is in neither of the main window's panes: its focus (a click into it, a pop-up popped out
+    // there taking the keyboard in its own mini-window) leaves the pane the main window's keyboard goes to.
+    guard let ws = tab.workspace, tab.liveState.miniWindowID == nil else { return }
     ws.liveState.pageTookFocus(in: tab.displayInSideView ? .secondary : .primary)
   }
 

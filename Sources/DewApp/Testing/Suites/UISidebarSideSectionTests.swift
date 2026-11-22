@@ -9,7 +9,7 @@ import DewCore
 extension UISuites {
   func addSideSectionTests(_ s: E2ESuite) {
     s.test("sidebar: the Side section follows Main, grows with its pages up to 70 % of the window, and while dragging works as Main: a drop area only when empty, Main's size unless Main fills the list, then with the icon on the bottom edge",
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.lockedSectionOn()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
@@ -100,6 +100,13 @@ extension UISuites {
       ctx.expectEqual(order(short.ws, .side), sideBefore + [short["a"]], "dropped at the end of the Side section")
       ctx.expect(E2ETabInvariants.conservation(before: before, after: d.e2eWorkspaces()).isEmpty, "no tab lost or duplicated")
       ctx.checkTree(d, "after the drop on the short Side section")
+      // ⌘Z (Undo's command): the drop is one step, with no toast; a goes back to Main where it was.
+      let mainBefore = before.first { $0.id == short.ws }?.tabs.filter { $0.area == .main }.map(\.id)
+      ctx.expect(!app.toasts.toasts.contains { $0.title.contains("Page moved") }, "no toast for a move in place")
+      app.commandSystem?.env.run(.undoLastAction, keyboardShortcut: true)
+      try await ctx.waitUntil("⌘Z puts a back in Main", timeout: 3) { ctx.tab(d, short["a"])?.area == .main }
+      ctx.expectEqual(order(short.ws, .main), mainBefore ?? [], "where it was")
+      ctx.expectEqual(order(short.ws, .side), sideBefore, "the Side section as before")
 
       // An empty Side section under a short Main: while a page is dragged its drop area shows right under Main,
       // the drop area as tall as its text needs and the rest of the list empty under it.
@@ -293,6 +300,38 @@ extension UISuites {
       try await ctx.waitUntil("the Side section on the bottom edge, as tall as its page", timeout: 3) {
         sideFitsItsPages() && abs(sideHeight() - (TabListDividerView.height(atTop: false) + 2 * Metrics.tabRowPitch)) < 0.5
       }
+    }
+
+    // ⇧→ then ⇧← (the split screen commands, as the keys run them) puts back what ⇧→ changed: the
+    // subpage under its parent between the same subpages, and the split screen closed as it was. The rest of the round
+    // trip is in `TabDragRulesTests.testShiftRightThenShiftLeftPutsBackWhatItChanged`.
+    s.test("sidebar: ⇧→ then ⇧← puts a subpage back under its parent where it was, and closes the split screen it opened",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
+      let app = try ctx.unwrap(adapter.app, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let t = try await ctx.workspace(d, "SideTrip", tree: [("p", ["p1", "p2", "p3"]), ("q", [])])
+      let p2 = try ctx.unwrap(adapter.tab(t["p2"]), "p2")
+      // Named rows, for the captures (unloaded fixture pages all read "127.0.0.1").
+      for name in ["p", "p1", "p2", "p3", "q"] { adapter.tab(t[name])?.overriddenTitle = name }
+      if app.effects.isSplitScreenOpen { app.effects.setSplitScreen(open: false) }
+      app.actions.goToTab(p2)
+      try await ctx.waitUntil("Main shows p2", timeout: 3) { app.currentWorkspace?.primaryTab === p2 }
+      await ctx.sleep(0.4)
+      ctx.capture(w, "side-trip-1-before")
+      env.run(.sendToSideView)
+      try await ctx.waitUntil("p2 in Side", timeout: 3) { ctx.tab(d, t["p2"])?.area == .side }
+      await ctx.sleep(0.4)
+      ctx.capture(w, "side-trip-2-in-side")
+      env.run(.sendToMainView)
+      try await ctx.waitUntil("p2 in Main", timeout: 3) { ctx.tab(d, t["p2"])?.area == .main }
+      await ctx.sleep(0.4)
+      ctx.capture(w, "side-trip-3-back")
+      ctx.expectEqual(ctx.tab(d, t["p2"])?.parentID, t["p"], "a subpage of p again")
+      ctx.expectEqual(ctx.children(d, t.ws, of: t["p"]), [t["p1"], t["p2"], t["p3"]], "between p1 and p3")
+      ctx.expect(app.currentWorkspace?.primaryTab === p2, "Main shows it")
+      ctx.expect(!app.effects.isSplitScreenOpen, "the split screen it opened is closed again")
     }
   }
 }

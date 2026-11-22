@@ -398,6 +398,98 @@ extension UISuites {
       env.keyboard.recording = nil
       ctx.expect(env.keyboard.recordingRefused == nil, "the note goes with the recording")
     }
+
+    // 2026-11-20: on Traditional with single keys off, New incognito workspace's ⇧W showed as two square caps
+    // beside ⌃W and ⇧⌘N, more prominent than its neighbours, and nothing said it was off. It's the same chip, dimmed,
+    // and says why on hover. Foreground: a tooltip shows only while Dew is the active app (`DewToolTipAnchor`).
+    s.test("shortcuts: an off key in Settings › Shortcuts is dimmed and says why on hover", requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      let store = env.shortcuts
+      let saved = env.settings.settings
+      let appearance = NSApp.appearance
+      ctx.onCleanup {
+        env.modals.dismiss()
+        env.settings.settings = saved
+        store.rebuild()
+        NSApp.appearance = appearance
+      }
+      NSApp.appearance = NSAppearance(named: .aqua)
+      if store.mappingMode != .traditional { env.setMappingMode(.traditional) }
+      env.settings.settings.enableSingleKeyShortcuts = false
+      store.resetToDefault(.createPrivateWorkspace)
+      let keys = store.shortcuts(for: .createPrivateWorkspace)
+      let shiftW = Shortcut("w", .shift)
+      let offIndex = try ctx.unwrap(keys.firstIndex(of: shiftW), "⇧W is New incognito workspace's on Traditional")
+      let onIndex = try ctx.unwrap(keys.firstIndex(of: Shortcut("w", .control)), "⌃W is too")
+      let reason = try ctx.unwrap(store.offReason(shiftW), "⇧W is off with single keys off")
+      ctx.expect(store.offReason(keys[onIndex]) == nil, "⌃W works")
+
+      env.modals.present(.accountPreferences(.shortcuts))
+      try await ctx.waitUntil("the Shortcuts list", timeout: 5) { UIAnchors.frame("preferences.shortcuts.list", in: w) != nil }
+      let list = try ctx.unwrap(UIAnchors.frame("preferences.shortcuts.list", in: w), "the list")
+      let rowAnchor = "preferences.shortcuts.row.\(CommandID.createPrivateWorkspace.rawValue)"
+      @MainActor func rowInSight() -> NSRect? {
+        UIAnchors.frame(rowAnchor, in: w).flatMap { list.insetBy(dx: -1, dy: 1).contains($0) ? $0 : nil }
+      }
+      for _ in 0..<40 where rowInSight() == nil {
+        await E2EInput.smoothScroll(dy: -(list.height / 3), at: NSPoint(x: list.midX, y: list.midY), in: w, duration: 0.15)
+        await ctx.sleep(0.1)
+      }
+      try await ctx.waitUntil("New incognito workspace's row in sight", timeout: 2) { rowInSight() != nil }
+      // Off the row first, so it draws as it does at rest.
+      await E2EInput.hover(to: NSPoint(x: list.midX, y: list.maxY + 4), in: w)
+      await ctx.sleep(0.5)
+      let row = try ctx.unwrap(rowInSight(), "New incognito workspace's row")
+      // The row cut from our own window's capture, with the tooltip's window drawn where it is: no screen capture, so it
+      // works in background mode and raises no Screen Recording prompt.
+      @MainActor func captureRow(_ name: String, tip: NSWindow? = nil) {
+        guard !E2EPrivacy.enabled || E2EPrivacy.keepsCaptures, let full = E2ECapture.windowImage(w) else { ctx.log("\(name): no image"); return }
+        let scale = CGFloat(full.width) / w.frame.width
+        let tipRect = tip.map { $0.frame.offsetBy(dx: -w.frame.minX, dy: -w.frame.minY) }
+        let region = row.insetBy(dx: -8, dy: -12).union(tipRect ?? .null).integral
+        let tipImage = tip.flatMap { E2ECapture.windowImage($0) }
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let gc = CGContext(data: nil, width: Int(region.width * scale), height: Int(region.height * scale), bitsPerComponent: 8,
+                                 bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        gc.draw(full, in: CGRect(x: -region.minX * scale, y: -region.minY * scale, width: w.frame.width * scale, height: w.frame.height * scale))
+        if let tipImage, let tipRect {
+          gc.draw(tipImage, in: CGRect(x: (tipRect.minX - region.minX) * scale, y: (tipRect.minY - region.minY) * scale,
+                                       width: tipRect.width * scale, height: tipRect.height * scale))
+        }
+        if let image = gc.makeImage(), let png = E2ECapture.pngData(image) {
+          ctx.attach(png, name: "\(name).png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+        }
+      }
+      captureRow("shortcuts-off-key-row")
+
+      @MainActor func shown() -> DewToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      }
+      // Onto the row first: its hover brings in the remove buttons, which move the keys left.
+      await E2EInput.hover(to: NSPoint(x: row.minX + 40, y: row.midY), in: w)
+      await ctx.sleep(0.5)
+      let chip = try ctx.unwrap(UIAnchors.frame("preferences.shortcuts.keys.\(CommandID.createPrivateWorkspace.rawValue).\(offIndex)", in: w),
+                                "⇧W's chip")
+      await E2EInput.hover(to: NSPoint(x: chip.midX, y: chip.midY), in: w)
+      do {
+        try await ctx.waitUntil("hovering ⇧W says it's off and why", timeout: 3) { shown()?.rows.first?.title == reason }
+      } catch {
+        // Recorded as a failure; the capture still shows what the row drew.
+        ctx.log("no tooltip: \(shown()?.rows.first?.title ?? "none"); last refusal \(DewToolTipCenter.shared.lastRefusal)")
+      }
+      await ctx.sleep(0.3)
+      captureRow("shortcuts-off-key-tooltip", tip: shown())
+
+      // A working key says nothing on hover.
+      let onChip = try ctx.unwrap(UIAnchors.frame("preferences.shortcuts.keys.\(CommandID.createPrivateWorkspace.rawValue).\(onIndex)", in: w),
+                                  "⌃W's chip")
+      await E2EInput.hover(to: NSPoint(x: onChip.midX, y: onChip.midY), in: w)
+      try await ctx.waitUntil("⇧W's tooltip goes", timeout: 2) { shown()?.rows.first?.title != reason }
+      await ctx.sleep(0.8)
+      ctx.expect(shown() == nil, "no tooltip on ⌃W", shown()?.rows.first?.title ?? "")
+    }
   }
 }
 

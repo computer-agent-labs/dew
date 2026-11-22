@@ -281,8 +281,10 @@ extension UISuites {
       ctx.onCleanup { if !second.isClosed { w2.close() } }
       try await ctx.env.ensureForeground(w)
       try await ctx.waitUntil("the first window is active", timeout: 3) { windows.active === first }
-      let sidebar = first.layout.showLeftPanel
-      ctx.onCleanup { env.setOverrideMode(false); first.layout.showLeftPanel = sidebar }
+      // The override key's peek turns the sidebar floating: put back its whole layout (floating too), not only whether it
+      // shows. Left floating, it hid once the pointer left it, under every later test of a split run's foreground part.
+      let sidebar = first.layout.showLeftPanel, sidebarLayout = E2ESidebarLayout(first.layout)
+      ctx.onCleanup { env.setOverrideMode(false); sidebarLayout.restore(first.layout); first.layout.showLeftPanel = sidebar }
       first.layout.showLeftPanel = false
 
       env.setOverrideMode(true)

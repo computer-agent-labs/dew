@@ -193,7 +193,7 @@ public struct PreferencesModalView: View {
   private var settings: some View {
     VStack(spacing: 12) {
       HStack(spacing: 10) {
-        PrefCloseButton { env.modals.dismiss() }
+        PrefCloseButton { env.modals.dismissCancelled() }
         Spacer()
         Text("Dew Settings").font(.system(size: 15, weight: .semibold))
         Spacer()

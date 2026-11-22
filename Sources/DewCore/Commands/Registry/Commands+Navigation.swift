@@ -296,7 +296,7 @@ extension Commands {
         CommandRow(title: "Lazy Search", subtitle: "search your pages or jump to an existing one", icon: .symbol("magnifyingglass"),
                    category: .lazySearch, keywords: "go to page", priority: .medium)
       }) { inv in
-        if inv.modals.modal?.isLazySearch == true { inv.modals.dismiss() } else { inv.env.presentLazySearch(keyboardShortcut: inv.keyboardShortcut) }
+        if inv.modals.modal?.isLazySearch == true { inv.modals.dismissCancelled() } else { inv.env.presentLazySearch(keyboardShortcut: inv.keyboardShortcut) }
       },
 
       CommandDefinition(.editMainPageLink, row: { env in
@@ -313,7 +313,7 @@ extension Commands {
         CommandRow(title: "Search history", icon: .symbol("clock"), category: .lazySearch, priority: .high)
       }) { inv in
         if inv.modals.modal?.isLazySearch == true {
-          inv.modals.dismiss()
+          inv.modals.dismissCancelled()
         } else {
           inv.modals.present(.lazySearch(LazySearchRequest(filter: .history)), keyboardShortcut: inv.keyboardShortcut)
         }
@@ -324,7 +324,7 @@ extension Commands {
                    category: .lazySearch, keywords: "go to page split screen", priority: .low)
       }) { inv in
         if inv.modals.modal == .lazySearch(LazySearchRequest(modifiers: .side)) {
-          inv.modals.dismiss()
+          inv.modals.dismissCancelled()
         } else {
           inv.env.presentLazySearch(inSide: true, keyboardShortcut: inv.keyboardShortcut)
         }
@@ -343,7 +343,7 @@ extension Commands {
                    keywords: "palette functions help tools", priority: .critical)
       }) { inv in
         if case .lazySearch(let request) = inv.modals.modal, request.filter == .command {
-          inv.modals.dismiss()
+          inv.modals.dismissCancelled()
         } else {
           inv.modals.present(.lazySearch(LazySearchRequest(filter: .command)), keyboardShortcut: inv.keyboardShortcut)
         }
@@ -443,7 +443,7 @@ extension Commands {
                    category: .navigation, keywords: "reorder tab", priority: .high)
       }) { inv in
         guard let tabID = inv.tabID(.secondaryTab) else { return }
-        inv.context.moveTabUp(tabID)
+        inv.context.movePages([tabID], up: true)
       },
 
       CommandDefinition(.moveSidePageDown, row: { env in
@@ -451,7 +451,7 @@ extension Commands {
                    category: .navigation, keywords: "reorder tab", priority: .high)
       }) { inv in
         guard let tabID = inv.tabID(.secondaryTab) else { return }
-        inv.context.moveTabDown(tabID)
+        inv.context.movePages([tabID], up: false)
       },
 
       CommandDefinition(.selectSidePage, row: { env in
@@ -495,10 +495,11 @@ extension Commands {
         inv.withSelectionTarget(.primaryTab) { target in
           switch target {
           case .selection(let ids):
-            for id in ids where inv.context.tab(id)?.isInSideView == false { inv.context.toggleTabInSideView(id) }
+            // One Undo for the pages sent.
+            inv.context.sendPagesAcross(ids, toSide: true)
             inv.context.selectedTabIDs = []
           case .tab(let id):
-            inv.context.toggleTabInSideView(id)
+            inv.context.sendPagesAcross([id], toSide: true)
           }
         }
       },
@@ -511,11 +512,11 @@ extension Commands {
         inv.withSelectionTarget(.secondaryTab) { target in
           switch target {
           case .selection(let ids):
-            for id in ids where inv.context.tab(id)?.isInSideView == true { inv.context.toggleTabInSideView(id) }
+            inv.context.sendPagesAcross(ids, toSide: false)
             inv.context.selectedTabIDs = []
           case .tab(let id):
             guard panelShowing else { return }
-            inv.context.toggleTabInSideView(id)
+            inv.context.sendPagesAcross([id], toSide: false)
           }
         }
       },
@@ -653,16 +654,17 @@ public extension CommandEnvironment {
     context.selectedTabIDs = selection
   }
 
-  /// Move tabs up/down; multi-select moves are ordered so the list doesn't reshuffle (ascending for up, descending for down).
+  /// Move tabs up/down, one undo step per press (a run of presses on the same pages, one); multi-select moves are ordered
+  /// so the list doesn't reshuffle (ascending for up, descending for down).
   func moveTabs(_ target: ModalTarget, up: Bool) {
     switch target {
     case .tab(let id):
-      up ? context.moveTabUp(id) : context.moveTabDown(id)
+      context.movePages([id], up: up)
     case .selection(let ids):
       guard let workspaceID = context.currentWorkspaceID else { return }
       let order = context.tabs(inWorkspace: workspaceID).map(\.id)
       let sorted = ids.compactMap { id in order.firstIndex(of: id).map { (id, $0) } }.sorted { up ? $0.1 < $1.1 : $0.1 > $1.1 }
-      for (id, _) in sorted { up ? context.moveTabUp(id) : context.moveTabDown(id) }
+      context.movePages(sorted.map(\.0), up: up)
     }
   }
 }

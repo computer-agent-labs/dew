@@ -814,7 +814,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if app.sidebar.tabDrag != nil, dragFrames.holds({ [weak self] in self?.flushPendingRebuild() }) { return }
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
-        guard let self, self.rebuildScheduled else { return }
+        // `DEW_NEWPAGE_OLD=1`'s click: the row pass waits for the commit that shows the bar (`NewPageOldArm` flushes it).
+        guard let self, self.rebuildScheduled, !NewPageOldArm.holding else { return }
         self.rebuildScheduled = false
         self.rebuild(animated: true)
       }

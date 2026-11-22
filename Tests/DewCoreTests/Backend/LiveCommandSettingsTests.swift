@@ -89,8 +89,6 @@ final class LiveCommandSettingsRecordsTests: XCTestCase {
     store.settings.settings.pageKeptShortcutToastDay = "2026-11-10"
     store.settings.settings.pageKeptShortcutToastKeys = ["a1b2c3"]
     store.settings.settings.overrideModifier = .control
-    XCTAssertTrue(store.settings.settings.untouched)
-    XCTAssertTrue(LiveSyncRecords.commandRecords(sources).isEmpty)
     store.setShortcuts([Shortcut("j", .command)], for: .createWorkspace)
     XCTAssertFalse(store.settings.settings.untouched)
     let records = LiveSyncRecords.commandRecords(sources)
@@ -113,6 +111,31 @@ final class LiveCommandSettingsRecordsTests: XCTestCase {
     saved.expertMode = true
     let round = try JSONDecoder().decode(CommandSettings.self, from: JSONEncoder().encode(saved))
     XCTAssertEqual(round, saved)
+  }
+
+  /// A dev copy's "Search from any app" (it starts off) is its own: its start isn't the person's
+  /// change, and live sync neither sends it nor takes the account's (which would turn the copy's hot key back on, or turn
+  /// it off on the account's other Macs). Someone's own app still syncs it.
+  func testADevCopysSearchFromAnyAppStaysOutOfSync() {
+    let all = LiveRecordKey(LiveSyncRecords.commandSettings, "all")
+    for dev in [true, false] {
+      let store = ShortcutStore(settings: CommandSettingsStore(persistence: InMemorySettingsPersistence()),
+                                remappableOrder: CommandRegistry.standard.remappableOrder)
+      let sources = LiveSyncSources(library: BrowserLibrary(), shortcuts: store)
+      if dev {
+        store.settings.startSearchFromAnyApp(on: false)
+        XCTAssertFalse(store.settings.settings.searchFromAnyApp)
+        XCTAssertTrue(store.settings.settings.untouched, "the start isn't the person's change")
+        XCTAssertTrue(LiveSyncRecords.commandRecords(sources).isEmpty)
+      }
+      store.setShortcuts([Shortcut("j", .command)], for: .createWorkspace)
+      XCTAssertEqual(LiveSyncRecords.commandRecords(sources)[all]?["searchFromAnyApp"], dev ? nil : .bool(true), "dev \(dev)")
+      XCTAssertEqual(LiveSyncRecords.commandRecord(for: all, in: sources)?["searchFromAnyApp"], dev ? nil : .bool(true), "dev \(dev)")
+      let applier = LiveSyncApplier(sources: sources)
+      _ = applier.apply(LiveApplyPlan(upserts: [all: ["searchFromAnyApp": .bool(dev), "expertMode": .bool(true)]]))
+      XCTAssertEqual(store.settings.settings.searchFromAnyApp, false, "dev \(dev): the account's value \(dev ? "isn't" : "is") taken")
+      XCTAssertTrue(store.settings.settings.expertMode, "dev \(dev): the rest is")
+    }
   }
 
   /// A value a newer Dew wrote that this build can't read stays this Mac's, held (not sent over the newer one). An older

@@ -62,6 +62,11 @@ final class E2ERunner {
   func release(_ o: AnyObject) { retained[ObjectIdentifier(o)] = nil }
 
   var spec: String { options.e2eSuite ?? "all" }
+  /// `--e2e-foreground=only|skip` (run-e2e.sh `--foreground-tests`): only the tests that require `.foreground`, or only
+  /// the others. Any other value runs everything, as before.
+  var foregroundFilter: E2ERegistry.ForegroundFilter? {
+    options.passthroughSwitches["e2e-foreground"].flatMap { $0 }.flatMap(E2ERegistry.ForegroundFilter.init(rawValue:))
+  }
 
   // MARK: Run
 
@@ -77,7 +82,14 @@ final class E2ERunner {
       await finish(exitCode: 0)
       return
     }
-    let selection = E2ERegistry.select(spec, from: all)
+    let unfiltered = E2ERegistry.select(spec, from: all)
+    let selection = E2ERegistry.select(spec, from: all, foreground: foregroundFilter)
+    // `--e2e-foreground=only|skip` that leaves nothing of a selection that matched: nothing to run on that side, a pass.
+    if let foregroundFilter, !unfiltered.allSatisfy({ $0.1.isEmpty }), selection.isEmpty {
+      e2eLog.notice("--e2e-foreground=\(foregroundFilter.rawValue, privacy: .public): none of the tests '\(self.spec, privacy: .public)' selects is on that side; nothing to run")
+      await finish(exitCode: 0)
+      return
+    }
     if selection.isEmpty || selection.allSatisfy({ $0.1.isEmpty }) {
       e2eLog.error("no tests match --e2e=\(self.spec, privacy: .public)")
       writeCatalog(all)
@@ -178,12 +190,18 @@ final class E2ERunner {
                            assertions: [], steps: [], metrics: [], artifacts: [], log: [], tags: test.tags)
     }
     let ctx = E2EContext(runner: self, suiteContext: suiteCtx, test: test.name)
+    E2EScreenshotsAppearActive.refresh()
     let ghostBefore = environment.ghostKeyEvents.count
     let lostBefore = lostClicks
     let focusBefore = environment.focusIntervals.count
     let inactiveBefore = environment.ranInactive
+    let keyFocusAsksBefore = E2EBackgroundKeyFocus.intercepted
+    environment.noteBackgroundActive()   // active already as it starts (background mode)
     let coveredBefore = WindowInput.coveredSpots.count
     let windowsBefore = E2ELeftoverWindows.open()
+    // Not in an explicit suite: a relaunch phase (persist-write) leaves its window's layout on purpose for the next
+    // launch to find, and the window saves it as it changes.
+    let sidebarBefore = suite.explicitOnly ? nil : E2ELeftoverWindows.sidebar()
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
     let outcome = await withTimeout(test.timeout, {
       defer { ctx.bodyEndedMs = ctx.elapsedMs }
@@ -195,6 +213,16 @@ final class E2ERunner {
     for line in await E2EHeldModifiers.releaseLeftovers(after: "\(suite.name)/\(test.name)", outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
     let cleanupOutcome = await withTimeout(30, { await ctx.runCleanups() })
     if lostClicks > lostBefore { ctx.metric("input.lost_clicks", Double(lostClicks - lostBefore), unit: "count") }
+    // Background mode: one of Dew's panels took the Mac's keyboard from the app in front (E2EBackgroundKeyFocus): the
+    // user's typing went to this run. A failure of the test it happened in, whatever the test checked.
+    if E2EBackground.enabled {
+      if E2EBackgroundKeyFocus.intercepted > keyFocusAsksBefore {
+        ctx.metric("background.key_focus_asks", Double(E2EBackgroundKeyFocus.intercepted - keyFocusAsksBefore), unit: "count")
+      }
+      for leak in await E2EBackgroundKeyFocus.drainLeaks() {
+        ctx.expect(false, "background mode: Dew's windows leave the Mac's keyboard with the app in front", leak)
+      }
+    }
     let ghostKeys = environment.ghostKeyEvents.count - ghostBefore
     if ghostKeys > 0 {
       let classes = environment.ghostKeyEvents.suffix(ghostKeys).map(\.className)
@@ -224,6 +252,14 @@ final class E2ERunner {
     // Results under a focus steal are unreliable (clicks activate instead of clicking, keys go elsewhere) — but only
     // for the input that was actually in flight: a failure becomes ENV only when the failing step sent real input (or
     // ran under the inactive-app guard) and the app was inactive around it. The evidence goes into the result.
+    // Background mode with Dew the active app after all for part of the test: that part didn't run in the background.
+    if E2EBackground.enabled {
+      let activeMs = environment.backgroundActiveMs(from: t0, to: e2eNowNs())
+      if activeMs > 0 {
+        ctx.log(String(format: "⚠︎ background mode, but Dew was the active app for %.0f ms of this test (macOS gave it the front): that part didn't run in the background", activeMs))
+        ctx.metric("background.active_ms", activeMs, unit: "ms")
+      }
+    }
     if environment.ranInactive > inactiveBefore {
       let alerts = Set(E2EEnvironment.systemAlertsOnScreen()).sorted().joined(separator: ",")
       ctx.log("⚠︎ ran while the app was inactive (frontmost \(environment.frontmostAppDescription); alerts: \(alerts.isEmpty ? "none" : alerts)) — --e2e-allow-inactive")
@@ -262,6 +298,7 @@ final class E2ERunner {
     // After the failure's capture, which shows them.
     for line in await E2ELeftoverWindows.closeLeftovers(after: "\(suite.name)/\(test.name)", before: windowsBefore + ctx.keptOpenWindows,
                                                         outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
+    for line in E2ELeftoverWindows.restoreSidebar(after: "\(suite.name)/\(test.name)", before: sidebarBefore) { ctx.log("⚠︎ \(line)") }
     return E2ETestResult(suite: suite.name, name: test.name, status: status, reason: reason, startedAt: started,
                          durationMs: Double(e2eNowNs() - t0) / 1e6, assertions: ctx.assertions, steps: ctx.steps, metrics: ctx.metrics,
                          artifacts: ctx.artifacts, log: ctx.logLines, tags: test.tags, focusEvidence: focusEvidence)
@@ -391,7 +428,8 @@ final class E2ERunner {
 
   private func writeCatalog(_ suites: [E2ESuite]) {
     let cat = suites.map { s -> [String: Any] in
-      ["suite": s.name, "explicitOnly": s.explicitOnly, "summary": s.summary,
+      // foregroundFilter: this app takes `--e2e-foreground=only|skip` (the host's split runs check for it).
+      ["suite": s.name, "explicitOnly": s.explicitOnly, "summary": s.summary, "foregroundFilter": true,
        "tests": s.tests.map { ["name": $0.name, "tags": $0.tags, "timeout": $0.timeout, "requires": $0.requirements.map(\.rawValue).sorted()] }]
     }
     if let data = try? JSONSerialization.data(withJSONObject: cat, options: [.prettyPrinted, .sortedKeys]) {

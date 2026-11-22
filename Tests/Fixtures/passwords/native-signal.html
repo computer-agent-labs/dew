@@ -20,8 +20,14 @@
 gets its password box on <code>__addPassword()</code>), <code>flip</code> (a text box made a password box on
 <code>__flip()</code>), <code>shown</code> (a hidden sign-in shown on <code>__show()</code>), <code>away</code> (a sign-in
 taken away on <code>__takeAway()</code>), <code>frame</code> (a sub-frame whose sign-in is drawn on
-<code>__drawInFrame()</code>), <code>dcl</code> (a sign-in the page's own DOMContentLoaded handler draws). A feed changes
-every 30 ms (unrelated churn) unless <code>?quiet=1</code>.</p>
+<code>__drawInFrame()</code>), <code>dcl</code> (a sign-in the page's own DOMContentLoaded handler draws), <code>todo</code>
+(a to-do list's new-item box; <code>__todo(n)</code> adds n items, each a checkbox, a label, a delete button and a hidden
+edit box, <code>__clearTodo()</code> takes them away, as TodoMVC does; <code>__searchForm()</code> adds a form holding
+only a search box with no autocomplete token, <code>__hiddenForm()</code> one holding only a hidden box and a checkbox;
+0026 v2 posts no wake for any of it), <code>loose</code> (no field at load; 0026 v2's two losses:
+<code>__addLooseBox()</code> adds a box with no form and no autocomplete token, <code>__flipLoose()</code> makes it a
+password box, <code>__drawLooseCard()</code> draws card boxes with no form and no token, named only by name and
+placeholder). A feed changes every 30 ms (unrelated churn) unless <code>?quiet=1</code>.</p>
 <div id="feed"></div>
 <div id="app"></div>
 <script>
@@ -46,6 +52,34 @@ if (kase === 'frame') app.innerHTML = '<iframe id="fr" src="/passwords/native-si
 if (kase === 'dcl') {
   document.addEventListener('DOMContentLoaded', function () { app.innerHTML = LOGIN; F.report('drawn', true); });
 }
+if (kase === 'todo') app.innerHTML = '<input class="new-todo" placeholder="What needs to be done?"><ul class="todo-list"></ul><div id="more"></div>';
+window.__todo = function (n) {
+  var list = document.querySelector('.todo-list');
+  for (var i = 0; i < n; i++) {
+    var li = document.createElement('li');
+    li.innerHTML = '<div class="view"><input class="toggle" type="checkbox"><label>Item ' + i + '</label>' +
+      '<button class="destroy"></button></div><input class="edit" value="Item ' + i + '">';
+    list.appendChild(li);
+  }
+};
+window.__clearTodo = function () { document.querySelector('.todo-list').textContent = ''; };
+window.__searchForm = function () {
+  document.getElementById('more').insertAdjacentHTML('beforeend', '<form role="search"><input type="search" name="q"></form>');
+};
+window.__hiddenForm = function () {
+  document.getElementById('more').insertAdjacentHTML('beforeend',
+    '<form><input type="hidden" name="token" value="x"><input type="checkbox" name="remember"></form>');
+};
+window.__addLooseBox = function () {
+  var box = document.createElement('input');
+  box.id = 'lp'; box.name = 'secret'; box.placeholder = 'Secret';
+  app.appendChild(box);
+};
+window.__flipLoose = function () { document.getElementById('lp').type = 'password'; };
+window.__drawLooseCard = function () {
+  app.insertAdjacentHTML('beforeend', '<div id="pay"><input id="cn" name="cardnumber" placeholder="Card number">' +
+    '<input id="ce" name="exp-date" placeholder="MM / YY"><input id="cc" name="cvc" placeholder="CVC"></div>');
+};
 window.__draw = function () { app.innerHTML = LOGIN; F.report('drawn', true); };
 window.__addPassword = function () {
   var form = document.getElementById('login'), box = document.createElement('input');
@@ -56,6 +90,9 @@ window.__flip = function () { document.getElementById('p').type = 'password'; };
 window.__show = function () { document.getElementById('box').style.display = 'block'; };
 window.__takeAway = function () { app.textContent = ''; };
 window.__drawInFrame = function () { document.getElementById('fr').contentWindow.__draw(); };
+// After the field detector's own look at DOMContentLoaded: its listener comes first (added at document start), and so
+// does the timer it queues there.
+document.addEventListener('DOMContentLoaded', function () { setTimeout(function () { window.__settled = true; }, 0); });
 F.ready();
 </script>
 </body>

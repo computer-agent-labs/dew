@@ -166,6 +166,14 @@ bool MainFrameFullRateExported();
 // dew_native_form_signal_v1, which the renderer-side app (Sources/Helper) calls to have Blink's form signal wake the
 // field detector's watch. Looked up here only to report it (`debugInfo`); never called in the browser process.
 bool NativeFormSignalExported();
+// Patch 0026 v2: the framework also exports dew_native_form_signal_v2, whose
+// narrow mode the renderers switch on by name unless DEW_ENGINE_FORM_SIGNAL=v1. Looked up only to report it (the
+// engine log, `debugInfo`).
+bool NativeFormSignalV2Exported();
+// The 0026 filter this run's renderers are asked for: "v2" (narrow) on an engine with v2 unless DEW_ENGINE_FORM_SIGNAL=v1,
+// else "v1". What a renderer took is in its own report (`dew.nfs`); the off-switches (DEW_ENGINE_NO_NATIVE_FORM_SIGNAL,
+// no 0026) are reported on their own.
+const char* NativeFormSignalFilter();
 // Chromium patch 0033 (docs/engine-cef-patches/pending) is in the loaded CEF framework: Chrome's "Allow this time".
 // dew_permission_prompt_allow_once_v1 makes a prompt's next ACCEPT AcceptThisTime (its kinds permitting);
 // dew_media_allow_once_v1 / dew_media_allowed_once_v1 grant and read camera / microphone one-time grants

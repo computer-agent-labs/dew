@@ -1,6 +1,15 @@
 import Foundation
 import Observation
 
+/// A press of the "Search from any app" hot key (`ShortcutStore.searchFromAnyAppPress`).
+public enum SearchFromAnyAppPress: Equatable, Sendable {
+  /// ⌥⌘N's bar, over the app in front.
+  case search
+  /// Dew is in front: the command these keys are on inside Dew.
+  case inApp(CommandID)
+  case nothing
+}
+
 /// Shortcut mappings: defaults (Modern/Traditional), per-command remaps (persisted by command id), keyboard-layout
 /// conversion and the classic-shortcut traps. Old `Shortcuts` enum, minus globals.
 @MainActor
@@ -66,6 +75,11 @@ public final class ShortcutStore {
   /// Single-key shortcuts are disabled when "Allow single key shortcuts" is off.
   public func isDisabled(_ shortcut: Shortcut) -> Bool {
     !settings.settings.enableSingleKeyShortcuts && shortcut.isSingleKey
+  }
+
+  /// Why a shortcut is off, for its keys in Preferences › Shortcuts (tooltip and VoiceOver hint); nil while it works.
+  public func offReason(_ shortcut: Shortcut) -> String? {
+    isDisabled(shortcut) ? "Single-key shortcuts are off" : nil
   }
 
   /// Whether the user changed the command's shortcuts (Preferences › Shortcuts).
@@ -172,6 +186,24 @@ public final class ShortcutStore {
   public var searchFromAnyAppShortcut: Shortcut? {
     guard settings.settings.searchFromAnyApp else { return nil }
     return shortcuts(for: .searchFromAnyApp).first
+  }
+
+  /// What a press of the "Search from any app" hot key does (`QuickSearchHotKey`). Once registered, macOS sends it to
+  /// Dew whichever app is in front, and AppKit's active state, which says when it's registered, lags the app in front:
+  /// macOS puts Dew in front before AppKit makes it active (about 50 ms on an idle Mac, longer while Dew is busy), and
+  /// a non-activating panel changes it with no notification (⌥⌘N's bar over another app). A press in between (⌘⇥ to
+  /// Dew, then ⌥⌘N) showed the search over Dew, and the bar closed again as Dew's activation took the keyboard. The
+  /// press goes by the app macOS has in front (`dewInFront`):
+  /// - Dew: the keys are Dew's own, what they do inside Dew (⌥⌘N: New Window), never the search.
+  /// - another app, with Dew holding the keyboard over it (`dewActive`: ⌥⌘N's bar is up): nothing.
+  /// - another app: the search.
+  public func searchFromAnyAppPress(dewInFront: Bool, dewActive: Bool) -> SearchFromAnyAppPress {
+    guard let keys = searchFromAnyAppShortcut else { return .nothing }
+    if dewInFront {
+      let command = standardMapping.entries.first { !DefaultShortcuts.systemWide.contains($0.id) && $0.shortcuts.contains(keys) }
+      return command.map { .inApp($0.id) } ?? .nothing
+    }
+    return dewActive ? .nothing : .search
   }
 
   /// Shortcuts appearing more than once across the standard mapping (each occurrence listed). The system-wide ones only

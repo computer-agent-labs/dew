@@ -204,9 +204,9 @@ extension AppState: CommandContext {
     actions.duplicateTab(tab, in: currentWorkspace, switchToTab: true, openInSide: inSide)
   }
 
-  func toggleTabInSideView(_ tabID: UUID) {
+  func toggleTabInSideView(_ tabID: UUID, stackUndo: Bool) {
     guard let tab = findTab(tabID) else { return }
-    actions.toggleTabInSideView(tab)
+    actions.toggleTabInSideView(tab, roundTrip: true, stackUndo: stackUndo)
   }
 
   func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool) {
@@ -289,8 +289,10 @@ extension AppState: CommandContext {
     actions.moveTab(tab, to: ws, stackUndo: stackUndo)
   }
 
-  func moveTabUp(_ tabID: UUID) { findTab(tabID).map { actions.moveTabUp($0) } }
-  func moveTabDown(_ tabID: UUID) { findTab(tabID).map { actions.moveTabDown($0) } }
+  func movePages(_ tabIDs: [UUID], up: Bool) { actions.movePages(tabIDs.compactMap(findTab), up: up) }
+  func sendPagesAcross(_ tabIDs: [UUID], toSide: Bool) {
+    actions.sendPagesAcross(tabIDs.compactMap(findTab), toSide: toSide)
+  }
   func makeSubtab(_ tabID: UUID) { findTab(tabID).map { actions.makeSubtab($0) } }
 
   var canMakeNewFolder: Bool { currentWorkspace.map(actions.canMakeNewFolder(in:)) ?? false }
@@ -817,6 +819,20 @@ extension AppState: CommandContext {
     }
   }
 
+  /// A command modal presented from the key mini-window shows here: this window comes forward with the keyboard, so the
+  /// bar takes the typing instead of the mini-window's page. Never activates Dew from another app.
+  func bringWindowForwardFromMiniWindow() {
+    guard NSApp.isActive, let window, !window.isKeyWindow else { return }
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  /// That modal was cancelled: the mini-window it came from has the keyboard again, in front, if it's still open and
+  /// this window still has the keyboard (nothing else was picked meanwhile).
+  func returnToMiniWindow(_ tabID: UUID) {
+    guard NSApp.isActive, window?.isKeyWindow == true, let mini = effects.miniWindows.window(for: tabID), mini.isVisible else { return }
+    mini.makeKeyAndOrderFront(nil)
+  }
+
   var profiles: [BrowserProfile] { library.profiles }
 
   /// Preferences › Websites › Data: the sites with cookies in a profile (`profileID` nil: Personal, the shared one).
@@ -916,7 +932,7 @@ extension AppState: CommandContext {
       refreshDisplayedTabs(immediately: true)
     case .sendToMiniWindow:
       modals.dismissPopup(browserID: handle.id)
-      if let tab = runtime.adoptPopup(handle, inSide: false, asChildOf: findTab(sourceID), select: !peekInMiniWindow) {
+      if let tab = runtime.adoptPopup(handle, inSide: false, asChildOf: findTab(sourceID)) {
         effects.openMiniWindows(for: [tab])
       }
     }

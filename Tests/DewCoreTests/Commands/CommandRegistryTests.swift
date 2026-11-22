@@ -317,6 +317,13 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab(") })
   }
 
+  /// A selection sent to the split screen (⇧→) is one Undo step: the first page sent starts it.
+  func testASelectionSentToSideIsOneUndoStep() {
+    context.selectedTabIDs = context.tabs.filter { !$0.isInSideView }.prefix(2).map(\.id)
+    env.run(.sendToSideView)
+    XCTAssertEqual(context.stackFlags, [false, true])
+  }
+
   /// One Undo for a selection marked as done brings back the pages it closed, and nothing from before: the batch starts
   /// at the first page that closes, not at the first page picked (a locked page picked first is spared).
   func testASelectionsUndoBatchStartsAtTheFirstPageItCloses() {

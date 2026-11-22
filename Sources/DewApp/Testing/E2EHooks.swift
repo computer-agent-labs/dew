@@ -53,6 +53,7 @@ enum E2EHooks {
     timeline.mark("hooksInstalled")
     if options.passthroughSwitches["e2e-delivery"].flatMap({ $0 }) == "send" { E2EInput.delivery = .send }
     E2EInput.logDispatches()
+    E2EScreenshotsAppearActive.install()   // only with --e2e-screenshots-appear-active
     let runner = E2ERunner(options: options, appDelegate: appDelegate, timeline: timeline)
     runner.environment.allowInactive = options.passthroughSwitches.keys.contains("e2e-allow-inactive") || E2EBackground.enabled
     self.runner = runner

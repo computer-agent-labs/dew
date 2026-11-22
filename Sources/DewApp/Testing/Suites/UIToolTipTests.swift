@@ -7,10 +7,9 @@ import DewCore
 /// the screen's edge.
 extension UISuites {
   func addToolTipTests(_ s: E2ESuite) {
-    // Hover only: runs in background mode too (`E2EVirtualPointer`), without the screen captures (the screen is the user's
-    // desktop there).
+    // In front: Dew's tooltips show only while it is the active app.
     s.test("tooltips: own bubble with no tip, below, above and beside its control; on screen at the screen's edge; past the row for a row's button",
-           requires: [.shellDriver, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let t = try await ctx.workspace(d, "Tips", tree: [("a", []), ("b", [])])
       try await ctx.clickRow(d, w, t["a"])
@@ -134,11 +133,8 @@ extension UISuites {
         let hand = NSCursor.pointingHand.image.tiffRepresentation
         return [NSCursor.current, NSCursor.currentSystem].contains { $0 === NSCursor.pointingHand || $0?.image.tiffRepresentation == hand }
       }
-      var tileHand = false
-      if !E2EBackground.enabled {
-        await ctx.sleep(0.3)
-        tileHand = handShown()
-      }
+      await ctx.sleep(0.3)
+      let tileHand = handShown()
       ctx.expect(layout.side == .trailing && abs(layout.bubble.minX - control.maxX - gap) < 4, "the tile's tooltip is right by its right side",
                  "\(layout)")
       ctx.expect(abs(layout.bubble.midY - control.midY) < 1, "level with the tile", "\(layout)")
@@ -205,22 +201,19 @@ extension UISuites {
                  "\(layout) card \(card)")
       ctx.expect(abs(layout.bubble.midX - control.midX) < 1 || layout.bubble.minX <= visible.minX + DewToolTipMetrics.screenMargin + 1,
                  "centred over the button", "\(layout)")
-      // The pointing hand over it, like over every button. Not in hidden-desktop
-      // runs: they never own the pointer and set no cursor (`dewPointerStyle`).
-      if !E2EBackground.enabled {
-        await ctx.sleep(0.3)
-        let atFirst = handShown()
-        // A person's pointer keeps moving: one more move within the button (the card's views change as the pointer
-        // comes in, which can reset the cursor until the next move).
-        await E2EInput.hover(to: NSPoint(x: restart.midX + 1, y: restart.midY + 1), in: w)
-        await ctx.sleep(0.3)
-        let onButton = handShown()
-        ctx.log("pointer over the update card's button: hand \(atFirst) at first, \(onButton) after a move (over the workspace tile: \(tileHand)); key \(w.isKeyWindow), active \(NSApp.isActive)")
-        if tileHand {
-          ctx.expect(onButton, "the pointing hand over the update card's button")
-        } else {
-          ctx.log("no hand over the workspace tile either: the cursor can't be read here, not checked")
-        }
+      // The pointing hand over it, like over every button.
+      await ctx.sleep(0.3)
+      let atFirst = handShown()
+      // A person's pointer keeps moving: one more move within the button (the card's views change as the pointer
+      // comes in, which can reset the cursor until the next move).
+      await E2EInput.hover(to: NSPoint(x: restart.midX + 1, y: restart.midY + 1), in: w)
+      await ctx.sleep(0.3)
+      let onButton = handShown()
+      ctx.log("pointer over the update card's button: hand \(atFirst) at first, \(onButton) after a move (over the workspace tile: \(tileHand)); key \(w.isKeyWindow), active \(NSApp.isActive)")
+      if tileHand {
+        ctx.expect(onButton, "the pointing hand over the update card's button")
+      } else {
+        ctx.log("no hand over the workspace tile either: the cursor can't be read here, not checked")
       }
 
       // The pointer goes from under the button with no exit (what a missed one looks like: the last page's title
@@ -231,9 +224,7 @@ extension UISuites {
       /// Moves the pointer over the page with no event: no hover change reaches the button.
       @MainActor func leaveWithNoExit() {
         let off = w.convertPoint(toScreen: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5))
-        if E2EBackground.enabled {
-          E2EVirtualPointer.location = off
-        } else if let primary = NSScreen.screens.first {
+        if let primary = NSScreen.screens.first {
           CGWarpMouseCursorPosition(CGPoint(x: off.x, y: primary.frame.maxY - off.y))
         }
       }
@@ -261,8 +252,9 @@ extension UISuites {
     // A page's title in its row (it was macOS's tooltip on every row): the whole title, only while the row cuts it off.
     // With page previews on (the default) the page's card shows the whole title instead (`UIPageHoverCardTests`): this
     // is what turning them off gives back.
+    // In front: Dew's tooltips show only while it is the active app.
     s.test("tooltips: with page previews off, a page's whole title shows beside its row only while the row cuts it off",
-           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let previewsOn = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state").preferences.pagePreviews
       try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state").preferences.pagePreviews = false
@@ -338,8 +330,9 @@ extension UISuites {
 
     // The bubble's look in each theme, on the glass frame and on a solid one (full screen, before macOS 26), and a long
     // name wrapped next to its key caps.
+    // In front: Dew's tooltips show only while it is the active app.
     s.test("tooltips: the bubble follows the theme, on glass and on a solid frame; a long name wraps beside its keys",
-           requires: [.shellDriver, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previousScheme = app.preferences.colorScheme, previousSolid = app.forcesSolidFrame
@@ -463,12 +456,11 @@ extension UISuites {
 }
 
 extension UISuites {
-  /// On a real screen, another process's window takes the pointer over `control` (window points): the hover never reaches
-  /// Dew, so a tooltip that didn't show says nothing about Dew. A test Mac, 2026-11-16: a Notification Center banner
-  /// 344 × 248 pt in the screen's top-right corner took it over the top bar's split screen button (both apps). Nil when
-  /// the pointer reaches Dew, or in a background run (its pointer is the tests' own).
+  /// On a real screen, another process's window takes the pointer over `control` (window points): the hover never
+  /// reaches Dew, so a tooltip that didn't show says nothing about Dew. A test Mac, 2026-11-16: a Notification Center
+  /// banner 344 × 248 pt in the screen's top-right corner took it over the top bar's split screen button. Nil when the
+  /// pointer reaches Dew. (The tooltip tests that call it run in front, never in background mode.)
   @MainActor static func otherWindowTakingPointer(_ w: NSWindow, _ control: NSRect) -> String? {
-    guard !E2EBackground.enabled else { return nil }
     let point = w.convertPoint(toScreen: NSPoint(x: control.midX, y: control.midY))
     let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
     guard number > 0, NSApp.window(withWindowNumber: number) == nil else { return nil }

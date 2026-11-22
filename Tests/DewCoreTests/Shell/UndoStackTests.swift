@@ -1,7 +1,7 @@
 import XCTest
 @testable import DewCore
 
-/// New tests for the `UndoManager.swift` port: LIFO, max 50, cleanup after the most recent 5,
+/// `UndoStack`: LIFO, max 100, cleanup after the most recent 5,
 /// stacked (batch) undo via `stackUndo`, removal.
 @MainActor
 final class UndoStackTests: XCTestCase {
@@ -53,19 +53,30 @@ final class UndoStackTests: XCTestCase {
     XCTAssertEqual(stack.actions.map(\.title), ["Page moved"])
   }
 
-  func testStackIsCappedAt50() {
+  func testStackIsCappedAt100() {
     let stack = UndoStack()
     let log = ShellCallLog()
-    for index in 0..<60 {
+    for index in 0..<110 {
       push(stack, "\(index)", log: log)
     }
 
-    XCTAssertEqual(stack.actions.count, UndoStack.maxLength)
+    XCTAssertEqual(stack.actions.count, 100)
     XCTAssertEqual(stack.actions.first?.title, "10")
-    XCTAssertEqual(stack.actions.last?.title, "59")
-    XCTAssertEqual(stack.changeCount, 60, "the count goes on when the oldest fall off (a batch on a full stack still stacks)")
+    XCTAssertEqual(stack.actions.last?.title, "109")
+    XCTAssertEqual(stack.changeCount, 110, "the count goes on when the oldest fall off (a batch on a full stack still stacks)")
     stack.undo()
-    XCTAssertEqual(stack.changeCount, 61, "an undo is a change too, and never takes the count back")
+    XCTAssertEqual(stack.changeCount, 111, "an undo is a change too, and never takes the count back")
+    // A step taken off (a keyboard move that ended where it started) runs nothing and is a change too.
+    let calls = log.count
+    stack.removeLast()
+    XCTAssertEqual(stack.actions.last?.title, "107")
+    XCTAssertEqual(log.count, calls, "neither its undo nor its cleanup")
+    XCTAssertEqual(stack.changeCount, 112)
+    // A step of stacked actions (a selection's ⇧→) comes off whole.
+    stack.push(title: "a", undo: {})
+    stack.push(title: "b", stackUndo: true, undo: {})
+    stack.removeLast()
+    XCTAssertEqual(stack.actions.last?.title, "107")
   }
 
   func testCleanupRunsWhenActionLeavesTheMostRecentFive() {

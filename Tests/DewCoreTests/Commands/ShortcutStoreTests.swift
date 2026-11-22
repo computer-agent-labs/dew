@@ -368,11 +368,20 @@ final class ShortcutStoreTests: XCTestCase {
       XCTAssertEqual(store.appMapping[.newWindow]?.first, keys, "⌥⌘N is New Window inside Dew (\(mode))")
       XCTAssertTrue(store.conflictingShortcuts.isEmpty, "no conflict with New Window (\(mode))")
       XCTAssertTrue(store.remappableIDs.contains(.searchFromAnyApp))
+      // A press goes by the app in front, not AppKit's active state: with Dew in front it's New Window even when AppKit
+      // says Dew isn't active (the hot key still registered: the search showed, or flickered, over Dew).
+      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false), .inApp(.newWindow), "\(mode)")
+      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: true), .inApp(.newWindow), "\(mode)")
+      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: false), .search, "another app in front (\(mode))")
+      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: true), .nothing, "the bar is up (\(mode))")
 
       store.update(Shortcut("s", [.command, .control]), replacing: keys, for: .searchFromAnyApp)
       XCTAssertEqual(store.searchFromAnyAppShortcut, Shortcut("s", [.command, .control]), "remapped")
+      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false), .nothing, "keys nothing in Dew has (\(mode))")
+      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: false), .search, "\(mode)")
       store.settings.settings.searchFromAnyApp = false
       XCTAssertNil(store.searchFromAnyAppShortcut, "turned off")
+      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: false), .nothing, "turned off (\(mode))")
     }
   }
 

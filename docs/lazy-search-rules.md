@@ -77,6 +77,7 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
 | A folder named | under 860: its group, never above Search |
 | A command whose name starts with what's typed (3+ letters) | 900; a whole word of it 880; a word start 700; keywords 470 |
 | A page | match (site name 700, title start 660, all words 620, inside a word 380) + use (up to 150) + open 60 + here 15 + saved 15 (on Shelves) + renamed 15 |
+| A page whose address starts with a site's path typed (`notes.example.net/Guide/`, also as Tab fills it in) and that matches nothing else | 200 + the same lifts, at most 379: under every title or site match |
 | A saved page (on Shelves, not open) | as a page, saved (+15); at most 40 matches a keystroke, inside words only in the first 3,000; one row per page (an open one is its tab), with its place as a bubble |
 | A page named exactly (every typed word a whole title word, 2 words or 5+ letters) | +120 if it's the only one (+40 if several); an open one +90 more |
 
@@ -97,6 +98,14 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
   so is a second open page of the same workspace with the same title.
 - Commands that can't run here aren't offered while typing (⌘K lists them).
 - Words split on anything that isn't a letter or digit: "(543) David" matches "543" and "david".
+- A page's words are its title's and its site's, not its path's. So once what's typed reaches into a site's path
+  (typed, or filled in by Tab a folder at a time), that site's pages whose address starts with it, ignoring case and
+  "https://" / "www.", are listed too: the page Tab is completing keeps its row. They come after every page matched by
+  its title or site, under Go to and Search, and never lead.
+- Tab accepting a page row's grey completion keeps that row highlighted (only the highlight: the order is the same),
+  so its next grey piece shows at once and Tab, Tab goes folder by folder ("docs.example.net/" ⇥ "…/Guide/" ⇥
+  "…/Guide/Intro.html"). Typing or deleting puts the highlight back on the first row; a page no longer listed after the
+  Tab leaves it there too.
 - History is scanned by use, at most 40 matches a key; inside-word matching only in the 3,000 most used pages.
 
 ## Web apps (app scopes)
@@ -122,7 +131,7 @@ the search over the X page being read.)
 |---|---|
 | ⏎ | The highlighted row |
 | ⌥⏎ / ⇧⏎ / ⌘⏎ | Replace / Side Page / Duplicate an open page (the chips in the field, and "Duplicate ⌘⏎" on the row, do it too) |
-| ⇥ | The row Tab acts on (the field says what it does) → its mode, app, site search or agent; else a mode's keyword ("yt", "agents", "ask", "/"); empty bar → every command; grey completion → accept it; else next row |
+| ⇥ | The row Tab acts on (the field says what it does) → its mode, app, site search or agent; else a mode's keyword ("yt", "agents", "ask", "/"); empty bar → every command; grey completion → accept it (a page row stays highlighted); else next row |
 | ⌫ on an empty field | Step back out of a mode |
 | "/ " | Lists only commands, what follows filters them |
 | ⌘⌫ / ⌘⌥⌫ / the row's ✕ | In Bookmarks: takes the page off Shelves (Undo in the toast), not out of history. Elsewhere: removes the highlighted page from history (Undo in the toast), in the results too, not only in ⌘Y. Only when the row then leaves: on any other row (an open page, the one with Duplicate ⌘⏎; a search; a command) ⌘⌫ deletes the typed line, as in any text field; so it does with text selected |

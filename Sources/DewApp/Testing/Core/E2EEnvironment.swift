@@ -44,6 +44,7 @@ final class E2EEnvironment {
   }
 
   private func appResigned() {
+    if let last = backgroundActive.indices.last, backgroundActive[last].endNs == nil { backgroundActive[last].endNs = e2eNowNs() }
     // The frontmost app is updated asynchronously; sample it shortly after.
     let when = Date()
     let index = focusIntervals.count
@@ -62,6 +63,28 @@ final class E2EEnvironment {
 
   private func appBecameActive() {
     if let last = focusIntervals.indices.last, focusIntervals[last].endNs == nil { focusIntervals[last].endNs = e2eNowNs() }
+    noteBackgroundActive()
+  }
+
+  /// Background mode only: the stretches Dew was the active app after all (macOS gave it the front: the app in front
+  /// quit and nothing else was there), monotonic ns; an open one has no end. A test that ran then didn't run in the
+  /// background (`E2EBackgroundFront` gives the front back; this says when it didn't, or not at once).
+  private(set) var backgroundActive: [(startNs: UInt64, endNs: UInt64?)] = []
+
+  /// Opens a stretch when Dew is the frontmost app now (background mode).
+  func noteBackgroundActive() {
+    // macOS's own answer (`realIsActive`: not what `--e2e-screenshots-appear-active` makes Dew's reads say), not the
+    // frontmost app, which updates later (`appResigned`).
+    guard E2EBackground.enabled, backgroundActive.last.map({ $0.endNs != nil }) ?? true, E2EScreenshotsAppearActive.realIsActive else { return }
+    backgroundActive.append((e2eNowNs(), nil))
+  }
+
+  /// Ms of `from...to` Dew was the active app in background mode.
+  func backgroundActiveMs(from: UInt64, to: UInt64) -> Double {
+    backgroundActive.reduce(0) { sum, stretch in
+      let lo = max(stretch.startNs, from), hi = min(stretch.endNs ?? to, to)
+      return hi > lo ? sum + Double(hi - lo) / 1e6 : sum
+    }
   }
 
   func registerOwnWindow(_ window: NSWindow) { knownWindows.insert(ObjectIdentifier(window)) }

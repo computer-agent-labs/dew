@@ -9,7 +9,7 @@
 # The app opens behind whatever the user is working in and never makes itself the active app (`open -g`,
 # `--no-activate`), so a scripted run doesn't take the user's focus; --foreground brings it in front instead.
 #
-# Usage: scripts/dev-app.sh [start] [--name N] [--signed-out] [--reset] [--foreground] [--release] [--sigmaos-offer]
+# Usage: scripts/dev-app.sh [start] [--name N] [--signed-out] [--reset] [--foreground] [--release] [--sigmaos-offer] [--search-from-any-app]
 #                          [--first-launch] [--real-profile [--title T]] [--backend dev|URL] [-- app args...]
 #        scripts/dev-app.sh stop [--name N|--all] [--purge]   quit the instance and its mock (--all: every instance of
 #                                                          this checkout; --purge: delete their data too)
@@ -45,6 +45,9 @@
 #                  otherwise. App args `--dew-glass=…` pick its arm (MaxGlass.swift). `--max-glass` is its old name.
 #   --sigmaos-offer  offer "Bring over your SigmaOS data?" as the real app does. Dev copies never do otherwise: it
 #                  would copy this Mac's real SigmaOS workspaces, history and logins into the dev profile.
+#   --search-from-any-app  start with "Search from any app" on (⌥⌘N from another app, a system-wide key). Dev copies
+#                  start with it off (Settings › Shortcuts turns it on): macOS gives the key to every app that asks, so a
+#                  copy would take ⌥⌘N from the Dew in front.
 #   --real-profile the copy to hand someone who asks for "the app to test": this build on a snapshot of the
 #                  Mac's real Dew profile (scripts/profile-snapshot.sh: their workspaces, pages, applets, settings and
 #                  website data; sites show signed out, a copy can't read the installed app's logins), signed out of
@@ -69,7 +72,7 @@ DEMO_ID=DE000000-0000-4000-8000-000000000001
 
 cmd=start
 [[ $# -gt 0 && "$1" != -* ]] && { cmd="$1"; shift }
-name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug app_override="" sigmaos_offer=0 real=0 title="" first=0 maxglass=0 backend=""
+name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug app_override="" sigmaos_offer=0 search_any_app=0 real=0 title="" first=0 maxglass=0 backend=""
 typeset -a app_args
 while (( $# )); do
   case "$1" in
@@ -85,6 +88,7 @@ while (( $# )); do
     --glass-lab|--max-glass) maxglass=1 ;;
     --own-glass) print -u2 "--own-glass is gone: every build draws our own glass (plain \`make build\`)"; exit 2 ;;
     --sigmaos-offer) sigmaos_offer=1 ;;
+    --search-from-any-app) search_any_app=1 ;;
     --real-profile) real=1 ;;
     --first-launch) first=1 ;;
     --title) title="${2:?--title needs a value}"; shift ;;
@@ -263,6 +267,7 @@ typeset -a launch_args=($behind -ApplePersistenceIgnoreState YES --use-mock-keyc
   $backend_args --component-updater=disable-background-downloads
   "${app_args[@]}")
 (( sigmaos_offer )) && launch_args+=(--sigmaos-offer)
+(( search_any_app )) && launch_args+=(--search-from-any-app)
 (( first )) && launch_args+=(--intro)
 if (( real )); then
   # Their pick of Dew's icon (Settings › App icon) stays behind, at every start (a snapshot from before this line has

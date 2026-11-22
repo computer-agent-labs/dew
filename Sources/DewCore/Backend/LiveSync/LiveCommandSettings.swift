@@ -66,31 +66,39 @@ public extension LiveSyncRecords {
 
   /// The command settings' records as this Mac has them now: none while untouched.
   static func commandRecords(_ sources: LiveSyncSources) -> [LiveRecordKey: LiveFields] {
-    guard let settings = sources.shortcuts?.settings.settings, !settings.untouched else { return [:] }
-    var out = [LiveRecordKey(commandSettings, commandSettingsID): commandSettingsRecord(settings)]
+    guard let store = sources.shortcuts?.settings, !store.settings.untouched else { return [:] }
+    let settings = store.settings
+    var out = [LiveRecordKey(commandSettings, commandSettingsID): commandSettingsRecord(settings, local: store.searchFromAnyAppIsLocal)]
     for (id, shortcuts) in settings.remappedCommands { out[LiveRecordKey(remap, id)] = remapRecord(shortcuts) }
     return out
   }
 
   static func commandRecord(for key: LiveRecordKey, in sources: LiveSyncSources) -> LiveFields? {
-    guard let settings = sources.shortcuts?.settings.settings, !settings.untouched else { return nil }
+    guard let store = sources.shortcuts?.settings, !store.settings.untouched else { return nil }
+    let settings = store.settings
     switch key.collection {
-    case commandSettings: return key.id == commandSettingsID ? commandSettingsRecord(settings) : nil
+    case commandSettings: return key.id == commandSettingsID ? commandSettingsRecord(settings, local: store.searchFromAnyAppIsLocal) : nil
     case remap: return settings.remappedCommands[key.id].map(remapRecord)
     default: return nil
     }
   }
 
-  nonisolated static func commandSettingsRecord(_ s: CommandSettings) -> LiveFields {
-    ["style": .string(s.shortcutMappingMode.rawValue),
-     "singleKeys": .bool(s.enableSingleKeyShortcuts),
-     "focusToggle": .bool(s.mergeEnterAndExitFocusMode),
-     "clash": .object(["choice": .string(clashName(s.shortcutPreference)), "byHand": .bool(s.shortcutPreferenceSetByHand)]),
-     "searchFromAnyApp": .bool(s.searchFromAnyApp),
-     "blur": .bool(s.allowBlurBehindModals),
-     "quitProtection": .bool(!s.blockAccidentalQuitProtection),
-     "searchEngine": .string(s.preferredSearchEngine.rawValue),
-     "expertMode": .bool(s.expertMode)]
+  /// `local`: "Search from any app" left out (a dev copy's own, `CommandSettingsStore.searchFromAnyAppIsLocal`): a field
+  /// a record doesn't carry is never sent, and the account's value stays as it is.
+  nonisolated static func commandSettingsRecord(_ s: CommandSettings, local: Bool = false) -> LiveFields {
+    var record: LiveFields = [
+      "style": .string(s.shortcutMappingMode.rawValue),
+      "singleKeys": .bool(s.enableSingleKeyShortcuts),
+      "focusToggle": .bool(s.mergeEnterAndExitFocusMode),
+      "clash": .object(["choice": .string(clashName(s.shortcutPreference)), "byHand": .bool(s.shortcutPreferenceSetByHand)]),
+      "searchFromAnyApp": .bool(s.searchFromAnyApp),
+      "blur": .bool(s.allowBlurBehindModals),
+      "quitProtection": .bool(!s.blockAccidentalQuitProtection),
+      "searchEngine": .string(s.preferredSearchEngine.rawValue),
+      "expertMode": .bool(s.expertMode),
+    ]
+    if local { record["searchFromAnyApp"] = nil }
+    return record
   }
 
   /// A command's shortcuts, each as its keycap tokens (`["shift", "command", "k"]`, what `Shortcut(strings:)` reads);
@@ -156,7 +164,7 @@ extension LiveSyncApplier {
       read("focusToggle", \.bool) { settings.mergeEnterAndExitFocusMode = $0 }
       read("clash", { $0.object?["choice"]?.string.flatMap(LiveSyncRecords.clashPreference) }) { settings.shortcutPreference = $0 }
       if let byHand = f["clash"]?.object?["byHand"]?.bool { settings.shortcutPreferenceSetByHand = byHand }
-      read("searchFromAnyApp", \.bool) { settings.searchFromAnyApp = $0 }
+      if !shortcuts.settings.searchFromAnyAppIsLocal { read("searchFromAnyApp", \.bool) { settings.searchFromAnyApp = $0 } }
       read("blur", \.bool) { settings.allowBlurBehindModals = $0 }
       read("quitProtection", \.bool) { settings.blockAccidentalQuitProtection = !$0 }
       read("searchEngine", { $0.string.flatMap(LiveSyncRecords.searchEngine) }) { settings.preferredSearchEngine = $0 }

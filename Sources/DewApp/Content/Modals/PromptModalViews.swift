@@ -106,6 +106,7 @@ struct PopupActionBar: View {
     .dewToolTip(help, side: .above)
     .accessibilityLabel(help)
     .accessibilityIdentifier(id)
+    .e2eFrame(id)
   }
 }
 

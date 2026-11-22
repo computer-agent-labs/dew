@@ -167,6 +167,73 @@ extension UISuites {
       ctx.expect(d.e2eMiniWindow(tabID: tabID) != nil, "the mini-window stays")
     }
 
+    // ⌘K and ⌘, from a mini-window open over the browser window bring that window forward with the keyboard (it
+    // stayed behind, dimmed, with the typing going to the mini-window); a cancel goes back.
+    s.test("mini-window: ⌘K and ⌘, bring the browser window forward with the keyboard; Esc gives it back to the mini-window",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let ids = try await ctx.workspace(d, "Forward", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      _ = try await ctx.readyBrowser(d, w, tabID)
+      await d.e2eOpenMiniWindow(tabID: tabID)
+      try await ctx.waitUntil("mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: tabID) != nil }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: tabID), "mini-window")
+      ctx.env.registerOwnWindow(mini)
+      ctx.onCleanup {
+        system.env.modals.dismiss()
+        returnPage(tabID)
+      }
+      @MainActor func miniKey() async throws {
+        mini.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("the mini-window is key", timeout: 3) { mini.isKeyWindow }
+      }
+      try await miniKey()
+
+      // ⌘K, as the menu bar's Command Line item runs it for a mini-window (⌘K isn't one of the mini-window's own keys).
+      system.env.performMenuCommand(.lazySearchCommands, keyEvent: nil)
+      try await ctx.waitUntil("the command bar shows in the browser window", timeout: 3) {
+        system.env.modals.modal?.isLazySearch == true && CommandModalLayer.showsContent(system.env.modals)
+      }
+      await ctx.sleep(0.4)
+      if let screen = w.screen { ctx.captureScreen(screen, "mini-window-cmd-k-browser-window") }
+      try await ctx.waitUntil("the browser window has the keyboard, in front of the mini-window", timeout: 3) {
+        w.isKeyWindow && (NSApp.orderedWindows.firstIndex(of: w) ?? .max) < (NSApp.orderedWindows.firstIndex(of: mini) ?? .max)
+      }
+      try await ctx.waitUntil("the bar's field takes the typing", timeout: 3) {
+        (w.firstResponder as? NSTextView).map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+      }
+      await E2EInput.type("zq", in: w)
+      try await ctx.waitUntil("typed into the bar", timeout: 3) {
+        (w.firstResponder as? NSTextView)?.string == "zq"
+      }
+      ctx.expect(d.e2eMiniWindow(tabID: tabID) != nil, "the mini-window stays open")
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("Esc closes the bar", timeout: 3) { system.env.modals.modal == nil }
+      try await ctx.waitUntil("Esc: the mini-window has the keyboard again", timeout: 3) { mini.isKeyWindow }
+
+      // ⌘, (one of the mini-window's own keys): Settings in the browser window, which comes forward; Esc goes back.
+      system.env.run(.accountPreferences, keyboardShortcut: true)
+      try await ctx.waitUntil("Settings shows in the browser window", timeout: 3) {
+        if case .accountPreferences? = system.env.modals.modal { return CommandModalLayer.showsContent(system.env.modals) }
+        return false
+      }
+      try await ctx.waitUntil("⌘,: the browser window has the keyboard", timeout: 3) { w.isKeyWindow }
+      await ctx.sleep(0.3)
+      if let screen = w.screen { ctx.captureScreen(screen, "mini-window-settings-browser-window") }
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("Esc closes Settings", timeout: 3) { system.env.modals.modal == nil }
+      try await ctx.waitUntil("Esc: the mini-window has the keyboard again", timeout: 3) { mini.isKeyWindow }
+
+      // Something that acted (here, the bar closed by its own pick path rather than a cancel): the browser window keeps it.
+      system.env.performMenuCommand(.lazySearchCommands, keyEvent: nil)
+      try await ctx.waitUntil("⌘K again: the browser window has the keyboard", timeout: 3) { w.isKeyWindow && system.env.modals.modal != nil }
+      system.env.modals.dismiss()
+      await ctx.sleep(0.3)
+      ctx.expect(w.isKeyWindow && !mini.isKeyWindow, "closed by a pick: the browser window keeps the keyboard")
+    }
+
     s.test("mini-window: M opens a link's workspace list; typing filters it and ↩ moves the page there",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()

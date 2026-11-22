@@ -322,7 +322,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Links, popup modal (mock engine draws links; real engine uses fixtures)
 
-      s.test("links: target=_blank opens a child sub-page and switches; ⌘-click opens a background sub-page", requires: shell.union([.foreground])) { ctx in
+      s.test("links: target=_blank opens a child sub-page and switches; ⌘-click opens a background sub-page", requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Links", tree: [("opener", [])])
         let (ws, opener) = (t.ws, t["opener"])
@@ -1051,6 +1051,8 @@ final class UISuites: E2ESuiteProvider {
       addPeekTests(s)
       // Peek in a mini-window: only close and pop out (UIPeekMiniWindowTests.swift)
       addPeekMiniWindowTests(s)
+      // MARK: A pop-up popped out from a mini-window's page leaves the main window alone (UIMiniWindowPopupPopOutTests.swift)
+      addMiniWindowPopupPopOutTests(s)
 
       // MARK: The dew command line tool, run as a user or agent runs it (UIDewCommandLineTests.swift)
       addDewCommandLineTests(s)
@@ -1267,6 +1269,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: ⌘→ shows the side page on the next turn, not after the 100 ms debounce (UISidePageNextTurnTests.swift)
       addSidePageNextTurnTests(s)
+      // MARK: A pop-up popped out from a Side page is a Side subpage (UISidePopupPopOutTests.swift)
+      addSidePopupPopOutTests(s)
 
       // MARK: A workspace switch hides the page left behind after the window's commit (UISwitchTurnTests.swift)
       addSwitchTurnTests(s)

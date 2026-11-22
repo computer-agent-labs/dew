@@ -53,10 +53,10 @@ struct TabRowMenuContent: View {
     Divider()
     Button { app.sidebar.renamingTabID = tab.id } label: { Label("Rename", systemImage: "character.cursor.ibeam") }
     if isSelectMode {
-      Button { for t in selectionOrTab where !t.isSubTab { app.actions.makeSubtab(t, canUndo: false) } } label: {
+      Button { app.actions.indentPages(selectionOrTab, indent: true) } label: {
         Label("Indent", systemImage: "chevron.right")
       }
-      Button { for t in selectionOrTab where t.isSubTab { app.actions.removeSubtab(t, canUndo: false) } } label: {
+      Button { app.actions.indentPages(selectionOrTab, indent: false) } label: {
         Label("Remove indents", systemImage: "chevron.left")
       }
     } else if tab.isSubTab {
@@ -80,8 +80,8 @@ struct TabRowMenuContent: View {
     // sub-pages: a selected sub-page listed before its parent (an upward ⇧-click range) would leave it, and a page already
     // on that side stays.
     Button {
-      let toSide = !tab.displayInSideView
-      for t in roots where t.displayInSideView != toSide { app.actions.toggleTabInSideView(t) }
+      // One Undo for them all.
+      app.actions.sendPagesAcross(roots, toSide: !tab.displayInSideView)
     } label: {
       Label(tab.displayInSideView ? "Shift to Main area" : "Shift to Side page",
             systemImage: tab.displayInSideView ? "rectangle.lefthalf.inset.fill" : "rectangle.righthalf.inset.fill")

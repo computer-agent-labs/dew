@@ -523,7 +523,7 @@ struct SignInModalView: View {
       .e2eFrame("signin.confirmLink")
       Button("Cancel") {
         account.resetSignIn()
-        if let close { close() } else if !account.isSignedIn || env?.modals.modal == .signIn { env?.modals.dismiss() }
+        if let close { close() } else if !account.isSignedIn || env?.modals.modal == .signIn { env?.modals.dismissCancelled() }
       }
       .buttonStyle(ActionButtonStyle(.cancelAction))
       .keyboardShortcut(.cancelAction)

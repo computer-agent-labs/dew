@@ -7,10 +7,10 @@ import DewCore
 /// the keys move through the rows that can run, and a page dropped on the "+" starts a workspace with it.
 extension UISuites {
   func addSidebarCreateMenuTests(_ s: E2ESuite) {
-    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures, .foreground]
+    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
     s.test("sidebar create menu: the corner + opens it and holds the sidebar; a click on ×, Esc close it; New Workspace makes one and edits its title",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -39,23 +39,59 @@ extension UISuites {
         await ctx.sleep(0.35)
       }
 
-      try await open()
-      ctx.expect(app.layout.showingLeftPanelPopover, "it holds a floating sidebar open")
-      // The pointer still on the "×" with the menu open: still the hand (`HeldPointingHand`).
-      if !E2EBackground.enabled {
-        let hand = NSCursor.pointingHand.image.tiffRepresentation
-        @MainActor func handShown() -> Bool {
-          [NSCursor.current, NSCursor.currentSystem].contains { $0 === NSCursor.pointingHand || $0?.image.tiffRepresentation == hand }
-        }
-        ctx.expect(handShown(), "the hand stays over the × once the menu is open",
-                   "current \(String(describing: NSCursor.current)) system \(String(describing: NSCursor.currentSystem))")
+      // The pointer still on the "×" with the menu open: still the hand (`HeldPointingHand`), at once and a moment later.
+      // Dew's own cursor only (`NSCursor.current`): the Mac's (`currentSystem`) is whatever app last set it, a background
+      // run's Dew beside this one included.
+      //
+      // Another app's window taking the keyboard (a background run's Dew opening its own menu beside this one) makes the
+      // window server send Dew a key-focus event (type 21), and AppKit answers it by setting the arrow outright, whatever
+      // is under the pointer. A person sees the hand again once Dew has the keyboard back; a background run's window takes
+      // it without Dew ever losing the front, so only the next pointer move would put the hand back. A try that one
+      // lands in (from the click to the last check: `KeyFocusWatch`) proves nothing: the menu is closed and opened
+      // again, so every try goes through the menu's own window taking the keyboard and the hand coming back after it,
+      // until a try goes by with none (that run's menu tests take a few seconds). None quiet in 10 s is ENV, or a
+      // failure once a check has already failed (ENV would hide it).
+      let watch = E2EBackground.enabled ? nil : KeyFocusWatch()
+      defer { watch?.stop() }
+      let hand = NSCursor.pointingHand.image.tiffRepresentation
+      @MainActor func handShown() -> Bool {
+        NSCursor.current === NSCursor.pointingHand || NSCursor.current.image.tiffRepresentation == hand
+      }
+      @MainActor func shown() -> String { handShown() ? "the hand" : NSCursor.current === NSCursor.arrow ? "the arrow" : "\(NSCursor.current)" }
+      let tries = Date()
+      while true {
+        let clicked = ProcessInfo.processInfo.systemUptime
+        try await open()
+        guard let watch else { break }
+        let atOnce = (handShown(), shown())
         await ctx.sleep(0.6)
-        ctx.expect(handShown(), "and a moment later")
+        let later = (handShown(), shown())
+        ctx.log("the hand's try: \(watch.timeline(since: clicked))")
+        guard watch.outsideResets(since: clicked) > 0 else {
+          ctx.expect(atOnce.0, "the hand stays over the × once the menu is open", "current \(atOnce.1)")
+          ctx.expect(later.0, "and a moment later", "current \(later.1)")
+          break
+        }
+        guard Date().timeIntervalSince(tries) < 10 else {
+          guard ctx.assertions.allSatisfy(\.passed) else {
+            throw E2EFailure(description: "the hand over the ×: another app's window took the keyboard in every try for 10 s, "
+                             + "after an earlier failure")
+          }
+          throw E2EEnvBlocked(description: "another app's window took the keyboard in every try for 10 s: the hand over the × can't be checked")
+        }
+        ctx.log("another app's window took the keyboard during the try (a key-focus event, no Dew window changing key within "
+                + "\(Int(KeyFocusWatch.ownWindow * 1000)) ms): the menu closed and opened again")
+        await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
+        try await ctx.waitUntil("a click on × closes it (to try again)", timeout: 3) { !menuShown() && !app.layout.showingSidebarCreateMenu }
+        await ctx.sleep(0.3)
+      }
+      watch?.stop()
+      ctx.expect(app.layout.showingLeftPanelPopover, "it holds a floating sidebar open")
+      if watch != nil {
         // Off the "×" onto the bare bar between the corners, the menu still open: the arrow again.
         await E2EInput.hover(to: NSPoint(x: (allWorkspaces.maxX + plus.minX) / 2, y: plus.midY), in: w)
         await ctx.sleep(0.3)
-        ctx.expect(!handShown(), "the arrow once the pointer leaves it",
-                   "current \(String(describing: NSCursor.current)) system \(String(describing: NSCursor.currentSystem))")
+        ctx.expect(!handShown(), "the arrow once the pointer leaves it", "current \(shown())")
         await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w)
       }
       for item in SidebarCreateMenu.Item.allCases {
@@ -97,7 +133,7 @@ extension UISuites {
     // Favorites at the bottom, until a hover redrew the title: it only took its content's size when the title drew, which
     // could come first (`DewPopoverHostingController`). Rounds at different delays once the settings stop moving. Then its glass
     // and rim stayed short, the content running past the bubble's outline.
-    s.test("sidebar create menu: a new workspace's icon picker opens at its full size", requires: shell) { ctx in
+    s.test("sidebar create menu: a new workspace's icon picker opens at its full size", requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -160,7 +196,7 @@ extension UISuites {
     }
 
     s.test("sidebar create menu: ↓ ↑ move through the rows, Return, Space and the keypad's Enter run New Folder; New Folder is off in Shared with me",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -266,7 +302,7 @@ extension UISuites {
     // With a floating sidebar revealed by the left edge, the menu holds it while the pointer goes into the
     // menu and out over the page; closing the menu lets it go.
     s.test("sidebar create menu: a floating sidebar stays out while the menu is open, and hides once it's closed",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let layout = app.layout
@@ -307,7 +343,7 @@ extension UISuites {
 
     // A menu row runs in the window the menu was opened in, only while that window is still the active one.
     s.test("sidebar create menu: a pick runs only in its own window while it's the active one; another window brought forward closes the menu",
-           timeout: 60, requires: shell) { ctx in
+           timeout: 60, requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let windows = try ctx.unwrap(first.services.windows, "windows")
@@ -362,7 +398,7 @@ extension UISuites {
     }
 
     s.test("sidebar create menu: a page dropped on the corner + starts a workspace with it; the row opening and closing keeps the target",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -399,7 +435,7 @@ extension UISuites {
     // workspace's tile; one that only closes the settings goes through. (A longer name made its screenshots' paths too
     // long.)
     s.test("sidebar create menu: a new workspace is cancelled by Esc or a click outside, not once it's in use",
-           timeout: 120, requires: shell) { ctx in
+           timeout: 120, requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -583,5 +619,49 @@ extension UISuites {
       }
       ctx.expect(app.library.workspaces.contains(homeWorkspace), "and the first workspace stays")
     }
+  }
+}
+
+/// The window server's key-focus events (type 21: Dew lost or got the keyboard, which AppKit answers by setting the
+/// arrow) and Dew's own windows taking or giving up the keyboard, by time, from `init` to `stop`.
+@MainActor private final class KeyFocusWatch {
+  private var keyFocus: [TimeInterval] = []
+  private var dewKeyChanges: [TimeInterval] = []
+  private var monitor: Any?
+  private var observers: [NSObjectProtocol] = []
+
+  init() {
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .any) { [weak self] event in
+      // When the window server sent it (the uptime clock): the main thread may get to it late on a busy Mac.
+      if event.type.rawValue == 21 { MainActor.assumeIsolated { self?.keyFocus.append(event.timestamp) } }
+      return event
+    }
+    observers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map {
+      NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.dewKeyChanges.append(ProcessInfo.processInfo.systemUptime) }
+      }
+    }
+  }
+
+  func stop() {
+    monitor.map(NSEvent.removeMonitor)
+    monitor = nil
+    observers.forEach(NotificationCenter.default.removeObserver)
+    observers = []
+  }
+
+  /// When each came, in ms after `origin`: for the log.
+  func timeline(since origin: TimeInterval) -> String {
+    let ms = { (times: [TimeInterval]) in times.map { "\(Int((($0 - origin) * 1000).rounded()))" }.joined(separator: ", ") }
+    return "key-focus events at [\(ms(keyFocus))] ms, Dew key changes at [\(ms(dewKeyChanges))] ms after the click"
+  }
+
+  /// How near a Dew key change a key-focus event is Dew's own.
+  static let ownWindow: TimeInterval = 0.1
+
+  /// Key-focus events since `start` with no window of Dew's taking or giving up the keyboard within `ownWindow` of
+  /// them: another app's window taking it. Dew's own key changes bring that event too, and count as Dew's.
+  func outsideResets(since start: TimeInterval) -> Int {
+    keyFocus.filter { t in t >= start && !dewKeyChanges.contains { abs($0 - t) <= Self.ownWindow } }.count
   }
 }

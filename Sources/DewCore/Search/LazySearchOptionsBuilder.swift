@@ -294,12 +294,15 @@ struct LazySearchOptionsBuilder {
     let compact = terms.joined()
     let compactUTF8 = Array(compact.utf8)
     let termsUTF8 = terms.map { Array($0.utf8) }
+    // A site's path typed or Tab-completed ("notes.example.net/Guide/"): its pages still match by their address.
+    let address = LazySearchScoring.AddressPrefix(text)
     var found: [(key: String, score: Int, precise: Bool)] = []
     // Open pages the typing names by their site or their title's start: the page to switch to.
     var strongOpen = Set<String>()
     var bySite = Set<String>()
     for candidate in snapshot.tabCandidates {
-      let match = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8)
+      let match = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8,
+                                              address: address)
       // As a search box's autofill does, from the first letters, so an early match is at the top already: its site from
       // 2 letters, its title's words from 3 (each typed word starting one).
       // A workspace, agent or command named alike still comes first (`typedSections`).
@@ -317,7 +320,7 @@ struct LazySearchOptionsBuilder {
     let openTabByKey = snapshot.openTabByKey
     for (index, candidate) in snapshot.shelf.candidates.enumerated() where openTabByKey[snapshot.shelf.candidateKeys[index]] == nil {
       let match = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8,
-                                              allowInside: index < 3000)
+                                              allowInside: index < 3000, address: address)
       guard match != .none else { continue }
       found.append((candidate.key, LazySearchScoring.pageScore(candidate, match: match), LazySearchScoring.isPrecise(candidate, terms: terms)))
       fromShelves += 1
@@ -330,12 +333,14 @@ struct LazySearchOptionsBuilder {
     let saved = snapshot.shelf.pathByKey
     for (index, candidate) in snapshot.historyCandidates.enumerated() {
       let match = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8,
-                                              allowInside: index < 3000)
+                                              allowInside: index < 3000, address: address)
       guard match != .none else { continue }
       var score = LazySearchScoring.pageScore(candidate, match: match)
       // A visited page on Shelves takes the saved lift here too: its history row outscores its Shelves row (which has
       // no visits) and is the one kept, so without it the page would lose the saved lift.
       if !saved.isEmpty, let url = candidate.url, saved[ShelfItem.addressKey(url)] != nil { score += 15 }
+      // (An address-only match stays under every title or site match, saved or not.)
+      if match == .address { score = min(score, LazySearchScoring.addressMatchCap) }
       found.append((candidate.key, score, LazySearchScoring.isPrecise(candidate, terms: terms)))
       fromHistory += 1
       if fromHistory >= 40 { break }

@@ -14,8 +14,9 @@ import DewCore
 /// never turning into the panel's size on the way.
 extension UISuites {
   func addFloatingSidebarPanelTests(_ s: E2ESuite) {
+    // In front: the override key reveals the sidebar only while Dew is the active app.
     s.test("floating sidebar: revealed, collapsed or in focus mode, it's a panel over the page, which doesn't move",
-           requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine, .captures, .foreground]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -40,8 +41,8 @@ extension UISuites {
         app.setLeftPanel(showing: shown, floating: floating)
       }
       let height = try ctx.unwrap(w.contentView, "content view").bounds.height
-      /// With the edge: a real hover reveal (and hide) needs the window key; a background run sets what it sets.
-      let edgeWorks = w.isKeyWindow && !E2EBackground.enabled
+      /// With the edge: a real hover reveal (and hide) needs the window key.
+      let edgeWorks = w.isKeyWindow
 
       @MainActor func card() -> NSRect? { browser.view.superview.map { $0.convert($0.bounds, to: nil) } }
       @MainActor func page() -> NSRect { browser.view.convert(browser.view.bounds, to: nil) }

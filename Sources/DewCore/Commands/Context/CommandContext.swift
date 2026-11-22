@@ -81,8 +81,12 @@ public protocol CommandContext: AnyObject {
   /// Lazy Search's ⌘ Duplicate: a copy in the current workspace after the shown page, opened in the main or side
   /// view. A page from another workspace is copied here, not jumped to.
   func duplicateTabHere(_ tabID: UUID, inSide: Bool)
-  /// Move a tab between the main list and the split-screen list.
-  func toggleTabInSideView(_ tabID: UUID)
+  /// Move a tab between the main list and the split-screen list (⇧→ / ⇧←, undoable). `stackUndo` merges with the
+  /// previous undo step (multi-select).
+  func toggleTabInSideView(_ tabID: UUID, stackUndo: Bool)
+  /// ⇧→ / ⇧← (Send page to side / main) on these pages, those not on that side already, in this order: one undo step,
+  /// which the exact reverse within a few seconds takes off (`BrowserActions.sendPagesAcross`).
+  func sendPagesAcross(_ tabIDs: [UUID], toSide: Bool)
   /// Mark as done. `stackUndo` merges with the previous undo step (multi-select).
   func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool)
   /// An unused New Page is given up (Esc on its command bar): it goes as one left for another page does, without an
@@ -97,8 +101,8 @@ public protocol CommandContext: AnyObject {
   func editLockedURL(_ tabID: UUID, urlString: String)
   func goBackToLockedURL(_ tabIDs: [UUID])
   func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool)
-  func moveTabUp(_ tabID: UUID)
-  func moveTabDown(_ tabID: UUID)
+  /// ⌥K / ⌥J on these pages, in this order: one undo step, a run of them on the same pages too (`BrowserActions.movePages`).
+  func movePages(_ tabIDs: [UUID], up: Bool)
   func makeSubtab(_ tabID: UUID)
   func removeSubtab(_ tabID: UUID)
   func newFolder()
@@ -319,6 +323,11 @@ public protocol CommandContext: AnyObject {
   /// Called when a modal is presented or dismissed: the app should make the window first responder while a modal is
   /// up and return focus to the page afterwards, and ignore page mouse-moves.
   func modalPresentationDidChange(isPresented: Bool)
+  /// A modal presented from the key mini-window shows in this browser window: it comes forward and becomes key, while
+  /// Dew is the active app (`ModalCenter.bringBrowserWindowForward`).
+  func bringWindowForwardFromMiniWindow()
+  /// That modal was cancelled: `tabID`'s mini-window, if still open, comes back in front and key (`ModalCenter.returnToMiniWindow`).
+  func returnToMiniWindow(_ tabID: UUID)
   /// The profiles (`BrowserProfile`), Personal first.
   var profiles: [BrowserProfile] { get }
   /// Websites with stored data in a profile (`nil` = Personal, the shared one).
@@ -431,6 +440,17 @@ public enum BackendAction: String, Sendable {
 }
 
 public extension CommandContext {
+  func toggleTabInSideView(_ tabID: UUID) { toggleTabInSideView(tabID, stackUndo: false) }
+  /// One step for them all: the first that moves starts it.
+  func sendPagesAcross(_ tabIDs: [UUID], toSide: Bool) {
+    let before = undoChangeCount
+    for id in tabIDs where tab(id)?.isInSideView == !toSide {
+      toggleTabInSideView(id, stackUndo: undoChangeCount > before)
+    }
+  }
+}
+
+public extension CommandContext {
   var numberedWorkspaceIDs: [UUID] { visibleWorkspaces.map(\.id) }
   var linkRules: [LinkRule] { [] }
   var linkPreviewMode: LinkPreviewMode {
@@ -533,6 +553,8 @@ public extension CommandContext {
 public extension CommandContext {
   func image(for url: URL) async -> NSImage? { nil }
   func modalPresentationDidChange(isPresented: Bool) {}
+  func bringWindowForwardFromMiniWindow() {}
+  func returnToMiniWindow(_ tabID: UUID) {}
   var profiles: [BrowserProfile] { [.personal()] }
   func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] { [] }
   func clearWebsiteData(domains: [String]?, profileID: UUID?) async {}

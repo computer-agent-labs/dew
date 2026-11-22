@@ -163,8 +163,9 @@ public final class PreviewCommandContext: CommandContext {
 
   public func duplicateTab(_ tabID: UUID, inSide: Bool, switchToTab: Bool) { record("duplicateTab(\(tabID),side:\(inSide))") }
   public func duplicateTabHere(_ tabID: UUID, inSide: Bool) { record("duplicateTabHere(\(tabID),side:\(inSide))") }
-  public func toggleTabInSideView(_ tabID: UUID) {
+  public func toggleTabInSideView(_ tabID: UUID, stackUndo: Bool) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].isInSideView.toggle() }
+    undoChangeCount += 1; stackFlags.append(stackUndo)
     record("toggleTabInSideView(\(tabID))")
   }
 
@@ -205,8 +206,7 @@ public final class PreviewCommandContext: CommandContext {
     undoChangeCount += 1; stackFlags.append(stackUndo)
     record("moveTab(\(tabID),\(workspaceID))")
   }
-  public func moveTabUp(_ tabID: UUID) { record("moveTabUp(\(tabID))") }
-  public func moveTabDown(_ tabID: UUID) { record("moveTabDown(\(tabID))") }
+  public func movePages(_ tabIDs: [UUID], up: Bool) { record("movePages(\(tabIDs), up: \(up))") }
   public func makeSubtab(_ tabID: UUID) { record("makeSubtab(\(tabID))") }
   public func removeSubtab(_ tabID: UUID) { record("removeSubtab(\(tabID))") }
   public var canMakeNewFolder = true
@@ -392,6 +392,8 @@ public final class PreviewCommandContext: CommandContext {
 
   public func image(for url: URL) async -> NSImage? { images[url] }
   public func modalPresentationDidChange(isPresented: Bool) { modalPresented = isPresented; record("modalPresented(\(isPresented))") }
+  public func bringWindowForwardFromMiniWindow() { miniWindowTabID = nil; record("bringWindowForward") }
+  public func returnToMiniWindow(_ tabID: UUID) { miniWindowTabID = tabID; record("returnToMiniWindow(\(tabID))") }
   public func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] { profileID == nil ? websiteData : [] }
   public func clearWebsiteData(domains: [String]?, profileID: UUID?) async {
     if let domains { websiteData.removeAll { domains.contains($0.domain) } } else { websiteData = [] }

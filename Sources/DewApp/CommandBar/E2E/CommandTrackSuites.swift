@@ -336,6 +336,89 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      // 0026 v2 (narrow, on an engine exporting dew_native_form_signal_v2 without DEW_ENGINE_FORM_SIGNAL=v1): a frame
+      // that never shows a candidate field gets no wake (a to-do list; a search-only form; a form of a hidden box and a
+      // checkbox); a sign-in latches it, and from then on it wakes as v1 (a stray checkbox too). ENV-blocked without v2.
+      s.test("passwords (0026 v2 narrow): a to-do list and field-less forms post no wake; a sign-in then wakes and latches the frame",
+             timeout: 60, requires: web) { ctx in
+        guard E2EContext.formSignalV2(DewEngineBootstrap.diagnostics(ctx.engine)) else {
+          try ctx.envBlocked("not 0026 v2's narrow mode: needs an engine exporting dew_native_form_signal_v2, without DEW_ENGINE_FORM_SIGNAL=v1")
+        }
+        let page = try await ctx.nativeFormSignalPage(["case": "todo", "quiet": "1"])
+        let atLoad = try await page.engineWakes(ctx)
+        ctx.expect(atLoad == 0, "no wake at DOMContentLoaded: no field on the page", "\(atLoad) wakes")
+        for step in ["(window.__todo(100), true)", "(window.__clearTodo(), true)", "(window.__todo(100), true)",
+                     "(window.__searchForm(), true)", "(window.__hiddenForm(), true)"] {
+          _ = try await ctx.js(page.browser, step)
+          await ctx.sleep(0.3)
+          let after = try await page.engineWakes(ctx)
+          ctx.expect(after == 0, "no wake after \(step)", "\(after) wakes")
+        }
+        _ = try await ctx.js(page.browser, "(window.__draw(), true)")
+        try await ctx.waitUntil("the sign-in wakes the frame", timeout: 5) { ((try? await page.engineWakes(ctx)) ?? 0) > 0 }
+        try await ctx.waitUntil("and lights the key button", timeout: 5) { page.passwords.controller.tabsWithLoginFields.contains(page.tab) }
+        let latched = try await page.engineWakes(ctx)
+        _ = try await ctx.js(page.browser, "(function () { var b = document.createElement('input'); b.type = 'checkbox'; document.body.appendChild(b); return true; })()")
+        try await ctx.waitUntil("the latched frame wakes for a stray checkbox, as v1", timeout: 5) { ((try? await page.engineWakes(ctx)) ?? 0) > latched }
+      }
+
+      // 0026 v2's two losses, accepted (docs/engine-cef-patches/pending/0026-COVERAGE.md, "0026 v2"), in a
+      // frame that never showed a candidate field. Both run on every 0026 engine: under v2's narrow mode they expect the
+      // loss (no wake, nothing found until a click or focus), under v1 (an engine without v2, or DEW_ENGINE_FORM_SIGNAL=v1)
+      // that v1 finds the field at once. A change in either is a change in what the engine's gate lets through.
+      s.test("passwords (0026 v2 loss): a box with no form and no autocomplete hint, added after load and made a password box, is found only once focused under v2 (at once under v1)",
+             timeout: 60, requires: web) { ctx in
+        let narrow = E2EContext.formSignalV2(DewEngineBootstrap.diagnostics(ctx.engine))
+        let page = try await ctx.nativeFormSignalPage(["case": "loose", "quiet": "1"])
+        try await page.settled(ctx)
+        ctx.log(narrow ? "0026 v2 narrow: expecting the loss" : "0026 v1: expecting the box found with no interaction")
+        _ = try await ctx.js(page.browser, "(window.__addLooseBox(), true)")
+        await ctx.sleep(0.5)
+        _ = try await ctx.js(page.browser, "(window.__flipLoose(), true)")
+        let found = { page.passwords.controller.tabsWithLoginFields.contains(page.tab) }
+        if narrow {
+          await ctx.sleep(1.5)
+          let wakes = try await page.engineWakes(ctx)
+          ctx.expect(wakes == 0, "v2: no wake for a form-less box with no hint, so K1 never watched it", "\(wakes) wakes")
+          ctx.expect(!found() && !page.saw("fields"), "v2's loss: the password box isn't found while nobody clicks it")
+          _ = try await ctx.js(page.browser, "(document.getElementById('lp').dispatchEvent(new FocusEvent('focusin', {bubbles: true})), true)")
+          try await ctx.waitUntil("v2: found once it's focused", timeout: 5) { found() }
+        } else {
+          try await ctx.waitUntil("v1: the box made a password box lights the key button", timeout: 5) { found() }
+          ctx.expect(!page.saw("focus"), "v1: found with no interaction")
+        }
+      }
+
+      s.test("passwords (0026 v2 loss): card boxes with no form and no autocomplete hint, drawn late, are never announced under v2, only offered once clicked (announced at once under v1)",
+             timeout: 60, requires: web) { ctx in
+        let narrow = E2EContext.formSignalV2(DewEngineBootstrap.diagnostics(ctx.engine))
+        let page = try await ctx.nativeFormSignalPage(["case": "loose", "quiet": "1"])
+        let autofill = try ctx.unwrap(page.passwords.autofill, "AutofillSystem wired")
+        try ctx.require(autofill.controller.store is InMemoryAutofillStore, "E2E uses the in-memory store (never the Keychain)")
+        try await ctx.waitUntil("autofill is on", timeout: 3) { autofill.controller.isActive }
+        for card in autofill.controller.allCards() { autofill.delete(card) }
+        try ctx.require(autofill.save(SavedCard(number: "4242424242424242", expMonth: 4, expYear: 2028),
+                                      secret: CardSecret(number: "4242424242424242", nameOnCard: "Jane Appleseed")) == nil, "a saved card")
+        ctx.onCleanup { for card in autofill.controller.allCards() { autofill.delete(card) } }
+        try await page.settled(ctx)
+        ctx.log(narrow ? "0026 v2 narrow: expecting the loss" : "0026 v1: expecting the card boxes announced with no interaction")
+        _ = try await ctx.js(page.browser, "(window.__drawLooseCard(), true)")
+        let announced = { (autofill.controller.cardFrames[page.tab] ?? [:]).values.contains { $0.types.contains("cc-number") } }
+        if narrow {
+          await ctx.sleep(1.5)  // well past the 400 ms scan a wake would start
+          let wakes = try await page.engineWakes(ctx)
+          ctx.expect(wakes == 0, "v2: no wake for card boxes with no form and no hint", "\(wakes) wakes")
+          ctx.expect(!announced(), "v2's loss: the card boxes aren't announced")
+          // A person's click (posted to the window: Chrome's rule, a field the page focuses opens nothing) still offers the card.
+          try await clickInPage(ctx, page.browser, page.window, "document.getElementById('cn')")
+          try await ctx.waitUntil("v2: the clicked card number offers the saved card", timeout: 5) { autofill.controller.suggestions[page.tab]?.visible == true }
+          await ctx.sleep(0.6)  // past the 400 ms scan, had the click started one
+          ctx.expect(!announced(), "v2: and the frame is still not announced (only a scan announces, and none runs in this document)")
+        } else {
+          try await ctx.waitUntil("v1: the card boxes are announced with no interaction", timeout: 5) { announced() }
+        }
+      }
+
       s.test("passwords: a login in a mini-window asks \"Save password?\" there, not in the main window", timeout: 60,
              requires: web) { ctx in
         let (d, _, _) = try await ctx.commandTrackShell()
@@ -2231,13 +2314,15 @@ final class CommandTrackSuites: E2ESuiteProvider {
 @MainActor
 final class NativeFormSignalPage {
   let browser: any BrowserHandle
+  let window: NSWindow
   let tab: UUID
   let system: CommandSystem
   let passwords: PasswordsSystem
   var messages: [(type: String, mainFrame: Bool)] = []
 
-  init(browser: any BrowserHandle, tab: UUID, system: CommandSystem, passwords: PasswordsSystem) {
+  init(browser: any BrowserHandle, window: NSWindow, tab: UUID, system: CommandSystem, passwords: PasswordsSystem) {
     self.browser = browser
+    self.window = window
     self.tab = tab
     self.system = system
     self.passwords = passwords
@@ -2245,6 +2330,17 @@ final class NativeFormSignalPage {
 
   func saw(_ type: String, mainFrame: Bool? = nil) -> Bool {
     messages.contains { $0.type == type && (mainFrame == nil || $0.mainFrame == mainFrame) }
+  }
+
+  /// After the field detector's own look at DOMContentLoaded (a timer it queues there): a field added from now on is
+  /// found only through the engine's wakes, K1 or a click.
+  func settled(_ ctx: E2EContext) async throws {
+    try await ctx.waitForJS(browser, "window.__settled === true", timeout: 5)
+  }
+
+  /// The engine's wakes the page's field detector has had (`__dewFields.stats().engineWakes`), -1 if unreadable.
+  func engineWakes(_ ctx: E2EContext) async throws -> Int {
+    try await ctx.js(browser, "window.__dewFields.stats().engineWakes").int ?? -1
   }
 
 }
@@ -2255,6 +2351,8 @@ extension E2EContext {
   /// (`window.dew.nativeFormSignal`), the field detector runs on it, and the engine's own wake (the one after
   /// DOMContentLoaded) reached it. An engine without 0026, or a run with DEW_ENGINE_NO_NATIVE_FORM_SIGNAL=1, is
   /// ENV-blocked; an engine with it whose page isn't on the native path fails.
+  /// Under 0026 v2's narrow mode a page with no field at load (`todo`, `loose`, `late`, `frame`) gets no wake there by
+  /// design: the renderer's report naming the narrow mode stands in for that wake. The others still need it.
   func nativeFormSignalPage(_ query: [String: String]) async throws -> NativeFormSignalPage {
     let (d, w, _) = try await commandTrackShell()
     let info = DewEngineBootstrap.diagnostics(engine)
@@ -2279,7 +2377,7 @@ extension E2EContext {
     onCleanup { await d.e2eCloseTab(id: tabID) }
     try await waitUntil("native-signal fixture displayed", timeout: 10) { isDisplayed(d, w, tabID) }
     let browser = try unwrap(d.e2eBrowser(tabID: tabID), "page browser")
-    let page = NativeFormSignalPage(browser: browser, tab: tab, system: system, passwords: passwords)
+    let page = NativeFormSignalPage(browser: browser, window: w, tab: tab, system: system, passwords: passwords)
 
     let app = try unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     let forward = app.runtime.onScriptMessage
@@ -2294,16 +2392,29 @@ extension E2EContext {
 
     try await waitForJS(browser, "window.__ready === true", timeout: 15)
     let probe = "JSON.stringify({flag: window.dew ? String(window.dew.nativeFormSignal) : 'no window.dew', stats: window.__dewFields ? window.__dewFields.stats() : null})"
+    let narrow = Self.formSignalV2(info)
+    let noFieldAtLoad = narrow && ["todo", "loose", "late", "frame"].contains(query["case"] ?? "late")
     let active = await poll(timeout: 5) {
-      (try? await self.js(browser, "!!(window.dew && window.dew.nativeFormSignal === 1 && window.__dewFields && window.__dewFields.stats().native && window.__dewFields.stats().engineWakes > 0)"))?.truthy == true
+      let wake = noFieldAtLoad ? "" : " && window.__dewFields.stats().engineWakes > 0"
+      guard (try? await self.js(browser, "!!(window.dew && window.dew.nativeFormSignal === 1 && window.__dewFields && window.__dewFields.stats().native\(wake))"))?.truthy == true else {
+        return false
+      }
+      return !narrow || (DewEngineBootstrap.diagnostics(browser)["nativeFormSignalRenderer"] as? String ?? "").contains("signal v2 narrow")
     }
     let inPage = (try? await js(browser, probe))?.string ?? "?"
     // The renderer's own report says which link broke: the export's lookup, the engine's answer, or the switch.
     let renderer = DewEngineBootstrap.diagnostics(browser)["nativeFormSignalRenderer"] as? String ?? "?"
     let state = "page \(inPage); renderer: \(renderer.isEmpty ? "no report" : renderer)"
-    log("native form signal in the page: \(state)")
-    try require(active, "the native path is on in the page (renderer flag, detector on it, an engine wake received)", state)
+    log("native form signal in the page (\(narrow ? "0026 v2 narrow" : "v1")): \(state)")
+    try require(active, noFieldAtLoad ? "the native path is on in the page (renderer flag, detector on it, the renderer on v2's narrow mode)"
+                                      : "the native path is on in the page (renderer flag, detector on it, an engine wake received)", state)
     return page
+  }
+
+  /// This run uses 0026 v2's narrow mode: the engine exports dew_native_form_signal_v2 (the helper switches it on by
+  /// name), and DEW_ENGINE_FORM_SIGNAL isn't v1.
+  static func formSignalV2(_ info: [String: Any]) -> Bool {
+    info["nativeFormSignalV2"] as? Bool == true && info["formSignal"] as? String == "v2"
   }
 }
 
