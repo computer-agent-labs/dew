@@ -95,7 +95,6 @@ enum HintLook {
   static let ringWidth: CGFloat = number("-hintRingWidth") ?? 1
   static let lineOpacity: CGFloat = number("-hintLineOpacity") ?? 1
   static let ringFill = argument("-hintRingFill") == "on"
-  /// How much of the frame's colour fills the card's glass in a light window; nil: the frame's own (`HintCardSurface`).
   /// UI scenarios: which catalogue hint `hintcard` shows (`-hintScenarioHint just-ask`; a compact one shows as its
   /// toast), so every hint can be looked at as it is drawn.
   static let scenarioHint: HintID? = argument("-hintScenarioHint").map { HintID(rawValue: $0) }
