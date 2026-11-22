@@ -504,8 +504,6 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertTrue(ws.secondaryTab === a)
   }
 
-  /// An unused New Page dragged to the other section and back with ⌘Z stays, shown again: the pane it left mustn't
-  /// prune it as a New Page left behind. Both ways.
   /// Each way a page moves or comes back keeps every page's subpages right after it, together, in its section, and
   /// each row is a way that has broken it: a subpage that leaves its page is taken out of the run (`Workspace.detach`),
   /// a page comes back by its neighbours (`PageSpot`), not an old index.
@@ -539,6 +537,11 @@ final class TabDragRulesTests: XCTestCase {
         drag.updateHorizontal(fractionX: 0.1)
         TabDropResolver.dropOnList(drag, actions: self.actions)
       }),
+      ("a subpage dragged to Side and back, no trip either way", {
+        let p = t("p"); t("c1", p); let c2 = t("c2", p); t("c3", p); t("x")
+        TabDropResolver.dropOnSection(.side, session: TabDragSession(draggingTab: c2), actions: self.actions)
+        TabDropResolver.dropOnSection(.main, session: TabDragSession(draggingTab: c2), actions: self.actions)
+      }),
       ("a link from a subpage, after the page it opened last went under another page", {
         let p = t("p"); let s0 = t("s", p); t("q")
         let n1 = self.actions.createTab(in: self.ws, url: URL(string: "https://n1.com")!, parent: s0, title: "n1")!
@@ -553,6 +556,14 @@ final class TabDragRulesTests: XCTestCase {
         self.actions.removeTab(r)
         newPage()
         self.effects.performUndo()
+      }),
+      ("a subpage closed, its page sent to Side and left inside another page's run (loading, normalize), then the subpage back from Recent Pages", {
+        let p = t("p"); let c = t("c", p); let m = t("m"); let m1 = t("m1", m)
+        self.actions.removeTab(c)
+        p.displayInSideView = true
+        self.ws.insertIntoTabs(p, at: self.ws.tabs.filter { $0 !== p }.firstIndex { $0 === m1 }!)
+        XCTAssertTrue(self.actions.restoreClosedPage(c))
+        XCTAssertTrue(c.parent == nil && !c.liveState.pendingDeletion && !c.displayInSideView, "back, a Main page of its own")
       }),
       ("a subpage closed, then its page, then the subpage back from Recent Pages", {
         let p = t("p"); t("s1", p); let s2 = t("s2", p); let q = t("q"); t("q1", q); t("q2", q)
@@ -583,6 +594,8 @@ final class TabDragRulesTests: XCTestCase {
     }
   }
 
+  /// An unused New Page dragged to the other section and back with ⌘Z stays, shown again: the pane it left mustn't
+  /// prune it as a New Page left behind. Both ways.
   func testUndoingADropOfAFreshNewPageKeepsIt() throws {
     let a = tab("a"); let s1 = tab("s1"); s1.displayInSideView = true
     actions.setSecondary(s1, in: ws)

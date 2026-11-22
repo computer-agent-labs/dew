@@ -24,7 +24,7 @@ extension Workspace {
       if let previous, let i = rest.firstIndex(where: { $0 === previous }) {
         at = i + 1
       } else if let anchor, let i = rest.firstIndex(where: { $0 === anchor }) {
-        at = above ? i : i + 1
+        at = familyEdge(above ? i : i + 1, in: rest, for: page)
       } else {
         at = rest.count
       }
@@ -32,6 +32,21 @@ extension Workspace {
       if tabs.firstIndex(where: { $0 === page }) != at || page.workspace !== self { insertIntoTabs(page, at: at) }
       previous = page
     }
+  }
+
+  /// For a page of its own, `index` in `rest` (the list without it), or right after the family it would land inside in
+  /// its own section. A section is read off the whole list, which holds the other sections' pages between its pages,
+  /// so an anchor from another section (a parent that moved there, the run a page just left with ⇧→) doesn't say where
+  /// its families start and end: a page of the other section can sit inside one (loading, `FolderLayout.normalize`).
+  private func familyEdge(_ index: Int, in rest: [BrowserTab], for tab: BrowserTab) -> Int {
+    guard tab.parent == nil else { return index }
+    let mine: (BrowserTab) -> Bool = {
+      $0.displayInSideView == tab.displayInSideView && !$0.liveState.pendingDeletion
+    }
+    guard let next = rest[index...].first(where: mine), let parent = next.parent,
+          let start = rest.firstIndex(where: { $0 === parent }), start < index,
+          let end = rest.firstIndex(where: { $0 === runEnd(of: parent) }), end >= index else { return index }
+    return end + 1
   }
 
   /// `tab`, a subpage, a page of its own: right after its parent's run, where it is when it was the run's last.
