@@ -14,9 +14,9 @@ import ObjectiveC
 /// while it is, both reset on resign), so the keys a run posts (app-local) still reach the panel.
 ///
 /// Self-check: after any non-activating panel becomes key, the window server's key-focus process
-/// (`CPSGetKeyFocusProcess`) must not be Dew while its front process (`CPSGetFrontProcess`) is another app. A macOS
-/// update that takes the key focus some other way is caught there, whatever AppKit calls; so is a window server that
-/// can't be asked any more (the check would be off). The runner fails the test it happened in (`drainLeaks`). Methods
+/// (`CPSGetKeyFocusProcess`) must not be Dew while the front app (`CPSGetFrontProcess`, from LaunchServices) is another
+/// app. A macOS update that takes the key focus some other way is caught there, whatever AppKit calls; so is a macOS
+/// without those calls (the check would be off). The runner fails the test it happened in (`drainLeaks`). Methods
 /// that are gone or changed shape are reported too (`installProblem`), and checked by the self-test
 /// `background: a panel taking key leaves the Mac's keyboard with the app in front`.
 @MainActor
@@ -84,17 +84,20 @@ enum E2EBackgroundKeyFocus {
     NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
       guard let window = note.object as? NSWindow, window.styleMask.contains(.nonactivatingPanel) else { return }
       MainActor.assumeIsolated {
-        check(window, at: "as it became key")
+        let decided = check(window, at: "as it became key", last: false)
+        // Again 0.2 s on, while it's key; and whatever it is then, when the first check couldn't tell.
         delayedChecks.append(Task { @MainActor [weak window] in
           try? await Task.sleep(for: .milliseconds(200))
-          if let window, window.isKeyWindow { check(window, at: "0.2 s after it became key") }
+          guard let window, window.isKeyWindow || !decided else { return }
+          check(window, at: "0.2 s after it became key", last: true)
         })
       }
     }
   }
 
-  // As AppKit asks: CPSGetKeyFocusProcess(ProcessSerialNumber *, Boolean *) (its menu tracking) and
-  // CPSGetFrontProcess(ProcessSerialNumber *) (its window ordering), each then _CPSEqualProcess against kCurrentProcess.
+  // As AppKit asks: CPSGetKeyFocusProcess(ProcessSerialNumber *, Boolean *) (its menu tracking; the window server) and
+  // CPSGetFrontProcess(ProcessSerialNumber *) (its window ordering; LaunchServices' front app), each then
+  // _CPSEqualProcess against kCurrentProcess.
   private typealias KeyFocusProcess = @convention(c) (UnsafeMutablePointer<UInt32>, UnsafeMutablePointer<UInt8>) -> Int32
   private typealias FrontProcess = @convention(c) (UnsafeMutablePointer<UInt32>) -> Int32
   private typealias EqualProcess = @convention(c) (UnsafePointer<UInt32>, UnsafePointer<UInt32>) -> UInt8
@@ -104,32 +107,54 @@ enum E2EBackgroundKeyFocus {
   private static let equalProcess = dlsym(lookup, "_CPSEqualProcess").map { unsafeBitCast($0, to: EqualProcess.self) }
   private static let current: [UInt32] = [0, 2]   // kCurrentProcess
 
-  /// The Mac's keyboard, as the window server sees it.
+  /// The Mac's keyboard: who has it (the window server) against the app in front (LaunchServices).
   enum Keyboard: Equatable {
-    /// Dew is the front process (macOS gave it the front): its own keyboard.
+    /// Dew is the front app (macOS gave it the front): its own keyboard.
     case dewInFront
     /// Another app is in front and has it.
     case withFrontApp
     /// Another app is in front and Dew has it: the person's typing goes to Dew.
     case leaked
-    /// The window server can't be asked (why).
+    /// Can't be told right now (why): a call returned an error (e.g. no front app for a moment after it quit), or the
+    /// front app changed between the reads. A moment later decides.
+    case unsettled(String)
+    /// This macOS doesn't have the calls (why): the check is off.
     case unknown(String)
   }
 
-  /// Who has the Mac's keyboard and who's in front, both from the window server. Not `NSWorkspace.frontmostApplication`,
-  /// which updates late: when macOS hands Dew the front, it still names the app before for a moment while the key focus
-  /// is already Dew's. The key focus is read first, so Dew taking the front between the two reads isn't a leak.
+  /// Who has the Mac's keyboard and who's in front. Not `NSWorkspace.frontmostApplication`, which updates late: when
+  /// macOS hands Dew the front, it still names the app before for a moment while the key focus is already Dew's. The
+  /// front app (LaunchServices) and the key focus (the window server) don't change together, so the front is read before
+  /// and after the key focus: Dew in front at either is Dew's own keyboard, two different front apps are unsettled, and
+  /// a leak counts only when a second read says so too (E2EBackgroundFront handing the front back to the Finder lands in
+  /// LaunchServices before the window server moves the key focus).
   static func keyboard() -> Keyboard {
     guard let keyFocusProcess, let frontProcess, let equalProcess else {
       return .unknown("no CPSGetKeyFocusProcess, _CPSGetFrontProcess or _CPSEqualProcess")
     }
-    var focus: [UInt32] = [0, 0], front: [UInt32] = [0, 0], flag: UInt8 = 0
-    let focusError = keyFocusProcess(&focus, &flag)
-    guard focusError == 0 else { return .unknown("CPSGetKeyFocusProcess returned \(focusError)") }
-    let frontError = frontProcess(&front)
-    guard frontError == 0 else { return .unknown("CPSGetFrontProcess returned \(frontError)") }
-    if equalProcess(front, current) & 1 == 1 { return .dewInFront }
-    return equalProcess(focus, current) & 1 == 1 ? .leaked : .withFrontApp
+    func isDew(_ process: [UInt32]) -> Bool { equalProcess(process, current) & 1 == 1 }
+    func read() -> Keyboard {
+      var before: [UInt32] = [0, 0], focus: [UInt32] = [0, 0], after: [UInt32] = [0, 0], flag: UInt8 = 0
+      let beforeError = frontProcess(&before)
+      guard beforeError == 0 else { return .unsettled("CPSGetFrontProcess returned \(beforeError)") }
+      let focusError = keyFocusProcess(&focus, &flag)
+      guard focusError == 0 else { return .unsettled("CPSGetKeyFocusProcess returned \(focusError)") }
+      let afterError = frontProcess(&after)
+      guard afterError == 0 else { return .unsettled("CPSGetFrontProcess returned \(afterError)") }
+      if isDew(before) || isDew(after) { return .dewInFront }
+      guard equalProcess(before, after) & 1 == 1 else { return .unsettled("the front app changed while it was asked") }
+      return isDew(focus) ? .leaked : .withFrontApp
+    }
+    let first = read()
+    return first == .leaked ? read() : first
+  }
+
+  /// `keyboard()`, asked again 0.2 s later when it's unsettled (the self-test's).
+  static func settledKeyboard() async -> Keyboard {
+    let first = keyboard()
+    guard case .unsettled = first else { return first }
+    try? await Task.sleep(for: .milliseconds(200))
+    return keyboard()
   }
 
   /// The app in front, for messages (`NSWorkspace`, which can lag: never for deciding).
@@ -139,26 +164,30 @@ enum E2EBackgroundKeyFocus {
     return front.bundleIdentifier ?? "pid \(front.processIdentifier)"
   }
 
-  private static func check(_ window: NSWindow, at moment: String) {
+  /// Records a leak, or a check that can't ask. Returns false when it can't tell yet and isn't the `last` try.
+  @discardableResult
+  private static func check(_ window: NSWindow, at moment: String, last: Bool) -> Bool {
     let what = "\(NSStringFromClass(type(of: window))) #\(window.windowNumber)"
+    let replacement = installProblem.map { "; the replacement isn't in place either (\($0))" } ?? ""
     switch keyboard() {
-    case .dewInFront, .withFrontApp: break
+    case .dewInFront, .withFrontApp: return true
     case .leaked:
       leaks.append("\(what) took the Mac's keyboard from \(frontAppName) \(moment)" + (installProblem.map { " (\($0))" } ?? ""))
     case .unknown(let why):
-      leaks.append("\(what) became key \(moment), and the window server can't be asked who has the Mac's keyboard (\(why)): "
-                   + "the check is off" + (installProblem.map { "; the replacement isn't in place either (\($0))" } ?? ""))
+      leaks.append("\(what) became key \(moment), and this macOS can't be asked who has the Mac's keyboard (\(why)): the check is off" + replacement)
+    case .unsettled(let why):
+      guard last else { return false }
+      leaks.append("\(what) became key, and \(moment) who has the Mac's keyboard still can't be told (\(why))" + replacement)
     }
+    return true
   }
 
-  /// Leaks since the last call (the runner fails the test they happened in), after the delayed checks still to run
-  /// (0.2 s at most), so a panel made key at a test's end is that test's.
+  /// Leaks since the last call (the runner fails the test they happened in), after the delayed checks pending now
+  /// (0.2 s at most), so a panel made key at a test's end is that test's. Checks scheduled meanwhile go to the next call.
   static func drainLeaks() async -> [String] {
-    while !delayedChecks.isEmpty {
-      let waiting = delayedChecks
-      delayedChecks = []
-      for check in waiting { await check.value }
-    }
+    let waiting = delayedChecks
+    delayedChecks = []
+    for check in waiting { await check.value }
     defer { leaks = [] }
     return leaks
   }
