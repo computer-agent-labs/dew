@@ -84,12 +84,34 @@ enum E2EBackgroundKeyFocus {
     NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
       guard let window = note.object as? NSWindow, window.styleMask.contains(.nonactivatingPanel) else { return }
       MainActor.assumeIsolated {
-        let decided = check(window, at: "as it became key", last: false)
-        // Again 0.2 s on, while it's key; and whatever it is then, when the first check couldn't tell.
+        // Named now: the later check doesn't need the window (it may be gone by then).
+        let what = "\(NSStringFromClass(type(of: window))) #\(window.windowNumber)"
+        let first = keyboard()
+        // A leak or an unsettled answer as it becomes key is left to the check 0.2 s on: E2EBackgroundFront handing the
+        // front back to the Finder reaches LaunchServices before the window server moves the key focus, so for a moment
+        // both reads say leaked. A real steal lasts as long as the panel is key.
+        let firstReport: String? = switch first {
+        case .dewInFront, .withFrontApp, .unsettled: nil
+        case .leaked, .unknown: report(first, what, at: "as it became key")
+        }
+        if case .unknown = first, let firstReport { leaks.append(firstReport) }   // the check is off: at once
         delayedChecks.append(Task { @MainActor [weak window] in
           try? await Task.sleep(for: .milliseconds(200))
-          guard let window, window.isKeyWindow || !decided else { return }
-          check(window, at: "0.2 s after it became key", last: true)
+          if window?.isKeyWindow == true {
+            if let later = report(keyboard(), what, at: "0.2 s after it became key", last: true) { leaks.append(later) }
+            return
+          }
+          // No longer key (or gone): a leak as it became key stands; an unsettled one fails only if macOS still can't say.
+          switch first {
+          case .leaked: if let firstReport { leaks.append(firstReport) }
+          case .unsettled:
+            let now = keyboard()
+            switch now {
+            case .unsettled, .unknown: if let later = report(now, what, at: "0.2 s after it became key", last: true) { leaks.append(later) }
+            case .dewInFront, .withFrontApp, .leaked: break
+            }
+          case .dewInFront, .withFrontApp, .unknown: break
+          }
         })
       }
     }
@@ -164,22 +186,18 @@ enum E2EBackgroundKeyFocus {
     return front.bundleIdentifier ?? "pid \(front.processIdentifier)"
   }
 
-  /// Records a leak, or a check that can't ask. Returns false when it can't tell yet and isn't the `last` try.
-  @discardableResult
-  private static func check(_ window: NSWindow, at moment: String, last: Bool) -> Bool {
-    let what = "\(NSStringFromClass(type(of: window))) #\(window.windowNumber)"
+  /// What `result` fails the test with for the panel `what` (nil: nothing; an unsettled answer only on the `last` try).
+  private static func report(_ result: Keyboard, _ what: String, at moment: String, last: Bool = false) -> String? {
     let replacement = installProblem.map { "; the replacement isn't in place either (\($0))" } ?? ""
-    switch keyboard() {
-    case .dewInFront, .withFrontApp: return true
+    switch result {
+    case .dewInFront, .withFrontApp: return nil
     case .leaked:
-      leaks.append("\(what) took the Mac's keyboard from \(frontAppName) \(moment)" + (installProblem.map { " (\($0))" } ?? ""))
+      return "\(what) took the Mac's keyboard from \(frontAppName) \(moment)" + (installProblem.map { " (\($0))" } ?? "")
     case .unknown(let why):
-      leaks.append("\(what) became key \(moment), and this macOS can't be asked who has the Mac's keyboard (\(why)): the check is off" + replacement)
+      return "\(what) became key \(moment), and this macOS can't be asked who has the Mac's keyboard (\(why)): the check is off" + replacement
     case .unsettled(let why):
-      guard last else { return false }
-      leaks.append("\(what) became key, and \(moment) who has the Mac's keyboard still can't be told (\(why))" + replacement)
+      return last ? "\(what) became key, and \(moment) who has the Mac's keyboard still can't be told (\(why))" + replacement : nil
     }
-    return true
   }
 
   /// Leaks since the last call (the runner fails the test they happened in), after the delayed checks pending now
