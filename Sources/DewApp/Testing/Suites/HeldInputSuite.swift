@@ -34,15 +34,21 @@ final class HeldInputSuites: E2ESuiteProvider {
       // It presses a real ⌘ for the whole Mac: run it only on a test host with no foreground run beside it and nobody
       // using the Mac. Its ⌘-up comes at the end and in a defer, but nothing lets go if Dew crashes or is killed between
       // the two (a background run's leftover check leaves the Mac's keys alone: they're the person's), and a stuck ⌘
-      // would turn the foreground run's or the person's clicks into ⌘-clicks. It refuses (ENV) when another Dew is the
-      // app in front: a foreground run going beside it.
+      // would turn the foreground run's or the person's clicks into ⌘-clicks. It refuses (ENV) while any other Dew runs
+      // (bundle ids com.dewbrowser.* and com.dewbrowser.macos*, the host's dev copies among them): a foreground run's,
+      // in front or not, reads the Mac's ⌘ too. Other background runs on the host refuse it as well, and so does the
+      // user's own Dew: a refusal costs a rerun, a stuck ⌘ costs someone's clicks.
       s.test("background: a ⌘ held for the whole Mac isn't a background Dew's", timeout: 15) { ctx in
         guard E2EBackground.enabled else { try ctx.skip("background mode only") }
         guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: can't press ⌘ for the Mac") }
-        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-           front.bundleIdentifier?.hasPrefix("com.dewbrowser.") == true {
-          throw E2EEnvBlocked(description: "another Dew (\(front.bundleIdentifier ?? "?"), pid \(front.processIdentifier)) is the app in front, "
-                              + "a foreground run beside this one: a ⌘ held for the whole Mac would reach it")
+        let me = ProcessInfo.processInfo.processIdentifier
+        let otherDews = NSWorkspace.shared.runningApplications.filter { app in
+          app.processIdentifier != me
+            && ["com.dewbrowser.", "com.dewbrowser.macos"].contains { app.bundleIdentifier?.hasPrefix($0) == true }
+        }
+        if !otherDews.isEmpty {
+          let named = otherDews.map { "\($0.bundleIdentifier ?? "?") pid \($0.processIdentifier)" }.joined(separator: ", ")
+          throw E2EEnvBlocked(description: "another Dew is running (\(named)): a ⌘ held for the whole Mac would reach it")
         }
         let source = CGEventSource(stateID: .hidSystemState)
         func command(_ down: Bool) {

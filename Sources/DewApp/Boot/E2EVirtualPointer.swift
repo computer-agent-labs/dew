@@ -86,7 +86,11 @@ enum E2EVirtualPointer {
     let ups: [(Int, NSEvent.EventType)] = [(1, .leftMouseUp), (1 << 1, .rightMouseUp)]
       + (2..<32).map { (1 << $0, NSEvent.EventType.otherMouseUp) }
     for (bit, type) in ups where held & bit != 0 {
-      if let up = WindowInput.mouseEvent(type, at: point, in: window, pressure: 0) { WindowInput.dispatch(up) }
+      guard let up = WindowInput.mouseEvent(type, at: point, in: window, pressure: 0) else { continue }
+      guard type == .otherMouseUp, let cg = up.cgEvent else { WindowInput.dispatch(up); continue }
+      // Its button number on the Quartz event, as `WindowInput.click(.middle)` does (an AppKit up says 0).
+      cg.setIntegerValueField(.mouseEventButtonNumber, value: Int64(bit.trailingZeroBitCount))
+      if let other = NSEvent(cgEvent: cg) { WindowInput.dispatch(other) }
     }
     return (held, true)
   }
