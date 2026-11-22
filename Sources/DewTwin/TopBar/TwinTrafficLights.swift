@@ -255,6 +255,11 @@ final class TwinTrafficLights: NSView {
       TwinLayerMotion.set(glyph, "opacity", to: on ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
     }
 
+    /// The first click in a window that isn't key presses the light, as today's SwiftUI buttons in the window's hosting
+    /// view do: a mini-window's close light closes it with the main window key (ui/mini-window: the close light leaves
+    /// its page's pop-up with the page), rather than only making it key.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {
       if action == nil { super.mouseDown(with: event) }
